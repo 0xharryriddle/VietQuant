@@ -1,0 +1,19 @@
+{
+  "schema": "vietquant.research-run.v1",
+  "input": {
+    "kind": "temporal_csv",
+    "sha256": "9da6a5c18a9df5475f8c27112377a433675dc5bfc387adfe4f7010d689c6906f"
+  },
+  "series": {"kind": "series", "namespace": "synthetic", "name": "CPI", "version": "v1"},
+  "decisions": [
+    "2025-01-01T10:00:00Z", "2025-01-02T10:00:00Z", "2025-01-03T10:00:00Z",
+    "2025-01-04T10:00:00Z", "2025-01-05T10:00:00Z", "2025-01-06T10:00:00Z",
+    "2025-01-07T10:00:00Z"
+  ],
+  "test_size": 2,
+  "gap": 1,
+  "validation_size": 1,
+  "validation_gap": 1,
+  "causal_window": 2,
+  "unit": "synthetic index"
+}

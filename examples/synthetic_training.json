@@ -1,0 +1,29 @@
+{
+  "seed": 7,
+  "episodes": 12,
+  "train": {
+    "initial_cash":"1000", "currency":"SYNTH", "instrument":"example:asset", "quantity":"2", "fee":"1",
+    "quotes": [
+      {"at":"2025-01-01T00:00:00Z", "effective_at":"2025-01-01T00:00:00Z", "available_at":"2025-01-01T00:00:00Z", "ingested_at":"2025-01-01T00:00:00Z", "price":"100"},
+      {"at":"2025-01-02T00:00:00Z", "effective_at":"2025-01-02T00:00:00Z", "available_at":"2025-01-02T00:00:00Z", "ingested_at":"2025-01-02T00:00:00Z", "price":"105"},
+      {"at":"2025-01-03T00:00:00Z", "effective_at":"2025-01-03T00:00:00Z", "available_at":"2025-01-03T00:00:00Z", "ingested_at":"2025-01-03T00:00:00Z", "price":"103"},
+      {"at":"2025-01-04T00:00:00Z", "effective_at":"2025-01-04T00:00:00Z", "available_at":"2025-01-04T00:00:00Z", "ingested_at":"2025-01-04T00:00:00Z", "price":"106"}
+    ]
+  },
+  "validation": {
+    "initial_cash":"1000", "currency":"SYNTH", "instrument":"example:asset", "quantity":"2", "fee":"1",
+    "quotes": [
+      {"at":"2025-01-11T00:00:00Z", "effective_at":"2025-01-11T00:00:00Z", "available_at":"2025-01-11T00:00:00Z", "ingested_at":"2025-01-11T00:00:00Z", "price":"110"},
+      {"at":"2025-01-12T00:00:00Z", "effective_at":"2025-01-12T00:00:00Z", "available_at":"2025-01-12T00:00:00Z", "ingested_at":"2025-01-12T00:00:00Z", "price":"108"},
+      {"at":"2025-01-13T00:00:00Z", "effective_at":"2025-01-13T00:00:00Z", "available_at":"2025-01-13T00:00:00Z", "ingested_at":"2025-01-13T00:00:00Z", "price":"111"}
+    ]
+  },
+  "test": {
+    "initial_cash":"1000", "currency":"SYNTH", "instrument":"example:asset", "quantity":"2", "fee":"1",
+    "quotes": [
+      {"at":"2025-02-01T00:00:00Z", "effective_at":"2025-02-01T00:00:00Z", "available_at":"2025-02-01T00:00:00Z", "ingested_at":"2025-02-01T00:00:00Z", "price":"110"},
+      {"at":"2025-02-02T00:00:00Z", "effective_at":"2025-02-02T00:00:00Z", "available_at":"2025-02-02T00:00:00Z", "ingested_at":"2025-02-02T00:00:00Z", "price":"108"},
+      {"at":"2025-02-03T00:00:00Z", "effective_at":"2025-02-03T00:00:00Z", "available_at":"2025-02-03T00:00:00Z", "ingested_at":"2025-02-03T00:00:00Z", "price":"111"}
+    ]
+  }
+}

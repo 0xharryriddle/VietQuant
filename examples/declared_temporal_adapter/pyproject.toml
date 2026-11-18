@@ -1,0 +1,14 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vietquant-example-temporal-adapters"
+version = "0.0.0.dev0"
+description = "Synthetic external temporal adapter example for VietQuant"
+requires-python = ">=3.11"
+dependencies = ["vietquant==0.0.0.dev0"]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["src/vq_example_adapters.py"]
+sources = ["src"]

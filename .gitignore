@@ -1,0 +1,18 @@
+# Local environments and build outputs
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Local credentials, datasets and tool state; ignore rules are not a security scan.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+data/private/
+.omh/

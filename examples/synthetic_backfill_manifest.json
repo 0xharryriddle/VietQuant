@@ -1,0 +1,17 @@
+{
+  "schema": "vietquant.temporal-backfill.v1",
+  "series": {
+    "kind": "series",
+    "namespace": "synthetic",
+    "name": "CPI",
+    "version": "v1"
+  },
+  "inputs": [
+    "0d5ccac798b63455997ba9a490d156d9439266953de79b1e4096a77e3e6b1939",
+    "a9a7d5d312995157ea9b2b2d05da19f30f70f57b61f82e710fb056cd78af73e0"
+  ],
+  "batch_size": 1,
+  "quality_policy": {
+    "reject_on": ["empty"]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "reject_on": ["empty", "duplicate_revision", "duplicate_availability", "out_of_range", "missing_period"],
+  "minimum": "90",
+  "maximum": "105",
+  "expected_periods": ["2024-11", "2024-12"]
+}

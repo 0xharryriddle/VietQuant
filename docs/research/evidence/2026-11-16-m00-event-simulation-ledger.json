@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://raw.githubusercontent.com/jpmorganchase/abides-jpmc-public/f9cbe51342b7dedd9587e4e069040d68a5c6477f/LICENSE",
+      "title": "",
+      "accessed": "2026-11-16",
+      "quotes": [
+        {
+          "text": "Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:",
+          "added": "2026-11-16"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "url": "https://raw.githubusercontent.com/jpmorganchase/abides-jpmc-public/f9cbe51342b7dedd9587e4e069040d68a5c6477f/README.md",
+      "title": "",
+      "accessed": "2026-11-16",
+      "quotes": [
+        {
+          "text": "Agents exclusively communicate through an advanced messaging system that supports latency models.",
+          "added": "2026-11-16"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "url": "https://raw.githubusercontent.com/jpmorganchase/abides-jpmc-public/f9cbe51342b7dedd9587e4e069040d68a5c6477f/abides-core/abides_core/kernel.py",
+      "title": "",
+      "accessed": "2026-11-16",
+      "quotes": [
+        {
+          "text": "self.messages: queue.PriorityQueue[(int, str, Message)] = queue.PriorityQueue()",
+          "added": "2026-11-16"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "url": "https://raw.githubusercontent.com/jpmorganchase/abides-jpmc-public/f9cbe51342b7dedd9587e4e069040d68a5c6477f/abides-gym/abides_gym/envs/markets_environment.py",
+      "title": "",
+      "accessed": "2026-11-16",
+      "quotes": [
+        {
+          "text": "wakeup_interval_generator: generator used to compute delta time wakeup for the gym experimental agent",
+          "added": "2026-11-16"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "url": "https://raw.githubusercontent.com/jpmorganchase/abides-jpmc-public/f9cbe51342b7dedd9587e4e069040d68a5c6477f/abides-markets/abides_markets/agents/exchange_agent.py",
+      "title": "",
+      "accessed": "2026-11-16",
+      "quotes": [
+        {
+          "text": "# Hand the order to the order book for processing.\n                self.order_books[message.order.symbol].handle_limit_order(\n                    deepcopy(message.order)\n                )",
+          "added": "2026-11-16"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "url": "https://raw.githubusercontent.com/jpmorganchase/abides-jpmc-public/f9cbe51342b7dedd9587e4e069040d68a5c6477f/abides-markets/abides_markets/order_book.py",
+      "title": "",
+      "accessed": "2026-11-16",
+      "quotes": [
+        {
+          "text": "Handles partial matches piecewise, consuming all possible shares at the best price before moving on, without regard to order size \"fit\" or minimizing number of transactions.",
+          "added": "2026-11-16"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "url": "https://arxiv.org/html/2308.13289v1",
+      "title": "",
+      "accessed": "2026-11-16",
+      "quotes": [
+        {
+          "text": "The implementation of strategic agents results in a dynamically reactive order flow based on outside intervention (e.g. a RL agent), whereas replayed historical order flow will remain unchanged.",
+          "added": "2026-11-16"
+        }
+      ]
+    }
+  ]
+}

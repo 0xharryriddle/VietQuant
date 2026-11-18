@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vietquant"
+version = "0.0.0.dev0"
+description = "Initial development foundation for the VietQuant research kit"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+rl = ["gymnasium==1.3.0"]
+
+[project.scripts]
+vietquant = "vietquant:main"
+
+[dependency-groups]
+dev = [
+  "hatchling>=1.26,<2",
+  "pytest>=8,<10",
+  "ruff>=0.11,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["src/vietquant.py", "src/vq_backtest.py", "src/vq_cli_common.py", "src/vq_cli_parser.py", "src/vq_cli_research.py", "src/vq_cli_store.py", "src/vq_cli_strategy.py", "src/vq_core.py", "src/vq_data.py", "src/vq_episode.py", "src/vq_gymnasium.py", "src/vq_json.py", "src/vq_ledger.py", "src/vq_manifest.py", "src/vq_market.py", "src/vq_quality.py", "src/vq_research.py", "src/vq_simulation.py", "src/vq_snapshot.py", "src/vq_store.py", "src/vq_stream_journal.py", "src/vq_temporal_backtest.py", "src/vq_temporal_store.py", "src/vq_tool.py", "src/vq_tool_session.py", "src/vq_training.py"]
+sources = ["src"]
+dev-mode-dirs = ["src"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/vietquant.py", "/src/vq_backtest.py", "/src/vq_cli_common.py", "/src/vq_cli_parser.py", "/src/vq_cli_research.py", "/src/vq_cli_store.py", "/src/vq_cli_strategy.py", "/src/vq_core.py", "/src/vq_data.py", "/src/vq_episode.py", "/src/vq_gymnasium.py", "/src/vq_json.py", "/src/vq_ledger.py", "/src/vq_manifest.py", "/src/vq_market.py", "/src/vq_quality.py", "/src/vq_research.py", "/src/vq_simulation.py", "/src/vq_snapshot.py", "/src/vq_store.py", "/src/vq_stream_journal.py", "/src/vq_temporal_backtest.py", "/src/vq_temporal_store.py", "/src/vq_tool.py", "/src/vq_tool_session.py", "/src/vq_training.py", "/tests", "/tools", "/examples", "/pyproject.toml", "/README.md"]
+# Local-runner tests require verify.sh, which is intentionally not shipped in the sdist.
+exclude = ["/tests/test_verify_preflight.py", "/tests/test_verify_execution_guard.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

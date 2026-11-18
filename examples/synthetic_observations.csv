@@ -1,0 +1,4 @@
+kind,namespace,name,version,period,revision,available_at,value
+series,synthetic,CPI,v1,2024-11,r1,2024-12-05T10:00:00Z,99.50
+series,synthetic,CPI,v1,2024-12,r1,2025-01-05T10:00:00Z,100.00
+series,synthetic,CPI,v1,2024-12,r2,2025-01-07T10:00:00Z,103.25

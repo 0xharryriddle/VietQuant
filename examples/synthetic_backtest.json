@@ -1,0 +1,18 @@
+{
+  "initial_cash": "1000",
+  "currency": "SYNTH",
+  "instrument": "example:asset",
+  "quantity": "2",
+  "fee": "1",
+  "fast_window": 1,
+  "slow_window": 3,
+  "quotes": [
+    {"at":"2025-01-01T10:00:00Z", "effective_at":"2025-01-01T10:00:00Z", "available_at":"2025-01-01T10:00:00Z", "ingested_at":"2025-01-01T10:00:00Z", "price":"100"},
+    {"at":"2025-01-02T10:00:00Z", "effective_at":"2025-01-02T10:00:00Z", "available_at":"2025-01-02T10:00:00Z", "ingested_at":"2025-01-02T10:00:00Z", "price":"102"},
+    {"at":"2025-01-03T10:00:00Z", "effective_at":"2025-01-03T10:00:00Z", "available_at":"2025-01-03T10:00:00Z", "ingested_at":"2025-01-03T10:00:00Z", "price":"104"},
+    {"at":"2025-01-04T10:00:00Z", "effective_at":"2025-01-04T10:00:00Z", "available_at":"2025-01-04T10:00:00Z", "ingested_at":"2025-01-04T10:00:00Z", "price":"106"},
+    {"at":"2025-01-05T10:00:00Z", "effective_at":"2025-01-05T10:00:00Z", "available_at":"2025-01-05T10:00:00Z", "ingested_at":"2025-01-05T10:00:00Z", "price":"90"},
+    {"at":"2025-01-06T10:00:00Z", "effective_at":"2025-01-06T10:00:00Z", "available_at":"2025-01-06T10:00:00Z", "ingested_at":"2025-01-06T10:00:00Z", "price":"89"},
+    {"at":"2025-01-07T10:00:00Z", "effective_at":"2025-01-07T10:00:00Z", "available_at":"2025-01-07T10:00:00Z", "ingested_at":"2025-01-07T10:00:00Z", "price":"91"}
+  ]
+}

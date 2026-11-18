@@ -1,0 +1,26 @@
+{
+  "initial_cash": "1000",
+  "currency": "SYNTH",
+  "instrument": "example:asset",
+  "events": [
+    {
+      "id": "event-1", "type": "submit", "at": "2025-01-06T10:00:00Z", "sequence": 0,
+      "order_id": "order-1", "side": "buy", "quantity": "3", "expires_at": "2025-01-06T10:02:00Z"
+    },
+    {
+      "id": "event-2", "type": "fill", "at": "2025-01-06T10:01:00Z", "sequence": 0,
+      "order_id": "order-1", "quantity": "2", "price": "100", "fee": "1",
+      "effective_at": "2025-01-06T09:59:00Z", "available_at": "2025-01-06T09:59:00Z",
+      "ingested_at": "2025-01-06T10:00:00Z"
+    },
+    {
+      "id": "event-3", "type": "submit", "at": "2025-01-06T10:02:00Z", "sequence": 0,
+      "order_id": "order-2", "side": "buy", "quantity": "1", "expires_at": "2025-01-06T10:05:00Z"
+    }
+  ],
+  "mark": {
+    "at": "2025-01-06T10:03:00Z", "effective_at": "2025-01-06T10:03:00Z",
+    "available_at": "2025-01-06T10:03:00Z", "ingested_at": "2025-01-06T10:03:00Z",
+    "price": "105"
+  }
+}

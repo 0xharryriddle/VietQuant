@@ -1,0 +1,38 @@
+{
+  "scenario": {
+    "initial_cash": "1000",
+    "currency": "SYNTH",
+    "instrument": "example:asset",
+    "quantity": "2",
+    "fee": "1",
+    "quotes": [
+      {"at":"2025-01-01T10:00:00Z", "effective_at":"2025-01-01T10:00:00Z", "available_at":"2025-01-01T10:00:00Z", "ingested_at":"2025-01-01T10:00:00Z", "price":"100"},
+      {"at":"2025-01-02T10:00:00Z", "effective_at":"2025-01-02T10:00:00Z", "available_at":"2025-01-02T10:00:00Z", "ingested_at":"2025-01-02T10:00:00Z", "price":"102"},
+      {"at":"2025-01-03T10:00:00Z", "effective_at":"2025-01-03T10:00:00Z", "available_at":"2025-01-03T10:00:00Z", "ingested_at":"2025-01-03T10:00:00Z", "price":"104"},
+      {"at":"2025-01-04T10:00:00Z", "effective_at":"2025-01-04T10:00:00Z", "available_at":"2025-01-04T10:00:00Z", "ingested_at":"2025-01-04T10:00:00Z", "price":"106"},
+      {"at":"2025-01-05T10:00:00Z", "effective_at":"2025-01-05T10:00:00Z", "available_at":"2025-01-05T10:00:00Z", "ingested_at":"2025-01-05T10:00:00Z", "price":"90"},
+      {"at":"2025-01-06T10:00:00Z", "effective_at":"2025-01-06T10:00:00Z", "available_at":"2025-01-06T10:00:00Z", "ingested_at":"2025-01-06T10:00:00Z", "price":"89"},
+      {"at":"2025-01-07T10:00:00Z", "effective_at":"2025-01-07T10:00:00Z", "available_at":"2025-01-07T10:00:00Z", "ingested_at":"2025-01-07T10:00:00Z", "price":"91"},
+      {"at":"2025-01-08T10:00:00Z", "effective_at":"2025-01-08T10:00:00Z", "available_at":"2025-01-08T10:00:00Z", "ingested_at":"2025-01-08T10:00:00Z", "price":"92"},
+      {"at":"2025-01-09T10:00:00Z", "effective_at":"2025-01-09T10:00:00Z", "available_at":"2025-01-09T10:00:00Z", "ingested_at":"2025-01-09T10:00:00Z", "price":"100"},
+      {"at":"2025-01-10T10:00:00Z", "effective_at":"2025-01-10T10:00:00Z", "available_at":"2025-01-10T10:00:00Z", "ingested_at":"2025-01-10T10:00:00Z", "price":"102"},
+      {"at":"2025-01-11T10:00:00Z", "effective_at":"2025-01-11T10:00:00Z", "available_at":"2025-01-11T10:00:00Z", "ingested_at":"2025-01-11T10:00:00Z", "price":"104"},
+      {"at":"2025-01-12T10:00:00Z", "effective_at":"2025-01-12T10:00:00Z", "available_at":"2025-01-12T10:00:00Z", "ingested_at":"2025-01-12T10:00:00Z", "price":"106"},
+      {"at":"2025-01-13T10:00:00Z", "effective_at":"2025-01-13T10:00:00Z", "available_at":"2025-01-13T10:00:00Z", "ingested_at":"2025-01-13T10:00:00Z", "price":"110"},
+      {"at":"2025-01-14T10:00:00Z", "effective_at":"2025-01-14T10:00:00Z", "available_at":"2025-01-14T10:00:00Z", "ingested_at":"2025-01-14T10:00:00Z", "price":"112"},
+      {"at":"2025-01-15T10:00:00Z", "effective_at":"2025-01-15T10:00:00Z", "available_at":"2025-01-15T10:00:00Z", "ingested_at":"2025-01-15T10:00:00Z", "price":"114"},
+      {"at":"2025-01-16T10:00:00Z", "effective_at":"2025-01-16T10:00:00Z", "available_at":"2025-01-16T10:00:00Z", "ingested_at":"2025-01-16T10:00:00Z", "price":"110"},
+      {"at":"2025-01-17T10:00:00Z", "effective_at":"2025-01-17T10:00:00Z", "available_at":"2025-01-17T10:00:00Z", "ingested_at":"2025-01-17T10:00:00Z", "price":"111"},
+      {"at":"2025-01-18T10:00:00Z", "effective_at":"2025-01-18T10:00:00Z", "available_at":"2025-01-18T10:00:00Z", "ingested_at":"2025-01-18T10:00:00Z", "price":"112"},
+      {"at":"2025-01-19T10:00:00Z", "effective_at":"2025-01-19T10:00:00Z", "available_at":"2025-01-19T10:00:00Z", "ingested_at":"2025-01-19T10:00:00Z", "price":"114"},
+      {"at":"2025-01-20T10:00:00Z", "effective_at":"2025-01-20T10:00:00Z", "available_at":"2025-01-20T10:00:00Z", "ingested_at":"2025-01-20T10:00:00Z", "price":"116"}
+    ]
+  },
+  "candidates": [
+    {"fast_window": 1, "slow_window": 2},
+    {"fast_window": 1, "slow_window": 3}
+  ],
+  "train_size": 5,
+  "test_size": 5,
+  "holdout_size": 5
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "vietquant.research-run.v1",
+  "input": {
+    "kind": "temporal_csv",
+    "sha256": "0d5ccac798b63455997ba9a490d156d9439266953de79b1e4096a77e3e6b1939"
+  },
+  "series": {
+    "kind": "series",
+    "namespace": "synthetic",
+    "name": "CPI",
+    "version": "v1"
+  },
+  "decisions": [
+    "2025-01-06T00:00:00Z",
+    "2025-01-08T00:00:00Z"
+  ],
+  "test_size": 1,
+  "study_kind": "exploratory",
+  "hypothesis": "Inspect the effect of a synthetic revision",
+  "unit": "index"
+}

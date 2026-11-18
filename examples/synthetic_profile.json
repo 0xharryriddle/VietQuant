@@ -1,0 +1,9 @@
+{
+  "name": "synthetic-daily-prices",
+  "version": "1",
+  "coverage_start": "2025-01-01T00:00:00Z",
+  "coverage_end": "2025-01-08T00:00:00Z",
+  "sessions": null,
+  "tick_size": "1",
+  "lot_size": "1"
+}
