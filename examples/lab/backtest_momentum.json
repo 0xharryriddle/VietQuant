@@ -1,0 +1,77 @@
+{
+  "title": "Cross-sectional momentum \u00b7 synthetic equities",
+  "data": {
+    "synthetic": {
+      "symbols": [
+        "EQ01",
+        "EQ02",
+        "EQ03",
+        "EQ04",
+        "EQ05",
+        "EQ06",
+        "EQ07",
+        "EQ08",
+        "EQ09",
+        "EQ10",
+        "EQ11",
+        "EQ12"
+      ],
+      "periods": 1260,
+      "seed": 7,
+      "start": "2019-01-02T00:00:00Z"
+    }
+  },
+  "strategy": {
+    "name": "xs_momentum",
+    "params": {
+      "lookback": 126,
+      "skip": 21,
+      "top": 3,
+      "rebalance_every": 21
+    }
+  },
+  "account": {
+    "initial_cash": "1000000"
+  },
+  "costs": {
+    "commission_bps": "3",
+    "sell_tax_bps": "10"
+  },
+  "slippage": {
+    "model": "sqrt_impact",
+    "coefficient": "0.1"
+  },
+  "execution": {
+    "max_participation": "0.05"
+  },
+  "analysis": {
+    "factor": {
+      "type": "momentum",
+      "lookback": 126,
+      "skip": 21,
+      "horizon": 21
+    }
+  },
+  "sweep": {
+    "x": {
+      "param": "lookback",
+      "values": [
+        42,
+        63,
+        126,
+        189,
+        252
+      ]
+    },
+    "y": {
+      "param": "top",
+      "values": [
+        2,
+        3,
+        4,
+        6
+      ]
+    },
+    "metric": "sharpe"
+  }
+}

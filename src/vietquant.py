@@ -325,6 +325,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, ensure_ascii=True, sort_keys=True))
         return 0
 
+    if args.command == "lab":
+        from vq_cli_lab import run_lab
+
+        return run_lab(args)
+
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return _run_csv_research(args)
 

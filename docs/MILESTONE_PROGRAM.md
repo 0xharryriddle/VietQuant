@@ -34,6 +34,20 @@ M00 phải so sánh các phương án bằng nguồn gốc, revision, license, m
 
 **M00–M10 đang có lát cắt bắt đầu**, từ CSV decision-time tới fill tape, stream replay, episode và local JSON tool; xem `STATUS.json` cho từng work package. Chúng đều hẹp và thử nghiệm, không hoàn tất dependency hoặc subsystem gate. Observation replay khác với hypothetical fill tape; cả hai không xác minh execution thực. M11/M12 chưa bắt đầu implementation.
 
+**Tranche Lab (2026-11-18):** theo chỉ đạo owner "build như quant desk chuyên nghiệp", lớp [VietQuant Lab](ARCHITECTURE_LAB.md) bổ sung xương sống còn thiếu cho các work package đang mở:
+
+| Work package | Đóng góp của Lab |
+|---|---|
+| M02-T01 | `vq_domain`: `Instrument`, `Bar`, `Order`, `Fill`, `OrderUpdate`; thời gian ns UTC |
+| M05-T02/T04/T05 | `vq_analytics`: metric hiệu năng, PSR/DSR, bootstrap CI, factor IC/quantile; sweep có Deflated Sharpe |
+| M06-T01–T05 | `vq_engine`/`vq_portfolio`/`vq_execution`/`vq_strategy`: engine event-driven đa tài sản, ledger long/short, cost/impact, Strategy API |
+| M07-T01/T03 | `vq_book`/`vq_flow`/`vq_micro`: LOB L3, order-flow Hawkes, maker Avellaneda–Stoikov, live replay SSE loopback (synthetic, không phải feed thật) |
+| M08-T01/T05 | `vq_mm_env`: môi trường RL market-making + wrapper Gymnasium, baseline policy |
+| M09-T02/T03 | `vietquant lab …` CLI và dashboard HTML tự chứa (chart, liquidity heatmap, order book 3D) |
+| M10-T01 | JSON tool `lab_backtest` (chỉ synthetic) và `lab_orderbook` (giới hạn thời lượng) |
+
+Lab vẫn chạy trên dữ liệu synthetic/caller-supplied; không đóng milestone, không thay gate S02–S12, không có feed thật, paper hay live execution.
+
 | ID | Mục tiêu | Dependency hoàn tất tối thiểu |
 |---|---|---|
 | M00 | Research, quyết định, specs và implementation plans | Owner intent đã ghi nhận |

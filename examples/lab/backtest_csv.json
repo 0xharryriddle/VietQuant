@@ -1,0 +1,18 @@
+{
+  "title": "Inverse-volatility allocation · CSV bars (synthetic, illustrative costs)",
+  "data": {
+    "csv": "synthetic_bars.csv",
+    "instruments": {
+      "VNA": {"currency": "SYN", "lot_size": "100"},
+      "VNB": {"currency": "SYN", "lot_size": "100"},
+      "VNC": {"currency": "SYN", "lot_size": "100"},
+      "VND": {"currency": "SYN", "lot_size": "100"}
+    }
+  },
+  "strategy": {"name": "inverse_volatility", "params": {"window": 60, "rebalance_every": 21}},
+  "account": {"initial_cash": "1000000", "currency": "SYN"},
+  "costs": {"commission_bps": "15", "sell_tax_bps": "10"},
+  "slippage": {"model": "sqrt_impact", "coefficient": "0.1"},
+  "execution": {"max_participation": "0.1"},
+  "analysis": {"rolling_window": 42}
+}

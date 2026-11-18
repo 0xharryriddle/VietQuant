@@ -1,0 +1,15 @@
+{
+  "title": "Synthetic perpetual · Hawkes order flow + Avellaneda–Stoikov maker",
+  "instrument": {
+    "symbol": "SIM-PERP",
+    "asset_class": "perpetual",
+    "tick_size": "0.01"
+  },
+  "duration_s": 180,
+  "seed": 42,
+  "snapshot_interval_ms": 100,
+  "depth": 25,
+  "agent": {
+    "type": "avellaneda_stoikov"
+  }
+}

@@ -186,6 +186,8 @@ def invoke_local_tool(request: object) -> dict[str, Any]:
                 "stream_chunk",
                 "stream_episode",
                 "episode",
+                "lab_backtest",
+                "lab_orderbook",
             ],
             "mode": "local_only",
             "warnings": [
@@ -207,6 +209,10 @@ def invoke_local_tool(request: object) -> dict[str, Any]:
     }
     if method in operations:
         return operations[method](params)
+    if method == "lab_backtest":
+        return _lab_backtest(params)
+    if method == "lab_orderbook":
+        return _lab_orderbook(params)
     if method in {
         "backtest_snapshot_group",
         "select_snapshot_group",
@@ -361,3 +367,29 @@ def invoke_local_tool(request: object) -> dict[str, Any]:
             else None
         ),
     )
+
+
+_LAB_TOOL_MAX_BOOK_SECONDS = 600
+
+
+def _lab_backtest(params: dict[str, Any]) -> dict[str, Any]:
+    """Run a lab backtest on synthetic data only; the tool never opens caller paths."""
+    import vq_lab
+
+    data = params.get("data")
+    if not isinstance(data, dict) or set(data) != {"synthetic"}:
+        raise ValueError("lab_backtest accepts synthetic data only")
+    return vq_lab.run_backtest_config(params).summary
+
+
+def _lab_orderbook(params: dict[str, Any]) -> dict[str, Any]:
+    """Simulate a bounded synthetic order book and return its microstructure metrics."""
+    import vq_lab
+
+    spec = vq_lab.book_spec(params, max_duration_s=_LAB_TOOL_MAX_BOOK_SECONDS)
+    payload = vq_lab.book_payload(spec, vq_lab.run_book(spec))
+    return {
+        "title": payload["title"],
+        "metrics": payload["metrics"],
+        "warnings": payload["warnings"],
+    }

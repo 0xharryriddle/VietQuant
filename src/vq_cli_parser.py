@@ -6,6 +6,8 @@ import argparse
 from importlib.metadata import version
 from pathlib import Path
 
+from vq_cli_lab import add_lab_parser
+
 
 def _add_backtest_options(
     parser: argparse.ArgumentParser, *, selection: bool = False, rolling: bool = False
@@ -305,4 +307,5 @@ def build_parser() -> argparse.ArgumentParser:
                 action="append",
                 help="inclusive label end per decision; repeat in order",
             )
+    add_lab_parser(commands)
     return parser

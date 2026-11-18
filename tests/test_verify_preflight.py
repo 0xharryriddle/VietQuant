@@ -145,6 +145,13 @@ def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
         "        raise SystemExit(63)\n"
         "    print('Wheel capability consumer: OK')\n"
         "    raise SystemExit(0)\n"
+        "if args[:1] == ['-I'] and args[1].endswith('lab_wheel_smoke.py'):\n"
+        "    with Path(os.environ['VQ_FAKE_CALLS']).open('a') as log:\n"
+        "        log.write('lab\\n')\n"
+        "    if os.environ.get('VQ_FAKE_MODE') == 'fail_lab':\n"
+        "        raise SystemExit(67)\n"
+        "    print('Wheel lab: OK')\n"
+        "    raise SystemExit(0)\n"
         "if args and args[0] == '-c':\n"
         "    os.execv(sys.executable, [sys.executable, *args])\n"
         "if args[:2] != ['-m', 'vietquant']:\n"
@@ -214,6 +221,7 @@ def test_verify_checks_both_clean_wheel_module_commands(
         "external_adapter",
         "tool_session",
         "asof",
+        "lab",
     ]
     assert "Local verification passed" in result.stdout
 
@@ -248,6 +256,20 @@ def test_verify_checks_both_clean_wheel_module_commands(
             "fail_asof",
             ["version", "doctor", "capabilities", "external_adapter", "tool_session", "asof"],
             64,
+            "",
+        ),
+        (
+            "fail_lab",
+            [
+                "version",
+                "doctor",
+                "capabilities",
+                "external_adapter",
+                "tool_session",
+                "asof",
+                "lab",
+            ],
+            67,
             "",
         ),
     ],

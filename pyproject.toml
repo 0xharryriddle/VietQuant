@@ -24,12 +24,39 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-only-include = ["src/vietquant.py", "src/vq_backtest.py", "src/vq_cli_common.py", "src/vq_cli_parser.py", "src/vq_cli_research.py", "src/vq_cli_store.py", "src/vq_cli_strategy.py", "src/vq_core.py", "src/vq_data.py", "src/vq_episode.py", "src/vq_gymnasium.py", "src/vq_json.py", "src/vq_ledger.py", "src/vq_manifest.py", "src/vq_market.py", "src/vq_quality.py", "src/vq_research.py", "src/vq_simulation.py", "src/vq_snapshot.py", "src/vq_store.py", "src/vq_stream_journal.py", "src/vq_temporal_backtest.py", "src/vq_temporal_store.py", "src/vq_tool.py", "src/vq_tool_session.py", "src/vq_training.py"]
+only-include = [
+  "src/vietquant.py", "src/vq_backtest.py", "src/vq_cli_common.py", "src/vq_cli_parser.py",
+  "src/vq_cli_research.py", "src/vq_cli_store.py", "src/vq_cli_strategy.py", "src/vq_core.py",
+  "src/vq_data.py", "src/vq_episode.py", "src/vq_gymnasium.py", "src/vq_json.py",
+  "src/vq_ledger.py", "src/vq_manifest.py", "src/vq_market.py", "src/vq_quality.py",
+  "src/vq_research.py", "src/vq_simulation.py", "src/vq_snapshot.py", "src/vq_store.py",
+  "src/vq_stream_journal.py", "src/vq_temporal_backtest.py", "src/vq_temporal_store.py",
+  "src/vq_tool.py", "src/vq_tool_session.py", "src/vq_training.py",
+  # Lab layer: multi-asset backtesting, order books, analytics and dashboards.
+  "src/vq_analytics.py", "src/vq_bars.py", "src/vq_book.py", "src/vq_cli_lab.py",
+  "src/vq_domain.py", "src/vq_engine.py", "src/vq_execution.py", "src/vq_flow.py",
+  "src/vq_lab.py", "src/vq_live.py", "src/vq_micro.py", "src/vq_mm_env.py", "src/vq_portfolio.py",
+  "src/vq_strategy.py", "src/vq_viz.py", "src/vq_dashboard.js", "src/vq_dashboard.css",
+]
 sources = ["src"]
 dev-mode-dirs = ["src"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/vietquant.py", "/src/vq_backtest.py", "/src/vq_cli_common.py", "/src/vq_cli_parser.py", "/src/vq_cli_research.py", "/src/vq_cli_store.py", "/src/vq_cli_strategy.py", "/src/vq_core.py", "/src/vq_data.py", "/src/vq_episode.py", "/src/vq_gymnasium.py", "/src/vq_json.py", "/src/vq_ledger.py", "/src/vq_manifest.py", "/src/vq_market.py", "/src/vq_quality.py", "/src/vq_research.py", "/src/vq_simulation.py", "/src/vq_snapshot.py", "/src/vq_store.py", "/src/vq_stream_journal.py", "/src/vq_temporal_backtest.py", "/src/vq_temporal_store.py", "/src/vq_tool.py", "/src/vq_tool_session.py", "/src/vq_training.py", "/tests", "/tools", "/examples", "/pyproject.toml", "/README.md"]
+include = [
+  "/src/vietquant.py", "/src/vq_backtest.py", "/src/vq_cli_common.py", "/src/vq_cli_parser.py",
+  "/src/vq_cli_research.py", "/src/vq_cli_store.py", "/src/vq_cli_strategy.py", "/src/vq_core.py",
+  "/src/vq_data.py", "/src/vq_episode.py", "/src/vq_gymnasium.py", "/src/vq_json.py",
+  "/src/vq_ledger.py", "/src/vq_manifest.py", "/src/vq_market.py", "/src/vq_quality.py",
+  "/src/vq_research.py", "/src/vq_simulation.py", "/src/vq_snapshot.py", "/src/vq_store.py",
+  "/src/vq_stream_journal.py", "/src/vq_temporal_backtest.py", "/src/vq_temporal_store.py",
+  "/src/vq_tool.py", "/src/vq_tool_session.py", "/src/vq_training.py",
+  "/src/vq_analytics.py", "/src/vq_bars.py", "/src/vq_book.py", "/src/vq_cli_lab.py",
+  "/src/vq_domain.py", "/src/vq_engine.py", "/src/vq_execution.py", "/src/vq_flow.py",
+  "/src/vq_lab.py", "/src/vq_live.py", "/src/vq_micro.py", "/src/vq_mm_env.py",
+  "/src/vq_portfolio.py",
+  "/src/vq_strategy.py", "/src/vq_viz.py", "/src/vq_dashboard.js", "/src/vq_dashboard.css",
+  "/tests", "/tools", "/examples", "/pyproject.toml", "/README.md",
+]
 # Local-runner tests require verify.sh, which is intentionally not shipped in the sdist.
 exclude = ["/tests/test_verify_preflight.py", "/tests/test_verify_execution_guard.py"]
 

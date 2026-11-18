@@ -21,7 +21,7 @@ if [[ "$scratch_root" == "$project_root" || "$scratch_root" == "$project_root/"*
   exit 1
 fi
 
-uv sync --locked --group dev "${rl_extra[@]}"
+uv sync --locked --group dev ${rl_extra[@]+"${rl_extra[@]}"}
 uv run --locked --no-sync ruff check pyproject.toml src tests tools examples/declared_temporal_adapter/src
 uv run --locked --no-sync ruff format --check src tests tools examples/declared_temporal_adapter/src
 uv run --locked --no-sync python tools/pytest_execution_guard.py
@@ -1170,6 +1170,7 @@ if json.loads(external.stdout)["test"][0]["observations"][0]["value"] != "100":
     raise SystemExit("wheel external adapter example failed")
 print("Wheel snapshot, research, CSV backtest, folds, simulation, stream, episode, tool and adapter: OK")
 ' "$project_root"
+  "$scratch/clean-venv/bin/python" -I "$project_root/tools/lab_wheel_smoke.py" "$project_root"
   if [[ "${VIETQUANT_VERIFY_RL:-0}" == "1" ]]; then
     wheel_files=("$scratch"/dist/*.whl)
     if [[ "${#wheel_files[@]}" != "1" || ! -f "${wheel_files[0]}" ]]; then

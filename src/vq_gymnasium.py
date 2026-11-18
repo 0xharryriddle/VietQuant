@@ -13,6 +13,7 @@ import numpy as np
 
 from vq_episode import QuoteTapeEnvironment
 from vq_market import SimulationError
+from vq_mm_env import OBSERVATION_BOUNDS, MarketMakingEnv
 
 
 class QuoteGymEnv(gym.Env[np.ndarray, int]):
@@ -118,3 +119,53 @@ class QuoteGymEnv(gym.Env[np.ndarray, int]):
             raise
         self._current = observation
         return output
+
+
+class MarketMakingGymEnv(gym.Env[np.ndarray, int]):
+    """Gymnasium wrapper over the stdlib ``MarketMakingEnv`` order-book simulator.
+
+    Actions index ``action_table`` (0 is no quote); observations are the float64 vector named
+    by ``observation_names``.  ``info["action_mask"]`` is an int8 vector hiding actions whose
+    quoted side has no inventory capacity left.  The flow is synthetic: results say nothing
+    about real markets.
+    """
+
+    metadata = {"render_modes": []}
+
+    def __init__(self, environment: MarketMakingEnv) -> None:
+        super().__init__()
+        self._environment = environment
+        self.action_space = gym.spaces.Discrete(environment.action_count)
+        self.observation_space = gym.spaces.Box(
+            low=np.asarray([low for low, _ in OBSERVATION_BOUNDS], dtype=np.float64),
+            high=np.asarray([high for _, high in OBSERVATION_BOUNDS], dtype=np.float64),
+            dtype=np.float64,
+        )
+        self._started = False
+
+    def _mask(self) -> np.ndarray:
+        return np.asarray(self._environment.action_mask(), dtype=np.int8)
+
+    def reset(
+        self, *, seed: int | None = None, options: dict[str, Any] | None = None
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        if options is not None and options != {}:
+            raise ValueError("reset options are unsupported")
+        super().reset(seed=seed)
+        observation, info = self._environment.reset(seed=seed)
+        self._started = True
+        return np.asarray(observation, dtype=np.float64), {**info, "action_mask": self._mask()}
+
+    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        if not self._started:
+            raise SimulationError("reset before stepping")
+        if isinstance(action, (bool, np.bool_)) or not self.action_space.contains(action):
+            raise SimulationError("action out of range")
+        observation, reward, terminated, truncated, info = self._environment.step(int(action))
+        return (
+            np.asarray(observation, dtype=np.float64),
+            float(reward),
+            terminated,
+            truncated,
+            {**info, "action_mask": self._mask()},
+        )

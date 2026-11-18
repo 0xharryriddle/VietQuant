@@ -1,0 +1,51 @@
+{
+  "title": "SMA crossover trend \u00b7 synthetic equities",
+  "data": {
+    "synthetic": {
+      "symbols": [
+        "IDX",
+        "TECH",
+        "BANK",
+        "ENERGY"
+      ],
+      "periods": 1260,
+      "seed": 11
+    }
+  },
+  "strategy": {
+    "name": "sma_crossover",
+    "params": {
+      "fast": 20,
+      "slow": 100
+    }
+  },
+  "costs": {
+    "commission_bps": "5"
+  },
+  "slippage": {
+    "model": "fixed_bps",
+    "bps": "2"
+  },
+  "benchmark": "IDX",
+  "sweep": {
+    "x": {
+      "param": "fast",
+      "values": [
+        5,
+        10,
+        20,
+        40
+      ]
+    },
+    "y": {
+      "param": "slow",
+      "values": [
+        60,
+        100,
+        150,
+        200
+      ]
+    },
+    "metric": "sharpe"
+  }
+}

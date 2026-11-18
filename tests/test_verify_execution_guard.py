@@ -43,6 +43,11 @@ SOURCE_FILES = (
     "examples/custom_temporal_adapter.py",
     "examples/declared_temporal_adapter/pyproject.toml",
     "examples/declared_temporal_adapter/src/vq_example_adapters.py",
+    "examples/lab/backtest_momentum.json",
+    "examples/lab/backtest_trend.json",
+    "examples/lab/backtest_csv.json",
+    "examples/lab/synthetic_bars.csv",
+    "examples/lab/orderbook.json",
     "src/vietquant.py",
     "src/vq_backtest.py",
     "src/vq_cli_common.py",
@@ -69,9 +74,39 @@ SOURCE_FILES = (
     "src/vq_tool.py",
     "src/vq_tool_session.py",
     "src/vq_training.py",
+    "src/vq_analytics.py",
+    "src/vq_bars.py",
+    "src/vq_book.py",
+    "src/vq_cli_lab.py",
+    "src/vq_domain.py",
+    "src/vq_engine.py",
+    "src/vq_execution.py",
+    "src/vq_flow.py",
+    "src/vq_lab.py",
+    "src/vq_live.py",
+    "src/vq_micro.py",
+    "src/vq_mm_env.py",
+    "src/vq_portfolio.py",
+    "src/vq_strategy.py",
+    "src/vq_viz.py",
+    "src/vq_dashboard.js",
+    "src/vq_dashboard.css",
     "tools/check_artifacts.py",
+    "tools/lab_wheel_smoke.py",
 )
 GUARD = "tools/pytest_execution_guard.py"
+LAB_SUITES = (
+    "analytics",
+    "bars",
+    "book",
+    "engine",
+    "flow",
+    "integration",
+    "micro",
+    "mm_env",
+    "portfolio",
+    "viz",
+)
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 
 
@@ -216,6 +251,10 @@ def test_runner_requires_at_least_one_successful_test(
     (tests / "test_gymnasium_optional.py").write_text(
         '"""Synthetic control."""\n', encoding="utf-8"
     )
+    for suite_name in LAB_SUITES:
+        (tests / f"test_lab_{suite_name}.py").write_text(
+            '"""Synthetic control."""\n', encoding="utf-8"
+        )
     if suite == "runxfail_config":
         config = target / "pyproject.toml"
         config_text = config.read_text(encoding="utf-8")

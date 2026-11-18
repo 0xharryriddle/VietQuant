@@ -1,0 +1,1042 @@
+"""Lab orchestration: JSON configs → simulations → analytics → dashboard payloads.
+
+This is the only lab module that knows every subsystem.  Producers
+(``vq_engine``, ``vq_flow``) and consumers (``vq_analytics``, ``vq_viz``) stay
+independent of each other; the mapping between them lives here, together with
+the strict config parsing used by the CLI, the local JSON tool and the live
+server.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+import vq_analytics as va
+import vq_micro
+from vq_bars import MarketData, load_bars_csv, synthetic_universe
+from vq_book import BookSnapshot, Trade
+from vq_domain import AssetClass, Fill, Instrument, to_ms
+from vq_engine import BacktestConfig, BacktestResult, run_backtest
+from vq_execution import (
+    BpsCommission,
+    CompositeCost,
+    FixedBpsSlippage,
+    NoSlippage,
+    PerUnitCommission,
+    SellTax,
+    SlippageModel,
+    SquareRootImpact,
+    ZeroCost,
+)
+from vq_flow import AvellanedaStoikovMaker, FlowParams, MarketSimulation, iter_market
+from vq_strategy import STRATEGIES, build_strategy
+
+SIMULATION_WARNING = (
+    "Simulated results on caller-supplied or synthetic data; not evidence of tradable "
+    "performance, venue rules or execution quality."
+)
+_MAX_SWEEP_TRIALS = 400
+_MAX_BOOK_DURATION_S = 3_600
+
+
+class LabConfigError(ValueError):
+    """A lab configuration is malformed or outside supported bounds."""
+
+
+# --------------------------------------------------------------------------- config parsing
+
+
+def _object(value: object, name: str, *, required: set[str], optional: set[str]) -> dict:
+    if not isinstance(value, dict):
+        raise LabConfigError(f"{name} must be an object")
+    keys = set(value)
+    if not required <= keys:
+        raise LabConfigError(f"{name} is missing {sorted(required - keys)}")
+    if keys - required - optional:
+        raise LabConfigError(f"{name} has unknown keys {sorted(keys - required - optional)}")
+    return value
+
+
+def _decimal(value: object, name: str, *, minimum: Decimal | None = Decimal(0)) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        raise LabConfigError(f"{name} must be a decimal string or integer")
+    try:
+        result = Decimal(value)
+    except InvalidOperation:
+        raise LabConfigError(f"{name} must be a decimal string or integer") from None
+    if not result.is_finite() or (minimum is not None and result < minimum):
+        raise LabConfigError(f"{name} must be finite and at least {minimum}")
+    return result
+
+
+def _int(value: object, name: str, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise LabConfigError(f"{name} must be an integer in [{low}, {high}]")
+    return value
+
+
+def _number(value: object, name: str, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise LabConfigError(f"{name} must be a number")
+    result = float(value)
+    if not math.isfinite(result) or not low <= result <= high:
+        raise LabConfigError(f"{name} must be in [{low}, {high}]")
+    return result
+
+
+def _timestamp(value: object, name: str) -> datetime:
+    if not isinstance(value, str):
+        raise LabConfigError(f"{name} must be an ISO-8601 string")
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise LabConfigError(f"{name} must be an ISO-8601 string") from None
+    if moment.tzinfo is None:
+        raise LabConfigError(f"{name} must include a UTC offset")
+    return moment.astimezone(UTC)
+
+
+def _text(value: object, name: str, default: str = "") -> str:
+    if value is None:
+        return default
+    if not isinstance(value, str) or len(value) > 200:
+        raise LabConfigError(f"{name} must be a string of at most 200 characters")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedData:
+    instruments: dict[str, Instrument]
+    data: MarketData
+    source: str
+
+
+def load_data(spec: object, *, base_dir: Path | None = None) -> LoadedData:
+    """Build market data from ``{"synthetic": {...}}`` or ``{"csv": path, ...}``."""
+    spec = _object(spec, "data", required=set(), optional={"synthetic", "csv", "instruments"})
+    if ("synthetic" in spec) == ("csv" in spec):
+        raise LabConfigError("data needs exactly one of synthetic or csv")
+    if "synthetic" in spec:
+        synth = _object(
+            spec["synthetic"],
+            "data.synthetic",
+            required={"symbols", "periods", "seed"},
+            optional={"start", "annual_drift", "annual_vol", "n_sectors", "jump_intensity"},
+        )
+        symbols = synth["symbols"]
+        if (
+            not isinstance(symbols, list)
+            or not 1 <= len(symbols) <= 64
+            or len(set(symbols)) != len(symbols)
+            or not all(isinstance(item, str) and item for item in symbols)
+        ):
+            raise LabConfigError("data.synthetic.symbols must be 1-64 unique strings")
+        options: dict[str, Any] = {}
+        for key, high in (("annual_drift", 2.0), ("annual_vol", 3.0), ("jump_intensity", 50.0)):
+            if key in synth:
+                options[key] = _number(synth[key], f"data.synthetic.{key}", -high, high)
+        if "n_sectors" in synth:
+            options["n_sectors"] = _int(synth["n_sectors"], "data.synthetic.n_sectors", 1, 16)
+        start = _timestamp(synth.get("start", "2019-01-01T00:00:00Z"), "data.synthetic.start")
+        instruments, bars = synthetic_universe(
+            symbols,
+            start=start,
+            periods=_int(synth["periods"], "data.synthetic.periods", 30, 10_000),
+            seed=_int(synth["seed"], "data.synthetic.seed", 0, 2**32 - 1),
+            **options,
+        )
+        return LoadedData(instruments, MarketData.from_bars(bars), "synthetic")
+    path = Path(_text(spec["csv"], "data.csv"))
+    if base_dir is not None and not path.is_absolute():
+        path = base_dir / path
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        bars = load_bars_csv(stream)
+    data = MarketData.from_bars(bars)
+    declared = spec.get("instruments", {})
+    if not isinstance(declared, dict):
+        raise LabConfigError("data.instruments must be an object keyed by symbol")
+    instruments = {symbol: _instrument(declared.get(symbol, {}), symbol) for symbol in data.symbols}
+    return LoadedData(instruments, data, f"csv:{path.name}")
+
+
+def _instrument(spec: object, symbol: str | None = None) -> Instrument:
+    spec = _object(
+        spec,
+        "instrument",
+        required=set() if symbol else {"symbol"},
+        optional={"symbol", "asset_class", "currency", "tick_size", "lot_size", "multiplier"},
+    )
+    try:
+        asset_class = AssetClass(spec.get("asset_class", "equity"))
+    except ValueError:
+        raise LabConfigError("instrument.asset_class is not supported") from None
+    return Instrument(
+        symbol=_text(spec.get("symbol", symbol), "instrument.symbol"),
+        asset_class=asset_class,
+        currency=_text(spec.get("currency"), "instrument.currency", "USD"),
+        tick_size=_decimal(spec.get("tick_size", "0.01"), "instrument.tick_size"),
+        lot_size=_decimal(spec.get("lot_size", "1"), "instrument.lot_size"),
+        multiplier=_decimal(spec.get("multiplier", "1"), "instrument.multiplier"),
+    )
+
+
+def _cost_model(spec: object):
+    spec = _object(
+        spec or {},
+        "costs",
+        required=set(),
+        optional={"commission_bps", "min_commission", "per_unit", "sell_tax_bps"},
+    )
+    models = []
+    minimum = _decimal(spec.get("min_commission", "0"), "costs.min_commission")
+    if "commission_bps" in spec:
+        models.append(
+            BpsCommission(_decimal(spec["commission_bps"], "costs.commission_bps"), minimum)
+        )
+    if "per_unit" in spec:
+        models.append(PerUnitCommission(_decimal(spec["per_unit"], "costs.per_unit"), minimum))
+    if "sell_tax_bps" in spec:
+        models.append(SellTax(_decimal(spec["sell_tax_bps"], "costs.sell_tax_bps")))
+    if not models:
+        return ZeroCost()
+    return models[0] if len(models) == 1 else CompositeCost(*models)
+
+
+def _slippage_model(spec: object) -> SlippageModel:
+    if spec is None:
+        return NoSlippage()
+    spec = _object(spec, "slippage", required={"model"}, optional={"bps", "coefficient"})
+    if spec["model"] == "none":
+        return NoSlippage()
+    if spec["model"] == "fixed_bps":
+        return FixedBpsSlippage(_decimal(spec.get("bps", "0"), "slippage.bps"))
+    if spec["model"] == "sqrt_impact":
+        return SquareRootImpact(_decimal(spec.get("coefficient", "0.1"), "slippage.coefficient"))
+    raise LabConfigError("slippage.model must be none, fixed_bps or sqrt_impact")
+
+
+def backtest_config(spec: Mapping[str, Any], symbols: Sequence[str]) -> BacktestConfig:
+    account = _object(
+        spec.get("account", {}),
+        "account",
+        required=set(),
+        optional={"initial_cash", "currency", "max_leverage", "allow_short"},
+    )
+    execution = _object(
+        spec.get("execution", {}), "execution", required=set(), optional={"max_participation"}
+    )
+    benchmark = spec.get("benchmark")
+    if benchmark is not None and benchmark not in symbols:
+        raise LabConfigError("benchmark must be one of the data symbols or null")
+    allow_short = account.get("allow_short", False)
+    if not isinstance(allow_short, bool):
+        raise LabConfigError("account.allow_short must be a boolean")
+    participation = execution.get("max_participation")
+    return BacktestConfig(
+        initial_cash=_decimal(account.get("initial_cash", "1000000"), "account.initial_cash"),
+        base_currency=_text(account.get("currency"), "account.currency", "USD"),
+        cost=_cost_model(spec.get("costs")),
+        slippage=_slippage_model(spec.get("slippage")),
+        max_participation=None
+        if participation is None
+        else _decimal(participation, "execution.max_participation"),
+        max_leverage=_decimal(account.get("max_leverage", "1"), "account.max_leverage"),
+        allow_short=allow_short,
+        benchmark=benchmark,
+    )
+
+
+# --------------------------------------------------------------------------- backtests
+
+_BACKTEST_KEYS = {
+    "title",
+    "data",
+    "strategy",
+    "account",
+    "costs",
+    "slippage",
+    "execution",
+    "benchmark",
+    "analysis",
+    "sweep",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestRun:
+    """A completed run with its analytics and the dashboard payload."""
+
+    result: BacktestResult
+    summary: dict[str, Any]
+    payload: dict[str, Any]
+
+
+def _strategy_spec(spec: object) -> tuple[str, dict[str, Any]]:
+    spec = _object(spec, "strategy", required={"name"}, optional={"params"})
+    if spec["name"] not in STRATEGIES:
+        raise LabConfigError(f"strategy.name must be one of {sorted(STRATEGIES)}")
+    params = spec.get("params", {})
+    if not isinstance(params, dict):
+        raise LabConfigError("strategy.params must be an object")
+    return spec["name"], params
+
+
+def _analysis(spec: object) -> dict[str, Any]:
+    spec = _object(
+        spec or {},
+        "analysis",
+        required=set(),
+        optional={"periods_per_year", "rolling_window", "factor"},
+    )
+    factor = spec.get("factor")
+    if factor is not None:
+        factor = _object(
+            factor, "analysis.factor", required={"type"}, optional={"lookback", "skip", "horizon"}
+        )
+        if factor["type"] != "momentum":
+            raise LabConfigError("analysis.factor.type must be momentum")
+        factor = {
+            "lookback": _int(factor.get("lookback", 126), "analysis.factor.lookback", 2, 1000),
+            "skip": _int(factor.get("skip", 21), "analysis.factor.skip", 0, 500),
+            "horizon": _int(factor.get("horizon", 21), "analysis.factor.horizon", 1, 500),
+        }
+        if factor["skip"] >= factor["lookback"]:
+            raise LabConfigError("analysis.factor.skip must be smaller than lookback")
+    return {
+        "periods_per_year": _int(
+            spec.get("periods_per_year", 252), "periods_per_year", 1, 1_000_000
+        ),
+        "rolling_window": _int(spec.get("rolling_window", 63), "rolling_window", 5, 2_000),
+        "factor": factor,
+    }
+
+
+def run_backtest_config(
+    spec: object, *, base_dir: Path | None = None, title: str | None = None
+) -> BacktestRun:
+    """Run one backtest (and an optional parameter sweep) described by a JSON config."""
+    spec = _object(spec, "config", required={"data", "strategy"}, optional=_BACKTEST_KEYS)
+    loaded = load_data(spec["data"], base_dir=base_dir)
+    name, params = _strategy_spec(spec["strategy"])
+    config = backtest_config(spec, loaded.data.symbols)
+    analysis = _analysis(spec.get("analysis"))
+    try:
+        strategy = build_strategy(name, params)
+    except (TypeError, ValueError) as exc:
+        raise LabConfigError(f"invalid strategy params: {exc}") from None
+    result = run_backtest(loaded.data, loaded.instruments, strategy, config)
+    summary = summarize(result, loaded.instruments, periods_per_year=analysis["periods_per_year"])
+    sweep = None
+    if spec.get("sweep") is not None:
+        sweep = run_sweep(spec["sweep"], loaded, name, params, config, analysis)
+        summary["sweep"] = {k: v for k, v in sweep.items() if k != "matrix"}
+    payload = backtest_payload(
+        result,
+        loaded,
+        summary,
+        analysis,
+        title=title or _text(spec.get("title"), "title", f"{name} backtest"),
+        sweep=sweep,
+    )
+    return BacktestRun(result, summary, payload)
+
+
+def _floats(values: Sequence[Decimal]) -> list[float]:
+    return [float(value) for value in values]
+
+
+def summarize(
+    result: BacktestResult,
+    instruments: Mapping[str, Instrument],
+    *,
+    periods_per_year: int = 252,
+) -> dict[str, Any]:
+    """Performance, statistical-significance and trading statistics for one run."""
+    equity = _floats(result.equity)
+    benchmark = None if result.benchmark_equity is None else _floats(result.benchmark_equity)
+    performance = va.performance_summary(
+        list(result.timestamps), equity, benchmark, periods_per_year=periods_per_year
+    )
+    returns = va.simple_returns(equity)
+    significance: dict[str, Any] = {"probabilistic_sharpe": None, "sharpe_ci": None}
+    sr = va.sharpe_ratio(returns, periods_per_year=1) if len(returns) > 3 else None
+    if sr is not None:
+        significance["probabilistic_sharpe"] = va.probabilistic_sharpe_ratio(
+            sr, 0.0, len(returns), _skew(returns), _kurtosis(returns)
+        )
+        significance["sharpe_ci"] = va.bootstrap_sharpe_interval(
+            returns, n_boot=500, seed=0, block=5, periods_per_year=periods_per_year
+        )
+    fills = [_fill_dict(fill, instruments[fill.symbol]) for fill in result.fills]
+    trading = dict(va.trade_statistics(va.round_trips(fills)))
+    trading["fees"] = sum(fill["fee"] for fill in fills)
+    trading["turnover"] = va.turnover(fills, equity)
+    return {
+        "strategy": {"name": result.strategy_name, "params": result.strategy_params},
+        "performance": performance,
+        "significance": significance,
+        "trading": trading,
+        "fills": len(fills),
+        "orders": len(result.orders),
+        "warnings": [SIMULATION_WARNING, *result.warnings],
+    }
+
+
+def _skew(returns: Sequence[float]) -> float:
+    return va.skewness(returns) or 0.0
+
+
+def _kurtosis(returns: Sequence[float]) -> float:
+    """Non-excess kurtosis as used by the PSR/DSR formulas."""
+    return (va.excess_kurtosis(returns) or 0.0) + 3.0
+
+
+def _fill_dict(fill: Fill, instrument: Instrument) -> dict[str, Any]:
+    return {
+        "ts_ns": fill.ts_ns,
+        "symbol": fill.symbol,
+        "side": fill.side.value,
+        "quantity": float(fill.quantity),
+        "price": float(fill.price),
+        "fee": float(fill.fee),
+        "multiplier": float(instrument.multiplier),
+    }
+
+
+def _grid_axis(spec: object, name: str) -> tuple[str, list[Any]]:
+    spec = _object(spec, name, required={"param", "values"}, optional=set())
+    values = spec["values"]
+    if (
+        not isinstance(spec["param"], str)
+        or not isinstance(values, list)
+        or not 1 <= len(values) <= 40
+    ):
+        raise LabConfigError(f"{name} needs a param name and 1-40 values")
+    return spec["param"], values
+
+
+def run_sweep(
+    spec: object,
+    loaded: LoadedData,
+    name: str,
+    params: Mapping[str, Any],
+    config: BacktestConfig,
+    analysis: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Grid search with a deflated Sharpe ratio for the selected trial."""
+    spec = _object(spec, "sweep", required={"x"}, optional={"y", "metric"})
+    x_param, x_values = _grid_axis(spec["x"], "sweep.x")
+    y_param, y_values = _grid_axis(spec["y"], "sweep.y") if "y" in spec else (None, [None])
+    metric = spec.get("metric", "sharpe")
+    if metric not in {"sharpe", "sortino", "cagr", "calmar", "total_return"}:
+        raise LabConfigError("sweep.metric must be sharpe, sortino, cagr, calmar or total_return")
+    if len(x_values) * len(y_values) > _MAX_SWEEP_TRIALS:
+        raise LabConfigError(f"sweep exceeds {_MAX_SWEEP_TRIALS} trials")
+    ppy = analysis["periods_per_year"]
+    matrix: list[list[float | None]] = []
+    trials: list[tuple[float, dict[str, Any], list[float]]] = []
+    for y_value in y_values:
+        row: list[float | None] = []
+        for x_value in x_values:
+            trial = {**params, x_param: x_value}
+            if y_param is not None:
+                trial[y_param] = y_value
+            try:
+                strategy = build_strategy(name, trial)
+            except (TypeError, ValueError):
+                row.append(None)
+                continue
+            result = run_backtest(loaded.data, loaded.instruments, strategy, config)
+            equity = _floats(result.equity)
+            score = va.performance_summary(
+                list(result.timestamps), equity, periods_per_year=ppy
+            ).get(metric)
+            row.append(score)
+            returns = va.simple_returns(equity)
+            per_period = va.sharpe_ratio(returns, periods_per_year=1)
+            if score is not None and per_period is not None:
+                trials.append((score, trial, returns))
+        matrix.append(row)
+    best = max(trials, key=lambda item: item[0], default=None)
+    deflated = None
+    if best is not None and len(trials) > 1:
+        srs = [va.sharpe_ratio(returns, periods_per_year=1) for _, _, returns in trials]
+        variance = statistics.variance(srs)
+        returns = best[2]
+        deflated = va.deflated_sharpe_ratio(
+            va.sharpe_ratio(returns, periods_per_year=1),
+            len(returns),
+            _skew(returns),
+            _kurtosis(returns),
+            len(trials),
+            variance,
+        )
+    return {
+        "x_param": x_param,
+        "y_param": y_param or "",
+        "x_values": [float(v) if isinstance(v, int | float) else str(v) for v in x_values],
+        "y_values": [float(v) if isinstance(v, int | float) else str(v) for v in y_values]
+        if y_param
+        else [""],
+        "metric": metric,
+        "matrix": matrix,
+        "trials": len(x_values) * len(y_values),
+        "best": None if best is None else {"score": best[0], "params": best[1]},
+        "deflated_sharpe": deflated,
+    }
+
+
+# --------------------------------------------------------------------------- payloads
+
+
+def _metric(key: str, label: str, value: Any, fmt: str) -> dict[str, Any]:
+    if isinstance(value, float) and not math.isfinite(value):
+        value = None
+    return {"key": key, "label": label, "value": value, "format": fmt}
+
+
+_PERFORMANCE_METRICS = (
+    ("total_return", "Total return", "pct"),
+    ("cagr", "CAGR", "pct"),
+    ("volatility", "Volatility", "pct"),
+    ("sharpe", "Sharpe", "ratio"),
+    ("sortino", "Sortino", "ratio"),
+    ("calmar", "Calmar", "ratio"),
+    ("max_drawdown", "Max drawdown", "pct"),
+    ("max_drawdown_duration", "Max DD length", "periods"),
+    ("var_95", "VaR 95%", "pct"),
+    ("cvar_95", "CVaR 95%", "pct"),
+    ("hit_rate", "Hit rate", "pct"),
+    ("beta", "Beta", "ratio"),
+    ("alpha", "Alpha (ann.)", "pct"),
+    ("information_ratio", "Information ratio", "ratio"),
+)
+
+
+def _clean(values: Sequence[float | None]) -> list[float | None]:
+    return [None if v is None or not math.isfinite(v) else v for v in values]
+
+
+def backtest_payload(
+    result: BacktestResult,
+    loaded: LoadedData,
+    summary: Mapping[str, Any],
+    analysis: Mapping[str, Any],
+    *,
+    title: str,
+    sweep: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Map a backtest onto the ``kind = "backtest"`` dashboard schema."""
+    ts = [to_ms(t) for t in result.timestamps]
+    equity = _floats(result.equity)
+    returns = va.simple_returns(equity)
+    window = analysis["rolling_window"]
+    ppy = analysis["periods_per_year"]
+    performance = summary["performance"]
+    metrics = [
+        _metric(key, label, performance.get(key), fmt)
+        for key, label, fmt in _PERFORMANCE_METRICS
+        if key in performance
+    ]
+    significance = summary["significance"]
+    metrics.append(_metric("psr", "Prob. Sharpe > 0", significance["probabilistic_sharpe"], "pct"))
+    trading = summary["trading"]
+    metrics.append(_metric("trades", "Round trips", trading.get("trades"), "int"))
+    metrics.append(_metric("profit_factor", "Profit factor", trading.get("profit_factor"), "ratio"))
+    metrics.append(_metric("turnover", "Turnover", trading.get("turnover"), "ratio"))
+    metrics.append(_metric("win_rate", "Win rate", trading.get("win_rate"), "pct"))
+    metrics.append(_metric("fees", "Fees paid", trading.get("fees"), "money"))
+    if sweep is not None:
+        metrics.append(_metric("dsr", "Deflated Sharpe", sweep.get("deflated_sharpe"), "pct"))
+
+    rolling_sharpe = [None, *va.rolling_sharpe(returns, window, periods_per_year=ppy)]
+    rolling_vol = [None, *va.rolling_volatility(returns, window, periods_per_year=ppy)]
+    symbols = list(loaded.data.symbols)
+    prices = {}
+    for symbol in symbols:
+        stamps, _ = loaded.data.series(symbol, "close")
+        bars = [loaded.data.bar(symbol, t) for t in stamps]
+        prices[symbol] = {
+            "t": [to_ms(t) for t in stamps],
+            "o": [float(b.open) for b in bars],
+            "h": [float(b.high) for b in bars],
+            "l": [float(b.low) for b in bars],
+            "c": [float(b.close) for b in bars],
+            "v": [float(b.volume) for b in bars],
+        }
+    closes = {symbol: prices[symbol]["c"] for symbol in symbols}
+    corr_symbols, corr = va.correlation_matrix(
+        {symbol: va.simple_returns(values) for symbol, values in closes.items() if len(values) > 2}
+    )
+    payload: dict[str, Any] = {
+        "kind": "backtest",
+        "title": title,
+        "subtitle": (
+            f"{result.strategy_name} · {len(symbols)} instruments · {loaded.source} · "
+            f"{len(ts)} periods"
+        ),
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "warnings": list(summary["warnings"]),
+        "metrics": metrics,
+        "series": {
+            "t": ts,
+            "equity": equity,
+            "benchmark": None
+            if result.benchmark_equity is None
+            else _floats(result.benchmark_equity),
+            "drawdown": va.drawdown_series(equity),
+            "rolling_sharpe": _clean(rolling_sharpe),
+            "rolling_vol": _clean(rolling_vol),
+            "gross_exposure": _floats(result.gross_exposure),
+            "net_exposure": _floats(result.net_exposure),
+        },
+        "returns": returns,
+        "monthly_returns": va.monthly_returns(list(result.timestamps), equity),
+        "prices": prices,
+        "fills": [
+            {
+                "t": to_ms(fill.ts_ns),
+                "symbol": fill.symbol,
+                "side": fill.side.value,
+                "qty": float(fill.quantity),
+                "price": float(fill.price),
+                "fee": float(fill.fee),
+            }
+            for fill in result.fills
+        ],
+        "weights": {
+            "t": ts,
+            "symbols": symbols,
+            "values": [[weights.get(s, 0.0) for s in symbols] for weights in result.weights],
+        },
+        "correlation": {"symbols": list(corr_symbols), "matrix": corr},
+        "factor": None,
+        "sweep": None,
+    }
+    if analysis["factor"] is not None:
+        payload["factor"] = momentum_factor_panel(loaded.data, **analysis["factor"])
+    if sweep is not None:
+        payload["sweep"] = {
+            key: sweep[key]
+            for key in ("x_param", "y_param", "x_values", "y_values", "metric", "matrix")
+        }
+    return payload
+
+
+def momentum_factor_panel(data: MarketData, *, lookback: int, skip: int, horizon: int) -> dict:
+    """Cross-sectional momentum: return from ``t-lookback`` to ``t-skip`` (both ≤ ``t``),
+    ranked against the forward ``horizon`` return; reports rank IC and quantile means."""
+    if not 0 <= skip < lookback:
+        raise ValueError("momentum factor requires 0 <= skip < lookback")
+    series = {}
+    for symbol in data.symbols:
+        stamps, closes = data.series(symbol, "close")
+        series[symbol] = (stamps, [float(c) for c in closes])
+    forward = va.forward_returns(series, horizon)
+    factor: dict[int, dict[str, float]] = {}
+    for symbol, (stamps, closes) in series.items():
+        for index in range(lookback, len(closes)):
+            end = closes[index - skip]
+            start = closes[index - lookback]
+            factor.setdefault(stamps[index], {})[symbol] = end / start - 1.0
+    ic = va.information_coefficients(factor, forward)
+    quantiles = 5 if len(data.symbols) >= 5 else max(2, len(data.symbols))
+    means = va.quantile_returns(factor, forward, quantiles=quantiles)
+    return {
+        "name": f"Momentum {lookback}-{skip} → {horizon}d forward",
+        "ic": {"t": [to_ms(t) for t, _ in ic], "value": [value for _, value in ic]},
+        "quantiles": {"labels": [f"Q{i + 1}" for i in range(len(means))], "mean_return": means},
+    }
+
+
+# --------------------------------------------------------------------------- order book
+
+
+_BOOK_KEYS = {
+    "title",
+    "instrument",
+    "flow",
+    "duration_s",
+    "seed",
+    "snapshot_interval_ms",
+    "depth",
+    "agent",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class BookSpec:
+    title: str
+    instrument: Instrument
+    params: FlowParams
+    duration_s: float
+    seed: int
+    snapshot_interval_ms: int
+    depth: int
+    agent: AvellanedaStoikovMaker | None
+
+
+def book_spec(spec: object, *, max_duration_s: float = _MAX_BOOK_DURATION_S) -> BookSpec:
+    """Validate an order-book simulation config; unspecified values use calibrated defaults."""
+    spec = _object(spec or {}, "config", required=set(), optional=_BOOK_KEYS)
+    instrument = _instrument(spec.get("instrument", {"symbol": "SIM-PERP"}))
+    flow = spec.get("flow", {})
+    if not isinstance(flow, dict):
+        raise LabConfigError("flow must be an object")
+    flow = dict(flow)
+    if "initial_price" in flow:
+        flow["initial_price"] = _decimal(flow["initial_price"], "flow.initial_price")
+    try:
+        params = FlowParams(**flow)
+    except (TypeError, ValueError) as exc:
+        raise LabConfigError(f"invalid flow params: {exc}") from None
+    return BookSpec(
+        title=_text(spec.get("title"), "title", f"{instrument.symbol} order book"),
+        instrument=instrument,
+        params=params,
+        duration_s=_number(spec.get("duration_s", 120), "duration_s", 1, max_duration_s),
+        seed=_int(spec.get("seed", 42), "seed", 0, 2**32 - 1),
+        snapshot_interval_ms=_int(
+            spec.get("snapshot_interval_ms", 100), "snapshot_interval_ms", 10, 60_000
+        ),
+        depth=_int(spec.get("depth", 20), "depth", 1, 200),
+        agent=None
+        if spec.get("agent") is None
+        else _market_maker(spec["agent"], instrument, params),
+    )
+
+
+def _market_maker(
+    spec: object, instrument: Instrument, params: FlowParams
+) -> AvellanedaStoikovMaker:
+    """Avellaneda–Stoikov maker; ``sigma`` and ``k`` default to the instrument's tick scale."""
+    optional = {*_AGENT_DEFAULTS, "sigma", "k"}
+    spec = dict(_object(spec, "agent", required={"type"}, optional=optional))
+    if spec.pop("type") != "avellaneda_stoikov":
+        raise LabConfigError("agent.type must be avellaneda_stoikov")
+    tick = float(instrument.tick_size)
+    values = {**_AGENT_DEFAULTS, "sigma": params.fair_value_vol * tick, "k": 1.0 / tick}
+    for key, value in spec.items():
+        values[key] = _number(value, f"agent.{key}", 0.0, 1e9)
+    try:
+        return AvellanedaStoikovMaker(**values)
+    except (TypeError, ValueError) as exc:
+        raise LabConfigError(f"invalid agent params: {exc}") from None
+
+
+# Risk aversion, horizon, size and refresh cadence of the default maker.  ``k`` (arrival
+# decay per price unit) and ``sigma`` (price units per sqrt-second) default to the
+# instrument tick scale in :func:`_market_maker`.
+_AGENT_DEFAULTS: dict[str, float] = {
+    "gamma": 0.1,
+    "horizon_s": 60.0,
+    "order_size": 5.0,
+    "max_inventory": 50.0,
+    "refresh_s": 0.5,
+}
+
+
+def _price(value: Decimal | None) -> float | None:
+    return None if value is None else float(value)
+
+
+def frame_dict(
+    snapshot: BookSnapshot, trades: Sequence[Trade], ofi: float, previous_last: float | None
+) -> dict[str, Any]:
+    """One snapshot interval in the dashboard frame schema."""
+    volume = sum(float(trade.quantity) for trade in trades)
+    last = float(trades[-1].price) if trades else previous_last
+    return {
+        "t": to_ms(snapshot.ts_ns),
+        "bids": [[float(level.price), float(level.quantity)] for level in snapshot.bids],
+        "asks": [[float(level.price), float(level.quantity)] for level in snapshot.asks],
+        "mid": _price(snapshot.mid),
+        "microprice": _price(snapshot.microprice),
+        "spread": _price(snapshot.spread),
+        "imbalance": snapshot.imbalance(1),
+        "ofi": ofi,
+        "last_price": last,
+        "volume": volume,
+    }
+
+
+def trade_dict(trade: Trade) -> dict[str, Any]:
+    return {
+        "t": to_ms(trade.ts_ns),
+        "price": float(trade.price),
+        "qty": float(trade.quantity),
+        "side": trade.aggressor.value,
+    }
+
+
+def run_book(spec: BookSpec) -> MarketSimulation:
+    from vq_flow import simulate_market
+
+    return simulate_market(
+        spec.instrument,
+        spec.params,
+        duration_s=spec.duration_s,
+        seed=spec.seed,
+        snapshot_interval_ms=spec.snapshot_interval_ms,
+        depth=spec.depth,
+        agent=spec.agent,
+    )
+
+
+def book_payload(spec: BookSpec, simulation: MarketSimulation) -> dict[str, Any]:
+    """Map a market simulation onto the ``kind = "orderbook"`` dashboard schema."""
+    snapshots = simulation.snapshots
+    ofi = vq_micro.order_flow_imbalance(snapshots)
+    trades_by_frame = _bucket_trades(snapshots, simulation.trades)
+    frames = []
+    last: float | None = None
+    for snapshot, frame_ofi, trades in zip(snapshots, ofi, trades_by_frame, strict=True):
+        frame = frame_dict(snapshot, trades, frame_ofi, last)
+        last = frame["last_price"]
+        frames.append(frame)
+    summary = vq_micro.microstructure_summary(snapshots, simulation.trades)
+    metrics = [_metric(key, label, summary.get(key), fmt) for key, label, fmt in _BOOK_METRICS]
+    agent = None
+    report = simulation.agent_report
+    if report is not None:
+        agent = {
+            "name": report.name,
+            "t": [to_ms(t) for t in report.ts_ns],
+            "inventory": [float(v) for v in report.inventory],
+            "pnl": [float(v) for v in report.pnl],
+            "bid": [_price(v) for v in report.bid],
+            "ask": [_price(v) for v in report.ask],
+            "fills": [
+                {
+                    "t": to_ms(fill.ts_ns),
+                    "price": float(fill.price),
+                    "qty": float(fill.quantity),
+                    "side": fill.side.value,
+                }
+                for fill in report.fills
+            ],
+        }
+        final_pnl = agent["pnl"][-1] if agent["pnl"] else None
+        metrics.append(_metric("agent_pnl", "Maker PnL", final_pnl, "money"))
+        metrics.append(_metric("agent_fills", "Maker fills", len(report.fills), "int"))
+        final_inventory = agent["inventory"][-1] if agent["inventory"] else None
+        metrics.append(_metric("agent_inventory", "Maker inventory", final_inventory, "num"))
+    return {
+        "kind": "orderbook",
+        "title": spec.title,
+        "subtitle": (
+            f"{spec.instrument.symbol} · {spec.duration_s:g}s · seed {spec.seed} · "
+            f"{len(frames)} snapshots @ {spec.snapshot_interval_ms}ms"
+        ),
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "warnings": [SIMULATION_WARNING],
+        "instrument": {
+            "symbol": spec.instrument.symbol,
+            "tick_size": float(spec.instrument.tick_size),
+            "currency": spec.instrument.currency,
+        },
+        "metrics": metrics,
+        "frames": frames,
+        "trades": [trade_dict(trade) for trade in simulation.trades],
+        "agent": agent,
+    }
+
+
+_BOOK_METRICS = (
+    ("trades", "Trades", "int"),
+    ("volume", "Volume", "num"),
+    ("vwap", "VWAP", "num"),
+    ("mean_spread", "Mean spread", "num"),
+    ("mean_spread_bps", "Mean spread", "bps"),
+    ("mean_depth_imbalance", "Depth imbalance (5 lvl)", "ratio"),
+    ("realized_volatility", "Realized vol (session)", "pct"),
+    ("trade_sign_autocorrelation_lag1", "Trade-sign autocorr", "ratio"),
+    ("kyle_lambda", "Kyle λ", "num"),
+    ("kyle_r2", "Kyle R²", "ratio"),
+)
+
+
+def _bucket_trades(snapshots: Sequence[BookSnapshot], trades: Sequence[Trade]) -> list[list[Trade]]:
+    """Assign each trade to the first snapshot at or after it."""
+    buckets: list[list[Trade]] = [[] for _ in snapshots]
+    index = 0
+    for trade in trades:
+        while index < len(snapshots) - 1 and snapshots[index].ts_ns < trade.ts_ns:
+            index += 1
+        if snapshots and trade.ts_ns <= snapshots[index].ts_ns:
+            buckets[index].append(trade)
+    return buckets
+
+
+def stream_frames(spec: BookSpec) -> Iterator[dict[str, Any]]:
+    """Frames for live streaming, produced incrementally by the same simulator."""
+    previous: BookSnapshot | None = None
+    last: float | None = None
+    agent = spec.agent
+    for snapshot, trades, state in iter_market(
+        spec.instrument,
+        spec.params,
+        duration_s=spec.duration_s,
+        seed=spec.seed,
+        snapshot_interval_ms=spec.snapshot_interval_ms,
+        depth=spec.depth,
+        agent=agent,
+    ):
+        ofi = 0.0 if previous is None else vq_micro.order_flow_imbalance([previous, snapshot])[1]
+        frame = frame_dict(snapshot, trades, ofi, last)
+        last = frame["last_price"]
+        frame["trades"] = [trade_dict(trade) for trade in trades]
+        frame["agent"] = _agent_state(state)
+        previous = snapshot
+        yield frame
+
+
+def _agent_state(state: Any) -> dict[str, Any] | None:
+    if state is None:
+        return None
+    return {
+        "inventory": float(state.inventory),
+        "pnl": float(state.pnl),
+        "bid": _price(state.bid),
+        "ask": _price(state.ask),
+    }
+
+
+# --------------------------------------------------------------------------- RL baselines
+
+
+def evaluate_market_making(
+    *, episodes: int = 5, seed: int = 0, episode_s: float = 60.0
+) -> dict[str, dict[str, float]]:
+    """Score reference quoting policies on the market-making environment.
+
+    These baselines anchor any learned policy: a trained agent is only interesting if it
+    beats the inventory-aware heuristic on the same seeds.
+    """
+    from vq_mm_env import MarketMakingEnv, run_policy
+
+    _int(episodes, "episodes", 1, 100)
+    env = MarketMakingEnv(
+        Instrument("SIM-PERP", AssetClass.PERPETUAL),
+        FlowParams(),
+        episode_s=_number(episode_s, "episode_s", 1.0, 3_600.0),
+        seed=_int(seed, "seed", 0, 2**32 - 1),
+    )
+    table = env.action_table
+    widest = max(bid for bid, _ in table if bid is not None)
+
+    def fixed(bid: int, ask: int):
+        index = table.index((bid, ask))
+        return lambda observation: index
+
+    def inventory_skew(observation: Sequence[float]) -> int:
+        """Quote tight on the side that reduces inventory, wide on the side that adds."""
+        shift = round(observation[0] * (widest - 1))
+        bid = min(widest, max(1, 1 + shift))
+        ask = min(widest, max(1, 1 - shift))
+        return table.index((bid, ask))
+
+    policies = {
+        "tight_symmetric": fixed(1, 1),
+        "wide_symmetric": fixed(widest - 1, widest - 1),
+        "inventory_skew": inventory_skew,
+    }
+    return {name: run_policy(env, policy, episodes, seed) for name, policy in policies.items()}
+
+
+# --------------------------------------------------------------------------- demo suite
+
+
+DEMO_BACKTESTS: dict[str, dict[str, Any]] = {
+    "momentum": {
+        "title": "Cross-sectional momentum · synthetic equities",
+        "data": {
+            "synthetic": {
+                "symbols": [f"EQ{i:02d}" for i in range(1, 13)],
+                "periods": 1260,
+                "seed": 7,
+                "start": "2019-01-02T00:00:00Z",
+            }
+        },
+        "strategy": {
+            "name": "xs_momentum",
+            "params": {"lookback": 126, "skip": 21, "top": 3, "rebalance_every": 21},
+        },
+        "account": {"initial_cash": "1000000"},
+        "costs": {"commission_bps": "3", "sell_tax_bps": "10"},
+        "slippage": {"model": "sqrt_impact", "coefficient": "0.1"},
+        "execution": {"max_participation": "0.05"},
+        "analysis": {"factor": {"type": "momentum", "lookback": 126, "skip": 21, "horizon": 21}},
+        "sweep": {
+            "x": {"param": "lookback", "values": [42, 63, 126, 189, 252]},
+            "y": {"param": "top", "values": [2, 3, 4, 6]},
+            "metric": "sharpe",
+        },
+    },
+    "trend": {
+        "title": "SMA crossover trend · synthetic equities",
+        "data": {
+            "synthetic": {"symbols": ["IDX", "TECH", "BANK", "ENERGY"], "periods": 1260, "seed": 11}
+        },
+        "strategy": {"name": "sma_crossover", "params": {"fast": 20, "slow": 100}},
+        "costs": {"commission_bps": "5"},
+        "slippage": {"model": "fixed_bps", "bps": "2"},
+        "benchmark": "IDX",
+        "sweep": {
+            "x": {"param": "fast", "values": [5, 10, 20, 40]},
+            "y": {"param": "slow", "values": [60, 100, 150, 200]},
+            "metric": "sharpe",
+        },
+    },
+}
+
+DEMO_BOOK: dict[str, Any] = {
+    "title": "Synthetic perpetual · Hawkes order flow + Avellaneda–Stoikov maker",
+    "instrument": {"symbol": "SIM-PERP", "asset_class": "perpetual", "tick_size": "0.01"},
+    "duration_s": 180,
+    "seed": 42,
+    "snapshot_interval_ms": 100,
+    "depth": 25,
+    "agent": {"type": "avellaneda_stoikov"},
+}
+
+
+def run_demo(out_dir: Path) -> list[dict[str, str]]:
+    """Write the demo dashboards and an index page; return the index entries."""
+    import vq_viz
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for slug, config in DEMO_BACKTESTS.items():
+        run = run_backtest_config(config)
+        path = vq_viz.write_dashboard(run.payload, out_dir / f"backtest-{slug}.html")
+        entries.append(
+            {
+                "title": run.payload["title"],
+                "href": path.name,
+                "kind": "backtest",
+                "description": run.payload["subtitle"],
+            }
+        )
+    spec = book_spec(DEMO_BOOK)
+    payload = book_payload(spec, run_book(spec))
+    path = vq_viz.write_dashboard(payload, out_dir / "orderbook.html")
+    entries.append(
+        {
+            "title": payload["title"],
+            "href": path.name,
+            "kind": "orderbook",
+            "description": payload["subtitle"],
+        }
+    )
+    (out_dir / "index.html").write_text(
+        vq_viz.render_index(entries, title="VietQuant Lab"), encoding="utf-8"
+    )
+    return entries

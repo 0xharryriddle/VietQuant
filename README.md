@@ -20,6 +20,31 @@ Source nằm trực tiếp trong `src/`: `vq_core` định nghĩa identity/capab
 
 Các lệnh xuất JSON mã hóa ký tự ngoài ASCII bằng escape chuẩn JSON; sau khi parse, tiếng Việt và Unicode hợp lệ giữ nguyên giá trị. JSON chứa surrogate đơn lẻ bị từ chối trước xử lý. Trường hợp stdout bị đóng hoặc lỗi I/O khác không thuộc kiểm chứng Unicode này.
 
+## VietQuant Lab: backtest đa tài sản, order book và dashboard
+
+Lớp Lab ([kiến trúc](docs/ARCHITECTURE_LAB.md)) bổ sung xương sống của một quant desk, chỉ dùng stdlib và chạy offline:
+
+- **Backtest event-driven đa tài sản** (`vq_engine`, `vq_strategy`, `vq_portfolio`, `vq_execution`). Lệnh đặt sau close bar *t* chỉ khớp ở open bar *t+1*. Hỗ trợ limit order, participation cap, commission/thuế bán, slippage cố định hoặc square-root impact, leverage/short. Có 5 strategy tham chiếu và API `Strategy`/`Context` để tự viết strategy.
+- **Analytics** (`vq_analytics`): Sharpe/Sortino/Calmar, drawdown, VaR/CVaR, beta/alpha, Probabilistic và Deflated Sharpe (Bailey–López de Prado), bootstrap CI, IC/quantile cho factor, round-trip.
+- **Limit order book L3 và mô phỏng order flow** (`vq_book`, `vq_flow`, `vq_micro`): matching price-time priority, flow Poisson/Hawkes kiểu Cont–Stoikov–Talreja, market maker Avellaneda–Stoikov, OFI, microprice, Kyle λ. Có môi trường RL market-making (`vq_mm_env`) với wrapper Gymnasium tùy chọn.
+- **Dashboard tự chứa** (`vq_viz`): candlestick, equity/drawdown, heatmap lợi nhuận tháng, tương quan, sweep tham số, liquidity heatmap kiểu Bookmap, **order book 3D WebGL**, DOM ladder, depth chart, playback và live streaming qua SSE trên `127.0.0.1`.
+
+```bash
+uv run vietquant lab demo --out /tmp/vq-lab --open              # 2 backtest + 1 order book dashboard
+uv run vietquant lab backtest examples/lab/backtest_momentum.json --html /tmp/momentum.html
+uv run vietquant lab backtest examples/lab/backtest_csv.json      # dữ liệu OHLCV từ CSV
+uv run vietquant lab book examples/lab/orderbook.json --html /tmp/book.html
+uv run vietquant lab live --open                                  # order book live tại http://127.0.0.1:8765/
+uv run vietquant lab strategies                                   # danh mục strategy và tham số
+uv run vietquant lab synth --symbols AAA,BBB --periods 504 --out /tmp/bars.csv
+```
+
+![Backtest dashboard](docs/assets/lab-backtest.webp)
+![Order book dashboard: 3D surface, DOM ladder, liquidity heatmap](docs/assets/lab-orderbook.webp)
+![Live order book qua SSE](docs/assets/lab-live.webp)
+
+Mọi dữ liệu mẫu là **synthetic**. Kết quả là mô phỏng: không chứng minh hiệu quả giao dịch, quy tắc sàn hay chất lượng khớp lệnh, và không có live execution. Chi phí trong ví dụ CSV chỉ là giả định minh họa. JSON tool cục bộ có thêm `lab_backtest` (chỉ nhận dữ liệu synthetic) và `lab_orderbook` (tối đa 600 giây mô phỏng).
+
 ## Truy vấn revision từ CSV local
 
 Chạy ví dụ hoàn toàn tổng hợp đi kèm repo:

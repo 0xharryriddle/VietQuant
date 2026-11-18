@@ -1,6 +1,6 @@
 # Trạng thái dự án
 
-> **Cập nhật: 2026-11-18.** Các lát cắt M00–M10 đang tiến hành; source nằm trực tiếp trong `src/`. Có research decision-time, local snapshot, backtest giả định, stream/episode, Gymnasium tùy chọn và JSON tool thử nghiệm. Không milestone nào hoàn tất; chưa có provider/feed thực, paper/live execution hay AI provider. Review độc lập phát hiện lỗi I/O và diagnostics trên bytes trước sửa; remediation đã kiểm local, chưa được re-review độc lập.
+> **Cập nhật: 2026-11-18.** Các lát cắt M00–M10 đang tiến hành; source nằm trực tiếp trong `src/`. Có research decision-time, local snapshot, backtest giả định, stream/episode, Gymnasium tùy chọn và JSON tool thử nghiệm. Tranche **Lab** bổ sung engine backtest đa tài sản, analytics, limit order book/order-flow, môi trường RL market-making và dashboard (chart, order book 3D, live SSE); xem [ARCHITECTURE_LAB](ARCHITECTURE_LAB.md). Không milestone nào hoàn tất; chưa có provider/feed thực, paper/live execution hay AI provider. Bản sửa sau review chưa được re-review độc lập.
 
 ## Tóm tắt
 
@@ -12,8 +12,8 @@
 | Research | Đang mở rộng phạm vi; nghiên cứu cũ từng phần | [Agenda đa market](research/2026-11-16-multi-market-research-agenda.md); [case cổ phiếu Việt Nam](research/2026-11-16-vietquant-research-kit-build.md), không phải khảo sát bão hòa. |
 | Kiến trúc, schema, stack | Core/schema chưa duyệt; Python/uv tạm dùng | Identity và observation chỉ là contract thử nghiệm hẹp, chưa có schema/provenance đầy đủ hay API ổn định. |
 | AI | JSON tool và session local thử nghiệm | Host chọn allowlist/budget cho đường session; chưa có AI client/provider, authentication, approval, egress policy hay evaluation; không phải MCP/sandbox. |
-| Simulation/RL | Backtest, episode và tabular-Q thử nghiệm | Fill/quote giả định; Gymnasium 1.3 tùy chọn; chưa có matching, paper, nguồn thực hay chứng minh hiệu quả policy. |
-| Build/test | Gate local pass trên bản sửa | `VIETQUANT_VERIFY_RL=1 ./verify.sh` thu thập **488**, pass **488**, không skip; wheel/sdist build và clean-wheel smoke pass. M01 chưa hoàn tất; remote CI tạm dừng. |
+| Simulation/RL | Engine bar đa tài sản, LOB/order-flow, RL market-making, tabular-Q thử nghiệm | Dữ liệu synthetic hoặc do caller cung cấp; Gymnasium 1.3 tùy chọn; chưa có paper, feed thực, margin model hay chứng minh hiệu quả policy. |
+| Build/test | Gate local pass | `VIETQUANT_VERIFY_RL=1 ./verify.sh` thu thập **700**, pass **700**, không skip; wheel/sdist và clean-wheel smoke (cả Lab) pass. M01 chưa hoàn tất; remote CI tạm dừng. |
 | Chương trình milestone | Owner yêu cầu triển khai tiếp toàn bộ phase | [M00–M12](MILESTONE_PROGRAM.md); các lát cắt M02–M10 chưa hoàn tất prerequisite/gate, M11–M12 chưa triển khai. |
 
 ## Bằng chứng của vòng nghiên cứu
@@ -135,6 +135,29 @@
 - **Gate session serialization lịch sử:** `env -u PYTEST_ADDOPTS -u PYTHONOPTIMIZE RUNNER_TEMP=/home/harry-riddle/.hermes/cache/scratch/vq-session-serialization.bWIbv7BG UV_OFFLINE=1 VIETQUANT_VERIFY_RL=1 PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./verify.sh` exit **0**, thu thập **476**, **476 passed in 81.38s**, không skip; wheel/sdist **30/71**, clean-wheel và RL smoke khi đó pass. Sdist cài riêng offline từ cache kiểm session và framing console/module. Log `/home/harry-riddle/.hermes/cache/scratch/vq-session-serialization.bWIbv7BG/verify.log`; source/runner đã đổi sau gate.
 - **Gate stdout hiện tại:** `env -u PYTEST_ADDOPTS -u PYTHONOPTIMIZE RUNNER_TEMP=/home/harry-riddle/.hermes/cache/scratch/vq-session-stdout-final.1AocCp6n UV_OFFLINE=1 VIETQUANT_VERIFY_RL=1 PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./verify.sh` exit **0**, thu thập **488**, **488 passed in 81.43s**, không skip; Ruff, wheel/sdist **30/71**, clean-wheel và RL smoke pass. Gate đầu bị lỗi do biến smoke bị ghi đè: **484 pass/4 fail**, đã sửa và chạy lại; mutant đầu bị format chặn trước smoke, mutant thứ hai được smoke bắt. Log cuối `/home/harry-riddle/.hermes/cache/scratch/vq-session-stdout-final.1AocCp6n/verify.log`; remote CI tạm dừng.
 - **Kiểm tra trước commit đầu:** `env -u PYTEST_ADDOPTS -u PYTHONOPTIMIZE RUNNER_TEMP=/home/harry-riddle/.hermes/cache/scratch/vietquant-first-push.ah15ypsy UV_OFFLINE=1 VIETQUANT_VERIFY_RL=1 PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./verify.sh` exit **0**, **488 collected/488 passed in 280.69s**, không skip; wheel/sdist **30/71**, clean-wheel và RL smoke pass. Log `/home/harry-riddle/.hermes/cache/scratch/vietquant-first-push.ah15ypsy/verify.log`. Kết quả local không phải remote CI hay approval; status Git/remote phải đọc trực tiếp.
+- **Gate macOS / bash 3.2 (2026-11-18):** trên macOS 26.5.1 arm64, `/usr/bin/env bash` là bash **3.2.57**; `verify.sh` mở rộng mảng rỗng `rl_extra` dưới `set -u` nên `./verify.sh` mặc định dừng ở dòng 24 (`rl_extra[@]: unbound variable`) và `VIETQUANT_VERIFY_RL=1 ./verify.sh` cho **26 fail / 462 pass** (các test chạy bản sao runner). Đã đổi sang `${rl_extra[@]+"${rl_extra[@]}"}`. Sau sửa: `VIETQUANT_VERIFY_RL=1 ./verify.sh` exit **0**, **488 passed in 82.49s**, không skip, wheel/sdist, clean-wheel và RL smoke pass; `./verify.sh` mặc định exit **0**, **479 passed, 9 skipped** (Gymnasium tùy chọn không cài). CPython 3.11.15, uv 0.11.3, SQLite 3.50.4. Chỉ là kiểm tra local, không phải remote CI hay review độc lập.
+
+### Tranche Lab: backtest đa tài sản, order book, analytics và dashboard (2026-11-18)
+
+Theo chỉ đạo owner ("design như senior quant, có chart và 3D order book"), lớp [VietQuant Lab](ARCHITECTURE_LAB.md) được thêm vào, chỉ dùng stdlib và chạy offline:
+
+- **Domain/engine:** `vq_domain` (Instrument/Bar/Order/Fill, thời gian ns UTC), `vq_bars` (`MarketData`, CSV OHLCV, universe synthetic có factor, regime, jump), `vq_portfolio` (ledger Decimal long/short/flip/multiplier), `vq_execution` (commission bps/per-unit, thuế bán, slippage cố định/square-root, participation), `vq_strategy` (Strategy/Context, 5 strategy tham chiếu), `vq_engine` (lệnh tại close *t* khớp ở open *t+1*; leverage; account ruin dừng run).
+- **Analytics:** `vq_analytics`, gồm Sharpe/Sortino/Calmar, drawdown, VaR/CVaR, beta/alpha, PSR/DSR, bootstrap CI, IC/quantile, round-trip theo multiplier. Sweep tham số báo Deflated Sharpe.
+- **Microstructure:** `vq_book` (LOB L3 price-time, IOC/FOK/post-only/modify), `vq_flow` (Poisson + Hawkes, fair value latent, maker Avellaneda–Stoikov), `vq_micro` (OFI, microprice, Kyle λ), `vq_mm_env` (RL market-making + wrapper Gymnasium).
+- **Ứng dụng:** `vietquant lab backtest|book|demo|live|synth|strategies|mm-eval`; dashboard HTML tự chứa (`vq_viz`, `vq_dashboard.js/.css`): candlestick, equity/drawdown, heatmap tháng, phân phối, tương quan, sweep, factor IC, liquidity heatmap, order book 3D WebGL, DOM ladder, depth chart, playback; live SSE chỉ bind `127.0.0.1` và kiểm `Host`. JSON tool có thêm `lab_backtest` (chỉ synthetic) và `lab_orderbook` (≤ 600 s).
+- **Kiểm chứng giao diện:** demo được mở trong Chromium headless: cả backtest, order book, index và live page (stream thật từ `vietquant lab live`) đều không có console error. Ảnh chụp lưu tại `docs/assets/`. Chưa thử tương tác ROTATE/RESET, log toggle, sort bảng hay click-to-locate.
+- **Review độc lập (reviewer agent, read-only) trên bytes trước sửa:** tái hiện 7 lỗi; cả 7 đã sửa và có regression test:
+  - factor panel đọc giá tương lai khi `skip ≥ lookback`;
+  - engine crash khi `on_fill` hủy lệnh khác;
+  - action RL có hiệu lực trễ một bước;
+  - thống kê trade bỏ qua multiplier;
+  - run có equity ≤ 0 không tóm tắt được;
+  - `render_index` cho qua href `java\tscript:`;
+  - `LiveServer` nhận `::1` nhưng không bind được.
+
+  Chưa có re-review độc lập trên bytes đã sửa.
+- **Giới hạn:** mọi dữ liệu là synthetic hoặc do caller cung cấp. Chi phí ví dụ chỉ minh họa. Không có feed thật, paper hay live execution, cũng không có margin/liquidation model. Momentum demo trên GBM synthetic có Sharpe ~0 và DSR không có ý nghĩa thống kê; đây là kết quả đúng kỳ vọng, không phải alpha.
+- **Gate:** `env -u PYTEST_ADDOPTS -u PYTHONOPTIMIZE VIETQUANT_VERIFY_RL=1 ./verify.sh` trả exit **0**, **700 passed in 98.27s**, không skip. Ruff pass. Archive allowlist: wheel **47**, sdist **104**. Clean-wheel smoke có thêm bước `tools/lab_wheel_smoke.py`: demo dashboard offline, CSV backtest, refusal, tool và live SSE. `./verify.sh` mặc định trả exit **0**, **690 passed, 10 skipped** (thiếu extra `rl`). Môi trường: macOS 26.5.1 arm64, CPython 3.11.15, uv 0.11.3, bash 3.2.57; SHA-256 runner `9b0b7ab3…`. Chỉ là kiểm tra local, không phải remote CI.
 
 ### Review temporal/backtest và RL
 
