@@ -22,7 +22,7 @@ from vietquant import (
 
 MODULE = (
     Path(__file__).resolve().parents[1]
-    / "examples/declared_temporal_adapter/src/vq_example_adapters.py"
+    / "examples/declared_temporal_adapter/src/vietquant_example_adapters.py"
 )
 
 
@@ -149,5 +149,5 @@ def test_future_revision_changes_later_research_not_earlier_decision(
 
 
 def test_import_does_not_run_example_or_register_itself(adapter, capsys) -> None:
-    assert "vq_example_adapters" not in sys.modules
+    assert "vietquant_example_adapters" not in sys.modules
     assert callable(adapter.register_adapter) and capsys.readouterr().out == ""

@@ -1,0 +1,266 @@
+"""``vietquant`` command-line entry point."""
+
+from __future__ import annotations
+
+import json
+import platform
+import re
+import sys
+from importlib.metadata import version
+from typing import Any
+
+from vietquant.cli.common import _MAX_CLI_INPUT_CHARS
+from vietquant.cli.parser import build_parser
+from vietquant.cli.research import run_csv_research, run_manifest
+from vietquant.cli.store import run_store, run_stream_journal
+from vietquant.cli.strategy import run_temporal_strategy
+from vietquant.core.identity import _require_valid_unicode
+from vietquant.core.jsonio import _load_strict_json
+from vietquant.research.decision import _UnsupportedResearchOptions
+from vietquant.sim.episode import replay_policy_tape
+from vietquant.sim.ledger import simulate_scenario
+from vietquant.sim.quote_backtest import (
+    cost_sensitivity,
+    moving_average_backtest,
+    select_backtest,
+    walk_forward_backtest,
+)
+from vietquant.sim.stream import (
+    replay_numeric_stream,
+    replay_numeric_stream_chunk,
+    replay_stream_episode,
+)
+from vietquant.tools.dispatch import _walk_forward_request, invoke_local_tool
+from vietquant.tools.session import (
+    LocalToolSession,
+    _AsciiJsonlWriter,
+    _InputWouldBlock,
+    run_tool_session,
+)
+
+
+def environment_info() -> dict[str, Any]:
+    """Return non-secret runtime details without accessing the network."""
+    return {
+        "package": {"name": "vietquant", "version": version("vietquant")},
+        "python": {
+            "implementation": platform.python_implementation(),
+            "version": platform.python_version(),
+        },
+        "system": {"machine": platform.machine(), "os": platform.system()},
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Inspect runtime or query caller-supplied local observations."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        for value in vars(args).values():
+            if isinstance(value, str):
+                _require_valid_unicode(value, "argument")
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, str):
+                        _require_valid_unicode(item, "argument")
+    except ValueError:
+        print("vietquant: error: argument contains invalid Unicode", file=sys.stderr)
+        return 2
+
+    if args.command in {
+        "backtest-csv",
+        "store-backtest",
+        "select-csv",
+        "store-select",
+        "walk-forward-csv",
+        "store-walk-forward",
+    }:
+        return run_temporal_strategy(args)
+
+    if args.command in {"research-run", "store-research-run"}:
+        return run_manifest(args)
+
+    if args.command == "train-q":
+        try:
+            with args.scenario_file.open("r", encoding="utf-8-sig") as source:
+                text = source.read(_MAX_CLI_INPUT_CHARS + 1)
+            if len(text) > _MAX_CLI_INPUT_CHARS:
+                raise ValueError("request too large")
+            request = _load_strict_json(text)
+            if not isinstance(request, dict):
+                raise ValueError("training request must be an object")
+            required = {"train", "test"}
+            optional = {"episodes", "seed", "epsilon", "alpha", "gamma", "validation"}
+            if not required <= set(request) or set(request) - required - optional:
+                raise ValueError("invalid training request fields")
+            if "validation" in request and not isinstance(request["validation"], dict):
+                raise ValueError("validation must be an object when supplied")
+            options = {key: request[key] for key in optional - {"validation"} if key in request}
+            if args.seeds is None:
+                from vietquant.rl.tabular_q import train_evaluate
+
+                result = train_evaluate(
+                    request["train"],
+                    request["test"],
+                    validation_config=request.get("validation"),
+                    **options,
+                )
+            else:
+                from vietquant.rl.tabular_q import train_evaluate_many
+
+                if "seed" in options and (
+                    type(options["seed"]) is not int or not 0 <= options["seed"] < 2**32
+                ):
+                    raise ValueError("scenario seed must be a valid 32-bit nonnegative integer")
+                seeds = args.seeds.split(",")
+                if any(re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", seed) is None for seed in seeds):
+                    raise ValueError("seeds must be comma-separated canonical integers")
+                options.pop("seed", None)
+                result = train_evaluate_many(
+                    request["train"],
+                    request["test"],
+                    validation_config=request.get("validation"),
+                    seeds=[int(seed) for seed in seeds],
+                    **options,
+                )
+        except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+            print("vietquant: error: invalid or unsupported training request", file=sys.stderr)
+            return 2
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"gymnasium", "numpy"}:
+                raise
+            print("vietquant: error: install the optional rl extra", file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=True, sort_keys=True))
+        return 0
+
+    if args.command in {
+        "stream-journal-init",
+        "stream-journal-append",
+        "stream-journal-show",
+        "stream-journal-get",
+    }:
+        return run_stream_journal(args)
+
+    if args.command in {
+        "store-init",
+        "store-put",
+        "store-put-batch",
+        "store-backfill",
+        "store-show",
+        "store-research",
+    }:
+        return run_store(args)
+
+    if args.command == "tool-session":
+        try:
+            session = LocalToolSession(
+                args.allow,
+                max_attempts=args.max_attempts,
+                max_request_chars=args.max_request_chars,
+                max_response_chars=args.max_response_chars,
+            )
+        except (ValueError, TypeError):
+            print("vietquant: error: invalid tool-session policy", file=sys.stderr)
+            return 2
+        try:
+            return run_tool_session(session, sys.stdin.buffer, _AsciiJsonlWriter(sys.stdout.buffer))
+        except _InputWouldBlock:
+            print("vietquant: error: tool-session input would block", file=sys.stderr)
+            return 2
+
+    if args.command == "tool":
+        try:
+            text = sys.stdin.read(_MAX_CLI_INPUT_CHARS + 1)
+            if len(text) > _MAX_CLI_INPUT_CHARS:
+                raise ValueError("request too large")
+            request = _load_strict_json(text)
+            result = invoke_local_tool(request)
+        except _UnsupportedResearchOptions:
+            print(json.dumps({"ok": False, "error": {"code": "unsupported_research_options"}}))
+            return 2
+        except (ValueError, TypeError, RecursionError, UnicodeError):
+            print(json.dumps({"ok": False, "error": {"code": "invalid_or_unsupported_request"}}))
+            return 2
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=True, sort_keys=True))
+        return 0
+
+    if args.command in {
+        "backtest",
+        "select-backtest",
+        "walk-forward",
+        "sensitivity",
+        "simulate",
+        "stream-replay",
+        "stream-chunk",
+        "stream-episode",
+        "episode",
+        "folds",
+    }:
+        try:
+            with args.scenario_file.open("r", encoding="utf-8-sig") as source:
+                text = source.read(_MAX_CLI_INPUT_CHARS + 1)
+            if len(text) > _MAX_CLI_INPUT_CHARS:
+                raise ValueError("scenario exceeds the local character limit")
+            scenario = _load_strict_json(text)
+            handlers = {
+                "backtest": moving_average_backtest,
+                "select-backtest": select_backtest,
+                "walk-forward": walk_forward_backtest,
+                "simulate": simulate_scenario,
+                "stream-replay": replay_numeric_stream,
+                "stream-chunk": replay_numeric_stream_chunk,
+                "stream-episode": replay_stream_episode,
+                "episode": replay_policy_tape,
+                "folds": _walk_forward_request,
+            }
+            if args.command == "sensitivity":
+                costs = []
+                for item in args.cost:
+                    fee, separator, slippage = item.partition(":")
+                    if not separator or ":" in slippage:
+                        raise ValueError("cost must be FEE:SLIPPAGE")
+                    costs.append({"fee": fee, "slippage": slippage})
+                report = cost_sensitivity({"scenario": scenario, "costs": costs})
+            else:
+                report = handlers[args.command](scenario)
+        except OSError:
+            print("vietquant: error: unable to read local scenario", file=sys.stderr)
+            return 2
+        except UnicodeError:
+            print("vietquant: error: scenario is not valid UTF-8", file=sys.stderr)
+            return 2
+        except json.JSONDecodeError:
+            print("vietquant: error: invalid JSON scenario", file=sys.stderr)
+            return 2
+        except (ValueError, RecursionError):
+            print("vietquant: error: invalid or unsupported scenario", file=sys.stderr)
+            return 2
+        print(json.dumps(report, ensure_ascii=True, sort_keys=True))
+        return 0
+
+    if args.command == "lab":
+        from vietquant.cli.lab import run_lab
+
+        return run_lab(args)
+
+    if args.command in {"app", "plugins"}:
+        from vietquant.cli.kit import run_kit
+
+        return run_kit(args)
+
+    if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
+        return run_csv_research(args)
+
+    info = environment_info()
+    if args.json:
+        print(json.dumps(info, sort_keys=True))
+    else:
+        print(f"VietQuant {info['package']['version']}")
+        print(f"Python {info['python']['version']} ({info['python']['implementation']})")
+        print(f"System {info['system']['os']} / {info['system']['machine']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

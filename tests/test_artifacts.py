@@ -1,4 +1,9 @@
-"""Check the real archive admission path with deliberately malformed archives."""
+"""Check the real archive admission path with deliberately malformed archives.
+
+The expected file lists below are written out in full (an oracle independent of
+``tools/check_artifacts.py``), so adding a module or data file to the package means
+updating both lists on purpose.
+"""
 
 from __future__ import annotations
 
@@ -11,148 +16,196 @@ from types import ModuleType
 
 import pytest
 
+SDIST_ROOT = "vietquant-0.0.0.dev0"
+INFO = "vietquant-0.0.0.dev0.dist-info"
 
-@pytest.fixture
-def checker() -> ModuleType:
-    script = Path(__file__).resolve().parents[1] / "tools" / "check_artifacts.py"
-    spec = importlib.util.spec_from_file_location("vietquant_artifact_checker", script)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("Cannot load artifact checker")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_wheel_rejects_unexpected_file(tmp_path: Path, checker: ModuleType) -> None:
-    wheel = tmp_path / "bad.whl"
-    with zipfile.ZipFile(wheel, "w") as archive:
-        for name in (
-            "vietquant.py",
-            "vietquant-0.0.0.dist-info/METADATA",
-            "vietquant-0.0.0.dist-info/WHEEL",
-            "vietquant-0.0.0.dist-info/entry_points.txt",
-            "vietquant-0.0.0.dist-info/RECORD",
-            "private/credentials.txt",
-        ):
-            archive.writestr(name, "fixture")
-    with pytest.raises(ValueError, match="Unexpected wheel files"):
-        checker.validate_wheel(wheel)
-
-
-def test_sdist_rejects_symlink(tmp_path: Path, checker: ModuleType) -> None:
-    sdist = tmp_path / "bad.tar.gz"
-    with tarfile.open(sdist, "w:gz") as archive:
-        item = tarfile.TarInfo("vietquant-0.0.0/README.md")
-        item.type = tarfile.SYMTYPE
-        item.linkname = "/sensitive"
-        archive.addfile(item)
-    with pytest.raises(ValueError, match="non-regular"):
-        checker.validate_sdist(sdist)
-
-
-def test_sdist_rejects_path_traversal(tmp_path: Path, checker: ModuleType) -> None:
-    sdist = tmp_path / "bad.tar.gz"
-    with tarfile.open(sdist, "w:gz") as archive:
-        item = tarfile.TarInfo("vietquant-0.0.0/../../outside")
-        data = b"fixture"
-        item.size = len(data)
-        archive.addfile(item, io.BytesIO(data))
-    with pytest.raises(ValueError, match="Unsafe archive path"):
-        checker.validate_sdist(sdist)
-
-
+WHEEL_FILES = (
+    "vietquant-0.0.0.dev0.dist-info/METADATA",
+    "vietquant-0.0.0.dev0.dist-info/RECORD",
+    "vietquant-0.0.0.dev0.dist-info/WHEEL",
+    "vietquant-0.0.0.dev0.dist-info/entry_points.txt",
+    "vietquant-0.0.0.dev0.dist-info/licenses/LICENSE",
+    "vietquant-0.0.0.dev0.dist-info/licenses/NOTICE",
+    "vietquant/__init__.py",
+    "vietquant/__main__.py",
+    "vietquant/analytics.py",
+    "vietquant/app/__init__.py",
+    "vietquant/app/server.py",
+    "vietquant/app/static/app.css",
+    "vietquant/app/static/app.js",
+    "vietquant/app/static/index.html",
+    "vietquant/backtest/__init__.py",
+    "vietquant/backtest/engine.py",
+    "vietquant/backtest/execution.py",
+    "vietquant/backtest/portfolio.py",
+    "vietquant/backtest/strategy.py",
+    "vietquant/cli/__init__.py",
+    "vietquant/cli/common.py",
+    "vietquant/cli/kit.py",
+    "vietquant/cli/lab.py",
+    "vietquant/cli/main.py",
+    "vietquant/cli/parser.py",
+    "vietquant/cli/research.py",
+    "vietquant/cli/store.py",
+    "vietquant/cli/strategy.py",
+    "vietquant/core/__init__.py",
+    "vietquant/core/domain.py",
+    "vietquant/core/identity.py",
+    "vietquant/core/jsonio.py",
+    "vietquant/data/__init__.py",
+    "vietquant/data/bars.py",
+    "vietquant/data/quality.py",
+    "vietquant/data/snapshot.py",
+    "vietquant/data/store.py",
+    "vietquant/data/stream_journal.py",
+    "vietquant/data/temporal.py",
+    "vietquant/data/temporal_store.py",
+    "vietquant/lab.py",
+    "vietquant/live.py",
+    "vietquant/market/__init__.py",
+    "vietquant/market/book.py",
+    "vietquant/market/flow.py",
+    "vietquant/market/micro.py",
+    "vietquant/market/profile.py",
+    "vietquant/plugins.py",
+    "vietquant/py.typed",
+    "vietquant/research/__init__.py",
+    "vietquant/research/decision.py",
+    "vietquant/research/manifest.py",
+    "vietquant/rl/__init__.py",
+    "vietquant/rl/gym.py",
+    "vietquant/rl/market_making.py",
+    "vietquant/rl/tabular_q.py",
+    "vietquant/sim/__init__.py",
+    "vietquant/sim/episode.py",
+    "vietquant/sim/ledger.py",
+    "vietquant/sim/quote_backtest.py",
+    "vietquant/sim/stream.py",
+    "vietquant/sim/temporal_backtest.py",
+    "vietquant/tools/__init__.py",
+    "vietquant/tools/dispatch.py",
+    "vietquant/tools/session.py",
+    "vietquant/viz/__init__.py",
+    "vietquant/viz/assets/dashboard.css",
+    "vietquant/viz/assets/dashboard.js",
+    "vietquant/viz/dashboard.py",
+)
 SDIST_FILES = (
     ".gitignore",
-    "README.md",
+    "LICENSE",
+    "NOTICE",
     "PKG-INFO",
-    "pyproject.toml",
-    "examples/synthetic_observations.csv",
-    "examples/synthetic_temporal.csv",
-    "examples/synthetic_temporal_backfill.csv",
-    "examples/synthetic_research_manifest.json",
-    "examples/synthetic_group_research_manifest.json",
-    "examples/synthetic_snapshot_group_request.py",
-    "examples/synthetic_backfill_manifest.json",
-    "examples/synthetic_causal_manifest.json",
-    "examples/synthetic_temporal_prices.csv",
-    "examples/synthetic_quality_policy.json",
-    "examples/synthetic_profile.json",
-    "examples/synthetic_scenario.json",
-    "examples/synthetic_expiry.json",
-    "examples/synthetic_stream.json",
-    "examples/synthetic_stream_episode.json",
-    "examples/synthetic_episode.json",
-    "examples/synthetic_folds.json",
-    "examples/synthetic_backtest.json",
-    "examples/synthetic_selection.json",
-    "examples/synthetic_selection_prices.csv",
-    "examples/synthetic_walk_forward.json",
-    "examples/synthetic_training.json",
+    "README.md",
+    "examples/README.md",
     "examples/custom_temporal_adapter.py",
     "examples/declared_temporal_adapter/pyproject.toml",
-    "examples/declared_temporal_adapter/src/vq_example_adapters.py",
+    "examples/declared_temporal_adapter/src/vietquant_example_adapters.py",
+    "examples/lab/backtest_csv.json",
     "examples/lab/backtest_momentum.json",
     "examples/lab/backtest_trend.json",
-    "examples/lab/backtest_csv.json",
-    "examples/lab/synthetic_bars.csv",
     "examples/lab/orderbook.json",
-    "src/vietquant.py",
-    "src/vq_backtest.py",
-    "src/vq_cli_common.py",
-    "src/vq_cli_parser.py",
-    "src/vq_cli_research.py",
-    "src/vq_cli_store.py",
-    "src/vq_cli_strategy.py",
-    "src/vq_core.py",
-    "src/vq_data.py",
-    "src/vq_episode.py",
-    "src/vq_gymnasium.py",
-    "src/vq_json.py",
-    "src/vq_ledger.py",
-    "src/vq_manifest.py",
-    "src/vq_market.py",
-    "src/vq_quality.py",
-    "src/vq_research.py",
-    "src/vq_simulation.py",
-    "src/vq_snapshot.py",
-    "src/vq_store.py",
-    "src/vq_stream_journal.py",
-    "src/vq_temporal_backtest.py",
-    "src/vq_temporal_store.py",
-    "src/vq_tool.py",
-    "src/vq_tool_session.py",
-    "src/vq_training.py",
-    "src/vq_analytics.py",
-    "src/vq_bars.py",
-    "src/vq_book.py",
-    "src/vq_cli_lab.py",
-    "src/vq_domain.py",
-    "src/vq_engine.py",
-    "src/vq_execution.py",
-    "src/vq_flow.py",
-    "src/vq_lab.py",
-    "src/vq_live.py",
-    "src/vq_micro.py",
-    "src/vq_mm_env.py",
-    "src/vq_portfolio.py",
-    "src/vq_strategy.py",
-    "src/vq_viz.py",
-    "src/vq_dashboard.js",
-    "src/vq_dashboard.css",
-    "tests/test_cli.py",
-    "tests/test_csv_workflow.py",
-    "tests/test_group_strategy_tool.py",
+    "examples/lab/synthetic_bars.csv",
+    "examples/plugin_package/pyproject.toml",
+    "examples/plugin_package/src/vietquant_example_plugins/__init__.py",
+    "examples/plugin_package/src/vietquant_example_plugins/data.py",
+    "examples/plugin_package/src/vietquant_example_plugins/makers.py",
+    "examples/plugin_package/src/vietquant_example_plugins/models.py",
+    "examples/plugin_package/src/vietquant_example_plugins/strategies.py",
+    "examples/synthetic_backfill_manifest.json",
+    "examples/synthetic_backtest.json",
+    "examples/synthetic_causal_manifest.json",
+    "examples/synthetic_episode.json",
+    "examples/synthetic_expiry.json",
+    "examples/synthetic_folds.json",
+    "examples/synthetic_group_research_manifest.json",
+    "examples/synthetic_observations.csv",
+    "examples/synthetic_profile.json",
+    "examples/synthetic_quality_policy.json",
+    "examples/synthetic_research_manifest.json",
+    "examples/synthetic_scenario.json",
+    "examples/synthetic_selection.json",
+    "examples/synthetic_selection_prices.csv",
+    "examples/synthetic_snapshot_group_request.py",
+    "examples/synthetic_stream.json",
+    "examples/synthetic_stream_episode.json",
+    "examples/synthetic_temporal.csv",
+    "examples/synthetic_temporal_backfill.csv",
+    "examples/synthetic_temporal_prices.csv",
+    "examples/synthetic_training.json",
+    "examples/synthetic_walk_forward.json",
+    "pyproject.toml",
+    "src/vietquant/__init__.py",
+    "src/vietquant/__main__.py",
+    "src/vietquant/analytics.py",
+    "src/vietquant/app/__init__.py",
+    "src/vietquant/app/server.py",
+    "src/vietquant/app/static/app.css",
+    "src/vietquant/app/static/app.js",
+    "src/vietquant/app/static/index.html",
+    "src/vietquant/backtest/__init__.py",
+    "src/vietquant/backtest/engine.py",
+    "src/vietquant/backtest/execution.py",
+    "src/vietquant/backtest/portfolio.py",
+    "src/vietquant/backtest/strategy.py",
+    "src/vietquant/cli/__init__.py",
+    "src/vietquant/cli/common.py",
+    "src/vietquant/cli/kit.py",
+    "src/vietquant/cli/lab.py",
+    "src/vietquant/cli/main.py",
+    "src/vietquant/cli/parser.py",
+    "src/vietquant/cli/research.py",
+    "src/vietquant/cli/store.py",
+    "src/vietquant/cli/strategy.py",
+    "src/vietquant/core/__init__.py",
+    "src/vietquant/core/domain.py",
+    "src/vietquant/core/identity.py",
+    "src/vietquant/core/jsonio.py",
+    "src/vietquant/data/__init__.py",
+    "src/vietquant/data/bars.py",
+    "src/vietquant/data/quality.py",
+    "src/vietquant/data/snapshot.py",
+    "src/vietquant/data/store.py",
+    "src/vietquant/data/stream_journal.py",
+    "src/vietquant/data/temporal.py",
+    "src/vietquant/data/temporal_store.py",
+    "src/vietquant/lab.py",
+    "src/vietquant/live.py",
+    "src/vietquant/market/__init__.py",
+    "src/vietquant/market/book.py",
+    "src/vietquant/market/flow.py",
+    "src/vietquant/market/micro.py",
+    "src/vietquant/market/profile.py",
+    "src/vietquant/plugins.py",
+    "src/vietquant/py.typed",
+    "src/vietquant/research/__init__.py",
+    "src/vietquant/research/decision.py",
+    "src/vietquant/research/manifest.py",
+    "src/vietquant/rl/__init__.py",
+    "src/vietquant/rl/gym.py",
+    "src/vietquant/rl/market_making.py",
+    "src/vietquant/rl/tabular_q.py",
+    "src/vietquant/sim/__init__.py",
+    "src/vietquant/sim/episode.py",
+    "src/vietquant/sim/ledger.py",
+    "src/vietquant/sim/quote_backtest.py",
+    "src/vietquant/sim/stream.py",
+    "src/vietquant/sim/temporal_backtest.py",
+    "src/vietquant/tools/__init__.py",
+    "src/vietquant/tools/dispatch.py",
+    "src/vietquant/tools/session.py",
+    "src/vietquant/viz/__init__.py",
+    "src/vietquant/viz/assets/dashboard.css",
+    "src/vietquant/viz/assets/dashboard.js",
+    "src/vietquant/viz/dashboard.py",
+    "tests/test_app.py",
     "tests/test_artifacts.py",
     "tests/test_capabilities.py",
+    "tests/test_cli.py",
+    "tests/test_csv_workflow.py",
     "tests/test_external_adapter.py",
-    "tests/test_identity.py",
-    "tests/test_point_in_time.py",
-    "tests/test_source_layout.py",
-    "tests/test_stream_checkpoint.py",
-    "tests/test_stream_journal.py",
-    "tests/test_tool_session.py",
-    "tests/test_research_simulation.py",
+    "tests/test_group_strategy_tool.py",
     "tests/test_gymnasium_optional.py",
+    "tests/test_identity.py",
     "tests/test_lab_analytics.py",
     "tests/test_lab_bars.py",
     "tests/test_lab_book.py",
@@ -163,59 +216,50 @@ SDIST_FILES = (
     "tests/test_lab_mm_env.py",
     "tests/test_lab_portfolio.py",
     "tests/test_lab_viz.py",
+    "tests/test_plugins.py",
+    "tests/test_point_in_time.py",
+    "tests/test_research_simulation.py",
+    "tests/test_source_layout.py",
+    "tests/test_stream_checkpoint.py",
+    "tests/test_stream_journal.py",
+    "tests/test_tool_session.py",
     "tools/check_artifacts.py",
-    "tools/lab_wheel_smoke.py",
     "tools/pytest_execution_guard.py",
+    "tools/smoke/asof.py",
+    "tools/smoke/causal_research.py",
+    "tools/smoke/examples_cli.py",
+    "tools/smoke/external_adapter.py",
+    "tools/smoke/install_metadata.py",
+    "tools/smoke/lab.py",
+    "tools/smoke/local_tool.py",
+    "tools/smoke/package_data.py",
+    "tools/smoke/plugins.py",
+    "tools/smoke/quality_policy.py",
+    "tools/smoke/research_manifest.py",
+    "tools/smoke/rl.py",
+    "tools/smoke/simulate.py",
+    "tools/smoke/snapshot_group_strategy.py",
+    "tools/smoke/snapshot_store.py",
+    "tools/smoke/stream.py",
+    "tools/smoke/temporal_backtest.py",
+    "tools/smoke/tool_session.py",
+    "tools/smoke/wheel_api.py",
 )
-WHEEL_FILES = (
-    "vietquant.py",
-    "vq_backtest.py",
-    "vq_cli_common.py",
-    "vq_cli_parser.py",
-    "vq_cli_research.py",
-    "vq_cli_store.py",
-    "vq_cli_strategy.py",
-    "vq_core.py",
-    "vq_data.py",
-    "vq_episode.py",
-    "vq_gymnasium.py",
-    "vq_json.py",
-    "vq_ledger.py",
-    "vq_manifest.py",
-    "vq_market.py",
-    "vq_quality.py",
-    "vq_research.py",
-    "vq_simulation.py",
-    "vq_snapshot.py",
-    "vq_store.py",
-    "vq_stream_journal.py",
-    "vq_temporal_backtest.py",
-    "vq_temporal_store.py",
-    "vq_tool.py",
-    "vq_tool_session.py",
-    "vq_training.py",
-    "vq_analytics.py",
-    "vq_bars.py",
-    "vq_book.py",
-    "vq_cli_lab.py",
-    "vq_domain.py",
-    "vq_engine.py",
-    "vq_execution.py",
-    "vq_flow.py",
-    "vq_lab.py",
-    "vq_live.py",
-    "vq_micro.py",
-    "vq_mm_env.py",
-    "vq_portfolio.py",
-    "vq_strategy.py",
-    "vq_viz.py",
-    "vq_dashboard.js",
-    "vq_dashboard.css",
-    "vietquant-0.0.0.dist-info/METADATA",
-    "vietquant-0.0.0.dist-info/WHEEL",
-    "vietquant-0.0.0.dist-info/entry_points.txt",
-    "vietquant-0.0.0.dist-info/RECORD",
-)
+
+
+PACKAGE_WHEEL_FILES = tuple(name for name in WHEEL_FILES if name.startswith("vietquant/"))
+PACKAGE_SDIST_FILES = tuple(name for name in SDIST_FILES if name.startswith("src/vietquant/"))
+
+
+@pytest.fixture
+def checker() -> ModuleType:
+    script = Path(__file__).resolve().parents[1] / "tools" / "check_artifacts.py"
+    spec = importlib.util.spec_from_file_location("vietquant_artifact_checker", script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Cannot load artifact checker")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def write_synthetic_archive(path: Path, names: list[str]) -> None:
@@ -233,6 +277,51 @@ def write_synthetic_archive(path: Path, names: list[str]) -> None:
                 archive.addfile(item, io.BytesIO(data))
 
 
+def sdist_names(*, without: str | None = None) -> list[str]:
+    return [f"{SDIST_ROOT}/{name}" for name in SDIST_FILES if name != without]
+
+
+def test_wheel_rejects_unexpected_file(tmp_path: Path, checker: ModuleType) -> None:
+    wheel = tmp_path / "bad.whl"
+    write_synthetic_archive(wheel, [*WHEEL_FILES, "private/credentials.txt"])
+    with pytest.raises(ValueError, match="Unexpected wheel files"):
+        checker.validate_wheel(wheel)
+
+
+@pytest.mark.parametrize(
+    "stray", ["vietquant.py", "vq_core.py", "setup.py", "vietquant_x/__init__.py"]
+)
+def test_wheel_rejects_any_top_level_module_besides_the_package(
+    tmp_path: Path, checker: ModuleType, stray: str
+) -> None:
+    wheel = tmp_path / "stray.whl"
+    write_synthetic_archive(wheel, [*WHEEL_FILES, stray])
+    with pytest.raises(ValueError, match="Unexpected wheel files"):
+        checker.validate_wheel(wheel)
+
+
+def test_sdist_rejects_symlink(tmp_path: Path, checker: ModuleType) -> None:
+    sdist = tmp_path / "bad.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        item = tarfile.TarInfo(f"{SDIST_ROOT}/README.md")
+        item.type = tarfile.SYMTYPE
+        item.linkname = "/sensitive"
+        archive.addfile(item)
+    with pytest.raises(ValueError, match="non-regular"):
+        checker.validate_sdist(sdist)
+
+
+def test_sdist_rejects_path_traversal(tmp_path: Path, checker: ModuleType) -> None:
+    sdist = tmp_path / "bad.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        item = tarfile.TarInfo(f"{SDIST_ROOT}/../../outside")
+        data = b"fixture"
+        item.size = len(data)
+        archive.addfile(item, io.BytesIO(data))
+    with pytest.raises(ValueError, match="Unsafe archive path"):
+        checker.validate_sdist(sdist)
+
+
 @pytest.mark.parametrize("kind", ["wheel", "sdist"])
 def test_canonical_complete_archive_is_accepted(
     tmp_path: Path, checker: ModuleType, kind: str
@@ -243,72 +332,99 @@ def test_canonical_complete_archive_is_accepted(
         validate = checker.validate_wheel
     else:
         path = tmp_path / "valid.tar.gz"
-        names = [f"vietquant-0.0.0/{name}" for name in SDIST_FILES]
+        names = sdist_names()
         validate = checker.validate_sdist
     write_synthetic_archive(path, names)
     assert validate(path) == len(names)
+
+
+def test_package_data_is_part_of_the_wheel_allowlist() -> None:
+    for name in (
+        "vietquant/py.typed",
+        "vietquant/viz/assets/dashboard.js",
+        "vietquant/viz/assets/dashboard.css",
+        "vietquant/app/static/index.html",
+        "vietquant/app/static/app.js",
+        "vietquant/app/static/app.css",
+        f"{INFO}/licenses/LICENSE",
+        f"{INFO}/licenses/NOTICE",
+    ):
+        assert name in WHEEL_FILES
 
 
 @pytest.mark.parametrize(
     "missing",
     [
         "examples/declared_temporal_adapter/pyproject.toml",
-        "examples/declared_temporal_adapter/src/vq_example_adapters.py",
+        "examples/declared_temporal_adapter/src/vietquant_example_adapters.py",
+        "examples/plugin_package/pyproject.toml",
+        "examples/plugin_package/src/vietquant_example_plugins/strategies.py",
         "tests/test_external_adapter.py",
+        "tests/test_plugins.py",
+        "tools/smoke/plugins.py",
+        "tools/smoke/lab.py",
+        "LICENSE",
+        "NOTICE",
+        "PKG-INFO",
     ],
 )
-def test_sdist_refuses_missing_external_adapter_example_file(
+def test_sdist_refuses_missing_shipped_file(
     tmp_path: Path, checker: ModuleType, missing: str
 ) -> None:
-    path = tmp_path / "missing-example.tar.gz"
-    names = [f"vietquant-0.0.0/{name}" for name in SDIST_FILES if name != missing]
-    write_synthetic_archive(path, names)
+    path = tmp_path / "missing.tar.gz"
+    write_synthetic_archive(path, sdist_names(without=missing))
     with pytest.raises(ValueError, match="Unexpected sdist files"):
         checker.validate_sdist(path)
 
 
-@pytest.mark.parametrize("kind", ["wheel", "sdist"])
 @pytest.mark.parametrize(
-    "module",
+    "extra",
     [
-        "vq_cli_common.py",
-        "vq_cli_parser.py",
-        "vq_cli_research.py",
-        "vq_cli_store.py",
-        "vq_cli_strategy.py",
-        "vq_core.py",
-        "vq_data.py",
-        "vq_episode.py",
-        "vq_json.py",
-        "vq_ledger.py",
-        "vq_manifest.py",
-        "vq_market.py",
-        "vq_quality.py",
-        "vq_research.py",
-        "vq_snapshot.py",
-        "vq_stream_journal.py",
-        "vq_temporal_backtest.py",
-        "vq_temporal_store.py",
-        "vq_tool.py",
-        "vq_tool_session.py",
+        "tests/test_verify_preflight.py",
+        "tests/test_verify_execution_guard.py",
+        "verify.sh",
+        "src/vq_core.py",
+        "src/vietquant/__pycache__/lab.cpython-311.pyc",
     ],
 )
-def test_archive_rejects_missing_extracted_module(
-    tmp_path: Path, checker: ModuleType, kind: str, module: str
+def test_sdist_refuses_unlisted_file(tmp_path: Path, checker: ModuleType, extra: str) -> None:
+    path = tmp_path / "extra.tar.gz"
+    write_synthetic_archive(path, [*sdist_names(), f"{SDIST_ROOT}/{extra}"])
+    with pytest.raises(ValueError, match="Unexpected sdist files"):
+        checker.validate_sdist(path)
+
+
+@pytest.mark.parametrize("name", PACKAGE_WHEEL_FILES)
+def test_wheel_rejects_any_missing_package_file(
+    tmp_path: Path, checker: ModuleType, name: str
 ) -> None:
-    if kind == "wheel":
-        path = tmp_path / "incomplete.whl"
-        names = list(WHEEL_FILES)
-        names.remove(module)
-        validate = checker.validate_wheel
-    else:
-        path = tmp_path / "incomplete.tar.gz"
-        names = [f"vietquant-0.0.0/{name}" for name in SDIST_FILES]
-        names.remove(f"vietquant-0.0.0/src/{module}")
-        validate = checker.validate_sdist
-    write_synthetic_archive(path, names)
-    with pytest.raises(ValueError, match="Unexpected"):
-        validate(path)
+    path = tmp_path / "incomplete.whl"
+    write_synthetic_archive(path, [item for item in WHEEL_FILES if item != name])
+    with pytest.raises(ValueError, match="Unexpected wheel files"):
+        checker.validate_wheel(path)
+
+
+@pytest.mark.parametrize("name", PACKAGE_SDIST_FILES)
+def test_sdist_rejects_any_missing_package_file(
+    tmp_path: Path, checker: ModuleType, name: str
+) -> None:
+    path = tmp_path / "incomplete.tar.gz"
+    write_synthetic_archive(path, sdist_names(without=name))
+    with pytest.raises(ValueError, match="Unexpected sdist files"):
+        checker.validate_sdist(path)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["METADATA", "WHEEL", "entry_points.txt", "RECORD", "licenses/LICENSE", "licenses/NOTICE"],
+)
+def test_wheel_rejects_missing_dist_info_file(
+    tmp_path: Path, checker: ModuleType, name: str
+) -> None:
+    path = tmp_path / "no-info.whl"
+    write_synthetic_archive(path, [item for item in WHEEL_FILES if item != f"{INFO}/{name}"])
+    with pytest.raises(ValueError, match="Unexpected wheel files"):
+        checker.validate_wheel(path)
 
 
 @pytest.mark.parametrize("variant", ["nul_both", "nul_central", "nul_local", "local_mismatch"])
@@ -317,14 +433,14 @@ def test_wheel_rejects_raw_name_truncation_and_header_mismatch(
 ) -> None:
     """Mutate actual ZIP header bytes; ZipInfo creation alone truncates NUL names."""
     path = tmp_path / "raw-name.whl"
-    target = b"vietquant.py"
+    target = b"vietquant/live.py"
     if variant in {"nul_both", "nul_central"}:
         original = target + b"_BAD"
         replacement = target + b"\x00BAD"
         names = [name.replace(target.decode(), original.decode()) for name in WHEEL_FILES]
     else:
         original = target
-        replacement = b"vietquan\x00.py" if variant == "nul_local" else b"vietquanX.py"
+        replacement = b"vietquant/liv\x00.py" if variant == "nul_local" else b"vietquant/livX.py"
         names = list(WHEEL_FILES)
     write_synthetic_archive(path, names)
     data = path.read_bytes()
@@ -340,11 +456,11 @@ def test_wheel_rejects_raw_name_truncation_and_header_mismatch(
     path.write_bytes(mutated)
 
     with zipfile.ZipFile(path) as archive:
-        info = archive.getinfo("vietquant.py")
+        info = archive.getinfo("vietquant/live.py")
         if variant in {"nul_both", "nul_central"}:
             assert "\x00" in info.orig_filename and "\x00" not in info.filename
         else:
-            assert info.orig_filename == "vietquant.py"
+            assert info.orig_filename == "vietquant/live.py"
     with pytest.raises((ValueError, zipfile.BadZipFile)):
         checker.validate_wheel(path)
 
@@ -358,25 +474,21 @@ def test_archive_rejects_noncanonical_path_aliases(
     if kind == "wheel":
         path = tmp_path / "alias.whl"
         names = list(WHEEL_FILES)
-        target = "vietquant.py"
+        target = "vietquant/live.py"
         validate = checker.validate_wheel
     else:
         path = tmp_path / "alias.tar.gz"
-        names = [f"vietquant-0.0.0/{name}" for name in SDIST_FILES]
-        target = "vietquant-0.0.0/src/vietquant.py"
+        names = sdist_names()
+        target = f"{SDIST_ROOT}/src/vietquant/live.py"
         validate = checker.validate_sdist
     if alias == "double-slash":
-        mutated = (
-            target.replace("/vietquant.py", "//vietquant.py") if "/" in target else f"//{target}"
-        )
+        mutated = target.replace("/live.py", "//live.py")
     elif alias == "middle-dot":
-        mutated = (
-            target.replace("/vietquant.py", "/./vietquant.py") if "/" in target else f"./{target}"
-        )
+        mutated = target.replace("/live.py", "/./live.py")
     elif alias == "leading-dot":
         mutated = f"./{target}"
     else:
-        mutated = target.replace("/", "//", 1) if "/" in target else f"/{target}"
+        mutated = f"/{target}"
     assert mutated != target
     if mode == "replace":
         names.remove(target)
@@ -388,7 +500,7 @@ def test_archive_rejects_noncanonical_path_aliases(
 
 def test_sdist_rejects_literal_duplicate_path(tmp_path: Path, checker: ModuleType) -> None:
     path = tmp_path / "duplicate.tar.gz"
-    names = [f"vietquant-0.0.0/{name}" for name in SDIST_FILES]
+    names = sdist_names()
     names.append(names[0])
     write_synthetic_archive(path, names)
     with pytest.raises(ValueError, match="Duplicate"):

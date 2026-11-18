@@ -5,8 +5,8 @@ from decimal import Decimal
 
 import pytest
 
-from vq_domain import AssetClass, Fill, Instrument, Side
-from vq_portfolio import Portfolio, Position
+from vietquant.backtest.portfolio import Portfolio, Position
+from vietquant.core.domain import AssetClass, Fill, Instrument, Side
 
 D = Decimal
 EQUITY = Instrument("AAA")

@@ -1,11 +1,11 @@
-# VietQuant — quy tắc làm việc
+# Notes for coding agents
 
-- Đọc `docs/OWNER_INTENT.md`, `docs/MILESTONE_PROGRAM.md`, `docs/STATUS.md` và `docs/STATUS.json` trước khi thay đổi phạm vi hoặc triển khai milestone.
-- Tầm nhìn là research kit mở rộng đa market/dataset/workflow cho researcher và builder; một fixture hoặc market đầu tiên không giới hạn sản phẩm.
-- Owner yêu cầu bắt đầu M00/M01 và tiếp tục implementation theo roadmap; các lát cắt M02/M03 đang thực hiện, chưa hoàn tất milestone. Đặt source trực tiếp trong `src/`, chỉ chia module khi cần. Không suy phê duyệt spec chi tiết, giao dịch thật, phát hành, Git init, commit hay push; xem `docs/OWNER_INTENT.md` và status.
-- GitHub CI/CD đang tạm dừng theo yêu cầu owner: GitHub Actions ở cấp repository đã tắt, cấu hình giữ ở `.github/workflows-disabled/ci.yml`. Không tự bật lại Actions hay workflow; `./verify.sh` vẫn chạy cục bộ.
-- Tách dữ liệu do user cung cấp, quyền sử dụng tích hợp, cache, chuyển cho AI và tái phân phối. Không đưa secret, PII hay dữ liệu hạn chế vào code, tests, log hoặc docs.
-- Không công bố capability, tương thích, benchmark hoặc test chưa thực sự được kiểm tra. Simulation/paper không phải live execution; plugin trong process không tự là sandbox.
-- Mỗi tranche cập nhật roadmap, `docs/STATUS.md`, `docs/STATUS.json` và blocker với evidence từ lệnh thật. Chạy `./verify.sh` trước khi báo các thay đổi phần mềm đã được xác minh.
-- Giữ test có discovery khác 0; dùng test dương và âm, tách sản phẩm thật khỏi fixture/mô phỏng. Không tự xóa hoặc ghi đè thay đổi không liên quan.
-- Viết tài liệu và cập nhật cho owner bằng tiếng Việt, dùng thuật ngữ kỹ thuật English khi thích hợp.
+Follow [CONTRIBUTING.md](CONTRIBUTING.md). In addition:
+
+- Read `docs/architecture.md` before changing module boundaries. The runtime stays stdlib-only; optional dependencies sit behind extras and lazy imports.
+- `import vietquant` must stay light. Top-level names resolve lazily from `_EXPORTS` in `src/vietquant/__init__.py`.
+- Run `./verify.sh` before you report a change as verified, and quote its real output. Never claim a capability, benchmark or compatibility you did not run.
+- Simulation and paper results are not live execution. In-process plugins are not a sandbox.
+- Keep secrets, personal data and licensed data out of code, tests, logs and docs. Fixtures are synthetic.
+- Do not re-enable GitHub Actions (`.github/workflows-disabled/`), publish releases or push without the owner's request.
+- Public docs are written in English, and `README.vi.md` mirrors `README.md` in Vietnamese. Messages to the owner are in Vietnamese.

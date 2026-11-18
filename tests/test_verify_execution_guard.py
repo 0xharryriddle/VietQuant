@@ -11,101 +11,46 @@ from pathlib import Path
 import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
-SOURCE_FILES = (
+ROOT_FILES = (
     ".python-version",
     ".gitignore",
     "pyproject.toml",
     "uv.lock",
     "README.md",
+    "LICENSE",
+    "NOTICE",
     "verify.sh",
-    "examples/synthetic_observations.csv",
-    "examples/synthetic_temporal.csv",
-    "examples/synthetic_temporal_backfill.csv",
-    "examples/synthetic_research_manifest.json",
-    "examples/synthetic_group_research_manifest.json",
-    "examples/synthetic_snapshot_group_request.py",
-    "examples/synthetic_backfill_manifest.json",
-    "examples/synthetic_causal_manifest.json",
-    "examples/synthetic_temporal_prices.csv",
-    "examples/synthetic_quality_policy.json",
-    "examples/synthetic_profile.json",
-    "examples/synthetic_scenario.json",
-    "examples/synthetic_expiry.json",
-    "examples/synthetic_stream.json",
-    "examples/synthetic_stream_episode.json",
-    "examples/synthetic_episode.json",
-    "examples/synthetic_folds.json",
-    "examples/synthetic_backtest.json",
-    "examples/synthetic_selection.json",
-    "examples/synthetic_selection_prices.csv",
-    "examples/synthetic_walk_forward.json",
-    "examples/synthetic_training.json",
-    "examples/custom_temporal_adapter.py",
-    "examples/declared_temporal_adapter/pyproject.toml",
-    "examples/declared_temporal_adapter/src/vq_example_adapters.py",
-    "examples/lab/backtest_momentum.json",
-    "examples/lab/backtest_trend.json",
-    "examples/lab/backtest_csv.json",
-    "examples/lab/synthetic_bars.csv",
-    "examples/lab/orderbook.json",
-    "src/vietquant.py",
-    "src/vq_backtest.py",
-    "src/vq_cli_common.py",
-    "src/vq_cli_parser.py",
-    "src/vq_cli_research.py",
-    "src/vq_cli_store.py",
-    "src/vq_cli_strategy.py",
-    "src/vq_core.py",
-    "src/vq_data.py",
-    "src/vq_episode.py",
-    "src/vq_gymnasium.py",
-    "src/vq_json.py",
-    "src/vq_ledger.py",
-    "src/vq_manifest.py",
-    "src/vq_market.py",
-    "src/vq_quality.py",
-    "src/vq_research.py",
-    "src/vq_simulation.py",
-    "src/vq_snapshot.py",
-    "src/vq_store.py",
-    "src/vq_stream_journal.py",
-    "src/vq_temporal_backtest.py",
-    "src/vq_temporal_store.py",
-    "src/vq_tool.py",
-    "src/vq_tool_session.py",
-    "src/vq_training.py",
-    "src/vq_analytics.py",
-    "src/vq_bars.py",
-    "src/vq_book.py",
-    "src/vq_cli_lab.py",
-    "src/vq_domain.py",
-    "src/vq_engine.py",
-    "src/vq_execution.py",
-    "src/vq_flow.py",
-    "src/vq_lab.py",
-    "src/vq_live.py",
-    "src/vq_micro.py",
-    "src/vq_mm_env.py",
-    "src/vq_portfolio.py",
-    "src/vq_strategy.py",
-    "src/vq_viz.py",
-    "src/vq_dashboard.js",
-    "src/vq_dashboard.css",
-    "tools/check_artifacts.py",
-    "tools/lab_wheel_smoke.py",
 )
+# Whole trees the real verify.sh builds, installs and smoke-tests; bytecode is not copied.
+TREES = ("src/vietquant", "examples", "tools")
 GUARD = "tools/pytest_execution_guard.py"
-LAB_SUITES = (
-    "analytics",
-    "bars",
-    "book",
-    "engine",
-    "flow",
-    "integration",
-    "micro",
-    "mm_env",
-    "portfolio",
-    "viz",
+# The sdist allowlist names every test file, so each gets an empty stand-in module.
+CONTROL_TESTS = (
+    "test_app.py",
+    "test_artifacts.py",
+    "test_capabilities.py",
+    "test_csv_workflow.py",
+    "test_external_adapter.py",
+    "test_group_strategy_tool.py",
+    "test_gymnasium_optional.py",
+    "test_identity.py",
+    "test_lab_analytics.py",
+    "test_lab_bars.py",
+    "test_lab_book.py",
+    "test_lab_engine.py",
+    "test_lab_flow.py",
+    "test_lab_integration.py",
+    "test_lab_micro.py",
+    "test_lab_mm_env.py",
+    "test_lab_portfolio.py",
+    "test_lab_viz.py",
+    "test_plugins.py",
+    "test_point_in_time.py",
+    "test_research_simulation.py",
+    "test_source_layout.py",
+    "test_stream_checkpoint.py",
+    "test_stream_journal.py",
+    "test_tool_session.py",
 )
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 
@@ -224,37 +169,19 @@ def test_runner_requires_at_least_one_successful_test(
     scratch = tmp_path / "scratch"
     target.mkdir()
     scratch.mkdir()
-    for name in (*SOURCE_FILES, GUARD):
-        source = PROJECT / name
-        dest = target / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, dest)
+    for name in ROOT_FILES:
+        shutil.copy2(PROJECT / name, target / name)
+    for tree in TREES:
+        shutil.copytree(
+            PROJECT / tree,
+            target / tree,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
     tests = target / "tests"
     tests.mkdir()
+    for name in CONTROL_TESTS:
+        (tests / name).write_text('"""Synthetic control."""\n', encoding="utf-8")
     (tests / "test_cli.py").write_text(test_content, encoding="utf-8")
-    (tests / "test_csv_workflow.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_group_strategy_tool.py").write_text(
-        '"""Synthetic control."""\n', encoding="utf-8"
-    )
-    (tests / "test_artifacts.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_capabilities.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_external_adapter.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_identity.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_point_in_time.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_source_layout.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_stream_checkpoint.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_stream_journal.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_tool_session.py").write_text('"""Synthetic control."""\n', encoding="utf-8")
-    (tests / "test_research_simulation.py").write_text(
-        '"""Synthetic control."""\n', encoding="utf-8"
-    )
-    (tests / "test_gymnasium_optional.py").write_text(
-        '"""Synthetic control."""\n', encoding="utf-8"
-    )
-    for suite_name in LAB_SUITES:
-        (tests / f"test_lab_{suite_name}.py").write_text(
-            '"""Synthetic control."""\n', encoding="utf-8"
-        )
     if suite == "runxfail_config":
         config = target / "pyproject.toml"
         config_text = config.read_text(encoding="utf-8")

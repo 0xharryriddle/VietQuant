@@ -6,10 +6,10 @@ from decimal import Decimal
 
 import pytest
 
-from vq_book import BookLevel, BookSnapshot, Trade
-from vq_domain import Instrument, Side
-from vq_flow import FlowParams, simulate_market
-from vq_micro import (
+from vietquant.core.domain import Instrument, Side
+from vietquant.market.book import BookLevel, BookSnapshot, Trade
+from vietquant.market.flow import FlowParams, simulate_market
+from vietquant.market.micro import (
     depth_imbalance,
     kyle_lambda,
     microprices,

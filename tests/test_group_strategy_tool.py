@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from vietquant import ResourceRef, encode_temporal_snapshot, invoke_local_tool
-from vq_store import create_store, put_snapshot
+from vietquant.data.store import create_store, put_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 SERIES = ResourceRef("series", "synthetic", "CPI", "v1")

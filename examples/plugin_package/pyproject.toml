@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vietquant-example-plugins"
+version = "0.0.0.dev0"
+description = "Example VietQuant plugin package: one of every extension point"
+requires-python = ">=3.11"
+dependencies = ["vietquant"]
+
+[project.entry-points."vietquant.strategies"]
+donchian_breakout = "vietquant_example_plugins.strategies:DonchianBreakout"
+
+[project.entry-points."vietquant.data_sources"]
+random_walk = "vietquant_example_plugins.data:random_walk"
+
+[project.entry-points."vietquant.cost_models"]
+tiered_commission = "vietquant_example_plugins.models:tiered_commission"
+
+[project.entry-points."vietquant.slippage_models"]
+half_spread = "vietquant_example_plugins.models:half_spread"
+
+[project.entry-points."vietquant.market_makers"]
+inventory_skew = "vietquant_example_plugins.makers:inventory_skew"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vietquant_example_plugins"]

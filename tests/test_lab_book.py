@@ -6,7 +6,15 @@ from decimal import Decimal
 
 import pytest
 
-from vq_book import (
+from vietquant.core.domain import (
+    Instrument,
+    Order,
+    OrderStatus,
+    OrderType,
+    Side,
+    TimeInForce,
+)
+from vietquant.market.book import (
     CANCEL_FOK,
     CANCEL_REMAINDER,
     REJECT_DUPLICATE,
@@ -17,14 +25,6 @@ from vq_book import (
     REJECT_UNKNOWN,
     BookResult,
     OrderBook,
-)
-from vq_domain import (
-    Instrument,
-    Order,
-    OrderStatus,
-    OrderType,
-    Side,
-    TimeInForce,
 )
 
 INST = Instrument("SIM", tick_size=Decimal("0.01"), lot_size=Decimal("1"))

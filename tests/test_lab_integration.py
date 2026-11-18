@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-import vq_lab
-import vq_viz
-from vq_tool import invoke_local_tool
+from vietquant import lab
+from vietquant.tools.dispatch import invoke_local_tool
+from vietquant.viz import dashboard
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,9 +54,9 @@ def _run_cli(*args: str, stdin: str | None = None) -> subprocess.CompletedProces
 
 
 def test_backtest_config_produces_valid_dashboard_and_is_deterministic() -> None:
-    first = vq_lab.run_backtest_config(deepcopy(SMALL_BACKTEST))
-    second = vq_lab.run_backtest_config(deepcopy(SMALL_BACKTEST))
-    vq_viz.validate_payload(first.payload)
+    first = lab.run_backtest_config(deepcopy(SMALL_BACKTEST))
+    second = lab.run_backtest_config(deepcopy(SMALL_BACKTEST))
+    dashboard.validate_payload(first.payload)
     assert first.summary == second.summary
     payload = first.payload
     assert len(payload["series"]["t"]) == len(payload["series"]["equity"]) == 260
@@ -65,12 +65,12 @@ def test_backtest_config_produces_valid_dashboard_and_is_deterministic() -> None
     assert len(payload["sweep"]["matrix"]) == 2 and len(payload["sweep"]["matrix"][0]) == 2
     assert first.summary["sweep"]["trials"] == 4
     assert {m["key"] for m in payload["metrics"]} >= {"sharpe", "max_drawdown", "dsr", "psr"}
-    html = vq_viz.render_dashboard(payload)
+    html = dashboard.render_dashboard(payload)
     assert "http://" not in html and "https://" not in html
 
 
 def test_backtest_equity_reconciles_with_fills_and_final_positions() -> None:
-    run = vq_lab.run_backtest_config(deepcopy(SMALL_BACKTEST))
+    run = lab.run_backtest_config(deepcopy(SMALL_BACKTEST))
     result = run.result
     fees = sum(fill.fee for fill in result.fills)
     assert run.summary["trading"]["fees"] == pytest.approx(float(fees))
@@ -92,14 +92,14 @@ def test_backtest_equity_reconciles_with_fills_and_final_positions() -> None:
 def test_backtest_config_rejects_invalid_input(mutation, message: str) -> None:
     config = deepcopy(SMALL_BACKTEST)
     mutation(config)
-    with pytest.raises(vq_lab.LabConfigError, match=message):
-        vq_lab.run_backtest_config(config)
+    with pytest.raises(lab.LabConfigError, match=message):
+        lab.run_backtest_config(config)
 
 
 def test_csv_backtest_matches_synthetic_backtest(tmp_path: Path) -> None:
-    from vq_bars import write_bars_csv
+    from vietquant.data.bars import write_bars_csv
 
-    loaded = vq_lab.load_data(SMALL_BACKTEST["data"])
+    loaded = lab.load_data(SMALL_BACKTEST["data"])
     bars = [
         loaded.data.bar(symbol, ts)
         for symbol in loaded.data.symbols
@@ -109,20 +109,20 @@ def test_csv_backtest_matches_synthetic_backtest(tmp_path: Path) -> None:
         write_bars_csv(bars, stream)
     config = deepcopy(SMALL_BACKTEST)
     config["data"] = {"csv": "bars.csv"}
-    from_csv = vq_lab.run_backtest_config(config, base_dir=tmp_path)
-    synthetic = vq_lab.run_backtest_config(deepcopy(SMALL_BACKTEST))
+    from_csv = lab.run_backtest_config(config, base_dir=tmp_path)
+    synthetic = lab.run_backtest_config(deepcopy(SMALL_BACKTEST))
     assert from_csv.result.equity == synthetic.result.equity
     assert from_csv.result.fills == synthetic.result.fills
 
 
 def test_book_payload_is_consistent_with_simulation() -> None:
-    spec = vq_lab.book_spec(SMALL_BOOK)
-    simulation = vq_lab.run_book(spec)
-    payload = vq_lab.book_payload(spec, simulation)
-    vq_viz.validate_payload(payload)
+    spec = lab.book_spec(SMALL_BOOK)
+    simulation = lab.run_book(spec)
+    payload = lab.book_payload(spec, simulation)
+    dashboard.validate_payload(payload)
     assert len(payload["frames"]) == len(simulation.snapshots)
     assert len(payload["trades"]) == len(simulation.trades) > 0
-    bucketed = sum(len(b) for b in vq_lab._bucket_trades(simulation.snapshots, simulation.trades))
+    bucketed = sum(len(b) for b in lab._bucket_trades(simulation.snapshots, simulation.trades))
     assert bucketed == len(simulation.trades)
     for frame in payload["frames"]:
         if frame["bids"] and frame["asks"]:
@@ -131,9 +131,9 @@ def test_book_payload_is_consistent_with_simulation() -> None:
 
 
 def test_stream_frames_match_batch_payload() -> None:
-    spec = vq_lab.book_spec(SMALL_BOOK)
-    batch = vq_lab.book_payload(spec, vq_lab.run_book(spec))
-    streamed = list(vq_lab.stream_frames(spec))
+    spec = lab.book_spec(SMALL_BOOK)
+    batch = lab.book_payload(spec, lab.run_book(spec))
+    streamed = list(lab.stream_frames(spec))
     assert len(streamed) == len(batch["frames"])
     for live, frame in zip(streamed, batch["frames"], strict=True):
         assert live["t"] == frame["t"] and live["bids"] == frame["bids"]
@@ -142,12 +142,12 @@ def test_stream_frames_match_batch_payload() -> None:
 
 
 def test_book_spec_rejects_invalid_input() -> None:
-    with pytest.raises(vq_lab.LabConfigError, match="duration_s"):
-        vq_lab.book_spec({**SMALL_BOOK, "duration_s": 10_000})
-    with pytest.raises(vq_lab.LabConfigError, match="agent.type"):
-        vq_lab.book_spec({**SMALL_BOOK, "agent": {"type": "random"}})
-    with pytest.raises(vq_lab.LabConfigError, match="flow"):
-        vq_lab.book_spec({**SMALL_BOOK, "flow": {"no_such_param": 1}})
+    with pytest.raises(lab.LabConfigError, match="duration_s"):
+        lab.book_spec({**SMALL_BOOK, "duration_s": 10_000})
+    with pytest.raises(lab.LabConfigError, match="agent.type"):
+        lab.book_spec({**SMALL_BOOK, "agent": {"type": "random"}})
+    with pytest.raises(lab.LabConfigError, match="flow"):
+        lab.book_spec({**SMALL_BOOK, "flow": {"no_such_param": 1}})
 
 
 def test_cli_backtest_book_demo_and_refusals(tmp_path: Path) -> None:
@@ -203,9 +203,9 @@ def test_tool_lab_methods_are_bounded_and_synthetic_only() -> None:
 
 
 def test_live_server_streams_frames_and_guards_host() -> None:
-    from vq_live import LiveServer
+    from vietquant.live import LiveServer
 
-    spec = vq_lab.book_spec(SMALL_BOOK)
+    spec = lab.book_spec(SMALL_BOOK)
     with pytest.raises(ValueError, match="loopback"):
         LiveServer(spec, host="0.0.0.0", port=0)
     server = LiveServer(spec, port=0, speed=1000, max_frames=5).start()
@@ -228,38 +228,38 @@ def test_live_server_streams_frames_and_guards_host() -> None:
 
 
 def test_market_making_baselines_rank_inventory_control_first() -> None:
-    scores = vq_lab.evaluate_market_making(episodes=3, seed=0, episode_s=60.0)
-    assert scores == vq_lab.evaluate_market_making(episodes=3, seed=0, episode_s=60.0)
+    scores = lab.evaluate_market_making(episodes=3, seed=0, episode_s=60.0)
+    assert scores == lab.evaluate_market_making(episodes=3, seed=0, episode_s=60.0)
     skew, tight = scores["inventory_skew"], scores["tight_symmetric"]
     assert skew["mean_abs_inventory"] < tight["mean_abs_inventory"]
     assert skew["mean_reward"] > tight["mean_reward"]
     assert scores["wide_symmetric"]["mean_fills_per_step"] < tight["mean_fills_per_step"]
-    with pytest.raises(vq_lab.LabConfigError, match="episodes"):
-        vq_lab.evaluate_market_making(episodes=0)
+    with pytest.raises(lab.LabConfigError, match="episodes"):
+        lab.evaluate_market_making(episodes=0)
 
 
 def test_review_regressions_factor_href_and_bind_host() -> None:
     config = deepcopy(SMALL_BACKTEST)
     config["analysis"]["factor"] = {"type": "momentum", "lookback": 2, "skip": 3}
-    with pytest.raises(vq_lab.LabConfigError, match="skip must be smaller"):
-        vq_lab.run_backtest_config(config)
+    with pytest.raises(lab.LabConfigError, match="skip must be smaller"):
+        lab.run_backtest_config(config)
     for href in ("java\tscript:alert(1)", "\x01javascript:alert(1)", "//evil.example/x"):
         with pytest.raises(ValueError, match="relative"):
-            vq_viz.render_index([{"title": "x", "href": href}], title="t")
-    assert "orderbook.html" in vq_viz.render_index(
+            dashboard.render_index([{"title": "x", "href": href}], title="t")
+    assert "orderbook.html" in dashboard.render_index(
         [{"title": "x", "href": "orderbook.html"}], title="t"
     )
-    from vq_live import LiveServer
+    from vietquant.live import LiveServer
 
     with pytest.raises(ValueError, match="loopback"):
-        LiveServer(vq_lab.book_spec(SMALL_BOOK), host="::1", port=0)
+        LiveServer(lab.book_spec(SMALL_BOOK), host="::1", port=0)
 
 
 def test_ruined_backtest_still_summarizes() -> None:
-    from vq_bars import MarketData
-    from vq_domain import NS_PER_DAY, Bar, Instrument
-    from vq_engine import BacktestConfig, run_backtest
-    from vq_strategy import Strategy
+    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.strategy import Strategy
+    from vietquant.core.domain import NS_PER_DAY, Bar, Instrument
+    from vietquant.data.bars import MarketData
 
     class ShortEverything(Strategy):
         name = "short_everything"
@@ -277,7 +277,7 @@ def test_ruined_backtest_still_summarizes() -> None:
     result = run_backtest(
         MarketData.from_bars(bars), instruments, ShortEverything(), BacktestConfig()
     )
-    summary = vq_lab.summarize(result, instruments)
+    summary = lab.summarize(result, instruments)
     assert summary["performance"]["total_return"] <= -1.0
     assert summary["performance"]["cagr"] is None
     assert any("equity exhausted" in w for w in summary["warnings"])

@@ -7,14 +7,14 @@ from decimal import Decimal
 
 import pytest
 
-from vq_bars import (
+from vietquant.core.domain import NS_PER_DAY, Bar
+from vietquant.data.bars import (
     MarketData,
     RegimeParams,
     load_bars_csv,
     synthetic_universe,
     write_bars_csv,
 )
-from vq_domain import NS_PER_DAY, Bar
 
 D = Decimal
 START = datetime(2020, 1, 1, tzinfo=UTC)

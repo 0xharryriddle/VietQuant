@@ -7,18 +7,8 @@ from decimal import Decimal
 
 import pytest
 
-from vq_bars import MarketData, synthetic_universe
-from vq_domain import (
-    NS_PER_DAY,
-    Bar,
-    Instrument,
-    Liquidity,
-    OrderStatus,
-    Side,
-    TimeInForce,
-)
-from vq_engine import BacktestConfig, run_backtest
-from vq_execution import (
+from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.execution import (
     BarExecutionModel,
     BpsCommission,
     CompositeCost,
@@ -28,7 +18,7 @@ from vq_execution import (
     SellTax,
     SquareRootImpact,
 )
-from vq_strategy import (
+from vietquant.backtest.strategy import (
     STRATEGIES,
     BuyAndHold,
     Context,
@@ -39,6 +29,16 @@ from vq_strategy import (
     ZScoreMeanReversion,
     build_strategy,
 )
+from vietquant.core.domain import (
+    NS_PER_DAY,
+    Bar,
+    Instrument,
+    Liquidity,
+    OrderStatus,
+    Side,
+    TimeInForce,
+)
+from vietquant.data.bars import MarketData, synthetic_universe
 
 D = Decimal
 DAY = NS_PER_DAY
@@ -476,7 +476,7 @@ def test_execution_model_validates_and_handles_zero_volume():
         BarExecutionModel(max_participation=D(0))
     model = BarExecutionModel(max_participation=D("0.5"))
     empty = bar("A", 1, "10", "10", "10", "10", v="0")
-    from vq_domain import Order
+    from vietquant.core.domain import Order
 
     order = Order(1, "A", Side.BUY, D(5), ts_ns=0)
     assert model.execute(order, D(5), empty, inst) is None

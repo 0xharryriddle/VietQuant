@@ -10,5 +10,5 @@ requires-python = ">=3.11"
 dependencies = ["vietquant==0.0.0.dev0"]
 
 [tool.hatch.build.targets.wheel]
-only-include = ["src/vq_example_adapters.py"]
+only-include = ["src/vietquant_example_adapters.py"]
 sources = ["src"]

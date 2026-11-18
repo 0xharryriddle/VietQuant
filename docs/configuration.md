@@ -1,0 +1,96 @@
+# Lab configuration reference
+
+`vietquant lab backtest`, `vietquant lab book`, `vietquant lab live`, `vietquant app` and the Python functions `run_backtest_config` / `book_spec` all accept the same JSON configs. Parsing is strict: unknown keys, wrong types and out-of-range values raise `LabConfigError` with the path of the offending field (for example `slippage.model: unknown slippage model 'x'`).
+
+Decimal quantities such as cash, prices, bps and lot sizes are given as **strings** (`"0.01"`) so they stay exact. Integers and floats are plain JSON numbers.
+
+Working examples: [`examples/lab/`](../examples/lab).
+
+## Backtest config
+
+```json
+{
+  "title": "Momentum on synthetic equities",
+  "data": {"synthetic": {"symbols": ["AAA", "BBB", "CCC"], "periods": 756, "seed": 7}},
+  "strategy": {"name": "xs_momentum", "params": {"lookback": 126, "top": 1}},
+  "account": {"initial_cash": "1000000"},
+  "costs": {"commission_bps": "3", "sell_tax_bps": "10"},
+  "slippage": {"model": "sqrt_impact", "coefficient": "0.1"},
+  "execution": {"max_participation": "0.05"},
+  "benchmark": "AAA",
+  "analysis": {"periods_per_year": 252, "rolling_window": 63},
+  "sweep": {"x": {"param": "lookback", "values": [63, 126, 252]}, "metric": "sharpe"}
+}
+```
+
+Only `data` and `strategy` are required.
+
+### `data`: exactly one source
+
+| Form | Fields |
+|---|---|
+| `{"synthetic": {...}}` | `symbols` (1–64 unique strings), `periods` (30–10 000), `seed` (0–2³²−1); optional `start` (ISO-8601 with offset, default `2019-01-01T00:00:00Z`), `annual_drift` (±2), `annual_vol` (±3), `n_sectors` (1–16), `jump_intensity` (±50). Daily bars from a seeded regime-switching factor model. |
+| `{"csv": "path.csv"}` | A CSV with header `symbol,timestamp,open,high,low,close,volume`. Timestamps are ISO-8601 with an offset and mark the bar close. Relative paths resolve against the config file's directory. |
+| `{"source": {"name": "...", "params": {...}}}` | A [data-source plugin](plugins.md). |
+
+The optional `instruments` field, keyed by symbol, applies to the `csv` and `source` forms. Each entry may set `asset_class` (`equity`, `etf`, `future`, `perpetual`, `crypto_spot`, `fx`, `index`; default `equity`), `currency` (default `USD`), `tick_size` (default `"0.01"`), `lot_size` (default `"1"`) and `multiplier` (default `"1"`).
+
+### `strategy`
+
+`{"name": "...", "params": {...}}`. `params` are the strategy's constructor arguments. List what is installed with `vietquant lab strategies`.
+
+| Name | Behavior | Parameters (defaults) |
+|---|---|---|
+| `buy_and_hold` | Invest once, by `weights` or equally. | `weights` (null), `gross` (0.95) |
+| `sma_crossover` | Long while the fast SMA is above the slow SMA. | `fast` (20), `slow` (50), `symbols` (all), `gross` (0.95) |
+| `xs_momentum` | Long the top (and optionally short the bottom) by past return, skipping the latest `skip` bars. | `lookback` (126), `skip` (21), `top` (3), `bottom` (0), `rebalance_every` (21), `gross` (0.95) |
+| `zscore_reversion` | Fade z-score extremes. | `window` (20), `entry` (2.0), `exit` (0.5), `symbols` (all), `gross` (0.95), `long_only` (false) |
+| `inverse_volatility` | Weights ∝ 1 / realized volatility. | `window` (60), `rebalance_every` (21), `gross` (0.95) |
+
+### `account`, `costs`, `slippage`, `execution`
+
+| Key | Fields |
+|---|---|
+| `account` | `initial_cash` (`"1000000"`), `currency` (`"USD"`), `max_leverage` (`"1"`), `allow_short` (false) |
+| `costs` | Built-in schedule: any of `commission_bps`, `per_unit`, `min_commission`, `sell_tax_bps`. Plugin: `{"model": "...", "params": {...}}`. Omitted means no fees. |
+| `slippage` | `{"model": "none"}`, `{"model": "fixed_bps", "bps": "2"}`, `{"model": "sqrt_impact", "coefficient": "0.1"}`, or a plugin `{"model": "...", "params": {...}}`. |
+| `execution` | `max_participation`: maximum fraction of each bar's volume that can be filled. |
+| `benchmark` | A data symbol, or `null`. Adds beta, alpha, tracking error and information ratio. |
+
+### `analysis` and `sweep`
+
+- `analysis.periods_per_year` (252), `analysis.rolling_window` (63), and `analysis.factor` = `{"type": "momentum", "lookback": 126, "skip": 21, "horizon": 21}`, which adds an information-coefficient and quantile-return panel.
+- `sweep.x` and the optional `sweep.y` take the form `{"param": "<strategy param>", "values": [...]}` with 1–40 values each and at most 400 trials. `sweep.metric` is one of `sharpe`, `sortino`, `cagr`, `calmar`, `total_return`. The dashboard shows the heatmap, and the summary reports the selected trial with a deflated Sharpe ratio that accounts for the number of trials.
+
+### Execution timing
+
+An order created while handling bar *t* fills at the earliest on the next bar of its symbol. Market orders fill at the open plus slippage. Limit orders fill when the bar trades through the limit price. Reducing orders run before increasing ones, and leverage and short-selling rules are checked on every fill. The engine has no margin call or liquidation model: when equity reaches zero, the run stops.
+
+## Order-book config
+
+```json
+{
+  "title": "Synthetic perpetual",
+  "instrument": {"symbol": "SIM-PERP", "asset_class": "perpetual", "tick_size": "0.01"},
+  "flow": {"market_rate": 10.0, "hawkes_excitation": 6.0},
+  "duration_s": 180,
+  "seed": 42,
+  "snapshot_interval_ms": 100,
+  "depth": 25,
+  "agent": {"type": "avellaneda_stoikov", "gamma": 0.1}
+}
+```
+
+Every field is optional.
+
+| Key | Meaning (default) |
+|---|---|
+| `instrument` | As above (`SIM-PERP`, tick `0.01`). |
+| `flow` | Order-flow parameters: `initial_price` (`"100.00"`), `levels` (10), `limit_rate` (5.0), `limit_decay` (0.8), `market_rate` (10.0), `hawkes_excitation` (6.0), `hawkes_decay` (12.0), `cancel_rate` (0.4), `mean_order_size` (5.0), `fair_value_vol` (1.5), `fair_value_reversion` (0.02), `fair_value_bias` (0.6). |
+| `duration_s` | Simulated seconds: 1–3600 (120). The local tool caps this at 600. |
+| `seed` | RNG seed (42). |
+| `snapshot_interval_ms` | Book sampling interval: 10–60 000 (100). |
+| `depth` | Levels per side in snapshots: 1–200 (20). |
+| `agent` | Optional market maker. The built-in `avellaneda_stoikov` accepts `gamma` (0.1), `horizon_s` (60), `order_size` (5), `max_inventory` (50), `refresh_s` (0.5), and `sigma` and `k` (both default to the tick scale). A plugin maker takes `{"type": "...", "params": {...}}`. |
+
+Market orders arrive as a self-exciting Hawkes process. Limit orders arrive as Poisson processes whose rate decays with distance from the touch, and cancellations follow the same model. The fair value is an Ornstein–Uhlenbeck process that biases order direction. These processes generate synthetic microstructure; they are not calibrated to any venue.

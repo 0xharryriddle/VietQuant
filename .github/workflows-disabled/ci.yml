@@ -1,4 +1,4 @@
-name: Verify foundation
+name: Verify
 
 on:
   push:

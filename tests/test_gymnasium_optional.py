@@ -13,7 +13,7 @@ def test_gymnasium_adapter_scalar_and_vector() -> None:
     np = pytest.importorskip("numpy", reason="install the optional rl extra")
     from gymnasium.utils.env_checker import check_env
 
-    from vq_gymnasium import QuoteGymEnv
+    from vietquant.rl.gym import QuoteGymEnv
 
     root = Path(__file__).resolve().parents[1]
     scenario = json.loads((root / "examples/synthetic_episode.json").read_text())
@@ -67,7 +67,7 @@ def test_gymnasium_adapter_scalar_and_vector() -> None:
 
 def test_tabular_train_eval_is_repeatable_and_rejects_overlap() -> None:
     pytest.importorskip("gymnasium", reason="install the optional rl extra")
-    from vq_training import train_evaluate
+    from vietquant.rl.tabular_q import train_evaluate
 
     root = Path(__file__).resolve().parents[1]
     scenario = json.loads((root / "examples/synthetic_training.json").read_text())
@@ -97,7 +97,7 @@ def test_training_compares_decimal_assumptions_by_value(tmp_path: Path) -> None:
     from copy import deepcopy
     from decimal import Decimal
 
-    from vq_training import train_evaluate
+    from vietquant.rl.tabular_q import train_evaluate
 
     root = Path(__file__).resolve().parents[1]
     scenario = json.loads((root / "examples/synthetic_training.json").read_text())
@@ -151,7 +151,7 @@ def test_validation_selection_is_frozen_before_test() -> None:
     pytest.importorskip("gymnasium", reason="install the optional rl extra")
     from copy import deepcopy
 
-    from vq_training import train_evaluate
+    from vietquant.rl.tabular_q import train_evaluate
 
     root = Path(__file__).resolve().parents[1]
     scenario = json.loads((root / "examples/synthetic_training.json").read_text())
@@ -208,7 +208,7 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
     from datetime import UTC, datetime, timedelta
     from decimal import Decimal
 
-    import vq_training
+    from vietquant.rl import tabular_q
 
     root = Path(__file__).resolve().parents[1]
     fixture = root / "examples/synthetic_training.json"
@@ -216,8 +216,8 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
     train, validation, test = (scenario[name] for name in ("train", "validation", "test"))
     seeds = [7, 0, 1]
     options = {"seeds": seeds, "episodes": scenario["episodes"], "validation_config": validation}
-    result = vq_training.train_evaluate_many(train, test, **options)
-    assert result == vq_training.train_evaluate_many(train, test, **options)
+    result = tabular_q.train_evaluate_many(train, test, **options)
+    assert result == tabular_q.train_evaluate_many(train, test, **options)
     assert [row["seed"] for row in result["trials"]] == seeds
     assert result["summary"]["trial_count"] == len(seeds)
     pnl = [Decimal(row["evaluation"]["economic_pnl_exact"]) for row in result["trials"]]
@@ -228,7 +228,7 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
         for name in ("positive_test_count", "zero_test_count", "negative_test_count")
     ) == len(seeds)
     for trial in result["trials"]:
-        single = vq_training.train_evaluate(
+        single = tabular_q.train_evaluate(
             train,
             test,
             validation_config=validation,
@@ -240,7 +240,7 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
         assert trial["evaluation"] == single["evaluation"]
     changed_test = deepcopy(test)
     changed_test["quotes"][-1]["price"] = "50"
-    changed = vq_training.train_evaluate_many(train, changed_test, **options)
+    changed = tabular_q.train_evaluate_many(train, changed_test, **options)
     assert [row["selection"] for row in changed["trials"]] == [
         row["selection"] for row in result["trials"]
     ]
@@ -250,8 +250,8 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
     assert changed["trials"][0]["evaluation"]["economic_pnl_exact"] != pnl[0].to_eng_string()
 
     fits = []
-    original_fit = vq_training._fit_q
-    original_episode = vq_training._run_episode
+    original_fit = tabular_q._fit_q
+    original_episode = tabular_q._run_episode
 
     def fit_spy(*args, **kwargs):
         value = original_fit(*args, **kwargs)
@@ -268,12 +268,12 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
             environment.close()
         return original_episode(factory, *args, **kwargs)
 
-    monkeypatch.setattr(vq_training, "_fit_q", fit_spy)
-    monkeypatch.setattr(vq_training, "_run_episode", episode_spy)
-    assert vq_training.train_evaluate_many(train, test, **options) == result
+    monkeypatch.setattr(tabular_q, "_fit_q", fit_spy)
+    monkeypatch.setattr(tabular_q, "_run_episode", episode_spy)
+    assert tabular_q.train_evaluate_many(train, test, **options) == result
     for invalid in ([], [7, 7], [True], [2**32], ["7"], list(range(33))):
         with pytest.raises(ValueError, match="seeds"):
-            vq_training.train_evaluate_many(train, test, seeds=invalid, episodes=1)
+            tabular_q.train_evaluate_many(train, test, seeds=invalid, episodes=1)
     assert fits == seeds
 
     long_train = deepcopy(train)
@@ -290,7 +290,7 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
             }
         )
     with pytest.raises(ValueError, match="work limit"):
-        vq_training.train_evaluate_many(long_train, test, seeds=list(range(32)), episodes=1000)
+        tabular_q.train_evaluate_many(long_train, test, seeds=list(range(32)), episodes=1000)
     assert fits == seeds
     first = datetime(2025, 1, 1, tzinfo=UTC)
     sessions = [
@@ -310,7 +310,7 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
             "sessions": sessions,
         }
     with pytest.raises(ValueError, match="profile replay work limit"):
-        vq_training.train_evaluate_many(
+        tabular_q.train_evaluate_many(
             profiled["train"],
             profiled["test"],
             validation_config=profiled["validation"],
@@ -319,9 +319,9 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
         )
     assert fits == seeds
 
-    monkeypatch.setattr(vq_training, "_fit_q", original_fit)
-    monkeypatch.setattr(vq_training, "_run_episode", original_episode)
-    single_seed = vq_training.train_evaluate_many(train, test, seeds=[7], episodes=1)
+    monkeypatch.setattr(tabular_q, "_fit_q", original_fit)
+    monkeypatch.setattr(tabular_q, "_run_episode", original_episode)
+    single_seed = tabular_q.train_evaluate_many(train, test, seeds=[7], episodes=1)
     assert len(single_seed["trials"]) == 1 and "selection" not in single_seed["trials"][0]
     assert any("no validation" in warning for warning in single_seed["warnings"])
     bounded_profile = {
@@ -333,7 +333,7 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
     }
     for name in ("train", "validation", "test"):
         profiled[name]["profile"] = bounded_profile
-    profiled_report = vq_training.train_evaluate_many(
+    profiled_report = tabular_q.train_evaluate_many(
         profiled["train"],
         profiled["test"],
         validation_config=profiled["validation"],
@@ -373,8 +373,8 @@ def test_multi_seed_trials_are_frozen_bounded_and_cli_accessible(
 
 def test_profile_mask_and_train_test_profile_assumptions() -> None:
     pytest.importorskip("gymnasium", reason="install the optional rl extra")
-    from vq_gymnasium import QuoteGymEnv
-    from vq_training import train_evaluate
+    from vietquant.rl.gym import QuoteGymEnv
+    from vietquant.rl.tabular_q import train_evaluate
 
     root = Path(__file__).resolve().parents[1]
     episode = json.loads((root / "examples/synthetic_episode.json").read_text())
@@ -432,8 +432,8 @@ def test_profile_mask_and_train_test_profile_assumptions() -> None:
 
 def test_gym_hold_precision_refusal_and_atomic_step(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("gymnasium", reason="install the optional rl extra")
-    from vq_gymnasium import QuoteGymEnv
-    from vq_simulation import QuoteTapeEnvironment, SimulationError
+    from vietquant.rl.gym import QuoteGymEnv
+    from vietquant.sim.stream import QuoteTapeEnvironment, SimulationError
 
     def quote(at: str, price: str) -> dict[str, str]:
         return {"at": at, "effective_at": at, "available_at": at, "ingested_at": at, "price": price}
@@ -535,7 +535,7 @@ def test_training_reports_missing_constraints_for_each_tape() -> None:
     pytest.importorskip("gymnasium", reason="install the optional rl extra")
     from copy import deepcopy
 
-    from vq_training import train_evaluate
+    from vietquant.rl.tabular_q import train_evaluate
 
     root = Path(__file__).resolve().parents[1]
     scenario = json.loads((root / "examples/synthetic_training.json").read_text())
@@ -575,7 +575,7 @@ def test_training_limits_repeated_profile_work() -> None:
     pytest.importorskip("gymnasium", reason="install the optional rl extra")
     from datetime import UTC, datetime, timedelta
 
-    from vq_training import train_evaluate
+    from vietquant.rl.tabular_q import train_evaluate
 
     root = Path(__file__).resolve().parents[1]
     scenario = json.loads((root / "examples/synthetic_training.json").read_text())
@@ -603,7 +603,7 @@ def test_training_limits_repeated_profile_work() -> None:
             validation_config=scenario["validation"],
             episodes=100,
         )
-    from vq_backtest import cost_sensitivity
+    from vietquant.sim.quote_backtest import cost_sensitivity
 
     backtest = json.loads((root / "examples/synthetic_backtest.json").read_text())
     backtest["profile"] = profile
@@ -611,7 +611,7 @@ def test_training_limits_repeated_profile_work() -> None:
     assert len(cost_sensitivity({"scenario": backtest, "costs": [cost]})["cases"]) == 1
     with pytest.raises(ValueError, match="profile replay work limit"):
         cost_sensitivity({"scenario": backtest, "costs": [cost] * 16})
-    from vq_gymnasium import QuoteGymEnv
+    from vietquant.rl.gym import QuoteGymEnv
 
     long_tape = dict(scenario["train"])
     start = datetime(2025, 1, 1, tzinfo=UTC)

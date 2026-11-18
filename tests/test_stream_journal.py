@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import vietquant
-from vq_simulation import SimulationError
+from vietquant.sim.stream import SimulationError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -227,9 +227,10 @@ def test_concurrent_retry_serializes_behind_uncommitted_writer(
     worker = r"""
 import os, sys
 from contextlib import contextmanager
-import vietquant, vq_stream_journal
+import vietquant
+from vietquant.data import stream_journal
 role, db, request = sys.argv[1:]
-original = vq_stream_journal._open
+original = stream_journal._open
 @contextmanager
 def hooked(path, *, writable):
     with original(path, writable=writable) as connection:
@@ -245,7 +246,7 @@ def hooked(path, *, writable):
                     os.write(1, b"ATTEMPT\n")
             connection.set_trace_callback(trace)
         yield connection
-vq_stream_journal._open = hooked
+stream_journal._open = hooked
 raise SystemExit(vietquant.main([
     "stream-journal-append", db, "one", request, "--retain-local"
 ]))
@@ -313,27 +314,28 @@ def test_process_death_before_and_after_commit_allows_safe_retry(
     worker = r"""
 import os, sys, time
 from contextlib import contextmanager
-import vietquant, vq_stream_journal
+import vietquant
+from vietquant.data import stream_journal
 stage, db, request = sys.argv[1:]
 def pause():
     os.write(1, b"READY\n")
     time.sleep(60)
     return 0
 if stage == "during_insert":
-    original = vq_stream_journal._open
+    original = stream_journal._open
     @contextmanager
     def hooked(path, *, writable):
         with original(path, writable=writable) as connection:
             connection.create_function("test_pause", 0, pause)
             yield connection
-    vq_stream_journal._open = hooked
+    stream_journal._open = hooked
 else:
-    original = vq_stream_journal.append_stream_journal
+    original = stream_journal.append_stream_journal
     def hooked(*args, **kwargs):
         result = original(*args, **kwargs)
         pause()
         return result
-    vq_stream_journal.append_stream_journal = hooked
+    stream_journal.append_stream_journal = hooked
 raise SystemExit(vietquant.main([
     "stream-journal-append", db, "first", request, "--retain-local"
 ]))

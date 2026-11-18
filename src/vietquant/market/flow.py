@@ -1,0 +1,583 @@
+"""Continuous-time order-flow simulator with an optional market-making agent.
+
+The flow follows Cont-Stoikov-Talreja (2010): limit orders arrive at distance ``i`` ticks from
+the opposite best quote with Poisson rate ``limit_rate * i**-limit_decay``; every resting flow
+order is cancelled at rate ``cancel_rate``; market orders arrive with an exponential Hawkes
+intensity.  A latent fair value (Ornstein-Uhlenbeck, in ticks) tilts both the side of market
+orders and the aggressiveness of limit orders, so the mid price discovers it.
+
+Events are sampled exactly (Ogata thinning against the current total intensity, which can only
+decay between events).  The optional agent trades in the same book and therefore obeys queue
+priority.  Prices and sizes are integer ticks/lots internally; tick and lot sizes come from the
+instrument.  Everything is driven by ``random.Random(seed)``.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from bisect import bisect_left
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Protocol
+
+from vietquant.core.domain import Instrument, OrderStatus, Side, TimeInForce, to_ns
+from vietquant.market.book import BookSnapshot, OrderBook, RawOutcome, Trade
+
+AGENT_ID_BASE = 1 << 40
+DEFAULT_START_NS = to_ns(datetime(2024, 1, 2, 14, 30, tzinfo=UTC))
+_BIAS_CLIP_TICKS = 6.0
+
+
+@dataclass(frozen=True, slots=True)
+class FlowParams:
+    """Order-flow intensities (per second) and fair-value dynamics.
+
+    ``fair_value_vol`` is in ticks per sqrt(second); ``fair_value_reversion`` pulls the fair
+    value toward ``initial_price`` (0 gives pure Brownian motion); ``fair_value_bias`` scales
+    how strongly the fair-value/mid gap (in ticks) skews market-order side and limit rates.
+    The Hawkes branching ratio ``hawkes_excitation / hawkes_decay`` must stay below one.
+    """
+
+    initial_price: Decimal = Decimal("100.00")
+    levels: int = 10
+    limit_rate: float = 5.0
+    limit_decay: float = 0.8
+    market_rate: float = 10.0
+    hawkes_excitation: float = 6.0
+    hawkes_decay: float = 12.0
+    cancel_rate: float = 0.4
+    mean_order_size: float = 5.0
+    fair_value_vol: float = 1.5
+    fair_value_reversion: float = 0.02
+    fair_value_bias: float = 0.6
+
+    def __post_init__(self) -> None:
+        self.validate()
+
+    def validate(self) -> None:
+        if not isinstance(self.initial_price, Decimal) or not self.initial_price > 0:
+            raise ValueError("initial_price must be a positive Decimal")
+        if self.levels < 1:
+            raise ValueError("levels must be at least 1")
+        for name in ("limit_rate", "market_rate", "cancel_rate", "hawkes_decay"):
+            if not getattr(self, name) > 0:
+                raise ValueError(f"{name} must be positive")
+        for name in (
+            "limit_decay",
+            "hawkes_excitation",
+            "fair_value_vol",
+            "fair_value_reversion",
+            "fair_value_bias",
+        ):
+            if not getattr(self, name) >= 0:
+                raise ValueError(f"{name} must be nonnegative")
+        if self.hawkes_excitation >= self.hawkes_decay:
+            raise ValueError("hawkes branching ratio must be below one")
+        if self.mean_order_size < 1:
+            raise ValueError("mean_order_size must be at least 1 lot")
+
+
+@dataclass(frozen=True, slots=True)
+class Quote:
+    """Desired passive quotes in price units; ``None`` withdraws that side."""
+
+    bid: float | None
+    ask: float | None
+    bid_size: float
+    ask_size: float
+
+
+class MarketMaker(Protocol):
+    """Agent quoting every ``refresh_s`` seconds; ``inventory`` is signed units."""
+
+    name: str
+    refresh_s: float
+
+    def quote(self, now_s: float, inventory: float, mid: float) -> Quote: ...
+
+
+@dataclass(frozen=True, slots=True)
+class AvellanedaStoikovMaker:
+    """Avellaneda-Stoikov (2008) quotes with hard inventory limits.
+
+    ``r = mid - q*gamma*sigma^2*tau`` and ``delta = gamma*sigma^2*tau + (2/gamma)*ln(1+gamma/k)``
+    with bid/ask at ``r -/+ delta/2``.  ``tau`` is the time left in the current horizon, which
+    restarts every ``horizon_s`` (infinite-horizon trading).  ``sigma`` is in price units per
+    sqrt(second).  Sizes are capped so ``|inventory| <= max_inventory`` can never be breached,
+    and the side that would extend inventory is withdrawn at the limit.
+    """
+
+    gamma: float
+    k: float
+    sigma: float
+    horizon_s: float
+    order_size: float
+    max_inventory: float
+    refresh_s: float = 0.5
+    name: str = "avellaneda-stoikov"
+
+    def __post_init__(self) -> None:
+        for field_name in ("gamma", "k", "horizon_s", "order_size", "max_inventory", "refresh_s"):
+            if not getattr(self, field_name) > 0:
+                raise ValueError(f"{field_name} must be positive")
+        if not self.sigma >= 0:
+            raise ValueError("sigma must be nonnegative")
+
+    def _tau(self, now_s: float) -> float:
+        return self.horizon_s - now_s % self.horizon_s
+
+    def reservation_price(self, mid: float, inventory: float, now_s: float) -> float:
+        return mid - inventory * self.gamma * self.sigma**2 * self._tau(now_s)
+
+    def optimal_spread(self, now_s: float) -> float:
+        return self.gamma * self.sigma**2 * self._tau(now_s) + (2 / self.gamma) * math.log1p(
+            self.gamma / self.k
+        )
+
+    def quote(self, now_s: float, inventory: float, mid: float) -> Quote:
+        reservation = self.reservation_price(mid, inventory, now_s)
+        half = self.optimal_spread(now_s) / 2
+        bid_size = min(self.order_size, self.max_inventory - inventory)
+        ask_size = min(self.order_size, self.max_inventory + inventory)
+        return Quote(
+            reservation - half if bid_size > 0 else None,
+            reservation + half if ask_size > 0 else None,
+            max(bid_size, 0.0),
+            max(ask_size, 0.0),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AgentFill:
+    ts_ns: int
+    side: Side
+    price: Decimal
+    quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class AgentState:
+    """Agent snapshot at a sampling instant; ``fills`` are those since the previous one."""
+
+    ts_ns: int
+    inventory: Decimal
+    cash: Decimal
+    pnl: Decimal
+    bid: Decimal | None
+    ask: Decimal | None
+    fills: tuple[AgentFill, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AgentReport:
+    name: str
+    ts_ns: tuple[int, ...]
+    inventory: tuple[Decimal, ...]
+    cash: tuple[Decimal, ...]
+    pnl: tuple[Decimal, ...]
+    bid: tuple[Decimal | None, ...]
+    ask: tuple[Decimal | None, ...]
+    fills: tuple[AgentFill, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MarketSimulation:
+    instrument: Instrument
+    snapshots: tuple[BookSnapshot, ...]
+    trades: tuple[Trade, ...]
+    event_counts: dict[str, int]
+    agent_report: AgentReport | None
+
+
+class _AgentOrder:
+    __slots__ = ("buy", "id", "price", "remaining")
+
+    def __init__(self, order_id: int, buy: bool, price: int, remaining: int) -> None:
+        self.id = order_id
+        self.buy = buy
+        self.price = price
+        self.remaining = remaining
+
+
+class _Engine:
+    """Mutable simulation state; ``advance`` runs random events up to a given time."""
+
+    def __init__(
+        self,
+        instrument: Instrument,
+        params: FlowParams,
+        seed: int,
+        agent: MarketMaker | None,
+        start_ns: int,
+    ) -> None:
+        self.instrument = instrument
+        self.params = params
+        self.agent = agent
+        self.start_ns = start_ns
+        self.rng = random.Random(seed)
+        self.book = OrderBook(instrument)
+        self.tick = instrument.tick_size
+        self.lot = instrument.lot_size
+        self.tick_f = float(self.tick)
+        self.lot_f = float(self.lot)
+        self.t = 0.0
+        self.counts = {"limit": 0, "market": 0, "cancel": 0, "reseed": 0}
+        self.trades: list[Trade] = []
+
+        start = instrument.to_ticks(params.initial_price)
+        if start <= 2 * params.levels:
+            raise ValueError("initial_price is too close to zero for the configured levels")
+        self.anchor = float(start)
+        self.fair = self.anchor + 0.5
+        self.excess = 0.0  # Hawkes intensity above the baseline
+        self._next_id = 1
+        self.pool: list[int] = []  # cancellable flow orders
+        self.pool_pos: dict[int, int] = {}
+
+        weights = [i**-params.limit_decay for i in range(1, params.levels + 1)]
+        self.cum_weights = [sum(weights[: i + 1]) for i in range(len(weights))]
+        self.level_total = self.cum_weights[-1]
+        mean = params.mean_order_size
+        self.log_q = math.log(1.0 - 1.0 / mean) if mean > 1 else 0.0
+
+        self.inventory = 0  # lots
+        self.cash = 0  # price-ticks x lots
+        self.quotes: dict[bool, _AgentOrder | None] = {True: None, False: None}
+        self.agent_seq = AGENT_ID_BASE
+        self.agent_fills: list[AgentFill] = []
+
+        self._seed_side(True, start)
+        self._seed_side(False, start + 1)
+
+    # ---- time evolution ----------------------------------------------------------------
+
+    def now_ns(self) -> int:
+        return self.start_ns + int(self.t * 1e9)
+
+    def _elapse(self, dt: float) -> None:
+        params = self.params
+        self.t += dt
+        self.excess *= math.exp(-params.hawkes_decay * dt)
+        drift = params.fair_value_reversion * (self.anchor + 0.5 - self.fair) * dt
+        self.fair += drift + params.fair_value_vol * math.sqrt(dt) * self.rng.gauss(0.0, 1.0)
+
+    def advance(self, t_stop: float) -> None:
+        """Process random events with time < ``t_stop`` and leave the clock at ``t_stop``."""
+        params = self.params
+        rng = self.rng
+        bias = params.fair_value_bias
+        base_limit = params.limit_rate * self.level_total
+        while True:
+            bid, ask = self.book.best_bid_ticks(), self.book.best_ask_ticks()
+            if bid is None or ask is None:
+                self._reseed()
+                bid, ask = self.book.best_bid_ticks(), self.book.best_ask_ticks()
+            assert bid is not None and ask is not None
+            gap = max(-_BIAS_CLIP_TICKS, min(_BIAS_CLIP_TICKS, self.fair - (bid + ask) / 2))
+            tilt = math.exp(bias * gap)
+            buy_rate = base_limit * tilt
+            sell_rate = base_limit / tilt
+            cancel_rate = params.cancel_rate * len(self.pool)
+            total = buy_rate + sell_rate + cancel_rate + params.market_rate + self.excess
+            dt = rng.expovariate(total)
+            if self.t + dt >= t_stop:
+                self._elapse(t_stop - self.t)
+                return
+            self._elapse(dt)
+            pick = rng.random() * total
+            if pick < buy_rate:
+                self._limit(True, ask - self._level())
+            elif pick < buy_rate + sell_rate:
+                self._limit(False, bid + self._level())
+            elif pick < buy_rate + sell_rate + cancel_rate:
+                self._cancel()
+            elif pick < buy_rate + sell_rate + cancel_rate + params.market_rate + self.excess:
+                self._market(bid, ask)
+
+    # ---- event handlers ----------------------------------------------------------------
+
+    def _new_id(self) -> int:
+        order_id = self._next_id
+        self._next_id += 1
+        return order_id
+
+    def _level(self) -> int:
+        return bisect_left(self.cum_weights, self.rng.random() * self.level_total) + 1
+
+    def _size(self) -> int:
+        """Geometric lot count with the configured mean."""
+        if not self.log_q:
+            return 1
+        return 1 + int(math.log(1.0 - self.rng.random()) / self.log_q)
+
+    def _pool_add(self, order_id: int) -> None:
+        self.pool_pos[order_id] = len(self.pool)
+        self.pool.append(order_id)
+
+    def _pool_remove(self, order_id: int) -> None:
+        index = self.pool_pos.pop(order_id)
+        last = self.pool.pop()
+        if last != order_id:
+            self.pool[index] = last
+            self.pool_pos[last] = index
+
+    def _limit(self, buy: bool, price: int) -> None:
+        if price < 1:
+            return
+        order_id = self._new_id()
+        outcome = self.book.submit_ticks(order_id, buy, price, self._size())
+        if outcome.status is OrderStatus.ACCEPTED:
+            self._pool_add(order_id)
+        self.counts["limit"] += 1
+
+    def _cancel(self) -> None:
+        order_id = self.pool[int(self.rng.random() * len(self.pool))]
+        self.book.cancel_ticks(order_id)
+        self._pool_remove(order_id)
+        self.counts["cancel"] += 1
+
+    def _market(self, bid: int, ask: int) -> None:
+        gap = max(-_BIAS_CLIP_TICKS, min(_BIAS_CLIP_TICKS, self.fair - (bid + ask) / 2))
+        p_buy = 1.0 / (1.0 + math.exp(-self.params.fair_value_bias * gap))
+        buy = self.rng.random() < p_buy
+        order_id = self._new_id()
+        outcome = self.book.submit_ticks(order_id, buy, None, self._size(), TimeInForce.IOC)
+        self._settle(order_id, buy, outcome)
+        self.excess += self.params.hawkes_excitation
+        self.counts["market"] += 1
+
+    def _settle(self, taker_id: int, taker_buy: bool, outcome: RawOutcome) -> None:
+        ts = self.now_ns()
+        aggressor = Side.BUY if taker_buy else Side.SELL
+        for fill in outcome.fills:
+            price = fill.price * self.tick
+            quantity = fill.lots * self.lot
+            self.trades.append(Trade(ts, price, quantity, aggressor, fill.maker_id, taker_id))
+            if fill.maker_id >= AGENT_ID_BASE:
+                self._agent_filled(fill.maker_id, fill.price, fill.lots, fill.maker_remaining, ts)
+            elif not fill.maker_remaining:
+                self._pool_remove(fill.maker_id)
+
+    # ---- book seeding ------------------------------------------------------------------
+
+    def _seed_side(self, buy: bool, top: int) -> None:
+        """Place one order per level, deeper levels first-order larger, away from ``top``."""
+        step = -1 if buy else 1
+        for i in range(self.params.levels):
+            price = top + step * i
+            if price < 1:
+                break
+            order_id = self._new_id()
+            lots = self._size() + int(self.params.mean_order_size)
+            self.book.submit_ticks(order_id, buy, price, lots)
+            self._pool_add(order_id)
+
+    def _reseed(self) -> None:
+        bid, ask = self.book.best_bid_ticks(), self.book.best_ask_ticks()
+        if bid is None and ask is None:
+            top = max(1, int(self.fair))
+            self._seed_side(True, top)
+            self._seed_side(False, top + 1)
+        elif bid is None:
+            assert ask is not None
+            self._seed_side(True, ask - 1)
+        else:
+            self._seed_side(False, bid + 1)
+        self.counts["reseed"] += 1
+
+    # ---- agent -------------------------------------------------------------------------
+
+    def requote(self) -> None:
+        agent = self.agent
+        assert agent is not None
+        bid, ask = self.book.best_bid_ticks(), self.book.best_ask_ticks()
+        if bid is None or ask is None:
+            return
+        mid = (bid + ask) / 2 * self.tick_f
+        inventory = self.inventory * self.lot_f
+        quote = agent.quote(self.t, inventory, mid)
+        self._place_quote(True, quote.bid, quote.bid_size)
+        self._place_quote(False, quote.ask, quote.ask_size)
+
+    def _target(self, buy: bool, price: float | None, size: float) -> tuple[int, int] | None:
+        """Passive tick price and lot size for a desired quote, or ``None`` to withdraw."""
+        lots = int(size / self.lot_f + 1e-9)
+        if price is None or lots < 1:
+            return None
+        if buy:
+            ticks = math.floor(price / self.tick_f)
+            ask = self.book.best_ask_ticks()
+            if ask is not None:
+                ticks = min(ticks, ask - 1)
+        else:
+            ticks = math.ceil(price / self.tick_f)
+            bid = self.book.best_bid_ticks()
+            if bid is not None:
+                ticks = max(ticks, bid + 1)
+        return (ticks, lots) if ticks >= 1 else None
+
+    def _place_quote(self, buy: bool, price: float | None, size: float) -> None:
+        current = self.quotes[buy]
+        target = self._target(buy, price, size)
+        if current is not None:
+            if target is not None and current.price == target[0] and current.remaining <= target[1]:
+                return  # unchanged: keep queue priority
+            self.book.cancel_ticks(current.id)
+            self.quotes[buy] = None
+            target = self._target(buy, price, size)  # best prices may have moved
+        if target is None:
+            return
+        self.agent_seq += 1
+        order_id = self.agent_seq
+        outcome = self.book.submit_ticks(
+            order_id, buy, target[0], target[1], TimeInForce.GTC, post_only=True
+        )
+        if outcome.status is OrderStatus.ACCEPTED:
+            self.quotes[buy] = _AgentOrder(order_id, buy, target[0], target[1])
+
+    def _agent_filled(self, order_id: int, price: int, lots: int, remaining: int, ts: int) -> None:
+        resting = next(q for q in self.quotes.values() if q is not None and q.id == order_id)
+        resting.remaining = remaining
+        if resting.buy:
+            self.inventory += lots
+            self.cash -= price * lots
+        else:
+            self.inventory -= lots
+            self.cash += price * lots
+        side = Side.BUY if resting.buy else Side.SELL
+        self.agent_fills.append(AgentFill(ts, side, price * self.tick, lots * self.lot))
+        if not remaining:
+            self.quotes[resting.buy] = None
+
+    def agent_state(self, snapshot: BookSnapshot) -> AgentState:
+        cash = self.cash * self.tick * self.lot
+        inventory = self.inventory * self.lot
+        mid = snapshot.mid
+        pnl = cash if mid is None else cash + inventory * mid
+        quotes = self.quotes
+        fills = tuple(self.agent_fills)
+        self.agent_fills.clear()
+        return AgentState(
+            snapshot.ts_ns,
+            inventory,
+            cash,
+            pnl,
+            None if quotes[True] is None else quotes[True].price * self.tick,
+            None if quotes[False] is None else quotes[False].price * self.tick,
+            fills,
+        )
+
+
+def _iterate(
+    engine: _Engine, n_frames: int, interval_ms: int, depth: int
+) -> Iterator[tuple[BookSnapshot, tuple[Trade, ...], AgentState | None]]:
+    agent = engine.agent
+    interval_s = interval_ms / 1000.0
+    refresh = agent.refresh_s if agent is not None else math.inf
+    frame, refresh_count = 1, 0
+    while frame <= n_frames:
+        t_snapshot = frame * interval_s
+        t_refresh = refresh_count * refresh if agent is not None else math.inf
+        # A refresh due exactly at a snapshot boundary runs after the yield, so a quote
+        # decided from that snapshot (e.g. an RL action) governs the following interval.
+        if t_refresh < t_snapshot:
+            engine.advance(t_refresh)
+            engine.requote()
+            refresh_count += 1
+            continue
+        engine.advance(t_snapshot)
+        snapshot = engine.book.snapshot(engine.start_ns + frame * interval_ms * 1_000_000, depth)
+        trades = tuple(engine.trades)
+        engine.trades.clear()
+        state = engine.agent_state(snapshot) if agent is not None else None
+        yield snapshot, trades, state
+        frame += 1
+
+
+def _prepare(
+    instrument: Instrument,
+    params: FlowParams,
+    duration_s: float,
+    seed: int,
+    interval_ms: int,
+    depth: int,
+    agent: MarketMaker | None,
+    start_ns: int,
+) -> tuple[_Engine, int]:
+    if not duration_s > 0:
+        raise ValueError("duration_s must be positive")
+    if interval_ms < 1:
+        raise ValueError("snapshot_interval_ms must be at least 1")
+    if depth < 1:
+        raise ValueError("depth must be at least 1")
+    n_frames = round(duration_s * 1000) // interval_ms
+    if n_frames < 1:
+        raise ValueError("duration_s is shorter than one snapshot interval")
+    return _Engine(instrument, params, seed, agent, start_ns), n_frames
+
+
+def iter_market(
+    instrument: Instrument,
+    params: FlowParams,
+    *,
+    duration_s: float,
+    seed: int,
+    snapshot_interval_ms: int = 100,
+    depth: int = 20,
+    agent: MarketMaker | None = None,
+    start_ns: int = DEFAULT_START_NS,
+) -> Iterator[tuple[BookSnapshot, tuple[Trade, ...], AgentState | None]]:
+    """Yield ``(snapshot, trades since previous snapshot, agent state)`` every interval.
+
+    Same arguments give exactly the sequence ``simulate_market`` collects.  Arguments are
+    validated eagerly, before the first frame is requested.
+    """
+    engine, n_frames = _prepare(
+        instrument, params, duration_s, seed, snapshot_interval_ms, depth, agent, start_ns
+    )
+    return _iterate(engine, n_frames, snapshot_interval_ms, depth)
+
+
+def simulate_market(
+    instrument: Instrument,
+    params: FlowParams,
+    *,
+    duration_s: float,
+    seed: int,
+    snapshot_interval_ms: int = 100,
+    depth: int = 20,
+    agent: MarketMaker | None = None,
+    start_ns: int = DEFAULT_START_NS,
+) -> MarketSimulation:
+    """Run the full simulation through the same generator ``iter_market`` exposes."""
+    engine, n_frames = _prepare(
+        instrument, params, duration_s, seed, snapshot_interval_ms, depth, agent, start_ns
+    )
+    snapshots: list[BookSnapshot] = []
+    trades: list[Trade] = []
+    states: list[AgentState] = []
+    for snapshot, frame_trades, state in _iterate(engine, n_frames, snapshot_interval_ms, depth):
+        snapshots.append(snapshot)
+        trades.extend(frame_trades)
+        if state is not None:
+            states.append(state)
+    report = _report(agent, states) if agent is not None else None
+    return MarketSimulation(
+        instrument, tuple(snapshots), tuple(trades), dict(engine.counts), report
+    )
+
+
+def _report(agent: MarketMaker, states: list[AgentState]) -> AgentReport:
+    return AgentReport(
+        agent.name,
+        tuple(s.ts_ns for s in states),
+        tuple(s.inventory for s in states),
+        tuple(s.cash for s in states),
+        tuple(s.pnl for s in states),
+        tuple(s.bid for s in states),
+        tuple(s.ask for s in states),
+        tuple(fill for s in states for fill in s.fills),
+    )

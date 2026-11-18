@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-import vq_viz
+from vietquant.viz import dashboard
 
 DAY = 86_400_000
 
@@ -111,8 +111,8 @@ def _payload_json(html: str) -> dict[str, Any]:
 
 
 def test_valid_payloads_pass() -> None:
-    vq_viz.validate_payload(_backtest())
-    vq_viz.validate_payload(_orderbook())
+    dashboard.validate_payload(_backtest())
+    dashboard.validate_payload(_orderbook())
 
 
 def test_optional_sections_may_be_absent() -> None:
@@ -120,10 +120,10 @@ def test_optional_sections_may_be_absent() -> None:
     payload["factor"] = None
     payload["sweep"] = None
     del payload["warnings"]
-    vq_viz.validate_payload(payload)
+    dashboard.validate_payload(payload)
     book = _orderbook()
     book["agent"] = None
-    vq_viz.validate_payload(book)
+    dashboard.validate_payload(book)
 
 
 @pytest.mark.parametrize("kind", ["tearsheet", None, 3])
@@ -131,16 +131,16 @@ def test_rejects_unknown_kind(kind: object) -> None:
     payload = _backtest()
     payload["kind"] = kind
     with pytest.raises(ValueError, match="kind must be one of"):
-        vq_viz.validate_payload(payload)
+        dashboard.validate_payload(payload)
 
 
 def test_rejects_non_mapping_and_missing_keys() -> None:
     with pytest.raises(ValueError):
-        vq_viz.validate_payload([])  # type: ignore[arg-type]
+        dashboard.validate_payload([])  # type: ignore[arg-type]
     payload = _backtest()
     del payload["fills"]
     with pytest.raises(ValueError, match="missing key 'fills'"):
-        vq_viz.validate_payload(payload)
+        dashboard.validate_payload(payload)
 
 
 @pytest.mark.parametrize(
@@ -170,7 +170,7 @@ def test_backtest_rejects_invalid_structure(
         node = node[key]
     node[path[-1]] = value
     with pytest.raises(ValueError, match=message):
-        vq_viz.validate_payload(payload)
+        dashboard.validate_payload(payload)
 
 
 @pytest.mark.parametrize(
@@ -185,7 +185,7 @@ def test_rejects_bad_fill(fill: dict[str, Any]) -> None:
     payload = _backtest()
     payload["fills"] = [fill]
     with pytest.raises(ValueError):
-        vq_viz.validate_payload(payload)
+        dashboard.validate_payload(payload)
 
 
 @pytest.mark.parametrize(
@@ -201,7 +201,7 @@ def test_rejects_bad_metrics(metric: dict[str, Any]) -> None:
     payload = _orderbook()
     payload["metrics"] = [metric]
     with pytest.raises(ValueError):
-        vq_viz.validate_payload(payload)
+        dashboard.validate_payload(payload)
 
 
 def test_every_documented_metric_format_is_accepted() -> None:
@@ -210,7 +210,7 @@ def test_every_documented_metric_format_is_accepted() -> None:
         {"key": f, "label": f, "value": 1.0, "format": f}
         for f in ("pct", "ratio", "num", "int", "money", "bps", "periods")
     ]
-    vq_viz.validate_payload(payload)
+    dashboard.validate_payload(payload)
 
 
 @pytest.mark.parametrize(
@@ -229,7 +229,7 @@ def test_orderbook_rejects_invalid_structure(mutate: Any, message: str) -> None:
     payload = copy.deepcopy(_orderbook())
     mutate(payload)
     with pytest.raises(ValueError, match=message):
-        vq_viz.validate_payload(payload)
+        dashboard.validate_payload(payload)
 
 
 # ---------------------------------------------------------------- rendering
@@ -237,7 +237,7 @@ def test_orderbook_rejects_invalid_structure(mutate: Any, message: str) -> None:
 
 def test_render_dashboard_is_self_contained() -> None:
     for payload in (_backtest(), _orderbook()):
-        html = vq_viz.render_dashboard(payload)
+        html = dashboard.render_dashboard(payload)
         assert html.startswith("<!doctype html>")
         assert not re.search(r"""(?:src|href)\s*=\s*["']?\s*(?:https?:)?//""", html, re.I)
         assert not re.search(r"""url\(\s*["']?(?:https?:)?//""", html, re.I)
@@ -248,7 +248,7 @@ def test_render_dashboard_is_self_contained() -> None:
 
 def test_payload_round_trips_and_script_breakout_is_escaped() -> None:
     payload = _backtest()
-    html = vq_viz.render_dashboard(payload)
+    html = dashboard.render_dashboard(payload)
     assert "<\\/script>" in html
     # exactly the inline application script, the JSON block and nothing injected by the title
     assert html.lower().count("</script>") == 2
@@ -262,7 +262,7 @@ def test_payload_round_trips_and_script_breakout_is_escaped() -> None:
 def test_line_separators_are_escaped() -> None:
     payload = _orderbook()
     payload["title"] = "a\u2028b\u2029c"
-    html = vq_viz.render_dashboard(payload)
+    html = dashboard.render_dashboard(payload)
     assert "\u2028" not in html and "\u2029" not in html
     assert _payload_json(html)["title"] == "a\u2028b\u2029c"
 
@@ -271,11 +271,11 @@ def test_render_dashboard_validates_first() -> None:
     payload = _backtest()
     payload["series"]["equity"] = [1.0]
     with pytest.raises(ValueError):
-        vq_viz.render_dashboard(payload)
+        dashboard.render_dashboard(payload)
 
 
 def test_write_dashboard(tmp_path: Path) -> None:
-    target = vq_viz.write_dashboard(_orderbook(), tmp_path / "nested" / "book.html")
+    target = dashboard.write_dashboard(_orderbook(), tmp_path / "nested" / "book.html")
     assert target == tmp_path / "nested" / "book.html"
     assert _payload_json(target.read_text(encoding="utf-8"))["kind"] == "orderbook"
 
@@ -284,19 +284,20 @@ def test_write_dashboard_rejects_invalid_without_creating_file(tmp_path: Path) -
     bad = _orderbook()
     bad["kind"] = "nope"
     with pytest.raises(ValueError):
-        vq_viz.write_dashboard(bad, tmp_path / "x.html")
+        dashboard.write_dashboard(bad, tmp_path / "x.html")
     assert not (tmp_path / "x.html").exists()
 
 
 def test_assets_are_inlined() -> None:
-    html = vq_viz.render_dashboard(_orderbook())
-    src = Path(vq_viz.__file__).parent
-    assert (src / "vq_dashboard.css").read_text(encoding="utf-8") in html
-    assert (src / "vq_dashboard.js").read_text(encoding="utf-8") in html
+    html = dashboard.render_dashboard(_orderbook())
+    assets = Path(dashboard.__file__).parent / "assets"
+    assert (assets / "dashboard.css").read_text(encoding="utf-8") in html
+    assert (assets / "dashboard.js").read_text(encoding="utf-8") in html
 
 
 def test_dashboard_script_is_free_of_network_primitives() -> None:
-    script = (Path(vq_viz.__file__).parent / "vq_dashboard.js").read_text(encoding="utf-8")
+    assets = Path(dashboard.__file__).parent / "assets"
+    script = (assets / "dashboard.js").read_text(encoding="utf-8")
     assert not re.search(r"https?://", script)
     assert "</script" not in script.lower()
     for forbidden in ("fetch(", "XMLHttpRequest", "import(", "eval("):
@@ -307,22 +308,22 @@ def test_dashboard_script_is_free_of_network_primitives() -> None:
 
 
 def test_live_page_contains_stream_path() -> None:
-    html = vq_viz.render_live_page(title="Live <SIM>")
+    html = dashboard.render_live_page(title="Live <SIM>")
     assert _payload_json(html) == {"kind": "live", "title": "Live <SIM>", "stream_path": "/stream"}
     assert "EventSource" in html
     assert "Live &lt;SIM&gt;" in html
-    custom = vq_viz.render_live_page(title="x", stream_path="/api/sse?id=1&b=2")
+    custom = dashboard.render_live_page(title="x", stream_path="/api/sse?id=1&b=2")
     assert _payload_json(custom)["stream_path"] == "/api/sse?id=1&b=2"
 
 
 @pytest.mark.parametrize("path", ["", "http://evil.example/stream", " /stream"])
 def test_live_page_rejects_bad_stream_path(path: str) -> None:
     with pytest.raises(ValueError):
-        vq_viz.render_live_page(title="x", stream_path=path)
+        dashboard.render_live_page(title="x", stream_path=path)
 
 
 def test_index_links_and_escaping() -> None:
-    html = vq_viz.render_index(
+    html = dashboard.render_index(
         [
             {"title": "Run <1>", "href": "runs/a.html", "kind": "backtest", "description": "d & e"},
             {"title": "Book", "href": "book.html"},
@@ -336,9 +337,9 @@ def test_index_links_and_escaping() -> None:
 
 
 def test_index_empty_and_invalid() -> None:
-    assert "No dashboards yet." in vq_viz.render_index([], "Empty")
+    assert "No dashboards yet." in dashboard.render_index([], "Empty")
     with pytest.raises(ValueError, match="'title' and 'href'"):
-        vq_viz.render_index([{"title": "x"}], "t")
+        dashboard.render_index([{"title": "x"}], "t")
     for href in ("https://x.example/a.html", "javascript:alert(1)", "//x.example/a", ""):
         with pytest.raises(ValueError, match="href"):
-            vq_viz.render_index([{"title": "x", "href": href}], "t")
+            dashboard.render_index([{"title": "x", "href": href}], "t")

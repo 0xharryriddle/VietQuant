@@ -5,10 +5,10 @@ from decimal import Decimal
 
 import pytest
 
-from vq_domain import Instrument
-from vq_flow import FlowParams
-from vq_market import SimulationError
-from vq_mm_env import MarketMakingEnv, run_policy
+from vietquant.core.domain import Instrument
+from vietquant.market.flow import FlowParams
+from vietquant.market.profile import SimulationError
+from vietquant.rl.market_making import MarketMakingEnv, run_policy
 
 INST = Instrument("SIM", tick_size=Decimal("0.01"))
 
@@ -178,7 +178,7 @@ def test_gymnasium_wrapper_passes_env_checker() -> None:
     np = pytest.importorskip("numpy", reason="install the optional rl extra")
     from gymnasium.utils.env_checker import check_env
 
-    from vq_gymnasium import MarketMakingGymEnv
+    from vietquant.rl.gym import MarketMakingGymEnv
 
     env = MarketMakingGymEnv(make(episode_s=10.0))
     check_env(env, skip_render_check=True)

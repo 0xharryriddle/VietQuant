@@ -13,9 +13,9 @@ from threading import Lock
 
 import pytest
 
-import vq_tool_session
 from vietquant import invoke_local_tool
-from vq_tool_session import LocalToolSession
+from vietquant.tools import session as tool_session
+from vietquant.tools.session import LocalToolSession
 
 ROOT = Path(__file__).resolve().parents[1]
 STREAM = json.loads((ROOT / "examples/synthetic_stream.json").read_text(encoding="utf-8"))
@@ -75,13 +75,13 @@ def test_session_requires_valid_explicit_host_policy(methods, attempts) -> None:
 def test_denial_and_malformed_requests_consume_budget_without_dispatch(monkeypatch) -> None:
     session = LocalToolSession(["stream_replay"], max_attempts=5)
     calls = []
-    real = vq_tool_session.invoke_local_tool
+    real = tool_session.invoke_local_tool
 
     def spy(request):
         calls.append(request)
         return real(request)
 
-    monkeypatch.setattr(vq_tool_session, "invoke_local_tool", spy)
+    monkeypatch.setattr(tool_session, "invoke_local_tool", spy)
     denied = session.handle_line('{"method":"simulate","params":{"secret":"fake-canary"}}')
     assert denied == {"ok": False, "error": {"code": "method_not_allowed"}, "remaining": 4}
     assert session.handle_line('{"method":"submit_order","params":{}}')["error"]["code"] == (
@@ -112,7 +112,7 @@ def test_session_redacts_errors_and_counts_failed_operation(monkeypatch) -> None
     def failure(request):
         raise RuntimeError("fake-secret-from-implementation")
 
-    monkeypatch.setattr(vq_tool_session, "invoke_local_tool", failure)
+    monkeypatch.setattr(tool_session, "invoke_local_tool", failure)
     result = session.handle_line('{"method":"stream_replay","params":{}}')
     assert result == {"ok": False, "error": {"code": "operation_failed"}, "remaining": 1}
     assert "fake-secret" not in json.dumps(result)
@@ -120,7 +120,7 @@ def test_session_redacts_errors_and_counts_failed_operation(monkeypatch) -> None
 
 def test_session_classifies_result_serialization_failures_separately(monkeypatch) -> None:
     session = LocalToolSession(["stream_replay"], max_attempts=6)
-    real_dispatch = vq_tool_session.invoke_local_tool
+    real_dispatch = tool_session.invoke_local_tool
     cyclic = []
     cyclic.append(cyclic)
     injected = iter((object(), float("nan"), float("inf"), cyclic))
@@ -130,7 +130,7 @@ def test_session_classifies_result_serialization_failures_separately(monkeypatch
             return {"canary": "not-for-error-output", "value": next(injected)}
         return real_dispatch(request)
 
-    monkeypatch.setattr(vq_tool_session, "invoke_local_tool", producer)
+    monkeypatch.setattr(tool_session, "invoke_local_tool", producer)
     request = json.dumps({"method": "stream_replay", "params": {"produce_bad_result": True}})
     for remaining in (5, 4, 3, 2):
         response = session.handle_line(request)
@@ -156,21 +156,21 @@ def test_session_classifies_result_serialization_failures_separately(monkeypatch
 
 def test_session_jsonl_continues_after_result_serialization_failure(monkeypatch) -> None:
     session = LocalToolSession(["stream_replay"], max_attempts=2)
-    real_dispatch = vq_tool_session.invoke_local_tool
+    real_dispatch = tool_session.invoke_local_tool
 
     def producer(request):
         if request["params"].get("produce_bad_result"):
             return {"canary": "not-for-error-output", "bad": object()}
         return real_dispatch(request)
 
-    monkeypatch.setattr(vq_tool_session, "invoke_local_tool", producer)
+    monkeypatch.setattr(tool_session, "invoke_local_tool", producer)
     requests = [
         {"method": "stream_replay", "params": {"produce_bad_result": True}},
         {"method": "stream_replay", "params": STREAM},
     ]
     source = io.BytesIO("".join(json.dumps(item) + "\n" for item in requests).encode())
     output = io.StringIO()
-    assert vq_tool_session.run_tool_session(session, source, output) == 0
+    assert tool_session.run_tool_session(session, source, output) == 0
     first, second = map(json.loads, output.getvalue().splitlines())
     assert first == {"ok": False, "error": {"code": "operation_failed"}, "remaining": 1}
     assert second == {"ok": True, "result": real_dispatch(requests[1]), "remaining": 0}
@@ -184,10 +184,10 @@ def test_cli_ascii_output_adapter_handles_short_writes_without_closing_stream() 
             return super().write(value[:3])
 
     binary = ShortBinary()
-    output = vq_tool_session._AsciiJsonlWriter(binary)
+    output = tool_session._AsciiJsonlWriter(binary)
     source = io.BytesIO(CAPABILITIES.encode("ascii") + b"\n")
     session = LocalToolSession(["capabilities"], max_attempts=1)
-    assert vq_tool_session.run_tool_session(session, source, output) == 0
+    assert tool_session.run_tool_session(session, source, output) == 0
     assert json.loads(binary.getvalue().decode("utf-8"))["ok"] is True
     assert not binary.closed and not source.closed
 
@@ -201,10 +201,10 @@ def test_cli_ascii_output_adapter_refuses_invalid_write_count(count: object) -> 
     binary = InvalidBinary()
     session = LocalToolSession(["capabilities"], max_attempts=1)
     with pytest.raises(OSError, match="invalid write count"):
-        vq_tool_session.run_tool_session(
+        tool_session.run_tool_session(
             session,
             io.BytesIO(CAPABILITIES.encode() + b"\n"),
-            vq_tool_session._AsciiJsonlWriter(binary),
+            tool_session._AsciiJsonlWriter(binary),
         )
     assert not binary.closed and session.remaining == 0
 
@@ -217,10 +217,10 @@ def test_cli_ascii_output_adapter_propagates_flush_failure() -> None:
     binary = BrokenFlush()
     session = LocalToolSession(["capabilities"], max_attempts=1)
     with pytest.raises(OSError, match="synthetic binary flush failure"):
-        vq_tool_session.run_tool_session(
+        tool_session.run_tool_session(
             session,
             io.BytesIO(CAPABILITIES.encode() + b"\n"),
-            vq_tool_session._AsciiJsonlWriter(binary),
+            tool_session._AsciiJsonlWriter(binary),
         )
     assert not binary.closed and session.remaining == 0
 
@@ -235,7 +235,7 @@ def test_request_and_result_bounds_return_fixed_errors(monkeypatch) -> None:
         calls.append(request)
         return {"data": "x" * 200}
 
-    monkeypatch.setattr(vq_tool_session, "invoke_local_tool", result)
+    monkeypatch.setattr(tool_session, "invoke_local_tool", result)
     assert session.handle_line("x" * 129) == {
         "ok": False,
         "error": {"code": "request_too_large"},
@@ -266,7 +266,7 @@ def test_budget_is_atomic_across_concurrent_callers(monkeypatch) -> None:
             calls.append(request)
         return {"status": "executed"}
 
-    monkeypatch.setattr(vq_tool_session, "invoke_local_tool", operation)
+    monkeypatch.setattr(tool_session, "invoke_local_tool", operation)
     with ThreadPoolExecutor(max_workers=12) as pool:
         requests = ['{"method":"stream_replay","params":{}}'] * 20
         results = list(pool.map(session.handle_line, requests))
@@ -495,7 +495,7 @@ def test_library_jsonl_runner_preserves_caller_owned_streams() -> None:
     source = io.BytesIO(CAPABILITIES.encode() + b"\n\xff\n" + CAPABILITIES.encode() + b"\n")
     output = io.StringIO()
     session = LocalToolSession(["capabilities"], max_attempts=3)
-    assert vq_tool_session.run_tool_session(session, source, output) == 2
+    assert tool_session.run_tool_session(session, source, output) == 2
     assert not source.closed and not output.closed
     first, invalid = [json.loads(line) for line in output.getvalue().splitlines()]
     assert first["ok"] and first["remaining"] == 2
@@ -511,7 +511,7 @@ def test_library_jsonl_runner_preserves_streams_on_output_failure() -> None:
     output = BrokenOutput()
     session = LocalToolSession(["capabilities"], max_attempts=1)
     with pytest.raises(OSError, match="synthetic output failure"):
-        vq_tool_session.run_tool_session(session, source, output)
+        tool_session.run_tool_session(session, source, output)
     assert not source.closed and not output.closed and session.remaining == 0
 
 
@@ -621,7 +621,7 @@ def test_would_block_is_not_eof_and_does_not_consume_attempt() -> None:
     output = io.StringIO()
     session = LocalToolSession(["capabilities"], max_attempts=2)
     with pytest.raises(BlockingIOError):
-        vq_tool_session.run_tool_session(session, source, output)
+        tool_session.run_tool_session(session, source, output)
     assert not source.closed and not output.closed
     assert output.getvalue() == "" and session.remaining == 2
 
@@ -646,7 +646,7 @@ def test_would_block_after_a_complete_frame_preserves_the_earlier_response() -> 
     output = io.StringIO()
     session = LocalToolSession(["capabilities"], max_attempts=3)
     with pytest.raises(BlockingIOError):
-        vq_tool_session.run_tool_session(session, source, output)
+        tool_session.run_tool_session(session, source, output)
     response = json.loads(output.getvalue())
     assert response["ok"] is True and response["remaining"] == 2
     assert session.remaining == 2 and not source.closed and not output.closed
@@ -660,7 +660,7 @@ def test_session_handles_short_output_writes_and_rejects_no_progress() -> None:
     source = io.BytesIO(CAPABILITIES.encode() + b"\n")
     output = ShortWriter()
     session = LocalToolSession(["capabilities"], max_attempts=1)
-    assert vq_tool_session.run_tool_session(session, source, output) == 0
+    assert tool_session.run_tool_session(session, source, output) == 0
     assert json.loads(output.getvalue())["ok"] is True
     assert output.getvalue().endswith("\n")
     assert not source.closed and not output.closed
@@ -673,7 +673,7 @@ def test_session_handles_short_output_writes_and_rejects_no_progress() -> None:
     stalled = StalledWriter()
     session = LocalToolSession(["capabilities"], max_attempts=2)
     with pytest.raises(OSError):
-        vq_tool_session.run_tool_session(session, source, stalled)
+        tool_session.run_tool_session(session, source, stalled)
     assert session.remaining == 1 and not source.closed and not stalled.closed
 
 
@@ -687,7 +687,7 @@ def test_session_refuses_invalid_writer_counts(count: object) -> None:
     output = InvalidWriter()
     session = LocalToolSession(["capabilities"], max_attempts=2)
     with pytest.raises(OSError, match="invalid write count"):
-        vq_tool_session.run_tool_session(session, source, output)
+        tool_session.run_tool_session(session, source, output)
     assert session.remaining == 1 and not source.closed and not output.closed
 
 
@@ -704,5 +704,5 @@ def test_output_error_is_not_masked_by_input_cleanup_error() -> None:
     output = BrokenOutput()
     session = LocalToolSession(["capabilities"], max_attempts=1)
     with pytest.raises(OSError, match="output failure"):
-        vq_tool_session.run_tool_session(session, source, output)
+        tool_session.run_tool_session(session, source, output)
     assert not source.closed and not output.closed and session.remaining == 0

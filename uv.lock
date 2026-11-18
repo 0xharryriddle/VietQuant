@@ -342,6 +342,9 @@ version = "0.0.0.dev0"
 source = { editable = "." }
 
 [package.optional-dependencies]
+all = [
+    { name = "gymnasium" },
+]
 rl = [
     { name = "gymnasium" },
 ]
@@ -354,8 +357,11 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "gymnasium", marker = "extra == 'rl'", specifier = "==1.3.0" }]
-provides-extras = ["rl"]
+requires-dist = [
+    { name = "gymnasium", marker = "extra == 'all'", specifier = "==1.3.0" },
+    { name = "gymnasium", marker = "extra == 'rl'", specifier = "==1.3.0" },
+]
+provides-extras = ["rl", "all"]
 
 [package.metadata.requires-dev]
 dev = [

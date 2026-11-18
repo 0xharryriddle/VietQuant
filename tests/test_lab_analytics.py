@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-import vq_analytics as va
-from vq_domain import NS_PER_DAY, Side, to_ns
+import vietquant.analytics as va
+from vietquant.core.domain import NS_PER_DAY, Side, to_ns
 
 
 def day(year: int, month: int, d: int) -> int:

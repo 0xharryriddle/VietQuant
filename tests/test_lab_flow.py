@@ -6,9 +6,9 @@ from decimal import Decimal
 
 import pytest
 
-from vq_book import Trade
-from vq_domain import Instrument, Side
-from vq_flow import (
+from vietquant.core.domain import Instrument, Side
+from vietquant.market.book import Trade
+from vietquant.market.flow import (
     AGENT_ID_BASE,
     AvellanedaStoikovMaker,
     FlowParams,

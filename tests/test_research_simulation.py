@@ -33,14 +33,15 @@ from vietquant import (
     temporal_quality_checked,
     walk_forward_folds,
 )
-from vq_backtest import (
+from vietquant.core.identity import Observation, TemporalObservation
+from vietquant.data.store import StoreError, create_store, get_snapshot, put_snapshot, put_snapshots
+from vietquant.sim.quote_backtest import (
     cost_sensitivity,
     moving_average_backtest,
     select_backtest,
     walk_forward_backtest,
 )
-from vq_core import Observation, TemporalObservation
-from vq_simulation import (
+from vietquant.sim.stream import (
     MarketProfile,
     QuoteTapeEnvironment,
     SimulationError,
@@ -49,7 +50,6 @@ from vq_simulation import (
     replay_stream_episode,
     simulate_scenario,
 )
-from vq_store import StoreError, create_store, get_snapshot, put_snapshot, put_snapshots
 
 ROOT = Path(__file__).resolve().parents[1]
 SERIES = ResourceRef("series", "synthetic", "CPI", "v1")
@@ -1746,7 +1746,7 @@ def test_snapshot_group_store_reads_one_consistent_sqlite_snapshot(
 ) -> None:
     from contextlib import contextmanager
 
-    import vq_store
+    from vietquant.data import store as snapshot_store
 
     database = tmp_path / "consistent.sqlite"
     create_store(database, retain_local=True)
@@ -1756,7 +1756,7 @@ def test_snapshot_group_store_reads_one_consistent_sqlite_snapshot(
     ]
     with sqlite3.connect(database) as connection:
         assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
-    original_open = vq_store._open
+    original_open = snapshot_store._open
     reads = []
     changed = []
 
@@ -1778,15 +1778,15 @@ def test_snapshot_group_store_reads_one_consistent_sqlite_snapshot(
             connection.set_trace_callback(trace)
             yield connection
 
-    monkeypatch.setattr(vq_store, "_open", hooked_open)
-    assert vq_store.get_snapshots(database, ids) == payloads
+    monkeypatch.setattr(snapshot_store, "_open", hooked_open)
+    assert snapshot_store.get_snapshots(database, ids) == payloads
     assert len(reads) == 2 and changed == [True]
     with pytest.raises(StoreError, match="integrity"):
         get_snapshot(database, ids[1])
 
 
 def test_snapshot_group_store_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import vq_store
+    from vietquant.data import store as snapshot_store
 
     database = tmp_path / "bounded.sqlite"
     create_store(database, retain_local=True)
@@ -1794,13 +1794,13 @@ def test_snapshot_group_store_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyP
         put_snapshot(database, payload, retain_local=True)["snapshot_id"]
         for payload in (b"one", b"two")
     ]
-    assert vq_store.get_snapshots(database, ids) == [b"one", b"two"]
+    assert snapshot_store.get_snapshots(database, ids) == [b"one", b"two"]
     for invalid in ([], [ids[0]], ids * 9, [ids[0], ids[0]], [ids[0], "A" * 64]):
         with pytest.raises(StoreError):
-            vq_store.get_snapshots(database, invalid)
-    monkeypatch.setattr(vq_store, "_MAX_BATCH_BYTES", 5)
+            snapshot_store.get_snapshots(database, invalid)
+    monkeypatch.setattr(snapshot_store, "_MAX_BATCH_BYTES", 5)
     with pytest.raises(StoreError, match="32 MiB"):
-        vq_store.get_snapshots(database, ids)
+        snapshot_store.get_snapshots(database, ids)
     assert get_snapshot(database, ids[0]) == b"one"
 
 
@@ -2974,7 +2974,7 @@ def test_snapshot_batch_does_not_coerce_invalid_quality_policies(tmp_path: Path)
 def test_snapshot_batch_uses_one_policy_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import vq_temporal_store
+    from vietquant.data import temporal_store
 
     path = tmp_path / "policy-copy.sqlite"
     raw = (ROOT / "examples/synthetic_temporal.csv").read_bytes()
@@ -2982,7 +2982,7 @@ def test_snapshot_batch_uses_one_policy_copy(
     create_store(path, retain_local=True)
     policy = {"reject_on": ["empty"]}
     calls = []
-    original_encode = vq_temporal_store.encode_temporal_snapshot
+    original_encode = temporal_store.encode_temporal_snapshot
 
     def mutate_after_first(*args, **kwargs):
         result = original_encode(*args, **kwargs)
@@ -2991,7 +2991,7 @@ def test_snapshot_batch_uses_one_policy_copy(
             policy["reject_on"].append("unsupported")
         return result
 
-    monkeypatch.setattr(vq_temporal_store, "encode_temporal_snapshot", mutate_after_first)
+    monkeypatch.setattr(temporal_store, "encode_temporal_snapshot", mutate_after_first)
     items = store_temporal_batch(
         path, [raw, revised], SERIES, {}, retain_local=True, quality_policy=policy
     )
@@ -3006,7 +3006,7 @@ def test_snapshot_batch_concurrent_retry_and_capacity(
     import concurrent.futures
     import threading
 
-    import vq_store
+    from vietquant.data import store as snapshot_store
 
     path = tmp_path / "concurrent.sqlite"
     create_store(path, retain_local=True)
@@ -3024,7 +3024,7 @@ def test_snapshot_batch_concurrent_retry_and_capacity(
     ]
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 2
-    monkeypatch.setattr(vq_store, "_MAX_SNAPSHOTS", 3)
+    monkeypatch.setattr(snapshot_store, "_MAX_SNAPSHOTS", 3)
     with pytest.raises(StoreError, match="capacity"):
         put_snapshots(path, [b"three", b"four"], retain_local=True)
     with sqlite3.connect(path) as connection:
@@ -3061,7 +3061,9 @@ def test_snapshot_batch_process_death_and_retry(tmp_path: Path, stage: str) -> N
     worker = r"""
 import os, sys, time
 from contextlib import contextmanager
-import vietquant, vq_store, vq_temporal_store
+import vietquant
+from vietquant.data import store as snapshot_store
+from vietquant.data import temporal_store
 
 stage, database, first, second = sys.argv[1:]
 def pause():
@@ -3070,20 +3072,20 @@ def pause():
     return 0
 
 if stage == "during_insert":
-    original_open = vq_store._open
+    original_open = snapshot_store._open
     @contextmanager
     def hooked_open(path, *, writable):
         with original_open(path, writable=writable) as connection:
             connection.create_function("test_pause", 0, pause)
             yield connection
-    vq_store._open = hooked_open
+    snapshot_store._open = hooked_open
 else:
-    original_put = vq_temporal_store.put_snapshots
+    original_put = temporal_store.put_snapshots
     def hooked_put(*args, **kwargs):
         result = original_put(*args, **kwargs)
         pause()
         return result
-    vq_temporal_store.put_snapshots = hooked_put
+    temporal_store.put_snapshots = hooked_put
 
 raise SystemExit(vietquant.main([
     "store-put-batch", database, first, second, "--retain-local", "--kind", "series",
@@ -3289,7 +3291,7 @@ def test_backfill_reuses_existing_snapshots_and_respects_capacity(
 ) -> None:
     from hashlib import sha256
 
-    import vq_store
+    from vietquant.data import store as snapshot_store
 
     raw = (ROOT / "examples/synthetic_temporal.csv").read_bytes()
     inputs = [raw.replace(b"103.25", value) for value in (b"103.25", b"104.25", b"105.25")]
@@ -3303,7 +3305,7 @@ def test_backfill_reuses_existing_snapshots_and_respects_capacity(
     create_store(database, retain_local=True)
     preexisting = encode_temporal_snapshot(inputs[2], SERIES, {})[0]
     prior = put_snapshot(database, preexisting, retain_local=True)["snapshot_id"]
-    monkeypatch.setattr(vq_store, "_MAX_SNAPSHOTS", 2)
+    monkeypatch.setattr(snapshot_store, "_MAX_SNAPSHOTS", 2)
     initial = store_temporal_backfill(database, manifest, inputs, inspect_only=True)
     assert [item["stored"] for item in initial["items"]] == [False, False, True]
     first = store_temporal_backfill(database, manifest, inputs, retain_local=True)
@@ -3314,7 +3316,7 @@ def test_backfill_reuses_existing_snapshots_and_respects_capacity(
     after = store_temporal_backfill(database, manifest, inputs, inspect_only=True)
     assert [item["stored"] for item in after["items"]] == [True, False, True]
     assert get_snapshot(database, prior) == preexisting
-    monkeypatch.setattr(vq_store, "_MAX_SNAPSHOTS", 3)
+    monkeypatch.setattr(snapshot_store, "_MAX_SNAPSHOTS", 3)
     final = store_temporal_backfill(database, manifest, inputs, retain_local=True)
     assert final["complete"] and final["next_index"] == 3
     assert [item["created_this_call"] for item in final["items"]] == [False, True, False]
@@ -3386,27 +3388,29 @@ def test_backfill_restarts_after_process_death(tmp_path: Path, stage: str) -> No
     worker = r"""
 import os, sys, time
 from contextlib import contextmanager
-import vietquant, vq_store, vq_temporal_store
+import vietquant
+from vietquant.data import store as snapshot_store
+from vietquant.data import temporal_store
 stage, database, manifest, first, second = sys.argv[1:]
 def pause():
     os.write(1, b"READY\n")
     time.sleep(60)
     return 0
 if stage == "during_insert":
-    original = vq_store._open
+    original = snapshot_store._open
     @contextmanager
     def hooked(path, *, writable):
         with original(path, writable=writable) as connection:
             connection.create_function("test_pause", 0, pause)
             yield connection
-    vq_store._open = hooked
+    snapshot_store._open = hooked
 else:
-    original = vq_temporal_store.put_snapshots
+    original = temporal_store.put_snapshots
     def hooked(*args, **kwargs):
         result = original(*args, **kwargs)
         pause()
         return result
-    vq_temporal_store.put_snapshots = hooked
+    temporal_store.put_snapshots = hooked
 raise SystemExit(vietquant.main([
     "store-backfill", database, manifest, first, second, "--retain-local"
 ]))

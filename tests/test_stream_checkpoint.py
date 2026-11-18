@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from vietquant import invoke_local_tool, replay_numeric_stream, replay_numeric_stream_chunk
-from vq_simulation import SimulationError
+from vietquant.sim.stream import SimulationError
 
 ROOT = Path(__file__).resolve().parents[1]
 

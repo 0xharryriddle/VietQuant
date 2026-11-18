@@ -1,0 +1,685 @@
+"""Local desktop-style web app: static shell, JSON API and an SSE live stream.
+
+Security model (the server runs on the user's machine, next to files and credentials):
+
+* binds ``127.0.0.1``/``localhost`` only and refuses any request whose ``Host`` is not loopback
+  (DNS-rebinding guard) or whose ``Origin`` differs from ``Host`` (cross-site fetches);
+* every ``POST`` needs ``Content-Type`` JSON (CSV for uploads) *and* ``X-VietQuant: 1``, which a
+  cross-origin page cannot send without a CORS preflight this server never approves;
+* bodies are length-limited, static files come from a fixed allowlist, CSV paths in configs are
+  resolved inside the workspace only, and error responses never carry tracebacks.
+"""
+
+from __future__ import annotations
+
+import copy
+import csv
+import hashlib
+import io
+import json
+import logging
+import math
+import os
+import re
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import fields, replace
+from datetime import UTC
+from decimal import Decimal
+from functools import cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from vietquant import lab
+from vietquant.core.domain import from_ns
+from vietquant.data.bars import load_bars_csv
+from vietquant.viz import render_dashboard, validate_payload
+
+__all__ = ["AppServer"]
+
+log = logging.getLogger("vietquant.app")
+
+BIND_HOSTS = frozenset({"127.0.0.1", "localhost"})
+LOOPBACK_HOSTS = frozenset({*BIND_HOSTS, "::1"})
+MAX_JSON_BYTES = 1 << 20
+MAX_CSV_BYTES = 20 << 20
+MAX_DRAIN_BYTES = 32 << 20
+MAX_HEAVY_JOBS = 2
+MAX_LIVE_STREAMS = 4
+MAX_LIVE_SPEED = 1000.0
+MAX_BOOK_DURATION_S = 600
+MAX_MM_EPISODES = 20
+MAX_MM_EPISODE_S = 300.0
+PREVIEW_ROWS = 20
+_CACHE_ENTRIES = 6
+
+_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors 'none'"
+)
+# Standalone exports are downloads (``attachment``); this policy only matters if one is opened.
+_EXPORT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+_NAME_RE = re.compile(r"[A-Za-z0-9._-]+\.csv")
+_STATIC: dict[str, tuple[str, str, str]] = {
+    "index.html": ("vietquant.app", "static", "text/html; charset=utf-8"),
+    "app.js": ("vietquant.app", "static", "text/javascript; charset=utf-8"),
+    "app.css": ("vietquant.app", "static", "text/css; charset=utf-8"),
+    "dashboard.js": ("vietquant.viz", "assets", "text/javascript; charset=utf-8"),
+    "dashboard.css": ("vietquant.viz", "assets", "text/css; charset=utf-8"),
+}
+_AGENT_DEFAULTS = {
+    "gamma": 0.1,
+    "horizon_s": 60.0,
+    "order_size": 5.0,
+    "max_inventory": 50.0,
+    "refresh_s": 0.5,
+}
+_SLIPPAGE_MODELS = [
+    {"name": "none", "params": {}},
+    {"name": "fixed_bps", "params": {"bps": "2"}},
+    {"name": "sqrt_impact", "params": {"coefficient": "0.1"}},
+]
+_SWEEP_METRICS = ["sharpe", "sortino", "cagr", "calmar", "total_return"]
+
+_ERR_RUN = "The run failed. Check the configuration and try again."
+
+
+class ApiError(Exception):
+    """An expected failure with a fixed, client-safe message."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+@cache
+def _static_bytes(name: str) -> bytes:
+    package, folder, _ = _STATIC[name]
+    return files(package).joinpath(folder, name).read_bytes()
+
+
+def _json_default(value: object) -> object:
+    if isinstance(value, Decimal):
+        return str(value)
+    raise TypeError(f"not JSON serializable: {type(value).__name__}")
+
+
+def _finite(value: Any) -> Any:
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(v) for v in value]
+    return value
+
+
+def _dumps(value: Any) -> bytes:
+    """Compact JSON; non-finite floats become ``null`` (the dashboard treats them as gaps)."""
+    try:
+        text = json.dumps(value, separators=(",", ":"), allow_nan=False, default=_json_default)
+    except ValueError:
+        text = json.dumps(
+            _finite(value), separators=(",", ":"), allow_nan=False, default=_json_default
+        )
+    return text.encode("utf-8")
+
+
+def _valid_name(name: str) -> bool:
+    return (
+        len(name) <= 100
+        and _NAME_RE.fullmatch(name) is not None
+        and not name.startswith(".")
+        and ".." not in name
+    )
+
+
+def _iso(ns: int) -> str:
+    return from_ns(ns).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _version() -> str:
+    try:
+        return metadata.version("vietquant")
+    except metadata.PackageNotFoundError:
+        return "dev"
+
+
+class AppServer:
+    """The ``vietquant app`` server. ``workspace`` holds uploaded/local CSV bars."""
+
+    def __init__(
+        self, *, host: str = "127.0.0.1", port: int = 8700, workspace: Path | None = None
+    ) -> None:
+        if host not in BIND_HOSTS:
+            raise ValueError("the app server binds loopback addresses only")
+        root = Path(workspace) if workspace is not None else Path.home() / ".vietquant/workspace"
+        root.mkdir(parents=True, exist_ok=True)
+        self.workspace = root.resolve()
+        self._heavy = threading.BoundedSemaphore(MAX_HEAVY_JOBS)
+        self._streams = threading.BoundedSemaphore(MAX_LIVE_STREAMS)
+        self._closing = threading.Event()
+        self._write_lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._runs: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._stats: dict[tuple[str, int, int], dict[str, Any]] = {}
+        self._serving = False
+        self._thread: threading.Thread | None = None
+        self._httpd = ThreadingHTTPServer((host, port), _handler_for(self))
+        self._httpd.daemon_threads = True
+
+    @property
+    def url(self) -> str:
+        host, port = self._httpd.server_address[:2]
+        return f"http://{host}:{port}/"
+
+    def start(self) -> AppServer:
+        self._thread = threading.Thread(target=self.serve_forever, daemon=True)
+        self._serving = True
+        self._thread.start()
+        return self
+
+    def serve_forever(self) -> None:
+        self._serving = True
+        try:
+            self._httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self._serving = False
+
+    def shutdown(self) -> None:
+        self._closing.set()
+        if self._serving:
+            self._httpd.shutdown()
+        self._httpd.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+    # ------------------------------------------------------------------ run helpers
+
+    def run_heavy(self, job: Callable[[], Any]) -> Any:
+        """Run CPU-bound work on the handler thread, at most ``MAX_HEAVY_JOBS`` at a time."""
+        if not self._heavy.acquire(blocking=False):
+            raise ApiError(429, "busy", "Too many simulations are running; try again shortly.")
+        try:
+            return job()
+        except lab.LabConfigError as exc:
+            raise ApiError(400, "invalid_config", str(exc)) from None
+        except ApiError:
+            raise
+        except Exception:
+            log.exception("job failed")
+            raise ApiError(500, "run_failed", _ERR_RUN) from None
+        finally:
+            self._heavy.release()
+
+    def cached(self, kind: str, config: object, build: Callable[[], dict[str, Any]]) -> dict:
+        """Deterministic runs are memoised so exports do not recompute the simulation."""
+        key = hashlib.sha256(
+            kind.encode() + json.dumps(config, sort_keys=True, default=str).encode()
+        ).hexdigest()
+        with self._cache_lock:
+            hit = self._runs.get(key)
+            if hit is not None:
+                self._runs.move_to_end(key)
+                return hit
+        value = build()
+        with self._cache_lock:
+            self._runs[key] = value
+            while len(self._runs) > _CACHE_ENTRIES:
+                self._runs.popitem(last=False)
+        return value
+
+    def resolve_csv(self, config: object) -> None:
+        """Reject ``data.csv`` values that are absolute, traversing, or missing in the workspace."""
+        data = config.get("data") if isinstance(config, dict) else None
+        if not isinstance(data, dict) or "csv" not in data:
+            return
+        name = data["csv"]
+        bad = (
+            not isinstance(name, str)
+            or not name
+            or "\\" in name
+            or "\0" in name
+            or name.startswith(("/", "~"))
+            or re.match(r"[A-Za-z]:", name) is not None
+            or ".." in name.split("/")
+        )
+        if bad:
+            raise lab.LabConfigError("data.csv must be a relative path inside the workspace")
+        target = (self.workspace / name).resolve()
+        if not target.is_relative_to(self.workspace):
+            raise lab.LabConfigError("data.csv must be a relative path inside the workspace")
+        if not target.is_file():
+            raise lab.LabConfigError("data.csv was not found in the workspace")
+
+    # ------------------------------------------------------------------ data files
+
+    def csv_stats(self, path: Path) -> dict[str, Any]:
+        stat = path.stat()
+        key = (path.name, stat.st_mtime_ns, stat.st_size)
+        with self._cache_lock:
+            hit = self._stats.get(key)
+        if hit is not None:
+            return hit
+        info: dict[str, Any] = {"name": path.name, "size": stat.st_size}
+        try:
+            with path.open("r", encoding="utf-8-sig", newline="") as stream:
+                bars = load_bars_csv(stream)
+            info.update(_describe(bars))
+        except (ValueError, UnicodeDecodeError) as exc:
+            info["error"] = str(exc) if isinstance(exc, ValueError) else "file is not UTF-8"
+        with self._cache_lock:
+            self._stats = {k: v for k, v in self._stats.items() if k[0] != path.name}
+            self._stats[key] = info
+        return info
+
+    def list_data(self) -> list[dict[str, Any]]:
+        out = []
+        for path in sorted(self.workspace.glob("*.csv")):
+            if path.is_file() and _valid_name(path.name):
+                out.append(self.csv_stats(path))
+        return out
+
+    def preview(self, name: str) -> dict[str, Any]:
+        if not _valid_name(name):
+            raise ApiError(400, "invalid_name", "File name must match [A-Za-z0-9._-]+.csv.")
+        path = self.workspace / name
+        if not path.is_file():
+            raise ApiError(404, "not_found", "No such data file.")
+        info = dict(self.csv_stats(path))
+        rows: list[list[str]] = []
+        with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as stream:
+            reader = csv.reader(stream)
+            header = next(reader, [])
+            for row in reader:
+                if len(rows) >= PREVIEW_ROWS:
+                    break
+                rows.append(row)
+        info.update(header=header, preview=rows)
+        return info
+
+    def save_csv(self, name: str, body: bytes, replace: bool) -> dict[str, Any]:
+        if not _valid_name(name):
+            raise ApiError(400, "invalid_name", "File name must match [A-Za-z0-9._-]+.csv.")
+        try:
+            text = body.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise ApiError(400, "invalid_csv", "CSV must be UTF-8 text.") from None
+
+        def validate() -> list:
+            try:
+                return load_bars_csv(io.StringIO(text, newline=""))
+            except ValueError as exc:
+                raise ApiError(400, "invalid_csv", str(exc)) from None
+
+        bars = self.run_heavy(validate)
+        if not bars:
+            raise ApiError(400, "invalid_csv", "CSV contains no bars.")
+        target = self.workspace / name
+        with self._write_lock:
+            if target.exists() and not replace:
+                raise ApiError(409, "exists", "A file with that name exists; use replace=1.")
+            tmp = self.workspace / f".upload-{os.getpid()}-{threading.get_ident()}.tmp"
+            try:
+                tmp.write_bytes(body)
+                os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
+        return {**self.csv_stats(target)}
+
+    # ------------------------------------------------------------------ catalog
+
+    def catalog(self) -> dict[str, Any]:
+        from vietquant.market.flow import FlowParams
+
+        flow = {f.name: f.default for f in fields(FlowParams)}
+        return {
+            "version": _version(),
+            "strategies": lab.strategy_catalog(),
+            "slippage_models": _SLIPPAGE_MODELS,
+            "plugins": _plugin_names(),
+            "sweep_metrics": _SWEEP_METRICS,
+            "demos": {"backtests": lab.DEMO_BACKTESTS, "book": lab.DEMO_BOOK},
+            "flow_defaults": flow,
+            "agent_defaults": _AGENT_DEFAULTS,
+            "limits": {
+                "json_bytes": MAX_JSON_BYTES,
+                "csv_bytes": MAX_CSV_BYTES,
+                "book_max_duration_s": MAX_BOOK_DURATION_S,
+                "live_max_speed": MAX_LIVE_SPEED,
+                "mm_max_episodes": MAX_MM_EPISODES,
+                "mm_max_episode_s": MAX_MM_EPISODE_S,
+            },
+            "workspace": str(self.workspace),
+        }
+
+    # ------------------------------------------------------------------ simulations
+
+    def backtest(self, config: object) -> dict[str, Any]:
+        def build() -> dict[str, Any]:
+            self.resolve_csv(config)
+            run = lab.run_backtest_config(config, base_dir=self.workspace)
+            return {"summary": run.summary, "payload": run.payload}
+
+        return self.cached("backtest", config, lambda: self.run_heavy(build))
+
+    def book(self, config: object) -> dict[str, Any]:
+        def build() -> dict[str, Any]:
+            spec = lab.book_spec(config, max_duration_s=MAX_BOOK_DURATION_S)
+            return {"payload": lab.book_payload(spec, lab.run_book(spec))}
+
+        return self.cached("book", config, lambda: self.run_heavy(build))
+
+    def mm_eval(self, config: object) -> dict[str, Any]:
+        if not isinstance(config, dict) or set(config) - {"episodes", "seed", "episode_s"}:
+            raise ApiError(400, "invalid_config", "Expected {episodes, seed, episode_s}.")
+        episodes = config.get("episodes", 5)
+        seed = config.get("seed", 0)
+        episode_s = config.get("episode_s", 60.0)
+        if not isinstance(episodes, int) or isinstance(episodes, bool):
+            raise ApiError(400, "invalid_config", "episodes must be an integer.")
+        if not isinstance(episode_s, int | float) or isinstance(episode_s, bool):
+            raise ApiError(400, "invalid_config", "episode_s must be a number.")
+        if not 1 <= episodes <= MAX_MM_EPISODES or not 1 <= episode_s <= MAX_MM_EPISODE_S:
+            raise ApiError(
+                400,
+                "invalid_config",
+                f"episodes must be 1-{MAX_MM_EPISODES} and episode_s 1-{MAX_MM_EPISODE_S:g}.",
+            )
+
+        def build() -> dict[str, Any]:
+            policies = lab.evaluate_market_making(
+                episodes=episodes, seed=seed, episode_s=float(episode_s)
+            )
+            return {
+                "policies": policies,
+                "episodes": episodes,
+                "seed": seed,
+                "episode_s": float(episode_s),
+            }
+
+        return self.cached("mm", config, lambda: self.run_heavy(build))
+
+    def live_spec(self, query: dict[str, list[str]]) -> tuple[lab.BookSpec, float]:
+        def number(key: str, default: float, low: float, high: float) -> float:
+            raw = query.get(key, [str(default)])[0]
+            try:
+                value = float(raw)
+            except ValueError:
+                raise ApiError(400, "invalid_config", f"{key} must be a number.") from None
+            if not math.isfinite(value) or not low <= value <= high:
+                raise ApiError(400, "invalid_config", f"{key} must be in [{low:g}, {high:g}].")
+            return value
+
+        speed = number("speed", 1.0, 0.1, MAX_LIVE_SPEED)
+        duration = number("duration", 120.0, 1.0, 3600.0)
+        seed = int(number("seed", 42, 0, 2**32 - 1))
+        config = copy.deepcopy(lab.DEMO_BOOK)
+        config.update(duration_s=duration, seed=seed, title="Live order book")
+        if query.get("maker", ["1"])[0] == "0":
+            config.pop("agent", None)
+        try:
+            return lab.book_spec(config), speed
+        except lab.LabConfigError as exc:
+            raise ApiError(400, "invalid_config", str(exc)) from None
+
+
+def _plugin_names() -> dict[str, Any]:
+    """Registered plugin names per extension point (built-in slippage names excluded)."""
+    from vietquant import plugins
+
+    return {
+        "data_sources": plugins.data_sources.names(),
+        "cost_models": plugins.cost_models.names(),
+        "slippage_models": [
+            n for n in plugins.slippage_models.names() if n not in plugins.slippage_models.reserved
+        ],
+        "market_makers": [
+            n for n in plugins.market_makers.names() if n not in plugins.market_makers.reserved
+        ],
+        "describe": plugins.describe_plugins(),
+    }
+
+
+def _describe(bars: list) -> dict[str, Any]:
+    if not bars:
+        return {"symbols": [], "rows": 0, "start": None, "end": None}
+    stamps = [bar.ts_ns for bar in bars]
+    return {
+        "symbols": sorted({bar.symbol for bar in bars}),
+        "rows": len(bars),
+        "start": _iso(min(stamps)),
+        "end": _iso(max(stamps)),
+    }
+
+
+def _loopback_host(header: str) -> bool:
+    header = header.strip()
+    if header.startswith("["):
+        name = header[1 : header.find("]")] if "]" in header else ""
+    else:
+        name = header.rsplit(":", 1)[0] if header.count(":") == 1 else header
+    return name in LOOPBACK_HOSTS
+
+
+def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "VietQuantApp"
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            """Silence per-request logging."""
+
+        # ---- responses
+        def _send(
+            self,
+            status: int,
+            body: bytes,
+            content_type: str,
+            *,
+            csp: str = _CSP,
+            headers: dict[str, str] | None = None,
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self._security_headers(csp)
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _security_headers(self, csp: str = _CSP) -> None:
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", csp)
+            self.send_header("Referrer-Policy", "no-referrer")
+
+        def _json(self, value: Any, status: int = 200) -> None:
+            self._send(status, _dumps(value), "application/json; charset=utf-8")
+
+        def _fail(self, status: int, code: str, message: str) -> None:
+            self._json({"error": {"code": code, "message": message}}, status)
+
+        # ---- request checks
+        def _origin_ok(self) -> bool:
+            origin = self.headers.get("Origin")
+            if origin is None:
+                return True
+            return urlsplit(origin).netloc == (self.headers.get("Host") or "").strip()
+
+        def _read_body(self, content_types: tuple[str, ...], limit: int) -> bytes:
+            kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if self.headers.get("X-VietQuant") != "1" or kind not in content_types:
+                raise ApiError(403, "forbidden", "Request rejected.")
+            raw = self.headers.get("Content-Length")
+            if raw is None or not raw.isdigit():
+                self.close_connection = True
+                raise ApiError(411, "length_required", "Content-Length is required.")
+            length = int(raw)
+            if length > limit:
+                self._drain(length)
+                self.close_connection = True
+                raise ApiError(413, "too_large", f"Request body exceeds {limit >> 10} KiB.")
+            return self.rfile.read(length)
+
+        def _drain(self, length: int) -> None:
+            """Consume an oversized body so the client can read our 413 instead of a reset."""
+            remaining = min(length, MAX_DRAIN_BYTES)
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 1 << 16))
+                if not chunk:
+                    return
+                remaining -= len(chunk)
+
+        def _json_body(self) -> object:
+            body = self._read_body(("application/json",), MAX_JSON_BYTES)
+            try:
+                return json.loads(body)
+            except (ValueError, UnicodeDecodeError):
+                raise ApiError(400, "invalid_json", "Request body is not valid JSON.") from None
+
+        # ---- dispatch
+        def do_GET(self) -> None:  # noqa: N802 - http.server API
+            self._dispatch("GET")
+
+        def do_POST(self) -> None:  # noqa: N802 - http.server API
+            self._dispatch("POST")
+
+        def _dispatch(self, method: str) -> None:
+            try:
+                if not _loopback_host(self.headers.get("Host") or ""):
+                    raise ApiError(403, "forbidden_host", "Forbidden host.")
+                if not self._origin_ok():
+                    raise ApiError(403, "forbidden_origin", "Forbidden origin.")
+                url = urlsplit(self.path)
+                query = parse_qs(url.query)
+                if method == "GET":
+                    self._get(unquote(url.path), query)
+                else:
+                    self._post(unquote(url.path), query)
+            except ApiError as exc:
+                self._fail(exc.status, exc.code, exc.message)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+            except Exception:
+                log.exception("request failed")
+                self._fail(500, "internal", "Internal error.")
+
+        def _get(self, path: str, query: dict[str, list[str]]) -> None:
+            if path == "/":
+                path = "/static/index.html"
+            if path.startswith("/static/"):
+                name = path.removeprefix("/static/")
+                if name not in _STATIC:
+                    raise ApiError(404, "not_found", "Not found.")
+                self._send(200, _static_bytes(name), _STATIC[name][2])
+            elif path == "/healthz":
+                self._send(200, b"ok\n", "text/plain; charset=utf-8")
+            elif path == "/api/catalog":
+                self._json(app.catalog())
+            elif path == "/api/data":
+                self._json({"workspace": str(app.workspace), "files": app.list_data()})
+            elif path.startswith("/api/data/"):
+                self._json(app.preview(path.removeprefix("/api/data/")))
+            elif path == "/api/live":
+                self._live(query)
+            else:
+                raise ApiError(404, "not_found", "Not found.")
+
+        def _post(self, path: str, query: dict[str, list[str]]) -> None:
+            if path == "/api/data":
+                body = self._read_body(("text/csv",), MAX_CSV_BYTES)
+                name = query.get("name", [""])[0]
+                replace = query.get("replace", ["0"])[0] == "1"
+                self._json(app.save_csv(name, body, replace), 201)
+            elif path == "/api/backtest":
+                self._json(app.backtest(self._json_body()))
+            elif path == "/api/backtest/html":
+                self._html(app.backtest(self._json_body()), "vietquant-backtest.html")
+            elif path == "/api/book":
+                self._json(app.book(self._json_body()))
+            elif path == "/api/book/html":
+                self._html(app.book(self._json_body()), "vietquant-orderbook.html")
+            elif path == "/api/mm-eval":
+                self._json(app.mm_eval(self._json_body()))
+            else:
+                raise ApiError(404, "not_found", "Not found.")
+
+        def _html(self, result: dict[str, Any], filename: str) -> None:
+            try:
+                validate_payload(result["payload"])
+                page = render_dashboard(result["payload"])
+            except ValueError:
+                log.exception("export failed")
+                raise ApiError(500, "run_failed", _ERR_RUN) from None
+            self._send(
+                200,
+                page.encode("utf-8"),
+                "text/html; charset=utf-8",
+                csp=_EXPORT_CSP,
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+
+        # ---- server-sent events
+        def _event(self, name: str, data: object) -> None:
+            self.wfile.write(b"event: " + name.encode() + b"\ndata: " + _dumps(data) + b"\n\n")
+            self.wfile.flush()
+
+        def _live(self, query: dict[str, list[str]]) -> None:
+            spec, speed = app.live_spec(query)
+            if not app._streams.acquire(blocking=False):
+                raise ApiError(429, "busy", "Too many live streams are open.")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+                self._security_headers()
+                self.end_headers()
+                self.close_connection = True
+                self._pump(spec, speed)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                pass
+            finally:
+                app._streams.release()
+
+        def _pump(self, spec: lab.BookSpec, speed: float) -> None:
+            """``meta`` then paced ``frame`` events, restarting on the next seed when a run ends;
+            returns when the client disconnects (write fails) or the server shuts down."""
+            interval = spec.snapshot_interval_ms / 1000 / speed
+            instrument = spec.instrument
+            self._event(
+                "meta",
+                {
+                    "title": spec.title,
+                    "instrument": {
+                        "symbol": instrument.symbol,
+                        "tick_size": float(instrument.tick_size),
+                        "currency": instrument.currency,
+                    },
+                    "snapshot_interval_ms": spec.snapshot_interval_ms,
+                },
+            )
+            next_at = time.monotonic()
+            while not app._closing.is_set():
+                for frame in lab.stream_frames(spec):
+                    next_at += interval
+                    delay = next_at - time.monotonic()
+                    if delay > 0:
+                        if app._closing.wait(delay):
+                            return
+                    else:
+                        next_at = time.monotonic()
+                    self._event("frame", frame)
+                spec = replace(spec, seed=(spec.seed + 1) % 2**32)
+
+    return Handler

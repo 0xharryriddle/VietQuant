@@ -86,14 +86,37 @@ def test_verify_allows_external_scratch_and_propagates_uv_failure(
     assert fake_uv[1].read_text() == "called"
 
 
+# Execution order of the clean-wheel smoke scripts in verify.sh (an explicit oracle, not parsed
+# from the script under test).
+SMOKES = [
+    "install_metadata",
+    "package_data",
+    "wheel_api",
+    "external_adapter",
+    "plugins",
+    "tool_session",
+    "asof",
+    "research_manifest",
+    "causal_research",
+    "snapshot_store",
+    "quality_policy",
+    "temporal_backtest",
+    "snapshot_group_strategy",
+    "examples_cli",
+    "stream",
+    "simulate",
+    "local_tool",
+    "lab",
+]
+
+
 @pytest.fixture
-def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
-    """Let the real shell runner reach its wheel smoke with controllable tool outputs."""
+def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """Let the real shell runner reach its wheel smokes with controllable outcomes."""
     tools = tmp_path / "tools"
     tools.mkdir()
     uv = tools / "uv"
     python = tools / "clean-python"
-    cli = tools / "vietquant"
     calls = tmp_path / "calls.log"
 
     uv.write_text(
@@ -109,94 +132,41 @@ def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
         "    bindir = Path(args[-1]) / 'bin'\n"
         "    bindir.mkdir(parents=True)\n"
         "    shutil.copy2(os.environ['VQ_FAKE_PYTHON'], bindir / 'python')\n"
-        "    shutil.copy2(os.environ['VQ_FAKE_CLI'], bindir / 'vietquant')\n"
     )
     python.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        "from importlib.metadata import version\n"
+        "import os, sys\n"
         "from pathlib import Path\n"
         "args = sys.argv[1:]\n"
-        "if args[:2] == ['-I', '-c']:\n"
-        "    if 'import vq_example_adapters as example' in args[2]:\n"
-        "        with Path(os.environ['VQ_FAKE_CALLS']).open('a') as log:\n"
-        "            log.write('external_adapter\\n')\n"
-        "        if os.environ.get('VQ_FAKE_MODE') == 'fail_external_adapter':\n"
-        "            raise SystemExit(65)\n"
-        "        print('Separate installed adapter example: OK')\n"
-        "        raise SystemExit(0)\n"
-        "    if 'import vq_tool_session as session_module' in args[2]:\n"
-        "        with Path(os.environ['VQ_FAKE_CALLS']).open('a') as log:\n"
-        "            log.write('tool_session\\n')\n"
-        "        if os.environ.get('VQ_FAKE_MODE') == 'fail_tool_session':\n"
-        "            raise SystemExit(66)\n"
-        "        print('Wheel tool-session: OK')\n"
-        "        raise SystemExit(0)\n"
-        "    if 'synthetic-input.csv' in args[2]:\n"
-        "        with Path(os.environ['VQ_FAKE_CALLS']).open('a') as log:\n"
-        "            log.write('asof\\n')\n"
-        "        if os.environ.get('VQ_FAKE_MODE') == 'fail_asof':\n"
-        "            raise SystemExit(64)\n"
-        "        print('Wheel CSV asof CLI: OK')\n"
-        "        raise SystemExit(0)\n"
-        "    with Path(os.environ['VQ_FAKE_CALLS']).open('a') as log:\n"
-        "        log.write('capabilities\\n')\n"
-        "    if os.environ.get('VQ_FAKE_MODE') == 'fail_capabilities':\n"
-        "        raise SystemExit(63)\n"
-        "    print('Wheel capability consumer: OK')\n"
-        "    raise SystemExit(0)\n"
-        "if args[:1] == ['-I'] and args[1].endswith('lab_wheel_smoke.py'):\n"
-        "    with Path(os.environ['VQ_FAKE_CALLS']).open('a') as log:\n"
-        "        log.write('lab\\n')\n"
-        "    if os.environ.get('VQ_FAKE_MODE') == 'fail_lab':\n"
-        "        raise SystemExit(67)\n"
-        "    print('Wheel lab: OK')\n"
-        "    raise SystemExit(0)\n"
-        "if args and args[0] == '-c':\n"
-        "    os.execv(sys.executable, [sys.executable, *args])\n"
-        "if args[:2] != ['-m', 'vietquant']:\n"
+        "smokes = os.environ['VQ_FAKE_SMOKES'].split()\n"
+        "if len(args) != 3 or args[0] != '-I' or not args[2]:\n"
         "    raise SystemExit(90)\n"
-        "kind = 'version' if args[2:] == ['--version'] else 'doctor'\n"
+        "script = Path(args[1])\n"
+        "if script.parent.name != 'smoke' or script.parent.parent.name != 'tools':\n"
+        "    raise SystemExit(91)\n"
+        "if not script.is_file() or not Path(args[2], 'verify.sh').is_file():\n"
+        "    raise SystemExit(92)\n"
         "with Path(os.environ['VQ_FAKE_CALLS']).open('a') as log:\n"
-        "    log.write(kind + '\\n')\n"
-        "mode = os.environ.get('VQ_FAKE_MODE', 'ok')\n"
-        "if mode == 'fail_' + kind:\n"
-        "    raise SystemExit(61 if kind == 'version' else 62)\n"
-        "if kind == 'version':\n"
-        "    value = 'wrong' if mode == 'mismatch_version' else version('vietquant')\n"
-        "    print('vietquant ' + value)\n"
-        "elif mode == 'invalid_doctor':\n"
-        "    print('{not json')\n"
-        "else:\n"
-        "    info = {'package': {'name': 'vietquant', 'version': version('vietquant')},\n"
-        "            'system': {'os': 'fake', 'machine': 'fake'}}\n"
-        "    if mode == 'mismatch_doctor':\n"
-        "        info['system']['machine'] = 'different'\n"
-        "    print(json.dumps(info))\n"
+        "    log.write(script.stem + '\\n')\n"
+        "if os.environ.get('VQ_FAKE_MODE') == 'fail_' + script.stem:\n"
+        "    raise SystemExit(40 + smokes.index(script.stem))\n"
     )
-    cli.write_text(
-        f"#!{sys.executable}\n"
-        "import json\n"
-        "from importlib.metadata import version\n"
-        "print(json.dumps({'package': {'name': 'vietquant', 'version': version('vietquant')},\n"
-        "                  'system': {'os': 'fake', 'machine': 'fake'}}))\n"
-    )
-    for path in (uv, python, cli):
+    for path in (uv, python):
         path.chmod(0o755)
-    return uv, python, cli, calls
+    return uv, python, calls
 
 
 def run_verify_with_wheel_tools(
-    scratch: Path, tools: tuple[Path, Path, Path, Path], mode: str
+    scratch: Path, tools: tuple[Path, Path, Path], mode: str
 ) -> subprocess.CompletedProcess[str]:
-    uv, python, cli, calls = tools
+    uv, python, calls = tools
     env = os.environ.copy()
     env.pop("VIETQUANT_VERIFY_RL", None)
     env["PATH"] = f"{uv.parent}{os.pathsep}{env.get('PATH', '')}"
     env["RUNNER_TEMP"] = str(scratch)
     env["VQ_FAKE_PYTHON"] = str(python)
-    env["VQ_FAKE_CLI"] = str(cli)
     env["VQ_FAKE_CALLS"] = str(calls)
+    env["VQ_FAKE_SMOKES"] = " ".join(SMOKES)
     env["VQ_FAKE_MODE"] = mode
     return subprocess.run(
         [str(PROJECT / "verify.sh")],
@@ -209,81 +179,100 @@ def run_verify_with_wheel_tools(
     )
 
 
-def test_verify_checks_both_clean_wheel_module_commands(
-    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path, Path]
+def test_every_smoke_script_exists_and_none_is_orphaned() -> None:
+    on_disk = {path.stem for path in (PROJECT / "tools/smoke").glob("*.py")}
+    assert on_disk == {*SMOKES, "rl"}
+
+
+def test_verify_runs_every_clean_wheel_smoke_in_order(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
 ) -> None:
     result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, "ok")
     assert result.returncode == 0, result.stderr
-    assert fake_wheel_tools[3].read_text().splitlines() == [
-        "version",
-        "doctor",
-        "capabilities",
-        "external_adapter",
-        "tool_session",
-        "asof",
-        "lab",
-    ]
+    assert fake_wheel_tools[2].read_text().splitlines() == SMOKES
     assert "Local verification passed" in result.stdout
 
 
+@pytest.mark.parametrize("index", range(len(SMOKES)))
+def test_verify_stops_at_first_failing_smoke_and_propagates_its_exit_code(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path], index: int
+) -> None:
+    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, f"fail_{SMOKES[index]}")
+    assert result.returncode == 40 + index, result.stderr
+    assert fake_wheel_tools[2].read_text().splitlines() == SMOKES[: index + 1]
+    assert "Local verification passed" not in result.stdout
+
+
+def _run_install_metadata(monkeypatch: pytest.MonkeyPatch, outputs: dict[str, str]) -> None:
+    """Run the real install_metadata smoke with stubbed console/module command output."""
+    import runpy
+
+    def fake_run(command, **kwargs):
+        key = "version" if command[-1] == "--version" else "doctor"
+        if outputs.get(key) == "fail":
+            raise subprocess.CalledProcessError(61, command)
+        return subprocess.CompletedProcess(command, 0, stdout=outputs[key], stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    runpy.run_path(str(PROJECT / "tools/smoke/install_metadata.py"), run_name="__main__")
+
+
+def _doctor(machine: str = "fake") -> str:
+    import json
+    from importlib.metadata import version
+
+    return json.dumps(
+        {
+            "package": {"name": "vietquant", "version": version("vietquant")},
+            "system": {"os": "fake", "machine": machine},
+        }
+    )
+
+
+def test_install_metadata_smoke_accepts_matching_console_and_module(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from importlib.metadata import version
+
+    outputs = {"version": f"vietquant {version('vietquant')}\n", "doctor": _doctor()}
+    _run_install_metadata(monkeypatch, outputs)
+    assert "console and module CLI: OK" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
-    ("mode", "expected_calls", "exit_code", "error"),
+    ("outputs", "error"),
     [
-        ("fail_version", ["version"], 61, ""),
-        ("mismatch_version", ["version", "doctor"], 1, "wheel module version mismatch"),
-        ("fail_doctor", ["version", "doctor"], 62, ""),
-        (
-            "mismatch_doctor",
-            ["version", "doctor"],
-            1,
-            "wheel module and console doctor output mismatch",
-        ),
-        ("invalid_doctor", ["version", "doctor"], 1, "JSONDecodeError"),
-        ("fail_capabilities", ["version", "doctor", "capabilities"], 63, ""),
-        (
-            "fail_external_adapter",
-            ["version", "doctor", "capabilities", "external_adapter"],
-            65,
-            "",
-        ),
-        (
-            "fail_tool_session",
-            ["version", "doctor", "capabilities", "external_adapter", "tool_session"],
-            66,
-            "",
-        ),
-        (
-            "fail_asof",
-            ["version", "doctor", "capabilities", "external_adapter", "tool_session", "asof"],
-            64,
-            "",
-        ),
-        (
-            "fail_lab",
-            [
-                "version",
-                "doctor",
-                "capabilities",
-                "external_adapter",
-                "tool_session",
-                "asof",
-                "lab",
-            ],
-            67,
-            "",
-        ),
+        ({"version": "vietquant wrong\n"}, "wheel module version mismatch"),
+        ({"doctor": "{not json"}, "JSONDecodeError"),
+        ({"version": "fail"}, "CalledProcessError"),
+        ({"doctor": "fail"}, "CalledProcessError"),
     ],
 )
-def test_verify_rejects_bad_clean_wheel_module_result(
-    tmp_path: Path,
-    fake_wheel_tools: tuple[Path, Path, Path, Path],
-    mode: str,
-    expected_calls: list[str],
-    exit_code: int,
-    error: str,
+def test_install_metadata_smoke_rejects_bad_results(
+    monkeypatch: pytest.MonkeyPatch, outputs: dict[str, str], error: str
 ) -> None:
-    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, mode)
-    assert result.returncode == exit_code, result.stderr
-    assert fake_wheel_tools[3].read_text().splitlines() == expected_calls
-    assert error in result.stderr
-    assert "Local verification passed" not in result.stdout
+    from importlib.metadata import version
+
+    outputs = {"version": f"vietquant {version('vietquant')}\n", "doctor": _doctor(), **outputs}
+    with pytest.raises((SystemExit, ValueError, subprocess.CalledProcessError)) as raised:
+        _run_install_metadata(monkeypatch, outputs)
+    assert error in f"{type(raised.value).__name__} {raised.value}"
+
+
+def test_install_metadata_smoke_rejects_module_console_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from importlib.metadata import version
+
+    calls = iter([_doctor(), _doctor("different")])
+
+    def fake_run(command, **kwargs):
+        if command[-1] == "--version":
+            return subprocess.CompletedProcess(command, 0, f"vietquant {version('vietquant')}", "")
+        return subprocess.CompletedProcess(command, 0, next(calls), "")
+
+    import runpy
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    with pytest.raises(SystemExit, match="doctor output mismatch"):
+        runpy.run_path(str(PROJECT / "tools/smoke/install_metadata.py"), run_name="__main__")

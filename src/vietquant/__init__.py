@@ -1,0 +1,182 @@
+"""VietQuant: a local research kit for market data, backtesting and market simulation.
+
+The names listed in ``__all__`` are the curated public API.  They resolve lazily on
+first access, so ``import vietquant`` stays cheap and never pulls in the simulators,
+the dashboard renderer or optional extras (``numpy``/``gymnasium`` for ``[rl]``).
+
+Stability: the project is pre-1.0 (``0.0.0.dev0``).  Top-level names are the
+*provisional* public API — changes are recorded in ``CHANGELOG.md``.  Subpackage
+modules (``vietquant.backtest.engine`` …) are importable for extension work but may
+move; anything prefixed with ``_`` is private.
+"""
+
+from __future__ import annotations
+
+from importlib import import_module
+from typing import Any
+
+_SUBPACKAGES = frozenset(
+    {
+        "analytics",
+        "app",
+        "backtest",
+        "cli",
+        "core",
+        "data",
+        "lab",
+        "live",
+        "market",
+        "plugins",
+        "research",
+        "rl",
+        "sim",
+        "tools",
+        "viz",
+    }
+)
+
+# public name -> defining module
+_EXPORTS: dict[str, str] = {
+    # identity, capabilities and observations
+    "Capability": "vietquant.core.identity",
+    "CapabilityAssessment": "vietquant.core.identity",
+    "CapabilityFinding": "vietquant.core.identity",
+    "CapabilityStatus": "vietquant.core.identity",
+    "Observation": "vietquant.core.identity",
+    "ResourceRef": "vietquant.core.identity",
+    "TemporalObservation": "vietquant.core.identity",
+    "assess_capabilities": "vietquant.core.identity",
+    "latest_observations": "vietquant.core.identity",
+    # domain model
+    "AssetClass": "vietquant.core.domain",
+    "Bar": "vietquant.core.domain",
+    "Fill": "vietquant.core.domain",
+    "Instrument": "vietquant.core.domain",
+    "Order": "vietquant.core.domain",
+    "OrderType": "vietquant.core.domain",
+    "Side": "vietquant.core.domain",
+    "TimeInForce": "vietquant.core.domain",
+    # temporal data and adapters
+    "TEMPORAL_ADAPTER_INTERFACE": "vietquant.data.temporal",
+    "AdapterLoadCancelled": "vietquant.data.temporal",
+    "AdapterNegotiationError": "vietquant.data.temporal",
+    "CsvInputError": "vietquant.data.temporal",
+    "NegotiatedTemporalAdapterRegistry": "vietquant.data.temporal",
+    "TemporalAdapterDeclaration": "vietquant.data.temporal",
+    "TemporalAdapterRegistry": "vietquant.data.temporal",
+    "load_observations_csv": "vietquant.data.temporal",
+    "load_temporal_csv": "vietquant.data.temporal",
+    "QualityPolicyError": "vietquant.data.quality",
+    "evaluate_temporal_quality_policy": "vietquant.data.quality",
+    "temporal_quality": "vietquant.data.quality",
+    "temporal_quality_checked": "vietquant.data.quality",
+    "decode_temporal_snapshot": "vietquant.data.snapshot",
+    "encode_temporal_snapshot": "vietquant.data.snapshot",
+    "StoreError": "vietquant.data.store",
+    "create_store": "vietquant.data.store",
+    "get_snapshot": "vietquant.data.store",
+    "get_snapshots": "vietquant.data.store",
+    "put_snapshot": "vietquant.data.store",
+    "put_snapshots": "vietquant.data.store",
+    "snapshot_presence": "vietquant.data.store",
+    "store_temporal_backfill": "vietquant.data.temporal_store",
+    "store_temporal_batch": "vietquant.data.temporal_store",
+    "StreamJournalError": "vietquant.data.stream_journal",
+    "append_stream_journal": "vietquant.data.stream_journal",
+    "create_stream_journal": "vietquant.data.stream_journal",
+    "get_stream_journal_chunk": "vietquant.data.stream_journal",
+    "inspect_stream_journal": "vietquant.data.stream_journal",
+    "MarketData": "vietquant.data.bars",
+    "load_bars_csv": "vietquant.data.bars",
+    "synthetic_universe": "vietquant.data.bars",
+    "write_bars_csv": "vietquant.data.bars",
+    # research
+    "decision_research": "vietquant.research.decision",
+    "describe_observations": "vietquant.research.decision",
+    "replay_observations": "vietquant.research.decision",
+    "research_run": "vietquant.research.decision",
+    "split_observations": "vietquant.research.decision",
+    "walk_forward_folds": "vietquant.research.decision",
+    "research_from_manifest": "vietquant.research.manifest",
+    # quote/temporal simulators
+    "SimulationError": "vietquant.market.profile",
+    "simulate_scenario": "vietquant.sim.ledger",
+    "replay_policy_tape": "vietquant.sim.episode",
+    "replay_numeric_stream": "vietquant.sim.stream",
+    "replay_numeric_stream_chunk": "vietquant.sim.stream",
+    "replay_stream_episode": "vietquant.sim.stream",
+    "cost_sensitivity": "vietquant.sim.quote_backtest",
+    "moving_average_backtest": "vietquant.sim.quote_backtest",
+    "select_backtest": "vietquant.sim.quote_backtest",
+    "walk_forward_backtest": "vietquant.sim.quote_backtest",
+    "backtest_temporal_observations": "vietquant.sim.temporal_backtest",
+    "select_temporal_backtest": "vietquant.sim.temporal_backtest",
+    "walk_forward_temporal_backtest": "vietquant.sim.temporal_backtest",
+    # multi-asset backtesting
+    "BacktestConfig": "vietquant.backtest.engine",
+    "BacktestResult": "vietquant.backtest.engine",
+    "run_backtest": "vietquant.backtest.engine",
+    "Context": "vietquant.backtest.strategy",
+    "Strategy": "vietquant.backtest.strategy",
+    "build_strategy": "vietquant.backtest.strategy",
+    "Portfolio": "vietquant.backtest.portfolio",
+    "CostModel": "vietquant.backtest.execution",
+    "SlippageModel": "vietquant.backtest.execution",
+    # order books and flow
+    "OrderBook": "vietquant.market.book",
+    "BookSnapshot": "vietquant.market.book",
+    "Trade": "vietquant.market.book",
+    "FlowParams": "vietquant.market.flow",
+    "MarketMaker": "vietquant.market.flow",
+    "AvellanedaStoikovMaker": "vietquant.market.flow",
+    "MarketSimulation": "vietquant.market.flow",
+    "iter_market": "vietquant.market.flow",
+    "simulate_market": "vietquant.market.flow",
+    # lab orchestration and dashboards
+    "BookSpec": "vietquant.lab",
+    "LabConfigError": "vietquant.lab",
+    "book_payload": "vietquant.lab",
+    "book_spec": "vietquant.lab",
+    "evaluate_market_making": "vietquant.lab",
+    "run_backtest_config": "vietquant.lab",
+    "run_book": "vietquant.lab",
+    "run_demo": "vietquant.lab",
+    "stream_frames": "vietquant.lab",
+    "strategy_catalog": "vietquant.lab",
+    "render_dashboard": "vietquant.viz.dashboard",
+    "write_dashboard": "vietquant.viz.dashboard",
+    # extension points
+    "PluginError": "vietquant.plugins",
+    "describe_plugins": "vietquant.plugins",
+    "register_cost_model": "vietquant.plugins",
+    "register_data_source": "vietquant.plugins",
+    "register_market_maker": "vietquant.plugins",
+    "register_slippage_model": "vietquant.plugins",
+    "register_strategy": "vietquant.plugins",
+    # local tools and CLI
+    "LocalToolSession": "vietquant.tools.session",
+    "invoke_local_tool": "vietquant.tools.dispatch",
+    "environment_info": "vietquant.cli.main",
+    "main": "vietquant.cli.main",
+}
+
+__all__ = sorted([*_EXPORTS, "__version__"])
+
+
+def __getattr__(name: str) -> Any:
+    if name in _EXPORTS:
+        value = getattr(import_module(_EXPORTS[name]), name)
+    elif name in _SUBPACKAGES:
+        value = import_module(f"{__name__}.{name}")
+    elif name == "__version__":
+        from importlib.metadata import version
+
+        value = version("vietquant")
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_EXPORTS, *_SUBPACKAGES, "__version__"})

@@ -1,0 +1,680 @@
+"""Pure-float performance, risk and factor analytics for the VietQuant lab.
+
+Conventions shared by every function:
+
+* Returns are simple period returns; annualization multiplies by ``periods_per_year``.
+* Dispersion uses the sample standard deviation (``n - 1``).
+* Undefined statistics (too few points, zero variance) are ``None``, never NaN/inf.
+* VaR/CVaR are positive loss numbers; drawdowns are non-positive fractions.
+
+This module imports nothing from the engine or order book: it consumes plain
+floats, sequences and dicts.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from collections import deque
+from collections.abc import Callable, Mapping, Sequence
+from statistics import NormalDist
+
+from vietquant.core.domain import from_ns
+
+_NORMAL = NormalDist()
+_EULER_GAMMA = 0.5772156649015329
+_FLAT = 1e-12
+_BUY = "buy"
+
+
+# --------------------------------------------------------------------------- basics
+
+
+def _mean(values: Sequence[float]) -> float:
+    return math.fsum(values) / len(values)
+
+
+def _std(values: Sequence[float]) -> float | None:
+    """Sample standard deviation; ``None`` when undefined or numerically flat."""
+    n = len(values)
+    if n < 2:
+        return None
+    mean = _mean(values)
+    std = math.sqrt(math.fsum((v - mean) ** 2 for v in values) / (n - 1))
+    return None if std <= _FLAT * max(abs(mean), _FLAT) else std
+
+
+def _central_moment(values: Sequence[float], order: int, mean: float) -> float:
+    return math.fsum((v - mean) ** order for v in values) / len(values)
+
+
+def _pearson(xs: Sequence[float], ys: Sequence[float]) -> float | None:
+    if len(xs) != len(ys):
+        raise ValueError("series must have equal length")
+    if len(xs) < 2:
+        return None
+    mx, my = _mean(xs), _mean(ys)
+    sxx = math.fsum((x - mx) ** 2 for x in xs)
+    syy = math.fsum((y - my) ** 2 for y in ys)
+    if sxx <= _FLAT * max(mx * mx, _FLAT) or syy <= _FLAT * max(my * my, _FLAT):
+        return None
+    sxy = math.fsum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
+    return max(-1.0, min(1.0, sxy / math.sqrt(sxx * syy)))
+
+
+def _quantile(sorted_values: Sequence[float], q: float) -> float:
+    """Linear-interpolated quantile of an ascending sequence."""
+    position = q * (len(sorted_values) - 1)
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    weight = position - lower
+    return sorted_values[lower] * (1.0 - weight) + sorted_values[upper] * weight
+
+
+def simple_returns(values: Sequence[float]) -> list[float]:
+    """Simple period returns ``v[i]/v[i-1] - 1``; previous values must be positive."""
+    out: list[float] = []
+    for previous, current in zip(values, values[1:], strict=False):
+        if previous <= 0.0:
+            raise ValueError("values must be positive")
+        out.append(current / previous - 1.0)
+    return out
+
+
+def log_returns(values: Sequence[float]) -> list[float]:
+    """Log returns ``ln(v[i]/v[i-1])``; all values must be positive."""
+    if any(v <= 0.0 for v in values):
+        raise ValueError("values must be positive")
+    return [math.log(b / a) for a, b in zip(values, values[1:], strict=False)]
+
+
+# --------------------------------------------------------------------------- drawdown
+
+
+def drawdown_series(values: Sequence[float]) -> list[float]:
+    """Fractional distance below the running peak (``<= 0``).
+
+    Only the first value must be positive; a ruined account (value ``<= 0``) shows a
+    drawdown of ``-100%`` or worse rather than being rejected.
+    """
+    if values and values[0] <= 0.0:
+        raise ValueError("first value must be positive")
+    out: list[float] = []
+    peak = 0.0
+    for value in values:
+        peak = max(peak, value)
+        out.append(value / peak - 1.0)
+    return out
+
+
+def max_drawdown(values: Sequence[float]) -> tuple[float, int, int, int | None]:
+    """Return ``(depth, peak_idx, trough_idx, recovery_idx)`` of the deepest drawdown.
+
+    ``depth`` is a non-positive fraction; ``recovery_idx`` is the first index at or
+    above the prior peak, or ``None`` if never recovered.
+    """
+    if not values:
+        raise ValueError("values must not be empty")
+    drawdowns = drawdown_series(values)
+    trough = min(range(len(values)), key=drawdowns.__getitem__)
+    peak = max(range(trough + 1), key=lambda i: (values[i], -i))
+    recovery = next((i for i in range(trough + 1, len(values)) if values[i] >= values[peak]), None)
+    return drawdowns[trough], peak, trough, recovery
+
+
+def _max_drawdown_duration(values: Sequence[float]) -> int:
+    """Longest peak-to-recovery span in periods (unrecovered runs end at the last index)."""
+    longest = 0
+    peak_value = values[0]
+    peak_idx = 0
+    underwater = False
+    for i, value in enumerate(values):
+        if value >= peak_value:
+            if underwater:
+                longest = max(longest, i - peak_idx)
+            peak_value, peak_idx, underwater = value, i, False
+        else:
+            underwater = True
+    return max(longest, len(values) - 1 - peak_idx) if underwater else longest
+
+
+# --------------------------------------------------------------------------- ratios
+
+
+def annualized_return(returns: Sequence[float], periods_per_year: int = 252) -> float | None:
+    """Geometric annualized return; ``None`` if empty or wealth reaches zero."""
+    if not returns:
+        return None
+    growth = math.prod(1.0 + r for r in returns)
+    if growth <= 0.0:
+        return None
+    return growth ** (periods_per_year / len(returns)) - 1.0
+
+
+def annualized_volatility(returns: Sequence[float], periods_per_year: int = 252) -> float | None:
+    std = _std(returns)
+    return None if std is None else std * math.sqrt(periods_per_year)
+
+
+def sharpe_ratio(
+    returns: Sequence[float], periods_per_year: int = 252, risk_free: float = 0.0
+) -> float | None:
+    """Annualized ``mean/std`` of excess returns; ``risk_free`` is an annual rate."""
+    excess = [r - risk_free / periods_per_year for r in returns]
+    std = _std(excess)
+    return None if std is None else _mean(excess) / std * math.sqrt(periods_per_year)
+
+
+def sortino_ratio(
+    returns: Sequence[float], periods_per_year: int = 252, risk_free: float = 0.0
+) -> float | None:
+    """Annualized mean excess return over downside deviation versus 0 across all periods."""
+    if not returns:
+        return None
+    excess = [r - risk_free / periods_per_year for r in returns]
+    downside = math.sqrt(math.fsum(min(e, 0.0) ** 2 for e in excess) / len(excess))
+    if downside <= _FLAT * _FLAT:
+        return None
+    return _mean(excess) / downside * math.sqrt(periods_per_year)
+
+
+def calmar_ratio(returns: Sequence[float], periods_per_year: int = 252) -> float | None:
+    """CAGR divided by the absolute maximum drawdown of the compounded path."""
+    cagr = annualized_return(returns, periods_per_year)
+    if cagr is None:
+        return None
+    equity = [1.0]
+    for r in returns:
+        equity.append(equity[-1] * (1.0 + r))
+    depth = max_drawdown(equity)[0]
+    return None if depth == 0.0 else cagr / abs(depth)
+
+
+def value_at_risk(returns: Sequence[float], level: float = 0.95) -> float | None:
+    """Historical VaR as a positive loss (the ``1 - level`` return quantile, negated)."""
+    _check_open_unit(level, "level")
+    if not returns:
+        return None
+    return -_quantile(sorted(returns), 1.0 - level)
+
+
+def conditional_value_at_risk(returns: Sequence[float], level: float = 0.95) -> float | None:
+    """Historical expected shortfall: mean loss at or beyond the VaR threshold."""
+    _check_open_unit(level, "level")
+    if not returns:
+        return None
+    ordered = sorted(returns)
+    threshold = _quantile(ordered, 1.0 - level)
+    return -_mean([r for r in ordered if r <= threshold])
+
+
+def _check_open_unit(value: float, name: str) -> None:
+    if not 0.0 < value < 1.0:
+        raise ValueError(f"{name} must be in (0, 1)")
+
+
+def skewness(returns: Sequence[float]) -> float | None:
+    """Population skewness ``m3 / m2^1.5``."""
+    if len(returns) < 3 or _std(returns) is None:
+        return None
+    mean = _mean(returns)
+    return _central_moment(returns, 3, mean) / _central_moment(returns, 2, mean) ** 1.5
+
+
+def excess_kurtosis(returns: Sequence[float]) -> float | None:
+    """Population excess kurtosis ``m4 / m2^2 - 3``."""
+    if len(returns) < 4 or _std(returns) is None:
+        return None
+    mean = _mean(returns)
+    return _central_moment(returns, 4, mean) / _central_moment(returns, 2, mean) ** 2 - 3.0
+
+
+def _check_paired(returns: Sequence[float], benchmark: Sequence[float]) -> None:
+    if len(returns) != len(benchmark):
+        raise ValueError("returns and benchmark must have equal length")
+
+
+def beta_alpha(
+    returns: Sequence[float], benchmark_returns: Sequence[float], periods_per_year: int = 252
+) -> tuple[float, float] | None:
+    """OLS ``(beta, annualized alpha)`` of returns on benchmark returns."""
+    _check_paired(returns, benchmark_returns)
+    if len(returns) < 2 or _std(benchmark_returns) is None:
+        return None
+    mb, mr = _mean(benchmark_returns), _mean(returns)
+    cov = math.fsum((b - mb) * (r - mr) for b, r in zip(benchmark_returns, returns, strict=True))
+    var = math.fsum((b - mb) ** 2 for b in benchmark_returns)
+    beta = cov / var
+    return beta, (mr - beta * mb) * periods_per_year
+
+
+def _active(returns: Sequence[float], benchmark: Sequence[float]) -> list[float]:
+    _check_paired(returns, benchmark)
+    return [r - b for r, b in zip(returns, benchmark, strict=True)]
+
+
+def tracking_error(
+    returns: Sequence[float], benchmark_returns: Sequence[float], periods_per_year: int = 252
+) -> float | None:
+    return annualized_volatility(_active(returns, benchmark_returns), periods_per_year)
+
+
+def information_ratio(
+    returns: Sequence[float], benchmark_returns: Sequence[float], periods_per_year: int = 252
+) -> float | None:
+    """Annualized mean active return over active-return standard deviation."""
+    active = _active(returns, benchmark_returns)
+    std = _std(active)
+    return None if std is None else _mean(active) / std * math.sqrt(periods_per_year)
+
+
+# --------------------------------------------------------------------------- rolling
+
+
+def rolling(
+    values: Sequence[float], window: int, fn: Callable[[Sequence[float]], float | None]
+) -> list[float | None]:
+    """Apply ``fn`` to each trailing window; the first ``window - 1`` entries are ``None``."""
+    if window < 1:
+        raise ValueError("window must be positive")
+    return [
+        fn(values[i - window + 1 : i + 1]) if i + 1 >= window else None for i in range(len(values))
+    ]
+
+
+def rolling_sharpe(
+    returns: Sequence[float], window: int, periods_per_year: int = 252, risk_free: float = 0.0
+) -> list[float | None]:
+    return rolling(returns, window, lambda w: sharpe_ratio(w, periods_per_year, risk_free))
+
+
+def rolling_volatility(
+    returns: Sequence[float], window: int, periods_per_year: int = 252
+) -> list[float | None]:
+    return rolling(returns, window, lambda w: annualized_volatility(w, periods_per_year))
+
+
+# --------------------------------------------------------------------------- distributions
+
+
+def monthly_returns(ts_ns: Sequence[int], equity: Sequence[float]) -> list[dict[str, float]]:
+    """Calendar-month (UTC) returns from month-end equity, first month based on ``equity[0]``."""
+    _check_series(ts_ns, equity)
+    out: list[dict[str, float]] = []
+    base = equity[0] if equity else 0.0
+    month_end: tuple[int, int] | None = None
+    last = base
+    for ts, value in zip(ts_ns, equity, strict=True):
+        moment = from_ns(ts)
+        key = (moment.year, moment.month)
+        if month_end is not None and key != month_end:
+            out.append(_month_row(month_end, base, last))
+            base = last
+        month_end, last = key, value
+    if month_end is not None:
+        out.append(_month_row(month_end, base, last))
+    return out
+
+
+def _month_row(key: tuple[int, int], base: float, last: float) -> dict[str, float]:
+    if base <= 0.0:
+        raise ValueError("equity must be positive")
+    return {"year": key[0], "month": key[1], "value": last / base - 1.0}
+
+
+def _check_series(ts_ns: Sequence[int], values: Sequence[float]) -> None:
+    if len(ts_ns) != len(values):
+        raise ValueError("timestamps and values must have equal length")
+    if any(b <= a for a, b in zip(ts_ns, ts_ns[1:], strict=False)):
+        raise ValueError("timestamps must be strictly increasing")
+
+
+def histogram(values: Sequence[float], bins: int) -> tuple[list[float], list[int]]:
+    """Equal-width histogram ``(edges, counts)``; the maximum falls in the last bin."""
+    if bins < 1:
+        raise ValueError("bins must be positive")
+    if not values:
+        raise ValueError("values must not be empty")
+    low, high = min(values), max(values)
+    if low == high:
+        low, high = low - 0.5, high + 0.5
+    width = (high - low) / bins
+    edges = [low + width * i for i in range(bins)] + [high]
+    counts = [0] * bins
+    for value in values:
+        counts[min(int((value - low) / width), bins - 1)] += 1
+    return edges, counts
+
+
+def correlation_matrix(
+    series: Mapping[str, Sequence[float]],
+) -> tuple[list[str], list[list[float | None]]]:
+    """Pearson correlation matrix in mapping order; undefined entries are ``None``."""
+    symbols = list(series)
+    if len({len(series[s]) for s in symbols}) > 1:
+        raise ValueError("series must have equal length")
+    matrix: list[list[float | None]] = [[None] * len(symbols) for _ in symbols]
+    for i, a in enumerate(symbols):
+        for j in range(i, len(symbols)):
+            value = _pearson(series[a], series[symbols[j]])
+            matrix[i][j] = matrix[j][i] = value
+    return symbols, matrix
+
+
+# --------------------------------------------------------------------------- Sharpe inference
+
+
+def probabilistic_sharpe_ratio(
+    sr: float, sr_benchmark: float, n_obs: int, skew: float, kurtosis: float
+) -> float | None:
+    """Bailey & López de Prado (2014) PSR with a non-annualized ``sr``.
+
+    ``kurtosis`` is the non-excess kurtosis (3 for a normal).
+    """
+    if n_obs < 2:
+        return None
+    variance = 1.0 - skew * sr + (kurtosis - 1.0) / 4.0 * sr * sr
+    if variance <= 0.0:
+        return None
+    return _NORMAL.cdf((sr - sr_benchmark) * math.sqrt(n_obs - 1) / math.sqrt(variance))
+
+
+def expected_max_sharpe(n_trials: int, sr_variance: float) -> float:
+    """Expected maximum Sharpe of ``n_trials`` unskilled trials (non-annualized)."""
+    if n_trials < 1:
+        raise ValueError("n_trials must be positive")
+    if sr_variance < 0.0:
+        raise ValueError("sr_variance must be non-negative")
+    if n_trials == 1:
+        return 0.0
+    return math.sqrt(sr_variance) * (
+        (1.0 - _EULER_GAMMA) * _NORMAL.inv_cdf(1.0 - 1.0 / n_trials)
+        + _EULER_GAMMA * _NORMAL.inv_cdf(1.0 - 1.0 / (n_trials * math.e))
+    )
+
+
+def deflated_sharpe_ratio(
+    sr: float, n_obs: int, skew: float, kurtosis: float, n_trials: int, sr_variance: float
+) -> float | None:
+    """PSR against the expected maximum Sharpe of ``n_trials`` independent trials."""
+    benchmark = expected_max_sharpe(n_trials, sr_variance)
+    return probabilistic_sharpe_ratio(sr, benchmark, n_obs, skew, kurtosis)
+
+
+def bootstrap_sharpe_interval(
+    returns: Sequence[float],
+    *,
+    n_boot: int,
+    seed: int,
+    alpha: float = 0.05,
+    block: int = 1,
+    periods_per_year: int = 252,
+) -> tuple[float, float] | None:
+    """Percentile CI of the annualized Sharpe under a stationary block bootstrap.
+
+    ``block`` is the mean block length (geometric); ``block == 1`` is the iid bootstrap.
+    """
+    if n_boot < 1:
+        raise ValueError("n_boot must be positive")
+    if block < 1:
+        raise ValueError("block must be positive")
+    _check_open_unit(alpha, "alpha")
+    n = len(returns)
+    if n < 2:
+        return None
+    rng = random.Random(seed)
+    restart = 1.0 / block
+    estimates: list[float] = []
+    for _ in range(n_boot):
+        index = rng.randrange(n)
+        sample = []
+        for _ in range(n):
+            sample.append(returns[index])
+            index = rng.randrange(n) if rng.random() < restart else (index + 1) % n
+        sharpe = sharpe_ratio(sample, periods_per_year)
+        if sharpe is not None:
+            estimates.append(sharpe)
+    if not estimates:
+        return None
+    estimates.sort()
+    return _quantile(estimates, alpha / 2.0), _quantile(estimates, 1.0 - alpha / 2.0)
+
+
+# --------------------------------------------------------------------------- trades
+
+
+def round_trips(fills: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    """FIFO-pair fills into closed round trips, per symbol, long and short.
+
+    Each fill is ``{ts_ns, symbol, side, quantity, price, fee}`` plus an optional contract
+    ``multiplier`` (default 1) that converts price differences into cash.  ``side`` is a
+    ``Side`` or its string value.  Fees are apportioned to lots by quantity and deducted
+    from ``pnl``.  Quantity still open at the end is not reported.
+    """
+    lots: dict[str, deque[list[float]]] = {}
+    trips: list[dict[str, object]] = []
+    for fill in fills:
+        symbol = str(fill["symbol"])
+        quantity = float(fill["quantity"])  # type: ignore[arg-type]
+        price = float(fill["price"])  # type: ignore[arg-type]
+        multiplier = _multiplier(fill)
+        fee_unit = float(fill.get("fee", 0.0)) / quantity if quantity else 0.0  # type: ignore[arg-type]
+        ts = int(fill["ts_ns"])  # type: ignore[call-overload]
+        direction = (
+            1.0 if str(getattr(fill["side"], "value", fill["side"])).lower() == _BUY else -1.0
+        )
+        queue = lots.setdefault(symbol, deque())
+        remaining = quantity
+        while remaining > 0.0 and queue and queue[0][0] != direction:
+            lot = queue[0]
+            matched = min(remaining, lot[1])
+            trips.append(_trip(symbol, lot, matched, ts, price, fee_unit))
+            lot[1] -= matched
+            remaining -= matched
+            if lot[1] <= 0.0:
+                queue.popleft()
+        if remaining > 0.0:
+            queue.append([direction, remaining, price, float(ts), fee_unit, multiplier])
+    return trips
+
+
+def _multiplier(fill: Mapping[str, object]) -> float:
+    multiplier = float(fill.get("multiplier", 1.0))  # type: ignore[arg-type]
+    if not math.isfinite(multiplier) or multiplier <= 0.0:
+        raise ValueError("multiplier must be positive and finite")
+    return multiplier
+
+
+def _trip(
+    symbol: str, lot: list[float], matched: float, exit_ts: int, exit_price: float, exit_fee: float
+) -> dict[str, object]:
+    direction, _, entry_price, entry_ts, entry_fee, multiplier = lot
+    fees = (entry_fee + exit_fee) * matched
+    gross = direction * (exit_price - entry_price) * matched * multiplier
+    cost = entry_price * matched * multiplier
+    return {
+        "symbol": symbol,
+        "direction": "long" if direction > 0 else "short",
+        "quantity": matched,
+        "entry_ts_ns": int(entry_ts),
+        "exit_ts_ns": exit_ts,
+        "entry_price": entry_price,
+        "exit_price": exit_price,
+        "fees": fees,
+        "pnl": gross - fees,
+        "return": (gross - fees) / cost if cost else 0.0,
+    }
+
+
+def trade_statistics(trips: Sequence[Mapping[str, object]]) -> dict[str, float | int | None]:
+    """Aggregate :func:`round_trips` output; undefined ratios are ``None``."""
+    pnls = [float(t["pnl"]) for t in trips]  # type: ignore[arg-type]
+    wins = [p for p in pnls if p > 0.0]
+    losses = [p for p in pnls if p < 0.0]
+    gross_loss = -math.fsum(losses)
+    holds = [int(t["exit_ts_ns"]) - int(t["entry_ts_ns"]) for t in trips]  # type: ignore[call-overload]
+    return {
+        "trades": len(pnls),
+        "total_pnl": math.fsum(pnls),
+        "win_rate": len(wins) / len(pnls) if pnls else None,
+        "avg_win": _mean(wins) if wins else None,
+        "avg_loss": _mean(losses) if losses else None,
+        "profit_factor": math.fsum(wins) / gross_loss if gross_loss > 0.0 else None,
+        "expectancy": _mean(pnls) if pnls else None,
+        "avg_holding_ns": _mean(holds) if holds else None,
+    }
+
+
+def turnover(fills: Sequence[Mapping[str, object]], equity: Sequence[float]) -> float | None:
+    """Traded notional (price × quantity × multiplier) over average equity; one-way."""
+    if not equity:
+        return None
+    average = _mean(equity)
+    if average <= 0.0:
+        return None
+    notional = math.fsum(
+        abs(float(f["quantity"])) * float(f["price"]) * _multiplier(f)  # type: ignore[arg-type]
+        for f in fills
+    )
+    return notional / average
+
+
+# --------------------------------------------------------------------------- summary
+
+
+def performance_summary(
+    ts_ns: Sequence[int],
+    equity: Sequence[float],
+    benchmark: Sequence[float] | None = None,
+    *,
+    periods_per_year: int = 252,
+    risk_free: float = 0.0,
+) -> dict[str, float | int | None]:
+    """Headline statistics for an equity curve, optionally versus a benchmark equity curve."""
+    _check_series(ts_ns, equity)
+    if benchmark is not None and len(benchmark) != len(equity):
+        raise ValueError("benchmark must match equity length")
+    if not equity:
+        raise ValueError("equity must not be empty")
+    returns = simple_returns(equity)
+    depth = max_drawdown(equity)[0]
+    summary: dict[str, float | int | None] = {
+        "total_return": equity[-1] / equity[0] - 1.0,
+        "cagr": annualized_return(returns, periods_per_year),
+        "volatility": annualized_volatility(returns, periods_per_year),
+        "sharpe": sharpe_ratio(returns, periods_per_year, risk_free),
+        "sortino": sortino_ratio(returns, periods_per_year, risk_free),
+        "calmar": calmar_ratio(returns, periods_per_year),
+        "max_drawdown": depth,
+        "max_drawdown_duration": _max_drawdown_duration(equity),
+        "var_95": value_at_risk(returns, 0.95),
+        "cvar_95": conditional_value_at_risk(returns, 0.95),
+        "skew": skewness(returns),
+        "kurtosis": excess_kurtosis(returns),
+        "hit_rate": sum(r > 0.0 for r in returns) / len(returns) if returns else None,
+        "best_period": max(returns) if returns else None,
+        "worst_period": min(returns) if returns else None,
+        "periods": len(returns),
+    }
+    if benchmark is not None:
+        summary.update(_benchmark_stats(returns, benchmark, periods_per_year))
+    return summary
+
+
+def _benchmark_stats(
+    returns: Sequence[float], benchmark: Sequence[float], periods_per_year: int
+) -> dict[str, float | None]:
+    bench_returns = simple_returns(benchmark)
+    fit = beta_alpha(returns, bench_returns, periods_per_year)
+    return {
+        "beta": fit[0] if fit else None,
+        "alpha": fit[1] if fit else None,
+        "tracking_error": tracking_error(returns, bench_returns, periods_per_year),
+        "information_ratio": information_ratio(returns, bench_returns, periods_per_year),
+        "correlation": _pearson(returns, bench_returns),
+        "benchmark_return": benchmark[-1] / benchmark[0] - 1.0,
+    }
+
+
+# --------------------------------------------------------------------------- factor tools
+
+
+def _average_ranks(values: Sequence[float]) -> list[float]:
+    order = sorted(range(len(values)), key=values.__getitem__)
+    ranks = [0.0] * len(values)
+    start = 0
+    while start < len(order):
+        end = start
+        while end + 1 < len(order) and values[order[end + 1]] == values[order[start]]:
+            end += 1
+        for idx in order[start : end + 1]:
+            ranks[idx] = (start + end) / 2.0 + 1.0
+        start = end + 1
+    return ranks
+
+
+def rank_ic(factor: Mapping[str, float], forward: Mapping[str, float]) -> float | None:
+    """Spearman rank correlation (average ranks for ties) over the common symbols."""
+    symbols = sorted(factor.keys() & forward.keys())
+    if len(symbols) < 2:
+        return None
+    return _pearson(
+        _average_ranks([factor[s] for s in symbols]),
+        _average_ranks([forward[s] for s in symbols]),
+    )
+
+
+def information_coefficients(
+    factor_by_ts: Mapping[int, Mapping[str, float]],
+    forward_by_ts: Mapping[int, Mapping[str, float]],
+) -> list[tuple[int, float]]:
+    """Per-timestamp rank IC in time order, omitting timestamps where it is undefined."""
+    out: list[tuple[int, float]] = []
+    for ts in sorted(factor_by_ts.keys() & forward_by_ts.keys()):
+        ic = rank_ic(factor_by_ts[ts], forward_by_ts[ts])
+        if ic is not None:
+            out.append((ts, ic))
+    return out
+
+
+def quantile_returns(
+    factor_by_ts: Mapping[int, Mapping[str, float]],
+    forward_by_ts: Mapping[int, Mapping[str, float]],
+    quantiles: int = 5,
+) -> list[float]:
+    """Mean forward return per factor quantile (index 0 = lowest), averaged over timestamps.
+
+    Timestamps with fewer common symbols than ``quantiles`` are skipped; the result is
+    empty when none qualify.
+    """
+    if quantiles < 2:
+        raise ValueError("quantiles must be at least 2")
+    sums = [0.0] * quantiles
+    used = 0
+    for ts in sorted(factor_by_ts.keys() & forward_by_ts.keys()):
+        factor, forward = factor_by_ts[ts], forward_by_ts[ts]
+        symbols = sorted(factor.keys() & forward.keys(), key=lambda s: (factor[s], s))
+        if len(symbols) < quantiles:
+            continue
+        buckets: list[list[float]] = [[] for _ in range(quantiles)]
+        for rank, symbol in enumerate(symbols):
+            buckets[rank * quantiles // len(symbols)].append(forward[symbol])
+        for i, bucket in enumerate(buckets):
+            sums[i] += _mean(bucket)
+        used += 1
+    return [total / used for total in sums] if used else []
+
+
+def forward_returns(
+    prices_by_symbol: Mapping[str, tuple[Sequence[int], Sequence[float]]], horizon: int
+) -> dict[int, dict[str, float]]:
+    """``price[i + horizon] / price[i] - 1`` keyed by the decision timestamp ``ts[i]``."""
+    if horizon < 1:
+        raise ValueError("horizon must be positive")
+    out: dict[int, dict[str, float]] = {}
+    for symbol, (stamps, prices) in prices_by_symbol.items():
+        _check_series(stamps, prices)
+        for i in range(len(prices) - horizon):
+            if prices[i] > 0.0:
+                out.setdefault(stamps[i], {})[symbol] = prices[i + horizon] / prices[i] - 1.0
+    return out
