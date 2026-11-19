@@ -358,6 +358,10 @@ function configPage(box, intent, spec) {
       const res = await api(spec.htmlPath, { method: 'POST', body: st.runConfig });
       download(await res.blob(), spec.filename + '.html');
     }),
+    spec.tearsheetPath ? mkExport('Tearsheet', async () => {
+      const res = await api(spec.tearsheetPath, { method: 'POST', body: st.runConfig });
+      download(await res.blob(), spec.filename + '-tearsheet.html');
+    }) : null,
     mkExport('Payload JSON', async () => download(new Blob([JSON.stringify(st.result.payload)], { type: 'application/json' }), spec.filename + '-payload.json')),
     mkExport('Copy config', async () => { await copyText(JSON.stringify(st.runConfig, null, 2)); toast('Configuration copied.', 'info'); }));
 
@@ -545,7 +549,7 @@ const backtestKpis = (r) => {
 };
 const backtestPage = (box, intent) => configPage(box, intent, {
   key: 'backtest', title: 'Backtest', sub: 'Event-driven bars, next-bar fills',
-  path: '/api/backtest', htmlPath: '/api/backtest/html', filename: 'vietquant-backtest', runLabel: 'Running backtest',
+  path: '/api/backtest', htmlPath: '/api/backtest/html', tearsheetPath: '/api/backtest/tearsheet', filename: 'vietquant-backtest', runLabel: 'Running backtest',
   emptyText: 'Configure a strategy and press Run. Results appear here as an interactive dashboard.',
   defaults: DEFAULT_BACKTEST, demos: () => S.catalog.demos.backtests, form: backtestForm, kpis: backtestKpis,
   headline: (r) => {
@@ -715,7 +719,8 @@ async function refreshFiles() {
 }
 function dataPage(box) {
   const st = (S.pages.data ??= { preview: null });
-  const tableBox = h('div'), previewBox = h('div');
+  const tableBox = h('div'), previewBox = h('div'), inspectBox = h('div');
+  const stage = makeStage('');
   const nameIn = h('input', { type: 'text', 'aria-label': 'File name', placeholder: 'bars.csv', spellcheck: 'false' });
   const replace = h('input', { type: 'checkbox' });
   const fileIn = h('input', { type: 'file', accept: '.csv,text/csv', 'aria-label': 'CSV file' });
@@ -762,6 +767,20 @@ function dataPage(box) {
       renderPreview();
     } catch (err) { toast(err.message); }
   }
+  async function inspect(name) {
+    inspectBox.replaceChildren(h('h2', { class: 'sec', text: `Data quality \u00b7 ${name}` }), stage.root);
+    stage.loading('Inspecting data');
+    announce('Inspecting ' + name + '\u2026');
+    try {
+      const r = await apiJson(`/api/data/${encodeURIComponent(name)}/inspect`, { method: 'POST', body: {} });
+      stage.show(r.payload);
+      announce('Inspection finished.');
+    } catch (err) {
+      stage.empty('The file could not be inspected.');
+      toast(err.message);
+    }
+    inspectBox.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
   function renderPreview() {
     const p = st.preview;
     if (!p) { previewBox.replaceChildren(); return; }
@@ -784,17 +803,18 @@ function dataPage(box) {
         h('td', { style: 'text-align:right' },
           f.error ? h('span', { class: 'neg', text: f.error }) : null,
           h('button', { class: 'btn small', type: 'button', onclick: () => preview(f.name) }, 'Preview'), ' ',
+          f.error ? null : h('button', { class: 'btn small', type: 'button', onclick: () => inspect(f.name) }, 'Inspect'), ' ',
           f.error ? null : h('button', { class: 'btn small', type: 'button', onclick: () => go('backtest', { config: { ...DEFAULT_BACKTEST(), title: 'Backtest on ' + f.name, data: { csv: f.name }, benchmark: undefined } }) }, 'Backtest'))))))));
   }
   async function load() {
     try { await refreshFiles(); } catch (err) { toast(err.message); }
     renderTable();
   }
-  box.append(h('div', { class: 'page' }, pageHead('Data', 'Workspace CSV bars', wsLabel), drop, tableBox, previewBox));
+  box.append(h('div', { class: 'page' }, pageHead('Data', 'Workspace CSV bars', wsLabel), drop, tableBox, previewBox, inspectBox));
   tableBox.append(h('div', { class: 'empty', text: 'Loading\u2026' }));
   renderPreview();
   load();
-  return { run: () => fileIn.click(), destroy() {} };
+  return { run: () => fileIn.click(), destroy() { stage.destroy(); } };
 }
 
 // ---------------------------------------------------------------- home

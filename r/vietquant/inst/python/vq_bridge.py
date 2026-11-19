@@ -1,0 +1,214 @@
+"""Glue between the R package and the ``vietquant`` Python package.
+
+Everything that has to look at many Python values at once lives here so that R only
+receives plain, homogeneous columns: ``table_columns`` describes a table column by
+column, and ``table_from_json`` / ``bars_from_json`` rebuild Python objects from the JSON
+that R produces.  Nothing in this module is part of the public API.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import math
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+_NUMBER = (int, float, Decimal)
+
+
+def has(module: str, attr: str | None = None) -> bool:
+    """True when ``module`` imports and (optionally) exposes ``attr``."""
+    try:
+        mod = importlib.import_module(module)
+    except Exception:
+        return False
+    if attr is None:
+        return True
+    try:
+        return hasattr(mod, attr)
+    except Exception:
+        return False
+
+
+def _kind(values: list[Any]) -> str:
+    present = [v for v in values if v is not None]
+    if not present:
+        return "logical"
+    if all(isinstance(v, bool) for v in present):
+        return "logical"
+    if all(isinstance(v, datetime) for v in present):
+        return "datetime"
+    if all(isinstance(v, _NUMBER) and not isinstance(v, bool) for v in present):
+        return "numeric"
+    return "character"
+
+
+def _epoch(value: datetime) -> float:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.timestamp()
+
+
+def _number(value: Any) -> float:
+    number = float(value)
+    return number if math.isfinite(number) else math.nan
+
+
+def column(values: Any) -> dict[str, Any]:
+    """One column as ``kind``, ``values`` (None replaced by a filler) and ``na`` (0-based)."""
+    items = list(values)
+    kind = _kind(items)
+    na = [i for i, v in enumerate(items) if v is None]
+    fill: Any
+    if kind == "datetime":
+        fill, convert = 0.0, _epoch
+    elif kind == "numeric":
+        fill, convert = math.nan, _number
+    elif kind == "logical":
+        fill, convert = False, bool
+    else:
+        fill, convert = "", str
+    return {
+        "kind": kind,
+        "values": [fill if v is None else convert(v) for v in items],
+        "na": na,
+    }
+
+
+def table_columns(table: Any) -> dict[str, dict[str, Any]]:
+    """Describe a :class:`vietquant.tables.Table` (or mapping of columns) for R."""
+    columns = table.to_dict() if hasattr(table, "to_dict") else dict(table)
+    return {name: column(values) for name, values in columns.items()}
+
+
+def records(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """A list of flat dicts as columns (union of keys, first-seen order)."""
+    names: list[str] = []
+    for row in rows:
+        for key in row:
+            if key not in names:
+                names.append(key)
+    return {name: column([row.get(name) for row in rows]) for name in names}
+
+
+def _parse(value: Any) -> Any:
+    if value is None:
+        return None
+    return datetime.fromisoformat(value)
+
+
+def table_from_json(text: str, datetime_cols: list[str] | None = None, name: str = "") -> Any:
+    """Build a Table from a JSON object of equally long arrays."""
+    from vietquant.tables import Table
+
+    columns = json.loads(text)
+    for key in datetime_cols or []:
+        columns[key] = [_parse(v) for v in columns[key]]
+    return Table(columns, name=name)
+
+
+def bars_from_json(text: str) -> Any:
+    """MarketData from a JSON object of bar columns (``ts`` as ISO-8601 text)."""
+    from vietquant.data.frames import market_data_from_frame
+
+    return market_data_from_frame(json.loads(text))
+
+
+def synthetic_bars(symbols: list[str], periods: int, seed: int, start: str, options: dict) -> Any:
+    from vietquant.data.bars import MarketData, synthetic_universe
+    from vietquant.data.frames import bars_table
+
+    _, bars = synthetic_universe(
+        symbols, start=_parse(start), periods=periods, seed=seed, **options
+    )
+    return bars_table(MarketData.from_bars(bars))
+
+
+def run_backtest(config_json: str, base_dir: str | None) -> dict[str, Any]:
+    """Run a config; returns the ``BacktestRun`` and its result tables."""
+    from pathlib import Path
+
+    from vietquant import lab
+    from vietquant.backtest.tables import result_tables
+
+    config = json.loads(config_json)
+    base = None if base_dir is None else Path(base_dir)
+    run = lab.run_backtest_config(config, base_dir=base)
+    loaded = lab.load_data(config["data"], base_dir=base)
+    return {"run": run, "tables": result_tables(run.result, loaded.instruments)}
+
+
+def book_tables(payload: dict[str, Any]) -> dict[str, Any]:
+    """Frames, trades and agent traces of an order-book payload as Tables."""
+    from vietquant.tables import Table
+
+    def when(ms: list[int]) -> list[datetime]:
+        return [datetime.fromtimestamp(t / 1000, UTC) for t in ms]
+
+    frames = payload["frames"]
+    out = {
+        "frames": Table(
+            {
+                "t": when([f["t"] for f in frames]),
+                "bid": [f["bids"][0][0] if f["bids"] else None for f in frames],
+                "ask": [f["asks"][0][0] if f["asks"] else None for f in frames],
+                **{
+                    key: [f[key] for f in frames]
+                    for key in ("mid", "microprice", "spread", "imbalance", "ofi", "last_price", "volume")
+                },
+            }
+        ),
+        "trades": Table(
+            {
+                "t": when([t["t"] for t in payload["trades"]]),
+                "price": [t["price"] for t in payload["trades"]],
+                "qty": [t["qty"] for t in payload["trades"]],
+                "side": [t["side"] for t in payload["trades"]],
+            }
+        ),
+    }
+    agent = payload.get("agent")
+    if agent:
+        out["agent"] = Table(
+            {
+                "t": when(agent["t"]),
+                "inventory": agent["inventory"],
+                "pnl": agent["pnl"],
+                "bid": agent["bid"],
+                "ask": agent["ask"],
+            }
+        )
+    return out
+
+
+def run_book(config_json: str, seed: int | None, duration: float | None) -> dict[str, Any]:
+    from vietquant import lab
+
+    config = json.loads(config_json) or {}
+    if seed is not None:
+        config["seed"] = seed
+    if duration is not None:
+        config["duration_s"] = duration
+    spec = lab.book_spec(config)
+    payload = lab.book_payload(spec, lab.run_book(spec))
+    return {"payload": payload, "tables": book_tables(payload)}
+
+
+def inspect(data: Any, frequency: str | None) -> Any:
+    from vietquant.data.inspect import inspect_bars
+
+    return inspect_bars(data, frequency=frequency)
+
+
+def dataset_dashboard(report: Any, data: Any, title: str) -> dict[str, Any]:
+    from vietquant import lab
+
+    return lab.dataset_payload(report, data, title=title)
+
+
+def render(payload_json: str) -> str:
+    from vietquant.viz.dashboard import render_dashboard
+
+    return render_dashboard(json.loads(payload_json))

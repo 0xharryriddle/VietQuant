@@ -1,0 +1,28 @@
+test_that("features and factor report work", {
+  skip_without_python()
+  bars <- vq_synthetic_bars(LETTERS[1:6], periods = 160, seed = 2)
+  feats <- vq_features(bars, c("momentum:20:5", "rsi:14"), horizons = c(1, 5))
+  expect_true(all(c("symbol", "ts", "rsi_14", "momentum_20_5", "fwd_ret_1", "fwd_ret_5") %in% names(feats)))
+  expect_s3_class(feats$ts, "POSIXct")
+  expect_true(anyNA(feats$rsi_14))
+  expect_equal(nrow(feats), 6L * 160L)
+  expect_lt(nrow(vq_features(bars, "rsi:14", horizons = 1, dropna = TRUE)), nrow(feats))
+
+  rep <- vq_factor_report(feats, "momentum_20_5", horizons = c(1, 5), quantiles = 3)
+  expect_s3_class(rep, "vq_factor_report")
+  expect_equal(sort(unique(rep$ic_summary$horizon)), c(1, 5))
+  expect_true(all(c("mean_ic", "t_stat") %in% names(rep$ic_summary)))
+  expect_true(all(rep$quantile_returns$quantile %in% 1:3))
+  expect_s3_class(rep$ic$ts, "POSIXct")
+  expect_type(rep$summary, "list")
+  expect_output(print(rep), "momentum_20_5")
+})
+
+test_that("feature errors are mapped", {
+  skip_without_python()
+  bars <- vq_synthetic_bars(c("A", "B", "C"), periods = 60, seed = 1)
+  expect_error(vq_features(bars, "nonsense:1"), class = "vq_error")
+  feats <- vq_features(bars, "rsi:14", horizons = 1)
+  expect_error(vq_factor_report(feats, "missing_col", horizons = 1), class = "vq_error")
+  expect_error(vq_factor_report(1, "x"), "data.frame")
+})

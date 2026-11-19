@@ -1,6 +1,6 @@
 # VietQuant
 
-**A local research kit for quantitative trading.** It provides multi-asset backtesting, limit-order-book simulation, performance analytics and interactive dashboards, and you can use it as a desktop-style app, a CLI or a Python library. It is pure Python with zero runtime dependencies and runs entirely on your machine.
+**A local research kit for quantitative trading.** It provides multi-asset backtesting, limit-order-book simulation, data-quality checks, feature and factor research, performance analytics and interactive dashboards. You can use it as a desktop-style app, a CLI, a Python library or an R package. The core is pure Python with zero runtime dependencies and runs entirely on your machine.
 
 [Tiếng Việt](README.vi.md) · [Docs](docs/README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
@@ -12,7 +12,10 @@
 - **Strategies.** Five built-ins (buy-and-hold, SMA crossover, cross-sectional momentum, z-score reversion, inverse volatility), plus a small API for writing your own.
 - **Analytics.** Sharpe, Sortino, Calmar, drawdowns, VaR/CVaR, benchmark beta and alpha, trade statistics, factor information coefficients, and parameter sweeps that report a **deflated Sharpe ratio** so overfitting stays visible.
 - **Market microstructure.** An L3 price-time-priority order book, a Hawkes order-flow simulator, an Avellaneda–Stoikov market maker, and microprice, order-flow imbalance and Kyle's λ.
-- **Dashboards.** Self-contained HTML reports with a WebGL 3D order book. They work offline with no CDN.
+- **Visualization.** Self-contained HTML dashboards for backtests, order books and datasets, including a WebGL 3D book and a sweep surface. They work offline with no CDN. Also available: printable tearsheets, static SVG charts, and inline rendering in Jupyter, VS Code and Colab.
+- **Data engineering.** CSV, Parquet and DuckDB SQL sources, resampling, a data-quality audit (gaps, duplicates, broken OHLC, outliers, stale prices) usable as a pipeline gate, and tidy result tables for pandas, polars and Arrow (`[data]` extra).
+- **Data science.** Over 20 leakage-safe indicators, feature panels labeled with forward returns, factor IC and quantile reports, and time-ordered train/test splits with an embargo.
+- **R.** The `vietquant` R package (via reticulate) returns tibbles and supports `autoplot` and the same dashboards.
 - **App.** `vietquant app` is a fast local web UI built with vanilla JS, keyboard-first and with light and dark themes.
 - **Extensible.** Strategies, data sources, cost and slippage models, and market makers can ship as plugin packages.
 - **Research tooling.** Point-in-time (revision-aware) datasets, purged walk-forward folds, content-addressed snapshot stores, and a Gymnasium market-making environment (`[rl]` extra).
@@ -20,9 +23,12 @@
 ## Install
 
 ```bash
-pip install "git+https://github.com/0xharryriddle/VietQuant.git"          # Python ≥ 3.11
-pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git"  # + gymnasium
+pip install "git+https://github.com/0xharryriddle/VietQuant.git"                   # Python ≥ 3.11, no dependencies
+pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git" # + pandas, polars, pyarrow, duckdb
+pip install "vietquant[all] @ git+https://github.com/0xharryriddle/VietQuant.git"  # + gymnasium as well
 ```
+
+For R: `remotes::install_github("0xharryriddle/VietQuant", subdir = "r/vietquant")`, then `vietquant::vq_install()`.
 
 ## Quick start
 
@@ -48,11 +54,16 @@ print(run.summary["performance"]["sharpe"])
 vq.write_dashboard(run.payload, "report.html")
 ```
 
-To use your own data, point `"data"` at a CSV (`symbol,timestamp,open,high,low,close,volume`) or at a [data-source plugin](docs/plugins.md).
+To use your own data, point `"data"` at a CSV, a Parquet file, a DuckDB query or a [data-source plugin](docs/plugins.md). For data workflows:
 
-| Order book | Live stream |
+```bash
+vietquant data inspect bars.parquet --html quality.html   # audit; exit 1 on errors
+vietquant data export-backtest config.json --out results --format parquet
+```
+
+| Order book | Data quality |
 |---|---|
-| ![Order book](docs/assets/app-orderbook.webp) | ![Live](docs/assets/app-live.webp) |
+| ![Order book](docs/assets/app-orderbook.webp) | ![Data quality](docs/assets/viz-dataset.webp) |
 
 ## Documentation
 
@@ -60,9 +71,13 @@ To use your own data, point `"data"` at a CSV (`symbol,timestamp,open,high,low,c
 |---|---|
 | [Getting started](docs/getting-started.md) | Install, the app, the CLI, your own data |
 | [Configuration](docs/configuration.md) | Every backtest and order-book config field |
+| [Data engineering](docs/data.md) · [Features & factors](docs/features.md) | Files, SQL, quality audits, feature panels, factor reports |
+| [Visualization](docs/visualization.md) · [R](docs/r.md) | Dashboards, tearsheets, SVG, notebooks; the R package |
 | [CLI reference](docs/cli.md) · [Python API](docs/python-api.md) | Commands and library usage |
 | [Plugins](docs/plugins.md) | Extending VietQuant through packages |
 | [Architecture](docs/architecture.md) · [Methodology](docs/methodology.md) | Design, invariants, limitations |
+
+Notebooks: [`examples/notebooks`](examples/notebooks).
 
 ## Status and limitations
 

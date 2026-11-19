@@ -640,7 +640,7 @@ class TimeChart extends Chart {
     ctx.save();
     ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
     const cx = { sx, sy, p, v0, v1 };
-    for (const L of this.layers) if (L.x && L.x.length) PAINT[L.type](ctx, L, cx);
+    for (const L of this.layers) if (L.type === 'hline' || (L.x && L.x.length)) PAINT[L.type](ctx, L, cx);
     ctx.restore();
     drawFrame(ctx, p);
     this.drawGuides(ctx, p, sx, sy);
@@ -787,6 +787,21 @@ class TimeChart extends Chart {
 // ======================================================================================
 // BarChart (numeric x with arbitrary bars) and MatrixChart (heatmap grid)
 // ======================================================================================
+/** Small colour-keyed legend in the top-left corner of a plot. */
+function drawSwatches(ctx, p, entries) {
+  ctx.font = `10px ${MONO}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  let x = p.x + 8;
+  for (const [color, label] of entries) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, p.y + 7, 8, 8);
+    ctx.fillStyle = C.text;
+    ctx.fillText(label, x + 12, p.y + 11);
+    x += ctx.measureText(label).width + 28;
+  }
+}
+
 class BarChart extends Chart {
   /** bars: [{x0, x1, y, color, label}]; curve: [[x, y]] overlay; xLabels: category tick labels. */
   constructor(host, opts = {}) {
@@ -813,8 +828,12 @@ class BarChart extends Chart {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.fillStyle = C.axis;
-    if (this.opts.xLabels) {
-      bars.forEach((b, i) => ctx.fillText(this.opts.xLabels[i], sx.px((b.x0 + b.x1) / 2), p.y + p.h + 6));
+    if (this.opts.xTicks || this.opts.xLabels) {
+      const ticks = this.opts.xTicks || bars.map((b, i) => [(b.x0 + b.x1) / 2, this.opts.xLabels[i]]);
+      const widest = Math.max(1, ...ticks.map(([, l]) => ctx.measureText(l).width));
+      const pitch = ticks.length > 1 ? Math.abs(sx.px(ticks[1][0]) - sx.px(ticks[0][0])) : p.w;
+      const stride = Math.max(1, Math.ceil((widest + 8) / Math.max(1, pitch)));
+      ticks.forEach(([x, l], i) => { if (i % stride === 0) ctx.fillText(l, sx.px(x), p.y + p.h + 6); });
     } else {
       const xt = linearTicks(xs0, xs1, Math.max(2, p.w / 80));
       for (const t of xt.ticks) {
@@ -848,9 +867,10 @@ class BarChart extends Chart {
       ctx.lineWidth = 1;
     }
     drawFrame(ctx, p);
+    if (this.opts.legend) drawSwatches(ctx, p, this.opts.legend);
     if (this.hit >= 0 && this.mouse) {
       const b = bars[this.hit];
-      this.showTip(this.mouse.x, this.mouse.y, b.label, [{ l: this.opts.valueLabel || 'Value', v: this.opts.yFmt ? this.opts.yFmt(b.y) : fmtNum(b.y) }]);
+      this.showTip(this.mouse.x, this.mouse.y, b.label, [{ l: b.series || this.opts.valueLabel || 'Value', v: this.opts.yFmt ? this.opts.yFmt(b.y) : fmtNum(b.y) }]);
     } else this.hideTip();
   }
 }
@@ -882,6 +902,10 @@ class MatrixChart extends Chart {
       const t = (v - this.vmin) / (this.vhi - this.vmin || 1);
       return lerpColor(CELL_BG, hex(C.accent), 0.08 + 0.92 * t);
     }
+    if (this.opts.mode === 'cov') {
+      // complete coverage is a calm green; any shortfall turns red in proportion
+      return v >= 0.999 ? lerpColor(CELL_BG, hex(C.up), 0.5) : lerpColor(CELL_BG, hex(C.down), 0.3 + 0.7 * (1 - clamp(v, 0, 1)));
+    }
     const t = Math.min(1, Math.abs(v) / this.vmax) ** 0.8;
     return lerpColor(CELL_BG, v >= 0 ? this.opts.pos : this.opts.neg, 0.9 * t);
   }
@@ -903,15 +927,17 @@ class MatrixChart extends Chart {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     ctx.fillStyle = C.axis;
-    this.colLabels.forEach((l, c) => ctx.fillText(l, p.x + (c + 0.5) * cw, p.y - 10));
+    const widest = Math.max(1, ...this.colLabels.map((l) => ctx.measureText(l).width));
+    const cs = Math.max(1, Math.ceil((widest + 8) / cw)), rs = Math.max(1, Math.ceil(12 / ch));
+    this.colLabels.forEach((l, c) => { if (c % cs === 0) ctx.fillText(l, p.x + (c + 0.5) * cw, p.y - 10); });
     ctx.textAlign = 'right';
-    this.rowLabels.forEach((l, r) => ctx.fillText(l, p.x - 6, p.y + (r + 0.5) * ch));
+    this.rowLabels.forEach((l, r) => { if (r % rs === 0) ctx.fillText(l, p.x - 6, p.y + (r + 0.5) * ch); });
     const showText = cw > 34 && ch > 12;
     this.values.forEach((row, r) => row.forEach((v, c) => {
       const x = p.x + c * cw, y = p.y + r * ch;
       const col = this.color(v);
       ctx.fillStyle = col || '#0f141b';
-      ctx.fillRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+      ctx.fillRect(x + 0.5, y + 0.5, Math.max(0.5, cw - 1), Math.max(0.5, ch - 1));
       if (showText && col) {
         ctx.fillStyle = C.white;
         ctx.textAlign = 'center';
@@ -928,8 +954,160 @@ class MatrixChart extends Chart {
     if (h && this.mouse) {
       ctx.strokeStyle = C.accent;
       ctx.strokeRect(p.x + h[1] * cw + 0.5, p.y + h[0] * ch + 0.5, cw - 1, ch - 1);
-      this.showTip(this.mouse.x, this.mouse.y, `${this.rowLabels[h[0]]} \u00d7 ${this.colLabels[h[1]]}`, [{ l: this.opts.valueLabel || 'Value', v: Number.isFinite(this.values[h[0]][h[1]]) ? this.opts.fmt(this.values[h[0]][h[1]]) : '\u2014' }]);
+      const v = this.values[h[0]][h[1]];
+      const extra = this.opts.tipRows ? this.opts.tipRows(h[0], h[1]) : [];
+      this.showTip(this.mouse.x, this.mouse.y, `${this.rowLabels[h[0]]} \u00d7 ${this.colLabels[h[1]]}`,
+        [{ l: this.opts.valueLabel || 'Value', v: Number.isFinite(v) ? this.opts.fmt(v) : '\u2014' }, ...extra]);
     } else this.hideTip();
+  }
+}
+
+// ======================================================================================
+// ScatterChart (numeric x/y points), issue markers, generic virtual DataTable
+// ======================================================================================
+class ScatterChart extends Chart {
+  /** pts: {x[], y[], color[]}; opts.tip(i) -> {h, rows}; opts.diag draws y = x; opts.xLabel names the x axis. */
+  constructor(host, opts = {}) {
+    super(host, Object.assign({ margin: { b: 36 } }, opts));
+    this.opts = opts;
+    this.pts = null;
+  }
+  set(pts) { this.pts = pts; this.invalidate(); }
+  draw(ctx, p) {
+    const q = this.pts;
+    if (!q || !q.x.length) return;
+    const span = (a) => {
+      let lo = Infinity, hi = -Infinity;
+      for (const v of a) if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (!(lo <= hi)) { lo = 0; hi = 1; }
+      const pad = (hi - lo) * 0.06 || Math.abs(hi) * 0.05 || 1;
+      return [lo - pad, hi + pad];
+    };
+    const [x0, x1] = span(q.x), [y0, y1] = span(q.y);
+    const sx = new Scale().domain(x0, x1).range(p.x, p.x + p.w);
+    const sy = new Scale().domain(y0, y1).range(p.y + p.h, p.y);
+    const yt = linearTicks(y0, y1, Math.max(2, p.h / 38));
+    drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt);
+    const xt = linearTicks(x0, x1, Math.max(2, p.w / 84));
+    ctx.font = `10px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (const t of xt.ticks) {
+      const x = Math.round(sx.px(t)) + 0.5;
+      if (x < p.x || x > p.x + p.w) continue;
+      ctx.strokeStyle = C.grid;
+      ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
+      ctx.fillStyle = C.axis;
+      ctx.fillText(this.opts.xFmt ? this.opts.xFmt(t) : fmtAxis(t, xt.step), x, p.y + p.h + 6);
+    }
+    if (this.opts.xLabel) { ctx.fillStyle = C.faint; ctx.fillText(this.opts.xLabel, p.x + p.w / 2, p.y + p.h + 20); }
+    ctx.save();
+    ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
+    ctx.strokeStyle = C.gridStrong;
+    for (const [horizontal, v] of [[true, 0], [false, 0]]) {
+      ctx.beginPath();
+      if (horizontal) { const y = Math.round(sy.px(v)) + 0.5; ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); }
+      else { const x = Math.round(sx.px(v)) + 0.5; ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); }
+      ctx.stroke();
+    }
+    if (this.opts.diag) {
+      const lo = Math.max(x0, y0), hi = Math.min(x1, y1);
+      ctx.strokeStyle = C.accent;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(sx.px(lo), sy.px(lo)); ctx.lineTo(sx.px(hi), sy.px(hi)); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const m = this.mouse;
+    let hit = -1, best = 12 * 12;
+    const r = q.x.length > 1500 ? 2 : 3.2;
+    for (let i = 0; i < q.x.length; i++) {
+      if (!Number.isFinite(q.x[i]) || !Number.isFinite(q.y[i])) continue;
+      const px = sx.px(q.x[i]), py = sy.px(q.y[i]);
+      if (m) { const d = (px - m.x) ** 2 + (py - m.y) ** 2; if (d < best) { best = d; hit = i; } }
+      ctx.fillStyle = (q.color ? q.color[i] : C.cyan);
+      ctx.globalAlpha = 0.7;
+      ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (hit >= 0) {
+      ctx.strokeStyle = C.white;
+      ctx.beginPath(); ctx.arc(sx.px(q.x[hit]), sy.px(q.y[hit]), r + 2, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+    drawFrame(ctx, p);
+    if (hit >= 0 && this.opts.tip) { const t = this.opts.tip(hit); this.showTip(m.x, m.y, t.h, t.rows); } else this.hideTip();
+  }
+}
+
+/** Diamonds at (x, y) coloured per point; drawn on a TimeChart layer of type 'issues'. */
+PAINT.issues = (ctx, L, c) => {
+  const { sx, sy, p } = c;
+  const [i0, i1] = visRange(L.x, c.v0, c.v1);
+  for (let i = i0; i <= i1; i++) {
+    const px = sx.px(L.x[i]), py = sy.px(L.y[i]);
+    if (!Number.isFinite(py) || px < p.x - 6 || px > p.x + p.w + 6 || py < p.y - 6 || py > p.y + p.h + 6) continue;
+    ctx.fillStyle = L.color[i];
+    ctx.strokeStyle = '#05070a';
+    ctx.beginPath();
+    ctx.moveTo(px, py - 5); ctx.lineTo(px + 4, py); ctx.lineTo(px, py + 5); ctx.lineTo(px - 4, py);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  }
+};
+
+/** Sortable table that renders only the visible rows. cols: [{k, l, f, cls}]; opts: {sortKey, asc, onPick}. */
+class DataTable {
+  constructor(host, cols, rows, opts = {}) {
+    this.cols = cols;
+    this.all = rows;
+    this.rows = rows.slice();
+    this.onPick = opts.onPick || null;
+    this.sortKey = opts.sortKey || null;
+    this.asc = opts.asc !== false;
+    this.wrap = el('div', { class: 'vq-table-wrap' });
+    this.tbody = el('tbody');
+    this.heads = cols.map((c) => el('th', { text: c.l, onclick: () => this.sort(c.k) }));
+    this.wrap.append(el('table', { class: 'vq' }, el('thead', null, el('tr', null, ...this.heads)), this.tbody));
+    host.append(this.wrap);
+    this.wrap.addEventListener('scroll', () => this.render());
+    new ResizeObserver(() => this.render()).observe(this.wrap);
+    this.resort();
+  }
+  setRows(rows) { this.all = rows; this.resort(); this.wrap.scrollTop = 0; }
+  sort(key) {
+    this.asc = this.sortKey === key ? !this.asc : true;
+    this.sortKey = key;
+    this.resort();
+  }
+  resort() {
+    const key = this.sortKey, dir = this.asc ? 1 : -1;
+    this.rows = this.all.slice();
+    if (key) {
+      const rank = (v) => (v == null ? 1 : 0);
+      this.rows.sort((a, b) => rank(a[key]) - rank(b[key]) || (a[key] < b[key] ? -dir : a[key] > b[key] ? dir : 0));
+    }
+    this.heads.forEach((h, i) => {
+      const on = this.cols[i].k === key;
+      h.classList.toggle('sorted', on);
+      h.textContent = this.cols[i].l + (on ? (this.asc ? ' \u25b2' : ' \u25bc') : '');
+    });
+    this.render();
+  }
+  render() {
+    const RH = 22, n = this.rows.length;
+    const start = Math.max(0, Math.floor(this.wrap.scrollTop / RH) - 6);
+    const end = Math.min(n, start + Math.ceil((this.wrap.clientHeight || 300) / RH) + 12);
+    const spacer = (h) => { const td = el('td'); td.colSpan = this.cols.length; td.style.height = h + 'px'; return el('tr', { class: 'spacer' }, td); };
+    const rows = [];
+    if (start > 0) rows.push(spacer(start * RH));
+    for (let i = start; i < end; i++) {
+      const r = this.rows[i];
+      rows.push(el('tr', { class: this.onPick ? 'row' : '', onclick: this.onPick ? () => this.onPick(r) : null },
+        ...this.cols.map((c) => el('td', { class: c.cls ? c.cls(r) : '', text: c.f(r[c.k], r) }))));
+    }
+    if (end < n) rows.push(spacer((n - end) * RH));
+    if (!n) rows.push(el('tr', { class: 'spacer' }, el('td', { colspan: this.cols.length, class: 'none', text: 'No rows' })));
+    this.tbody.replaceChildren(...rows);
   }
 }
 
@@ -1324,6 +1502,7 @@ class Surface3D {
   }
   setGrid(g) {
     this.grid = g;
+    if (!this.gl) return;
     this.mesh = g && g.nCols > 1 && g.nRows > 1 ? this.upload(g) : null;
     this.invalidate();
   }
@@ -1476,6 +1655,107 @@ class Surface3D {
   }
 }
 
+/**
+ * SweepSurface: the same WebGL surface for a parameter-sweep matrix (x = first parameter,
+ * z = second, height = metric). Reuses the shaders, camera and controls of Surface3D.
+ */
+class SweepSurface extends Surface3D {
+  /** g: {nCols, nRows, matrix[row][col], xs[], ys[], xParam, yParam, metric, best} */
+  constructor(host) { super(host); this.dist = 2.7; }
+  resetView() { super.resetView(); this.dist = 2.7; }
+  static prepare(w) {
+    const matrix = w.matrix.map((r) => r.map(num));
+    const flat = matrix.flat().filter(Number.isFinite);
+    const vmin = flat.length ? Math.min(...flat) : 0, vmax = flat.length ? Math.max(...flat) : 1;
+    let best = null;
+    matrix.forEach((r, i) => r.forEach((v, j) => { if (Number.isFinite(v) && (!best || v > matrix[best[0]][best[1]])) best = [i, j]; }));
+    return { nCols: w.x_values.length, nRows: w.y_values.length, matrix, vmin, vmax, xs: w.x_values.map(String), ys: w.y_values.map(String), xParam: w.x_param, yParam: w.y_param, metric: w.metric, best };
+  }
+  hOf(v, g) { return Number.isFinite(v) ? 0.02 + ((v - g.vmin) / (g.vmax - g.vmin || 1)) * (HMAX - 0.02) : 0; }
+  upload(g) {
+    const { nCols, nRows } = g;
+    const H = new Float32Array(nCols * nRows);
+    for (let r = 0; r < nRows; r++) for (let c = 0; c < nCols; c++) H[r * nCols + c] = this.hOf(g.matrix[r][c], g);
+    const dx = WX / (nCols - 1), dz = WZ / (nRows - 1);
+    const at = (r, c) => H[clamp(r, 0, nRows - 1) * nCols + clamp(c, 0, nCols - 1)];
+    const verts = new Float32Array(nCols * nRows * 9);
+    const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    for (let r = 0; r < nRows; r++) {
+      for (let c = 0; c < nCols; c++) {
+        const i = r * nCols + c, h = H[i], u = h / HMAX;
+        const nx = -(at(r, c + 1) - at(r, c - 1)) / (2 * dx), nz = -(at(r + 1, c) - at(r - 1, c)) / (2 * dz);
+        const nl = Math.hypot(nx, 1, nz);
+        const rgb = Number.isFinite(g.matrix[r][c])
+          ? (u < 0.5 ? lerp3([0.12, 0.2, 0.55], [0.15, 0.75, 0.95], u * 2) : lerp3([0.15, 0.75, 0.95], [1, 0.7, 0], (u - 0.5) * 2))
+          : [0.07, 0.09, 0.12];
+        verts.set([c * dx - WX / 2, h, r * dz - WZ / 2, nx / nl, 1 / nl, nz / nl, ...rgb], i * 9);
+      }
+    }
+    const idx = new Uint16Array((nCols - 1) * (nRows - 1) * 6);
+    let k = 0;
+    for (let r = 0; r < nRows - 1; r++) {
+      for (let c = 0; c < nCols - 1; c++) {
+        const a = r * nCols + c, b = a + 1, d = a + nCols, e = d + 1;
+        idx.set([a, d, b, b, d, e], k);
+        k += 6;
+      }
+    }
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.DYNAMIC_DRAW);
+    return { count: idx.length };
+  }
+  drawOverlay(mvp, g) {
+    const ctx = this.ctx;
+    const P = (x, y, z) => this.project(mvp, x, y, z);
+    const line = (pts, color, width = 1) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width;
+      ctx.beginPath();
+      let pen = false;
+      for (const q of pts) { if (!q) { pen = false; continue; } if (pen) ctx.lineTo(q[0], q[1]); else { ctx.moveTo(q[0], q[1]); pen = true; } }
+      ctx.stroke();
+    };
+    const hw = WX / 2, hz = WZ / 2;
+    const xAt = (c) => (c / (g.nCols - 1) - 0.5) * WX, zAt = (r) => (r / (g.nRows - 1) - 0.5) * WZ;
+    for (let c = 0; c < g.nCols; c++) line([P(xAt(c), 0, -hz), P(xAt(c), 0, hz)], 'rgba(120,140,160,0.14)');
+    for (let r = 0; r < g.nRows; r++) line([P(-hw, 0, zAt(r)), P(hw, 0, zAt(r))], 'rgba(120,140,160,0.14)');
+    line([P(-hw, 0, -hz), P(hw, 0, -hz), P(hw, 0, hz), P(-hw, 0, hz), P(-hw, 0, -hz)], 'rgba(160,176,196,0.45)');
+    const right = (P(hw, 0, 0) || [0])[0] >= (P(-hw, 0, 0) || [0])[0] ? 1 : -1;
+    const near = (P(0, 0, hz) || [0, 0])[1] >= (P(0, 0, -hz) || [0, 0])[1] ? 1 : -1;
+    ctx.font = `10px ${MONO}`; ctx.fillStyle = C.axis; ctx.textBaseline = 'middle';
+    const cs = Math.max(1, Math.ceil(g.nCols / 8)), rs = Math.max(1, Math.ceil(g.nRows / 8));
+    ctx.textAlign = 'center';
+    for (let c = 0; c < g.nCols; c += cs) { const q = P(xAt(c), 0, near * (hz + 0.07)); if (q) ctx.fillText(g.xs[c], q[0], q[1]); }
+    ctx.textAlign = right > 0 ? 'left' : 'right';
+    for (let r = 0; r < g.nRows; r += rs) { const q = P(right * (hw + 0.06), 0, zAt(r)); if (q) ctx.fillText(g.ys[r], q[0], q[1]); }
+    ctx.fillStyle = C.accent;
+    const qx = P(0, 0, near * (hz + 0.2)), qy = P(right * (hw + 0.3), 0, 0);
+    if (qx) { ctx.textAlign = 'center'; ctx.fillText(g.xParam.toUpperCase(), qx[0], qx[1]); }
+    if (qy) { ctx.textAlign = 'center'; ctx.fillText(g.yParam.toUpperCase(), qy[0] + right * 22, qy[1]); }
+    const ax = -right * hw, az = -near * hz;
+    line([P(ax, 0, az), P(ax, HMAX, az)], 'rgba(160,176,196,0.6)');
+    ctx.fillStyle = C.axis; ctx.textAlign = right > 0 ? 'right' : 'left';
+    for (const v of linearTicks(g.vmin, g.vmax, 3).ticks) {
+      if (v < g.vmin || v > g.vmax) continue;
+      const h = this.hOf(v, g), a = P(ax, h, az), b = P(ax - right * 0.03, h, az);
+      if (a && b) { line([a, b], 'rgba(160,176,196,0.6)'); ctx.fillText(fmtNum(v), b[0] - right * 4, b[1]); }
+    }
+    const ql = P(ax, HMAX + 0.08, az);
+    if (ql) { ctx.fillStyle = C.accent; ctx.textAlign = 'center'; ctx.fillText(g.metric.toUpperCase(), ql[0], ql[1]); }
+    if (g.best) {
+      const [r, c] = g.best, h = this.hOf(g.matrix[r][c], g);
+      const top = P(xAt(c), h, zAt(r)), base = P(xAt(c), 0, zAt(r));
+      line([base, top], 'rgba(255,255,255,0.7)');
+      if (top) {
+        ctx.fillStyle = C.white; ctx.beginPath(); ctx.arc(top[0], top[1], 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.textAlign = 'center'; ctx.fillText(`best ${fmtNum(g.matrix[r][c], 3)}`, top[0], top[1] - 11);
+      }
+    }
+  }
+}
+
 // ======================================================================================
 // panels, KPI tiles, table
 // ======================================================================================
@@ -1513,54 +1793,14 @@ function toggleButton(label, onChange, initial = false) {
   return b;
 }
 
-class FillsTable {
-  constructor(host, fills, onPick) {
-    this.rows = fills.map((f) => ({ ...f, notional: f.qty * f.price }));
-    this.onPick = onPick;
-    this.cols = [
-      { k: 't', l: 'Time (UTC)', f: (v) => fmtDateTime(v) }, { k: 'symbol', l: 'Symbol', f: (v) => v },
-      { k: 'side', l: 'Side', f: (v) => v.toUpperCase() }, { k: 'qty', l: 'Quantity', f: (v) => fmtNum(v) },
-      { k: 'price', l: 'Price', f: (v) => fmtNum(v, 4) }, { k: 'notional', l: 'Notional', f: (v) => fmtNum(v, 2) },
-      { k: 'fee', l: 'Fee', f: (v) => fmtNum(v, 4) },
-    ];
-    this.sortKey = 't'; this.asc = true;
-    this.wrap = el('div', { class: 'vq-table-wrap' });
-    this.tbody = el('tbody');
-    this.heads = this.cols.map((c) => el('th', { text: c.l, onclick: () => this.sort(c.k) }));
-    this.wrap.append(el('table', { class: 'vq' }, el('thead', null, el('tr', null, ...this.heads)), this.tbody));
-    host.append(this.wrap);
-    this.wrap.addEventListener('scroll', () => this.render());
-    new ResizeObserver(() => this.render()).observe(this.wrap);
-    this.sort('t', true);
-  }
-  sort(key, keepDir) {
-    if (!keepDir) this.asc = this.sortKey === key ? !this.asc : true;
-    this.sortKey = key;
-    const dir = this.asc ? 1 : -1;
-    this.rows.sort((a, b) => (a[key] < b[key] ? -dir : a[key] > b[key] ? dir : a.t - b.t));
-    this.heads.forEach((h, i) => {
-      const on = this.cols[i].k === key;
-      h.classList.toggle('sorted', on);
-      h.textContent = this.cols[i].l + (on ? (this.asc ? ' \u25b2' : ' \u25bc') : '');
-    });
-    this.render();
-  }
-  render() {
-    const RH = 22, n = this.rows.length;
-    const start = Math.max(0, Math.floor(this.wrap.scrollTop / RH) - 6);
-    const end = Math.min(n, start + Math.ceil((this.wrap.clientHeight || 300) / RH) + 12);
-    const spacer = (h) => { const td = el('td'); td.colSpan = this.cols.length; td.style.height = h + 'px'; return el('tr', { class: 'spacer' }, td); };
-    const rows = [];
-    if (start > 0) rows.push(spacer(start * RH));
-    for (let i = start; i < end; i++) {
-      const r = this.rows[i];
-      const tr = el('tr', { class: 'row', onclick: () => this.onPick(r) },
-        ...this.cols.map((c) => el('td', { class: c.k === 'side' ? r.side : '', text: c.f(r[c.k]) })));
-      rows.push(tr);
-    }
-    if (end < n) rows.push(spacer((n - end) * RH));
-    this.tbody.replaceChildren(...rows);
-  }
+function fillsTable(host, fills, onPick) {
+  const cols = [
+    { k: 't', l: 'Time (UTC)', f: (v) => fmtDateTime(v) }, { k: 'symbol', l: 'Symbol', f: (v) => v },
+    { k: 'side', l: 'Side', f: (v) => v.toUpperCase(), cls: (r) => r.side }, { k: 'qty', l: 'Quantity', f: (v) => fmtNum(v) },
+    { k: 'price', l: 'Price', f: (v) => fmtNum(v, 4) }, { k: 'notional', l: 'Notional', f: (v) => fmtNum(v, 2) },
+    { k: 'fee', l: 'Fee', f: (v) => fmtNum(v, 4) },
+  ];
+  return new DataTable(host, cols, fills.map((f) => ({ ...f, notional: f.qty * f.price })), { sortKey: 't', onPick });
 }
 
 function header(payload, extraRight) {
@@ -1631,6 +1871,18 @@ function monthlyMatrix(monthly) {
   return { years: years.map(String), grid };
 }
 
+/** Equal-width histogram bars for any numeric sample. */
+function binBars(values, bins, colorOf, labelOf) {
+  let lo = Infinity, hi = -Infinity;
+  for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const w = (hi - lo) / bins || 1;
+  const counts = new Array(bins).fill(0);
+  for (const v of values) counts[Math.min(bins - 1, Math.floor((v - lo) / w))]++;
+  return counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: colorOf(lo + (i + 0.5) * w), label: labelOf(lo + i * w, lo + (i + 1) * w) }));
+}
+const fmtMoney = (v) => METRIC_FORMATS.money(v);
+const fmtDays = (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)}d`;
+
 function buildBacktest(root, d) {
   root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
   if (d.metrics.length) root.append(renderKpis(d.metrics));
@@ -1640,47 +1892,108 @@ function buildBacktest(root, d) {
   const t = s.t;
   const sync = new Sync();
   const pctFmt = (v) => fmtPct(v, 1);
+  const add = (p) => { grid.append(p.root); return p; };
+  /** A time panel on the shared axis: zoom, pan and the crosshair follow every other one. */
+  const timePanel = (title, span, height, layers, opts, hint) => {
+    const r = seriesPanel(title, span, height, layers, Object.assign({ sync }, opts), hint);
+    grid.append(r.p.root);
+    return r;
+  };
 
   // equity vs benchmark
   const eq = [{ type: 'area', x: t, y: arr(s.equity), color: C.accent, label: 'Strategy' }];
   if (hasData(s.benchmark)) eq.push({ type: 'line', x: t, y: arr(s.benchmark), color: C.cyan, label: 'Benchmark', width: 1.2 });
-  const ep = seriesPanel('Equity', 's12', 'h-lg', eq, { sync, margin: { l: 70 } }, 'scroll = zoom \u00b7 drag = pan \u00b7 dblclick = reset');
+  const ep = timePanel('Equity', 's12', 'h-lg', eq, { margin: { l: 70 } }, 'scroll = zoom \u00b7 drag = pan \u00b7 dblclick = reset');
   ep.p.header.append(toggleButton('LOG', (on) => { ep.chart.opts.yLog = on; ep.chart.invalidate(); }));
-  grid.append(ep.p.root);
 
-  grid.append(seriesPanel('Drawdown', 's6', 'h-md', [
+  // underwater curve + the five worst episodes
+  timePanel('Underwater', 's6', 'h-md', [
     { type: 'area', x: t, y: arr(s.drawdown), color: C.down, base: 0, label: 'Drawdown', fmt: pctFmt },
-  ], { sync, yFmt: pctFmt }).p.root);
+  ], { yFmt: pctFmt });
+  if (d.drawdowns && d.drawdowns.length) {
+    const p = add(panel('Worst drawdowns', 's6', 'h-md', { hint: 'click a row to zoom' }));
+    const rows = d.drawdowns.map((x, i) => ({ ...x, n: i + 1 }));
+    new DataTable(p.host, [
+      { k: 'n', l: '#', f: (v) => v },
+      { k: 'depth', l: 'Depth', f: (v) => fmtPct(v, 2), cls: () => 'neg' },
+      { k: 'start', l: 'Peak', f: fmtDate }, { k: 'trough', l: 'Trough', f: fmtDate },
+      { k: 'recovery', l: 'Recovered', f: (v) => (v == null ? 'ongoing' : fmtDate(v)) },
+      { k: 'length', l: 'Length', f: (v) => `${v.toLocaleString('en-US')} bars` },
+    ], rows, {
+      onPick: (r) => {
+        const end = r.recovery == null ? t[t.length - 1] : r.recovery;
+        const pad = Math.max(end - r.start, 1) * 0.08;
+        ep.chart.setView(r.start - pad, end + pad);
+      },
+    });
+  }
   if (hasData(s.rolling_sharpe)) {
-    grid.append(seriesPanel('Rolling Sharpe', 's6', 'h-md', [
+    timePanel('Rolling Sharpe', 's6', 'h-md', [
       { type: 'hline', y: 0 },
       { type: 'line', x: t, y: arr(s.rolling_sharpe), color: C.cyan, label: 'Sharpe', fmt: (v) => v.toFixed(2) },
-    ], { sync }).p.root);
+    ]);
   }
   if (hasData(s.rolling_vol)) {
-    grid.append(seriesPanel('Rolling volatility', 's6', 'h-md', [
+    timePanel('Rolling volatility', 's6', 'h-md', [
       { type: 'line', x: t, y: arr(s.rolling_vol), color: C.violet, label: 'Vol (ann.)', fmt: pctFmt },
-    ], { sync, yFmt: pctFmt }).p.root);
+    ], { yFmt: pctFmt });
+  }
+  if (hasData(s.rolling_beta)) {
+    timePanel('Rolling beta to benchmark', 's6', 'h-md', [
+      { type: 'hline', y: 1 },
+      { type: 'line', x: t, y: arr(s.rolling_beta), color: C.violet, label: 'Beta', fmt: (v) => v.toFixed(2) },
+    ], { yFmt: (v) => v.toFixed(2) });
+  }
+  if (hasData(s.rolling_corr)) {
+    timePanel('Rolling correlation to benchmark', 's6', 'h-md', [
+      { type: 'hline', y: 0 },
+      { type: 'line', x: t, y: arr(s.rolling_corr), color: C.cyan, label: 'Correlation', fmt: (v) => v.toFixed(2) },
+    ], { yFmt: (v) => v.toFixed(2) });
   }
   const exp = [];
   if (hasData(s.gross_exposure)) exp.push({ type: 'line', x: t, y: arr(s.gross_exposure), color: C.accent, label: 'Gross' });
   if (hasData(s.net_exposure)) exp.push({ type: 'line', x: t, y: arr(s.net_exposure), color: C.cyan, label: 'Net' });
-  if (exp.length) grid.append(seriesPanel('Exposure', 's6', 'h-md', exp, { sync, margin: { l: 70 } }).p.root);
+  if (exp.length) timePanel('Exposure', 's6', 'h-md', exp, { margin: { l: 70 } });
+  const al = d.allocation || d.weights;
+  if (al && al.t.length && al.symbols.length) {
+    const series = al.symbols.map((sym, k) => ({ label: sym, color: sym === 'Other' ? C.faint : PALETTE[k % PALETTE.length], y: al.values.map((row) => num(row[k])) }));
+    timePanel('Allocation', 's6', 'h-md', [{ type: 'stack', x: al.t, series }], { yFmt: pctFmt }, d.allocation ? 'largest positions + other' : null);
+  }
 
-  // monthly returns + distribution
+  // annual + monthly returns, distribution, QQ
+  const ar = d.annual_returns;
+  if (ar && ar.years.length) {
+    const both = !!ar.benchmark && ar.benchmark.some(isNum);
+    const bars = [];
+    ar.years.forEach((yr, i) => {
+      const w = both ? 0.4 : 0.8;
+      if (isNum(ar.strategy[i])) bars.push({ x0: i + 0.1, x1: i + 0.1 + w, y: ar.strategy[i], color: C.accent, label: String(yr), series: 'Strategy' });
+      if (both && isNum(ar.benchmark[i])) bars.push({ x0: i + 0.5, x1: i + 0.9, y: ar.benchmark[i], color: C.cyan, label: String(yr), series: 'Benchmark' });
+    });
+    const p = add(panel('Annual returns', 's6', 'h-md'));
+    const bc = new BarChart(p.host, { xTicks: ar.years.map((yr, i) => [i + 0.5, String(yr)]), yFmt: (v) => fmtPct(v, 1), legend: both ? [[C.accent, 'Strategy'], [C.cyan, 'Benchmark']] : null });
+    bc.set(bars);
+  }
   if (d.monthly_returns.length) {
     const mm = monthlyMatrix(d.monthly_returns);
-    const p = panel('Monthly returns', 's6', 'h-md');
+    const p = add(panel('Monthly returns', 's6', 'h-md'));
     const hm = new MatrixChart(p.host, { fmt: (v) => fmtPct(v, 1), valueLabel: 'Return' });
     hm.set(mm.years, MONTHS.concat('Year'), mm.grid);
-    grid.append(p.root);
   }
   if (d.returns.length > 2) {
     const h = histogram(d.returns);
-    const p = panel('Return distribution', 's6', 'h-md', { hint: `\u03bc ${fmtPct(h.mean, 3)}  \u03c3 ${fmtPct(h.sd, 3)}  skew ${h.skew.toFixed(2)}` });
+    const p = add(panel('Return distribution', 's6', 'h-md', { hint: `\u03bc ${fmtPct(h.mean, 3)}  \u03c3 ${fmtPct(h.sd, 3)}  skew ${h.skew.toFixed(2)}` }));
     const bc = new BarChart(p.host, { xFmt: (v) => fmtPct(v, 1), valueLabel: 'Count', yFmt: (v) => fmtNum(v, 0) });
     bc.set(h.bars, h.curve);
-    grid.append(p.root);
+  }
+  if (d.qq) {
+    const p = add(panel('QQ plot vs normal', 's6', 'h-md', { hint: 'standardised returns \u00b7 dashed = normal' }));
+    const q = d.qq;
+    const sc = new ScatterChart(p.host, {
+      diag: true, xLabel: 'Normal quantile', yFmt: (v) => v.toFixed(1), xFmt: (v) => v.toFixed(1),
+      tip: (i) => ({ h: 'Quantile', rows: [{ l: 'Normal', v: q.theoretical[i].toFixed(2) }, { l: 'Sample', v: q.sample[i].toFixed(2) }] }),
+    });
+    sc.set({ x: q.theoretical, y: q.sample, color: q.sample.map(() => C.accent) });
   }
 
   // candles + fills
@@ -1692,7 +2005,7 @@ function buildBacktest(root, d) {
     for (const f of d.fills) counts[f.symbol] = (counts[f.symbol] || 0) + 1;
     const first = symbols.slice().sort((a, b) => (counts[b] || 0) - (counts[a] || 0))[0];
     const select = el('select', { 'aria-label': 'symbol' }, ...symbols.map((sym) => el('option', { value: sym, text: sym })));
-    const p = panel('Price & fills', 's12', 'h-xl', { actions: [select], hint: '\u25b2 buy \u25bc sell' });
+    const p = add(panel('Price & fills', 's12', 'h-xl', { actions: [select], hint: '\u25b2 buy \u25bc sell' }));
     const chart = new TimeChart(p.host, { sync: priceSync, freeY: true, margin: { l: 70 }, yFmt: (v) => fmtNum(v, 2) });
     const show = (sym) => {
       const px = d.prices[sym];
@@ -1708,7 +2021,6 @@ function buildBacktest(root, d) {
     select.value = first;
     select.addEventListener('change', () => show(select.value));
     show(first);
-    grid.append(p.root);
     pickFill = (f) => {
       select.value = f.symbol; show(f.symbol);
       const px = d.prices[f.symbol].t;
@@ -1717,17 +2029,43 @@ function buildBacktest(root, d) {
     };
   }
 
-  // weights + correlation
-  const wt = d.weights;
-  if (wt.t.length && wt.symbols.length) {
-    const series = wt.symbols.map((sym, k) => ({ label: sym, color: PALETTE[k % PALETTE.length], y: wt.values.map((row) => num(row[k])) }));
-    grid.append(seriesPanel('Portfolio weights', 's6', 'h-md', [{ type: 'stack', x: wt.t, series }], { sync: new Sync(), yFmt: pctFmt }).p.root);
+  // attribution + trade analysis
+  if (d.contribution && d.contribution.symbols.length) {
+    const c = d.contribution;
+    const p = add(panel('P&L contribution by symbol', 's6', 'h-md', { hint: 'cash flow net of fees, open size marked to last close' }));
+    const bc = new BarChart(p.host, { xLabels: c.symbols, yFmt: fmtMoney, valueLabel: 'P&L' });
+    bc.set(c.pnl.map((y, i) => ({ x0: i + 0.1, x1: i + 0.9, y, label: c.symbols[i] })));
+  }
+  const tr = d.trades;
+  if (tr && tr.symbol.length) {
+    const wins = tr.pnl.filter((v) => v > 0).length;
+    const p = add(panel('Trade analysis', 's6', 'h-md', { hint: `${tr.symbol.length.toLocaleString('en-US')} round trips \u00b7 ${wins} wins \u00b7 ${tr.symbol.length - wins} losses` }));
+    const sc = new ScatterChart(p.host, {
+      xLabel: 'Holding period (days)', yFmt: (v) => fmtPct(v, 1), xFmt: (v) => fmtDays(v),
+      tip: (i) => ({ h: `${tr.symbol[i]} \u00b7 ${tr.direction[i]}`, rows: [
+        { l: 'Entry', v: fmtDate(tr.entry[i]) }, { l: 'Exit', v: fmtDate(tr.exit[i]) },
+        { l: 'Held', v: fmtDays(tr.holding[i]) }, { l: 'Return', v: fmtPct(tr.ret[i], 2) }, { l: 'P&L', v: fmtMoney(tr.pnl[i]) }] }),
+    });
+    sc.set({ x: tr.holding, y: tr.ret, color: tr.pnl.map((v) => (v >= 0 ? C.up : C.down)) });
+    const hp = add(panel('Holding period', 's6', 'h-md', { hint: 'distribution of round-trip durations' }));
+    const bins = clamp(Math.ceil(Math.sqrt(tr.holding.length)), 6, 30);
+    const bc = new BarChart(hp.host, { xFmt: fmtDays, valueLabel: 'Trades', yFmt: (v) => fmtNum(v, 0) });
+    bc.set(binBars(tr.holding, bins, () => C.cyan, (a, b) => `${fmtDays(a)} \u2026 ${fmtDays(b)}`));
+  }
+  if (s.turnover && s.turnover.some((v) => v > 0)) {
+    timePanel('Turnover', 's6', 'h-md', [
+      { type: 'bars', x: t, y: arr(s.turnover), pos: C.cyan, neg: C.cyan, label: 'Traded / equity', fmt: pctFmt },
+    ], { yFmt: pctFmt, yMin: 0 }, 'one-way traded notional per bar');
+  }
+  if (s.cum_fees && s.cum_fees.some((v) => v > 0)) {
+    timePanel('Cumulative fees', 's6', 'h-md', [
+      { type: 'area', x: t, y: arr(s.cum_fees), color: C.violet, base: 0, label: 'Fees', fmt: fmtMoney },
+    ], { yFmt: fmtMoney, margin: { l: 70 } }, 'commissions and taxes; slippage is in the fill prices');
   }
   if (d.correlation.symbols.length > 1) {
-    const p = panel('Return correlation', 's6', 'h-md');
+    const p = add(panel('Return correlation', 's6', 'h-md'));
     const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => v.toFixed(2), pos: hex(C.accent), neg: hex('#3b82f6'), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
     hm.set(d.correlation.symbols, d.correlation.symbols, d.correlation.matrix.map((r) => r.map(num)));
-    grid.append(p.root);
   }
 
   // factor + sweep
@@ -1738,26 +2076,33 @@ function buildBacktest(root, d) {
     let acc = 0;
     const cum = ic.map((v) => (acc += Number.isFinite(v) ? v : 0));
     grid.append(seriesPanel('Cumulative IC', 's6', 'h-md', [{ type: 'area', x: f.ic.t, y: cum, color: C.cyan, label: 'Cum. IC', fmt: (v) => v.toFixed(3) }], { sync: fs }).p.root);
-    const p = panel('Quantile mean returns', 's6', 'h-md');
+    const p = add(panel('Quantile mean returns', 's6', 'h-md'));
     const bc = new BarChart(p.host, { xLabels: f.quantiles.labels, yFmt: (v) => fmtPct(v, 2), valueLabel: 'Mean return' });
     bc.set(f.quantiles.mean_return.map((y, i) => ({ x0: i + 0.1, x1: i + 0.9, y: num(y), label: f.quantiles.labels[i] })));
-    grid.append(p.root);
+    if (f.decay && f.decay.horizons.length) {
+      const dp = add(panel('IC decay by horizon', 's6', 'h-md', { hint: 'mean rank IC vs forward-return horizon' }));
+      const dc = new BarChart(dp.host, { xTicks: f.decay.horizons.map((h, i) => [i + 0.5, `${h}d`]), yFmt: (v) => v.toFixed(3), valueLabel: 'Mean IC' });
+      dc.set(f.decay.ic.map((y, i) => ({ x0: i + 0.1, x1: i + 0.9, y: num(y), label: `${f.decay.horizons[i]}d forward` })));
+    }
   }
   if (d.sweep) {
     const w = d.sweep;
-    const p = panel(`Sweep \u2014 ${w.metric}`, 's6', 'h-md', { hint: `${w.y_param} (rows) \u00d7 ${w.x_param} (cols)` });
+    const p = add(panel(`Sweep \u2014 ${w.metric}`, 's6', 'h-md', { hint: `${w.y_param} (rows) \u00d7 ${w.x_param} (cols)` }));
     const hm = new MatrixChart(p.host, { mode: 'seq', fmt: (v) => fmtNum(v, 3), valueLabel: w.metric, margin: { l: 70, t: 24 } });
-    const m = w.matrix.map((r) => r.map(num));
-    let best = null;
-    m.forEach((r, i) => r.forEach((v, j) => { if (Number.isFinite(v) && (!best || v > m[best[0]][best[1]])) best = [i, j]; }));
-    hm.set(w.y_values.map(String), w.x_values.map(String), m, { highlight: best });
-    grid.append(p.root);
+    const g = SweepSurface.prepare(w);
+    hm.set(g.ys, g.xs, g.matrix, { highlight: g.best });
+    if (g.nRows > 1 && g.nCols > 1) {
+      const rotate = toggleButton('ROTATE', (on) => surface.setAuto(on));
+      const reset = el('button', { text: 'RESET', onclick: () => surface.resetView() });
+      const p3 = add(panel(`Sweep 3D \u2014 ${w.metric}`, 's6', 'h-md', { hint: 'drag = orbit \u00b7 wheel = zoom', actions: [rotate, reset] }));
+      const surface = new SweepSurface(p3.host);
+      surface.setGrid(g);
+    }
   }
 
   // fills table
-  const tp = panel('Fills', 's12', 'h-lg', { hint: `${d.fills.length.toLocaleString('en-US')} fills \u00b7 click header to sort \u00b7 click row to locate` });
-  new FillsTable(tp.host, d.fills, (f) => { if (pickFill) pickFill(f); });
-  grid.append(tp.root);
+  const tp = add(panel('Fills', 's12', 'h-lg', { hint: `${d.fills.length.toLocaleString('en-US')} fills \u00b7 click header to sort \u00b7 click row to locate` }));
+  fillsTable(tp.host, d.fills, (f) => { if (pickFill) pickFill(f); });
 }
 
 // ======================================================================================
@@ -1835,6 +2180,55 @@ class BookView {
     this.inv = new TimeChart(sp('Inventory', 's6', 'h-sm').host, { sync: this.sync, yFmt: (v) => fmtNum(v) });
     this.pnl = new TimeChart(sp('PnL', 's6', 'h-sm').host, { sync: this.sync, yFmt: (v) => fmtNum(v) });
     this.agentBuilt = true;
+  }
+  /** Static-replay analytics: volume profile, spread distribution, maker P&L split and the tape. */
+  addExtras(d) {
+    const tick = this.model.tick, dec = decimalsOf(tick);
+    const priceFmt = (v) => v.toFixed(dec);
+    const sp = (title, span, height, extra) => { const p = panel(title, span, height, extra); this.agentGrid.append(p.root); return p; };
+    const vp = d.volume_profile;
+    if (vp && vp.price.length) {
+      const w = vp.price.length > 1 ? vp.price[1] - vp.price[0] : tick;
+      const bars = [];
+      vp.price.forEach((px, i) => {
+        const range = `${priceFmt(px)} \u2026 ${priceFmt(px + w)}`;
+        bars.push({ x0: px + 0.1 * w, x1: px + 0.5 * w, y: vp.buy[i], color: C.up, label: range, series: 'Buy volume' });
+        bars.push({ x0: px + 0.5 * w, x1: px + 0.9 * w, y: vp.sell[i], color: C.down, label: range, series: 'Sell volume' });
+      });
+      const p = sp('Volume profile', 's6', 'h-md', { hint: 'traded quantity by price and aggressor side' });
+      new BarChart(p.host, { xFmt: priceFmt, yFmt: (v) => fmtNum(v), legend: [[C.up, 'Buy'], [C.down, 'Sell']] }).set(bars);
+    }
+    const sh = d.spread_hist;
+    if (sh && sh.ticks.length) {
+      const total = sh.count.reduce((a, b) => a + b, 0) || 1;
+      const last = sh.ticks.length - 1;
+      const p = sp('Spread distribution', 's6', 'h-md', { hint: 'share of snapshots by quoted spread in ticks' });
+      new BarChart(p.host, {
+        xTicks: sh.ticks.map((k, i) => [i + 0.5, i === last && k === 20 ? `${k}+` : String(k)]), yFmt: (v) => fmtNum(v, 0), valueLabel: 'Snapshots',
+      }).set(sh.count.map((y, i) => ({
+        x0: i + 0.1, x1: i + 0.9, y, color: C.accent,
+        label: `${sh.ticks[i]}${i === last && sh.ticks[i] === 20 ? '+' : ''} tick spread \u00b7 ${((y / total) * 100).toFixed(1)}%`,
+      })));
+    }
+    const a = this.model.agent;
+    if (a && a.spread_pnl && a.t.length) {
+      const p = sp('Maker P&L decomposition', 's6', 'h-md', { hint: 'spread capture vs inventory / mark-to-market' });
+      new TimeChart(p.host, { sync: this.sync, yFmt: (v) => fmtNum(v) }).setLayers([
+        { type: 'hline', y: 0 },
+        { type: 'line', x: a.t, y: arr(a.pnl), color: C.white, label: 'Total', width: 1.6 },
+        { type: 'line', x: a.t, y: arr(a.spread_pnl), color: C.up, label: 'Spread capture' },
+        { type: 'line', x: a.t, y: arr(a.inventory_pnl), color: C.violet, label: 'Inventory / MTM' },
+      ]);
+    }
+    if (d.trades.length) {
+      const rows = d.trades.slice(-TAPE_ROWS).reverse();
+      const p = sp('Trade tape', 's6', 'h-md', { hint: `last ${rows.length} of ${d.trades.length.toLocaleString('en-US')} \u00b7 click a row to scrub` });
+      new DataTable(p.host, [
+        { k: 't', l: 'Time (UTC)', f: (v) => fmtClock(v, true) },
+        { k: 'side', l: 'Aggressor', f: (v) => v.toUpperCase(), cls: (r) => r.side },
+        { k: 'price', l: 'Price', f: priceFmt }, { k: 'qty', l: 'Quantity', f: (v) => fmtNum(v) },
+      ], rows, { onPick: (r) => this.pick(r.t) });
+    }
   }
   // ---- state ----
   get frames() { return this.model.frames; }
@@ -1931,6 +2325,8 @@ class BookView {
     if (this.onRefresh) this.onRefresh(cols);
   }
 }
+const TAPE_ROWS = 200;
+
 
 function buildOrderbook(root, d) {
   root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
@@ -1941,7 +2337,136 @@ function buildOrderbook(root, d) {
   if (d.agent) {
     model.agent = Object.assign({ name: 'Agent', fills: [] }, d.agent);
   }
-  new BookView(root, model);
+  const view = new BookView(root, model);
+  view.addExtras(d);
+}
+
+// ======================================================================================
+// dataset-quality dashboard
+// ======================================================================================
+const SEVERITY_COLOR = { error: C.down, warning: C.accent, info: C.cyan };
+
+function datasetKpis(d) {
+  const tone = (m) => {
+    if (!isNum(m.value)) return 'na';
+    if (m.key === 'score') return m.value >= 90 ? 'pos' : m.value < 60 ? 'neg' : 'warn';
+    if (m.key === 'errors') return m.value > 0 ? 'neg' : 'pos';
+    if (m.key === 'warnings') return m.value > 0 ? 'warn' : 'pos';
+    return '';
+  };
+  const box = el('div', { class: 'vq-kpis' }, ...d.metrics.map((m) => kpiTile(m.label, fmtMetric(m.value, m.format), tone(m)).root));
+  const s = d.summary;
+  box.append(kpiTile('Frequency', s.frequency || '\u2014').root,
+    kpiTile('Start', isNum(s.start) ? fmtDate(s.start) : '\u2014').root,
+    kpiTile('End', isNum(s.end) ? fmtDate(s.end) : '\u2014').root);
+  return box;
+}
+
+function buildDataset(root, d) {
+  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(datasetKpis(d));
+  const grid = el('div', { class: 'vq-grid' });
+  root.append(grid);
+  const add = (p) => { grid.append(p.root); return p; };
+  const rows = d.issues.rows;
+  let pickIssue = null;
+
+  // coverage heatmap: symbol x month, share of expected bars present
+  const cov = d.coverage;
+  if (cov.symbols.length && cov.periods.length) {
+    const p = add(panel('Coverage', 's6', 'h-md', { hint: 'present / expected bars per month' }));
+    const share = cov.expected.map((row, r) => row.map((e, c) => (e > 0 ? cov.present[r][c] / e : NaN)));
+    const hm = new MatrixChart(p.host, {
+      mode: 'cov', fmt: (v) => fmtPct(v, 0), valueLabel: 'Coverage', margin: { l: 70, t: 24 },
+      tipRows: (r, c) => [{ l: 'Bars', v: `${cov.present[r][c]} / ${cov.expected[r][c]}` }],
+    });
+    hm.set(cov.symbols, cov.periods, share);
+  }
+  const kinds = Object.entries(d.issues.kinds).sort((a, b) => b[1] - a[1]);
+  const kp = add(panel('Issues by kind', 's6', 'h-md', { hint: `${d.issues.total.toLocaleString('en-US')} total` }));
+  if (kinds.length) {
+    const bc = new BarChart(kp.host, { xLabels: kinds.map(([k]) => k.replace(/_/g, ' ')), yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Issues' });
+    bc.set(kinds.map(([k, n], i) => ({ x0: i + 0.1, x1: i + 0.9, y: n, color: C.accent, label: k.replace(/_/g, ' ') })));
+  } else {
+    kp.host.replaceWith(el('div', { class: 'vq-empty', text: 'No issues found.' }));
+  }
+
+  // price + volume with issue markers
+  const symbols = Object.keys(d.prices);
+  if (symbols.length) {
+    const counts = {};
+    for (const r of rows) counts[r.symbol] = (counts[r.symbol] || 0) + 1;
+    const select = el('select', { 'aria-label': 'symbol' }, ...symbols.map((sym) => el('option', { value: sym, text: sym })));
+    const p = add(panel('Price, volume & issues', 's12', 'h-xl', { actions: [select], hint: '\u25c6 error \u25c6 warning \u25c6 info' }));
+    const chart = new TimeChart(p.host, { sync: new Sync(), margin: { l: 70 }, yFmt: (v) => fmtNum(v, 2) });
+    const show = (sym) => {
+      const px = d.prices[sym];
+      const hits = rows.filter((r) => r.symbol === sym && isNum(r.t));
+      chart.sync.set({ view: null });
+      chart.setLayers([
+        { type: 'line', x: px.t, y: px.c, color: C.accent, label: 'Close', fmt: (v) => fmtNum(v, 2) },
+        { type: 'volbars', x: px.t, v: px.v, dir: px.c.map((c, i) => (i ? c - px.c[i - 1] : 0)) },
+        { type: 'issues', noscale: true, noTip: true, x: hits.map((r) => r.t), y: hits.map((r) => px.c[nearest(px.t, r.t)]), color: hits.map((r) => SEVERITY_COLOR[r.severity] || C.faint) },
+      ]);
+    };
+    select.value = symbols.slice().sort((a, b) => (counts[b] || 0) - (counts[a] || 0))[0];
+    select.addEventListener('change', () => show(select.value));
+    show(select.value);
+    pickIssue = (r) => {
+      if (d.prices[r.symbol]) { select.value = r.symbol; show(r.symbol); }
+      if (isNum(r.t) && d.prices[r.symbol]) chart.setView(r.t - 45 * DAY, r.t + 45 * DAY);
+    };
+  }
+
+  // issues table (filterable)
+  const kindSel = el('select', { 'aria-label': 'issue kind' }, el('option', { value: '', text: 'All kinds' }), ...kinds.map(([k]) => el('option', { value: k, text: k.replace(/_/g, ' ') })));
+  const sevSel = el('select', { 'aria-label': 'severity' }, el('option', { value: '', text: 'All severities' }), ...['error', 'warning', 'info'].map((s) => el('option', { value: s, text: s })));
+  const ip = add(panel('Issues', 's12', rows.length <= 8 ? 'h-sm' : 'h-lg', { actions: [kindSel, sevSel] }));
+  const hint = el('span', { class: 'hint' });
+  ip.header.insertBefore(hint, kindSel);
+  const table = new DataTable(ip.host, [
+    { k: 't', l: 'Time (UTC)', f: (v) => (isNum(v) ? fmtDateTime(v) : '\u2014') },
+    { k: 'symbol', l: 'Symbol', f: (v) => v },
+    { k: 'kind', l: 'Kind', f: (v) => v.replace(/_/g, ' ') },
+    { k: 'severity', l: 'Severity', f: (v) => v, cls: (r) => 'sev-' + r.severity },
+    { k: 'detail', l: 'Detail', f: (v) => v, cls: () => 'wide' },
+  ], rows, { onPick: (r) => { if (pickIssue) pickIssue(r); } });
+  const filter = () => {
+    const shown = rows.filter((r) => (!kindSel.value || r.kind === kindSel.value) && (!sevSel.value || r.severity === sevSel.value));
+    table.setRows(shown);
+    hint.textContent = `${shown.length.toLocaleString('en-US')} of ${d.issues.total.toLocaleString('en-US')}` + (rows.length < d.issues.total ? ' (most severe kept)' : '');
+  };
+  kindSel.addEventListener('change', filter);
+  sevSel.addEventListener('change', filter);
+  filter();
+
+  // per-symbol quality
+  const st = d.symbol_stats;
+  const srows = st.symbol.map((symbol, i) => {
+    const r = { symbol };
+    for (const k of Object.keys(st)) if (k !== 'symbol') r[k] = st[k][i];
+    return r;
+  });
+  const count = (v) => (isNum(v) ? v.toLocaleString('en-US') : '\u2014');
+  const sp = add(panel('Per-symbol quality', 's12', srows.length <= 6 ? 'h-sm' : 'h-md', { hint: 'click a row to chart the symbol' }));
+  new DataTable(sp.host, [
+    { k: 'symbol', l: 'Symbol', f: (v) => v }, { k: 'rows', l: 'Rows', f: count },
+    { k: 'first', l: 'First', f: (v) => (isNum(v) ? fmtDate(v) : '\u2014') }, { k: 'last', l: 'Last', f: (v) => (isNum(v) ? fmtDate(v) : '\u2014') },
+    { k: 'missing', l: 'Missing', f: count }, { k: 'duplicates', l: 'Duplicates', f: count }, { k: 'invalid_ohlc', l: 'Bad OHLC', f: count },
+    { k: 'zero_volume', l: 'Zero vol', f: count }, { k: 'outliers', l: 'Outliers', f: count }, { k: 'stale', l: 'Stale', f: count },
+    { k: 'coverage', l: 'Coverage', f: (v) => fmtPct(v, 1) },
+  ], srows, { onPick: (r) => { if (pickIssue) pickIssue({ symbol: r.symbol, t: null }); } });
+
+  if (d.returns.length > 2) {
+    const h = histogram(d.returns);
+    const p = add(panel('Return distribution', 's6', 'h-md', { hint: `all symbols \u00b7 \u03bc ${fmtPct(h.mean, 3)}  \u03c3 ${fmtPct(h.sd, 3)}  skew ${h.skew.toFixed(2)}` }));
+    new BarChart(p.host, { xFmt: (v) => fmtPct(v, 1), valueLabel: 'Count', yFmt: (v) => fmtNum(v, 0) }).set(h.bars, h.curve);
+  }
+  if (d.correlation.symbols.length > 1) {
+    const p = add(panel('Return correlation', 's6', 'h-md', { hint: 'pairwise on common timestamps' }));
+    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => v.toFixed(2), pos: hex(C.accent), neg: hex('#3b82f6'), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
+    hm.set(d.correlation.symbols, d.correlation.symbols, d.correlation.matrix.map((r) => r.map(num)));
+  }
 }
 
 // ---- live ----
@@ -2120,6 +2645,7 @@ function mount(root, d) {
     scope.run(() => {
       if (d.kind === 'backtest') buildBacktest(app, d);
       else if (d.kind === 'orderbook') buildOrderbook(app, d);
+      else if (d.kind === 'dataset') buildDataset(app, d);
       else if (d.kind === 'live') buildLive(app, d);
       else throw new Error('unknown payload kind: ' + d.kind);
     });

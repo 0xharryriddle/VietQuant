@@ -39,8 +39,10 @@ WHEEL_FILES = (
     "vietquant/backtest/execution.py",
     "vietquant/backtest/portfolio.py",
     "vietquant/backtest/strategy.py",
+    "vietquant/backtest/tables.py",
     "vietquant/cli/__init__.py",
     "vietquant/cli/common.py",
+    "vietquant/cli/data.py",
     "vietquant/cli/kit.py",
     "vietquant/cli/lab.py",
     "vietquant/cli/main.py",
@@ -54,12 +56,19 @@ WHEEL_FILES = (
     "vietquant/core/jsonio.py",
     "vietquant/data/__init__.py",
     "vietquant/data/bars.py",
+    "vietquant/data/frames.py",
+    "vietquant/data/inspect.py",
+    "vietquant/data/io.py",
     "vietquant/data/quality.py",
     "vietquant/data/snapshot.py",
     "vietquant/data/store.py",
     "vietquant/data/stream_journal.py",
     "vietquant/data/temporal.py",
     "vietquant/data/temporal_store.py",
+    "vietquant/features/__init__.py",
+    "vietquant/features/factors.py",
+    "vietquant/features/indicators.py",
+    "vietquant/features/panel.py",
     "vietquant/lab.py",
     "vietquant/live.py",
     "vietquant/market/__init__.py",
@@ -82,6 +91,7 @@ WHEEL_FILES = (
     "vietquant/sim/quote_backtest.py",
     "vietquant/sim/stream.py",
     "vietquant/sim/temporal_backtest.py",
+    "vietquant/tables.py",
     "vietquant/tools/__init__.py",
     "vietquant/tools/dispatch.py",
     "vietquant/tools/session.py",
@@ -89,6 +99,9 @@ WHEEL_FILES = (
     "vietquant/viz/assets/dashboard.css",
     "vietquant/viz/assets/dashboard.js",
     "vietquant/viz/dashboard.py",
+    "vietquant/viz/insights.py",
+    "vietquant/viz/notebook.py",
+    "vietquant/viz/svg.py",
 )
 SDIST_FILES = (
     ".gitignore",
@@ -98,6 +111,8 @@ SDIST_FILES = (
     "README.md",
     "examples/README.md",
     "examples/custom_temporal_adapter.py",
+    "examples/data/bars_clean.csv",
+    "examples/data/bars_dirty.csv",
     "examples/declared_temporal_adapter/pyproject.toml",
     "examples/declared_temporal_adapter/src/vietquant_example_adapters.py",
     "examples/lab/backtest_csv.json",
@@ -105,6 +120,8 @@ SDIST_FILES = (
     "examples/lab/backtest_trend.json",
     "examples/lab/orderbook.json",
     "examples/lab/synthetic_bars.csv",
+    "examples/notebooks/01_data_to_backtest.ipynb",
+    "examples/notebooks/02_feature_research.ipynb",
     "examples/plugin_package/pyproject.toml",
     "examples/plugin_package/src/vietquant_example_plugins/__init__.py",
     "examples/plugin_package/src/vietquant_example_plugins/data.py",
@@ -147,8 +164,10 @@ SDIST_FILES = (
     "src/vietquant/backtest/execution.py",
     "src/vietquant/backtest/portfolio.py",
     "src/vietquant/backtest/strategy.py",
+    "src/vietquant/backtest/tables.py",
     "src/vietquant/cli/__init__.py",
     "src/vietquant/cli/common.py",
+    "src/vietquant/cli/data.py",
     "src/vietquant/cli/kit.py",
     "src/vietquant/cli/lab.py",
     "src/vietquant/cli/main.py",
@@ -162,12 +181,19 @@ SDIST_FILES = (
     "src/vietquant/core/jsonio.py",
     "src/vietquant/data/__init__.py",
     "src/vietquant/data/bars.py",
+    "src/vietquant/data/frames.py",
+    "src/vietquant/data/inspect.py",
+    "src/vietquant/data/io.py",
     "src/vietquant/data/quality.py",
     "src/vietquant/data/snapshot.py",
     "src/vietquant/data/store.py",
     "src/vietquant/data/stream_journal.py",
     "src/vietquant/data/temporal.py",
     "src/vietquant/data/temporal_store.py",
+    "src/vietquant/features/__init__.py",
+    "src/vietquant/features/factors.py",
+    "src/vietquant/features/indicators.py",
+    "src/vietquant/features/panel.py",
     "src/vietquant/lab.py",
     "src/vietquant/live.py",
     "src/vietquant/market/__init__.py",
@@ -190,6 +216,7 @@ SDIST_FILES = (
     "src/vietquant/sim/quote_backtest.py",
     "src/vietquant/sim/stream.py",
     "src/vietquant/sim/temporal_backtest.py",
+    "src/vietquant/tables.py",
     "src/vietquant/tools/__init__.py",
     "src/vietquant/tools/dispatch.py",
     "src/vietquant/tools/session.py",
@@ -197,12 +224,23 @@ SDIST_FILES = (
     "src/vietquant/viz/assets/dashboard.css",
     "src/vietquant/viz/assets/dashboard.js",
     "src/vietquant/viz/dashboard.py",
+    "src/vietquant/viz/insights.py",
+    "src/vietquant/viz/notebook.py",
+    "src/vietquant/viz/svg.py",
     "tests/test_app.py",
     "tests/test_artifacts.py",
+    "tests/test_backtest_tables.py",
     "tests/test_capabilities.py",
     "tests/test_cli.py",
+    "tests/test_cli_data.py",
     "tests/test_csv_workflow.py",
+    "tests/test_data_frames.py",
+    "tests/test_data_inspect.py",
+    "tests/test_data_io.py",
     "tests/test_external_adapter.py",
+    "tests/test_features_factors.py",
+    "tests/test_features_indicators.py",
+    "tests/test_features_panel.py",
     "tests/test_group_strategy_tool.py",
     "tests/test_gymnasium_optional.py",
     "tests/test_identity.py",
@@ -222,18 +260,25 @@ SDIST_FILES = (
     "tests/test_source_layout.py",
     "tests/test_stream_checkpoint.py",
     "tests/test_stream_journal.py",
+    "tests/test_tables.py",
     "tests/test_tool_session.py",
+    "tests/test_viz_insights.py",
+    "tests/test_viz_notebook.py",
+    "tests/test_viz_svg.py",
     "tools/check_artifacts.py",
     "tools/pytest_execution_guard.py",
     "tools/smoke/asof.py",
     "tools/smoke/causal_research.py",
+    "tools/smoke/data.py",
     "tools/smoke/examples_cli.py",
     "tools/smoke/external_adapter.py",
     "tools/smoke/install_metadata.py",
     "tools/smoke/lab.py",
     "tools/smoke/local_tool.py",
+    "tools/smoke/kit_stdlib.py",
     "tools/smoke/package_data.py",
     "tools/smoke/plugins.py",
+    "tools/smoke/r_package.sh",
     "tools/smoke/quality_policy.py",
     "tools/smoke/research_manifest.py",
     "tools/smoke/rl.py",
@@ -244,6 +289,7 @@ SDIST_FILES = (
     "tools/smoke/temporal_backtest.py",
     "tools/smoke/tool_session.py",
     "tools/smoke/wheel_api.py",
+    "tools/smoke/notebooks.py",
 )
 
 
@@ -350,6 +396,29 @@ def test_package_data_is_part_of_the_wheel_allowlist() -> None:
         f"{INFO}/licenses/NOTICE",
     ):
         assert name in WHEEL_FILES
+    for name in ("vietquant/viz/svg.py", "vietquant/viz/notebook.py", "vietquant/tables.py"):
+        assert name in WHEEL_FILES
+
+
+@pytest.mark.parametrize("stray", ["r/vietquant/DESCRIPTION", "vietquant/r/vietquant/NAMESPACE"])
+def test_wheel_rejects_r_package_files(tmp_path: Path, checker: ModuleType, stray: str) -> None:
+    """The R package lives in the repository only; it must never ship in the wheel."""
+    path = tmp_path / "r.whl"
+    write_synthetic_archive(path, [*WHEEL_FILES, stray])
+    with pytest.raises(ValueError, match="Unexpected wheel files"):
+        checker.validate_wheel(path)
+
+
+def test_oracle_ships_no_r_package_and_includes_example_data_and_notebooks() -> None:
+    assert not any(name.startswith("r/") or "/r/" in name for name in SDIST_FILES + WHEEL_FILES)
+    for name in (
+        "examples/data/bars_clean.csv",
+        "examples/data/bars_dirty.csv",
+        "examples/notebooks/01_data_to_backtest.ipynb",
+        "examples/notebooks/02_feature_research.ipynb",
+    ):
+        assert name in SDIST_FILES
+        assert name not in WHEEL_FILES
 
 
 @pytest.mark.parametrize(
@@ -363,6 +432,15 @@ def test_package_data_is_part_of_the_wheel_allowlist() -> None:
         "tests/test_plugins.py",
         "tools/smoke/plugins.py",
         "tools/smoke/lab.py",
+        "examples/data/bars_dirty.csv",
+        "examples/notebooks/01_data_to_backtest.ipynb",
+        "examples/notebooks/02_feature_research.ipynb",
+        "tests/test_cli_data.py",
+        "tests/test_tables.py",
+        "tools/smoke/data.py",
+        "tools/smoke/notebooks.py",
+        "tools/smoke/r_package.sh",
+        "tools/smoke/kit_stdlib.py",
         "LICENSE",
         "NOTICE",
         "PKG-INFO",
@@ -385,6 +463,10 @@ def test_sdist_refuses_missing_shipped_file(
         "verify.sh",
         "src/vq_core.py",
         "src/vietquant/__pycache__/lab.cpython-311.pyc",
+        "r/vietquant/DESCRIPTION",
+        "r/vietquant/R/zzz.R",
+        "examples/data/bars_dirty.parquet",
+        "examples/notebooks/.ipynb_checkpoints/01_data_to_backtest-checkpoint.ipynb",
     ],
 )
 def test_sdist_refuses_unlisted_file(tmp_path: Path, checker: ModuleType, extra: str) -> None:

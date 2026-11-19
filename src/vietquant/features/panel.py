@@ -1,0 +1,339 @@
+"""Long-format feature panels with explicit forward-return labels.
+
+Leakage contract
+----------------
+* A **feature** in row ``(symbol, ts)`` is computed from that symbol's bars with close time
+  ``<= ts`` only (every indicator is causal; see :mod:`vietquant.features.indicators`).
+* A **label** ``fwd_ret_<h>`` is the simple return from the close at ``ts`` to the close ``h``
+  bars later, ``close[i + h] / close[i] - 1``: it uses closes strictly *after* ``ts`` and is
+  ``None`` for the last ``h`` bars of each symbol.  Labels are targets, never inputs.
+* ``h`` counts bars of the symbol's own series, so symbols with gaps have different calendar
+  spans for the same ``h``.
+
+Because a label at ``ts`` reaches ``h`` bars ahead, train/test splits must leave an embargo of
+at least ``max(horizons)`` bars between them; see :func:`train_test_split_time`.
+"""
+
+from __future__ import annotations
+
+import inspect
+import math
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from vietquant.analytics import _quantile
+from vietquant.core.domain import from_ns
+from vietquant.data.bars import MarketData
+from vietquant.features import indicators as ind
+from vietquant.tables import Table
+
+# name -> (function, input series, output suffixes; "" = single output)
+_SOURCES = ("open", "high", "low", "close", "volume", "ret", "dollar_volume")
+_REGISTRY: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]] = {
+    "returns": (ind.returns, ("close",), ()),
+    "log_returns": (ind.log_returns, ("close",), ()),
+    "sma": (ind.sma, ("close",), ()),
+    "ema": (ind.ema, ("close",), ()),
+    "wma": (ind.wma, ("close",), ()),
+    "rolling_zscore": (ind.rolling_zscore, ("close",), ()),
+    "rsi": (ind.rsi, ("close",), ()),
+    "macd": (ind.macd, ("close",), ("line", "signal", "hist")),
+    "bollinger": (ind.bollinger, ("close",), ("mid", "upper", "lower", "pct_b")),
+    "atr": (ind.atr, ("high", "low", "close"), ()),
+    "true_range": (ind.true_range, ("high", "low", "close"), ()),
+    "stochastic": (ind.stochastic, ("high", "low", "close"), ("k", "d")),
+    "obv": (ind.obv, ("close", "volume"), ()),
+    "vwap_rolling": (ind.vwap_rolling, ("close", "volume"), ()),
+    "momentum": (ind.momentum, ("close",), ()),
+    "realized_volatility": (ind.realized_volatility, ("close",), ()),
+    "parkinson_volatility": (ind.parkinson_volatility, ("high", "low"), ()),
+    "garman_klass_volatility": (ind.garman_klass_volatility, ("open", "high", "low", "close"), ()),
+    "drawdown": (ind.drawdown, ("close",), ()),
+    "amihud_illiquidity": (ind.amihud_illiquidity, ("ret", "dollar_volume"), ()),
+}
+
+
+def feature_names() -> tuple[str, ...]:
+    """Indicator names usable in a :class:`FeatureSpec`."""
+    return tuple(_REGISTRY)
+
+
+def _param_names(function: str) -> list[str]:
+    func, sources, _ = _REGISTRY[function]
+    return list(inspect.signature(func).parameters)[len(sources) :]
+
+
+def _scalar(text: str) -> int | float:
+    try:
+        return int(text)
+    except ValueError:
+        return float(text)
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureSpec:
+    """One feature column: an indicator ``function`` with ``params``.
+
+    ``name`` is the output column (multi-output indicators append ``_<output>``).  It defaults
+    to ``<function>_<param values>`` such as ``rsi_14`` or ``momentum_126_21``.  Parameters
+    omitted from ``params`` take the indicator's default.
+    """
+
+    function: str
+    params: Mapping[str, float] = field(default_factory=dict)
+    name: str = ""
+
+    def __post_init__(self) -> None:
+        if self.function not in _REGISTRY:
+            raise ValueError(
+                f"unknown feature {self.function!r}; choose from {', '.join(_REGISTRY)}"
+            )
+        allowed = _param_names(self.function)
+        unknown = sorted(set(self.params) - set(allowed))
+        if unknown:
+            raise ValueError(
+                f"{self.function}: unknown parameter(s) {', '.join(unknown)}; "
+                f"accepted: {', '.join(allowed) or 'none'}"
+            )
+        params = dict(self.params)
+        object.__setattr__(self, "params", params)
+        if not self.name:
+            parts = [self.function, *(_label(params[p]) for p in allowed if p in params)]
+            object.__setattr__(self, "name", "_".join(parts))
+
+    @classmethod
+    def parse(cls, spec: FeatureSpec | str | Mapping[str, Any]) -> FeatureSpec:
+        """Build from a spec, a ``"function:p1:p2"`` string or a mapping.
+
+        Mapping keys: ``function`` (required), ``name``, and either a ``params`` mapping or the
+        parameters directly as the remaining keys.
+        """
+        if isinstance(spec, FeatureSpec):
+            return spec
+        if isinstance(spec, str):
+            function, *args = spec.strip().split(":")
+            if function not in _REGISTRY:
+                raise ValueError(
+                    f"unknown feature {function!r}; choose from {', '.join(_REGISTRY)}"
+                )
+            names = _param_names(function)
+            if len(args) > len(names):
+                raise ValueError(f"{spec!r}: {function} takes at most {len(names)} parameter(s)")
+            try:
+                values = [_scalar(a) for a in args]
+            except ValueError:
+                raise ValueError(f"{spec!r}: parameters must be numbers") from None
+            return cls(function, dict(zip(names, values, strict=False)))
+        if isinstance(spec, Mapping):
+            body = dict(spec)
+            function = body.pop("function", None)
+            if not isinstance(function, str):
+                raise ValueError("feature mapping needs a 'function' string")
+            name = body.pop("name", "")
+            params = body.pop("params", None)
+            if params is None:
+                params = body
+            elif body:
+                raise ValueError(f"unexpected keys alongside 'params': {', '.join(body)}")
+            return cls(function, dict(params), name)
+        raise ValueError(f"feature spec must be FeatureSpec, str or mapping, got {type(spec)}")
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        suffixes = _REGISTRY[self.function][2]
+        return tuple(f"{self.name}_{s}" for s in suffixes) if suffixes else (self.name,)
+
+
+def _label(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else str(value).replace(".", "p")
+
+
+def _check_horizons(horizons: Sequence[int]) -> tuple[int, ...]:
+    out = tuple(horizons)
+    if not out or any(isinstance(h, bool) or not isinstance(h, int) or h < 1 for h in out):
+        raise ValueError("horizons must be a non-empty sequence of positive integers")
+    if len(set(out)) != len(out):
+        raise ValueError("horizons must be unique")
+    return out
+
+
+def compute_features(
+    data: MarketData,
+    specs: Sequence[FeatureSpec | str | Mapping[str, Any]],
+    *,
+    horizons: Sequence[int] = (1, 5, 21),
+    dropna: bool = False,
+) -> Table:
+    """Long panel ``symbol, ts, <features...>, fwd_ret_<h>...`` (rows by symbol then time).
+
+    See the module docstring for the leakage contract.  With ``dropna=True`` every row that has
+    a ``None`` in any feature *or* label column is dropped (use it for model training, not for
+    scoring the latest bar, whose labels are necessarily missing).
+    """
+    parsed = [FeatureSpec.parse(s) for s in specs]
+    if not parsed:
+        raise ValueError("at least one feature spec is required")
+    horizons = _check_horizons(horizons)
+    columns = [c for spec in parsed for c in spec.columns]
+    labels = [f"fwd_ret_{h}" for h in horizons]
+    if len(set(columns)) != len(columns) or set(columns) & {"symbol", "ts", *labels}:
+        raise ValueError(f"feature column names must be unique, got {columns}")
+
+    out: dict[str, list[object]] = {k: [] for k in ("symbol", "ts", *columns, *labels)}
+    for symbol in data.symbols:
+        ts_ns, closes = data.series(symbol, "close")
+        n = len(ts_ns)
+        src: dict[str, list[float]] = {"close": [float(c) for c in closes]}
+
+        def source(name: str, symbol: str = symbol, src: dict[str, list[float]] = src) -> Any:
+            if name not in src:
+                if name == "ret":
+                    src[name] = ind.returns(src["close"])  # type: ignore[assignment]
+                elif name == "dollar_volume":
+                    vol = source("volume")
+                    src[name] = [c * v for c, v in zip(src["close"], vol, strict=True)]
+                else:
+                    src[name] = [float(v) for v in data.series(symbol, name)[1]]
+            return src[name]
+
+        series: dict[str, Sequence[object]] = {}
+        for spec in parsed:
+            func, sources, suffixes = _REGISTRY[spec.function]
+            result = func(*(source(s) for s in sources), **spec.params)
+            if suffixes:
+                series.update(zip(spec.columns, result, strict=True))
+            else:
+                series[spec.name] = result
+        closes_f = src["close"]
+        for h in horizons:
+            series[f"fwd_ret_{h}"] = [
+                closes_f[i + h] / closes_f[i] - 1.0 if i + h < n else None for i in range(n)
+            ]
+
+        keep = range(n)
+        if dropna:
+            keep = [i for i in keep if all(series[c][i] is not None for c in series)]
+        out["symbol"].extend([symbol] * len(keep))
+        out["ts"].extend(from_ns(ts_ns[i]) for i in keep)
+        for key, values in series.items():
+            out[key].extend(values[i] for i in keep)
+    return Table(out, name="features")
+
+
+# --------------------------------------------------------------------------- transforms
+
+
+def _column(table: Table, column: str) -> tuple[object, ...]:
+    if column not in table:
+        raise ValueError(f"unknown column {column!r}; columns: {', '.join(table.columns)}")
+    return table[column]
+
+
+def _groups(table: Table, by: str | None) -> dict[object, list[int]]:
+    keys = _column(table, by) if by else [None] * len(table)
+    groups: dict[object, list[int]] = defaultdict(list)
+    for i, key in enumerate(keys):
+        groups[key].append(i)
+    return groups
+
+
+def _finite_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def average_ranks(values: Sequence[float]) -> list[float]:
+    """1-based ranks with ties sharing their mean rank."""
+    order = sorted(range(len(values)), key=values.__getitem__)
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        mean_rank = (i + j) / 2.0 + 1.0
+        for k in range(i, j + 1):
+            ranks[order[k]] = mean_rank
+        i = j + 1
+    return ranks
+
+
+def cross_sectional_rank(
+    table: Table, column: str, *, by: str = "ts", output: str | None = None
+) -> Table:
+    """Add ``<column>_rank``: percentile rank in ``(0, 1]`` within each ``by`` group (per date).
+
+    Ties share their mean rank; ``None``/non-finite entries stay ``None`` and do not count.
+    """
+    values = _column(table, column)
+    output = output or f"{column}_rank"
+    if output in table:
+        raise ValueError(f"column {output!r} already exists")
+    ranked: list[float | None] = [None] * len(table)
+    for rows in _groups(table, by).values():
+        idx = [i for i in rows if _finite_number(values[i])]
+        ranks = average_ranks([values[i] for i in idx])  # type: ignore[misc]
+        for i, r in zip(idx, ranks, strict=True):
+            ranked[i] = r / len(idx)
+    return Table({**table.to_dict(), output: ranked}, name=table.name)
+
+
+def winsorize(
+    table: Table, column: str, lower: float = 0.01, upper: float = 0.99, *, by: str | None = None
+) -> Table:
+    """Clip ``column`` to its ``lower``/``upper`` quantiles (pooled, or per ``by`` group)."""
+    if not (0.0 <= lower < upper <= 1.0):
+        raise ValueError("require 0 <= lower < upper <= 1")
+    values = _column(table, column)
+    clipped = list(values)
+    for rows in _groups(table, by).values():
+        idx = [i for i in rows if _finite_number(values[i])]
+        if not idx:
+            continue
+        ordered = sorted(values[i] for i in idx)  # type: ignore[type-var]
+        lo, hi = _quantile(ordered, lower), _quantile(ordered, upper)
+        for i in idx:
+            clipped[i] = min(max(values[i], lo), hi)  # type: ignore[type-var]
+    return Table({**table.to_dict(), column: clipped}, name=table.name)
+
+
+def take_rows(table: Table, rows: Sequence[int]) -> Table:
+    """New table holding the given row indices, in order."""
+    return Table({c: [table[c][i] for i in rows] for c in table.columns}, name=table.name)
+
+
+def train_test_split_time(
+    table: Table, *, test_size: float | int, gap: int = 0, ts_col: str = "ts"
+) -> tuple[Table, Table]:
+    """Chronological split with an embargo; never shuffles.
+
+    Distinct timestamps are sorted; the last ``test_size`` of them form the test set (a float
+    in ``(0, 1)`` is a fraction of the timestamps, an int is a count), the ``gap`` timestamps
+    before them are discarded, and everything earlier is train.  Set ``gap >= max(horizons)``
+    so no training label overlaps the test period.
+    """
+    stamps = sorted({t for t in _column(table, ts_col) if t is not None})  # type: ignore[type-var]
+    n = len(stamps)
+    if isinstance(gap, bool) or not isinstance(gap, int) or gap < 0:
+        raise ValueError("gap must be a non-negative integer")
+    if isinstance(test_size, bool):
+        raise ValueError("test_size must be a fraction in (0, 1) or a positive int")
+    if isinstance(test_size, float):
+        if not 0.0 < test_size < 1.0:
+            raise ValueError("a float test_size must be in (0, 1)")
+        n_test = max(1, round(n * test_size))
+    elif isinstance(test_size, int) and test_size >= 1:
+        n_test = test_size
+    else:
+        raise ValueError("test_size must be a fraction in (0, 1) or a positive int")
+    n_train = n - n_test - gap
+    if n_train < 1:
+        raise ValueError(
+            f"{n} timestamps cannot hold test_size={test_size}, gap={gap} and a training set"
+        )
+    train_end, test_start = stamps[n_train - 1], stamps[n - n_test]
+    ts = table[ts_col]
+    train = [i for i, t in enumerate(ts) if t is not None and t <= train_end]
+    test = [i for i, t in enumerate(ts) if t is not None and t >= test_start]
+    return take_rows(table, train), take_rows(table, test)

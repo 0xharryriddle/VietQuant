@@ -1,0 +1,5 @@
+^\.Rproj\.user$
+^.*\.Rproj$
+^README\.md$
+^\.venv$
+^LICENSE\.md$

@@ -6,11 +6,11 @@ VietQuant needs Python ≥ 3.11 and has no runtime dependencies. It is not on Py
 
 ```bash
 pip install "git+https://github.com/0xharryriddle/VietQuant.git"
-# with the reinforcement-learning extra (gymnasium):
-pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git"
+# optional extras: [data] = pandas, polars, pyarrow, duckdb; [rl] = gymnasium; [all] = both
+pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git"
 ```
 
-To work from source, run `uv sync --group dev --extra rl` instead (see [CONTRIBUTING](../CONTRIBUTING.md)). Check the install:
+For R, see [R](r.md). To work from source, run `uv sync --group dev --extra all` instead (see [CONTRIBUTING](../CONTRIBUTING.md)). Check the install:
 
 ```bash
 vietquant --version

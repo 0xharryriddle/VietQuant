@@ -16,3 +16,7 @@ dist/
 *.key
 data/private/
 .omh/
+
+# Outputs written by the example notebooks
+examples/notebooks/*.parquet
+examples/notebooks/*.html

@@ -343,3 +343,316 @@ def test_index_empty_and_invalid() -> None:
     for href in ("https://x.example/a.html", "javascript:alert(1)", "//x.example/a", ""):
         with pytest.raises(ValueError, match="href"):
             dashboard.render_index([{"title": "x", "href": href}], "t")
+
+
+def test_backtest_payload_handles_symbols_with_unequal_history(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from vietquant import lab
+    from vietquant.data.bars import synthetic_universe, write_bars_csv
+
+    _, bars = synthetic_universe(
+        ["AAA", "BBB"], start=datetime(2022, 1, 3, tzinfo=UTC), periods=120, seed=5
+    )
+    late = sorted((b for b in bars if b.symbol == "BBB"), key=lambda b: b.ts_ns)[30:]
+    kept = [b for b in bars if b.symbol == "AAA"] + late
+    path = tmp_path / "bars.csv"
+    with path.open("w", newline="") as stream:
+        write_bars_csv(kept, stream)
+    run = lab.run_backtest_config(
+        {
+            "data": {"csv": "bars.csv"},
+            "strategy": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}},
+        },
+        base_dir=tmp_path,
+    )
+    dashboard.validate_payload(run.payload)
+    corr = run.payload["correlation"]
+    assert corr["symbols"] == ["AAA", "BBB"]
+    assert corr["matrix"][0][0] == pytest.approx(1.0)
+    assert -1.0 <= corr["matrix"][0][1] <= 1.0
+    assert corr["matrix"][0][1] == corr["matrix"][1][0]
+
+
+# ---------------------------------------------------------------- new analysis sections
+
+
+def _full_run() -> Any:
+    from vietquant import lab
+
+    return lab.run_backtest_config(
+        {
+            "data": {
+                "synthetic": {
+                    "symbols": ["AAA", "BBB", "CCC", "DDD", "EEE"],
+                    "periods": 300,
+                    "seed": 4,
+                }
+            },
+            "strategy": {"name": "sma_crossover", "params": {"fast": 5, "slow": 30}},
+            "benchmark": "AAA",
+            "costs": {"commission_bps": "5"},
+            "analysis": {
+                "rolling_window": 30,
+                "factor": {"type": "momentum", "lookback": 60, "skip": 5, "horizon": 10},
+            },
+            "sweep": {
+                "x": {"param": "fast", "values": [3, 5, 8]},
+                "y": {"param": "slow", "values": [20, 30, 40]},
+            },
+        }
+    )
+
+
+@pytest.fixture(scope="module")
+def full_payload() -> dict[str, Any]:
+    return _full_run().payload
+
+
+def test_real_backtest_payload_carries_every_new_section(full_payload: dict[str, Any]) -> None:
+    p = full_payload
+    dashboard.validate_payload(p)
+    n = len(p["series"]["t"])
+    for key in ("rolling_beta", "rolling_corr", "turnover", "cum_fees"):
+        assert len(p["series"][key]) == n
+    assert 1 <= len(p["drawdowns"]) <= 5
+    assert [d["depth"] for d in p["drawdowns"]] == sorted(d["depth"] for d in p["drawdowns"])
+    assert p["drawdowns"][0]["depth"] == pytest.approx(min(p["series"]["drawdown"]))
+    assert p["annual_returns"]["years"] == [2019]
+    assert p["annual_returns"]["strategy"][0] == pytest.approx(
+        p["series"]["equity"][-1] / p["series"]["equity"][0] - 1
+    )
+    assert len(p["allocation"]["symbols"]) == 5
+    assert sorted(p["contribution"]["symbols"]) == sorted({f["symbol"] for f in p["fills"]})
+    assert len(set(map(len, p["trades"].values()))) == 1
+    assert p["qq"] is not None
+    assert p["factor"]["decay"]["horizons"] == sorted(p["factor"]["decay"]["horizons"])
+    assert json.dumps(p, allow_nan=False)
+
+
+def test_book_payload_decomposes_maker_pnl() -> None:
+    from vietquant import lab
+
+    run = lab.simulate_book(
+        {"duration_s": 20, "seed": 2, "depth": 5, "agent": {"type": "avellaneda_stoikov"}}
+    )
+    p = run.payload
+    dashboard.validate_payload(p)
+    agent = p["agent"]
+    assert len(agent["spread_pnl"]) == len(agent["t"]) == len(agent["inventory_pnl"])
+    assert [
+        a + b for a, b in zip(agent["spread_pnl"], agent["inventory_pnl"], strict=True)
+    ] == pytest.approx(agent["pnl"])
+    assert sum(p["volume_profile"]["buy"]) + sum(p["volume_profile"]["sell"]) == pytest.approx(
+        sum(t["qty"] for t in p["trades"])
+    )
+    assert "iframe" in run._repr_html_()
+
+
+def _mutated(base: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
+    data = copy.deepcopy(base)
+    target = data
+    *parents, leaf = path.split(".")
+    for key in parents:
+        target = target[key]
+    if value is _DELETE:
+        del target[leaf]
+    else:
+        target[leaf] = value
+    return data
+
+
+_DELETE = object()
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("drawdowns", [{"start": 1}]),
+        ("drawdowns", [{"start": 1, "trough": 2, "recovery": "x", "depth": -0.1, "length": 3}]),
+        ("drawdowns", [{"start": 1, "trough": 2, "recovery": None, "depth": -0.1, "length": 1.5}]),
+        ("annual_returns", {"years": [2020], "strategy": [0.1, 0.2]}),
+        ("annual_returns", {"years": [2020.5], "strategy": [0.1]}),
+        ("annual_returns", {"years": [2020], "strategy": ["a"]}),
+        ("allocation", {"t": [1], "symbols": ["A"], "values": [[1, 2]]}),
+        ("contribution", {"symbols": ["A"], "pnl": []}),
+        ("contribution", {"symbols": [1], "pnl": [1.0]}),
+        ("qq", {"theoretical": [1.0], "sample": []}),
+        ("trades.direction", ["sideways"] * 35),
+        ("trades.pnl", [1.0]),
+        ("series.turnover", [1.0]),
+        ("factor.decay", {"horizons": [1, 2], "ic": [0.1]}),
+    ],
+)
+def test_new_backtest_sections_reject_malformed(
+    full_payload: dict[str, Any], path: str, value: Any
+) -> None:
+    base = copy.deepcopy(full_payload)
+    if path == "trades.direction":
+        value = ["sideways"] * len(base["trades"]["symbol"])
+    with pytest.raises(ValueError, match="invalid dashboard payload"):
+        dashboard.validate_payload(_mutated(base, path, value))
+
+
+def test_new_sections_are_optional(full_payload: dict[str, Any]) -> None:
+    base = copy.deepcopy(full_payload)
+    for key in ("drawdowns", "annual_returns", "allocation", "contribution", "trades", "qq"):
+        del base[key]
+    del base["factor"]["decay"]
+    dashboard.validate_payload(base)
+
+
+def test_orderbook_new_sections_validate() -> None:
+    from vietquant import lab
+
+    payload = lab.simulate_book({"duration_s": 5, "seed": 1, "depth": 3}).payload
+    dashboard.validate_payload(payload)
+    for path, value in (
+        ("volume_profile", {"price": [1.0], "buy": [1.0], "sell": []}),
+        ("spread_hist", {"ticks": [1], "count": ["x"]}),
+    ):
+        with pytest.raises(ValueError, match="invalid dashboard payload"):
+            dashboard.validate_payload(_mutated(payload, path, value))
+
+
+# ---------------------------------------------------------------- dataset dashboard
+
+
+class _FakeReport:
+    def __init__(self) -> None:
+        from datetime import UTC, datetime
+
+        from vietquant.tables import Table
+
+        t0 = datetime(2024, 1, 2, tzinfo=UTC)
+        t1 = datetime(2024, 3, 1, tzinfo=UTC)
+        self.ok = False
+        self.summary = {"score": 87.5, "frequency": "1d", "rows": 3}
+        self.symbols = Table(
+            {
+                "symbol": ["AAA", "BBB"],
+                "rows": [3, 2],
+                "first": [t0, t0],
+                "last": [t1, t1],
+                "missing": [0, 1],
+                "duplicates": [0, 0],
+                "invalid_ohlc": [0, 1],
+                "zero_volume": [0, 0],
+                "outliers": [0, 0],
+                "stale": [0, 0],
+                "coverage": [1.0, 0.5],
+            }
+        )
+        self.issues = Table(
+            {
+                "symbol": ["BBB", "AAA", "BBB"],
+                "ts": [t0, None, t1],
+                "kind": ["gap", "stale_price", "invalid_ohlc"],
+                "severity": ["warning", "info", "error"],
+                "detail": ["2 bars missing", "flat </script>", "high < low"],
+            }
+        )
+        self.coverage = Table(
+            {
+                "symbol": ["AAA", "AAA", "BBB", "BBB"],
+                "period": ["2024-01", "2024-02", "2024-01", "2024-02"],
+                "expected": [10, 10, 10, 10],
+                "present": [10, 10, 5, 0],
+            }
+        )
+
+
+def _bars() -> Any:
+    from datetime import UTC, datetime
+
+    from vietquant.data.bars import MarketData, synthetic_universe
+
+    _, bars = synthetic_universe(
+        ["AAA", "BBB"], start=datetime(2024, 1, 2, tzinfo=UTC), periods=40, seed=2
+    )
+    return MarketData.from_bars(bars)
+
+
+def test_dataset_payload_from_report_contract() -> None:
+    from vietquant import lab
+
+    p = lab.dataset_payload(_FakeReport(), _bars(), title="Quality </b>")
+    dashboard.validate_payload(p)
+    assert p["kind"] == "dataset"
+    assert p["issues"]["kinds"] == {"gap": 1, "stale_price": 1, "invalid_ohlc": 1}
+    assert [r["severity"] for r in p["issues"]["rows"]] == ["error", "warning", "info"]
+    assert p["issues"]["rows"][2]["t"] is None
+    metrics = {m["key"]: m["value"] for m in p["metrics"]}
+    assert metrics["score"] == 87.5 and metrics["errors"] == 1 and metrics["warnings"] == 1
+    assert metrics["coverage"] == pytest.approx(25 / 40)
+    assert p["coverage"]["present"] == [[10, 10], [5, 0]]
+    assert p["warnings"] and p["summary"]["ok"] is False
+    assert set(p["prices"]) == {"AAA", "BBB"} and len(p["returns"]) == 78
+    assert p["correlation"]["matrix"][0][0] == pytest.approx(1.0)
+    page = dashboard.render_dashboard(p)
+    assert "</script><b>" not in page.replace("<\\/script>", "")
+
+
+def test_dataset_payload_without_bars_has_only_report_panels() -> None:
+    from vietquant import lab
+
+    p = lab.dataset_payload(_FakeReport(), None, title="t")
+    dashboard.validate_payload(p)
+    assert p["prices"] == {} and p["returns"] == [] and p["correlation"]["symbols"] == []
+
+
+def test_dataset_payload_with_real_inspection() -> None:
+    from vietquant import lab
+    from vietquant.data.inspect import inspect_bars
+
+    data = _bars()
+    p = lab.dataset_payload(inspect_bars(data), data, title="real")
+    dashboard.validate_payload(p)
+    assert p["summary"]["ok"] is True
+
+
+@pytest.fixture(scope="module")
+def dataset_payload() -> dict[str, Any]:
+    from vietquant import lab
+
+    return lab.dataset_payload(_FakeReport(), _bars(), title="t")
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("summary.ok", "yes"),
+        ("summary.frequency", 5),
+        ("summary.start", "x"),
+        ("symbol_stats.rows", [1]),
+        ("symbol_stats.symbol", [1, 2]),
+        ("coverage.expected", [[1]]),
+        ("coverage.present", [[-1, 1], [1, 1]]),
+        ("issues.total", "3"),
+        ("issues.kinds", {"gap": -1}),
+        (
+            "issues.rows",
+            [{"symbol": "A", "t": 1, "kind": "gap", "severity": "fatal", "detail": ""}],
+        ),
+        (
+            "issues.rows",
+            [{"symbol": "A", "t": "x", "kind": "gap", "severity": "info", "detail": ""}],
+        ),
+        ("issues.rows", [{"symbol": "A"}]),
+        ("prices", {"A": {"t": [1]}}),
+        ("returns", [1.0, "x"]),
+        ("correlation", {"symbols": ["A"], "matrix": [[1, 2]]}),
+        ("symbol_stats", _DELETE),
+        ("metrics", [{"key": "x", "label": "x", "value": 1, "format": "weird"}]),
+    ],
+)
+def test_dataset_rejects_malformed(dataset_payload: dict[str, Any], path: str, value: Any) -> None:
+    with pytest.raises(ValueError, match="invalid dashboard payload"):
+        dashboard.validate_payload(_mutated(dataset_payload, path, value))
+
+
+def test_backtest_run_exposes_tables() -> None:
+    run = _full_run()
+    tables = run.tables()
+    assert len(tables["equity"]) == len(run.result.timestamps)
+    assert set(run.instruments) == {"AAA", "BBB", "CCC", "DDD", "EEE"}

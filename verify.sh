@@ -8,6 +8,20 @@ case "${VIETQUANT_VERIFY_RL:-0}" in
   1) rl_extra=(--extra rl);;
   *) printf '%s\n' 'VIETQUANT_VERIFY_RL must be 0 or 1.' >&2; exit 1;;
 esac
+case "${VIETQUANT_VERIFY_DATA:-0}" in
+  0) data_extra=();;
+  1) data_extra=(--extra data);;
+  *) printf '%s\n' 'VIETQUANT_VERIFY_DATA must be 0 or 1.' >&2; exit 1;;
+esac
+case "${VIETQUANT_VERIFY_R:-0}" in
+  0) ;;
+  1)
+    if [[ "${VIETQUANT_VERIFY_DATA:-0}" != "1" ]]; then
+      printf '%s\n' 'VIETQUANT_VERIFY_R=1 requires VIETQUANT_VERIFY_DATA=1.' >&2
+      exit 1
+    fi;;
+  *) printf '%s\n' 'VIETQUANT_VERIFY_R must be 0 or 1.' >&2; exit 1;;
+esac
 
 scratch_root="${RUNNER_TEMP:-${TMPDIR:-}}"
 if [[ -z "$scratch_root" || ! -d "$scratch_root" ]]; then
@@ -21,7 +35,7 @@ if [[ "$scratch_root" == "$project_root" || "$scratch_root" == "$project_root/"*
   exit 1
 fi
 
-uv sync --locked --group dev ${rl_extra[@]+"${rl_extra[@]}"}
+uv sync --locked --group dev ${rl_extra[@]+"${rl_extra[@]}"} ${data_extra[@]+"${data_extra[@]}"}
 uv run --locked --no-sync ruff check src tests tools examples
 uv run --locked --no-sync ruff format --check src tests tools examples
 uv run --locked --no-sync python tools/pytest_execution_guard.py
@@ -46,18 +60,30 @@ done
   }
   for name in install_metadata package_data wheel_api external_adapter plugins tool_session \
       asof research_manifest causal_research snapshot_store quality_policy temporal_backtest \
-      snapshot_group_strategy examples_cli stream simulate local_tool lab; do
+      snapshot_group_strategy examples_cli stream simulate local_tool lab kit_stdlib; do
     smoke "$name"
   done
-  if [[ "${VIETQUANT_VERIFY_RL:-0}" == "1" ]]; then
-    wheel_files=("$scratch"/dist/*.whl)
+  wheel_files=("$scratch"/dist/*.whl)
+  if [[ "${VIETQUANT_VERIFY_RL:-0}" == "1" || "${VIETQUANT_VERIFY_DATA:-0}" == "1" ]]; then
     if [[ "${#wheel_files[@]}" != "1" || ! -f "${wheel_files[0]}" ]]; then
-      printf '%s\n' 'Expected one built wheel for optional RL installation.' >&2
+      printf '%s\n' 'Expected one built wheel for optional extra installation.' >&2
       exit 1
     fi
+  fi
+  if [[ "${VIETQUANT_VERIFY_RL:-0}" == "1" ]]; then
     uv pip install --python "$scratch/clean-venv/bin/python" \
       "${wheel_files[0]}[rl]"
     smoke rl
+  fi
+  if [[ "${VIETQUANT_VERIFY_DATA:-0}" == "1" ]]; then
+    uv pip install --python "$scratch/clean-venv/bin/python" \
+      "${wheel_files[0]}[data]"
+    smoke data
+    smoke notebooks
+  fi
+  if [[ "${VIETQUANT_VERIFY_R:-0}" == "1" ]]; then
+    RETICULATE_PYTHON="$scratch/clean-venv/bin/python" \
+      bash "$project_root/tools/smoke/r_package.sh"
   fi
 )
 printf '%s\n' 'Local verification passed. Remote CI and release are separate gates.'

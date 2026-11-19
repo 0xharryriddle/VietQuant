@@ -38,8 +38,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from vietquant import lab
 from vietquant.core.domain import from_ns
-from vietquant.data.bars import load_bars_csv
+from vietquant.data.bars import MarketData, load_bars_csv
+from vietquant.data.inspect import inspect_bars
 from vietquant.viz import render_dashboard, validate_payload
+from vietquant.viz.svg import tearsheet
 
 __all__ = ["AppServer"]
 
@@ -306,6 +308,42 @@ class AppServer:
                 rows.append(row)
         info.update(header=header, preview=rows)
         return info
+
+    def inspect(self, name: str, options: object) -> dict[str, Any]:
+        """Data-quality report and dataset dashboard payload for one workspace CSV."""
+        if not _valid_name(name):
+            raise ApiError(400, "invalid_name", "File name must match [A-Za-z0-9._-]+.csv.")
+        if not isinstance(options, dict) or set(options) - {"frequency"}:
+            raise ApiError(400, "invalid_config", "Expected {} or {frequency}.")
+        frequency = options.get("frequency")
+        if frequency is not None and (
+            not isinstance(frequency, str) or not 1 <= len(frequency) <= 16
+        ):
+            raise ApiError(400, "invalid_config", "frequency must be a short string such as 1d.")
+        path = self.workspace / name
+        if not path.is_file():
+            raise ApiError(404, "not_found", "No such data file.")
+        stat = path.stat()
+
+        def build() -> dict[str, Any]:
+            try:
+                with path.open("r", encoding="utf-8-sig", newline="") as stream:
+                    data = MarketData.from_bars(load_bars_csv(stream))
+                report = inspect_bars(data, frequency=frequency)
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ApiError(
+                    400, "invalid_data", f"The file could not be inspected: {exc}"
+                ) from None
+            payload = lab.dataset_payload(report, data, title=f"Data quality \u00b7 {name}")
+            return {"summary": report.to_dict()["summary"], "payload": payload}
+
+        key = {
+            "name": name,
+            "mtime": stat.st_mtime_ns,
+            "size": stat.st_size,
+            "frequency": frequency,
+        }
+        return self.cached("inspect", key, lambda: self.run_heavy(build))
 
     def save_csv(self, name: str, body: bytes, replace: bool) -> dict[str, Any]:
         if not _valid_name(name):
@@ -606,6 +644,11 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._json(app.backtest(self._json_body()))
             elif path == "/api/backtest/html":
                 self._html(app.backtest(self._json_body()), "vietquant-backtest.html")
+            elif path == "/api/backtest/tearsheet":
+                self._html(app.backtest(self._json_body()), "vietquant-tearsheet.html", tearsheet)
+            elif path.startswith("/api/data/") and path.endswith("/inspect"):
+                name = path.removeprefix("/api/data/").removesuffix("/inspect")
+                self._json(app.inspect(name, self._json_body()))
             elif path == "/api/book":
                 self._json(app.book(self._json_body()))
             elif path == "/api/book/html":
@@ -615,10 +658,15 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
             else:
                 raise ApiError(404, "not_found", "Not found.")
 
-        def _html(self, result: dict[str, Any], filename: str) -> None:
+        def _html(
+            self,
+            result: dict[str, Any],
+            filename: str,
+            render: Callable[[Any], str] = render_dashboard,
+        ) -> None:
             try:
                 validate_payload(result["payload"])
-                page = render_dashboard(result["payload"])
+                page = render(result["payload"])
             except ValueError:
                 log.exception("export failed")
                 raise ApiError(500, "run_failed", _ERR_RUN) from None

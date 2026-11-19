@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -21,9 +22,14 @@ def fake_uv(tmp_path: Path) -> tuple[Path, Path]:
     return binary, marker
 
 
-def run_verify(scratch: Path | str, fake_uv: tuple[Path, Path]) -> subprocess.CompletedProcess[str]:
+def run_verify(
+    scratch: Path | str, fake_uv: tuple[Path, Path], flags: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     binary, marker = fake_uv
     env = os.environ.copy()
+    for name in ("VIETQUANT_VERIFY_RL", "VIETQUANT_VERIFY_DATA", "VIETQUANT_VERIFY_R"):
+        env.pop(name, None)
+    env.update(flags or {})
     env["PATH"] = f"{binary.parent}{os.pathsep}{env.get('PATH', '')}"
     env["RUNNER_TEMP"] = str(scratch)
     env["VQ_TEST_UV_MARKER"] = str(marker)
@@ -107,7 +113,11 @@ SMOKES = [
     "simulate",
     "local_tool",
     "lab",
+    "kit_stdlib",
 ]
+RL_SMOKES = ["rl"]
+DATA_SMOKES = ["data", "notebooks"]
+R_SMOKE = "r_package"
 
 
 @pytest.fixture
@@ -124,6 +134,8 @@ def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path]:
         "import os, shutil, sys\n"
         "from pathlib import Path\n"
         "args = sys.argv[1:]\n"
+        "with Path(os.environ['VQ_FAKE_UV_LOG']).open('a') as log:\n"
+        "    log.write(' '.join(args) + '\\n')\n"
         "if args[0] == 'build':\n"
         "    output = Path(args[args.index('--out-dir') + 1])\n"
         "    output.mkdir(parents=True)\n"
@@ -157,20 +169,46 @@ def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 def run_verify_with_wheel_tools(
-    scratch: Path, tools: tuple[Path, Path, Path], mode: str
+    scratch: Path,
+    tools: tuple[Path, Path, Path],
+    mode: str,
+    flags: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    """Run a copy of verify.sh and tools/ so the R smoke can be replaced by a stub."""
     uv, python, calls = tools
+    project = scratch / "project"
+    project.mkdir()
+    shutil.copy2(PROJECT / "verify.sh", project / "verify.sh")
+    shutil.copytree(
+        PROJECT / "tools", project / "tools", ignore=shutil.ignore_patterns("__pycache__")
+    )
+    r_stub = project / "tools/smoke/r_package.sh"
+    r_stub.write_text(
+        "#!/usr/bin/env bash\n"
+        'printf "r_package\\n" >> "$VQ_FAKE_CALLS"\n'
+        'printf "%s\\n" "$RETICULATE_PYTHON" > "$VQ_FAKE_RETICULATE"\n'
+        '[ "${VQ_FAKE_MODE:-}" = fail_r_package ] && exit "$VQ_FAKE_R_CODE"\n'
+        "exit 0\n"
+    )
+    r_stub.chmod(0o755)
+    work = scratch / "work"
+    work.mkdir()
     env = os.environ.copy()
-    env.pop("VIETQUANT_VERIFY_RL", None)
+    for name in ("VIETQUANT_VERIFY_RL", "VIETQUANT_VERIFY_DATA", "VIETQUANT_VERIFY_R"):
+        env.pop(name, None)
+    env.update(flags or {})
     env["PATH"] = f"{uv.parent}{os.pathsep}{env.get('PATH', '')}"
-    env["RUNNER_TEMP"] = str(scratch)
+    env["RUNNER_TEMP"] = str(work)
     env["VQ_FAKE_PYTHON"] = str(python)
     env["VQ_FAKE_CALLS"] = str(calls)
-    env["VQ_FAKE_SMOKES"] = " ".join(SMOKES)
+    env["VQ_FAKE_UV_LOG"] = str(scratch / "uv.log")
+    env["VQ_FAKE_RETICULATE"] = str(scratch / "reticulate.txt")
+    env["VQ_FAKE_SMOKES"] = " ".join([*SMOKES, *RL_SMOKES, *DATA_SMOKES, R_SMOKE])
     env["VQ_FAKE_MODE"] = mode
+    env["VQ_FAKE_R_CODE"] = str(40 + [*SMOKES, *RL_SMOKES, *DATA_SMOKES, R_SMOKE].index(R_SMOKE))
     return subprocess.run(
-        [str(PROJECT / "verify.sh")],
-        cwd=PROJECT,
+        [str(project / "verify.sh")],
+        cwd=project,
         env=env,
         text=True,
         capture_output=True,
@@ -181,7 +219,7 @@ def run_verify_with_wheel_tools(
 
 def test_every_smoke_script_exists_and_none_is_orphaned() -> None:
     on_disk = {path.stem for path in (PROJECT / "tools/smoke").glob("*.py")}
-    assert on_disk == {*SMOKES, "rl"}
+    assert on_disk == {*SMOKES, *RL_SMOKES, *DATA_SMOKES}
 
 
 def test_verify_runs_every_clean_wheel_smoke_in_order(
@@ -191,6 +229,8 @@ def test_verify_runs_every_clean_wheel_smoke_in_order(
     assert result.returncode == 0, result.stderr
     assert fake_wheel_tools[2].read_text().splitlines() == SMOKES
     assert "Local verification passed" in result.stdout
+    uv_lines = (tmp_path / "uv.log").read_text().splitlines()
+    assert not any("--extra" in line or "[rl]" in line or "[data]" in line for line in uv_lines)
 
 
 @pytest.mark.parametrize("index", range(len(SMOKES)))
@@ -201,6 +241,78 @@ def test_verify_stops_at_first_failing_smoke_and_propagates_its_exit_code(
     assert result.returncode == 40 + index, result.stderr
     assert fake_wheel_tools[2].read_text().splitlines() == SMOKES[: index + 1]
     assert "Local verification passed" not in result.stdout
+
+
+RL = {"VIETQUANT_VERIFY_RL": "1"}
+DATA = {"VIETQUANT_VERIFY_DATA": "1"}
+R = {"VIETQUANT_VERIFY_R": "1"}
+OPTIONAL_FLAGS = [
+    (RL, [*SMOKES, *RL_SMOKES]),
+    (DATA, [*SMOKES, *DATA_SMOKES]),
+    ({**RL, **DATA}, [*SMOKES, *RL_SMOKES, *DATA_SMOKES]),
+    ({**DATA, **R}, [*SMOKES, *DATA_SMOKES, R_SMOKE]),
+    ({**RL, **DATA, **R}, [*SMOKES, *RL_SMOKES, *DATA_SMOKES, R_SMOKE]),
+]
+
+
+@pytest.mark.parametrize(("flags", "expected"), OPTIONAL_FLAGS)
+def test_verify_runs_optional_smokes_after_the_stdlib_ones_in_order(
+    tmp_path: Path,
+    fake_wheel_tools: tuple[Path, Path, Path],
+    flags: dict[str, str],
+    expected: list[str],
+) -> None:
+    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, "ok", flags)
+    assert result.returncode == 0, result.stderr
+    assert fake_wheel_tools[2].read_text().splitlines() == expected
+    uv_lines = (tmp_path / "uv.log").read_text().splitlines()
+    sync = next(line for line in uv_lines if line.startswith("sync "))
+    for extra, selected in (("rl", RL), ("data", DATA)):
+        wanted = selected.items() <= flags.items()
+        assert (f"--extra {extra}" in sync) is wanted, sync
+        installed = [x for x in uv_lines if x.startswith("pip install") and f".whl[{extra}]" in x]
+        assert bool(installed) is wanted, uv_lines
+    reticulate = tmp_path / "reticulate.txt"
+    if R_SMOKE in expected:
+        assert reticulate.read_text().strip().endswith("clean-venv/bin/python")
+    else:
+        assert not reticulate.exists()
+
+
+@pytest.mark.parametrize("failing", [*RL_SMOKES, *DATA_SMOKES, R_SMOKE])
+def test_verify_propagates_optional_smoke_failures(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path], failing: str
+) -> None:
+    order = [*SMOKES, *RL_SMOKES, *DATA_SMOKES, R_SMOKE]
+    result = run_verify_with_wheel_tools(
+        tmp_path, fake_wheel_tools, f"fail_{failing}", {**RL, **DATA, **R}
+    )
+    assert result.returncode == 40 + order.index(failing), result.stderr
+    assert fake_wheel_tools[2].read_text().splitlines() == order[: order.index(failing) + 1]
+    assert "Local verification passed" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        ({"VIETQUANT_VERIFY_RL": "2"}, "VIETQUANT_VERIFY_RL must be 0 or 1"),
+        ({"VIETQUANT_VERIFY_RL": "true"}, "VIETQUANT_VERIFY_RL must be 0 or 1"),
+        ({"VIETQUANT_VERIFY_DATA": "2"}, "VIETQUANT_VERIFY_DATA must be 0 or 1"),
+        ({"VIETQUANT_VERIFY_DATA": "yes"}, "VIETQUANT_VERIFY_DATA must be 0 or 1"),
+        ({**DATA, "VIETQUANT_VERIFY_R": "2"}, "VIETQUANT_VERIFY_R must be 0 or 1"),
+        ({**DATA, "VIETQUANT_VERIFY_R": "on"}, "VIETQUANT_VERIFY_R must be 0 or 1"),
+        (R, "requires VIETQUANT_VERIFY_DATA=1"),
+        ({**R, "VIETQUANT_VERIFY_DATA": "0"}, "requires VIETQUANT_VERIFY_DATA=1"),
+        ({**R, **RL}, "requires VIETQUANT_VERIFY_DATA=1"),
+    ],
+)
+def test_verify_rejects_invalid_optional_flags_before_uv(
+    tmp_path: Path, fake_uv: tuple[Path, Path], flags: dict[str, str], message: str
+) -> None:
+    result = run_verify(tmp_path, fake_uv, flags)
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert not fake_uv[1].exists(), "verify invoked uv before rejecting the flag"
 
 
 def _run_install_metadata(monkeypatch: pytest.MonkeyPatch, outputs: dict[str, str]) -> None:

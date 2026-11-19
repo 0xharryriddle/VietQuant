@@ -31,9 +31,11 @@ Only `data` and `strategy` are required.
 |---|---|
 | `{"synthetic": {...}}` | `symbols` (1–64 unique strings), `periods` (30–10 000), `seed` (0–2³²−1); optional `start` (ISO-8601 with offset, default `2019-01-01T00:00:00Z`), `annual_drift` (±2), `annual_vol` (±3), `n_sectors` (1–16), `jump_intensity` (±50). Daily bars from a seeded regime-switching factor model. |
 | `{"csv": "path.csv"}` | A CSV with header `symbol,timestamp,open,high,low,close,volume`. Timestamps are ISO-8601 with an offset and mark the bar close. Relative paths resolve against the config file's directory. |
+| `{"parquet": "bars.parquet"}` | A Parquet file with the same columns (`ts` or `timestamp`). Paths resolve like `csv`. Needs `[data]`. |
+| `{"sql": {"query": "SELECT …", "database": "market.duckdb"}}` | One DuckDB `SELECT` returning the bar columns. The `database` file is optional and opened read-only; without it, the query can read files with `read_parquet(…)`/`read_csv(…)`. Paths inside the SQL text are relative to the working directory. Needs `[data]`. |
 | `{"source": {"name": "...", "params": {...}}}` | A [data-source plugin](plugins.md). |
 
-The optional `instruments` field, keyed by symbol, applies to the `csv` and `source` forms. Each entry may set `asset_class` (`equity`, `etf`, `future`, `perpetual`, `crypto_spot`, `fx`, `index`; default `equity`), `currency` (default `USD`), `tick_size` (default `"0.01"`), `lot_size` (default `"1"`) and `multiplier` (default `"1"`).
+The optional `instruments` field, keyed by symbol, applies to every form except `synthetic`. Each entry may set `asset_class` (`equity`, `etf`, `future`, `perpetual`, `crypto_spot`, `fx`, `index`; default `equity`), `currency` (default `USD`), `tick_size` (default `"0.01"`), `lot_size` (default `"1"`) and `multiplier` (default `"1"`).
 
 ### `strategy`
 

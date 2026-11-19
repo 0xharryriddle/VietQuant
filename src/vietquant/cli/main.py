@@ -249,6 +249,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_kit(args)
 
+    if args.command == "data":
+        from vietquant.cli.data import run_data
+
+        return run_data(args)
+
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)
 

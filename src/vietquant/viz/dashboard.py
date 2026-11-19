@@ -27,8 +27,10 @@ __all__ = [
 ]
 
 METRIC_FORMATS = frozenset({"pct", "ratio", "num", "int", "money", "bps", "periods"})
-_KINDS = ("backtest", "orderbook")
+_KINDS = ("backtest", "orderbook", "dataset")
 _SIDES = frozenset({"buy", "sell"})
+_SEVERITIES = ("info", "warning", "error")
+_DIRECTIONS = frozenset({"long", "short"})
 
 
 @cache
@@ -114,6 +116,75 @@ def _check_matrix(matrix: object, rows: int, cols: int, where: str) -> None:
             raise _fail(f"{where} rows must have {cols} columns")
 
 
+def _strings(value: object, where: str) -> Sequence[Any]:
+    items = _list(value, where)
+    if not all(isinstance(item, str) for item in items):
+        raise _fail(f"{where} must contain only strings")
+    return items
+
+
+def _table(obj: object, where: str, spec: Mapping[str, str]) -> int:
+    """Parallel columns of equal length; kinds: ``str``, ``num``, ``num?`` (nullable), ``dir``."""
+    cols = _mapping(obj, where)
+    _require(cols, tuple(spec), where)
+    lengths: set[int] = set()
+    for key, kind in spec.items():
+        if kind == "str":
+            items = _strings(cols[key], f"{where}.{key}")
+        elif kind == "dir":
+            items = _strings(cols[key], f"{where}.{key}")
+            if not all(item in _DIRECTIONS for item in items):
+                raise _fail(f"{where}.{key} must be long or short")
+        else:
+            items = _numbers(cols[key], f"{where}.{key}", nullable=kind == "num?")
+        lengths.add(len(items))
+    if len(lengths) > 1:
+        raise _fail(f"{where} columns must have equal length")
+    return lengths.pop()
+
+
+def _check_backtest_extras(p: Mapping[str, Any]) -> None:
+    """Optional analysis sections; each is validated strictly when present."""
+    for i, entry in enumerate(_list(p.get("drawdowns") or [], "drawdowns")):
+        item = _mapping(entry, f"drawdowns[{i}]")
+        _require(item, ("start", "trough", "recovery", "depth", "length"), f"drawdowns[{i}]")
+        for key in ("start", "trough", "depth"):
+            if not _is_number(item[key]):
+                raise _fail(f"drawdowns[{i}].{key} must be a finite number")
+        if item["recovery"] is not None and not _is_number(item["recovery"]):
+            raise _fail(f"drawdowns[{i}].recovery must be a finite number or null")
+        if not (isinstance(item["length"], int) and not isinstance(item["length"], bool)):
+            raise _fail(f"drawdowns[{i}].length must be an integer")
+    if p.get("annual_returns") is not None:
+        annual = _mapping(p["annual_returns"], "annual_returns")
+        spec = {"years": "num", "strategy": "num?"}
+        if annual.get("benchmark") is not None:
+            spec["benchmark"] = "num?"
+        _table(annual, "annual_returns", spec)
+        if not all(isinstance(y, int) for y in annual["years"]):
+            raise _fail("annual_returns.years must be integers")
+    if p.get("allocation") is not None:
+        _check_weights(_mapping(p["allocation"], "allocation"))
+    if p.get("contribution") is not None:
+        _table(p["contribution"], "contribution", {"symbols": "str", "pnl": "num"})
+    if p.get("trades") is not None:
+        _table(
+            p["trades"],
+            "trades",
+            {
+                "symbol": "str",
+                "direction": "dir",
+                "entry": "num",
+                "exit": "num",
+                "holding": "num",
+                "pnl": "num",
+                "ret": "num",
+            },
+        )
+    if p.get("qq") is not None:
+        _table(p["qq"], "qq", {"theoretical": "num", "sample": "num"})
+
+
 def _check_backtest(p: Mapping[str, Any]) -> None:
     _require(
         p,
@@ -124,7 +195,17 @@ def _check_backtest(p: Mapping[str, Any]) -> None:
     _columns(
         series,
         ("t", "equity", "drawdown"),
-        ("benchmark", "rolling_sharpe", "rolling_vol", "gross_exposure", "net_exposure"),
+        (
+            "benchmark",
+            "rolling_sharpe",
+            "rolling_vol",
+            "gross_exposure",
+            "net_exposure",
+            "rolling_beta",
+            "rolling_corr",
+            "turnover",
+            "cum_fees",
+        ),
         "series",
     )
     _numbers(p["returns"], "returns")
@@ -161,6 +242,7 @@ def _check_backtest(p: Mapping[str, Any]) -> None:
         _check_factor(_mapping(p["factor"], "factor"))
     if p.get("sweep") is not None:
         _check_sweep(_mapping(p["sweep"], "sweep"))
+    _check_backtest_extras(p)
 
 
 def _check_weights(w: Mapping[str, Any]) -> None:
@@ -181,6 +263,11 @@ def _check_factor(f: Mapping[str, Any]) -> None:
         _numbers(q["mean_return"], "factor.quantiles.mean_return", nullable=True)
     ):
         raise _fail("factor.quantiles arrays must have equal length")
+
+    if f.get("decay") is not None:
+        _table(
+            _mapping(f["decay"], "factor.decay"), "factor.decay", {"horizons": "num", "ic": "num?"}
+        )
 
 
 def _check_sweep(s: Mapping[str, Any]) -> None:
@@ -228,10 +315,14 @@ def _check_orderbook(p: Mapping[str, Any]) -> None:
             raise _fail(f"trades[{i}] needs finite t/price/qty and side buy/sell")
     if p.get("agent") is not None:
         _check_agent(_mapping(p["agent"], "agent"))
+    if p.get("volume_profile") is not None:
+        _table(p["volume_profile"], "volume_profile", {"price": "num", "buy": "num", "sell": "num"})
+    if p.get("spread_hist") is not None:
+        _table(p["spread_hist"], "spread_hist", {"ticks": "num", "count": "num"})
 
 
 def _check_agent(a: Mapping[str, Any]) -> None:
-    _columns(a, ("t", "inventory", "pnl"), ("bid", "ask"), "agent")
+    _columns(a, ("t", "inventory", "pnl"), ("bid", "ask", "spread_pnl", "inventory_pnl"), "agent")
     for i, f in enumerate(_list(a.get("fills", []), "agent.fills")):
         fill = _mapping(f, f"agent.fills[{i}]")
         _require(fill, ("t", "price", "qty", "side"), f"agent.fills[{i}]")
@@ -239,6 +330,78 @@ def _check_agent(a: Mapping[str, Any]) -> None:
             _is_number(fill[k]) for k in ("t", "price", "qty")
         ):
             raise _fail(f"agent.fills[{i}] needs finite t/price/qty and side buy/sell")
+
+
+def _check_dataset(p: Mapping[str, Any]) -> None:
+    _require(
+        p,
+        ("summary", "symbol_stats", "coverage", "issues", "prices", "returns", "correlation"),
+        "payload",
+    )
+    summary = _mapping(p["summary"], "summary")
+    _require(summary, ("ok", "frequency", "start", "end"), "summary")
+    if not isinstance(summary["ok"], bool):
+        raise _fail("summary.ok must be a boolean")
+    if summary["frequency"] is not None and not isinstance(summary["frequency"], str):
+        raise _fail("summary.frequency must be a string or null")
+    for key in ("start", "end"):
+        if summary[key] is not None and not _is_number(summary[key]):
+            raise _fail(f"summary.{key} must be a finite number or null")
+    stats = _mapping(p["symbol_stats"], "symbol_stats")
+    _table(
+        stats,
+        "symbol_stats",
+        {
+            "symbol": "str",
+            "rows": "num?",
+            "first": "num?",
+            "last": "num?",
+            "missing": "num?",
+            "duplicates": "num?",
+            "invalid_ohlc": "num?",
+            "zero_volume": "num?",
+            "outliers": "num?",
+            "stale": "num?",
+            "coverage": "num?",
+        },
+    )
+    cov = _mapping(p["coverage"], "coverage")
+    _require(cov, ("symbols", "periods", "expected", "present"), "coverage")
+    symbols = _strings(cov["symbols"], "coverage.symbols")
+    periods = _strings(cov["periods"], "coverage.periods")
+    for key in ("expected", "present"):
+        _check_matrix(cov[key], len(symbols), len(periods), f"coverage.{key}")
+        for row in cov[key]:
+            if any(v is None or v < 0 for v in row):
+                raise _fail(f"coverage.{key} must be non-negative numbers")
+    issues = _mapping(p["issues"], "issues")
+    _require(issues, ("total", "kinds", "rows"), "issues")
+    if not (isinstance(issues["total"], int) and not isinstance(issues["total"], bool)):
+        raise _fail("issues.total must be an integer")
+    for kind, count in _mapping(issues["kinds"], "issues.kinds").items():
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise _fail(f"issues.kinds.{kind} must be a non-negative integer")
+    for i, row in enumerate(_list(issues["rows"], "issues.rows")):
+        entry = _mapping(row, f"issues.rows[{i}]")
+        _require(entry, ("symbol", "t", "kind", "severity", "detail"), f"issues.rows[{i}]")
+        if not all(isinstance(entry[k], str) for k in ("symbol", "kind", "detail")):
+            raise _fail(f"issues.rows[{i}] symbol, kind and detail must be strings")
+        if entry["severity"] not in _SEVERITIES:
+            raise _fail(f"issues.rows[{i}].severity must be one of {', '.join(_SEVERITIES)}")
+        if entry["t"] is not None and not _is_number(entry["t"]):
+            raise _fail(f"issues.rows[{i}].t must be a finite number or null")
+    for symbol, bars in _mapping(p["prices"], "prices").items():
+        _columns(
+            _mapping(bars, f"prices.{symbol}"),
+            ("t", "o", "h", "l", "c", "v"),
+            (),
+            f"prices.{symbol}",
+        )
+    _numbers(p["returns"], "returns")
+    corr = _mapping(p["correlation"], "correlation")
+    _require(corr, ("symbols", "matrix"), "correlation")
+    size = len(_strings(corr["symbols"], "correlation.symbols"))
+    _check_matrix(corr["matrix"], size, size, "correlation.matrix")
 
 
 def validate_payload(payload: Mapping[str, Any]) -> None:
@@ -253,7 +416,9 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
     _check_metrics(data["metrics"])
     if not all(isinstance(w, str) for w in _list(data.get("warnings", []), "warnings")):
         raise _fail("warnings must be strings")
-    (_check_backtest if kind == "backtest" else _check_orderbook)(data)
+    {"backtest": _check_backtest, "orderbook": _check_orderbook, "dataset": _check_dataset}[kind](
+        data
+    )
 
 
 # ---------------------------------------------------------------- rendering

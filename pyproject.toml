@@ -33,7 +33,10 @@ Changelog = "https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 rl = ["gymnasium==1.3.0"]
-all = ["gymnasium==1.3.0"]
+data = ["duckdb>=1.1,<2", "pandas>=2.2,<3", "polars>=1.0,<2", "pyarrow>=17"]
+all = [
+  "duckdb>=1.1,<2", "gymnasium==1.3.0", "pandas>=2.2,<3", "polars>=1.0,<2", "pyarrow>=17",
+]
 
 [project.scripts]
 vietquant = "vietquant.cli.main:main"

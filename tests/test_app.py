@@ -361,3 +361,63 @@ def test_catalog_exposes_plugin_names(server):
     )
     assert "app_test_slip" in found["slippage_models"]
     assert "fixed_bps" not in found["slippage_models"]
+
+
+def test_inspect_returns_dataset_dashboard_payload(server):
+    assert post(server, "/api/data?name=quality.csv", BARS.read_text(), headers=CSV_HEADERS)[0] in (
+        201,
+        409,
+    )
+    status, _, raw = post(server, "/api/data/quality.csv/inspect", {})
+    result = json.loads(raw)
+    assert status == 200 and result["payload"]["kind"] == "dataset"
+    validate_payload(result["payload"])
+    assert result["payload"]["symbol_stats"]["symbol"] == ["VNA", "VNB", "VNC", "VND"]
+    assert "score" in result["summary"]
+    status, _, raw = post(server, "/api/data/quality.csv/inspect", {"frequency": "1d"})
+    assert status == 200 and json.loads(raw)["summary"]["frequency"] == "1d"
+
+
+def test_inspect_is_guarded_like_other_posts(server):
+    path = "/api/data/quality.csv/inspect"
+    body = json.dumps({})
+    assert post(server, path, body, headers={"Content-Type": "application/json"})[0] == 403
+    assert post(server, path, body, headers={"X-VietQuant": "1"})[0] == 403
+    foreign = {**JSON_HEADERS, "Origin": "http://evil.example"}
+    assert post(server, path, {}, headers=foreign)[0] == 403
+    assert post(server, path, {}, host="evil.example")[0] == 403
+    assert call(server, "GET", path)[0] == 400  # not a GET route: parsed as an invalid file name
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "status"),
+    [
+        ("../etc.csv", {}, 400),
+        ("quality.txt", {}, 400),
+        ("missing.csv", {}, 404),
+        ("quality.csv", {"frequency": 5}, 400),
+        ("quality.csv", {"frequency": "x" * 40}, 400),
+        ("quality.csv", {"other": 1}, 400),
+        ("quality.csv", [], 400),
+        ("quality.csv", {"frequency": "1month"}, 400),
+    ],
+)
+def test_inspect_rejects_bad_requests(server, name, body, status):
+    post(server, "/api/data?name=quality.csv", BARS.read_text(), headers=CSV_HEADERS)
+    assert post(server, f"/api/data/{quote(name, safe='')}/inspect", body)[0] == status
+
+
+def test_tearsheet_export_is_standalone_and_guarded(server):
+    status, response, raw = post(server, "/api/backtest/tearsheet", SMALL_BACKTEST)
+    page = raw.decode()
+    assert status == 200 and response.getheader("Content-Type").startswith("text/html")
+    assert "tearsheet" in response.getheader("Content-Disposition")
+    assert "<svg" in page and "<script" not in page and "<link" not in page
+    body = json.dumps(SMALL_BACKTEST)
+    assert (
+        post(server, "/api/backtest/tearsheet", body, headers={"Content-Type": "application/json"})[
+            0
+        ]
+        == 403
+    )
+    assert post(server, "/api/backtest/tearsheet", {"data": 1})[0] == 400

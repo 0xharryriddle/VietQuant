@@ -1,0 +1,117 @@
+---
+title: "Getting started with vietquant"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with vietquant}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+library(vietquant)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = vq_available(), fig.width = 6.5, fig.height = 4)
+```
+
+`vietquant` brings the VietQuant local quant research kit to R through
+[reticulate](https://rstudio.github.io/reticulate/). The computation happens in the
+Python package; R gets data frames, S3 objects and HTML dashboards back. All examples
+use synthetic data, so nothing here is evidence of tradable performance.
+
+```{r no-python, eval = !vietquant::vq_available(), echo = FALSE}
+cat("The Python package 'vietquant' was not found, so the examples below are not run.\n",
+    "Install it with vq_install().\n")
+```
+
+## Setup
+
+Install the Python side once, then use the package:
+
+```r
+library(vietquant)
+vq_install("r-vietquant", extras = "data")   # creates a virtualenv, installs vietquant[data]
+vq_available()
+```
+
+To use an existing environment set `RETICULATE_PYTHON` (or call
+`reticulate::use_virtualenv()`) before the first call into the package.
+
+## A backtest
+
+A config is an R named list with the same keys as the JSON configs of the Python
+kit. Vectors of length one are scalars; `symbols` and `values` are always arrays
+(see `?vq_to_json` for the full rules).
+
+```{r backtest}
+config <- list(
+  data = list(synthetic = list(symbols = c("AAA", "BBB", "CCC"), periods = 252, seed = 7)),
+  strategy = list(name = "sma_crossover", params = list(fast = 10, slow = 40)),
+  costs = list(commission_bps = 5)
+)
+bt <- vq_backtest(config)
+bt
+```
+
+The equity curve, weights, orders, fills and round trips are data frames with
+`POSIXct` (UTC) timestamps:
+
+```{r tables}
+head(bt$equity, 3)
+head(bt$trades, 3)
+summary(bt)$performance[1:6, ]
+```
+
+```{r plot}
+plot(bt)
+```
+
+```{r autoplot, eval = vietquant::vq_available() && requireNamespace("ggplot2", quietly = TRUE)}
+ggplot2::autoplot(bt, "weights")
+```
+
+Write the interactive dashboard (self-contained HTML, works offline):
+
+```{r dashboard, eval = FALSE}
+vq_dashboard(bt, "backtest.html")
+```
+
+## Your own bars
+
+Bars are data frames with `symbol`, `ts` (`POSIXct`, the bar close), `open`, `high`,
+`low`, `close` and `volume`. Pass them as `data`:
+
+```{r own-bars}
+bars <- vq_synthetic_bars(c("AAA", "BBB"), periods = 200, seed = 11)
+vq_backtest(list(strategy = list(name = "buy_and_hold")), data = bars)
+```
+
+Audit them first:
+
+```{r inspect}
+quality <- vq_inspect(bars[-(40:44), ])   # five missing days
+quality
+head(quality$issues)
+```
+
+## Features and factors
+
+```{r factors}
+universe <- vq_synthetic_bars(LETTERS[1:8], periods = 300, seed = 5)
+feats <- vq_features(universe, c("momentum:60:5", "rsi:14"), horizons = c(1, 5))
+vq_factor_report(feats, "momentum_60_5", horizons = c(1, 5), quantiles = 4)
+```
+
+## An order book
+
+```{r book}
+book <- vq_book(seed = 3, duration = 10)
+book
+```
+
+## Errors
+
+Invalid configs raise conditions of class `vq_config_error`:
+
+```{r errors}
+res <- tryCatch(vq_backtest(list(data = 1, strategy = 2)), vq_config_error = function(e) e)
+conditionMessage(res)
+```

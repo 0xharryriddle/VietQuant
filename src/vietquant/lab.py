@@ -12,8 +12,8 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -45,6 +45,8 @@ from vietquant.market.flow import (
     MarketSimulation,
     iter_market,
 )
+from vietquant.tables import Table
+from vietquant.viz import insights
 
 SIMULATION_WARNING = (
     "Simulated results on caller-supplied or synthetic data; not evidence of tradable "
@@ -127,16 +129,18 @@ class LoadedData:
 
 
 def load_data(spec: object, *, base_dir: Path | None = None) -> LoadedData:
-    """Build market data from exactly one of ``synthetic``, ``csv`` or a plugin ``source``.
+    """Build market data from one ``synthetic``, ``csv``, ``parquet``, ``sql`` or ``source`` form.
 
     ``{"source": {"name": "my_feed", "params": {...}}}`` calls the registered data-source
-    factory with ``params``; it must return :class:`MarketData`.
+    factory with ``params``; it must return :class:`MarketData`.  ``{"parquet": "bars.parquet"}``
+    reads a Parquet file and ``{"sql": {"query": "SELECT ...", "database": "x.duckdb"}}`` runs
+    one DuckDB SELECT that returns the bar columns (``database`` optional, opened read-only);
+    relative paths resolve against ``base_dir``.
     """
-    spec = _object(
-        spec, "data", required=set(), optional={"synthetic", "csv", "source", "instruments"}
-    )
-    if sum(key in spec for key in ("synthetic", "csv", "source")) != 1:
-        raise LabConfigError("data needs exactly one of synthetic, csv or source")
+    forms = ("synthetic", "csv", "parquet", "sql", "source")
+    spec = _object(spec, "data", required=set(), optional={*forms, "instruments"})
+    if sum(key in spec for key in forms) != 1:
+        raise LabConfigError("data needs exactly one of synthetic, csv, parquet, sql or source")
     if "synthetic" in spec:
         synth = _object(
             spec["synthetic"],
@@ -175,7 +179,7 @@ def load_data(spec: object, *, base_dir: Path | None = None) -> LoadedData:
         if not isinstance(data, MarketData):
             raise LabConfigError(f"data source {name!r} must return MarketData")
         label = f"source:{name}"
-    else:
+    elif "csv" in spec:
         path = Path(_text(spec["csv"], "data.csv"))
         if base_dir is not None and not path.is_absolute():
             path = base_dir / path
@@ -183,11 +187,38 @@ def load_data(spec: object, *, base_dir: Path | None = None) -> LoadedData:
             bars = load_bars_csv(stream)
         data = MarketData.from_bars(bars)
         label = f"csv:{path.name}"
+    else:
+        data, label = _load_columnar(spec, base_dir)
     declared = spec.get("instruments", {})
     if not isinstance(declared, dict):
         raise LabConfigError("data.instruments must be an object keyed by symbol")
     instruments = {symbol: _instrument(declared.get(symbol, {}), symbol) for symbol in data.symbols}
     return LoadedData(instruments, data, label)
+
+
+def _load_columnar(spec: Mapping[str, Any], base_dir: Path | None) -> tuple[MarketData, str]:
+    """The ``parquet`` and ``sql`` data forms; both need the ``vietquant[data]`` extra."""
+    from vietquant.data.frames import DataError
+    from vietquant.data.io import read_bars, read_bars_sql
+
+    def resolve(value: object, field: str) -> Path:
+        path = Path(_text(value, field))
+        return base_dir / path if base_dir is not None and not path.is_absolute() else path
+
+    form = "parquet" if "parquet" in spec else "sql"
+    try:
+        if form == "parquet":
+            path = resolve(spec["parquet"], "data.parquet")
+            return read_bars(path, format="parquet"), f"parquet:{path.name}"
+        sql = _object(spec["sql"], "data.sql", required={"query"}, optional={"database"})
+        database = resolve(sql["database"], "data.sql.database") if "database" in sql else None
+        query = _text(sql["query"], "data.sql.query")
+        label = f"sql:{database.name}" if database is not None else "sql"
+        return read_bars_sql(query, database=database), label
+    except ModuleNotFoundError as exc:
+        raise LabConfigError(str(exc)) from None
+    except DataError as exc:
+        raise LabConfigError(f"data.{form}: {exc}") from None
 
 
 def _plugin(registry: plugins.Registry[Any], name: str, field: str) -> Any:
@@ -336,11 +367,32 @@ _BACKTEST_KEYS = {
 
 @dataclass(frozen=True, slots=True)
 class BacktestRun:
-    """A completed run with its analytics and the dashboard payload."""
+    """A completed run with its analytics and the dashboard payload.
+
+    In Jupyter, VS Code and Colab the run renders as the full interactive dashboard.
+    """
 
     result: BacktestResult
     summary: dict[str, Any]
     payload: dict[str, Any]
+    instruments: dict[str, Instrument]
+
+    def tables(self) -> dict[str, Table]:
+        """Equity, weights, orders, fills, trades and positions as :class:`Table` objects."""
+        from vietquant.backtest.tables import result_tables
+
+        return result_tables(self.result, self.instruments)
+
+    def _repr_html_(self) -> str:
+        from vietquant.viz.notebook import show
+
+        return show(self.payload)._repr_html_()
+
+    def tearsheet(self) -> str:
+        """A standalone, printable HTML report (no JavaScript needed)."""
+        from vietquant.viz.svg import tearsheet
+
+        return tearsheet(self)
 
 
 def _strategy_spec(spec: object) -> tuple[str, dict[str, Any]]:
@@ -433,7 +485,7 @@ def run_backtest_config(
         title=title or _text(spec.get("title"), "title", f"{name} backtest"),
         sweep=sweep,
     )
-    return BacktestRun(result, summary, payload)
+    return BacktestRun(result, summary, payload, loaded.instruments)
 
 
 def _floats(values: Sequence[Decimal]) -> list[float]:
@@ -466,11 +518,14 @@ def summarize(
     trading = dict(va.trade_statistics(va.round_trips(fills)))
     trading["fees"] = sum(fill["fee"] for fill in fills)
     trading["turnover"] = va.turnover(fills, equity)
+    stamps = list(result.timestamps)
     return {
         "strategy": {"name": result.strategy_name, "params": result.strategy_params},
         "performance": performance,
         "significance": significance,
         "trading": trading,
+        "drawdowns": insights.worst_drawdowns(stamps, equity),
+        "annual_returns": insights.annual_returns(stamps, equity, benchmark),
         "fills": len(fills),
         "orders": len(result.orders),
         "warnings": [SIMULATION_WARNING, *result.warnings],
@@ -608,6 +663,9 @@ _PERFORMANCE_METRICS = (
 )
 
 
+_ALLOCATION_TOP = 8
+
+
 def _clean(values: Sequence[float | None]) -> list[float | None]:
     return [None if v is None or not math.isfinite(v) else v for v in values]
 
@@ -660,8 +718,14 @@ def backtest_payload(
             "v": [float(b.volume) for b in bars],
         }
     closes = {symbol: prices[symbol]["c"] for symbol in symbols}
-    corr_symbols, corr = va.correlation_matrix(
-        {symbol: va.simple_returns(values) for symbol, values in closes.items() if len(values) > 2}
+    # Pairwise-complete on timestamps: each pair uses the returns both symbols have in
+    # common, so symbols with different listing dates or halts do not break the matrix.
+    corr_symbols, corr = _pairwise_correlation(
+        {
+            symbol: dict(zip(prices[symbol]["t"][1:], va.simple_returns(values), strict=True))
+            for symbol, values in closes.items()
+            if len(values) > 2
+        }
     )
     payload: dict[str, Any] = {
         "kind": "backtest",
@@ -708,6 +772,36 @@ def backtest_payload(
         "factor": None,
         "sweep": None,
     }
+    fill_rows = [_fill_dict(fill, loaded.instruments[fill.symbol]) for fill in result.fills]
+    last_prices = {symbol: values[-1] for symbol, values in closes.items() if values}
+    payload["drawdowns"] = (
+        summary["drawdowns"]
+        if "drawdowns" in summary
+        else insights.worst_drawdowns(list(result.timestamps), equity)
+    )
+    payload["annual_returns"] = (
+        summary["annual_returns"]
+        if "annual_returns" in summary
+        else insights.annual_returns(
+            list(result.timestamps), equity, payload["series"]["benchmark"]
+        )
+    )
+    payload["allocation"] = insights.allocation(
+        ts, symbols, payload["weights"]["values"], top=_ALLOCATION_TOP
+    )
+    payload["contribution"] = insights.symbol_contribution(fill_rows, last_prices)
+    payload["trades"] = insights.trade_table(fill_rows)
+    payload["qq"] = insights.qq_points(returns)
+    series_out = payload["series"]
+    series_out["turnover"], series_out["cum_fees"] = insights.cost_series(
+        list(result.timestamps), equity, fill_rows
+    )
+    benchmark_equity = series_out["benchmark"]
+    if benchmark_equity is not None and len(returns) >= window >= 2:
+        bench_returns = va.simple_returns(benchmark_equity)
+        beta, corr_to_bench = insights.rolling_beta_correlation(returns, bench_returns, window)
+        series_out["rolling_beta"] = _clean(beta)
+        series_out["rolling_corr"] = _clean(corr_to_bench)
     if analysis["factor"] is not None:
         payload["factor"] = momentum_factor_panel(loaded.data, **analysis["factor"])
     if sweep is not None:
@@ -727,20 +821,31 @@ def momentum_factor_panel(data: MarketData, *, lookback: int, skip: int, horizon
     for symbol in data.symbols:
         stamps, closes = data.series(symbol, "close")
         series[symbol] = (stamps, [float(c) for c in closes])
-    forward = va.forward_returns(series, horizon)
     factor: dict[int, dict[str, float]] = {}
     for symbol, (stamps, closes) in series.items():
         for index in range(lookback, len(closes)):
             end = closes[index - skip]
             start = closes[index - lookback]
             factor.setdefault(stamps[index], {})[symbol] = end / start - 1.0
+    forward = va.forward_returns(series, horizon)
     ic = va.information_coefficients(factor, forward)
     quantiles = 5 if len(data.symbols) >= 5 else max(2, len(data.symbols))
     means = va.quantile_returns(factor, forward, quantiles=quantiles)
+    decay_horizons: list[int] = []
+    decay_ic: list[float] = []
+    longest = max((len(closes) for _, closes in series.values()), default=0)
+    for h in sorted({1, 2, 5, 10, 21, 42, 63, horizon}):
+        if h >= longest:
+            continue
+        values = [v for _, v in va.information_coefficients(factor, va.forward_returns(series, h))]
+        if values:
+            decay_horizons.append(h)
+            decay_ic.append(statistics.fmean(values))
     return {
         "name": f"Momentum {lookback}-{skip} → {horizon}d forward",
         "ic": {"t": [to_ms(t) for t, _ in ic], "value": [value for _, value in ic]},
         "quantiles": {"labels": [f"Q{i + 1}" for i in range(len(means))], "mean_return": means},
+        "decay": {"horizons": decay_horizons, "ic": decay_ic},
     }
 
 
@@ -918,6 +1023,8 @@ def book_payload(spec: BookSpec, simulation: MarketSimulation) -> dict[str, Any]
         frames.append(frame)
     summary = micro.microstructure_summary(snapshots, simulation.trades)
     metrics = [_metric(key, label, summary.get(key), fmt) for key, label, fmt in _BOOK_METRICS]
+    trades = [trade_dict(trade) for trade in simulation.trades]
+    tick = float(spec.instrument.tick_size)
     agent = None
     report = simulation.agent_report
     if report is not None:
@@ -939,6 +1046,21 @@ def book_payload(spec: BookSpec, simulation: MarketSimulation) -> dict[str, Any]
             ],
         }
         final_pnl = agent["pnl"][-1] if agent["pnl"] else None
+        agent["spread_pnl"], agent["inventory_pnl"] = insights.maker_decomposition(
+            list(report.ts_ns),
+            agent["pnl"],
+            [
+                {
+                    "ts_ns": fill.ts_ns,
+                    "price": float(fill.price),
+                    "qty": float(fill.quantity),
+                    "side": fill.side.value,
+                }
+                for fill in report.fills
+            ],
+            [snapshot.ts_ns for snapshot in snapshots],
+            [_price(snapshot.mid) for snapshot in snapshots],
+        )
         metrics.append(_metric("agent_pnl", "Maker PnL", final_pnl, "money"))
         metrics.append(_metric("agent_fills", "Maker fills", len(report.fills), "int"))
         final_inventory = agent["inventory"][-1] if agent["inventory"] else None
@@ -959,9 +1081,32 @@ def book_payload(spec: BookSpec, simulation: MarketSimulation) -> dict[str, Any]
         },
         "metrics": metrics,
         "frames": frames,
-        "trades": [trade_dict(trade) for trade in simulation.trades],
+        "trades": trades,
         "agent": agent,
+        "volume_profile": insights.volume_profile(trades, tick),
+        "spread_hist": insights.spread_histogram([frame["spread"] for frame in frames], tick),
     }
+
+
+@dataclass(frozen=True, slots=True)
+class BookRun:
+    """A completed order-book simulation; renders as the interactive dashboard in notebooks."""
+
+    spec: BookSpec
+    simulation: MarketSimulation
+    payload: dict[str, Any]
+
+    def _repr_html_(self) -> str:
+        from vietquant.viz.notebook import show
+
+        return show(self.payload)._repr_html_()
+
+
+def simulate_book(config: object) -> BookRun:
+    """Validate an order-book config, simulate it, and keep spec, raw result and payload."""
+    spec = book_spec(config)
+    simulation = run_book(spec)
+    return BookRun(spec, simulation, book_payload(spec, simulation))
 
 
 _BOOK_METRICS = (
@@ -1021,6 +1166,191 @@ def _agent_state(state: Any) -> dict[str, Any] | None:
         "pnl": float(state.pnl),
         "bid": _price(state.bid),
         "ask": _price(state.ask),
+    }
+
+
+# --------------------------------------------------------------------------- dataset quality
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MAX_DATASET_ISSUES = 2_000
+_MAX_DATASET_POINTS = 3_000
+_MAX_DATASET_RETURNS = 20_000
+_MAX_DATASET_CORRELATION = 30
+_SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
+_SYMBOL_STAT_COLUMNS = (
+    "rows",
+    "first",
+    "last",
+    "missing",
+    "duplicates",
+    "invalid_ohlc",
+    "zero_volume",
+    "outliers",
+    "stale",
+    "coverage",
+)
+
+
+def _datetime_ms(value: object) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, datetime):
+        raise TypeError("quality report timestamps must be datetimes")
+    return (value - _EPOCH) // timedelta(milliseconds=1)
+
+
+def _stride(values: Sequence[Any], limit: int) -> list[Any]:
+    """At most ``limit`` evenly spaced items, always keeping the last."""
+    if len(values) <= limit:
+        return list(values)
+    step = math.ceil(len(values) / limit)
+    picked = list(values[::step])
+    if (len(values) - 1) % step:
+        picked.append(values[-1])
+    return picked
+
+
+def _pairwise_correlation(
+    returns: Mapping[str, Mapping[int, float]],
+) -> tuple[list[str], list[list[float | None]]]:
+    names = list(returns)
+    matrix: list[list[float | None]] = [[None] * len(names) for _ in names]
+    for i, a in enumerate(names):
+        for j in range(i, len(names)):
+            common = sorted(returns[a].keys() & returns[names[j]].keys())
+            value: float | None = None
+            if len(common) >= 3:
+                try:
+                    value = statistics.correlation(
+                        [returns[a][t] for t in common], [returns[names[j]][t] for t in common]
+                    )
+                except statistics.StatisticsError:
+                    value = None
+            matrix[i][j] = matrix[j][i] = value
+    return names, matrix
+
+
+def dataset_payload(report: Any, data: MarketData | None, *, title: str) -> dict[str, Any]:
+    """Map a data-quality report (and optionally its bars) onto the ``kind = "dataset"`` schema.
+
+    ``report`` is a :class:`vietquant.data.inspect.QualityReport`: ``summary`` (dict),
+    ``symbols`` / ``issues`` / ``coverage`` (:class:`~vietquant.tables.Table`) and ``ok``.
+    ``data`` adds the price, return-distribution and correlation panels; without it only the
+    report's own tables are shown.
+    """
+    summary = report.summary
+    stats = report.symbols
+    names = [str(s) for s in stats["symbol"]]
+    symbol_stats: dict[str, list] = {"symbol": names}
+    for column in _SYMBOL_STAT_COLUMNS:
+        values = list(stats[column]) if column in stats.columns else [None] * len(names)
+        symbol_stats[column] = (
+            [_datetime_ms(v) for v in values] if column in ("first", "last") else values
+        )
+
+    issues = report.issues
+    kinds: dict[str, int] = {}
+    severities = {"error": 0, "warning": 0, "info": 0}
+    ordered = sorted(
+        range(len(issues)), key=lambda i: (_SEVERITY_ORDER.get(issues["severity"][i], 3), i)
+    )
+    rows = []
+    for i in range(len(issues)):
+        kind, severity = str(issues["kind"][i]), str(issues["severity"][i])
+        kinds[kind] = kinds.get(kind, 0) + 1
+        severities[severity] = severities.get(severity, 0) + 1
+    for i in ordered[:_MAX_DATASET_ISSUES]:
+        rows.append(
+            {
+                "symbol": str(issues["symbol"][i]),
+                "t": _datetime_ms(issues["ts"][i]),
+                "kind": str(issues["kind"][i]),
+                "severity": str(issues["severity"][i]),
+                "detail": str(issues["detail"][i]),
+            }
+        )
+
+    cov = report.coverage
+    periods = sorted({str(p) for p in cov["period"]})
+    cov_symbols = sorted({str(s) for s in cov["symbol"]})
+    period_index = {p: k for k, p in enumerate(periods)}
+    symbol_index = {s: k for k, s in enumerate(cov_symbols)}
+    expected = [[0] * len(periods) for _ in cov_symbols]
+    present = [[0] * len(periods) for _ in cov_symbols]
+    for k in range(len(cov)):
+        r, c = symbol_index[str(cov["symbol"][k])], period_index[str(cov["period"][k])]
+        expected[r][c] = cov["expected"][k]
+        present[r][c] = cov["present"][k]
+    total_expected = sum(sum(row) for row in expected)
+    total_present = sum(sum(row) for row in present)
+
+    prices: dict[str, dict[str, list]] = {}
+    returns: list[float] = []
+    by_symbol: dict[str, dict[int, float]] = {}
+    if data is not None:
+        for symbol in data.symbols:
+            stamps, _ = data.series(symbol, "close")
+            bars = [data.bar(symbol, t) for t in stamps]
+            keep = _stride(list(range(len(bars))), _MAX_DATASET_POINTS)
+            prices[symbol] = {
+                "t": [to_ms(stamps[i]) for i in keep],
+                "o": [float(bars[i].open) for i in keep],
+                "h": [float(bars[i].high) for i in keep],
+                "l": [float(bars[i].low) for i in keep],
+                "c": [float(bars[i].close) for i in keep],
+                "v": [float(bars[i].volume) for i in keep],
+            }
+            closes = [float(b.close) for b in bars]
+            if len(closes) > 2:
+                symbol_returns = va.simple_returns(closes)
+                by_symbol[symbol] = {t: r for t, r in zip(stamps[1:], symbol_returns, strict=True)}
+                returns.extend(symbol_returns)
+        returns = _stride(returns, _MAX_DATASET_RETURNS)
+    corr_names, corr = _pairwise_correlation(
+        dict(list(by_symbol.items())[:_MAX_DATASET_CORRELATION])
+    )
+
+    score = summary.get("score")
+    coverage_value = total_present / total_expected if total_expected else None
+    metrics = [
+        _metric("score", "Quality score", score, "int"),
+        _metric("symbols", "Symbols", len(names), "int"),
+        _metric("rows", "Rows", sum(v for v in symbol_stats["rows"] if v is not None), "int"),
+        _metric("coverage", "Coverage", coverage_value, "pct"),
+        _metric("errors", "Errors", severities["error"], "int"),
+        _metric("warnings", "Warnings", severities["warning"], "int"),
+        _metric("info", "Info", severities["info"], "int"),
+    ]
+    firsts = [v for v in symbol_stats["first"] if v is not None]
+    lasts = [v for v in symbol_stats["last"] if v is not None]
+    frequency = summary.get("frequency")
+    warnings = [] if report.ok else ["The dataset has quality errors; review the issues table."]
+    if len(issues) > _MAX_DATASET_ISSUES:
+        warnings.append(f"Showing the {_MAX_DATASET_ISSUES} most severe of {len(issues)} issues.")
+    return {
+        "kind": "dataset",
+        "title": title,
+        "subtitle": f"{len(names)} symbols · {frequency or 'unknown'} frequency",
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "warnings": warnings,
+        "metrics": metrics,
+        "summary": {
+            "ok": bool(report.ok),
+            "frequency": None if frequency is None else str(frequency),
+            "start": min(firsts) if firsts else None,
+            "end": max(lasts) if lasts else None,
+        },
+        "symbol_stats": symbol_stats,
+        "coverage": {
+            "symbols": cov_symbols,
+            "periods": periods,
+            "expected": expected,
+            "present": present,
+        },
+        "issues": {"total": len(issues), "kinds": kinds, "rows": rows},
+        "prices": prices,
+        "returns": returns,
+        "correlation": {"symbols": corr_names, "matrix": corr},
     }
 
 
@@ -1104,6 +1434,7 @@ DEMO_BACKTESTS: dict[str, dict[str, Any]] = {
         "costs": {"commission_bps": "5"},
         "slippage": {"model": "fixed_bps", "bps": "2"},
         "benchmark": "IDX",
+        "analysis": {"factor": {"type": "momentum", "lookback": 60, "skip": 5, "horizon": 10}},
         "sweep": {
             "x": {"param": "fast", "values": [5, 10, 20, 40]},
             "y": {"param": "slow", "values": [60, 100, 150, 200]},
@@ -1121,6 +1452,36 @@ DEMO_BOOK: dict[str, Any] = {
     "depth": 25,
     "agent": {"type": "avellaneda_stoikov"},
 }
+
+
+def demo_dataset_payload() -> dict[str, Any]:
+    """A synthetic universe with deliberate flaws (gaps, zero volume, a spike, a stale run)."""
+    from vietquant.data.inspect import inspect_bars
+
+    _, bars = synthetic_universe(
+        ["VNA", "VNB", "VNC", "VND", "VNE"],
+        start=datetime(2021, 1, 4, tzinfo=UTC),
+        periods=520,
+        seed=21,
+    )
+    by_symbol: dict[str, list[Any]] = {}
+    for bar in sorted(bars, key=lambda b: (b.symbol, b.ts_ns)):
+        by_symbol.setdefault(bar.symbol, []).append(bar)
+    by_symbol["VNB"] = by_symbol["VNB"][:200] + by_symbol["VNB"][215:400] + by_symbol["VNB"][405:]
+    for index in (100, 230):
+        by_symbol["VNC"][index] = replace(by_symbol["VNC"][index], volume=Decimal(0))
+    spike = by_symbol["VND"][300]
+    by_symbol["VND"][300] = replace(
+        spike, close=spike.close * Decimal("1.6"), high=spike.high * Decimal("1.6")
+    )
+    for index in range(60, 72):
+        flat = by_symbol["VNE"][index - 1].close
+        by_symbol["VNE"][index] = replace(
+            by_symbol["VNE"][index], open=flat, high=flat, low=flat, close=flat
+        )
+    data = MarketData.from_bars([bar for series in by_symbol.values() for bar in series])
+    title = "Data quality · synthetic universe with flaws"
+    return dataset_payload(inspect_bars(data), data, title=title)
 
 
 def run_demo(out_dir: Path) -> list[dict[str, str]]:
@@ -1149,6 +1510,16 @@ def run_demo(out_dir: Path) -> list[dict[str, str]]:
             "href": path.name,
             "kind": "orderbook",
             "description": payload["subtitle"],
+        }
+    )
+    data_payload = demo_dataset_payload()
+    path = write_dashboard(data_payload, out_dir / "dataset.html")
+    entries.append(
+        {
+            "title": data_payload["title"],
+            "href": path.name,
+            "kind": "dataset",
+            "description": data_payload["subtitle"],
         }
     )
     (out_dir / "index.html").write_text(

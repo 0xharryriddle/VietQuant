@@ -8,6 +8,10 @@ Every command prints JSON to stdout and errors to stderr. It exits with `0` on s
 |---|---|
 | `vietquant app [--port 8700] [--workspace DIR] [--open]` | The local web app (see [getting started](getting-started.md)). |
 | `vietquant plugins [--json]` | List built-in and installed strategies, data sources, cost and slippage models, and market makers. Exits 1 if a plugin fails to load. |
+| `vietquant data inspect FILE [--frequency F] [--json] [--html F]` | Audit a CSV or Parquet bars file. Exits 1 on error-severity issues ([data guide](data.md)). |
+| `vietquant data convert IN OUT`, `data resample IN OUT --rule R` | Convert between CSV and Parquet, or aggregate to a coarser interval. |
+| `vietquant data query SQL [--database DB] [--out F]` | Run one DuckDB `SELECT`; print CSV or write CSV/Parquet. |
+| `vietquant data export-backtest CONFIG --out DIR [--format csv\|parquet]` | Run a backtest and write every result table. |
 | `vietquant doctor [--json]` | Report runtime information for bug reports. |
 | `vietquant lab backtest CONFIG [--html F] [--payload F]` | Run a backtest config ([reference](configuration.md#backtest-config)). |
 | `vietquant lab book [CONFIG] [--seed N] [--duration S] [--html F] [--payload F]` | Simulate an order book ([reference](configuration.md#order-book-config)). |

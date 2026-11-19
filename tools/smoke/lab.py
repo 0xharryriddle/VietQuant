@@ -60,7 +60,13 @@ def main() -> None:
         demo = _cli("lab", "demo", "--out", str(out / "demo"))
         _require(demo.returncode == 0 and not demo.stderr, f"demo failed: {demo.stderr}")
         pages = sorted(path.name for path in (out / "demo").glob("*.html"))
-        expected = ["backtest-momentum.html", "backtest-trend.html", "index.html", "orderbook.html"]
+        expected = [
+            "backtest-momentum.html",
+            "backtest-trend.html",
+            "dataset.html",
+            "index.html",
+            "orderbook.html",
+        ]
         _require(pages == expected, f"unexpected demo pages {pages}")
         for page in pages:
             html = (out / "demo" / page).read_text(encoding="utf-8")

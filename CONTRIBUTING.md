@@ -4,12 +4,12 @@ Thanks for helping. This guide covers setup, the checks a change must pass, and 
 
 ## Setup
 
-Requirements: Python ≥ 3.11, [uv](https://docs.astral.sh/uv/), and Node.js (only for `node --check` on the dashboard and app scripts).
+Requirements: Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/). Optional: Node.js (for `node --check` on the dashboard and app scripts), and R ≥ 4.1 with pandoc (for the R package).
 
 ```bash
 git clone https://github.com/0xharryriddle/VietQuant.git
 cd VietQuant
-uv sync --locked --group dev --extra rl   # editable install + pytest, ruff, gymnasium
+uv sync --locked --group dev --extra all  # editable install + pytest, ruff, data and rl extras
 uv run vietquant --version
 ```
 
@@ -17,8 +17,9 @@ uv run vietquant --version
 
 ```text
 src/vietquant/       the package (stdlib-only at runtime; see docs/architecture.md)
+r/vietquant/         the R package (reticulate bindings)
 tests/               pytest suites, one file per module or workflow
-examples/            synthetic configs, CSVs and two installable example packages
+examples/            synthetic configs and data, notebooks, and two installable example packages
 tools/               build, artifact and wheel smoke checks used by verify.sh
 docs/                user and developer documentation
 verify.sh            the full local gate
@@ -37,15 +38,17 @@ uv run pytest -q
 The full gate builds the wheel and sdist, checks their contents against an allowlist, installs the wheel into a clean virtualenv without network access, and runs end-to-end smokes against it:
 
 ```bash
-./verify.sh                          # default gate; uninstalls the optional rl extra
-VIETQUANT_VERIFY_RL=1 ./verify.sh    # also runs the gymnasium suites
+./verify.sh                                     # default gate; uninstalls the optional extras
+VIETQUANT_VERIFY_RL=1 ./verify.sh               # also runs the gymnasium suites
+VIETQUANT_VERIFY_DATA=1 ./verify.sh             # also runs the pandas/polars/Arrow/DuckDB smokes and notebooks
+VIETQUANT_VERIFY_DATA=1 VIETQUANT_VERIFY_R=1 ./verify.sh   # also builds and checks the R package
 ```
 
 `./verify.sh` must pass before a change is merged. CI is currently disabled, so run it locally.
 
 ## Rules for code
 
-- **Runtime stays dependency-free.** Only the standard library may be imported by `vietquant` at runtime. Optional dependencies live behind extras (`[rl]`) and are imported lazily.
+- **Runtime stays dependency-free.** Only the standard library may be imported by `vietquant` at runtime. Optional dependencies live behind extras (`[data]`, `[rl]`) and are imported lazily, through `vietquant.tables.require` for the data libraries.
 - **Public API.** Names in `vietquant.__all__` are the public surface. Adding, renaming or removing one is a user-visible change, so record it in `CHANGELOG.md`.
 - **Determinism.** Simulations take explicit seeds, and equal inputs must produce equal outputs.
 - **No silent fallbacks.** Invalid input raises a clear error (`LabConfigError` for configs). Never substitute defaults the caller did not ask for.
