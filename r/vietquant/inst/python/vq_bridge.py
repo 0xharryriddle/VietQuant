@@ -310,3 +310,58 @@ def regime_study(config_json: str, base_dir: str | None) -> Any:
 
 def study_tables(study: Any) -> dict[str, Any]:
     return dict(study.tables)
+
+
+def rl_envs() -> dict[str, dict[str, Any]]:
+    """One column per field of the registered RL environments, for ``vq_rl_envs``."""
+    import vietquant.rl as rl
+
+    rows = []
+    for env_id, summary in rl.list_envs().items():
+        described = rl.make(env_id).describe()
+        action = described["action"]
+        discrete = action["type"] == "discrete"
+        rows.append(
+            {
+                "id": env_id,
+                "summary": summary,
+                "observation_size": int(described["observation"]["size"]),
+                "action_type": action["type"],
+                "n_actions": int(action["n"]) if discrete else len(action["low"]),
+            }
+        )
+    return records(rows)
+
+
+def rl_experiment(config_json: str, base_dir: str | None) -> Any:
+    from pathlib import Path
+
+    from vietquant.rl.experiment import run_rl_experiment
+
+    base = None if base_dir is None else Path(base_dir)
+    return run_rl_experiment(json.loads(config_json), base_dir=base)
+
+
+def rl_tables(experiment: Any) -> dict[str, Any]:
+    return dict(experiment.tables)
+
+
+def rl_agent_json(experiment: Any) -> str:
+    return json.dumps(experiment.agent.to_dict())
+
+
+def rl_compare(
+    env_id: str, config_json: str, policies: list[str] | None, episodes: int, seed: int
+) -> Any:
+    import vietquant.rl as rl
+    from vietquant.lab import LabConfigError
+    from vietquant.rl.evaluate import compare_policies
+    from vietquant.rl.experiment import _baseline_entry, _baseline_policy, default_baselines
+
+    names = list(policies) if policies else default_baselines(env_id)
+    if len(set(names)) != len(names):
+        raise LabConfigError("policies must not repeat")
+    entries = [_baseline_entry(name, i, env_id) for i, name in enumerate(names)]
+    env = rl.make(env_id, json.loads(config_json) or {})
+    chosen = {e["label"]: _baseline_policy(env, e, seed + 17) for e in entries}
+    return compare_policies(env, chosen, episodes=episodes, seed=seed)

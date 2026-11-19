@@ -9,6 +9,7 @@ VietQuant helps you test ideas honestly. It cannot make a simulation tell you wh
 | Bar backtest | Next-bar execution, market and limit fills against OHLC, participation caps, commissions, sell taxes, fixed or square-root slippage, leverage and short limits, lot and tick rounding. | Queue position, intrabar path, auctions, price limits and halts, borrow costs, margin calls, corporate actions (unless your data already includes them). |
 | Order-book simulator | Price-time priority, Hawkes-clustered market orders, depth-dependent limit arrivals and cancels, a mean-reverting fair value, and maker inventory and P&L. | Any specific venue's rules, fees, latency or participants. Parameters are illustrative, not calibrated. |
 | Synthetic data | Regime-switching factor returns with jumps, generated from a seed. | Real market history. Use it to exercise code paths, not to learn about markets. |
+| RL environments | The two simulators above, with causal observations, fills after the decision, and costs in the reward. | Financing, borrow and margin in the bar environments; any reaction of the order flow to the agent beyond the liquidity it consumes. |
 
 ## Avoid common biases
 
@@ -19,6 +20,7 @@ VietQuant helps you test ideas honestly. It cannot make a simulation tell you wh
 - **Revisions.** For fundamental or macro data, use the temporal research tools, which select the revision that was available at each decision time.
 - **Data snooping.** Scanning many indicators, bins or thresholds will find something that looks significant on pure noise. Use the Benjamini–Hochberg flags in binned trade analysis, and count every variant you tried.
 - **Regime filters.** A filter that keeps you out of the market lowers risk whether or not it has skill. Select thresholds on a plateau rather than a peak, validate the filter with an anchored walk-forward, compare it with random filters of the same exposure, and evaluate the holdout once. See [market regimes](regimes.md).
+- **Reinforcement learning.** An agent can overfit one price path as easily as a parameter sweep can. Train and test on disjoint periods (or seed ranges), compare with rule baselines on identical episodes, and do not choose hyper-parameters on the test set. Test windows drawn from one period overlap, so their confidence intervals are optimistic. See [reinforcement learning](rl.md).
 
 ## Report a result
 

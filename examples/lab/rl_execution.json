@@ -1,0 +1,18 @@
+{
+  "title": "RL execution · REINFORCE buying 60 units in a simulated order book",
+  "seed": 3,
+  "env": {
+    "id": "vietquant/Execution-v0",
+    "config": {"side": "buy", "quantity": 60, "horizon_s": 20, "decision_ms": 1000}
+  },
+  "agent": {
+    "name": "reinforce",
+    "params": {"alpha": 0.1, "bounds": "observed"}
+  },
+  "train": {"episodes": 1500, "eval_every": 150, "eval_episodes": 10},
+  "evaluate": {
+    "episodes": 30,
+    "baselines": ["twap", "aggressive", "passive", "random"],
+    "n_boot": 1000
+  }
+}

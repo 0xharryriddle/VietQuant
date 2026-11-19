@@ -3032,6 +3032,337 @@ function buildRegime(root, d) {
   }
 }
 
+// ======================================================================================
+// reinforcement-learning experiment (kind = "rl")
+// ======================================================================================
+/** Numeric-x line chart: series [{label, color, x[], y[], width, dash, step, points}], marks [{x, y, lo, hi, color, label}]. */
+class XYChart extends Chart {
+  constructor(host, opts = {}) {
+    super(host, Object.assign({ margin: { b: 30 } }, opts));
+    this.opts = opts;
+    this.series = [];
+    this.marks = [];
+  }
+  set(series, marks) { this.series = series; this.marks = marks || []; this.invalidate(); }
+  draw(ctx, p) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const takeX = (x) => { if (Number.isFinite(x)) { if (x < x0) x0 = x; if (x > x1) x1 = x; } };
+    const takeY = (y) => { if (Number.isFinite(y)) { if (y < y0) y0 = y; if (y > y1) y1 = y; } };
+    for (const s of this.series) s.x.forEach((x, i) => { takeX(x); takeY(s.y[i]); });
+    for (const m of this.marks) { takeX(m.x); takeY(m.y); takeY(m.lo); takeY(m.hi); }
+    for (const hl of this.opts.hlines || []) takeY(hl.y);
+    if (!(x0 <= x1)) return;
+    if (x0 === x1) { x0 -= 0.5; x1 += 0.5; }
+    if (!(y0 <= y1)) { y0 = 0; y1 = 1; }
+    const pad = (y1 - y0) * 0.08 || Math.abs(y1) * 0.05 || 1;
+    y0 -= pad; y1 += pad;
+    const sx = new Scale().domain(x0, x1).range(p.x, p.x + p.w);
+    const sy = new Scale().domain(y0, y1).range(p.y + p.h, p.y);
+    const yfmt = this.opts.yFmt || ((v) => fmtNum(v));
+    const xfmt = this.opts.xFmt || ((v) => fmtNum(v, 0));
+    const yt = linearTicks(y0, y1, Math.max(2, p.h / 38));
+    drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt);
+    const xt = linearTicks(x0, x1, Math.max(2, p.w / 84));
+    ctx.font = `10px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (const t of xt.ticks) {
+      const x = Math.round(sx.px(t)) + 0.5;
+      ctx.strokeStyle = C.grid;
+      ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
+      ctx.fillStyle = C.axis;
+      ctx.fillText(this.opts.xFmt ? this.opts.xFmt(t) : fmtAxis(t, xt.step), x, p.y + p.h + 6);
+    }
+    if (this.opts.xLabel) { ctx.fillStyle = C.faint; ctx.fillText(this.opts.xLabel, p.x + p.w / 2, p.y + p.h + 18); }
+    ctx.save();
+    ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
+    ctx.strokeStyle = C.gridStrong;
+    if (y0 < 0 && y1 > 0) { const y = Math.round(sy.px(0)) + 0.5; ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke(); }
+    for (const hl of this.opts.hlines || []) {
+      const y = Math.round(sy.px(hl.y)) + 0.5;
+      ctx.strokeStyle = hl.color || C.faint;
+      ctx.setLineDash(hl.dash || [4, 3]);
+      ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    for (const s of this.series) {
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width || 1.4;
+      ctx.lineJoin = 'round';
+      ctx.setLineDash(s.dash || []);
+      let open = false, prev = NaN;
+      ctx.beginPath();
+      s.x.forEach((x, i) => {
+        const y = s.y[i];
+        if (!Number.isFinite(y) || !Number.isFinite(x)) { open = false; return; }
+        if (!open) ctx.moveTo(sx.px(x), sy.px(y));
+        else {
+          if (s.step) ctx.lineTo(sx.px(x), sy.px(prev));
+          ctx.lineTo(sx.px(x), sy.px(y));
+        }
+        open = true; prev = y;
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1;
+      if (s.points) {
+        ctx.fillStyle = s.color;
+        s.x.forEach((x, i) => { if (Number.isFinite(s.y[i])) { ctx.beginPath(); ctx.arc(sx.px(x), sy.px(s.y[i]), 2.2, 0, Math.PI * 2); ctx.fill(); } });
+      }
+    }
+    for (const m of this.marks) {
+      const px = Math.round(sx.px(m.x)) + 0.5;
+      ctx.strokeStyle = m.color || C.cyan;
+      if (Number.isFinite(m.lo) && Number.isFinite(m.hi)) {
+        ctx.beginPath();
+        ctx.moveTo(px, sy.px(m.lo)); ctx.lineTo(px, sy.px(m.hi));
+        ctx.moveTo(px - 3, sy.px(m.lo)); ctx.lineTo(px + 3, sy.px(m.lo));
+        ctx.moveTo(px - 3, sy.px(m.hi)); ctx.lineTo(px + 3, sy.px(m.hi));
+        ctx.stroke();
+      }
+      ctx.fillStyle = m.color || C.cyan;
+      const py = sy.px(m.y);
+      ctx.beginPath(); ctx.moveTo(px, py - 4); ctx.lineTo(px + 4, py); ctx.lineTo(px, py + 4); ctx.lineTo(px - 4, py); ctx.closePath(); ctx.fill();
+    }
+    const mouse = this.mouse;
+    let tip = null;
+    if (mouse && mouse.x >= p.x && mouse.x <= p.x + p.w) {
+      const xv = sx.inv(mouse.x);
+      const gx = Math.round(mouse.x) + 0.5;
+      ctx.strokeStyle = C.faint;
+      ctx.beginPath(); ctx.moveTo(gx, p.y); ctx.lineTo(gx, p.y + p.h); ctx.stroke();
+      const rows = [];
+      let head = null;
+      for (const s of this.series) {
+        if (!s.x.length || s.noTip) continue;
+        const i = nearest(s.x, xv);
+        if (head == null) head = (this.opts.xName || 'x') + ' ' + xfmt(s.x[i]);
+        rows.push({ c: s.color, l: s.label, v: Number.isFinite(s.y[i]) ? yfmt(s.y[i]) : '\u2014' });
+      }
+      let best = null;
+      for (const m of this.marks) if (Math.abs(sx.px(m.x) - mouse.x) < 9 && (!best || Math.abs(m.x - xv) < Math.abs(best.x - xv))) best = m;
+      if (best) rows.push({ c: best.color || C.cyan, l: best.label || 'mark', v: yfmt(best.y) + (Number.isFinite(best.lo) ? ` [${yfmt(best.lo)}, ${yfmt(best.hi)}]` : '') });
+      if (rows.length) tip = [mouse.x, mouse.y, head || '', rows];
+    }
+    ctx.restore();
+    drawFrame(ctx, p);
+    if (tip) this.showTip(...tip); else this.hideTip();
+    if (this.opts.legend) drawSwatches(ctx, p, this.opts.legend);
+  }
+}
+
+function quantile(sorted, q) {
+  const pos = q * (sorted.length - 1), lo = Math.floor(pos), hi = Math.min(sorted.length - 1, lo + 1);
+  return sorted[lo] + (pos - lo) * (sorted[hi] - sorted[lo]);
+}
+
+/** One box-and-dot column per group: groups [{label, color, values[]}]. */
+class StripChart extends Chart {
+  constructor(host, opts = {}) {
+    super(host, Object.assign({ margin: { b: 34 } }, opts));
+    this.opts = opts;
+    this.groups = [];
+  }
+  set(groups) {
+    this.groups = groups.map((g) => {
+      const v = g.values.filter(isNum).sort((a, b) => a - b);
+      return { ...g, v, stats: v.length ? { min: v[0], max: v[v.length - 1], q1: quantile(v, 0.25), med: quantile(v, 0.5), q3: quantile(v, 0.75), mean: v.reduce((a, b) => a + b, 0) / v.length } : null };
+    });
+    this.invalidate();
+  }
+  draw(ctx, p) {
+    const G = this.groups.filter((g) => g.stats);
+    if (!G.length) return;
+    const lo0 = Math.min(...G.map((g) => g.stats.min)), hi0 = Math.max(...G.map((g) => g.stats.max));
+    const pad = (hi0 - lo0) * 0.08 || Math.abs(hi0) * 0.05 || 1;
+    const sy = new Scale().domain(lo0 - pad, hi0 + pad).range(p.y + p.h, p.y);
+    const yt = linearTicks(sy.d0, sy.d1, Math.max(2, p.h / 38));
+    drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt);
+    const slot = p.w / this.groups.length;
+    if (sy.d0 < 0 && sy.d1 > 0) {
+      const y = Math.round(sy.px(0)) + 0.5;
+      ctx.strokeStyle = C.gridStrong;
+      ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke();
+    }
+    let hit = -1;
+    const mx = this.mouse ? this.mouse.x : null;
+    ctx.font = `10px ${MONO}`;
+    this.groups.forEach((g, gi) => {
+      const cx = p.x + slot * (gi + 0.5);
+      if (mx != null && Math.abs(mx - cx) < slot / 2) hit = gi;
+      ctx.fillStyle = C.axis;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(g.label, cx, p.y + p.h + 6);
+      const s = g.stats;
+      if (!s) return;
+      const half = Math.min(26, slot * 0.28);
+      ctx.strokeStyle = g.color;
+      ctx.beginPath(); ctx.moveTo(Math.round(cx) + 0.5, sy.px(s.min)); ctx.lineTo(Math.round(cx) + 0.5, sy.px(s.max)); ctx.stroke();
+      ctx.fillStyle = g.color + '22';
+      ctx.fillRect(cx - half, sy.px(s.q3), half * 2, Math.max(1, sy.px(s.q1) - sy.px(s.q3)));
+      ctx.strokeRect(cx - half + 0.5, sy.px(s.q3) + 0.5, half * 2, Math.max(1, sy.px(s.q1) - sy.px(s.q3)));
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx - half, sy.px(s.med)); ctx.lineTo(cx + half, sy.px(s.med)); ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.fillStyle = g.color;
+      ctx.globalAlpha = 0.75;
+      g.values.forEach((v, i) => {
+        if (!isNum(v)) return;
+        const jitter = (((i * 0.6180339887) % 1) - 0.5) * half * 1.6;
+        ctx.beginPath(); ctx.arc(cx + jitter, sy.px(v), 2.4, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = C.white;
+      const my = sy.px(s.mean);
+      ctx.beginPath(); ctx.moveTo(cx, my - 5); ctx.lineTo(cx + 5, my); ctx.lineTo(cx, my + 5); ctx.lineTo(cx - 5, my); ctx.closePath(); ctx.fill();
+    });
+    drawFrame(ctx, p);
+    if (hit >= 0 && this.groups[hit].stats) {
+      const g = this.groups[hit], s = g.stats, f = this.opts.yFmt || ((v) => fmtNum(v));
+      this.showTip(this.mouse.x, this.mouse.y, g.label, [
+        { l: 'episodes', v: String(g.v.length) }, { l: 'mean (\u25c7)', v: f(s.mean) }, { l: 'median', v: f(s.med) },
+        { l: 'quartiles', v: `${f(s.q1)} \u2026 ${f(s.q3)}` }, { l: 'min / max', v: `${f(s.min)} / ${f(s.max)}` },
+      ]);
+    } else this.hideTip();
+  }
+}
+
+const policyColor = (names, name) => PALETTE[Math.max(0, names.indexOf(name))];
+const fmtP = (v) => (!isNum(v) ? '\u2014' : v < 0.001 ? '<0.001' : v.toFixed(3));
+const nameOf = (names, v) => (names && Number.isInteger(v) && names[v] !== undefined ? `${v} \u00b7 ${names[v]}` : fmtNum(v));
+
+function buildRl(root, d) {
+  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
+  const envTile = kpiTile('Environment', d.env.id, 'txt').root;
+  envTile.classList.add('span2');
+  const kpis = [envTile, kpiTile('Agent', d.agent.name, 'txt').root];
+  for (const m of d.metrics) {
+    const tone = m.key === 'diff_vs_best' ? sgn(m.value) : m.key === 'p_value' || m.key === 'train_episodes' || m.key === 'test_episodes' ? '' : metricTone(m);
+    kpis.push(kpiTile(m.label, fmtMetric(m.value, m.format), tone).root);
+  }
+  root.append(el('div', { class: 'vq-kpis' }, ...kpis));
+  const grid = el('div', { class: 'vq-grid' });
+  root.append(grid);
+  const add = (p) => { grid.append(p.root); return p; };
+  const names = d.evaluation.policies, ref = d.evaluation.reference;
+  const color = (n) => policyColor(names, n);
+  const policyLegend = legendRow(names.map((n) => [color(n), n]));
+
+  // ---- environment card
+  const ec = add(panel('Environment', d.learning ? 's5' : 's12', '', { hint: d.env.id }));
+  ec.host.classList.add('vq-pad');
+  ec.host.append(el('p', { class: 'vq-note', style: 'margin-top:0', text: d.env.summary || '' }));
+  ec.host.append(el('p', { class: 'vq-note', text: `Observation (${d.env.observation.size}): ${d.env.observation.names.join(', ')}` }));
+  const act = d.env.action;
+  const isBox = act.type === 'box';
+  const actRows = act.names.map((name, i) => ({ i, name, range: isBox ? `[${act.low[i] == null ? '-\u221e' : fmtNum(act.low[i])}, ${act.high[i] == null ? '\u221e' : fmtNum(act.high[i])}]` : '' }));
+  const tableHost = el('div', { style: `height:${Math.min(220, 28 + 22 * Math.max(2, actRows.length))}px;margin-top:8px` });
+  ec.host.append(el('p', { class: 'vq-note', text: isBox ? `Continuous action, ${actRows.length} dimension(s):` : `Discrete actions (${actRows.length}):` }), tableHost);
+  new DataTable(tableHost, [{ k: 'i', l: isBox ? 'Dim' : '#', f: (v) => String(v) }, { k: 'name', l: 'Name', f: (v) => v }, ...(isBox ? [{ k: 'range', l: 'Range', f: (v) => v }] : [])], actRows);
+  ec.host.append(el('p', { class: 'vq-note', text: d.env.reward }));
+  if (d.env.split) ec.host.append(el('p', { class: 'vq-note', text: `Train: decisions up to ${(d.env.split.train_last_bar || d.env.split.train_end).slice(0, 10)} \u00b7 test: decisions from ${(d.env.split.test_first_bar || d.env.split.test_start).slice(0, 10)}. The agent never sees the test period while training.` }));
+  else ec.host.append(el('p', { class: 'vq-note', text: 'Train, validation and test use disjoint simulated episode-seed ranges.' }));
+  if (d.env.wrappers && d.env.wrappers.length) ec.host.append(el('p', { class: 'vq-note', text: 'Wrappers: ' + d.env.wrappers.map((w) => Object.entries(w).map(([k, v]) => (k === 'name' ? v : `${k}=${v}`)).join(' ')).join(' \u2192 ') }));
+  const params = Object.entries(d.agent.params).filter(([k]) => k !== 'seed').map(([k, v]) => `${k}=${v === null ? 'default' : typeof v === 'number' ? fmtNum(v) : v}`);
+  ec.host.append(el('p', { class: 'vq-note', text: `Agent ${d.agent.name}${params.length ? ' \u00b7 ' + params.join(' \u00b7 ') : ''}` }));
+
+  // ---- learning curve
+  if (d.learning) {
+    const L = d.learning;
+    const lp = add(panel('Learning curve', 's7', 'h-lg', { hint: `smoothed over ${L.window} episodes` }));
+    const x = L.episode.map((e) => e + 1);
+    const chart = new XYChart(lp.host, {
+      xName: 'episode', xLabel: 'training episode', legend: [[C.faint, 'episode return'], [C.accent, 'smoothed'], ...(L.valid_episode.length ? [[C.cyan, 'greedy evaluation on training data']] : [])],
+    });
+    chart.set([
+      { label: 'episode return', color: C.faint, x, y: arr(L.reward), width: 1 },
+      { label: 'smoothed', color: C.accent, x, y: arr(L.reward_smoothed), width: 2 },
+    ], L.valid_episode.map((e, i) => ({ x: e + 1, y: L.valid_return[i], lo: L.valid_low ? L.valid_low[i] : null, hi: L.valid_high ? L.valid_high[i] : null, color: C.cyan, label: 'greedy, train data' })));
+  }
+
+  // ---- out-of-sample comparison
+  grid.append(section('Out of sample \u00b7 same test episodes for every policy'));
+  const E = d.evaluation;
+  const cp = add(panel('Mean test return', 's6', 'h-md', { hint: `${E.episodes} episodes \u00b7 bars = mean, whiskers = 95% bootstrap CI \u00b7 dashed = ${ref}` }));
+  const bars = names.map((n, i) => ({
+    x0: i - 0.35, x1: i + 0.35, y: E.mean[i], lo: E.ci_low[i], hi: E.ci_high[i], color: color(n), label: n,
+    rows: [{ l: 'mean return', v: fmtNum(E.mean[i]) }, { l: '95% CI', v: `${fmtNum(E.ci_low[i])} \u2026 ${fmtNum(E.ci_high[i])}` }],
+  }));
+  new BarChart(cp.host, { xLabels: names, yFmt: (v) => fmtNum(v), hlines: [{ y: E.mean[names.indexOf(ref)], color: C.faint }] }).set(bars);
+  const dp = add(panel('Per-episode test returns', 's6', 'h-md', { hint: 'box = quartiles \u00b7 line = median \u00b7 \u25c7 = mean \u00b7 dot = episode' }));
+  new StripChart(dp.host, { yFmt: (v) => fmtNum(v) }).set(names.map((n, i) => ({ label: n, color: color(n), values: E.returns[i] })));
+
+  // ---- one test episode
+  grid.append(section('One test episode \u00b7 every policy on the same seed ' + d.rollout.seed));
+  const R = d.rollout;
+  const hasEquity = R.series.every((s) => s.equity);
+  let mode = 'cumulative';
+  const rp = add(panel('Cumulative reward', 's12', 'h-md', { hint: 'decision step on the x axis' }));
+  rp.header.append(policyLegend);
+  const rc = new XYChart(rp.host, { xName: 'step', xLabel: 'decision step' });
+  const drawRoll = () => {
+    rc.set(R.series.map((s) => ({ label: s.policy, color: color(s.policy), x: s.step, y: arr(mode === 'equity' ? s.equity : s.cumulative), width: s.policy === 'agent' ? 2.2 : 1.2 })));
+  };
+  if (hasEquity) rp.header.append(toggleButton('EQUITY', (on) => { mode = on ? 'equity' : 'cumulative'; rp.root.querySelector('h3').textContent = on ? 'Equity' : 'Cumulative reward'; drawRoll(); }));
+  drawRoll();
+  const hasState = R.series.some((s) => s.state);
+  const hasAction = R.series.some((s) => s.action) && !!R.action_names;
+  if (hasState || hasAction) {
+    let view = hasState ? 'state' : 'action';
+    const sp = add(panel(hasState ? R.state_label : 'Agent action', 's12', 'h-sm', { hint: 'same episode' }));
+    const sc = new XYChart(sp.host, { xName: 'step', xLabel: 'decision step', margin: { l: view === 'action' ? 104 : 58 } });
+    const drawState = () => {
+      sc.opts.yFmt = view === 'action' ? (v) => nameOf(R.action_names, v) : null;
+      if (view === 'action') {
+        const a = R.series.find((s) => s.policy === 'agent');
+        sc.set([{ label: 'agent action', color: color('agent'), x: a.step, y: arr(a.action), width: 1.2, step: true, points: true }]);
+      } else sc.set(R.series.filter((s) => s.state).map((s) => ({ label: s.policy, color: color(s.policy), x: s.step, y: arr(s.state), width: s.policy === 'agent' ? 2.2 : 1.2, step: true })));
+      sp.root.querySelector('h3').textContent = view === 'action' ? 'Agent action' : R.state_label;
+    };
+    if (hasState && hasAction) sp.header.append(toggleButton('AGENT ACTIONS', (on) => { view = on ? 'action' : 'state'; sc.m.l = on ? 104 : 58; sc.resize(); drawState(); }));
+    drawState();
+  }
+
+  // ---- action distribution
+  const A = d.actions;
+  const ap = add(panel('Action distribution', 's12', 'h-md', { hint: 'share of all test-episode decisions' }));
+  const others = A.policies.filter((p) => p.name !== 'agent');
+  const agentShare = A.policies.find((p) => p.name === 'agent');
+  let other = others.find((p) => p.name === ref) || others[0];
+  const ac = new BarChart(ap.host, { yFmt: (v) => fmtPct(v, 0), valueLabel: 'share' });
+  const drawActions = () => {
+    const b = [];
+    A.labels.forEach((label, i) => {
+      b.push({ x0: i, x1: i + 0.45, y: agentShare.share[i], color: color('agent'), label, series: 'agent' });
+      if (other) b.push({ x0: i + 0.5, x1: i + 0.95, y: other.share[i], color: color(other.name), label, series: other.name });
+    });
+    ac.opts.xTicks = A.labels.map((l, i) => [i + 0.475, l]);
+    ac.opts.legend = [[color('agent'), 'agent'], ...(other ? [[color(other.name), other.name]] : [])];
+    ac.set(b);
+  };
+  if (others.length) ap.header.append(selectEl('Compare with', others.map((p) => [p.name, p.name]), other.name, (v) => { other = others.find((p) => p.name === v); drawActions(); }));
+  drawActions();
+
+  // ---- table
+  grid.append(section('Comparison table'));
+  const tp = add(panel('Policies', 's12', 'h-sm', { hint: `paired differences on identical episodes \u00b7 reference ${ref}` }));
+  const C2 = d.comparison;
+  const rows = rowsOf(C2, ['policy', 'kind', 'mean_return', 'ci_low', 'ci_high', 'diff_mean', 'diff_pvalue', 'agent_diff_mean', 'agent_diff_pvalue', 'agent_beats']);
+  const sign = (v) => (isNum(v) ? (v > 0 ? 'pos' : v < 0 ? 'neg' : '') : '');
+  new DataTable(tp.host, [
+    { k: 'policy', l: 'Policy', f: (v) => v }, { k: 'kind', l: 'Kind', f: (v) => v },
+    { k: 'mean_return', l: 'Mean return', f: (v) => fmtNum(v), cls: (r) => sign(r.mean_return) },
+    { k: 'ci_low', l: 'CI low', f: (v) => fmtNum(v) }, { k: 'ci_high', l: 'CI high', f: (v) => fmtNum(v) },
+    { k: 'diff_mean', l: `Diff vs ${ref}`, f: (v) => (isNum(v) ? fmtNum(v) : '\u2014'), cls: (r) => sign(r.diff_mean) },
+    { k: 'diff_pvalue', l: 'p', f: fmtP },
+    { k: 'agent_diff_mean', l: 'Agent \u2212 policy', f: (v) => (isNum(v) ? fmtNum(v) : '\u2014'), cls: (r) => sign(r.agent_diff_mean) },
+    { k: 'agent_diff_pvalue', l: 'p', f: fmtP },
+    { k: 'agent_beats', l: 'Agent beats', f: (v) => (v === true ? 'yes' : v === false ? 'no' : '\u2014'), cls: (r) => (r.agent_beats === true ? 'pos' : r.agent_beats === false ? 'warn' : '') },
+  ], rows);
+  root.append(el('p', { class: 'vq-note', text: 'Simulation on synthetic or caller-supplied data: not evidence of tradable performance. p-values are two-sided paired bootstrap tests on episode returns; "beats" needs a positive mean difference and p < 0.05.' }));
+}
+
 function mount(root, d) {
   patchListeners();
   const scope = new Scope(root);
@@ -3043,6 +3374,7 @@ function mount(root, d) {
       else if (d.kind === 'orderbook') buildOrderbook(app, d);
       else if (d.kind === 'dataset') buildDataset(app, d);
       else if (d.kind === 'regime') buildRegime(app, d);
+      else if (d.kind === 'rl') buildRl(app, d);
       else if (d.kind === 'live') buildLive(app, d);
       else throw new Error('unknown payload kind: ' + d.kind);
     });

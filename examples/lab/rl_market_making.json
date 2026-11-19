@@ -1,0 +1,18 @@
+{
+  "title": "RL market making · cross-entropy method in a simulated order book",
+  "seed": 3,
+  "env": {
+    "id": "vietquant/MarketMaking-v0",
+    "config": {"episode_s": 30, "decision_ms": 500, "order_size": 5, "max_inventory": 50}
+  },
+  "agent": {
+    "name": "cem",
+    "params": {"population": 16, "rollouts_per_candidate": 2, "bounds": "observed"}
+  },
+  "train": {"episodes": 800, "eval_every": 80, "eval_episodes": 10},
+  "evaluate": {
+    "episodes": 30,
+    "baselines": ["avellaneda_stoikov", "inventory_skew", "fixed_spread", "random"],
+    "n_boot": 1000
+  }
+}

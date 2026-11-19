@@ -30,6 +30,8 @@ VietQuant draws charts in three ways. Each one works offline and needs no plotti
 
 **Regime** dashboards (`vietquant regime study CONFIG --html`, or **Regimes** in the app) show prices with causal regime bands, HMM state probabilities and transitions, ACF of returns and of |returns|, indicator correlations, spell durations and whipsaw, per-regime performance, the four uses of a regime (filter, sizing, adaptation, allocation), R-multiples by indicator bin, MAE/MFE, data snooping, the threshold curve, walk-forward folds, the random-filter benchmark, the holdout, and a look-ahead comparison marked `LOOK-AHEAD`. See the [regimes guide](regimes.md).
 
+**RL** dashboards (`vietquant rl run CONFIG --html`, or **RL** in the app) show the environment's observation and action spaces, the learning curve with periodic validation, mean test return per policy with confidence intervals, per-episode test returns, one test episode replayed for the agent and every baseline, the action distribution, and the paired comparison table. See the [RL guide](rl.md).
+
 Every dashboard is a single HTML file with its data embedded, so you can share one as an attachment.
 
 ## Notebooks

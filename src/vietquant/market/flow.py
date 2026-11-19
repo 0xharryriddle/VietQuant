@@ -82,12 +82,20 @@ class FlowParams:
 
 @dataclass(frozen=True, slots=True)
 class Quote:
-    """Desired passive quotes in price units; ``None`` withdraws that side."""
+    """Desired quotes in price units; ``None`` withdraws that side.
+
+    ``market_buy`` / ``market_sell`` (units, default 0) additionally send an immediate-or-cancel
+    market order at the refresh instant, after the passive quotes were updated.  It walks the
+    book, consumes real queue liquidity and shows up in the agent's fills and inventory; the
+    flow's Hawkes intensity does not react to it.
+    """
 
     bid: float | None
     ask: float | None
     bid_size: float
     ask_size: float
+    market_buy: float = 0.0
+    market_sell: float = 0.0
 
 
 class MarketMaker(Protocol):
@@ -401,6 +409,32 @@ class _Engine:
         quote = agent.quote(self.t, inventory, mid)
         self._place_quote(True, quote.bid, quote.bid_size)
         self._place_quote(False, quote.ask, quote.ask_size)
+        if quote.market_buy > 0:
+            self._take(True, quote.market_buy)
+        if quote.market_sell > 0:
+            self._take(False, quote.market_sell)
+
+    def _take(self, buy: bool, size: float) -> None:
+        """Send an IOC market order for ``size`` units and book the agent's fills."""
+        lots = int(size / self.lot_f + 1e-9)
+        if lots < 1:
+            return
+        self.agent_seq += 1
+        order_id = self.agent_seq
+        outcome = self.book.submit_ticks(order_id, buy, None, lots, TimeInForce.IOC)
+        self._settle(order_id, buy, outcome)
+        ts = self.now_ns()
+        side = Side.BUY if buy else Side.SELL
+        for fill in outcome.fills:
+            if buy:
+                self.inventory += fill.lots
+                self.cash -= fill.price * fill.lots
+            else:
+                self.inventory -= fill.lots
+                self.cash += fill.price * fill.lots
+            self.agent_fills.append(
+                AgentFill(ts, side, fill.price * self.tick, fill.lots * self.lot)
+            )
 
     def _target(self, buy: bool, price: float | None, size: float) -> tuple[int, int] | None:
         """Passive tick price and lot size for a desired quote, or ``None`` to withdraw."""

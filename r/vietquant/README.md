@@ -78,6 +78,11 @@ Also: `vq_hmm_regimes()`, `vq_regime_persistence()`, `vq_regime_performance()`,
 [R tutorial](https://github.com/0xharryriddle/VietQuant/blob/main/docs/tutorials/07-r-workflow.md)
 walks through all of them.
 
+Reinforcement learning: `vq_rl_envs()` lists the environments,
+`vq_rl_experiment(config)` trains an agent and tests it against baselines
+(`print`, `plot`, `autoplot`, `vq_dashboard()`), and `vq_rl_compare()` compares
+rule baselines on shared episode seeds. Simulation results only.
+
 Python `LabConfigError` surfaces as an R condition of class `vq_config_error`
 (`vq_data_error` for bad data, `vq_error` for other vietquant errors).
 

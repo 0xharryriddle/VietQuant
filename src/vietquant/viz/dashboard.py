@@ -27,7 +27,7 @@ __all__ = [
 ]
 
 METRIC_FORMATS = frozenset({"pct", "ratio", "num", "int", "money", "bps", "periods"})
-_KINDS = ("backtest", "orderbook", "dataset", "regime")
+_KINDS = ("backtest", "orderbook", "dataset", "regime", "rl")
 _SIDES = frozenset({"buy", "sell"})
 _SEVERITIES = ("info", "warning", "error")
 _DIRECTIONS = frozenset({"long", "short"})
@@ -638,6 +638,80 @@ def _check_regime_study(p: Mapping[str, Any]) -> None:
         _check_regime_validation(_mapping(p["validation"], "validation"))
 
 
+def _check_rl(p: Mapping[str, Any]) -> None:
+    """``kind = "rl"``: environment card, optional learning curve, out-of-sample comparison."""
+    _require(p, ("env", "agent", "evaluation", "rollout", "actions", "comparison"), "payload")
+    env = _mapping(p["env"], "env")
+    _require(env, ("id", "observation", "action", "reward"), "env")
+    if not isinstance(env["id"], str) or not isinstance(env["reward"], str):
+        raise _fail("env.id and env.reward must be strings")
+    obs = _mapping(env["observation"], "env.observation")
+    _require(obs, ("size", "names"), "env.observation")
+    if len(_strings(obs["names"], "env.observation.names")) != obs["size"]:
+        raise _fail("env.observation.names must have env.observation.size entries")
+    action = _mapping(env["action"], "env.action")
+    _require(action, ("type", "names"), "env.action")
+    if action["type"] not in ("discrete", "box"):
+        raise _fail("env.action.type must be discrete or box")
+    _strings(action["names"], "env.action.names")
+    agent = _mapping(p["agent"], "agent")
+    _require(agent, ("name", "params", "episodes_done"), "agent")
+    if not isinstance(agent["name"], str):
+        raise _fail("agent.name must be a string")
+    _mapping(agent["params"], "agent.params")
+    _nullable_number(agent["episodes_done"], "agent.episodes_done")
+
+    ev = _mapping(p["evaluation"], "evaluation")
+    _require(ev, ("policies", "reference", "mean", "ci_low", "ci_high", "returns"), "evaluation")
+    names = _strings(ev["policies"], "evaluation.policies")
+    count = len(names)
+    if not count or ev["reference"] not in names or "agent" not in names:
+        raise _fail("evaluation.policies must include agent and the reference policy")
+    for key in ("mean", "ci_low", "ci_high"):
+        _sized(ev[key], count, f"evaluation.{key}", nullable=False)
+    returns = _list(ev["returns"], "evaluation.returns")
+    if len(returns) != count:
+        raise _fail("evaluation.returns must have one array per policy")
+    for arr in returns:
+        _numbers(arr, "evaluation.returns")
+
+    if p.get("learning") is not None:
+        lc = _mapping(p["learning"], "learning")
+        cols = _columns(lc, ("episode", "reward", "reward_smoothed"), (), "learning")
+        if not cols["episode"]:
+            raise _fail("learning must not be empty")
+        _columns(lc, ("valid_episode", "valid_return"), ("valid_low", "valid_high"), "learning")
+    roll = _mapping(p["rollout"], "rollout")
+    _require(roll, ("series",), "rollout")
+    series = _list(roll["series"], "rollout.series")
+    if [s.get("policy") if isinstance(s, Mapping) else None for s in series] != list(names):
+        raise _fail("rollout.series must hold one entry per evaluation policy, in order")
+    for i, s in enumerate(series):
+        where = f"rollout.series[{i}]"
+        node = _mapping(s, where)
+        _require(node, ("policy", "step", "cumulative"), where)
+        n = len(_numbers(node["step"], f"{where}.step"))
+        _sized(node["cumulative"], n, f"{where}.cumulative", nullable=False)
+        for key in ("equity", "state", "action"):
+            if node.get(key) is not None:
+                _sized(node[key], n, f"{where}.{key}")
+    acts = _mapping(p["actions"], "actions")
+    _require(acts, ("labels", "policies"), "actions")
+    labels = len(_strings(acts["labels"], "actions.labels"))
+    for i, entry in enumerate(_list(acts["policies"], "actions.policies")):
+        node = _mapping(entry, f"actions.policies[{i}]")
+        _require(node, ("name", "share"), f"actions.policies[{i}]")
+        _sized(node["share"], labels, f"actions.policies[{i}].share", nullable=False)
+    rows = _table(
+        p["comparison"], "comparison",
+        {"policy": "str", "kind": "str", "episodes": "num", "mean_return": "num",
+         "ci_low": "num", "ci_high": "num", "diff_mean": "num?", "diff_pvalue": "num?",
+         "agent_diff_mean": "num?", "agent_diff_pvalue": "num?"},
+    )  # fmt: skip
+    if rows != count:
+        raise _fail("comparison must have one row per evaluation policy")
+
+
 def validate_payload(payload: Mapping[str, Any]) -> None:
     """Raises ``ValueError`` unless ``payload`` satisfies the documented viz schema."""
     data = _mapping(payload, "payload")
@@ -655,6 +729,7 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
         "orderbook": _check_orderbook,
         "dataset": _check_dataset,
         "regime": _check_regime_study,
+        "rl": _check_rl,
     }[kind](data)
 
 

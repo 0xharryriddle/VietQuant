@@ -127,6 +127,30 @@ tr <- vq_trade_analysis(bt, "atr:14", list(er = "efficiency_ratio:20"))
 head(tr[, c("entry_ts", "r_multiple", "er_entry")], 3)
 ```
 
+## Reinforcement learning
+
+`vq_rl_envs()` lists the environments. `vq_rl_compare()` runs rule baselines on
+identical episode seeds with paired bootstrap tests; `vq_rl_experiment()` trains
+an agent and tests it against such baselines. These are simulations on synthetic
+data and not evidence of tradable performance; an agent that does not beat a
+baseline is a legitimate result.
+
+```{r rl}
+vq_rl_envs()[, c("id", "observation_size", "action_type", "n_actions")]
+vq_rl_compare("vietquant/Trading-v0", list(episode_length = 40),
+              c("buy_and_hold", "flat", "random"), episodes = 6)[, 1:6]
+ex <- vq_rl_experiment(list(
+  env = list(id = "vietquant/Execution-v0", config = list(quantity = 20, horizon_s = 5)),
+  agent = list(name = "reinforce"),
+  train = list(episodes = 40, eval_every = 20, eval_episodes = 3),
+  evaluate = list(episodes = 6, n_boot = 100)
+))
+ex
+```
+
+`plot(ex)` draws the learning curve, `plot(ex, "comparison")` the test returns
+with intervals, and `vq_dashboard(ex, "rl.html")` writes the HTML report.
+
 ## An order book
 
 ```{r book}

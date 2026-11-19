@@ -13,9 +13,25 @@ inventory at a limit.  Quote sizes are capped by remaining inventory capacity, s
 quoted side has no capacity left; executing a masked action simply withdraws that side.
 
 ``reset`` consumes one warm-up decision interval without quoting, so the first observation
-already contains book dynamics.  Rewards are ``delta mark-to-mid PnL - inventory_penalty *
-(inventory / order_size)^2`` (inventory measured in order-size units to keep both terms on a
-comparable scale).
+already contains book dynamics.  The action chosen on an observation governs the interval
+after it (it is never filled against a price the agent has already seen).
+
+Reward per step is ``delta mark-to-mid PnL - dampening - inventory_penalty *
+(inventory / order_size)^2 - terminal_penalty`` where (inventory measured in order-size units
+to keep both terms on a comparable scale):
+
+* ``reward="pnl_inventory"`` (default): no dampening;
+* ``reward="pnl"``: plain PnL change, no inventory term;
+* ``reward={"type": "asymmetric", "eta": e}``: Spooner et al. (2018) asymmetrically dampened
+  PnL.  The PnL change is split into *inventory PnL* (inventory held at the start of the step
+  times the mid move) and trading PnL (the rest); gains of the first are damped by
+  ``max(0, e * inventory_pnl)`` while losses are kept, which discourages speculating on
+  price moves.  The inventory penalty still applies.
+* ``terminal_penalty`` (ticks per unit, default 0) charges the last step
+  ``terminal_penalty * tick_size * |inventory|`` as a stand-in for the cost of flattening
+  the leftover position, which the simulation itself never does.
+
+The simulator is synthetic: results say nothing about real markets.
 """
 
 from __future__ import annotations
@@ -23,14 +39,17 @@ from __future__ import annotations
 import math
 import statistics
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any, ClassVar
 
 from vietquant.core.domain import Instrument
 from vietquant.market.book import BookSnapshot, Trade
 from vietquant.market.flow import AgentState, FlowParams, Quote, iter_market
 from vietquant.market.micro import order_flow_imbalance
+from vietquant.rl.core import Env
+from vietquant.rl.spaces import Box, Discrete
 
 OBSERVATION_BOUNDS = (
     (-1.0, 1.0),
@@ -52,6 +71,23 @@ OBSERVATION_NAMES = (
 )
 _RETURN_WINDOW = 5
 _SEED_STRIDE = 1_000_003
+_REWARDS = ("pnl_inventory", "pnl", "asymmetric")
+_CONFIG_KEYS = frozenset(
+    {
+        "instrument",
+        "flow",
+        "episode_s",
+        "decision_ms",
+        "depth",
+        "order_size",
+        "max_inventory",
+        "inventory_penalty",
+        "max_offset_ticks",
+        "seed",
+        "reward",
+        "terminal_penalty",
+    }
+)
 
 ActionTable = tuple[tuple[int | None, int | None], ...]
 
@@ -63,6 +99,80 @@ def _build_action_table(max_offset: int) -> ActionTable:
     table += [(bid, None) for bid in offsets]
     table += [(None, ask) for ask in offsets]
     return tuple(table)
+
+
+def _action_name(bid: int | None, ask: int | None) -> str:
+    if bid is None and ask is None:
+        return "none"
+    if ask is None:
+        return f"bid-{bid}"
+    if bid is None:
+        return f"ask+{ask}"
+    return f"bid-{bid}/ask+{ask}"
+
+
+# ---- config parsing shared with the execution environment -------------------------------
+
+
+def check_keys(config: Mapping[str, Any], allowed: frozenset[str]) -> None:
+    """Reject non-mapping configs and unknown keys with a ``ValueError`` naming them."""
+    if not isinstance(config, Mapping):
+        raise ValueError("config must be a mapping")
+    unknown = sorted(set(config) - allowed)
+    if unknown:
+        raise ValueError(f"unknown config keys {unknown}; allowed: {sorted(allowed)}")
+
+
+def config_number(
+    config: Mapping[str, Any],
+    key: str,
+    default: float,
+    low: float,
+    high: float,
+    *,
+    integer: bool = False,
+) -> Any:
+    """``config[key]`` (or ``default``) as an int/float in ``[low, high]``."""
+    value = config.get(key, default)
+    kind = "an integer" if integer else "a number"
+    if isinstance(value, bool) or not isinstance(value, int if integer else (int, float)):
+        raise ValueError(f"{key} must be {kind}")
+    if not math.isfinite(value) or not low <= value <= high:
+        raise ValueError(f"{key} must be {kind} in [{low}, {high}]")
+    return value if integer else float(value)
+
+
+def book_config(config: Mapping[str, Any]) -> tuple[Instrument, FlowParams]:
+    """Instrument and flow parameters from ``config["instrument"]`` / ``config["flow"]``.
+
+    Parsed by the lab's order-book config parser, so the accepted fields (and the error
+    messages) match ``vietquant.lab.book_spec``.  Instrument fields default to the lab's
+    synthetic ``SIM-PERP`` perpetual.
+    """
+    from vietquant.lab import book_spec
+
+    instrument = config.get("instrument", {})
+    if isinstance(instrument, Mapping):
+        instrument = {"symbol": "SIM-PERP", "asset_class": "perpetual", **instrument}
+    spec = book_spec({"instrument": instrument, "flow": config.get("flow", {})})
+    return spec.instrument, spec.params
+
+
+def _parse_reward(reward: object) -> tuple[str, float]:
+    if isinstance(reward, str):
+        if reward not in ("pnl_inventory", "pnl"):
+            raise ValueError(
+                "reward must be 'pnl_inventory', 'pnl' or {'type': 'asymmetric', 'eta': x}"
+            )
+        return reward, 0.0
+    if isinstance(reward, Mapping) and reward.get("type") == "asymmetric":
+        if set(reward) != {"type", "eta"}:
+            raise ValueError("reward asymmetric needs exactly the keys 'type' and 'eta'")
+        eta = reward["eta"]
+        if isinstance(eta, bool) or not isinstance(eta, (int, float)) or not 0 <= eta <= 1:
+            raise ValueError("reward.eta must be a number in [0, 1]")
+        return "asymmetric", float(eta)
+    raise ValueError("reward must be 'pnl_inventory', 'pnl' or {'type': 'asymmetric', 'eta': x}")
 
 
 @dataclass(slots=True)
@@ -92,8 +202,10 @@ class _ActionMaker:
 Frame = tuple[BookSnapshot, tuple[Trade, ...], AgentState | None]
 
 
-class MarketMakingEnv:
+class MarketMakingEnv(Env):
     """Discrete-action market-making episode; deterministic given the seed."""
+
+    id: ClassVar[str] = "vietquant/MarketMaking-v0"
 
     def __init__(
         self,
@@ -108,6 +220,8 @@ class MarketMakingEnv:
         inventory_penalty: float = 0.01,
         max_offset_ticks: int = 5,
         seed: int = 0,
+        reward: str | Mapping[str, Any] = "pnl_inventory",
+        terminal_penalty: float = 0.0,
     ) -> None:
         if decision_ms < 1:
             raise ValueError("decision_ms must be at least 1")
@@ -121,6 +235,10 @@ class MarketMakingEnv:
             raise ValueError("inventory_penalty must be nonnegative")
         if max_offset_ticks < 1:
             raise ValueError("max_offset_ticks must be at least 1")
+        if not 0 <= terminal_penalty < math.inf:
+            raise ValueError("terminal_penalty must be finite and nonnegative")
+        self.reward_type, self.eta = _parse_reward(reward)
+        self.terminal_penalty = float(terminal_penalty)
         self.instrument = instrument
         self.params = params
         self.depth = depth
@@ -132,6 +250,12 @@ class MarketMakingEnv:
         self.action_table = _build_action_table(max_offset_ticks)
         self.action_count = len(self.action_table)
         self.observation_names = OBSERVATION_NAMES
+        self.observation_space = Box(
+            tuple(low for low, _ in OBSERVATION_BOUNDS),
+            tuple(high for _, high in OBSERVATION_BOUNDS),
+        )
+        self.action_space = Discrete(self.action_count)
+        self.action_names = tuple(_action_name(bid, ask) for bid, ask in self.action_table)
         self._tick = float(instrument.tick_size)
         self._lot = float(instrument.lot_size)
         self._base_seed = seed
@@ -150,9 +274,41 @@ class MarketMakingEnv:
         self._mids: deque[float] = deque(maxlen=_RETURN_WINDOW + 1)
         self.episode_seed = seed
 
+    @classmethod
+    def from_config(cls, config: Mapping[str, Any]) -> MarketMakingEnv:
+        """Build from a JSON-ready mapping; every key is optional.
+
+        ``instrument`` / ``flow``: as in the lab's order-book config (default: synthetic
+        ``SIM-PERP`` and ``FlowParams()``).  ``episode_s`` (60), ``decision_ms`` (500),
+        ``depth`` (10), ``order_size`` (5), ``max_inventory`` (50), ``inventory_penalty``
+        (0.01), ``max_offset_ticks`` (5), ``seed`` (0), ``reward`` (``"pnl_inventory"``,
+        ``"pnl"`` or ``{"type": "asymmetric", "eta": e}``) and ``terminal_penalty`` (0, ticks
+        per unit of leftover inventory charged on the last step).
+        """
+        check_keys(config, _CONFIG_KEYS)
+        instrument, params = book_config(config)
+        return cls(
+            instrument,
+            params,
+            episode_s=config_number(config, "episode_s", 60.0, 0.001, 86_400.0),
+            decision_ms=config_number(config, "decision_ms", 500, 1, 3_600_000, integer=True),
+            depth=config_number(config, "depth", 10, 5, 200, integer=True),
+            order_size=config_number(config, "order_size", 5.0, 1e-12, 1e12),
+            max_inventory=config_number(config, "max_inventory", 50.0, 1e-12, 1e12),
+            inventory_penalty=config_number(config, "inventory_penalty", 0.01, 0.0, 1e12),
+            max_offset_ticks=config_number(config, "max_offset_ticks", 5, 1, 100, integer=True),
+            seed=config_number(config, "seed", 0, 0, 2**32 - 1, integer=True),
+            reward=config.get("reward", "pnl_inventory"),
+            terminal_penalty=config_number(config, "terminal_penalty", 0.0, 0.0, 1e12),
+        )
+
     # ---- API ---------------------------------------------------------------------------
 
-    def reset(self, seed: int | None = None) -> tuple[tuple[float, ...], dict[str, float | int]]:
+    def reset(
+        self, seed: int | None = None, options: Mapping[str, Any] | None = None
+    ) -> tuple[tuple[float, ...], dict[str, Any]]:
+        if options:
+            raise ValueError("reset options are not supported")
         if seed is not None:
             self._base_seed, self._episode = seed, 0
         self.episode_seed = self._base_seed * _SEED_STRIDE + self._episode
@@ -175,9 +331,7 @@ class MarketMakingEnv:
         self._snapshot, self._state = snapshot, state
         return self._observe(None), {"episode_seed": self.episode_seed}
 
-    def step(
-        self, action: int
-    ) -> tuple[tuple[float, ...], float, bool, bool, dict[str, float | int]]:
+    def step(self, action: int) -> tuple[tuple[float, ...], float, bool, bool, dict[str, Any]]:
         if self._frames is None or self._snapshot is None or self._state is None:
             raise ValueError("call reset() before step()")
         if self._step >= self.n_steps:
@@ -195,10 +349,21 @@ class MarketMakingEnv:
 
         pnl_change = float(state.pnl - before.pnl)
         inventory = float(state.inventory)
-        penalty = self.inventory_penalty * (inventory / self.order_size) ** 2
-        info: dict[str, float | int] = {
+        terminated = self._step == self.n_steps
+        inventory_pnl = float(before.inventory) * (_mid(snapshot) - _mid(previous))
+        dampening = max(0.0, self.eta * inventory_pnl) if self.reward_type == "asymmetric" else 0.0
+        penalty = (
+            0.0
+            if self.reward_type == "pnl"
+            else self.inventory_penalty * (inventory / self.order_size) ** 2
+        )
+        terminal = self.terminal_penalty * self._tick * abs(inventory) if terminated else 0.0
+        info: dict[str, Any] = {
             "pnl_change": pnl_change,
+            "inventory_pnl": inventory_pnl,
+            "dampening": dampening,
             "inventory_penalty": penalty,
+            "terminal_penalty": terminal,
             "pnl": float(state.pnl),
             "inventory": inventory,
             "fills": len(state.fills),
@@ -206,8 +371,8 @@ class MarketMakingEnv:
             "step": self._step,
             "episode_seed": self.episode_seed,
         }
-        terminated = self._step == self.n_steps
-        return self._observe(previous), pnl_change - penalty, terminated, False, info
+        reward = pnl_change - dampening - penalty - terminal
+        return self._observe(previous), reward, terminated, False, info
 
     def action_mask(self) -> tuple[bool, ...]:
         """``True`` where every quoted side still has at least one lot of inventory room."""
@@ -241,6 +406,11 @@ class MarketMakingEnv:
             remaining,
         )
         return values
+
+
+def _mid(snapshot: BookSnapshot) -> float:
+    assert snapshot.best_bid is not None and snapshot.best_ask is not None
+    return (float(snapshot.best_bid) + float(snapshot.best_ask)) / 2
 
 
 def run_policy(

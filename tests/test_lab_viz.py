@@ -787,3 +787,84 @@ def test_regime_payload_requires_known_kind_fields() -> None:
         dashboard.validate_payload({"kind": "regimes", "title": "x", "metrics": []})
     with pytest.raises(ValueError, match="missing key 'price'"):
         dashboard.validate_payload({"kind": "regime", "title": "x", "metrics": []})
+
+
+# --------------------------------------------------------------------------- rl payload
+
+_RL_CONFIG: dict[str, Any] = {
+    "seed": 1,
+    "env": {"id": "vietquant/Execution-v0", "config": {"horizon_s": 5, "quantity": 20}},
+    "agent": {"name": "reinforce", "params": {"bounds": "observed"}},
+    "train": {"episodes": 6, "eval_every": 3, "eval_episodes": 2},
+    "evaluate": {"episodes": 4, "n_boot": 100},
+}
+
+
+@pytest.fixture(scope="module")
+def rl_payload() -> dict[str, Any]:
+    from vietquant.rl.experiment import run_rl_experiment
+
+    return run_rl_experiment(copy.deepcopy(_RL_CONFIG)).payload
+
+
+def test_rl_payload_validates_and_renders(rl_payload: dict[str, Any]) -> None:
+    dashboard.validate_payload(rl_payload)
+    html = dashboard.render_dashboard(rl_payload)
+    assert '"kind":"rl"' in html and "buildRl" in html and "XYChart" in html
+    assert rl_payload["evaluation"]["policies"][0] == "agent"
+    assert rl_payload["rollout"]["series"][0]["action"] is not None
+    assert "https://" not in html.replace("https://www.w3.org", "")  # offline: no external URL
+
+
+def test_rl_payload_learning_curve_is_optional(rl_payload: dict[str, Any]) -> None:
+    base = copy.deepcopy(rl_payload)
+    del base["learning"]
+    dashboard.validate_payload(base)
+    for key in ("evaluation", "env", "agent", "rollout", "actions", "comparison"):
+        broken = copy.deepcopy(base)
+        del broken[key]
+        with pytest.raises(ValueError, match="invalid dashboard payload"):
+            dashboard.validate_payload(broken)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("env.id", 3),
+        ("env.reward", None),
+        ("env.observation.size", 99),
+        ("env.observation.names", "x"),
+        ("env.action.type", "mixed"),
+        ("env.action.names", [1]),
+        ("agent.name", None),
+        ("agent.params", [1]),
+        ("evaluation.policies", []),
+        ("evaluation.policies", ["agent", "twap"]),
+        ("evaluation.reference", "nope"),
+        ("evaluation.mean", [1.0]),
+        ("evaluation.ci_low", ["a"] * 5),
+        ("evaluation.returns", [[1.0]]),
+        ("evaluation.returns.0", ["x"]),
+        ("learning.episode", []),
+        ("learning.reward", [1.0]),
+        ("learning.valid_return", [1.0, 2.0, 3.0]),
+        ("rollout.series", []),
+        ("rollout.series.0.policy", "other"),
+        ("rollout.series.0.cumulative", [1.0]),
+        ("rollout.series.0.state", [1.0]),
+        ("rollout.series.1.step", ["a"]),
+        ("actions.labels", ["a"]),
+        ("actions.policies.0.share", [1.0]),
+        ("comparison.policy", ["agent"]),
+        ("comparison.mean_return", ["x"] * 5),
+        ("comparison.diff_pvalue", [1.0]),
+    ],
+)
+def test_rl_payload_rejects_malformed(rl_payload: dict[str, Any], path: str, value: Any) -> None:
+    with pytest.raises(ValueError, match="invalid dashboard payload"):
+        dashboard.validate_payload(_regime_mutated(rl_payload, path, value))
+
+
+def test_rl_payload_requires_known_kind_fields() -> None:
+    with pytest.raises(ValueError, match="missing key 'env'"):
+        dashboard.validate_payload({"kind": "rl", "title": "x", "metrics": []})

@@ -33,12 +33,13 @@ Backtest multi-asset strategies, simulate limit order books, audit data, researc
 | **Analytics** | Sharpe, Sortino, Calmar, drawdowns, VaR/CVaR, benchmark beta and alpha, trade statistics, factor ICs, and parameter sweeps with a deflated Sharpe ratio. |
 | **Market regimes** | Trend/range × quiet/volatile classification with hysteresis, a causal Gaussian HMM, GARCH, ADX, efficiency ratio, Hurst and variance-ratio tests, persistence and indicator lag. |
 | **Trade-level research** | R-multiples, MAE/MFE, binned bootstrap confidence intervals with false-discovery control, 2-D heatmaps, and filter validation (walk-forward, random-filter benchmark, one-shot holdout). |
+| **Reinforcement learning** | Four environments on the kit's own simulators: single-asset trading, portfolio allocation, optimal execution and market making. Causal observations, next-bar or in-book fills, explicit costs, seeded episodes, wrappers, reference agents, rule baselines, paired out-of-sample evaluation, and Gymnasium adapters. |
 | **Microstructure** | L3 price-time-priority order book, Hawkes order-flow simulator, Avellaneda–Stoikov market maker, microprice, order-flow imbalance and Kyle's λ. |
 | **Data engineering** | CSV, Parquet and DuckDB SQL sources, resampling, a data-quality audit usable as a pipeline gate, and tidy result tables for pandas, polars and Arrow. |
 | **Features and factors** | 30+ leakage-safe indicators, feature panels labelled with forward returns, factor IC and quantile reports, and time-ordered splits with an embargo. |
-| **Visualization** | Self-contained HTML dashboards for backtests, order books, datasets and regime studies; printable tearsheets; static SVG charts; inline display in Jupyter, VS Code and Colab. |
+| **Visualization** | Self-contained HTML dashboards for backtests, order books, datasets, regime studies and RL experiments; printable tearsheets; static SVG charts; inline display in Jupyter, VS Code and Colab. |
 | **Interfaces** | A keyboard-first local web app, the `vietquant` CLI, a lazily loaded Python API, and an R package that returns tibbles and supports `autoplot`. |
-| **Research tooling** | Point-in-time (revision-aware) datasets, purged walk-forward folds, content-addressed snapshot stores, and a Gymnasium market-making environment. |
+| **Research tooling** | Point-in-time (revision-aware) datasets, purged walk-forward folds, and content-addressed snapshot stores. |
 | **Extensibility** | Strategies, data sources, cost and slippage models, and market makers ship as ordinary plugin packages. |
 
 ## Installation
@@ -65,6 +66,7 @@ Every dashboard below comes from one command on the bundled synthetic examples:
 vietquant lab backtest examples/lab/backtest_momentum.json --html momentum.html  # backtest, sweep and factor report
 vietquant lab book examples/lab/orderbook.json --html book.html                  # order book and market maker
 vietquant regime study examples/lab/regime_study.json --html regimes.html        # market regimes and validation
+vietquant rl run examples/lab/rl_execution.json --html rl.html                   # train and evaluate an RL agent
 vietquant data inspect examples/data/bars_dirty.csv --html quality.html          # data-quality audit
 vietquant app --open                                                             # all of the above, interactively
 ```
@@ -110,8 +112,9 @@ Step-by-step walkthroughs; each one runs end to end on synthetic data.
 | 5 | [Market regimes](docs/tutorials/05-market-regimes.md) | Detect regimes, gate a strategy, analyse trades, and validate the filter honestly. |
 | 6 | [Order books and market making](docs/tutorials/06-order-books-and-market-making.md) | Simulate Hawkes order flow, run a market maker, and stream a live book. |
 | 7 | [The R workflow](docs/tutorials/07-r-workflow.md) | Do the same research from R with tibbles, `autoplot` and dashboards. |
+| 8 | [Reinforcement learning](docs/tutorials/08-reinforcement-learning.md) | Drive the environments, train an agent, and compare it with baselines out of sample. |
 
-Runnable notebooks live in [`examples/notebooks`](examples/notebooks): data to backtest, feature research, and market regimes.
+Runnable notebooks live in [`examples/notebooks`](examples/notebooks): data to backtest, feature research, market regimes, and reinforcement learning.
 
 ## Visual tour
 
@@ -179,6 +182,22 @@ All panels below are exported from the dashboards produced by the [quick-start](
 |---|---|
 | ![Volume profile](docs/assets/gallery/book-volume-profile.webp) | ![Maker P&L decomposition](docs/assets/gallery/book-maker-pnl.webp) |
 
+### Reinforcement learning
+
+![RL experiment dashboard](docs/assets/viz-rl.webp)
+
+| Mean test return against baselines | Per-episode test returns |
+|---|---|
+| ![Mean test return with confidence intervals](docs/assets/gallery/rl-test-returns.webp) | ![Per-episode test returns](docs/assets/gallery/rl-episode-returns.webp) |
+
+![Execution episode: agent against TWAP, aggressive and passive baselines](docs/assets/gallery/rl-execution-rollout.webp)
+
+![Action distribution of the agent against a baseline](docs/assets/gallery/rl-action-distribution.webp)
+
+![Portfolio episode: agent against equal weight and inverse volatility](docs/assets/gallery/rl-portfolio-rollout.webp)
+
+![Market-making episode: agent against Avellaneda–Stoikov and fixed-spread quoting](docs/assets/gallery/rl-market-making-rollout.webp)
+
 ### Data quality
 
 ![Data-quality dashboard](docs/assets/viz-dataset.webp)
@@ -192,6 +211,7 @@ All panels below are exported from the dashboards produced by the [quick-start](
 | [Data engineering](docs/data.md) | Tables, file and SQL sources, resampling, quality audits, result exports |
 | [Features and factors](docs/features.md) | Feature panels, the leakage contract, factor reports |
 | [Market regimes](docs/regimes.md) | Regime detection, persistence, regime filters and their validation |
+| [Reinforcement learning](docs/rl.md) | Environments, wrappers, agents, honest evaluation, Gymnasium |
 | [Visualization](docs/visualization.md) | Dashboards, tearsheets, SVG charts, notebooks |
 | [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [R](docs/r.md) | Library usage, every command, the R package |
 | [Plugins](docs/plugins.md) | Extending VietQuant with packages |

@@ -13,6 +13,7 @@ Step-by-step lessons that run end to end on synthetic data.
 5. [Market regimes](tutorials/05-market-regimes.md): detect regimes, gate a strategy, and validate the filter.
 6. [Order books and market making](tutorials/06-order-books-and-market-making.md): Hawkes order flow, a market maker and a live book.
 7. [The R workflow](tutorials/07-r-workflow.md): the same research from R.
+8. [Reinforcement learning](tutorials/08-reinforcement-learning.md): drive the environments, train an agent, evaluate it against baselines.
 
 ## Guides
 
@@ -22,6 +23,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
 | [Features and factors](features.md) | Leakage-safe feature panels, factor reports and time-ordered splits. |
 | [Market regimes](regimes.md) | Regime detection, persistence, regime filters and their validation. |
+| [Reinforcement learning](rl.md) | Trading, portfolio, execution and market-making environments, wrappers, agents, evaluation and Gymnasium. |
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |
 | [Plugins](plugins.md) | Shipping strategies, data sources, cost and slippage models, and market makers as packages. |
 | [Methodology](methodology.md) | What the simulators model, the biases to avoid, and how to report results. |

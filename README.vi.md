@@ -33,12 +33,13 @@ Backtest chiến lược nhiều tài sản, mô phỏng sổ lệnh giới hạ
 | **Phân tích hiệu quả** | Sharpe, Sortino, Calmar, drawdown, VaR/CVaR, beta và alpha so với benchmark, thống kê giao dịch, IC của factor, và quét tham số kèm deflated Sharpe ratio. |
 | **Market regime** | Phân loại xu hướng/đi ngang × êm/biến động mạnh có hysteresis, Gaussian HMM nhân quả, GARCH, ADX, efficiency ratio, kiểm định Hurst và variance ratio, độ bền của regime và độ trễ của chỉ báo. |
 | **Phân tích theo từng lệnh** | R-multiple, MAE/MFE, khoảng tin cậy bootstrap theo nhóm có kiểm soát false discovery, heatmap 2D, và kiểm định bộ lọc (walk-forward, so với bộ lọc ngẫu nhiên, holdout dùng một lần). |
+| **Reinforcement learning** | Bốn môi trường chạy trên chính các bộ mô phỏng của kit: giao dịch một tài sản, phân bổ danh mục, thực thi lệnh tối ưu và market making. Quan sát nhân quả, khớp ở bar kế tiếp hoặc ngay trong sổ lệnh, chi phí tường minh, episode có seed, wrapper, agent tham chiếu, baseline theo luật, đánh giá ngoài mẫu theo cặp, và adapter Gymnasium. |
 | **Vi cấu trúc thị trường** | Order book L3 khớp theo giá rồi thời gian, mô phỏng dòng lệnh Hawkes, market maker Avellaneda–Stoikov, microprice, order-flow imbalance và Kyle's λ. |
 | **Data engineering** | Nguồn CSV, Parquet và DuckDB SQL, resample, kiểm tra chất lượng dữ liệu dùng được làm cổng trong pipeline, và bảng kết quả dạng tidy cho pandas, polars và Arrow. |
 | **Feature và factor** | Hơn 30 chỉ báo không bị look-ahead, feature panel có nhãn lợi suất tương lai, báo cáo IC và lợi suất theo quantile, chia train/test theo thời gian có embargo. |
-| **Trực quan hóa** | Dashboard HTML độc lập cho backtest, order book, tập dữ liệu và nghiên cứu regime; tearsheet để in; biểu đồ SVG tĩnh; hiển thị trực tiếp trong Jupyter, VS Code và Colab. |
+| **Trực quan hóa** | Dashboard HTML độc lập cho backtest, order book, tập dữ liệu, nghiên cứu regime và thí nghiệm RL; tearsheet để in; biểu đồ SVG tĩnh; hiển thị trực tiếp trong Jupyter, VS Code và Colab. |
 | **Giao diện** | App web cục bộ ưu tiên bàn phím, CLI `vietquant`, API Python nạp lười (lazy), và package R trả về tibble, hỗ trợ `autoplot`. |
-| **Công cụ nghiên cứu** | Dữ liệu point-in-time theo revision, purged walk-forward, snapshot store định danh theo nội dung, môi trường Gymnasium cho market making. |
+| **Công cụ nghiên cứu** | Dữ liệu point-in-time theo revision, purged walk-forward, và snapshot store định danh theo nội dung. |
 | **Mở rộng** | Chiến lược, nguồn dữ liệu, mô hình phí/slippage và market maker phát hành được dưới dạng gói plugin thông thường. |
 
 ## Cài đặt
@@ -65,6 +66,7 @@ Mỗi dashboard bên dưới đến từ một lệnh trên các ví dụ dữ l
 vietquant lab backtest examples/lab/backtest_momentum.json --html momentum.html  # backtest, quét tham số, báo cáo factor
 vietquant lab book examples/lab/orderbook.json --html book.html                  # order book và market maker
 vietquant regime study examples/lab/regime_study.json --html regimes.html        # market regime và kiểm định
+vietquant rl run examples/lab/rl_execution.json --html rl.html                   # huấn luyện và đánh giá một agent RL
 vietquant data inspect examples/data/bars_dirty.csv --html quality.html          # kiểm tra chất lượng dữ liệu
 vietquant app --open                                                             # tất cả những thứ trên, tương tác trực tiếp
 ```
@@ -110,8 +112,9 @@ Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên d
 | 5 | [Market regimes](docs/tutorials/05-market-regimes.md) | Nhận diện regime, lọc chiến lược theo regime, phân tích lệnh và kiểm định bộ lọc. |
 | 6 | [Order books and market making](docs/tutorials/06-order-books-and-market-making.md) | Mô phỏng dòng lệnh Hawkes, chạy market maker, stream order book trực tiếp. |
 | 7 | [The R workflow](docs/tutorials/07-r-workflow.md) | Làm cùng các nghiên cứu đó từ R với tibble, `autoplot` và dashboard. |
+| 8 | [Reinforcement learning](docs/tutorials/08-reinforcement-learning.md) | Điều khiển môi trường, huấn luyện agent, và so với baseline trên dữ liệu ngoài mẫu. |
 
-Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, và market regime.
+Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, market regime, và reinforcement learning.
 
 ## Hình ảnh trực quan
 
@@ -179,6 +182,22 @@ Các panel dưới đây được xuất từ dashboard do các lệnh ở phầ
 |---|---|
 | ![Volume profile](docs/assets/gallery/book-volume-profile.webp) | ![Phân rã P&L](docs/assets/gallery/book-maker-pnl.webp) |
 
+### Reinforcement learning
+
+![Dashboard thí nghiệm RL](docs/assets/viz-rl.webp)
+
+| Lợi suất test trung bình so với baseline | Lợi suất test theo từng episode |
+|---|---|
+| ![Lợi suất test trung bình kèm khoảng tin cậy](docs/assets/gallery/rl-test-returns.webp) | ![Lợi suất test theo từng episode](docs/assets/gallery/rl-episode-returns.webp) |
+
+![Episode thực thi lệnh: agent so với TWAP, aggressive và passive](docs/assets/gallery/rl-execution-rollout.webp)
+
+![Phân phối hành động của agent so với một baseline](docs/assets/gallery/rl-action-distribution.webp)
+
+![Episode danh mục: agent so với equal weight và inverse volatility](docs/assets/gallery/rl-portfolio-rollout.webp)
+
+![Episode market making: agent so với Avellaneda–Stoikov và fixed spread](docs/assets/gallery/rl-market-making-rollout.webp)
+
 ### Chất lượng dữ liệu
 
 ![Dashboard chất lượng dữ liệu](docs/assets/viz-dataset.webp)
@@ -194,6 +213,7 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 | [Data engineering](docs/data.md) | Bảng, nguồn file và SQL, resample, kiểm tra chất lượng, xuất kết quả |
 | [Features and factors](docs/features.md) | Feature panel, cam kết chống rò rỉ dữ liệu, báo cáo factor |
 | [Market regimes](docs/regimes.md) | Nhận diện regime, độ bền, bộ lọc regime và cách kiểm định |
+| [Reinforcement learning](docs/rl.md) | Môi trường, wrapper, agent, đánh giá trung thực, Gymnasium |
 | [Visualization](docs/visualization.md) | Dashboard, tearsheet, biểu đồ SVG, notebook |
 | [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [R](docs/r.md) | Dùng thư viện, mọi lệnh CLI, package R |
 | [Plugins](docs/plugins.md) | Mở rộng VietQuant bằng gói plugin |

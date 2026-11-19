@@ -32,10 +32,17 @@ All notable changes to this project are documented here. The format follows [Kee
   - A `regime` block in backtest configs that filters or sizes positions using closed-bar regimes (`RegimeGatedStrategy`).
   - `vietquant regime study|classify`, a regime dashboard, a **Regimes** page in the app, `examples/notebooks/03_market_regimes.ipynb`, and R wrappers (`vq_regimes`, `vq_hmm_regimes`, `vq_regime_study`, …).
 - Trade-level analysis (`trade_analysis`, R-multiples, MAE/MFE, binned bootstrap CIs, heatmaps, data-snooping demo) and regime-filter validation (threshold plateaus, anchored walk-forward, random-filter benchmark, one-shot `Holdout`).
+- Reinforcement learning (`vietquant.rl`, [guide](docs/rl.md)):
+  - A dependency-free environment contract (`Env`, `Discrete`, `Box`, `check_env`) and a registry (`make`, `list_envs`, `register`).
+  - Environments `vietquant/Trading-v0`, `vietquant/Portfolio-v0`, `vietquant/Execution-v0` and `vietquant/MarketMaking-v0`, with causal observations, explicit costs and seeded episodes.
+  - Wrappers, reference agents (tabular Q-learning, SARSA, linear Q, REINFORCE, cross-entropy method), rule baselines, and paired out-of-sample evaluation.
+  - `run_rl_experiment`, `vietquant rl envs|check|run|evaluate`, an RL dashboard, an **RL** page in the app, `examples/lab/rl_*.json`, `examples/notebooks/04_reinforcement_learning.ipynb`, and R wrappers (`vq_rl_experiment`, …).
+  - Gymnasium adapters for every environment (`GymnasiumEnv`, `to_gymnasium`, `make_vec`; `[rl]` extra).
+  - Market-making reward variants (`pnl`, asymmetric dampening, terminal penalty), and marketable agent orders in the order-flow simulator (`Quote.market_buy`, `Quote.market_sell`).
 - The R package `r/vietquant` (via reticulate) and example notebooks in `examples/notebooks`.
 - The Lab: an event-driven multi-asset bar backtester, cost and slippage models, built-in strategies, parameter sweeps with deflated Sharpe ratios, performance and factor analytics, an L3 order book, a Hawkes order-flow simulator with an Avellaneda–Stoikov maker, a market-making RL environment, self-contained HTML dashboards and a live order-book server.
 - Point-in-time research tooling: revision-aware observations, decision-time datasets, purged walk-forward folds, content-addressed snapshot stores, stream journals, quote-tape simulators and local JSON tools.
-- Project documentation and open-source files: license, contributing guide, code of conduct, security policy, citation metadata (`CITATION.cff`), seven step-by-step tutorials in `docs/tutorials`, and a visual tour of every dashboard in the README.
+- Project documentation and open-source files: license, contributing guide, code of conduct, security policy, citation metadata (`CITATION.cff`), eight step-by-step tutorials in `docs/tutorials`, and a visual tour of every dashboard in the README.
 
 ### Changed
 

@@ -93,7 +93,7 @@ result = vq.run_backtest(data, instruments, MeanReversion(), config)
 - `vq.OrderBook`: price-time-priority L3 book with limit, market, IOC, FOK and post-only orders, tick and lot validation, and snapshots.
 - `vq.FlowParams`, `vq.simulate_market`, `vq.iter_market`: Hawkes order-flow simulator with an optional `vq.MarketMaker`.
 - `vietquant.market.micro`: microprice, spreads, order-flow imbalance, depth imbalance, Kyle's λ, realized volatility, VWAP and impact curves.
-- `vietquant.rl.market_making.MarketMakingEnv`: Gymnasium environment for market making. Requires the `[rl]` extra.
+- `vietquant.rl`: execution and market-making environments on this simulator (see below).
 
 ## Statistics, regimes and trade analysis
 
@@ -104,6 +104,18 @@ result = vq.run_backtest(data, instruments, MeanReversion(), config)
 - `vq.run_regime_study(config)`: the whole workflow from one config, as a `RegimeStudy` with `summary`, `tables` and a dashboard `payload`.
 
 See the [market regimes guide](regimes.md) and [tutorial 5](tutorials/05-market-regimes.md).
+
+## Reinforcement learning
+
+- `vietquant.rl.make(id, config)`, `list_envs()`, `check_env(env)`, `register(id, cls)`: the environment registry and contract.
+- `TradingEnv`, `PortfolioEnv`, `ExecutionEnv`, `MarketMakingEnv`: the built-in environments, with plain-Python `reset` and `step`.
+- `TimeLimit`, `FrameStack`, `NormalizeObservation`, `ScaleReward`, `ClipAction`, `DiscretizeAction`, `RecordEpisode`: wrappers.
+- `make_agent(name, env, **params)`: reference agents (`q_learning`, `sarsa`, `linear_q`, `reinforce`, `cem`, `random`).
+- `rollout`, `evaluate_policy`, `compare_policies`, `learning_curve`: evaluation on identical episodes.
+- `vq.run_rl_experiment(config)`: train, evaluate out of sample and build the dashboard, as an `RLExperiment`.
+- `vietquant.rl.gym`: `GymnasiumEnv`, `to_gymnasium`, `make_vec` and `register_envs` (`[rl]` extra).
+
+See the [reinforcement learning guide](rl.md) and [tutorial 8](tutorials/08-reinforcement-learning.md).
 
 ## Research on point-in-time data
 

@@ -22,6 +22,10 @@ Every command prints JSON to stdout and errors to stderr. It exits with `0` on s
 | `vietquant lab mm-eval [--episodes N] [--seed N] [--episode-s S]` | Score baseline market-making policies. |
 | `vietquant regime study CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Run the full regime workflow from one config ([guide](regimes.md)); write a dashboard, print the summary, or export every table. |
 | `vietquant regime classify FILE --symbol S [--spec JSON] [--out F]` | Classify the regimes of one symbol in a CSV or Parquet bars file and write the labels as CSV. |
+| `vietquant rl envs [--json]` | List the RL environments with their observation and action spaces ([guide](rl.md)). |
+| `vietquant rl check ENV_ID [--config F]` | Assert the environment contract and report steps per second. |
+| `vietquant rl run CONFIG [--html F] [--json] [--export DIR --format csv\|parquet] [--save-agent F]` | Train an agent and evaluate it out of sample against baselines. |
+| `vietquant rl evaluate CONFIG --agent F [--json]` | Evaluate a saved agent without training. |
 
 ## Point-in-time research
 

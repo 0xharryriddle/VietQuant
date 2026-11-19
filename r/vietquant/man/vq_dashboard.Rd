@@ -7,8 +7,8 @@
 vq_dashboard(x, file = NULL, open = interactive(), title = NULL)
 }
 \arguments{
-\item{x}{A \code{vq_backtest}, a \code{vq_regime_study}, a \code{vq_book}, a \code{vq_quality},
-or a bars data frame (inspected first).}
+\item{x}{A \code{vq_backtest}, a \code{vq_regime_study}, a \code{vq_rl_experiment}, a
+\code{vq_book}, a \code{vq_quality}, or a bars data frame (inspected first).}
 
 \item{file}{Output path. \code{NULL} writes a temporary file.}
 

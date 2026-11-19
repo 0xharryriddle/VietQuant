@@ -6,6 +6,7 @@ import http.client
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -516,3 +517,186 @@ def test_regime_study_failure_hides_details(server, monkeypatch):
     monkeypatch.setattr(server_module, "run_regime_study", boom)
     status, _, raw = post(server, "/api/regime-study", {**SMALL_STUDY, "title": "boom"})
     assert status == 500 and b"secret" not in raw and b"Traceback" not in raw
+
+
+SMALL_RL = {
+    "title": "tiny rl",
+    "seed": 1,
+    "env": {
+        "id": "vietquant/Trading-v0",
+        "config": {
+            "data": {"synthetic": {"symbols": ["SYN"], "periods": 400, "seed": 3}},
+            "features": ["returns:1", "rsi:14"],
+            "episode_length": 20,
+            "random_start": True,
+        },
+    },
+    "split": {"train_end": "2019-10-01T00:00:00Z"},
+    "agent": {"name": "q_learning", "params": {"bins": 3}},
+    "train": {"episodes": 20, "eval_every": 10, "eval_episodes": 2},
+    "evaluate": {"episodes": 6, "n_boot": 100},
+}
+
+
+def with_changes(base, **changes):
+    import copy
+
+    out = copy.deepcopy(base)
+    for path, value in changes.items():
+        node = out
+        *parents, leaf = path.split(".")
+        for key in parents:
+            node = node[key]
+        node[leaf] = value
+    return out
+
+
+def test_rl_experiment_returns_valid_payload_and_summary(server):
+    status, _, raw = post(server, "/api/rl-experiment", SMALL_RL)
+    result = json.loads(raw)
+    assert status == 200
+    validate_payload(result["payload"])
+    assert result["payload"]["kind"] == "rl"
+    assert result["summary"]["test"]["episodes"] == 6
+    assert result["summary"]["train"]["episodes"] == 20
+    assert any("tradable" in w for w in result["summary"]["warnings"])
+
+
+def test_catalog_serves_the_rl_demo_and_environment_list(server):
+    catalog = json.loads(call(server, "GET", "/api/catalog")[2])
+    demo = catalog["demos"]["rl"]
+    assert demo["env"]["id"] == "vietquant/Trading-v0" and demo["agent"]["name"] == "linear_q"
+    envs = {e["id"]: e for e in catalog["rl"]["envs"]}
+    assert set(envs) == {
+        "vietquant/Trading-v0", "vietquant/Portfolio-v0", "vietquant/Execution-v0",
+        "vietquant/MarketMaking-v0",
+    }  # fmt: skip
+    assert envs["vietquant/Execution-v0"]["default_baselines"][0] == "twap"
+    assert (
+        "cem" in catalog["rl"]["agents"] and "random" in envs["vietquant/Trading-v0"]["baselines"]
+    )
+    assert catalog["limits"]["rl_max_train_episodes"] >= 100
+
+
+def test_rl_experiment_is_guarded_like_other_posts(server):
+    body = json.dumps(SMALL_RL)
+    path = "/api/rl-experiment"
+    assert post(server, path, body, headers={"Content-Type": "application/json"})[0] == 403
+    assert post(server, path, body, headers={"X-VietQuant": "1"})[0] == 403
+    foreign = {**JSON_HEADERS, "Origin": "http://evil.example"}
+    assert post(server, path, body, headers=foreign)[0] == 403
+    assert post(server, path, SMALL_RL, host="evil.example")[0] == 403
+    assert post(server, path + "/html", body, headers={"X-VietQuant": "1"})[0] == 403
+    assert post(server, path, b" " * ((1 << 20) + 1))[0] == 413
+    assert call(server, "GET", path)[0] == 404
+
+
+def test_rl_experiment_rejects_invalid_config_with_field_names(server):
+    for config, field in [
+        ({**SMALL_RL, "bogus": 1}, "bogus"),
+        (with_changes(SMALL_RL, **{"agent": {"name": "ppo"}}), "agent.name"),
+        (with_changes(SMALL_RL, **{"split": {"train_end": "2030-01-01T00:00:00Z"}}), "split"),
+    ]:
+        status, _, raw = post(server, "/api/rl-experiment", config)
+        error = error_of(raw)
+        assert status == 400 and error["code"] == "invalid_config" and field in error["message"]
+    assert error_of(post(server, "/api/rl-experiment", "{not json")[2])["code"] == "invalid_json"
+    for body in ([1], {}):
+        status, _, raw = post(server, "/api/rl-experiment", body)
+        assert status == 400 and error_of(raw)["code"] == "invalid_config"
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"train.episodes": 3001}, "train.episodes"),
+        ({"train.eval_episodes": 21}, "train.eval_episodes"),
+        ({"evaluate.episodes": 101}, "evaluate.episodes"),
+        ({"evaluate.n_boot": 5001}, "evaluate.n_boot"),
+        ({"env.config.episode_length": 1001}, "at most 1000 steps"),
+        (
+            {"env.config.data": {"synthetic": {"symbols": ["A"], "periods": 5001, "seed": 1}}},
+            "periods",
+        ),
+        (
+            {
+                "env.config.data": {
+                    "synthetic": {"symbols": list("ABCDEFGHI"), "periods": 400, "seed": 1}
+                }
+            },
+            "symbols",
+        ),
+        ({"env.config.data": {"parquet": "/etc/x.parquet"}}, "synthetic or workspace CSV"),
+        ({"agent": {"name": "linear_q", "params": {"degree": 3}}}, "agent.params.degree"),
+        ({"agent": {"name": "cem", "params": {"population": 65}}}, "agent.params.population"),
+        ({"wrappers": [{"name": "frame_stack", "k": 9}]}, "wrappers[0].k"),
+    ],
+)
+def test_rl_experiment_work_is_bounded(server, changes, field):
+    # each request is rejected before any simulation runs, so these return immediately
+    status, _, raw = post(server, "/api/rl-experiment", with_changes(SMALL_RL, **changes))
+    error = error_of(raw)
+    assert status == 400 and error["code"] == "invalid_config" and field in error["message"]
+
+
+def test_rl_experiment_total_work_is_bounded(server):
+    config = with_changes(SMALL_RL, **{"train.episodes": 3000, "env.config.episode_length": 1000})
+    started = time.perf_counter()
+    status, _, raw = post(server, "/api/rl-experiment", config)
+    assert status == 400 and "too large" in error_of(raw)["message"]
+    assert time.perf_counter() - started < 5
+    book = {
+        "seed": 1,
+        "env": {"id": "vietquant/MarketMaking-v0", "config": {"episode_s": 300}},
+        "agent": {"name": "random"},
+        "train": {"episodes": 2000},
+    }
+    status, _, raw = post(server, "/api/rl-experiment", book)
+    assert status == 400 and "too large" in error_of(raw)["message"]
+
+
+def test_rl_experiment_csv_paths_stay_in_workspace(server):
+    for csv_path in ["/etc/passwd", "../outside.csv", "C:\\x.csv", "~/x.csv", "nope.csv"]:
+        config = with_changes(SMALL_RL, **{"env.config.data": {"csv": csv_path}})
+        status, _, raw = post(server, "/api/rl-experiment", config)
+        assert status == 400 and error_of(raw)["code"] == "invalid_config", csv_path
+
+
+def test_rl_experiment_runs_on_uploaded_csv(server):
+    post(server, "/api/data?name=rl_bars.csv&replace=1", BARS.read_text(), headers=CSV_HEADERS)
+    config = with_changes(
+        SMALL_RL,
+        **{
+            "env.config.data": {"csv": "rl_bars.csv"},
+            "env.config.symbol": "VNA",
+            "split": {"train_end": "2023-09-01T00:00:00Z"},
+        },
+    )
+    status, _, raw = post(server, "/api/rl-experiment", config)
+    assert status == 200 and json.loads(raw)["summary"]["test"]["episodes"] == 6
+
+
+def test_rl_experiment_html_export_is_self_contained(server):
+    status, response, raw = post(server, "/api/rl-experiment/html", SMALL_RL)
+    page = raw.decode()
+    assert status == 200 and "attachment" in response.getheader("Content-Disposition")
+    assert "vietquant-rl-experiment.html" in response.getheader("Content-Disposition")
+    assert 'id="vq-data"' in page and '"kind":"rl"' in page.replace(" ", "")
+    assert "<link" not in page and "src=" not in page
+
+
+def test_rl_experiment_failure_hides_details(server, monkeypatch):
+    from vietquant.app import server as server_module
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("secret /private/path")
+
+    monkeypatch.setattr(server_module, "run_rl_experiment", boom)
+    status, _, raw = post(server, "/api/rl-experiment", {**SMALL_RL, "title": "boom"})
+    assert status == 500 and b"secret" not in raw and b"Traceback" not in raw
+
+
+def test_rl_page_is_wired_into_the_app_shell():
+    script = (ROOT / "src/vietquant/app/static/app.js").read_text(encoding="utf-8")
+    for needle in ("id: 'rl'", "/api/rl-experiment/html", "route: 'rl'", "Train an RL agent"):
+        assert needle in script, needle

@@ -1553,6 +1553,7 @@ def evaluate_market_making(
     These baselines anchor any learned policy: a trained agent is only interesting if it
     beats the inventory-aware heuristic on the same seeds.
     """
+    from vietquant.rl import book_policies
     from vietquant.rl.market_making import MarketMakingEnv, run_policy
 
     _int(episodes, "episodes", 1, 100)
@@ -1562,24 +1563,11 @@ def evaluate_market_making(
         episode_s=_number(episode_s, "episode_s", 1.0, 3_600.0),
         seed=_int(seed, "seed", 0, 2**32 - 1),
     )
-    table = env.action_table
-    widest = max(bid for bid, _ in table if bid is not None)
-
-    def fixed(bid: int, ask: int):
-        index = table.index((bid, ask))
-        return lambda observation: index
-
-    def inventory_skew(observation: Sequence[float]) -> int:
-        """Quote tight on the side that reduces inventory, wide on the side that adds."""
-        shift = round(observation[0] * (widest - 1))
-        bid = min(widest, max(1, 1 + shift))
-        ask = min(widest, max(1, 1 - shift))
-        return table.index((bid, ask))
-
+    widest = max(bid for bid, _ in env.action_table if bid is not None)
     policies = {
-        "tight_symmetric": fixed(1, 1),
-        "wide_symmetric": fixed(widest - 1, widest - 1),
-        "inventory_skew": inventory_skew,
+        "tight_symmetric": book_policies.fixed_spread(env, 1),
+        "wide_symmetric": book_policies.fixed_spread(env, widest - 1),
+        "inventory_skew": book_policies.inventory_skew(env),
     }
     return {name: run_policy(env, policy, episodes, seed) for name, policy in policies.items()}
 

@@ -132,3 +132,7 @@ table.vq td.none { text-align: center; color: var(--faint); padding: 14px; }
 .vq-note { color: var(--dim); font: 11px/1.5 var(--mono); margin: 8px 2px 0; }
 table.vq td.warn { color: var(--accent); }
 .vq-panel > header button, .vq-panel > header select, .vq-panel > header .vq-badge, .vq-panel > header .vq-legend { flex: none; white-space: nowrap; }
+
+/* ---- RL experiment ---- */
+.vq-kpi.span2 { grid-column: span 2; }
+.vq-kpi .v.txt { font-size: 13px; margin-top: 5px; overflow: hidden; text-overflow: ellipsis; }

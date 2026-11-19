@@ -10,7 +10,8 @@ Everything here is synthetic and exists to demonstrate and test VietQuant. None 
 | `lab/orderbook.json` | Hawkes order flow with an Avellaneda–Stoikov market maker. |
 | `lab/backtest_regime.json` | SMA crossover that trades only in trending regimes of a synthetic index. |
 | `lab/regime_study.json` | The full market-regime workflow for `vietquant regime study` ([guide](../docs/regimes.md)). |
-| `notebooks/` | Jupyter walk-throughs: data to backtest, feature research, market regimes. |
+| `lab/rl_trading.json`, `rl_portfolio.json`, `rl_execution.json`, `rl_market_making.json` | RL experiments for `vietquant rl run`: train a reference agent and compare it with baselines out of sample ([guide](../docs/rl.md)). |
+| `notebooks/` | Jupyter walk-throughs: data to backtest, feature research, market regimes, reinforcement learning. |
 | `plugin_package/` | An installable plugin with one strategy, data source, cost model, slippage model and market maker ([guide](../docs/plugins.md)). |
 | `declared_temporal_adapter/`, `custom_temporal_adapter.py` | Mapping vendor CSV layouts onto revision-aware observations. |
 | `synthetic_snapshot_group_request.py` | Printing a snapshot-group strategy request for `vietquant tool`. |

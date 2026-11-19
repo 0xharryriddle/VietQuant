@@ -15,7 +15,9 @@ flowchart LR
   data --> backtest[backtest<br/>engine · portfolio · execution · strategy]
   data --> research[research<br/>decision · manifest · trades · validation]
   market --> sim[sim<br/>quote & temporal simulators]
-  market --> rl[rl<br/>gymnasium envs]
+  market --> rl[rl<br/>environments · wrappers · agents · evaluation]
+  features --> rl
+  rl --> lab
   backtest --> lab[lab<br/>config → run → payload]
   market --> lab
   analytics --> lab
@@ -46,7 +48,7 @@ flowchart LR
 | `stats` | Pure-Python time-series statistics: ACF/PACF and Ljung–Box, rolling percentile ranks, directionality (efficiency ratio, ADX, variance ratio, Hurst, rolling regression), GARCH(1,1), a Gaussian HMM, bootstrap confidence intervals and Benjamini–Hochberg control. |
 | `regimes` | Market regimes: rule-based and HMM classification, persistence and indicator lag, per-regime performance, `RegimeGatedStrategy`, and the end-to-end regime study (which runs backtests through `lab`). |
 | `research` / `sim` | Point-in-time decision research, purged walk-forward folds, trade-level analysis (`trades`), regime-filter validation (`validation`), and quote-tape and temporal simulators. |
-| `rl` | Gymnasium environments for market making and quote tapes (`[rl]` extra), and a tabular-Q baseline. |
+| `rl` | Reinforcement learning on the standard library: the `Env` contract and spaces, four environments (trading, portfolio, execution, market making), wrappers, reference agents, baseline policies, paired evaluation, and the experiment runner (which loads data through `lab`). `rl.gym` holds the Gymnasium adapters (`[rl]` extra). |
 | `plugins` | Registries that merge built-ins, in-process registrations and entry points. |
 | `lab` | Strict config parsing and orchestration: data → strategy → engine → analytics → dashboard payload, and book spec → simulation → frames. |
 | `viz` | Self-contained HTML dashboards (backtest, order book, dataset), payload computations (`insights`), static SVG charts and tearsheets (`svg`), and notebook display (`notebook`). |
@@ -65,4 +67,4 @@ flowchart LR
 
 ## Dashboard payloads
 
-`lab`, `data inspect` and the regime study produce JSON payloads of `kind` `backtest`, `orderbook`, `dataset` or `regime`. `viz.validate_payload` checks their schema before rendering. The app mounts the same renderer in the page through `window.VietQuantDashboard.mount(element, payload)`, so the CLI, the app and exported HTML files all show identical views.
+`lab`, `data inspect`, the regime study and the RL experiment runner produce JSON payloads of `kind` `backtest`, `orderbook`, `dataset`, `regime` or `rl`. `viz.validate_payload` checks their schema before rendering. The app mounts the same renderer in the page through `window.VietQuantDashboard.mount(element, payload)`, so the CLI, the app and exported HTML files all show identical views.

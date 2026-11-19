@@ -259,6 +259,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_regime(args)
 
+    if args.command == "rl":
+        from vietquant.cli.rl import run_rl
+
+        return run_rl(args)
+
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)
 

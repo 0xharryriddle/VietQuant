@@ -26,6 +26,7 @@ To use an existing Python ≥ 3.11 that already has `vietquant`, set `Sys.setenv
 | Market regimes | `vq_acf(df_or_returns, nlags, absolute)`, `vq_regimes(df, symbol, spec)`, `vq_hmm_regimes(df, symbol, n_states, features, train_end, probabilities)`, `vq_regime_persistence(labels)`, `vq_regime_performance(returns, labels)`; `plot` and `autoplot` for ACF, regimes and HMM probabilities |
 | Trades and filter validation | `vq_trade_analysis(bt, risk, indicators)`, `vq_binned(table, x, y, bins)`, `vq_random_filter_benchmark(returns, mask, n, preserve)` |
 | Regime study | `vq_regime_study(config, base_dir)` → `$summary`, `$tables`, `$payload`; works with `vq_dashboard()` ([guide](regimes.md)) |
+| Reinforcement learning | `vq_rl_envs()`, `vq_rl_compare(env_id, config, policies, episodes, seed)`, `vq_rl_experiment(config, base_dir)` → `$summary`, `$tables`, `$payload`, `$agent`; `plot`, `autoplot` and `vq_dashboard()` ([guide](rl.md)) |
 | Catalogs | `vq_strategies()`, `vq_plugins()` |
 
 Bars data frames use the columns `symbol`, `ts` (POSIXct UTC), `open`, `high`, `low`, `close` and `volume`.

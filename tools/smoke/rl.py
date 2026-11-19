@@ -8,8 +8,11 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
+import gymnasium
+import numpy as np
 from gymnasium.utils.env_checker import check_env
 
+import vietquant.rl.gym as vq_gym
 from vietquant.rl.gym import QuoteGymEnv
 
 root = Path(sys.argv[1])
@@ -150,3 +153,34 @@ if info["action_accepted"] or info["refusal"] != "arithmetic_exceeds_supported_p
     raise SystemExit("installed optional RL did not report action arithmetic refusal")
 env.close()
 print("Wheel optional Gymnasium and training smoke: OK")
+
+# Generic adapter: every built-in environment through Gymnasium's own checker and gymnasium.make.
+vq_gym.register_envs()
+for env_id, env_config in (
+    ("vietquant/Trading-v0", {}),
+    ("vietquant/Trading-v0", {"actions": "continuous"}),
+    ("vietquant/Portfolio-v0", {}),
+    ("vietquant/Execution-v0", {}),
+    ("vietquant/MarketMaking-v0", {}),
+):
+    raw = vq_gym.to_gymnasium(env_id, env_config)
+    check_env(raw, skip_render_check=True)
+    made = gymnasium.make(env_id, config=env_config)
+    made.action_space.seed(0)
+    _, made_info = made.reset(seed=0)
+    steps = 0
+    while steps < 50:
+        steps += 1
+        mask = made_info.get("action_mask")
+        action = int(np.flatnonzero(mask)[0]) if mask is not None else made.action_space.sample()
+        _, _, made_term, made_trunc, made_info = made.step(action)
+        if made_term or made_trunc:
+            break
+    if steps < 2:
+        raise SystemExit(f"installed {env_id} gymnasium.make rollout ended immediately")
+    made.close()
+vec = vq_gym.make_vec("vietquant/Execution-v0", 2)
+vec.reset(seed=0)
+vec.step(np.zeros(2, dtype=np.int64))
+vec.close()
+print("Wheel Gymnasium adapter for the four RL environments: OK")

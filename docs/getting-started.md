@@ -35,6 +35,7 @@ Its sections:
 | **Home** | Quick starts and your recent runs. |
 | **Backtest** | Pick data (synthetic, a workspace CSV or a plugin source), a strategy and its parameters, costs and slippage, and an optional parameter sweep. Run with ⌘/Ctrl + Enter. Export a standalone HTML dashboard, the payload JSON or the config. |
 | **Regimes** | Classify market regimes, fit an HMM, gate strategies by regime, and validate the filter with walk-forward and random-filter benchmarks. Export the regime dashboard. |
+| **RL** | Pick an environment and an agent, train it, and compare it with baselines on out-of-sample episodes. Export the RL dashboard. |
 | **Order book** | Simulate a limit order book with Hawkes order flow and an optional market maker, then explore depth, the 3D book, trades and the maker's P&L. |
 | **Live** | Stream a simulated book in real time, with speed control. |
 | **Market making** | Compare baseline quoting policies on the RL environment. |

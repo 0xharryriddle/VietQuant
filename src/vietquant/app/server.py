@@ -41,6 +41,14 @@ from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
 from vietquant.regimes.study import DEMO_REGIME_STUDY, run_regime_study
+from vietquant.rl.agents import AGENTS
+from vietquant.rl.experiment import (
+    DEMO_RL_EXPERIMENT,
+    available_baselines,
+    default_baselines,
+    run_rl_experiment,
+)
+from vietquant.rl.registry import list_envs
 from vietquant.viz import render_dashboard, validate_payload
 from vietquant.viz.svg import tearsheet
 
@@ -59,6 +67,14 @@ MAX_LIVE_SPEED = 1000.0
 MAX_BOOK_DURATION_S = 600
 MAX_MM_EPISODES = 20
 MAX_MM_EPISODE_S = 300.0
+MAX_RL_TRAIN_EPISODES = 3_000
+MAX_RL_EVAL_EPISODES = 100
+MAX_RL_VALID_EPISODES = 20
+MAX_RL_BOOT = 5_000
+MAX_RL_STEPS = 1_000
+MAX_RL_PERIODS = 5_000
+MAX_RL_SYMBOLS = 8
+MAX_RL_WORK = 1_000_000
 PREVIEW_ROWS = 20
 _CACHE_ENTRIES = 6
 
@@ -153,6 +169,99 @@ def _version() -> str:
         return metadata.version("vietquant")
     except metadata.PackageNotFoundError:
         return "dev"
+
+
+def _rl_number(node: object, key: str, default: float) -> float:
+    value = node.get(key, default) if isinstance(node, dict) else default
+    return (
+        float(value) if isinstance(value, int | float) and not isinstance(value, bool) else default
+    )
+
+
+def _rl_cap(node: object, key: str, limit: float, where: str) -> None:
+    value = node.get(key) if isinstance(node, dict) else None
+    if isinstance(value, int | float) and not isinstance(value, bool) and value > limit:
+        raise ApiError(
+            400, "invalid_config", f"{where}.{key} must be at most {limit:g} in the app."
+        )
+
+
+def _check_rl_limits(config: object) -> None:
+    """Bound the work one RL request may do; shape errors are left to the experiment parser."""
+    if not isinstance(config, dict):
+        return
+    env = config.get("env") if isinstance(config.get("env"), dict) else {}
+    env_id = env.get("id")
+    env_cfg = env.get("config") if isinstance(env.get("config"), dict) else {}
+    train = config.get("train") if isinstance(config.get("train"), dict) else {}
+    evaluate = config.get("evaluate") if isinstance(config.get("evaluate"), dict) else {}
+    agent = config.get("agent") if isinstance(config.get("agent"), dict) else {}
+    params = agent.get("params") if isinstance(agent.get("params"), dict) else {}
+    data = env_cfg.get("data")
+    if isinstance(data, dict):
+        if set(data) - {"synthetic", "csv"}:
+            raise ApiError(
+                400, "invalid_config", "The app supports synthetic or workspace CSV data only."
+            )
+        synthetic = data.get("synthetic")
+        _rl_cap(synthetic, "periods", MAX_RL_PERIODS, "env.config.data.synthetic")
+        if isinstance(synthetic, dict) and isinstance(synthetic.get("symbols"), list):
+            if len(synthetic["symbols"]) > MAX_RL_SYMBOLS:
+                raise ApiError(
+                    400, "invalid_config", f"At most {MAX_RL_SYMBOLS} symbols in the app."
+                )
+    _rl_cap(train, "episodes", MAX_RL_TRAIN_EPISODES, "train")
+    _rl_cap(train, "eval_episodes", MAX_RL_VALID_EPISODES, "train")
+    _rl_cap(evaluate, "episodes", MAX_RL_EVAL_EPISODES, "evaluate")
+    _rl_cap(evaluate, "n_boot", MAX_RL_BOOT, "evaluate")
+    _rl_cap(params, "degree", 2, "agent.params")
+    _rl_cap(params, "population", 64, "agent.params")
+    _rl_cap(params, "rollouts_per_candidate", 5, "agent.params")
+    _rl_cap(params, "bins", 20, "agent.params")
+    wrappers = config.get("wrappers") if isinstance(config.get("wrappers"), list) else []
+    for i, wrapper in enumerate(wrappers):
+        _rl_cap(wrapper, "k", 8, f"wrappers[{i}]")
+        _rl_cap(wrapper, "episodes", 20, f"wrappers[{i}]")
+    if env_id == "vietquant/Execution-v0":
+        horizon, interval = (
+            _rl_number(env_cfg, "horizon_s", 20.0),
+            _rl_number(env_cfg, "decision_ms", 1000.0),
+        )
+    elif env_id == "vietquant/MarketMaking-v0":
+        horizon, interval = (
+            _rl_number(env_cfg, "episode_s", 60.0),
+            _rl_number(env_cfg, "decision_ms", 500.0),
+        )
+    else:
+        horizon, interval = _rl_number(env_cfg, "episode_length", 0.0), 1.0
+    book = env_id in ("vietquant/Execution-v0", "vietquant/MarketMaking-v0")
+    steps = horizon * 1000.0 / interval if book and interval >= 1 else horizon
+    if steps > MAX_RL_STEPS:
+        raise ApiError(
+            400, "invalid_config", f"Episodes may have at most {MAX_RL_STEPS} steps in the app."
+        )
+    episodes = _rl_number(train, "episodes", 100.0)
+    every = _rl_number(train, "eval_every", max(1.0, episodes // 10))
+    validations = (episodes // every + 1 if every >= 1 else 0) * _rl_number(
+        train, "eval_episodes", 5.0
+    )
+    baselines = evaluate.get("baselines")
+    count = len(baselines) if isinstance(baselines, list) else 4
+    test_episodes = 2.0 * (1 + count) * _rl_number(evaluate, "episodes", 20.0)
+    warmup = _rl_number(
+        next((w for w in wrappers if isinstance(w, dict) and w.get("name") == "normalize"), {}),
+        "episodes",
+        5.0,
+    )
+    work = steps * (10.0 if book else 1.0) * (episodes + validations + test_episodes + warmup)
+    if work > MAX_RL_WORK:
+        raise ApiError(
+            400,
+            "invalid_config",
+            f"This experiment is too large for the app (about {work:,.0f} weighted simulated "
+            f"steps; limit {MAX_RL_WORK:,}). Lower the training episodes, episode length or "
+            "evaluation episodes, or run it with `vietquant rl run`.",
+        )
 
 
 class AppServer:
@@ -391,6 +500,19 @@ class AppServer:
                 "backtests": lab.DEMO_BACKTESTS,
                 "book": lab.DEMO_BOOK,
                 "regime": DEMO_REGIME_STUDY,
+                "rl": DEMO_RL_EXPERIMENT,
+            },
+            "rl": {
+                "agents": sorted(AGENTS),
+                "envs": [
+                    {
+                        "id": env_id,
+                        "summary": summary,
+                        "baselines": list(available_baselines(env_id)),
+                        "default_baselines": default_baselines(env_id),
+                    }
+                    for env_id, summary in list_envs().items()
+                ],
             },
             "flow_defaults": flow,
             "agent_defaults": _AGENT_DEFAULTS,
@@ -401,6 +523,9 @@ class AppServer:
                 "live_max_speed": MAX_LIVE_SPEED,
                 "mm_max_episodes": MAX_MM_EPISODES,
                 "mm_max_episode_s": MAX_MM_EPISODE_S,
+                "rl_max_train_episodes": MAX_RL_TRAIN_EPISODES,
+                "rl_max_eval_episodes": MAX_RL_EVAL_EPISODES,
+                "rl_max_work_steps": MAX_RL_WORK,
             },
             "workspace": str(self.workspace),
         }
@@ -422,6 +547,17 @@ class AppServer:
             return {"summary": study.summary, "payload": study.payload}
 
         return self.cached("regime-study", config, lambda: self.run_heavy(build))
+
+    def rl_experiment(self, config: object) -> dict[str, Any]:
+        _check_rl_limits(config)
+
+        def build() -> dict[str, Any]:
+            env = config.get("env") if isinstance(config, dict) else None
+            self.resolve_csv(env.get("config") if isinstance(env, dict) else None)
+            experiment = run_rl_experiment(config, base_dir=self.workspace)  # type: ignore[arg-type]
+            return {"summary": experiment.summary, "payload": experiment.payload}
+
+        return self.cached("rl-experiment", config, lambda: self.run_heavy(build))
 
     def book(self, config: object) -> dict[str, Any]:
         def build() -> dict[str, Any]:
@@ -663,6 +799,10 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._json(app.regime_study(self._json_body()))
             elif path == "/api/regime-study/html":
                 self._html(app.regime_study(self._json_body()), "vietquant-regime-study.html")
+            elif path == "/api/rl-experiment":
+                self._json(app.rl_experiment(self._json_body()))
+            elif path == "/api/rl-experiment/html":
+                self._html(app.rl_experiment(self._json_body()), "vietquant-rl-experiment.html")
             elif path.startswith("/api/data/") and path.endswith("/inspect"):
                 name = path.removeprefix("/api/data/").removesuffix("/inspect")
                 self._json(app.inspect(name, self._json_body()))

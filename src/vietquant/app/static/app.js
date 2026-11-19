@@ -92,6 +92,7 @@ const ICONS = {
   live: 'M12 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4',
   mm: 'M4 20V10M10 20V4M16 20v-8M22 20H2',
   regime: 'M3 17l4-6 3 3 4-8 3 5M3 21h18M3 3v18',
+  rl: 'M4 17c3-9 5 3 8-5s5-1 8-6M4 21h16M4 3v18',
   data: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
 };
 const icon = (name) => svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
@@ -688,6 +689,160 @@ const regimePage = (box, intent) => configPage(box, intent, {
   },
 });
 
+// ---------------------------------------------------------------- reinforcement learning page
+const RL_BOOK = ['vietquant/Execution-v0', 'vietquant/MarketMaking-v0'];
+const RL_AGENT_PARAMS = {
+  random: [],
+  q_learning: [['bins', 'Bins', 1], ['alpha', 'Learning rate'], ['gamma', 'Discount'], ['epsilon_decay', 'Epsilon decay']],
+  sarsa: [['bins', 'Bins', 1], ['alpha', 'Learning rate'], ['gamma', 'Discount'], ['epsilon_decay', 'Epsilon decay']],
+  linear_q: [['degree', 'Polynomial degree', 1], ['alpha', 'Learning rate'], ['gamma', 'Discount'], ['epsilon_decay', 'Epsilon decay']],
+  reinforce: [['degree', 'Polynomial degree', 1], ['alpha', 'Learning rate'], ['gamma', 'Discount']],
+  cem: [['degree', 'Polynomial degree', 1], ['population', 'Population', 4], ['rollouts_per_candidate', 'Rollouts per candidate', 1]],
+};
+const RL_AGENT_DEFAULTS = {
+  random: {},
+  q_learning: { bins: 4, alpha: 0.1, gamma: 0.9, epsilon_decay: 0.995 },
+  sarsa: { bins: 4, alpha: 0.1, gamma: 0.9, epsilon_decay: 0.995 },
+  linear_q: { degree: 1, alpha: 0.05, gamma: 0.9, epsilon_decay: 0.998 },
+  reinforce: { alpha: 0.1, gamma: 0.95 },
+  cem: { population: 16, rollouts_per_candidate: 2 },
+};
+const RL_BAR_DATA = (seed, symbols) => ({ synthetic: { symbols, periods: 1500, seed } });
+/** Per-environment starting points: the same configurations as examples/lab/rl_*.json. */
+const RL_ENV_DEFAULTS = {
+  'vietquant/Trading-v0': () => clone(S.catalog.demos.rl),
+  'vietquant/Portfolio-v0': () => ({
+    title: 'RL portfolio \u00b7 cross-entropy method on four synthetic assets', seed: 7,
+    env: { id: 'vietquant/Portfolio-v0', config: { data: RL_BAR_DATA(5, ['AAA', 'BBB', 'CCC', 'DDD']), features: ['returns:5', 'realized_volatility:21'], weights: 'long_only', rebalance_every: 5, commission_bps: 2, slippage_bps: 1, episode_length: 60, random_start: true } },
+    split: { train_end: '2021-12-31T00:00:00Z' },
+    wrappers: [{ name: 'normalize', clip: 3, episodes: 5 }],
+    agent: { name: 'cem', params: { population: 16, rollouts_per_candidate: 2, degree: 2 } },
+    train: { episodes: 1600, eval_every: 160, eval_episodes: 10 },
+    evaluate: { episodes: 30, baselines: ['equal_weight', 'inverse_volatility', 'random'], n_boot: 1000 },
+  }),
+  'vietquant/Execution-v0': () => ({
+    title: 'RL execution \u00b7 REINFORCE buying 60 units in a simulated order book', seed: 3,
+    env: { id: 'vietquant/Execution-v0', config: { side: 'buy', quantity: 60, horizon_s: 20, decision_ms: 1000 } },
+    agent: { name: 'reinforce', params: { alpha: 0.1, bounds: 'observed' } },
+    train: { episodes: 1500, eval_every: 150, eval_episodes: 10 },
+    evaluate: { episodes: 30, baselines: ['twap', 'aggressive', 'passive', 'random'], n_boot: 1000 },
+  }),
+  'vietquant/MarketMaking-v0': () => ({
+    title: 'RL market making \u00b7 cross-entropy method in a simulated order book', seed: 3,
+    env: { id: 'vietquant/MarketMaking-v0', config: { episode_s: 30, decision_ms: 500, order_size: 5, max_inventory: 50 } },
+    agent: { name: 'cem', params: { population: 16, rollouts_per_candidate: 2, bounds: 'observed' } },
+    train: { episodes: 800, eval_every: 80, eval_episodes: 10 },
+    evaluate: { episodes: 30, baselines: ['avellaneda_stoikov', 'inventory_skew', 'fixed_spread', 'random'], n_boot: 1000 },
+  }),
+};
+
+function rlForm(F, st, rerender) {
+  const c = st.cfg, cat = S.catalog.rl;
+  c.env ??= { id: 'vietquant/Trading-v0', config: {} };
+  c.env.config ??= {};
+  c.agent ??= { name: 'random', params: {} };
+  c.agent.params ??= {};
+  c.train ??= {};
+  c.evaluate ??= {};
+  const envId = c.env.id;
+  const isBook = RL_BOOK.includes(envId);
+  const info = cat.envs.find((e) => e.id === envId);
+  const note = (text) => h('div', { class: 'note', style: 'padding:0', text });
+  const dateEnc = (v) => v + 'T00:00:00Z';
+  const dateDec = (v) => String(v).slice(0, 10);
+  const num = (label, path, opts = {}) => F.input(label, path, { kind: 'num', step: 'any', ...opts });
+
+  const envFields = [F.select('Environment', 'env.id', cat.envs.map((e) => [e.id, e.id]), {
+    wide: true,
+    onSet: (v) => { const next = RL_ENV_DEFAULTS[v](); next.title = next.title || c.title; st.cfg = next; rerender(); },
+  })];
+  if (info) envFields.push(note(info.summary));
+  if (envId === 'vietquant/Execution-v0') {
+    envFields.push(F.select('Side', 'env.config.side', [['buy', 'buy'], ['sell', 'sell']]), num('Quantity', 'env.config.quantity', { min: 1 }),
+      num('Horizon (s)', 'env.config.horizon_s', { min: 1, max: 600 }), num('Decision interval (ms)', 'env.config.decision_ms', { min: 100, step: 1 }));
+  } else if (envId === 'vietquant/MarketMaking-v0') {
+    envFields.push(num('Episode (s)', 'env.config.episode_s', { min: 1, max: 600 }), num('Decision interval (ms)', 'env.config.decision_ms', { min: 100, step: 1 }),
+      num('Order size', 'env.config.order_size', { min: 1 }), num('Max inventory', 'env.config.max_inventory', { min: 1 }), num('Inventory penalty', 'env.config.inventory_penalty', { min: 0 }));
+  } else {
+    envFields.push(num('Bars (periods)', 'env.config.data.synthetic.periods', { min: 300, max: 5000, step: 1 }), num('Data seed', 'env.config.data.synthetic.seed', { min: 0, step: 1 }),
+      num('Commission (bps)', 'env.config.commission_bps', { min: 0 }), num('Slippage (bps)', 'env.config.slippage_bps', { min: 0 }),
+      num('Episode length (bars)', 'env.config.episode_length', { min: 5, max: 1000, step: 1 }),
+      F.input('Train until', 'split.train_end', { type: 'date', enc: dateEnc, dec: dateDec }),
+      F.input('Test from', 'split.test_start', { type: 'date', enc: dateEnc, dec: dateDec, hint: 'Empty = the first bar after the training period.' }),
+      note('Synthetic daily bars start on 2019-01-01. The agent only trains on bars up to "Train until" and is tested on later bars.'));
+  }
+
+  const agentName = c.agent.name;
+  const agentFields = [F.select('Algorithm', 'agent.name', cat.agents.map((a) => [a, a]), {
+    wide: true,
+    onSet: (v) => {
+      c.agent = { name: v, params: { ...clone(RL_AGENT_DEFAULTS[v] || {}), ...(isBook ? { bounds: 'observed' } : {}) } };
+      const per = v === 'cem' ? (c.agent.params.population || 16) * (c.agent.params.rollouts_per_candidate || 1) : 1;
+      c.train.episodes = Math.max(per, Math.round((c.train.episodes || 100) / per) * per);
+      rerender();
+    },
+  })];
+  for (const [key, label, min] of RL_AGENT_PARAMS[agentName] || []) agentFields.push(num(label, 'agent.params.' + key, { min, placeholder: 'default' }));
+  if (agentName === 'cem') agentFields.push(note('Training episodes must be a multiple of population \u00d7 rollouts per candidate.'));
+
+  const train = [
+    num('Training episodes', 'train.episodes', { min: 1, max: S.catalog.limits.rl_max_train_episodes, step: 1 }),
+    num('Validate every', 'train.eval_every', { min: 0, step: 1, hint: 'Greedy evaluation on training data; 0 = never.' }),
+    num('Validation episodes', 'train.eval_episodes', { min: 2, max: 20, step: 1 }),
+  ];
+
+  const chosen = new Set((c.evaluate.baselines || []).map((b) => (typeof b === 'string' ? b : b.name)));
+  const evalFields = [num('Test episodes', 'evaluate.episodes', { min: 2, max: S.catalog.limits.rl_max_eval_episodes, step: 1 }), num('Bootstrap resamples', 'evaluate.n_boot', { min: 100, max: 5000, step: 1 })];
+  for (const name of info ? info.baselines : []) {
+    evalFields.push(F.checkbox(name, chosen.has(name), (on) => {
+      const list = (c.evaluate.baselines || []).filter((b) => (typeof b === 'string' ? b : b.name) !== name);
+      if (on) list.push(name);
+      if (!list.length) { toast('Keep at least one baseline.', 'info'); rerender(); return; }
+      c.evaluate.baselines = (info.baselines).filter((n) => list.some((b) => (typeof b === 'string' ? b : b.name) === n));
+      rerender();
+    }));
+  }
+  evalFields.push(note('The first selected baseline is the reference for paired differences.'));
+
+  const wrappers = c.wrappers ?? (c.wrappers = []);
+  const has = (name) => wrappers.find((w) => w.name === name);
+  const toggle = (name, make) => (on) => {
+    const at = wrappers.findIndex((w) => w.name === name);
+    if (on && at < 0) wrappers.push(make()); else if (!on && at >= 0) wrappers.splice(at, 1);
+    rerender();
+  };
+  const wrapFields = [
+    F.checkbox('Normalise observations (statistics fitted on training data, then frozen)', !!has('normalize'), toggle('normalize', () => ({ name: 'normalize', clip: 3, episodes: 5 })), { wide: true }),
+    F.checkbox('Stack recent observations', !!has('frame_stack'), toggle('frame_stack', () => ({ name: 'frame_stack', k: 2 })), { wide: true }),
+  ];
+  const stack = wrappers.findIndex((w) => w.name === 'frame_stack');
+  if (stack >= 0) wrapFields.push(num('Frames', `wrappers.${stack}.k`, { min: 1, max: 8, step: 1 }));
+
+  return [
+    group('Run', [F.input('Title', 'title', { wide: true }), num('Seed', 'seed', { min: 0, step: 1 })]),
+    group('Environment', envFields),
+    group('Agent', agentFields),
+    group('Training', train),
+    group('Out-of-sample test', evalFields),
+    group('Wrappers', wrapFields, { collapsible: true, open: wrappers.length > 0 }),
+  ];
+}
+
+const RL_KPIS = ['agent_return', 'best_baseline_return', 'diff_vs_best', 'p_value', 'baselines_beaten'];
+const rlPage = (box, intent) => configPage(box, intent, {
+  key: 'rl', title: 'RL', sub: 'Train agents, test them out of sample against baselines',
+  path: '/api/rl-experiment', htmlPath: '/api/rl-experiment/html', filename: 'vietquant-rl-experiment', runLabel: 'Training agent',
+  emptyText: 'Pick an environment and an algorithm, then press Run. Training and the out-of-sample comparison appear here.',
+  defaults: () => clone(S.catalog.demos.rl),
+  demos: () => Object.fromEntries(Object.entries(RL_ENV_DEFAULTS).map(([id, make]) => [id.split('/')[1].replace(/-v\d+$/, '').toLowerCase(), make()])),
+  form: rlForm,
+  kpis: (r) => RL_KPIS.map((k) => r.payload.metrics.find((m) => m.key === k)).filter(Boolean),
+  headline: (r) => {
+    const m = Object.fromEntries(r.payload.metrics.map((x) => [x.key, x]));
+    return `agent ${fmtMetric(m.agent_return || { value: null })} \u00b7 beats ${fmtMetric(m.baselines_beaten || { value: null, format: 'int' })} baselines`;
+  },
+});
+
 // ---------------------------------------------------------------- order book page
 const DEFAULT_BOOK = () => ({
   title: 'Synthetic order book',
@@ -951,6 +1106,7 @@ function dataPage(box) {
 const CARDS = [
   { icon: 'backtest', title: 'Run demo backtest', text: 'SMA trend on a synthetic universe with a parameter sweep.', route: 'backtest', demo: 'trend' },
   { icon: 'regime', title: 'Detect market regimes', text: 'Directionality \u00d7 volatility, HMM, regime-gated strategies and walk-forward validation.', route: 'regime', demo: true },
+  { icon: 'rl', title: 'Train an RL agent', text: 'Q-learning, REINFORCE or CEM in trading, portfolio, execution and market-making environments, tested out of sample against baselines.', route: 'rl', demo: true },
   { icon: 'book', title: 'Simulate order book', text: '3D book, ladder and depth with a market maker.', route: 'book', demo: true },
   { icon: 'live', title: 'Go live', text: 'Stream a simulated book over SSE at up to 1000\u00d7.', route: 'live' },
   { icon: 'mm', title: 'Evaluate market makers', text: 'Compare reference quoting policies.', route: 'mm' },
@@ -961,9 +1117,10 @@ function homePage(box) {
     if (c.route === 'backtest') intent.config = S.catalog.demos.backtests[c.demo];
     if (c.route === 'book') intent.config = S.catalog.demos.book;
     if (c.route === 'regime') intent.config = S.catalog.demos.regime;
+    if (c.route === 'rl') intent.config = S.catalog.demos.rl;
     go(c.route, intent);
   } }, h('b', {}, icon(c.icon), c.title), h('span', { text: c.text })));
-  const names = { backtest: 'Backtest', book: 'Order book', mm: 'Market making', regime: 'Regimes' };
+  const names = { backtest: 'Backtest', book: 'Order book', mm: 'Market making', regime: 'Regimes', rl: 'RL' };
   const recent = history.length
     ? h('div', { class: 'list' }, history.map((e) => h('div', { class: 'row' },
       h('span', { class: 'tag', text: names[e.kind] || e.kind }),
@@ -988,6 +1145,7 @@ const PAGES = [
   { id: 'home', title: 'Home', mount: homePage },
   { id: 'backtest', title: 'Backtest', mount: backtestPage },
   { id: 'regime', title: 'Regimes', mount: regimePage },
+  { id: 'rl', title: 'RL', mount: rlPage },
   { id: 'book', title: 'Order book', mount: bookPage },
   { id: 'live', title: 'Live', mount: livePage },
   { id: 'mm', title: 'Market making', mount: mmPage },
@@ -1031,6 +1189,7 @@ function openPalette() {
     { group: 'Action', label: 'Run current page', run: () => current && current.run && current.run() },
     { group: 'Action', label: 'Load demo backtest and run', run: () => go('backtest', { config: S.catalog.demos.backtests.trend, run: true }) },
     { group: 'Action', label: 'Simulate demo order book', run: () => go('book', { config: S.catalog.demos.book, run: true }) },
+    { group: 'Action', label: 'Train an RL agent (demo)', run: () => go('rl', { config: S.catalog.demos.rl, run: true }) },
   ];
   let items = cmds, sel = 0;
   const input = h('input', { type: 'text', placeholder: 'Type a command or page\u2026', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pal-list', 'aria-label': 'Command palette', autocomplete: 'off', spellcheck: 'false' });

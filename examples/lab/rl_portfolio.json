@@ -1,0 +1,29 @@
+{
+  "title": "RL portfolio · cross-entropy method on four synthetic assets",
+  "seed": 7,
+  "env": {
+    "id": "vietquant/Portfolio-v0",
+    "config": {
+      "data": {"synthetic": {"symbols": ["AAA", "BBB", "CCC", "DDD"], "periods": 1500, "seed": 5}},
+      "features": ["returns:5", "realized_volatility:21"],
+      "weights": "long_only",
+      "rebalance_every": 5,
+      "commission_bps": 2.0,
+      "slippage_bps": 1.0,
+      "episode_length": 60,
+      "random_start": true
+    }
+  },
+  "split": {"train_end": "2021-12-31T00:00:00Z"},
+  "wrappers": [{"name": "normalize", "clip": 3.0, "episodes": 5}],
+  "agent": {
+    "name": "cem",
+    "params": {"population": 16, "rollouts_per_candidate": 2, "degree": 2}
+  },
+  "train": {"episodes": 1600, "eval_every": 160, "eval_episodes": 10},
+  "evaluate": {
+    "episodes": 30,
+    "baselines": ["equal_weight", "inverse_volatility", "random"],
+    "n_boot": 1000
+  }
+}

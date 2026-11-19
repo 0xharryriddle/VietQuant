@@ -138,6 +138,9 @@ _EXPORTS: dict[str, str] = {
     "regime_persistence": "vietquant.regimes",
     "RegimeStudy": "vietquant.regimes.study",
     "run_regime_study": "vietquant.regimes.study",
+    # reinforcement learning (environments live in vietquant.rl)
+    "RLExperiment": "vietquant.rl.experiment",
+    "run_rl_experiment": "vietquant.rl.experiment",
     # trade-level analysis and filter validation
     "trade_analysis": "vietquant.research.trades",
     "binned_analysis": "vietquant.research.trades",

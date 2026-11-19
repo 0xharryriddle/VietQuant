@@ -209,3 +209,127 @@ def test_each_action_governs_the_interval_after_it_is_chosen() -> None:
         if terminated:
             break
     assert fills[silent] == 0 and fills[tight] > 0
+
+
+def test_registry_config_passes_the_env_contract_and_labels_actions() -> None:
+    from vietquant.rl.core import check_env
+    from vietquant.rl.registry import make
+
+    env = make("vietquant/MarketMaking-v0", {"episode_s": 20.0, "seed": 4})
+    check_env(env)
+    assert env.action_names[0] == "none" and "bid-2/ask+3" in env.action_names
+    assert env.action_names[-1] == "ask+5" and "bid-1" in env.action_names
+    assert len(env.action_names) == env.action_space.n == env.action_count
+    flow = {"market_rate": 6.0}
+    check_env(make("vietquant/MarketMaking-v0", {"flow": flow, "reward": "pnl", "episode_s": 10}))
+
+
+def play_rewards(env: MarketMakingEnv, action: int) -> list[tuple[float, dict]]:
+    env.reset(seed=8)
+    out, done = [], False
+    while not done:
+        _, reward, done, _, info = env.step(action)
+        out.append((reward, info))
+    return out
+
+
+def test_pnl_reward_has_no_inventory_term() -> None:
+    env = make(episode_s=30.0, reward="pnl", inventory_penalty=5.0)
+    steps = play_rewards(env, action_index(env, 1, 1))
+    assert any(info["inventory"] != 0 for _, info in steps)
+    for reward, info in steps:
+        assert info["inventory_penalty"] == 0.0 and reward == info["pnl_change"]
+
+
+def test_asymmetric_reward_damps_only_inventory_gains() -> None:
+    eta = 0.8
+    env = make(episode_s=30.0, reward={"type": "asymmetric", "eta": eta})
+    tight = action_index(env, 1, 1)
+    env.reset(seed=8)
+    previous_inventory = 0.0
+    damped = gains = losses = 0
+    for _ in range(env.n_steps):
+        mid_before = env._mids[-1]
+        _, reward, _, _, info = env.step(tight)
+        mid_after = env._mids[-1]
+        # inventory PnL is the position held at the start of the step times the mid move
+        assert info["inventory_pnl"] == pytest.approx(previous_inventory * (mid_after - mid_before))
+        assert info["dampening"] == pytest.approx(max(0.0, eta * info["inventory_pnl"]))
+        assert reward == pytest.approx(
+            info["pnl_change"] - info["dampening"] - info["inventory_penalty"]
+        )
+        gains += info["inventory_pnl"] > 0
+        losses += info["inventory_pnl"] < 0
+        damped += info["dampening"] > 0
+        assert info["dampening"] == 0.0 or info["inventory_pnl"] > 0  # losses are never softened
+        previous_inventory = info["inventory"]
+    assert gains and losses and damped, "episode exercised no inventory gain and loss"
+    full = make(episode_s=30.0, reward={"type": "asymmetric", "eta": 0.0})
+    default = make(episode_s=30.0)
+    assert [r for r, _ in play_rewards(full, tight)] == [r for r, _ in play_rewards(default, tight)]
+
+
+def test_terminal_penalty_charges_leftover_inventory_once_at_the_end() -> None:
+    tight = action_index(make(), 1, 1)
+    base = play_rewards(make(episode_s=30.0), tight)
+    charged = play_rewards(make(episode_s=30.0, terminal_penalty=3.0), tight)
+    final_inventory = abs(base[-1][1]["inventory"])
+    assert final_inventory > 0
+    for (r0, _), (r1, info) in zip(base[:-1], charged[:-1], strict=True):
+        assert r0 == r1 and info["terminal_penalty"] == 0.0
+    expected = 3.0 * 0.01 * final_inventory
+    assert charged[-1][1]["terminal_penalty"] == pytest.approx(expected)
+    assert base[-1][0] - charged[-1][0] == pytest.approx(expected)
+
+
+def test_from_config_rejects_invalid_values_naming_the_field() -> None:
+    from vietquant.rl.registry import make as make_env
+
+    for bad, field in (
+        ({"reward": "sharpe"}, "reward"),
+        ({"reward": {"type": "asymmetric"}}, "reward"),
+        ({"reward": {"type": "asymmetric", "eta": 1.5}}, "eta"),
+        ({"reward": 3}, "reward"),
+        ({"terminal_penalty": -1}, "terminal_penalty"),
+        ({"episode_s": "60"}, "episode_s"),
+        ({"decision_ms": 0}, "decision_ms"),
+        ({"depth": 4}, "depth"),
+        ({"order_size": 20.0, "max_inventory": 10.0}, "order_size"),
+        ({"seed": True}, "seed"),
+        ({"flow": {"cancel_rate": 0}}, "cancel_rate"),
+        ({"instrument": {"tick_size": "x"}}, "tick_size"),
+        ({"nope": 1}, "nope"),
+    ):
+        with pytest.raises(ValueError, match=field):
+            make_env("vietquant/MarketMaking-v0", bad)
+
+
+def test_baseline_policies_map_onto_the_action_table() -> None:
+    from vietquant.rl import book_policies
+
+    env = make(episode_s=30.0, max_inventory=50.0)
+    table = env.action_table
+    fixed = book_policies.fixed_spread(env, 2)
+    assert table[fixed((0.0,) * 7)] == (2, 2)
+    for bad in (0, 6):
+        with pytest.raises(ValueError, match="offsets"):
+            book_policies.fixed_spread(env, bad)
+    with pytest.raises(ValueError):
+        book_policies.avellaneda_stoikov(env, gamma=0.0)
+
+    flat = (0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+    long_, short_ = (0.8, *flat[1:]), (-0.8, *flat[1:])
+    for factory in (book_policies.inventory_skew, book_policies.avellaneda_stoikov):
+        policy = factory(env)
+        bid, ask = table[policy(flat)]
+        assert bid == ask  # no inventory, no skew
+        bid, ask = table[policy(long_)]
+        assert bid > ask  # long: quote the ask closer so it sells first
+        bid, ask = table[policy(short_)]
+        assert bid < ask
+    # the lab reports the same inventory-skew result the policy gives directly
+    from vietquant import lab
+
+    lab_env = MarketMakingEnv.from_config({})
+    direct = run_policy(lab_env, book_policies.inventory_skew(lab_env), 2, 0)
+    assert direct == lab.evaluate_market_making(episodes=2, seed=0)["inventory_skew"]

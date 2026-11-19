@@ -11,7 +11,7 @@ dashboard_payload <- function(x, title = NULL) {
   if (is.data.frame(x)) {
     x <- vq_inspect(x)
   }
-  if (inherits(x, c("vq_backtest", "vq_regime_study"))) {
+  if (inherits(x, c("vq_backtest", "vq_regime_study", "vq_rl_experiment"))) {
     reticulate::py_get_attr(py_handle(x), "payload")
   } else if (inherits(x, "vq_book")) {
     py_handle(x)
@@ -19,8 +19,8 @@ dashboard_payload <- function(x, title = NULL) {
     h <- py_handle(x)
     vq_try(bridge$dataset_dashboard(h$report, h$data, title %||% "Data quality"))
   } else {
-    stop("`x` must be a vq_backtest, vq_regime_study, vq_book, vq_quality or a bars data frame",
-         call. = FALSE)
+    stop("`x` must be a vq_backtest, vq_regime_study, vq_rl_experiment, vq_book, vq_quality or a ",
+         "bars data frame", call. = FALSE)
   }
 }
 
@@ -30,8 +30,8 @@ dashboard_payload <- function(x, title = NULL) {
 #' book) into one HTML file that works offline. In RStudio it opens in the
 #' Viewer pane, elsewhere in the browser.
 #'
-#' @param x A `vq_backtest`, a `vq_regime_study`, a `vq_book`, a `vq_quality`,
-#'   or a bars data frame (inspected first).
+#' @param x A `vq_backtest`, a `vq_regime_study`, a `vq_rl_experiment`, a
+#'   `vq_book`, a `vq_quality`, or a bars data frame (inspected first).
 #' @param file Output path. `NULL` writes a temporary file.
 #' @param open Open the file after writing. Defaults to `interactive()`.
 #' @param title Title for dataset dashboards.

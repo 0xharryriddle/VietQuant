@@ -131,15 +131,28 @@ def _regime_study(root: Path) -> None:
     )
 
 
+def _rl(root: Path) -> None:
+    for env_id in ("Trading", "Portfolio", "Execution", "MarketMaking"):
+        check = _cli("rl", "check", f"vietquant/{env_id}-v0")
+        _require(check.returncode == 0, f"rl check {env_id}: {check.stderr}")
+    run = _cli("rl", "run", str(root / "examples/lab/rl_portfolio.json"), "--json")
+    _require(run.returncode == 0, f"rl run exit {run.returncode}: {run.stderr}")
+    summary = json.loads(run.stdout)
+    _require(summary["env"]["id"] == "vietquant/Portfolio-v0", "rl summary environment")
+    _require(summary["test"]["reference"] in summary["test"]["policies"], "rl reference policy")
+    _require("gymnasium" not in sys.modules and "numpy" not in sys.modules, "optional import")
+
+
 def main() -> None:
     root = Path(sys.argv[1])
     _inspect_cli(root)
     _features()
     _svg_and_notebook(root)
     _regime_study(root)
+    _rl(root)
     print(
-        "Wheel data kit (stdlib): CSV inspect exit codes, features, SVG, notebook and "
-        "regime study: OK"
+        "Wheel data kit (stdlib): CSV inspect exit codes, features, SVG, notebook, "
+        "regime study and RL environments: OK"
     )
 
 

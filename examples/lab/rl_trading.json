@@ -1,0 +1,29 @@
+{
+  "title": "RL trading · linear Q-learning on synthetic bars",
+  "seed": 7,
+  "env": {
+    "id": "vietquant/Trading-v0",
+    "config": {
+      "data": {"synthetic": {"symbols": ["SYN"], "periods": 1500, "seed": 11}},
+      "features": ["returns:1", "returns:5", "rsi:14", "efficiency_ratio:20"],
+      "actions": "discrete3",
+      "commission_bps": 2.0,
+      "slippage_bps": 1.0,
+      "reward": "log_return",
+      "episode_length": 120,
+      "random_start": true
+    }
+  },
+  "split": {"train_end": "2021-12-31T00:00:00Z", "test_start": "2022-01-03T00:00:00Z"},
+  "wrappers": [{"name": "normalize", "clip": 3.0, "episodes": 5}],
+  "agent": {
+    "name": "linear_q",
+    "params": {"alpha": 0.05, "gamma": 0.9, "epsilon_decay": 0.998, "degree": 2}
+  },
+  "train": {"episodes": 3000, "eval_every": 300, "eval_episodes": 10},
+  "evaluate": {
+    "episodes": 30,
+    "baselines": ["buy_and_hold", "flat", "sma_trend", "random"],
+    "n_boot": 1000
+  }
+}
