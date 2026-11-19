@@ -35,7 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The R package `r/vietquant` (via reticulate) and example notebooks in `examples/notebooks`.
 - The Lab: an event-driven multi-asset bar backtester, cost and slippage models, built-in strategies, parameter sweeps with deflated Sharpe ratios, performance and factor analytics, an L3 order book, a Hawkes order-flow simulator with an Avellaneda–Stoikov maker, a market-making RL environment, self-contained HTML dashboards and a live order-book server.
 - Point-in-time research tooling: revision-aware observations, decision-time datasets, purged walk-forward folds, content-addressed snapshot stores, stream journals, quote-tape simulators and local JSON tools.
-- Project documentation and open-source files: license, contributing guide, code of conduct and security policy.
+- Project documentation and open-source files: license, contributing guide, code of conduct, security policy, citation metadata (`CITATION.cff`), seven step-by-step tutorials in `docs/tutorials`, and a visual tour of every dashboard in the README.
 
 ### Changed
 

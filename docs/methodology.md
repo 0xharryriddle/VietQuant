@@ -17,6 +17,8 @@ VietQuant helps you test ideas honestly. It cannot make a simulation tell you wh
 - **Overfitting.** Every sweep trial counts. The summary reports a **deflated Sharpe ratio** for the selected trial, which corrects for the number of trials, plus a probabilistic Sharpe ratio and a bootstrap confidence interval. Treat a high Sharpe with a low deflated probability as noise.
 - **Costs.** Run the same idea under several cost and slippage assumptions. A result that disappears at realistic costs is not a result.
 - **Revisions.** For fundamental or macro data, use the temporal research tools, which select the revision that was available at each decision time.
+- **Data snooping.** Scanning many indicators, bins or thresholds will find something that looks significant on pure noise. Use the Benjamini–Hochberg flags in binned trade analysis, and count every variant you tried.
+- **Regime filters.** A filter that keeps you out of the market lowers risk whether or not it has skill. Select thresholds on a plateau rather than a peak, validate the filter with an anchored walk-forward, compare it with random filters of the same exposure, and evaluate the holdout once. See [market regimes](regimes.md).
 
 ## Report a result
 

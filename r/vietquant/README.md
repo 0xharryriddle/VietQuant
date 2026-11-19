@@ -60,8 +60,23 @@ feats <- vq_features(bars, c("momentum:126:21", "rsi:14"), horizons = c(1, 5, 21
 vq_factor_report(feats, "momentum_126_21", quantiles = 5)
 ```
 
-Also: `vq_book()` (order-book simulation), `vq_mm_eval()`, `vq_resample()`,
-`vq_write_bars()`, `vq_strategies()`, `vq_plugins()`.
+Market regimes, trade analysis and the full regime study:
+
+```r
+px  <- vq_synthetic_bars("IDX", periods = 3000, seed = 21, jump_intensity = 3)
+reg <- vq_regimes(px, "IDX", list(hysteresis = 0.05, min_duration = 5))
+plot(reg)                                        # price shaded by regime
+ggplot2::autoplot(vq_acf(px, absolute = TRUE))  # volatility clustering
+study <- vq_regime_study(jsonlite::read_json("examples/lab/regime_study.json"))
+vq_dashboard(study, "regimes.html")
+```
+
+Also: `vq_hmm_regimes()`, `vq_regime_persistence()`, `vq_regime_performance()`,
+`vq_trade_analysis()`, `vq_binned()`, `vq_random_filter_benchmark()`, `vq_book()`
+(order-book simulation), `vq_mm_eval()`, `vq_resample()`, `vq_write_bars()`,
+`vq_strategies()`, `vq_plugins()`. The
+[R tutorial](https://github.com/0xharryriddle/VietQuant/blob/main/docs/tutorials/07-r-workflow.md)
+walks through all of them.
 
 Python `LabConfigError` surfaces as an R condition of class `vq_config_error`
 (`vq_data_error` for bad data, `vq_error` for other vietquant errors).

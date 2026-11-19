@@ -65,4 +65,4 @@ flowchart LR
 
 ## Dashboard payloads
 
-`lab` produces JSON payloads of `kind` `backtest` or `orderbook`. `viz.validate_payload` checks their schema before rendering. The app mounts the same renderer in the page through `window.VietQuantDashboard.mount(element, payload)`, so the CLI, the app and exported HTML files all show identical views.
+`lab`, `data inspect` and the regime study produce JSON payloads of `kind` `backtest`, `orderbook`, `dataset` or `regime`. `viz.validate_payload` checks their schema before rendering. The app mounts the same renderer in the page through `window.VietQuantDashboard.mount(element, payload)`, so the CLI, the app and exported HTML files all show identical views.

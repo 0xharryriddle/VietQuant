@@ -61,6 +61,13 @@ VIETQUANT_VERIFY_DATA=1 VIETQUANT_VERIFY_R=1 ./verify.sh   # also builds and che
 - Tests must be deterministic and isolated: no network, no wall-clock dependence, temporary directories only.
 - Fixtures are synthetic. Never commit real market data, credentials or personal data.
 
+## Documentation
+
+- Public docs are written in English. `README.vi.md` mirrors `README.md` in Vietnamese; update both together.
+- Guides live in `docs/`, step-by-step lessons in `docs/tutorials/`. Every command and code block in a tutorial must run as written, and any output shown must be real.
+- The [visual tour](README.md#visual-tour) images in `docs/assets/gallery/` are panels exported from the dashboards that the README quick-start commands produce. Re-export the affected panels when a dashboard changes.
+- Never claim a capability, benchmark or compatibility you did not run.
+
 ## Commits and pull requests
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(lab): …`, `fix(book): …`, `docs: …`, `test: …`, `refactor: …`.

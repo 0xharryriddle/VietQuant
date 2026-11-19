@@ -24,16 +24,21 @@ vietquant app --open                     # http://127.0.0.1:8700
 vietquant app --workspace ~/data --port 8800
 ```
 
-The app runs entirely on your machine and listens on loopback only. Its sections:
+The app runs entirely on your machine and listens on loopback only.
+
+![The Backtest page of the app](assets/app-backtest.webp)
+
+Its sections:
 
 | Section | What you do there |
 |---|---|
 | **Home** | Quick starts and your recent runs. |
 | **Backtest** | Pick data (synthetic, a workspace CSV or a plugin source), a strategy and its parameters, costs and slippage, and an optional parameter sweep. Run with ⌘/Ctrl + Enter. Export a standalone HTML dashboard, the payload JSON or the config. |
+| **Regimes** | Classify market regimes, fit an HMM, gate strategies by regime, and validate the filter with walk-forward and random-filter benchmarks. Export the regime dashboard. |
 | **Order book** | Simulate a limit order book with Hawkes order flow and an optional market maker, then explore depth, the 3D book, trades and the maker's P&L. |
 | **Live** | Stream a simulated book in real time, with speed control. |
 | **Market making** | Compare baseline quoting policies on the RL environment. |
-| **Data** | List, preview and upload CSV files in the workspace. |
+| **Data** | List, preview, upload and inspect CSV files in the workspace. |
 
 Press ⌘/Ctrl + K to open the command palette. Every form has a JSON view that edits the same config the CLI accepts (see [configuration](configuration.md)).
 
@@ -91,3 +96,7 @@ See the [Python API](python-api.md) for writing strategies, driving the engine d
 ## Read the results with care
 
 Every result is a simulation on synthetic data or on data you supply. It is not evidence of tradable performance, venue rules or execution quality. Read [methodology](methodology.md) before you draw conclusions.
+
+## Next steps
+
+Work through the [tutorials](README.md#tutorials), starting with [your first backtest](tutorials/01-first-backtest.md). The [examples](../examples/README.md) folder has ready-made configs and notebooks.

@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use VietQuant in your research, please cite it as below."
+title: "VietQuant: a local research kit for quantitative trading"
+type: software
+authors:
+  - family-names: Nguyen
+    given-names: Thai Cong
+    alias: Harry Riddle
+    email: ntconguit@gmail.com
+version: 0.0.0.dev0
+license: Apache-2.0
+repository-code: "https://github.com/0xharryriddle/VietQuant"
+url: "https://github.com/0xharryriddle/VietQuant"
+keywords:
+  - quantitative finance
+  - backtesting
+  - market regimes
+  - order book
+  - market microstructure

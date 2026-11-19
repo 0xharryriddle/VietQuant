@@ -1,18 +1,41 @@
-# Documentation
+# VietQuant documentation
 
-| Guide | For |
+New to VietQuant? Install it with [getting started](getting-started.md), then work through the tutorials in order. The guides explain each subsystem in depth, and the reference pages list every option.
+
+## Tutorials
+
+Step-by-step lessons that run end to end on synthetic data.
+
+1. [Your first backtest](tutorials/01-first-backtest.md): write a config, read the summary and dashboard, add costs and a sweep.
+2. [Bring your own data](tutorials/02-your-own-data.md): audit, convert, resample, backtest and export your files.
+3. [Write a strategy](tutorials/03-write-a-strategy.md): subclass `Strategy` and ship it as a plugin.
+4. [Feature and factor research](tutorials/04-feature-research.md): leakage-safe panels, factor reports and splits.
+5. [Market regimes](tutorials/05-market-regimes.md): detect regimes, gate a strategy, and validate the filter.
+6. [Order books and market making](tutorials/06-order-books-and-market-making.md): Hawkes order flow, a market maker and a live book.
+7. [The R workflow](tutorials/07-r-workflow.md): the same research from R.
+
+## Guides
+
+| Guide | Covers |
 |---|---|
-| [Getting started](getting-started.md) | Installing VietQuant, the app, the CLI and your own data. |
-| [Configuration](configuration.md) | Every field of the backtest and order-book JSON configs. |
+| [Getting started](getting-started.md) | Installation, the app, the CLI and your own data. |
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
 | [Features and factors](features.md) | Leakage-safe feature panels, factor reports and time-ordered splits. |
 | [Market regimes](regimes.md) | Regime detection, persistence, regime filters and their validation. |
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |
-| [R](r.md) | The R package. |
-| [CLI reference](cli.md) | All commands, grouped by workflow. |
-| [Python API](python-api.md) | Using VietQuant as a library and writing strategies. |
 | [Plugins](plugins.md) | Shipping strategies, data sources, cost and slippage models, and market makers as packages. |
-| [Architecture](architecture.md) | Package layout, invariants and data flow. |
 | [Methodology](methodology.md) | What the simulators model, the biases to avoid, and how to report results. |
 
-Project policies: [CONTRIBUTING](../CONTRIBUTING.md) · [SECURITY](../SECURITY.md) · [CODE OF CONDUCT](../CODE_OF_CONDUCT.md) · [CHANGELOG](../CHANGELOG.md)
+## Reference
+
+| Reference | Covers |
+|---|---|
+| [Configuration](configuration.md) | Every field of the backtest and order-book JSON configs. |
+| [CLI](cli.md) | All commands, grouped by workflow. |
+| [Python API](python-api.md) | Using VietQuant as a library and writing strategies. |
+| [R](r.md) | The R package. |
+| [Architecture](architecture.md) | Package layout, invariants and data flow. |
+
+## Project
+
+[Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md) · [Code of Conduct](../CODE_OF_CONDUCT.md) · [Changelog](../CHANGELOG.md) · [Citation](../CITATION.cff)

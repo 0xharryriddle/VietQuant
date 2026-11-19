@@ -95,6 +95,16 @@ result = vq.run_backtest(data, instruments, MeanReversion(), config)
 - `vietquant.market.micro`: microprice, spreads, order-flow imbalance, depth imbalance, Kyle's λ, realized volatility, VWAP and impact curves.
 - `vietquant.rl.market_making.MarketMakingEnv`: Gymnasium environment for market making. Requires the `[rl]` extra.
 
+## Statistics, regimes and trade analysis
+
+- `vietquant.stats`: ACF/PACF and Ljung–Box, rolling percentile ranks, efficiency ratio, ADX, variance-ratio test, Hurst exponent, GARCH(1,1) (`fit_garch`), a Gaussian HMM (`GaussianHMM`), bootstrap confidence intervals and Benjamini–Hochberg control. All functions take plain sequences.
+- `vq.classify_regimes`, `vq.hmm_regimes`, `vq.regime_persistence`, `vq.regime_performance`, `vq.RegimeGatedStrategy`: classify regimes causally and use them in backtests.
+- `vq.trade_analysis`, `vq.binned_analysis`, `vq.heatmap_analysis`: per-trade R-multiples, MAE/MFE and binned statistics with confidence intervals.
+- `vq.walk_forward_filter`, `vq.random_filter_benchmark`, `vq.Holdout`: validate a filter without fooling yourself.
+- `vq.run_regime_study(config)`: the whole workflow from one config, as a `RegimeStudy` with `summary`, `tables` and a dashboard `payload`.
+
+See the [market regimes guide](regimes.md) and [tutorial 5](tutorials/05-market-regimes.md).
+
 ## Research on point-in-time data
 
 These lower-level APIs cover revision-aware temporal observations: `load_temporal_csv`, `latest_observations`, `research_run`, `decision_research`, `walk_forward_folds`, snapshot stores (`create_store`, `put_snapshot`, …) and stream journals. They back the research commands in the [CLI reference](cli.md). Custom temporal adapters plug in through `TemporalAdapterRegistry`; see [`examples/custom_temporal_adapter.py`](../examples/custom_temporal_adapter.py).

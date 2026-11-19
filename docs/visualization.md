@@ -1,6 +1,6 @@
 # Visualization
 
-VietQuant draws charts in three ways. Each one works offline and needs no plotting library.
+VietQuant draws charts in three ways. Each one works offline and needs no plotting library. The [visual tour](../README.md#visual-tour) shows panels from every dashboard kind.
 
 | Output | Best for | How |
 |---|---|---|
