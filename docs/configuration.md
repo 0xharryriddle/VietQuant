@@ -64,6 +64,20 @@ The optional `instruments` field, keyed by symbol, applies to every form except 
 - `analysis.periods_per_year` (252), `analysis.rolling_window` (63), and `analysis.factor` = `{"type": "momentum", "lookback": 126, "skip": 21, "horizon": 21}`, which adds an information-coefficient and quantile-return panel.
 - `sweep.x` and the optional `sweep.y` take the form `{"param": "<strategy param>", "values": [...]}` with 1–40 values each and at most 400 trials. `sweep.metric` is one of `sharpe`, `sortino`, `cagr`, `calmar`, `total_return`. The dashboard shows the heatmap, and the summary reports the selected trial with a deflated Sharpe ratio that accounts for the number of trials.
 
+### `regime`
+
+Gates or scales the strategy by the market regime of one symbol, using only closed bars. It cannot be combined with `sweep`.
+
+| Field | Meaning |
+|---|---|
+| `symbol` | Symbol whose regime is classified (default: `benchmark`, else the first data symbol). |
+| `mode` | `filter` (default) trades only in the `allow` regimes; `size` scales targets by `sizes`. |
+| `allow` | For `filter`: a non-empty list of `trend_quiet`, `trend_volatile`, `range_quiet`, `range_volatile`. |
+| `sizes` | For `size`: a factor in [0, 1] for each of the four regimes. |
+| `spec` | `RegimeSpec` fields (defaults): `volatility` (`realized_vol`; or `atr_pct`, `garch`), `vol_window` (20), `direction` (`efficiency_ratio`; or `adx`, `variance_ratio`, `hurst`, `regression_r2`), `dir_window` (20), `percentile_window` (252), `vol_quantile` (0.7), `dir_quantile` (0.55), `hysteresis` (0.05), `min_duration` (5), `shift` (1, minimum 1), `full_sample` (false; true ranks against the whole sample and is flagged as look-ahead). |
+
+The summary gains a `regime` section with time shares, the unfiltered strategy's performance per regime, and exposure. Example: [`examples/lab/backtest_regime.json`](../examples/lab/backtest_regime.json). The standalone regime study has its own config, shown in [`examples/lab/regime_study.json`](../examples/lab/regime_study.json) and described in the [regimes guide](regimes.md).
+
 ### Execution timing
 
 An order created while handling bar *t* fills at the earliest on the next bar of its symbol. Market orders fill at the open plus slippage. Limit orders fill when the bar trades through the limit price. Reducing orders run before increasing ones, and leverage and short-selling rules are checked on every fill. The engine has no margin call or liquidation model: when equity reaches zero, the run stops.

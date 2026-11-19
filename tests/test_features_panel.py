@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -276,3 +277,134 @@ def test_split_rejects_bad_arguments(kwargs):
 def test_split_requires_ts_column():
     with pytest.raises(ValueError):
         train_test_split_time(Table({"x": [1, 2, 3]}), test_size=1)
+
+
+# ------------------------------------------------------------------ regime features
+
+
+def scaled(bar, k):
+    return replace(bar, open=bar.open * k, high=bar.high * k, low=bar.low * k, close=bar.close * k)
+
+
+def long_data(periods=420, symbols=("AAA", "BBB"), seed=5):
+    return MarketData.from_bars(make_bars(periods, symbols, seed))
+
+
+def test_regime_features_match_stats_functions():
+    from vietquant import stats
+
+    data = long_data()
+    table = compute_features(
+        data,
+        [
+            "efficiency_ratio:20",
+            "adx:14",
+            "variance_ratio:5:120",
+            "hurst:100",
+            "regression_slope:20",
+            "regression_r2:20",
+            "atr_pct:14",
+        ],
+        horizons=(1,),
+    )
+    assert table.columns[2:9] == (
+        "efficiency_ratio_20",
+        "adx_14",
+        "variance_ratio_5_120",
+        "hurst_100",
+        "regression_slope_20",
+        "regression_r2_20",
+        "atr_pct_14",
+    )
+    close = [float(v) for v in data.series("AAA", "close")[1]]
+    high = [float(v) for v in data.series("AAA", "high")[1]]
+    low = [float(v) for v in data.series("AAA", "low")[1]]
+    n = len(close)
+    col = lambda name: list(column_for(table, "AAA", name))  # noqa: E731
+
+    def same(actual, expected):
+        assert len(actual) == len(expected)
+        for a, e in zip(actual, expected, strict=True):
+            assert (a is None) == (e is None) and (e is None or a == pytest.approx(e, rel=1e-9))
+
+    same(col("efficiency_ratio_20"), stats.efficiency_ratio(close, 20))
+    same(col("adx_14"), stats.adx(high, low, close, 14)[0])
+    log_close = [math.log(c) for c in close]
+    same(col("regression_slope_20"), stats.rolling_regression(log_close, 20)[0])
+    same(col("regression_r2_20"), stats.rolling_regression(log_close, 20)[1])
+    rets = [None] + [log_close[i] - log_close[i - 1] for i in range(1, n)]
+    same(col("variance_ratio_5_120"), stats.variance_ratio(rets, 5, 120))
+    same(col("hurst_100"), stats.rolling_hurst(rets, 100))
+    atr = indicators.atr(high, low, close, 14)
+    assert col("atr_pct_14")[20] == pytest.approx(atr[20] / close[20])
+    assert col("efficiency_ratio_20")[:20] == [None] * 20
+    assert col("hurst_100")[99] is None and col("hurst_100")[100] is not None
+
+
+def test_regime_features_are_causal():
+    base = long_data(300, ("AAA",))
+    ts_ns, closes = base.series("AAA", "close")
+    bars_a = make_bars(300, ("AAA",), 5)
+    bars_b = [b if i < 200 else scaled(b, 3) for i, b in enumerate(bars_a)]
+    specs = ["efficiency_ratio:20", "hurst:100", "variance_ratio:5:100", "regression_r2:20"]
+    a = compute_features(MarketData.from_bars(bars_a), specs, horizons=(1,))
+    b = compute_features(MarketData.from_bars(bars_b), specs, horizons=(1,))
+    assert len(ts_ns) == len(closes) == 300
+    for name in a.columns[2:6]:
+        assert a[name][:200] == b[name][:200]
+
+
+def test_garch_vol_feature_is_expanding_and_causal():
+    bars = make_bars(330, ("AAA",), 9)
+    changed = [b if i < 290 else scaled(b, 2) for i, b in enumerate(bars)]
+    spec = "garch_vol:252:250"
+    a = compute_features(MarketData.from_bars(bars), [spec], horizons=(1,))
+    b = compute_features(MarketData.from_bars(changed), [spec], horizons=(1,))
+    values = a["garch_vol_252_250"]
+    assert values[:250] == (None,) * 250 and all(v is not None and v > 0 for v in values[250:])
+    assert values[:290] == b["garch_vol_252_250"][:290]  # a later shock changes nothing earlier
+    assert values[290] != b["garch_vol_252_250"][290]  # the shock bar itself moves
+
+
+def test_percentile_rank_spec_forms_names_and_values():
+    data = long_data(120, ("AAA",))
+    spec = FeatureSpec.parse("percentile_rank:efficiency_ratio:20:30")
+    assert spec.name == "percentile_rank_efficiency_ratio_20_30"
+    assert (
+        FeatureSpec.parse(
+            {"function": "percentile_rank", "feature": "efficiency_ratio:20", "window": 30}
+        )
+        == spec
+    )
+    assert FeatureSpec.parse("percentile_rank:atr:3:5").columns == ("percentile_rank_atr_3_5",)
+    table = compute_features(data, [spec, "efficiency_ratio:20"], horizons=(1,))
+    ranks = table[spec.name]
+    base = table["efficiency_ratio_20"]
+    from vietquant.stats import rolling_percentile_rank
+
+    assert list(ranks) == rolling_percentile_rank(list(base), 30)
+    assert ranks[20] is None and ranks[20 + 29] is not None
+    assert all(0 < r <= 1 for r in ranks if r is not None)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "percentile_rank:efficiency_ratio",
+        "percentile_rank:efficiency_ratio:20:x",
+        "percentile_rank:efficiency_ratio:20:0",
+        "percentile_rank:macd:5",
+        "percentile_rank:percentile_rank:efficiency_ratio:20:30:30",
+        "percentile_rank:nope:20:30",
+        {"function": "percentile_rank", "feature": "sma:5"},
+        {"function": "percentile_rank", "feature": "sma:5", "window": 3, "extra": 1},
+        "efficiency_ratio:20:1",
+        "variance_ratio:1",
+        "regression_r2:2",
+        "garch_vol:0",
+    ],
+)
+def test_bad_regime_feature_specs_rejected(spec):
+    data = long_data(60, ("AAA",))
+    with pytest.raises(ValueError):
+        compute_features(data, [spec], horizons=(1,))

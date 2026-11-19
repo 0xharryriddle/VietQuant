@@ -1,0 +1,42 @@
+{
+  "title": "SMA trend following gated to trending regimes \u00b7 synthetic equities",
+  "data": {
+    "synthetic": {
+      "symbols": ["IDX", "TECH", "BANK", "ENERGY"],
+      "periods": 1260,
+      "seed": 11
+    }
+  },
+  "strategy": {
+    "name": "sma_crossover",
+    "params": {
+      "fast": 20,
+      "slow": 100
+    }
+  },
+  "costs": {
+    "commission_bps": "5"
+  },
+  "slippage": {
+    "model": "fixed_bps",
+    "bps": "2"
+  },
+  "benchmark": "IDX",
+  "regime": {
+    "symbol": "IDX",
+    "spec": {
+      "volatility": "realized_vol",
+      "vol_window": 20,
+      "direction": "efficiency_ratio",
+      "dir_window": 20,
+      "percentile_window": 252,
+      "vol_quantile": 0.7,
+      "dir_quantile": 0.55,
+      "hysteresis": 0.05,
+      "min_duration": 5,
+      "shift": 1
+    },
+    "mode": "filter",
+    "allow": ["trend_quiet", "trend_volatile"]
+  }
+}

@@ -40,6 +40,7 @@ from vietquant import lab
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
+from vietquant.regimes.study import DEMO_REGIME_STUDY, run_regime_study
 from vietquant.viz import render_dashboard, validate_payload
 from vietquant.viz.svg import tearsheet
 
@@ -386,7 +387,11 @@ class AppServer:
             "slippage_models": _SLIPPAGE_MODELS,
             "plugins": _plugin_names(),
             "sweep_metrics": _SWEEP_METRICS,
-            "demos": {"backtests": lab.DEMO_BACKTESTS, "book": lab.DEMO_BOOK},
+            "demos": {
+                "backtests": lab.DEMO_BACKTESTS,
+                "book": lab.DEMO_BOOK,
+                "regime": DEMO_REGIME_STUDY,
+            },
             "flow_defaults": flow,
             "agent_defaults": _AGENT_DEFAULTS,
             "limits": {
@@ -409,6 +414,14 @@ class AppServer:
             return {"summary": run.summary, "payload": run.payload}
 
         return self.cached("backtest", config, lambda: self.run_heavy(build))
+
+    def regime_study(self, config: object) -> dict[str, Any]:
+        def build() -> dict[str, Any]:
+            self.resolve_csv(config)
+            study = run_regime_study(config, base_dir=self.workspace)  # type: ignore[arg-type]
+            return {"summary": study.summary, "payload": study.payload}
+
+        return self.cached("regime-study", config, lambda: self.run_heavy(build))
 
     def book(self, config: object) -> dict[str, Any]:
         def build() -> dict[str, Any]:
@@ -646,6 +659,10 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._html(app.backtest(self._json_body()), "vietquant-backtest.html")
             elif path == "/api/backtest/tearsheet":
                 self._html(app.backtest(self._json_body()), "vietquant-tearsheet.html", tearsheet)
+            elif path == "/api/regime-study":
+                self._json(app.regime_study(self._json_body()))
+            elif path == "/api/regime-study/html":
+                self._html(app.regime_study(self._json_body()), "vietquant-regime-study.html")
             elif path.startswith("/api/data/") and path.endswith("/inspect"):
                 name = path.removeprefix("/api/data/").removesuffix("/inspect")
                 self._json(app.inspect(name, self._json_body()))

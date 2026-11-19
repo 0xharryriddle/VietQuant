@@ -23,6 +23,9 @@ To use an existing Python ≥ 3.11 that already has `vietquant`, set `Sys.setenv
 | Bars I/O | `vq_read_bars(path)`, `vq_write_bars(df, path)`, `vq_sql(query, database)`, `vq_resample(df, rule)`, `vq_synthetic_bars(symbols, periods, seed)` |
 | Data quality | `vq_inspect(df)` → `$summary`, `$symbols`, `$issues`, `$coverage` |
 | Features and factors | `vq_features(df, specs, horizons)`, `vq_factor_report(features, factor, horizons, quantiles)` |
+| Market regimes | `vq_acf(df_or_returns, nlags, absolute)`, `vq_regimes(df, symbol, spec)`, `vq_hmm_regimes(df, symbol, n_states, features, train_end, probabilities)`, `vq_regime_persistence(labels)`, `vq_regime_performance(returns, labels)`; `plot` and `autoplot` for ACF, regimes and HMM probabilities |
+| Trades and filter validation | `vq_trade_analysis(bt, risk, indicators)`, `vq_binned(table, x, y, bins)`, `vq_random_filter_benchmark(returns, mask, n, preserve)` |
+| Regime study | `vq_regime_study(config, base_dir)` → `$summary`, `$tables`, `$payload`; works with `vq_dashboard()` ([guide](regimes.md)) |
 | Catalogs | `vq_strategies()`, `vq_plugins()` |
 
 Bars data frames use the columns `symbol`, `ts` (POSIXct UTC), `open`, `high`, `low`, `close` and `volume`.

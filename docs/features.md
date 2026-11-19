@@ -33,6 +33,8 @@ Write specs as `"function:arg1:arg2"`, as `{"function": "sma", "window": 50, "na
 | Oscillators | `rsi`, `stochastic`, `bollinger`, `rolling_zscore` |
 | Volatility and range | `realized_volatility`, `parkinson_volatility`, `garman_klass_volatility`, `atr`, `true_range` |
 | Volume and liquidity | `obv`, `vwap_rolling`, `amihud_illiquidity` |
+| Regime indicators | `atr_pct`, `efficiency_ratio`, `adx`, `variance_ratio` (horizon, window), `hurst`, `regression_slope`, `regression_r2`, `garch_vol` |
+| Rolling rank | `percentile_rank:<feature spec>:<window>`, for example `percentile_rank:efficiency_ratio:20:252`: the share of the last `window` values at or below the current one |
 
 Every function also works on plain lists. `vietquant.features.rsi(closes, 14)` returns a list aligned to its input, with `None` during warm-up. `rolling_std`, `rolling_beta` and `rolling_correlation` take their input series directly and are not panel specs.
 

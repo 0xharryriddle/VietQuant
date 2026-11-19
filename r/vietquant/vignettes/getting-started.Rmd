@@ -100,6 +100,33 @@ feats <- vq_features(universe, c("momentum:60:5", "rsi:14"), horizons = c(1, 5))
 vq_factor_report(feats, "momentum_60_5", horizons = c(1, 5), quantiles = 4)
 ```
 
+## Market regimes
+
+Returns are close to uncorrelated while absolute returns are not; that memory
+is what volatility regimes exploit. Rule-based regimes are causal: the label at
+bar `t` is known at the close of `t`, so lag it before trading on it.
+
+```{r regimes}
+px <- vq_synthetic_bars("AAA", periods = 600, seed = 1)
+head(vq_acf(px, nlags = 5, absolute = TRUE), 3)
+reg <- vq_regimes(px, "AAA")
+reg
+vq_regime_persistence(reg$table$regime)$durations
+lagged <- c(NA, head(reg$table$regime, -1))
+vq_regime_performance(reg$table$ret, lagged)
+```
+
+An HMM gives filtered (causal) state probabilities, and trade-level analysis
+reports R-multiples with entry-time indicators:
+
+```{r regime-trades}
+vq_hmm_regimes(px, "AAA", n_states = 2)
+bt <- vq_backtest(list(strategy = list(name = "sma_crossover",
+                                       params = list(fast = 5, slow = 20))), data = px)
+tr <- vq_trade_analysis(bt, "atr:14", list(er = "efficiency_ratio:20"))
+head(tr[, c("entry_ts", "r_multiple", "er_entry")], 3)
+```
+
 ## An order book
 
 ```{r book}

@@ -254,6 +254,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_data(args)
 
+    if args.command == "regime":
+        from vietquant.cli.regime import run_regime
+
+        return run_regime(args)
+
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)
 

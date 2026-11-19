@@ -1,0 +1,49 @@
+{
+  "title": "Market regime study · synthetic index",
+  "data": {"synthetic": {"symbols": ["IDX"], "periods": 3000, "seed": 21, "jump_intensity": 3}},
+  "symbol": "IDX",
+  "seed": 7,
+  "spec": {
+    "volatility": "realized_vol",
+    "vol_window": 20,
+    "direction": "efficiency_ratio",
+    "dir_window": 20,
+    "percentile_window": 252,
+    "vol_quantile": 0.7,
+    "dir_quantile": 0.55,
+    "hysteresis": 0.05,
+    "min_duration": 5,
+    "shift": 1
+  },
+  "acf": {"nlags": 40},
+  "indicators": ["realized_vol", "atr_pct", "garch", "efficiency_ratio", "adx", "variance_ratio", "hurst", "regression_r2"],
+  "hmm": {"n_states": 2, "features": ["ret", "vol"], "train_end": "2022-12-31T00:00:00Z"},
+  "strategies": {
+    "trend": {
+      "name": "sma_crossover",
+      "params": {"fast": 10, "slow": 40},
+      "adapt": {"trend_quiet": {"fast": 20, "slow": 60}, "range_volatile": {"fast": 5, "slow": 20}}
+    },
+    "reversion": {
+      "name": "zscore_reversion",
+      "params": {"window": 20, "entry": 1.5, "exit": 0.3, "long_only": true}
+    }
+  },
+  "trades": {
+    "risk": "atr:14",
+    "indicators": {"er": "efficiency_ratio:20", "vol": "realized_volatility:20", "adx": "adx:14"},
+    "bins": 5,
+    "heatmap": ["vol", "er"]
+  },
+  "validation": {
+    "indicator": "efficiency_ratio:20",
+    "percentile_window": 252,
+    "first_is_end": "2022-06-30T00:00:00Z",
+    "step": 252,
+    "holdout_start": "2025-06-30T00:00:00Z",
+    "strategy": "trend",
+    "random": {"n": 1000, "preserve": "spells"},
+    "hysteresis": 0.05,
+    "min_duration": 5
+  }
+}

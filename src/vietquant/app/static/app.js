@@ -91,6 +91,7 @@ const ICONS = {
   book: 'M4 6h8M4 12h12M4 18h6M16 6h4M18 18h2',
   live: 'M12 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M6.3 6.3a8 8 0 0 0 0 11.4M17.7 6.3a8 8 0 0 1 0 11.4',
   mm: 'M4 20V10M10 20V4M16 20v-8M22 20H2',
+  regime: 'M3 17l4-6 3 3 4-8 3 5M3 21h18M3 3v18',
   data: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
 };
 const icon = (name) => svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
@@ -558,6 +559,135 @@ const backtestPage = (box, intent) => configPage(box, intent, {
   },
 });
 
+// ---------------------------------------------------------------- regimes page
+const REGIME_VOL = ['realized_vol', 'atr_pct', 'garch'];
+const REGIME_DIR = ['efficiency_ratio', 'adx', 'variance_ratio', 'hurst', 'regression_r2'];
+const REGIME_STRATEGIES = {
+  trend: { label: 'Trend following (SMA crossover)', make: () => ({ name: 'sma_crossover', params: { fast: 10, slow: 40 } }), params: [['fast', 'Fast'], ['slow', 'Slow']] },
+  reversion: { label: 'Mean reversion (z-score)', make: () => ({ name: 'zscore_reversion', params: { window: 20, entry: 1.5, exit: 0.3, long_only: true } }), params: [['window', 'Window'], ['entry', 'Entry z']] },
+};
+/** Time span of the configured data, to place train / validation / holdout dates. */
+function regimeSpan(c) {
+  if (c.data && c.data.csv !== undefined) {
+    const f = S.files.find((x) => x.name === c.data.csv);
+    return f && f.start && f.end ? { t0: Date.parse(f.start), t1: Date.parse(f.end), bars: Math.round(f.rows / Math.max(1, (f.symbols || []).length)) } : null;
+  }
+  const s = getPath(c, 'data.synthetic');
+  if (!s || !s.periods) return null;
+  const t0 = Date.parse(s.start || '2019-01-01T00:00:00Z');
+  return { t0, t1: t0 + s.periods * 864e5, bars: s.periods };
+}
+const isoAt = (span, frac) => new Date(span.t0 + (span.t1 - span.t0) * frac).toISOString().slice(0, 10) + 'T00:00:00Z';
+
+function regimeForm(F, st, rerender) {
+  const c = st.cfg;
+  c.spec ??= {};
+  c.strategies ??= {};
+  const isCsv = c.data && c.data.csv !== undefined;
+  const note = (text) => h('div', { class: 'note', style: 'padding:0', text });
+  const fileSymbols = () => { const f = S.files.find((x) => x.name === (c.data && c.data.csv)); return f && f.symbols ? f.symbols : []; };
+  if (isCsv && !c.data.csv) { const first = S.files.find((f) => !f.error); if (first) { c.data.csv = first.name; c.symbol = (first.symbols || [])[0]; } }
+  const seg = (label, active, on) => h('button', { type: 'button', 'aria-pressed': String(active), onclick: on }, label);
+  const dropStudy = () => { delete c.hmm; delete c.validation; };
+  const dataFields = [h('div', { class: 'field wide' }, h('span', { class: 'lab', text: 'Source' }), h('div', { class: 'seg', role: 'group', 'aria-label': 'Data source' }, [
+    seg('Synthetic index', !isCsv, () => { if (isCsv) { c.data = { synthetic: { symbols: [c.symbol || 'IDX'], periods: 3000, seed: 21 } }; dropStudy(); rerender(); } }),
+    seg('Workspace CSV', isCsv, () => { if (!isCsv) { c.data = { csv: (S.files[0] && S.files[0].name) || '' }; c.symbol = (S.files[0] && (S.files[0].symbols || [])[0]) || undefined; dropStudy(); rerender(); } }),
+  ]))];
+  if (isCsv) {
+    const names = S.files.filter((f) => !f.error).map((f) => f.name);
+    if (c.data.csv && !names.includes(c.data.csv)) names.push(c.data.csv);
+    if (!names.length) dataFields.push(h('div', { class: 'note' }, 'No CSV files yet. Upload bars on the ', h('a', { href: '#/data', text: 'Data page' }), '.'));
+    else {
+      dataFields.push(F.select('File', 'data.csv', names.map((n) => [n, n]), { wide: true, onSet: () => { c.symbol = fileSymbols()[0]; dropStudy(); rerender(); } }));
+      dataFields.push(F.select('Symbol', 'symbol', fileSymbols().map((s) => [s, s]), { wide: true }));
+    }
+  } else {
+    dataFields.push(
+      F.input('Symbol', 'symbol', { onSet: (v) => { if (v) setPath(c, 'data.synthetic.symbols', [v]); } }),
+      F.input('Periods (bars)', 'data.synthetic.periods', { kind: 'num', min: 30, max: 10000, step: 1, onSet: () => dropStudy() }),
+      F.input('Seed', 'data.synthetic.seed', { kind: 'num', min: 0, step: 1 }));
+  }
+
+  const regime = [
+    F.select('Volatility indicator', 'spec.volatility', REGIME_VOL.map((v) => [v, v])),
+    F.input('Window', 'spec.vol_window', { kind: 'num', min: 2, step: 1, placeholder: '20' }),
+    F.select('Direction indicator', 'spec.direction', REGIME_DIR.map((v) => [v, v])),
+    F.input('Window ', 'spec.dir_window', { kind: 'num', min: 2, step: 1, placeholder: '20' }),
+    F.input('High-vol quantile', 'spec.vol_quantile', { kind: 'num', min: 0.01, max: 0.99, step: 0.01, placeholder: '0.7' }),
+    F.input('Trending quantile', 'spec.dir_quantile', { kind: 'num', min: 0.01, max: 0.99, step: 0.01, placeholder: '0.55' }),
+    F.input('Hysteresis', 'spec.hysteresis', { kind: 'num', min: 0, max: 0.49, step: 0.01, placeholder: '0.05' }),
+    F.input('Min duration (bars)', 'spec.min_duration', { kind: 'num', min: 1, step: 1, placeholder: '5' }),
+    F.input('Percentile window', 'spec.percentile_window', { kind: 'num', min: 10, step: 1, placeholder: '252', wide: true, hint: 'Trailing window for causal percentile ranks.' }),
+  ];
+
+  const span = regimeSpan(c);
+  const needSpan = () => { toast('Pick a data source with known dates first.'); rerender(); };
+  const hmm = [F.checkbox('Fit a Gaussian HMM', !!c.hmm, (on) => {
+    if (!on) delete c.hmm;
+    else if (!span) return needSpan();
+    else c.hmm = { n_states: 2, features: ['ret', 'vol'], train_end: isoAt(span, 0.5) };
+    rerender();
+  }, { wide: true })];
+  if (c.hmm) hmm.push(F.input('States', 'hmm.n_states', { kind: 'num', min: 2, max: 6, step: 1 }), note(`Parameters fitted up to ${String(c.hmm.train_end || 'the whole sample').slice(0, 10)}; probabilities are filtered (causal).`));
+
+  const strategies = [];
+  for (const [key, def] of Object.entries(REGIME_STRATEGIES)) {
+    strategies.push(F.checkbox(def.label, !!c.strategies[key], (on) => {
+      if (on) c.strategies[key] = def.make(); else delete c.strategies[key];
+      if (!Object.keys(c.strategies).length) { delete c.trades; if (c.validation) delete c.validation.strategy; }
+      else if (c.validation && c.validation.strategy && !c.strategies[c.validation.strategy]) c.validation.strategy = Object.keys(c.strategies)[0];
+      rerender();
+    }, { wide: true }));
+    if (c.strategies[key]) for (const [p, label] of def.params) strategies.push(F.input(label, `strategies.${key}.params.${p}`, { kind: 'num', min: 0, step: 'any' }));
+  }
+  const tradesOn = !!c.trades;
+  strategies.push(F.checkbox('Trade-level analysis (R-multiples, bins, heatmap)', tradesOn, (on) => {
+    if (!on) delete c.trades;
+    else if (!Object.keys(c.strategies).length) toast('Select a strategy first.');
+    else c.trades = { risk: 'atr:14', indicators: { er: 'efficiency_ratio:20', vol: 'realized_volatility:20' }, bins: 5, heatmap: ['vol', 'er'] };
+    rerender();
+  }, { wide: true }));
+
+  const valid = [F.checkbox('Walk-forward validation + holdout', !!c.validation, (on) => {
+    if (!on) delete c.validation;
+    else if (!span) return needSpan();
+    else {
+      c.validation = { indicator: 'efficiency_ratio:20', percentile_window: 252, first_is_end: isoAt(span, 0.45), step: Math.max(21, Math.round(span.bars * 0.08)), holdout_start: isoAt(span, 0.85), random: { n: 1000, preserve: 'spells' } };
+      const first = Object.keys(c.strategies)[0];
+      if (first) c.validation.strategy = first;
+    }
+    rerender();
+  }, { wide: true })];
+  if (c.validation) valid.push(
+    F.input('Filter indicator', 'validation.indicator', { wide: true, hint: 'Feature spec, e.g. efficiency_ratio:20' }),
+    F.input('First IS end', 'validation.first_is_end', { type: 'date', enc: (v) => v + 'T00:00:00Z', dec: (v) => String(v).slice(0, 10) }),
+    F.input('Holdout start', 'validation.holdout_start', { type: 'date', enc: (v) => v + 'T00:00:00Z', dec: (v) => String(v).slice(0, 10) }),
+    F.input('Step (bars)', 'validation.step', { kind: 'num', min: 1, step: 1 }),
+    note('A holdout can be evaluated once per server process; change the filter or data to run again.'));
+
+  return [
+    group('Run', [F.input('Title', 'title', { wide: true }), F.input('Seed', 'seed', { kind: 'num', min: 0, step: 1 })]),
+    group('Data', dataFields),
+    group('Regime definition', regime),
+    group('Hidden Markov model', hmm, { collapsible: true, open: !!c.hmm }),
+    group('Strategies', strategies, { collapsible: true, open: Object.keys(c.strategies).length > 0 }),
+    group('Validation', valid, { collapsible: true, open: !!c.validation }),
+  ];
+}
+
+const REGIME_KPIS = ['switches', 'switches_single', 'mean_spell', 'short_spells', 'wf_sharpe', 'random_p'];
+const regimePage = (box, intent) => configPage(box, intent, {
+  key: 'regime', title: 'Regimes', sub: 'Directionality \u00d7 volatility, persistence, validation',
+  path: '/api/regime-study', htmlPath: '/api/regime-study/html', filename: 'vietquant-regime-study', runLabel: 'Running regime study',
+  emptyText: 'Configure the regime definition and press Run. The study dashboard appears here.',
+  defaults: () => S.catalog.demos.regime, demos: () => ({ study: S.catalog.demos.regime }), form: regimeForm,
+  kpis: (r) => REGIME_KPIS.map((k) => r.payload.metrics.find((m) => m.key === k)).filter(Boolean),
+  headline: (r) => {
+    const m = Object.fromEntries(r.payload.metrics.map((x) => [x.key, x]));
+    return `${fmtMetric(m.switches || { value: null })} switches \u00b7 OOS Sharpe ${fmtMetric(m.wf_sharpe || { value: null })}`;
+  },
+});
+
 // ---------------------------------------------------------------- order book page
 const DEFAULT_BOOK = () => ({
   title: 'Synthetic order book',
@@ -820,6 +950,7 @@ function dataPage(box) {
 // ---------------------------------------------------------------- home
 const CARDS = [
   { icon: 'backtest', title: 'Run demo backtest', text: 'SMA trend on a synthetic universe with a parameter sweep.', route: 'backtest', demo: 'trend' },
+  { icon: 'regime', title: 'Detect market regimes', text: 'Directionality \u00d7 volatility, HMM, regime-gated strategies and walk-forward validation.', route: 'regime', demo: true },
   { icon: 'book', title: 'Simulate order book', text: '3D book, ladder and depth with a market maker.', route: 'book', demo: true },
   { icon: 'live', title: 'Go live', text: 'Stream a simulated book over SSE at up to 1000\u00d7.', route: 'live' },
   { icon: 'mm', title: 'Evaluate market makers', text: 'Compare reference quoting policies.', route: 'mm' },
@@ -829,9 +960,10 @@ function homePage(box) {
     const intent = { run: true };
     if (c.route === 'backtest') intent.config = S.catalog.demos.backtests[c.demo];
     if (c.route === 'book') intent.config = S.catalog.demos.book;
+    if (c.route === 'regime') intent.config = S.catalog.demos.regime;
     go(c.route, intent);
   } }, h('b', {}, icon(c.icon), c.title), h('span', { text: c.text })));
-  const names = { backtest: 'Backtest', book: 'Order book', mm: 'Market making' };
+  const names = { backtest: 'Backtest', book: 'Order book', mm: 'Market making', regime: 'Regimes' };
   const recent = history.length
     ? h('div', { class: 'list' }, history.map((e) => h('div', { class: 'row' },
       h('span', { class: 'tag', text: names[e.kind] || e.kind }),
@@ -855,6 +987,7 @@ function homePage(box) {
 const PAGES = [
   { id: 'home', title: 'Home', mount: homePage },
   { id: 'backtest', title: 'Backtest', mount: backtestPage },
+  { id: 'regime', title: 'Regimes', mount: regimePage },
   { id: 'book', title: 'Order book', mount: bookPage },
   { id: 'live', title: 'Live', mount: livePage },
   { id: 'mm', title: 'Market making', mount: mmPage },

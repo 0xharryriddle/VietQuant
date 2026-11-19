@@ -15,6 +15,7 @@
 - **Trực quan hóa:** dashboard HTML độc lập cho backtest, order book và tập dữ liệu, gồm order book 3D vẽ bằng WebGL và bề mặt 3D cho kết quả quét tham số. Dashboard mở được offline, không cần CDN. Ngoài ra còn có tearsheet để in, biểu đồ SVG tĩnh, và hiển thị trực tiếp trong Jupyter, VS Code và Colab.
 - **Data engineering:** nguồn dữ liệu CSV, Parquet và DuckDB SQL, resample bar, kiểm tra chất lượng dữ liệu (gap, trùng lặp, OHLC sai, outlier, giá đứng yên) dùng được làm cổng kiểm tra trong pipeline, và các bảng kết quả dạng tidy cho pandas, polars và Arrow (extra `[data]`).
 - **Data science:** hơn 20 chỉ báo không bị look-ahead, feature panel có nhãn lợi suất tương lai, báo cáo IC và lợi suất theo nhóm quantile của factor, và chia train/test theo thời gian có khoảng embargo.
+- **Chế độ thị trường (market regime):** phân loại xu hướng/đi ngang × êm/biến động mạnh có hysteresis, Gaussian HMM nhân quả, GARCH, ADX, efficiency ratio, Hurst và kiểm định variance ratio, chẩn đoán ACF, độ bền của regime và độ trễ của chỉ báo. Phân tích theo từng lệnh (R-multiple, MAE/MFE, khoảng tin cậy bootstrap theo nhóm, heatmap) và kiểm định bộ lọc (walk-forward, so với bộ lọc ngẫu nhiên, holdout dùng một lần) giúp bộ lọc regime không tự lừa mình.
 - **R:** package `vietquant` cho R (qua reticulate) trả về tibble, hỗ trợ `autoplot` và dùng chung các dashboard.
 - **App:** `vietquant app` là giao diện web cục bộ viết bằng vanilla JS, nhẹ và nhanh, ưu tiên bàn phím, có giao diện sáng và tối.
 - **Mở rộng:** chiến lược, nguồn dữ liệu, mô hình phí/slippage và market maker có thể phát hành dưới dạng gói plugin.
@@ -61,9 +62,17 @@ vietquant data inspect bars.parquet --html quality.html   # kiểm tra dữ li�
 vietquant data export-backtest config.json --out results --format parquet
 ```
 
+Nghiên cứu market regime ([hướng dẫn](docs/regimes.md)):
+
+```bash
+vietquant regime study examples/lab/regime_study.json --html regimes.html
+```
+
 | Order book | Chất lượng dữ liệu |
 |---|---|
 | ![Order book](docs/assets/app-orderbook.webp) | ![Chất lượng dữ liệu](docs/assets/viz-dataset.webp) |
+
+![Nghiên cứu market regime](docs/assets/viz-regime.webp)
 
 ## Tài liệu
 
@@ -74,6 +83,7 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 | [Getting started](docs/getting-started.md) | Cài đặt, app, CLI, dữ liệu riêng |
 | [Configuration](docs/configuration.md) | Mọi trường của config backtest và order book |
 | [Data engineering](docs/data.md) · [Features & factors](docs/features.md) | File, SQL, kiểm tra chất lượng, feature panel, báo cáo factor |
+| [Market regimes](docs/regimes.md) | Nhận diện regime, độ bền, bộ lọc và cách kiểm định |
 | [Visualization](docs/visualization.md) · [R](docs/r.md) | Dashboard, tearsheet, SVG, notebook; package R |
 | [CLI reference](docs/cli.md) · [Python API](docs/python-api.md) | Lệnh CLI và cách dùng thư viện |
 | [Plugins](docs/plugins.md) | Mở rộng bằng gói plugin |

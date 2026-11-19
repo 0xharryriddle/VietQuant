@@ -1,0 +1,167 @@
+"""``vietquant regime``: study and classify commands, outputs and exit codes."""
+
+from __future__ import annotations
+
+import csv
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vietquant.cli.main import main
+from vietquant.research import validation
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "examples" / "lab" / "regime_study.json"
+SMALL: dict[str, Any] = {
+    "title": "cli study",
+    "data": {"synthetic": {"symbols": ["IDX"], "periods": 400, "seed": 5}},
+    "spec": {
+        "vol_window": 10,
+        "dir_window": 10,
+        "percentile_window": 80,
+        "min_duration": 3,
+    },
+    "strategies": {"trend": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}}},
+}
+
+
+@pytest.fixture(autouse=True)
+def fresh_holdouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(validation, "_USED", {})
+
+
+def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    code = main(["regime", *argv])
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def write_config(tmp_path: Path, config: Any) -> Path:
+    path = tmp_path / "study.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    return path
+
+
+def test_study_prints_summary_and_writes_outputs(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    config = write_config(tmp_path, SMALL)
+    html, export = tmp_path / "out" / "study.html", tmp_path / "tables"
+    code, out, err = run(capsys, "study", str(config), "--html", str(html), "--export", str(export))
+    assert code == 0 and err == ""
+    assert "cli study: IDX, 400 bars" in out and "switches:" in out and "exported" in out
+    page = html.read_text(encoding="utf-8")
+    assert page.startswith("<!doctype html>") and '"kind":"regime"' in page
+    assert (export / "regimes.csv").is_file() and (export / "regime_performance.csv").is_file()
+    with (export / "regimes.csv").open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 400 and "regime" in rows[0]
+
+
+def test_study_json_output_is_strict_json(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    code, out, _ = run(capsys, "study", str(write_config(tmp_path, SMALL)), "--json")
+    assert code == 0
+    summary = json.loads(out)
+    assert summary["symbol"] == "IDX" and "regimes" in summary and "uses" in summary
+
+
+def test_study_parquet_export(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")
+    export = tmp_path / "parquet"
+    code, _, _ = run(
+        capsys, "study", str(write_config(tmp_path, SMALL)), "--export", str(export),
+        "--format", "parquet",
+    )  # fmt: skip
+    assert code == 0 and (export / "regimes.parquet").is_file()
+
+
+def test_example_config_runs_within_budget(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    started = time.perf_counter()
+    code, out, err = run(capsys, "study", str(EXAMPLE), "--html", str(tmp_path / "e.html"))
+    assert code == 0 and err == ""
+    assert time.perf_counter() - started < 60
+    assert "walk-forward OOS Sharpe" in out
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        ({**SMALL, "bogus": 1}, "bogus"),
+        ({**SMALL, "spec": {**SMALL["spec"], "shift": 0}}, "spec.shift"),
+        ({"spec": {}}, "data"),
+        ([], "config"),
+    ],
+)
+def test_study_rejects_invalid_config(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, config: Any, message: str
+) -> None:
+    code, out, err = run(capsys, "study", str(write_config(tmp_path, config)))
+    assert code == 2 and out == ""
+    assert err.startswith("vietquant: error: ") and message in err
+
+
+def test_study_rejects_missing_and_malformed_files(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    code, _, err = run(capsys, "study", str(tmp_path / "missing.json"))
+    assert code == 2 and err == "vietquant: error: unable to read or write a local file\n"
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json", encoding="utf-8")
+    code, _, err = run(capsys, "study", str(broken))
+    assert code == 2 and err == "vietquant: error: invalid regime input\n"
+    duplicate = tmp_path / "dup.json"
+    duplicate.write_text('{"data": {}, "data": {}}', encoding="utf-8")
+    assert run(capsys, "study", str(duplicate))[0] == 2
+
+
+@pytest.fixture
+def bars_csv(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> Path:
+    path = tmp_path / "bars.csv"
+    code = main(["lab", "synth", "--symbols", "IDX,TECH", "--periods", "300", "--out", str(path)])
+    capsys.readouterr()
+    assert code == 0
+    return path
+
+
+def test_classify_prints_and_writes_csv(
+    capsys: pytest.CaptureFixture[str], bars_csv: Path, tmp_path: Path
+) -> None:
+    code, out, _ = run(capsys, "classify", str(bars_csv), "--symbol", "IDX")
+    assert code == 0
+    rows = list(csv.DictReader(out.splitlines()))
+    assert len(rows) == 300 and rows[-1]["regime"].split("_")[0] in {"trend", "range"}
+    target = tmp_path / "labels.csv"
+    spec = json.dumps({"vol_window": 10, "percentile_window": 60, "hysteresis": 0.1})
+    code, out, _ = run(
+        capsys, "classify", str(bars_csv), "--symbol", "TECH", "--spec", spec, "--out", str(target)
+    )
+    assert code == 0 and out == "" and target.read_text().startswith("ts,close,ret")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--symbol", "NOPE"],
+        ["--symbol", "IDX", "--spec", "{bad"],
+        ["--symbol", "IDX", "--spec", '{"bogus": 1}'],
+        ["--symbol", "IDX", "--spec", '{"vol_quantile": 5}'],
+        ["--symbol", "IDX", "--spec", "[]"],
+    ],
+)
+def test_classify_rejects_invalid_input(
+    capsys: pytest.CaptureFixture[str], bars_csv: Path, extra: list[str]
+) -> None:
+    code, out, err = run(capsys, "classify", str(bars_csv), *extra)
+    assert code == 2 and out == "" and err == "vietquant: error: invalid regime input\n"
+
+
+def test_classify_rejects_missing_file(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    code, _, err = run(capsys, "classify", str(tmp_path / "x.csv"), "--symbol", "IDX")
+    assert code == 2 and err.startswith("vietquant: error: ")

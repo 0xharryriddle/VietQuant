@@ -34,7 +34,7 @@ from vietquant.backtest.execution import (
     ZeroCost,
 )
 from vietquant.backtest.strategy import build_strategy
-from vietquant.core.domain import AssetClass, Fill, Instrument, to_ms
+from vietquant.core.domain import AssetClass, Fill, Instrument, to_ms, to_ns
 from vietquant.data.bars import MarketData, load_bars_csv, synthetic_universe
 from vietquant.market import micro
 from vietquant.market.book import BookSnapshot, Trade
@@ -362,6 +362,7 @@ _BACKTEST_KEYS = {
     "benchmark",
     "analysis",
     "sweep",
+    "regime",
 }
 
 
@@ -376,6 +377,7 @@ class BacktestRun:
     summary: dict[str, Any]
     payload: dict[str, Any]
     instruments: dict[str, Instrument]
+    data: MarketData
 
     def tables(self) -> dict[str, Table]:
         """Equity, weights, orders, fills, trades and positions as :class:`Table` objects."""
@@ -467,6 +469,11 @@ def run_backtest_config(
     name, params = _strategy_spec(spec["strategy"])
     config = backtest_config(spec, loaded.data.symbols)
     analysis = _analysis(spec.get("analysis"))
+    regime = None
+    if spec.get("regime") is not None:
+        if spec.get("sweep") is not None:
+            raise LabConfigError("regime cannot be combined with sweep")
+        regime = _regime_config(spec["regime"], loaded.data, config.benchmark)
     try:
         strategy = build_strategy(name, params)
     except (TypeError, ValueError) as exc:
@@ -477,6 +484,18 @@ def run_backtest_config(
     if spec.get("sweep") is not None:
         sweep = run_sweep(spec["sweep"], loaded, name, params, config, analysis)
         summary["sweep"] = {k: v for k, v in sweep.items() if k != "matrix"}
+    if regime is not None:
+        unfiltered = result
+        result, gate = _run_regime_gated(regime, loaded, build_strategy(name, params), config)
+        summary = summarize(
+            result, loaded.instruments, periods_per_year=analysis["periods_per_year"]
+        )
+        summary["regime"] = _regime_summary(regime, gate, result, unfiltered, analysis)
+        if regime["result"].look_ahead:
+            summary["warnings"].append(
+                "regime.spec.full_sample=true ranks indicators against the whole sample: "
+                "look-ahead, for teaching only."
+            )
     payload = backtest_payload(
         result,
         loaded,
@@ -485,7 +504,176 @@ def run_backtest_config(
         title=title or _text(spec.get("title"), "title", f"{name} backtest"),
         sweep=sweep,
     )
-    return BacktestRun(result, summary, payload, loaded.instruments)
+    if regime is not None:
+        payload["regime"] = _regime_payload(regime)
+    return BacktestRun(result, summary, payload, loaded.instruments, loaded.data)
+
+
+# --------------------------------------------------------------------------- regimes
+
+
+def _regime_config(value: object, data: MarketData, benchmark: str | None) -> dict[str, Any]:
+    """Parse the ``regime`` block and classify the regime symbol (causal unless the spec says
+    ``full_sample``).  Returns the parsed fields plus the ``RegimeResult``."""
+    from vietquant.regimes import REGIME_LABELS, RegimeSpec, classify_regimes
+
+    value = _object(
+        value,
+        "regime",
+        required=set(),
+        optional={"symbol", "spec", "mode", "allow", "sizes"},
+    )
+    symbols = data.symbols
+    symbol = value.get("symbol", benchmark or symbols[0])
+    if symbol not in symbols:
+        raise LabConfigError("regime.symbol must be one of the data symbols")
+    mode = value.get("mode", "filter")
+    if mode not in ("filter", "size"):
+        raise LabConfigError("regime.mode must be filter or size")
+    allow: list[str] = []
+    sizes: dict[str, float] = {}
+    if mode == "filter":
+        if "sizes" in value:
+            raise LabConfigError("regime.sizes applies only to mode size")
+        allow = value.get("allow")  # type: ignore[assignment]
+        if (
+            not isinstance(allow, list)
+            or not allow
+            or not all(isinstance(x, str) and x in REGIME_LABELS for x in allow)
+        ):
+            raise LabConfigError(
+                f"regime.allow must be a non-empty list from {list(REGIME_LABELS)}"
+            )
+    else:
+        if "allow" in value:
+            raise LabConfigError("regime.allow applies only to mode filter")
+        raw = _object(
+            value.get("sizes"), "regime.sizes", required=set(REGIME_LABELS), optional=set()
+        )
+        sizes = {label: _number(raw[label], f"regime.sizes.{label}", 0.0, 1.0) for label in raw}
+    try:
+        spec = RegimeSpec.from_dict(value.get("spec", {}))
+    except ValueError as exc:
+        raise LabConfigError(f"regime.spec: {exc}") from None
+    if spec.shift < 1:
+        raise LabConfigError("regime.spec.shift must be at least 1 (the engine trades next bar)")
+    try:
+        result = classify_regimes(data, symbol, spec)
+    except ValueError as exc:
+        raise LabConfigError(f"regime: {exc}") from None
+    return {
+        "symbol": symbol,
+        "spec": spec,
+        "mode": mode,
+        "allow": allow,
+        "sizes": sizes,
+        "result": result,
+    }
+
+
+def _run_regime_gated(
+    regime: Mapping[str, Any], loaded: LoadedData, inner: Any, config: BacktestConfig
+) -> tuple[BacktestResult, Any]:
+    """Run ``inner`` wrapped in :class:`~vietquant.regimes.RegimeGatedStrategy`."""
+    from vietquant.regimes import RegimeGatedStrategy
+
+    table = regime["result"].table
+    try:
+        gate = RegimeGatedStrategy(
+            inner,
+            [to_ns(t) for t in table["ts"]],
+            table["regime"],
+            mode=regime["mode"],
+            allow=regime["allow"],
+            sizes=regime["sizes"],
+            shift=regime["spec"].shift,
+        )
+    except ValueError as exc:
+        raise LabConfigError(f"regime: {exc}") from None
+    return run_backtest(loaded.data, loaded.instruments, gate, config), gate
+
+
+def _gross_weights(result: BacktestResult) -> list[float]:
+    return [sum(abs(w) for w in weights.values()) for weights in result.weights]
+
+
+def _regime_summary(
+    regime: Mapping[str, Any],
+    gate: Any,
+    gated: BacktestResult,
+    unfiltered: BacktestResult,
+    analysis: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Time share per regime, per-regime performance of the *unfiltered* strategy, exposure."""
+    from vietquant.regimes import regime_performance
+
+    ppy = analysis["periods_per_year"]
+    stamps = list(unfiltered.timestamps)
+    returns = va.simple_returns(_floats(unfiltered.equity))
+    # return k spans stamps[k] -> stamps[k+1]; it is earned under the regime known at stamps[k].
+    labels = [gate.regime_at(t) for t in stamps[:-1]]
+    performance = regime_performance(returns, labels, periods_per_year=ppy)
+    result = regime["result"]
+    gated_gross, free_gross = _gross_weights(gated), _gross_weights(unfiltered)
+
+    def headline(run: BacktestResult) -> dict[str, Any]:
+        perf = va.performance_summary(
+            list(run.timestamps), _floats(run.equity), periods_per_year=ppy
+        )
+        return {k: perf.get(k) for k in ("total_return", "cagr", "sharpe", "max_drawdown")}
+
+    def mean(values: list[float]) -> float:
+        return sum(values) / len(values) if values else 0.0
+
+    return {
+        "symbol": regime["symbol"],
+        "mode": regime["mode"],
+        "allow": list(regime["allow"]),
+        "sizes": dict(regime["sizes"]),
+        "spec": regime["spec"].to_dict(),
+        "look_ahead": result.look_ahead,
+        "n_switches": result.n_switches,
+        "time_share": result.share(),
+        "performance": [
+            {
+                k: (None if isinstance(v, float) and not math.isfinite(v) else v)
+                for k, v in row.items()
+            }
+            for row in performance.rows()
+        ],
+        "exposure": {
+            "gated_mean_gross": mean(gated_gross),
+            "unfiltered_mean_gross": mean(free_gross),
+            "gated_time_in_market": mean([1.0 if g > 1e-9 else 0.0 for g in gated_gross]),
+            "unfiltered_time_in_market": mean([1.0 if g > 1e-9 else 0.0 for g in free_gross]),
+        },
+        "gated": headline(gated),
+        "unfiltered": headline(unfiltered),
+    }
+
+
+def _regime_payload(regime: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``regime`` dashboard section: label and percentile series of the regime symbol."""
+    from vietquant.regimes import REGIME_LABELS
+
+    result = regime["result"]
+    table = result.table
+    spec = regime["spec"]
+    return {
+        "symbol": regime["symbol"],
+        "mode": regime["mode"],
+        "look_ahead": result.look_ahead,
+        "labels": list(REGIME_LABELS),
+        "t": [to_ms(to_ns(t)) for t in table["ts"]],
+        "regime": list(table["regime"]),
+        "vol_pct": _clean(list(table["vol_pct"])),
+        "dir_pct": _clean(list(table["dir_pct"])),
+        "thresholds": {
+            "vol_quantile": spec.vol_quantile,
+            "dir_quantile": spec.dir_quantile,
+            "hysteresis": spec.hysteresis,
+        },
+    }
 
 
 def _floats(values: Sequence[Decimal]) -> list[float]:

@@ -27,7 +27,7 @@ __all__ = [
 ]
 
 METRIC_FORMATS = frozenset({"pct", "ratio", "num", "int", "money", "bps", "periods"})
-_KINDS = ("backtest", "orderbook", "dataset")
+_KINDS = ("backtest", "orderbook", "dataset", "regime")
 _SIDES = frozenset({"buy", "sell"})
 _SEVERITIES = ("info", "warning", "error")
 _DIRECTIONS = frozenset({"long", "short"})
@@ -183,6 +183,21 @@ def _check_backtest_extras(p: Mapping[str, Any]) -> None:
         )
     if p.get("qq") is not None:
         _table(p["qq"], "qq", {"theoretical": "num", "sample": "num"})
+    if p.get("regime") is not None:
+        _check_regime(_mapping(p["regime"], "regime"))
+
+
+def _check_regime(r: Mapping[str, Any]) -> None:
+    """Regime section: ``regime[i]`` is the label (or null) known at the close of ``t[i]``."""
+    _require(r, ("t", "regime", "vol_pct", "dir_pct"), "regime")
+    times = _numbers(r["t"], "regime.t")
+    labels = _list(r["regime"], "regime.regime")
+    if not all(x is None or isinstance(x, str) for x in labels):
+        raise _fail("regime.regime must contain strings or null")
+    percentiles = {
+        key: _numbers(r[key], f"regime.{key}", nullable=True) for key in ("vol_pct", "dir_pct")
+    }
+    _same_length({"t": times, "regime": labels, **percentiles}, "regime")
 
 
 def _check_backtest(p: Mapping[str, Any]) -> None:
@@ -404,6 +419,225 @@ def _check_dataset(p: Mapping[str, Any]) -> None:
     _check_matrix(corr["matrix"], size, size, "correlation.matrix")
 
 
+def _sized(value: object, n: int, where: str, *, nullable: bool = True) -> Sequence[Any]:
+    items = _numbers(value, where, nullable=nullable)
+    if len(items) != n:
+        raise _fail(f"{where} must have {n} entries")
+    return items
+
+
+def _flags(value: object, where: str) -> Sequence[Any]:
+    items = _list(value, where)
+    if not all(isinstance(x, bool) or x in (0, 1) and not isinstance(x, float) for x in items):
+        raise _fail(f"{where} must contain only booleans")
+    return items
+
+
+def _nullable_number(value: object, where: str) -> None:
+    if value is not None and not _is_number(value):
+        raise _fail(f"{where} must be a finite number or null")
+
+
+def _regime_names(value: object, allowed: Sequence[str], where: str, n: int) -> None:
+    items = _list(value, where)
+    if len(items) != n:
+        raise _fail(f"{where} must have {n} entries")
+    if not all(x is None or x in allowed for x in items):
+        raise _fail(f"{where} must contain only known regime names or null")
+
+
+def _check_regime_indicators(ind: Mapping[str, Any], n: int) -> None:
+    for i, entry in enumerate(_list(ind.get("panels", []), "indicators.panels")):
+        where = f"indicators.panels[{i}]"
+        panel = _mapping(entry, where)
+        _require(panel, ("name", "axis", "values", "pct"), where)
+        if not isinstance(panel["name"], str) or panel["axis"] not in ("volatility", "direction"):
+            raise _fail(f"{where} needs a string name and axis volatility/direction")
+        _sized(panel["values"], n, f"{where}.values")
+        _sized(panel["pct"], n, f"{where}.pct")
+        for key in ("enter", "exit", "quantile", "lag"):
+            _nullable_number(panel.get(key), f"{where}.{key}")
+    if ind.get("correlation") is not None:
+        corr = _mapping(ind["correlation"], "indicators.correlation")
+        _require(corr, ("names", "matrix"), "indicators.correlation")
+        size = len(_strings(corr["names"], "indicators.correlation.names"))
+        _check_matrix(corr["matrix"], size, size, "indicators.correlation.matrix")
+
+
+def _check_regime_validation(v: Mapping[str, Any]) -> None:
+    _require(v, ("indicator", "curve", "chosen", "stitched", "folds"), "validation")
+    if not isinstance(v["indicator"], str):
+        raise _fail("validation.indicator must be a string")
+    _columns(_mapping(v["curve"], "validation.curve"), ("sign", "q", "sharpe", "smoothed"), (),
+             "validation.curve")  # fmt: skip
+    chosen = _mapping(v["chosen"], "validation.chosen")
+    _require(chosen, ("sign", "q"), "validation.chosen")
+    st = _mapping(v["stitched"], "validation.stitched")
+    _require(st, ("t", "filtered", "unfiltered"), "validation.stitched")
+    count = len(_numbers(st["t"], "validation.stitched.t"))
+    _sized(st["filtered"], count, "validation.stitched.filtered", nullable=False)
+    _sized(st["unfiltered"], count, "validation.stitched.unfiltered", nullable=False)
+    _table(v["folds"], "validation.folds",
+           {"fold": "num", "oos_start": "num", "oos_end": "num", "sign": "num", "q": "num",
+            "is_sharpe": "num?", "oos_sharpe": "num?"})  # fmt: skip
+    _nullable_number(v.get("stitched_sharpe"), "validation.stitched_sharpe")
+    rnd = v.get("random")
+    if rnd is not None:
+        rnd = _mapping(rnd, "validation.random")
+        _require(rnd, ("sharpes", "real_sharpe", "percentile", "p_value"), "validation.random")
+        _numbers(rnd["sharpes"], "validation.random.sharpes", nullable=True)
+        for key in ("real_sharpe", "percentile", "p_value"):
+            _nullable_number(rnd[key], f"validation.random.{key}")
+    hold = v.get("holdout")
+    if hold is not None:
+        hold = _mapping(hold, "validation.holdout")
+        _require(hold, ("sharpe", "exposure", "n_bars"), "validation.holdout")
+        for key in ("sharpe", "exposure", "n_bars"):
+            _nullable_number(hold[key], f"validation.holdout.{key}")
+
+
+def _check_regime_trades(strategies: object) -> None:
+    for i, entry in enumerate(_list(strategies, "trades.strategies")):
+        where = f"trades.strategies[{i}]"
+        t = _mapping(entry, where)
+        _require(t, ("name", "indicators", "x", "r", "regime", "mae_r", "mfe_r"), where)
+        if not isinstance(t["name"], str):
+            raise _fail(f"{where}.name must be a string")
+        names = _strings(t["indicators"], f"{where}.indicators")
+        count = len(_numbers(t["r"], f"{where}.r", nullable=True))
+        _regime_names(t["regime"], REGIME_NAMES, f"{where}.regime", count)
+        _sized(t["mae_r"], count, f"{where}.mae_r")
+        _sized(t["mfe_r"], count, f"{where}.mfe_r")
+        x = _mapping(t["x"], f"{where}.x")
+        for name in names:
+            if name not in x:
+                raise _fail(f"{where}.x missing indicator {name!r}")
+            _sized(x[name], count, f"{where}.x.{name}")
+        for j, b in enumerate(_list(t.get("binned", []), f"{where}.binned")):
+            bw = f"{where}.binned[{j}]"
+            bin_ = _mapping(b, bw)
+            _require(bin_, ("indicator", "rows"), bw)
+            for k, row in enumerate(_list(bin_["rows"], f"{bw}.rows")):
+                rw = f"{bw}.rows[{k}]"
+                r = _mapping(row, rw)
+                _require(r, ("bin", "lo", "hi", "n", "mean", "ci_low", "ci_high",
+                             "significant_bh"), rw)  # fmt: skip
+                for key in ("bin", "lo", "hi", "n"):
+                    if not _is_number(r[key]):
+                        raise _fail(f"{rw}.{key} must be a finite number")
+                for key in ("mean", "ci_low", "ci_high"):
+                    _nullable_number(r[key], f"{rw}.{key}")
+                if not isinstance(r["significant_bh"], bool):
+                    raise _fail(f"{rw}.significant_bh must be a boolean")
+        heat = t.get("heatmap")
+        if heat is not None:
+            hw = f"{where}.heatmap"
+            heat = _mapping(heat, hw)
+            _require(heat, ("x", "y", "rows"), hw)
+            for k, row in enumerate(_list(heat["rows"], f"{hw}.rows")):
+                r = _mapping(row, f"{hw}.rows[{k}]")
+                _require(r, ("x_bin", "y_bin", "x_lo", "x_hi", "y_lo", "y_hi", "n", "mean"),
+                         f"{hw}.rows[{k}]")  # fmt: skip
+        for j, row in enumerate(_list(t.get("mae_mfe", []), f"{where}.mae_mfe")):
+            r = _mapping(row, f"{where}.mae_mfe[{j}]")
+            _require(r, ("regime", "trades", "mean_mae_r", "mean_mfe_r"), f"{where}.mae_mfe[{j}]")
+
+
+REGIME_NAMES = ("trend_quiet", "trend_volatile", "range_quiet", "range_volatile")
+
+
+def _check_regime_study(p: Mapping[str, Any]) -> None:
+    """``kind = "regime"``: a price series with regime labels plus optional study panels."""
+    _require(p, ("price",), "payload")
+    price = _mapping(p["price"], "price")
+    _require(price, ("t", "close", "regime"), "price")
+    n = len(_numbers(price["t"], "price.t"))
+    _sized(price["close"], n, "price.close", nullable=False)
+    _regime_names(price["regime"], REGIME_NAMES, "price.regime", n)
+    if price.get("regime_single") is not None:
+        _regime_names(price["regime_single"], REGIME_NAMES, "price.regime_single", n)
+    if p.get("indicators") is not None:
+        _check_regime_indicators(_mapping(p["indicators"], "indicators"), n)
+    if p.get("acf") is not None:
+        acf = _mapping(p["acf"], "acf")
+        for series in ("returns", "abs_returns"):
+            node = _mapping(acf.get(series), f"acf.{series}")
+            cols = _columns(node, ("lag", "acf", "lower", "upper"), ("p_value",),
+                            f"acf.{series}")  # fmt: skip
+            if not cols["lag"]:
+                raise _fail(f"acf.{series} must not be empty")
+    if p.get("persistence") is not None:
+        pers = _mapping(p["persistence"], "persistence")
+        _require(pers, ("labels", "matrix", "spell_regime", "spell_length"), "persistence")
+        size = len(_strings(pers["labels"], "persistence.labels"))
+        _check_matrix(pers["matrix"], size, size, "persistence.matrix")
+        _strings(pers["spell_regime"], "persistence.spell_regime")
+        _sized(pers["spell_length"], len(pers["spell_regime"]), "persistence.spell_length",
+               nullable=False)  # fmt: skip
+        _nullable_number(pers.get("lag"), "persistence.lag")
+    if p.get("whipsaw") is not None:
+        _table(p["whipsaw"], "whipsaw", {"variant": "str", "n_switches": "num", "spells": "num",
+               "mean_spell": "num?", "share_shorter_than_lag": "num?"})  # fmt: skip
+    if p.get("performance") is not None:
+        for i, s in enumerate(_list(_mapping(p["performance"], "performance").get("subjects", []),
+                                    "performance.subjects")):  # fmt: skip
+            where = f"performance.subjects[{i}]"
+            node = _mapping(s, where)
+            if not isinstance(node.get("name"), str):
+                raise _fail(f"{where}.name must be a string")
+            _table(node, where, {"regime": "str", "bars": "num", "share": "num",
+                                 "ann_return": "num?", "ann_vol": "num?", "sharpe": "num?",
+                                 "hit_rate": "num?", "max_drawdown": "num?"})  # fmt: skip
+    if p.get("uses") is not None:
+        uses = _mapping(p["uses"], "uses")
+        _require(uses, ("t", "series"), "uses")
+        count = len(_numbers(uses["t"], "uses.t"))
+        for i, s in enumerate(_list(uses["series"], "uses.series")):
+            where = f"uses.series[{i}]"
+            node = _mapping(s, where)
+            _require(node, ("key", "strategy", "use", "equity", "sharpe", "exposure"), where)
+            if not all(isinstance(node[k], str) for k in ("key", "strategy", "use")):
+                raise _fail(f"{where} key, strategy and use must be strings")
+            _sized(node["equity"], count, f"{where}.equity", nullable=False)
+            for key in ("sharpe", "ann_return", "max_drawdown", "exposure"):
+                _nullable_number(node.get(key), f"{where}.{key}")
+    if p.get("lookahead") is not None:
+        la = _mapping(p["lookahead"], "lookahead")
+        _require(la, ("note", "look_ahead"), "lookahead")
+        if not isinstance(la["note"], str):
+            raise _fail("lookahead.note must be a string")
+        _flags(la["look_ahead"], "lookahead.look_ahead")
+        _nullable_number(la.get("label_agreement"), "lookahead.label_agreement")
+        _table(la, "lookahead", {"strategy": "str", "variant": "str", "label": "str",
+                                 "sharpe": "num?", "sharpe_vs_causal": "num?"})  # fmt: skip
+        if len(la["look_ahead"]) != len(la["variant"]):
+            raise _fail("lookahead columns must have equal length")
+    if p.get("hmm") is not None:
+        hmm = _mapping(p["hmm"], "hmm")
+        _require(hmm, ("t", "filtered"), "hmm")
+        count = len(_numbers(hmm["t"], "hmm.t"))
+        states = _list(hmm["filtered"], "hmm.filtered")
+        for key in ("filtered", "smoothed"):
+            if hmm.get(key) is not None:
+                arrays = _list(hmm[key], f"hmm.{key}")
+                if len(arrays) != len(states):
+                    raise _fail(f"hmm.{key} must have one array per state")
+                for arr in arrays:
+                    _sized(arr, count, f"hmm.{key}", nullable=False)
+        if hmm.get("transition") is not None:
+            _check_matrix(hmm["transition"], len(states), len(states), "hmm.transition")
+    if p.get("trades") is not None:
+        _check_regime_trades(_mapping(p["trades"], "trades").get("strategies", []))
+    if p.get("snooping") is not None:
+        sn = _mapping(p["snooping"], "snooping")
+        _require(sn, ("false_positive_rate", "raw_any_rate", "bh_any_rate"), "snooping")
+        for key in ("false_positive_rate", "raw_any_rate", "bh_any_rate", "n_bins", "n_trials"):
+            if key in sn and not _is_number(sn[key]):
+                raise _fail(f"snooping.{key} must be a finite number")
+    if p.get("validation") is not None:
+        _check_regime_validation(_mapping(p["validation"], "validation"))
+
+
 def validate_payload(payload: Mapping[str, Any]) -> None:
     """Raises ``ValueError`` unless ``payload`` satisfies the documented viz schema."""
     data = _mapping(payload, "payload")
@@ -416,9 +650,12 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
     _check_metrics(data["metrics"])
     if not all(isinstance(w, str) for w in _list(data.get("warnings", []), "warnings")):
         raise _fail("warnings must be strings")
-    {"backtest": _check_backtest, "orderbook": _check_orderbook, "dataset": _check_dataset}[kind](
-        data
-    )
+    {
+        "backtest": _check_backtest,
+        "orderbook": _check_orderbook,
+        "dataset": _check_dataset,
+        "regime": _check_regime_study,
+    }[kind](data)
 
 
 # ---------------------------------------------------------------- rendering

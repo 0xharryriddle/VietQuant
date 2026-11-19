@@ -2,7 +2,8 @@
 
 Run with the clean-install interpreter in isolated mode (``python -I``) and the project
 root as the only argument.  Covers ``vietquant data inspect`` on CSV (exit codes), the
-stdlib ``vietquant.features`` toolkit on synthetic bars, and the SVG and notebook helpers.
+stdlib ``vietquant.features`` toolkit on synthetic bars, the SVG and notebook helpers, and
+``vietquant regime study`` on the example config.
 """
 
 from __future__ import annotations
@@ -117,12 +118,29 @@ def _svg_and_notebook(root: Path) -> None:
     _require('sandbox="allow-scripts"' in view._repr_html_(), "notebook sandbox")
 
 
+def _regime_study(root: Path) -> None:
+    study = _cli("regime", "study", str(root / "examples/lab/regime_study.json"), "--json")
+    _require(study.returncode == 0, f"regime study exit {study.returncode}: {study.stderr}")
+    summary = json.loads(study.stdout)
+    _require(summary["acf"]["look_ahead"] is False, "causal ACF flagged as look-ahead")
+    _require(summary["hmm"]["look_ahead"] is False, "filtered HMM flagged as look-ahead")
+    regimes = summary["regimes"]
+    _require(
+        regimes["n_switches"] < regimes["n_switches_single_threshold"],
+        "hysteresis must switch less than a single threshold",
+    )
+
+
 def main() -> None:
     root = Path(sys.argv[1])
     _inspect_cli(root)
     _features()
     _svg_and_notebook(root)
-    print("Wheel data kit (stdlib): CSV inspect exit codes, features, SVG and notebook: OK")
+    _regime_study(root)
+    print(
+        "Wheel data kit (stdlib): CSV inspect exit codes, features, SVG, notebook and "
+        "regime study: OK"
+    )
 
 
 if __name__ == "__main__":

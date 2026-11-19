@@ -656,3 +656,134 @@ def test_backtest_run_exposes_tables() -> None:
     tables = run.tables()
     assert len(tables["equity"]) == len(run.result.timestamps)
     assert set(run.instruments) == {"AAA", "BBB", "CCC", "DDD", "EEE"}
+
+
+# --------------------------------------------------------------------------- regime study payload
+
+_STUDY_CONFIG: dict[str, Any] = {
+    "data": {"synthetic": {"symbols": ["IDX"], "periods": 700, "seed": 5}},
+    "spec": {
+        "vol_window": 10,
+        "dir_window": 10,
+        "percentile_window": 80,
+        "vol_quantile": 0.6,
+        "dir_quantile": 0.5,
+        "min_duration": 3,
+    },
+    "indicators": ["realized_vol", "efficiency_ratio", "adx"],
+    "hmm": {"n_states": 2, "train_end": "2019-10-01T00:00:00Z"},
+    "strategies": {"trend": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}}},
+    "trades": {
+        "indicators": {"er": "efficiency_ratio:10", "vol": "realized_volatility:10"},
+        "bins": 3,
+        "heatmap": ["vol", "er"],
+        "n_boot": 100,
+        "snooping": {"n_bins": 5, "n_trials": 10, "n_obs": 50},
+    },
+    "validation": {
+        "indicator": "efficiency_ratio:10",
+        "percentile_window": 80,
+        "first_is_end": "2019-12-01T00:00:00Z",
+        "step": 100,
+        "holdout_start": "2020-07-01T00:00:00Z",
+        "random": {"n": 20},
+        "min_duration": 3,
+    },
+}
+
+
+@pytest.fixture(scope="module")
+def regime_payload() -> dict[str, Any]:
+    from vietquant.regimes.study import run_regime_study
+    from vietquant.research import validation
+
+    validation._USED.clear()
+    try:
+        return run_regime_study(copy.deepcopy(_STUDY_CONFIG)).payload
+    finally:
+        validation._USED.clear()
+
+
+def _regime_mutated(base: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
+    data = copy.deepcopy(base)
+    target: Any = data
+    *parents, leaf = path.split(".")
+    for key in parents:
+        target = target[int(key) if key.isdigit() else key]
+    target[int(leaf) if leaf.isdigit() else leaf] = value
+    return data
+
+
+def test_regime_payload_validates_and_renders(regime_payload: dict[str, Any]) -> None:
+    dashboard.validate_payload(regime_payload)
+    html = dashboard.render_dashboard(regime_payload)
+    assert '"kind":"regime"' in html and "buildRegime" in html
+    assert {"hmm", "trades", "snooping", "validation", "lookahead", "uses"} <= set(regime_payload)
+
+
+def test_regime_payload_panels_are_optional(regime_payload: dict[str, Any]) -> None:
+    base = copy.deepcopy(regime_payload)
+    for key in (
+        "indicators", "acf", "persistence", "whipsaw", "performance", "uses", "lookahead",
+        "hmm", "trades", "snooping", "validation",
+    ):  # fmt: skip
+        del base[key]
+    del base["price"]["regime_single"]
+    dashboard.validate_payload(base)
+    del base["price"]
+    with pytest.raises(ValueError, match="invalid dashboard payload"):
+        dashboard.validate_payload(base)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("price.t", [1, 2]),
+        ("price.close", [1.0]),
+        ("price.regime", ["sideways"] * 700),
+        ("price.regime_single", [None]),
+        ("indicators.panels.0.axis", "momentum"),
+        ("indicators.panels.0.values", [1.0]),
+        ("indicators.panels.0.enter", "high"),
+        ("indicators.correlation.matrix", [[1.0]]),
+        ("acf.returns.lower", [0.0]),
+        ("acf.abs_returns", None),
+        ("persistence.matrix", [[1.0]]),
+        ("persistence.spell_length", [1.0]),
+        ("whipsaw.n_switches", [1]),
+        ("performance.subjects.0.sharpe", [1.0]),
+        ("uses.series.0.equity", [1.0, 2.0]),
+        ("uses.series.0.sharpe", "high"),
+        ("lookahead.look_ahead", ["yes"] * 15),
+        ("lookahead.note", 3),
+        ("hmm.filtered", [[0.5]]),
+        ("hmm.transition", [[1.0]]),
+        ("trades.strategies.0.regime", ["sideways"]),
+        ("trades.strategies.0.r", [1.0]),
+        ("trades.strategies.0.x.er_entry", [1.0]),
+        ("trades.strategies.0.binned.0.rows", [{"bin": 0}]),
+        ("trades.strategies.0.heatmap", {"x": "a", "y": "b", "rows": [{}]}),
+        ("snooping", {"raw_any_rate": 1}),
+        ("validation.stitched.filtered", [1.0]),
+        ("validation.curve", {"sign": [1], "q": [0.5]}),
+        ("validation.folds", {"fold": [0]}),
+        ("validation.random", {"sharpes": [1.0]}),
+        ("validation.holdout", {"sharpe": "x", "exposure": 0, "n_bars": 1}),
+    ],
+)
+def test_regime_payload_rejects_malformed(
+    regime_payload: dict[str, Any], path: str, value: Any
+) -> None:
+    if path == "lookahead.look_ahead":
+        value = ["yes"] * len(regime_payload["lookahead"]["variant"])
+    if path == "price.regime":
+        value = ["sideways"] * len(regime_payload["price"]["t"])
+    with pytest.raises(ValueError, match="invalid dashboard payload"):
+        dashboard.validate_payload(_regime_mutated(regime_payload, path, value))
+
+
+def test_regime_payload_requires_known_kind_fields() -> None:
+    with pytest.raises(ValueError, match="kind must be one of"):
+        dashboard.validate_payload({"kind": "regimes", "title": "x", "metrics": []})
+    with pytest.raises(ValueError, match="missing key 'price'"):
+        dashboard.validate_payload({"kind": "regime", "title": "x", "metrics": []})

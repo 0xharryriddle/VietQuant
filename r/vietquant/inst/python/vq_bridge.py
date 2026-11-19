@@ -212,3 +212,101 @@ def render(payload_json: str) -> str:
     from vietquant.viz.dashboard import render_dashboard
 
     return render_dashboard(json.loads(payload_json))
+
+
+def acf_table(values_json: str, nlags: int, alpha: float) -> Any:
+    from vietquant.stats import acf_table as _acf_table
+
+    values = [v for v in json.loads(values_json) if v is not None]
+    return _acf_table(values, nlags, alpha=alpha)
+
+
+def regimes(data: Any, symbol: str, spec_json: str) -> Any:
+    from vietquant.regimes import RegimeSpec, classify_regimes
+
+    spec = json.loads(spec_json) or {}
+    return classify_regimes(data, symbol, RegimeSpec(**spec))
+
+
+def hmm(
+    data: Any,
+    symbol: str,
+    n_states: int,
+    features: list[str],
+    train_end: str | None,
+    probabilities: str,
+    seed: int,
+) -> Any:
+    from vietquant.regimes import hmm_regimes
+
+    return hmm_regimes(
+        data,
+        symbol,
+        n_states=n_states,
+        features=tuple(features),
+        train_end=_parse(train_end),
+        probabilities=probabilities,
+        seed=seed,
+    )
+
+
+def hmm_model(result: Any) -> dict[str, Any]:
+    """Fitted HMM parameters as plain nested lists."""
+    model = result.model
+    return {
+        "means": [list(map(float, row)) for row in model.means],
+        "variances": [list(map(float, row)) for row in model.variances],
+        "transmat": [list(map(float, row)) for row in model.transmat],
+        "loglik": float(model.loglik),
+    }
+
+
+def persistence(labels_json: str) -> Any:
+    from vietquant.regimes import regime_persistence
+
+    return regime_persistence(json.loads(labels_json))
+
+
+def performance(returns_json: str, labels_json: str, periods: int) -> Any:
+    from vietquant.regimes import regime_performance
+
+    return regime_performance(
+        json.loads(returns_json), json.loads(labels_json), periods_per_year=periods
+    )
+
+
+def trades(run: Any, risk: str, indicators_json: str) -> Any:
+    from vietquant.research.trades import trade_analysis
+
+    return trade_analysis(run, risk=risk, indicators=json.loads(indicators_json) or None)
+
+
+def binned(table: Any, x: str, y: str, bins: int, seed: int) -> Any:
+    from vietquant.research.trades import binned_analysis
+
+    return binned_analysis(table, x, y, bins=bins, seed=seed)
+
+
+def random_filter(
+    returns_json: str, mask_json: str, n: int, preserve: str, seed: int
+) -> dict[str, Any]:
+    from vietquant.research.validation import random_filter_benchmark
+
+    out = random_filter_benchmark(
+        json.loads(returns_json), json.loads(mask_json), n=n, preserve=preserve, seed=seed
+    )
+    summary = {k: v for k, v in out.items() if k != "random"}
+    return {"summary": summary, "random": out["random"]}
+
+
+def regime_study(config_json: str, base_dir: str | None) -> Any:
+    from pathlib import Path
+
+    from vietquant.regimes.study import run_regime_study
+
+    base = None if base_dir is None else Path(base_dir)
+    return run_regime_study(json.loads(config_json), base_dir=base)
+
+
+def study_tables(study: Any) -> dict[str, Any]:
+    return dict(study.tables)

@@ -7,9 +7,13 @@ flowchart LR
   tables[tables<br/>Table interchange] --> data
   core[core<br/>identity · domain · jsonio] --> data[data<br/>bars · frames · io · inspect · temporal · stores]
   data --> features[features<br/>indicators · panels · factors]
+  stats[stats<br/>ACF · HMM · GARCH · bootstrap] --> features
+  features --> regimes[regimes<br/>classify · persistence · gating · study]
+  backtest --> regimes
+  regimes --> lab
   core --> market[market<br/>book · flow · micro · profile]
   data --> backtest[backtest<br/>engine · portfolio · execution · strategy]
-  data --> research[research<br/>decision · manifest]
+  data --> research[research<br/>decision · manifest · trades · validation]
   market --> sim[sim<br/>quote & temporal simulators]
   market --> rl[rl<br/>gymnasium envs]
   backtest --> lab[lab<br/>config → run → payload]
@@ -39,7 +43,9 @@ flowchart LR
 | `backtest` | The event-driven bar engine: portfolio and ledger, cost and slippage models, bar execution rules, the strategy base class with built-in strategies, and tidy result tables (`tables`). |
 | `analytics` | Performance, risk, significance (probabilistic and deflated Sharpe) and factor statistics as pure functions. |
 | `features` | Leakage-safe indicators, feature panels with forward-return labels, factor reports and time-ordered splits. |
-| `research` / `sim` | Point-in-time decision research, purged walk-forward folds, and quote-tape and temporal simulators. These back the research CLI. |
+| `stats` | Pure-Python time-series statistics: ACF/PACF and Ljung–Box, rolling percentile ranks, directionality (efficiency ratio, ADX, variance ratio, Hurst, rolling regression), GARCH(1,1), a Gaussian HMM, bootstrap confidence intervals and Benjamini–Hochberg control. |
+| `regimes` | Market regimes: rule-based and HMM classification, persistence and indicator lag, per-regime performance, `RegimeGatedStrategy`, and the end-to-end regime study (which runs backtests through `lab`). |
+| `research` / `sim` | Point-in-time decision research, purged walk-forward folds, trade-level analysis (`trades`), regime-filter validation (`validation`), and quote-tape and temporal simulators. |
 | `rl` | Gymnasium environments for market making and quote tapes (`[rl]` extra), and a tabular-Q baseline. |
 | `plugins` | Registries that merge built-ins, in-process registrations and entry points. |
 | `lab` | Strict config parsing and orchestration: data → strategy → engine → analytics → dashboard payload, and book spec → simulation → frames. |

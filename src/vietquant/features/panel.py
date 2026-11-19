@@ -27,10 +27,12 @@ from vietquant.analytics import _quantile
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData
 from vietquant.features import indicators as ind
+from vietquant.stats.rolling import rolling_percentile_rank
 from vietquant.tables import Table
 
 # name -> (function, input series, output suffixes; "" = single output)
 _SOURCES = ("open", "high", "low", "close", "volume", "ret", "dollar_volume")
+PERCENTILE_RANK = "percentile_rank"
 _REGISTRY: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]] = {
     "returns": (ind.returns, ("close",), ()),
     "log_returns": (ind.log_returns, ("close",), ()),
@@ -52,6 +54,14 @@ _REGISTRY: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]
     "garman_klass_volatility": (ind.garman_klass_volatility, ("open", "high", "low", "close"), ()),
     "drawdown": (ind.drawdown, ("close",), ()),
     "amihud_illiquidity": (ind.amihud_illiquidity, ("ret", "dollar_volume"), ()),
+    "atr_pct": (ind.atr_pct, ("high", "low", "close"), ()),
+    "efficiency_ratio": (ind.efficiency_ratio, ("close",), ()),
+    "adx": (ind.adx, ("high", "low", "close"), ()),
+    "variance_ratio": (ind.variance_ratio, ("close",), ()),
+    "hurst": (ind.hurst, ("close",), ()),
+    "regression_slope": (ind.regression_slope, ("close",), ()),
+    "regression_r2": (ind.regression_r2, ("close",), ()),
+    "garch_vol": (ind.garch_vol, ("close",), ()),
 }
 
 
@@ -82,10 +92,20 @@ class FeatureSpec:
     """
 
     function: str
-    params: Mapping[str, float] = field(default_factory=dict)
+    params: Mapping[str, Any] = field(default_factory=dict)
     name: str = ""
 
     def __post_init__(self) -> None:
+        if self.function == PERCENTILE_RANK:
+            inner, window = _percentile_parts(self.params)
+            object.__setattr__(
+                self, "params", {"feature": self.params["feature"], "window": window}
+            )
+            if not self.name:
+                object.__setattr__(
+                    self, "name", f"{PERCENTILE_RANK}_{inner.columns[0]}_{_label(window)}"
+                )
+            return
         if self.function not in _REGISTRY:
             raise ValueError(
                 f"unknown feature {self.function!r}; choose from {', '.join(_REGISTRY)}"
@@ -114,6 +134,16 @@ class FeatureSpec:
             return spec
         if isinstance(spec, str):
             function, *args = spec.strip().split(":")
+            if function == PERCENTILE_RANK:
+                if len(args) < 2:
+                    raise ValueError(
+                        f"{spec!r}: use percentile_rank:<feature>[:<feature params>]:<window>"
+                    )
+                try:
+                    window = _scalar(args[-1])
+                except ValueError:
+                    raise ValueError(f"{spec!r}: window must be a number") from None
+                return cls(function, {"feature": ":".join(args[:-1]), "window": window})
             if function not in _REGISTRY:
                 raise ValueError(
                     f"unknown feature {function!r}; choose from {', '.join(_REGISTRY)}"
@@ -142,12 +172,31 @@ class FeatureSpec:
 
     @property
     def columns(self) -> tuple[str, ...]:
+        if self.function == PERCENTILE_RANK:
+            return (self.name,)
         suffixes = _REGISTRY[self.function][2]
         return tuple(f"{self.name}_{s}" for s in suffixes) if suffixes else (self.name,)
 
 
 def _label(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else str(value).replace(".", "p")
+
+
+def _percentile_parts(params: Mapping[str, Any]) -> tuple[FeatureSpec, int]:
+    unknown = sorted(set(params) - {"feature", "window"})
+    if unknown or set(params) != {"feature", "window"}:
+        raise ValueError(
+            f"{PERCENTILE_RANK}: needs exactly 'feature' and 'window' (bad: {', '.join(unknown)})"
+        )
+    feature, window = params["feature"], params["window"]
+    if isinstance(window, bool) or not isinstance(window, int | float) or window < 1:
+        raise ValueError(f"{PERCENTILE_RANK}: window must be a positive integer")
+    if not float(window).is_integer():
+        raise ValueError(f"{PERCENTILE_RANK}: window must be a positive integer")
+    inner = FeatureSpec.parse(feature)
+    if inner.function == PERCENTILE_RANK or len(inner.columns) != 1:
+        raise ValueError(f"{PERCENTILE_RANK}: feature must be a single-column, non-rank feature")
+    return inner, int(window)
 
 
 def _check_horizons(horizons: Sequence[int]) -> tuple[int, ...]:
@@ -200,6 +249,12 @@ def compute_features(
 
         series: dict[str, Sequence[object]] = {}
         for spec in parsed:
+            if spec.function == PERCENTILE_RANK:
+                inner, window = _percentile_parts(spec.params)
+                func, sources, _ = _REGISTRY[inner.function]
+                base = func(*(source(s) for s in sources), **inner.params)
+                series[spec.name] = rolling_percentile_rank(base, window)
+                continue
             func, sources, suffixes = _REGISTRY[spec.function]
             result = func(*(source(s) for s in sources), **spec.params)
             if suffixes:

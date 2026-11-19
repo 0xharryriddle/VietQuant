@@ -28,6 +28,8 @@ VietQuant draws charts in three ways. Each one works offline and needs no plotti
 
 **Dataset** dashboards (`vietquant data inspect FILE --html`, `vq.dataset_payload(report, data, title=...)`, or **Data → Inspect** in the app) show the quality score, coverage by symbol and month, issues by kind, prices with issue markers, the return distribution and correlations.
 
+**Regime** dashboards (`vietquant regime study CONFIG --html`, or **Regimes** in the app) show prices with causal regime bands, HMM state probabilities and transitions, ACF of returns and of |returns|, indicator correlations, spell durations and whipsaw, per-regime performance, the four uses of a regime (filter, sizing, adaptation, allocation), R-multiples by indicator bin, MAE/MFE, data snooping, the threshold curve, walk-forward folds, the random-filter benchmark, the holdout, and a look-ahead comparison marked `LOOK-AHEAD`. See the [regimes guide](regimes.md).
+
 Every dashboard is a single HTML file with its data embedded, so you can share one as an attachment.
 
 ## Notebooks

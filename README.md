@@ -15,6 +15,7 @@
 - **Visualization.** Self-contained HTML dashboards for backtests, order books and datasets, including a WebGL 3D book and a sweep surface. They work offline with no CDN. Also available: printable tearsheets, static SVG charts, and inline rendering in Jupyter, VS Code and Colab.
 - **Data engineering.** CSV, Parquet and DuckDB SQL sources, resampling, a data-quality audit (gaps, duplicates, broken OHLC, outliers, stale prices) usable as a pipeline gate, and tidy result tables for pandas, polars and Arrow (`[data]` extra).
 - **Data science.** Over 20 leakage-safe indicators, feature panels labeled with forward returns, factor IC and quantile reports, and time-ordered train/test splits with an embargo.
+- **Market regimes.** Trend/range × quiet/volatile classification with hysteresis, a causal Gaussian HMM, GARCH, ADX, efficiency ratio, Hurst and variance-ratio tests, ACF diagnostics, regime persistence and indicator lag. Trade-level analysis (R-multiples, MAE/MFE, binned bootstrap CIs, heatmaps) and filter validation (walk-forward, random-filter benchmark, one-shot holdout) keep regime filters honest.
 - **R.** The `vietquant` R package (via reticulate) returns tibbles and supports `autoplot` and the same dashboards.
 - **App.** `vietquant app` is a fast local web UI built with vanilla JS, keyboard-first and with light and dark themes.
 - **Extensible.** Strategies, data sources, cost and slippage models, and market makers can ship as plugin packages.
@@ -61,9 +62,17 @@ vietquant data inspect bars.parquet --html quality.html   # audit; exit 1 on err
 vietquant data export-backtest config.json --out results --format parquet
 ```
 
+For market-regime research ([guide](docs/regimes.md)):
+
+```bash
+vietquant regime study examples/lab/regime_study.json --html regimes.html
+```
+
 | Order book | Data quality |
 |---|---|
 | ![Order book](docs/assets/app-orderbook.webp) | ![Data quality](docs/assets/viz-dataset.webp) |
+
+![Market regime study](docs/assets/viz-regime.webp)
 
 ## Documentation
 
@@ -72,6 +81,7 @@ vietquant data export-backtest config.json --out results --format parquet
 | [Getting started](docs/getting-started.md) | Install, the app, the CLI, your own data |
 | [Configuration](docs/configuration.md) | Every backtest and order-book config field |
 | [Data engineering](docs/data.md) · [Features & factors](docs/features.md) | Files, SQL, quality audits, feature panels, factor reports |
+| [Market regimes](docs/regimes.md) | Regime detection, persistence, filters and their validation |
 | [Visualization](docs/visualization.md) · [R](docs/r.md) | Dashboards, tearsheets, SVG, notebooks; the R package |
 | [CLI reference](docs/cli.md) · [Python API](docs/python-api.md) | Commands and library usage |
 | [Plugins](docs/plugins.md) | Extending VietQuant through packages |

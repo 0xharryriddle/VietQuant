@@ -20,6 +20,8 @@ Every command prints JSON to stdout and errors to stderr. It exits with `0` on s
 | `vietquant lab synth --symbols A,B --out F [--periods N] [--seed N]` | Write a synthetic OHLCV CSV. |
 | `vietquant lab strategies` | List strategies with their default parameters. |
 | `vietquant lab mm-eval [--episodes N] [--seed N] [--episode-s S]` | Score baseline market-making policies. |
+| `vietquant regime study CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Run the full regime workflow from one config ([guide](regimes.md)); write a dashboard, print the summary, or export every table. |
+| `vietquant regime classify FILE --symbol S [--spec JSON] [--out F]` | Classify the regimes of one symbol in a CSV or Parquet bars file and write the labels as CSV. |
 
 ## Point-in-time research
 

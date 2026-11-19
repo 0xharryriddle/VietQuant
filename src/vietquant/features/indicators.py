@@ -14,6 +14,8 @@ import math
 from collections.abc import Iterator, Sequence
 
 from vietquant.analytics import drawdown_series
+from vietquant.stats import directional as _stats_directional
+from vietquant.stats import volatility as _stats_volatility
 
 Series = Sequence[float]
 Out = list[float | None]
@@ -486,4 +488,83 @@ def amihud_illiquidity(
         ]
         if ratios:
             out[i] = math.fsum(ratios) / len(ratios)
+    return out
+
+
+# ------------------------------------------------------------------ regime indicators
+# Thin, causal wrappers around :mod:`vietquant.stats` so the panel can compute them.
+
+
+def atr_pct(high: Series, low: Series, close: Series, window: int = 14) -> Out:
+    """Average true range as a fraction of the close, ``ATR / close`` (scale-free volatility)."""
+    return [
+        None if a is None else a / c
+        for a, c in zip(atr(high, low, close, window), close, strict=True)
+    ]
+
+
+def efficiency_ratio(close: Series, window: int = 20) -> Out:
+    """Kaufman efficiency ratio in ``[0, 1]``: net move over path length of ``window`` bars."""
+    _positive_prices(close, "close")
+    return _stats_directional.efficiency_ratio(close, window)
+
+
+def adx(high: Series, low: Series, close: Series, window: int = 14) -> Out:
+    """Wilder's ADX line in ``[0, 100]`` (first value at index ``2 * window - 1``)."""
+    return _stats_directional.adx(high, low, close, window)[0]
+
+
+def variance_ratio(close: Series, q: int = 5, window: int = 120) -> Out:
+    """Rolling Lo-MacKinlay variance ratio ``VR(q)`` of log returns over ``window`` bars."""
+    _positive_prices(close, "close")
+    return _stats_directional.variance_ratio(log_returns(close), q, window)
+
+
+def hurst(close: Series, window: int = 100) -> Out:
+    """Rolling R/S Hurst exponent of log returns (0.5 = random walk, ``> 0.5`` trending)."""
+    _positive_prices(close, "close")
+    return _stats_directional.rolling_hurst(log_returns(close), window)
+
+
+def regression_slope(close: Series, window: int = 20) -> Out:
+    """Trailing OLS slope of ``log(close)`` on time: average log return per bar."""
+    _positive_prices(close, "close")
+    return _stats_directional.rolling_regression([math.log(v) for v in close], window)[0]
+
+
+def regression_r2(close: Series, window: int = 20) -> Out:
+    """Trailing R² of ``log(close)`` regressed on time (``1`` = perfectly straight trend)."""
+    _positive_prices(close, "close")
+    return _stats_directional.rolling_regression([math.log(v) for v in close], window)[1]
+
+
+def garch_vol(
+    close: Series, refit_every: int = 252, min_obs: int = 250, periods_per_year: int = 252
+) -> Out:
+    """Annualized GARCH(1,1) volatility forecast for the *next* bar, fit only on the past.
+
+    At each bar ``i >= min_obs`` the value is the one-step-ahead sigma given log returns up to
+    ``i``, from a normal GARCH(1,1) fit on the **expanding window** ``0..i`` and refit every
+    ``refit_every`` bars (warm-started).  Parameters never see data after the bar they are used
+    at, so the series is causal.  A failed refit keeps the previous model.
+    """
+    _positive_prices(close, "close")
+    _positive_int(refit_every, "refit_every")
+    _positive_int(min_obs, "min_obs", 50)
+    _positive_int(periods_per_year, "periods_per_year")
+    n = len(close)
+    rets = log_returns(close)[1:]  # rets[j] is the return realised at bar j + 1
+    out: Out = [None] * n
+    scale = math.sqrt(periods_per_year)
+    model = None
+    for start in range(min_obs, n, refit_every):
+        try:
+            model = _stats_volatility.fit_garch(rets[:start], start=model)
+        except ValueError:
+            if model is None:
+                continue
+        stop = min(start + refit_every, n)
+        path = model.sigma_path(rets[: stop - 1])  # path[i] uses rets[:i], i.e. bars <= i
+        for i in range(start, stop):
+            out[i] = path[i] * scale
     return out

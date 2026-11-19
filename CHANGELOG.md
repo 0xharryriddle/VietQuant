@@ -25,6 +25,13 @@ All notable changes to this project are documented here. The format follows [Kee
   - Static SVG charts and tearsheets.
   - Inline notebook display (`BacktestRun`, `simulate_book`, `show`).
   - App data inspection and tearsheet export.
+- `vietquant.stats`: pure-Python ACF/PACF with Ljung–Box, rolling percentile ranks, efficiency ratio, ADX, variance-ratio test, Hurst exponent, rolling regression, GARCH(1,1), a Gaussian HMM (filter, smoother, Viterbi), bootstrap confidence intervals and Benjamini–Hochberg control. The new indicators are also feature specs, plus `percentile_rank:<spec>:<window>`.
+- Market regimes (`vietquant.regimes`, [guide](docs/regimes.md)):
+  - Rule-based trend/range × quiet/volatile classification on rolling percentiles, with hysteresis and minimum duration; causal HMM regimes.
+  - Transition matrices, spell durations, indicator lag and per-regime performance.
+  - A `regime` block in backtest configs that filters or sizes positions using closed-bar regimes (`RegimeGatedStrategy`).
+  - `vietquant regime study|classify`, a regime dashboard, a **Regimes** page in the app, `examples/notebooks/03_market_regimes.ipynb`, and R wrappers (`vq_regimes`, `vq_hmm_regimes`, `vq_regime_study`, …).
+- Trade-level analysis (`trade_analysis`, R-multiples, MAE/MFE, binned bootstrap CIs, heatmaps, data-snooping demo) and regime-filter validation (threshold plateaus, anchored walk-forward, random-filter benchmark, one-shot `Holdout`).
 - The R package `r/vietquant` (via reticulate) and example notebooks in `examples/notebooks`.
 - The Lab: an event-driven multi-asset bar backtester, cost and slippage models, built-in strategies, parameter sweeps with deflated Sharpe ratios, performance and factor analytics, an L3 order book, a Hawkes order-flow simulator with an Avellaneda–Stoikov maker, a market-making RL environment, self-contained HTML dashboards and a live order-book server.
 - Point-in-time research tooling: revision-aware observations, decision-time datasets, purged walk-forward folds, content-addressed snapshot stores, stream journals, quote-tape simulators and local JSON tools.

@@ -9,6 +9,7 @@ from pathlib import Path
 from vietquant.cli.data import add_data_parser
 from vietquant.cli.kit import add_kit_parsers
 from vietquant.cli.lab import add_lab_parser
+from vietquant.cli.regime import add_regime_parser
 
 
 def _add_backtest_options(
@@ -312,4 +313,5 @@ def build_parser() -> argparse.ArgumentParser:
     add_lab_parser(commands)
     add_kit_parsers(commands)
     add_data_parser(commands)
+    add_regime_parser(commands)
     return parser

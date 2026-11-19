@@ -121,3 +121,14 @@ table.vq td.sev-info { color: var(--cyan); }
 table.vq td.wide { max-width: 420px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 table.vq td.none { text-align: center; color: var(--faint); padding: 14px; }
 .vq-kpi .v.warn { color: var(--accent); }
+
+/* ---- regime study ---- */
+.vq-sec { grid-column: 1 / -1; margin: 10px 0 0; padding: 0 2px 4px; border-bottom: 1px solid var(--line); font: 700 10.5px var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+.vq-badge { font: 700 9.5px var(--mono); letter-spacing: 0.1em; color: #fff; background: var(--down); padding: 1px 6px; white-space: nowrap; }
+.vq-legend { display: inline-flex; gap: 10px; align-items: center; font: 10px var(--mono); color: var(--dim); white-space: nowrap; }
+.vq-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; }
+.vq-pad { padding: 8px; overflow: auto; }
+.vq-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+.vq-note { color: var(--dim); font: 11px/1.5 var(--mono); margin: 8px 2px 0; }
+table.vq td.warn { color: var(--accent); }
+.vq-panel > header button, .vq-panel > header select, .vq-panel > header .vq-badge, .vq-panel > header .vq-legend { flex: none; white-space: nowrap; }

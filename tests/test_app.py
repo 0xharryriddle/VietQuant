@@ -421,3 +421,98 @@ def test_tearsheet_export_is_standalone_and_guarded(server):
         == 403
     )
     assert post(server, "/api/backtest/tearsheet", {"data": 1})[0] == 400
+
+
+SMALL_STUDY = {
+    "title": "tiny study",
+    "data": {"synthetic": {"symbols": ["IDX"], "periods": 300, "seed": 4}},
+    "spec": {"vol_window": 10, "dir_window": 10, "percentile_window": 60, "min_duration": 3},
+    "indicators": ["realized_vol", "efficiency_ratio"],
+    "strategies": {"trend": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}}},
+}
+
+
+def test_regime_study_returns_valid_payload_and_summary(server):
+    status, _, raw = post(server, "/api/regime-study", SMALL_STUDY)
+    result = json.loads(raw)
+    assert status == 200
+    validate_payload(result["payload"])
+    assert result["payload"]["kind"] == "regime"
+    assert result["summary"]["regimes"]["n_switches"] >= 0 and "uses" in result["summary"]
+    assert "LOOK-AHEAD" in result["summary"]["lookahead"]["note"]
+
+
+def test_catalog_serves_the_regime_demo(server):
+    demo = json.loads(call(server, "GET", "/api/catalog")[2])["demos"]["regime"]
+    assert demo["data"]["synthetic"]["periods"] == 3000 and "validation" in demo
+
+
+def test_regime_study_is_guarded_like_other_posts(server):
+    body = json.dumps(SMALL_STUDY)
+    path = "/api/regime-study"
+    assert post(server, path, body, headers={"Content-Type": "application/json"})[0] == 403
+    assert post(server, path, body, headers={"X-VietQuant": "1"})[0] == 403
+    wrong = {"Content-Type": "text/plain", "X-VietQuant": "1"}
+    assert post(server, path, body, headers=wrong)[0] == 403
+    foreign = {**JSON_HEADERS, "Origin": "http://evil.example"}
+    assert post(server, path, body, headers=foreign)[0] == 403
+    assert post(server, path, SMALL_STUDY, host="evil.example")[0] == 403
+    assert post(server, path + "/html", body, headers={"X-VietQuant": "1"})[0] == 403
+    status, _, raw = post(server, path, b" " * ((1 << 20) + 1))
+    assert status == 413 and error_of(raw)["code"] == "too_large"
+    assert call(server, "GET", path)[0] == 404
+
+
+def test_regime_study_rejects_invalid_config_with_field_names(server):
+    for config, field in [
+        ({**SMALL_STUDY, "bogus": 1}, "bogus"),
+        ({**SMALL_STUDY, "spec": {"shift": 0}}, "spec.shift"),
+        ({**SMALL_STUDY, "symbol": "NOPE"}, "symbol"),
+    ]:
+        status, _, raw = post(server, "/api/regime-study", config)
+        error = error_of(raw)
+        assert status == 400 and error["code"] == "invalid_config" and field in error["message"]
+    status, _, raw = post(server, "/api/regime-study", "{not json")
+    assert status == 400 and error_of(raw)["code"] == "invalid_json"
+    status, _, raw = post(server, "/api/regime-study", [1])
+    assert status == 400 and error_of(raw)["code"] == "invalid_config"
+
+
+def test_regime_study_csv_paths_stay_in_workspace(server):
+    for csv_path in ["/etc/passwd", "../outside.csv", "C:\\x.csv", "~/x.csv", "nope.csv"]:
+        config = {**SMALL_STUDY, "data": {"csv": csv_path}}
+        status, _, raw = post(server, "/api/regime-study", config)
+        assert status == 400 and error_of(raw)["code"] == "invalid_config", csv_path
+
+
+def test_regime_study_runs_on_uploaded_csv(server):
+    post(server, "/api/data?name=regime_bars.csv&replace=1", BARS.read_text(), headers=CSV_HEADERS)
+    config = {
+        **SMALL_STUDY,
+        "data": {"csv": "regime_bars.csv"},
+        "symbol": "AAA",
+        "strategies": {},
+    }
+    info = json.loads(call(server, "GET", "/api/data/regime_bars.csv")[2])
+    config["symbol"] = info["symbols"][0]
+    status, _, raw = post(server, "/api/regime-study", config)
+    assert status == 200 and json.loads(raw)["payload"]["price"]["symbol"] == config["symbol"]
+
+
+def test_regime_study_html_export_is_self_contained(server):
+    status, response, raw = post(server, "/api/regime-study/html", SMALL_STUDY)
+    page = raw.decode()
+    assert status == 200 and "attachment" in response.getheader("Content-Disposition")
+    assert 'id="vq-data"' in page and '"kind":"regime"' in page.replace(" ", "")
+    assert "<link" not in page and "src=" not in page
+
+
+def test_regime_study_failure_hides_details(server, monkeypatch):
+    from vietquant.app import server as server_module
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("secret /private/path")
+
+    monkeypatch.setattr(server_module, "run_regime_study", boom)
+    status, _, raw = post(server, "/api/regime-study", {**SMALL_STUDY, "title": "boom"})
+    assert status == 500 and b"secret" not in raw and b"Traceback" not in raw

@@ -815,7 +815,9 @@ class BarChart extends Chart {
     const bars = this.bars;
     if (!bars.length) return;
     const xs0 = Math.min(...bars.map((b) => b.x0)), xs1 = Math.max(...bars.map((b) => b.x1));
-    let ymax = Math.max(0, ...bars.map((b) => b.y)), ymin = Math.min(0, ...bars.map((b) => b.y));
+    let ymax = Math.max(0, ...bars.map((b) => (Number.isFinite(b.hi) ? Math.max(b.y, b.hi) : b.y)));
+    let ymin = Math.min(0, ...bars.map((b) => (Number.isFinite(b.lo) ? Math.min(b.y, b.lo) : b.y)));
+    for (const hl of this.opts.hlines || []) { ymax = Math.max(ymax, hl.y); ymin = Math.min(ymin, hl.y); }
     if (this.curve) for (const [, y] of this.curve) ymax = Math.max(ymax, y);
     if (ymax === ymin) ymax = ymin + 1;
     const padY = (ymax - ymin) * 0.08;
@@ -855,6 +857,16 @@ class BarChart extends Chart {
       const y = sy.px(b.y);
       ctx.fillRect(x0, Math.min(y, y0), Math.max(1, x1 - x0), Math.max(1, Math.abs(y - y0)));
       ctx.globalAlpha = 1;
+      if (Number.isFinite(b.lo) && Number.isFinite(b.hi)) {
+        const cx = Math.round((x0 + x1) / 2) + 0.5, cap = Math.max(2, Math.min(8, (x1 - x0) / 3));
+        ctx.strokeStyle = C.white;
+        ctx.beginPath();
+        ctx.moveTo(cx, sy.px(b.lo)); ctx.lineTo(cx, sy.px(b.hi));
+        ctx.moveTo(cx - cap, sy.px(b.lo)); ctx.lineTo(cx + cap, sy.px(b.lo));
+        ctx.moveTo(cx - cap, sy.px(b.hi)); ctx.lineTo(cx + cap, sy.px(b.hi));
+        ctx.stroke();
+      }
+      if (b.outline) { ctx.strokeStyle = b.outline; ctx.lineWidth = 1.5; ctx.strokeRect(x0, Math.min(y, y0), Math.max(1, x1 - x0), Math.max(1, Math.abs(y - y0))); ctx.lineWidth = 1; }
     });
     ctx.strokeStyle = C.gridStrong;
     ctx.beginPath(); ctx.moveTo(p.x, Math.round(y0) + 0.5); ctx.lineTo(p.x + p.w, Math.round(y0) + 0.5); ctx.stroke();
@@ -866,11 +878,38 @@ class BarChart extends Chart {
       ctx.stroke();
       ctx.lineWidth = 1;
     }
+    ctx.save();
+    ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
+    for (const hl of this.opts.hlines || []) {
+      const yy = Math.round(sy.px(hl.y)) + 0.5;
+      ctx.strokeStyle = hl.color || C.accent;
+      ctx.setLineDash(hl.dash || [4, 3]);
+      ctx.beginPath(); ctx.moveTo(p.x, yy); ctx.lineTo(p.x + p.w, yy); ctx.stroke();
+    }
+    for (const vl of this.opts.vlines || []) {
+      const xx = Math.round(sx.px(vl.x)) + 0.5;
+      ctx.strokeStyle = vl.color || C.white;
+      ctx.setLineDash(vl.dash || []);
+      ctx.lineWidth = vl.width || 1.5;
+      ctx.beginPath(); ctx.moveTo(xx, p.y); ctx.lineTo(xx, p.y + p.h); ctx.stroke();
+      ctx.lineWidth = 1;
+      if (vl.label) {
+        ctx.setLineDash([]);
+        ctx.font = `10px ${MONO}`;
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = vl.color || C.white;
+        const right = xx > p.x + p.w * 0.6;
+        ctx.textAlign = right ? 'right' : 'left';
+        ctx.fillText(vl.label, xx + (right ? -5 : 5), p.y + 20);
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
     drawFrame(ctx, p);
     if (this.opts.legend) drawSwatches(ctx, p, this.opts.legend);
     if (this.hit >= 0 && this.mouse) {
       const b = bars[this.hit];
-      this.showTip(this.mouse.x, this.mouse.y, b.label, [{ l: b.series || this.opts.valueLabel || 'Value', v: this.opts.yFmt ? this.opts.yFmt(b.y) : fmtNum(b.y) }]);
+      this.showTip(this.mouse.x, this.mouse.y, b.label, b.rows || [{ l: b.series || this.opts.valueLabel || 'Value', v: this.opts.yFmt ? this.opts.yFmt(b.y) : fmtNum(b.y) }]);
     } else this.hideTip();
   }
 }
@@ -2636,6 +2675,363 @@ function patchListeners() {
   };
 }
 
+// ======================================================================================
+// regime study app (kind = "regime")
+// ======================================================================================
+const REGIME_COLORS = { trend_quiet: '#26d07c', trend_volatile: '#4cc9f0', range_quiet: '#7d8b9b', range_volatile: '#ff4d5e' };
+const STATE_COLORS = [C.cyan, C.down, C.accent, C.violet, '#7ee081', '#5aa9ff'];
+const regimeTitle = (r) => String(r).replace('_', ' ');
+const regimeColor = (r) => REGIME_COLORS[r] || C.faint;
+
+/** Background bands: one rectangle per run of equal labels; L = {x, labels, colors}. */
+PAINT.bands = (ctx, L, c) => {
+  const { x, labels } = L, { sx, p } = c;
+  if (!x.length) return;
+  const [i0, i1] = visRange(x, c.v0, c.v1);
+  let i = i0;
+  while (i <= i1) {
+    const lab = labels[i];
+    let j = i;
+    while (j + 1 <= i1 && labels[j + 1] === lab) j++;
+    if (lab && L.colors[lab]) {
+      const xa = sx.px(x[i]), xb = sx.px(j + 1 < x.length ? x[j + 1] : x[j]);
+      ctx.fillStyle = L.colors[lab];
+      ctx.fillRect(xa, p.y, Math.max(1, xb - xa), p.h);
+    }
+    i = j + 1;
+  }
+};
+/** Invisible layer that only feeds the crosshair tooltip. */
+PAINT.ghost = () => {};
+
+const rowsOf = (cols, keys) => Array.from({ length: cols[keys[0]].length }, (_, i) => Object.fromEntries(keys.map((k) => [k, cols[k][i]])));
+const legendRow = (items) => el('span', { class: 'vq-legend' }, ...items.map(([color, label]) => el('span', null, el('i', { style: `background:${color}` }), label)));
+function selectEl(label, options, value, onChange) {
+  const s = el('select', { 'aria-label': label }, ...options.map(([v, l]) => el('option', { value: v, text: l })));
+  s.value = value;
+  s.addEventListener('change', () => onChange(s.value));
+  return s;
+}
+const badge = (text, hidden) => { const b = el('span', { class: 'vq-badge', text }); if (hidden) b.style.display = 'none'; return b; };
+const section = (text) => el('h2', { class: 'vq-sec', text });
+const sgn = (v) => (!isNum(v) ? '' : v < 0 ? 'neg' : v > 0 ? 'pos' : '');
+
+function tileBox(host, tiles) {
+  host.append(el('div', { class: 'vq-tiles' }, ...tiles.map(([label, text, tone]) => kpiTile(label, text, tone).root)));
+}
+
+function buildRegime(root, d) {
+  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
+  if (d.metrics.length) root.append(renderKpis(d.metrics));
+  const grid = el('div', { class: 'vq-grid' });
+  root.append(grid);
+  const sync = new Sync();
+  const add = (p) => { grid.append(p.root); return p; };
+  const timePanel = (title, span, height, layers, opts, hint) => {
+    const r = seriesPanel(title, span, height, layers, Object.assign({ sync }, opts), hint);
+    grid.append(r.p.root);
+    return r;
+  };
+  const pct0 = (v) => fmtPct(v, 0);
+  const f2 = (v) => (isNum(v) ? v.toFixed(2) : '\u2014');
+  const f3 = (v) => (isNum(v) ? v.toFixed(3) : '\u2014');
+  const tone = (v) => sgn(v);
+  const pr = d.price, t = pr.t;
+  const legend = legendRow(Object.entries(REGIME_COLORS).map(([k, c]) => [c, regimeTitle(k)]));
+
+  // ---- price with regime bands
+  const bandColors = Object.fromEntries(Object.entries(REGIME_COLORS).map(([k, c]) => [k, c + '30']));
+  let single = false;
+  const bands = () => ({ type: 'bands', x: t, labels: single && pr.regime_single ? pr.regime_single : pr.regime, colors: bandColors, noscale: true, noTip: true });
+  const price = { type: 'line', x: t, y: arr(pr.close), color: C.white, label: pr.symbol, width: 1.2 };
+  const pp = timePanel('Price \u00b7 regimes', 's12', 'h-lg', [bands(), price], { margin: { l: 70 } }, 'band = regime known at that close \u00b7 scroll = zoom \u00b7 drag = pan');
+  pp.p.header.append(legend);
+  if (pr.regime_single) {
+    pp.p.header.append(toggleButton('NO HYSTERESIS', (on) => { single = on; pp.chart.setLayers([bands(), price]); }));
+  }
+  pp.p.header.append(toggleButton('LOG', (on) => { pp.chart.opts.yLog = on; pp.chart.invalidate(); }));
+
+  // ---- HMM
+  if (d.hmm) {
+    const h = d.hmm, k = h.filtered.length;
+    const stateLabel = (j) => `state ${j}` + (j === 0 ? ' (calm)' : j === k - 1 ? ' (turbulent)' : '');
+    const layer = (probs) => ({ type: 'stack', x: h.t, series: probs.map((y, j) => ({ label: stateLabel(j), color: STATE_COLORS[j % STATE_COLORS.length], y: arr(y) })) });
+    const hp = timePanel('HMM state probabilities', 's12', 'h-sm', [layer(h.filtered)], { yMin: 0, yMax: 1, yPad: 0, yFmt: pct0 }, h.in_sample ? 'filtered \u00b7 parameters fitted on the whole sample (in-sample)' : 'filtered (causal) \u00b7 parameters fitted on the training window');
+    if (h.smoothed) {
+      const warn = badge('LOOK-AHEAD', true);
+      hp.p.header.append(warn, toggleButton('SMOOTHED', (on) => { hp.chart.setLayers([layer(on ? h.smoothed : h.filtered)]); warn.style.display = on ? '' : 'none'; }));
+    }
+    const ps = add(panel('HMM parameters', 's6', 'h-sm', { hint: 'states ordered by variance of the first feature' }));
+    const rows = h.means.map((mu, j) => ({ state: stateLabel(j), ...Object.fromEntries(h.features.flatMap((f, m) => [['mean_' + f, mu[m]], ['var_' + f, h.variances[j][m]]])), stay: h.transition ? h.transition[j][j] : null }));
+    const cols = [{ k: 'state', l: 'State', f: (v) => v }];
+    h.features.forEach((f) => cols.push({ k: 'mean_' + f, l: 'Mean ' + f, f: (v) => fmtNum(v, 5) }, { k: 'var_' + f, l: 'Var ' + f, f: (v) => (isNum(v) ? v.toExponential(2) : '\u2014') }));
+    cols.push({ k: 'stay', l: 'P(stay)', f: pct0 });
+    new DataTable(ps.host, cols, rows);
+    if (h.transition) {
+      const pt = add(panel('HMM transition matrix', 's6', 'h-sm', { hint: 'row = from, column = to' }));
+      const labels = h.transition.map((_, j) => `state ${j}`);
+      new MatrixChart(pt.host, { mode: 'seq', fmt: pct0, valueLabel: 'P(to | from)', margin: { l: 70, t: 24 } }).set(labels, labels, h.transition.map((r) => r.map(num)));
+    }
+  }
+
+  // ---- indicators
+  if (d.indicators) {
+    grid.append(section('Indicators \u00b7 causal percentiles and thresholds'));
+    for (const pn of d.indicators.panels) {
+      const layers = [];
+      if (pn.enter != null) {
+        layers.push({ type: 'hline', y: pn.enter, color: C.up }, { type: 'hline', y: pn.exit, color: C.down }, { type: 'hline', y: pn.quantile, color: C.faint, dash: [2, 4] });
+      }
+      layers.push({ type: 'line', x: t, y: arr(pn.pct), color: pn.axis === 'volatility' ? C.violet : C.cyan, label: pn.name + ' percentile', fmt: pct0 });
+      layers.push({ type: 'ghost', x: t, y: arr(pn.values), label: pn.name, color: C.faint, noscale: true, fmt: (v) => fmtNum(v, 4) });
+      const hint = (pn.enter != null ? `enter ${pn.enter.toFixed(2)} / exit ${pn.exit.toFixed(2)} \u00b7 ` : '') + (isNum(pn.lag) ? `lag \u2248 ${pn.lag.toFixed(1)} bars` : '');
+      timePanel(`${pn.name.replace(/_/g, ' ')} (${pn.axis})`, 's6', 'h-md', layers, { yMin: 0, yMax: 1, yPad: 0, yFmt: pct0 }, hint);
+    }
+    const ic = d.indicators.correlation;
+    if (ic && ic.names.length > 1) {
+      const cp = add(panel('Indicator correlation', 's6', 'h-md', { hint: 'Pearson, complete pairs' }));
+      new MatrixChart(cp.host, { mode: 'div', vmax: 1, fmt: f2, valueLabel: 'Pearson', margin: { l: 110, t: 24 } }).set(ic.names.map((n) => n.replace(/_/g, ' ')), ic.names.map((n) => n.replace(/_/g, ' ')), ic.matrix.map((r) => r.map(num)));
+    }
+  }
+
+  // ---- ACF
+  if (d.acf) {
+    grid.append(section('Autocorrelation \u00b7 direction vs volatility clustering (whole-sample, descriptive)'));
+    const peak = Math.max(...['returns', 'abs_returns'].flatMap((s) => d.acf[s].acf.map(Math.abs).concat(d.acf[s].upper.map(Math.abs))));
+    const ghost = 'rgba(0,0,0,0)';
+    for (const [key, title] of [['returns', 'ACF of returns'], ['abs_returns', 'ACF of |returns|']]) {
+      const a = d.acf[key];
+      const lbp = a.ljung_box_p;
+      const p = add(panel(title, 's6', 'h-md', { hint: `Ljung\u2013Box p = ${isNum(lbp) ? (lbp < 0.001 ? lbp.toExponential(1) : lbp.toFixed(3)) : '\u2014'} \u00b7 amber = outside 95% band` }));
+      const bars = a.lag.map((lag, i) => ({
+        x0: lag - 0.4, x1: lag + 0.4, y: a.acf[i], label: `lag ${lag}`,
+        color: Math.abs(a.acf[i]) > a.upper[i] ? C.accent : C.cyan,
+        rows: [{ l: 'ACF', v: f3(a.acf[i]) }, { l: '95% band', v: '\u00b1' + f3(a.upper[i]) }],
+      }));
+      const band = a.upper[0];
+      new BarChart(p.host, { yFmt: (v) => v.toFixed(2), xFmt: (v) => String(Math.round(v)), hlines: [{ y: band }, { y: -band }, { y: peak * 1.05, color: ghost }, { y: -peak * 1.05, color: ghost }] }).set(bars);
+    }
+  }
+
+  // ---- persistence and whipsaw
+  if (d.persistence) {
+    grid.append(section('Persistence \u00b7 do regimes outlast the indicator lag?'));
+    const ps = d.persistence;
+    const pm = add(panel('Transition matrix', 's6', 'h-md', { hint: 'P(next regime | current regime)' }));
+    new MatrixChart(pm.host, { mode: 'seq', fmt: pct0, valueLabel: 'P(to | from)', margin: { l: 100, t: 24 } }).set(ps.labels.map(regimeTitle), ps.labels.map(regimeTitle), ps.matrix.map((r) => r.map(num)));
+    const lens = ps.spell_length;
+    const dp = add(panel('Spell durations', 's6', 'h-md', { hint: isNum(ps.lag) ? `red = shorter than the decision lag (${ps.lag.toFixed(1)} bars)` : 'bars per spell' }));
+    if (lens.length) {
+      const maxLen = Math.max(...lens), w = Math.max(1, Math.ceil(maxLen / 40));
+      const nb = Math.ceil(maxLen / w), counts = new Array(nb).fill(0);
+      for (const v of lens) counts[Math.min(nb - 1, Math.floor((v - 1) / w))]++;
+      const bars = counts.map((y, i) => {
+        const x0 = 1 + i * w - 0.5;
+        return { x0, x1: x0 + w, y, color: x0 + w / 2 < (ps.lag ?? 0) ? C.down : C.up, label: w === 1 ? `${i + 1} bars` : `${1 + i * w}\u2013${(i + 1) * w} bars` };
+      });
+      new BarChart(dp.host, { yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Spells', vlines: isNum(ps.lag) ? [{ x: ps.lag + 0.5, label: `indicator lag \u2248 ${ps.lag.toFixed(1)}`, color: C.accent, dash: [5, 4] }] : [] }).set(bars);
+    }
+  }
+  if (d.whipsaw) {
+    const w = d.whipsaw;
+    const names = { single_threshold: 'Single threshold', hysteresis: 'Hysteresis + min duration' };
+    const wp = add(panel('Whipsaw \u00b7 regime switches', 's6', 'h-sm', { hint: 'same percentiles, with and without hysteresis' }));
+    new BarChart(wp.host, { xLabels: w.variant.map((v) => names[v] || v), yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Switches' })
+      .set(w.n_switches.map((n, i) => ({ x0: i + 0.15, x1: i + 0.85, y: n, color: w.variant[i] === 'hysteresis' ? C.up : C.down, label: names[w.variant[i]] || w.variant[i] })));
+    const wt = add(panel('Whipsaw table', 's6', 'h-sm'));
+    new DataTable(wt.host, [
+      { k: 'variant', l: 'Variant', f: (v) => names[v] || v }, { k: 'n_switches', l: 'Switches', f: (v) => fmtNum(v, 0) },
+      { k: 'spells', l: 'Spells', f: (v) => fmtNum(v, 0) }, { k: 'mean_spell', l: 'Mean spell', f: (v) => (isNum(v) ? v.toFixed(1) : '\u2014') },
+      { k: 'share_shorter_than_lag', l: '< lag', f: pct0 },
+    ], rowsOf(w, ['variant', 'n_switches', 'spells', 'mean_spell', 'share_shorter_than_lag']));
+  }
+
+  // ---- performance by regime
+  if (d.performance && d.performance.subjects.length) {
+    grid.append(section('Performance by regime \u00b7 returns earned under the regime known at the previous close'));
+    for (const s of d.performance.subjects) {
+      const sp = add(panel(`${s.name}`, 's6', 'h-sm', { hint: 'regime performance' }));
+      new DataTable(sp.host, [
+        { k: 'regime', l: 'Regime', f: regimeTitle }, { k: 'bars', l: 'Bars', f: (v) => fmtNum(v, 0) }, { k: 'share', l: 'Share', f: pct0 },
+        { k: 'ann_return', l: 'Ann. return', f: (v) => fmtPct(v, 1), cls: (r) => tone(r.ann_return) },
+        { k: 'ann_vol', l: 'Ann. vol', f: (v) => fmtPct(v, 1) },
+        { k: 'sharpe', l: 'Sharpe', f: f2, cls: (r) => tone(r.sharpe) },
+        { k: 'hit_rate', l: 'Hit rate', f: pct0 }, { k: 'max_drawdown', l: 'Max DD', f: (v) => fmtPct(v, 1), cls: () => 'neg' },
+      ], rowsOf(s, ['regime', 'bars', 'share', 'ann_return', 'ann_vol', 'sharpe', 'hit_rate', 'max_drawdown']));
+    }
+  }
+
+  // ---- four uses
+  if (d.uses && d.uses.series.length) {
+    grid.append(section('Four uses of regimes \u00b7 filter, size, adapt, allocate (returns-level, regime lagged)'));
+    const U = d.uses;
+    const USE_COLORS = { base: C.white, filter: C.up, size: C.cyan, adapt: C.violet, allocation_static: C.faint, allocation_regime: C.accent };
+    const strategies = [...new Set(U.series.map((s) => s.strategy))];
+    const choose = (who) => U.series.filter((s) => who === 'all' || s.strategy === who);
+    const mk = (who) => choose(who).map((s) => ({ type: 'line', x: U.t, y: arr(s.equity), color: USE_COLORS[s.use] || C.cyan, label: `${s.strategy} ${s.use.replace('allocation_', 'alloc ')}`, width: s.use === 'base' ? 1.1 : 1.5, fmt: f2 }));
+    const up = timePanel('Equity \u00b7 four uses', 's8', 'h-lg', mk('all'), { yFmt: f2, margin: { l: 56 } }, 'growth of 1 \u00b7 gated by the regime of the previous close');
+    const tbl = add(panel('Sharpe and exposure', 's4', 'h-lg', { hint: 'click header to sort' }));
+    const table = new DataTable(tbl.host, [
+      { k: 'key', l: 'Series', f: (v) => v.replace(/_/g, ' ') },
+      { k: 'sharpe', l: 'Sharpe', f: f2, cls: (r) => tone(r.sharpe) }, { k: 'ann_return', l: 'Ann. ret', f: (v) => fmtPct(v, 1), cls: (r) => tone(r.ann_return) },
+      { k: 'max_drawdown', l: 'Max DD', f: (v) => fmtPct(v, 1) }, { k: 'exposure', l: 'Exposure', f: pct0 },
+    ], U.series);
+    const choice = [['all', 'All series'], ...strategies.map((s) => [s, s])];
+    const sel = selectEl('strategy', choice, 'all', (who) => {
+      up.chart.setLayers(mk(who));
+      table.setRows(choose(who));
+    });
+    up.p.header.append(sel);
+    up.p.header.append(toggleButton('LOG', (on) => { up.chart.opts.yLog = on; up.chart.invalidate(); }));
+  }
+
+  // ---- look-ahead
+  if (d.lookahead) {
+    grid.append(section('Look-ahead traps \u00b7 why the causal version matters'));
+    const L = d.lookahead;
+    const lp = add(panel('Look-ahead comparison', 's6', 'h-md', { hint: isNum(L.label_agreement) ? `full-sample labels agree with causal on ${pct0(L.label_agreement)} of bars` : '' }));
+    lp.header.append(badge('LOOK-AHEAD'));
+    const rows = rowsOf(L, ['strategy', 'variant', 'label', 'look_ahead', 'sharpe', 'ann_return', 'sharpe_vs_causal']);
+    const who = [...new Set(rows.map((r) => r.strategy))];
+    const lc = new BarChart(lp.host, { yFmt: f2, valueLabel: 'Sharpe', legend: [[C.up, 'causal'], [C.down, 'look-ahead']] });
+    const drawLook = (name) => {
+      const sub = rows.filter((r) => r.strategy === name);
+      lc.opts.xLabels = sub.map((r) => r.variant.replace('rule_', 'rule ').replace('hmm_', 'hmm ').replace(/_/g, ' '));
+      lc.set(sub.map((r, i) => ({ x0: i + 0.1, x1: i + 0.9, y: isNum(r.sharpe) ? r.sharpe : 0, color: r.look_ahead ? C.down : C.up, label: `${r.strategy} \u00b7 ${r.variant.replace(/_/g, ' ')}`, rows: [{ l: r.look_ahead ? 'LOOK-AHEAD' : 'causal', v: f2(r.sharpe) }] })));
+    };
+    drawLook(who[who.length - 1]);
+    lp.header.append(selectEl('strategy', who.map((s) => [s, s]), who[who.length - 1], drawLook));
+    const lt = add(panel('Look-ahead table', 's6', 'h-md', { hint: L.note }));
+    new DataTable(lt.host, [
+      { k: 'strategy', l: 'Strategy', f: (v) => v }, { k: 'variant', l: 'Variant', f: (v) => v.replace(/_/g, ' '), cls: (r) => (r.look_ahead ? 'neg' : '') },
+      { k: 'look_ahead', l: 'Look-ahead', f: (v) => (v ? 'YES' : 'no'), cls: (r) => (r.look_ahead ? 'neg' : '') },
+      { k: 'sharpe', l: 'Sharpe', f: f2 }, { k: 'sharpe_vs_causal', l: '\u0394 vs causal', f: (v) => (isNum(v) ? (v > 0 ? '+' : '') + v.toFixed(2) : '\u2014'), cls: (r) => (r.look_ahead ? 'warn' : '') },
+    ], rows);
+  }
+
+  // ---- trade analysis
+  if (d.trades && d.trades.strategies.length) {
+    for (const tr of d.trades.strategies) {
+      grid.append(section(`Trade analysis \u00b7 ${tr.name} \u00b7 ${tr.n} trades`));
+      const inds = tr.indicators.map((c) => c.replace(/_entry$/, ''));
+      const dotColor = tr.regime.map((r) => regimeColor(r));
+      if (inds.length) {
+        let cur = tr.indicators[0];
+        const sp = add(panel('R-multiple vs indicator', 's6', 'h-md', { hint: 'indicator read at the bar before entry' }));
+        const sc = new ScatterChart(sp.host, { xLabel: inds[0], yFmt: (v) => v.toFixed(1) + 'R', xFmt: (v) => fmtNum(v, 2), tip: (i) => ({ h: `trade ${i + 1} \u00b7 ${regimeTitle(tr.regime[i] || 'n/a')}`, rows: [{ l: 'R', v: f2(tr.r[i]) }, { l: inds[tr.indicators.indexOf(cur)], v: fmtNum(tr.x[cur][i], 3) }] }) });
+        const draw = () => { sc.opts.xLabel = inds[tr.indicators.indexOf(cur)]; sc.set({ x: tr.x[cur].map(num), y: tr.r.map(num), color: dotColor }); };
+        draw();
+        sp.header.append(legend, selectEl('indicator', tr.indicators.map((c, i) => [c, inds[i]]), cur, (v) => { cur = v; draw(); }));
+      }
+      if (tr.binned && tr.binned.length) {
+        let cur = tr.binned[0].indicator;
+        const bp = add(panel('R by indicator bin', 's6', 'h-md', { hint: 'mean R with 95% bootstrap CI \u00b7 outlined = significant after Benjamini\u2013Hochberg' }));
+        const bc = new BarChart(bp.host, { yFmt: (v) => v.toFixed(1) + 'R', xFmt: (v) => String(v) });
+        const draw = () => {
+          const rows = tr.binned.find((b) => b.indicator === cur).rows;
+          bc.opts.xLabels = rows.map((r) => `${fmtNum(r.lo, 2)}\u2013${fmtNum(r.hi, 2)}`);
+          bc.set(rows.map((r, i) => ({
+            x0: i + 0.12, x1: i + 0.88, y: num(r.mean), lo: num(r.ci_low), hi: num(r.ci_high),
+            color: r.mean >= 0 ? C.up : C.down, outline: r.significant_bh ? C.white : null,
+            label: `${cur} bin ${r.bin + 1}`,
+            rows: [{ l: 'mean R', v: f2(r.mean) }, { l: '95% CI', v: `${f2(r.ci_low)} \u2026 ${f2(r.ci_high)}` }, { l: 'n', v: String(r.n) }, { l: 'BH significant', v: r.significant_bh ? 'yes' : 'no' }],
+          })));
+        };
+        draw();
+        bp.header.append(selectEl('indicator', tr.binned.map((b) => [b.indicator, b.indicator]), cur, (v) => { cur = v; draw(); }));
+      }
+      if (tr.heatmap) {
+        const hm = tr.heatmap;
+        const nx = Math.max(...hm.rows.map((r) => r.x_bin)) + 1, ny = Math.max(...hm.rows.map((r) => r.y_bin)) + 1;
+        const vals = Array.from({ length: ny }, () => new Array(nx).fill(NaN));
+        const xl = new Array(nx).fill(''), yl = new Array(ny).fill('');
+        for (const r of hm.rows) {
+          vals[r.y_bin][r.x_bin] = num(r.mean);
+          xl[r.x_bin] = `${fmtNum(r.x_lo, 2)}\u2013${fmtNum(r.x_hi, 2)}`;
+          yl[r.y_bin] = `${fmtNum(r.y_lo, 2)}\u2013${fmtNum(r.y_hi, 2)}`;
+        }
+        const hp = add(panel(`Mean R \u00b7 ${hm.y} \u00d7 ${hm.x}`, 's6', 'h-md', { hint: `rows = ${hm.y}, columns = ${hm.x} \u00b7 blank = too few trades` }));
+        new MatrixChart(hp.host, { mode: 'div', fmt: (v) => v.toFixed(2), valueLabel: 'mean R', margin: { l: 90, t: 24 }, tipRows: (r, c) => [{ l: 'trades', v: String(hm.rows.find((q) => q.y_bin === r && q.x_bin === c).n) }] }).set(yl, xl, vals);
+      }
+      const mp = add(panel('MAE vs MFE', 's6', 'h-md', { hint: 'in units of risk \u00b7 colour = regime at entry' }));
+      mp.header.append(legend);
+      new ScatterChart(mp.host, { xLabel: 'MAE (R, adverse)', diag: true, yFmt: (v) => v.toFixed(1), xFmt: (v) => v.toFixed(1), tip: (i) => ({ h: `trade ${i + 1} \u00b7 ${regimeTitle(tr.regime[i] || 'n/a')}`, rows: [{ l: 'MAE', v: f2(tr.mae_r[i]) }, { l: 'MFE', v: f2(tr.mfe_r[i]) }, { l: 'R', v: f2(tr.r[i]) }] }) })
+        .set({ x: tr.mae_r.map(num), y: tr.mfe_r.map(num), color: dotColor });
+    }
+  }
+
+  // ---- data snooping
+  if (d.snooping) {
+    const sn = d.snooping;
+    const sp = add(panel('Data snooping', 's6', 'h-sm', { hint: `${sn.n_bins} bins \u00d7 ${sn.n_trials} trials on pure noise` }));
+    sp.host.classList.add('vq-pad');
+    tileBox(sp.host, [
+      ['Individual false positives', fmtPct(sn.false_positive_rate, 1)], ['Any "discovery", raw', fmtPct(sn.raw_any_rate, 0), 'neg'],
+      ['Any "discovery", BH', fmtPct(sn.bh_any_rate, 0), 'pos'], ['Raw discoveries / trial', isNum(sn.raw_mean_discoveries) ? sn.raw_mean_discoveries.toFixed(2) : '\u2014'],
+    ]);
+    sp.host.append(el('p', { class: 'vq-note', text: 'Scan many bins and something always looks significant. Benjamini\u2013Hochberg keeps the false-discovery rate near its nominal level.' }));
+  }
+
+  // ---- validation
+  if (d.validation) {
+    const V = d.validation;
+    grid.append(section(`Validation \u00b7 ${V.indicator} filter on ${V.strategy} \u00b7 out-of-sample only`));
+    const signs = [...new Set(V.curve.sign)];
+    const bestSign = V.chosen.sign;
+    let curSign = signs.includes(bestSign) ? bestSign : signs[0];
+    const cp = add(panel('Threshold curve', 's6', 'h-md', { hint: 'bars = raw Sharpe, line = plateau-smoothed (in-sample)' }));
+    const cc = new BarChart(cp.host, { xLabels: null, xFmt: (v) => v.toFixed(2), yFmt: f2, valueLabel: 'Sharpe' });
+    const drawCurve = () => {
+      const idx = V.curve.q.map((q, i) => i).filter((i) => V.curve.sign[i] === curSign);
+      const qs = idx.map((i) => V.curve.q[i]);
+      const step = qs.length > 1 ? Math.min(...qs.slice(1).map((q, i) => q - qs[i])) : 0.05;
+      cc.opts.vlines = curSign === bestSign ? [{ x: V.chosen.q, label: `chosen q = ${V.chosen.q.toFixed(2)}`, color: C.accent }] : [];
+      cc.set(idx.map((i) => ({ x0: V.curve.q[i] - step * 0.42, x1: V.curve.q[i] + step * 0.42, y: num(V.curve.sharpe[i]), color: V.curve.sharpe[i] >= 0 ? C.up : C.down, label: `q = ${V.curve.q[i].toFixed(2)}`, rows: [{ l: 'raw Sharpe', v: f2(V.curve.sharpe[i]) }, { l: 'smoothed', v: f2(V.curve.smoothed[i]) }] })),
+        idx.filter((i) => isNum(V.curve.smoothed[i])).map((i) => [V.curve.q[i], V.curve.smoothed[i]]));
+    };
+    drawCurve();
+    cp.header.append(selectEl('sign', signs.map((s) => [String(s), s > 0 ? 'trade when high' : 'trade when low']), String(curSign), (v) => { curSign = Number(v); drawCurve(); }));
+
+    const fp = add(panel('Walk-forward folds', 's6', 'h-md', { hint: V.stability ? `q std ${f3(V.stability.q_std)} \u00b7 sign agreement ${pct0(V.stability.sign_agreement)} \u00b7 ${V.stability.n_changes} changes` : '' }));
+    new DataTable(fp.host, [
+      { k: 'fold', l: 'Fold', f: (v) => String(v + 1) }, { k: 'oos_start', l: 'OOS from', f: fmtDate }, { k: 'oos_end', l: 'to', f: fmtDate },
+      { k: 'sign', l: 'Sign', f: (v) => (v > 0 ? '+' : '\u2212') }, { k: 'q', l: 'q', f: f2 },
+      { k: 'is_sharpe', l: 'IS Sharpe', f: f2 }, { k: 'oos_sharpe', l: 'OOS Sharpe', f: f2, cls: (r) => tone(r.oos_sharpe) },
+    ], rowsOf(V.folds, ['fold', 'oos_start', 'oos_end', 'sign', 'q', 'is_sharpe', 'oos_sharpe']));
+
+    const sp = new Sync();
+    const ep = seriesPanel('Stitched out-of-sample equity', 's6', 'h-md', [
+      { type: 'line', x: V.stitched.t, y: arr(V.stitched.unfiltered), color: C.faint, label: 'unfiltered', fmt: f2 },
+      { type: 'line', x: V.stitched.t, y: arr(V.stitched.filtered), color: C.accent, label: 'filtered', fmt: f2, width: 1.6 },
+    ], { sync: sp, yFmt: f2 }, isNum(V.stitched_sharpe) ? `filtered OOS Sharpe ${f2(V.stitched_sharpe)}` : '');
+    grid.append(ep.p.root);
+
+    if (V.random) {
+      const R = V.random;
+      const xs = R.sharpes.filter(isNum);
+      const rp = add(panel('Random-filter benchmark', 's6', 'h-md', { hint: `${R.n} random filters with the same exposure \u00b7 real beats ${isNum(R.percentile) ? R.percentile.toFixed(1) : '\u2014'}% \u00b7 p = ${f3(R.p_value)}` }));
+      if (xs.length) {
+        const lo = Math.min(...xs, R.real_sharpe), hi = Math.max(...xs, R.real_sharpe);
+        const nb = 30, w = (hi - lo) / nb || 1, counts = new Array(nb).fill(0);
+        for (const v of xs) counts[Math.min(nb - 1, Math.floor((v - lo) / w))]++;
+        const bars = counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: lo + (i + 0.5) * w >= R.real_sharpe ? C.down : C.cyan, label: `Sharpe ${f2(lo + i * w)} \u2026 ${f2(lo + (i + 1) * w)}` }));
+        new BarChart(rp.host, { yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Random filters', xFmt: f2, vlines: [{ x: R.real_sharpe, label: `real ${f2(R.real_sharpe)}`, color: C.accent }] }).set(bars);
+      }
+    }
+    if (V.holdout) {
+      const H = V.holdout;
+      const hp = add(panel('Holdout', 's6', 'h-md', { hint: H.already_evaluated ? 'recorded result of the single evaluation' : 'evaluated once, never tuned' }));
+      hp.host.classList.add('vq-pad');
+      tileBox(hp.host, [
+        ['Holdout Sharpe', f2(H.sharpe), tone(H.sharpe)], ['Unfiltered Sharpe', f2(H.unfiltered_sharpe)],
+        ['Exposure', pct0(H.exposure)], ['Switches', isNum(H.n_switches) ? fmtNum(H.n_switches, 0) : '\u2014'], ['Bars', isNum(H.n_bars) ? fmtNum(H.n_bars, 0) : '\u2014'],
+        ['Filter', `${H.sign > 0 ? '+' : '\u2212'} q ${f2(H.q)}`],
+      ]);
+      hp.host.append(el('p', { class: 'vq-note', text: 'The filter was frozen on pre-holdout data. Re-testing a holdout until it looks good turns it into training data.' }));
+    }
+  }
+}
+
 function mount(root, d) {
   patchListeners();
   const scope = new Scope(root);
@@ -2646,6 +3042,7 @@ function mount(root, d) {
       if (d.kind === 'backtest') buildBacktest(app, d);
       else if (d.kind === 'orderbook') buildOrderbook(app, d);
       else if (d.kind === 'dataset') buildDataset(app, d);
+      else if (d.kind === 'regime') buildRegime(app, d);
       else if (d.kind === 'live') buildLive(app, d);
       else throw new Error('unknown payload kind: ' + d.kind);
     });

@@ -6,6 +6,7 @@
 | [Configuration](configuration.md) | Every field of the backtest and order-book JSON configs. |
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
 | [Features and factors](features.md) | Leakage-safe feature panels, factor reports and time-ordered splits. |
+| [Market regimes](regimes.md) | Regime detection, persistence, regime filters and their validation. |
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |
 | [R](r.md) | The R package. |
 | [CLI reference](cli.md) | All commands, grouped by workflow. |
