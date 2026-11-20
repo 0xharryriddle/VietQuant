@@ -1,6 +1,6 @@
 # Research methods from the literature
 
-Seven methods from peer-reviewed papers, implemented in the standard library and mapped to the module where they live. Each section states what the code reproduces, what it simplifies, and how to call it. The examples use synthetic data; none of the numbers here say anything about a real market.
+Seven methods from peer-reviewed papers, implemented in the standard library (only the CNN-transformer allocator needs PyTorch, through the `[drl]` extra) and mapped to the module where they live. Each section states what the code reproduces, what it simplifies, and how to call it. The examples use synthetic data; none of the numbers here say anything about a real market. [Tutorial 18](tutorials/18-research-methods.md) walks through all of them; from the shell they run as `vietquant regime jump` and `vietquant methods …` ([CLI](cli.md)), and from R as `vq_jump_regimes()`, `vq_conformal_var()`, `vq_double_selection()` and friends ([R](r.md)).
 
 | Method | Paper | Module |
 |---|---|---|
@@ -9,7 +9,7 @@ Seven methods from peer-reviewed papers, implemented in the standard library and
 | [Forecast evaluation](#forecast-evaluation) | Gu, Kelly and Xiu, *Review of Financial Studies* (2020); Sirignano and Cont, *Quantitative Finance* (2019) | `vietquant.stats.oos_r2`, `diebold_mariano`, `vietquant.ml.compare_predictions` |
 | [Testing new factors](#testing-new-factors) | Feng, Giglio and Xiu, *Journal of Finance* (2020) | `vietquant.portfolio.double_selection`, `vietquant.stats.lasso` |
 | [Cost-aware learned portfolios](#cost-aware-learned-portfolios) | Jensen, Kelly, Malamud and Pedersen, *Review of Financial Studies* (2026) | `vietquant.portfolio.learn_portfolio` |
-| [Statistical arbitrage on factor residuals](#statistical-arbitrage-on-factor-residuals) | Guijarro-Ordonez, Pelger and Zanotti, *Management Science* (2026); Avellaneda and Lee, *Quantitative Finance* (2010) | `vietquant.portfolio.statarb`, `vietquant/StatArb-v0` |
+| [Statistical arbitrage on factor residuals](#statistical-arbitrage-on-factor-residuals) | Guijarro-Ordonez, Pelger and Zanotti, *Management Science* (2026); Avellaneda and Lee, *Quantitative Finance* (2010) | `vietquant.portfolio.statarb`, `vietquant/StatArb-v0`, `vietquant.rl.deep_statarb` |
 | [Rough volatility](#rough-volatility) | Gatheral, Jaisson and Rosenbaum, *Quantitative Finance* (2018); Bayer, Friz and Gatheral, *Quantitative Finance* (2016) | `vietquant.synth.rough_bergomi_paths`, `roughness_exponent` |
 
 ## Statistical jump models
@@ -79,11 +79,11 @@ Feng, Giglio and Xiu ask whether a candidate factor's risk price stays non-zero 
 from vietquant.portfolio import double_selection
 
 # test_assets: T x N returns, candidates and controls: {name: T returns} or Tables
-result = double_selection(test_assets, {"new": new_factor}, controls, n_boot=200, block=12)
+result = double_selection(test_assets, {"new": new_factor}, controls)   # FGX asymptotic SE
 print(result.table.to_dict())   # risk_price, naive_risk_price, se, pvalue, selected controls
 ```
 
-The LASSO penalties are cross-validated over test assets (`vietquant.stats.lasso_cv`), or fixed with `penalty_returns` and `penalty_factor`. **Inference differs from the paper**: standard errors, percentile intervals and p-values come from a moving-block bootstrap over periods that reruns both selections; the paper's asymptotic variance is not implemented. `naive_risk_price` (no controls) is reported for contrast. No factor data ships with VietQuant; bring your own test-asset and factor returns.
+The LASSO penalties are cross-validated over test assets (`vietquant.stats.lasso_cv`), or fixed with `penalty_returns` and `penalty_factor`. Standard errors follow the paper's Theorem 2 by default (`inference="asymptotic"`): a time-series LASSO of the candidate on the controls (penalty `penalty_series`, cross-validated over periods) isolates the part `ẑ_t` the controls do not span, and a Newey–West window of `lags` periods (default `⌊4 (T/100)^{2/9}⌋`) handles autocorrelation; intervals and p-values are normal. `inference="bootstrap"` swaps in a moving-block bootstrap over periods (`n_boot`, `block`) that reruns both selections with the penalties fixed; on the synthetic zoo in the test suite the two standard errors agree within a few percent. `naive_risk_price` (no controls) is reported for contrast. No factor data ships with VietQuant; bring your own test-asset and factor returns.
 
 ## Cost-aware learned portfolios
 
@@ -97,7 +97,12 @@ print(fit.beta, fit.speed)
 print(fit.summary["test"], fit.summary["cost_blind_test"])
 ```
 
-The result holds causal weights per period, a performance table with gross and net returns, costs and turnover, the same learner without costs (`κ = 0`, `τ = 1`) evaluated with costs as a benchmark, and an economic feature importance (test-utility loss when a signal is dropped and the policy refitted). Simplifications, stated in `fit.notes`: linear in ranked signals (the paper also learns non-linear random-feature maps), weight drift ignored while learning but included in evaluation, one quadratic cost coefficient for every asset, unconstrained long-short weights.
+The result holds causal weights per period, a performance table with gross and net returns, costs and turnover, the same learner without costs (`κ = 0`, `τ = 1`) evaluated with costs as a benchmark, and an economic feature importance (test-utility loss when a signal is dropped and the policy refitted).
+
+- `random_features=P` makes the policy non-linear, as in the paper: `P` frequencies `ω ~ N(0, feature_scale²)` (fixed by `seed`) add `sin(ω'x)` and `cos(ω'x)` of each asset's ranked signal vector as extra columns next to the linear ones. Raise `ridges` when `P` is large.
+- `cost_scale="column"` multiplies `κ` per asset and period by a panel column (for instance `1 / ADV`); the closed form stays exact because the cost remains quadratic.
+
+Simplifications, stated in `fit.notes`: weight drift ignored while learning but included in evaluation, a fixed (untuned) random-feature map, quadratic costs, unconstrained long-short weights.
 
 ## Statistical arbitrage on factor residuals
 
@@ -105,7 +110,26 @@ The result holds causal weights per period, a performance table with gross and n
 
 `vietquant/StatArb-v0` turns this into a decision problem: the observation holds each residual's s-score, half-life and current weight; the action is a residual allocation (normalised to unit L1 norm) that is mapped through `Φ_t` to asset weights, filled at the next close and charged costs. Without data it draws a synthetic universe per episode from `vietquant.synth.factor_residual_returns` (factor returns plus mean-reverting residuals). Baselines are the Avellaneda–Lee threshold rule (`ou_threshold`), a linear `contrarian` rule and `flat`.
 
-Guijarro-Ordonez, Pelger and Zanotti learn the signal and the allocation jointly with a CNN-transformer; that network is not reproduced here. The environment provides the same decision problem, so any agent, including the PyTorch agents of `vietquant[drl]`, can learn the allocation. Mean-reverting synthetic residuals are a best case; there is no borrow cost or short-sale constraint.
+Mean-reverting synthetic residuals are a best case for both; there is no borrow cost or short-sale constraint.
+
+### The CNN-transformer allocator
+
+Guijarro-Ordonez, Pelger and Zanotti learn the signal and the allocation jointly. `vietquant.rl.deep_statarb.deep_statarb` (PyTorch, `vietquant[drl]`) reproduces that pipeline on a `T × N` return matrix: out-of-sample PCA residuals; each residual's cumulative path over the last `lookback` bars through two 1-D convolutions and a transformer encoder; one raw weight per residual, mapped through `Φ_t'` to assets and normalised to unit L1 norm; trained end to end to maximise the Sharpe ratio net of `cost` × L1 turnover on the bars before `train_end`.
+
+```python
+import random
+
+from vietquant.rl.deep_statarb import deep_statarb
+from vietquant.synth.models import factor_residual_returns
+
+returns = factor_residual_returns(10, 500, random.Random(3), kappa=0.15)
+result = deep_statarb(returns, train_end=350, epochs=150, lr=3e-3)
+print(result.summary["test"]["sharpe_net"], result.summary["benchmark_test"]["sharpe_net"])
+```
+
+The result holds per-bar gross and net returns, costs and turnover, the asset weights, the training loss and the same statistics for the Avellaneda–Lee contrarian rule (`−s`-score weights, same normalisation and costs). On this synthetic universe the run above gave a test Sharpe of 4.69 for the network against 6.40 for the contrarian rule: an OU rule is close to optimal when residuals are exactly OU, and a learned allocator has to earn its complexity on real data. Simplifications, listed in `result.notes`: one network configuration, full-batch training on CPU, turnover against the previous target weights, no borrow cost. Training is deterministic for a given `seed` on one machine and library version.
+
+The `StatArb-v0` environment also poses the allocation as a reinforcement-learning problem, so any agent, including the PyTorch agents of `vietquant[drl]`, can learn it.
 
 ## Rough volatility
 
@@ -126,4 +150,4 @@ The convolution is `O(n²)` per path in pure Python, so long daily paths are slo
 
 ## What was verified
 
-The tests in `tests/test_regimes_jump.py`, `tests/test_stats_conformal_forecast.py`, `tests/test_factor_zoo.py`, `tests/test_portfolio_learned.py`, `tests/test_rl_statarb.py` and `tests/test_synth_rough.py` check each method on synthetic data with a known answer: the jump-model state assignment equals brute force on small inputs, ACI meets its long-run bound where split conformal does not, Kupiec's statistic matches the textbook value, double selection removes the bias of a redundant factor, the learned `β` maximises the training objective and shifts weight to the persistent signal under costs, the residuals are out of sample, and rough Bergomi log-variance has its theoretical mean and variance. None of this was run on real market data.
+The tests in `tests/test_regimes_jump.py`, `tests/test_stats_conformal_forecast.py`, `tests/test_factor_zoo.py`, `tests/test_portfolio_learned.py`, `tests/test_rl_statarb.py`, `tests/test_rl_deep_statarb.py` and `tests/test_synth_rough.py` check each method on synthetic data with a known answer: the jump-model state assignment equals brute force on small inputs, ACI meets its long-run bound where split conformal does not, Kupiec's statistic matches the textbook value, double selection removes the bias of a redundant factor, the FGX asymptotic standard error equals the closed form when no control is selected and agrees with the block bootstrap within 25%, the learned `β` maximises the training objective and shifts weight to the persistent signal under costs, random Fourier features capture a non-linear signal a linear rule cannot, a constant cost-scale column is equivalent to scaling `κ`, the residuals are out of sample, the CNN-transformer is deterministic, causal and raises its training Sharpe, and rough Bergomi log-variance has its theoretical mean and variance. `tests/test_regimes_study.py` and `tests/test_methods_cli.py` cover the regime-study integration and the `methods` commands. None of this was run on real market data.

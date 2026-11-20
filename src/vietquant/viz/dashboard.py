@@ -649,6 +649,23 @@ def _check_regime_study(p: Mapping[str, Any]) -> None:
                     _sized(arr, count, f"hmm.{key}", nullable=False)
         if hmm.get("transition") is not None:
             _check_matrix(hmm["transition"], len(states), len(states), "hmm.transition")
+    if p.get("jump") is not None:
+        jump = _mapping(p["jump"], "jump")
+        _require(jump, ("t", "online", "states"), "jump")
+        count = len(_numbers(jump["t"], "jump.t"))
+        states = _list(jump["online"], "jump.online")
+        for key in ("online", "insample"):
+            if jump.get(key) is not None:
+                arrays = _list(jump[key], f"jump.{key}")
+                if len(arrays) != len(states):
+                    raise _fail(f"jump.{key} must have one array per state")
+                for arr in arrays:
+                    _sized(arr, count, f"jump.{key}", nullable=False)
+        if len(_list(jump["states"], "jump.states")) != len(states):
+            raise _fail("jump.states must have one row per state")
+        if jump.get("transition") is not None:
+            _check_matrix(jump["transition"], len(states), len(states), "jump.transition")
+        _nullable_number(jump.get("label_agreement"), "jump.label_agreement")
     if p.get("trades") is not None:
         _check_regime_trades(_mapping(p["trades"], "trades").get("strategies", []))
     if p.get("snooping") is not None:

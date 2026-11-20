@@ -72,6 +72,7 @@ WHEEL_FILES = (
     "vietquant/cli/lake.py",
     "vietquant/cli/live.py",
     "vietquant/cli/main.py",
+    "vietquant/cli/methods.py",
     "vietquant/cli/parser.py",
     "vietquant/cli/regime.py",
     "vietquant/cli/research.py",
@@ -168,6 +169,7 @@ WHEEL_FILES = (
     "vietquant/rl/bandits.py",
     "vietquant/rl/book_policies.py",
     "vietquant/rl/core.py",
+    "vietquant/rl/deep_statarb.py",
     "vietquant/rl/evaluate.py",
     "vietquant/rl/execution.py",
     "vietquant/rl/experiment.py",
@@ -767,6 +769,10 @@ SDIST_FILES = (
     "tests/test_rl_statarb.py",
     "tests/test_stats_conformal_forecast.py",
     "tests/test_synth_rough.py",
+    "src/vietquant/cli/methods.py",
+    "src/vietquant/rl/deep_statarb.py",
+    "tests/test_methods_cli.py",
+    "tests/test_rl_deep_statarb.py",
 )
 
 

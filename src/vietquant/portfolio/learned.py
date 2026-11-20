@@ -6,36 +6,44 @@ optimising, the weights are a function of the signals chosen to maximise the inv
 utility *after* trading costs, so a signal that predicts returns but needs heavy turnover gets
 less weight than its forecasting power suggests.
 
-This module implements a linear, closed-form version of that idea:
+This module implements a closed-form version of that idea:
 
 * every period ``t`` the signals of the live assets are ranked cross-sectionally into
   ``[−0.5, 0.5]`` (missing ones are ``0``) and divided by the number of live assets, giving
   ``S_t`` (``N × K``); ``include_market`` adds an equal-weight column;
+* with ``random_features = P`` the policy also becomes non-linear in the signals: ``P``
+  frequencies ``ω_p ~ N(0, feature_scale² I)`` are drawn once (``seed``) and each asset's
+  ranked signal vector ``x`` adds the random Fourier features ``sin(ω_p'x)`` and
+  ``cos(ω_p'x)`` (also divided by the number of live assets) as extra columns of ``S_t``, the
+  random-feature map of the paper;
 * the *aim* portfolio is ``S_t β`` and the investor trades a fraction ``τ`` (``speed``) of the
   way towards it: ``w_t = (1 − τ) w_{t−1} + τ S_t β = Z_t β`` with ``Z_t = (1 − τ) Z_{t−1} +
   τ S_t``;
 * ``β`` maximises the average realised utility over the training periods::
 
-      mean_t [ w_t' r_{t+1} − (γ/2) (w_t' r_{t+1})² − (κ/2) ‖w_t − w_{t−1}‖² ] − ridge ‖β‖²
+      mean_t [ w_t' r_{t+1} − (γ/2) (w_t' r_{t+1})² − (κ/2) Σ_i c_{t,i} (Δw_{t,i})² ] − ridge ‖β‖²
 
   which is quadratic in ``β``, so ``β = (γ M + κ C + 2 ridge I)⁻¹ m`` with ``m = mean(Z_t'
-  r_{t+1})``, ``M`` its second moment and ``C = mean((Z_t − Z_{t−1})'(Z_t − Z_{t−1}))``;
+  r_{t+1})``, ``M`` its second moment and ``C = mean(ΔZ_t' diag(c_t) ΔZ_t)``.  ``c_{t,i}``
+  is ``1`` unless ``cost_scale`` names a panel column that scales the cost per asset and
+  period (for instance ``1 / ADV``, as the paper scales costs by liquidity);
 * ``speed`` and ``ridge`` are picked on the last ``validation`` share of the training periods
   (fitted on the earlier ones), then ``β`` is refitted on all training periods.
 
-Simplifications, all stated in the output: weights are linear in ranked signals (the paper
-also learns non-linear random-feature maps); learning ignores the drift of weights between
-rebalances (evaluation does include it: turnover is measured against drifted weights); the cost
-is quadratic with one coefficient ``κ`` for every asset (the paper scales it by each asset's
-liquidity); weights are unconstrained long-short, as in the paper.  The *cost-blind* benchmark
-is the same learner with ``κ = 0`` and ``τ = 1`` (myopic), evaluated with the same costs.
-Economic feature importance is the drop in test utility when a signal is removed and the
-policy refitted.  Everything is a backtest on the panel given, not a forecast of live results.
+Simplifications, all stated in the output: learning ignores the drift of weights between
+rebalances (evaluation does include it: turnover is measured against drifted weights); the
+random-feature map is fixed, not tuned; the cost is quadratic; weights are unconstrained
+long-short, as in the paper.  The *cost-blind* benchmark is the same learner with ``κ = 0``
+and ``τ = 1`` (myopic), evaluated with the same costs.  Economic feature importance is the drop
+in test utility when a signal is removed (from the linear columns and the random-feature
+input) and the policy refitted.  Everything is a backtest on the panel given, not a forecast of
+live results.
 """
 
 from __future__ import annotations
 
 import math
+import random
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -57,6 +65,7 @@ class _Panel:
     signals: list[Matrix]  # per t: N x K (ranked / N), zeros for dead assets
     returns: list[list[float | None]]  # per t: next-period return per asset (None if unknown)
     live: list[list[bool]]  # per t: asset has finite signals at t
+    cost_scale: list[list[float]]  # per t: cost multiplier per asset (carried forward)
 
 
 def _rank(values: Sequence[float]) -> list[float]:
@@ -78,16 +87,30 @@ def _rank(values: Sequence[float]) -> list[float]:
     return ranks
 
 
-def _build(panel: Table, signals: Sequence[str], label: str, include_market: bool) -> _Panel:
+def _build(
+    panel: Table,
+    signals: Sequence[str],
+    label: str,
+    include_market: bool,
+    *,
+    frequencies: Sequence[Sequence[float]] = (),
+    cost_scale: str | None = None,
+    drop: int | None = None,
+) -> _Panel:
+    """Ranked signal matrices; ``drop`` removes one signal from every column it feeds."""
     stamps = sorted(set(panel["ts"]))  # type: ignore[type-var]
     symbols = sorted(set(panel["symbol"]), key=str)
     t_index = {t: i for i, t in enumerate(stamps)}
     s_index = {s: i for i, s in enumerate(symbols)}
-    n, k = len(symbols), len(signals) + (1 if include_market else 0)
+    n = len(symbols)
+    linear = [j for j in range(len(signals)) if j != drop]
+    k = len(linear) + (1 if include_market else 0) + 2 * len(frequencies)
     raw: list[dict[int, list[float]]] = [{} for _ in stamps]
     rets: list[list[float | None]] = [[None] * n for _ in stamps]
+    given: list[dict[int, float]] = [{} for _ in stamps]
     seen: set[tuple[int, int]] = set()
     cols = [panel[c] for c in signals]
+    scale_col = panel[cost_scale] if cost_scale is not None else None
     for row, (sym, ts, y) in enumerate(
         zip(panel["symbol"], panel["ts"], panel[label], strict=True)
     ):
@@ -99,22 +122,43 @@ def _build(panel: Table, signals: Sequence[str], label: str, include_market: boo
         if all(_finite(v) for v in values):
             raw[t][i] = [float(v) for v in values]  # type: ignore[arg-type]
             rets[t][i] = float(y) if _finite(y) else None  # type: ignore[arg-type]
+            if scale_col is not None:
+                c = scale_col[row]
+                if not _finite(c) or c < 0:  # type: ignore[operator]
+                    raise ValueError(
+                        f"{cost_scale} must be a finite number >= 0 where signals are present"
+                    )
+                given[t][i] = float(c)  # type: ignore[arg-type]
     mats: list[Matrix] = []
     for t in range(len(stamps)):
         live = sorted(raw[t])
         mat = [[0.0] * k for _ in range(n)]
         if live:
             size = len(live)
-            for j in range(len(signals)):
-                ranked = _rank([raw[t][i][j] for i in live])
-                for i, v in zip(live, ranked, strict=True):
-                    mat[i][j] = v / size
+            ranked = {j: _rank([raw[t][i][j] for i in live]) for j in range(len(signals))}
+            for c, j in enumerate(linear):
+                for i, v in zip(live, ranked[j], strict=True):
+                    mat[i][c] = v / size
+            col = len(linear)
             if include_market:
                 for i in live:
-                    mat[i][k - 1] = 1.0 / size
+                    mat[i][col] = 1.0 / size
+                col += 1
+            for pos, i in enumerate(live):
+                x = [ranked[j][pos] if j != drop else 0.0 for j in range(len(signals))]
+                for f, omega in enumerate(frequencies):
+                    arg = math.fsum(o * v for o, v in zip(omega, x, strict=True))
+                    mat[i][col + 2 * f] = math.sin(arg) / size
+                    mat[i][col + 2 * f + 1] = math.cos(arg) / size
         mats.append(mat)
     live_mask = [[i in raw[t] for i in range(n)] for t in range(len(stamps))]
-    return _Panel(stamps, symbols, mats, rets, live_mask)
+    scales: list[list[float]] = []
+    last = [1.0] * n
+    for t in range(len(stamps)):
+        for i, c in given[t].items():
+            last[i] = c
+        scales.append(list(last))
+    return _Panel(stamps, symbols, mats, rets, live_mask, scales)
 
 
 def _z_path(data: _Panel, speed: float) -> list[Matrix]:
@@ -137,7 +181,10 @@ def _z_path(data: _Panel, speed: float) -> list[Matrix]:
 
 
 def _moments(
-    z: Sequence[Matrix], rets: Sequence[Sequence[float | None]], periods: Sequence[int]
+    z: Sequence[Matrix],
+    rets: Sequence[Sequence[float | None]],
+    periods: Sequence[int],
+    scales: Sequence[Sequence[float]],
 ) -> tuple[list[float], Matrix, Matrix]:
     k = len(z[0][0])
     m = [0.0] * k
@@ -152,10 +199,13 @@ def _moments(
         prev = z[t - 1] if t > 0 else None
         for i, row in enumerate(z[t]):
             d = row if prev is None else [x - y for x, y in zip(row, prev[i], strict=True)]
+            c = scales[t][i]
+            if not c:
+                continue
             for p in range(k):
                 if d[p]:
                     for q in range(k):
-                        cost[p][q] += d[p] * d[q]
+                        cost[p][q] += c * d[p] * d[q]
         for p in range(k):
             m[p] += a[p]
             for q in range(k):
@@ -194,7 +244,11 @@ def _evaluate(
     for t, zt in enumerate(z):
         w = [math.fsum(b * v for b, v in zip(beta, row, strict=True)) for row in zt]
         trades = [x - y for x, y in zip(w, held, strict=True)]
-        cost = 0.5 * kappa * math.fsum(d * d for d in trades)
+        cost = (
+            0.5
+            * kappa
+            * math.fsum(c * d * d for c, d in zip(panel.cost_scale[t], trades, strict=True))
+        )
         turnover = math.fsum(abs(d) for d in trades)
         rets = panel.returns[t]
         known = all(r is not None for r, x in zip(rets, w, strict=True) if x != 0.0)
@@ -282,6 +336,10 @@ def learn_portfolio(
     include_market: bool = True,
     annualize: int = 252,
     importance: bool = True,
+    random_features: int = 0,
+    feature_scale: float = 3.0,
+    cost_scale: str | None = None,
+    seed: int = 0,
 ) -> LearnedPortfolio:
     """Fit a cost-aware linear portfolio policy on periods ``<= train_end`` and backtest it.
 
@@ -292,6 +350,12 @@ def learn_portfolio(
     ``risk_aversion`` is ``γ``; ``cost`` is ``κ``, the quadratic cost coefficient (a trade of
     ``Δw`` of wealth costs ``κ Δw² / 2``).  See the module docstring for the method and its
     simplifications.
+
+    ``random_features`` adds that many random Fourier frequencies (each a sine and a cosine
+    column, drawn from ``N(0, feature_scale²)`` with ``seed``) on top of the linear ranked
+    signals.  ``cost_scale`` names a panel column ``c ≥ 0`` that multiplies ``κ`` per asset and
+    period (carried forward while an asset has no signals); without it every asset costs the
+    same.
     """
     if not signals or len(set(signals)) != len(signals):
         raise ValueError("signals must be a non-empty list of distinct columns")
@@ -309,7 +373,20 @@ def learn_portfolio(
         raise ValueError("ridges must be numbers >= 0")
     if not _finite(validation) or not 0.0 < validation < 1.0:
         raise ValueError("validation must be in (0, 1)")
-    data = _build(panel, signals, label, include_market)
+    if isinstance(random_features, bool) or not isinstance(random_features, int):
+        raise ValueError("random_features must be an integer >= 0")
+    if random_features < 0:
+        raise ValueError("random_features must be an integer >= 0")
+    if not _finite(feature_scale) or feature_scale <= 0:
+        raise ValueError("feature_scale must be a finite number > 0")
+    if cost_scale is not None and cost_scale not in panel:
+        raise ValueError(f"panel is missing the cost_scale column {cost_scale!r}")
+    rng = random.Random(seed)
+    frequencies = [
+        [rng.gauss(0.0, float(feature_scale)) for _ in signals] for _ in range(random_features)
+    ]
+    options: dict[str, Any] = {"frequencies": frequencies, "cost_scale": cost_scale}
+    data = _build(panel, signals, label, include_market, **options)
     try:
         cut = sum(1 for t in data.stamps if t < train_end)  # type: ignore[operator]
     except TypeError:
@@ -321,12 +398,16 @@ def learn_portfolio(
     if len(fit_part) < 5 or not val_part:
         raise ValueError("too few training periods before train_end")
     gamma, kappa = float(risk_aversion), float(cost)
-    names = [*signals, *(["market"] if include_market else [])]
+    names = [
+        *signals,
+        *(["market"] if include_market else []),
+        *(f"rff_{kind}_{p}" for p in range(random_features) for kind in ("sin", "cos")),
+    ]
     grid: dict[str, list[Any]] = {"speed": [], "ridge": [], "validation_utility": []}
     best: tuple[float, float, float] | None = None
     for speed in speeds:
         z = _z_path(data, float(speed))
-        moments = _moments(z, data.returns, fit_part)
+        moments = _moments(z, data.returns, fit_part, data.cost_scale)
         for ridge in ridges:
             try:
                 beta = _solve_beta(*moments, gamma, kappa, float(ridge))
@@ -346,10 +427,11 @@ def learn_portfolio(
         raise ValueError("no (speed, ridge) candidate gave a solvable problem; add ridge")
     _, speed, ridge = best
     z = _z_path(data, speed)
-    beta = _solve_beta(*_moments(z, data.returns, train), gamma, kappa, ridge)
+    beta = _solve_beta(*_moments(z, data.returns, train, data.cost_scale), gamma, kappa, ridge)
     rows = _evaluate(data, z, beta, gamma, kappa)
     z_blind = _z_path(data, 1.0)
-    blind_beta = _solve_beta(*_moments(z_blind, data.returns, train), gamma, 0.0, ridge)
+    blind_moments = _moments(z_blind, data.returns, train, data.cost_scale)
+    blind_beta = _solve_beta(*blind_moments, gamma, 0.0, ridge)
     blind_rows = _evaluate(data, z_blind, blind_beta, gamma, kappa)
     summary = {
         "train": _summary(rows, train, annualize),
@@ -361,16 +443,20 @@ def learn_portfolio(
         "ridge": ridge,
         "train_periods": len(train),
         "test_periods": len(test),
+        "random_features": random_features,
+        "cost_scale": cost_scale,
     }
     imp_table = None
     if importance and test and len(signals) > 1:
         base = summary["test"].get("mean_utility")
         imp: dict[str, list[Any]] = {"signal": [], "utility_loss": []}
         for j, name in enumerate(signals):
-            keep = [c for c in range(len(names)) if c != j]
-            zr = [[[row[c] for c in keep] for row in zt] for zt in z]
+            reduced_data = _build(panel, signals, label, include_market, drop=j, **options)
+            zr = _z_path(reduced_data, speed)
             try:
-                b = _solve_beta(*_moments(zr, data.returns, train), gamma, kappa, ridge)
+                b = _solve_beta(
+                    *_moments(zr, data.returns, train, data.cost_scale), gamma, kappa, ridge
+                )
             except ValueError:
                 continue
             reduced = _summary(_evaluate(data, zr, b, gamma, kappa), test, annualize)
@@ -402,9 +488,17 @@ def learn_portfolio(
         validation=Table(grid, name="learned_validation"),
         importance=imp_table,
         notes=(
-            "linear policy on ranked signals; no non-linear feature map",
+            (
+                f"{random_features} random Fourier frequencies on ranked signals plus linear terms"
+                if random_features
+                else "linear policy on ranked signals; no non-linear feature map"
+            ),
             "learning ignores weight drift; evaluation measures turnover against drifted weights",
-            "quadratic cost with one coefficient for every asset",
+            (
+                f"quadratic cost scaled per asset by {cost_scale!r}"
+                if cost_scale
+                else "quadratic cost with one coefficient for every asset"
+            ),
             "unconstrained long-short weights",
             "backtest on the given panel, not a forecast of live results",
         ),

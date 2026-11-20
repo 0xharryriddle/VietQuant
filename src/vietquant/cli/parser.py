@@ -14,6 +14,7 @@ from vietquant.cli.kit import add_kit_parsers
 from vietquant.cli.lab import add_lab_parser
 from vietquant.cli.lake import add_lake_parser
 from vietquant.cli.live import add_feed_parser, add_live_parser
+from vietquant.cli.methods import add_methods_parser
 from vietquant.cli.regime import add_regime_parser
 from vietquant.cli.rl import add_rl_parser
 from vietquant.cli.serve import add_serve_parser
@@ -321,6 +322,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_kit_parsers(commands)
     add_data_parser(commands)
     add_regime_parser(commands)
+    add_methods_parser(commands)
     add_rl_parser(commands)
     add_lake_parser(commands)
     add_exp_parser(commands)

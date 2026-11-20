@@ -19,12 +19,22 @@ tested on its own against the same controls.  ``naive_risk_price`` is the OLS es
 without any control, for contrast.
 
 Penalties: by default each LASSO picks its penalty by K-fold cross-validation over test assets
-(:func:`~vietquant.stats.lasso.lasso_cv`).  Inference: standard errors, percentile intervals
-and the two-sided p-value come from a **moving-block bootstrap over time periods** that
-re-estimates the moments and reruns both selections with the penalties fixed.  The paper
-derives an asymptotic variance instead; that formula is not implemented here, so the two
-can differ in small samples.  Results are for the moments and periods given; a factor that
-"adds information" here has not been shown to be tradable.
+(:func:`~vietquant.stats.lasso.lasso_cv`).  Inference (``inference=``):
+
+* ``"asymptotic"`` (default) — the paper's Theorem 2.  With ``ẑ_t = g_t − η̃ h_t`` (the part
+  of the demeaned candidate not spanned by the controls a *time-series* LASSO of ``g`` on
+  ``h`` selects, ``η̃`` refitted by OLS) and the SDF residual ``u_t = 1 − λ̂'v_t`` over the
+  demeaned factors ``v_t = (g_t, h_t)``,
+
+      Π̂ = Σ̂_z⁻² [ (1/T) Σ_t u_t² ẑ_t² + (2/T) Σ_{k=1..q} (1 − k/(q+1)) Σ_t u_t u_{t−k} ẑ_t ẑ_{t−k} ]
+
+  and ``se(λ̂_g) = √(Π̂ / T)``; intervals and p-values are normal.  ``q`` (``lags``) defaults
+  to ``⌊4 (T/100)^{2/9}⌋``.
+* ``"bootstrap"`` — a **moving-block bootstrap over time periods** that re-estimates the
+  moments and reruns both selections with the penalties fixed; percentile intervals.
+
+Results are for the moments and periods given; a factor that "adds information" here has not
+been shown to be tradable.
 """
 
 from __future__ import annotations
@@ -38,7 +48,7 @@ from typing import Any
 from vietquant.portfolio._linalg import LinAlgError, solve
 from vietquant.portfolio.covariance import as_returns
 from vietquant.stats._validate import int_at_least
-from vietquant.stats.distributions import normal_sf
+from vietquant.stats.distributions import normal_ppf, normal_sf
 from vietquant.stats.lasso import lasso, lasso_cv
 from vietquant.tables import Table
 
@@ -50,8 +60,11 @@ class FactorZooResult:
     """One row per candidate factor in ``table``.
 
     Columns: ``factor, risk_price, naive_risk_price, se, t_stat, pvalue, ci_low, ci_high,
-    n_selected, selected, penalty_returns, penalty_factor``.  ``selected`` lists the controls in
-    the union (``;``-separated).  ``n_boot_ok`` counts bootstrap draws whose OLS was solvable.
+    n_selected, selected, penalty_returns, penalty_factor, n_selected_series,
+    penalty_series``.  ``selected`` lists the controls in the union (``;``-separated);
+    ``n_selected_series`` / ``penalty_series`` describe the time-series LASSO behind the
+    asymptotic variance (``None`` under the bootstrap).  ``n_boot_ok`` counts bootstrap draws
+    whose OLS was solvable (empty under ``"asymptotic"``).
     """
 
     table: Table
@@ -60,6 +73,8 @@ class FactorZooResult:
     n_controls: int
     n_boot: int
     n_boot_ok: dict[str, int]
+    inference: str = "bootstrap"
+    lags: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -67,6 +82,8 @@ class FactorZooResult:
             "n_assets": self.n_assets,
             "n_controls": self.n_controls,
             "n_boot": self.n_boot,
+            "inference": self.inference,
+            "lags": self.lags,
             "factors": list(self.table.rows()),
         }
 
@@ -109,6 +126,51 @@ def _select(
     return sorted(set(first) | set(second))
 
 
+def default_lags(t: int) -> int:
+    """Newey–West rule of thumb ``⌊4 (T/100)^{2/9}⌋`` (at least 0)."""
+    return max(0, int(math.floor(4.0 * (t / 100.0) ** (2.0 / 9.0))))
+
+
+def _asymptotic_se(
+    g: Sequence[float],
+    h_dev: Matrix,
+    lam_g: float,
+    lam_h: dict[int, float],
+    pen_series: float,
+    lags: int,
+) -> tuple[float | None, list[int]]:
+    """FGX Theorem 2 standard error of ``λ̂_g`` for one candidate (``g`` already demeaned)."""
+    t = len(g)
+    series_sel = lasso(h_dev, g, pen_series).selected if h_dev and h_dev[0] else []
+    z = list(g)
+    if series_sel:
+        xtx = [[math.fsum(r[a] * r[b] for r in h_dev) for b in series_sel] for a in series_sel]
+        xty = [math.fsum(r[a] * v for r, v in zip(h_dev, g, strict=True)) for a in series_sel]
+        try:
+            eta = solve(xtx, xty)
+        except LinAlgError:
+            return None, series_sel
+        z = [
+            v - sum(e * r[a] for e, a in zip(eta, series_sel, strict=True))
+            for v, r in zip(g, h_dev, strict=True)
+        ]
+    sigma_z = math.fsum(v * v for v in z) / t
+    if sigma_z <= 0:
+        return None, series_sel
+    u = [
+        1.0 - lam_g * g[s] - math.fsum(c * h_dev[s][k] for k, c in lam_h.items()) for s in range(t)
+    ]
+    e = [u[s] * z[s] for s in range(t)]
+    pi = math.fsum(v * v for v in e) / t
+    for k in range(1, min(lags, t - 1) + 1):
+        weight = 1.0 - k / (lags + 1.0)
+        pi += 2.0 * weight * math.fsum(e[s] * e[s - k] for s in range(k, t)) / t
+    pi /= sigma_z * sigma_z
+    if pi <= 0:
+        return None, series_sel
+    return math.sqrt(pi / t), series_sel
+
+
 def double_selection(
     test_assets: object,
     candidates: object,
@@ -117,6 +179,9 @@ def double_selection(
     penalty_returns: float | None = None,
     penalty_factor: float | None = None,
     folds: int = 5,
+    inference: str = "asymptotic",
+    lags: int | None = None,
+    penalty_series: float | None = None,
     n_boot: int = 200,
     block: int = 12,
     level: float = 0.95,
@@ -128,8 +193,13 @@ def double_selection(
     :func:`~vietquant.portfolio.as_returns` accepts (Table, column mapping or ``T × K`` row
     matrix) with the same ``T`` periods in the same order; factors are return spreads per
     period.  ``penalty_returns`` / ``penalty_factor`` fix the step-1 / step-2 LASSO penalties
-    (on standardised covariances); ``None`` cross-validates them.  ``n_boot`` moving blocks of
-    ``block`` periods give the standard errors (``n_boot = 0`` skips inference).
+    (on standardised covariances); ``None`` cross-validates them.
+
+    ``inference="asymptotic"`` uses the FGX Theorem 2 variance with a Newey–West window of
+    ``lags`` periods (``None``: :func:`default_lags`) and a time-series LASSO of each candidate
+    on the controls whose penalty is ``penalty_series`` (``None``: cross-validated over
+    periods).  ``inference="bootstrap"`` draws ``n_boot`` moving-block resamples of ``block``
+    periods instead.  ``inference="none"`` skips standard errors.
     """
     a_names, assets = as_returns(test_assets)  # type: ignore[arg-type]
     g_names, cands = as_returns(candidates)  # type: ignore[arg-type]
@@ -144,12 +214,19 @@ def double_selection(
         raise ValueError(f"need at least {2 * max(folds, 2)} test assets")
     if set(g_names) & set(h_names):
         raise ValueError("a candidate factor cannot also be a control")
+    if inference not in {"asymptotic", "bootstrap", "none"}:
+        raise ValueError("inference must be 'asymptotic', 'bootstrap' or 'none'")
     int_at_least(n_boot, "n_boot", 0)
     int_at_least(block, "block", 1)
     if block > t:
         raise ValueError("block must not exceed the number of periods")
+    if lags is not None:
+        int_at_least(lags, "lags", 0)
     if not 0.5 < level < 1.0:
         raise ValueError("level must be in (0.5, 1)")
+    q = default_lags(t) if lags is None else lags
+    if inference != "bootstrap":
+        n_boot = 0
     factors = [g + h for g, h in zip(cands, ctrls, strict=True)]
     d = len(g_names)
     everything = list(range(t))
@@ -182,7 +259,11 @@ def double_selection(
         "selected": [],
         "penalty_returns": [],
         "penalty_factor": [],
+        "n_selected_series": [],
+        "penalty_series": [],
     }
+    h_mean = [math.fsum(r[k] for r in ctrls) / t for k in range(len(h_names))]
+    h_dev = [[v - m for v, m in zip(r, h_mean, strict=True)] for r in ctrls]
     ok: dict[str, int] = {}
     for j, name in enumerate(g_names):
         cov_g = _column(cov, j)
@@ -207,8 +288,27 @@ def double_selection(
             except LinAlgError:
                 continue
         ok[name] = len(stats)
-        se = t_stat = pvalue = lo = hi = None
-        if len(stats) >= 2:
+        se = t_stat = pvalue = lo = hi = pen_s = None
+        n_series: int | None = None
+        if inference == "asymptotic":
+            g_mean = math.fsum(r[j] for r in cands) / t
+            g_dev = [r[j] - g_mean for r in cands]
+            if penalty_series is not None:
+                pen_s = penalty_series
+            elif h_names and t >= 2 * folds:
+                pen_s = lasso_cv(h_dev, g_dev, folds=folds, seed=seed).penalty
+            else:
+                pen_s = 0.0
+            coefs = _ols(r_bar, [cov_g, *(_column(cov_h, k) for k in chosen)])
+            lam_h = {k: c for k, c in zip(chosen, coefs[2:], strict=True)}
+            se, series_sel = _asymptotic_se(g_dev, h_dev, estimate, lam_h, pen_s, q)
+            n_series = len(series_sel)
+            if se is not None and se > 0:
+                half = normal_ppf(0.5 + level / 2.0) * se
+                lo, hi = estimate - half, estimate + half
+                t_stat = estimate / se
+                pvalue = 2.0 * normal_sf(abs(t_stat))
+        elif len(stats) >= 2:
             mean = math.fsum(stats) / len(stats)
             se = math.sqrt(math.fsum((v - mean) ** 2 for v in stats) / (len(stats) - 1))
             stats.sort()
@@ -230,9 +330,18 @@ def double_selection(
         columns["selected"].append(";".join(h_names[k] for k in chosen))
         columns["penalty_returns"].append(pen_r)
         columns["penalty_factor"].append(pen_g)
+        columns["n_selected_series"].append(n_series)
+        columns["penalty_series"].append(pen_s)
     return FactorZooResult(
-        Table(columns, name="factor_zoo"), t, len(a_names), len(h_names), n_boot, ok
+        Table(columns, name="factor_zoo"),
+        t,
+        len(a_names),
+        len(h_names),
+        n_boot,
+        ok if inference == "bootstrap" else {},
+        inference,
+        q if inference == "asymptotic" else None,
     )
 
 
-__all__ = ["FactorZooResult", "double_selection"]
+__all__ = ["FactorZooResult", "default_lags", "double_selection"]

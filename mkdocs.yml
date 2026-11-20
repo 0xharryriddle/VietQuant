@@ -67,6 +67,7 @@ nav:
       - Validating RL strategies: tutorials/15-validating-rl-strategies.md
       - Multi-agent markets: tutorials/16-multi-agent-markets.md
       - Execution, routing and deployment: tutorials/17-rl-execution-and-deployment.md
+      - Research methods from the literature: tutorials/18-research-methods.md
   - Guides:
       - Data engineering: data.md
       - Features and factors: features.md

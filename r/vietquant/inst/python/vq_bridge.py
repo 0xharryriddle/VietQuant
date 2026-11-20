@@ -695,3 +695,181 @@ def experiment(path: str | None, run_id: str) -> dict[str, Any]:
     if not store.path.exists():
         raise ValueError(f"no experiment registry at {store.path}")
     return store.get(run_id).to_dict()
+
+
+# --------------------------------------------------------------------------- research methods
+
+
+def jump(
+    data: Any,
+    symbol: str,
+    n_states: int,
+    jump_penalty: float,
+    continuous: bool,
+    train_end: str | None,
+    online: bool,
+    seed: int,
+) -> dict[str, Any]:
+    from vietquant.regimes import jump_regimes
+
+    result = jump_regimes(
+        data,
+        symbol,
+        n_states=n_states,
+        jump_penalty=jump_penalty,
+        continuous=continuous,
+        train_end=_parse(train_end),
+        online=online,
+        seed=seed,
+    )
+    return {
+        "table": table_columns(result.table),
+        "states": table_columns(result.states),
+        "transition": [list(map(float, row)) for row in result.model.transition_matrix()],
+        "features": list(result.features),
+        "n_train": result.n_train,
+        "look_ahead": result.look_ahead,
+    }
+
+
+def conformal_var(
+    returns_json: str, level: float, gamma: float, window: int | None, warmup: int
+) -> dict[str, Any]:
+    from vietquant.stats import adaptive_conformal_var
+
+    res = adaptive_conformal_var(
+        json.loads(returns_json), level=level, gamma=gamma, window=window, warmup=warmup
+    )
+    return {
+        "table": table_columns(res.table),
+        "exceed_rate": res.exceed_rate,
+        "expected": res.expected,
+        "n_scored": res.n_scored,
+        "kupiec_lr": res.kupiec_lr,
+        "kupiec_pvalue": res.kupiec_pvalue,
+    }
+
+
+def conformal_intervals(
+    predictions_json: str,
+    actuals_json: str,
+    alpha: float,
+    gamma: float,
+    window: int | None,
+    warmup: int,
+    delay: int,
+) -> dict[str, Any]:
+    from vietquant.stats import adaptive_conformal_intervals
+
+    res = adaptive_conformal_intervals(
+        json.loads(predictions_json),
+        json.loads(actuals_json),
+        alpha=alpha,
+        gamma=gamma,
+        window=window,
+        warmup=warmup,
+        delay=delay,
+    )
+    return {
+        "table": table_columns(res.table),
+        "coverage": res.coverage,
+        "target": res.target,
+        "n_scored": res.n_scored,
+        "mean_width": res.mean_width,
+    }
+
+
+def forecast_compare(
+    actual_json: str, a_json: str, b_json: str, horizon: int, loss: str
+) -> dict[str, Any]:
+    from vietquant.stats import diebold_mariano, oos_r2
+
+    y, a, b = json.loads(actual_json), json.loads(a_json), json.loads(b_json)
+    dm = diebold_mariano(y, a, b, horizon=horizon, loss=loss)
+    return {
+        "oos_r2_a": oos_r2(y, a),
+        "oos_r2_b": oos_r2(y, b),
+        "statistic": dm.statistic,
+        "pvalue": dm.pvalue,
+        "mean_diff": dm.mean_diff,
+        "n": dm.n,
+    }
+
+
+def double_selection(
+    assets_json: str, candidates_json: str, controls_json: str, options_json: str
+) -> dict[str, Any]:
+    from vietquant.portfolio import double_selection as run
+
+    res = _options(
+        run,
+        json.loads(assets_json),
+        json.loads(candidates_json),
+        json.loads(controls_json),
+        **(json.loads(options_json) or {}),
+    )
+    return {
+        "table": table_columns(res.table),
+        "inference": res.inference,
+        "lags": res.lags,
+        "n_periods": res.n_periods,
+    }
+
+
+def learn_portfolio(
+    panel: Any, signals: list[str], label: str, train_end: str, options_json: str
+) -> dict[str, Any]:
+    from vietquant.portfolio import learn_portfolio as run
+
+    fit = _options(
+        run,
+        panel,
+        list(signals),
+        label,
+        train_end=_parse(train_end),
+        **(json.loads(options_json) or {}),
+    )
+    return {
+        "beta": dict(fit.beta),
+        "speed": fit.speed,
+        "ridge": fit.ridge,
+        "summary": json.loads(json.dumps(fit.summary, default=str)),
+        "performance": table_columns(fit.performance),
+        "weights": table_columns(fit.weights),
+        "importance": None if fit.importance is None else table_columns(fit.importance),
+        "notes": list(fit.notes),
+    }
+
+
+def rough_bergomi(
+    n_steps: int,
+    n_paths: int,
+    seed: int,
+    dt: float,
+    hurst: float,
+    eta: float,
+    rho: float,
+    xi0: float,
+    s0: float,
+) -> dict[str, Any]:
+    import random
+
+    from vietquant.synth import rough_bergomi_paths
+
+    prices, variances = rough_bergomi_paths(
+        n_steps, n_paths, random.Random(seed), dt=dt, hurst=hurst, eta=eta, rho=rho, xi0=xi0,
+        s0=s0,
+    )  # fmt: skip
+    rows = [
+        [p, i, i * dt, s, v]
+        for p, (ps, vs) in enumerate(zip(prices, variances, strict=True))
+        for i, (s, v) in enumerate(zip(ps, vs, strict=True))
+    ]
+    return _table(["path", "step", "t", "price", "variance"], rows)
+
+
+def roughness(log_vol_json: str, lags: list[int]) -> dict[str, Any]:
+    from vietquant.synth import roughness_exponent
+
+    res = roughness_exponent(json.loads(log_vol_json), lags=tuple(int(v) for v in lags))
+    return {"hurst": res.hurst, "table": table_columns(res.table)}

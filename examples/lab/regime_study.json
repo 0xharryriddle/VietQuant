@@ -18,6 +18,7 @@
   "acf": {"nlags": 40},
   "indicators": ["realized_vol", "atr_pct", "garch", "efficiency_ratio", "adx", "variance_ratio", "hurst", "regression_r2"],
   "hmm": {"n_states": 2, "features": ["ret", "vol"], "train_end": "2022-12-31T00:00:00Z"},
+  "jump": {"n_states": 2, "jump_penalty": 50, "train_end": "2022-12-31T00:00:00Z"},
   "strategies": {
     "trend": {
       "name": "sma_crossover",

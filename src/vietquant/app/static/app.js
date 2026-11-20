@@ -589,7 +589,7 @@ function regimeForm(F, st, rerender) {
   const fileSymbols = () => { const f = S.files.find((x) => x.name === (c.data && c.data.csv)); return f && f.symbols ? f.symbols : []; };
   if (isCsv && !c.data.csv) { const first = S.files.find((f) => !f.error); if (first) { c.data.csv = first.name; c.symbol = (first.symbols || [])[0]; } }
   const seg = (label, active, on) => h('button', { type: 'button', 'aria-pressed': String(active), onclick: on }, label);
-  const dropStudy = () => { delete c.hmm; delete c.validation; };
+  const dropStudy = () => { delete c.hmm; delete c.jump; delete c.validation; };
   const dataFields = [h('div', { class: 'field wide' }, h('span', { class: 'lab', text: 'Source' }), h('div', { class: 'seg', role: 'group', 'aria-label': 'Data source' }, [
     seg('Synthetic index', !isCsv, () => { if (isCsv) { c.data = { synthetic: { symbols: [c.symbol || 'IDX'], periods: 3000, seed: 21 } }; dropStudy(); rerender(); } }),
     seg('Workspace CSV', isCsv, () => { if (!isCsv) { c.data = { csv: (S.files[0] && S.files[0].name) || '' }; c.symbol = (S.files[0] && (S.files[0].symbols || [])[0]) || undefined; dropStudy(); rerender(); } }),
@@ -630,6 +630,16 @@ function regimeForm(F, st, rerender) {
     rerender();
   }, { wide: true })];
   if (c.hmm) hmm.push(F.input('States', 'hmm.n_states', { kind: 'num', min: 2, max: 6, step: 1 }), note(`Parameters fitted up to ${String(c.hmm.train_end || 'the whole sample').slice(0, 10)}; probabilities are filtered (causal).`));
+  const jump = [F.checkbox('Fit a statistical jump model', !!c.jump, (on) => {
+    if (!on) delete c.jump;
+    else if (!span) return needSpan();
+    else c.jump = { n_states: 2, jump_penalty: 50, train_end: isoAt(span, 0.5) };
+    rerender();
+  }, { wide: true })];
+  if (c.jump) jump.push(
+    F.input('States', 'jump.n_states', { kind: 'num', min: 2, max: 4, step: 1 }),
+    F.input('Jump penalty', 'jump.jump_penalty', { kind: 'num', min: 0, step: 'any', hint: '0 is k-means; larger values give fewer, longer regimes.' }),
+    note(`Centroids fitted up to ${String(c.jump.train_end || 'the whole sample').slice(0, 10)}; labels are online (causal).`));
 
   const strategies = [];
   for (const [key, def] of Object.entries(REGIME_STRATEGIES)) {
@@ -671,6 +681,7 @@ function regimeForm(F, st, rerender) {
     group('Data', dataFields),
     group('Regime definition', regime),
     group('Hidden Markov model', hmm, { collapsible: true, open: !!c.hmm }),
+    group('Statistical jump model', jump, { collapsible: true, open: !!c.jump }),
     group('Strategies', strategies, { collapsible: true, open: Object.keys(c.strategies).length > 0 }),
     group('Validation', valid, { collapsible: true, open: !!c.validation }),
   ];

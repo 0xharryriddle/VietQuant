@@ -152,6 +152,8 @@ CONTROL_TESTS = (
     "test_rl_statarb.py",
     "test_stats_conformal_forecast.py",
     "test_synth_rough.py",
+    "test_methods_cli.py",
+    "test_rl_deep_statarb.py",
 )
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 

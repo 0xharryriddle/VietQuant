@@ -144,6 +144,7 @@ Step-by-step walkthroughs; each one runs end to end on synthetic data (tutorial 
 | 15 | [Validating RL strategies](docs/tutorials/15-validating-rl-strategies.md) | Walk-forward retraining, the probability of backtest overfitting, deflated Sharpe ratios, stress tests and honest tuning. |
 | 16 | [Multi-agent markets](docs/tutorials/16-multi-agent-markets.md) | Train market makers together, run fictitious self-play and leagues, and measure exploitability and market quality. |
 | 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Liquidate against Almgren–Chriss, route orders across venues, and run a trained agent in a paper trading node. |
+| 18 | [Research methods from the literature](docs/tutorials/18-research-methods.md) | Jump-model regimes and their look-ahead trap, conformal VaR, forecast and factor tests, learned portfolios with random features, rough volatility and a CNN-transformer statistical-arbitrage allocator. |
 
 Runnable notebooks live in [`examples/notebooks`](examples/notebooks): data to backtest, feature research, market regimes, and reinforcement learning.
 

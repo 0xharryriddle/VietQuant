@@ -42,6 +42,7 @@ FULL: dict[str, Any] = {
     "acf": {"nlags": 10},
     "indicators": ["realized_vol", "atr_pct", "efficiency_ratio", "adx", "hurst"],
     "hmm": {"n_states": 2, "features": ["ret", "abs_ret"], "train_end": "2019-10-01T00:00:00Z"},
+    "jump": {"n_states": 2, "jump_penalty": 30, "train_end": "2019-10-01T00:00:00Z"},
     "strategies": {
         "trend": {
             "name": "sma_crossover",
@@ -116,6 +117,12 @@ def cfg(**changes: Any) -> dict[str, Any]:
         ({"hmm": {"features": ["nope"]}}, "hmm.features"),
         ({"hmm": {"n_states": 1}}, "hmm.n_states"),
         ({"hmm": {"train_end": "2019-01-01"}}, "hmm.train_end"),
+        ({"jump": {"n_states": 5}}, "jump.n_states"),
+        ({"jump": {"kinds": ["vol"]}}, "jump.kinds"),
+        ({"jump": {"halflives": [0.5]}}, "jump.halflives"),
+        ({"jump": {"continuous": 1}}, "jump.continuous"),
+        ({"jump": {"jump_penalty": -1}}, "jump.jump_penalty"),
+        ({"jump": {"extra": 1}}, "jump has unknown keys"),
         ({"strategies": {"market": {"name": "buy_and_hold"}}}, "strategies key"),
         ({"strategies": {"x": {"name": "buy_and_hold"}}}, "strategies.x.allow"),
         ({"strategies": {"trend": {"name": "nope"}}}, "strategies.trend.name"),
@@ -298,6 +305,28 @@ def test_hmm_without_train_end_warns_in_sample() -> None:
     assert any("in-sample" in w for w in result.summary["warnings"])
 
 
+def test_jump_model_tables_and_payload(study: RegimeStudy) -> None:
+    jump = study.tables["jump"]
+    assert jump.columns == ("ts", "ret", "state", "p_state_0", "p_state_1")
+    assert study.tables["jump_insample"].columns == jump.columns
+    assert len(study.tables["jump_transition"]) == 4
+    states = study.tables["jump_states"]
+    assert list(states["state"]) == [0, 1] and states["vol"][0] <= states["vol"][1]
+    js = study.summary["jump"]
+    assert js["parameters_in_sample"] is False and js["train_end"].startswith("2019-10-01")
+    assert 0.5 < js["label_agreement"] <= 1.0
+    payload = study.payload["jump"]
+    assert len(payload["online"]) == 2 and len(payload["online"][0]) == len(payload["t"])
+    assert len(payload["transition"]) == 2
+    validate_payload(study.payload)
+
+
+def test_jump_without_train_end_warns_in_sample() -> None:
+    result = run_regime_study(cfg(jump={"jump_penalty": 10}))
+    assert result.summary["jump"]["parameters_in_sample"] is True
+    assert any("jump.train_end" in w for w in result.summary["warnings"])
+
+
 def test_performance_and_four_uses(study: RegimeStudy) -> None:
     perf = study.tables["regime_performance"]
     assert set(perf["subject"]) == {"market", "trend", "reversion"}
@@ -337,7 +366,8 @@ def test_lookahead_section_is_labelled(study: RegimeStudy) -> None:
     for strategy in ("market", "trend", "reversion"):
         assert flags[(strategy, "rule_causal")] is False
         assert flags[(strategy, "hmm_filtered")] is False
-        for variant in ("rule_full_sample", "rule_same_bar", "hmm_smoothed"):
+        assert flags[(strategy, "jump_online")] is False
+        for variant in ("rule_full_sample", "rule_same_bar", "hmm_smoothed", "jump_insample"):
             assert flags[(strategy, variant)] is True
     deltas = [r["sharpe_vs_causal"] for r in table.rows() if not r["look_ahead"]]
     assert all(d is None for d in deltas)
@@ -347,7 +377,7 @@ def test_lookahead_section_is_labelled(study: RegimeStudy) -> None:
     labels = study.tables["lookahead_labels"]
     assert labels.columns == ("ts", "regime_causal", "regime_full_sample")
     assert 0.0 < study.summary["lookahead"]["label_agreement"] < 1.0
-    assert study.payload["lookahead"]["look_ahead"].count(True) == 9
+    assert study.payload["lookahead"]["look_ahead"].count(True) == 12
 
 
 def test_trade_tables(study: RegimeStudy) -> None:

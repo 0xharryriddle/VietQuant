@@ -13,6 +13,8 @@ Config (unknown keys are rejected with the field name)::
      "indicators": ["realized_vol", "atr_pct", "garch", "efficiency_ratio", "adx",
                     "variance_ratio", "hurst", "regression_r2"],
      "hmm": {"n_states": 2, "features": ["ret", "vol"], "train_end": ISO} | null,
+     "jump": {"n_states": 2, "jump_penalty": 50, "kinds": ["ret", "dd_log", "sortino"],
+              "halflives": [5, 20, 60], "continuous": false, "train_end": ISO} | null,
      "strategies": {key: {"name": str, "params": {...}, "allow": [regime, ...],
                           "sizes": {regime: 0..1}, "adapt": {regime: params}, "allow_short": bool}},
      "trades": {"risk": "atr:14", "indicators": {name: feature spec}, "bins": 5,
@@ -30,8 +32,9 @@ allowed in the two quiet regimes.
 Causality
 ---------
 Every section is causal unless it is explicitly labelled look-ahead: the ``lookahead`` section
-(full-sample percentiles, same-bar regimes, HMM smoothed probabilities), ``acf`` (a whole-sample
-descriptive statistic), and any HMM fitted without ``train_end`` (parameters see all data).  The
+(full-sample percentiles, same-bar regimes, HMM smoothed probabilities, the back-tracked
+jump-model path), ``acf`` (a whole-sample descriptive statistic), and any HMM or jump model
+fitted without ``train_end`` (parameters see all data).  The
 validation holdout is evaluated once per process; a repeat with identical inputs and filter
 returns the recorded result.
 """
@@ -70,6 +73,7 @@ from vietquant.regimes.classify import (
     classify_regimes,
 )
 from vietquant.regimes.hmm import _feature_rows, hmm_regimes
+from vietquant.regimes.jump import FEATURE_KINDS, jump_regimes
 from vietquant.regimes.performance import apply_regime, regime_performance
 from vietquant.regimes.persistence import indicator_lag, regime_persistence
 from vietquant.tables import Table
@@ -85,6 +89,7 @@ _KEYS = {
     "acf",
     "indicators",
     "hmm",
+    "jump",
     "strategies",
     "trades",
     "validation",
@@ -108,6 +113,7 @@ _DEFAULT_ALLOW = {
 }
 _MARKET_ALLOW = ("trend_quiet", "range_quiet")
 _HMM_FEATURES = ("ret", "abs_ret", "vol")
+_JUMP_KEYS = {"n_states", "jump_penalty", "kinds", "halflives", "continuous", "train_end"}
 _MAX_STRATEGIES = 4
 _DEFAULT_QS = tuple(round(0.1 + 0.05 * k, 2) for k in range(17))
 _GAP = 0.25
@@ -142,6 +148,7 @@ DEMO_REGIME_STUDY: dict[str, Any] = {
         "regression_r2",
     ],
     "hmm": {"n_states": 2, "features": ["ret", "vol"], "train_end": "2022-12-31T00:00:00Z"},
+    "jump": {"n_states": 2, "jump_penalty": 50, "train_end": "2022-12-31T00:00:00Z"},
     "strategies": {
         "trend": {
             "name": "sma_crossover",
@@ -314,6 +321,9 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
             if node.get("train_end") is None
             else _timestamp(node["train_end"], "hmm.train_end"),
         }
+    out["jump"] = None
+    if spec.get("jump") is not None:
+        out["jump"] = _parse_jump(spec["jump"])
     raw_strategies = spec.get("strategies") or {}
     if not isinstance(raw_strategies, dict) or len(raw_strategies) > _MAX_STRATEGIES:
         raise LabConfigError(f"strategies must be an object with at most {_MAX_STRATEGIES} entries")
@@ -327,6 +337,34 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
     out["trades"] = _parse_trades(spec.get("trades"), out["strategies"])
     out["validation"] = _parse_validation(spec.get("validation"), rspec, out["strategies"])
     return out
+
+
+def _parse_jump(value: object) -> dict[str, Any]:
+    node = _section(value, "jump", _JUMP_KEYS)
+    kinds = node.get("kinds", list(FEATURE_KINDS))
+    if (
+        not isinstance(kinds, list)
+        or not kinds
+        or len(set(kinds)) != len(kinds)
+        or not all(k in FEATURE_KINDS for k in kinds)
+    ):
+        raise LabConfigError(f"jump.kinds must be distinct names from {list(FEATURE_KINDS)}")
+    halflives = node.get("halflives", [5, 20, 60])
+    if not isinstance(halflives, list) or not 1 <= len(halflives) <= 6:
+        raise LabConfigError("jump.halflives must be a list of 1 to 6 numbers")
+    continuous = node.get("continuous", False)
+    if not isinstance(continuous, bool):
+        raise LabConfigError("jump.continuous must be true or false")
+    return {
+        "n_states": _int(node.get("n_states", 2), "jump.n_states", 2, 4),
+        "jump_penalty": _number(node.get("jump_penalty", 50.0), "jump.jump_penalty", 0.0, 1e6),
+        "kinds": kinds,
+        "halflives": [_number(h, "jump.halflives[]", 1.0, 1000.0) for h in halflives],
+        "continuous": continuous,
+        "train_end": None
+        if node.get("train_end") is None
+        else _timestamp(node["train_end"], "jump.train_end"),
+    }
 
 
 def _parse_trades(value: object, strategies: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -901,6 +939,7 @@ def _lookahead_section(
     base: RegimeResult,
     subjects: list[_Subject],
     hmm_info: dict[str, Any] | None,
+    jump_info: dict[str, Any] | None,
     ts: list[datetime],
     ppy: int,
 ) -> tuple[dict[str, Table], dict[str, Any]]:
@@ -939,7 +978,14 @@ def _lookahead_section(
             variants.append(("hmm_smoothed", "HMM calm state, smoothed probabilities",
                              True, apply_regime(s.returns, hmm_mask(hmm_info["smoothed"]),
                                                 shift=shift)))  # fmt: skip
-        reference = {"rule": None, "hmm": None}
+        if jump_info is not None:
+            variants.append(("jump_online", "jump model calm state, online labels",
+                             False, apply_regime(s.returns, hmm_mask(jump_info["online"]),
+                                                 shift=shift)))  # fmt: skip
+            variants.append(("jump_insample", "jump model calm state, back-tracked path",
+                             True, apply_regime(s.returns, hmm_mask(jump_info["insample"]),
+                                                shift=shift)))  # fmt: skip
+        reference: dict[str, float | None] = {"rule": None, "hmm": None, "jump": None}
         for variant, label, look, returns in variants:
             p = _perf(returns, None, ppy)
             held = sum(1 for x in returns[1:] if x != 0.0) / max(1, len(returns) - 1)
@@ -952,7 +998,7 @@ def _lookahead_section(
                 "ann_return": _fin(p["ann_return"]),
                 "active_share": held,
             }
-            family = "rule" if variant.startswith("rule") else "hmm"
+            family = variant.split("_", 1)[0]
             if not look:
                 reference[family] = row["sharpe"]
             row["sharpe_vs_causal"] = (
@@ -1030,6 +1076,59 @@ def _hmm_section(
     }  # fmt: skip
     info = {"filtered": filtered.table, "smoothed": smoothed, "model": model, "result": filtered}
     return tables, summary, info
+
+
+def _jump_section(
+    data: MarketData, symbol: str, cfg: Mapping[str, Any], seed: int
+) -> tuple[dict[str, Table], dict[str, Any], dict[str, Any]]:
+    options = {
+        "n_states": cfg["n_states"],
+        "jump_penalty": cfg["jump_penalty"],
+        "continuous": cfg["continuous"],
+        "halflives": cfg["halflives"],
+        "kinds": cfg["kinds"],
+        "train_end": cfg["train_end"],
+        "seed": seed,
+    }
+    try:
+        online = jump_regimes(data, symbol, online=True, **options)
+        insample = jump_regimes(data, symbol, online=False, **options)
+    except ValueError as exc:
+        raise LabConfigError(f"jump: {exc}") from None
+    k = online.n_states
+    matrix = online.model.transition_matrix()
+    trans = [{"from": i, "to": j, "prob": _fin(matrix[i][j])} for i in range(k) for j in range(k)]
+    back = Table({c: list(insample.table[c]) for c in insample.table.columns}, name="jump_insample")
+    pairs = list(zip(online.table["state"], insample.table["state"], strict=True))
+    agreement = sum(1 for a, b in pairs if a == b) / len(pairs) if pairs else None
+    tables = {
+        "jump": online.table,
+        "jump_insample": back,
+        "jump_states": online.states,
+        "jump_transition": Table.from_rows(trans, ["from", "to", "prob"], name="jump_transition"),
+    }
+    in_sample = cfg["train_end"] is None
+    summary = {
+        "n_states": k,
+        "jump_penalty": cfg["jump_penalty"],
+        "continuous": cfg["continuous"],
+        "features": list(online.features),
+        "train_end": None if cfg["train_end"] is None else _iso(cfg["train_end"]),
+        "n_train": online.n_train,
+        "objective": _fin(online.model.objective),
+        "label_agreement": agreement,
+        "parameters_in_sample": in_sample,
+        "look_ahead": False,
+        "states": [
+            {key: _fin(v) if isinstance(v, float) else v for key, v in row.items()}
+            for row in online.states.rows()
+        ],
+        "warnings": (
+            ["jump.train_end is not set: centroids are fitted on the whole sample, so even "
+             "online labels are in-sample."] if in_sample else []
+        ),
+    }  # fmt: skip
+    return tables, summary, {"online": online.table, "insample": back}
 
 
 # --------------------------------------------------------------------------- trades
@@ -1507,6 +1606,24 @@ def _build_payload(ctx: dict[str, Any]) -> dict[str, Any]:
             ],
             "in_sample": summary["hmm"]["parameters_in_sample"],
         }
+    if ctx["jump_info"] is not None:
+        on, back = ctx["jump_info"]["online"], ctx["jump_info"]["insample"]
+        js = summary["jump"]
+        k = js["n_states"]
+        payload["jump"] = {
+            "t": [_ms(x) for x in on["ts"]],
+            "online": [_fins(list(on[f"p_state_{j}"])) for j in range(k)],
+            "insample": [_fins(list(back[f"p_state_{j}"])) for j in range(k)],
+            "states": js["states"],
+            "transition": [
+                [_fin(r["prob"]) for r in tables["jump_transition"].rows() if r["from"] == i]
+                for i in range(k)
+            ],
+            "features": js["features"],
+            "jump_penalty": js["jump_penalty"],
+            "label_agreement": js["label_agreement"],
+            "in_sample": js["parameters_in_sample"],
+        }
     if ctx["trade_info"]:
         payload["trades"] = {"strategies": list(ctx["trade_info"].values())}
     if "snooping" in summary:
@@ -1570,6 +1687,11 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
         hmm_tables, summary["hmm"], hmm_info = _hmm_section(data, symbol, cfg["hmm"], seed)
         tables.update(hmm_tables)
         summary["warnings"].extend(summary["hmm"]["warnings"])
+    jump_info = None
+    if cfg["jump"] is not None:
+        jump_tables, summary["jump"], jump_info = _jump_section(data, symbol, cfg["jump"], seed)
+        tables.update(jump_tables)
+        summary["warnings"].extend(summary["jump"]["warnings"])
 
     single = _single(data, symbol)
     market_returns: list[float | None] = [None if x is None else float(x)
@@ -1610,7 +1732,7 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
         )
         tables.update(uses_tables)
     look_tables, summary["lookahead"] = _lookahead_section(
-        data, symbol, spec, base, subjects, hmm_info, ts, ppy
+        data, symbol, spec, base, subjects, hmm_info, jump_info, ts, ppy
     )
     tables.update(look_tables)
 
@@ -1655,6 +1777,7 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
         {
             "cfg": cfg, "base": base, "spec": spec, "loaded": loaded, "tables": tables,
             "summary": summary, "indicator_values": ind_values, "hmm_info": hmm_info,
+            "jump_info": jump_info,
             "trade_info": trade_info, "validation_info": validation_info,
         }
     )  # fmt: skip

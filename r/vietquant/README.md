@@ -83,6 +83,13 @@ Reinforcement learning: `vq_rl_envs()` lists the environments,
 (`print`, `plot`, `autoplot`, `vq_dashboard()`), and `vq_rl_compare()` compares
 rule baselines on shared episode seeds. Simulation results only.
 
+Research methods from the literature: `vq_jump_regimes()` (statistical jump
+models), `vq_conformal_var()` and `vq_conformal_intervals()` (adaptive
+conformal inference), `vq_forecast_compare()` (out-of-sample R² and
+Diebold–Mariano), `vq_double_selection()` (testing new factors),
+`vq_learn_portfolio()` (cost-aware learned portfolios), `vq_rough_bergomi()`
+and `vq_roughness()` (rough volatility).
+
 Python `LabConfigError` surfaces as an R condition of class `vq_config_error`
 (`vq_data_error` for bad data, `vq_error` for other vietquant errors).
 

@@ -144,6 +144,7 @@ Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên d
 | 15 | [Validating RL strategies](docs/tutorials/15-validating-rl-strategies.md) | Huấn luyện lại theo walk-forward, xác suất overfit của backtest, deflated Sharpe ratio, stress test và tìm siêu tham số trung thực. |
 | 16 | [Multi-agent markets](docs/tutorials/16-multi-agent-markets.md) | Huấn luyện nhiều market maker cùng lúc, chạy fictitious self-play và league, đo exploitability và chất lượng thị trường. |
 | 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Thanh lý so với Almgren–Chriss, định tuyến lệnh giữa các sàn, và chạy agent đã huấn luyện trong một node paper trading. |
+| 18 | [Research methods from the literature](docs/tutorials/18-research-methods.md) | Regime theo jump model và bẫy look-ahead của nó, VaR conformal, kiểm định dự báo và nhân tố, danh mục học từ tín hiệu với random features, rough volatility và bộ phân bổ CNN-transformer cho statistical arbitrage. |
 
 Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, market regime, và reinforcement learning.
 

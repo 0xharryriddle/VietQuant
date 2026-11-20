@@ -222,8 +222,8 @@ With `conditional=True`, factors you did not shock move to their Gaussian condit
 
 Three further tools follow papers in [research methods](research-methods.md):
 
-- `learn_portfolio(panel, signals, label, train_end=...)` learns linear portfolio weights from ranked signals by maximising utility after quadratic trading costs, with partial adjustment towards the aim portfolio (Jensen, Kelly, Malamud and Pedersen 2026). It reports a cost-blind benchmark and an economic feature importance.
-- `double_selection(test_assets, candidates, controls)` tests whether a candidate factor's risk price survives a large set of controls (Feng, Giglio and Xiu 2020), with block-bootstrap inference.
+- `learn_portfolio(panel, signals, label, train_end=...)` learns portfolio weights from ranked signals (linear, plus optional random Fourier features with `random_features=P`) by maximising utility after quadratic trading costs, optionally scaled per asset with `cost_scale=`, with partial adjustment towards the aim portfolio (Jensen, Kelly, Malamud and Pedersen 2026). It reports a cost-blind benchmark and an economic feature importance.
+- `double_selection(test_assets, candidates, controls)` tests whether a candidate factor's risk price survives a large set of controls (Feng, Giglio and Xiu 2020), with the paper's asymptotic standard errors (`inference="asymptotic"`, Newey–West `lags`) or a moving-block bootstrap (`inference="bootstrap"`).
 - `vietquant.portfolio.statarb.pca_residuals` and `residual_signals` build out-of-sample PCA factor residuals and Avellaneda–Lee s-scores, the inputs of the `StatArb-v0` environment.
 
 ## 7. In a backtest

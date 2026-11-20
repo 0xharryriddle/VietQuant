@@ -2815,6 +2815,30 @@ function buildRegime(root, d) {
     }
   }
 
+  // ---- jump model
+  if (d.jump) {
+    const J = d.jump, k = J.online.length;
+    const stateLabel = (j) => `state ${j}` + (j === 0 ? ' (calm)' : j === k - 1 ? ' (turbulent)' : '');
+    const layer = (probs) => ({ type: 'stack', x: J.t, series: probs.map((y, j) => ({ label: stateLabel(j), color: STATE_COLORS[j % STATE_COLORS.length], y: arr(y) })) });
+    const hint = (J.in_sample ? 'online labels \u00b7 centroids fitted on the whole sample (in-sample)' : 'online labels (causal) \u00b7 centroids fitted on the training window') + ` \u00b7 penalty ${fmtNum(J.jump_penalty, 1)}`;
+    const jp = timePanel('Jump model regimes', 's12', 'h-sm', [layer(J.online)], { yMin: 0, yMax: 1, yPad: 0, yFmt: pct0 }, hint);
+    if (J.insample) {
+      const warn = badge('LOOK-AHEAD', true);
+      jp.p.header.append(warn, toggleButton('BACK-TRACKED', (on) => { jp.chart.setLayers([layer(on ? J.insample : J.online)]); warn.style.display = on ? '' : 'none'; }));
+    }
+    const js = add(panel('Jump model states', 's6', 'h-sm', { hint: isNum(J.label_agreement) ? `online labels agree with the back-tracked path on ${pct0(J.label_agreement)} of bars` : 'states ordered by training volatility' }));
+    new DataTable(js.host, [
+      { k: 'state', l: 'State', f: (v) => stateLabel(v) }, { k: 'share', l: 'Share', f: pct0 },
+      { k: 'mean_ret', l: 'Mean return', f: (v) => fmtNum(v, 5) }, { k: 'vol', l: 'Volatility', f: (v) => fmtNum(v, 4) },
+      { k: 'mean_spell', l: 'Mean spell (bars)', f: (v) => fmtNum(v, 1) },
+    ], J.states);
+    if (J.transition) {
+      const jt = add(panel('Jump model transitions', 's6', 'h-sm', { hint: 'in-sample label frequencies \u00b7 row = from, column = to' }));
+      const labels = J.transition.map((_, j) => `state ${j}`);
+      new MatrixChart(jt.host, { mode: 'seq', fmt: pct0, valueLabel: 'P(to | from)', margin: { l: 70, t: 24 } }).set(labels, labels, J.transition.map((r) => r.map(num)));
+    }
+  }
+
   // ---- indicators
   if (d.indicators) {
     grid.append(section('Indicators \u00b7 causal percentiles and thresholds'));

@@ -71,7 +71,7 @@ def zoo(seed: int, priced: bool, t: int = 800, n: int = 60, p: int = 8):
 
 def test_redundant_factor_is_not_priced_once_its_twin_control_is_selected() -> None:
     returns, cand, controls = zoo(2, priced=False)
-    result = double_selection(returns, cand, controls, n_boot=40, seed=1)
+    result = double_selection(returns, cand, controls, inference="bootstrap", n_boot=40, seed=1)
     row = next(result.table.rows())
     assert "h0" in str(row["selected"]).split(";")
     assert row["naive_risk_price"] > 1.5  # the naive slope picks up h0's price
@@ -82,7 +82,7 @@ def test_redundant_factor_is_not_priced_once_its_twin_control_is_selected() -> N
 
 def test_priced_factor_keeps_its_risk_price() -> None:
     returns, cand, controls = zoo(2, priced=True)
-    result = double_selection(returns, cand, controls, n_boot=40, seed=1)
+    result = double_selection(returns, cand, controls, inference="bootstrap", n_boot=40, seed=1)
     row = next(result.table.rows())
     assert row["risk_price"] == pytest.approx(3.0, abs=1.5)
     assert row["ci_low"] <= row["risk_price"] <= row["ci_high"]
@@ -96,6 +96,48 @@ def test_double_selection_validates_its_input() -> None:
         double_selection(returns, {"h0": controls["h0"]}, controls, n_boot=0)
     with pytest.raises(ValueError, match="test assets"):
         double_selection([r[:4] for r in returns], cand, controls, n_boot=0)
-    no_boot = double_selection(returns, cand, controls, n_boot=0)
-    assert next(no_boot.table.rows())["se"] is None
-    assert math.isfinite(next(no_boot.table.rows())["risk_price"])
+    with pytest.raises(ValueError, match="inference"):
+        double_selection(returns, cand, controls, inference="hac")
+    no_inference = double_selection(returns, cand, controls, inference="none")
+    assert next(no_inference.table.rows())["se"] is None
+    assert math.isfinite(next(no_inference.table.rows())["risk_price"])
+
+
+def test_asymptotic_standard_error_matches_the_block_bootstrap() -> None:
+    returns, cand, controls = zoo(2, priced=True)
+    asym = double_selection(returns, cand, controls, seed=1)
+    boot = double_selection(returns, cand, controls, inference="bootstrap", n_boot=100, seed=1)
+    a, b = next(asym.table.rows()), next(boot.table.rows())
+    assert asym.inference == "asymptotic" and asym.lags == 6 and asym.n_boot_ok == {}
+    assert a["risk_price"] == b["risk_price"]
+    assert a["se"] == pytest.approx(b["se"], rel=0.25)
+    assert a["ci_low"] < a["risk_price"] < a["ci_high"] and a["pvalue"] < 0.05
+    assert a["n_selected_series"] >= 1  # g = h0 + u, so the time-series LASSO keeps h0
+
+
+def test_asymptotic_variance_without_controls_is_the_hand_formula() -> None:
+    # no control selected in either step: Π = mean(u² g²) / mean(g²)², u = 1 − λ g
+    rng = random.Random(5)
+    t, n = 300, 12
+    g = [rng.gauss(0, 0.03) for _ in range(t)]
+    noise = {"h0": [rng.gauss(0, 0.03) for _ in range(t)]}
+    beta = [rng.gauss(1, 1) for _ in range(n)]
+    returns = [[beta[i] * g[s] + rng.gauss(0, 0.02) for i in range(n)] for s in range(t)]
+    result = double_selection(
+        returns,
+        {"g": g},
+        noise,
+        penalty_returns=1e3,
+        penalty_factor=1e3,
+        penalty_series=1e3,
+        lags=0,
+        folds=2,
+    )
+    row = next(result.table.rows())
+    assert row["n_selected"] == 0 and row["n_selected_series"] == 0
+    mean = sum(g) / t
+    dev = [v - mean for v in g]
+    lam = row["risk_price"]
+    sigma = sum(v * v for v in dev) / t
+    pi = sum(((1 - lam * v) * v) ** 2 for v in dev) / t / sigma**2
+    assert row["se"] == pytest.approx(math.sqrt(pi / t), rel=1e-9)

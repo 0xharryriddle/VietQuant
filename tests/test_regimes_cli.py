@@ -165,3 +165,39 @@ def test_classify_rejects_invalid_input(
 def test_classify_rejects_missing_file(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     code, _, err = run(capsys, "classify", str(tmp_path / "x.csv"), "--symbol", "IDX")
     assert code == 2 and err.startswith("vietquant: error: ")
+
+
+def test_jump_prints_online_labels_and_flags_insample(
+    capsys: pytest.CaptureFixture[str], bars_csv: Path, tmp_path: Path
+) -> None:
+    with bars_csv.open(newline="") as stream:
+        stamps = [r["timestamp"] for r in csv.DictReader(stream) if r["symbol"] == "IDX"]
+    cut = stamps[200]
+    code, out, err = run(
+        capsys, "jump", str(bars_csv), "--symbol", "IDX", "--penalty", "20", "--train-end", cut
+    )
+    assert code == 0 and err == ""
+    rows = list(csv.DictReader(out.splitlines()))
+    assert rows and set(rows[0]) == {"ts", "ret", "state", "p_state_0", "p_state_1"}
+    assert {r["state"] for r in rows} <= {"0", "1"}
+    target = tmp_path / "jump.csv"
+    code, out, err = run(
+        capsys, "jump", str(bars_csv), "--symbol", "IDX", "--insample", "--out", str(target)
+    )
+    assert code == 0 and out == "" and "look-ahead" in err
+    assert target.read_text().startswith("ts,ret,state")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--symbol", "NOPE"],
+        ["--symbol", "IDX", "--n-states", "9"],
+        ["--symbol", "IDX", "--train-end", "not a date"],
+    ],
+)
+def test_jump_rejects_invalid_input(
+    capsys: pytest.CaptureFixture[str], bars_csv: Path, extra: list[str]
+) -> None:
+    code, out, err = run(capsys, "jump", str(bars_csv), *extra)
+    assert code == 2 and out == "" and err.startswith("vietquant: error: ")

@@ -31,6 +31,23 @@ def add_regime_parser(commands: argparse._SubParsersAction) -> None:
     classify.add_argument("--spec", help="RegimeSpec fields as a JSON object")
     classify.add_argument("--out", type=Path, help="write the CSV here instead of printing")
 
+    jump = actions.add_parser(
+        "jump", help="label each bar of one symbol with a statistical-jump-model regime"
+    )
+    jump.add_argument("data_file", type=Path, help="CSV or Parquet file of bars")
+    jump.add_argument("--symbol", required=True)
+    jump.add_argument("--n-states", type=int, default=2)
+    jump.add_argument("--penalty", type=float, default=50.0, help="jump penalty λ (default 50)")
+    jump.add_argument("--train-end", help="ISO timestamp: fit centroids on bars up to it only")
+    jump.add_argument("--continuous", action="store_true", help="fit the continuous jump model")
+    jump.add_argument(
+        "--insample",
+        action="store_true",
+        help="back-track the whole-sample path (LOOK-AHEAD; default is online labels)",
+    )
+    jump.add_argument("--seed", type=int, default=0)
+    jump.add_argument("--out", type=Path, help="write the CSV here instead of printing")
+
 
 def _fail(message: str) -> int:
     print(f"vietquant: error: {message}", file=sys.stderr)
@@ -116,4 +133,34 @@ def _classify(args: argparse.Namespace) -> int:
     return 0
 
 
-_HANDLERS = {"study": _study, "classify": _classify}
+def _jump(args: argparse.Namespace) -> int:
+    from datetime import datetime
+
+    from vietquant.data.io import read_bars
+    from vietquant.regimes.jump import jump_regimes
+
+    train_end = None
+    if args.train_end is not None:
+        train_end = datetime.fromisoformat(args.train_end)
+        if train_end.utcoffset() is None:
+            return _fail("--train-end must carry a UTC offset")
+    result = jump_regimes(
+        read_bars(args.data_file),
+        args.symbol,
+        n_states=args.n_states,
+        jump_penalty=args.penalty,
+        continuous=args.continuous,
+        train_end=train_end,
+        online=not args.insample,
+        seed=args.seed,
+    )
+    if result.look_ahead:
+        print("warning: --insample labels use the whole sample (look-ahead)", file=sys.stderr)
+    if args.out is None:
+        sys.stdout.write(result.table.to_csv() or "")
+    else:
+        result.table.to_csv(args.out)
+    return 0
+
+
+_HANDLERS = {"study": _study, "classify": _classify, "jump": _jump}

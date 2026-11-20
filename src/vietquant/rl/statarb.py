@@ -6,7 +6,8 @@ read a signal from each asset's recent *residual* path, and allocate across the 
 portfolios.  The paper learns the signal and the allocation jointly with a CNN-transformer;
 this environment provides the same decision problem so any agent (including the torch agents
 of ``vietquant[drl]``) can learn the allocation, and ships the parametric Ornstein–Uhlenbeck
-rule of Avellaneda and Lee (2010) as a baseline.  The paper's network is not reproduced here.
+rule of Avellaneda and Lee (2010) as a baseline.  The paper's network itself, trained end to
+end on a return matrix, is :func:`vietquant.rl.deep_statarb.deep_statarb` (``[drl]``).
 
 Residuals (:func:`vietquant.portfolio.statarb.pca_residuals`).  At bar ``t`` the last
 ``pca_window`` returns give ``n_factors`` eigenportfolios and the composition matrix ``Φ_t``;

@@ -67,6 +67,20 @@ close_returns <- function(df, symbol = NULL) {
   c(NA_real_, cl[-1L] / cl[-length(cl)] - 1)
 }
 
+# A POSIXct, Date or ISO string as ISO-8601 UTC text for Python (NULL stays NULL).
+iso_instant <- function(x) {
+  if (is.null(x)) {
+    return(NULL)
+  }
+  if (inherits(x, "POSIXt")) {
+    format(as.POSIXct(x), "%Y-%m-%dT%H:%M:%S+00:00", tz = "UTC")
+  } else if (inherits(x, "Date")) {
+    format(x, "%Y-%m-%dT00:00:00+00:00")
+  } else {
+    as.character(x)
+  }
+}
+
 #' Autocorrelation of returns (or absolute returns) with Ljung-Box tests
 #'
 #' Returns usually have no linear memory, while absolute returns (a volatility
@@ -317,16 +331,7 @@ vq_hmm_regimes <- function(df, symbol, n_states = 2, features = c("ret", "vol"),
     stop("`features` must be a character vector", call. = FALSE)
   }
   probabilities <- match.arg(probabilities, c("filtered", "smoothed"))
-  te <- NULL
-  if (!is.null(train_end)) {
-    te <- if (inherits(train_end, "POSIXt")) {
-      format(as.POSIXct(train_end), "%Y-%m-%dT%H:%M:%S+00:00", tz = "UTC")
-    } else if (inherits(train_end, "Date")) {
-      format(train_end, "%Y-%m-%dT00:00:00+00:00")
-    } else {
-      as.character(train_end)
-    }
-  }
+  te <- iso_instant(train_end)
   res <- vq_try(bridge$hmm(
     df_to_bars(df), symbol, as.integer(n_states), as.list(features), te, probabilities,
     as.integer(seed)

@@ -65,7 +65,7 @@ def test_beta_maximises_the_training_objective() -> None:
     )
     built = _build(data, ["fast", "slow"], "fwd_ret_1", True)
     z = _z_path(built, 0.5)
-    m, second, cost = _moments(z, built.returns, list(range(150)))
+    m, second, cost = _moments(z, built.returns, list(range(150)), built.cost_scale)
     beta = list(fit.beta.values())
 
     def objective(b: list[float]) -> float:
@@ -128,3 +128,57 @@ def test_unknown_last_label_and_input_validation() -> None:
         learn_portfolio(data, ["fast"], train_end=START + timedelta(days=3))
     with pytest.raises(ValueError, match="label"):
         learn_portfolio(data, ["fwd_ret_1"], train_end=TRAIN_END)
+    with pytest.raises(ValueError, match="random_features"):
+        learn_portfolio(data, ["fast"], train_end=TRAIN_END, random_features=-1)
+    with pytest.raises(ValueError, match="cost_scale"):
+        learn_portfolio(data, ["fast"], train_end=TRAIN_END, cost_scale="adv")
+
+
+def test_random_features_learn_a_non_linear_signal() -> None:
+    rng = random.Random(7)
+    cols: dict[str, list[object]] = {"symbol": [], "ts": [], "fast": [], "fwd_ret_1": []}
+    for t in range(300):
+        for i in range(30):
+            x = rng.gauss(0, 1)
+            cols["symbol"].append(f"S{i:02d}")
+            cols["ts"].append(START + timedelta(days=t))
+            cols["fast"].append(x)
+            # extremes in either direction pay: invisible to a linear rule in the rank
+            cols["fwd_ret_1"].append(0.01 * (x * x - 1.0) + rng.gauss(0, 0.02))
+    data = Table(cols)
+    options = {"train_end": TRAIN_END, "cost": 0.0, "speeds": (1.0,), "ridges": (1e-6,)}
+    linear = learn_portfolio(data, ["fast"], **options)
+    rff = learn_portfolio(data, ["fast"], random_features=4, seed=1, **options)
+    assert set(rff.beta) == {
+        "fast",
+        "market",
+        *(f"rff_{k}_{p}" for p in range(4) for k in ("sin", "cos")),
+    }
+    assert rff.summary["test"]["mean_utility"] > linear.summary["test"]["mean_utility"] + 1e-4
+    assert rff.summary["test"]["mean_gross"] > 0 and "random Fourier" in rff.notes[0]
+    again = learn_portfolio(data, ["fast"], random_features=4, seed=1, **options)
+    assert again.beta == rff.beta
+
+
+def test_cost_scale_column_multiplies_the_cost_per_asset() -> None:
+    data = panel(seed=5, periods=260, assets=12)
+    options = {"train_end": TRAIN_END, "risk_aversion": 5, "importance": False}
+    doubled = Table({**{c: list(data[c]) for c in data.columns}, "c": [2.0] * len(data["ts"])})
+    scaled = learn_portfolio(doubled, ["fast", "slow"], cost=0.1, cost_scale="c", **options)
+    plain = learn_portfolio(data, ["fast", "slow"], cost=0.2, **options)
+    assert scaled.beta == pytest.approx(plain.beta, rel=1e-9)
+    assert scaled.performance["cost"] == pytest.approx(plain.performance["cost"], rel=1e-9)
+    # a per-asset multiplier is carried into the panel the learner and the evaluation share
+    illiquid = {f"S{i:02d}" for i in range(6)}
+    mixed = Table(
+        {
+            **{c: list(data[c]) for c in data.columns},
+            "c": [10.0 if s in illiquid else 1.0 for s in data["symbol"]],
+        }
+    )
+    fit = learn_portfolio(mixed, ["fast", "slow"], cost=0.1, cost_scale="c", **options)
+    assert "scaled per asset" in fit.notes[2]
+    built = _build(mixed, ["fast", "slow"], "fwd_ret_1", True, cost_scale="c")
+    assert built.cost_scale[0][0] == 10.0 and built.cost_scale[0][-1] == 1.0
+    uniform = learn_portfolio(data, ["fast", "slow"], cost=0.1, **options)
+    assert fit.beta != uniform.beta

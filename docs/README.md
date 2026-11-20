@@ -23,6 +23,7 @@ Step-by-step lessons that run end to end on synthetic data.
 15. [Validating RL strategies](tutorials/15-validating-rl-strategies.md): walk-forward, PBO and the deflated Sharpe ratio, stress scenarios, regimes and tuning with a selection-bias report.
 16. [Multi-agent markets](tutorials/16-multi-agent-markets.md): independent learners, self-play, leagues and centralised critics in the agent-based market, with exploitability and market quality.
 17. [Execution, routing and deployment](tutorials/17-rl-execution-and-deployment.md): Almgren–Chriss liquidation, order routing, and a trained agent as the `rl_policy` strategy of a node.
+18. [Research methods from the literature](tutorials/18-research-methods.md): jump-model regimes, conformal VaR, forecast and factor tests, learned portfolios with random features, rough volatility and the CNN-transformer statistical-arbitrage allocator.
 
 ## Guides
 

@@ -30,6 +30,7 @@ To use an existing Python ≥ 3.11 that already has `vietquant`, set `Sys.setenv
 | RL validation and search | `vq_rl_walk_forward(config, base_dir)` → `$folds`, `$comparison`, `$stitched` (`plot`, `autoplot`); `vq_rl_tune(config)` → `$trials`, `$best`, `$selection`; `vq_rl_marl(config)` → `$summary`, `$tables` |
 | Venue rules | `vq_markets()`, `vq_market(id)`, `vq_price_limits(id, reference)`, `vq_trading_days(id, start, end)` ([guide](markets.md)) |
 | Portfolio construction and risk | `vq_covariance(returns, method, ...)`, `vq_optimize(returns, method, mu, covariance, cov_options, constraints, ...)`, `vq_risk_contributions(returns, weights, covariance, cov_options)` ([guide](portfolio.md)) |
+| Research methods | `vq_jump_regimes(df, symbol, n_states, jump_penalty, continuous, train_end, online)` (`print`, `plot`, `autoplot`), `vq_conformal_var(returns, level, gamma, window)`, `vq_conformal_intervals(predictions, actuals, alpha, gamma)`, `vq_forecast_compare(actual, a, b, horizon, loss)`, `vq_double_selection(test_assets, candidates, controls, ...)`, `vq_learn_portfolio(panel, signals, label, train_end, ...)`, `vq_rough_bergomi(n_steps, n_paths, hurst, ...)`, `vq_roughness(log_vol, max_lag)` ([guide](research-methods.md)) |
 | Event runtime | `vq_node_run(config, base_dir)` → `$summary`, `$fills`, `$equity` (always a backtest; [guide](deployment.md)) |
 | Experiment registry | `vq_experiments(path, kind, status, name, tag, metrics, limit)`, `vq_experiment(id, path)` ([guide](experiments.md)) |
 | Catalogs | `vq_strategies()`, `vq_plugins()` |

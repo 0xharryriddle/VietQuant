@@ -118,6 +118,7 @@ See the [market regimes guide](regimes.md) and [tutorial 5](tutorials/05-market-
 - `vietquant.rl.vector`: `SyncVectorEnv`, `make_vec` (`backend="numpy"` needs `[fast]`), `BatchedTradingEnv`, `benchmark_throughput`. `vietquant.rl.marl`: `train_marl`, `MarketGame`, `play`, `empirical_game`, `nash_conv`, `rate_policies`.
 - `vietquant.rl.runtime_env`: `RuntimeTradingEnv` and `PolicyStrategy`, the `rl_policy` runtime strategy.
 - `vietquant.rl.gym`: `GymnasiumEnv`, `to_gymnasium`, `make_vec` and `register_envs` (`[rl]` extra).
+- `vietquant.rl.deep_statarb.deep_statarb(returns, train_end=...)`: the CNN-transformer statistical-arbitrage allocator of Guijarro-Ordonez, Pelger and Zanotti, trained end to end on a return matrix (`[drl]` extra). See [Research methods](research-methods.md#the-cnn-transformer-allocator).
 
 See the [reinforcement learning guide](rl.md) and tutorials [8](tutorials/08-reinforcement-learning.md), [13](tutorials/13-deep-hedging-and-derivatives.md), [14](tutorials/14-offline-rl-and-ope.md), [15](tutorials/15-validating-rl-strategies.md), [16](tutorials/16-multi-agent-markets.md) and [17](tutorials/17-rl-execution-and-deployment.md).
 
