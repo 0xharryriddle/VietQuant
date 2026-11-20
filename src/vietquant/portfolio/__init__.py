@@ -1,7 +1,8 @@
 """Portfolio construction and risk: covariance estimators, optimisers, risk analytics.
 
-Stdlib only.  ``vietquant.portfolio.strategy`` (the backtest strategy) is imported separately
-because it depends on the backtest package.
+Stdlib only.  Also the double-selection test of new factors (:mod:`~.factor_zoo`).
+``vietquant.portfolio.strategy`` (the backtest strategy) is imported separately because it
+depends on the backtest package.
 """
 
 from vietquant.portfolio.covariance import (
@@ -16,6 +17,8 @@ from vietquant.portfolio.covariance import (
     returns_from_prices,
     sample_covariance,
 )
+from vietquant.portfolio.factor_zoo import FactorZooResult, double_selection
+from vietquant.portfolio.learned import LearnedPortfolio, learn_portfolio
 from vietquant.portfolio.optimize import (
     OPTIMIZERS,
     Allocation,
@@ -54,6 +57,8 @@ __all__ = [
     "BlackLittermanResult",
     "Constraints",
     "FactorModel",
+    "FactorZooResult",
+    "LearnedPortfolio",
     "RiskDecomposition",
     "StressResult",
     "as_returns",
@@ -62,6 +67,7 @@ __all__ = [
     "corr_to_cov",
     "correlation",
     "cov_to_corr",
+    "double_selection",
     "equal_weight",
     "estimate_covariance",
     "ewma_covariance",
@@ -70,6 +76,7 @@ __all__ = [
     "historical_cvar",
     "historical_var",
     "inverse_volatility",
+    "learn_portfolio",
     "ledoit_wolf",
     "marginal_risk",
     "max_sharpe",

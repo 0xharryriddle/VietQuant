@@ -32,19 +32,20 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
 | [Features and factors](features.md) | Leakage-safe feature panels, factor reports and time-ordered splits. |
 | [Market regimes](regimes.md) | Regime detection, persistence, regime filters and their validation. |
-| [Reinforcement learning](rl.md) | Fourteen environments (trading, portfolio, execution, market making, hedging, optimal stopping, liquidation, routing, runtime, wealth, pairs, Vietnamese equities, strategy selection, multi-agent), 47 agents, reward shaping, evaluation, validation, tuning, offline RL and off-policy evaluation, imitation, vectorised environments, multi-agent training, deployment and Gymnasium. |
-| [Synthetic markets](synth.md) | Path generators (GBM, Heston, Merton, OU, GARCH, regimes, cointegration), calibration, bootstraps, stress scenarios and OHLCV construction. |
+| [Reinforcement learning](rl.md) | Fifteen environments (trading, portfolio, execution, market making, hedging, optimal stopping, liquidation, routing, runtime, wealth, pairs, multi-asset statistical arbitrage, Vietnamese equities, strategy selection, multi-agent), 47 agents, reward shaping, evaluation, validation, tuning, offline RL and off-policy evaluation, imitation, vectorised environments, multi-agent training, deployment and Gymnasium. |
+| [Synthetic markets](synth.md) | Path generators (GBM, Heston, rough Bergomi, Merton, OU, GARCH, regimes, cointegration, factor models with mean-reverting residuals), calibration, bootstraps, stress scenarios and OHLCV construction. |
 | [Derivatives pricing](derivatives.md) | Black–Scholes, implied volatility, Merton jumps, binomial trees and Longstaff–Schwartz, the references for the derivative environments. |
 | [Markets](markets.md) | Venue rules for Vietnam, US equities, crypto, FX and futures: calendars, sessions, ticks, lots, price bands, settlement and fees. |
 | [Live trading](live.md) | The event runtime: one strategy code path for backtest, replay, paper and live trading, with order management and pre-trade risk. |
 | [Providers](providers.md) | Data feeds and brokers: what is free, what needs a key, what was verified, and the credentials each one reads. |
 | [Data lake](lake.md) | Parquet and DuckDB storage, incremental ingestion, event recording, compaction and content hashes. |
-| [Portfolio construction](portfolio.md) | Covariance estimators, optimisers and constraints, Black–Litterman, risk analytics, factor model and the `optimized_portfolio` strategy. |
+| [Portfolio construction](portfolio.md) | Covariance estimators, optimisers and constraints, Black–Litterman, risk analytics, factor model, cost-aware learned portfolios, the double-selection factor test, PCA residuals and the `optimized_portfolio` strategy. |
 | [Experiments and ML](experiments.md) | The run registry and reproduction, purged and walk-forward validation, model factories and the `ml_signal` strategy. |
 | [Performance](performance.md) | The fast vectorised engine, parameter sweeps, event-versus-fast parity, the native core and the benchmark suite. |
 | [Deployment](deployment.md) | The authenticated API server, Docker, the docs site and the release workflows. |
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |
 | [Plugins](plugins.md) | Shipping strategies, data sources, cost and slippage models, and market makers as packages. |
+| [Research methods](research-methods.md) | Seven methods from peer-reviewed papers: statistical jump models, adaptive conformal inference, forecast evaluation, testing new factors, cost-aware learned portfolios, residual statistical arbitrage and rough volatility. |
 | [Methodology](methodology.md) | What the simulators model, the biases to avoid, and how to report results. |
 
 ## Reference

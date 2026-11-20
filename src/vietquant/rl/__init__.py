@@ -39,6 +39,7 @@ _EXPORTS = {
     "PolicyStrategy": "runtime_env",
     "WealthEnv": "wealth",
     "PairsTradingEnv": "pairs",
+    "StatArbEnv": "statarb",
     "VNTradingEnv": "vn_trading",
     "StrategySelectionEnv": "bandits",
     "FiniteMDP": "offline",

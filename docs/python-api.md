@@ -97,8 +97,8 @@ result = vq.run_backtest(data, instruments, MeanReversion(), config)
 
 ## Statistics, regimes and trade analysis
 
-- `vietquant.stats`: ACF/PACF and Ljung–Box, rolling percentile ranks, efficiency ratio, ADX, variance-ratio test, Hurst exponent, GARCH(1,1) (`fit_garch`), a Gaussian HMM (`GaussianHMM`), bootstrap confidence intervals and Benjamini–Hochberg control. All functions take plain sequences.
-- `vq.classify_regimes`, `vq.hmm_regimes`, `vq.regime_persistence`, `vq.regime_performance`, `vq.RegimeGatedStrategy`: classify regimes causally and use them in backtests.
+- `vietquant.stats`: ACF/PACF and Ljung–Box, rolling percentile ranks, efficiency ratio, ADX, variance-ratio test, Hurst exponent, GARCH(1,1) (`fit_garch`), a Gaussian HMM (`GaussianHMM`), statistical jump models (`JumpModel`), adaptive conformal intervals and VaR (`adaptive_conformal_intervals`, `adaptive_conformal_var`, `kupiec_test`), forecast comparison (`oos_r2`, `diebold_mariano`), the LASSO (`lasso`, `lasso_cv`), bootstrap confidence intervals and Benjamini–Hochberg control. All functions take plain sequences.
+- `vq.classify_regimes`, `vq.hmm_regimes`, `vq.jump_regimes`, `vq.regime_persistence`, `vq.regime_performance`, `vq.RegimeGatedStrategy`: classify regimes causally and use them in backtests.
 - `vq.trade_analysis`, `vq.binned_analysis`, `vq.heatmap_analysis`: per-trade R-multiples, MAE/MFE and binned statistics with confidence intervals.
 - `vq.walk_forward_filter`, `vq.random_filter_benchmark`, `vq.Holdout`: validate a filter without fooling yourself.
 - `vq.run_regime_study(config)`: the whole workflow from one config, as a `RegimeStudy` with `summary`, `tables` and a dashboard `payload`.
@@ -107,8 +107,8 @@ See the [market regimes guide](regimes.md) and [tutorial 5](tutorials/05-market-
 
 ## Reinforcement learning
 
-- `vietquant.rl.make(id, config)`, `list_envs()`, `check_env(env)`, `register(id, cls)`: the environment registry and contract. 14 registered environments (`Trading`, `Portfolio`, `Execution`, `MarketMaking`, `MultiAgentMarket`, `Hedging`, `AmericanOption`, `Liquidation`, `OrderRouting`, `RuntimeTrading`, `Wealth`, `PairsTrading`, `VNTrading`, `StrategySelection`).
-- `TradingEnv`, `PortfolioEnv`, `ExecutionEnv`, `MarketMakingEnv`: the original environments, with plain-Python `reset` and `step`. The newer ones live in `vietquant.rl.hedging`, `optimal_stopping`, `liquidation`, `routing`, `runtime_env`, `wealth`, `pairs`, `vn_trading` and `bandits`, each with a `baseline_policies(env)` function.
+- `vietquant.rl.make(id, config)`, `list_envs()`, `check_env(env)`, `register(id, cls)`: the environment registry and contract. 15 registered environments (`Trading`, `Portfolio`, `Execution`, `MarketMaking`, `MultiAgentMarket`, `Hedging`, `AmericanOption`, `Liquidation`, `OrderRouting`, `RuntimeTrading`, `Wealth`, `PairsTrading`, `StatArb`, `VNTrading`, `StrategySelection`).
+- `TradingEnv`, `PortfolioEnv`, `ExecutionEnv`, `MarketMakingEnv`: the original environments, with plain-Python `reset` and `step`. The newer ones live in `vietquant.rl.hedging`, `optimal_stopping`, `liquidation`, `routing`, `runtime_env`, `wealth`, `pairs`, `statarb`, `vn_trading` and `bandits`, each with a `baseline_policies(env)` function.
 - `TimeLimit`, `FrameStack`, `NormalizeObservation`, `ScaleReward`, `ClipAction`, `DiscretizeAction`, `RecordEpisode`: wrappers; `rewards.RewardWrapper` for shaped rewards (`dsr`, `dsr_downside`, `crra`, `cara`, `drawdown`, `cvar`, ...).
 - `make_agent(name, env, **params)` and `agent_names()`: 47 agents, from tabular and policy-gradient learners to bandits, offline learners and the `sb3:*` and `torch:*` families (the last two need `[drl]`).
 - `rollout`, `evaluate_policy`, `compare_policies`, `learning_curve`: evaluation on identical episodes.
@@ -125,7 +125,7 @@ See the [reinforcement learning guide](rl.md) and tutorials [8](tutorials/08-rei
 
 Both are standard-library only and are imported from their subpackages; the names are not attributes of `vq`.
 
-- `vietquant.synth`: path generators (`gbm_paths`, `heston_paths`, `merton_paths`, `ou_paths`, `garch_returns`, `regime_switching_returns`, `cointegrated_pair`), block and stationary bootstraps, calibration (`fit_gbm`, `fit_ou`, `fit_garch`, `fit_merton`), stress scenarios (`preset`, `sample_scenario`, `PRESETS`) and `to_market_data` to build OHLCV bars from a path. See [Synthetic markets](synth.md).
+- `vietquant.synth`: path generators (`gbm_paths`, `heston_paths`, `rough_bergomi_paths`, `merton_paths`, `ou_paths`, `garch_returns`, `regime_switching_returns`, `cointegrated_pair`, `factor_residual_returns`), `roughness_exponent`, block and stationary bootstraps, calibration (`fit_gbm`, `fit_ou`, `fit_garch`, `fit_merton`), stress scenarios (`preset`, `sample_scenario`, `PRESETS`) and `to_market_data` to build OHLCV bars from a path. See [Synthetic markets](synth.md).
 - `vietquant.derivatives`: `bs_price`, `bs_delta`, `bs_gamma`, `bs_vega`, `implied_vol`, `merton_price`, `crr_tree`, `crr_price`, `lsm_fit` and `lsm_price`. See [Derivatives pricing](derivatives.md).
 
 ## Markets
@@ -155,7 +155,7 @@ See the [markets guide](markets.md) and the [`market` block of the backtest conf
 
 ## Portfolio construction and risk
 
-`vietquant.portfolio` (standard library only) has covariance estimators (`sample_covariance`, `ewma_covariance`, `ledoit_wolf`), the optimisers `optimize(method, cov, ...)` with `Constraints`, `black_litterman`, risk analytics (`risk_contributions`, `historical_var`, `parametric_cvar`, ...) and `fit_factor_model`.
+`vietquant.portfolio` (standard library only) has covariance estimators (`sample_covariance`, `ewma_covariance`, `ledoit_wolf`), the optimisers `optimize(method, cov, ...)` with `Constraints`, `black_litterman`, risk analytics (`risk_contributions`, `historical_var`, `parametric_cvar`, ...), `fit_factor_model`, the cost-aware learned portfolio `learn_portfolio`, the double-selection factor test `double_selection` and, in `vietquant.portfolio.statarb`, out-of-sample PCA residuals and OU s-scores. See [Research methods](research-methods.md).
 
 ```python
 from datetime import UTC, datetime
@@ -202,7 +202,7 @@ backtest ok 1
 True
 ```
 
-`vietquant.ml` (`[ml]` extra for the models) has `purged_kfold` and `walk_forward_splits` for leakage-safe splits, `model_factory` and `available_models`, `fit_predict_walk_forward`, `evaluate_predictions`, `feature_importance` and the `ml_signal` strategy (`MLSignalStrategy`).
+`vietquant.ml` (`[ml]` extra for the models) has `purged_kfold` and `walk_forward_splits` for leakage-safe splits, `model_factory` and `available_models`, `fit_predict_walk_forward` (pooled or `pooled=False` per symbol), `evaluate_predictions`, `compare_predictions` (`R²_oos` against zero and a panel Diebold–Mariano test), `conformal_prediction_intervals`, `feature_importance` and the `ml_signal` strategy (`MLSignalStrategy`).
 
 ```python
 from datetime import UTC, datetime

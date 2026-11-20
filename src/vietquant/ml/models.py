@@ -179,6 +179,7 @@ def fit_predict_walk_forward(
     train_size: int | None = None,
     min_rows: int = 30,
     label_end: str | None = None,
+    pooled: bool = True,
 ) -> WalkForwardResult:
     """Refit on an expanding (or rolling) window and predict each following block out of sample.
 
@@ -187,7 +188,14 @@ def fit_predict_walk_forward(
     with a missing/non-finite feature or label are dropped; test rows with a missing feature get
     no prediction.  Folds with fewer than ``min_rows`` usable training rows are skipped and
     reported with ``trained = False``.
+
+    ``pooled=True`` (default) fits one model on the rows of every symbol, the "universal" model
+    that Sirignano and Cont (*Quantitative Finance* 2019) found to beat asset-specific ones;
+    ``pooled=False`` fits one model per symbol (each needs ``min_rows`` training rows), so the
+    two can be compared with :func:`vietquant.ml.compare_predictions`.
     """
+    if not isinstance(pooled, bool):
+        raise ValueError("pooled must be a bool")
     if not features:
         raise ValueError("features must not be empty")
     if len(set(features)) != len(features):
@@ -223,7 +231,16 @@ def fit_predict_walk_forward(
     ):
         train = [i for i in split.train if usable(i) and _finite(y_col[i])]
         test = [i for i in split.test if usable(i)]
-        trained = len(train) >= min_rows and bool(test)
+        if pooled:
+            groups = [(train, test)] if len(train) >= min_rows and test else []
+        else:
+            by_symbol: dict[object, tuple[list[int], list[int]]] = {}
+            for i in train:
+                by_symbol.setdefault(symbols[i], ([], []))[0].append(i)
+            for i in test:
+                by_symbol.setdefault(symbols[i], ([], []))[1].append(i)
+            groups = [(tr, te) for tr, te in by_symbol.values() if len(tr) >= min_rows and te]
+        trained = bool(groups)
         row = {
             "fold": split.fold,
             "test_start": min(stamps[i] for i in split.test) if split.test else None,
@@ -235,29 +252,32 @@ def fit_predict_walk_forward(
             "trained": trained,
         }
         fold_rows.append(row)
-        if not trained:
-            continue
-        model = model_factory()
-        model.fit(
-            np.asarray([[col[i] for col in x_cols] for i in train], dtype=float),
-            np.asarray([y_col[i] for i in train], dtype=float),
-        )
-        predicted = model.predict(
-            np.asarray([[col[i] for col in x_cols] for i in test], dtype=float)
-        )
-        for i, value in zip(test, predicted, strict=True):
+        predicted: dict[int, float] = {}
+        for group_train, group_test in groups:
+            model = model_factory()
+            model.fit(
+                np.asarray([[col[i] for col in x_cols] for i in group_train], dtype=float),
+                np.asarray([y_col[i] for i in group_train], dtype=float),
+            )
+            values = model.predict(
+                np.asarray([[col[i] for col in x_cols] for i in group_test], dtype=float)
+            )
+            predicted.update(zip(group_test, (float(v) for v in values), strict=True))
+            try:
+                raw = feature_importance(model, features)
+            except ValueError:
+                continue
+            weights = dict(zip(raw["feature"], raw["importance"], strict=True))
+            total = math.fsum(weights.values())  # type: ignore[arg-type]
+            importances.append([weights[f] / total if total > 0 else 0.0 for f in features])  # type: ignore[operator]
+        for i in test:
+            if i not in predicted:
+                continue
             out["symbol"].append(symbols[i])
             out["ts"].append(stamps[i])
             out["fold"].append(split.fold)
-            out["prediction"].append(float(value))
+            out["prediction"].append(predicted[i])
             out[label].append(y_col[i] if _finite(y_col[i]) else None)
-        try:
-            raw = feature_importance(model, features)
-        except ValueError:
-            continue
-        values = dict(zip(raw["feature"], raw["importance"], strict=True))
-        total = math.fsum(values.values())  # type: ignore[arg-type]
-        importances.append([values[f] / total if total > 0 else 0.0 for f in features])  # type: ignore[operator]
     if not out["prediction"]:
         raise ValueError(
             "no fold had enough usable training rows; lower min_rows/min_train or check the panel"

@@ -1,0 +1,34 @@
+{
+  "title": "Statistical arbitrage \u00b7 CEM allocation on PCA residuals vs the Avellaneda-Lee OU rule",
+  "seed": 8,
+  "env": {
+    "id": "vietquant/StatArb-v0",
+    "config": {
+      "n_assets": 8,
+      "episode_length": 120,
+      "commission_bps": 2.0,
+      "slippage_bps": 1.0
+    }
+  },
+  "agent": {
+    "name": "cem",
+    "params": {
+      "population": 16,
+      "rollouts_per_candidate": 2
+    }
+  },
+  "train": {
+    "episodes": 640,
+    "eval_every": 160,
+    "eval_episodes": 10
+  },
+  "evaluate": {
+    "episodes": 100,
+    "baselines": [
+      "ou_threshold",
+      "contrarian",
+      "flat"
+    ],
+    "n_boot": 1000
+  }
+}

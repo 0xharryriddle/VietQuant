@@ -65,6 +65,14 @@ All notable changes to this project are documented here. The format follows [Kee
   - Example configs in `examples/rl/`.
 - Synthetic markets (`vietquant.synth`, [guide](docs/synth.md)): GBM, Heston, Merton jump-diffusion, Ornstein–Uhlenbeck, GARCH, regime-switching and cointegrated-pair generators, block and stationary bootstrap, maximum-likelihood calibration, stress scenario presets and OHLCV bar construction.
 - Derivatives pricing (`vietquant.derivatives`, [guide](docs/derivatives.md)): Black–Scholes prices and Greeks, implied volatility, Merton jump-diffusion prices, CRR binomial trees for European, American and Bermudan options with exercise boundaries, and Longstaff–Schwartz.
+- Research methods from peer-reviewed papers, all standard-library only ([guide](docs/research-methods.md)):
+  - Statistical jump models, discrete and continuous (`vietquant.stats.JumpModel`, `vq.jump_regimes`, `vq.JumpRegimeResult`; Aydınhan, Kolm, Mulvey and Shu 2024), with causal online labels.
+  - Adaptive conformal inference (Gibbs and Candès 2021): `adaptive_conformal_intervals`, `adaptive_conformal_var` with `kupiec_test`, and `vietquant.ml.conformal_prediction_intervals` for walk-forward predictions.
+  - Forecast evaluation (Gu, Kelly and Xiu 2020): `oos_r2` against a zero forecast, `diebold_mariano`/`dm_test`, and `vietquant.ml.compare_predictions` on the per-timestamp cross-sectional loss; `fit_predict_walk_forward(pooled=False)` fits one model per symbol.
+  - The LASSO (`lasso`, `lasso_path`, `lasso_cv`) and the double-selection test of new factors (`vietquant.portfolio.double_selection`; Feng, Giglio and Xiu 2020) with block-bootstrap inference.
+  - Cost-aware learned portfolios (`vietquant.portfolio.learn_portfolio`; after Jensen, Kelly, Malamud and Pedersen 2026): linear weights on ranked signals with partial adjustment, a cost-blind benchmark and economic feature importance.
+  - Out-of-sample PCA factor residuals and Avellaneda–Lee s-scores (`vietquant.portfolio.statarb`), the `vietquant/StatArb-v0` environment with `ou_threshold`, `contrarian` and `flat` baselines, `synth.factor_residual_returns`, and `examples/rl/statarb.json`.
+  - Rough volatility: `synth.rough_bergomi_paths` (hybrid scheme) and `synth.roughness_exponent`.
 - Deployment ([guide](docs/deployment.md)): an authenticated REST and WebSocket API server (`vietquant serve`) with roles, rate limits and trading-node control, a Dockerfile and Compose file, an MkDocs site configuration, and CI, docs and release workflows kept disabled.
 - Extras `live`, `fast`, `ml`, `providers` and `drl`, and the `docs` dependency group.
 - Tutorials 9–12: the Vietnamese market, portfolio optimization, a machine-learning pipeline and paper trading.

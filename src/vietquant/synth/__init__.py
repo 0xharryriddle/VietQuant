@@ -1,7 +1,8 @@
 """Synthetic market generators, calibration and stress scenarios (stdlib only).
 
 * :mod:`~vietquant.synth.models` – GBM, Heston, Merton, OU, GARCH, regime switching,
-  cointegrated pairs.
+  cointegrated pairs, factor models with mean-reverting residuals.
+* :mod:`~vietquant.synth.rough` – rough Bergomi paths and a roughness (Hurst) estimator.
 * :mod:`~vietquant.synth.bootstrap` – circular / moving / stationary block bootstrap.
 * :mod:`~vietquant.synth.calibrate` – fit GBM, OU, GARCH(1,1), Merton to a series.
 * :mod:`~vietquant.synth.scenarios` – domain-randomisation specs, stress presets and
@@ -21,6 +22,7 @@ from vietquant.synth.calibrate import (
 )
 from vietquant.synth.models import (
     cointegrated_pair,
+    factor_residual_returns,
     garch_returns,
     gbm_paths,
     heston_paths,
@@ -29,6 +31,7 @@ from vietquant.synth.models import (
     regime_switching_returns,
     stationary_distribution,
 )
+from vietquant.synth.rough import Roughness, rough_bergomi_paths, roughness_exponent
 from vietquant.synth.scenarios import (
     PRESETS,
     Scenario,
@@ -45,9 +48,11 @@ __all__ = [
     "GBMParams",
     "MertonParams",
     "OUParams",
+    "Roughness",
     "Scenario",
     "block_bootstrap",
     "cointegrated_pair",
+    "factor_residual_returns",
     "fit_garch",
     "fit_gbm",
     "fit_merton",
@@ -58,6 +63,8 @@ __all__ = [
     "merton_paths",
     "ou_paths",
     "preset",
+    "rough_bergomi_paths",
+    "roughness_exponent",
     "regime_switching_returns",
     "returns_to_prices",
     "sample_scenario",

@@ -65,6 +65,10 @@ _BUILTIN: dict[str, tuple[str, str]] = {
         "vietquant.rl.pairs:PairsTradingEnv",
         "Cointegrated-pair statistical arbitrage with a Kalman or rolling-OLS hedge ratio.",
     ),
+    "vietquant/StatArb-v0": (
+        "vietquant.rl.statarb:StatArbEnv",
+        "Multi-asset statistical arbitrage on out-of-sample PCA factor residuals (OU baseline).",
+    ),
     "vietquant/VNTrading-v0": (
         "vietquant.rl.vn_trading:VNTradingEnv",
         "Vietnamese stocks under HOSE/HNX/UPCoM rules: price bands, lots, T+2, sell tax, ATO/ATC.",

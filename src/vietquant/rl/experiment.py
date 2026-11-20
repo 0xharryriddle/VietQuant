@@ -209,6 +209,13 @@ _GENERIC: dict[str, _EnvMeta] = {
         "position",
         "spread position",
     ),  # fmt: skip
+    "vietquant.rl.statarb:StatArbEnv": _EnvMeta(
+        ("ou_threshold", "contrarian", "flat", "random"),
+        ("ou_threshold", "contrarian", "flat", "random"),
+        ("equity", "cost", "turnover"),
+        "gross_exposure",
+        "gross exposure",
+    ),  # fmt: skip
     "vietquant.rl.vn_trading:VNTradingEnv": _EnvMeta(
         ("buy_and_hold", "cash", "sma_trend", "equal_weight_monthly", "random"),
         ("buy_and_hold", "cash", "sma_trend", "random"),

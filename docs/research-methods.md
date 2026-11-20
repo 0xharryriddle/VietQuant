@@ -1,0 +1,129 @@
+# Research methods from the literature
+
+Seven methods from peer-reviewed papers, implemented in the standard library and mapped to the module where they live. Each section states what the code reproduces, what it simplifies, and how to call it. The examples use synthetic data; none of the numbers here say anything about a real market.
+
+| Method | Paper | Module |
+|---|---|---|
+| [Statistical jump models](#statistical-jump-models) | Aydınhan, Kolm, Mulvey and Shu, *Annals of Operations Research* (2024) | `vietquant.stats.JumpModel`, `vietquant.regimes.jump_regimes` |
+| [Adaptive conformal inference](#adaptive-conformal-inference) | Gibbs and Candès, *NeurIPS* (2021) | `vietquant.stats`, `vietquant.ml.conformal_prediction_intervals` |
+| [Forecast evaluation](#forecast-evaluation) | Gu, Kelly and Xiu, *Review of Financial Studies* (2020); Sirignano and Cont, *Quantitative Finance* (2019) | `vietquant.stats.oos_r2`, `diebold_mariano`, `vietquant.ml.compare_predictions` |
+| [Testing new factors](#testing-new-factors) | Feng, Giglio and Xiu, *Journal of Finance* (2020) | `vietquant.portfolio.double_selection`, `vietquant.stats.lasso` |
+| [Cost-aware learned portfolios](#cost-aware-learned-portfolios) | Jensen, Kelly, Malamud and Pedersen, *Review of Financial Studies* (2026) | `vietquant.portfolio.learn_portfolio` |
+| [Statistical arbitrage on factor residuals](#statistical-arbitrage-on-factor-residuals) | Guijarro-Ordonez, Pelger and Zanotti, *Management Science* (2026); Avellaneda and Lee, *Quantitative Finance* (2010) | `vietquant.portfolio.statarb`, `vietquant/StatArb-v0` |
+| [Rough volatility](#rough-volatility) | Gatheral, Jaisson and Rosenbaum, *Quantitative Finance* (2018); Bayer, Friz and Gatheral, *Quantitative Finance* (2016) | `vietquant.synth.rough_bergomi_paths`, `roughness_exponent` |
+
+## Statistical jump models
+
+A jump model clusters feature vectors into regimes and charges a fixed penalty `λ` for every change of regime, so regimes persist without a parametric transition model. `JumpModel` fits the discrete model (`min Σ ½‖x_t − θ_{s_t}‖² + λ Σ 1{s_t ≠ s_{t−1}}`) and the continuous one of Aydınhan et al. (probability vectors on a simplex grid, penalty `λ/4 ‖s_t − s_{t−1}‖₁²`, optional mode loss as in the authors' `jumpmodels` package). Fitting alternates an exact dynamic-programming state assignment with a centroid update from several k-means++ starts.
+
+`jump_regimes` builds the reference implementation's features from closes (EWM mean return, log EWM downside deviation and their ratio for each half-life), clips and standardises them on the training rows only, fits on `ts <= train_end` and labels every bar. States are ordered by volatility, so state 0 is the calmest.
+
+```python
+from datetime import UTC, datetime
+import random
+
+from vietquant.regimes import jump_regimes
+from vietquant.synth import regime_switching_returns, to_market_data
+
+rets, _ = regime_switching_returns(
+    [0.0005, -0.001], [0.006, 0.025], [[0.99, 0.01], [0.03, 0.97]], 1500, 1, random.Random(3)
+)
+data = to_market_data(rets[0], ["SYN"], datetime(2015, 1, 1, tzinfo=UTC), kind="returns")
+result = jump_regimes(
+    data, "SYN", jump_penalty=20.0, kinds=("dd_log",), halflives=(3, 10),
+    train_end=datetime(2018, 6, 1, tzinfo=UTC),
+)
+print(result.states.to_dict())     # per-state share, mean return, volatility, mean spell
+print(result.table.head(3))
+```
+
+Look-ahead: `online=True` (the default) labels bar `t` from the forward dynamic-programming value at `t`, which uses features up to `t` only. `online=False` back-tracks the whole-sample optimal path and sets `look_ahead`. The default features mix drift and downside risk, which separates bull from bear markets; `kinds=("dd_log",)` clusters on volatility alone. `λ` is in units of the standardised squared distance, so it scales with the number of features. One E step costs `O(T C²)` in pure Python, where `C` is the number of candidate states; three states on a fine continuous grid over thousands of bars are slow.
+
+## Adaptive conformal inference
+
+Split conformal prediction turns past absolute errors into an interval that covers the next outcome with probability `1 − α` when errors are exchangeable. Markets drift, so that guarantee breaks. Adaptive conformal inference updates the working level after each outcome, `α_{t+1} = α_t + γ (α − err_t)`, and its long-run miss rate is within `(max(α₁, 1 − α₁) + γ) / (γ T)` of `α` for any sequence, with no model assumption. `gamma=0` is ordinary rolling split conformal.
+
+```python
+import random
+
+from vietquant.stats import adaptive_conformal_intervals, adaptive_conformal_var
+
+rng = random.Random(4)
+pred = [rng.gauss(0, 1) for _ in range(1200)]
+actual = [p + rng.gauss(0, 0.5 if t < 600 else 1.5) for t, p in enumerate(pred)]
+aci = adaptive_conformal_intervals(pred, actual, alpha=0.1, gamma=0.02, window=200)
+split = adaptive_conformal_intervals(pred, actual, alpha=0.1, gamma=0.0, window=1000)
+print(round(aci.coverage, 3), round(split.coverage, 3))
+
+returns = [rng.gauss(0, 0.01 if t < 1000 else 0.03) for t in range(2000)]
+var = adaptive_conformal_var(returns, level=0.95, gamma=0.01)
+print(round(var.exceed_rate, 3), round(var.kupiec_pvalue, 3))
+```
+
+`adaptive_conformal_var` is a one-sided version for Value-at-Risk (positive losses, as in `historical_var`), reported with Kupiec's proportion-of-failures test (`kupiec_test`). For walk-forward predictions, `vietquant.ml.conformal_prediction_intervals(predictions, label)` calibrates each timestamp on residuals of labels already realised, so an `h`-bar label enters the calibration set `h` bars later. The guarantee is on the average miss rate; it says nothing about coverage conditional on a regime, and it does not make intervals narrow.
+
+## Forecast evaluation
+
+Gu, Kelly and Xiu measure out-of-sample `R²` against a forecast of **zero**, not the historical mean: for single stocks the historical mean is noisy enough that beating it is easy. They compare models with a Diebold–Mariano test on the cross-sectional average loss difference per period, which keeps correlated errors across stocks from overstating the evidence.
+
+- `oos_r2(actuals, predictions, benchmark=None)`: `R²` against zero (or a given benchmark forecast).
+- `diebold_mariano(actuals, a, b, horizon=h, loss="squared")`: the test with the Harvey–Leybourne–Newbold correction and a Student-t reference; `dm_test` takes a precomputed loss differential.
+- `vietquant.ml.compare_predictions(pred_a, pred_b, label)`: both statistics for two walk-forward prediction tables, on their common rows.
+- `fit_predict_walk_forward(..., pooled=False)` fits one model per symbol instead of one pooled model. Sirignano and Cont found a model pooled across stocks beats asset-specific ones; compare the two on your own panel with `compare_predictions`.
+
+## Testing new factors
+
+Feng, Giglio and Xiu ask whether a candidate factor's risk price stays non-zero once a large set of existing factors is controlled for. Selecting controls with one LASSO drops controls that correlate with the candidate but are weakly priced, which biases the estimate. Double selection keeps the union of the controls that explain average returns and those that explain the candidate's covariances, then runs OLS.
+
+```python
+from vietquant.portfolio import double_selection
+
+# test_assets: T x N returns, candidates and controls: {name: T returns} or Tables
+result = double_selection(test_assets, {"new": new_factor}, controls, n_boot=200, block=12)
+print(result.table.to_dict())   # risk_price, naive_risk_price, se, pvalue, selected controls
+```
+
+The LASSO penalties are cross-validated over test assets (`vietquant.stats.lasso_cv`), or fixed with `penalty_returns` and `penalty_factor`. **Inference differs from the paper**: standard errors, percentile intervals and p-values come from a moving-block bootstrap over periods that reruns both selections; the paper's asymptotic variance is not implemented. `naive_risk_price` (no controls) is reported for contrast. No factor data ships with VietQuant; bring your own test-asset and factor returns.
+
+## Cost-aware learned portfolios
+
+Jensen, Kelly, Malamud and Pedersen learn portfolio weights directly from signals by maximising utility *after* trading costs, instead of forecasting returns and then optimising. A signal that predicts returns but needs heavy turnover then gets less weight. `learn_portfolio` implements a linear, closed-form version: signals are ranked cross-sectionally, the investor moves a fraction `τ` of the way towards the aim portfolio `S_t β` each period, and `β` maximises mean `r − (γ/2) r² − (κ/2)‖Δw‖²` on the training periods. `τ` and a ridge penalty are chosen on a validation tail of the training window.
+
+```python
+from vietquant.portfolio import learn_portfolio
+
+fit = learn_portfolio(panel, ["momentum", "reversal"], "fwd_ret_1", train_end=cutoff, cost=0.02)
+print(fit.beta, fit.speed)
+print(fit.summary["test"], fit.summary["cost_blind_test"])
+```
+
+The result holds causal weights per period, a performance table with gross and net returns, costs and turnover, the same learner without costs (`κ = 0`, `τ = 1`) evaluated with costs as a benchmark, and an economic feature importance (test-utility loss when a signal is dropped and the policy refitted). Simplifications, stated in `fit.notes`: linear in ranked signals (the paper also learns non-linear random-feature maps), weight drift ignored while learning but included in evaluation, one quadratic cost coefficient for every asset, unconstrained long-short weights.
+
+## Statistical arbitrage on factor residuals
+
+`vietquant.portfolio.statarb.pca_residuals` removes `K` principal-component factors estimated on a rolling window and returns out-of-sample residual returns with the composition matrices `Φ_t` that map a residual allocation to an asset portfolio. `ou_signals` and `residual_signals` compute Avellaneda and Lee's s-score and half-life from the cumulative residual of the last `lookback` bars.
+
+`vietquant/StatArb-v0` turns this into a decision problem: the observation holds each residual's s-score, half-life and current weight; the action is a residual allocation (normalised to unit L1 norm) that is mapped through `Φ_t` to asset weights, filled at the next close and charged costs. Without data it draws a synthetic universe per episode from `vietquant.synth.factor_residual_returns` (factor returns plus mean-reverting residuals). Baselines are the Avellaneda–Lee threshold rule (`ou_threshold`), a linear `contrarian` rule and `flat`.
+
+Guijarro-Ordonez, Pelger and Zanotti learn the signal and the allocation jointly with a CNN-transformer; that network is not reproduced here. The environment provides the same decision problem, so any agent, including the PyTorch agents of `vietquant[drl]`, can learn the allocation. Mean-reverting synthetic residuals are a best case; there is no borrow cost or short-sale constraint.
+
+## Rough volatility
+
+`rough_bergomi_paths` simulates the rough Bergomi model, `V_t = ξ₀ exp(η Y_t − η² t^{2H}/2)` with `Y` a Riemann–Liouville fractional Brownian motion, with the hybrid scheme of Bennedsen, Lunde and Pakkanen (`κ = 1`) and a correlated price. `roughness_exponent` estimates `H` from a log-volatility series by the scaling of absolute moments, `m(q, Δ) ∝ Δ^{qH}`.
+
+```python
+import math
+import random
+
+from vietquant.synth import rough_bergomi_paths, roughness_exponent
+
+prices, variances = rough_bergomi_paths(252, 100, random.Random(1), hurst=0.1, eta=1.9, rho=-0.9)
+estimate = roughness_exponent([0.5 * math.log(v) for v in variances[0]])
+print(round(estimate.hurst, 3))
+```
+
+The convolution is `O(n²)` per path in pure Python, so long daily paths are slow. With daily realised volatility computed from daily returns the volatility proxy is noisy, and measurement error biases `H` downwards; whether volatility is rough is still debated, so treat estimates as descriptive.
+
+## What was verified
+
+The tests in `tests/test_regimes_jump.py`, `tests/test_stats_conformal_forecast.py`, `tests/test_factor_zoo.py`, `tests/test_portfolio_learned.py`, `tests/test_rl_statarb.py` and `tests/test_synth_rough.py` check each method on synthetic data with a known answer: the jump-model state assignment equals brute force on small inputs, ACI meets its long-run bound where split conformal does not, Kupiec's statistic matches the textbook value, double selection removes the bias of a redundant factor, the learned `β` maximises the training objective and shifts weight to the persistent signal under costs, the residuals are out of sample, and rough Bergomi log-variance has its theoretical mean and variance. None of this was run on real market data.

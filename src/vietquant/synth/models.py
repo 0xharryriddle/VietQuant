@@ -361,3 +361,54 @@ def cointegrated_pair(
         a.append(math.exp(log_p0 + beta * x + s))
         b.append(math.exp(log_p0 + x))
     return a, b
+
+
+def factor_residual_returns(
+    n_assets: int,
+    n_steps: int,
+    rng: random.Random,
+    *,
+    n_factors: int = 2,
+    factor_vol: float = 0.01,
+    beta_mean: float = 1.0,
+    beta_sd: float = 0.5,
+    kappa: float = 0.1,
+    sigma_resid: float = 0.01,
+    drift: float = 0.0,
+) -> list[list[float]]:
+    """Asset returns from a factor model whose residuals mean-revert (statistical arbitrage).
+
+    ``r_{t,i} = drift + Σ_k β_{ik} f_{t,k} + (X_{t,i} − X_{t−1,i})`` with Gaussian factors of
+    sd ``factor_vol`` and, per asset, a cumulative residual ``X`` following the exact OU
+    update of rate ``kappa`` and instantaneous vol ``sigma_resid`` (dt = 1).  Loadings are drawn
+    once, ``β ~ N(beta_mean, beta_sd)`` for the first factor and ``N(0, beta_sd)`` for the
+    others.  Returns ``n_steps`` rows of ``n_assets`` returns (``returns[t][i]``).
+    """
+    _check_grid(n_steps, n_assets)
+    if not isinstance(n_factors, int) or isinstance(n_factors, bool) or n_factors < 0:
+        raise ValueError("n_factors must be an integer >= 0")
+    _check_nonneg("factor_vol", factor_vol)
+    _check_nonneg("beta_sd", beta_sd)
+    _check_finite("beta_mean", beta_mean)
+    _check_positive("kappa", kappa)
+    _check_nonneg("sigma_resid", sigma_resid)
+    _check_finite("drift", drift)
+    betas = [
+        [rng.gauss(beta_mean if k == 0 else 0.0, beta_sd) for k in range(n_factors)]
+        for _ in range(n_assets)
+    ]
+    decay = math.exp(-kappa)
+    step_sd = sigma_resid * math.sqrt((1.0 - decay * decay) / (2.0 * kappa))
+    stat_sd = sigma_resid / math.sqrt(2.0 * kappa)
+    x = [rng.gauss(0.0, stat_sd) for _ in range(n_assets)]
+    out: list[list[float]] = []
+    for _ in range(n_steps):
+        f = [rng.gauss(0.0, factor_vol) for _ in range(n_factors)]
+        row = []
+        for i in range(n_assets):
+            new = x[i] * decay + step_sd * rng.gauss(0.0, 1.0)
+            common = math.fsum(b * v for b, v in zip(betas[i], f, strict=True))
+            row.append(drift + common + new - x[i])
+            x[i] = new
+        out.append(row)
+    return out

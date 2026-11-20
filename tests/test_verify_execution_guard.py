@@ -146,6 +146,12 @@ CONTROL_TESTS = (
     "test_rl_wealth.py",
     "test_synth.py",
     "test_viz_rl.py",
+    "test_factor_zoo.py",
+    "test_portfolio_learned.py",
+    "test_regimes_jump.py",
+    "test_rl_statarb.py",
+    "test_stats_conformal_forecast.py",
+    "test_synth_rough.py",
 )
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 

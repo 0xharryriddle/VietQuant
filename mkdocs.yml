@@ -84,6 +84,7 @@ nav:
       - Deployment: deployment.md
       - Visualization: visualization.md
       - Plugins: plugins.md
+      - Research methods: research-methods.md
       - Methodology: methodology.md
   - Reference:
       - Configuration: configuration.md

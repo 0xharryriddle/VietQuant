@@ -58,12 +58,24 @@ Use `vol` (20-bar return volatility) as a feature rather than `abs_ret`. A singl
 
 The model is fitted only on data up to `train_end`. States are ordered by variance, so state 0 is always the calm one. `vq.GaussianHMM` is the underlying model, with `fit`, `filter`, `smooth`, `viterbi` and `score`.
 
+A **statistical jump model** (Aydınhan, Kolm, Mulvey and Shu 2024) clusters return features and penalises every switch, so its regimes persist by construction:
+
+```python
+jm = vq.jump_regimes(data, "IDX", n_states=2, jump_penalty=50.0,
+                     train_end=datetime(2015, 1, 1, tzinfo=UTC))
+jm.table             # ts, ret, state, p_state_0, p_state_1
+jm.states            # per state: share, mean return, volatility, mean spell length
+```
+
+`online=True` (the default) labels each bar from features up to that bar; `online=False` back-tracks the whole-sample path and is flagged `look_ahead`. `continuous=True` fits the continuous model with state probabilities. See [research methods](research-methods.md#statistical-jump-models).
+
 ## 4. Look-ahead traps
 
 | Trap | Wrong | Right |
 |---|---|---|
 | Thresholds | Percentiles of the full sample (`RegimeSpec(full_sample=True)`, flagged `look_ahead`) | Rolling percentiles (the default) |
 | HMM | `probabilities="smoothed"`, the forward–backward pass that uses the whole series | `"filtered"`, forward-only |
+| Jump model | `online=False`, the back-tracked whole-sample path | `online=True`, the forward value at each bar |
 | Unclosed bars | Acting on the bar that produced the signal | `shift=1`: the regime at close *t* applies to bar *t + 1* |
 
 ## 5. Persistence, lag and whipsaw

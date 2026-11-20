@@ -17,6 +17,8 @@ Conventions: paths are path-major lists, `paths[i][t]`, with `t = 0` the initial
 | `garch_returns(omega, alpha, beta, n_steps, n_paths, rng, dist="normal", nu=5.0)` | GARCH(1,1) returns and conditional variances; `dist="t"` gives unit-variance Student-t innovations. |
 | `regime_switching_returns(mus, sigmas, transition, n_steps, n_paths, rng)` | Markov regime-switching Gaussian returns started from the stationary distribution. Returns `(returns, states)`. |
 | `cointegrated_pair(n_steps, rng, beta=1, kappa=0.05, sigma_spread=0.01, sigma_common=0.01, p0=100)` | Two I(1) price series whose log spread is a stationary OU process (Engle–Granger). |
+| `factor_residual_returns(n_assets, n_steps, rng, n_factors=2, factor_vol=0.01, beta_mean=1, beta_sd=0.5, kappa=0.1, sigma_resid=0.01)` | Factor-model returns whose residuals are increments of per-asset OU processes: the synthetic universe of `StatArb-v0`. |
+| `rough_bergomi_paths(n_steps, n_paths, rng, dt=1/252, hurst=0.1, eta=1.9, rho=-0.9, xi0=0.04, s0=100)` | Rough Bergomi (Bayer, Friz and Gatheral 2016) by the hybrid scheme with `κ = 1`. Returns `(prices, variances)`; `O(n²)` per path. `roughness_exponent(log_vol)` estimates `H` as in Gatheral, Jaisson and Rosenbaum (2018). See [research methods](research-methods.md#rough-volatility). |
 
 ```python
 import random

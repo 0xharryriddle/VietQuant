@@ -218,7 +218,15 @@ stress -10% AAA: -0.0241 {'BBB': -0.0174, 'CCC': -0.0289, 'DDD': -0.026}
 
 With `conditional=True`, factors you did not shock move to their Gaussian conditional mean, so correlated factors move together. Stress results ignore alphas and assume specific returns are zero.
 
-## 6. In a backtest
+## 6. Learned portfolios, new factors and residuals
+
+Three further tools follow papers in [research methods](research-methods.md):
+
+- `learn_portfolio(panel, signals, label, train_end=...)` learns linear portfolio weights from ranked signals by maximising utility after quadratic trading costs, with partial adjustment towards the aim portfolio (Jensen, Kelly, Malamud and Pedersen 2026). It reports a cost-blind benchmark and an economic feature importance.
+- `double_selection(test_assets, candidates, controls)` tests whether a candidate factor's risk price survives a large set of controls (Feng, Giglio and Xiu 2020), with block-bootstrap inference.
+- `vietquant.portfolio.statarb.pca_residuals` and `residual_signals` build out-of-sample PCA factor residuals and Avellaneda–Lee s-scores, the inputs of the `StatArb-v0` environment.
+
+## 7. In a backtest
 
 `optimized_portfolio` re-estimates the covariance every `rebalance_every` bars from the last `lookback` close-to-close returns, runs the chosen optimiser and moves to the target weights with `Context.rebalance`. It reads only `Context.history`, and orders fill at the next bar like those of every other strategy.
 
