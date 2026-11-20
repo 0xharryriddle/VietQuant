@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from vietquant.cli.main import main
+from vietquant.rl.registry import list_envs
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples" / "lab"
@@ -60,7 +61,7 @@ def test_envs_lists_every_registered_environment(capsys: pytest.CaptureFixture[s
 def test_envs_json_describes_spaces(capsys: pytest.CaptureFixture[str]) -> None:
     code, out, _ = run(capsys, "envs", "--json")
     rows = {row["id"]: row for row in json.loads(out)}
-    assert code == 0 and len(rows) == 5
+    assert code == 0 and len(rows) == len(list_envs())
     trading = rows["vietquant/Trading-v0"]
     assert trading["action"] == {"type": "discrete", "n": 3, "names": ["short", "flat", "long"]}
     assert trading["observation"]["size"] == len(trading["observation"]["names"])
@@ -145,7 +146,7 @@ def test_portfolio_example_runs_in_full_within_budget(
     [
         ({**SMALL, "bogus": 1}, "bogus"),
         ({**SMALL, "split": {}}, "train_end"),
-        ({**SMALL, "agent": {"name": "ppo"}}, "agent.name"),
+        ({**SMALL, "agent": {"name": "nope"}}, "agent.name"),
         ({**SMALL, "evaluate": {"baselines": ["twap"]}}, "evaluate.baselines[0]"),
         ([], "config"),
     ],

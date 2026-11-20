@@ -13,6 +13,7 @@ from urllib.parse import quote
 import pytest
 
 from vietquant.app.server import AppServer
+from vietquant.rl.registry import list_envs
 from vietquant.viz import validate_payload
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -567,10 +568,7 @@ def test_catalog_serves_the_rl_demo_and_environment_list(server):
     demo = catalog["demos"]["rl"]
     assert demo["env"]["id"] == "vietquant/Trading-v0" and demo["agent"]["name"] == "linear_q"
     envs = {e["id"]: e for e in catalog["rl"]["envs"]}
-    assert set(envs) == {
-        "vietquant/Trading-v0", "vietquant/Portfolio-v0", "vietquant/Execution-v0",
-        "vietquant/MarketMaking-v0", "vietquant/MultiAgentMarket-v0",
-    }  # fmt: skip
+    assert set(envs) == set(list_envs())
     assert envs["vietquant/Execution-v0"]["default_baselines"][0] == "twap"
     assert (
         "cem" in catalog["rl"]["agents"] and "random" in envs["vietquant/Trading-v0"]["baselines"]
@@ -594,7 +592,7 @@ def test_rl_experiment_is_guarded_like_other_posts(server):
 def test_rl_experiment_rejects_invalid_config_with_field_names(server):
     for config, field in [
         ({**SMALL_RL, "bogus": 1}, "bogus"),
-        (with_changes(SMALL_RL, **{"agent": {"name": "ppo"}}), "agent.name"),
+        (with_changes(SMALL_RL, **{"agent": {"name": "nope"}}), "agent.name"),
         (with_changes(SMALL_RL, **{"split": {"train_end": "2030-01-01T00:00:00Z"}}), "split"),
     ]:
         status, _, raw = post(server, "/api/rl-experiment", config)

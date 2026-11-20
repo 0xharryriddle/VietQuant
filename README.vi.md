@@ -36,11 +36,12 @@ Backtest theo đúng luật của sàn cho Việt Nam (HOSE, HNX, UPCoM, VN30F),
 | **Data lake** | Parquet phân vùng với số thập phân chính xác, DuckDB SQL, nạp dữ liệu tăng dần từ nhà cung cấp, ghi sự kiện, gộp file và hash nội dung. |
 | **Xây dựng danh mục** | Hiệp phương sai Ledoit–Wolf và EWMA, tối ưu minimum-variance, mean–variance, maximum-Sharpe, risk parity, HRP và Black–Litterman, đóng góp rủi ro, VaR/CVaR và mô hình rủi ro theo factor. |
 | **Machine learning** | Purged cross-validation và walk-forward, mô hình scikit-learn và LightGBM, đánh giá IC và theo quantile, chiến lược dựa trên dự báo, và kho thí nghiệm có kiểm tra tái lập. |
-| **Reinforcement learning** | Năm môi trường: giao dịch, phân bổ danh mục, thực thi lệnh tối ưu, market making và thị trường nhiều agent. Wrapper, agent tham chiếu, agent Stable-Baselines3, baseline theo luật, đánh giá ngoài mẫu theo cặp, và adapter Gymnasium. |
+| **Reinforcement learning** | Mười bốn môi trường có lời giải giải tích hoặc baseline theo luật để đối chiếu: giao dịch, phân bổ danh mục, thực thi lệnh tối ưu, thanh lý Almgren–Chriss, định tuyến lệnh thông minh, market making, deep hedging, thực hiện quyền chọn kiểu Mỹ, quản lý tài sản Merton, giao dịch cặp, cổ phiếu Việt Nam theo luật HOSE, chọn chiến lược, runtime sự kiện và thị trường nhiều agent. Agent dạng bảng, tuyến tính, policy gradient, actor-critic (A2C, PPO), nhạy cảm rủi ro, dựa trên mô hình, bandit, offline (FQI, CQL, IQL) và học bắt chước, cùng agent Stable-Baselines3 và họ DQN viết bằng PyTorch. Đánh giá off-policy, walk-forward cho RL, CSCV/PBO và deflated Sharpe, kiểm tra độ bền và stress test, tìm siêu tham số kèm báo cáo thiên lệch do chọn lọc, huấn luyện nhiều agent, và adapter Gymnasium. |
 | **Vi cấu trúc thị trường** | Order book L3 khớp theo giá rồi thời gian, có phiên khớp lệnh định kỳ, mô phỏng dòng lệnh Hawkes, thị trường dựa trên agent, market maker Avellaneda–Stoikov, microprice, order-flow imbalance và Kyle's λ. Lõi Rust tùy chọn cho order book và phiên khớp định kỳ. |
 | **Phân tích và regime** | Sharpe, Sortino, Calmar, drawdown, VaR/CVaR, IC của factor, deflated Sharpe ratio; regime xu hướng/đi ngang × êm/biến động mạnh, HMM nhân quả, GARCH; phân tích theo từng lệnh và kiểm định bộ lọc. |
+| **Mô phỏng và định giá** | Thị trường tổng hợp (GBM, Heston, bước nhảy Merton, OU, GARCH, chuyển regime, cặp đồng tích hợp), bootstrap, hiệu chỉnh tham số và kịch bản stress; Black–Scholes, biến động ngầm định, cây nhị thức cho quyền chọn kiểu Mỹ và Longstaff–Schwartz. |
 | **Data engineering** | Nguồn CSV, Parquet và DuckDB SQL, resample, kiểm tra chất lượng dữ liệu dùng được làm cổng trong pipeline, hơn 30 feature không look-ahead, và bảng kết quả dạng tidy cho pandas, polars và Arrow. |
-| **Trực quan hóa** | Dashboard HTML độc lập cho backtest, order book, tập dữ liệu, regime, thí nghiệm RL, danh mục, phiên giao dịch và lịch sàn; tearsheet; biểu đồ SVG; hiển thị trong notebook. |
+| **Trực quan hóa** | Dashboard HTML độc lập cho backtest, order book, tập dữ liệu, regime, thí nghiệm RL, walk-forward RL, tìm siêu tham số, RL offline và huấn luyện nhiều agent, danh mục, phiên giao dịch và lịch sàn; tearsheet; biểu đồ SVG; hiển thị trong notebook. |
 | **Giao diện** | App web cục bộ, CLI `vietquant`, API server REST và WebSocket có xác thực, image Docker, API Python nạp lười (lazy), và package R. |
 | **Mở rộng** | Chiến lược, nguồn dữ liệu, mô hình phí/slippage, market maker, hồ sơ sàn và nhà cung cấp dữ liệu phát hành được dưới dạng plugin thông thường. |
 
@@ -78,6 +79,8 @@ vietquant live run examples/live/backtest_sma.json                              
 vietquant lab book examples/lab/orderbook.json --html book.html                  # order book và market maker
 vietquant regime study examples/lab/regime_study.json --html regimes.html        # market regime và kiểm định
 vietquant rl run examples/lab/rl_execution.json --html rl.html                   # huấn luyện và đánh giá một agent RL
+vietquant rl walk-forward examples/rl/walk_forward.json --html wf.html           # huấn luyện lại và kiểm tra agent theo từng fold
+vietquant rl offline examples/rl/offline.json --html offline.html                # RL offline, kiểm tra bằng đánh giá off-policy
 vietquant data inspect examples/data/bars_dirty.csv --html quality.html          # kiểm tra chất lượng dữ liệu
 vietquant app --open                                                             # tất cả những thứ trên, tương tác trực tiếp
 ```
@@ -136,6 +139,11 @@ Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên d
 | 10 | [Portfolio optimization](docs/tutorials/10-portfolio-optimization.md) | So sánh các ước lượng hiệp phương sai và bộ tối ưu, phân rã rủi ro, và backtest một danh mục tối ưu. |
 | 11 | [A machine-learning pipeline](docs/tutorials/11-ml-pipeline.md) | Huấn luyện với purged walk-forward, đánh giá, backtest dự báo và lưu thí nghiệm. |
 | 12 | [From backtest to paper trading](docs/tutorials/12-paper-trading.md) | Kiểm tra tính nhất quán của runtime, viết chiến lược theo tick, paper trading trên luồng dữ liệu thật, ghi và replay, dùng kill switch. |
+| 13 | [Deep hedging and derivatives](docs/tutorials/13-deep-hedging-and-derivatives.md) | Định giá quyền chọn, phòng hộ một vị thế bán call có phí giao dịch so với delta và Whalley–Wilmott, và thực hiện quyền chọn kiểu Mỹ so với LSM. |
+| 14 | [Offline RL and off-policy evaluation](docs/tutorials/14-offline-rl-and-ope.md) | Học từ các quyết định đã ghi lại bằng FQI, CQL và behaviour cloning, rồi kiểm tra bằng các ước lượng IS, WIS, doubly robust và FQE. |
+| 15 | [Validating RL strategies](docs/tutorials/15-validating-rl-strategies.md) | Huấn luyện lại theo walk-forward, xác suất overfit của backtest, deflated Sharpe ratio, stress test và tìm siêu tham số trung thực. |
+| 16 | [Multi-agent markets](docs/tutorials/16-multi-agent-markets.md) | Huấn luyện nhiều market maker cùng lúc, chạy fictitious self-play và league, đo exploitability và chất lượng thị trường. |
+| 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Thanh lý so với Almgren–Chriss, định tuyến lệnh giữa các sàn, và chạy agent đã huấn luyện trong một node paper trading. |
 
 Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, market regime, và reinforcement learning.
 
@@ -221,6 +229,16 @@ Các panel dưới đây được xuất từ dashboard dựng trên các ví d�
 
 ![Episode market making: agent so với Avellaneda–Stoikov và fixed spread](docs/assets/gallery/rl-market-making-rollout.webp)
 
+![Deep hedging: bộ phòng hộ CEM so với delta Black–Scholes, Whalley–Wilmott, Leland và không phòng hộ khi phí 0,2%](docs/assets/gallery/viz-rl-hedging.webp)
+
+![Walk-forward cho RL: lợi suất từng fold và equity ngoài mẫu ghép nối của agent được huấn luyện lại, so với buy-and-hold và đứng ngoài](docs/assets/gallery/viz-rl-walk-forward.webp)
+
+![RL offline: ước lượng importance sampling, doubly robust và fitted-Q so với giá trị online thật, kèm cỡ mẫu hiệu dụng](docs/assets/gallery/viz-rl-offline.webp)
+
+![Tìm siêu tham số bằng Hyperband: điểm theo ngân sách của từng bracket và báo cáo thiên lệch do chọn lọc](docs/assets/gallery/viz-rl-tune.webp)
+
+![Huấn luyện nhiều agent: hai market maker cùng học bên cạnh một trader, với spread, độ sâu và biến động theo từng vòng](docs/assets/gallery/viz-rl-marl.webp)
+
 ### Luật sàn
 
 ![HOSE năm 2026: các ngày nghỉ chính thức, các phiên giao dịch, bước giá và biên độ ±7% quanh giá tham chiếu 48.000 VND](docs/assets/gallery/viz-markets.webp)
@@ -254,7 +272,8 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 | [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Bảng, nguồn file và SQL, kiểm tra chất lượng; lưu trữ Parquet/DuckDB và nạp dữ liệu |
 | [Features and factors](docs/features.md) · [Market regimes](docs/regimes.md) | Feature panel và báo cáo factor; nhận diện và kiểm định regime |
 | [Portfolio construction](docs/portfolio.md) · [Experiments and ML](docs/experiments.md) | Bộ tối ưu và mô hình rủi ro; kho thí nghiệm và kiểm định mô hình |
-| [Reinforcement learning](docs/rl.md) | Môi trường, agent, deep RL, thị trường nhiều agent, đánh giá trung thực, Gymnasium |
+| [Reinforcement learning](docs/rl.md) | Môi trường, agent, deep RL, RL offline và đánh giá off-policy, kiểm định và tìm siêu tham số, huấn luyện nhiều agent, triển khai, Gymnasium |
+| [Synthetic markets](docs/synth.md) · [Derivatives](docs/derivatives.md) | Mô hình ngẫu nhiên, bootstrap, hiệu chỉnh tham số và kịch bản; định giá quyền chọn, Greeks, thực hiện quyền kiểu Mỹ |
 | [Performance](docs/performance.md) · [Deployment](docs/deployment.md) | Engine vector hóa, lõi Rust và benchmark; API server, Docker và workflow |
 | [Visualization](docs/visualization.md) | Dashboard, tearsheet, biểu đồ SVG, notebook |
 | [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [R](docs/r.md) | Dùng thư viện, mọi lệnh CLI, package R |

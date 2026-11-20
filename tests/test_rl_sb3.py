@@ -256,7 +256,7 @@ def test_invalid_use_raises_clear_errors():
     with pytest.raises(ValueError, match="JSON"):
         make_agent("sb3:ppo", env, policy_kwargs={"activation_fn": object()})
     with pytest.raises(ValueError, match="unknown algo"):
-        train_sb3(env, "trpo", 100)
+        train_sb3(env, "nope", 100)
     with pytest.raises(ValueError, match="config only applies"):
         train_sb3(env, "ppo", 100, config={})
     with pytest.raises(ValueError, match="total_timesteps"):

@@ -438,6 +438,14 @@ class ParallelMarketEnv:
         self._market: AgentMarket | None = None
         self._features: _Features | None = None
 
+    @property
+    def market(self) -> AgentMarket | None:
+        """The simulated market of the current episode (``None`` before ``reset``).
+
+        For evaluation only (fundamental, book, trades); it is never part of an observation.
+        """
+        return self._market
+
     def reset(
         self, seed: int | None = None, options: Mapping[str, Any] | None = None
     ) -> tuple[dict[str, tuple[float, ...]], dict[str, dict[str, Any]]]:

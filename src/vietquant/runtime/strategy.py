@@ -854,8 +854,9 @@ def make_strategy(
     strategy_id: str | None = None,
     instruments: Sequence[str] = (),
 ) -> Strategy:
-    """Build a runtime strategy: ``"market_maker"``, ``"twap_executor"``, a registered name, or
-    ``"bar:<name>"`` for any bar strategy known to ``vietquant.backtest.strategy`` / plugins."""
+    """Build a runtime strategy: ``"market_maker"``, ``"twap_executor"``, ``"rl_policy"`` (a
+    trained RL agent or policy, loaded lazily), a registered name, or ``"bar:<name>"`` for any
+    bar strategy known to ``vietquant.backtest.strategy`` / plugins."""
     params = dict(params or {})
     if name.startswith("bar:"):
         from vietquant.backtest.strategy import build_strategy
@@ -863,6 +864,10 @@ def make_strategy(
         return BarStrategyAdapter(
             build_strategy(name[4:], params), strategy_id=strategy_id, instruments=instruments
         )
+    if name == "rl_policy" and name not in STRATEGIES:
+        from vietquant.rl.runtime_env import register_policy_strategy
+
+        register_policy_strategy()
     cls = STRATEGIES.get(name)
     if cls is None:
         raise ValueError(

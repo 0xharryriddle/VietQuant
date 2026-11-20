@@ -1,0 +1,35 @@
+{
+  "title": "Deep hedging \u00b7 CEM hedger for a short call with 0.2% costs",
+  "seed": 4,
+  "env": {
+    "id": "vietquant/Hedging-v0",
+    "config": {
+      "model": "gbm",
+      "n_steps": 21,
+      "cost": 0.002,
+      "reward": "mean_variance"
+    }
+  },
+  "agent": {
+    "name": "cem",
+    "params": {
+      "population": 24,
+      "rollouts_per_candidate": 4
+    }
+  },
+  "train": {
+    "episodes": 3840,
+    "eval_every": 960,
+    "eval_episodes": 20
+  },
+  "evaluate": {
+    "episodes": 200,
+    "baselines": [
+      "bs_delta",
+      "whalley_wilmott",
+      "leland",
+      "no_hedge"
+    ],
+    "n_boot": 1000
+  }
+}

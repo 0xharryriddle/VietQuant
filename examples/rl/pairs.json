@@ -1,0 +1,27 @@
+{
+  "title": "Pairs trading \u00b7 tabular Q on a Kalman z-score vs Bollinger and Bertram bands",
+  "seed": 6,
+  "env": {
+    "id": "vietquant/PairsTrading-v0"
+  },
+  "agent": {
+    "name": "q_learning",
+    "params": {
+      "bins": 8
+    }
+  },
+  "train": {
+    "episodes": 1500,
+    "eval_every": 250,
+    "eval_episodes": 20
+  },
+  "evaluate": {
+    "episodes": 100,
+    "baselines": [
+      "bollinger",
+      "bertram",
+      "flat"
+    ],
+    "n_boot": 1000
+  }
+}

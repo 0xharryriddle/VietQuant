@@ -27,9 +27,20 @@ if TYPE_CHECKING:
     from vietquant.market.multiagent import MultiAgentResult
     from vietquant.markets.base import MarketRules
     from vietquant.portfolio import Constraints
+    from vietquant.rl.offline_study import OfflineStudy
+    from vietquant.rl.tune import TuneResult
+    from vietquant.rl.validation import WalkForwardResult
     from vietquant.runtime.node import NodeResult
 
-__all__ = ["agents_payload", "market_payload", "node_payload", "portfolio_payload"]
+__all__ = [
+    "agents_payload",
+    "market_payload",
+    "node_payload",
+    "offline_payload",
+    "portfolio_payload",
+    "tune_payload",
+    "walk_forward_payload",
+]
 
 SIMULATION_WARNING = (
     "Simulated results on caller-supplied or synthetic data; not evidence of tradable "
@@ -794,5 +805,261 @@ def agents_payload(
         _metric("kurtosis", "Return kurtosis", facts["kurtosis"], "num"),
         _metric("hill_alpha", "Tail index (Hill)", facts["hill_alpha"], "num"),
         _metric("acf_abs_1", "|r| ACF lag 1", facts["acf_abs"][0], "num"),
+    ]
+    return payload
+
+
+# ------------------------------------------------------------------------------ reinforcement
+
+
+def _opt(value: Any) -> float | None:
+    """A finite float or ``None`` (NaN, infinities and ``None`` all become ``None``)."""
+    if value is None or isinstance(value, bool):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _json_safe(value: Any) -> Any:
+    """Plain JSON data: tuples become lists, non-finite floats ``None``, unknown objects ``str``."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if value is None or isinstance(value, bool | int | str):
+        return value
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, Sequence):
+        return [_json_safe(v) for v in value]
+    return str(value)
+
+
+def _columns_of(table: Any) -> dict[str, list[Any]]:
+    """Column-oriented dict of a :class:`~vietquant.tables.Table` or a mapping of columns."""
+    data = table.to_dict() if hasattr(table, "to_dict") else dict(table)
+    return {str(k): list(v) for k, v in data.items()}
+
+
+def _epoch_ms(stamp: str) -> int:
+    parsed = datetime.fromisoformat(stamp)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return int(parsed.timestamp() * 1000)
+
+
+def walk_forward_payload(result: WalkForwardResult, *, title: str | None = None) -> dict[str, Any]:
+    """Dashboard payload (``kind = "rl_walk_forward"``) of a :func:`walk_forward` result.
+
+    Keys: ``policies`` (the agent first, then the baselines), ``reference`` (the policy the paired
+    differences are measured against, or ``None``), ``config``, ``folds`` (columns ``fold, policy,
+    train_start, train_end, test_start, test_end`` and the numeric fold metrics; one row per fold
+    and policy), ``stitched`` (``t`` epoch milliseconds or ``None``, ``series`` of
+    ``{policy, equity}``) and ``comparison`` (the paired comparison table, columns as in
+    :class:`WalkForwardResult`).
+    """
+    policies = list(result.stitched)
+    cmp = _columns_of(result.comparison)
+    agent = policies[0]
+    ref_rows = [
+        i for i, p in enumerate(cmp["diff_mean"]) if p is None and cmp["policy"][i] != agent
+    ]
+    reference = cmp["policy"][ref_rows[0]] if ref_rows else None
+
+    def row_of(name: str) -> int:
+        return cmp["policy"].index(name)
+
+    a = row_of(agent)
+    folds = result.folds
+    text_keys = ("policy", "train_start", "train_end", "test_start", "test_end")
+    num_keys = (
+        "episode_return",
+        "total_return",
+        "sharpe",
+        "max_drawdown",
+        "turnover",
+        "cost_pct",
+        "steps",
+    )
+    fold_cols: dict[str, list[Any]] = {"fold": [int(f["fold"]) for f in folds]}
+    for key in text_keys:
+        fold_cols[key] = [str(f[key]) for f in folds]
+    for key in num_keys:
+        fold_cols[key] = [_opt(f[key]) for f in folds]
+    n_equity = {len(v) for v in result.stitched.values()}
+    t_ms = (
+        [_epoch_ms(s) for s in result.stitched_ts]
+        if len(n_equity) == 1 and len(result.stitched_ts) == next(iter(n_equity))
+        else None
+    )
+    metrics = [
+        _metric("folds", "Folds", cmp["folds"][a], "int"),
+        _metric("mean_fold_return", "Mean fold return", cmp["mean_fold_return"][a], "pct"),
+        _metric("stitched_return", "Stitched return", cmp["stitched_return"][a], "pct"),
+        _metric("stitched_sharpe", "Stitched Sharpe", cmp["stitched_sharpe"][a], "ratio"),
+        _metric("stitched_max_drawdown", "Max drawdown", cmp["stitched_max_drawdown"][a], "pct"),
+    ]
+    if reference is not None:
+        r = row_of(reference)
+        metrics += [
+            _metric("ref_stitched_return", "Reference return", cmp["stitched_return"][r], "pct"),
+            _metric("diff_mean", "Fold return vs ref.", cmp["diff_mean"][a], "pct"),
+            _metric("diff_pvalue", "Paired p-value", cmp["diff_pvalue"][a], "num"),
+            _metric("win_rate", "Folds beating ref.", cmp["win_rate"][a], "pct"),
+        ]
+    comparison: dict[str, list[Any]] = {"policy": [str(p) for p in cmp["policy"]]}
+    for key, values in cmp.items():
+        if key != "policy":
+            comparison[key] = [_opt(v) for v in values]
+    return {
+        "kind": "rl_walk_forward",
+        "title": title or "Walk-forward validation",
+        "subtitle": f"agent {agent}" + (f" vs reference {reference}" if reference else ""),
+        "generated_at": _stamp(),
+        "metrics": metrics,
+        "warnings": [SIMULATION_WARNING],
+        "policies": [str(p) for p in policies],
+        "reference": reference,
+        "config": _json_safe(result.config),
+        "folds": fold_cols,
+        "stitched": {
+            "t": t_ms,
+            "series": [
+                {"policy": str(name), "equity": _clean(curve)}
+                for name, curve in result.stitched.items()
+            ],
+        },
+        "comparison": comparison,
+    }
+
+
+_SELECTION_KEYS = (
+    "n_configs",
+    "best_score",
+    "score_std_across_configs",
+    "expected_max_null",
+    "sharpe",
+    "psr_zero",
+    "dsr",
+    "bootstrap_optimism",
+    "corrected_score",
+    "pvalue_bonferroni",
+)
+
+
+def tune_payload(result: TuneResult, *, title: str | None = None) -> dict[str, Any]:
+    """Dashboard payload (``kind = "rl_tune"``) of a :class:`~vietquant.rl.tune.TuneResult`.
+
+    Keys: ``method``, ``maximize``, ``trials`` (columns ``trial, config, bracket, rung, budget,
+    score, seconds`` plus ``params`` as JSON strings), ``best`` (``trial``, ``config``, ``budget``,
+    ``score``, ``params``, ``metrics``) and ``selection`` (every key of
+    :func:`~vietquant.rl.tune.selection_report`; absent diagnostics are ``None``).
+    """
+    import json
+
+    trials = result.trials
+    best = result.best
+    selection: dict[str, Any] = {k: _opt(result.selection.get(k)) for k in _SELECTION_KEYS}
+    basis = result.selection.get("sharpe_basis")
+    selection["sharpe_basis"] = None if basis is None else str(basis)
+    metrics = [
+        _metric("n_configs", "Configurations", result.n_configs, "int"),
+        _metric("n_evaluations", "Evaluations", result.n_evaluations, "int"),
+        _metric("total_budget", "Total budget", result.total_budget, "int"),
+        _metric("best_score", "Best score", best.score, "num"),
+        _metric("corrected_score", "Corrected score", selection["corrected_score"], "num"),
+        _metric("dsr", "Deflated Sharpe", selection["dsr"], "num"),
+        _metric("pvalue_bonferroni", "Bonferroni p", selection["pvalue_bonferroni"], "num"),
+    ]
+    return {
+        "kind": "rl_tune",
+        "title": title or f"Hyper-parameter search ({result.method})",
+        "generated_at": _stamp(),
+        "metrics": metrics,
+        "warnings": [SIMULATION_WARNING],
+        "method": result.method,
+        "maximize": bool(result.maximize),
+        "trials": {
+            "trial": [t.id for t in trials],
+            "config": [t.config for t in trials],
+            "bracket": [t.bracket for t in trials],
+            "rung": [t.rung for t in trials],
+            "budget": [t.budget for t in trials],
+            "score": _clean([t.score for t in trials]),
+            "seconds": [_opt(t.seconds) for t in trials],
+            "params": [json.dumps(_json_safe(t.params), sort_keys=True) for t in trials],
+        },
+        "best": {
+            "trial": best.id,
+            "config": best.config,
+            "budget": best.budget,
+            "score": float(best.score),
+            "params": _json_safe(best.params),
+            "metrics": {k: _opt(v) for k, v in best.metrics.items()},
+        },
+        "selection": selection,
+    }
+
+
+_OFFLINE_ESTIMATE_COLUMNS = ("estimate", "ci_low", "ci_high", "ess_fraction", "n_episodes")
+
+
+def offline_payload(study: OfflineStudy) -> dict[str, Any]:
+    """Dashboard payload (``kind = "rl_offline"``) of a ``rl.offline_study.OfflineStudy``.
+
+    Only ``study.summary`` and ``study.tables`` are read.  Keys: ``summary`` (JSON-safe copy of the
+    study summary), ``estimates`` (columns ``policy, method, estimate, ci_low, ci_high,
+    ess_fraction, n_episodes``; method ``online`` is the Monte-Carlo truth), ``dataset`` (columns
+    ``episode, return, steps``) and, when the study fitted agents, ``fit`` (``agent, iteration``
+    plus the diagnostics present).
+    """
+    summary = _json_safe(study.summary)
+    tables = study.tables
+    est = _columns_of(tables["estimates"])
+    estimates: dict[str, list[Any]] = {
+        "policy": [str(p) for p in est["policy"]],
+        "method": [str(m) for m in est["method"]],
+    }
+    for key in _OFFLINE_ESTIMATE_COLUMNS:
+        estimates[key] = [_opt(v) for v in est.get(key, [None] * len(est["policy"]))]
+    data = _columns_of(tables["dataset"])
+    dataset = {
+        "episode": [int(v) for v in data["episode"]],
+        "return": _clean(data["return"]),
+        "steps": [int(v) for v in data["steps"]],
+    }
+    payload: dict[str, Any] = {
+        "kind": "rl_offline",
+        "title": str(summary.get("title") or "Offline policy evaluation"),
+        "generated_at": _stamp(),
+        "warnings": [str(w) for w in summary.get("warnings", [])] + [SIMULATION_WARNING],
+        "summary": summary,
+        "estimates": estimates,
+        "dataset": dataset,
+    }
+    if "fit" in tables:
+        fit = _columns_of(tables["fit"])
+        if fit.get("agent"):
+            payload["fit"] = {
+                "agent": [str(v) for v in fit["agent"]],
+                "iteration": _clean(fit["iteration"]),
+                **{
+                    k: [_opt(v) for v in vals]
+                    for k, vals in fit.items()
+                    if k not in ("agent", "iteration")
+                },
+            }
+    info = summary.get("dataset") or {}
+    online = [
+        v
+        for p, m, v in zip(
+            estimates["policy"], estimates["method"], estimates["estimate"], strict=True
+        )
+        if m == "online" and p == summary.get("best_online")
+    ]
+    payload["metrics"] = [
+        _metric("episodes", "Logged episodes", info.get("episodes"), "int"),
+        _metric("transitions", "Transitions", info.get("transitions"), "int"),
+        _metric("behaviour_return", "Behaviour mean return", info.get("mean_return"), "num"),
+        _metric("best_online", "Best online value", online[0] if online else None, "num"),
+        _metric("policies", "Policies compared", len(summary.get("policies", [])), "int"),
     ]
     return payload

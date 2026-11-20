@@ -1,4 +1,5 @@
-"""``vietquant rl …``: list environments, run and evaluate RL experiments, check environments."""
+"""``vietquant rl …``: list environments and agents, run, evaluate, validate and tune RL
+experiments, train multi-agent markets and check environments."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import json
 import random
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,42 @@ def add_rl_parser(commands: argparse._SubParsersAction) -> None:
     check = actions.add_parser("check", help="check that an environment keeps the contract")
     check.add_argument("env_id")
     check.add_argument("--config", type=Path, help="environment config JSON (default: defaults)")
+
+    agents = actions.add_parser("agents", help="list the agents and whether each is installed")
+    agents.add_argument("--json", action="store_true", help="print the list as JSON")
+
+    walk = actions.add_parser(
+        "walk-forward", help="retrain and test an agent over successive time folds"
+    )
+    walk.add_argument("config", type=Path)
+    walk.add_argument("--json", action="store_true", help="print the result as JSON")
+    walk.add_argument("--export", type=Path, help="write the fold and comparison tables here")
+    walk.add_argument("--html", type=Path, help="write a self-contained walk-forward dashboard")
+
+    tune = actions.add_parser(
+        "tune", help="search agent hyperparameters with a selection-bias report"
+    )
+    tune.add_argument("config", type=Path)
+    tune.add_argument("--json", action="store_true", help="print the result as JSON")
+    tune.add_argument("--export", type=Path, help="write the trials table here")
+    tune.add_argument("--html", type=Path, help="write a self-contained tuning dashboard")
+
+    marl = actions.add_parser("marl", help="train learners together in the agent-based market")
+    marl.add_argument("config", type=Path)
+    marl.add_argument("--json", action="store_true", help="print the summary as JSON")
+    marl.add_argument("--export", type=Path, help="write every result table here")
+    marl.add_argument("--format", choices=("csv", "parquet"), default="csv")
+    marl.add_argument("--html", type=Path, help="write a self-contained multi-agent dashboard")
+
+    offline = actions.add_parser(
+        "offline",
+        help="fit offline agents on logged data and check them with off-policy evaluation",
+    )
+    offline.add_argument("config", type=Path)
+    offline.add_argument("--json", action="store_true", help="print the summary as JSON")
+    offline.add_argument("--export", type=Path, help="write every result table here")
+    offline.add_argument("--format", choices=("csv", "parquet"), default="csv")
+    offline.add_argument("--html", type=Path, help="write a self-contained offline-RL dashboard")
 
 
 def _fail(message: str) -> int:
@@ -227,4 +265,184 @@ def _sample(env: Any, rng: Any) -> Any:
     return space.sample(rng)
 
 
-_HANDLERS = {"envs": _envs, "run": _run, "evaluate": _evaluate, "check": _check}
+def _agents(args: argparse.Namespace) -> int:
+    from vietquant.rl.agents import AGENTS, EXTRA_AGENTS, SB3_AGENTS, TORCH_AGENTS, agent_names
+
+    installed = set(agent_names())
+    rows = [
+        {"name": n, "family": family, "installed": n in installed}
+        for family, names in (
+            ("core", sorted(AGENTS)),
+            ("extended", sorted(EXTRA_AGENTS)),
+            ("sb3", list(SB3_AGENTS)),
+            ("torch", list(TORCH_AGENTS)),
+        )
+        for n in names
+    ]
+    if args.json:
+        print(json.dumps(rows, allow_nan=False, sort_keys=True))
+        return 0
+    for row in rows:
+        note = "" if row["installed"] else "  (needs the [drl] extra)"
+        print(f"{row['name']:<28} {row['family']}{note}")
+    return 0
+
+
+def _walk_forward(args: argparse.Namespace) -> int:
+    from vietquant.cli.lab import _read_config
+    from vietquant.rl.validation import run_walk_forward
+
+    config = _read_config(args.config)
+    if not isinstance(config, dict):
+        raise ValueError("config must be a JSON object")
+    result = run_walk_forward(config, base_dir=args.config.parent)
+    tables = {"folds": result.table(), "comparison": result.comparison}
+    files = _export(tables, args.export, "csv") if args.export else {}
+    if args.html is not None:
+        from vietquant.viz import write_dashboard
+        from vietquant.viz.builders import walk_forward_payload
+
+        write_dashboard(walk_forward_payload(result, title=config.get("title")), args.html)
+    if args.json:
+        print(json.dumps(result.to_dict(), allow_nan=False, sort_keys=True, default=str))
+        return 0
+    comp = result.comparison
+    agent = config["agent"]["name"]
+    print(f"walk-forward: {config['env']['id']}, agent {agent}, {comp['folds'][0]} folds")
+    for i, name in enumerate(comp["policy"]):
+        print(
+            f"  {name:<22} mean fold return {comp['mean_fold_return'][i]:+.4f}  "
+            f"stitched {comp['stitched_return'][i]:+.4f}"
+        )
+    if files:
+        print(f"exported {len(files)} tables")
+    return 0
+
+
+def _tune(args: argparse.Namespace) -> int:
+    from vietquant.cli.lab import _read_config
+    from vietquant.rl.tune import run_tune
+
+    config = _read_config(args.config)
+    if not isinstance(config, dict):
+        raise ValueError("config must be a JSON object")
+    result = run_tune(config)
+    method = result.method
+    files = _export({"trials": result.table()}, args.export, "csv") if args.export else {}
+    if args.html is not None:
+        from vietquant.viz import write_dashboard
+        from vietquant.viz.builders import tune_payload
+
+        write_dashboard(tune_payload(result, title=config.get("title")), args.html)
+    report = {
+        "method": result.method,
+        "best_params": result.best_params,
+        "best_score": result.best.score,
+        "n_configs": result.n_configs,
+        "n_evaluations": result.n_evaluations,
+        "total_budget": result.total_budget,
+        "selection": result.selection,
+    }
+    if args.json:
+        print(json.dumps(report, allow_nan=False, sort_keys=True, default=str))
+        return 0
+    print(
+        f"{method}: {result.n_configs} configs, {result.n_evaluations} evaluations, "
+        f"total budget {result.total_budget} episodes"
+    )
+    print(f"best score {result.best.score:.4g} with {json.dumps(result.best_params)}")
+    for key, value in result.selection.items():
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            print(f"  {key}: {value:.4g}")
+        elif isinstance(value, str):
+            print(f"  {key}: {value}")
+    if files:
+        print(f"exported {len(files)} tables")
+    return 0
+
+
+def _marl(args: argparse.Namespace) -> int:
+    from vietquant.cli.lab import _read_config
+    from vietquant.rl.marl import train_marl
+
+    config = _read_config(args.config)
+    if not isinstance(config, dict):
+        raise ValueError("config must be a JSON object")
+    result = train_marl(config)
+    files = _export(result.tables, args.export, args.format) if args.export else {}
+    if args.html is not None:
+        from vietquant.viz import write_dashboard
+
+        write_dashboard(result.payload(), args.html)
+    if args.json:
+        print(json.dumps(result.summary, allow_nan=False, sort_keys=True, default=str))
+        return 0
+    print(f"marl ({result.method}):")
+    for key, value in result.summary.items():
+        shown = f"{value:.4g}" if isinstance(value, float) else json.dumps(value, default=str)
+        print(f"  {key}: {shown}")
+    if files:
+        print(f"exported {len(files)} tables")
+    return 0
+
+
+def _offline(args: argparse.Namespace) -> int:
+    from vietquant.cli.lab import _read_config
+    from vietquant.rl.offline_study import run_offline_study
+
+    config = _read_config(args.config)
+    if not isinstance(config, dict):
+        raise ValueError("config must be a JSON object")
+    study = run_offline_study(config, base_dir=args.config.parent)
+    files = _export(study.tables, args.export, args.format) if args.export else {}
+    if args.html is not None:
+        from vietquant.viz import write_dashboard
+
+        write_dashboard(study.payload(), args.html)
+    if args.json:
+        print(json.dumps(study.summary, allow_nan=False, sort_keys=True, default=str))
+        return 0
+    summary, est = study.summary, study.tables["estimates"]
+    data = summary["dataset"]
+    print(
+        f"{summary['title']}: {summary['env_id']}, {data['episodes']} logged episodes "
+        f"({data['transitions']} transitions), behaviour mean return {data['mean_return']:.4g}"
+    )
+    for i, policy in enumerate(est["policy"]):
+        low, high = est["ci_low"][i], est["ci_high"][i]
+        ci = "" if low is None or high is None else f"  CI [{low:.4g}, {high:.4g}]"
+        print(f"  {policy:<20} {est['method'][i]:<10} {est['estimate'][i]:>10.4g}{ci}")
+    for warning in summary["warnings"]:
+        print(f"warning: {warning}")
+    if files:
+        print(f"exported {len(files)} tables")
+    return 0
+
+
+def _config_errors(handler: Callable[[argparse.Namespace], int]) -> Callable[..., int]:
+    """Show the validation message of a config-driven command instead of a generic error."""
+
+    def wrapped(args: argparse.Namespace) -> int:
+        from vietquant.lab import LabConfigError
+
+        try:
+            return handler(args)
+        except (ValueError, TypeError) as exc:
+            if isinstance(exc, LabConfigError):
+                raise
+            raise LabConfigError(str(exc)) from None
+
+    return wrapped
+
+
+_HANDLERS = {
+    "envs": _envs,
+    "run": _run,
+    "evaluate": _evaluate,
+    "check": _check,
+    "agents": _agents,
+    "walk-forward": _config_errors(_walk_forward),
+    "tune": _config_errors(_tune),
+    "marl": _config_errors(_marl),
+    "offline": _config_errors(_offline),
+}

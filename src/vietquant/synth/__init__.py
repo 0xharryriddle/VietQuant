@@ -1,0 +1,68 @@
+"""Synthetic market generators, calibration and stress scenarios (stdlib only).
+
+* :mod:`~vietquant.synth.models` – GBM, Heston, Merton, OU, GARCH, regime switching,
+  cointegrated pairs.
+* :mod:`~vietquant.synth.bootstrap` – circular / moving / stationary block bootstrap.
+* :mod:`~vietquant.synth.calibrate` – fit GBM, OU, GARCH(1,1), Merton to a series.
+* :mod:`~vietquant.synth.scenarios` – domain-randomisation specs, stress presets and
+  OHLCV :class:`~vietquant.data.bars.MarketData` construction.
+"""
+
+from vietquant.synth.bootstrap import block_bootstrap, stationary_bootstrap
+from vietquant.synth.calibrate import (
+    GARCHParams,
+    GBMParams,
+    MertonParams,
+    OUParams,
+    fit_garch,
+    fit_gbm,
+    fit_merton,
+    fit_ou,
+)
+from vietquant.synth.models import (
+    cointegrated_pair,
+    garch_returns,
+    gbm_paths,
+    heston_paths,
+    merton_paths,
+    ou_paths,
+    regime_switching_returns,
+    stationary_distribution,
+)
+from vietquant.synth.scenarios import (
+    PRESETS,
+    Scenario,
+    preset,
+    returns_to_prices,
+    sample_scenario,
+    to_market_data,
+    validate_spec,
+)
+
+__all__ = [
+    "PRESETS",
+    "GARCHParams",
+    "GBMParams",
+    "MertonParams",
+    "OUParams",
+    "Scenario",
+    "block_bootstrap",
+    "cointegrated_pair",
+    "fit_garch",
+    "fit_gbm",
+    "fit_merton",
+    "fit_ou",
+    "garch_returns",
+    "gbm_paths",
+    "heston_paths",
+    "merton_paths",
+    "ou_paths",
+    "preset",
+    "regime_switching_returns",
+    "returns_to_prices",
+    "sample_scenario",
+    "stationary_bootstrap",
+    "stationary_distribution",
+    "to_market_data",
+    "validate_spec",
+]

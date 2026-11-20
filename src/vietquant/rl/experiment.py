@@ -48,6 +48,7 @@ Everything is simulated: results say nothing about tradable performance.
 
 from __future__ import annotations
 
+import importlib
 import math
 import statistics
 from collections import Counter
@@ -60,7 +61,15 @@ from typing import Any
 from vietquant import lab
 from vietquant.lab import LabConfigError, _int, _number, _object, _text, _timestamp
 from vietquant.rl import book_policies, policies
-from vietquant.rl.agents import AGENTS, SB3_AGENTS, Agent, agent_names, make_agent
+from vietquant.rl.agents import (
+    AGENTS,
+    EXTRA_AGENTS,
+    SB3_AGENTS,
+    TORCH_AGENTS,
+    Agent,
+    agent_names,
+    make_agent,
+)
 from vietquant.rl.core import Env, Wrapper
 from vietquant.rl.evaluate import evaluate_policy, learning_curve, rollout
 from vietquant.rl.execution import ExecutionEnv
@@ -136,6 +145,109 @@ _STATE_LABEL: dict[type[Env], str] = {
     MarketMakingEnv: "inventory",
 }
 
+
+@dataclass(frozen=True, slots=True)
+class _EnvMeta:
+    """Experiment metadata of an environment whose module exposes ``baseline_policies(env)``."""
+
+    baselines: tuple[str, ...]
+    defaults: tuple[str, ...]
+    info_keys: tuple[str, ...]
+    state_key: str
+    state_label: str
+
+
+#: "module:Class" -> metadata; baselines come from the module's ``baseline_policies(env)`` and
+#: read the unwrapped observation (see ``_RawObservation``).
+_GENERIC: dict[str, _EnvMeta] = {
+    "vietquant.rl.hedging:HedgingEnv": _EnvMeta(
+        ("bs_delta", "whalley_wilmott", "leland", "delta_vega", "no_hedge", "random"),
+        ("bs_delta", "whalley_wilmott", "leland", "no_hedge"),
+        ("cumulative_pnl", "cumulative_cost", "turnover", "terminal_pnl"),
+        "hedge",
+        "hedge ratio",
+    ),  # fmt: skip
+    "vietquant.rl.optimal_stopping:AmericanOptionEnv": _EnvMeta(
+        ("lsm", "binomial_boundary", "exercise_immediately", "never", "random"),
+        ("lsm", "binomial_boundary", "exercise_immediately", "never"),
+        ("discounted_payoff", "step"),
+        "spot",
+        "spot",
+    ),  # fmt: skip
+    "vietquant.rl.liquidation:LiquidationEnv": _EnvMeta(
+        ("ac", "twap", "immediate", "random"),
+        ("ac", "twap", "immediate", "random"),
+        ("shortfall_bps", "risk_cost", "remaining_frac"),
+        "remaining_frac",
+        "remaining fraction",
+    ),  # fmt: skip
+    "vietquant.rl.routing:OrderRoutingEnv": _EnvMeta(
+        ("greedy", "round_robin", "cheapest_fee", "oracle", "uniform", "random"),
+        ("greedy", "round_robin", "cheapest_fee", "oracle", "random"),
+        ("regret", "total_cost_bps", "missed"),
+        "regret",
+        "cumulative regret",
+    ),  # fmt: skip
+    "vietquant.rl.runtime_env:RuntimeTradingEnv": _EnvMeta(
+        ("long", "flat", "momentum", "reversal", "random"),
+        ("long", "flat", "momentum", "random"),
+        ("equity", "fees_total", "rejects"),
+        "position",
+        "position",
+    ),  # fmt: skip
+    "vietquant.rl.wealth:WealthEnv": _EnvMeta(
+        ("merton", "constant_mix", "sixty_forty", "all_cash", "all_risky", "browne_goal", "random"),
+        ("merton", "sixty_forty", "all_cash", "all_risky"),
+        ("wealth", "fraction", "consumption"),
+        "fraction",
+        "risky fraction",
+    ),  # fmt: skip
+    "vietquant.rl.pairs:PairsTradingEnv": _EnvMeta(
+        ("bollinger", "bertram", "flat", "random"),
+        ("bollinger", "bertram", "flat", "random"),
+        ("equity", "cost", "turnover"),
+        "position",
+        "spread position",
+    ),  # fmt: skip
+    "vietquant.rl.vn_trading:VNTradingEnv": _EnvMeta(
+        ("buy_and_hold", "cash", "sma_trend", "equal_weight_monthly", "random"),
+        ("buy_and_hold", "cash", "sma_trend", "random"),
+        ("net_liquidation_equity", "commission", "tax", "rejected_unsettled"),
+        "position_value",
+        "position value",
+    ),  # fmt: skip
+    "vietquant.rl.bandits:StrategySelectionEnv": _EnvMeta(
+        ("trailing_best", "oracle_fixed", "fixed:buy_hold", "fixed:cash", "random"),
+        ("trailing_best", "oracle_fixed", "fixed:buy_hold", "random"),
+        ("cum_return", "cum_regret_fixed", "cum_regret_dynamic"),
+        "cum_regret_dynamic",
+        "cumulative regret",
+    ),
+}
+
+
+def _meta(cls: type[Env]) -> _EnvMeta | None:
+    return _GENERIC.get(f"{cls.__module__}:{cls.__name__}")
+
+
+class _RawObservation(Wrapper):
+    """Innermost wrapper keeping the unwrapped observation for module baselines."""
+
+    last: Any = None
+
+    def reset(
+        self, seed: int | None = None, options: Mapping[str, Any] | None = None
+    ) -> tuple[Any, dict[str, Any]]:
+        observation, info = self.env.reset(seed=seed, options=options)
+        self.last = observation
+        return observation, info
+
+    def step(self, action: Any) -> Any:
+        result = self.env.step(action)
+        self.last = result[0]
+        return result
+
+
 # Mirrors examples/lab/rl_trading.json (a test keeps them equal); served to the app.
 DEMO_RL_EXPERIMENT: dict[str, Any] = {
     "title": "RL trading · linear Q-learning on synthetic bars",
@@ -189,12 +301,19 @@ class RLExperiment:
 def available_baselines(env_id: str) -> tuple[str, ...]:
     """Baseline policy names the experiment accepts for ``env_id`` (always ends with random)."""
     cls = env_class(env_id)
+    meta = _meta(cls)
+    if meta is not None:
+        return meta.baselines
     return _BASELINES.get(cls, ("random",))
 
 
 def default_baselines(env_id: str) -> list[str]:
     """The baselines used when ``evaluate.baselines`` is omitted."""
-    return list(_DEFAULT_BASELINES.get(env_class(env_id), ["random"]))
+    cls = env_class(env_id)
+    meta = _meta(cls)
+    if meta is not None:
+        return list(meta.defaults)
+    return list(_DEFAULT_BASELINES.get(cls, ["random"]))
 
 
 def _plain_dict(value: object, name: str) -> dict[str, Any]:
@@ -302,7 +421,13 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
         "env_config": env_config,
         "env_config_raw": _plain_dict(env_spec.get("config", {}), "env.config"),
     }
-    uses_split = issubclass(cls, BarEnv)
+    # bar environments always replay fixed bars; other environments with a ``split`` method
+    # (pairs, VN, strategy selection) say so through ``uses_fixed_data``: train and test then
+    # need disjoint time windows, while freshly drawn paths are separated by episode seeds
+    uses_split = issubclass(cls, BarEnv) or (
+        hasattr(cls, "split")
+        and bool(_guard("env.config", lambda: cls.from_config(env_config)).uses_fixed_data)
+    )
     if uses_split:
         sp = (
             _object(spec.get("split"), "split", required={"train_end"}, optional={"test_start"})
@@ -326,20 +451,21 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
         out["split"] = {"train_end": train_end, "test_start": test_start}
     elif "split" in spec:
         raise LabConfigError(
-            f"split applies to bar environments only; {env_id} separates train and test by "
-            "disjoint episode seeds"
+            f"split applies to environments replaying fixed bars only; {env_id} separates "
+            "train and test by disjoint episode seeds"
         )
     else:
         out["split"] = None
     out["wrappers"] = _wrapper_entries(spec.get("wrappers", []))
 
     agent = _object(spec["agent"], "agent", required={"name"}, optional={"params"})
-    if agent["name"] in SB3_AGENTS and agent["name"] not in agent_names():
+    deep = (*SB3_AGENTS, *TORCH_AGENTS)
+    if agent["name"] in deep and agent["name"] not in agent_names():
         raise LabConfigError(
             f"agent.name {agent['name']!r} needs the optional [drl] extra: "
             "pip install 'vietquant[drl]'"
         )
-    if agent["name"] not in AGENTS and agent["name"] not in SB3_AGENTS:
+    if agent["name"] not in {*AGENTS, *EXTRA_AGENTS, *deep}:
         raise LabConfigError(f"agent.name must be one of {agent_names()}")
     params = _plain_dict(agent.get("params", {}), "agent.params")
     out["agent"] = {"name": agent["name"], "params": {"seed": seed, **params}}
@@ -431,11 +557,13 @@ def _build_chains(cfg: Mapping[str, Any]) -> _Chains:
             _guard("split.test_start", lambda: base.split(start=start)),
         ]
         for env in (raw[0], raw[2]):
-            if env.random_start is not True or env.episode_length is None:
+            if getattr(env, "random_start", True) is not True or env.episode_length is None:
                 raise LabConfigError(
                     "env.config needs episode_length and random_start=true so that training "
                     "and test episodes differ"
                 )
+    if _meta(cls) is not None:
+        raw = [_RawObservation(e) for e in raw]
     train_env, valid_env, test_env = (
         _guard("wrappers", lambda e=e: _wrap(e, wrappers)) for e in raw
     )
@@ -485,6 +613,31 @@ def _to_grid(policy: Callable[..., Any], grid: tuple[tuple[float, ...], ...]) ->
     return mapped
 
 
+def _raw_recorder(env: Env) -> _RawObservation | None:
+    node: Env = env
+    while isinstance(node, Wrapper):
+        if isinstance(node, _RawObservation):
+            return node
+        node = node.env
+    return None
+
+
+def _module_baseline(env: Env, name: str) -> Callable[..., Any]:
+    """``name`` from the env module's ``baseline_policies``, fed the unwrapped observation."""
+    raw = env.unwrapped
+    available = importlib.import_module(type(raw).__module__).baseline_policies(raw)
+    if name not in available:
+        raise ValueError(f"baseline {name!r} is not available for this configuration")
+    base, recorder = available[name], _raw_recorder(env)
+    if recorder is None:
+        return base
+
+    def policy(observation: Sequence[float], info: Mapping[str, Any] | None = None) -> Any:
+        return base(recorder.last, info)
+
+    return policy
+
+
 def _baseline_policy(env: Env, entry: Mapping[str, Any], seed: int) -> Callable[..., Any]:
     name, params = entry["name"], entry["params"]
     raw = env.unwrapped
@@ -493,6 +646,8 @@ def _baseline_policy(env: Env, entry: Mapping[str, Any], seed: int) -> Callable[
     def build() -> Callable[..., Any]:
         if name == "random":
             return policies.random_policy(env, seed)
+        if _meta(type(raw)) is not None:
+            return _module_baseline(env, name)
         if name == "buy_and_hold":
             return policies.buy_and_hold(raw)  # type: ignore[arg-type]
         if name == "flat":
@@ -690,7 +845,8 @@ def _evaluate(
     ev, seed = cfg["evaluate"], cfg["seed"] + _TEST_OFFSET
     cls = cfg["env_cls"]
     env = chains.test
-    info_keys = list(_INFO_KEYS.get(cls, ()))
+    meta = _meta(cls)
+    info_keys = list(meta.info_keys if meta is not None else _INFO_KEYS.get(cls, ()))
     if cls is PortfolioEnv and cfg["env_config_raw"].get("benchmark"):
         info_keys.append("benchmark_equity")
     labels = [e["label"] for e in ev["baselines"]]
@@ -868,7 +1024,16 @@ def _action_table(actions: Mapping[str, Sequence[Any]], env: Env) -> Table:
 # --------------------------------------------------------------------------- payload
 
 
+def _state_label(cls: type[Env]) -> str:
+    meta = _meta(cls)
+    return meta.state_label if meta is not None else _STATE_LABEL.get(cls, "state")
+
+
 def _state_series(cls: type[Env], table: Table) -> list[float | None] | None:
+    meta = _meta(cls)
+    if meta is not None:
+        column = f"info_{meta.state_key}"
+        return [_fin(v) for v in table[column]] if column in table else None
     if cls is TradingEnv:
         return [_fin(v) for v in table["info_position"]]
     if cls is ExecutionEnv:
@@ -922,7 +1087,7 @@ def _build_payload(
             "reward": _reward_text(cfg),
             "split": summary["env"]["split"],
             "wrappers": summary["wrappers"],
-            "state_label": _STATE_LABEL.get(cls, "state"),
+            "state_label": _state_label(cls),
         },
         "agent": {
             "name": cfg["agent"]["name"],
@@ -970,7 +1135,7 @@ def _build_payload(
         series.append(entry)
     payload["rollout"] = {
         "seed": test["seed"],
-        "state_label": _STATE_LABEL.get(cls, "state"),
+        "state_label": _state_label(cls),
         "action_names": list(env.action_names) if isinstance(env.action_space, Discrete) else None,
         "series": series,
     }
@@ -1016,13 +1181,13 @@ def _check_agent_spaces(chains: _Chains, agent: Agent) -> None:
 def _split_summary(split: Mapping[str, Any], chains: _Chains) -> dict[str, Any]:
     """The configured split plus the first and last decision bars each side actually uses."""
     train, test = chains.train.unwrapped, chains.test.unwrapped
-    assert isinstance(train, BarEnv) and isinstance(test, BarEnv)
-    return {
+    out: dict[str, Any] = {
         "train_end": _iso(split["train_end"]),
         "test_start": _iso(split["test_start"]),
-        "train_last_bar": train.timeline[-1],
-        "test_first_bar": test.timeline[0],
     }
+    if isinstance(train, BarEnv) and isinstance(test, BarEnv):
+        out.update(train_last_bar=train.timeline[-1], test_first_bar=test.timeline[0])
+    return out
 
 
 def _finish(

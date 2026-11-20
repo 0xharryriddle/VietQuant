@@ -1,0 +1,41 @@
+{
+  "title": "Walk-forward \u00b7 linear Q retrained on rolling windows of synthetic bars",
+  "env": {
+    "id": "vietquant/Trading-v0",
+    "config": {
+      "symbol": "SYN",
+      "features": [
+        "returns:1",
+        "returns:5",
+        "rsi:14"
+      ],
+      "episode_length": 60,
+      "random_start": true
+    }
+  },
+  "data": {
+    "synthetic": {
+      "symbols": [
+        "SYN"
+      ],
+      "periods": 1500,
+      "seed": 5
+    }
+  },
+  "symbols": [
+    "SYN"
+  ],
+  "agent": {
+    "name": "linear_q",
+    "params": {
+      "alpha": 0.05
+    }
+  },
+  "walk_forward": {
+    "train_bars": 400,
+    "test_bars": 150,
+    "embargo": 2,
+    "episodes": 60,
+    "n_boot": 2000
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "method": "independent",
+  "market": {
+    "horizon_s": 60
+  },
+  "agents": {
+    "maker_a": {
+      "role": "market_maker",
+      "agent": "q_learning"
+    },
+    "maker_b": {
+      "role": "market_maker",
+      "agent": "q_learning"
+    },
+    "trader": {
+      "role": "trader",
+      "agent": "baseline:imbalance"
+    }
+  },
+  "iterations": 4,
+  "episodes": 30,
+  "eval_episodes": 6,
+  "seed": 1
+}

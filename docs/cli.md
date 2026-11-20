@@ -22,10 +22,15 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant lab mm-eval [--episodes N] [--seed N] [--episode-s S]` | Score baseline market-making policies. |
 | `vietquant regime study CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Run the full regime workflow from one config ([guide](regimes.md)); write a dashboard, print the summary, or export every table. |
 | `vietquant regime classify FILE --symbol S [--spec JSON] [--out F]` | Classify the regimes of one symbol in a CSV or Parquet bars file and write the labels as CSV. |
-| `vietquant rl envs [--json]` | List the RL environments with their observation and action spaces ([guide](rl.md)). |
+| `vietquant rl envs [--json]` | List the 14 RL environments with their observation and action spaces ([guide](rl.md)). |
 | `vietquant rl check ENV_ID [--config F]` | Assert the environment contract and report steps per second. |
-| `vietquant rl run CONFIG [--html F] [--json] [--export DIR --format csv\|parquet] [--save-agent F]` | Train an agent and evaluate it out of sample against baselines. |
+| `vietquant rl agents [--json]` | List every agent (core, extended, `sb3:*`, `torch:*`) and whether it is installed. |
+| `vietquant rl run CONFIG [--html F] [--json] [--export DIR --format csv\|parquet] [--save-agent F]` | Train an agent and evaluate it out of sample against baselines. Bar environments and environments that replay fixed data need `split.train_end` ([guide](rl.md#experiments-from-one-config)). |
 | `vietquant rl evaluate CONFIG --agent F [--json]` | Evaluate a saved agent without training. |
+| `vietquant rl walk-forward CONFIG [--html F] [--json] [--export DIR]` | Retrain and test an agent over successive time folds; paired comparison with baselines and a stitched out-of-sample curve ([tutorial 15](tutorials/15-validating-rl-strategies.md)). |
+| `vietquant rl tune CONFIG [--html F] [--json] [--export DIR]` | Grid, random, successive-halving or Hyperband search with a selection-bias report. |
+| `vietquant rl offline CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Offline RL study: log or load data, fit offline agents, estimate their value off-policy and online ([tutorial 14](tutorials/14-offline-rl-and-ope.md)). |
+| `vietquant rl marl CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Train learners together in the agent-based market: independent, fictitious play, league or centralised critic ([tutorial 16](tutorials/16-multi-agent-markets.md)). |
 | `vietquant lake info\|ingest\|query\|compact\|export` | Local Parquet data lake ([guide](lake.md), [reference](#vietquant-lake)). |
 | `vietquant exp ls\|show\|compare\|reproduce\|rm` | Experiment registry ([guide](experiments.md), [reference](#vietquant-exp)). |
 | `vietquant bench [--quick]` | Benchmark the engines ([guide](performance.md), [reference](#vietquant-bench)). |

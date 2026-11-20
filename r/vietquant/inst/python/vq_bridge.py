@@ -367,6 +367,83 @@ def rl_compare(
     return compare_policies(env, chosen, episodes=episodes, seed=seed)
 
 
+def rl_agents() -> dict[str, dict[str, Any]]:
+    """One row per known agent (name, family, installed) for ``vq_rl_agents``."""
+    from vietquant.rl import agents
+
+    installed = set(agents.agent_names())
+    families = {name: "core" for name in agents.AGENTS}
+    families.update({name: "extra" for name in agents.EXTRA_AGENTS})
+    families.update({name: "sb3" for name in agents.SB3_AGENTS})
+    families.update({name: "torch" for name in agents.TORCH_AGENTS})
+    rows = [
+        {"name": name, "family": families[name], "installed": name in installed}
+        for name in sorted(families)
+    ]
+    return records(rows)
+
+
+def _config_errors(run: Any, config_json: str, *args: Any) -> Any:
+    """Run ``run(config, *args)``; a plain ``ValueError`` becomes a ``LabConfigError``."""
+    from vietquant.lab import LabConfigError
+
+    try:
+        return run(json.loads(config_json), *args)
+    except LabConfigError:
+        raise
+    except ValueError as exc:
+        raise LabConfigError(str(exc)) from exc
+
+
+def rl_walk_forward(config_json: str, base_dir: str | None) -> dict[str, Any]:
+    from pathlib import Path
+
+    from vietquant.rl.validation import run_walk_forward
+
+    base = None if base_dir is None else Path(base_dir)
+    res = _config_errors(run_walk_forward, config_json, base)
+    return {
+        "folds": records(res.folds),
+        "comparison": table_columns(res.comparison),
+        "stitched": {name: list(values) for name, values in res.stitched.items()},
+        "stitched_ts": list(res.stitched_ts),
+    }
+
+
+def rl_tune(config_json: str) -> dict[str, Any]:
+    from vietquant.rl.tune import run_tune
+
+    res = _config_errors(run_tune, config_json)
+    best = res.best
+    return {
+        "method": res.method,
+        "maximize": res.maximize,
+        "n_evaluations": res.n_evaluations,
+        "n_configs": res.n_configs,
+        "total_budget": res.total_budget,
+        "trials": table_columns(res.table()),
+        "best": {
+            "trial": best.id,
+            "config": best.config,
+            "budget": best.budget,
+            "score": best.score,
+            "params": dict(best.params),
+        },
+        "selection": dict(res.selection),
+    }
+
+
+def rl_marl(config_json: str) -> dict[str, Any]:
+    from vietquant.rl.marl import train_marl
+
+    res = _config_errors(train_marl, config_json)
+    return {
+        "method": res.method,
+        "summary": dict(res.summary),
+        "tables": {name: table_columns(t) for name, t in res.tables.items()},
+    }
+
+
 def _table(
     names: list[str], rows: list[list[Any]], kinds: dict[str, str] | None = None
 ) -> dict[str, dict[str, Any]]:

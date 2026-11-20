@@ -32,6 +32,7 @@ set, so tabular states and features do not drift while learning.
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import itertools
 import math
@@ -371,10 +372,8 @@ class Agent:
             raise ValueError("malformed agent data") from exc
         if version != _FORMAT_VERSION:
             raise ValueError(f"unsupported agent data version {version!r}")
-        if kind not in AGENTS and kind not in SB3_AGENTS:
-            raise ValueError(
-                f"unknown agent type {kind!r}; choose from {sorted([*AGENTS, *SB3_AGENTS])}"
-            )
+        if kind not in _known():
+            raise ValueError(f"unknown agent type {kind!r}; choose from {_known()}")
         target = agent_class(kind)
         if cls is not Agent and cls is not target:
             raise ValueError(f"data holds a {kind!r} agent, not {cls.name!r}")
@@ -1063,40 +1062,121 @@ AGENTS: dict[str, type[Agent]] = {
     "cem": CEMAgent,
 }
 
+#: Pure-Python agents defined in sibling modules (which import this one), resolved on first use.
+EXTRA_AGENTS: dict[str, str] = {
+    # policy gradient with a learned baseline/critic
+    "a2c": "vietquant.rl.policy_gradient:A2CAgent",
+    "ppo": "vietquant.rl.policy_gradient:PPOAgent",
+    # risk-sensitive
+    "cvar_pg": "vietquant.rl.risk_agents:CVaRPolicyGradientAgent",
+    "mean_variance_pg": "vietquant.rl.risk_agents:MeanVariancePolicyGradientAgent",
+    "exp_utility_q": "vietquant.rl.risk_agents:ExponentialUtilityQAgent",
+    # model-based
+    "dyna_q": "vietquant.rl.model_based:DynaQAgent",
+    "lg_mpc": "vietquant.rl.model_based:LinearGaussianMPCAgent",
+    # bandits (contextual and non-stationary)
+    "bandit_epsilon_greedy": "vietquant.rl.bandits:EpsilonGreedyBandit",
+    "bandit_ucb1": "vietquant.rl.bandits:UCB1Bandit",
+    "bandit_discounted_ucb": "vietquant.rl.bandits:DiscountedUCBBandit",
+    "bandit_sliding_window_ucb": "vietquant.rl.bandits:SlidingWindowUCBBandit",
+    "bandit_exp3": "vietquant.rl.bandits:Exp3Bandit",
+    "bandit_linucb": "vietquant.rl.bandits:LinUCBBandit",
+    "bandit_linear_thompson": "vietquant.rl.bandits:LinearThompsonBandit",
+    # offline RL from logged transitions
+    "fitted_q": "vietquant.rl.offline:FittedQAgent",
+    "cql": "vietquant.rl.offline:CQLAgent",
+    "behaviour_cloning": "vietquant.rl.offline:BehaviourCloningAgent",
+}
 
-#: Deep-RL agents (``vietquant.rl.sb3``, ``[drl]`` extra).  They are resolved lazily and kept
-#: out of ``AGENTS`` so that listing and importing this module never loads torch.
+#: Deep-RL agents (``vietquant.rl.sb3`` / ``sb3_extra``, ``[drl]`` extra).  They are resolved
+#: lazily and kept out of ``AGENTS`` so that listing and importing this module never loads torch.
 SB3_AGENTS = (
     "sb3:a2c",
+    "sb3:ars",
     "sb3:dqn",
     "sb3:maskable_ppo",
     "sb3:ppo",
+    "sb3:qrdqn",
+    "sb3:recurrent_ppo",
     "sb3:sac",
     "sb3:td3",
+    "sb3:tqc",
+    "sb3:trpo",
 )
+_SB3_CONTRIB = frozenset({"sb3:ars", "sb3:qrdqn", "sb3:recurrent_ppo", "sb3:tqc", "sb3:trpo"})
+
+#: PyTorch agents written here (``[drl]`` extra): the DQN family and deep offline RL.
+TORCH_AGENTS: dict[str, str] = {
+    **{
+        f"torch:{n}": "vietquant.rl.torch_agents"
+        for n in (
+            "dqn", "double_dqn", "dueling_dqn", "nstep_dqn", "per_dqn", "c51", "qrdqn",
+            "rainbow_lite",
+        )
+    },
+    **{f"torch:{n}": "vietquant.rl.offline_torch" for n in ("fqi", "cql", "bc", "bcq", "iql")},
+}  # fmt: skip
+
+_DRL_HINT = "pip install 'vietquant[drl]'"
+
+
+def _known() -> list[str]:
+    return sorted([*AGENTS, *EXTRA_AGENTS, *SB3_AGENTS, *TORCH_AGENTS])
+
+
+def _sb3_available(name: str) -> bool:
+    from vietquant.rl import sb3
+
+    algo = name.removeprefix("sb3:")
+    if name in _SB3_CONTRIB:
+        from vietquant.rl import sb3_extra
+
+        return sb3.available() and sb3_extra.available(algo)
+    return sb3.available(algo)
+
+
+def _torch_available(name: str) -> bool:
+    return bool(importlib.import_module(TORCH_AGENTS[name]).available())
 
 
 def agent_names() -> list[str]:
-    """Every agent name usable now: ``AGENTS`` plus the ``sb3:*`` ones when the extra is there."""
-    from vietquant.rl import sb3
-
-    return sorted(AGENTS) + [n for n in SB3_AGENTS if sb3.available(n.removeprefix("sb3:"))]
+    """Every agent name usable now: the pure-Python agents, plus the ``sb3:*`` and ``torch:*``
+    ones whose optional packages are installed."""
+    names = [*AGENTS, *EXTRA_AGENTS]
+    names += [n for n in SB3_AGENTS if _sb3_available(n)]
+    names += [n for n in TORCH_AGENTS if _torch_available(n)]
+    return sorted(names)
 
 
 def agent_class(name: str) -> type[Agent]:
     """The agent class for ``name``; ``ValueError`` if unknown or its optional extra is missing."""
     if name in AGENTS:
         return AGENTS[name]
+    if name in EXTRA_AGENTS:
+        module, _, attr = EXTRA_AGENTS[name].partition(":")
+        cls = getattr(importlib.import_module(module), attr)
+        assert isinstance(cls, type) and issubclass(cls, Agent)
+        return cls
     if name in SB3_AGENTS:
+        if not _sb3_available(name):
+            packages = "stable-baselines3, sb3-contrib, torch"
+            raise ValueError(
+                f"agent {name!r} needs the optional [drl] extra ({packages}): {_DRL_HINT}"
+            )
         from vietquant.rl import sb3
 
-        if not sb3.available(name.removeprefix("sb3:")):
-            raise ValueError(
-                f"agent {name!r} needs the optional [drl] extra (stable-baselines3, torch): "
-                "pip install 'vietquant[drl]'"
-            )
+        if name in _SB3_CONTRIB:
+            from vietquant.rl import sb3_extra
+
+            sb3_extra.register()
         return sb3.AGENT_CLASSES[name]
-    raise ValueError(f"unknown agent {name!r}; choose from {sorted([*AGENTS, *SB3_AGENTS])}")
+    if name in TORCH_AGENTS:
+        if not _torch_available(name):
+            raise ValueError(f"agent {name!r} needs the optional [drl] extra (torch): {_DRL_HINT}")
+        cls = importlib.import_module(TORCH_AGENTS[name]).AGENT_CLASSES[name]
+        assert isinstance(cls, type) and issubclass(cls, Agent)
+        return cls
+    raise ValueError(f"unknown agent {name!r}; choose from {_known()}")
 
 
 def make_agent(name: str, env: Env, **params: Any) -> Agent:

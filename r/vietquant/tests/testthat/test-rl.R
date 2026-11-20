@@ -79,3 +79,117 @@ test_that("vq_rl_compare compares rule baselines on shared seeds", {
                class = "vq_config_error")
   expect_error(vq_rl_compare("vietquant/Trading-v0", list(bogus = 1), "flat"), class = "vq_error")
 })
+
+test_that("vq_rl_agents lists the agents", {
+  skip_without("vietquant.rl.agents", "agent_names")
+  a <- vq_rl_agents()
+  expect_named(a, c("name", "family", "installed"))
+  expect_true(all(c("random", "linear_q", "ppo", "fitted_q", "torch:dqn", "sb3:ppo") %in% a$name))
+  expect_true(all(a$family %in% c("core", "extra", "sb3", "torch")))
+  expect_type(a$installed, "logical")
+  expect_true(all(a$installed[a$family %in% c("core", "extra")]))
+})
+
+wf_config <- function(...) {
+  utils::modifyList(list(
+    env = list(id = "vietquant/Trading-v0",
+               config = list(symbol = "SYN", features = list("returns:1", "returns:5"),
+                             episode_length = 40, random_start = TRUE)),
+    data = list(synthetic = list(symbols = list("SYN"), periods = 600, seed = 5)),
+    symbols = list("SYN"),
+    agent = list(name = "linear_q", params = list(alpha = 0.05)),
+    walk_forward = list(train_bars = 250, test_bars = 100, embargo = 2, episodes = 5, n_boot = 100)
+  ), list(...))
+}
+
+test_that("vq_rl_walk_forward returns folds, comparison and stitched equity", {
+  skip_without("vietquant.rl.validation", "run_walk_forward")
+  wf <- vq_rl_walk_forward(wf_config())
+  expect_s3_class(wf, "vq_rl_walk_forward")
+  expect_true(all(c("fold", "policy", "episode_return") %in% names(wf$folds)))
+  expect_true("linear_q" %in% wf$folds$policy)
+  expect_true(all(c("policy", "mean_fold_return", "stitched_return") %in% names(wf$comparison)))
+  expect_equal(wf$comparison$policy[1], "linear_q")
+  expect_s3_class(wf$stitched$ts, "POSIXct")
+  expect_true(all(c("linear_q", "buy_and_hold") %in% names(wf$stitched)))
+  expect_equal(wf$stitched$linear_q[1], 1)
+  expect_false(anyNA(wf$stitched))
+  expect_output(print(wf), "vq_rl_walk_forward")
+  pdf(NULL)
+  on.exit(grDevices::dev.off())
+  expect_invisible(plot(wf))
+  expect_invisible(plot(wf, "folds"))
+  expect_error(plot(wf, "nope"))
+  expect_equal(vq_rl_walk_forward(wf_config())$comparison, wf$comparison)
+  skip_if_not_installed("ggplot2")
+  expect_s3_class(ggplot2::autoplot(wf), "ggplot")
+  expect_s3_class(ggplot2::autoplot(wf, "folds"), "ggplot")
+})
+
+test_that("vq_rl_walk_forward rejects bad configs", {
+  skip_without("vietquant.rl.validation", "run_walk_forward")
+  expect_error(vq_rl_walk_forward("x"), "named list")
+  expect_error(vq_rl_walk_forward(list(bogus = 1)), class = "vq_config_error")
+  expect_error(vq_rl_walk_forward(wf_config(agent = list(name = "nope"))),
+               class = "vq_config_error")
+})
+
+tune_config <- function(...) {
+  utils::modifyList(list(
+    env = list(id = "vietquant/Liquidation-v0"),
+    agent = list(name = "ppo"),
+    space = list(lr = list(loguniform = list(0.001, 0.1)), clip = list(choice = list(0.1, 0.2))),
+    method = "random",
+    options = list(n_trials = 3, budget = 10),
+    seed = 0,
+    validation = list(episodes = 6, n_boot = 100)
+  ), list(...))
+}
+
+test_that("vq_rl_tune searches and reports selection bias", {
+  skip_without("vietquant.rl.tune", "run_tune")
+  tn <- vq_rl_tune(tune_config())
+  expect_s3_class(tn, "vq_rl_tune")
+  expect_equal(tn$method, "random")
+  expect_s3_class(tn$trials, "data.frame")
+  expect_true(all(c("trial", "config", "budget", "score", "params") %in% names(tn$trials)))
+  expect_equal(nrow(tn$trials), tn$n_evaluations)
+  expect_equal(tn$best$score, max(tn$trials$score))
+  expect_true(all(c("lr", "clip") %in% names(tn$best$params)))
+  expect_true(all(c("n_configs", "best_score") %in% names(tn$selection)))
+  expect_output(print(tn), "vq_rl_tune")
+  expect_equal(vq_rl_tune(tune_config())$trials$score, tn$trials$score)
+  expect_error(vq_rl_tune("x"), "named list")
+  expect_error(vq_rl_tune(list(bogus = 1)), class = "vq_config_error")
+  expect_error(vq_rl_tune(tune_config(method = "nope")), class = "vq_config_error")
+})
+
+marl_config <- function(...) {
+  utils::modifyList(list(
+    method = "independent",
+    market = list(horizon_s = 20),
+    agents = list(
+      maker_a = list(role = "market_maker", agent = "q_learning"),
+      maker_b = list(role = "market_maker", agent = "q_learning"),
+      trader = list(role = "trader", agent = "baseline:imbalance")
+    ),
+    iterations = 1, episodes = 3, eval_episodes = 2, seed = 1
+  ), list(...))
+}
+
+test_that("vq_rl_marl trains learners and returns tables", {
+  skip_without("vietquant.rl.marl", "train_marl")
+  mg <- vq_rl_marl(marl_config())
+  expect_s3_class(mg, "vq_rl_marl")
+  expect_equal(mg$method, "independent")
+  expect_equal(unlist(mg$summary$learners), c("maker_a", "maker_b"))
+  expect_true(all(c("training", "evaluation", "market_quality") %in% names(mg$tables)))
+  expect_true(all(vapply(mg$tables, is.data.frame, logical(1))))
+  expect_true(all(c("seat", "mean_return") %in% names(mg$tables$evaluation)))
+  expect_output(print(mg), "vq_rl_marl")
+  expect_equal(vq_rl_marl(marl_config())$tables$training, mg$tables$training)
+  expect_error(vq_rl_marl("x"), "named list")
+  expect_error(vq_rl_marl(list(bogus = 1)), class = "vq_config_error")
+  expect_error(vq_rl_marl(marl_config(agents = list(a = list(agent = "nope")))),
+               class = "vq_config_error")
+})

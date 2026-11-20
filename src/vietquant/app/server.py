@@ -41,7 +41,7 @@ from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
 from vietquant.regimes.study import DEMO_REGIME_STUDY, run_regime_study
-from vietquant.rl.agents import AGENTS
+from vietquant.rl.agents import AGENTS, EXTRA_AGENTS
 from vietquant.rl.experiment import (
     DEMO_RL_EXPERIMENT,
     available_baselines,
@@ -503,7 +503,7 @@ class AppServer:
                 "rl": DEMO_RL_EXPERIMENT,
             },
             "rl": {
-                "agents": sorted(AGENTS),
+                "agents": sorted([*AGENTS, *EXTRA_AGENTS]),  # pure Python; deep agents via CLI
                 "envs": [
                     {
                         "id": env_id,

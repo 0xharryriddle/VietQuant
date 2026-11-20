@@ -1,0 +1,28 @@
+{
+  "title": "Optimal liquidation \u00b7 PPO vs the Almgren-Chriss schedule",
+  "seed": 1,
+  "env": {
+    "id": "vietquant/Liquidation-v0",
+    "config": {
+      "liquidity_vol": 0.3
+    }
+  },
+  "agent": {
+    "name": "ppo",
+    "params": {}
+  },
+  "train": {
+    "episodes": 2000,
+    "eval_every": 250,
+    "eval_episodes": 20
+  },
+  "evaluate": {
+    "episodes": 200,
+    "baselines": [
+      "ac",
+      "twap",
+      "immediate"
+    ],
+    "n_boot": 1000
+  }
+}

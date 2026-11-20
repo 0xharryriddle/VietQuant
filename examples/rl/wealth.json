@@ -1,0 +1,29 @@
+{
+  "title": "Wealth management \u00b7 PPO vs the Merton fraction (CRRA, gamma 3)",
+  "seed": 5,
+  "env": {
+    "id": "vietquant/Wealth-v0",
+    "config": {
+      "gamma": 3.0
+    }
+  },
+  "agent": {
+    "name": "ppo",
+    "params": {}
+  },
+  "train": {
+    "episodes": 2000,
+    "eval_every": 250,
+    "eval_episodes": 50
+  },
+  "evaluate": {
+    "episodes": 400,
+    "baselines": [
+      "merton",
+      "sixty_forty",
+      "all_cash",
+      "all_risky"
+    ],
+    "n_boot": 1000
+  }
+}

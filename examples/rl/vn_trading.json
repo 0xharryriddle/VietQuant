@@ -1,0 +1,40 @@
+{
+  "title": "VN equities \u00b7 linear Q under HOSE rules (band, lots, T+2, tax) on bundled bars",
+  "seed": 7,
+  "env": {
+    "id": "vietquant/VNTrading-v0",
+    "config": {
+      "data": {
+        "csv": "../lab/vn_hose_bars.csv"
+      },
+      "symbols": [
+        "VNA"
+      ],
+      "episode_length": 40,
+      "random_start": true
+    }
+  },
+  "split": {
+    "train_end": "2026-03-31T00:00:00Z"
+  },
+  "agent": {
+    "name": "linear_q",
+    "params": {
+      "alpha": 0.05
+    }
+  },
+  "train": {
+    "episodes": 800,
+    "eval_every": 100,
+    "eval_episodes": 10
+  },
+  "evaluate": {
+    "episodes": 40,
+    "baselines": [
+      "buy_and_hold",
+      "cash",
+      "sma_trend"
+    ],
+    "n_boot": 1000
+  }
+}

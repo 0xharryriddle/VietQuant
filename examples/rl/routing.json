@@ -1,0 +1,28 @@
+{
+  "title": "Smart order routing \u00b7 linear Q vs greedy, fee-based and oracle routers",
+  "seed": 3,
+  "env": {
+    "id": "vietquant/OrderRouting-v0"
+  },
+  "agent": {
+    "name": "linear_q",
+    "params": {
+      "alpha": 0.05
+    }
+  },
+  "train": {
+    "episodes": 600,
+    "eval_every": 100,
+    "eval_episodes": 10
+  },
+  "evaluate": {
+    "episodes": 60,
+    "baselines": [
+      "greedy",
+      "round_robin",
+      "cheapest_fee",
+      "oracle"
+    ],
+    "n_boot": 1000
+  }
+}

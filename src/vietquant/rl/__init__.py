@@ -1,8 +1,10 @@
-"""Reinforcement-learning environments for trading research.
+"""Reinforcement learning for quantitative finance.
 
-Everything here runs on the standard library: environments, wrappers, reference agents and
-evaluation.  The Gymnasium adapters in :mod:`vietquant.rl.gym` need the ``[rl]`` extra.
-Names resolve lazily, so ``import vietquant.rl`` loads no simulator.  See ``docs/rl.md``.
+The core runs on the standard library: environments, wrappers, reference agents (tabular,
+linear, policy-gradient, actor-critic, risk-sensitive, model-based, bandits, offline RL),
+off-policy evaluation, validation and robustness tools and multi-agent training.  Gymnasium
+adapters need the ``[rl]`` extra; ``sb3:*`` and ``torch:*`` agents need ``[drl]``.  Names
+resolve lazily, so ``import vietquant.rl`` loads no simulator.  See ``docs/rl.md``.
 """
 
 from __future__ import annotations
@@ -27,6 +29,19 @@ _EXPORTS = {
     "PortfolioEnv": "portfolio",
     "ExecutionEnv": "execution",
     "MarketMakingEnv": "market_making",
+    "MultiAgentMarketEnv": "multiagent",
+    "ParallelMarketEnv": "multiagent",
+    "HedgingEnv": "hedging",
+    "AmericanOptionEnv": "optimal_stopping",
+    "LiquidationEnv": "liquidation",
+    "OrderRoutingEnv": "routing",
+    "RuntimeTradingEnv": "runtime_env",
+    "PolicyStrategy": "runtime_env",
+    "WealthEnv": "wealth",
+    "PairsTradingEnv": "pairs",
+    "VNTradingEnv": "vn_trading",
+    "StrategySelectionEnv": "bandits",
+    "FiniteMDP": "offline",
     # wrappers
     "ClipAction": "wrappers",
     "DiscretizeAction": "wrappers",
@@ -35,6 +50,9 @@ _EXPORTS = {
     "RecordEpisode": "wrappers",
     "ScaleReward": "wrappers",
     "TimeLimit": "wrappers",
+    "RewardWrapper": "rewards",
+    "DomainRandomization": "robustness",
+    "LatencyWrapper": "robustness",
     # agents
     "AGENTS": "agents",
     "CEMAgent": "agents",
@@ -44,6 +62,24 @@ _EXPORTS = {
     "ReinforceAgent": "agents",
     "SarsaAgent": "agents",
     "make_agent": "agents",
+    "agent_names": "agents",
+    "agent_class": "agents",
+    "A2CAgent": "policy_gradient",
+    "PPOAgent": "policy_gradient",
+    "CVaRPolicyGradientAgent": "risk_agents",
+    "MeanVariancePolicyGradientAgent": "risk_agents",
+    "ExponentialUtilityQAgent": "risk_agents",
+    "DynaQAgent": "model_based",
+    "LinearGaussianMPCAgent": "model_based",
+    "FittedQAgent": "offline",
+    "CQLAgent": "offline",
+    "BehaviourCloningAgent": "offline",
+    # offline data, off-policy evaluation, imitation
+    "TransitionDataset": "offline",
+    "collect": "offline",
+    "from_runtime_recording": "offline",
+    "evaluate_offline": "ope",
+    "dagger": "imitation",
     # evaluation and experiments
     "compare_policies": "evaluate",
     "evaluate_policy": "evaluate",
@@ -51,23 +87,64 @@ _EXPORTS = {
     "rollout": "evaluate",
     "RLExperiment": "experiment",
     "run_rl_experiment": "experiment",
+    # validation, robustness, tuning, scale
+    "walk_forward": "validation",
+    "cscv": "validation",
+    "overfitting_report": "validation",
+    "evaluate_robustness": "robustness",
+    "sensitivity_curve": "robustness",
+    "grid_search": "tune",
+    "random_search": "tune",
+    "successive_halving": "tune",
+    "hyperband": "tune",
+    "SyncVectorEnv": "vector",
+    "make_vec": "vector",
+    # multi-agent
+    "MarketGame": "marl",
+    "train_marl": "marl",
 }
 _SUBMODULES = frozenset(
     {
         "agents",
+        "bandits",
         "book_policies",
         "core",
         "evaluate",
         "execution",
         "experiment",
         "gym",
+        "hedging",
+        "imitation",
+        "liquidation",
         "market_making",
+        "marl",
+        "model_based",
+        "multiagent",
+        "offline",
+        "offline_torch",
+        "ope",
+        "optimal_stopping",
+        "pairs",
         "policies",
+        "policy_gradient",
         "portfolio",
         "registry",
+        "rewards",
+        "risk_agents",
+        "robustness",
+        "routing",
+        "runtime_env",
+        "sb3",
+        "sb3_extra",
         "spaces",
         "tabular_q",
+        "torch_agents",
         "trading",
+        "tune",
+        "validation",
+        "vector",
+        "vn_trading",
+        "wealth",
         "wrappers",
     }
 )

@@ -37,6 +37,42 @@ _BUILTIN: dict[str, tuple[str, str]] = {
         "vietquant.rl.multiagent:MultiAgentMarketEnv",
         "A market maker or trader among simulated noise, value, trend, maker and informed agents.",
     ),
+    "vietquant/Hedging-v0": (
+        "vietquant.rl.hedging:HedgingEnv",
+        "Deep hedging of a short option book with costs under GBM, Heston or Merton dynamics.",
+    ),
+    "vietquant/AmericanOption-v0": (
+        "vietquant.rl.optimal_stopping:AmericanOptionEnv",
+        "American/Bermudan exercise as optimal stopping, with LSM and binomial baselines.",
+    ),
+    "vietquant/Liquidation-v0": (
+        "vietquant.rl.liquidation:LiquidationEnv",
+        "Almgren-Chriss optimal liquidation: mean-variance, multi-asset, stochastic liquidity.",
+    ),
+    "vietquant/OrderRouting-v0": (
+        "vietquant.rl.routing:OrderRoutingEnv",
+        "Smart order routing across venues with drifting hidden fill quality; regret vs oracle.",
+    ),
+    "vietquant/RuntimeTrading-v0": (
+        "vietquant.rl.runtime_env:RuntimeTradingEnv",
+        "Position taking through the event runtime (risk engine, OMS, simulated venue).",
+    ),
+    "vietquant/Wealth-v0": (
+        "vietquant.rl.wealth:WealthEnv",
+        "Merton consumption-investment and goal-based wealth management (risky asset and cash).",
+    ),
+    "vietquant/PairsTrading-v0": (
+        "vietquant.rl.pairs:PairsTradingEnv",
+        "Cointegrated-pair statistical arbitrage with a Kalman or rolling-OLS hedge ratio.",
+    ),
+    "vietquant/VNTrading-v0": (
+        "vietquant.rl.vn_trading:VNTradingEnv",
+        "Vietnamese stocks under HOSE/HNX/UPCoM rules: price bands, lots, T+2, sell tax, ATO/ATC.",
+    ),
+    "vietquant/StrategySelection-v0": (
+        "vietquant.rl.bandits:StrategySelectionEnv",
+        "Pick one of several trading strategies each period (bandit); regret vs best in hindsight.",
+    ),
 }
 _CUSTOM: dict[str, tuple[type[Env], str]] = {}
 

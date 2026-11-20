@@ -18,6 +18,11 @@ Step-by-step lessons that run end to end on synthetic data.
 10. [Portfolio optimization](tutorials/10-portfolio-optimization.md): covariance estimators, optimisers, risk decomposition and an optimized strategy.
 11. [A machine-learning pipeline](tutorials/11-ml-pipeline.md): purged walk-forward models, evaluation, a model-driven backtest and the experiment registry.
 12. [From backtest to paper trading](tutorials/12-paper-trading.md): parity with the bar engine, a tick strategy, a real-feed paper session recorded and replayed, risk limits and the kill switch.
+13. [Deep hedging and derivatives](tutorials/13-deep-hedging-and-derivatives.md): price options, hedge under costs against Black–Scholes rules, and learn American exercise against a binomial tree and LSM.
+14. [Offline RL and off-policy evaluation](tutorials/14-offline-rl-and-ope.md): log data, fit offline agents and check whether off-policy estimates match the online truth.
+15. [Validating RL strategies](tutorials/15-validating-rl-strategies.md): walk-forward, PBO and the deflated Sharpe ratio, stress scenarios, regimes and tuning with a selection-bias report.
+16. [Multi-agent markets](tutorials/16-multi-agent-markets.md): independent learners, self-play, leagues and centralised critics in the agent-based market, with exploitability and market quality.
+17. [Execution, routing and deployment](tutorials/17-rl-execution-and-deployment.md): Almgren–Chriss liquidation, order routing, and a trained agent as the `rl_policy` strategy of a node.
 
 ## Guides
 
@@ -27,7 +32,9 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
 | [Features and factors](features.md) | Leakage-safe feature panels, factor reports and time-ordered splits. |
 | [Market regimes](regimes.md) | Regime detection, persistence, regime filters and their validation. |
-| [Reinforcement learning](rl.md) | Trading, portfolio, execution, market-making and multi-agent environments, wrappers, agents, deep RL, evaluation and Gymnasium. |
+| [Reinforcement learning](rl.md) | Fourteen environments (trading, portfolio, execution, market making, hedging, optimal stopping, liquidation, routing, runtime, wealth, pairs, Vietnamese equities, strategy selection, multi-agent), 47 agents, reward shaping, evaluation, validation, tuning, offline RL and off-policy evaluation, imitation, vectorised environments, multi-agent training, deployment and Gymnasium. |
+| [Synthetic markets](synth.md) | Path generators (GBM, Heston, Merton, OU, GARCH, regimes, cointegration), calibration, bootstraps, stress scenarios and OHLCV construction. |
+| [Derivatives pricing](derivatives.md) | Black–Scholes, implied volatility, Merton jumps, binomial trees and Longstaff–Schwartz, the references for the derivative environments. |
 | [Markets](markets.md) | Venue rules for Vietnam, US equities, crypto, FX and futures: calendars, sessions, ticks, lots, price bands, settlement and fees. |
 | [Live trading](live.md) | The event runtime: one strategy code path for backtest, replay, paper and live trading, with order management and pre-trade risk. |
 | [Providers](providers.md) | Data feeds and brokers: what is free, what needs a key, what was verified, and the credentials each one reads. |

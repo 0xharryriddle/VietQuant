@@ -1,0 +1,42 @@
+{
+  "title": "Hyperband over PPO on Almgren-Chriss liquidation",
+  "env": {
+    "id": "vietquant/Liquidation-v0",
+    "train_config": {
+      "seed": 1
+    },
+    "validation_config": {
+      "seed": 2
+    }
+  },
+  "agent": {
+    "name": "ppo",
+    "params": {}
+  },
+  "space": {
+    "lr": {
+      "loguniform": [
+        0.001,
+        0.1
+      ]
+    },
+    "clip": {
+      "choice": [
+        0.1,
+        0.2,
+        0.3
+      ]
+    }
+  },
+  "method": "hyperband",
+  "options": {
+    "max_budget": 270,
+    "min_budget": 10,
+    "eta": 3
+  },
+  "seed": 0,
+  "validation": {
+    "episodes": 30,
+    "n_boot": 5000
+  }
+}

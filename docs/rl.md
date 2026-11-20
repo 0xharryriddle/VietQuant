@@ -1,22 +1,18 @@
 # Reinforcement learning
 
-`vietquant.rl` provides trading environments for reinforcement learning: five tasks that cover the path from signal to execution, built on the same simulators as the rest of the kit. The environments, wrappers, reference agents and evaluation tools run on the standard library. Install the `rl` extra to use them through [Gymnasium](https://gymnasium.farama.org/) with NumPy arrays, and the `drl` extra for deep agents from Stable-Baselines3.
+`vietquant.rl` is a toolkit for reinforcement learning in quantitative finance. It has fourteen environments that cover signal-to-execution problems (trading, portfolio choice, execution, market making, hedging, optimal stopping, liquidation, routing, wealth management, pairs trading, Vietnamese equities, strategy selection, a runtime bridge and multi-agent markets), 47 agents from tabular learners to offline and deep methods, reward shaping, honest evaluation, validation and tuning tools, off-policy evaluation, imitation learning, vectorised environments, multi-agent training and a path to deploy a trained policy in the event runtime. The environments, wrappers, reference agents and evaluation tools run on the standard library; extras add Gymnasium, NumPy, and PyTorch and Stable-Baselines3.
 
 ```bash
-pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git"   # optional: Gymnasium adapters
+pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git"    # Gymnasium adapters
+pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git"  # NumPy: batched Trading-v0
+pip install "vietquant[drl] @ git+https://github.com/0xharryriddle/VietQuant.git"   # PyTorch, Stable-Baselines3, sb3-contrib
 ```
 
-For a walkthrough, see [tutorial 8](tutorials/08-reinforcement-learning.md) and [`examples/notebooks/04_reinforcement_learning.ipynb`](../examples/notebooks/04_reinforcement_learning.ipynb).
+Walkthroughs: [tutorial 8](tutorials/08-reinforcement-learning.md) (the basics), [13](tutorials/13-deep-hedging-and-derivatives.md) (hedging and derivatives), [14](tutorials/14-offline-rl-and-ope.md) (offline RL), [15](tutorials/15-validating-rl-strategies.md) (validation), [16](tutorials/16-multi-agent-markets.md) (multi-agent markets) and [17](tutorials/17-rl-execution-and-deployment.md) (execution and deployment), and [`examples/notebooks/04_reinforcement_learning.ipynb`](../examples/notebooks/04_reinforcement_learning.ipynb). Related guides: [Derivatives pricing](derivatives.md) and [Synthetic markets](synth.md).
 
-## Environments
+The rule that runs through all of this: **an agent that does not beat a rule baseline out of sample has learned nothing useful**, whatever its training curve shows, and almost every example in this repository ends that way. The docs report those outcomes.
 
-| Id | Task | Observation | Action | Simulator |
-|---|---|---|---|---|
-| `vietquant/Trading-v0` | Hold a long, flat or short position in one asset. | Causal features, position, time, drawdown | Discrete positions, or a continuous target in [-1, 1] | Bars, next-bar fills |
-| `vietquant/Portfolio-v0` | Allocate across several assets and cash. | Per-asset features, current weights | Continuous weight vector | Bars, next-bar fills |
-| `vietquant/Execution-v0` | Buy or sell a parent order within a deadline. | Remaining quantity and time, spread, imbalance, order flow, drift | 9 discrete order choices | Limit order book |
-| `vietquant/MarketMaking-v0` | Quote both sides under an inventory limit. | Inventory, spread, imbalance, order flow, time | Discrete bid/ask offsets | Limit order book |
-| `vietquant/MultiAgentMarket-v0` | Make markets or trade as one participant among simulated agents. | Inventory, time, spread, imbalances, trade flow, mid return, volatility, own fills | 16 quote styles (maker) or short/flat/long (trader) | Agent-based market |
+## Environment catalog
 
 ```python
 import vietquant.rl as rl
@@ -28,7 +24,26 @@ env.describe()        # spaces, observation names, action names
 rl.list_envs()        # {id: summary}
 ```
 
-Every environment keeps the same contract, which `rl.check_env(env)` asserts:
+| Id | Problem class | Action | Baselines (`baseline_policies`) | Analytic reference |
+|---|---|---|---|---|
+| `Trading-v0` | Single-asset position taking on bars | Discrete positions or continuous target | `buy_and_hold`, `flat`, `random_policy`, `sma_trend`, `momentum` | None |
+| `Portfolio-v0` | Multi-asset allocation on bars | Continuous weights | `equal_weight`, `inverse_volatility`, `random_policy` | None |
+| `Execution-v0` | Execute a parent order in a limit-order book | 9 discrete order choices | `twap`, `aggressive`, `passive` | TWAP |
+| `MarketMaking-v0` | Two-sided quoting with an inventory limit | Discrete bid/ask offsets | `fixed_spread`, `inventory_skew`, `avellaneda_stoikov` | Avellaneda–Stoikov quotes |
+| `MultiAgentMarket-v0` | A maker or trader among simulated agents | 16 quote styles or short/flat/long | `vietquant.rl.multiagent.baseline_policies` | None |
+| `Hedging-v0` | Deep hedging of a short option book with costs (GBM, Heston, Merton) | Continuous stock holding (optionally a hedge option) or discrete grid | `no_hedge`, `bs_delta`, `whalley_wilmott`, `leland`, `delta_vega` | Black–Scholes price and delta; frictionless limit |
+| `AmericanOption-v0` | American/Bermudan exercise as optimal stopping | Discrete: continue or exercise (masked) | `lsm`, `binomial_boundary`, `exercise_immediately`, `never` | CRR tree price, Black–Scholes European price |
+| `Liquidation-v0` | Almgren–Chriss optimal liquidation, multi-asset, stochastic liquidity | Continuous sold fraction (or discrete grid) | `ac`, `twap`, `immediate` | Almgren–Chriss trajectory and efficient frontier |
+| `OrderRouting-v0` | Smart order routing across venues with drifting hidden quality | Discrete venue, or split weights | `cheapest_fee`, `round_robin`, `greedy`, `oracle` | Oracle with zero regret |
+| `RuntimeTrading-v0` | Position taking through the event runtime (risk engine, OMS, simulated venue) | Discrete targets or continuous | `flat`, `long`, `momentum`, `reversal` | Parity with `TradingNode` |
+| `Wealth-v0` | Merton consumption-investment and goal-based wealth management | Continuous risky fraction (and consumption rate) | `merton`, `constant_mix`, `sixty_forty`, `all_cash`, `all_risky`, `browne_goal` | Merton fraction and consumption rate; Browne's goal policy |
+| `PairsTrading-v0` | Cointegrated-pair statistical arbitrage with a causal Kalman or rolling-OLS hedge | Discrete short/flat/long spread, or continuous | `flat`, `bollinger`, `bertram` | Bertram (2010) optimal bands |
+| `VNTrading-v0` | Vietnamese stocks under HOSE/HNX/UPCoM rules: price bands, lots, T+2, sale tax, ATO/ATC | Discrete (per-asset levels and order types), masked | `cash`, `buy_and_hold`, `sma_trend`, `equal_weight_monthly` | None; the venue rules are enforced |
+| `StrategySelection-v0` | Choose one of several strategies each period (bandit) | Discrete arm | `random`, `fixed:<name>`, `trailing_best`, `oracle_fixed`, `best_fixed_in_sample` | Regret against the best strategy in hindsight |
+
+All ids are prefixed `vietquant/`. Baselines live in `vietquant.rl.policies` and `book_policies` (Trading, Portfolio, Execution, Market making) and in `baseline_policies(env)` of each newer environment's module (`hedging`, `optimal_stopping`, `liquidation`, `routing`, `runtime_env`, `wealth`, `pairs`, `vn_trading`, `bandits`, `multiagent`). A policy is any callable `policy(observation, info=None) -> action`, and baselines that read the environment must be built for the environment they play.
+
+Every environment keeps the same contract, which `rl.check_env(env)` asserts (and `vietquant rl check ID` runs):
 
 - **Causal.** The observation at step *t* uses only information available at that decision time. The action is executed afterwards, at a price the agent has not seen.
 - **Deterministic.** `reset(seed=s)` starts a reproducible sequence of episodes, and later `reset()` calls advance it. Equal seeds and actions give equal trajectories.
@@ -50,7 +65,7 @@ The agent sees features computed from bars up to and including the close of bar 
 | `actions` | `discrete3` (short, flat, long), `long_flat`, `{"positions": [-1, -0.5, 0, 0.5, 1]}` or `continuous`. |
 | `allow_short` | Whether negative positions exist (true). |
 | `commission_bps`, `slippage_bps` | Cost per unit of turnover (1 and 1). |
-| `reward` | `log_return`, `pnl`, `differential_sharpe` (Moody and Saffell), or `{"type": "risk_adjusted", "drawdown_penalty": x, "turnover_penalty": y}`. |
+| `reward` | `log_return`, `pnl`, `differential_sharpe` (Moody and Saffell), or `{"type": "risk_adjusted", "drawdown_penalty": x, "turnover_penalty": y}`. See also [reward shaping](#reward-shaping). |
 | `episode_length`, `random_start` | Steps per episode (the whole period) and whether each episode starts at a random bar (false). |
 | `start`, `end` | Restrict the tradable period. Use them to split train and test in time. |
 | `stop_equity` | Fraction of initial equity at which the episode terminates (0). |
@@ -97,16 +112,41 @@ Every `decision_ms` the agent picks bid and ask offsets from the mid, in ticks, 
 
 `terminal_penalty` charges for inventory left at the end. Other keys: `instrument`, `flow`, `episode_s`, `decision_ms`, `depth`, `order_size`, `max_inventory`, `max_offset_ticks` and `seed`.
 
-## Baselines
+### Hedging
 
-Compare a learned policy with a rule that needs no learning. A policy is any callable `policy(observation, info=None) -> action`.
+The agent has sold an option (or a portfolio of them) and received the model premium, and hedges with the underlying at `n_steps` dates under proportional costs (Buehler et al., 2019). The underlying follows `vietquant.synth` GBM, Heston or Merton dynamics. Observation: `time_to_maturity`, `log_moneyness`, the current `hedge` and optionally the variance and the reference delta (`bs_delta_feature`). Rewards: `pnl`, `mean_variance` or the sparse `entropic` utility. The cumulative P&L of an episode equals terminal wealth minus the option payoff, whatever the intermediate marks. `hedging.evaluate_hedger`, `cvar`, `entropic_risk` and `indifference_price` summarise a terminal-P&L distribution. Config keys include `model`, `s0`, `kind`, `strike`, `maturity`, `n_steps`, `rate`, `sigma`, `cost`, `hedge_option`, `action`, `reward`, `risk_aversion`, `premium` and `seed`. Limits: one underlying, no dividends and no bid-ask spread beyond proportional costs; Heston and Merton marks are model prices ([tutorial 13](tutorials/13-deep-hedging-and-derivatives.md)).
 
-| Environment | `vietquant.rl.policies` / `book_policies` |
-|---|---|
-| Trading | `buy_and_hold`, `flat`, `random_policy`, `sma_trend`, `momentum` |
-| Portfolio | `equal_weight`, `inverse_volatility`, `random_policy` |
-| Execution | `twap`, `aggressive`, `passive` |
-| Market making | `fixed_spread`, `inventory_skew`, `avellaneda_stoikov` |
+### American option exercise
+
+At each date the agent chooses `continue` or `exercise` (exercise is masked where not allowed, and forced at maturity). The reward is the discounted payoff on the exercise date, so a policy's mean return is a lower bound on the option price up to Monte Carlo error. `kind`, `s0`, `strike`, `maturity`, `rate`, `dividend`, `model` (`gbm` or `heston`), `sigma`, `n_dates` and `exercise_every` (greater than 1 gives a Bermudan option) configure it; `optimal_stopping.european_price` and `binomial_price` give the references (GBM).
+
+### Liquidation
+
+Sell `shares` over `steps` periods under temporary and permanent impact (Almgren and Chriss, 2000). The action is the fraction of the remaining inventory to sell; the reward is the shortfall in basis points of notional plus a variance penalty. The closed-form optimal trajectory (`liquidation.ac_trajectory`, `ac_multi_trajectory` for correlated assets), the cost and variance of any schedule (`ac_cost_variance`) and the efficient frontier (`ac_frontier`) are exposed, and `env.ac_holdings(risk_aversion)` gives the optimum for the environment's parameters. Optional stochastic liquidity and volatility multipliers (`liquidity_vol`) are announced one period ahead, and are where an adaptive policy can beat the static schedule ([tutorial 17](tutorials/17-rl-execution-and-deployment.md)).
+
+### Order routing
+
+Each child order goes to one venue (`actions="venue"`) or is split across them (`"split"`). Venues have public fees and latency and hidden, randomly drifting fill probability and adverse selection; the observation holds only the agent's own running estimates. `info["regret"]` is pseudo-regret against the oracle, which reads the hidden parameters.
+
+### Runtime trading
+
+`RuntimeTradingEnv` drives a `vietquant.runtime` node (clock, bus, cache, OMS, risk engine, ledger and simulated venue) over a replayed event stream, one decision interval per step. Observation: the last `lookback` log returns between decision points, their standard deviation and the position as a fraction of equity. Action: a target position among `targets` (default `[-1, 0, 1]`) as a fraction of `exposure` times equity, turned into at most one market order that goes through the risk engine and the venue. Reward: the equity change over the interval in percent of initial equity. Event sources: `node` (any `TradingNode` backtest config), `synth` (a fresh `vietquant.synth` path per episode, the default) or `lake`. See [deployment](#deployment).
+
+### Wealth
+
+An investor allocates between a risky asset (GBM, or hidden regimes) and cash over `horizon` years, optionally consuming. `mode="utility"` is the discounted CRRA objective of Merton (1971); `mode="goal"` pays 1 if terminal wealth reaches `target`. The observation holds only `time_remaining`, `wealth_ratio` and the last return, so the agent must infer the market's parameters from experience, while `baseline_policies` receives them. Keys include `gamma`, `mu`, `sigma`, `r`, `horizon`, `steps_per_year`, `consume`, `mode` and `regimes`.
+
+### Pairs trading
+
+Trade the spread of two cointegrated assets with a hedge ratio from a causal Kalman filter, rolling OLS or a fixed ratio. Observation: the z-score and its velocity, the half-life, the position and time remaining. Orders decided on bar *t* fill at the close of bar *t + 1*, and costs apply to both legs. Without `data` a fresh pair is drawn per episode; with `data` and two symbols it replays fixed bars and the [split rule](#experiments-from-one-config) applies.
+
+### Vietnamese equities
+
+A long-only cash portfolio of `K` stocks under the venue rules from [`vietquant.markets`](markets.md): price bands (HOSE ±7%, HNX ±10%, UPCoM ±15%) with locked ceilings and floors that cannot fill, board lots of 100, T+2 settlement enforced through `action_mask()`, commission and the 0.1% sale tax, and ATO and ATC orders. It runs on synthetic jump-diffusion bars or on bars you give it (the bundled `examples/lab/vn_hose_bars.csv` works), with optional `corporate_actions`. See [tutorial 9](tutorials/09-vietnamese-market.md) for the venue rules.
+
+### Strategy selection
+
+A bandit problem: each period pick one of several strategies and see only the chosen arm's return. The context is what is known at decision time, and the reward is next-period return. `baseline_policies` includes the oracle best fixed strategy and the best in-sample, so regret is measurable. The bandit agents below are built for it.
 
 ## Wrappers
 
@@ -123,18 +163,26 @@ env = rl.NormalizeObservation(rl.FrameStack(env, 4))
 | `ClipAction(env)` | Clips continuous actions into the space. |
 | `DiscretizeAction(env, bins)` | Turns a low-dimensional continuous action into a grid. |
 | `RecordEpisode(env)` | Collects each step into a `Table` (`.table()`). |
+| `rewards.RewardWrapper(env, reward, **params)` | Replaces the reward with a [shaped](#reward-shaping) one. |
+| `robustness.DomainRandomization`, `LatencyWrapper` | Resample environment parameters at each reset; delay the action by whole decisions. See [robustness](#robustness). |
 
-## Reference agents
+## Agents
 
-Small learners in pure Python. They make the environments usable with no dependency and give a floor for comparison; for deep RL, use the Gymnasium adapter with the library of your choice.
+Names resolve through `rl.make_agent(name, env, **params)`; `vietquant rl agents [--json]` lists them and whether each is installed. Every agent has `learn(env, episodes, seed)` (one record per episode), `act`, `policy()` (greedy, respects action masks) and a JSON round trip (`to_dict()`, `Agent.from_dict`). Agents with a stdlib implementation ("core" and "extended") need no extra. Names with the `sb3:` and `torch:` prefixes need the `drl` extra and load PyTorch only when built.
 
-| Name | Algorithm | Actions |
-|---|---|---|
-| `q_learning`, `sarsa` | Tabular TD control over a binned observation, ε-greedy | Discrete |
-| `linear_q` | Semi-gradient Q-learning with linear (optionally polynomial) features | Discrete |
-| `reinforce` | REINFORCE with a baseline; linear softmax or Gaussian policy | Discrete and continuous |
-| `cem` | Cross-entropy method over a linear policy | Discrete and continuous |
-| `random` | Uniform over valid actions | Discrete and continuous |
+| Family | Names | Actions | Extra | Notes |
+|---|---|---|---|---|
+| Baselines | `random` | Both | none | Uniform over valid actions. |
+| Tabular and linear | `q_learning`, `sarsa`, `linear_q`, `dyna_q` | Discrete | none | TD control over binned or polynomial features; `dyna_q` adds a learned model for planning. |
+| Policy search | `reinforce`, `cem` | Both | none | REINFORCE with a baseline; cross-entropy method over a linear policy. |
+| Policy gradient, actor-critic | `a2c`, `ppo` | Both | none | Pure-Python MLP networks with GAE (`policy_gradient.py`). |
+| Risk-sensitive | `cvar_pg`, `mean_variance_pg`, `exp_utility_q` | Both / Both / Discrete | none | Optimise CVaR, mean-variance or exponential utility of the episode return instead of its mean. |
+| Model-based | `dyna_q`, `lg_mpc` | Discrete / Both | none | `lg_mpc` fits a linear-Gaussian model and plans by model-predictive control. |
+| Bandits | `bandit_epsilon_greedy`, `bandit_ucb1`, `bandit_discounted_ucb`, `bandit_sliding_window_ucb`, `bandit_exp3`, `bandit_linucb`, `bandit_linear_thompson` | Discrete | none | Non-contextual, non-stationary and contextual bandits; built for `StrategySelection-v0` and routing. |
+| Offline | `fitted_q`, `cql`, `behaviour_cloning` | Discrete (BC also continuous) | none | Learn from a logged `TransitionDataset`; see [offline RL](#offline-rl-and-off-policy-evaluation). |
+| Stable-Baselines3 | `sb3:ppo`, `sb3:a2c`, `sb3:dqn`, `sb3:sac`, `sb3:td3`, `sb3:maskable_ppo`, plus sb3-contrib `sb3:qrdqn`, `sb3:recurrent_ppo`, `sb3:trpo`, `sb3:ars`, `sb3:tqc` | Per algorithm | `drl` | Deterministic CPU training; see [deep RL](#deep-reinforcement-learning). |
+| PyTorch DQN family | `torch:dqn`, `torch:double_dqn`, `torch:dueling_dqn`, `torch:nstep_dqn`, `torch:per_dqn`, `torch:c51`, `torch:qrdqn`, `torch:rainbow_lite` | Discrete | `drl` | Value-based agents on PyTorch. |
+| PyTorch offline | `torch:fqi`, `torch:cql`, `torch:bc`, `torch:bcq`, `torch:iql` | Discrete | `drl` | Deep versions of the offline learners, including IQL and discrete BCQ. |
 
 ```python
 agent = rl.make_agent("linear_q", env, alpha=0.05)
@@ -142,6 +190,37 @@ records = agent.learn(env, episodes=200, seed=1)      # one record per episode
 policy = agent.policy()                               # greedy, respects action masks
 saved = agent.to_dict()                               # JSON-ready; Agent.from_dict restores it exactly
 ```
+
+The agents differ in what they can see: the pure-Python learners have fixed, small function classes. In the examples of this repository, a linear policy could not represent the delta hedge it was trained to imitate, and a coarsely binned Q-table could not locate an exercise boundary. Choosing a richer agent is a hypothesis to be tested against the baselines, not a default improvement.
+
+## Reward shaping
+
+`vietquant.rl.rewards` turns the period return of an environment into a training reward with online, causal shapers. Wrap an environment with `RewardWrapper(env, name, **params)`, or set the `reward` of an environment that has the option. `info` keeps the original reward in `original_reward`.
+
+| Name | Reward |
+|---|---|
+| `return`, `log_return` | `R` and `log(1 + R)` (Kelly / log utility). |
+| `dsr` | Differential Sharpe ratio (Moody and Saffell, 2001). |
+| `dsr_downside` | The same construction for the Sortino ratio (downside deviation). |
+| `utility`, `crra`, `cara` | `u(W_t) - u(W_{t-1})` for CRRA or CARA utility. |
+| `drawdown` | `R` minus a coefficient times the increase of the drawdown. |
+| `cvar` | `R` minus a penalty on shortfall below the running `alpha`-quantile (the Rockafellar–Uryasev term). |
+| `cost_aware` | Gross return minus a weight times costs. |
+
+```python
+from vietquant.rl.rewards import RewardWrapper
+
+wrapped = RewardWrapper(rl.make("vietquant/Trading-v0", episode_length=60), "dsr")
+obs, info = wrapped.reset(seed=1)
+obs, reward, term, trunc, info = wrapped.step(2)
+print(sorted(k for k in info if k in ("original_reward", "period_return", "shaped_reward", "reward_source")))
+```
+
+```text
+['original_reward', 'period_return', 'reward_source', 'shaped_reward']
+```
+
+Shaping changes what is *optimised*, not what happened. Compare agents on the original reward or on equity, never on the shaped reward. For risk-sensitive objectives, an agent that optimises them directly (`cvar_pg`, `mean_variance_pg`, `exp_utility_q`) is an alternative to shaping.
 
 ## Evaluate honestly
 
@@ -165,15 +244,16 @@ rl.compare_policies(test, {"buy_and_hold": policies.buy_and_hold(test), "agent":
 - `compare_policies(...)` runs every policy on the same episode seeds and reports the paired difference from the baseline with a p-value.
 - `learning_curve(records, window)` smooths training records.
 
-An agent that does not beat `buy_and_hold`, `twap` or a fixed spread out of sample has learned nothing useful, whatever its training curve looks like. Order-book environments have no calendar, so use disjoint seed ranges for training and testing.
+Order-book environments have no calendar, so use disjoint seed ranges for training and testing. Several environments have analytic or oracle references (the catalog above); use them to check that an environment is right before trusting what an agent learns on it.
 
 ## Experiments from one config
 
-`vietquant rl run CONFIG` trains an agent, evaluates it out of sample against baselines, and writes a dashboard. The **RL** page of `vietquant app` does the same interactively.
+`vietquant rl run CONFIG` trains an agent, evaluates it out of sample against baselines, and writes a dashboard. The **RL** page of `vietquant app` does the same interactively. `examples/rl/` has one config for each newer environment, and `examples/lab/rl_*.json` for the original four.
 
 ```bash
 vietquant rl envs                                              # environments and their spaces
 vietquant rl check vietquant/Execution-v0                      # contract check and steps per second
+vietquant rl agents                                            # agents and whether each is installed
 vietquant rl run examples/lab/rl_trading.json --html rl.html --save-agent agent.json
 vietquant rl evaluate examples/lab/rl_trading.json --agent agent.json
 ```
@@ -194,15 +274,103 @@ vietquant rl evaluate examples/lab/rl_trading.json --agent agent.json
 | Key | Meaning |
 |---|---|
 | `env` | Environment id and its config. |
-| `split` | Bar environments only, and required there: the agent trains on bars up to `train_end` and is tested on bars after it (`test_start` optional). Episodes need `episode_length` and `random_start`. Order-book environments use disjoint seed ranges for training, validation and testing instead. |
+| `split` | **Required for environments that replay fixed bars:** every bar environment (`Trading-v0`, `Portfolio-v0`) and every environment that reports `uses_fixed_data` (`PairsTrading-v0` and `VNTrading-v0` with `data`, `StrategySelection-v0`). The agent trains on bars up to `train_end` and is tested on bars after it (`test_start` optional), and `env.config.start`/`end` are rejected next to it. Environments that draw fresh paths or books (hedging, liquidation, routing, wealth, runtime trading, the order-book environments) have no calendar to split: they use disjoint seed ranges for training, validation and testing instead. |
 | `wrappers` | `normalize`, `frame_stack`, `time_limit`, `scale_reward`, `discretize`. Normalisation statistics are fitted on training episodes and frozen. |
-| `agent` | A reference agent name and its parameters. |
+| `agent` | An agent name and its parameters. |
 | `train` | Episodes, and optional periodic greedy evaluation on training data. |
 | `evaluate` | Test episodes, baselines (names or `{"name", "params", "label"}`) and bootstrap resamples. The first baseline is the reference for paired differences. |
 
 The summary reports, for every policy on the same test episodes, the mean return with a confidence interval and the paired difference from the reference with a p-value. It warns for each baseline the agent does not beat. Test episodes of a bar environment are overlapping windows of one period, so their intervals are optimistic.
 
-In Python, `vq.run_rl_experiment(config)` returns an `RLExperiment` with `summary`, `tables`, the dashboard `payload` and the trained `agent`. Examples for all four environments are in [`examples/lab`](../examples/lab) (`rl_*.json`).
+In Python, `vq.run_rl_experiment(config)` returns an `RLExperiment` with `summary`, `tables`, the dashboard `payload` and the trained `agent`. Measured example runs on this repository (one machine, default seeds; rerun them, they are deterministic):
+
+| Config | Result |
+|---|---|
+| `hedging.json` | CEM mean-variance reward −1.07 against `bs_delta` −0.70, `leland` −0.69, `whalley_wilmott` −0.75 and `no_hedge` −12.24 (200 test episodes). Beats no hedging, loses to the delta rules. |
+| `american_option.json` | Tabular Q 4.58 against LSM 5.31, binomial boundary 5.39 and `never` 4.90 (400 episodes). |
+| `liquidation.json` | PPO −377.9 against Almgren–Chriss −375.1, TWAP −642.9 and immediate −1035. Close to the optimum, not above it. |
+| `routing.json` | Linear Q −129.3 beats `greedy` −138.2, `round_robin` −142.1 and `cheapest_fee` −149.1, and trails the oracle −119.4. |
+| `wealth.json` | PPO −0.190 against Merton −0.175 and sixty-forty −0.174. |
+| `pairs.json` | Tabular Q −0.001 against Bollinger 0.030 and Bertram 0.045; it learns to do almost nothing. |
+| `vn_trading.json` | Linear Q stays in cash (0) against buy-and-hold −0.080 on the test window. |
+| `runtime_trading.json` | Linear Q 7.59 against `long` 7.65: it learned to stay long. |
+
+## Validation
+
+[Tutorial 15](tutorials/15-validating-rl-strategies.md) runs all of this with outputs.
+
+### Walk-forward
+
+`vietquant rl walk-forward CONFIG [--json] [--export DIR] [--html FILE]` retrains and tests an agent over successive time folds (`train_bars`, `test_bars`, `step`, `embargo`, `anchored`, `retrain`, `episodes`), and compares it with baselines on the same test bars by a paired bootstrap over the per-fold returns. The test periods are disjoint, so the per-fold equity curves are stitched into one out-of-sample curve. With `retrain=false` the agent from the first fold is frozen and tested on every fold, which measures how fast a fixed policy decays. In Python: `validation.run_walk_forward(config, base_dir)` or `validation.walk_forward(env_factory, agent_factory, data, ...)` with `bar_env_factory`. On the example (`examples/rl/walk_forward.json`, 7 folds) the retrained `linear_q` ends at −43% stitched against −15% for buy and hold (paired p = 0.023), and frozen after fold 0 it ends +19% (p = 0.32): neither is evidence of skill.
+
+### Overfitting statistics
+
+`validation.cscv(returns)` implements Combinatorially Symmetric Cross-Validation and the Probability of Backtest Overfitting (Bailey, Borwein, López de Prado and Zhu, 2017): how often the in-sample best of N configurations falls into the lower half out of sample. `validation.overfitting_report(returns)` adds the deflated Sharpe ratio of the selected configuration (Bailey and López de Prado, 2014), which discounts its Sharpe for the number of configurations tried, and the in-sample/out-of-sample degradation regression. `validation.policy_returns(env, policies, seed=...)` produces the input. PBO is about ranking: when every configuration profits, PBO can be high while the deflated Sharpe ratio is near 1, so read the report as a whole. Count every configuration you tried.
+
+### Robustness
+
+`vietquant.rl.robustness` stresses a policy against assumptions:
+
+- `evaluate_robustness(env_factory, policy_factories, scenarios)` plays policies on markets simulated from [stress presets](synth.md#scenarios-and-stress-presets) (`crash`, `vol_spike`, `liquidity_drought`, `trend`, `mean_reverting`) or any scenario spec, with the same draws for every policy, and reports per-scenario mean, standard deviation, CVaR and worst case, and the **rank stability** across scenarios.
+- `random_scenarios(n)` draws domain-randomised specs; `DomainRandomization` wraps an environment factory so an agent trains on a distribution of environments (judge it on held-out scenarios: training on a wide range is not evidence of robustness outside it).
+- `LatencyWrapper`, `stress_evaluator` and `adversarial_stress` perturb costs and decision latency and search a box for the worst case found.
+- `sensitivity_curve` traces a metric against one scenario parameter.
+- `regime_conditioned_metrics` splits a policy's per-step returns by the causal regime labels of [`vietquant.regimes`](regimes.md).
+
+Policies enter as factories `policy_factory(env) -> policy` because reference policies read their environment. Bar environments ignore traded volume. These tests measure sensitivity to the *assumed* dynamics, not behaviour in a real market.
+
+## Tuning
+
+`vietquant rl tune CONFIG [--json] [--export DIR] [--html FILE]` searches agent hyperparameters with grid, random, successive-halving or Hyperband (`vietquant.rl.tune`), over `choice`, `uniform`, `loguniform` and `int` spaces, with dotted names for nested agent parameters. The objective trains for `budget` episodes and scores the greedy policy on a validation environment (`RLObjective`), or you can pass any `objective(params, budget, seed)`. Equal seeds give equal results, also with `max_workers`.
+
+Every result carries a **selection report** because the maximum of many noisy scores is optimistic: the number of configurations, the Sharpe, Probabilistic Sharpe Ratio and Deflated Sharpe Ratio of the winner (computed on the winner's per-episode advantage over the reference when the objective is a cost, `sharpe_basis` says which), a paired bootstrap *optimism* estimate with a corrected score, and a Bonferroni-adjusted p-value of the winner's difference from the reference. On `examples/rl/tune.json` (Hyperband, 49 configurations, 69 evaluations) the winner scores −360.4, the bootstrap optimism is 1.09 and the Bonferroni p-value against random actions is 0.0196. On an objective of pure noise, the best of 50 configurations shows a Sharpe of 1.9, a PSR of 0.98 and a deflated Sharpe ratio of 0.45 ([tutorial 15](tutorials/15-validating-rl-strategies.md#6-tuning-with-a-selection-bias-report)). Confirm the winner on fresh seeds or later data.
+
+## Offline RL and off-policy evaluation
+
+Offline RL learns from logged transitions without touching the environment, which is the normal situation in finance. [Tutorial 14](tutorials/14-offline-rl-and-ope.md) walks through it.
+
+- **Datasets.** `offline.TransitionDataset` holds observations, actions, rewards, next observations, termination flags, the behaviour probability of each action and masks; it saves as JSONL or Parquet and converts to a `Table`. `offline.collect(env, behaviour, episodes, seed)` logs data with a behaviour policy that exposes its probabilities: `EpsilonGreedyPolicy`, `UniformPolicy`, `SoftmaxQPolicy` or a cloned `BehaviourCloningAgent`. The probabilities are what make importance sampling valid. `offline.from_runtime_recording(source)` builds a dataset from the `rl_decision` log events of a runtime node (see [deployment](#deployment)); a decision that is the last of its episode and has neither `terminal` nor `next_observation` is dropped and the episode ends truncated at the previous decision, so log `terminal` on the last decision.
+- **Learners.** `fitted_q` (Fitted Q Iteration, with an optional BCQ restriction to supported actions through `bcq_threshold`), `cql` (Conservative Q-Learning), `behaviour_cloning`, and with the `drl` extra `torch:fqi`, `torch:cql`, `torch:bc`, `torch:bcq`, `torch:iql`. They fit with `agent.fit(dataset)`.
+- **Off-policy evaluation.** `ope.evaluate_offline(dataset, policy, methods, gamma=, n_boot=)` estimates the value of a *different* policy from the data: importance sampling (`is`), weighted (`wis`), per-decision (`pdis`, `wpdis`), doubly robust (`dr`, with a cross-fitted fitted-Q-evaluation model) and the direct method (`fqe`), with bootstrap intervals over episodes and the Kish effective sample size (`ess_fraction`) of the importance weights. `ope.monte_carlo_value(env, policy, episodes, seed=)` is the online truth on a simulator. Requirements: discrete actions, behaviour probabilities in the data, and a target that is a function of the observation and the action mask.
+- **The study.** `vietquant rl offline CONFIG [--json] [--export DIR] [--html FILE]` (and `offline_study.run_offline_study(config, base_dir)`) logs or loads a dataset, fits the agents, estimates each policy off-policy and online, and checks whether OPE ranked the policies as the online values do. Config keys: `title`, `seed`, `env` (`id`, `config`), `behaviour` (`policy`: `random` or a baseline name, and `epsilon`), `dataset` (`episodes` or `file`, optional `save`), `agents` (`name`, `label`, `params`) and `evaluate` (`methods`, `gamma`, `n_boot`, `online_episodes`, `seed`). The estimates table has `policy`, `method`, `estimate`, `ci_low`, `ci_high`, `ess_fraction`, `n_episodes`, with `behaviour` and `online` rows as references.
+
+What the example showed (`routing`, 300 logged episodes): FQE of an unconstrained fitted-Q policy said −2.6 where the online value was −23.7, effective sample sizes were 0.6% to 2.3%, and the offline ranking did not match the online one. OPE is dependable for targets close to the logger with a healthy effective sample size, and not otherwise. Look at `ess_fraction` first, and treat a large gap between FQE and the weighted estimators as a warning.
+
+## Imitation learning
+
+`vietquant.rl.imitation` learns from an expert, any `expert(observation, info) -> action`, typically a model-based baseline (Almgren–Chriss for execution, Avellaneda–Stoikov for market making, Black–Scholes delta for hedging). `behaviour_cloning(env, expert, agent, episodes=)` labels expert states and fits once; `dagger(env, expert, agent, rounds=, episodes_per_round=, beta_decay=)` (Ross, Gordon and Bagnell, 2011) iterates a mixture policy, asks the expert for the right action in every visited state and refits, which removes the compounding of errors of plain cloning. The learner sees only the observation, not the expert's privileged state. DAgger needs a live oracle, so it is simulator-only.
+
+```python
+from vietquant.rl import liquidation
+from vietquant.rl.imitation import dagger
+
+env = rl.make("vietquant/Liquidation-v0", actions="discrete")
+expert = liquidation.baseline_policies(env)["ac"]
+learner = rl.make_agent("behaviour_cloning", env, seed=0)
+result = dagger(env, expert, learner, rounds=4, episodes_per_round=10, eval_episodes=10, seed=0)
+for row in result.history.rows():
+    print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()})
+```
+
+```text
+{'round': 0, 'beta': 1.0, 'episodes': 10, 'new_samples': 100, 'total_samples': 100, 'agreement': None, 'mixture_return': -397.107, 'learner_return': -390.023}
+{'round': 1, 'beta': 0.5, 'episodes': 10, 'new_samples': 100, 'total_samples': 200, 'agreement': 1.0, 'mixture_return': -412.188, 'learner_return': -390.023}
+{'round': 2, 'beta': 0.25, 'episodes': 10, 'new_samples': 100, 'total_samples': 300, 'agreement': 1.0, 'mixture_return': -389.661, 'learner_return': -390.023}
+{'round': 3, 'beta': 0.125, 'episodes': 10, 'new_samples': 100, 'total_samples': 400, 'agreement': 1.0, 'mixture_return': -331.768, 'learner_return': -390.023}
+```
+
+On this problem the expert is an open-loop function of time, so the learner matches it perfectly from the first round (agreement 1.0 in every later round) and DAgger has nothing to correct. Imitation helps where the expert's decisions depend on state the learner cannot reproduce from the first rounds' data.
+
+## Vectorised environments
+
+`vietquant.rl.vector` steps copies of an environment together. `SyncVectorEnv` runs `n` copies in plain Python; `make_vec(id, n, config, seed, backend="sync")` builds one from a registry id. `backend="numpy"` (`Trading-v0` only, needs the `fast` extra) returns `BatchedTradingEnv`, which reproduces `n` `TradingEnv` copies with array arithmetic (the tests compare them step by step). Copies autoreset in the same step: the step that ends an episode already returns the first observation of the next, and `infos[i]["final_observation"]` and `["episode"]` carry the terminal observation and the episode's return and length. `benchmark_throughput(vec, steps)` measures it. Measured on this machine with random actions:
+
+| Copies | `sync` (steps/s) | `numpy` (steps/s) |
+|---|---|---|
+| 8 | 358,229 | 262,575 |
+| 256 | 346,412 | 6,597,017 |
+
+The batched environment is slower than the plain one at 8 copies and about 19 times faster at 256. Gymnasium's vector API is available through `vietquant.rl.gym.make_vec`. These are throughput numbers on one machine for a simulator; they say nothing about trading performance.
 
 ## Gymnasium
 
@@ -222,7 +390,7 @@ All environments pass `gymnasium.utils.env_checker.check_env`. Discrete environm
 
 ## Deep reinforcement learning
 
-The `drl` extra adds [Stable-Baselines3](https://stable-baselines3.readthedocs.io/) and sb3-contrib (PyTorch). `train_sb3` trains PPO, A2C, DQN, SAC, TD3 or MaskablePPO on any environment and returns an ordinary VietQuant agent, so the evaluation tools and the experiment runner treat it like the tabular ones.
+The `drl` extra adds [Stable-Baselines3](https://stable-baselines3.readthedocs.io/) and sb3-contrib (PyTorch). `train_sb3` trains PPO, A2C, DQN, SAC, TD3 or MaskablePPO on any environment and returns an ordinary VietQuant agent, so the evaluation tools and the experiment runner treat it like the tabular ones. The sb3-contrib algorithms (`sb3:qrdqn`, `sb3:recurrent_ppo`, `sb3:trpo`, `sb3:ars`, `sb3:tqc`) and the `torch:*` agents are available through `make_agent`.
 
 ```python
 from vietquant.rl import book_policies, make
@@ -247,12 +415,11 @@ compare_policies(env, policies, episodes=50, seed=2_000_000, baseline="twap")
 
 With 20,000 timesteps the agent is not distinguishable from TWAP or the passive rule on 50 held-out episodes; read such tables by their intervals, not their means.
 
-- Algorithms: `ppo`, `a2c`, `dqn`, `sac`, `td3`, `maskable_ppo`; in experiment configs use the agent names `sb3:ppo` and so on.
 - MaskablePPO trains and acts with the environment's action mask. The other discrete algorithms do not see the mask during training, but `act` never returns a masked action.
 - Training runs on CPU with deterministic PyTorch algorithms; equal seeds give identical weights. Optional `VecNormalize` statistics are frozen for evaluation.
 - `agent.to_dict()` embeds the SB3 model and normalisation statistics, so `Agent.from_dict` and `agent.save(path)` / `load_sb3(path)` round-trip it. Replay buffers of off-policy algorithms are not saved.
 
-## Multi-agent market
+## Multi-agent reinforcement learning
 
 `vietquant.market.multiagent` simulates a population of heterogeneous traders on the price-time priority book: noise traders, fundamentalists, chartists, ladder market makers, adaptive Avellaneda–Stoikov makers and informed traders, around a latent fundamental value with jumps and a two-state volatility regime. Accounts are zero-sum and the book is never crossed.
 
@@ -267,7 +434,34 @@ facts["kurtosis"], facts["acf_returns"][0], facts["acf_abs"][0]
 
 The default population produces fat tails, near-zero return autocorrelation and volatility clustering; over 12 seeds of 1800 s the median kurtosis was 63 and the lag-1 autocorrelation of absolute returns 0.31. These facts persist without the exogenous jumps (median kurtosis 13.7). The defaults are hand-tuned, not calibrated: the tail index is heavier than in real markets. `result.book_payload()` renders in the order-book dashboard.
 
-`vietquant/MultiAgentMarket-v0` places a learner in this market as a market maker (`role="market_maker"`) or a directional trader (`role="trader"`). Its orders join the same book, so the population trades against it and reacts to it. `vietquant.rl.multiagent.baseline_policies(env)` gives reference policies, and `ParallelMarketEnv` exposes a PettingZoo-style API for several learners without adding a dependency.
+`vietquant/MultiAgentMarket-v0` places a learner in this market as a market maker (`role="market_maker"`) or a directional trader (`role="trader"`). Its orders join the same book, so the population trades against it and reacts to it. `ParallelMarketEnv` exposes a PettingZoo-style API for several learners without adding a dependency.
+
+`vietquant.rl.marl` trains several learners together and `vietquant rl marl CONFIG [--json] [--export DIR] [--format csv|parquet] [--html FILE]` runs it from a config (`train_marl(config)` returns a `MARLResult`; [tutorial 16](tutorials/16-multi-agent-markets.md) shows the outputs):
+
+| `method` | What it does |
+|---|---|
+| `independent` | Each learner is an ordinary agent that treats the others as part of the environment; a lock-step hub advances the shared market (Tan, 1993). |
+| `fictitious_play` | Each iteration every player learns a best response to the average policy of the others and adds it to its history (Brown, 1951; Heinrich, Lanctot and Silver, 2015). Reports estimated exploitability and the empirical game. |
+| `league` | Learners train against baselines and past snapshots, weighted by how often the opponent beats them (prioritised fictitious self-play); the pool is rated with Elo and TrueSkill. |
+| `ctde` | Centralised training, decentralised execution: a linear softmax actor per agent on its own observation and a value baseline on the joint observation (Lowe et al., 2017). |
+
+Evaluation tools: `play` (policies against each other, paired by seed), `empirical_game`, `nash_conv`, `fictitious_play_matrix`, `nash_2x2` (exact exploitability for matrix games), `best_response_gain`, `elo_ratings`, `rate_policies`, `market_quality` (spread, depth, volatility, trade count, and pricing error against the hidden fundamental) and `welfare_split` (profit and loss by participant kind). The result's tables are `training`, `evaluation` (learned policies against the seat's baselines with the paired error), `market_quality` and `welfare`, plus `exploitability` and `payoff`, `league_ratings` or `critic` by method. The dashboard payload is `MARLResult.payload()` (kind `marl`). A learner is only judged against the seat's baselines.
+
+## Deployment
+
+`RuntimeTradingEnv` trains through the same machinery that trades. It drives a `vietquant.runtime` node over a replayed event stream, and `PolicyStrategy` is the same agent as a runtime strategy, registered as **`rl_policy`**: any trained agent or policy plays in a `TradingNode` backtest, paper or live session through the identical observation builder, action decoder and order generator. With the same policy and the same replay, the environment and the node produce the same orders, fills and equity; the tests prove it and [tutorial 17](tutorials/17-rl-execution-and-deployment.md#5-parity-what-was-trained-is-what-trades) shows it fill by fill (24 and 87 identical fills in two runs).
+
+```json
+{"strategies": [{"name": "rl_policy",
+                 "params": {"agent_file": "agent.json", "instrument": "SIM:AAA",
+                            "lookback": 5, "targets": [-1, 0, 1], "exposure": 0.5}}]}
+```
+
+Give exactly one of `agent_file` (a JSON file from `vietquant rl run --save-agent` or `agent.to_dict()`; SB3 agents need the `drl` extra), `agent` or, from Python, a callable `policy`. The observation and action parameters (`lookback`, `targets`, `actions`, `exposure`, `band`, `decision_on`, `decision_every`, …) must equal the ones the agent was trained with, and the agent's spaces are checked at construction. `make_strategy("rl_policy", ...)` and `vietquant live run` register the name on first use; `register_policy_strategy()` does it explicitly. Replace `replay` with `feeds` for a paper session (see [live trading](live.md) and [tutorial 12](tutorials/12-paper-trading.md)); a policy trained on daily bars cannot be pointed at a tick feed without retraining.
+
+Because the risk engine is part of the environment, a policy that asks for more than the limits allow is rejected in training exactly as it will be in the node (with the defaults, an agent at 100% exposure had 17 of its 18 orders rejected for the leverage limit).
+
+To turn a node's decisions into a dataset, log one `LogEvent` per decision with the message `rl_decision` and an `observation`, `action` and `reward` (JSON strings), plus `behaviour_prob`, `episode`, `terminal` and `mask` where they apply, record `kinds: ["log"]`, and load it with `offline.from_runtime_recording(path, log_source=...)`. [Tutorial 17](tutorials/17-rl-execution-and-deployment.md#6-logging-decisions-for-offline-rl) has a working logging strategy. Evaluate any new policy off-policy first.
 
 ## Write your own environment
 
@@ -279,6 +473,8 @@ rl.register("myorg/MyTask-v0", MyEnv, "One-line summary")
 rl.make("myorg/MyTask-v0", {...})
 ```
 
+Give it a `baseline_policies(env)` function in its module to make `walk-forward` and the experiment runner find its baselines.
+
 ## Limits
 
-The environments are simulations. Bar environments fill completely at the next open and have no financing, borrow or margin model. The order-book simulator is illustrative, not calibrated to any venue, and its order flow does not respond to the agent beyond consumed liquidity; the agent-based market responds to the learner but has no latency, fees or self-trade prevention. A policy that scores well here is a research result about the simulator, not evidence of tradable performance. See [methodology](methodology.md).
+The environments are simulations. Bar environments fill completely at the next open and have no financing, borrow or margin model. The order-book simulator is illustrative, not calibrated to any venue, and its order flow does not respond to the agent beyond consumed liquidity; the agent-based market responds to the learner but has no latency, fees or self-trade prevention. The derivative environments use textbook models with constant parameters; the routing venues and the wealth, pairs and strategy-selection markets are synthetic processes, and the Vietnamese environment enforces venue rules on synthetic or supplied bars, not on a recorded order book. Analytic references (Black–Scholes, Almgren–Chriss, Merton, the binomial tree) hold only inside their own models. Offline estimates depend on data coverage and fail quietly when it is thin; validation statistics (PBO, deflated Sharpe, selection reports) are only as honest as the count of configurations you report; parity between `RuntimeTradingEnv` and a node is shown on the simulated venue and does not extend to a real one. A policy that scores well here is a research result about the simulator, not evidence of tradable performance. See [methodology](methodology.md).

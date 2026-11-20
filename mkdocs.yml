@@ -62,11 +62,18 @@ nav:
       - Portfolio optimization: tutorials/10-portfolio-optimization.md
       - A machine-learning pipeline: tutorials/11-ml-pipeline.md
       - From backtest to paper trading: tutorials/12-paper-trading.md
+      - Deep hedging and derivatives: tutorials/13-deep-hedging-and-derivatives.md
+      - Offline RL and off-policy evaluation: tutorials/14-offline-rl-and-ope.md
+      - Validating RL strategies: tutorials/15-validating-rl-strategies.md
+      - Multi-agent markets: tutorials/16-multi-agent-markets.md
+      - Execution, routing and deployment: tutorials/17-rl-execution-and-deployment.md
   - Guides:
       - Data engineering: data.md
       - Features and factors: features.md
       - Market regimes: regimes.md
       - Reinforcement learning: rl.md
+      - Synthetic markets: synth.md
+      - Derivatives pricing: derivatives.md
       - Markets: markets.md
       - Live trading: live.md
       - Providers: providers.md

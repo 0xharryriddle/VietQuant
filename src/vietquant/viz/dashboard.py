@@ -29,7 +29,10 @@ __all__ = [
 ]
 
 METRIC_FORMATS = frozenset({"pct", "ratio", "num", "int", "money", "bps", "periods"})
-_KINDS = ("backtest", "orderbook", "dataset", "regime", "rl", "portfolio", "runtime", "markets")
+_KINDS = (
+    "backtest", "orderbook", "dataset", "regime", "rl", "portfolio", "runtime", "markets",
+    "rl_walk_forward", "rl_tune", "rl_offline", "marl",
+)  # fmt: skip
 _SIDES = frozenset({"buy", "sell"})
 _SEVERITIES = ("info", "warning", "error")
 _DIRECTIONS = frozenset({"long", "short"})
@@ -732,6 +735,157 @@ def _check_rl(p: Mapping[str, Any]) -> None:
         raise _fail("comparison must have one row per evaluation policy")
 
 
+def _check_rl_walk_forward(p: Mapping[str, Any]) -> None:
+    """``kind = "rl_walk_forward"``: per-fold metrics, stitched out-of-sample equity, comparison."""
+    _require(p, ("policies", "reference", "config", "folds", "stitched", "comparison"), "payload")
+    names = list(_strings(p["policies"], "policies"))
+    if not names:
+        raise _fail("policies must not be empty")
+    if p["reference"] is not None and p["reference"] not in names:
+        raise _fail("reference must be null or one of policies")
+    _mapping(p["config"], "config")
+    folds = _mapping(p["folds"], "folds")
+    n = _table(
+        folds, "folds",
+        {"fold": "num", "policy": "str", "train_start": "str", "train_end": "str",
+         "test_start": "str", "test_end": "str", "episode_return": "num?", "total_return": "num?",
+         "sharpe": "num?", "max_drawdown": "num?", "turnover": "num?", "cost_pct": "num?",
+         "steps": "num?"},
+    )  # fmt: skip
+    if not n or not set(folds["policy"]) <= set(names):
+        raise _fail("folds must be non-empty and refer to listed policies")
+    st = _mapping(p["stitched"], "stitched")
+    _require(st, ("t", "series"), "stitched")
+    times = None if st["t"] is None else _numbers(st["t"], "stitched.t")
+    series = _list(st["series"], "stitched.series")
+    if [s.get("policy") if isinstance(s, Mapping) else None for s in series] != names:
+        raise _fail("stitched.series must hold one entry per policy, in order")
+    for i, s in enumerate(series):
+        equity = _numbers(
+            _require_key(s, "equity", f"stitched.series[{i}]"), f"stitched.series[{i}].equity"
+        )
+        if times is not None and len(equity) != len(times):
+            raise _fail("stitched.series equity must match stitched.t in length")
+    cmp = _mapping(p["comparison"], "comparison")
+    rows = _table(
+        cmp, "comparison",
+        {"policy": "str", "folds": "num", "mean_fold_return": "num?", "std_fold_return": "num?",
+         "mean_fold_sharpe": "num?", "mean_max_drawdown": "num?", "total_turnover": "num?",
+         "total_cost_pct": "num?", "stitched_return": "num?", "stitched_sharpe": "num?",
+         "stitched_max_drawdown": "num?", "diff_mean": "num?", "diff_ci_low": "num?",
+         "diff_ci_high": "num?", "diff_pvalue": "num?", "win_rate": "num?"},
+    )  # fmt: skip
+    if list(cmp["policy"]) != names or rows != len(names):
+        raise _fail("comparison must have one row per policy, in order")
+
+
+def _require_key(value: object, key: str, where: str) -> Any:
+    node = _mapping(value, where)
+    _require(node, (key,), where)
+    return node[key]
+
+
+def _check_rl_tune(p: Mapping[str, Any]) -> None:
+    """``kind = "rl_tune"``: every evaluation, the chosen trial and the selection-bias report."""
+    _require(p, ("method", "maximize", "trials", "best", "selection"), "payload")
+    if not isinstance(p["method"], str) or not isinstance(p["maximize"], bool):
+        raise _fail("method must be a string and maximize a boolean")
+    trials = _mapping(p["trials"], "trials")
+    n = _table(
+        trials, "trials",
+        {"trial": "num", "config": "num", "bracket": "num", "rung": "num", "budget": "num",
+         "score": "num", "seconds": "num?", "params": "str"},
+    )  # fmt: skip
+    if not n:
+        raise _fail("trials must not be empty")
+    best = _record(
+        p["best"], "best",
+        {"trial": "num", "config": "num", "budget": "num", "score": "num"},
+    )  # fmt: skip
+    if best["trial"] not in trials["trial"]:
+        raise _fail("best.trial must be one of trials.trial")
+    _mapping(best.get("params"), "best.params")
+    for key, value in _mapping(best.get("metrics"), "best.metrics").items():
+        _nullable_number(value, f"best.metrics.{key}")
+    selection = _record(
+        p["selection"], "selection",
+        {"n_configs": "num", "best_score": "num", "score_std_across_configs": "num?",
+         "expected_max_null": "num?", "sharpe": "num?", "psr_zero": "num?", "dsr": "num?",
+         "bootstrap_optimism": "num?", "corrected_score": "num?", "pvalue_bonferroni": "num?"},
+    )  # fmt: skip
+    if selection.get("sharpe_basis") is not None and not isinstance(selection["sharpe_basis"], str):
+        raise _fail("selection.sharpe_basis must be a string or null")
+
+
+def _check_rl_offline(p: Mapping[str, Any]) -> None:
+    """``kind = "rl_offline"``: off-policy estimates per policy and method plus the logged data."""
+    _require(p, ("summary", "estimates", "dataset"), "payload")
+    summary = _mapping(p["summary"], "summary")
+    _require(summary, ("policies", "methods", "dataset"), "summary")
+    policies = list(_strings(summary["policies"], "summary.policies"))
+    _strings(summary["methods"], "summary.methods")
+    _record(
+        summary["dataset"], "summary.dataset",
+        {"episodes": "num", "transitions": "num", "mean_return": "num?"},
+    )  # fmt: skip
+    for key in ("best_online", "env_id"):
+        if summary.get(key) is not None and not isinstance(summary[key], str):
+            raise _fail(f"summary.{key} must be a string or null")
+    if summary.get("ope_ranking_agrees") is not None and not isinstance(
+        summary["ope_ranking_agrees"], bool
+    ):
+        raise _fail("summary.ope_ranking_agrees must be a boolean or null")
+    est = _mapping(p["estimates"], "estimates")
+    n = _table(
+        est, "estimates",
+        {"policy": "str", "method": "str", "estimate": "num?", "ci_low": "num?",
+         "ci_high": "num?", "ess_fraction": "num?", "n_episodes": "num?"},
+    )  # fmt: skip
+    if not n or not set(est["policy"]) <= {*policies, "behaviour"}:
+        raise _fail("estimates must be non-empty and refer to summary.policies or behaviour")
+    _table(p["dataset"], "dataset", {"episode": "num", "return": "num", "steps": "num"})
+    if p.get("fit") is not None:
+        fit = _mapping(p["fit"], "fit")
+        _require(fit, ("agent", "iteration"), "fit")
+        extra = {k: "num?" for k in fit if k not in ("agent", "iteration")}
+        _table(fit, "fit", {"agent": "str", "iteration": "num", **extra})
+
+
+def _check_marl(p: Mapping[str, Any]) -> None:
+    """``kind = "marl"``: ``MARLResult.payload()`` (summary, generic tables, series specs)."""
+    _require(p, ("method", "summary", "tables", "series"), "payload")
+    if not isinstance(p["method"], str):
+        raise _fail("method must be a string")
+    _mapping(p["summary"], "summary")
+    tables = _mapping(p["tables"], "tables")
+    if not tables:
+        raise _fail("tables must not be empty")
+    columns: dict[str, list[str]] = {}
+    for name, table in tables.items():
+        where = f"tables.{name}"
+        node = _mapping(table, where)
+        _require(node, ("columns", "rows"), where)
+        cols = list(_strings(node["columns"], f"{where}.columns"))
+        columns[name] = cols
+        for r, row in enumerate(_list(node["rows"], f"{where}.rows")):
+            cells = _list(row, f"{where}.rows[{r}]")
+            if len(cells) != len(cols):
+                raise _fail(f"{where}.rows[{r}] must have {len(cols)} cells")
+            for cell in cells:
+                if cell is not None and not isinstance(cell, str | bool) and not _is_number(cell):
+                    raise _fail(f"{where}.rows[{r}] cells must be finite numbers, strings or null")
+    for name, spec in _mapping(p["series"], "series").items():
+        where = f"series.{name}"
+        node = _mapping(spec, where)
+        _require(node, ("x", "y"), where)
+        source = name if name in tables else "training"
+        if source not in columns:
+            raise _fail(f"{where} refers to no table")
+        wanted = [node["x"], *_strings(node["y"], f"{where}.y")]
+        if not isinstance(node["x"], str) or any(c not in columns[source] for c in wanted):
+            raise _fail(f"{where} names columns missing from table {source!r}")
+
+
 def _record(value: object, where: str, spec: Mapping[str, str]) -> Mapping[str, Any]:
     """One object whose keys have the given kinds: ``str``, ``num``, ``num?``, ``bool``, ``dec``
     (a string holding a finite decimal number)."""
@@ -972,10 +1126,10 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
     kind = data.get("kind")
     if kind not in _KINDS:
         raise _fail(f"kind must be one of {', '.join(_KINDS)}")
-    _require(data, ("title", "metrics"), "payload")
+    _require(data, ("title",) if kind == "marl" else ("title", "metrics"), "payload")
     if not isinstance(data["title"], str):
         raise _fail("title must be a string")
-    _check_metrics(data["metrics"])
+    _check_metrics(data.get("metrics", []))
     if not all(isinstance(w, str) for w in _list(data.get("warnings", []), "warnings")):
         raise _fail("warnings must be strings")
     {
@@ -987,6 +1141,10 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
         "portfolio": _check_portfolio,
         "runtime": _check_runtime,
         "markets": _check_markets,
+        "rl_walk_forward": _check_rl_walk_forward,
+        "rl_tune": _check_rl_tune,
+        "rl_offline": _check_rl_offline,
+        "marl": _check_marl,
     }[kind](data)
 
 

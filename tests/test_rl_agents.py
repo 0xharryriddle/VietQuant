@@ -377,7 +377,7 @@ def test_invalid_parameters_raise_value_error(name, params):
 
 def test_make_agent_checks_name_parameters_and_action_space():
     with pytest.raises(ValueError, match="unknown agent"):
-        make_agent("ppo", Corridor())
+        make_agent("nope", Corridor())
     with pytest.raises(ValueError, match="unknown parameters.*bogus"):
         make_agent("cem", Corridor(), bogus=1)
     for name in ("q_learning", "sarsa", "linear_q"):

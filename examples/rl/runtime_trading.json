@@ -1,0 +1,27 @@
+{
+  "title": "Runtime bridge \u00b7 linear Q trading through the risk engine and simulated venue",
+  "seed": 8,
+  "env": {
+    "id": "vietquant/RuntimeTrading-v0"
+  },
+  "agent": {
+    "name": "linear_q",
+    "params": {
+      "alpha": 0.05
+    }
+  },
+  "train": {
+    "episodes": 200,
+    "eval_every": 50,
+    "eval_episodes": 5
+  },
+  "evaluate": {
+    "episodes": 20,
+    "baselines": [
+      "long",
+      "flat",
+      "momentum"
+    ],
+    "n_boot": 1000
+  }
+}

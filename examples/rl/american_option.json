@@ -1,0 +1,27 @@
+{
+  "title": "Optimal stopping \u00b7 American put, tabular Q vs LSM and the binomial boundary",
+  "seed": 2,
+  "env": {
+    "id": "vietquant/AmericanOption-v0"
+  },
+  "agent": {
+    "name": "q_learning",
+    "params": {
+      "bins": 8
+    }
+  },
+  "train": {
+    "episodes": 5000,
+    "eval_every": 500,
+    "eval_episodes": 50
+  },
+  "evaluate": {
+    "episodes": 400,
+    "baselines": [
+      "lsm",
+      "binomial_boundary",
+      "never"
+    ],
+    "n_boot": 1000
+  }
+}

@@ -127,7 +127,7 @@ def trading_run() -> RLExperiment:
         ),
         ({"split": {"train_end": "2019-10-01T00:00:00Z", "bogus": 1}}, "split has unknown"),
         ({"split": {"train_end": "2030-01-01T00:00:00Z"}}, "split.test_start"),
-        ({"agent": {"name": "ppo"}}, "agent.name"),
+        ({"agent": {"name": "nope"}}, "agent.name"),
         ({"agent": {"name": "q_learning", "params": {"gamma_typo": 1}}}, "agent"),
         ({"agent": {"name": "q_learning", "params": {"alpha": 5}}}, "agent"),
         ({"train": {"episodes": 0}}, "train.episodes"),
@@ -188,9 +188,9 @@ def test_rejects_non_objects_and_missing_sections(config: Any) -> None:
         run_rl_experiment(config)
 
 
-def test_split_is_for_bar_environments_only() -> None:
+def test_split_is_for_fixed_bar_environments_only() -> None:
     config = cfg(EXECUTION, split={"train_end": "2019-10-01T00:00:00Z"})
-    with pytest.raises(LabConfigError, match="bar environments only"):
+    with pytest.raises(LabConfigError, match="fixed bars only"):
         run_rl_experiment(config)
 
 

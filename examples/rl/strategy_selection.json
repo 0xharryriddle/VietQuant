@@ -1,0 +1,16 @@
+{
+  "title": "Strategy selection · LinUCB choosing among five trading rules each day",
+  "seed": 9,
+  "env": {
+    "id": "vietquant/StrategySelection-v0",
+    "config": {"episode_length": 120}
+  },
+  "split": {"train_end": "2023-01-01T00:00:00Z"},
+  "agent": {"name": "bandit_linucb", "params": {}},
+  "train": {"episodes": 60, "eval_every": 20, "eval_episodes": 5},
+  "evaluate": {
+    "episodes": 40,
+    "baselines": ["trailing_best", "fixed:buy_hold", "fixed:cash", "oracle_fixed"],
+    "n_boot": 1000
+  }
+}

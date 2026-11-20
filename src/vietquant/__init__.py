@@ -24,6 +24,7 @@ _SUBPACKAGES = frozenset(
         "cli",
         "core",
         "data",
+        "derivatives",
         "experiments",
         "fast",
         "features",
@@ -42,6 +43,7 @@ _SUBPACKAGES = frozenset(
         "server",
         "sim",
         "stats",
+        "synth",
         "tables",
         "viz",
     }

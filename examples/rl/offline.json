@@ -1,0 +1,45 @@
+{
+  "title": "Offline RL \u00b7 smart order routing from epsilon-greedy router logs",
+  "seed": 7,
+  "env": {
+    "id": "vietquant/OrderRouting-v0",
+    "config": {
+      "n_orders": 5
+    }
+  },
+  "behaviour": {
+    "policy": "greedy",
+    "epsilon": 0.5
+  },
+  "dataset": {
+    "episodes": 400
+  },
+  "agents": [
+    {
+      "name": "fitted_q",
+      "params": {}
+    },
+    {
+      "name": "cql",
+      "params": {
+        "alpha": 1.0
+      }
+    },
+    {
+      "name": "behaviour_cloning",
+      "label": "bc"
+    }
+  ],
+  "evaluate": {
+    "methods": [
+      "is",
+      "wis",
+      "pdis",
+      "dr",
+      "fqe"
+    ],
+    "gamma": 1.0,
+    "n_boot": 200,
+    "online_episodes": 50
+  }
+}

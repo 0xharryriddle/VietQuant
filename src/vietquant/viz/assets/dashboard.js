@@ -3899,6 +3899,418 @@ function buildMarkets(root, d) {
   for (const note of d.market.notes) rp.host.append(el('p', { class: 'vq-note', style: 'margin:4px 0 0', text: note }));
 }
 
+// ======================================================================================
+// RL studies: walk-forward, tuning, multi-agent, offline evaluation
+// (kinds "rl_walk_forward", "rl_tune", "marl", "rl_offline")
+// ======================================================================================
+const colRows = (cols) => rowsOf(cols, Object.keys(cols));
+const pctOrDash = (v) => (isNum(v) ? fmtPct(v) : '\u2014');
+const numOrDash = (v) => (isNum(v) ? fmtNum(v) : '\u2014');
+const tableHeight = (n, max = 320) => `${Math.min(max, 34 + 22 * Math.max(1, n))}px`;
+
+function rlHead(root, d, grid = true) {
+  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
+  if (d.metrics && d.metrics.length) root.append(renderKpis(d.metrics));
+  if (!grid) return null;
+  const g = el('div', { class: 'vq-grid' });
+  root.append(g);
+  return g;
+}
+
+function addPanel(grid, title, span, height, extra) {
+  const p = panel(title, span, height, extra);
+  grid.append(p.root);
+  return p;
+}
+
+function tablePanel(grid, title, span, cols, rows, opts, extra) {
+  const p = addPanel(grid, title, span, '', extra);
+  p.body.style.height = tableHeight(rows.length, (opts && opts.maxHeight) || 320);
+  new DataTable(p.host, cols, rows, opts);
+  return p;
+}
+
+function buildWalkForward(root, d) {
+  const grid = rlHead(root, d);
+  const names = d.policies, ref = d.reference;
+  const color = (n) => policyColor(names, n);
+  const F = d.folds;
+  const foldIds = [...new Set(F.fold)].sort((a, b) => a - b);
+  const lookup = new Map(F.fold.map((f, i) => [`${f}|${F.policy[i]}`, i]));
+  const valueAt = (key, fold, policy) => { const i = lookup.get(`${fold}|${policy}`); return i === undefined ? NaN : num(F[key][i]); };
+  const legend = legendRow(names.map((n) => [color(n), n]));
+
+  grid.append(section('Out of sample \u00b7 each fold is tested on bars the agent never trained on'));
+  const METRICS = {
+    total_return: ['Return per fold', pctOrDash, 'total return over the test window'],
+    sharpe: ['Sharpe per fold', numOrDash, 'annualised, per test window'],
+    max_drawdown: ['Max drawdown per fold', pctOrDash, 'deepest peak-to-trough fall'],
+    turnover: ['Turnover per fold', numOrDash, 'sum of absolute position changes'],
+  };
+  const bp = addPanel(grid, METRICS.total_return[0], 's7', 'h-lg', { hint: METRICS.total_return[2] });
+  bp.header.append(legend);
+  const bc = new BarChart(bp.host, { valueLabel: 'value' });
+  const drawBars = (key) => {
+    const [, fmt] = METRICS[key];
+    const bars = [];
+    const series = names.map((n) => ({ name: n, color: color(n), values: foldIds.map((f) => valueAt(key, f, n)) }));
+    const w = (1 - 0.28) / series.length;
+    foldIds.forEach((f, i) => series.forEach((s, j) => {
+      if (!isNum(s.values[i])) return;
+      bars.push({ x0: i + 0.14 + j * w + w * 0.05, x1: i + 0.14 + (j + 1) * w - w * 0.05, y: s.values[i], color: s.color, label: `fold ${f}`, rows: [{ c: s.color, l: s.name, v: fmt(s.values[i]) }] });
+    }));
+    bc.opts.yFmt = fmt;
+    bc.opts.xTicks = foldIds.map((f, i) => {
+      const row = lookup.get(`${f}|${names[0]}`);
+      return [i + 0.5, row === undefined ? `#${f}` : `#${f} ${String(F.test_start[row]).slice(0, 10)}`];
+    });
+    bc.set(bars.length ? bars : [{ x0: 0, x1: 1, y: 0, color: C.faint, label: 'no data' }]);
+  };
+  bp.header.append(selectEl('Metric', Object.entries(METRICS).map(([k, v]) => [k, v[0]]), 'total_return', (k) => {
+    bp.root.querySelector('h3').textContent = METRICS[k][0];
+    bp.root.querySelector('.hint').textContent = METRICS[k][2];
+    drawBars(k);
+  }));
+  drawBars('total_return');
+
+  const S = d.stitched;
+  const sp = addPanel(grid, 'Stitched out-of-sample equity', 's5', 'h-lg', { hint: 'test windows compounded in order, start = 1' });
+  sp.header.append(legend.cloneNode(true));
+  const chart = new XYChart(sp.host, { xName: S.t ? 'date' : 'step', xFmt: S.t ? fmtDate : null, yFmt: (v) => v.toFixed(3), hlines: [{ y: 1, color: C.faint }] });
+  chart.set(S.series.map((s) => ({ label: s.policy, color: color(s.policy), x: S.t || s.equity.map((_, i) => i), y: arr(s.equity), width: s.policy === names[0] ? 2.2 : 1.3 })));
+
+  grid.append(section('Comparison'));
+  const sign = (v) => sgn(v);
+  tablePanel(grid, 'Policies', 's12', [
+    { k: 'policy', l: 'Policy', f: (v) => v },
+    { k: 'folds', l: 'Folds', f: (v) => String(v) },
+    { k: 'mean_fold_return', l: 'Mean fold return', f: pctOrDash, cls: (r) => sign(r.mean_fold_return) },
+    { k: 'std_fold_return', l: 'Std', f: pctOrDash },
+    { k: 'mean_fold_sharpe', l: 'Mean Sharpe', f: numOrDash },
+    { k: 'mean_max_drawdown', l: 'Mean max DD', f: pctOrDash },
+    { k: 'stitched_return', l: 'Stitched return', f: pctOrDash, cls: (r) => sign(r.stitched_return) },
+    { k: 'stitched_sharpe', l: 'Stitched Sharpe', f: numOrDash },
+    { k: 'stitched_max_drawdown', l: 'Stitched DD', f: pctOrDash },
+    { k: 'total_turnover', l: 'Turnover', f: numOrDash },
+    { k: 'total_cost_pct', l: 'Costs', f: pctOrDash },
+    { k: 'diff_mean', l: `Diff vs ${ref || 'reference'}`, f: pctOrDash, cls: (r) => sign(r.diff_mean) },
+    { k: 'diff_ci_low', l: 'CI low', f: pctOrDash },
+    { k: 'diff_ci_high', l: 'CI high', f: pctOrDash },
+    { k: 'diff_pvalue', l: 'p', f: fmtP },
+    { k: 'win_rate', l: 'Win rate', f: (v) => (isNum(v) ? fmtPct(v, 0) : '\u2014') },
+  ], colRows(d.comparison), { maxHeight: 220 }, { hint: ref ? `paired bootstrap on per-fold return differences \u00b7 reference ${ref}` : '' });
+
+  const foldRows = foldIds.map((f) => {
+    const i = lookup.get(`${f}|${names[0]}`);
+    const row = { fold: f, train: `${String(F.train_start[i]).slice(0, 10)} \u2192 ${String(F.train_end[i]).slice(0, 10)}`, test: `${String(F.test_start[i]).slice(0, 10)} \u2192 ${String(F.test_end[i]).slice(0, 10)}` };
+    for (const n of names) row[n] = valueAt('total_return', f, n);
+    return row;
+  });
+  tablePanel(grid, 'Folds', 's12', [
+    { k: 'fold', l: 'Fold', f: (v) => String(v) }, { k: 'train', l: 'Train window', f: (v) => v }, { k: 'test', l: 'Test window', f: (v) => v },
+    ...names.map((n) => ({ k: n, l: n, f: pctOrDash, cls: (r) => sgn(r[n]) })),
+  ], foldRows, { sortKey: 'fold' }, { hint: 'total return of each policy over each test window' });
+  root.append(el('p', { class: 'vq-note', text: 'Simulation on synthetic or caller-supplied data: not evidence of tradable performance. Folds are chronological with an embargo between training and test bars; the agent is retrained per fold unless the config says otherwise. With few folds the paired test has little power: read a p-value as a rough guide, not as proof.' }));
+}
+
+// ---- tuning -----------------------------------------------------------------------------
+const basisText = (S) => (S.sharpe_basis === 'excess_over_reference' ? 'of the winner\u2019s per-episode excess return over the reference policy' : S.sharpe_basis === 'returns' ? 'of the winner\u2019s raw per-episode returns; for cost-type objectives with negative returns these are not meaningful' : 'of the winner');
+const SELECTION_ROWS = [
+  ['best_score', 'Best score', numOrDash, 'Validation score of the chosen configuration, as measured by the search itself.'],
+  ['expected_max_null', 'Expected best by luck', numOrDash, 'Expected maximum score of this many equally skilled configurations: the part of the best score that selection alone can produce.'],
+  ['score_std_across_configs', 'Spread across configs', numOrDash, 'Standard deviation of final scores across configurations; wide spread makes luck look like skill.'],
+  ['bootstrap_optimism', 'Bootstrap optimism', numOrDash, 'Average amount by which the best in-sample resample overstates that config on held-out episodes.'],
+  ['corrected_score', 'Corrected score', numOrDash, 'Best score minus the bootstrap optimism: a more honest estimate of what to expect.'],
+  ['sharpe', 'Winner Sharpe', numOrDash, (S) => `Per-episode Sharpe ratio ${basisText(S)}.`],
+  ['psr_zero', 'PSR (SR > 0)', (v) => (isNum(v) ? v.toFixed(3) : '\u2014'), (S) => `P(true Sharpe > 0) ${basisText(S)}; not deflated.`],
+  ['dsr', 'Deflated Sharpe', (v) => (isNum(v) ? v.toFixed(3) : '\u2014'), (S) => `PSR deflated for the number of configurations tried; below about 0.95 the result is not distinguishable from luck.${S.sharpe_basis === 'returns' ? ' Computed on raw returns: not meaningful for cost-type objectives with negative returns.' : ''}`],
+  ['pvalue_bonferroni', 'Bonferroni p-value', fmtP, 'Paired p-value against the reference policy, multiplied by the number of configurations.'],
+];
+
+function buildTune(root, d) {
+  const grid = rlHead(root, d);
+  const T = d.trials, B = d.best, S = d.selection, n = T.trial.length;
+  const dir = d.maximize ? 'higher is better' : 'lower is better';
+  const budgets = [...new Set(T.budget)];
+  let mode = T.bracket.some((b) => b !== T.bracket[0]) ? 'bracket' : 'rung';
+  const colorOf = (i) => (T.trial[i] === B.trial ? C.white : PALETTE[(mode === 'bracket' ? T.bracket[i] : T.rung[i]) % PALETTE.length]);
+  const keyOf = (i) => (mode === 'bracket' ? T.bracket[i] : T.rung[i]);
+
+  // best config card
+  const bp = addPanel(grid, 'Best configuration', 's4', '', { hint: `trial ${B.trial} \u00b7 ${dir}` });
+  bp.host.classList.add('vq-pad');
+  const facts = [['Score', numOrDash(B.score)], ['Budget', fmtNum(B.budget, 0)], ['Config', `#${B.config}`], ...Object.entries(B.params).map(([k, v]) => [optTitle(k), typeof v === 'number' ? fmtNum(v) : String(v)])];
+  for (const [k, v] of Object.entries(B.metrics)) if (isNum(v)) facts.push([optTitle(k), fmtNum(v)]);
+  bp.host.append(el('table', { class: 'vq', style: 'margin-bottom:6px' }, el('tbody', null, ...facts.map(([k, v]) => el('tr', null, el('td', { text: k }), el('td', { text: v }))))));
+  bp.host.append(el('p', { class: 'vq-note', style: 'margin:4px 0 0', text: `${d.method} search over ${S.n_configs} configurations and ${n} evaluations.` }));
+
+  // score vs budget
+  const sp = addPanel(grid, 'Score vs budget', 's8', 'h-lg', { hint: 'one dot per evaluation \u00b7 white = chosen trial' });
+  const legendHost = el('span');
+  sp.header.append(legendHost);
+  const sc = new ScatterChart(sp.host, {
+    xLabel: 'budget (training episodes)', yFmt: (v) => fmtNum(v),
+    tip: (i) => ({ h: `trial ${T.trial[i]} \u00b7 config #${T.config[i]}`, rows: [
+      { l: 'score', v: fmtNum(T.score[i]) }, { l: 'budget', v: fmtNum(T.budget[i], 0) }, { l: mode, v: String(keyOf(i)) },
+      ...Object.entries(JSON.parse(T.params[i])).map(([k, v]) => ({ l: optTitle(k), v: typeof v === 'number' ? fmtNum(v) : String(v) })),
+    ] }),
+  });
+  const drawScatter = () => {
+    sc.set({ x: T.budget, y: T.score, color: T.trial.map((_, i) => colorOf(i)) });
+    const keys = [...new Set(T.trial.map((_, i) => keyOf(i)))].sort((a, b) => a - b);
+    legendHost.replaceChildren(legendRow(keys.slice(0, 8).map((k) => [PALETTE[k % PALETTE.length], `${mode} ${k}`])));
+  };
+  if (new Set(T.bracket).size > 1 || new Set(T.rung).size > 1) sp.header.append(selectEl('Colour by', [['bracket', 'colour: bracket'], ['rung', 'colour: rung']], mode, (v) => { mode = v; drawScatter(); }));
+  drawScatter();
+
+  // selection bias
+  grid.append(section('Selection bias \u00b7 how much of the winning score is luck?'));
+  const rows = SELECTION_ROWS.filter(([k]) => isNum(S[k])).map(([k, label, fmt, why]) => ({ label, value: fmt(S[k]), why: typeof why === 'function' ? why(S) : why }));
+  tablePanel(grid, 'Selection-bias report', 's8', [
+    { k: 'label', l: 'Diagnostic', f: (v) => v }, { k: 'value', l: 'Value', f: (v) => v },
+    { k: 'why', l: 'Reading', f: (v) => v, cls: () => 'wide' },
+  ], rows, { maxHeight: 360 }, { hint: `${S.n_configs} configurations compared` });
+  const bp2 = addPanel(grid, 'Score by budget', 's4', 'h-md', { hint: 'box = quartiles \u00b7 \u25c7 = mean' });
+  const bud = [...budgets].sort((a, b) => a - b);
+  new StripChart(bp2.host, { yFmt: (v) => fmtNum(v) }).set(bud.map((b, j) => ({ label: fmtNum(b, 0), color: PALETTE[j % PALETTE.length], values: T.score.filter((_, i) => T.budget[i] === b) })));
+  root.append(el('p', { class: 'vq-note', text: `Picking the maximum of many noisy scores is optimistic by construction: the more configurations you try, the larger the part of the winner\u2019s score that is luck. The report compares the winner with what ${S.n_configs} equally skilled configurations would produce (expected best by luck), measures the optimism by bootstrap, and deflates the Sharpe ratio and the p-value for the number of trials. Scores at different budgets (hyperband rungs) are not directly comparable. Treat a corrected score far below the best score, a DSR below 0.95 or a large Bonferroni p-value as a sign the search found noise.` }));
+
+  // all trials
+  grid.append(section('All evaluations'));
+  const trialRows = colRows(T);
+  tablePanel(grid, 'Trials', 's12', [
+    { k: 'trial', l: 'Trial', f: (v) => String(v) }, { k: 'config', l: 'Config', f: (v) => String(v) },
+    { k: 'bracket', l: 'Bracket', f: (v) => String(v) }, { k: 'rung', l: 'Rung', f: (v) => String(v) },
+    { k: 'budget', l: 'Budget', f: (v) => fmtNum(v, 0) }, { k: 'score', l: 'Score', f: (v) => fmtNum(v), cls: (r) => (r.trial === B.trial ? 'pos' : '') },
+    { k: 'seconds', l: 'Seconds', f: (v) => (isNum(v) ? v.toFixed(2) : '\u2014') }, { k: 'params', l: 'Parameters', f: (v) => v, cls: () => 'wide' },
+  ], trialRows, { sortKey: 'score', asc: !d.maximize, maxHeight: 380 }, { hint: `${budgets.length} distinct budget(s) \u00b7 click a header to sort` });
+}
+
+// ---- multi-agent -------------------------------------------------------------------------
+function flatten(prefix, value, out) {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    for (const [k, v] of Object.entries(value)) flatten(prefix ? `${prefix}.${k}` : k, v, out);
+  } else out.push([prefix, value]);
+  return out;
+}
+const showCell = (v) => (isNum(v) ? fmtNum(v, Number.isInteger(v) ? 0 : undefined) : v === null || v === undefined ? '\u2014' : Array.isArray(v) ? v.join(', ') : String(v));
+
+function buildMarl(root, d) {
+  const grid = rlHead(root, { ...d, subtitle: `method: ${d.method}` });
+  const flat = flatten('', d.summary, []);
+  const tiles = flat.filter(([, v]) => isNum(v) || typeof v === 'string').slice(0, 10);
+  if (tiles.length) root.insertBefore(el('div', { class: 'vq-kpis' }, ...tiles.map(([k, v]) => kpiTile(optTitle(k), showCell(v), typeof v === 'string' ? 'txt' : '').root)), grid);
+
+  const tableOf = (name) => d.tables[name] || d.tables.training;
+  const colOf = (t, c) => t.rows.map((r) => num(r[t.columns.indexOf(c)]));
+  const seriesNames = Object.keys(d.series);
+  if (seriesNames.length) grid.append(section('Learning dynamics'));
+  seriesNames.forEach((name, si) => {
+    const spec = d.series[name], t = tableOf(name);
+    if (!spec.y.length || !t.rows.length) return;
+    const x = colOf(t, spec.x);
+    const ys = spec.y.map((c) => ({ c, v: colOf(t, c) }));
+    const mags = ys.map(({ v }) => Math.max(0, ...v.filter(isNum).map(Math.abs)));
+    const pos = mags.filter((m) => m > 0);
+    const split = ys.length > 1 && pos.length > 1 && Math.max(...pos) / Math.min(...pos) > 5;
+    const groups = split ? ys.map((y) => [y]) : [ys];
+    groups.forEach((g) => {
+      const title = split ? optTitle(g[0].c.replace(/^return:/, 'return \u00b7 ')) : optTitle(name);
+      const p = addPanel(grid, title, split ? 's4' : groups.length === 1 && seriesNames.length < 3 ? 's6' : 's4', 'h-md', { hint: `x = ${spec.x}` });
+      if (!split && g.length > 1) p.header.append(legendRow(g.map((y, i) => [PALETTE[i % PALETTE.length], optTitle(y.c.replace(/^return:/, ''))])));
+      new XYChart(p.host, { xName: spec.x, xLabel: spec.x, xPad: 0.04 }).set(g.map((y, i) => ({ label: optTitle(y.c), color: PALETTE[(split ? si + ys.indexOf(y) : i) % PALETTE.length], x, y: y.v, width: 2, points: x.length < 40 })));
+    });
+  });
+
+  const order = Object.keys(d.tables).filter((n) => n !== 'training');
+  if (d.tables.training) order.push('training');
+  grid.append(section('Tables'));
+  for (const name of order) {
+    const t = d.tables[name];
+    const rows = t.rows.map((r) => Object.fromEntries(t.columns.map((c, i) => [c, r[i]])));
+    tablePanel(grid, optTitle(name), 's12', t.columns.map((c) => ({ k: c, l: optTitle(c), f: showCell, cls: (r) => (typeof r[c] === 'number' && /return|pnl|minus|bias/i.test(c) ? sgn(r[c]) : '') })), rows, { maxHeight: 300 }, { hint: `${rows.length} row${rows.length === 1 ? '' : 's'}` });
+  }
+  const rest = flat.filter(([, v]) => !(isNum(v) || typeof v === 'string'));
+  if (rest.length) tablePanel(grid, 'Summary (other)', 's6', [{ k: 'k', l: 'Key', f: (v) => v }, { k: 'v', l: 'Value', f: showCell }], rest.map(([k, v]) => ({ k, v })), { maxHeight: 220 });
+  root.append(el('p', { class: 'vq-note', text: 'Simulation on the in-process agent-based market: independent learners face a moving target, so single-run curves are noisy and a drop in exploitability or a gain in return is a property of this synthetic market only.' }));
+}
+
+// ---- offline evaluation -------------------------------------------------------------------
+/** Dot-and-whisker rows grouped by policy; groups [{label, color, truth:{est, lo, hi}|null, rows:[{label, est, lo, hi, truth, ess, n}]}]. */
+class IntervalChart extends Chart {
+  constructor(host, opts = {}) {
+    super(host, Object.assign({ margin: { l: 96, r: 18, t: 8, b: 28 } }, opts));
+    this.opts = opts;
+    this.groups = [];
+  }
+  set(groups) { this.groups = groups; this.invalidate(); }
+  draw(ctx, p) {
+    const G = this.groups;
+    if (!G.length) return;
+    let lo = Infinity, hi = -Infinity;
+    const take = (v) => { if (isNum(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } };
+    for (const g of G) { if (g.truth) { take(g.truth.lo); take(g.truth.hi); take(g.truth.est); } for (const r of g.rows) { take(r.est); take(r.lo); take(r.hi); } }
+    if (!(lo <= hi)) return;
+    const pad = (hi - lo) * 0.06 || Math.abs(hi) * 0.05 || 1;
+    const sx = new Scale().domain(lo - pad, hi + pad).range(p.x, p.x + p.w);
+    const total = G.reduce((s, g) => s + g.rows.length + 1, 0);
+    const rh = Math.min(22, p.h / total);
+    const xt = linearTicks(sx.d0, sx.d1, Math.max(2, p.w / 90));
+    ctx.font = `10px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (const t of xt.ticks) {
+      const x = Math.round(sx.px(t)) + 0.5;
+      ctx.strokeStyle = C.grid;
+      ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + total * rh); ctx.stroke();
+      ctx.fillStyle = C.axis;
+      ctx.fillText(fmtAxis(t, xt.step), x, p.y + total * rh + 6);
+    }
+    const mouse = this.mouse;
+    let tip = null, y = p.y;
+    G.forEach((g) => {
+      const top = y, h = (g.rows.length + 1) * rh;
+      ctx.fillStyle = 'rgba(255,255,255,0.025)';
+      ctx.fillRect(p.x - this.m.l + 4, top, p.w + this.m.l - 4, h);
+      if (g.truth) {
+        ctx.fillStyle = 'rgba(255,176,0,0.13)';
+        ctx.fillRect(sx.px(g.truth.lo), top + rh, Math.max(1, sx.px(g.truth.hi) - sx.px(g.truth.lo)), h - rh);
+        const tx = Math.round(sx.px(g.truth.est)) + 0.5;
+        ctx.strokeStyle = C.accent;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(tx, top + rh * 0.6); ctx.lineTo(tx, top + h); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = g.color;
+      ctx.font = `700 10.5px ${MONO}`;
+      ctx.fillText(g.label, p.x - this.m.l + 10, top + rh / 2);
+      ctx.font = `10px ${MONO}`;
+      g.rows.forEach((r, i) => {
+        const cy = top + rh * (i + 1.5);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = r.truth ? C.accent : C.axis;
+        ctx.fillText(r.label, p.x - 8, cy);
+        const col = r.truth ? C.accent : g.color;
+        const hot = mouse && Math.abs(mouse.y - cy) < rh / 2 && mouse.x < p.x + p.w + 4;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = hot ? 2 : 1.4;
+        if (isNum(r.lo) && isNum(r.hi)) {
+          ctx.beginPath();
+          ctx.moveTo(sx.px(r.lo), cy); ctx.lineTo(sx.px(r.hi), cy);
+          ctx.moveTo(sx.px(r.lo), cy - 3); ctx.lineTo(sx.px(r.lo), cy + 3);
+          ctx.moveTo(sx.px(r.hi), cy - 3); ctx.lineTo(sx.px(r.hi), cy + 3);
+          ctx.stroke();
+        }
+        ctx.lineWidth = 1;
+        if (isNum(r.est)) {
+          ctx.fillStyle = col;
+          const px = sx.px(r.est);
+          ctx.beginPath();
+          if (r.truth) { ctx.moveTo(px, cy - 5); ctx.lineTo(px + 5, cy); ctx.lineTo(px, cy + 5); ctx.lineTo(px - 5, cy); ctx.closePath(); }
+          else ctx.arc(px, cy, hot ? 4.4 : 3.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (hot) {
+          const f = (v) => fmtNum(v);
+          tip = [mouse.x, mouse.y, `${g.label} \u00b7 ${r.label}`, [
+            { l: 'estimate', v: f(r.est) }, { l: '95% interval', v: isNum(r.lo) ? `${f(r.lo)} \u2026 ${f(r.hi)}` : '\u2014' },
+            ...(g.truth && !r.truth ? [{ l: 'online truth', v: f(g.truth.est) }, { l: 'error', v: isNum(r.est) ? f(r.est - g.truth.est) : '\u2014' }] : []),
+            ...(isNum(r.ess) ? [{ l: 'ESS fraction', v: fmtPct(r.ess, 1) }] : []),
+          ]];
+        }
+      });
+      y += h;
+    });
+    ctx.strokeStyle = C.gridStrong;
+    ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w, total * rh);
+    if (tip) this.showTip(...tip); else this.hideTip();
+  }
+}
+
+function buildOffline(root, d) {
+  const S = d.summary, E = d.estimates;
+  const tiles = [kpiTile('Environment', S.env_id || '\u2014', 'txt').root, kpiTile('Best online', S.best_online || '\u2014', 'txt').root];
+  if (S.behaviour) tiles.push(kpiTile('Behaviour', `${S.behaviour.policy} \u00b7 \u03b5 ${S.behaviour.epsilon ?? '\u2014'}`, 'txt').root);
+  tiles.push(kpiTile('OPE ranks like online', S.ope_ranking_agrees === true ? 'yes' : S.ope_ranking_agrees === false ? 'no' : '\u2014', S.ope_ranking_agrees === true ? 'pos' : S.ope_ranking_agrees === false ? 'warn' : '').root);
+  const warns = d.warnings.length > 5 ? [...d.warnings.slice(0, 4), `\u2026 and ${d.warnings.length - 5} more estimator warnings (see summary.warnings in the payload)`, d.warnings[d.warnings.length - 1]] : d.warnings;
+  root.append(...[header(d), warningsBanner(warns)].filter(Boolean));
+  const metricTiles = renderKpis(d.metrics);
+  metricTiles.prepend(...tiles);
+  root.append(metricTiles);
+  const grid = el('div', { class: 'vq-grid' });
+  root.append(grid);
+
+  const names = [...new Set(E.policy)].sort((a, b) => (a === 'behaviour') - (b === 'behaviour') || S.policies.indexOf(a) - S.policies.indexOf(b));
+  const order = ['online', ...S.methods, 'behaviour'];
+  const rank = (m) => { const i = order.indexOf(m); return i < 0 ? order.length : i; };
+  const color = (n) => (n === 'behaviour' ? C.faint : policyColor(S.policies, n));
+  const index = new Map(E.policy.map((p, i) => [`${p}|${E.method[i]}`, i]));
+  const rowAt = (i) => ({ est: E.estimate[i], lo: E.ci_low[i], hi: E.ci_high[i], ess: E.ess_fraction[i], n: E.n_episodes[i] });
+  const groups = names.map((policy) => {
+    const ids = E.policy.map((p, i) => (p === policy ? i : -1)).filter((i) => i >= 0).sort((a, b) => rank(E.method[a]) - rank(E.method[b]));
+    const t = index.get(`${policy}|online`);
+    return { label: policy, color: color(policy), truth: t === undefined || !isNum(E.estimate[t]) ? null : rowAt(t), rows: ids.map((i) => ({ label: E.method[i], truth: E.method[i] === 'online', ...rowAt(i) })) };
+  });
+  grid.append(section('Off-policy estimates vs the online truth \u00b7 does evaluating on logged data predict deployment?'));
+  const rowsTotal = groups.reduce((s, g) => s + g.rows.length + 1, 0);
+  const ip = addPanel(grid, 'Estimated policy value', 's8', '', { hint: 'dot = estimate \u00b7 whisker = 95% interval \u00b7 \u25c6 and dashed line = online truth' });
+  ip.body.style.height = `${Math.max(240, rowsTotal * 22 + 44)}px`;
+  new IntervalChart(ip.host).set(groups);
+
+  // ESS
+  const essMethods = S.methods.filter((m) => E.method.some((x, i) => x === m && isNum(E.ess_fraction[i])));
+  const essPolicies = names.filter((n) => n !== 'behaviour');
+  const ep = addPanel(grid, 'Effective sample size', 's4', 'h-md', { hint: 'ESS / episodes \u00b7 low = a few episodes dominate' });
+  if (essMethods.length) {
+    const series = essMethods.map((m, j) => ({ name: m, color: PALETTE[(j + 3) % PALETTE.length], values: essPolicies.map((n) => { const i = index.get(`${n}|${m}`); return i === undefined ? NaN : num(E.ess_fraction[i]); }) }));
+    ep.header.append(legendRow(series.map((s) => [s.color, s.name])));
+    const bars = groupedBars(essPolicies, series, (v) => fmtPct(v, 1)).filter((b) => isNum(b.y));
+    new BarChart(ep.host, { yFmt: (v) => fmtPct(v, 1), xTicks: essPolicies.map((n, i) => [i + 0.5, n]) }).set(bars.length ? bars : [{ x0: 0, x1: 1, y: 0, color: C.faint, label: 'no data' }]);
+  } else ep.host.append(el('div', { class: 'vq-empty', text: 'No estimator reported an effective sample size.' }));
+
+  // dataset
+  grid.append(section('Logged dataset and fitting'));
+  const returns = d.dataset.return.filter(isNum);
+  const hp = addPanel(grid, 'Behaviour episode returns', d.fit ? 's6' : 's12', 'h-md', { hint: `${returns.length} logged episodes \u00b7 line = mean` });
+  if (returns.length) {
+    const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
+    const bars = binBars(returns, clamp(Math.ceil(Math.sqrt(returns.length)), 6, 40), () => C.cyan, (a, b) => `${fmtNum(a)} \u2026 ${fmtNum(b)}`);
+    new BarChart(hp.host, { xFmt: (v) => fmtNum(v), valueLabel: 'episodes', vlines: [{ x: mean, color: C.accent, label: `mean ${fmtNum(mean)}` }] }).set(bars);
+  }
+  if (d.fit) {
+    const F = d.fit;
+    const diag = Object.keys(F).filter((k) => k !== 'agent' && k !== 'iteration' && F[k].some(isNum));
+    const fp = addPanel(grid, 'Fitting diagnostics', 's6', 'h-md', { hint: 'per training iteration' });
+    if (diag.length) {
+      const agents = [...new Set(F.agent)];
+      const fc = new XYChart(fp.host, { xName: 'iteration', xLabel: 'iteration', yFmt: (v) => fmtNum(v) });
+      const draw = (key) => fc.set(agents.map((a, j) => {
+        const ids = F.agent.map((x, i) => (x === a ? i : -1)).filter((i) => i >= 0);
+        return { label: a, color: PALETTE[j % PALETTE.length], x: ids.map((i) => F.iteration[i]), y: ids.map((i) => num(F[key][i])), width: 1.8 };
+      }));
+      fp.header.append(legendRow(agents.map((a, j) => [PALETTE[j % PALETTE.length], a])));
+      if (diag.length > 1) fp.header.append(selectEl('Diagnostic', diag.map((k) => [k, optTitle(k)]), diag[0], draw));
+      draw(diag[0]);
+    } else fp.host.append(el('div', { class: 'vq-empty', text: 'The fitted agents reported no diagnostics.' }));
+  }
+
+  grid.append(section('Estimates table'));
+  const rows = colRows(E).map((r) => {
+    const t = index.get(`${r.policy}|online`);
+    return { ...r, error: t !== undefined && r.method !== 'online' && isNum(r.estimate) && isNum(E.estimate[t]) ? r.estimate - E.estimate[t] : null };
+  });
+  tablePanel(grid, 'Estimates', 's12', [
+    { k: 'policy', l: 'Policy', f: (v) => v }, { k: 'method', l: 'Method', f: (v) => v },
+    { k: 'estimate', l: 'Estimate', f: numOrDash }, { k: 'ci_low', l: 'CI low', f: numOrDash }, { k: 'ci_high', l: 'CI high', f: numOrDash },
+    { k: 'error', l: 'Error vs online', f: numOrDash }, { k: 'ess_fraction', l: 'ESS', f: (v) => (isNum(v) ? fmtPct(v, 1) : '\u2014') },
+    { k: 'n_episodes', l: 'Episodes', f: (v) => (isNum(v) ? fmtNum(v, 0) : '\u2014') },
+  ], rows, { sortKey: 'policy', maxHeight: 340 }, { hint: 'online rows are the Monte-Carlo truth from fresh episodes' });
+  const verdict = S.ope_ranking_agrees === true ? 'The doubly-robust estimate ranks the policies the same way as the online truth.' : S.ope_ranking_agrees === false ? 'The doubly-robust estimate does NOT rank the policies like the online truth: do not trust offline evaluation of this data for policy selection.' : '';
+  root.append(el('p', { class: 'vq-note', text: `Off-policy estimators (IS, WIS, PDIS, DR, FQE) re-weight or model logged behaviour data to value other policies; their variance grows with the mismatch between behaviour and target policy, which the effective sample size exposes. The online truth is measured on fresh simulated episodes and is only available because this is a simulator. ${verdict}`.trim() }));
+}
+
 function mount(root, d) {
   patchListeners();
   const scope = new Scope(root);
@@ -3914,6 +4326,10 @@ function mount(root, d) {
       else if (d.kind === 'portfolio') buildPortfolio(app, d);
       else if (d.kind === 'runtime') buildRuntime(app, d);
       else if (d.kind === 'markets') buildMarkets(app, d);
+      else if (d.kind === 'rl_walk_forward') buildWalkForward(app, d);
+      else if (d.kind === 'rl_tune') buildTune(app, d);
+      else if (d.kind === 'marl') buildMarl(app, d);
+      else if (d.kind === 'rl_offline') buildOffline(app, d);
       else if (d.kind === 'live') buildLive(app, d);
       else throw new Error('unknown payload kind: ' + d.kind);
     });

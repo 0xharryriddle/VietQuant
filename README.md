@@ -36,11 +36,12 @@ Backtest under real venue rules for Vietnam (HOSE, HNX, UPCoM, VN30F), US equiti
 | **Data lake** | Partitioned Parquet with exact decimals, DuckDB SQL, incremental ingestion from providers, event recording, compaction and content hashes. |
 | **Portfolio construction** | Ledoit–Wolf and EWMA covariances, minimum-variance, mean–variance, maximum-Sharpe, risk-parity, HRP and Black–Litterman optimisers, risk contributions, VaR/CVaR and a factor risk model. |
 | **Machine learning** | Purged and walk-forward cross-validation, scikit-learn and LightGBM models, IC and quantile evaluation, model-driven strategies, and an experiment registry with reproduction checks. |
-| **Reinforcement learning** | Five environments: trading, portfolio allocation, optimal execution, market making and a multi-agent market. Wrappers, reference agents, Stable-Baselines3 agents, rule baselines, paired out-of-sample evaluation, and Gymnasium adapters. |
+| **Reinforcement learning** | Fourteen environments with analytic or rule references: trading, portfolio allocation, optimal execution, Almgren–Chriss liquidation, smart order routing, market making, deep hedging, American-option stopping, Merton wealth management, pairs trading, Vietnamese equities under HOSE rules, strategy selection, the event runtime and a multi-agent market. Tabular, linear, policy-gradient, actor-critic (A2C, PPO), risk-sensitive, model-based, bandit, offline (FQI, CQL, IQL) and imitation agents, plus Stable-Baselines3 and PyTorch DQN-family agents. Off-policy evaluation, RL walk-forward, CSCV/PBO and deflated Sharpe, robustness and stress tests, hyperparameter search with a selection-bias report, multi-agent training, and Gymnasium adapters. |
 | **Microstructure** | L3 price-time-priority order book with call auctions, Hawkes order-flow simulator, agent-based market, Avellaneda–Stoikov market maker, microprice, order-flow imbalance and Kyle's λ. An optional Rust core for the book and the auction. |
 | **Analytics and regimes** | Sharpe, Sortino, Calmar, drawdowns, VaR/CVaR, factor ICs, deflated Sharpe ratios; trend/range × quiet/volatile regimes, a causal HMM, GARCH; trade-level research and filter validation. |
+| **Simulation and pricing** | Synthetic markets (GBM, Heston, Merton jumps, OU, GARCH, regime switching, cointegrated pairs), bootstrap resampling, calibration and stress scenarios; Black–Scholes, implied volatility, binomial trees for American options and Longstaff–Schwartz. |
 | **Data engineering** | CSV, Parquet and DuckDB SQL sources, resampling, a data-quality audit usable as a pipeline gate, 30+ leakage-safe features, and tidy result tables for pandas, polars and Arrow. |
-| **Visualization** | Self-contained HTML dashboards for backtests, order books, datasets, regimes, RL experiments, portfolios, trading sessions and market calendars; tearsheets; SVG charts; notebook display. |
+| **Visualization** | Self-contained HTML dashboards for backtests, order books, datasets, regimes, RL experiments, RL walk-forward, tuning, offline RL and multi-agent training, portfolios, trading sessions and market calendars; tearsheets; SVG charts; notebook display. |
 | **Interfaces** | A local web app, the `vietquant` CLI, an authenticated REST and WebSocket API server, Docker images, a lazily loaded Python API, and an R package. |
 | **Extensibility** | Strategies, data sources, cost and slippage models, market makers, market profiles and providers ship as ordinary plugins. |
 
@@ -78,6 +79,8 @@ vietquant live run examples/live/backtest_sma.json                              
 vietquant lab book examples/lab/orderbook.json --html book.html                  # order book and market maker
 vietquant regime study examples/lab/regime_study.json --html regimes.html        # market regimes and validation
 vietquant rl run examples/lab/rl_execution.json --html rl.html                   # train and evaluate an RL agent
+vietquant rl walk-forward examples/rl/walk_forward.json --html wf.html           # retrain and test an agent fold by fold
+vietquant rl offline examples/rl/offline.json --html offline.html                # offline RL checked by off-policy evaluation
 vietquant data inspect examples/data/bars_dirty.csv --html quality.html          # data-quality audit
 vietquant app --open                                                             # all of the above, interactively
 ```
@@ -136,6 +139,11 @@ Step-by-step walkthroughs; each one runs end to end on synthetic data (tutorial 
 | 10 | [Portfolio optimization](docs/tutorials/10-portfolio-optimization.md) | Compare covariance estimators and optimisers, decompose risk, and backtest an optimized portfolio. |
 | 11 | [A machine-learning pipeline](docs/tutorials/11-ml-pipeline.md) | Train with purged walk-forward validation, evaluate, backtest the predictions and track the experiment. |
 | 12 | [From backtest to paper trading](docs/tutorials/12-paper-trading.md) | Check runtime parity, write a tick strategy, paper-trade a real feed, record and replay it, and use the kill switch. |
+| 13 | [Deep hedging and derivatives](docs/tutorials/13-deep-hedging-and-derivatives.md) | Price options, hedge a short call under costs against delta and Whalley–Wilmott, and exercise American options against LSM. |
+| 14 | [Offline RL and off-policy evaluation](docs/tutorials/14-offline-rl-and-ope.md) | Learn from logged decisions with FQI, CQL and behaviour cloning, and check them with IS, WIS, doubly robust and FQE estimates. |
+| 15 | [Validating RL strategies](docs/tutorials/15-validating-rl-strategies.md) | Walk-forward retraining, the probability of backtest overfitting, deflated Sharpe ratios, stress tests and honest tuning. |
+| 16 | [Multi-agent markets](docs/tutorials/16-multi-agent-markets.md) | Train market makers together, run fictitious self-play and leagues, and measure exploitability and market quality. |
+| 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Liquidate against Almgren–Chriss, route orders across venues, and run a trained agent in a paper trading node. |
 
 Runnable notebooks live in [`examples/notebooks`](examples/notebooks): data to backtest, feature research, market regimes, and reinforcement learning.
 
@@ -221,6 +229,16 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 
 ![Market-making episode: agent against Avellaneda–Stoikov and fixed-spread quoting](docs/assets/gallery/rl-market-making-rollout.webp)
 
+![Deep hedging: a CEM hedger against Black–Scholes delta, Whalley–Wilmott, Leland and no hedge under 0.2% costs](docs/assets/gallery/viz-rl-hedging.webp)
+
+![RL walk-forward: per-fold returns and stitched out-of-sample equity of a retrained agent against buy-and-hold and flat](docs/assets/gallery/viz-rl-walk-forward.webp)
+
+![Offline RL: importance-sampling, doubly robust and fitted-Q estimates against the online truth, with effective sample sizes](docs/assets/gallery/viz-rl-offline.webp)
+
+![Hyperband tuning: score against budget per bracket and a selection-bias report](docs/assets/gallery/viz-rl-tune.webp)
+
+![Multi-agent training: two learning market makers among a trader, with spread, depth and volatility per round](docs/assets/gallery/viz-rl-marl.webp)
+
 ### Market rules
 
 ![HOSE in 2026: official closures, session phases, the tick ladder and the ±7% price band around a 48,000 VND reference](docs/assets/gallery/viz-markets.webp)
@@ -252,7 +270,8 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 | [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Tables, file and SQL sources, quality audits; Parquet and DuckDB storage and ingestion |
 | [Features and factors](docs/features.md) · [Market regimes](docs/regimes.md) | Feature panels and factor reports; regime detection and validation |
 | [Portfolio construction](docs/portfolio.md) · [Experiments and ML](docs/experiments.md) | Optimisers and risk models; the run registry and model validation |
-| [Reinforcement learning](docs/rl.md) | Environments, agents, deep RL, the multi-agent market, honest evaluation, Gymnasium |
+| [Reinforcement learning](docs/rl.md) | Environments, agents, deep RL, offline RL and off-policy evaluation, validation and tuning, multi-agent training, deployment, Gymnasium |
+| [Synthetic markets](docs/synth.md) · [Derivatives](docs/derivatives.md) | Stochastic models, bootstrap, calibration and scenarios; option pricing, Greeks, American exercise |
 | [Performance](docs/performance.md) · [Deployment](docs/deployment.md) | Vectorised engine, Rust core and benchmarks; API server, Docker and workflows |
 | [Visualization](docs/visualization.md) | Dashboards, tearsheets, SVG charts, notebooks |
 | [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [R](docs/r.md) | Library usage, every command, the R package |
