@@ -23,7 +23,7 @@ vq_optimize(
 
 \item{mu}{Expected returns, a numeric vector with one value per asset
 (named by asset, or in column order). Required by \code{"mean_variance"} and
-\code{"max_sharpe"}, rejected by the others; there is no default, so no
+\code{"max_sharpe"} and unused by the others. There is no default, so no
 historical mean is substituted silently.}
 
 \item{covariance}{Covariance estimator, as \code{method} of \code{\link[=vq_covariance]{vq_covariance()}}.}
