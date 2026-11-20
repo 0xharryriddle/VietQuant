@@ -264,6 +264,36 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_rl(args)
 
+    if args.command == "lake":
+        from vietquant.cli.lake import run_lake
+
+        return run_lake(args)
+
+    if args.command == "exp":
+        from vietquant.cli.exp import run_exp
+
+        return run_exp(args)
+
+    if args.command == "bench":
+        from vietquant.cli.bench import run_bench
+
+        return run_bench(args)
+
+    if args.command == "serve":
+        from vietquant.cli.serve import run_serve
+
+        return run_serve(args)
+
+    if args.command in {"live", "feed"}:
+        from vietquant.cli.live import run_live
+
+        return run_live(args)
+
+    if args.command in {"providers", "markets"}:
+        from vietquant.cli.catalog import run_catalog
+
+        return run_catalog(args)
+
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)
 

@@ -1,0 +1,31 @@
+{
+  "description": "Paper-trade a market maker on Binance public quotes (keyless feed, simulated fills, nothing is sent to an exchange). The crypto.spot rules quote USD, so the account is USD and USDT is treated as USD. Run: vietquant live run examples/live/paper_binance_market_maker.json --duration 60",
+  "mode": "paper",
+  "market": "crypto.spot",
+  "account": {"currency": "USD", "initial_cash": "10000"},
+  "feeds": [
+    {"provider": "binance", "symbols": ["BTCUSDT"], "channels": ["quotes", "trades"]}
+  ],
+  "venue": {"type": "paper", "latency_ns": 50000000, "queue": "back"},
+  "strategies": [
+    {
+      "name": "market_maker",
+      "params": {
+        "instrument": "BINANCE:BTCUSDT",
+        "half_spread_bps": "8",
+        "quote_size": "0.001",
+        "max_position": "0.01",
+        "skew_bps_per_unit": "500",
+        "refresh_s": 2
+      }
+    }
+  ],
+  "risk": {
+    "max_order_notional": "200",
+    "max_position": "0.01",
+    "max_orders_per_second": 5,
+    "daily_loss_limit": "50"
+  },
+  "record": {"dir": "runs/recordings/binance_paper", "gzip": true},
+  "run": {"duration_s": 3600, "cancel_on_shutdown": true}
+}

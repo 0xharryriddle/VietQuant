@@ -1,0 +1,1 @@
+{"error": [], "result": {"XXBTZUSD": {"altname": "XBTUSD", "wsname": "XBT/USD", "base": "XXBT", "quote": "ZUSD", "lot_decimals": 8, "pair_decimals": 1, "ordermin": "0.00006", "costmin": "0.5", "tick_size": "0.1", "status": "online"}}}

@@ -1,0 +1,10 @@
+{
+  "match_sell_maker": {"type": "match", "trade_id": 10, "maker_order_id": "a", "taker_order_id": "b", "side": "sell", "size": "5.23512", "price": "400.23", "product_id": "BTC-USD", "sequence": 50, "time": "2014-11-07T08:19:27.028459Z"},
+  "match_buy_maker": {"type": "match", "trade_id": 11, "maker_order_id": "a", "taker_order_id": "b", "side": "buy", "size": "0.5", "price": "400.20", "product_id": "BTC-USD", "sequence": 51, "time": "2014-11-07T08:19:28.000000Z"},
+  "snapshot": {"type": "snapshot", "product_id": "BTC-USD", "bids": [["10101.10", "0.45054140"], ["10100.00", "1.0"]], "asks": [["10102.55", "0.57753524"], ["10103.00", "2.0"]]},
+  "update_new_best_bid": {"type": "l2update", "product_id": "BTC-USD", "time": "2019-08-14T20:42:27.265Z", "changes": [["buy", "10101.80", "0.162567"]]},
+  "update_deep_level": {"type": "l2update", "product_id": "BTC-USD", "time": "2019-08-14T20:42:27.300Z", "changes": [["sell", "10110.00", "1.0"]]},
+  "update_crossed": {"type": "l2update", "product_id": "BTC-USD", "time": "2019-08-14T20:42:28.000Z", "changes": [["buy", "10105.00", "1.0"]]},
+  "error": {"type": "error", "message": "Failed to subscribe", "reason": "level2 requires authentication"},
+  "heartbeat": {"type": "heartbeat", "last_trade_id": 20, "product_id": "BTC-USD", "sequence": 90, "time": "2014-11-07T08:19:28.000000Z"}
+}

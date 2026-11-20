@@ -2,13 +2,13 @@
 
 # VietQuant
 
-**A local, dependency-free research kit for quantitative trading.**
+**Quantitative research and trading infrastructure, from backtest to paper and live trading.**
 
-Backtest multi-asset strategies, simulate limit order books, audit data, research features and market regimes, and share the results as offline dashboards. Use it as an app, a CLI, a Python library or an R package.
+Backtest under real venue rules for Vietnam (HOSE, HNX, UPCoM, VN30F), US equities, crypto, FX and futures; run the same strategy code in replay, paper and live mode; collect market data into a local data lake; optimise portfolios, train ML and deep-RL models, and track every experiment. Use it as an app, a CLI, an API server, a Python library or an R package.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
-[![Runtime dependencies: none](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen.svg)](docs/architecture.md#invariants)
+[![Core dependencies: none](https://img.shields.io/badge/core%20dependencies-none-brightgreen.svg)](docs/architecture.md#invariants)
 [![R package](https://img.shields.io/badge/R-package-276DC3.svg?logo=r&logoColor=white)](docs/r.md)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](#project-status)
 
@@ -20,27 +20,29 @@ Backtest multi-asset strategies, simulate limit order books, audit data, researc
 
 ## Why VietQuant
 
-- **Honest by construction.** Orders fill no earlier than the next bar, indicators only see closed bars, and look-ahead variants are labelled wherever they exist for teaching. Parameter sweeps report a deflated Sharpe ratio, and regime filters are benchmarked against random filters.
-- **Zero runtime dependencies.** The core is pure Python. pandas, polars, Arrow, DuckDB and Gymnasium are optional extras, imported only when you use them.
-- **Local and private.** Everything runs on your machine. The app and the live server listen on loopback only, and dashboards are single HTML files that work offline.
-- **Reproducible.** Every run is described by a JSON config, every stochastic component takes a seed, and equal inputs give equal outputs.
+- **Honest by construction.** Orders fill no earlier than the next bar, indicators only see closed bars, and look-ahead variants are labelled wherever they exist for teaching. Parameter sweeps report a deflated Sharpe ratio, models are validated with purged walk-forward splits, and every provider states what was verified against the real service.
+- **One code path.** A bar strategy runs unchanged in the backtest engine, in the event runtime's replay, against a live feed with a paper venue, and through a broker; the runtime reproduces the backtest engine's fills exactly.
+- **Venue rules as data.** Price bands, tick ladders, board lots, T+2 settlement, ATO/ATC auctions, sale taxes, holiday calendars and corporate actions are enforced the same way in backtests, the simulated venue and pre-trade risk.
+- **Zero core dependencies.** The core is pure Python. pandas, DuckDB, NumPy, scikit-learn, LightGBM, PyTorch, websockets and the Rust core are optional, imported only when you use them.
+- **Local and reproducible.** Everything runs on your machine. Every run is described by a JSON config, every stochastic component takes a seed, and the experiment registry records config hashes, code versions and data fingerprints.
 
 ## Features
 
 | Area | What you get |
 |---|---|
-| **Backtesting** | Event-driven multi-asset bar engine with exact `Decimal` accounting, commissions and taxes, slippage and market-impact models, participation caps, leverage and short limits. Five built-in strategies and a small strategy API. |
-| **Analytics** | Sharpe, Sortino, Calmar, drawdowns, VaR/CVaR, benchmark beta and alpha, trade statistics, factor ICs, and parameter sweeps with a deflated Sharpe ratio. |
-| **Market regimes** | Trend/range × quiet/volatile classification with hysteresis, a causal Gaussian HMM, GARCH, ADX, efficiency ratio, Hurst and variance-ratio tests, persistence and indicator lag. |
-| **Trade-level research** | R-multiples, MAE/MFE, binned bootstrap confidence intervals with false-discovery control, 2-D heatmaps, and filter validation (walk-forward, random-filter benchmark, one-shot holdout). |
-| **Reinforcement learning** | Four environments on the kit's own simulators: single-asset trading, portfolio allocation, optimal execution and market making. Causal observations, next-bar or in-book fills, explicit costs, seeded episodes, wrappers, reference agents, rule baselines, paired out-of-sample evaluation, and Gymnasium adapters. |
-| **Microstructure** | L3 price-time-priority order book, Hawkes order-flow simulator, Avellaneda–Stoikov market maker, microprice, order-flow imbalance and Kyle's λ. |
-| **Data engineering** | CSV, Parquet and DuckDB SQL sources, resampling, a data-quality audit usable as a pipeline gate, and tidy result tables for pandas, polars and Arrow. |
-| **Features and factors** | 30+ leakage-safe indicators, feature panels labelled with forward returns, factor IC and quantile reports, and time-ordered splits with an embargo. |
-| **Visualization** | Self-contained HTML dashboards for backtests, order books, datasets, regime studies and RL experiments; printable tearsheets; static SVG charts; inline display in Jupyter, VS Code and Colab. |
-| **Interfaces** | A keyboard-first local web app, the `vietquant` CLI, a lazily loaded Python API, and an R package that returns tibbles and supports `autoplot`. |
-| **Research tooling** | Point-in-time (revision-aware) datasets, purged walk-forward folds, and content-addressed snapshot stores. |
-| **Extensibility** | Strategies, data sources, cost and slippage models, and market makers ship as ordinary plugin packages. |
+| **Markets** | Venue profiles for HOSE, HNX, UPCoM and VN30F (official holiday lists, lunar calendar, price bands, lots, T+2, ATO/ATC, taxes), US equities (NYSE calendar, T+1), crypto spot and perpetuals, 24/5 FX and CME futures. |
+| **Backtesting** | Event-driven multi-asset bar engine with exact `Decimal` accounting, venue rules, corporate actions, commissions and taxes, slippage and market-impact models, participation caps, leverage and short limits. A NumPy vectorised engine with the same timing for large sweeps. |
+| **Trading runtime** | Event bus, order management, pre-trade risk with a kill switch, accounting with settlement, simulated, paper and broker venues, recording and deterministic replay. Adapters for Binance, Coinbase, Kraken, CCXT, Alpaca, OANDA, Finnhub, yfinance, FRED, SSI and DNSE. |
+| **Data lake** | Partitioned Parquet with exact decimals, DuckDB SQL, incremental ingestion from providers, event recording, compaction and content hashes. |
+| **Portfolio construction** | Ledoit–Wolf and EWMA covariances, minimum-variance, mean–variance, maximum-Sharpe, risk-parity, HRP and Black–Litterman optimisers, risk contributions, VaR/CVaR and a factor risk model. |
+| **Machine learning** | Purged and walk-forward cross-validation, scikit-learn and LightGBM models, IC and quantile evaluation, model-driven strategies, and an experiment registry with reproduction checks. |
+| **Reinforcement learning** | Five environments: trading, portfolio allocation, optimal execution, market making and a multi-agent market. Wrappers, reference agents, Stable-Baselines3 agents, rule baselines, paired out-of-sample evaluation, and Gymnasium adapters. |
+| **Microstructure** | L3 price-time-priority order book with call auctions, Hawkes order-flow simulator, agent-based market, Avellaneda–Stoikov market maker, microprice, order-flow imbalance and Kyle's λ. An optional Rust core for the book and the auction. |
+| **Analytics and regimes** | Sharpe, Sortino, Calmar, drawdowns, VaR/CVaR, factor ICs, deflated Sharpe ratios; trend/range × quiet/volatile regimes, a causal HMM, GARCH; trade-level research and filter validation. |
+| **Data engineering** | CSV, Parquet and DuckDB SQL sources, resampling, a data-quality audit usable as a pipeline gate, 30+ leakage-safe features, and tidy result tables for pandas, polars and Arrow. |
+| **Visualization** | Self-contained HTML dashboards for backtests, order books, datasets, regimes, RL experiments, portfolios, trading sessions and market calendars; tearsheets; SVG charts; notebook display. |
+| **Interfaces** | A local web app, the `vietquant` CLI, an authenticated REST and WebSocket API server, Docker images, a lazily loaded Python API, and an R package. |
+| **Extensibility** | Strategies, data sources, cost and slippage models, market makers, market profiles and providers ship as ordinary plugins. |
 
 ## Installation
 
@@ -52,9 +54,16 @@ pip install "git+https://github.com/0xharryriddle/VietQuant.git"
 
 | Extra | Adds | Install |
 |---|---|---|
-| `data` | pandas, polars, pyarrow, duckdb | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git"` |
-| `rl` | gymnasium | `pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git"` |
-| `all` | both of the above | `pip install "vietquant[all] @ git+https://github.com/0xharryriddle/VietQuant.git"` |
+| `data` | pandas, polars, pyarrow, duckdb (file sources, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git"` |
+| `live` | websockets, msgpack (streaming feeds and brokers) | `pip install "vietquant[live] @ git+…"` |
+| `providers` | ccxt, yfinance | `pip install "vietquant[providers] @ git+…"` |
+| `fast` | numpy (vectorised engine) | `pip install "vietquant[fast] @ git+…"` |
+| `ml` | numpy, scikit-learn, lightgbm | `pip install "vietquant[ml] @ git+…"` |
+| `rl` | gymnasium (Gymnasium adapters) | `pip install "vietquant[rl] @ git+…"` |
+| `drl` | PyTorch, Stable-Baselines3, sb3-contrib | `pip install "vietquant[drl] @ git+…"` |
+| `all` | every extra except `drl` | `pip install "vietquant[all] @ git+…"` |
+
+The optional Rust core builds with `maturin develop --release -m rust/vietquant-core/Cargo.toml`; a Docker image runs the API server (see [deployment](docs/deployment.md)).
 
 For R, run `remotes::install_github("0xharryriddle/VietQuant", subdir = "r/vietquant")` and then `vietquant::vq_install()`. See [R](docs/r.md).
 
@@ -64,11 +73,21 @@ Every dashboard below comes from one command on the bundled synthetic examples:
 
 ```bash
 vietquant lab backtest examples/lab/backtest_momentum.json --html momentum.html  # backtest, sweep and factor report
+vietquant lab backtest examples/lab/backtest_vn_hose.json                        # the same engine under HOSE rules
+vietquant live run examples/live/backtest_sma.json                               # the event runtime, same fills
 vietquant lab book examples/lab/orderbook.json --html book.html                  # order book and market maker
 vietquant regime study examples/lab/regime_study.json --html regimes.html        # market regimes and validation
 vietquant rl run examples/lab/rl_execution.json --html rl.html                   # train and evaluate an RL agent
 vietquant data inspect examples/data/bars_dirty.csv --html quality.html          # data-quality audit
 vietquant app --open                                                             # all of the above, interactively
+```
+
+Live market data and paper trading need no account on the public crypto feeds:
+
+```bash
+vietquant providers                                                   # what each provider offers and needs
+vietquant feed tail binance --symbols BTCUSDT --channels trades --limit 5
+vietquant live run examples/live/paper_binance_market_maker.json --duration 60
 ```
 
 The same configs work from Python:
@@ -101,7 +120,7 @@ To use your own data, point `"data"` at a CSV or Parquet file, a DuckDB query or
 
 ## Tutorials
 
-Step-by-step walkthroughs; each one runs end to end on synthetic data.
+Step-by-step walkthroughs; each one runs end to end on synthetic data (tutorial 12 also uses a public live feed).
 
 | # | Tutorial | You will learn to |
 |---|---|---|
@@ -113,12 +132,16 @@ Step-by-step walkthroughs; each one runs end to end on synthetic data.
 | 6 | [Order books and market making](docs/tutorials/06-order-books-and-market-making.md) | Simulate Hawkes order flow, run a market maker, and stream a live book. |
 | 7 | [The R workflow](docs/tutorials/07-r-workflow.md) | Do the same research from R with tibbles, `autoplot` and dashboards. |
 | 8 | [Reinforcement learning](docs/tutorials/08-reinforcement-learning.md) | Drive the environments, train an agent, and compare it with baselines out of sample. |
+| 9 | [The Vietnamese market](docs/tutorials/09-vietnamese-market.md) | Backtest under HOSE rules: price bands, lots, T+2, ATC orders, the sale tax and corporate actions. |
+| 10 | [Portfolio optimization](docs/tutorials/10-portfolio-optimization.md) | Compare covariance estimators and optimisers, decompose risk, and backtest an optimized portfolio. |
+| 11 | [A machine-learning pipeline](docs/tutorials/11-ml-pipeline.md) | Train with purged walk-forward validation, evaluate, backtest the predictions and track the experiment. |
+| 12 | [From backtest to paper trading](docs/tutorials/12-paper-trading.md) | Check runtime parity, write a tick strategy, paper-trade a real feed, record and replay it, and use the kill switch. |
 
 Runnable notebooks live in [`examples/notebooks`](examples/notebooks): data to backtest, feature research, market regimes, and reinforcement learning.
 
 ## Visual tour
 
-All panels below are exported from the dashboards produced by the [quick-start](#quick-start) commands. Dashboards are interactive (zoom, pan, orbit, sort) and fully offline.
+All panels below are exported from dashboards built on the bundled synthetic examples: the [quick-start](#quick-start) commands, and for the market, runtime, portfolio and agent views the builders in the [visualization guide](docs/visualization.md#portfolio-runtime-market-and-agent-dashboards). Dashboards are interactive (zoom, pan, orbit, sort) and fully offline.
 
 ### Backtest analytics
 
@@ -198,6 +221,22 @@ All panels below are exported from the dashboards produced by the [quick-start](
 
 ![Market-making episode: agent against Avellaneda–Stoikov and fixed-spread quoting](docs/assets/gallery/rl-market-making-rollout.webp)
 
+### Market rules
+
+![HOSE in 2026: official closures, session phases, the tick ladder and the ±7% price band around a 48,000 VND reference](docs/assets/gallery/viz-markets.webp)
+
+### Trading runtime
+
+![A momentum backtest on the event runtime: a daily loss limit arms the kill switch (dashed line) and later orders are rejected](docs/assets/gallery/viz-runtime.webp)
+
+### Portfolio construction
+
+![Eight synthetic sectors: efficient frontier with six optimisers, HRP-ordered correlations, weights, risk contributions and factor risk decomposition](docs/assets/gallery/viz-portfolio.webp)
+
+### Agent-based market
+
+![A simulated multi-agent market: spread, imbalance and order flow, fat-tailed returns against a normal fit, and autocorrelation of absolute returns above the white-noise band](docs/assets/gallery/viz-agents.webp)
+
 ### Data quality
 
 ![Data-quality dashboard](docs/assets/viz-dataset.webp)
@@ -207,11 +246,14 @@ All panels below are exported from the dashboards produced by the [quick-start](
 | Guide | Covers |
 |---|---|
 | [Getting started](docs/getting-started.md) | Installation, the app, the CLI and your own data |
-| [Configuration](docs/configuration.md) | Every field of the backtest and order-book configs |
-| [Data engineering](docs/data.md) | Tables, file and SQL sources, resampling, quality audits, result exports |
-| [Features and factors](docs/features.md) | Feature panels, the leakage contract, factor reports |
-| [Market regimes](docs/regimes.md) | Regime detection, persistence, regime filters and their validation |
-| [Reinforcement learning](docs/rl.md) | Environments, wrappers, agents, honest evaluation, Gymnasium |
+| [Configuration](docs/configuration.md) | Every field of the backtest and order-book configs, including market rules and corporate actions |
+| [Markets](docs/markets.md) | Venue rules for Vietnam, US equities, crypto, FX and futures |
+| [Live trading](docs/live.md) · [Providers](docs/providers.md) | The event runtime, risk and venues; data feeds and brokers |
+| [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Tables, file and SQL sources, quality audits; Parquet and DuckDB storage and ingestion |
+| [Features and factors](docs/features.md) · [Market regimes](docs/regimes.md) | Feature panels and factor reports; regime detection and validation |
+| [Portfolio construction](docs/portfolio.md) · [Experiments and ML](docs/experiments.md) | Optimisers and risk models; the run registry and model validation |
+| [Reinforcement learning](docs/rl.md) | Environments, agents, deep RL, the multi-agent market, honest evaluation, Gymnasium |
+| [Performance](docs/performance.md) · [Deployment](docs/deployment.md) | Vectorised engine, Rust core and benchmarks; API server, Docker and workflows |
 | [Visualization](docs/visualization.md) | Dashboards, tearsheets, SVG charts, notebooks |
 | [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [R](docs/r.md) | Library usage, every command, the R package |
 | [Plugins](docs/plugins.md) | Extending VietQuant with packages |
@@ -222,7 +264,7 @@ All panels below are exported from the dashboards produced by the [quick-start](
 VietQuant is pre-1.0 (`0.0.0.dev0`). The public API is the set of names in `vietquant.__all__`; it may still change, and every change is recorded in the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
-> VietQuant has **no broker or exchange connectivity and never places real orders.** Bundled data is synthetic, and the order-flow simulator is illustrative rather than calibrated to any venue. Results are simulations, not evidence of tradable performance, and nothing here is investment advice. Read the [methodology](docs/methodology.md) before drawing conclusions.
+> Results from backtests, simulators and paper trading are not evidence of tradable performance, and nothing here is investment advice. Broker adapters (SSI, DNSE, Alpaca, OANDA, Binance testnet) follow the providers' documentation but **have not been exercised against real accounts**; public crypto feeds and yfinance were checked live, as recorded in `vietquant providers`. Orders reach a real broker only in `live` mode with both `--live` and an acknowledgement in the config. Read the [methodology](docs/methodology.md) and [live trading](docs/live.md) limits before relying on any of it.
 
 ## Contributing
 

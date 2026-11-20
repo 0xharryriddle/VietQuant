@@ -33,6 +33,10 @@ _BUILTIN: dict[str, tuple[str, str]] = {
         "vietquant.rl.market_making:MarketMakingEnv",
         "Two-sided quoting in the limit-order-book simulator with inventory limits.",
     ),
+    "vietquant/MultiAgentMarket-v0": (
+        "vietquant.rl.multiagent:MultiAgentMarketEnv",
+        "A market maker or trader among simulated noise, value, trend, maker and informed agents.",
+    ),
 }
 _CUSTOM: dict[str, tuple[type[Env], str]] = {}
 

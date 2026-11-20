@@ -11,6 +11,13 @@ from pathlib import Path
 import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
+VERIFY_FLAGS = (
+    "VIETQUANT_VERIFY_RL",
+    "VIETQUANT_VERIFY_DATA",
+    "VIETQUANT_VERIFY_R",
+    "VIETQUANT_VERIFY_EXTRAS",
+    "VIETQUANT_VERIFY_NATIVE",
+)
 
 
 @pytest.fixture
@@ -27,7 +34,7 @@ def run_verify(
 ) -> subprocess.CompletedProcess[str]:
     binary, marker = fake_uv
     env = os.environ.copy()
-    for name in ("VIETQUANT_VERIFY_RL", "VIETQUANT_VERIFY_DATA", "VIETQUANT_VERIFY_R"):
+    for name in VERIFY_FLAGS:
         env.pop(name, None)
     env.update(flags or {})
     env["PATH"] = f"{binary.parent}{os.pathsep}{env.get('PATH', '')}"
@@ -194,7 +201,7 @@ def run_verify_with_wheel_tools(
     work = scratch / "work"
     work.mkdir()
     env = os.environ.copy()
-    for name in ("VIETQUANT_VERIFY_RL", "VIETQUANT_VERIFY_DATA", "VIETQUANT_VERIFY_R"):
+    for name in VERIFY_FLAGS:
         env.pop(name, None)
     env.update(flags or {})
     env["PATH"] = f"{uv.parent}{os.pathsep}{env.get('PATH', '')}"
@@ -304,6 +311,8 @@ def test_verify_propagates_optional_smoke_failures(
         (R, "requires VIETQUANT_VERIFY_DATA=1"),
         ({**R, "VIETQUANT_VERIFY_DATA": "0"}, "requires VIETQUANT_VERIFY_DATA=1"),
         ({**R, **RL}, "requires VIETQUANT_VERIFY_DATA=1"),
+        ({"VIETQUANT_VERIFY_EXTRAS": "2"}, "VIETQUANT_VERIFY_EXTRAS must be 0 or 1"),
+        ({"VIETQUANT_VERIFY_NATIVE": "yes"}, "VIETQUANT_VERIFY_NATIVE must be 0 or 1"),
     ],
 )
 def test_verify_rejects_invalid_optional_flags_before_uv(

@@ -1,0 +1,1392 @@
+"""DNSE LightSpeed OpenAPI: Vietnamese market data (``DnseData``) and trading (``DnseBroker``).
+
+Sources (read 2026-11-20): developers.dnse.com.vn guides (Market Data WebSocket, Trading Data
+WebSocket, Lệnh giao dịch, Sandbox, Rate Limits, Versioning), the OpenAPI spec
+``dnse-tech/openapi-sdk/spec/dnse-openapi-2026-09-15.yaml`` and the official Python SDK
+(``dnse-tech/openapi-sdk``) for the exact REST signature and WebSocket framing.
+
+**Units.**  DNSE quotes *stock* prices in **thousands of VND** in every market-data message
+(REST secdef/trades/quotes/OHLC, WebSocket tick/top_price/ohlc/security_definition) and in
+**VND** in the trading API (order price, positions, order events).  Derivative prices are index
+points everywhere.  This module normalises market data to VND for stocks (``24.35`` ->
+``24350``), leaves derivatives and indices unchanged, and sends/receives trading prices as VND,
+so every price emitted here is directly comparable with ``vietquant.markets.vn`` rules.
+
+**Instruments.**  ``VENUE:SYMBOL`` with ``HOSE`` (marketId STO), ``HNX`` (STX), ``UPCOM`` (UPX)
+and ``HNXDS`` (DVX, VN30 futures).  Derivative symbols are DNSE's contract codes
+(``41I1G4000``); the OHLC channels take the *symbol type* (``VN30F1M``) instead, as the DNSE
+docs state, so subscribe bars with ``HNXDS:VN30F1M``.  Bonds (HCX) are not supported.
+
+**Authentication.**  REST: HMAC-SHA256 over ``(request-target)``, ``date`` and a nonce
+(base64, URL-escaped) in the ``X-Signature`` header, plus ``x-api-key`` and ``version``.
+WebSocket: ``HMAC-SHA256(secret, "{key}:{timestamp}:{nonce}")`` in an ``auth`` message after
+the ``welcome`` message.  Orders additionally need a *trading token* (8 h, from an email- or
+smart-OTP): set ``DNSE_TRADING_TOKEN`` or call :meth:`DnseBroker.create_trading_token`.
+
+Credentials are read at call time from ``DNSE_API_KEY``, ``DNSE_API_SECRET``,
+``DNSE_ACCOUNT_NO`` (broker), ``DNSE_TRADING_TOKEN`` and ``DNSE_LOAN_PACKAGE_ID`` (broker) and
+are never logged, stored in events or put in error messages.
+
+Nothing here was run against the real service (no key was available): ``verified`` is empty.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import time
+import uuid
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
+from email.utils import format_datetime
+from typing import Any
+from urllib.parse import quote
+
+from vietquant.adapters import _global as g
+from vietquant.adapters._http import RateLimiter, request
+from vietquant.adapters._ws import RECONNECTED, stream_messages
+from vietquant.adapters.base import (
+    AdapterError,
+    MissingCredentials,
+    OrderRequest,
+    ProviderInfo,
+    credential,
+)
+from vietquant.core.domain import Side
+from vietquant.runtime.events import (
+    AccountEvent,
+    BarEvent,
+    BookLevel,
+    BookSnapshot,
+    Event,
+    FillEvent,
+    InstrumentStatus,
+    LogEvent,
+    OrderEvent,
+    OrderState,
+    PositionEvent,
+    QuoteTick,
+    StatusEvent,
+    TradeTick,
+    instrument_id,
+    split_instrument,
+)
+from vietquant.tables import Table
+
+KEY_ENV = "DNSE_API_KEY"
+SECRET_ENV = "DNSE_API_SECRET"
+ACCOUNT_ENV = "DNSE_ACCOUNT_NO"
+TOKEN_ENV = "DNSE_TRADING_TOKEN"
+LOAN_ENV = "DNSE_LOAN_PACKAGE_ID"
+VERSION_ENV = "DNSE_API_VERSION"
+
+API_VERSION = "2026-07-23"
+REST_URL = "https://openapi.dnse.com.vn"
+SANDBOX_REST_URL = "https://sb-openapi.dnse.com.vn"
+WS_URL = "wss://ws-openapi.dnse.com.vn"
+SANDBOX_WS_URL = "wss://ws-sb-openapi.dnse.com.vn"
+TOKEN_LIFETIME = 8 * 3600  # seconds; docs: "trading token valid for 8 hours"
+HEARTBEAT_SECONDS = 25.0  # docs: clients should ping every 25 s
+
+_ICT = timezone(timedelta(hours=7))  # Vietnam has no DST
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+#: marketId -> venue used in instrument ids
+MARKET_VENUES = {"STO": "HOSE", "STX": "HNX", "UPX": "UPCOM", "DVX": "HNXDS"}
+#: venue -> multiplier from the market-data price unit to VND (derivatives: index points)
+PRICE_SCALE = {"HOSE": 1000, "HNX": 1000, "UPCOM": 1000, "HNXDS": 1, "INDEX": 1}
+_MARKET_TYPES = {"HOSE": "STOCK", "HNX": "STOCK", "UPCOM": "STOCK", "HNXDS": "DERIVATIVE"}
+_OHLC_TYPES = {"HOSE": "STOCK", "HNX": "STOCK", "UPCOM": "STOCK", "HNXDS": "DERIVATIVE"}
+
+#: interval -> (REST resolution, WebSocket resolution, seconds)
+_RESOLUTIONS = {
+    "1m": ("1", "1", 60),
+    "3m": ("3", "3", 180),
+    "5m": ("5", "5", 300),
+    "15m": ("15", "15", 900),
+    "30m": ("30", "30", 1800),
+    "1h": ("1h", "1H", 3600),
+    "1d": ("1D", "1D", 86400),
+    "1w": ("1W", "1W", 604800),
+}
+_WS_INTERVALS = {ws: (name, secs) for name, (_, ws, secs) in _RESOLUTIONS.items()}
+_CHANNELS = ("trades", "quotes", "book", "bars", "status")
+_CONTROL = frozenset(
+    {"welcome", "auth_success", "subscribed", "unsubscribed", "ping", "pong",
+     "connection_expired", "error"}
+)  # fmt: skip
+_IGNORED_TYPES = frozenset({"b", "mi", "emi", "ii", "f", "s"})  # forming bars, indices, sessions
+
+#: order types the DNSE guide "Lệnh giao dịch" lists per exchange; HNXDS is not documented per
+#: board: the API reference lists these NORMAL types, PLO/ATO-less HNX rules are not applied.
+ORDER_TYPES = {
+    "HOSE": frozenset({"ATO", "ATC", "LO", "MTL"}),
+    "HNX": frozenset({"ATC", "LO", "MAK", "MOK", "MTL", "PLO"}),
+    "UPCOM": frozenset({"LO"}),
+    "HNXDS": frozenset({"LO", "MTL", "MOK", "MAK", "ATO", "ATC"}),
+}
+MARKET_ORDER = {"HOSE": "MTL", "HNX": "MTL", "HNXDS": "MTL"}  # generic "market" -> venue type
+
+_INFO = ProviderInfo(
+    name="dnse",
+    title="DNSE LightSpeed OpenAPI market data (HOSE, HNX, UPCoM, VN30F)",
+    markets=("vn.hose", "vn.hnx", "vn.upcom", "vn.vn30f"),
+    data=True,
+    streaming=True,
+    trading=False,
+    paper_trading=False,
+    requires_key=True,
+    free_tier=(
+        "API key and secret issued when a DNSE brokerage customer registers for LightSpeed "
+        "API; per-endpoint quotas (OHLC 50,000/h and 100,000/day, security definition 1,000/h); "
+        "WebSocket 10 connections per user and 200 streams per connection"
+    ),
+    terms_url="https://www.dnse.com.vn/dieu-khoan-dich-vu",
+    docs_url="https://developers.dnse.com.vn/docs/guide/market-data/connect/",
+    env=(KEY_ENV, SECRET_ENV),
+    extras=("live",),
+    verified="",
+    notes=(
+        "no keyless endpoint exists: REST answers 401 'X-API-Key header required' (2026-11-20)",
+        "stock prices are normalised from thousands of VND to VND; derivatives stay in points",
+        "bar ts = bar close (DNSE stamps the bar start); streamed bars are ohlc_closed only",
+        "security_definition is a beginning-of-day message: status is HALTED or TRADING (=not "
+        "halted); the session phase is not part of it",
+        "expected_price (ATO/ATC) is emitted as StatusEvent AUCTION with the values in detail",
+        "derivative bars use the symbol type (HNXDS:VN30F1M), ticks the contract (HNXDS:41I1G4000)",
+    ),
+)
+
+
+# --------------------------------------------------------------------------- signing
+
+
+def _http_date(moment: datetime) -> str:
+    """RFC 5322 date as DNSE expects (``Fri, 16 Jan 2026 07:11:30 +0000``), locale independent."""
+    return format_datetime(moment.astimezone(UTC))
+
+
+def sign(
+    secret: str,
+    method: str,
+    path: str,
+    date_value: str,
+    nonce: str,
+    *,
+    date_header: str = "date",
+) -> str:
+    """URL-escaped base64 HMAC-SHA256 over the DNSE signature string.
+
+    The string is ``(request-target): {method} {path}`` / ``{date_header}: {date}`` /
+    ``nonce: {nonce}`` joined by newlines; ``path`` has no query string.
+    """
+    text = (
+        f"(request-target): {method.lower()} {path}\n"
+        f"{date_header.lower()}: {date_value}\n"
+        f"nonce: {nonce}"
+    )
+    mac = hmac.new(secret.encode(), text.encode(), hashlib.sha256).digest()
+    return quote(base64.b64encode(mac).decode(), safe="")
+
+
+def auth_headers(
+    api_key: str,
+    api_secret: str,
+    method: str,
+    path: str,
+    *,
+    version: str = API_VERSION,
+    date_header: str = "Date",
+    now: datetime | None = None,
+    nonce: str | None = None,
+) -> dict[str, str]:
+    """REST authentication headers: ``x-api-key``, ``version``, date and ``X-Signature``."""
+    date_value = _http_date(now or datetime.now(UTC))
+    nonce = nonce or uuid.uuid4().hex
+    signature = sign(api_secret, method, path, date_value, nonce, date_header=date_header)
+    header = (
+        f'Signature keyId="{api_key}",algorithm="hmac-sha256",'
+        f'headers="(request-target) {date_header.lower()}",signature="{signature}",'
+        f'nonce="{nonce}"'
+    )
+    return {
+        "x-api-key": api_key,
+        "version": version,
+        date_header: date_value,
+        "X-Signature": header,
+    }
+
+
+def auth_message(
+    api_key: str, api_secret: str, *, now: float | None = None, nonce: str | None = None
+) -> dict[str, Any]:
+    """The WebSocket ``auth`` message (signature = HMAC-SHA256 hex of ``key:timestamp:nonce``)."""
+    stamp = time.time() if now is None else now
+    timestamp = int(stamp)
+    nonce = nonce or str(int(stamp * 1_000_000))
+    mac = hmac.new(api_secret.encode(), f"{api_key}:{timestamp}:{nonce}".encode(), hashlib.sha256)
+    return {
+        "action": "auth",
+        "api_key": api_key,
+        "signature": mac.hexdigest(),
+        "timestamp": timestamp,
+        "nonce": nonce,
+    }
+
+
+# --------------------------------------------------------------------------- parsing
+
+
+def _tidy(value: Decimal) -> Decimal:
+    whole = value.to_integral_value()
+    return whole if value == whole else value.normalize()
+
+
+def _price(value: object, scale: int, field: str) -> Decimal:
+    return _tidy(g.dec(value, field) * scale)
+
+
+def _size(value: object, field: str) -> Decimal:
+    return _tidy(g.dec(value, field))
+
+
+def ts_ns(value: object, field: str = "time") -> int:
+    """Nanoseconds since the epoch for a DNSE time value.
+
+    Accepts the WebSocket ``{"Seconds", "Nanos"}`` object, REST ``"YYYY-MM-DD HH:mm:ss.SSS"``
+    strings (GMT+7, with or without a ``(GMT+7)`` suffix), ISO 8601 strings and epoch numbers
+    (seconds, or milliseconds above 1e12).
+    """
+    if isinstance(value, Mapping):
+        seconds = value.get("Seconds", value.get("seconds"))
+        if seconds is None:
+            raise AdapterError(f"field {field!r} has no Seconds: {dict(value)!r}")
+        return int(seconds) * 1_000_000_000 + int(value.get("Nanos", value.get("nanos", 0)) or 0)
+    if isinstance(value, bool) or value is None:
+        raise AdapterError(f"field {field!r} is not a timestamp: {value!r}")
+    if isinstance(value, int | float | Decimal):
+        number = Decimal(str(value))
+        return int(number * (1_000_000 if number > Decimal("1e12") else 1_000_000_000))
+    if isinstance(value, str):
+        text = value.strip().removesuffix("(GMT+7)").strip()
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            raise AdapterError(f"field {field!r} is not a timestamp: {value!r}") from None
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=_ICT)
+        return (moment - _EPOCH) // timedelta(microseconds=1) * 1000
+    raise AdapterError(f"field {field!r} is not a timestamp: {value!r}")
+
+
+def _need(msg: Mapping[str, Any], key: str) -> Any:
+    try:
+        return msg[key]
+    except KeyError:
+        raise AdapterError(f"DNSE message lacks field {key!r}") from None
+
+
+def _venue_of(msg: Mapping[str, Any]) -> str:
+    market = _need(msg, "marketId")
+    try:
+        return MARKET_VENUES[market]
+    except KeyError:
+        raise AdapterError(f"unsupported DNSE marketId {market!r}") from None
+
+
+def _log(level: str, text: str, ts_init: int, **data: str) -> LogEvent:
+    return LogEvent(
+        ts_event=ts_init, ts_init=ts_init, level=level, message=text, source="dnse", data=data
+    )
+
+
+def _trade(msg: Mapping[str, Any], ts_init: int) -> TradeTick:
+    venue = _venue_of(msg)
+    side = {"BUY": Side.BUY, "SELL": Side.SELL}.get(str(msg.get("side", "")))
+    return TradeTick(
+        ts_event=ts_ns(_need(msg, "time")),
+        ts_init=ts_init,
+        instrument=instrument_id(venue, str(_need(msg, "symbol"))),
+        price=_price(_need(msg, "matchPrice"), PRICE_SCALE[venue], "matchPrice"),
+        size=_size(_need(msg, "matchQtty"), "matchQtty"),
+        aggressor=side,
+    )
+
+
+def _levels(raw: object, scale: int, reverse: bool) -> tuple[BookLevel, ...]:
+    levels = []
+    for item in raw or ():
+        price = _price(_need(item, "price"), scale, "price")
+        size = _size(_need(item, "quantity"), "quantity")
+        if price > 0 and size > 0:  # placeholder/empty levels carry no liquidity
+            levels.append(BookLevel(price=price, size=size))
+    return tuple(sorted(levels, key=lambda level: level.price, reverse=reverse))
+
+
+def _quote(msg: Mapping[str, Any], ts_init: int, wanted: frozenset[str]) -> list[Event]:
+    venue = _venue_of(msg)
+    instrument = instrument_id(venue, str(_need(msg, "symbol")))
+    ts_event = ts_ns(_need(msg, "time"))
+    bids = _levels(msg.get("bid"), PRICE_SCALE[venue], True)
+    asks = _levels(msg.get("offer"), PRICE_SCALE[venue], False)
+    out: list[Event] = []
+    if "quotes" in wanted:
+        out.append(
+            QuoteTick(
+                ts_event=ts_event,
+                ts_init=ts_init,
+                instrument=instrument,
+                bid=bids[0].price if bids else None,
+                bid_size=bids[0].size if bids else Decimal(0),
+                ask=asks[0].price if asks else None,
+                ask_size=asks[0].size if asks else Decimal(0),
+            )
+        )
+    if "book" in wanted:
+        out.append(
+            BookSnapshot(
+                ts_event=ts_event, ts_init=ts_init, instrument=instrument, bids=bids, asks=asks
+            )
+        )
+    return out
+
+
+def _secdef(msg: Mapping[str, Any], ts_init: int) -> StatusEvent:
+    venue = _venue_of(msg)
+    scale = PRICE_SCALE[venue]
+    sanction = str(msg.get("symbolTradingSanctionStatusCode") or "")
+    halted = msg.get("securityStatus") == "HALT" or sanction in ("SUS", "TFR")
+    detail = (
+        f"security_definition board={msg.get('boardId', '')} "
+        f"security={msg.get('securityStatus', '')} admin={msg.get('symbolAdminStatusCode', '')} "
+        f"method={msg.get('symbolTradingMethodStatusCode', '')} sanction={sanction}"
+    )
+    return StatusEvent(
+        ts_event=ts_ns(_need(msg, "time")),
+        ts_init=ts_init,
+        instrument=instrument_id(venue, str(_need(msg, "symbol"))),
+        status=InstrumentStatus.HALTED if halted else InstrumentStatus.TRADING,
+        reference=_price(_need(msg, "basicPrice"), scale, "basicPrice"),
+        floor=_price(_need(msg, "floorPrice"), scale, "floorPrice"),
+        ceiling=_price(_need(msg, "ceilingPrice"), scale, "ceilingPrice"),
+        detail=detail,
+    )
+
+
+def _expected(msg: Mapping[str, Any], ts_init: int) -> StatusEvent:
+    venue = _venue_of(msg)
+    scale = PRICE_SCALE[venue]
+    price = _price(_need(msg, "expectedTradePrice"), scale, "expectedTradePrice")
+    qty = _size(_need(msg, "expectedTradeQuantity"), "expectedTradeQuantity")
+    close = _price(msg.get("closePrice") or 0, scale, "closePrice")
+    return StatusEvent(
+        ts_event=ts_ns(_need(msg, "time")),
+        ts_init=ts_init,
+        instrument=instrument_id(venue, str(_need(msg, "symbol"))),
+        status=InstrumentStatus.AUCTION,
+        detail=f"expected_price={price} expected_quantity={qty} close_price={close}",
+    )
+
+
+def _bar(msg: Mapping[str, Any], venues: Mapping[str, str], ts_init: int) -> Event:
+    symbol = str(_need(msg, "symbol"))
+    kind = str(_need(msg, "type"))
+    resolution = str(_need(msg, "resolution"))
+    if resolution not in _WS_INTERVALS:
+        raise AdapterError(f"unsupported DNSE bar resolution {resolution!r}")
+    interval, seconds = _WS_INTERVALS[resolution]
+    venue = "INDEX" if kind == "INDEX" else venues.get(symbol)
+    if venue is None:
+        return _log("warning", f"bar for unsubscribed symbol {symbol} dropped", ts_init)
+    scale = PRICE_SCALE[venue]
+    return BarEvent(
+        ts_event=ts_ns(_need(msg, "time"), "time") + seconds * 1_000_000_000,
+        ts_init=ts_init,
+        instrument=instrument_id(venue, symbol),
+        interval=interval,
+        open=_price(_need(msg, "open"), scale, "open"),
+        high=_price(_need(msg, "high"), scale, "high"),
+        low=_price(_need(msg, "low"), scale, "low"),
+        close=_price(_need(msg, "close"), scale, "close"),
+        volume=_size(_need(msg, "volume"), "volume"),
+    )
+
+
+def data_events(
+    msg: Mapping[str, Any],
+    *,
+    venues: Mapping[str, str] | None = None,
+    wanted: frozenset[str] = frozenset(_CHANNELS),
+    ts_init: int,
+) -> list[Event]:
+    """Normalise one DNSE market-data message (``T`` = t/te/q/bc/sd/e) to events.
+
+    ``venues`` maps a subscribed bar symbol to its venue (bar messages carry no market id).
+    Forming bars (``b``), indices, foreign-investor and session messages produce nothing.
+    Unknown message types produce a warning ``LogEvent`` instead of being dropped silently.
+    """
+    kind = msg.get("T")
+    try:
+        if kind in ("t", "te"):
+            return [_trade(msg, ts_init)] if "trades" in wanted else []
+        if kind == "q":
+            return _quote(msg, ts_init, wanted)
+        if kind == "bc":
+            return [_bar(msg, venues or {}, ts_init)] if "bars" in wanted else []
+        if kind == "sd":
+            return [_secdef(msg, ts_init)] if "status" in wanted else []
+        if kind == "e":
+            return [_expected(msg, ts_init)] if "status" in wanted else []
+    except AdapterError as exc:
+        if "unsupported DNSE marketId" not in str(exc):
+            raise
+        return [_log("warning", str(exc), ts_init)]
+    if kind in _IGNORED_TYPES:
+        return []
+    return [_log("warning", f"unrecognised DNSE message type T={kind!r}", ts_init)]
+
+
+def decode_message(raw: str | bytes, encoding: str) -> Any:
+    """Decode one WebSocket frame (``json`` text or ``msgpack`` binary)."""
+    if encoding == "json":
+        return g.loads(raw)
+    if encoding == "msgpack":
+        try:
+            import msgpack
+        except ImportError:
+            raise AdapterError(
+                "msgpack encoding needs the live extra: pip install 'vietquant[live]'"
+            ) from None
+        try:
+            return msgpack.unpackb(raw if isinstance(raw, bytes) else raw.encode(), raw=False)
+        except Exception as exc:  # msgpack raises several unrelated types
+            raise AdapterError(f"invalid msgpack payload: {exc}") from None
+    raise ValueError(f"encoding must be 'json' or 'msgpack', got {encoding!r}")
+
+
+def encode_message(message: Mapping[str, Any], encoding: str) -> str | bytes:
+    if encoding == "json":
+        return json.dumps(message)
+    if encoding == "msgpack":
+        try:
+            import msgpack
+        except ImportError:
+            raise AdapterError(
+                "msgpack encoding needs the live extra: pip install 'vietquant[live]'"
+            ) from None
+        return msgpack.packb(message)
+    raise ValueError(f"encoding must be 'json' or 'msgpack', got {encoding!r}")
+
+
+# --------------------------------------------------------------------------- transport
+
+
+def _credentials() -> tuple[str, str]:
+    key, secret = credential(KEY_ENV), credential(SECRET_ENV)
+    assert key is not None and secret is not None
+    return key, secret
+
+
+class _Rest:
+    """Signed REST calls against one DNSE environment."""
+
+    def __init__(self, base_url: str, version: str, date_header: str) -> None:
+        self._base = base_url.rstrip("/")
+        self._version = version
+        self._date_header = date_header
+        self._limiter = RateLimiter(5.0)
+
+    def call(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Mapping[str, Any] | None = None,
+        body: Any = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Any:
+        key, secret = _credentials()
+        signed = auth_headers(
+            key, secret, method, path, version=self._version, date_header=self._date_header
+        )
+        raw = request(
+            method,
+            f"{self._base}{path}",
+            params=query,
+            headers={**signed, **(headers or {})},
+            body=body,
+            limiter=self._limiter,
+        )
+        return g.loads(raw) if raw else None
+
+
+def _version() -> str:
+    return credential(VERSION_ENV, required=False) or API_VERSION
+
+
+async def _heartbeat(ws: Any, encoding: str) -> None:
+    try:
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            await ws.send(encode_message({"action": "ping"}, encoding))
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # socket closed: the reader reconnects, a new heartbeat starts
+        return
+
+
+async def messages(
+    url: str,
+    subscribe: Sequence[Mapping[str, Any]],
+    *,
+    encoding: str,
+    max_reconnects: int | None,
+) -> AsyncIterator[Any]:
+    """Authenticated DNSE stream: yield data messages (``dict``) and ``RECONNECTED``.
+
+    Handles the welcome/auth handshake (fresh timestamp and nonce on every reconnect), answers
+    the server's application-level ``ping`` with ``pong`` and sends its own every 25 s.  An
+    ``error`` control message raises ``AdapterError``; ``connection_expired`` (8 h limit) is
+    followed by the server closing the socket and the reconnect that ``RECONNECTED`` reports.
+    """
+    state: dict[str, Any] = {"ws": None, "beat": None}
+
+    def decode(raw: str | bytes) -> Any:
+        return decode_message(raw, encoding)
+
+    def encode(message: Any) -> str | bytes:
+        return encode_message(message, encoding)
+
+    async def on_connect(ws: Any) -> None:
+        if state["beat"] is not None:
+            state["beat"].cancel()
+        state["ws"] = ws
+        welcome = decode(await asyncio.wait_for(ws.recv(), timeout=30))
+        if welcome.get("action") != "welcome":
+            raise AdapterError(f"DNSE stream did not send welcome: {welcome.get('action')!r}")
+        key, secret = _credentials()
+        await ws.send(encode(auth_message(key, secret)))
+        reply = decode(await asyncio.wait_for(ws.recv(), timeout=30))
+        if reply.get("action") != "auth_success":
+            raise AdapterError(
+                f"DNSE stream authentication failed: {reply.get('code')} {reply.get('message')}"
+            )
+        state["beat"] = asyncio.get_running_loop().create_task(_heartbeat(ws, encoding))
+
+    try:
+        async for message in stream_messages(
+            f"{url}/v1/stream?encoding={encoding}",
+            list(subscribe),
+            decode=decode,
+            encode=encode,
+            on_connect=on_connect,
+            ping_interval=None,  # DNSE keepalive is application level, not WebSocket frames
+            max_reconnects=max_reconnects,
+        ):
+            if message is RECONNECTED:
+                yield message
+                continue
+            action = message.get("action") if isinstance(message, Mapping) else None
+            if action in _CONTROL:
+                if action == "ping":
+                    pong: dict[str, Any] = {"action": "pong"}
+                    if message.get("timestamp") is not None:
+                        pong["timestamp"] = message["timestamp"]
+                    await state["ws"].send(encode(pong))
+                elif action == "error":
+                    raise AdapterError(
+                        f"DNSE stream error {message.get('code')}: {message.get('message')}"
+                    )
+                continue
+            yield message
+    finally:
+        if state["beat"] is not None:
+            state["beat"].cancel()
+
+
+# --------------------------------------------------------------------------- data provider
+
+
+def _split(symbol: str) -> tuple[str, str]:
+    try:
+        venue, ticker = split_instrument(symbol)
+    except ValueError:
+        raise ValueError(
+            f"symbol must look like 'HOSE:HPG' (venues {sorted(PRICE_SCALE)}), got {symbol!r}"
+        ) from None
+    if venue not in PRICE_SCALE:
+        raise ValueError(f"unknown DNSE venue {venue!r}; use one of {sorted(PRICE_SCALE)}")
+    return venue, ticker.upper()
+
+
+def build_subscriptions(
+    symbols: Sequence[str],
+    channels: Sequence[str],
+    *,
+    boards: Sequence[str],
+    bar_intervals: Sequence[str],
+    trade_extra: bool,
+    encoding: str,
+) -> tuple[dict[str, Any], dict[str, str], frozenset[str]]:
+    """``(subscribe message, {symbol: venue}, channels)`` for ``DnseData.stream``."""
+    if not symbols:
+        raise ValueError("symbols must not be empty")
+    unknown = [c for c in channels if c not in _CHANNELS]
+    if unknown or not channels:
+        raise AdapterError(f"DNSE streams channels {list(_CHANNELS)}; unsupported: {unknown}")
+    venues: dict[str, str] = {}
+    for item in symbols:
+        venue, ticker = _split(item)
+        venues[ticker] = venue
+    tickers = list(venues)
+    wanted = frozenset(channels)
+    names: list[str] = []
+    for board in boards:
+        if "trades" in wanted:
+            names.append(f"{'tick_extra' if trade_extra else 'tick'}.{board}.{encoding}")
+        if wanted & {"quotes", "book"}:
+            names.append(f"top_price.{board}.{encoding}")
+        if "status" in wanted:
+            names += [
+                f"security_definition.{board}.{encoding}",
+                f"expected_price.{board}.{encoding}",
+            ]
+    if "bars" in wanted:
+        for interval in bar_intervals:
+            names.append(f"ohlc_closed.{_RESOLUTIONS[interval][1]}.{encoding}")
+    message = {
+        "action": "subscribe",
+        "channels": [{"name": name, "symbols": tickers} for name in names],
+    }
+    return message, venues, wanted
+
+
+class DnseData:
+    """DNSE market data: ``bars`` over signed REST and ``stream`` over the WebSocket gateway.
+
+    ``encoding`` is ``"json"`` or ``"msgpack"``; ``boards`` the boards to subscribe (``G1`` =
+    round lots); ``bar_intervals`` the ``ohlc_closed`` resolutions; ``trade_extra`` selects the
+    ``tick_extra`` channel (with the aggressor side) over plain ``tick``.
+    """
+
+    info = _INFO
+
+    def __init__(
+        self,
+        *,
+        encoding: str = "json",
+        boards: Sequence[str] = ("G1",),
+        bar_intervals: Sequence[str] = ("1m",),
+        trade_extra: bool = True,
+        date_header: str = "Date",
+        max_reconnects: int | None = None,
+    ) -> None:
+        if encoding not in ("json", "msgpack"):
+            raise ValueError(f"encoding must be 'json' or 'msgpack', got {encoding!r}")
+        bad = [i for i in bar_intervals if i not in _RESOLUTIONS]
+        if bad:
+            raise ValueError(f"bar_intervals must be among {sorted(_RESOLUTIONS)}, got {bad}")
+        if not boards:
+            raise ValueError("boards must not be empty")
+        self.encoding = encoding
+        self.boards = tuple(boards)
+        self.bar_intervals = tuple(bar_intervals)
+        self.trade_extra = trade_extra
+        self._max_reconnects = max_reconnects
+        self._rest = _Rest(REST_URL, _version(), date_header)
+
+    def bars(self, symbol: str, interval: str, start: datetime, end: datetime) -> Table:
+        """Historical bars from ``GET /price/ohlc`` (close-stamped, prices in VND for stocks).
+
+        ``symbol`` is an instrument id (``HOSE:HPG``, ``HNXDS:VN30F1M``, ``INDEX:VNINDEX``).
+        Supported intervals: 1m, 3m, 5m, 15m, 30m, 1h, 1d, 1w.  The bar time ``t`` is taken as
+        the bar open (as in the WebSocket ``ohlc`` docs), so ``ts = t + interval``.
+        """
+        start, end = g.check_window(start, end)
+        if interval not in _RESOLUTIONS:
+            raise ValueError(f"interval must be one of {sorted(_RESOLUTIONS)}, got {interval!r}")
+        resolution, _, seconds = _RESOLUTIONS[interval]
+        venue, ticker = _split(symbol)
+        scale = PRICE_SCALE[venue]
+        kind = "INDEX" if venue == "INDEX" else _OHLC_TYPES[venue]
+        cursor = int(start.timestamp()) - seconds
+        rows: list[tuple[Any, ...]] = []
+        for _ in range(1000):
+            page = self._rest.call(
+                "GET",
+                "/price/ohlc",
+                query={
+                    "symbol": ticker,
+                    "type": kind,
+                    "resolution": resolution,
+                    "from": cursor,
+                    "to": int(end.timestamp()),
+                },
+            )
+            rows.extend(_rest_bars(page, scale, seconds))
+            following = int(page.get("nextTime") or 0)
+            if following <= cursor:
+                break
+            cursor = following
+        return g.bars_table(symbol, rows, start, end)
+
+    def security_definition(self, symbol: str, board: str = "G1") -> list[StatusEvent]:
+        """Today's price band and halt state (``GET /price/{symbol}/secdef``) as ``StatusEvent``."""
+        _, ticker = _split(symbol)
+        raw = self._rest.call(
+            "GET", f"/price/{quote(ticker, safe='')}/secdef", query={"boardId": board}
+        )
+        items = raw if isinstance(raw, list) else [raw]
+        now = g.now_ns()
+        return [_secdef(item, now) for item in items]
+
+    async def stream(self, symbols: Sequence[str], channels: Sequence[str]) -> AsyncIterator[Event]:
+        """Live events; ``channels`` among trades, quotes, book, bars, status."""
+        message, venues, wanted = build_subscriptions(
+            symbols,
+            channels,
+            boards=self.boards,
+            bar_intervals=self.bar_intervals,
+            trade_extra=self.trade_extra,
+            encoding=self.encoding,
+        )
+        async for item in messages(
+            WS_URL, [message], encoding=self.encoding, max_reconnects=self._max_reconnects
+        ):
+            now = g.now_ns()
+            if item is RECONNECTED:
+                yield _log("warning", "dnse stream reconnected; ticks in the gap are lost", now)
+                continue
+            for event in data_events(item, venues=venues, wanted=wanted, ts_init=now):
+                yield event
+
+    async def close(self) -> None:
+        return None
+
+
+def _rest_bars(page: Mapping[str, Any], scale: int, seconds: int) -> list[tuple[Any, ...]]:
+    arrays = [page.get(key) for key in ("t", "o", "h", "l", "c", "v")]
+    if any(a is None for a in arrays) and not any(arrays):
+        return []
+    if any(not isinstance(a, list) for a in arrays) or len({len(a) for a in arrays}) != 1:
+        raise AdapterError("DNSE OHLC payload arrays t/o/h/l/c/v are missing or differ in length")
+    rows = []
+    for t, o, h, low, c, v in zip(*arrays, strict=True):
+        close = g.ns_to_datetime((int(t) + seconds) * 1_000_000_000)
+        rows.append(
+            (
+                close,
+                _price(o, scale, "o"),
+                _price(h, scale, "h"),
+                _price(low, scale, "l"),
+                _price(c, scale, "c"),
+                _size(v, "v"),
+            )
+        )
+    return rows
+
+
+# --------------------------------------------------------------------------- trading
+
+
+def build_order(
+    order: OrderRequest,
+    *,
+    loan_package_id: int,
+    market_type: str = "STOCK",
+    market_orders: Mapping[str, str] = MARKET_ORDER,
+) -> tuple[str, dict[str, Any]]:
+    """``(venue, POST body)`` for a NORMAL order; ``ValueError`` names the offending field.
+
+    Prices are VND for stocks and index points for derivatives; stock prices must be whole VND
+    (a price like ``24.35`` is a thousands-of-VND value and is refused).  ``price`` is ``0`` for
+    every type except ``LO``/``PLO``, as the DNSE guide requires.  DNSE orders have no time in
+    force: only ``"day"`` is accepted.
+    """
+    venue, ticker = split_instrument(order.instrument)
+    if venue not in ORDER_TYPES:
+        raise ValueError(f"instrument venue {venue!r} is not a DNSE venue {sorted(ORDER_TYPES)}")
+    if _MARKET_TYPES[venue] != market_type:
+        raise ValueError(
+            f"venue {venue} is {_MARKET_TYPES[venue]} but the broker trades {market_type}"
+        )
+    if order.time_in_force != "day":
+        raise ValueError(
+            f"time_in_force must be 'day' (DNSE has no other), got {order.time_in_force!r}"
+        )
+    quantity = order.quantity
+    if quantity <= 0 or quantity != quantity.to_integral_value():
+        raise ValueError(f"quantity must be a positive whole number, got {quantity}")
+    kind = order.order_type.upper()
+    if kind == "LIMIT":
+        kind = "LO"
+    elif kind == "MARKET":
+        if venue not in market_orders:
+            raise ValueError(f"{venue} has no market order type; use 'limit'")
+        kind = market_orders[venue]
+    if kind not in ORDER_TYPES[venue]:
+        raise ValueError(
+            f"order_type {order.order_type!r} is not supported on {venue}; "
+            f"DNSE lists {sorted(ORDER_TYPES[venue])}"
+        )
+    if kind in ("LO", "PLO"):
+        if order.price is None or order.price <= 0:
+            raise ValueError(f"{kind} orders need a positive price")
+        if market_type == "STOCK" and order.price != order.price.to_integral_value():
+            raise ValueError(f"stock prices are whole VND (not thousands), got {order.price}")
+        price: Any = (
+            int(order.price)
+            if order.price == order.price.to_integral_value()
+            else float(order.price)
+        )
+    else:
+        if order.price is not None:
+            raise ValueError(f"{kind} orders take no price")
+        price = 0
+    body = {
+        "symbol": ticker.upper(),
+        "side": "NB" if order.side is Side.BUY else "NS",
+        "orderType": kind,
+        "price": price,
+        "quantity": int(quantity),
+        "loanPackageId": loan_package_id,
+    }
+    return venue, body
+
+
+_STATES = {
+    "pending": OrderState.SUBMITTED,
+    "pendingnew": OrderState.SUBMITTED,
+    "new": OrderState.ACCEPTED,
+    "partiallyfilled": OrderState.PARTIALLY_FILLED,
+    "filled": OrderState.FILLED,
+    "canceled": OrderState.CANCELED,
+    "cancelled": OrderState.CANCELED,
+    "rejected": OrderState.REJECTED,
+    "expired": OrderState.EXPIRED,
+    "doneforday": OrderState.EXPIRED,
+}
+_PENDING = {"pendingreplace": "pending_replace", "pendingcancel": "pending_cancel"}
+
+
+class _FillTracker:
+    """Derive per-fill ``FillEvent``s from DNSE's cumulative ``fillQuantity``/``averagePrice``."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, tuple[Decimal, Decimal]] = {}
+
+    def update(
+        self, order_id: str, filled: Decimal, average: Decimal
+    ) -> tuple[Decimal, Decimal] | None:
+        before_qty, before_avg = self._seen.get(order_id, (Decimal(0), Decimal(0)))
+        if filled <= before_qty:
+            return None
+        if average <= 0:
+            raise AdapterError(f"DNSE order {order_id} filled {filled} without an averagePrice")
+        self._seen[order_id] = (filled, average)
+        delta = filled - before_qty
+        price = (average * filled - before_avg * before_qty) / delta
+        return delta, price
+
+
+def order_events(
+    payload: Mapping[str, Any],
+    *,
+    instrument: str,
+    client_order_id: str,
+    fills: _FillTracker,
+    ts_init: int,
+) -> list[Event]:
+    """Map a DNSE order event/response to a ``FillEvent`` (new volume) and an ``OrderEvent``."""
+    order_id = str(_need(payload, "id"))
+    status = str(_need(payload, "orderStatus"))
+    key = status.lower()
+    quantity = _size(_need(payload, "quantity"), "quantity")
+    filled = _size(payload.get("fillQuantity") or 0, "fillQuantity")
+    reason = ""
+    if key in _PENDING:
+        state = OrderState.PARTIALLY_FILLED if filled > 0 else OrderState.ACCEPTED
+        reason = _PENDING[key]
+    elif key in _STATES:
+        state = _STATES[key]
+    else:
+        return [
+            _log("warning", f"unmapped DNSE order status {status!r} for order {order_id}", ts_init)
+        ]
+    stamp = payload.get("modifiedDate") or payload.get("createdDate")
+    ts_event = ts_ns(stamp, "modifiedDate") if stamp else ts_init
+    side = Side.BUY if payload.get("side") == "NB" else Side.SELL
+    price = g.dec(payload.get("price") or 0, "price")
+    out: list[Event] = []
+    average = g.dec(payload.get("averagePrice") or 0, "averagePrice")
+    delta = fills.update(order_id, filled, average)
+    if delta is not None:
+        out.append(
+            FillEvent(
+                ts_event=ts_event,
+                ts_init=ts_init,
+                client_order_id=client_order_id,
+                instrument=instrument,
+                side=side,
+                price=_tidy(delta[1]),
+                quantity=_tidy(delta[0]),
+                trade_id=f"{order_id}:{_tidy(filled)}",
+            )
+        )
+    out.append(
+        OrderEvent(
+            ts_event=ts_event,
+            ts_init=ts_init,
+            client_order_id=client_order_id,
+            instrument=instrument,
+            state=state,
+            side=side,
+            quantity=quantity,
+            order_type=str(payload.get("orderType") or ""),
+            price=_tidy(price) if price > 0 else None,
+            filled=filled,
+            venue_order_id=order_id,
+            reason=reason or str(payload.get("rejectReason") or ""),
+        )
+    )
+    return out
+
+
+def position_event(
+    payload: Mapping[str, Any], *, instrument: str, market_type: str, ts_init: int
+) -> PositionEvent:
+    """Map one DNSE position (REST row or WebSocket event) to a ``PositionEvent``.
+
+    Short derivative positions (``side`` NS) are negative.  ``settled`` is ``tradeQuantity``
+    ("quantity that can be sold") for stocks and the open quantity for derivatives.
+    ``realized_pnl`` is 0: DNSE reports no realised P&L per position.
+    """
+    sign = -1 if payload.get("side") == "NS" else 1
+    open_qty = _size(payload.get("openQuantity") or 0, "openQuantity")
+    if market_type == "STOCK" and payload.get("tradeQuantity") is not None:
+        settled = _size(payload["tradeQuantity"], "tradeQuantity")
+    else:
+        settled = open_qty
+    stamp = payload.get("modifiedDate")
+    return PositionEvent(
+        ts_event=ts_ns(stamp, "modifiedDate") if stamp else ts_init,
+        ts_init=ts_init,
+        instrument=instrument,
+        quantity=open_qty * sign,
+        average_price=_tidy(g.dec(payload.get("costPrice") or 0, "costPrice")),
+        settled=settled * sign,
+    )
+
+
+class DnseBroker:
+    """DNSE trading over REST (orders) and the WebSocket gateway (order/position events).
+
+    One broker trades one market: ``market_type`` ``"STOCK"`` (HOSE/HNX/UPCoM) or
+    ``"DERIVATIVE"`` (HNXDS).  ``sandbox=True`` uses the sandbox hosts and sandbox credentials
+    (orders move through their life cycle automatically there).  The account number comes from
+    ``account_no`` or ``DNSE_ACCOUNT_NO``, the loan package from ``loan_package_id`` or
+    ``DNSE_LOAN_PACKAGE_ID`` (never guessed: it decides margin use; list them with
+    :meth:`loan_packages`), the trading token from ``DNSE_TRADING_TOKEN`` or
+    :meth:`create_trading_token`.
+    """
+
+    info = ProviderInfo(
+        name="dnse-trading",
+        title="DNSE LightSpeed OpenAPI trading (orders, positions, sandbox)",
+        markets=("vn.hose", "vn.hnx", "vn.upcom", "vn.vn30f"),
+        data=False,
+        streaming=True,
+        trading=True,
+        paper_trading=True,
+        requires_key=True,
+        free_tier="DNSE brokerage account with LightSpeed API enabled; a separate sandbox exists",
+        terms_url="https://www.dnse.com.vn/dieu-khoan-dich-vu",
+        docs_url="https://developers.dnse.com.vn/docs/guide/trading-api/trading_order/",
+        env=(KEY_ENV, SECRET_ENV, ACCOUNT_ENV, TOKEN_ENV, LOAN_ENV),
+        extras=("live",),
+        verified="",
+        notes=(
+            "order types per exchange: HOSE ATO/ATC/LO/MTL, HNX ATC/LO/MAK/MOK/MTL/PLO, UPCoM LO",
+            "generic 'market' maps to MTL; only time_in_force 'day'; STOP/OCO/BOND not supported",
+            "trading prices are VND; stock prices must be whole VND (thousands are refused)",
+            "DNSE orders carry no client id: ids are matched in memory, so cancel() only knows "
+            "orders submitted by this instance; foreign order ids appear as 'dnse:<id>'",
+            "fills are derived from the cumulative fillQuantity/averagePrice of order events",
+            "fees are 0 and position realized_pnl is 0 (not reported by the API)",
+            "account(): STOCK cash=availableCash, equity=totalCash-totalDebt (holdings excluded), "
+            "buying_power=availableCash (margin power is per symbol: use the ppse endpoint)",
+            "WebSocket position events are per symbol and loan package; REST positions() merges",
+        ),
+    )
+
+    def __init__(
+        self,
+        account_no: str | None = None,
+        *,
+        market_type: str = "STOCK",
+        sandbox: bool = False,
+        loan_package_id: int | None = None,
+        encoding: str = "json",
+        date_header: str = "Date",
+        max_reconnects: int | None = None,
+    ) -> None:
+        if market_type not in ("STOCK", "DERIVATIVE"):
+            raise ValueError("market_type must be 'STOCK' or 'DERIVATIVE'")
+        if encoding not in ("json", "msgpack"):
+            raise ValueError(f"encoding must be 'json' or 'msgpack', got {encoding!r}")
+        self.market_type = market_type
+        self.encoding = encoding
+        self._account = account_no
+        self._loan = loan_package_id
+        self._ws_url = SANDBOX_WS_URL if sandbox else WS_URL
+        self._rest = _Rest(SANDBOX_REST_URL if sandbox else REST_URL, _version(), date_header)
+        self._max_reconnects = max_reconnects
+        self._token: str | None = None
+        self._token_expiry: float | None = None
+        self._pump = g.EventPump()
+        self._fills = _FillTracker()
+        self._by_client: dict[str, tuple[str, OrderRequest]] = {}
+        self._by_venue: dict[str, tuple[str, str]] = {}  # venue id -> (client id, instrument)
+        self._venues: dict[str, str] = {}
+
+    # -- configuration -----------------------------------------------------------------
+
+    def _account_no(self) -> str:
+        return self._account or credential(ACCOUNT_ENV) or ""
+
+    def _loan_package(self) -> int:
+        if self._loan is not None:
+            return self._loan
+        value = credential(LOAN_ENV, required=False)
+        if value is None:
+            raise MissingCredentials(
+                f"set the environment variable {LOAN_ENV} (list packages with loan_packages())"
+            )
+        try:
+            return int(value)
+        except ValueError:
+            raise MissingCredentials(f"{LOAN_ENV} must be an integer loan package id") from None
+
+    def _trading_token(self) -> str:
+        if self._token is not None:
+            if self._token_expiry is not None and time.monotonic() >= self._token_expiry:
+                raise AdapterError("DNSE trading token expired (8 h); call create_trading_token()")
+            return self._token
+        token = credential(TOKEN_ENV, required=False)
+        if token is None:
+            raise MissingCredentials(
+                f"set the environment variable {TOKEN_ENV} or call create_trading_token()"
+            )
+        return token
+
+    def _call(self, method: str, path: str, **kwargs: Any) -> Any:
+        return self._rest.call(method, path, **kwargs)
+
+    def _trading_call(self, method: str, path: str, **kwargs: Any) -> Any:
+        headers = {"trading-token": self._trading_token()}
+        return self._rest.call(method, path, headers=headers, **kwargs)
+
+    # -- authentication helpers ---------------------------------------------------------
+
+    async def request_email_otp(self) -> None:
+        """Ask DNSE to email a one-time passcode (``POST /registration/send-email-otp``)."""
+        await asyncio.to_thread(self._call, "POST", "/registration/send-email-otp")
+
+    async def create_trading_token(self, otp_type: str, passcode: str) -> None:
+        """Exchange an OTP for the 8-hour trading token (kept in memory only).
+
+        ``otp_type`` is ``"email_otp"`` or ``"smart_otp"``; the sandbox accepts passcode 666666.
+        """
+        if otp_type not in ("email_otp", "smart_otp"):
+            raise ValueError("otp_type must be 'email_otp' or 'smart_otp'")
+        reply = await asyncio.to_thread(
+            self._call,
+            "POST",
+            "/registration/trading-token",
+            body={"otpType": otp_type, "passcode": passcode},
+        )
+        token = reply.get("tradingToken") if isinstance(reply, dict) else None
+        if not token:
+            raise AdapterError("DNSE did not return a tradingToken")
+        self._token = str(token)
+        self._token_expiry = time.monotonic() + TOKEN_LIFETIME - 120
+
+    async def loan_packages(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        """Loan packages usable for this account (raw rows incl. ``id``)."""
+        query: dict[str, Any] = {"marketType": self.market_type}
+        if symbol:
+            query["symbol"] = symbol.upper()
+        reply = await asyncio.to_thread(
+            self._call, "GET", f"/accounts/{self._account_no()}/loan-packages", query=query
+        )
+        return list(reply.get("loanPackages", [])) if isinstance(reply, dict) else []
+
+    # -- Broker protocol ---------------------------------------------------------------
+
+    async def connect(self) -> None:
+        reply = await asyncio.to_thread(self._call, "GET", "/accounts")
+        accounts = reply.get("accounts", []) if isinstance(reply, dict) else []
+        mine = next((a for a in accounts if str(a.get("id")) == self._account_no()), None)
+        if mine is None:
+            raise AdapterError("the DNSE account number is not among the accounts of this API key")
+        if self.market_type == "DERIVATIVE" and not mine.get("derivativeAccount"):
+            raise AdapterError("this DNSE sub-account has no derivative account")
+
+    async def submit(self, order: OrderRequest) -> None:
+        _, body = build_order(
+            order, loan_package_id=self._loan_package(), market_type=self.market_type
+        )
+        self._trading_token()  # fail before any request when the token is missing or expired
+        path = f"/accounts/{self._account_no()}/orders"
+        try:
+            placed = await asyncio.to_thread(
+                self._trading_call,
+                "POST",
+                path,
+                query={"marketType": self.market_type, "orderCategory": "NORMAL"},
+                body=body,
+            )
+        except AdapterError as exc:
+            status, detail = g.http_failure(exc)
+            if status not in (400, 422):
+                raise
+            now = g.now_ns()
+            self._pump.put(
+                OrderEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    client_order_id=order.client_order_id,
+                    instrument=order.instrument,
+                    state=OrderState.REJECTED,
+                    side=order.side,
+                    quantity=order.quantity,
+                    order_type=body["orderType"],
+                    price=order.price,
+                    reason=g.json_message(detail),
+                )
+            )
+            return
+        venue_id = str(_need(placed, "id"))
+        self._by_client[order.client_order_id] = (venue_id, order)
+        self._by_venue[venue_id] = (order.client_order_id, order.instrument)
+        now = g.now_ns()
+        self._pump.put(
+            OrderEvent(
+                ts_event=now,
+                ts_init=now,
+                client_order_id=order.client_order_id,
+                instrument=order.instrument,
+                state=OrderState.SUBMITTED,
+                side=order.side,
+                quantity=order.quantity,
+                order_type=body["orderType"],
+                price=order.price,
+                venue_order_id=venue_id,
+            )
+        )
+
+    async def cancel(self, client_order_id: str) -> None:
+        known = self._by_client.get(client_order_id)
+        if known is None:
+            raise AdapterError(
+                f"unknown client_order_id {client_order_id!r}: DNSE orders have no client id, "
+                "only orders submitted by this broker instance can be cancelled by it"
+            )
+        await asyncio.to_thread(
+            self._trading_call,
+            "DELETE",
+            f"/accounts/{self._account_no()}/orders/{known[0]}",
+            query={"marketType": self.market_type, "orderCategory": "NORMAL"},
+        )
+
+    async def amend(
+        self,
+        client_order_id: str,
+        *,
+        price: Decimal | None = None,
+        quantity: Decimal | None = None,
+    ) -> None:
+        """Modify a live LO order (``PUT /accounts/{no}/orders/{id}``).
+
+        Stocks accept price and quantity together; derivatives exactly one of them per request.
+        """
+        known = self._by_client.get(client_order_id)
+        if known is None:
+            raise AdapterError(
+                f"unknown client_order_id {client_order_id!r}: only orders submitted by this "
+                "broker instance can be amended by it"
+            )
+        if price is None and quantity is None:
+            raise ValueError("pass price and/or quantity")
+        if self.market_type == "DERIVATIVE" and price is not None and quantity is not None:
+            raise ValueError("derivative orders change either price or quantity per request")
+        body: dict[str, Any] = {}
+        if price is not None:
+            if price <= 0:
+                raise ValueError("price must be positive")
+            whole = price == price.to_integral_value()
+            if self.market_type == "STOCK" and not whole:
+                raise ValueError(f"stock prices are whole VND (not thousands), got {price}")
+            body["price"] = int(price) if whole else float(price)
+        if quantity is not None:
+            if quantity <= 0 or quantity != quantity.to_integral_value():
+                raise ValueError(f"quantity must be a positive whole number, got {quantity}")
+            body["quantity"] = int(quantity)
+        await asyncio.to_thread(
+            self._trading_call,
+            "PUT",
+            f"/accounts/{self._account_no()}/orders/{known[0]}",
+            query={"marketType": self.market_type, "orderCategory": "NORMAL"},
+            body=body,
+        )
+
+    async def account(self) -> AccountEvent:
+        raw = await asyncio.to_thread(self._call, "GET", f"/accounts/{self._account_no()}/balances")
+        now = g.now_ns()
+        if self.market_type == "STOCK":
+            stock = _need(raw, "stock")
+            cash = _size(_need(stock, "availableCash"), "availableCash")
+            debt = _size(stock.get("totalDebt") or 0, "totalDebt")
+            return AccountEvent(
+                ts_event=now,
+                ts_init=now,
+                currency="VND",
+                cash=cash,
+                equity=_size(_need(stock, "totalCash"), "totalCash") - debt,
+                buying_power=cash,
+                margin_used=debt,
+            )
+        derivative = _need(raw, "derivative")
+        remain = _size(_need(derivative, "remainSecure"), "remainSecure")
+        used = _size(derivative.get("usedSecure") or 0, "usedSecure")
+        return AccountEvent(
+            ts_event=now,
+            ts_init=now,
+            currency="VND",
+            cash=remain,
+            equity=remain + used,
+            buying_power=remain,
+            margin_used=used,
+        )
+
+    def _venue_of_symbol(self, symbol: str) -> str:
+        if self.market_type == "DERIVATIVE":
+            return "HNXDS"
+        if symbol not in self._venues:
+            raw = self._call(
+                "GET", f"/price/{quote(symbol, safe='')}/secdef", query={"boardId": "G1"}
+            )
+            item = raw[0] if isinstance(raw, list) else raw
+            self._venues[symbol] = _venue_of(item)
+        return self._venues[symbol]
+
+    async def positions(self) -> list[PositionEvent]:
+        raw = await asyncio.to_thread(
+            self._call,
+            "GET",
+            f"/accounts/{self._account_no()}/positions",
+            query={"marketType": self.market_type},
+        )
+        rows = raw.get("positions", []) if isinstance(raw, dict) else list(raw or [])
+        now = g.now_ns()
+        merged: dict[str, list[PositionEvent]] = {}
+        for row in rows:
+            if row.get("status") == "CLOSED":
+                continue
+            symbol = str(_need(row, "symbol"))
+            venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
+            event = position_event(
+                row,
+                instrument=instrument_id(venue, symbol),
+                market_type=self.market_type,
+                ts_init=now,
+            )
+            merged.setdefault(event.instrument, []).append(event)
+        return [_merge(events) for events in merged.values()]
+
+    async def _updates(self) -> AsyncIterator[Event]:
+        enc = self.encoding
+        market = self.market_type
+        subscribe = {
+            "action": "subscribe",
+            "channels": [
+                {"name": f"order.{market}.{enc}", "symbols": []},
+                {"name": f"position.{market}.{enc}", "symbols": []},
+            ],
+        }
+        async for item in messages(
+            self._ws_url, [subscribe], encoding=enc, max_reconnects=self._max_reconnects
+        ):
+            now = g.now_ns()
+            if item is RECONNECTED:
+                yield _log(
+                    "warning",
+                    "dnse trading stream reconnected; reconcile orders and positions",
+                    now,
+                )
+                continue
+            for event in await self._map_update(item, now):
+                yield event
+
+    async def _map_update(self, item: Mapping[str, Any], now: int) -> list[Event]:
+        kind = item.get("T")
+        if kind in ("do", "eo"):
+            payload = item.get("order", item)
+        elif kind in ("dp", "ep"):
+            payload = item.get("position", item)
+        else:
+            payload = item
+        if "orderStatus" in payload:
+            venue_id = str(_need(payload, "id"))
+            known = self._by_venue.get(venue_id)
+            if known is None:
+                symbol = str(_need(payload, "symbol"))
+                venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
+                known = (f"dnse:{venue_id}", instrument_id(venue, symbol))
+            return order_events(
+                payload,
+                instrument=known[1],
+                client_order_id=known[0],
+                fills=self._fills,
+                ts_init=now,
+            )
+        if "openQuantity" in payload or "accumulateQuantity" in payload:
+            symbol = str(_need(payload, "symbol"))
+            venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
+            return [
+                position_event(
+                    payload,
+                    instrument=instrument_id(venue, symbol),
+                    market_type=self.market_type,
+                    ts_init=now,
+                )
+            ]
+        return [_log("warning", f"unrecognised DNSE trading message T={kind!r}", now)]
+
+    async def events(self) -> AsyncIterator[Event]:
+        self._pump.start(self._updates)
+        async for event in self._pump.iterate():
+            yield event
+
+    async def close(self) -> None:
+        await self._pump.close()
+
+
+def _merge(events: list[PositionEvent]) -> PositionEvent:
+    if len(events) == 1:
+        return events[0]
+    quantity = sum((e.quantity for e in events), Decimal(0))
+    notional = sum((e.quantity * e.average_price for e in events), Decimal(0))
+    first = events[0]
+    return PositionEvent(
+        ts_event=max(e.ts_event for e in events),
+        ts_init=first.ts_init,
+        instrument=first.instrument,
+        quantity=quantity,
+        average_price=_tidy(notional / quantity) if quantity else Decimal(0),
+        settled=sum((e.settled for e in events), Decimal(0)),
+    )

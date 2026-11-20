@@ -1,0 +1,60 @@
+# DISABLED on purpose (AGENTS.md): publishing needs the owner's request.  Enabling this also
+# needs a PyPI "trusted publisher" for this repository/workflow and a GitHub environment named
+# "pypi"; no token or secret is used anywhere.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: '0.9.26'
+      - name: Install dev tools
+        run: uv sync --locked --group dev
+      - name: Check the tag matches the package version
+        run: |
+          version="$(uv run --locked --no-sync python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          test "v$version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != v$version" >&2; exit 1; }
+      - name: Build sdist and wheel
+        run: uv build --no-build-isolation --python .venv/bin/python --out-dir dist
+      - name: Check artifacts
+        run: uv run --locked --no-sync python tools/check_artifacts.py dist
+      - name: Upload distributions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/vietquant
+    permissions:
+      id-token: write  # OIDC trusted publishing; no API token
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist/
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

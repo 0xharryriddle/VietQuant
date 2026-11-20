@@ -86,6 +86,37 @@ CONTROL_TESTS = (
     "test_viz_insights.py",
     "test_viz_notebook.py",
     "test_viz_svg.py",
+    "test_adapters_crypto.py",
+    "test_adapters_global.py",
+    "test_adapters_vn.py",
+    "test_backtest_market_rules.py",
+    "test_corporate_actions.py",
+    "test_experiments.py",
+    "test_fast.py",
+    "test_lake.py",
+    "test_market_auction.py",
+    "test_market_multiagent.py",
+    "test_markets_base.py",
+    "test_markets_global.py",
+    "test_markets_vn.py",
+    "test_ml.py",
+    "test_native.py",
+    "test_portfolio_opt.py",
+    "test_portfolio_risk.py",
+    "test_rl_multiagent.py",
+    "test_rl_sb3.py",
+    "test_runtime_accounting.py",
+    "test_runtime_core.py",
+    "test_runtime_node.py",
+    "test_runtime_oms.py",
+    "test_runtime_parity.py",
+    "test_runtime_replay.py",
+    "test_runtime_risk.py",
+    "test_runtime_sim.py",
+    "test_runtime_strategies.py",
+    "test_server.py",
+    "test_server_nodes.py",
+    "test_viz_new_kinds.py",
 )
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 
@@ -214,6 +245,7 @@ def test_runner_requires_at_least_one_successful_test(
         )
     tests = target / "tests"
     tests.mkdir()
+    shutil.copytree(PROJECT / "tests/fixtures", tests / "fixtures")
     for name in CONTROL_TESTS:
         (tests / name).write_text('"""Synthetic control."""\n', encoding="utf-8")
     (tests / "test_cli.py").write_text(test_content, encoding="utf-8")

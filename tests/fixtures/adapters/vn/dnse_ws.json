@@ -1,0 +1,98 @@
+{
+  "_note": "Hand-made from the DNSE Market Data WebSocket guide payload examples (developers.dnse.com.vn) and openapi-sdk models; 'T' types per the SDK; not real market data.",
+  "welcome": {"action": "welcome", "session_id": "conn_1782199800969809263", "timestamp": 1750000000, "message": "Please authenticate within 30 seconds"},
+  "auth_success": {"action": "auth_success", "user_id": "test_key", "capabilities": {"batch_delivery": false}, "rate_limit": {"messages_per_second": 100, "subscriptions_max": 100}},
+  "auth_failed": {"action": "error", "code": "AUTH_FAILED", "message": "authentication failed: invalid signature"},
+  "ping": {"action": "ping", "timestamp": 1750000000123},
+  "expired": {"action": "connection_expired", "code": "MAX_DURATION_EXCEEDED", "message": "Connection expired after 8 hours. Please reconnect."},
+  "secdef_stock": {
+    "T": "sd", "marketId": "STO", "boardId": "G1", "isin": "VN000000HPG4", "symbol": "HPG",
+    "productGrpId": "STO", "securityGroupId": "ST", "basicPrice": 94.1, "ceilingPrice": 100.6,
+    "floorPrice": 87.6, "securityStatus": "NO_HALT", "symbolAdminStatusCode": "NRM",
+    "symbolTradingMethodStatusCode": "NRM", "symbolTradingSanctionStatusCode": "NRM",
+    "listingDate": 20071115, "finalTradeDate": null,
+    "time": {"Seconds": 1779757279, "Nanos": 101000000}
+  },
+  "secdef_halted": {
+    "T": "sd", "marketId": "STX", "boardId": "G1", "isin": "VN000000SHS5", "symbol": "SHS",
+    "productGrpId": "STX", "securityGroupId": "ST", "basicPrice": 12.4, "ceilingPrice": 13.6,
+    "floorPrice": 11.2, "securityStatus": "NO_HALT", "symbolAdminStatusCode": "RES",
+    "symbolTradingMethodStatusCode": "NRM", "symbolTradingSanctionStatusCode": "SUS",
+    "time": {"Seconds": 1779757279, "Nanos": 0}
+  },
+  "secdef_future": {
+    "T": "sd", "marketId": "DVX", "boardId": "G1", "isin": "VN41I1G20009", "symbol": "41I1G2000",
+    "productGrpId": "FIO", "securityGroupId": "FU", "basicPrice": 2066.6, "ceilingPrice": 2211.2,
+    "floorPrice": 1922.0, "openInterestQuantity": 24473, "securityStatus": "NO_HALT",
+    "symbolAdminStatusCode": "NRM", "symbolTradingMethodStatusCode": "NRM",
+    "symbolTradingSanctionStatusCode": "NRM", "listingDate": 20260223, "finalTradeDate": 20260416,
+    "time": {"Seconds": 1779757279, "Nanos": 101000000}
+  },
+  "tick_stock": {
+    "T": "t", "marketId": "STO", "boardId": "G1", "isin": "VN000000HPG4", "symbol": "HPG",
+    "matchPrice": 24.35, "matchQtty": 40, "totalVolumeTraded": 1184240, "grossTradeAmount": 287.17458,
+    "highestPrice": 24.35, "lowestPrice": 24.15, "openPrice": 24.25, "tradingSessionId": "40",
+    "time": {"Seconds": 1779762571, "Nanos": 101000000}
+  },
+  "tick_extra_future": {
+    "T": "te", "marketId": "DVX", "boardId": "G1", "isin": "VN41I1G60005", "symbol": "41I1G6000",
+    "matchPrice": 2022.5, "matchQtty": 1.0, "side": "SELL", "avgPrice": 2023.92,
+    "totalVolumeTraded": 55913, "grossTradeAmount": 11316.34193, "highestPrice": 2028.0,
+    "lowestPrice": 2018.3, "openPrice": 2018.6, "tradingSessionId": "40",
+    "time": {"Seconds": 1779766822, "Nanos": 72000000}
+  },
+  "tick_extra_unspecified": {
+    "T": "te", "marketId": "STX", "boardId": "G1", "isin": "VN000000SHS5", "symbol": "SHS",
+    "matchPrice": 12.5, "matchQtty": 1000, "side": "UNSPECIFIED", "avgPrice": 12.4,
+    "totalVolumeTraded": 5000, "grossTradeAmount": 62, "highestPrice": 12.5, "lowestPrice": 12.3,
+    "openPrice": 12.4, "tradingSessionId": "40", "time": {"Seconds": 1779766822, "Nanos": 0}
+  },
+  "tick_bond": {
+    "T": "t", "marketId": "HCX", "boardId": "G1", "symbol": "ABC12345", "matchPrice": 100.0,
+    "matchQtty": 10, "time": {"Seconds": 1779766822, "Nanos": 0}
+  },
+  "top_price_stock": {
+    "T": "q", "marketId": "STO", "boardId": "G1", "isin": "VN000000ACB8", "symbol": "ACB",
+    "bid": [{"price": 24.55, "quantity": 60590}, {"price": 24.5, "quantity": 30250}, {"price": 24.45, "quantity": 19600}],
+    "offer": [{"price": 24.6, "quantity": 10450}, {"price": 24.65, "quantity": 8450}, {"price": 24.7, "quantity": 23080}],
+    "totalOfferQtty": 0, "totalBidQtty": 0,
+    "time": {"Seconds": 1779767143, "Nanos": 736000000}
+  },
+  "top_price_future": {
+    "T": "q", "marketId": "DVX", "boardId": "G1", "isin": "VN41I1G60005", "symbol": "41I1G6000",
+    "bid": [{"price": 2023.4, "quantity": 9.0}, {"price": 2023.3, "quantity": 22.0}, {"price": 2023.2, "quantity": 15.0}],
+    "offer": [{"price": 2023.6, "quantity": 3.0}, {"price": 2023.7, "quantity": 62.0}, {"price": 2023.8, "quantity": 16.0}],
+    "totalOfferQtty": 8353.0, "totalBidQtty": 6447.0,
+    "time": {"Seconds": 1779767143, "Nanos": 736000000}
+  },
+  "top_price_one_sided": {
+    "T": "q", "marketId": "STX", "boardId": "G1", "symbol": "SHS",
+    "bid": [], "offer": [{"price": 12.6, "quantity": 500}, {"price": 0, "quantity": 0}],
+    "time": {"Seconds": 1779767143, "Nanos": 0}
+  },
+  "ohlc_closed_stock": {
+    "T": "bc", "time": 1757992500, "open": 30.4, "high": 30.4, "low": 30.25, "close": 30.3,
+    "volume": 1398200, "symbol": "HPG", "resolution": "15", "lastUpdated": 1757993014, "type": "STOCK"
+  },
+  "ohlc_closed_future": {
+    "T": "bc", "time": 1757991840, "open": 1881.2, "high": 1881.2, "low": 1881.0, "close": 1881.2,
+    "volume": "12", "symbol": "VN30F1M", "resolution": "1", "lastUpdated": 1757991844, "type": "DERIVATIVE"
+  },
+  "ohlc_closed_index": {
+    "T": "bc", "time": 1757988000, "open": 1696.87, "high": 1696.87, "low": 1686.02, "close": 1686.31,
+    "volume": 435873728, "symbol": "VNINDEX", "resolution": "1D", "lastUpdated": 1757993070, "type": "INDEX"
+  },
+  "ohlc_forming": {
+    "T": "b", "time": 1757992500, "open": 30.4, "high": 30.4, "low": 30.25, "close": 30.3,
+    "volume": 1398200, "symbol": "HPG", "resolution": "15", "lastUpdated": 1757993014, "type": "STOCK"
+  },
+  "expected_price": {
+    "T": "e", "marketId": "STO", "boardId": "G1", "symbol": "HPG", "isin": "VN000000HPG4",
+    "closePrice": 0, "expectedTradePrice": 94.1, "expectedTradeQuantity": 2000,
+    "time": {"Seconds": 1779694639, "Nanos": 736000000}
+  },
+  "market_index": {
+    "T": "mi", "indexName": "VNINDEX", "valueIndexes": 1669.38, "marketId": "STO"
+  },
+  "mystery": {"T": "zz", "symbol": "HPG"}
+}

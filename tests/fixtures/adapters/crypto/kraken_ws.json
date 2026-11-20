@@ -1,0 +1,7 @@
+{
+  "trade": {"channel": "trade", "type": "update", "data": [{"symbol": "BTC/USD", "side": "buy", "price": 61961.4, "qty": 0.0004448, "ord_type": "limit", "trade_id": 116928437, "timestamp": "2026-11-20T03:05:45.991390Z"}]},
+  "ticker": {"channel": "ticker", "type": "update", "data": [{"symbol": "BTC/USD", "bid": 61961.3, "bid_qty": 0.64487908, "ask": 61961.4, "ask_qty": 0.99961006, "last": 61961.4, "volume": 4598.09, "timestamp": "2026-11-20T03:05:46.000000Z"}]},
+  "subscribe_failure": {"method": "subscribe", "success": false, "error": "Currency pair not supported XXX/USD", "time_in": "2026-11-20T03:05:45.853862Z"},
+  "status_degraded": {"channel": "status", "type": "update", "data": [{"version": "2.0.10", "system": "cancel_only", "api_version": "v2", "connection_id": 1}]},
+  "heartbeat": {"channel": "heartbeat"}
+}

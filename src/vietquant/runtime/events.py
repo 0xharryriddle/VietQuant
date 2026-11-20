@@ -1,0 +1,318 @@
+"""Normalised market and order events: the one schema every feed, venue and recorder speaks.
+
+Every event carries two nanosecond UTC timestamps:
+
+* ``ts_event``: when it happened at the source (exchange time when the provider sends it);
+* ``ts_init``: when VietQuant created it (receive time for live feeds, simulated time in
+  replay and backtests).
+
+Engines order events by ``ts_init``; that is the causal clock.  ``instrument`` is an id of the
+form ``"VENUE:SYMBOL"`` (``"BINANCE:BTCUSDT"``, ``"HOSE:HPG"``, ``"OANDA:EUR_USD"``).
+Prices and sizes are exact ``Decimal``.  ``to_dict`` / ``event_from_dict`` give a JSON-ready,
+loss-free round trip used by the recorder and the API server.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, fields
+from decimal import Decimal
+from enum import Enum
+from typing import Any, ClassVar
+
+from vietquant.core.domain import Side
+
+
+def instrument_id(venue: str, symbol: str) -> str:
+    if not venue or not symbol or ":" in venue:
+        raise ValueError("venue and symbol must be nonempty and venue must not contain ':'")
+    return f"{venue}:{symbol}"
+
+
+def split_instrument(value: str) -> tuple[str, str]:
+    venue, sep, symbol = value.partition(":")
+    if not sep or not venue or not symbol:
+        raise ValueError(f"instrument id must look like 'VENUE:SYMBOL', got {value!r}")
+    return venue, symbol
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Event:
+    """Base class.  ``kind`` names the concrete type in serialised form."""
+
+    kind: ClassVar[str] = "event"
+    ts_event: int
+    ts_init: int
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"kind": self.kind}
+        for f in fields(self):
+            out[f.name] = _encode(getattr(self, f.name))
+        return out
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TradeTick(Event):
+    kind: ClassVar[str] = "trade"
+    instrument: str
+    price: Decimal
+    size: Decimal
+    aggressor: Side | None = None
+    trade_id: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class QuoteTick(Event):
+    """Best bid and offer."""
+
+    kind: ClassVar[str] = "quote"
+    instrument: str
+    bid: Decimal | None
+    bid_size: Decimal
+    ask: Decimal | None
+    ask_size: Decimal
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BookLevel:
+    price: Decimal
+    size: Decimal
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BookSnapshot(Event):
+    """Depth snapshot; bids descending, asks ascending."""
+
+    kind: ClassVar[str] = "book"
+    instrument: str
+    bids: tuple[BookLevel, ...]
+    asks: tuple[BookLevel, ...]
+    sequence: int = 0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BookDelta(Event):
+    """One level update; ``size == 0`` removes the level."""
+
+    kind: ClassVar[str] = "book_delta"
+    instrument: str
+    side: Side
+    price: Decimal
+    size: Decimal
+    sequence: int = 0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BarEvent(Event):
+    """A closed bar ``[ts_event - interval, ts_event)``; ``interval`` like ``"1m"``, ``"1d"``."""
+
+    kind: ClassVar[str] = "bar"
+    instrument: str
+    interval: str
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+
+class InstrumentStatus(Enum):
+    TRADING = "trading"
+    HALTED = "halted"
+    PRE_OPEN = "pre_open"
+    AUCTION = "auction"
+    CLOSED = "closed"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StatusEvent(Event):
+    """Session or trading-status change, with the day's price limits when the venue has them."""
+
+    kind: ClassVar[str] = "status"
+    instrument: str
+    status: InstrumentStatus
+    reference: Decimal | None = None
+    floor: Decimal | None = None
+    ceiling: Decimal | None = None
+    detail: str = ""
+
+
+class OrderState(Enum):
+    SUBMITTED = "submitted"  # sent by the strategy, not yet acknowledged
+    ACCEPTED = "accepted"  # acknowledged by the venue
+    REJECTED = "rejected"  # refused by the risk engine or the venue
+    PARTIALLY_FILLED = "partially_filled"
+    FILLED = "filled"
+    CANCELED = "canceled"
+    EXPIRED = "expired"
+
+    @property
+    def is_terminal(self) -> bool:
+        return self in (
+            OrderState.REJECTED,
+            OrderState.FILLED,
+            OrderState.CANCELED,
+            OrderState.EXPIRED,
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderEvent(Event):
+    """A change of an order's state.  ``client_order_id`` is assigned by VietQuant."""
+
+    kind: ClassVar[str] = "order"
+    client_order_id: str
+    instrument: str
+    state: OrderState
+    side: Side
+    quantity: Decimal
+    order_type: str  # "market", "limit", or a venue type such as "ATO", "ATC", "MOC"
+    price: Decimal | None = None
+    filled: Decimal = Decimal(0)
+    venue_order_id: str = ""
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FillEvent(Event):
+    kind: ClassVar[str] = "fill"
+    client_order_id: str
+    instrument: str
+    side: Side
+    price: Decimal
+    quantity: Decimal
+    fee: Decimal = Decimal(0)
+    liquidity: str = ""  # "maker", "taker", "auction" or ""
+    trade_id: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PositionEvent(Event):
+    kind: ClassVar[str] = "position"
+    instrument: str
+    quantity: Decimal
+    average_price: Decimal
+    settled: Decimal  # quantity that may be sold now (T+n settlement)
+    realized_pnl: Decimal = Decimal(0)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AccountEvent(Event):
+    kind: ClassVar[str] = "account"
+    currency: str
+    cash: Decimal
+    equity: Decimal
+    buying_power: Decimal
+    margin_used: Decimal = Decimal(0)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TimerEvent(Event):
+    kind: ClassVar[str] = "timer"
+    name: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LogEvent(Event):
+    """Operational message (risk breach, reconnect, kill switch, ...)."""
+
+    kind: ClassVar[str] = "log"
+    level: str  # "info", "warning", "error"
+    message: str
+    source: str = ""
+    data: dict[str, str] = field(default_factory=dict)
+
+
+EVENT_TYPES: dict[str, type[Event]] = {
+    cls.kind: cls
+    for cls in (
+        TradeTick,
+        QuoteTick,
+        BookSnapshot,
+        BookDelta,
+        BarEvent,
+        StatusEvent,
+        OrderEvent,
+        FillEvent,
+        PositionEvent,
+        AccountEvent,
+        TimerEvent,
+        LogEvent,
+    )
+}
+MARKET_DATA = (TradeTick, QuoteTick, BookSnapshot, BookDelta, BarEvent, StatusEvent)
+
+
+def _encode(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, BookLevel):
+        return [str(value.price), str(value.size)]
+    if isinstance(value, tuple):
+        return [_encode(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _encode(v) for k, v in value.items()}
+    return value
+
+
+_DECIMAL_FIELDS = frozenset(
+    {
+        "price",
+        "size",
+        "bid",
+        "bid_size",
+        "ask",
+        "ask_size",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "reference",
+        "floor",
+        "ceiling",
+        "quantity",
+        "filled",
+        "fee",
+        "average_price",
+        "settled",
+        "realized_pnl",
+        "cash",
+        "equity",
+        "buying_power",
+        "margin_used",
+    }
+)
+
+
+def event_from_dict(data: dict[str, Any]) -> Event:
+    """Inverse of ``Event.to_dict``; raises ``ValueError`` on unknown kinds or fields."""
+    if not isinstance(data, dict) or "kind" not in data:
+        raise ValueError("event must be a mapping with a 'kind'")
+    cls = EVENT_TYPES.get(data["kind"])
+    if cls is None:
+        raise ValueError(f"unknown event kind {data['kind']!r}")
+    names = {f.name: f for f in fields(cls)}
+    unknown = set(data) - set(names) - {"kind"}
+    if unknown:
+        raise ValueError(f"{cls.kind}: unknown fields {sorted(unknown)}")
+    kwargs: dict[str, Any] = {}
+    for name, raw in data.items():
+        if name == "kind":
+            continue
+        if raw is None:
+            kwargs[name] = None
+        elif name in ("bids", "asks"):
+            kwargs[name] = tuple(BookLevel(price=Decimal(p), size=Decimal(s)) for p, s in raw)
+        elif name in _DECIMAL_FIELDS:
+            kwargs[name] = Decimal(raw)
+        elif name in ("side", "aggressor"):
+            kwargs[name] = Side(raw)
+        elif name == "state":
+            kwargs[name] = OrderState(raw)
+        elif name == "status":
+            kwargs[name] = InstrumentStatus(raw)
+        else:
+            kwargs[name] = raw
+    return cls(**kwargs)

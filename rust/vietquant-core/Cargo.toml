@@ -1,0 +1,25 @@
+[package]
+name = "vietquant-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Optional native core for VietQuant: L3 order book and call auction on integer ticks"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "vietquant_core"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Python bindings; maturin enables it (see pyproject.toml). `cargo test` runs the pure core.
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.26", features = ["abi3-py311"], optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

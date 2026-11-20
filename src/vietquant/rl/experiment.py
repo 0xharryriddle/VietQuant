@@ -13,7 +13,7 @@ Config (unknown keys are rejected with the field name)::
      "wrappers": [{"name": "normalize", "clip": 5, "episodes": 5},
                   {"name": "frame_stack", "k": 3}, {"name": "time_limit", "max_steps": 500},
                   {"name": "scale_reward", "scale": 100}, {"name": "discretize", "bins": 5}],
-     "agent": {"name": "q_learning", "params": {...}},     # any vietquant.rl.agents.AGENTS name
+     "agent": {"name": "q_learning", "params": {...}},     # an AGENTS name, or "sb3:ppo" etc.
      "train": {"episodes": 200, "eval_every": 20, "eval_episodes": 5, "window": 10},
      "evaluate": {"episodes": 20, "baselines": ["buy_and_hold", ...], "n_boot": 1000}}
 
@@ -60,7 +60,7 @@ from typing import Any
 from vietquant import lab
 from vietquant.lab import LabConfigError, _int, _number, _object, _text, _timestamp
 from vietquant.rl import book_policies, policies
-from vietquant.rl.agents import AGENTS, Agent, make_agent
+from vietquant.rl.agents import AGENTS, SB3_AGENTS, Agent, agent_names, make_agent
 from vietquant.rl.core import Env, Wrapper
 from vietquant.rl.evaluate import evaluate_policy, learning_curve, rollout
 from vietquant.rl.execution import ExecutionEnv
@@ -334,8 +334,13 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
     out["wrappers"] = _wrapper_entries(spec.get("wrappers", []))
 
     agent = _object(spec["agent"], "agent", required={"name"}, optional={"params"})
-    if agent["name"] not in AGENTS:
-        raise LabConfigError(f"agent.name must be one of {sorted(AGENTS)}")
+    if agent["name"] in SB3_AGENTS and agent["name"] not in agent_names():
+        raise LabConfigError(
+            f"agent.name {agent['name']!r} needs the optional [drl] extra: "
+            "pip install 'vietquant[drl]'"
+        )
+    if agent["name"] not in AGENTS and agent["name"] not in SB3_AGENTS:
+        raise LabConfigError(f"agent.name must be one of {agent_names()}")
     params = _plain_dict(agent.get("params", {}), "agent.params")
     out["agent"] = {"name": agent["name"], "params": {"seed": seed, **params}}
 

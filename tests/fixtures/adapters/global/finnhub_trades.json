@@ -1,0 +1,8 @@
+[
+  {"type": "ping"},
+  {"type": "trade", "data": [
+    {"p": 7296.89, "s": "BINANCE:BTCUSDT", "t": 1575526691134, "v": 0.011467},
+    {"p": 189.5, "s": "AAPL", "t": 1575526691200, "v": 25, "c": ["1"]}
+  ]},
+  {"type": "error", "msg": "Subscribing to too many symbols"}
+]

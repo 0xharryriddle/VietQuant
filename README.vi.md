@@ -2,13 +2,13 @@
 
 # VietQuant
 
-**Bộ công cụ nghiên cứu giao dịch định lượng chạy cục bộ, không có dependency khi chạy.**
+**Hạ tầng nghiên cứu và giao dịch định lượng, từ backtest tới paper trading và giao dịch thật.**
 
-Backtest chiến lược nhiều tài sản, mô phỏng sổ lệnh giới hạn (limit order book), kiểm tra chất lượng dữ liệu, nghiên cứu feature và chế độ thị trường (market regime), rồi chia sẻ kết quả dưới dạng dashboard mở offline. Dùng được qua app, CLI, thư viện Python hoặc package R.
+Backtest theo đúng luật của sàn cho Việt Nam (HOSE, HNX, UPCoM, VN30F), cổ phiếu Mỹ, crypto, FX và futures; chạy cùng một mã chiến lược ở chế độ replay, paper và live; thu thập dữ liệu thị trường vào data lake cục bộ; tối ưu danh mục, huấn luyện mô hình ML và deep RL, và theo dõi mọi thí nghiệm. Dùng được qua app, CLI, API server, thư viện Python hoặc package R.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
-[![Runtime dependencies: none](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen.svg)](docs/architecture.md#invariants)
+[![Core dependencies: none](https://img.shields.io/badge/core%20dependencies-none-brightgreen.svg)](docs/architecture.md#invariants)
 [![R package](https://img.shields.io/badge/R-package-276DC3.svg?logo=r&logoColor=white)](docs/r.md)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](#trạng-thái-dự-án)
 
@@ -20,27 +20,29 @@ Backtest chiến lược nhiều tài sản, mô phỏng sổ lệnh giới hạ
 
 ## Vì sao chọn VietQuant
 
-- **Trung thực ngay từ thiết kế.** Lệnh khớp sớm nhất ở bar kế tiếp, chỉ báo chỉ dùng các bar đã đóng, và mọi biến thể có look-ahead (chỉ để minh họa) đều được gắn nhãn. Quét tham số báo cáo deflated Sharpe ratio, và bộ lọc regime được so với bộ lọc ngẫu nhiên.
-- **Không có dependency khi chạy.** Phần lõi là Python thuần. pandas, polars, Arrow, DuckDB và Gymnasium là extra tùy chọn, chỉ được import khi bạn dùng tới.
-- **Cục bộ và riêng tư.** Mọi thứ chạy trên máy bạn. App và live server chỉ lắng nghe trên loopback, còn dashboard là một file HTML duy nhất, mở được offline.
-- **Tái lập được.** Mỗi lần chạy được mô tả bằng một config JSON, mọi thành phần ngẫu nhiên nhận seed, và cùng đầu vào cho cùng kết quả.
+- **Trung thực ngay từ thiết kế.** Lệnh khớp sớm nhất ở bar kế tiếp, chỉ báo chỉ dùng các bar đã đóng, và mọi biến thể có look-ahead (chỉ để minh họa) đều được gắn nhãn. Quét tham số báo cáo deflated Sharpe ratio, mô hình được kiểm định bằng purged walk-forward, và mỗi nhà cung cấp dữ liệu ghi rõ những gì đã được kiểm tra với dịch vụ thật.
+- **Một đường code duy nhất.** Chiến lược trên bar chạy nguyên vẹn trong engine backtest, trong replay của runtime sự kiện, trên luồng dữ liệu thật với sàn paper, và qua broker; runtime tái lập chính xác các lệnh khớp của engine backtest.
+- **Luật sàn là dữ liệu.** Biên độ giá, bước giá, lô chẵn, thanh toán T+2, phiên khớp lệnh định kỳ ATO/ATC, thuế bán, lịch nghỉ và sự kiện doanh nghiệp được áp dụng giống nhau trong backtest, sàn mô phỏng và kiểm soát rủi ro trước giao dịch.
+- **Lõi không có dependency.** Phần lõi là Python thuần. pandas, DuckDB, NumPy, scikit-learn, LightGBM, PyTorch, websockets và lõi Rust là tùy chọn, chỉ được import khi bạn dùng tới.
+- **Cục bộ và tái lập được.** Mọi thứ chạy trên máy bạn. Mỗi lần chạy được mô tả bằng một config JSON, mọi thành phần ngẫu nhiên nhận seed, và kho thí nghiệm lưu hash của config, phiên bản code và dấu vân tay của dữ liệu.
 
 ## Tính năng
 
 | Mảng | Nội dung |
 |---|---|
-| **Backtest** | Engine event-driven trên bar cho nhiều tài sản, kế toán `Decimal` chính xác, phí và thuế, mô hình slippage và market impact, giới hạn tỷ lệ tham gia khối lượng, đòn bẩy và bán khống. Năm chiến lược có sẵn và API viết chiến lược gọn nhẹ. |
-| **Phân tích hiệu quả** | Sharpe, Sortino, Calmar, drawdown, VaR/CVaR, beta và alpha so với benchmark, thống kê giao dịch, IC của factor, và quét tham số kèm deflated Sharpe ratio. |
-| **Market regime** | Phân loại xu hướng/đi ngang × êm/biến động mạnh có hysteresis, Gaussian HMM nhân quả, GARCH, ADX, efficiency ratio, kiểm định Hurst và variance ratio, độ bền của regime và độ trễ của chỉ báo. |
-| **Phân tích theo từng lệnh** | R-multiple, MAE/MFE, khoảng tin cậy bootstrap theo nhóm có kiểm soát false discovery, heatmap 2D, và kiểm định bộ lọc (walk-forward, so với bộ lọc ngẫu nhiên, holdout dùng một lần). |
-| **Reinforcement learning** | Bốn môi trường chạy trên chính các bộ mô phỏng của kit: giao dịch một tài sản, phân bổ danh mục, thực thi lệnh tối ưu và market making. Quan sát nhân quả, khớp ở bar kế tiếp hoặc ngay trong sổ lệnh, chi phí tường minh, episode có seed, wrapper, agent tham chiếu, baseline theo luật, đánh giá ngoài mẫu theo cặp, và adapter Gymnasium. |
-| **Vi cấu trúc thị trường** | Order book L3 khớp theo giá rồi thời gian, mô phỏng dòng lệnh Hawkes, market maker Avellaneda–Stoikov, microprice, order-flow imbalance và Kyle's λ. |
-| **Data engineering** | Nguồn CSV, Parquet và DuckDB SQL, resample, kiểm tra chất lượng dữ liệu dùng được làm cổng trong pipeline, và bảng kết quả dạng tidy cho pandas, polars và Arrow. |
-| **Feature và factor** | Hơn 30 chỉ báo không bị look-ahead, feature panel có nhãn lợi suất tương lai, báo cáo IC và lợi suất theo quantile, chia train/test theo thời gian có embargo. |
-| **Trực quan hóa** | Dashboard HTML độc lập cho backtest, order book, tập dữ liệu, nghiên cứu regime và thí nghiệm RL; tearsheet để in; biểu đồ SVG tĩnh; hiển thị trực tiếp trong Jupyter, VS Code và Colab. |
-| **Giao diện** | App web cục bộ ưu tiên bàn phím, CLI `vietquant`, API Python nạp lười (lazy), và package R trả về tibble, hỗ trợ `autoplot`. |
-| **Công cụ nghiên cứu** | Dữ liệu point-in-time theo revision, purged walk-forward, và snapshot store định danh theo nội dung. |
-| **Mở rộng** | Chiến lược, nguồn dữ liệu, mô hình phí/slippage và market maker phát hành được dưới dạng gói plugin thông thường. |
+| **Thị trường** | Hồ sơ sàn HOSE, HNX, UPCoM và VN30F (lịch nghỉ chính thức, âm lịch, biên độ giá, lô, T+2, ATO/ATC, thuế), cổ phiếu Mỹ (lịch NYSE, T+1), crypto spot và perpetual, FX 24/5 và futures CME. |
+| **Backtest** | Engine event-driven trên bar cho nhiều tài sản, kế toán `Decimal` chính xác, luật sàn, sự kiện doanh nghiệp, phí và thuế, mô hình slippage và market impact, giới hạn tỷ lệ tham gia khối lượng, đòn bẩy và bán khống. Engine vector hóa bằng NumPy cùng quy ước thời điểm khớp cho các lần quét lớn. |
+| **Runtime giao dịch** | Event bus, quản lý lệnh, kiểm soát rủi ro trước giao dịch có kill switch, kế toán có thanh toán T+n, sàn mô phỏng, paper và broker, ghi và replay tất định. Adapter cho Binance, Coinbase, Kraken, CCXT, Alpaca, OANDA, Finnhub, yfinance, FRED, SSI và DNSE. |
+| **Data lake** | Parquet phân vùng với số thập phân chính xác, DuckDB SQL, nạp dữ liệu tăng dần từ nhà cung cấp, ghi sự kiện, gộp file và hash nội dung. |
+| **Xây dựng danh mục** | Hiệp phương sai Ledoit–Wolf và EWMA, tối ưu minimum-variance, mean–variance, maximum-Sharpe, risk parity, HRP và Black–Litterman, đóng góp rủi ro, VaR/CVaR và mô hình rủi ro theo factor. |
+| **Machine learning** | Purged cross-validation và walk-forward, mô hình scikit-learn và LightGBM, đánh giá IC và theo quantile, chiến lược dựa trên dự báo, và kho thí nghiệm có kiểm tra tái lập. |
+| **Reinforcement learning** | Năm môi trường: giao dịch, phân bổ danh mục, thực thi lệnh tối ưu, market making và thị trường nhiều agent. Wrapper, agent tham chiếu, agent Stable-Baselines3, baseline theo luật, đánh giá ngoài mẫu theo cặp, và adapter Gymnasium. |
+| **Vi cấu trúc thị trường** | Order book L3 khớp theo giá rồi thời gian, có phiên khớp lệnh định kỳ, mô phỏng dòng lệnh Hawkes, thị trường dựa trên agent, market maker Avellaneda–Stoikov, microprice, order-flow imbalance và Kyle's λ. Lõi Rust tùy chọn cho order book và phiên khớp định kỳ. |
+| **Phân tích và regime** | Sharpe, Sortino, Calmar, drawdown, VaR/CVaR, IC của factor, deflated Sharpe ratio; regime xu hướng/đi ngang × êm/biến động mạnh, HMM nhân quả, GARCH; phân tích theo từng lệnh và kiểm định bộ lọc. |
+| **Data engineering** | Nguồn CSV, Parquet và DuckDB SQL, resample, kiểm tra chất lượng dữ liệu dùng được làm cổng trong pipeline, hơn 30 feature không look-ahead, và bảng kết quả dạng tidy cho pandas, polars và Arrow. |
+| **Trực quan hóa** | Dashboard HTML độc lập cho backtest, order book, tập dữ liệu, regime, thí nghiệm RL, danh mục, phiên giao dịch và lịch sàn; tearsheet; biểu đồ SVG; hiển thị trong notebook. |
+| **Giao diện** | App web cục bộ, CLI `vietquant`, API server REST và WebSocket có xác thực, image Docker, API Python nạp lười (lazy), và package R. |
+| **Mở rộng** | Chiến lược, nguồn dữ liệu, mô hình phí/slippage, market maker, hồ sơ sàn và nhà cung cấp dữ liệu phát hành được dưới dạng plugin thông thường. |
 
 ## Cài đặt
 
@@ -52,9 +54,16 @@ pip install "git+https://github.com/0xharryriddle/VietQuant.git"
 
 | Extra | Bổ sung | Lệnh cài |
 |---|---|---|
-| `data` | pandas, polars, pyarrow, duckdb | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git"` |
-| `rl` | gymnasium | `pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git"` |
-| `all` | cả hai | `pip install "vietquant[all] @ git+https://github.com/0xharryriddle/VietQuant.git"` |
+| `data` | pandas, polars, pyarrow, duckdb (nguồn file, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git"` |
+| `live` | websockets, msgpack (luồng dữ liệu và broker) | `pip install "vietquant[live] @ git+…"` |
+| `providers` | ccxt, yfinance | `pip install "vietquant[providers] @ git+…"` |
+| `fast` | numpy (engine vector hóa) | `pip install "vietquant[fast] @ git+…"` |
+| `ml` | numpy, scikit-learn, lightgbm | `pip install "vietquant[ml] @ git+…"` |
+| `rl` | gymnasium (adapter Gymnasium) | `pip install "vietquant[rl] @ git+…"` |
+| `drl` | PyTorch, Stable-Baselines3, sb3-contrib | `pip install "vietquant[drl] @ git+…"` |
+| `all` | mọi extra trừ `drl` | `pip install "vietquant[all] @ git+…"` |
+
+Lõi Rust tùy chọn được build bằng `maturin develop --release -m rust/vietquant-core/Cargo.toml`; image Docker chạy API server (xem [deployment](docs/deployment.md)).
 
 Với R: chạy `remotes::install_github("0xharryriddle/VietQuant", subdir = "r/vietquant")`, sau đó `vietquant::vq_install()`. Xem [R](docs/r.md).
 
@@ -64,11 +73,21 @@ Mỗi dashboard bên dưới đến từ một lệnh trên các ví dụ dữ l
 
 ```bash
 vietquant lab backtest examples/lab/backtest_momentum.json --html momentum.html  # backtest, quét tham số, báo cáo factor
+vietquant lab backtest examples/lab/backtest_vn_hose.json                        # cùng engine, theo luật HOSE
+vietquant live run examples/live/backtest_sma.json                               # runtime sự kiện, cùng kết quả khớp lệnh
 vietquant lab book examples/lab/orderbook.json --html book.html                  # order book và market maker
 vietquant regime study examples/lab/regime_study.json --html regimes.html        # market regime và kiểm định
 vietquant rl run examples/lab/rl_execution.json --html rl.html                   # huấn luyện và đánh giá một agent RL
 vietquant data inspect examples/data/bars_dirty.csv --html quality.html          # kiểm tra chất lượng dữ liệu
 vietquant app --open                                                             # tất cả những thứ trên, tương tác trực tiếp
+```
+
+Dữ liệu thị trường trực tiếp và paper trading trên các luồng crypto công khai không cần tài khoản:
+
+```bash
+vietquant providers                                                   # mỗi nhà cung cấp có gì và cần gì
+vietquant feed tail binance --symbols BTCUSDT --channels trades --limit 5
+vietquant live run examples/live/paper_binance_market_maker.json --duration 60
 ```
 
 Cùng config đó, chạy bằng Python:
@@ -101,7 +120,7 @@ ggplot2::autoplot(bt, "drawdown")
 
 ## Hướng dẫn từng bước
 
-Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên dữ liệu tổng hợp.
+Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên dữ liệu tổng hợp (bài 12 dùng thêm một luồng dữ liệu công khai trực tiếp).
 
 | # | Bài | Bạn sẽ học cách |
 |---|---|---|
@@ -113,12 +132,16 @@ Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên d
 | 6 | [Order books and market making](docs/tutorials/06-order-books-and-market-making.md) | Mô phỏng dòng lệnh Hawkes, chạy market maker, stream order book trực tiếp. |
 | 7 | [The R workflow](docs/tutorials/07-r-workflow.md) | Làm cùng các nghiên cứu đó từ R với tibble, `autoplot` và dashboard. |
 | 8 | [Reinforcement learning](docs/tutorials/08-reinforcement-learning.md) | Điều khiển môi trường, huấn luyện agent, và so với baseline trên dữ liệu ngoài mẫu. |
+| 9 | [The Vietnamese market](docs/tutorials/09-vietnamese-market.md) | Backtest theo luật HOSE: biên độ giá, lô, T+2, lệnh ATC, thuế bán và sự kiện doanh nghiệp. |
+| 10 | [Portfolio optimization](docs/tutorials/10-portfolio-optimization.md) | So sánh các ước lượng hiệp phương sai và bộ tối ưu, phân rã rủi ro, và backtest một danh mục tối ưu. |
+| 11 | [A machine-learning pipeline](docs/tutorials/11-ml-pipeline.md) | Huấn luyện với purged walk-forward, đánh giá, backtest dự báo và lưu thí nghiệm. |
+| 12 | [From backtest to paper trading](docs/tutorials/12-paper-trading.md) | Kiểm tra tính nhất quán của runtime, viết chiến lược theo tick, paper trading trên luồng dữ liệu thật, ghi và replay, dùng kill switch. |
 
 Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, market regime, và reinforcement learning.
 
 ## Hình ảnh trực quan
 
-Các panel dưới đây được xuất từ dashboard do các lệnh ở phần [bắt đầu nhanh](#bắt-đầu-nhanh) tạo ra. Dashboard tương tác được (zoom, kéo, xoay, sắp xếp) và chạy hoàn toàn offline.
+Các panel dưới đây được xuất từ dashboard dựng trên các ví dụ dữ liệu tổng hợp đi kèm: các lệnh ở phần [bắt đầu nhanh](#bắt-đầu-nhanh), và với các panel thị trường, runtime, danh mục và agent là các hàm dựng trong [hướng dẫn trực quan hóa](docs/visualization.md#portfolio-runtime-market-and-agent-dashboards). Dashboard tương tác được (zoom, kéo, xoay, sắp xếp) và chạy hoàn toàn offline.
 
 ### Phân tích backtest
 
@@ -198,6 +221,22 @@ Các panel dưới đây được xuất từ dashboard do các lệnh ở phầ
 
 ![Episode market making: agent so với Avellaneda–Stoikov và fixed spread](docs/assets/gallery/rl-market-making-rollout.webp)
 
+### Luật sàn
+
+![HOSE năm 2026: các ngày nghỉ chính thức, các phiên giao dịch, bước giá và biên độ ±7% quanh giá tham chiếu 48.000 VND](docs/assets/gallery/viz-markets.webp)
+
+### Runtime giao dịch
+
+![Backtest momentum trên runtime sự kiện: giới hạn lỗ trong ngày kích hoạt kill switch (đường đứt nét) và các lệnh sau đó bị từ chối](docs/assets/gallery/viz-runtime.webp)
+
+### Xây dựng danh mục
+
+![Tám ngành tổng hợp: đường biên hiệu quả với sáu bộ tối ưu, tương quan theo thứ tự HRP, tỷ trọng, đóng góp rủi ro và phân rã rủi ro theo factor](docs/assets/gallery/viz-portfolio.webp)
+
+### Thị trường dựa trên agent
+
+![Thị trường mô phỏng nhiều agent: spread, imbalance và dòng lệnh, phân phối lợi suất đuôi dày so với phân phối chuẩn, và tự tương quan của lợi suất tuyệt đối vượt dải nhiễu trắng](docs/assets/gallery/viz-agents.webp)
+
 ### Chất lượng dữ liệu
 
 ![Dashboard chất lượng dữ liệu](docs/assets/viz-dataset.webp)
@@ -209,11 +248,14 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 | Hướng dẫn | Nội dung |
 |---|---|
 | [Getting started](docs/getting-started.md) | Cài đặt, app, CLI và dữ liệu riêng |
-| [Configuration](docs/configuration.md) | Mọi trường của config backtest và order book |
-| [Data engineering](docs/data.md) | Bảng, nguồn file và SQL, resample, kiểm tra chất lượng, xuất kết quả |
-| [Features and factors](docs/features.md) | Feature panel, cam kết chống rò rỉ dữ liệu, báo cáo factor |
-| [Market regimes](docs/regimes.md) | Nhận diện regime, độ bền, bộ lọc regime và cách kiểm định |
-| [Reinforcement learning](docs/rl.md) | Môi trường, wrapper, agent, đánh giá trung thực, Gymnasium |
+| [Configuration](docs/configuration.md) | Mọi trường của config backtest và order book, gồm luật sàn và sự kiện doanh nghiệp |
+| [Markets](docs/markets.md) | Luật sàn cho Việt Nam, cổ phiếu Mỹ, crypto, FX và futures |
+| [Live trading](docs/live.md) · [Providers](docs/providers.md) | Runtime sự kiện, rủi ro và sàn; nguồn dữ liệu và broker |
+| [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Bảng, nguồn file và SQL, kiểm tra chất lượng; lưu trữ Parquet/DuckDB và nạp dữ liệu |
+| [Features and factors](docs/features.md) · [Market regimes](docs/regimes.md) | Feature panel và báo cáo factor; nhận diện và kiểm định regime |
+| [Portfolio construction](docs/portfolio.md) · [Experiments and ML](docs/experiments.md) | Bộ tối ưu và mô hình rủi ro; kho thí nghiệm và kiểm định mô hình |
+| [Reinforcement learning](docs/rl.md) | Môi trường, agent, deep RL, thị trường nhiều agent, đánh giá trung thực, Gymnasium |
+| [Performance](docs/performance.md) · [Deployment](docs/deployment.md) | Engine vector hóa, lõi Rust và benchmark; API server, Docker và workflow |
 | [Visualization](docs/visualization.md) | Dashboard, tearsheet, biểu đồ SVG, notebook |
 | [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [R](docs/r.md) | Dùng thư viện, mọi lệnh CLI, package R |
 | [Plugins](docs/plugins.md) | Mở rộng VietQuant bằng gói plugin |
@@ -224,7 +266,7 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 VietQuant đang ở giai đoạn trước 1.0 (`0.0.0.dev0`). API công khai là tập tên trong `vietquant.__all__`; API vẫn có thể thay đổi, và mọi thay đổi đều được ghi trong [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
-> VietQuant **không kết nối với broker hay sàn giao dịch và không bao giờ đặt lệnh thật.** Dữ liệu đi kèm là dữ liệu tổng hợp, và bộ mô phỏng dòng lệnh chỉ mang tính minh họa, không được hiệu chỉnh theo sàn nào. Kết quả là mô phỏng, không phải bằng chứng về hiệu quả giao dịch thực tế, và không có nội dung nào là khuyến nghị đầu tư. Hãy đọc [methodology](docs/methodology.md) trước khi rút ra kết luận.
+> Kết quả từ backtest, bộ mô phỏng và paper trading không phải bằng chứng về hiệu quả giao dịch thực tế, và không có nội dung nào là khuyến nghị đầu tư. Các adapter broker (SSI, DNSE, Alpaca, OANDA, Binance testnet) được viết theo tài liệu của nhà cung cấp nhưng **chưa được chạy thử với tài khoản thật**; các luồng crypto công khai và yfinance đã được kiểm tra trực tiếp, như ghi trong `vietquant providers`. Lệnh chỉ tới broker thật ở chế độ `live` khi có cả cờ `--live` và xác nhận trong config. Hãy đọc giới hạn trong [methodology](docs/methodology.md) và [live trading](docs/live.md) trước khi dựa vào bất kỳ kết quả nào.
 
 ## Đóng góp
 

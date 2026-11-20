@@ -365,3 +365,256 @@ def rl_compare(
     env = rl.make(env_id, json.loads(config_json) or {})
     chosen = {e["label"]: _baseline_policy(env, e, seed + 17) for e in entries}
     return compare_policies(env, chosen, episodes=episodes, seed=seed)
+
+
+def _table(
+    names: list[str], rows: list[list[Any]], kinds: dict[str, str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Columns with a fixed schema: an empty result keeps its names and (declared) types."""
+    out = {}
+    for i, name in enumerate(names):
+        if rows or kinds is None or name not in kinds:
+            out[name] = column([row[i] for row in rows])
+        else:
+            out[name] = {"kind": kinds[name], "values": [], "na": []}
+    return out
+
+
+def markets_table() -> dict[str, dict[str, Any]]:
+    """One row per venue profile for ``vq_markets``."""
+    from vietquant.markets import get_market, list_markets
+
+    rows = []
+    for market_id in list_markets():
+        m = get_market(market_id)
+        rows.append(
+            {
+                "id": m.id,
+                "name": m.name,
+                "currency": m.currency,
+                "timezone": str(m.calendar.tz),
+                "min_tick": m.ticks.steps[0][1],
+                "lot_size": m.lot_size,
+                "odd_lot_allowed": m.odd_lot_allowed,
+                "band_pct": None if m.band is None else m.band.pct,
+                "settlement_days": m.settlement_days,
+                "allow_short": m.allow_short,
+                "commission_bps": m.fees.commission_bps,
+                "sell_tax_bps": m.fees.sell_tax_bps,
+                "multiplier": m.multiplier,
+                "margin": m.margin,
+                "order_types": ",".join(m.order_types),
+            }
+        )
+    return records(rows)
+
+
+def market_describe(market_id: str) -> dict[str, Any]:
+    from vietquant.markets import get_market
+
+    return get_market(market_id).describe()
+
+
+def price_limits(market_id: str, reference: str) -> dict[str, float]:
+    from vietquant.markets import get_market
+
+    rules = get_market(market_id)
+    limits = rules.limits(Decimal(reference))
+    if limits is None:
+        raise ValueError(f"market {market_id!r} has no daily price band")
+    return {"floor": float(limits[0]), "ceiling": float(limits[1])}
+
+
+def trading_days(market_id: str, start: str, end: str) -> list[str]:
+    from datetime import date
+
+    from vietquant.markets import get_market
+
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    if last < first:
+        raise ValueError("end must not be before start")
+    return [d.isoformat() for d in get_market(market_id).calendar.trading_days(first, last)]
+
+
+def _options(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Call ``fn``; an unknown option name (a TypeError) is reported as a ValueError."""
+    try:
+        return fn(*args, **kwargs)
+    except TypeError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def covariance(returns_json: str, method: str, options_json: str) -> dict[str, Any]:
+    from vietquant.portfolio import as_returns, estimate_covariance
+
+    names, rows = as_returns(json.loads(returns_json))
+    cov = _options(estimate_covariance, rows, method, **(json.loads(options_json) or {}))
+    return {"names": list(names), "cov": cov}
+
+
+def _mu(raw: Any, names: tuple[str, ...]) -> list[float] | None:
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        unknown = sorted(set(raw) - set(names))
+        missing = [n for n in names if n not in raw]
+        if unknown or missing:
+            raise ValueError(
+                f"mu names must match the return columns (unknown {unknown}, missing {missing})"
+            )
+        return [raw[n] for n in names]
+    return list(raw)
+
+
+def optimize(
+    returns_json: str,
+    method: str,
+    mu_json: str,
+    cov_method: str,
+    cov_options_json: str,
+    constraints_json: str,
+    options_json: str,
+) -> dict[str, Any]:
+    from vietquant.portfolio import Constraints, as_returns, estimate_covariance
+    from vietquant.portfolio import optimize as run
+
+    names, rows = as_returns(json.loads(returns_json))
+    cov = _options(estimate_covariance, rows, cov_method, **(json.loads(cov_options_json) or {}))
+    constraints = json.loads(constraints_json)
+    alloc = _options(
+        run,
+        method,
+        cov,
+        mu=_mu(json.loads(mu_json), names),
+        constraints=Constraints(**constraints) if constraints else None,
+        names=names,
+        **(json.loads(options_json) or {}),
+    )
+    return {
+        "names": list(alloc.names),
+        "weights": list(alloc.weights),
+        "method": alloc.method,
+        "budget": alloc.budget,
+        "cash": alloc.cash,
+        "objective": alloc.objective,
+        "converged": alloc.converged,
+        "kkt": alloc.kkt,
+        "iterations": alloc.iterations,
+        "info": dict(alloc.info),
+    }
+
+
+def risk_contributions(
+    returns_json: str, weights_json: str, cov_method: str, cov_options_json: str
+) -> dict[str, Any]:
+    from vietquant.portfolio import (
+        as_returns,
+        component_risk,
+        estimate_covariance,
+        marginal_risk,
+        portfolio_volatility,
+    )
+    from vietquant.portfolio import risk_contributions as contributions
+
+    names, rows = as_returns(json.loads(returns_json))
+    cov = _options(estimate_covariance, rows, cov_method, **(json.loads(cov_options_json) or {}))
+    weights = _mu(json.loads(weights_json), names)
+    if weights is None:
+        raise ValueError("weights are required")
+    table = _table(
+        ["asset", "weight", "marginal", "component", "contribution"],
+        [
+            list(row)
+            for row in zip(
+                names,
+                weights,
+                marginal_risk(weights, cov),
+                component_risk(weights, cov),
+                contributions(weights, cov),
+                strict=True,
+            )
+        ],
+    )
+    return {"table": table, "volatility": portfolio_volatility(weights, cov)}
+
+
+def _ns(value: int) -> datetime:
+    from datetime import timedelta
+
+    return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=value // 1000)
+
+
+def node_run(config_json: str, base_dir: str | None) -> dict[str, Any]:
+    """Run a trading-node config as a backtest (never paper or live)."""
+    from pathlib import Path
+
+    from vietquant.runtime.node import TradingNode
+
+    node = TradingNode(
+        json.loads(config_json),
+        base_dir=None if base_dir is None else Path(base_dir),
+        mode="backtest",
+    )
+    result = node.run()
+    fills = _table(
+        ["ts", "client_order_id", "instrument", "side", "price", "quantity", "fee", "liquidity"],
+        [
+            [
+                _ns(f.ts_event),
+                f.client_order_id,
+                f.instrument,
+                f.side.value,
+                f.price,
+                f.quantity,
+                f.fee,
+                f.liquidity,
+            ]
+            for f in result.fills
+        ],
+        {"ts": "datetime", "price": "numeric", "quantity": "numeric", "fee": "numeric"},
+    )
+    equity = _table(
+        ["ts", "equity"],
+        [[_ns(ts), eq] for ts, eq in result.equity_curve],
+        {"ts": "datetime", "equity": "numeric"},
+    )
+    return {"summary": result.summary(), "fills": fills, "equity": equity}
+
+
+def experiments(path: str | None, filters_json: str, limit: int | None) -> dict[str, Any]:
+    """Registry listing for ``vq_experiments``; a missing registry is empty, not created."""
+    from vietquant.experiments import ExperimentStore, search
+
+    store = ExperimentStore(path)
+    runs = (
+        search(json.loads(filters_json) or None, store=store, limit=limit)
+        if store.path.exists()
+        else []
+    )
+    metric_names: list[str] = []
+    for run in runs:
+        metric_names.extend(k for k in run.metrics if k not in metric_names)
+    base = ["id", "name", "kind", "created", "status", "tags", "config_hash", "code_version",
+            "data_fingerprint", "duration_s", "error"]
+    rows = [
+        [
+            r.id, r.name, r.kind, datetime.fromisoformat(r.created), r.status, ",".join(r.tags),
+            r.config_hash, r.code_version, r.data_fingerprint, r.duration_s, r.error,
+            *[r.metrics.get(k) for k in metric_names],
+        ]
+        for r in runs
+    ]
+    return _table(
+        base + [f"metric.{k}" for k in metric_names],
+        rows,
+        {**dict.fromkeys(base, "character"), "created": "datetime", "duration_s": "numeric"},
+    )
+
+
+def experiment(path: str | None, run_id: str) -> dict[str, Any]:
+    from vietquant.experiments import ExperimentStore
+
+    store = ExperimentStore(path)
+    if not store.path.exists():
+        raise ValueError(f"no experiment registry at {store.path}")
+    return store.get(run_id).to_dict()

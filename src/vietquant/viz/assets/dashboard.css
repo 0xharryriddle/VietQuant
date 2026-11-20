@@ -136,3 +136,25 @@ table.vq td.warn { color: var(--accent); }
 /* ---- RL experiment ---- */
 .vq-kpi.span2 { grid-column: span 2; }
 .vq-kpi .v.txt { font-size: 13px; margin-top: 5px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- markets: calendar, tick ladder, side column ---- */
+.vq-stack { grid-column: span 5; display: grid; gap: 10px; align-content: start; min-width: 0; }
+@container (max-width: 1180px) { .vq-stack { grid-column: span 12; } }
+.vq-cal { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px 18px; padding: 12px 14px 14px; }
+@container (max-width: 1180px) { .vq-cal { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (max-width: 760px) { .vq-cal { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.vq-month h4 { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 6px; font: 700 10px var(--sans); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.vq-month h4 span { font: 10px var(--mono); letter-spacing: 0; text-transform: none; color: var(--faint); }
+.vq-month .g { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.vq-month .g > div { height: 21px; line-height: 21px; text-align: center; font: 10.5px var(--mono); color: var(--text); background: var(--panel-2); }
+.vq-month .g > .wd { height: 15px; line-height: 15px; background: none; color: var(--faint); font-size: 9.5px; }
+.vq-month .g > .pad { background: none; }
+.vq-month .g > .off { background: none; color: var(--faint); }
+.vq-month .g > .holiday { background: rgba(255, 77, 94, 0.26); color: #ffd0d5; box-shadow: inset 0 0 0 1px rgba(255, 77, 94, 0.6); }
+.vq-month .g > .early { background: rgba(255, 176, 0, 0.24); color: #ffe2a3; box-shadow: inset 0 0 0 1px rgba(255, 176, 0, 0.55); }
+.vq-month .g > .special { background: rgba(179, 136, 255, 0.24); color: #e3d4ff; box-shadow: inset 0 0 0 1px rgba(179, 136, 255, 0.55); }
+.vq-ticks { display: flex; gap: 2px; }
+.vq-ticks > div { flex: 1 1 0; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); padding: 7px 9px; display: flex; flex-direction: column; gap: 3px; }
+.vq-ticks > div.on { border-color: var(--accent); background: #1a1405; }
+.vq-ticks b { font: 600 13px var(--mono); color: #eef3f9; }
+.vq-ticks span { font: 10px var(--mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

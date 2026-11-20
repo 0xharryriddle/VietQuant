@@ -71,8 +71,14 @@ class Side(Enum):
 
 
 class OrderType(Enum):
+    """``MARKET``/``LIMIT`` are continuous-trading orders.  ``AT_OPEN`` (VN ATO, US MOO) executes
+    at the open of the first eligible bar of a session and ``AT_CLOSE`` (VN ATC, US MOC) at the
+    close of the last one; both are priceless.  Values are stable serialization keys."""
+
     MARKET = "market"
     LIMIT = "limit"
+    AT_OPEN = "at_open"
+    AT_CLOSE = "at_close"
 
 
 class TimeInForce(Enum):
@@ -216,7 +222,7 @@ class Order:
                 raise ValueError("limit orders require limit_price")
             _positive(self.limit_price, "limit_price")
         elif self.limit_price is not None:
-            raise ValueError("market orders must not carry limit_price")
+            raise ValueError(f"{self.type.value} orders must not carry limit_price")
 
     @property
     def signed_quantity(self) -> Decimal:

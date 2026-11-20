@@ -1,0 +1,7 @@
+{"realtime_start": "2026-11-20", "realtime_end": "2026-11-20", "observation_start": "2026-01-01",
+ "count": 4, "observations": [
+  {"realtime_start": "2026-11-20", "realtime_end": "2026-11-20", "date": "2026-02-01", "value": "4.25"},
+  {"realtime_start": "2026-11-20", "realtime_end": "2026-11-20", "date": "2026-01-01", "value": "4.30"},
+  {"realtime_start": "2026-11-20", "realtime_end": "2026-11-20", "date": "2026-03-01", "value": "."},
+  {"realtime_start": "2026-11-20", "realtime_end": "2026-11-20", "date": "2026-04-01", "value": "4.10"}
+]}

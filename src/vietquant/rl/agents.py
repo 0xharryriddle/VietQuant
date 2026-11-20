@@ -371,9 +371,11 @@ class Agent:
             raise ValueError("malformed agent data") from exc
         if version != _FORMAT_VERSION:
             raise ValueError(f"unsupported agent data version {version!r}")
-        if kind not in AGENTS:
-            raise ValueError(f"unknown agent type {kind!r}; choose from {sorted(AGENTS)}")
-        target = AGENTS[kind]
+        if kind not in AGENTS and kind not in SB3_AGENTS:
+            raise ValueError(
+                f"unknown agent type {kind!r}; choose from {sorted([*AGENTS, *SB3_AGENTS])}"
+            )
+        target = agent_class(kind)
         if cls is not Agent and cls is not target:
             raise ValueError(f"data holds a {kind!r} agent, not {cls.name!r}")
         if not isinstance(obs_space, Box):
@@ -1062,15 +1064,48 @@ AGENTS: dict[str, type[Agent]] = {
 }
 
 
+#: Deep-RL agents (``vietquant.rl.sb3``, ``[drl]`` extra).  They are resolved lazily and kept
+#: out of ``AGENTS`` so that listing and importing this module never loads torch.
+SB3_AGENTS = (
+    "sb3:a2c",
+    "sb3:dqn",
+    "sb3:maskable_ppo",
+    "sb3:ppo",
+    "sb3:sac",
+    "sb3:td3",
+)
+
+
+def agent_names() -> list[str]:
+    """Every agent name usable now: ``AGENTS`` plus the ``sb3:*`` ones when the extra is there."""
+    from vietquant.rl import sb3
+
+    return sorted(AGENTS) + [n for n in SB3_AGENTS if sb3.available(n.removeprefix("sb3:"))]
+
+
+def agent_class(name: str) -> type[Agent]:
+    """The agent class for ``name``; ``ValueError`` if unknown or its optional extra is missing."""
+    if name in AGENTS:
+        return AGENTS[name]
+    if name in SB3_AGENTS:
+        from vietquant.rl import sb3
+
+        if not sb3.available(name.removeprefix("sb3:")):
+            raise ValueError(
+                f"agent {name!r} needs the optional [drl] extra (stable-baselines3, torch): "
+                "pip install 'vietquant[drl]'"
+            )
+        return sb3.AGENT_CLASSES[name]
+    raise ValueError(f"unknown agent {name!r}; choose from {sorted([*AGENTS, *SB3_AGENTS])}")
+
+
 def make_agent(name: str, env: Env, **params: Any) -> Agent:
     """Build agent ``name`` for ``env``'s spaces; ``params`` are its keyword parameters.
 
     Raises ``ValueError`` for an unknown name, an unknown parameter, an invalid value or an
     action space the algorithm does not support.
     """
-    if name not in AGENTS:
-        raise ValueError(f"unknown agent {name!r}; choose from {sorted(AGENTS)}")
-    cls = AGENTS[name]
+    cls = agent_class(name)
     allowed = {
         p.name
         for klass in cls.__mro__

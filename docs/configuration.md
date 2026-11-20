@@ -48,6 +48,8 @@ The optional `instruments` field, keyed by symbol, applies to every form except 
 | `xs_momentum` | Long the top (and optionally short the bottom) by past return, skipping the latest `skip` bars. | `lookback` (126), `skip` (21), `top` (3), `bottom` (0), `rebalance_every` (21), `gross` (0.95) |
 | `zscore_reversion` | Fade z-score extremes. | `window` (20), `entry` (2.0), `exit` (0.5), `symbols` (all), `gross` (0.95), `long_only` (false) |
 | `inverse_volatility` | Weights ∝ 1 / realized volatility. | `window` (60), `rebalance_every` (21), `gross` (0.95) |
+| `optimized_portfolio` | Rebalance to an optimized portfolio over a trailing window ([portfolio guide](portfolio.md)). | `optimizer` (`min_variance`; or `mean_variance`, `max_sharpe`, `risk_parity`, `hrp`, `inverse_volatility`, `equal_weight`), `covariance` (`ledoit_wolf`; or `sample`, `ewma`, `ledoit_wolf_identity`), `lookback` (126), `rebalance_every` (21), `gross` (0.95), `max_weight`, `long_only` (true), `max_gross`, `risk_aversion` (1.0), `ewma_lambda` (0.94), `turnover_penalty` (0), `symbols` |
+| `ml_signal` | Trade precomputed out-of-sample model predictions ([experiments and ML](experiments.md)). | `predictions_file` (CSV `symbol,ts,prediction`), `mode` (`threshold`: long/short/flat by prediction beyond `threshold`; `rank`: long `top`, short `bottom`), `threshold` (0), `top` (1), `bottom` (0), `gross` (0.95), `long_only` (true), `symbols` |
 
 ### `account`, `costs`, `slippage`, `execution`
 
@@ -56,7 +58,7 @@ The optional `instruments` field, keyed by symbol, applies to every form except 
 | `account` | `initial_cash` (`"1000000"`), `currency` (`"USD"`), `max_leverage` (`"1"`), `allow_short` (false) |
 | `costs` | Built-in schedule: any of `commission_bps`, `per_unit`, `min_commission`, `sell_tax_bps`. Plugin: `{"model": "...", "params": {...}}`. Omitted means no fees. |
 | `slippage` | `{"model": "none"}`, `{"model": "fixed_bps", "bps": "2"}`, `{"model": "sqrt_impact", "coefficient": "0.1"}`, or a plugin `{"model": "...", "params": {...}}`. |
-| `execution` | `max_participation`: maximum fraction of each bar's volume that can be filled. |
+| `execution` | `max_participation`: maximum fraction of each bar's volume that can be filled. `rounding`: `round` (default; floor quantities to board lots, snap limit prices passively to the tick ladder) or `reject` (leave everything to the venue check). |
 | `benchmark` | A data symbol, or `null`. Adds beta, alpha, tracking error and information ratio. |
 
 ### `analysis` and `sweep`
@@ -77,6 +79,30 @@ Gates or scales the strategy by the market regime of one symbol, using only clos
 | `spec` | `RegimeSpec` fields (defaults): `volatility` (`realized_vol`; or `atr_pct`, `garch`), `vol_window` (20), `direction` (`efficiency_ratio`; or `adx`, `variance_ratio`, `hurst`, `regression_r2`), `dir_window` (20), `percentile_window` (252), `vol_quantile` (0.7), `dir_quantile` (0.55), `hysteresis` (0.05), `min_duration` (5), `shift` (1, minimum 1), `full_sample` (false; true ranks against the whole sample and is flagged as look-ahead). |
 
 The summary gains a `regime` section with time shares, the unfiltered strategy's performance per regime, and exposure. Example: [`examples/lab/backtest_regime.json`](../examples/lab/backtest_regime.json). The standalone regime study has its own config, shown in [`examples/lab/regime_study.json`](../examples/lab/regime_study.json) and described in the [regimes guide](regimes.md).
+
+### Markets
+
+`"market": "vn.hose"` enforces a [market profile](markets.md) on every symbol; `instruments.<SYM>.market` overrides it per symbol. Ruled instruments take currency, lot, tick and multiplier from the venue, and the account currency defaults to the market's currency. Without a market, the engine behaves exactly as before.
+
+- **Venue checks** run the first time an order meets a bar it could trade in: lot size, tick grid, short selling and the daily price band (reference = previous trading close). A violation rejects the order with the venue's reason.
+- **Limit-locked bars** (open = high = low = close at the ceiling or floor) cannot fill buys at the ceiling or sells at the floor.
+- **Settlement**: with `sell_unsettled = false` (Vietnamese stocks), shares bought on day D can be sold from trading day D + `settlement_days`. Sale proceeds are usable immediately.
+- **Sessions**: daily bars (≥ 20 h apart) are dated by their close in the venue timezone, so stamp them inside the trading date. Intraday market and limit orders fill only in bars of a continuous phase.
+- **Fees**: when `costs` is omitted, the venue fee schedule applies, including the sell tax.
+- **Auction orders**: strategies call `ctx.order(..., type="ATO")` (also `MOO`, `at_open`) to fill at the first opening-auction or continuous bar of the day, and `type="ATC"` (`MOC`, `at_close`) to fill at the bar that ends the closing session.
+
+### `corporate_actions`
+
+Exactly one of `path` (CSV `symbol,ex_date,type,value[,price]`, resolved against the config file) or `actions` (a list of `{"symbol", "ex_date", "type", "value", "price"?}`), plus optional `dividend_tax` (for example `"0.05"`, the Vietnamese personal rate) and `reinvest_dividends` (false).
+
+| `type` | `value` | Engine effect on the ex-date |
+|---|---|---|
+| `dividend` (`cash`) | cash per share | Credits holders net of tax; shorts pay it gross. |
+| `bonus` | new shares per held share (`0.1` = 10:1) | Adds shares at zero cost; fractions paid in cash. |
+| `split` | new shares per old share (`2` = 2-for-1, `0.5` reverse) | Scales shares, marks and the band reference. |
+| `rights` | new shares per held share, with subscription `price` | Only for `vietquant.data.corporate.adjust_bars`; the engine rejects it. |
+
+Actions apply at the first bar dated on or after the ex-date; share-changing actions cancel resting limit orders. A raw price series plus its actions gives the same equity as the adjusted series for splits, bonuses and reinvested dividends. Bonus shares arrive on the ex-date, whereas in Vietnam they list weeks later.
 
 ### Execution timing
 

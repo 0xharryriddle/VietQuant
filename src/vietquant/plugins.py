@@ -203,8 +203,13 @@ def _target(value: object) -> str:
 
 def _builtin_strategies() -> dict[str, Any]:
     from vietquant.backtest.strategy import STRATEGIES
+    from vietquant.ml.strategy import MLSignalStrategy
+    from vietquant.portfolio.strategy import OptimizedPortfolio
 
-    return dict(STRATEGIES)
+    builtins = dict(STRATEGIES)
+    builtins["ml_signal"] = MLSignalStrategy
+    builtins["optimized_portfolio"] = OptimizedPortfolio
+    return builtins
 
 
 def _is_strategy(value: object) -> bool:

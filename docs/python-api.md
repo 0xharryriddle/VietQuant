@@ -117,6 +117,152 @@ See the [market regimes guide](regimes.md) and [tutorial 5](tutorials/05-market-
 
 See the [reinforcement learning guide](rl.md) and [tutorial 8](tutorials/08-reinforcement-learning.md).
 
+## Markets
+
+`vietquant.markets` holds the venue rules that the bar engine, the runtime and the risk checks share. Import from the subpackage; the names are not attributes of `vq`.
+
+```python
+from decimal import Decimal
+from vietquant.markets import get_market, list_markets
+
+print(list_markets())
+hose = get_market("vn.hose")
+print(hose.limits(Decimal("26850")))       # floor and ceiling around a reference price
+print(hose.check_order("buy", Decimal("150"), Decimal("26850"), Decimal("26850")))
+```
+
+```text
+['crypto.perp', 'crypto.spot', 'futures.cme', 'fx.spot', 'us.equity', 'vn.hnx', 'vn.hose', 'vn.upcom', 'vn.vn30f']
+(Decimal('25000'), Decimal('28700'))
+quantity 150 is neither a board lot (multiple of 100) nor an odd lot (1-99)
+```
+
+- `get_market(id)` returns a `MarketRules`; `list_markets()`, `register_market(rules)` and `unregister_market(id)` manage the registry. `MarketRules` has `limits`, `check_order`, `describe` and the pieces it is built from: `TradingCalendar`, `Session`, `Phase`, `TickLadder`, `PriceBand` and `FeeSchedule`.
+- The venue modules `vn`, `us`, `crypto`, `fx` and `futures` also hold helpers, such as `fx.pair`, `futures.contract` and the VN30F symbol functions.
+
+See the [markets guide](markets.md) and the [`market` block of the backtest config](configuration.md#markets).
+
+## Portfolio construction and risk
+
+`vietquant.portfolio` (standard library only) has covariance estimators (`sample_covariance`, `ewma_covariance`, `ledoit_wolf`), the optimisers `optimize(method, cov, ...)` with `Constraints`, `black_litterman`, risk analytics (`risk_contributions`, `historical_var`, `parametric_cvar`, ...) and `fit_factor_model`.
+
+```python
+from datetime import UTC, datetime
+import vietquant as vq
+from vietquant.portfolio import Constraints, ledoit_wolf, optimize, returns_from_prices, risk_contributions
+
+symbols = ["AAA", "BBB", "CCC"]
+_, bars = vq.synthetic_universe(symbols, start=datetime(2020, 1, 1, tzinfo=UTC), periods=250, seed=3)
+rows = returns_from_prices(list(zip(*([float(b.close) for b in bars if b.symbol == s] for s in symbols))))
+cov, _ = ledoit_wolf(rows)
+alloc = optimize("risk_parity", cov, names=symbols)
+print(alloc.as_dict())
+print([round(x, 3) for x in risk_contributions(alloc.weights, cov)])
+capped = optimize("min_variance", cov, constraints=Constraints(upper=0.5), names=symbols)
+print({k: round(v, 3) for k, v in capped.as_dict().items()})
+```
+
+```text
+{'AAA': 0.2857345705966609, 'BBB': 0.4095078950925227, 'CCC': 0.3047575343108164}
+[0.333, 0.333, 0.333]
+{'AAA': 0.225, 'BBB': 0.5, 'CCC': 0.275}
+```
+
+The `optimized_portfolio` strategy runs the same pipeline inside a backtest (`vietquant.portfolio.strategy.OptimizedPortfolio`, registered by name for configs). See the [portfolio guide](portfolio.md).
+
+## Experiments and machine learning
+
+`vietquant.experiments` is the run registry: `ExperimentStore`, `track`, `log_backtest`, `log_rl`, `log_regime`, `search`, `compare` and `reproduce`.
+
+```python
+import vietquant as vq
+from vietquant.experiments import ExperimentStore, log_backtest, reproduce, search
+
+config = {"data": {"synthetic": {"symbols": ["AAA", "BBB"], "periods": 300, "seed": 1}},
+          "strategy": {"name": "sma_crossover", "params": {"fast": 10, "slow": 40}}}
+store = ExperimentStore("experiments-demo.db")
+run = log_backtest(vq.run_backtest_config(config), config, tags=["demo"], store=store)
+print(run.kind, run.status, len(search({"tag": "demo", "metrics": ["sharpe>-10"]}, store=store)))
+print(reproduce(run.id, store=store).ok)
+```
+
+```text
+backtest ok 1
+True
+```
+
+`vietquant.ml` (`[ml]` extra for the models) has `purged_kfold` and `walk_forward_splits` for leakage-safe splits, `model_factory` and `available_models`, `fit_predict_walk_forward`, `evaluate_predictions`, `feature_importance` and the `ml_signal` strategy (`MLSignalStrategy`).
+
+```python
+from datetime import UTC, datetime
+import vietquant as vq
+from vietquant.ml import fit_predict_walk_forward, model_factory, purged_kfold
+
+_, bars = vq.synthetic_universe(["AAA", "BBB", "CCC", "DDD"], start=datetime(2020, 1, 1, tzinfo=UTC), periods=400, seed=2)
+panel = vq.compute_features(vq.MarketData.from_bars(bars), ["momentum:20:1", "rsi:14"], horizons=(5,))
+folds = purged_kfold(panel, 4, horizon=5, embargo=2)          # train/test row indices by time block
+print([(len(s.train), len(s.test), s.purged) for s in folds])
+wf = fit_predict_walk_forward(panel, ["momentum_20_1", "rsi_14"], "fwd_ret_5",
+                              model_factory("ridge"), min_train=200, test_size=50)
+print(wf.predictions.columns, len(wf.predictions))
+```
+
+```text
+[(1192, 400, 0), (1172, 400, 20), (1172, 400, 20), (1180, 400, 20)]
+('symbol', 'ts', 'fold', 'prediction', 'fwd_ret_5') 800
+```
+
+See the [experiments and ML guide](experiments.md).
+
+## Data lake
+
+`vietquant.lake` (`[data]` extra) stores bars and events as partitioned Parquet and reads them through DuckDB: `Lake` (`write_bars`, `read_bars`, `write_events`, `events`, `query`, `catalog`, `coverage`, `compact`, `content_hash`), `ingest_bars` for incremental fetching from a provider, and `ParquetEventSink` for recording runtime events.
+
+```python
+from datetime import UTC, datetime
+import vietquant as vq
+from vietquant.lake import Lake
+
+lake = Lake("lake-demo")                                      # or $VIETQUANT_LAKE
+_, bars = vq.synthetic_universe(["AAA"], start=datetime(2024, 1, 1, tzinfo=UTC), periods=30, seed=1)
+print(lake.write_bars(vq.MarketData.from_bars(bars), "DEMO", "1d").added)
+print(lake.query("SELECT count(*) AS n FROM bars").to_dict())
+market_data = lake.read_bars("DEMO:AAA", "1d", as_="market_data")   # exact Decimal bars for run_backtest
+print(market_data.symbols, len(market_data.timeline))
+```
+
+```text
+30
+{'n': [30]}
+('AAA',) 30
+```
+
+See the [data lake guide](lake.md).
+
+## Fast engine
+
+`vietquant.fast` (`[fast]` extra) is a numpy backtester for target-weight strategies with the event engine's timing: `Panel`, `backtest`, `sweep`, `expand_grid` and the weight functions `signal`, `sma_crossover`, `xs_momentum`, `zscore_reversion` and `inverse_volatility`. Names resolve lazily, so importing the package needs no numpy.
+
+```python
+from datetime import UTC, datetime
+import vietquant as vq
+from vietquant.fast import Panel, backtest, signal, sweep
+
+_, bars = vq.synthetic_universe(["AAA", "BBB", "CCC"], start=datetime(2020, 1, 1, tzinfo=UTC), periods=500, seed=4)
+panel = Panel.from_market_data(vq.MarketData.from_bars(bars))
+result = backtest(panel, signal("xs_momentum", panel, lookback=60, skip=5, top=1), costs_bps=5)
+print(round(result.stats["sharpe"], 3), result.equity.shape)
+grid = sweep(panel, "sma_crossover", {"fast": [5, 10], "slow": [30, 60]})
+print(grid.n_trials, grid.best()["fast"], grid.best()["slow"])
+```
+
+```text
+0.458 (500,)
+4 5 30
+```
+
+Use it to screen parameters, then confirm with `run_backtest`. See the [performance guide](performance.md) for what it does not model.
+
 ## Research on point-in-time data
 
 These lower-level APIs cover revision-aware temporal observations: `load_temporal_csv`, `latest_observations`, `research_run`, `decision_research`, `walk_forward_folds`, snapshot stores (`create_store`, `put_snapshot`, …) and stream journals. They back the research commands in the [CLI reference](cli.md). Custom temporal adapters plug in through `TemporalAdapterRegistry`; see [`examples/custom_temporal_adapter.py`](../examples/custom_temporal_adapter.py).

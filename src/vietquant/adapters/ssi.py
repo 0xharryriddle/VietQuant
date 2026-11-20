@@ -1,0 +1,1398 @@
+"""SSI FastConnect V3: Vietnamese market data (``SsiData``) and trading (``SsiBroker``).
+
+Sources (read 2026-11-20): developers.ssi.com.vn (API reference: auth-token / auth-refresh /
+auth-requestOtp, data-ohlc, data-masterData, data-securitiesByBoard, trade-order-place /
+modify / cancel, trade-orderBook, trade-position, trade-accountBalance, trade-ppmmrAccount,
+account-info, WebSocket: Kết nối, Heartbeat, Sub/Unsub Market Data and Trading Data, order
+status flow, terms and environments) and the official ``SSI-Securities-Inc/ssi-sdk-python`` 3.3.2
+for what the pages leave open (RSA signature format, WebSocket headers, topic syntax).
+
+**Units.**  SSI is inconsistent across endpoints and the portal does not always state the unit.
+What the docs say or show, and what this module does with it:
+
+* WebSocket ``trade`` ``p/o/h/l/a`` are documented "đồng" (VND): kept as VND (``trade_price_scale``
+  = 1).
+* REST OHLC / securities summary and WebSocket ``quote``, ``put``, ``oddlot``, ``market``
+  (ceiling/floor/ref) are shown in **thousands of VND** in the docs' samples (``45.50`` with
+  volume x price = value confirms it for the REST summary): multiplied by 1000
+  (``quote_price_scale`` / ``REST_PRICE_SCALE``).  The quote/market unit is inferred from the
+  samples, not stated: override the constructor scales if live data disagrees.
+* Trading API prices (orders, fills, positions) are VND.  Derivative prices are index points and
+  are never scaled.
+
+**Instruments.**  ``VENUE:SYMBOL`` with ``HOSE``, ``HNX``, ``UPCOM`` and ``HNXDS`` (VN30 futures,
+SSI codes like ``VN30F2612``; the WebSocket calls this board ``DER``/``DERIVATIVES``).  Stream
+and bar calls need the venue prefix because SSI messages carry no exchange.
+
+**Authentication.**  ``POST /api/v3/auth/token`` with ``apiKey`` + ``apiSecret`` gives a Bearer
+JWT (market data); adding ``otp`` (SMS/email OTP) or ``transactionId`` (Smart OTP) gives trading
+rights.  Order/modify/cancel bodies must also carry ``X-Signature`` = hex RSA PKCS#1 v1.5
+SHA-256 over the exact body bytes, with the private key given as base64 of the .NET XML key
+(``<RSAKeyValue>``); the signature is implemented with the standard library only (no
+``cryptography`` dependency).  Refresh tokens are single use on the server: they are never
+retried, and a failed refresh of a trading token needs a fresh OTP.
+
+Credentials are read at call time: ``SSI_API_KEY``, ``SSI_API_SECRET`` (both), ``SSI_PRIVATE_KEY``,
+``SSI_ACCOUNT`` and ``SSI_OTP`` (broker; ``SSI_DEVICE_ID`` optional).  The portal's V3 names are
+used (apiKey/apiSecret); the pre-V3 "consumer id/secret" scheme no longer exists.  Secrets are
+never logged, stored in events or put in error messages.
+
+Nothing here was run against the real service (no key was available): ``verified`` is empty.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import math
+import re
+import secrets
+import time
+import uuid
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any
+from xml.etree.ElementTree import ParseError, fromstring
+
+from vietquant.adapters import _global as g
+from vietquant.adapters._http import RateLimiter, request
+from vietquant.adapters._ws import RECONNECTED
+from vietquant.adapters.base import (
+    AdapterError,
+    MissingCredentials,
+    OrderRequest,
+    ProviderInfo,
+    credential,
+)
+from vietquant.core.domain import Side
+from vietquant.runtime.events import (
+    AccountEvent,
+    BarEvent,
+    BookLevel,
+    BookSnapshot,
+    Event,
+    FillEvent,
+    InstrumentStatus,
+    LogEvent,
+    OrderEvent,
+    OrderState,
+    PositionEvent,
+    QuoteTick,
+    StatusEvent,
+    TradeTick,
+    instrument_id,
+    split_instrument,
+)
+from vietquant.tables import Table
+
+KEY_ENV = "SSI_API_KEY"
+SECRET_ENV = "SSI_API_SECRET"
+PRIVATE_KEY_ENV = "SSI_PRIVATE_KEY"
+ACCOUNT_ENV = "SSI_ACCOUNT"
+OTP_ENV = "SSI_OTP"
+DEVICE_ENV = "SSI_DEVICE_ID"
+
+API_URL = "https://api.ssi.com.vn"
+STREAM_URL = "wss://stream.ssi.com.vn/ws/v3"
+REST_PRICE_SCALE = 1000  # REST OHLC/masterdata prices are in thousands of VND
+PING_SECONDS = 30.0
+BACKOFF_BASE = 0.5  # seconds; reconnect delay doubles per failed attempt up to 30 s
+EXPIRY_SKEW = 30.0
+MAX_FRAME_BYTES = 4000  # server MaxMessageSize is 4096 bytes
+MAX_CLIENT_ID = 20  # clientRequestId limit
+SMART_OTP_PENDING = 401114
+
+_ICT = timezone(timedelta(hours=7))  # Vietnam has no DST
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+VENUES = ("HOSE", "HNX", "UPCOM", "HNXDS")
+_BOARD_VENUES = {
+    "HOSE": "HOSE",
+    "HNX": "HNX",
+    "UPCOM": "UPCOM",
+    "DER": "HNXDS",
+    "DERIVATIVES": "HNXDS",
+}
+_INTERVALS = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "1d": 86400}
+_CHANNELS = ("trades", "quotes", "book", "bars", "status")
+_SESSION_FLAGS = {"ATO": InstrumentStatus.AUCTION, "ATC": InstrumentStatus.AUCTION}
+_SYMBOL = re.compile(r"[A-Z0-9]+")
+_NOT_A_PRICE = frozenset({"ATO", "ATC", "MP", "MTL", "MOK", "MAK", "PLO"})
+
+#: order types per venue.  SSI lists LO, ATO, ATC, MP, MAK, MOK, MTL, PLO and its SDK says MTL is
+#: the HOSE market order, MP the HNX one, MOK/MAK/PLO HNX-only; UPCoM takes LO only (exchange
+#: rule, as DNSE documents).  The portal does not tabulate per-board support for derivatives.
+ORDER_TYPES = {
+    "HOSE": frozenset({"LO", "ATO", "ATC", "MTL", "MP"}),
+    "HNX": frozenset({"LO", "ATC", "MP", "MTL", "MOK", "MAK", "PLO"}),
+    "UPCOM": frozenset({"LO"}),
+    "HNXDS": frozenset({"LO", "ATO", "ATC", "MP", "MOK", "MAK"}),
+}
+MARKET_ORDER = {"HOSE": "MTL", "HNX": "MP", "HNXDS": "MP"}  # generic "market" -> venue type
+
+_INFO = ProviderInfo(
+    name="ssi",
+    title="SSI FastConnect V3 market data (HOSE, HNX, UPCoM, VN30F)",
+    markets=("vn.hose", "vn.hnx", "vn.upcom", "vn.vn30f"),
+    data=True,
+    streaming=True,
+    trading=False,
+    paper_trading=False,
+    requires_key=True,
+    free_tier=(
+        "FastConnect registration for SSI account holders gives an API key and secret; no data "
+        "fee is documented; daily OHLC from listing, intraday (1m-1h) for the last year, rate "
+        "limits per key (HTTP 429, X-RATELIMIT-* headers), 10 WebSocket connections per key"
+    ),
+    terms_url="https://developers.ssi.com.vn/docs/getting-started/terms-and-environments",
+    docs_url="https://developers.ssi.com.vn/docs/api-reference",
+    env=(KEY_ENV, SECRET_ENV),
+    extras=("live",),
+    verified="",
+    notes=(
+        "no keyless endpoint exists: REST answers 401 Unauthorized without a token (2026-11-20)",
+        "REST OHLC and WebSocket quote/market prices are x1000 (thousands of VND in the docs "
+        "samples); WebSocket trade prices are VND as documented; unit inferred, see module doc",
+        "bar ts = bar close; tradingDate is taken as the bar open (not stated by SSI)",
+        "streamed bars are closed 1m bars synthesised when the next candle starts "
+        "(trade.<sym>@1m is a forming candle); no bar is emitted without a following tick",
+        "market.<sym> (ceiling/floor/ref) -> StatusEvent TRADING; market.flag ATO/ATC -> AUCTION, "
+        "LO -> TRADING for the subscribed instruments of that board",
+        "quote placeholder levels (ATO/ATC/MP) are skipped; indices, room, put, oddlot ignored",
+        "response X-RATELIMIT-* headers are not exposed by the shared HTTP helper; a 429 raises",
+    ),
+)
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def _tidy(value: Decimal) -> Decimal:
+    whole = value.to_integral_value()
+    return whole if value == whole else value.normalize()
+
+
+def _number(value: object, field: str) -> Decimal:
+    if isinstance(value, str):
+        value = value.replace(",", "").strip()
+    return g.dec(value, field)
+
+
+def _price(value: object, scale: Decimal | int, field: str) -> Decimal:
+    return _tidy(_number(value, field) * scale)
+
+
+def _size(value: object, field: str) -> Decimal:
+    return _tidy(_number(value, field))
+
+
+def _need(msg: Mapping[str, Any], key: str) -> Any:
+    try:
+        return msg[key]
+    except KeyError:
+        raise AdapterError(f"SSI message lacks field {key!r}") from None
+
+
+def ssi_time(value: object, field: str = "time") -> datetime:
+    """Aware datetime for SSI's ``YYYY/MM/DD HH:mm:ss`` (or ISO) strings; no zone means GMT+7."""
+    if not isinstance(value, str) or not value.strip():
+        raise AdapterError(f"field {field!r} is not a timestamp: {value!r}")
+    text = value.strip().replace("/", "-")
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        raise AdapterError(f"field {field!r} is not a timestamp: {value!r}") from None
+    return moment if moment.tzinfo else moment.replace(tzinfo=_ICT)
+
+
+def _ns(moment: datetime) -> int:
+    return (moment - _EPOCH) // timedelta(microseconds=1) * 1000
+
+
+def _log(level: str, text: str, ts_init: int, source: str = "ssi") -> LogEvent:
+    return LogEvent(ts_event=ts_init, ts_init=ts_init, level=level, message=text, source=source)
+
+
+def _split(symbol: str) -> tuple[str, str]:
+    try:
+        venue, ticker = split_instrument(symbol)
+    except ValueError:
+        raise ValueError(
+            f"symbol must look like 'HOSE:SSI' (venues {list(VENUES)}), got {symbol!r}"
+        ) from None
+    if venue not in VENUES:
+        raise ValueError(f"unknown SSI venue {venue!r}; use one of {list(VENUES)}")
+    return venue, ticker.upper()
+
+
+# --------------------------------------------------------------------------- signing
+
+
+def _rsa_key(private_key: str) -> tuple[int, int | None, int]:
+    """``(n, e, d)`` from a base64-encoded .NET XML RSA key (``e`` may be absent)."""
+    try:
+        root = fromstring(base64.b64decode(private_key.encode(), validate=True).decode())
+
+        def part(tag: str) -> int | None:
+            node = root.find(tag)
+            if node is None or not node.text:
+                return None
+            return int.from_bytes(base64.b64decode(node.text), "big")
+
+        n, e, d = part("Modulus"), part("Exponent"), part("D")
+    except (ValueError, ParseError, UnicodeDecodeError):
+        n = e = d = None
+    if n is None or d is None:
+        raise MissingCredentials(f"{PRIVATE_KEY_ENV} is not a valid base64-encoded XML RSA key")
+    return n, e, d
+
+
+_SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
+
+
+def sign_body(body: bytes | str, private_key: str) -> str:
+    """Hex RSA PKCS#1 v1.5 SHA-256 signature of the request body (the ``X-Signature`` value).
+
+    Pure standard library, with base blinding and a public-exponent check of the result when the
+    key carries its exponent.  Raises ``MissingCredentials`` for a missing or malformed key.
+    """
+    if not private_key:
+        raise MissingCredentials(f"set the environment variable {PRIVATE_KEY_ENV}")
+    n, e, d = _rsa_key(private_key)
+    data = body.encode() if isinstance(body, str) else body
+    info = _SHA256_DIGEST_INFO + hashlib.sha256(data).digest()
+    size = (n.bit_length() + 7) // 8
+    if size < len(info) + 11:
+        raise MissingCredentials(f"{PRIVATE_KEY_ENV} is too short for RSA SHA-256 signatures")
+    block = b"\x00\x01" + b"\xff" * (size - len(info) - 3) + b"\x00" + info
+    m = int.from_bytes(block, "big")
+    if e is None:
+        s = pow(m, d, n)
+    else:
+        while True:
+            r = secrets.randbelow(n - 3) + 2
+            if math.gcd(r, n) == 1:
+                break
+        s = pow(m * pow(r, e, n) % n, d, n) * pow(r, -1, n) % n
+        if pow(s, e, n) != m:
+            raise AdapterError("RSA signing failed its consistency check")
+    return s.to_bytes(size, "big").hex()
+
+
+# --------------------------------------------------------------------------- session
+
+
+def _epoch_seconds(value: object) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+    return number / 1000 if number >= 1e10 else number
+
+
+class _Session:
+    """Bearer-token session: authenticate, refresh once per refresh token, never retry."""
+
+    def __init__(self, base_url: str, *, trading: bool, clock: Callable[[], float] = time.time):
+        self._base = base_url.rstrip("/")
+        self._trading = trading
+        self._clock = clock
+        self._limiter = RateLimiter(10.0)  # the SDK's default quota
+        self._access: str | None = None
+        self._expires = 0.0
+        self._refresh: str | None = None
+        self._refresh_expires = 0.0
+
+    def _post(self, path: str, body: Mapping[str, Any]) -> Any:
+        raw = request("POST", f"{self._base}{path}", body=dict(body), limiter=self._limiter)
+        return g.loads(raw) if raw else None
+
+    def _store(self, reply: Any) -> None:
+        payload = reply.get("data", reply) if isinstance(reply, dict) else None
+        if not isinstance(payload, dict) or not payload.get("accessToken"):
+            raise AdapterError("SSI token response has no accessToken")
+        self._access = str(payload["accessToken"])
+        self._expires = _epoch_seconds(payload.get("expiresAt"))
+        self._refresh = str(payload["refreshToken"]) if payload.get("refreshToken") else None
+        self._refresh_expires = _epoch_seconds(payload.get("refreshExpiresAt"))
+
+    def request_otp(self) -> str:
+        """Ask SSI to send an OTP / push a Smart OTP approval; returns the transactionId."""
+        key, secret = _keys()
+        reply = self._post("/api/v3/auth/requestOtp", {"apiKey": key, "apiSecret": secret})
+        return str((reply or {}).get("transactionId", ""))
+
+    def authenticate(self, otp: str | None = None, transaction_id: str | None = None) -> None:
+        if otp and transaction_id:
+            raise ValueError("pass either otp or transaction_id, not both")
+        key, secret = _keys()
+        body: dict[str, Any] = {"apiKey": key, "apiSecret": secret}
+        if otp:
+            body["otp"] = otp
+        if transaction_id:
+            body["transactionId"] = transaction_id
+        reply = self._post("/api/v3/auth/token", body)
+        if isinstance(reply, dict) and str(reply.get("code")) == str(SMART_OTP_PENDING):
+            raise AdapterError("SSI Smart OTP approval is still pending; approve it and retry")
+        self._store(reply)
+
+    def token(self) -> str:
+        """A valid access token: the current one, a refreshed one, or a new keyed login.
+
+        A trading session cannot log in again by itself (an OTP is single use): when its token
+        and refresh token are gone it raises and the caller re-runs ``connect()``.
+        """
+        now = self._clock()
+        if self._access and now < self._expires - EXPIRY_SKEW:
+            return self._access
+        if self._refresh and now < self._refresh_expires - EXPIRY_SKEW:
+            refresh, self._refresh = self._refresh, None  # single use: never reuse it
+            try:
+                self._store(self._post("/api/v3/auth/refresh", {"refreshToken": refresh}))
+                return self._access  # type: ignore[return-value]
+            except AdapterError:
+                self._access = None
+                if self._trading:
+                    raise AdapterError(
+                        "SSI trading token refresh failed; call connect() with a new OTP"
+                    ) from None
+        if self._trading:
+            raise AdapterError("SSI trading session has no valid token; call connect() with an OTP")
+        self.authenticate()
+        return self._access  # type: ignore[return-value]
+
+    @property
+    def authenticated(self) -> bool:
+        return self._access is not None
+
+
+def _keys() -> tuple[str, str]:
+    key, secret = credential(KEY_ENV), credential(SECRET_ENV)
+    assert key is not None and secret is not None
+    return key, secret
+
+
+class _Api:
+    """Authenticated REST calls for one session."""
+
+    def __init__(self, base_url: str, session: _Session) -> None:
+        self._base = base_url.rstrip("/")
+        self.session = session
+        self._limiter = RateLimiter(10.0)
+
+    def call(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Mapping[str, Any] | None = None,
+        body: bytes | None = None,
+        extra: Mapping[str, str] | None = None,
+    ) -> Any:
+        headers = {"Authorization": f"Bearer {self.session.token()}"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        headers.update(extra or {})
+        raw = request(
+            method,
+            f"{self._base}{path}",
+            params=query,
+            headers=headers,
+            body=body,
+            limiter=self._limiter,
+        )
+        return g.loads(raw) if raw else None
+
+
+def _page_rows(reply: Any) -> list[dict[str, Any]]:
+    data = reply.get("data") if isinstance(reply, dict) else reply
+    if data is None:
+        return []
+    if not isinstance(data, list):
+        raise AdapterError("SSI paged response has an unexpected shape")
+    return data
+
+
+# --------------------------------------------------------------------------- streaming
+
+
+def _topic(kind: str, symbol: str, interval: str | None = None) -> str:
+    if not _SYMBOL.fullmatch(symbol):
+        raise ValueError(f"symbol must be letters and digits only, got {symbol!r}")
+    return f"{kind}.{symbol}" + (f"@{interval}" if interval else "")
+
+
+def build_topics(
+    symbols: Sequence[str], channels: Sequence[str]
+) -> tuple[list[str], dict[str, str], frozenset[str]]:
+    """``(DATA topics, {symbol: venue}, channels)`` for ``SsiData.stream``."""
+    if not symbols:
+        raise ValueError("symbols must not be empty")
+    unknown = [c for c in channels if c not in _CHANNELS]
+    if unknown or not channels:
+        raise AdapterError(f"SSI streams channels {list(_CHANNELS)}; unsupported: {unknown}")
+    venues: dict[str, str] = {}
+    for item in symbols:
+        venue, ticker = _split(item)
+        venues[ticker] = venue
+    wanted = frozenset(channels)
+    topics: list[str] = []
+    for ticker in venues:
+        if "trades" in wanted:
+            topics.append(_topic("trade", ticker))
+        if wanted & {"quotes", "book"}:
+            topics.append(_topic("quote", ticker))
+        if "status" in wanted:
+            topics.append(_topic("market", ticker))
+        if "bars" in wanted:
+            topics.append(_topic("trade", ticker, "1m"))
+    if "status" in wanted:
+        topics.append("market.flag")
+    return topics, venues, wanted
+
+
+def subscribe_frames(channel: str, topics: Sequence[str]) -> list[dict[str, Any]]:
+    """SUBSCRIBE frames, split so each stays under the server's 4096-byte message limit."""
+    frames: list[dict[str, Any]] = []
+    current: list[str] = []
+    for topic in topics:
+        trial = {"method": "SUBSCRIBE", "channel": channel, "topics": [*current, topic]}
+        if current and len(json.dumps(trial).encode()) > MAX_FRAME_BYTES:
+            frames.append({"method": "SUBSCRIBE", "channel": channel, "topics": current})
+            current = []
+        current.append(topic)
+    if current:
+        frames.append({"method": "SUBSCRIBE", "channel": channel, "topics": current})
+    return frames
+
+
+def _levels(raw: object, scale: Decimal | int, reverse: bool) -> tuple[BookLevel, ...]:
+    levels: list[BookLevel] = []
+    for item in raw or ():
+        if not isinstance(item, list | tuple) or len(item) < 2:
+            raise AdapterError(f"SSI quote level is not [price, quantity]: {item!r}")
+        if isinstance(item[0], str) and item[0].strip().upper() in _NOT_A_PRICE:
+            continue  # auction/market placeholder, not a resting price
+        price, size = _price(item[0], scale, "price"), _size(item[1], "quantity")
+        if price > 0 and size > 0:
+            levels.append(BookLevel(price=price, size=size))
+    return tuple(sorted(levels, key=lambda lv: lv.price, reverse=reverse))
+
+
+class _Mapper:
+    """Stateful normaliser of DATA frames (needs state to close 1m candles)."""
+
+    def __init__(
+        self,
+        venues: Mapping[str, str],
+        wanted: frozenset[str],
+        trade_scale: Decimal,
+        quote_scale: Decimal,
+    ) -> None:
+        self.venues = dict(venues)
+        self.wanted = wanted
+        self.trade_scale = trade_scale
+        self.quote_scale = quote_scale
+        self._candles: dict[str, dict[str, Any]] = {}
+
+    def _venue(self, symbol: str) -> str | None:
+        return self.venues.get(symbol)
+
+    def _scale(self, venue: str, base: Decimal) -> Decimal | int:
+        return 1 if venue == "HNXDS" else base
+
+    def map(self, frame: Mapping[str, Any], ts_init: int) -> list[Event]:
+        topic = str(frame.get("topic") or "").lower()
+        data = frame.get("data")
+        if not isinstance(data, Mapping):
+            return []
+        if topic.startswith("trade.index.") or topic.startswith("indexsummary."):
+            return []
+        if topic.startswith("trade."):
+            if topic.endswith("@1m"):
+                return self._candle(data, ts_init) if "bars" in self.wanted else []
+            if topic.endswith("@5m"):
+                return []
+            return self._trade(data, ts_init) if "trades" in self.wanted else []
+        if topic.startswith("quote."):
+            return self._quote(data, ts_init)
+        if topic == "market.flag":
+            return self._flag(data, ts_init) if "status" in self.wanted else []
+        if topic.startswith("market."):
+            return self._market(data, ts_init) if "status" in self.wanted else []
+        return []
+
+    def _instrument(self, symbol: str) -> tuple[str, str] | None:
+        venue = self._venue(symbol)
+        return (venue, instrument_id(venue, symbol)) if venue else None
+
+    def _trade(self, data: Mapping[str, Any], ts_init: int) -> list[Event]:
+        symbol = str(_need(data, "s"))
+        found = self._instrument(symbol)
+        if found is None:
+            return [_log("warning", f"trade for unsubscribed symbol {symbol} dropped", ts_init)]
+        venue, instrument = found
+        side = {"B": Side.BUY, "S": Side.SELL}.get(str(data.get("si") or ""))
+        return [
+            TradeTick(
+                ts_event=_ns(ssi_time(_need(data, "t"), "t")),
+                ts_init=ts_init,
+                instrument=instrument,
+                price=_price(_need(data, "p"), self._scale(venue, self.trade_scale), "p"),
+                size=_size(_need(data, "q"), "q"),
+                aggressor=side,
+            )
+        ]
+
+    def _quote(self, data: Mapping[str, Any], ts_init: int) -> list[Event]:
+        symbol = str(_need(data, "s"))
+        found = self._instrument(symbol)
+        if found is None:
+            return [_log("warning", f"quote for unsubscribed symbol {symbol} dropped", ts_init)]
+        venue, instrument = found
+        scale = self._scale(venue, self.quote_scale)
+        ts_event = _ns(ssi_time(_need(data, "t"), "t"))
+        bids = _levels(data.get("bids"), scale, True)
+        asks = _levels(data.get("asks"), scale, False)
+        out: list[Event] = []
+        if "quotes" in self.wanted:
+            out.append(
+                QuoteTick(
+                    ts_event=ts_event,
+                    ts_init=ts_init,
+                    instrument=instrument,
+                    bid=bids[0].price if bids else None,
+                    bid_size=bids[0].size if bids else Decimal(0),
+                    ask=asks[0].price if asks else None,
+                    ask_size=asks[0].size if asks else Decimal(0),
+                )
+            )
+        if "book" in self.wanted:
+            out.append(
+                BookSnapshot(
+                    ts_event=ts_event, ts_init=ts_init, instrument=instrument, bids=bids, asks=asks
+                )
+            )
+        return out
+
+    def _market(self, data: Mapping[str, Any], ts_init: int) -> list[Event]:
+        symbol = str(_need(data, "s"))
+        found = self._instrument(symbol)
+        if found is None:
+            board = _BOARD_VENUES.get(str(data.get("b") or "").upper())
+            if board is None:
+                return [_log("warning", f"market data for unknown symbol {symbol}", ts_init)]
+            found = (board, instrument_id(board, symbol))
+        venue, instrument = found
+        scale = self._scale(venue, self.quote_scale)
+        stamp = _need(data, "t")
+        moment = ssi_time(stamp if " " in str(stamp) else f"{stamp} 00:00:00", "t")
+        return [
+            StatusEvent(
+                ts_event=_ns(moment),
+                ts_init=ts_init,
+                instrument=instrument,
+                status=InstrumentStatus.TRADING,
+                reference=_price(_need(data, "ref"), scale, "ref"),
+                floor=_price(_need(data, "fl"), scale, "fl"),
+                ceiling=_price(_need(data, "ce"), scale, "ce"),
+                detail="market master data (ceiling/floor/reference)",
+            )
+        ]
+
+    def _flag(self, data: Mapping[str, Any], ts_init: int) -> list[Event]:
+        board = str(_need(data, "b")).upper()
+        flag = str(_need(data, "f")).upper()
+        venue = _BOARD_VENUES.get(board)
+        if venue is None:
+            return [_log("warning", f"session flag for unknown board {board!r}", ts_init)]
+        status = _SESSION_FLAGS.get(flag, InstrumentStatus.TRADING if flag == "LO" else None)
+        if status is None:
+            return [_log("info", f"unmapped session flag {flag!r} on {board}", ts_init)]
+        ts_event = _ns(ssi_time(_need(data, "t"), "t"))
+        return [
+            StatusEvent(
+                ts_event=ts_event,
+                ts_init=ts_init,
+                instrument=instrument_id(venue, symbol),
+                status=status,
+                detail=f"session flag {flag} on {board}",
+            )
+            for symbol, v in self.venues.items()
+            if v == venue
+        ]
+
+    def _candle(self, data: Mapping[str, Any], ts_init: int) -> list[Event]:
+        symbol = str(_need(data, "s"))
+        found = self._instrument(symbol)
+        if found is None:
+            return [_log("warning", f"candle for unsubscribed symbol {symbol} dropped", ts_init)]
+        venue, instrument = found
+        start = ssi_time(_need(data, "st"), "st")
+        previous = self._candles.get(symbol)
+        self._candles[symbol] = {"start": start, "data": dict(data)}
+        if previous is None or previous["start"] >= start:
+            return []
+        scale = self._scale(venue, self.trade_scale)
+        last = previous["data"]
+        return [
+            BarEvent(
+                ts_event=_ns(previous["start"]) + 60 * 1_000_000_000,
+                ts_init=ts_init,
+                instrument=instrument,
+                interval="1m",
+                open=_price(_need(last, "o"), scale, "o"),
+                high=_price(_need(last, "h"), scale, "h"),
+                low=_price(_need(last, "l"), scale, "l"),
+                close=_price(_need(last, "c"), scale, "c"),
+                volume=_size(_need(last, "v"), "v"),
+            )
+        ]
+
+
+def _open(url: str, headers: Mapping[str, str]) -> Any:
+    """Open the WebSocket (patched in tests); needs the ``live`` extra."""
+    try:
+        import websockets
+    except ImportError:
+        raise AdapterError(
+            "streaming needs the live extra: pip install 'vietquant[live]'"
+        ) from None
+    return websockets.connect(
+        url, additional_headers=dict(headers), ping_interval=None, max_size=2**24
+    )
+
+
+async def _heartbeat(ws: Any) -> None:
+    try:
+        while True:
+            await asyncio.sleep(PING_SECONDS)
+            await ws.send(json.dumps({"method": "ping_pong", "channel": "HEARTBEAT"}))
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # socket closed: the reader reconnects and starts a new heartbeat
+        return
+
+
+async def frames(
+    url: str,
+    token: Callable[[], str],
+    subscriptions: Sequence[Mapping[str, Any]],
+    *,
+    max_reconnects: int | None = None,
+) -> AsyncIterator[Any]:
+    """Authenticated SSI stream: yield data frames (``dict``) and ``RECONNECTED``.
+
+    Every connect asks ``token()`` for a fresh Bearer token (the server only checks it at
+    connect).  Server ``PING`` heartbeats are answered with ``PONG``, the client sends
+    ``ping_pong`` every 30 s, an ``error`` acknowledgement or ``{"code", "msg"}`` rejection
+    raises ``AdapterError`` (category only: the texts can name accounts), and dropped sockets
+    reconnect with capped exponential backoff.
+    """
+    try:
+        from websockets.exceptions import WebSocketException
+    except ImportError:
+        raise AdapterError(
+            "streaming needs the live extra: pip install 'vietquant[live]'"
+        ) from None
+    attempt = 0
+    first = True
+    while True:
+        bearer = await asyncio.to_thread(token)
+        beat: asyncio.Task[None] | None = None
+        try:
+            async with _open(url, {"Authorization": f"Bearer {bearer}"}) as ws:
+                for frame in subscriptions:
+                    await ws.send(json.dumps(frame))
+                if not first:
+                    yield RECONNECTED
+                first = False
+                beat = asyncio.get_running_loop().create_task(_heartbeat(ws))
+                async for raw in ws:
+                    attempt = 0
+                    message = g.loads(raw)
+                    if not isinstance(message, dict):
+                        continue
+                    if message.get("channel") == "HEARTBEAT":
+                        if str(message.get("method", "")).upper() == "PING":
+                            await ws.send(
+                                json.dumps(
+                                    {
+                                        "method": "PONG",
+                                        "channel": "HEARTBEAT",
+                                        "time": message.get("time"),
+                                    }
+                                )
+                            )
+                        continue
+                    if "code" in message and "msg" in message and "channel" not in message:
+                        raise AdapterError(f"SSI stream rejected the connection: {message['code']}")
+                    if "method" in message and "status" in message and "topic" not in message:
+                        if str(message["status"]).lower() == "error":
+                            raise AdapterError(
+                                f"SSI stream refused {message.get('method')} "
+                                f"on {message.get('channel')}"
+                            )
+                        continue
+                    if "topic" not in message:
+                        continue  # LIST_SUBSCRIPTION reply
+                    yield message
+        except asyncio.CancelledError:
+            raise
+        except (OSError, WebSocketException) as exc:
+            attempt += 1
+            if max_reconnects is not None and attempt > max_reconnects:
+                raise AdapterError(
+                    f"SSI stream failed after {attempt - 1} retries: {type(exc).__name__}"
+                ) from None
+        finally:
+            if beat is not None:
+                beat.cancel()
+        await asyncio.sleep(min(30.0, BACKOFF_BASE * 2 ** min(attempt, 10)))
+
+
+# --------------------------------------------------------------------------- data provider
+
+
+class SsiData:
+    """SSI market data: ``bars`` and price limits over REST, ``stream`` over the WebSocket.
+
+    ``trade_price_scale`` (default 1: documented VND) and ``quote_price_scale`` (default 1000:
+    thousands of VND in the docs' samples) convert WebSocket prices to VND; derivatives are never
+    scaled.  Market-data tokens need no OTP.
+    """
+
+    info = _INFO
+
+    def __init__(
+        self,
+        *,
+        api_url: str = API_URL,
+        stream_url: str = STREAM_URL,
+        trade_price_scale: Decimal | int = 1,
+        quote_price_scale: Decimal | int = REST_PRICE_SCALE,
+        max_reconnects: int | None = None,
+    ) -> None:
+        self._api = _Api(api_url, _Session(api_url, trading=False))
+        self._stream_url = stream_url
+        self._trade_scale = Decimal(trade_price_scale)
+        self._quote_scale = Decimal(quote_price_scale)
+        self._max_reconnects = max_reconnects
+
+    def bars(self, symbol: str, interval: str, start: datetime, end: datetime) -> Table:
+        """Historical bars from ``GET /api/v3/data/ohlc`` (close-stamped; prices in VND).
+
+        ``symbol`` is ``HOSE:SSI``-style.  Intervals: 1m, 3m, 5m, 15m, 30m, 1h (last year only)
+        and 1d.  ``tradingDate`` is taken as the bar open, so ``ts = tradingDate + interval``.
+        """
+        start, end = g.check_window(start, end)
+        if interval not in _INTERVALS:
+            raise ValueError(f"interval must be one of {sorted(_INTERVALS)}, got {interval!r}")
+        seconds = _INTERVALS[interval]
+        venue, ticker = _split(symbol)
+        scale = 1 if venue == "HNXDS" else REST_PRICE_SCALE
+        first = (start - timedelta(seconds=seconds)).astimezone(_ICT)
+        last = end.astimezone(_ICT)
+        daily = interval == "1d"
+        pattern = "%Y/%m/%d" if daily else "%Y/%m/%d %H:%M:%S"
+        page_size = 1000
+        rows: list[tuple[Any, ...]] = []
+        for index in range(1, 10_000):
+            reply = self._api.call(
+                "GET",
+                "/api/v3/data/ohlc",
+                query={
+                    "symbol": ticker,
+                    "from": first.strftime(pattern),
+                    "to": last.strftime(pattern),
+                    "timeFrame": interval,
+                    "pageIndex": index,
+                    "pageSize": page_size,
+                },
+            )
+            data = _page_rows(reply)
+            rows.extend(_ohlc_row(item, scale, seconds) for item in data)
+            if len(data) < page_size:
+                break
+        return g.bars_table(symbol, rows, start, end)
+
+    def price_limits(self, symbols: Sequence[str] | None = None) -> list[StatusEvent]:
+        """Latest ceiling/floor/reference per symbol (``GET /api/v3/data/masterdata``).
+
+        ``symbols`` filters client-side (the endpoint has no symbol filter); the unit is taken
+        to be thousands of VND like the streamed ``market`` messages.
+        """
+        wanted = {_split(s)[1] for s in symbols} if symbols else None
+        now = g.now_ns()
+        out: list[StatusEvent] = []
+        for index in range(1, 10_000):
+            reply = self._api.call(
+                "GET", "/api/v3/data/masterdata", query={"pageIndex": index, "pageSize": 1000}
+            )
+            data = _page_rows(reply)
+            for item in data:
+                symbol = str(_need(item, "symbol"))
+                if wanted is not None and symbol not in wanted:
+                    continue
+                board = str(_need(item, "exchange")).upper()
+                venue = _BOARD_VENUES.get(board)
+                if venue is None:
+                    raise AdapterError(f"unknown SSI exchange {board!r} in master data")
+                scale = 1 if venue == "HNXDS" else REST_PRICE_SCALE
+                out.append(
+                    StatusEvent(
+                        ts_event=_ns(ssi_time(f"{item['tradingDate']} 00:00:00", "tradingDate"))
+                        if item.get("tradingDate")
+                        else now,
+                        ts_init=now,
+                        instrument=instrument_id(venue, symbol),
+                        status=InstrumentStatus.TRADING,
+                        reference=_price(_need(item, "refPrice"), scale, "refPrice"),
+                        floor=_price(_need(item, "floor"), scale, "floor"),
+                        ceiling=_price(_need(item, "ceiling"), scale, "ceiling"),
+                        detail="master data (ceiling/floor/reference)",
+                    )
+                )
+            if len(data) < 1000:
+                break
+        return out
+
+    async def stream(self, symbols: Sequence[str], channels: Sequence[str]) -> AsyncIterator[Event]:
+        """Live events; ``channels`` among trades, quotes, book, bars, status."""
+        topics, venues, wanted = build_topics(symbols, channels)
+        mapper = _Mapper(venues, wanted, self._trade_scale, self._quote_scale)
+        session = self._api.session
+        async for item in frames(
+            self._stream_url,
+            session.token,
+            subscribe_frames("DATA", topics),
+            max_reconnects=self._max_reconnects,
+        ):
+            now = g.now_ns()
+            if item is RECONNECTED:
+                yield _log("warning", "ssi stream reconnected; ticks in the gap are lost", now)
+                continue
+            for event in mapper.map(item, now):
+                yield event
+
+    async def close(self) -> None:
+        return None
+
+
+def _ohlc_row(item: Mapping[str, Any], scale: int, seconds: int) -> tuple[Any, ...]:
+    opened = ssi_time(_need(item, "tradingDate"), "tradingDate")
+    close = g.ns_to_datetime(_ns(opened) + seconds * 1_000_000_000)
+    return (
+        close,
+        _price(_need(item, "open"), scale, "open"),
+        _price(_need(item, "high"), scale, "high"),
+        _price(_need(item, "low"), scale, "low"),
+        _price(_need(item, "close"), scale, "close"),
+        _size(_need(item, "volume"), "volume"),
+    )
+
+
+# --------------------------------------------------------------------------- trading
+
+
+def build_order(
+    order: OrderRequest,
+    *,
+    account_no: str,
+    device_id: str,
+    derivative: bool = False,
+    market_orders: Mapping[str, str] = MARKET_ORDER,
+    user_agent: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """``(venue, POST /api/v3/trading/order body)``; ``ValueError`` names the offending field.
+
+    The body follows the SDK's ``PlaceOrderRequest``: ``side`` B/S, integer ``quantity``, string
+    ``price`` (VND; ``"0"`` for market-priced types) and the caller's ``client_order_id`` as
+    ``clientRequestId`` (at most 20 characters).  Stock prices must be whole VND: a price like
+    ``45.5`` is a thousands-of-VND value and is refused.  SSI orders have no time in force: only
+    ``"day"`` is accepted.
+    """
+    venue, ticker = split_instrument(order.instrument)
+    if venue not in ORDER_TYPES:
+        raise ValueError(f"instrument venue {venue!r} is not an SSI venue {list(VENUES)}")
+    if derivative != (venue == "HNXDS"):
+        kind = "derivative" if derivative else "equity"
+        raise ValueError(f"venue {venue} cannot be traded on this {kind} account")
+    if not 1 <= len(order.client_order_id) <= MAX_CLIENT_ID:
+        raise ValueError(
+            f"client_order_id must be 1-{MAX_CLIENT_ID} characters (SSI clientRequestId)"
+        )
+    if order.time_in_force != "day":
+        raise ValueError(
+            f"time_in_force must be 'day' (SSI has no other), got {order.time_in_force!r}"
+        )
+    quantity = order.quantity
+    if quantity <= 0 or quantity != quantity.to_integral_value():
+        raise ValueError(f"quantity must be a positive whole number, got {quantity}")
+    kind = order.order_type.upper()
+    if kind == "LIMIT":
+        kind = "LO"
+    elif kind == "MARKET":
+        if venue not in market_orders:
+            raise ValueError(f"{venue} has no market order type; use 'limit'")
+        kind = market_orders[venue]
+    if kind not in ORDER_TYPES[venue]:
+        raise ValueError(
+            f"order_type {order.order_type!r} is not supported on {venue}; "
+            f"SSI lists {sorted(ORDER_TYPES[venue])}"
+        )
+    if kind in ("LO", "PLO"):
+        if order.price is None or order.price <= 0:
+            raise ValueError(f"{kind} orders need a positive price")
+        if not derivative and order.price != order.price.to_integral_value():
+            raise ValueError(f"stock prices are whole VND (not thousands), got {order.price}")
+        price = g.plain(order.price)
+    else:
+        if order.price is not None:
+            raise ValueError(f"{kind} orders take no price")
+        price = "0"
+    body: dict[str, Any] = {
+        "accountNo": account_no,
+        "symbol": ticker.upper(),
+        "side": "B" if order.side is Side.BUY else "S",
+        "quantity": int(quantity),
+        "price": price,
+        "orderType": kind,
+        "clientRequestId": order.client_order_id,
+        "deviceId": device_id,
+        "userAgent": user_agent or "vietquant",
+    }
+    if derivative:
+        body["isReturnOrderId"] = True  # derivative accounts otherwise get no orderId back
+    return venue, body
+
+
+_STATES = {
+    "PD": OrderState.SUBMITTED,
+    "WA": OrderState.SUBMITTED,
+    "RS": OrderState.SUBMITTED,
+    "SD": OrderState.SUBMITTED,
+    "IAV": OrderState.SUBMITTED,
+    "QU": OrderState.ACCEPTED,
+    "PF": OrderState.PARTIALLY_FILLED,
+    "FF": OrderState.FILLED,
+    "FFPC": OrderState.CANCELED,
+    "CL": OrderState.CANCELED,
+    "RJ": OrderState.REJECTED,
+    "EX": OrderState.EXPIRED,
+}
+_PENDING = {"WM": "pending_modify", "WC": "pending_cancel"}
+
+
+def order_event(
+    payload: Mapping[str, Any], *, instrument: str, ts_init: int, status: object = None
+) -> Event:
+    """Map an ``orderEvent`` (or a REST order row) to an ``OrderEvent``.
+
+    ``WM``/``WC`` (waiting modify/cancel) keep the order live; ``FFPC`` (filled partly, rest
+    cancelled) is terminal ``CANCELED`` with the filled volume.  Unknown codes become a warning
+    ``LogEvent``.
+    """
+    code = str(status if status is not None else _need(payload, "orderStatus")).upper()
+    filled = _size(payload.get("filledQty") or 0, "filledQty")
+    reason = ""
+    if code in _PENDING:
+        state = OrderState.PARTIALLY_FILLED if filled > 0 else OrderState.ACCEPTED
+        reason = _PENDING[code]
+    elif code in _STATES:
+        state = _STATES[code]
+    else:
+        return _log("warning", f"unmapped SSI order status {code!r}", ts_init)
+    stamp = payload.get("modifiedTime") or payload.get("inputTime")
+    return OrderEvent(
+        ts_event=_ns(ssi_time(stamp, "modifiedTime")) if stamp else ts_init,
+        ts_init=ts_init,
+        client_order_id=str(_need(payload, "clientRequestId")),
+        instrument=instrument,
+        state=state,
+        side=Side.BUY if payload.get("side") == "B" else Side.SELL,
+        quantity=_size(_need(payload, "quantity"), "quantity"),
+        order_type=str(payload.get("orderType") or ""),
+        price=_opt_price(payload.get("price")),
+        filled=filled,
+        venue_order_id=str(payload.get("orderId") or ""),
+        reason=reason
+        or str(
+            payload.get("rejectReason")
+            or payload.get("errorMessage")
+            or payload.get("message")
+            or ""
+        ),
+    )
+
+
+def _opt_price(value: object) -> Decimal | None:
+    """The order price in VND, or ``None`` for market-priced orders (``"0"``, ``"ATO"``, ...)."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    try:
+        number = _number(value, "price")
+    except AdapterError:
+        return None  # a word such as "ATO" or "MP"
+    return _tidy(number) if number > 0 else None
+
+
+def fill_event(payload: Mapping[str, Any], *, instrument: str, ts_init: int) -> FillEvent:
+    """Map an ``orderMatchEvent`` to a ``FillEvent`` (price and quantity as reported)."""
+    return FillEvent(
+        ts_event=_ns(ssi_time(_need(payload, "matchTime"), "matchTime")),
+        ts_init=ts_init,
+        client_order_id=str(_need(payload, "clientRequestId")),
+        instrument=instrument,
+        side=Side.BUY if payload.get("side") == "B" else Side.SELL,
+        price=_price(_need(payload, "matchPrice"), 1, "matchPrice"),
+        quantity=_size(_need(payload, "matchQty"), "matchQty"),
+        trade_id=f"{payload.get('orderId', '')}:{payload.get('notifyId', '')}",
+    )
+
+
+def portfolio_event(payload: Mapping[str, Any], *, instrument: str, ts_init: int) -> PositionEvent:
+    """Map a derivative ``clientPortfolioEvent`` (or REST open position) to a ``PositionEvent``."""
+    net = _size(payload.get("net") or 0, "net")
+    average = payload.get("bidAvgPrice") if net > 0 else payload.get("askAvgPrice")
+    return PositionEvent(
+        ts_event=ts_init,
+        ts_init=ts_init,
+        instrument=instrument,
+        quantity=net,
+        average_price=_tidy(_number(average or 0, "avgPrice")) if net else Decimal(0),
+        settled=net,
+        realized_pnl=_tidy(_number(payload.get("tradingPL") or 0, "tradingPL")),
+    )
+
+
+def _equity_position(row: Mapping[str, Any], *, instrument: str, ts_init: int) -> PositionEvent:
+    quantity = _size(_need(row, "quantity"), "quantity")
+    return PositionEvent(
+        ts_event=ts_init,
+        ts_init=ts_init,
+        instrument=instrument,
+        quantity=quantity,
+        average_price=_tidy(_number(row.get("costPrice") or 0, "costPrice")),
+        settled=_size(row.get("sellableQuantity") or 0, "sellableQuantity"),
+    )
+
+
+class SsiBroker:
+    """SSI trading over REST (signed orders) and the WebSocket stream (order/portfolio events).
+
+    The account number comes from ``account_no`` or ``SSI_ACCOUNT``; its type (CASH, MARGIN,
+    DERIVATIVE) is read from ``/api/v3/account/info`` by :meth:`connect`.  Trading rights need an
+    OTP: pass it to :meth:`connect` (or set ``SSI_OTP``), or for Smart OTP call
+    :meth:`request_otp`, approve in iBoard and pass the transaction id.
+    """
+
+    info = ProviderInfo(
+        name="ssi-trading",
+        title="SSI FastConnect V3 trading (orders, positions, events)",
+        markets=("vn.hose", "vn.hnx", "vn.upcom", "vn.vn30f"),
+        data=False,
+        streaming=True,
+        trading=True,
+        paper_trading=False,
+        requires_key=True,
+        free_tier="SSI account with FastConnect enabled; the UAT environment is announced by SSI",
+        terms_url="https://developers.ssi.com.vn/docs/getting-started/terms-and-environments",
+        docs_url="https://developers.ssi.com.vn/docs/api-reference/trade-order-place",
+        env=(KEY_ENV, SECRET_ENV, PRIVATE_KEY_ENV, ACCOUNT_ENV, OTP_ENV),
+        extras=("live",),
+        verified="",
+        notes=(
+            "orders are real: SSI documents no paper environment (UAT 'to be announced')",
+            "X-Signature = RSA PKCS#1 v1.5 SHA-256 hex of the exact JSON body, pure stdlib",
+            "order types: HOSE LO/ATO/ATC/MTL/MP, HNX LO/ATC/MP/MTL/MOK/MAK/PLO, UPCoM LO "
+            "(SSI does not tabulate it per board: derived from its docs and SDK, exchange rules)",
+            "generic 'market' maps to MTL on HOSE and MP on HNX/VN30F; only time_in_force 'day'",
+            "client_order_id <= 20 chars is sent as clientRequestId, so cancel()/amend() work for "
+            "orders of earlier sessions; never resend a timed-out order under a new id",
+            "trading prices are VND; stock prices must be whole VND (thousands are refused)",
+            "fees are 0; position realized_pnl is 0 for stocks (derivative tradingPL is used)",
+            "account(): equity=totalEquity, buying_power=purchasingPower (cash/margin) or eeSSI "
+            "(derivative), cash=accountBalance, margin_used=totalDebt or marginReqSSI",
+        ),
+    )
+
+    def __init__(
+        self,
+        account_no: str | None = None,
+        *,
+        api_url: str = API_URL,
+        stream_url: str = STREAM_URL,
+        device_id: str | None = None,
+        user_agent: str | None = None,
+        market_orders: Mapping[str, str] = MARKET_ORDER,
+        max_reconnects: int | None = None,
+    ) -> None:
+        self._account = account_no
+        self._trading = _Api(api_url, _Session(api_url, trading=True))
+        self._data = _Api(api_url, _Session(api_url, trading=False))
+        self._stream_url = stream_url
+        self._device = device_id
+        self._user_agent = user_agent
+        self._market_orders = dict(market_orders)
+        self._max_reconnects = max_reconnects
+        self._pump = g.EventPump()
+        self._account_type: str | None = None
+        self._known: dict[str, str] = {}  # client id -> instrument
+        self._venues: dict[str, str] = {}
+
+    # -- configuration -----------------------------------------------------------------
+
+    def _account_no(self) -> str:
+        return self._account or credential(ACCOUNT_ENV) or ""
+
+    def _device_id(self) -> str:
+        if self._device:
+            return self._device
+        configured = credential(DEVICE_ENV, required=False)
+        if configured:
+            return configured
+        return "vq-" + hashlib.sha256(str(uuid.getnode()).encode()).hexdigest()[:24]
+
+    @property
+    def _derivative(self) -> bool:
+        if self._account_type is not None:
+            return self._account_type == "DERIVATIVE"
+        return self._account_no().endswith("8")  # SSI: ...8 = derivative account
+
+    def _signed(self, method: str, path: str, body: Mapping[str, Any]) -> Any:
+        key = credential(PRIVATE_KEY_ENV)
+        assert key is not None
+        content = json.dumps(dict(body)).encode()  # the exact bytes that are signed and sent
+        return self._trading.call(
+            method, path, body=content, extra={"X-Signature": sign_body(content, key)}
+        )
+
+    # -- Broker protocol ---------------------------------------------------------------
+
+    def request_otp(self) -> str:
+        """Request an OTP (SMS/email) or Smart OTP push; returns the ``transactionId``."""
+        return self._trading.session.request_otp()
+
+    async def connect(self, otp: str | None = None, transaction_id: str | None = None) -> None:
+        """Authenticate for trading (``otp``/``transaction_id``/``SSI_OTP``), load the account."""
+        code = otp or (None if transaction_id else credential(OTP_ENV))
+        await asyncio.to_thread(self._trading.session.authenticate, code, transaction_id)
+        accounts = await asyncio.to_thread(self._trading.call, "GET", "/api/v3/account/info")
+        rows = accounts.get("data", accounts) if isinstance(accounts, dict) else accounts
+        mine = next((a for a in rows or [] if str(a.get("accountNo")) == self._account_no()), None)
+        if mine is None:
+            raise AdapterError("the SSI account number is not among the accounts of this API key")
+        self._account_type = str(mine.get("accountType", ""))
+
+    async def submit(self, order: OrderRequest) -> None:
+        venue, body = build_order(
+            order,
+            account_no=self._account_no(),
+            device_id=self._device_id(),
+            derivative=self._derivative,
+            market_orders=self._market_orders,
+            user_agent=self._user_agent,
+        )
+        # a missing/invalid key raises MissingCredentials in _signed, before any request
+        try:
+            placed = await asyncio.to_thread(self._signed, "POST", "/api/v3/trading/order", body)
+        except AdapterError as exc:
+            status, detail = g.http_failure(exc)
+            if status not in (400, 422):
+                raise  # incl. 409 duplicate id: never resend under a new id
+            now = g.now_ns()
+            self._pump.put(
+                OrderEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    client_order_id=order.client_order_id,
+                    instrument=order.instrument,
+                    state=OrderState.REJECTED,
+                    side=order.side,
+                    quantity=order.quantity,
+                    order_type=body["orderType"],
+                    price=order.price,
+                    reason=g.json_message(detail),
+                )
+            )
+            return
+        self._known[order.client_order_id] = order.instrument
+        reply = placed.get("data", placed) if isinstance(placed, dict) else {}
+        code = str(reply.get("orderStatus") or "PD").upper()
+        now = g.now_ns()
+        self._pump.put(
+            OrderEvent(
+                ts_event=now,
+                ts_init=now,
+                client_order_id=order.client_order_id,
+                instrument=order.instrument,
+                state=_STATES.get(code, OrderState.SUBMITTED),
+                side=order.side,
+                quantity=order.quantity,
+                order_type=body["orderType"],
+                price=order.price,
+                venue_order_id=str(reply.get("orderId") or ""),
+            )
+        )
+
+    async def cancel(self, client_order_id: str) -> None:
+        body = {
+            "accountNo": self._account_no(),
+            "clientRequestId": client_order_id,
+            "clientCancelId": uuid.uuid4().hex[:MAX_CLIENT_ID],
+            "deviceId": self._device_id(),
+            "userAgent": self._user_agent or "vietquant",
+        }
+        await asyncio.to_thread(self._signed, "DELETE", "/api/v3/trading/order", body)
+
+    async def amend(
+        self,
+        client_order_id: str,
+        *,
+        price: Decimal | None = None,
+        quantity: Decimal | None = None,
+    ) -> None:
+        """Modify a live order: exactly one of ``price`` (VND) or ``quantity`` per request."""
+        if (price is None) == (quantity is None):
+            raise ValueError("pass exactly one of price or quantity (SSI refuses both at once)")
+        body: dict[str, Any] = {
+            "accountNo": self._account_no(),
+            "clientRequestId": client_order_id,
+            "clientModifyId": uuid.uuid4().hex[:MAX_CLIENT_ID],
+            "deviceId": self._device_id(),
+            "userAgent": self._user_agent or "vietquant",
+        }
+        if price is not None:
+            if price <= 0:
+                raise ValueError("price must be positive")
+            if not self._derivative and price != price.to_integral_value():
+                raise ValueError(f"stock prices are whole VND (not thousands), got {price}")
+            body["price"] = g.plain(price)
+        if quantity is not None:
+            if quantity <= 0 or quantity != quantity.to_integral_value():
+                raise ValueError(f"quantity must be a positive whole number, got {quantity}")
+            body["quantity"] = int(quantity)
+        await asyncio.to_thread(self._signed, "PUT", "/api/v3/trading/order", body)
+
+    async def account(self) -> AccountEvent:
+        account = self._account_no()
+        balance = await asyncio.to_thread(
+            self._trading.call,
+            "GET",
+            "/api/v3/trading/accountBalance",
+            query={"accountNo": account},
+        )
+        power = await asyncio.to_thread(
+            self._trading.call, "GET", "/api/v3/trading/ppmmrAccount", query={"accountNo": account}
+        )
+        balance = balance.get("data", balance) if isinstance(balance, dict) else {}
+        power = power.get("data", power) if isinstance(power, dict) else {}
+        now = g.now_ns()
+        if self._derivative:
+            bal, pw = _need(balance, "derivative"), _need(power, "derivative")
+            return AccountEvent(
+                ts_event=now,
+                ts_init=now,
+                currency="VND",
+                cash=_size(_need(bal, "accountBalance"), "accountBalance"),
+                equity=_size(_need(pw, "totalEquity"), "totalEquity"),
+                buying_power=_size(_need(pw, "eeSSI"), "eeSSI"),
+                margin_used=_size(pw.get("marginReqSSI") or 0, "marginReqSSI"),
+            )
+        bal, pw = _need(balance, "equity"), _need(power, "equity")
+        return AccountEvent(
+            ts_event=now,
+            ts_init=now,
+            currency="VND",
+            cash=_size(_need(bal, "accountBalance"), "accountBalance"),
+            equity=_size(_need(pw, "totalEquity"), "totalEquity"),
+            buying_power=_size(_need(pw, "purchasingPower"), "purchasingPower"),
+            margin_used=_size(bal.get("totalDebt") or 0, "totalDebt"),
+        )
+
+    def _venue_of_symbol(self, symbol: str) -> str:
+        if self._derivative:
+            return "HNXDS"
+        if symbol not in self._venues:
+            reply = self._data.call(
+                "GET", "/api/v3/data/securitiesByBoard", query={"symbol": symbol}
+            )
+            rows = reply.get("data", reply) if isinstance(reply, dict) else reply
+            board = str(_need((rows or [{}])[0], "board")).upper()
+            venue = _BOARD_VENUES.get(board)
+            if venue is None:
+                raise AdapterError(f"unknown SSI board {board!r} for {symbol}")
+            self._venues[symbol] = venue
+        return self._venues[symbol]
+
+    async def positions(self) -> list[PositionEvent]:
+        reply = await asyncio.to_thread(
+            self._trading.call,
+            "GET",
+            "/api/v3/trading/position",
+            query={"accountNo": self._account_no()},
+        )
+        data = reply.get("data", reply) if isinstance(reply, dict) else {}
+        now = g.now_ns()
+        out: list[PositionEvent] = []
+        for row in data.get("equity") or []:
+            symbol = str(_need(row, "symbol"))
+            venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
+            out.append(_equity_position(row, instrument=instrument_id(venue, symbol), ts_init=now))
+        derivative = data.get("derivative") or {}
+        for row in derivative.get("derOpenPositions") or []:
+            instrument = instrument_id("HNXDS", str(_need(row, "symbol")))
+            out.append(portfolio_event(row, instrument=instrument, ts_init=now))
+        return out
+
+    async def _updates(self) -> AsyncIterator[Event]:
+        account = self._account_no()
+        topics = [f"order.{account}"] + ([f"portfolio.{account}"] if self._derivative else [])
+        session = self._trading.session
+        async for item in frames(
+            self._stream_url,
+            session.token,
+            subscribe_frames("TRADING", topics),
+            max_reconnects=self._max_reconnects,
+        ):
+            now = g.now_ns()
+            if item is RECONNECTED:
+                yield _log(
+                    "warning", "ssi trading stream reconnected; reconcile orders and positions", now
+                )
+                continue
+            for event in await self._map_update(item, now):
+                yield event
+
+    async def _map_update(self, frame: Mapping[str, Any], now: int) -> list[Event]:
+        data = frame.get("data")
+        if not isinstance(data, Mapping):
+            return []
+        kind = data.get("eventType")
+        if kind == "fcoEvent":
+            return []  # conditional orders are not supported by this adapter
+        symbol = str(_need(data, "symbol"))
+        if kind == "clientPortfolioEvent":
+            return [portfolio_event(data, instrument=instrument_id("HNXDS", symbol), ts_init=now)]
+        if kind not in ("orderEvent", "orderMatchEvent"):
+            return [_log("warning", f"unrecognised SSI trading event {kind!r}", now)]
+        client_id = str(_need(data, "clientRequestId"))
+        instrument = self._known.get(client_id)
+        if instrument is None:
+            venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
+            instrument = instrument_id(venue, symbol)
+        if kind == "orderMatchEvent":
+            return [fill_event(data, instrument=instrument, ts_init=now)]
+        return [order_event(data, instrument=instrument, ts_init=now)]
+
+    async def events(self) -> AsyncIterator[Event]:
+        self._pump.start(self._updates)
+        async for event in self._pump.iterate():
+            yield event
+
+    async def close(self) -> None:
+        await self._pump.close()

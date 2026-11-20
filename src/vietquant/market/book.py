@@ -13,13 +13,24 @@ Two layers share one matching core:
 
 Order ids are unique among *resting* orders; an id may be reused once its order has left the
 book.  There is no self-trade prevention: matching is purely price-time.
+
+Trading phases (:class:`vietquant.markets.base.Phase`).  A new book is ``CONTINUOUS`` and
+behaves exactly as above.  ``PRE_OPEN``, ``OPENING_AUCTION`` and ``CLOSING_AUCTION`` are
+*accumulating* phases: orders rest without matching (so the book may be crossed), market orders
+become at-the-auction (ATO/ATC) orders held outside the price levels, and only GTC/DAY limit
+orders are accepted.  ``uncross``/``uncross_ticks`` then clears the book at one price (rules and
+sources in :mod:`vietquant.market.auction`): fills print at the auction price, ATO/ATC remainders
+are cancelled and unexecuted limit orders keep resting.  ``BREAK``, ``POST_CLOSE`` and ``CLOSED``
+reject order entry.  ``set_phase`` refuses to leave an accumulating phase for a non-accumulating
+one while the book is crossed or holds ATO/ATC orders.  ``set_price_band`` makes the book reject
+limit orders outside ``[floor, ceiling]`` in every phase.
 """
 
 from __future__ import annotations
 
 import bisect
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import NamedTuple
 
@@ -32,6 +43,8 @@ from vietquant.core.domain import (
     Side,
     TimeInForce,
 )
+from vietquant.market.auction import AuctionOrder, AuctionResult, Indicative, indicative, uncross
+from vietquant.markets.base import Phase
 
 REJECT_SYMBOL = "symbol mismatch"
 REJECT_DUPLICATE = "duplicate order id"
@@ -45,8 +58,15 @@ REJECT_POST_ONLY_KIND = "post-only requires a resting limit order"
 REJECT_NO_LIQUIDITY = "no liquidity for market order"
 CANCEL_REMAINDER = "unfilled remainder cancelled"
 CANCEL_FOK = "fill-or-kill not fully fillable"
+REJECT_BAND = "price is outside the daily price band"
+REJECT_CLOSED = "order entry is closed in this phase"
+REJECT_AUCTION_TIF = "only GTC/DAY limit orders are accepted during an auction"
+REJECT_AUCTION_POST_ONLY = "post-only is not available during an auction"
+REJECT_MARKET_MODIFY = "an at-the-auction market order cannot be modified"
+CANCEL_AUCTION_REMAINDER = "unexecuted at-the-auction order cancelled"
 
 _RESTING_TIF = frozenset({TimeInForce.GTC, TimeInForce.DAY})
+ACCUMULATING_PHASES = frozenset({Phase.PRE_OPEN, Phase.OPENING_AUCTION, Phase.CLOSING_AUCTION})
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +95,7 @@ class BookSnapshot:
     ts_ns: int
     bids: tuple[BookLevel, ...]
     asks: tuple[BookLevel, ...]
+    phase: Phase = field(default=Phase.CONTINUOUS, repr=False)
 
     @property
     def best_bid(self) -> Decimal | None:
@@ -127,6 +148,22 @@ class RestingOrder:
 class BookResult:
     updates: tuple[OrderUpdate, ...]
     trades: tuple[Trade, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class AuctionBookResult:
+    """Domain-level outcome of ``OrderBook.uncross``.
+
+    ``price`` is ``None`` when nothing crossed.  ``imbalance`` is demand - supply at ``price``
+    in quantity units.  Auction trades print ``aggressor`` = the side with excess demand
+    (SELL when supply exceeds demand, BUY when balanced); the maker is the opposite side's order.
+    """
+
+    price: Decimal | None
+    volume: Decimal
+    imbalance: Decimal
+    updates: tuple[OrderUpdate, ...]
+    trades: tuple[Trade, ...]
 
 
 class RawFill(NamedTuple):
@@ -183,9 +220,56 @@ class OrderBook:
         self._keys: dict[bool, list[int]] = {True: [], False: []}
         self._levels: dict[bool, dict[int, _Level]] = {True: {}, False: {}}
         self._orders: dict[int, _Resting] = {}
+        self._phase = Phase.CONTINUOUS
+        self._floor: int | None = None
+        self._ceiling: int | None = None
+        self._gated = False  # True when a non-continuous phase or a price band is active
+        # at-the-auction market orders (price 0 in ``_orders``), oldest first
+        self._market: dict[bool, deque[_Resting]] = {True: deque(), False: deque()}
 
     def __len__(self) -> int:
         return len(self._orders)
+
+    # ---- phase and price band ----------------------------------------------------------
+
+    @property
+    def phase(self) -> Phase:
+        return self._phase
+
+    def set_phase(self, phase: Phase) -> None:
+        """Switch trading phase; see the module docstring for what each phase allows."""
+        if not isinstance(phase, Phase):
+            raise TypeError("phase must be a Phase")
+        if self._phase in ACCUMULATING_PHASES and phase not in ACCUMULATING_PHASES:
+            if self._market[True] or self._market[False] or self.is_crossed():
+                raise ValueError("uncross the auction before leaving an accumulating phase")
+        self._phase = phase
+        self._gated = (
+            phase is not Phase.CONTINUOUS or self._floor is not None or self._ceiling is not None
+        )
+
+    def set_price_band_ticks(self, floor: int | None, ceiling: int | None) -> None:
+        """Reject limit orders outside ``[floor, ceiling]`` (ticks); ``None`` lifts a bound."""
+        if floor is not None and floor < 1:
+            raise ValueError("floor must be at least 1 tick")
+        if floor is not None and ceiling is not None and floor > ceiling:
+            raise ValueError("floor must not exceed ceiling")
+        self._floor, self._ceiling = floor, ceiling
+        self._gated = (
+            self._phase is not Phase.CONTINUOUS or floor is not None or ceiling is not None
+        )
+
+    def set_price_band(self, floor: Decimal | None, ceiling: Decimal | None) -> None:
+        """``set_price_band_ticks`` in price units; both must be on the tick grid."""
+        inst = self.instrument
+        self.set_price_band_ticks(
+            None if floor is None else inst.to_ticks(floor),
+            None if ceiling is None else inst.to_ticks(ceiling),
+        )
+
+    def is_crossed(self) -> bool:
+        bid, ask = self.best_bid_ticks(), self.best_ask_ticks()
+        return bid is not None and ask is not None and bid >= ask
 
     # ---- integer API -------------------------------------------------------------------
 
@@ -215,6 +299,10 @@ class OrderBook:
             return _reject(REJECT_PRICE)
         if post_only and (price is None or tif not in _RESTING_TIF):
             return _reject(REJECT_POST_ONLY_KIND)
+        if self._gated:
+            gated = self._gate(order_id, buy, price, lots, tif, post_only)
+            if gated is not None:
+                return gated
 
         opp_keys = self._keys[not buy]
         best = (-opp_keys[-1] if buy else opp_keys[-1]) if opp_keys else None
@@ -248,6 +336,9 @@ class OrderBook:
         order = self._orders.pop(order_id, None)
         if order is None:
             return False
+        if not order.price:  # at-the-auction market order
+            self._market[order.buy].remove(order)
+            return True
         levels = self._levels[order.buy]
         level = levels[order.price]
         level.orders.remove(order)
@@ -300,6 +391,8 @@ class OrderBook:
             lots = self.instrument.to_lots(new_quantity)
         except ValueError:
             return self._rejected(order_id, ts_ns, REJECT_OFF_LOT)
+        if not resting.price:
+            return self._rejected(order_id, ts_ns, REJECT_MARKET_MODIFY)
         level = self._levels[resting.buy][resting.price]
         delta = lots - resting.remaining
         if delta > 0:
@@ -343,7 +436,161 @@ class OrderBook:
     def snapshot(self, ts_ns: int, levels: int = 10) -> BookSnapshot:
         if levels < 1:
             raise ValueError("levels must be at least 1")
-        return BookSnapshot(ts_ns, self._side(True, levels), self._side(False, levels))
+        return BookSnapshot(ts_ns, self._side(True, levels), self._side(False, levels), self._phase)
+
+    # ---- call auction ------------------------------------------------------------------
+
+    def indicative_ticks(self, reference: int, *, market_only_shift: bool = False) -> Indicative:
+        """Projected auction ``(price, volume, imbalance)`` in ticks/lots; book unchanged."""
+        self._require_accumulating("indicative")
+        return indicative(
+            self._auction_side(True),
+            self._auction_side(False),
+            reference,
+            tick=1,
+            floor=self._floor,
+            ceiling=self._ceiling,
+            market_only_shift=market_only_shift,
+        )
+
+    def uncross_ticks(self, reference: int, *, market_only_shift: bool = False) -> AuctionResult:
+        """Run the call auction on the accumulated orders (ticks/lots) and apply it.
+
+        Fills reduce the resting orders; every ATO/ATC order leaves the book (executed or
+        cancelled); unexecuted limit orders keep resting.  Afterwards the book is not crossed.
+        """
+        return self._clear_auction(reference, market_only_shift)[0]
+
+    def uncross(
+        self, ts_ns: int, reference: Decimal, *, market_only_shift: bool = False
+    ) -> AuctionBookResult:
+        """``uncross_ticks`` with domain events; ``reference`` must be on the tick grid."""
+        inst = self.instrument
+        result, touched, market = self._clear_auction(inst.to_ticks(reference), market_only_shift)
+        updates = []
+        for order in touched:
+            status = OrderStatus.PARTIALLY_FILLED if order.remaining else OrderStatus.FILLED
+            updates.append(OrderUpdate(order.id, status, ts_ns, inst.from_lots(order.filled)))
+        for order in market:
+            filled = inst.from_lots(order.filled)
+            if order.remaining:
+                updates.append(
+                    OrderUpdate(
+                        order.id, OrderStatus.CANCELLED, ts_ns, filled, CANCEL_AUCTION_REMAINDER
+                    )
+                )
+            else:
+                updates.append(OrderUpdate(order.id, OrderStatus.FILLED, ts_ns, filled))
+        aggressor = Side.SELL if result.imbalance < 0 else Side.BUY
+        trades = []
+        for fill in result.fills:
+            taker, maker = (
+                (fill.bid_id, fill.ask_id) if aggressor is Side.BUY else (fill.ask_id, fill.bid_id)
+            )
+            trades.append(
+                Trade(
+                    ts_ns,
+                    inst.from_ticks(fill.price),
+                    inst.from_lots(fill.quantity),
+                    aggressor,
+                    maker,
+                    taker,
+                )
+            )
+        price = None if result.price is None else inst.from_ticks(result.price)
+        return AuctionBookResult(
+            price,
+            inst.from_lots(result.volume),
+            inst.from_lots(result.imbalance),
+            tuple(updates),
+            tuple(trades),
+        )
+
+    def _require_accumulating(self, what: str) -> None:
+        if self._phase not in ACCUMULATING_PHASES:
+            raise ValueError(f"{what} requires an auction phase, not {self._phase.value}")
+
+    def _auction_side(self, buy: bool) -> list[AuctionOrder]:
+        """Orders of one side in arrival order within each price (market orders first)."""
+        orders = [AuctionOrder(o.id, o.remaining, None) for o in self._market[buy]]
+        levels = self._levels[buy]
+        for key in reversed(self._keys[buy]):
+            price = key if buy else -key
+            orders.extend(AuctionOrder(o.id, o.remaining, price) for o in levels[price].orders)
+        return orders
+
+    def _clear_auction(
+        self, reference: int, market_only_shift: bool
+    ) -> tuple[AuctionResult, list[_Resting], list[_Resting]]:
+        self._require_accumulating("uncross")
+        result = uncross(
+            self._auction_side(True),
+            self._auction_side(False),
+            reference,
+            tick=1,
+            floor=self._floor,
+            ceiling=self._ceiling,
+            market_only_shift=market_only_shift,
+        )
+        orders = self._orders
+        touched: dict[int, _Resting] = {}
+        for fill in result.fills:
+            for order_id, buy in ((fill.bid_id, True), (fill.ask_id, False)):
+                order = orders[order_id]
+                order.remaining -= fill.quantity
+                order.filled += fill.quantity
+                if order.price:
+                    self._levels[buy][order.price].quantity -= fill.quantity
+                    touched[order_id] = order
+        market = [*self._market[True], *self._market[False]]
+        for order in market:
+            del orders[order.id]
+        self._market[True].clear()
+        self._market[False].clear()
+        # fully filled limit orders are a prefix of their level's queue
+        for order in touched.values():
+            level = self._levels[order.buy].get(order.price)
+            if level is None:
+                continue
+            queue = level.orders
+            while queue and not queue[0].remaining:
+                del orders[queue.popleft().id]
+            if not queue:
+                self._drop_level(order.buy, order.price)
+        return result, list(touched.values()), market
+
+    def _gate(
+        self,
+        order_id: int,
+        buy: bool,
+        price: int | None,
+        lots: int,
+        tif: TimeInForce,
+        post_only: bool,
+    ) -> RawOutcome | None:
+        """Phase and band checks; returns an outcome to short-circuit, ``None`` to match."""
+        phase = self._phase
+        accumulating = phase in ACCUMULATING_PHASES
+        if not accumulating and phase is not Phase.CONTINUOUS:
+            return _reject(REJECT_CLOSED)
+        if price is not None and (
+            (self._floor is not None and price < self._floor)
+            or (self._ceiling is not None and price > self._ceiling)
+        ):
+            return _reject(REJECT_BAND)
+        if not accumulating:
+            return None
+        if post_only:
+            return _reject(REJECT_AUCTION_POST_ONLY)
+        if price is None:
+            resting = _Resting(order_id, buy, 0, lots, 0)
+            self._market[buy].append(resting)
+            self._orders[order_id] = resting
+        elif tif in _RESTING_TIF:
+            self._rest(order_id, buy, price, lots, 0)
+        else:
+            return _reject(REJECT_AUCTION_TIF)
+        return RawOutcome(OrderStatus.ACCEPTED, "", [], 0)
 
     # ---- internals ---------------------------------------------------------------------
 

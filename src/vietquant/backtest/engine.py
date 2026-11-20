@@ -19,6 +19,38 @@ Orders for a symbol with no bar at a timestamp wait (GTC) or expire (DAY/IOC/FOK
 GTC orders still open after the last bar are reported with reason ``unfilled at end of data``.
 If marked equity reaches zero or below the account is ruined: open orders are cancelled and
 the run stops at that bar (there is no margin call or liquidation model).
+
+Market rules (opt-in, ``BacktestConfig.markets``): a symbol mapped to a
+:class:`~vietquant.markets.base.MarketRules` follows its venue.  Symbols without rules, and runs
+without ``markets``, behave exactly as before.  For a ruled symbol:
+
+* Order entry conforms to the venue.  ``rounding="round"`` (default) rounds quantity down to a
+  board-lot multiple (an order below one lot is rejected unless the venue allows odd lots) and
+  snaps limit prices to the tick ladder passively (buys down, sells up); ``rounding="reject"``
+  leaves both to the checks below.  The order record shows the conformed quantity and price.
+  ``Instrument.lot_size`` and ``tick_size`` still drive ``Context`` sizing; set them from the
+  rules (the lab does) so the two agree.
+* The first time an order meets a bar in which it could trade it is checked once with
+  ``MarketRules.check_order`` (lot, order cap, tick grid, daily price band around the previous
+  close, rescaled on ex-dates); a violation rejects the order with the venue's reason.
+* Fill windows follow the calendar (see :mod:`vietquant.backtest.venue`): non-trading days and,
+  for intraday bars, non-continuous phases do not trade; ``AT_OPEN``/``AT_CLOSE`` fill at the open
+  of the day's first / close of its last eligible bar.  A bar locked at the ceiling (all four
+  prices equal) fills no buys, one locked at the floor no sells: those orders wait, or lapse if
+  DAY/IOC/FOK.
+* Without an explicit ``cost`` model, fees come from ``rules.fees`` (including the sell tax).
+* ``allow_short`` is the conjunction of the config and the rules.  With T+n settlement and
+  ``sell_unsettled=False``, shares bought on date D are sellable from
+  ``calendar.add_trading_days(D, n)``; a sell of more settled shares is rejected.  Sale proceeds
+  are usable immediately (cash settlement is not delayed); only the shares are locked.
+
+Corporate actions (opt-in, ``BacktestConfig.corporate_actions``) apply at the first bar dated on or
+after the ex-date, before that bar's orders: cash dividends are credited to holders of the
+previous close (net of ``dividend_tax``; shorts pay gross), bonus/split shares are added with the
+cost basis preserved and fractional shares paid in cash at the ex-date reference price, marks and
+benchmark are rescaled, and resting limit orders are cancelled on share-changing actions.  Bonus
+shares are credited on the ex-date (real VN bonus shares list weeks later; not modelled).
+Rights issues are not simulated and are rejected.
 """
 
 from __future__ import annotations
@@ -26,18 +58,20 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import ROUND_FLOOR, Decimal
 from typing import Any
 
 from vietquant.backtest.execution import (
     BarExecutionModel,
     CostModel,
+    MarketFees,
     NoSlippage,
     SlippageModel,
     ZeroCost,
 )
 from vietquant.backtest.portfolio import Portfolio, Position
 from vietquant.backtest.strategy import Context, Strategy
+from vietquant.backtest.venue import DAILY_GAP_NS, SymbolClock
 from vietquant.core.domain import (
     Bar,
     Fill,
@@ -49,6 +83,13 @@ from vietquant.core.domain import (
     TimeInForce,
 )
 from vietquant.data.bars import MarketData
+from vietquant.data.corporate import (
+    ActionType,
+    CorporateAction,
+    check_symbols,
+    price_factor,
+)
+from vietquant.markets.base import MarketRules
 
 _ZERO = Decimal(0)
 
@@ -57,18 +98,38 @@ _ZERO = Decimal(0)
 class BacktestConfig:
     initial_cash: Decimal = Decimal(100_000)
     base_currency: str = "USD"
-    cost: CostModel = field(default_factory=ZeroCost)
+    cost: CostModel | None = None
     slippage: SlippageModel = field(default_factory=NoSlippage)
     max_participation: Decimal | None = None
     benchmark: str | None = None
     max_leverage: Decimal = Decimal(1)
     allow_short: bool = True
+    markets: Mapping[str, MarketRules] = field(default_factory=dict)
+    rounding: str = "round"
+    corporate_actions: tuple[CorporateAction, ...] = ()
+    dividend_tax: Decimal = _ZERO
+    reinvest_dividends: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.initial_cash, Decimal) or not self.initial_cash > 0:
             raise ValueError("initial_cash must be a positive Decimal")
         if not isinstance(self.max_leverage, Decimal) or not self.max_leverage > 0:
             raise ValueError("max_leverage must be a positive Decimal")
+        for symbol, rules in self.markets.items():
+            if not isinstance(symbol, str) or not isinstance(rules, MarketRules):
+                raise ValueError("markets must map symbol strings to MarketRules")
+        if self.rounding not in ("round", "reject"):
+            raise ValueError("rounding must be 'round' or 'reject'")
+        if not isinstance(self.dividend_tax, Decimal) or not _ZERO <= self.dividend_tax < 1:
+            raise ValueError("dividend_tax must be a Decimal in [0, 1)")
+        for action in self.corporate_actions:
+            if not isinstance(action, CorporateAction):
+                raise ValueError("corporate_actions must be CorporateAction records")
+            if action.type is ActionType.RIGHTS:
+                raise ValueError(
+                    f"{action.symbol} {action.ex_date}: rights issues are not simulated by the "
+                    "engine (use adjust_bars for a price adjustment)"
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +241,7 @@ class _Ticket:
     notional: Decimal = _ZERO
     status: OrderStatus = OrderStatus.SUBMITTED
     reason: str = ""
+    checked: bool = False
 
     def record(self) -> OrderRecord:
         filled = self.order.quantity - self.remaining
@@ -206,6 +268,11 @@ class _Benchmark:
             self._first.setdefault(symbol, close)
             self._last[symbol] = close
 
+    def rescale(self, symbol: str, factor: Decimal) -> None:
+        """Ex-date price ``factor``: keeps the slice's total return continuous."""
+        if symbol in self._first:
+            self._first[symbol] *= factor
+
     @property
     def equity(self) -> Decimal:
         total = self._slice * (len(self._symbols) - len(self._first))
@@ -228,7 +295,10 @@ class _Simulation:
         self._instruments = instruments
         self._strategy = strategy
         self._config = config
-        self._exchange = BarExecutionModel(config.cost, config.slippage, config.max_participation)
+        cost = config.cost
+        if cost is None:
+            cost = MarketFees(config.markets, ZeroCost()) if config.markets else ZeroCost()
+        self._exchange = BarExecutionModel(cost, config.slippage, config.max_participation)
         self._portfolio = Portfolio(config.initial_cash, instruments, config.base_currency)
         bench = (config.benchmark,) if config.benchmark else data.symbols
         self._benchmark = _Benchmark(bench, config.initial_cash)
@@ -240,6 +310,19 @@ class _Simulation:
         self._fills: list[Fill] = []
         self._records: dict[str, list[tuple[int, float]]] = {}
         self._ruined_at: int | None = None
+        self._clocks = self._build_clocks()
+        self._actions: dict[str, list[CorporateAction]] = {}
+        for action in sorted(config.corporate_actions, key=lambda a: a.ex_date):
+            self._actions.setdefault(action.symbol, []).append(action)
+
+    def _build_clocks(self) -> dict[str, SymbolClock]:
+        symbols = set(self._config.markets) | {a.symbol for a in self._config.corporate_actions}
+        if not symbols:
+            return {}
+        timeline = self._data.timeline
+        gaps = [b - a for a, b in zip(timeline, timeline[1:], strict=False)]
+        daily = not gaps or min(gaps) >= DAILY_GAP_NS
+        return {s: SymbolClock(self._config.markets.get(s), daily) for s in sorted(symbols)}
 
     # -- OrderSink -----------------------------------------------------------------
 
@@ -251,15 +334,43 @@ class _Simulation:
         limit_price: Decimal | None,
         tif: TimeInForce,
         tag: str,
+        order_type: OrderType = OrderType.MARKET,
     ) -> int:
-        order_type = OrderType.MARKET if limit_price is None else OrderType.LIMIT
+        if limit_price is not None:
+            order_type = OrderType.LIMIT
+        reason = ""
+        clock = self._clocks.get(symbol)
+        if clock is not None and clock.rules is not None:
+            quantity, limit_price, reason = self._conform(clock.rules, side, quantity, limit_price)
         order = Order(
             self._next_id, symbol, side, quantity, order_type, limit_price, tif, self._ts, tag
         )
         ticket = _Ticket(order, quantity)
-        self._tickets[order.id] = self._pending[order.id] = ticket
+        self._tickets[order.id] = ticket
+        if reason:
+            ticket.status, ticket.reason = OrderStatus.REJECTED, reason
+        else:
+            self._pending[order.id] = ticket
         self._next_id += 1
         return order.id
+
+    def _conform(
+        self, rules: MarketRules, side: Side, quantity: Decimal, limit: Decimal | None
+    ) -> tuple[Decimal, Decimal | None, str]:
+        """Round quantity down to lots and snap the limit to the ladder (``rounding="round"``)."""
+        if self._config.rounding == "reject":
+            return quantity, limit, ""
+        lot = rules.lot_size
+        if quantity >= lot:  # board lots: round down; odd lots (below one lot) pass if allowed
+            quantity = (quantity / lot).to_integral_value(rounding=ROUND_FLOOR) * lot
+        elif not rules.odd_lot_allowed:
+            return quantity, limit, f"quantity {quantity} is below one lot ({lot})"
+        if limit is not None:
+            snapped = rules.ticks.round(limit, side)
+            if snapped <= 0:
+                return quantity, limit, f"limit price {limit} rounds to zero on the tick ladder"
+            limit = snapped
+        return quantity, limit, ""
 
     def cancel(self, order_id: int) -> bool:
         ticket = self._pending.get(order_id)
@@ -288,6 +399,7 @@ class _Simulation:
         bench: list[Decimal] = []
         for ts in timeline:
             self._enter(ts)
+            self._begin_bar()
             self._execute_pending()
             self._mark(ts)
             equity = self._portfolio.equity
@@ -343,6 +455,53 @@ class _Simulation:
             for p in self._portfolio.positions
         }
 
+    # -- venue state and corporate actions -------------------------------------------
+
+    def _begin_bar(self) -> None:
+        for symbol, clock in self._clocks.items():
+            bar = self._data.bar(symbol, self._ts)
+            if bar is None:
+                continue
+            clock.advance(bar)
+            if clock.rolled:
+                self._ex_dates(symbol, clock)
+            clock.finish(bar)
+
+    def _ex_dates(self, symbol: str, clock: SymbolClock) -> None:
+        """Apply every action whose ex-date has arrived (needs an earlier bar for a reference)."""
+        todo = self._actions.get(symbol, [])
+        while todo and clock.date is not None and todo[0].ex_date <= clock.date:
+            action = todo.pop(0)
+            if clock.reference is not None:
+                self._apply_action(action, clock, clock.reference)
+
+    def _apply_action(self, action: CorporateAction, clock: SymbolClock, previous: Decimal) -> None:
+        symbol = action.symbol
+        factor = price_factor(action, previous)
+        clock.reference = reference = previous * factor
+        portfolio = self._portfolio
+        portfolio.rescale_mark(symbol, factor)
+        self._benchmark.rescale(symbol, factor)
+        quantity = portfolio.position(symbol).quantity
+        if action.type is ActionType.CASH_DIVIDEND:
+            if quantity > 0:
+                net = quantity * action.value * (1 - self._config.dividend_tax)
+                portfolio.credit_dividend(net)
+                if self._config.reinvest_dividends:
+                    portfolio.reinvest(symbol, net / reference, reference)
+            elif quantity < 0:
+                portfolio.credit_dividend(quantity * action.value)
+            return
+        if quantity != 0:
+            portfolio.scale_position(symbol, action.share_ratio, reference)
+        for ticket in list(self._pending.values()):
+            if ticket.order.symbol == symbol and ticket.order.type is OrderType.LIMIT:
+                self._finish(
+                    ticket,
+                    OrderStatus.CANCELLED,
+                    f"limit order cancelled at {action.type.value} ex-date",
+                )
+
     # -- execution -----------------------------------------------------------------
 
     def _execute_pending(self) -> None:
@@ -366,6 +525,9 @@ class _Simulation:
 
     def _attempt(self, ticket: _Ticket, bar: Bar, volume_used: dict[str, Decimal]) -> None:
         order = ticket.order
+        clock = self._clocks.get(order.symbol)
+        if clock is not None and clock.rules is not None and not self._venue_allows(ticket, clock):
+            return
         instrument = self._instruments[order.symbol]
         used = volume_used.get(order.symbol, _ZERO)
         fill = self._exchange.execute(order, ticket.remaining, bar, instrument, used)
@@ -375,7 +537,11 @@ class _Simulation:
         if reason:
             self._finish(ticket, OrderStatus.REJECTED, reason)
             return
+        before = self._portfolio.position(order.symbol).quantity
         self._portfolio.apply(fill)
+        if clock is not None and fill.side is Side.BUY:
+            covered = min(fill.quantity, -before) if before < 0 else _ZERO
+            clock.record_buy(fill.quantity - covered)
         self._fills.append(fill)
         volume_used[order.symbol] = used + fill.quantity
         ticket.remaining -= fill.quantity
@@ -386,12 +552,47 @@ class _Simulation:
             ticket.status = OrderStatus.PARTIALLY_FILLED
         self._strategy.on_fill(self._ctx, fill)
 
+    def _venue_allows(self, ticket: _Ticket, clock: SymbolClock) -> bool:
+        """Whether the venue lets the order trade in the current bar (may reject it first)."""
+        order = ticket.order
+        rules = clock.rules
+        assert rules is not None
+        if not clock.accepts(order.type):
+            return False
+        if not ticket.checked:
+            ticket.checked = True
+            reason = rules.check_order(
+                order.side, order.quantity, order.limit_price, clock.reference
+            )
+            if reason:
+                self._finish(ticket, OrderStatus.REJECTED, reason)
+                return False
+        return not (clock.locked_up if order.side is Side.BUY else clock.locked_down)
+
     def _violation(self, fill: Fill) -> str:
         """Reason the fill breaks a risk rule, or an empty string."""
         before = self._portfolio.position(fill.symbol).quantity
         after = before + fill.signed_quantity
+        clock = self._clocks.get(fill.symbol)
+        rules = clock.rules if clock is not None else None
+        if after < 0 and rules is not None and not rules.allow_short:
+            return f"short selling not allowed on {rules.id}"
         if after < 0 and not self._config.allow_short:
             return "short selling disabled"
+        if (
+            rules is not None
+            and fill.side is Side.SELL
+            and before > 0
+            and not rules.sell_unsettled
+            and rules.settlement_days > 0
+        ):
+            sold = min(fill.quantity, before)
+            sellable = clock.sellable(before)
+            if sold > sellable:
+                return (
+                    f"selling {sold} but only {max(sellable, _ZERO)} shares are settled "
+                    f"(T+{rules.settlement_days} on {rules.id}, {clock.date})"
+                )
         if abs(after) <= abs(before):
             return ""
         trial = self._portfolio.copy()
@@ -445,5 +646,15 @@ def run_backtest(
         raise ValueError(f"no instrument for symbols: {', '.join(missing)}")
     if config.benchmark is not None and config.benchmark not in data.symbols:
         raise ValueError(f"benchmark {config.benchmark!r} is not in the data")
+    outside = sorted(set(config.markets) - set(data.symbols))
+    if outside:
+        raise ValueError(f"market rules for symbols not in the data: {', '.join(outside)}")
+    for symbol, rules in config.markets.items():
+        if instruments[symbol].currency != rules.currency:
+            raise ValueError(
+                f"{symbol}: instrument currency {instruments[symbol].currency} does not match "
+                f"{rules.id} ({rules.currency})"
+            )
+    check_symbols(config.corporate_actions, data.symbols)
     universe = {s: instruments[s] for s in data.symbols}
     return _Simulation(data, universe, strategy, config).run()

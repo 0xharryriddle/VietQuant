@@ -14,7 +14,7 @@ You can expect an acknowledgement within 7 days. We will agree on a disclosure d
 
 ## Security model
 
-VietQuant is a local research tool. Know its trust boundaries:
+VietQuant is a research and trading toolkit that you run on your own machines. Know its trust boundaries:
 
 | Component | Boundary |
 |---|---|
@@ -23,8 +23,11 @@ VietQuant is a local research tool. Know its trust boundaries:
 | Configs, CSV and JSON inputs | Parsed strictly with size limits. Files are read only from paths you pass explicitly. |
 | `vietquant tool`, `vietquant tool-session` | Expose an allow-listed set of local methods over JSON. `lab_backtest` accepts synthetic data only and never opens caller-supplied paths. |
 | Dashboards | Self-contained HTML. They make no network requests at view time, and payloads are escaped before embedding. |
+| `vietquant serve` (API server) | Binds to loopback by default and refuses a non-loopback address without tokens. Tokens are stored as SHA-256 digests and compared in constant time; roles separate read access from runs and node control; requests are size- and rate-limited. It speaks plain HTTP: terminate TLS in front of it. Server configs may use synthetic data or CSV files inside `--workspace` only, and trading nodes are loaded from the command line, never uploaded. |
+| Adapters and brokers | Credentials are read from environment variables only and are never written to events, logs or files. Data adapters connect only to the endpoints you configure. A node routes orders to a real broker only in `live` mode with both `--live` and an acknowledgement in its config; Alpaca and OANDA adapters refuse non-paper endpoints. |
+| `vietquant lake query` | Runs the SQL you pass through DuckDB with full access to local files. Do not pass untrusted SQL. |
 
-Out of scope: live trading or brokerage connectivity (none exists), and the accuracy of results computed on your data.
+Out of scope: losses from trading decisions, strategies or third-party venues and brokers, and the accuracy of results computed on your data. Simulated and paper results are not evidence of live performance.
 
 ## Data
 

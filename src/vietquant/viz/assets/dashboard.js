@@ -497,6 +497,17 @@ const PAINT = {
     const { x } = L, { sx, sy } = c;
     const b = stackBounds(L);
     const [i0, i1] = visRange(x, c.v0, c.v1);
+    if (L.bars) {
+      const bw = Math.max(1, spacingPx(x, c) * 0.78);
+      L.series.forEach((s, k) => {
+        ctx.fillStyle = s.color + 'dd';
+        for (let i = i0; i <= i1; i++) {
+          const top = sy.px(b.hi[k][i]), bot = sy.px(b.lo[k][i]);
+          if (bot - top >= 0.3 || top - bot >= 0.3) ctx.fillRect(sx.px(x[i]) - bw / 2, Math.min(top, bot), bw, Math.max(1, Math.abs(bot - top)));
+        }
+      });
+      return;
+    }
     L.series.forEach((s, k) => {
       ctx.beginPath();
       for (let i = i0; i <= i1; i++) ctx[i === i0 ? 'moveTo' : 'lineTo'](sx.px(x[i]), sy.px(b.hi[k][i]));
@@ -715,7 +726,7 @@ class TimeChart extends Chart {
       } else if (L.type === 'volbars') {
         rows.push({ l: 'Volume', v: fmtSI(L.v[i]) || fmtNum(L.v[i]) });
       } else if (L.type === 'stack') {
-        L.series.slice(0, 12).forEach((s) => rows.push({ c: s.color, l: s.label, v: fmtPct(s.y[i], 1) }));
+        L.series.slice(0, 12).forEach((s) => rows.push({ c: s.color, l: s.label, v: L.fmt ? f(s.y[i]) : fmtPct(s.y[i], 1) }));
       } else if (L.label && L.y && L.type !== 'markers' && L.type !== 'bubbles') {
         rows.push({ c: layerColor(L), l: L.label, v: Number.isFinite(L.y[i]) ? f(L.y[i]) : '\u2014' });
       }
@@ -2225,6 +2236,36 @@ class BookView {
     const tick = this.model.tick, dec = decimalsOf(tick);
     const priceFmt = (v) => v.toFixed(dec);
     const sp = (title, span, height, extra) => { const p = panel(title, span, height, extra); this.agentGrid.append(p.root); return p; };
+    const st = d.stylised;
+    if (st) {
+      const bp = (v) => (v * 1e4).toFixed(1);
+      // bins span mean +/- 6 sd so a few extreme returns do not flatten the body; the rest are counted in the hint
+      const n = st.returns.length, mean = st.returns.reduce((a, b) => a + b, 0) / n;
+      const sd = Math.sqrt(st.returns.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n - 1));
+      const lo = mean - 6 * sd, nb = 24, w = (12 * sd) / nb;
+      const counts = new Array(nb).fill(0);
+      let outside = 0;
+      for (const r of st.returns) { const k = Math.floor((r - lo) / w); if (k >= 0 && k < nb) counts[k]++; else outside++; }
+      const dist = sp('Return distribution vs normal', 's6', 'h-md', {
+        hint: `${st.n_returns.toLocaleString('en-US')} mid-price returns over ${st.horizon_s}s \u00b7 excess kurtosis ${isNum(st.kurtosis) ? (st.kurtosis - 3).toFixed(1) : '\u2014'} \u00b7 bp${outside ? ` \u00b7 ${outside} beyond \u00b16\u03c3 not shown` : ''}`,
+      });
+      const curve = Array.from({ length: 121 }, (_, i) => { const x = lo + (12 * sd * i) / 120; return [x, ((n * w) / (sd * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((x - mean) / sd) ** 2)]; });
+      new BarChart(dist.host, { xFmt: bp, yFmt: (v) => fmtNum(v, 0), valueLabel: 'Returns', legend: [[C.cyan, 'returns'], [C.accent, 'normal with the same mean and sd']] })
+        .set(counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: C.cyan, label: `${bp(lo + i * w)} \u2026 ${bp(lo + (i + 1) * w)} bp` })), curve);
+      const lags = st.acf_returns.length, band = st.white_noise_band;
+      const acf = sp('Autocorrelation: returns vs absolute returns', 's6', 'h-md', {
+        hint: `lags 1\u2013${lags} \u00b7 dashed = 95% white-noise band \u00b1${band.toFixed(3)}${st.volatility_clustering ? ' \u00b7 volatility clusters' : ''}`,
+      });
+      const acfBars = [];
+      for (let k = 0; k < lags; k++) {
+        acfBars.push({ x0: k + 0.08, x1: k + 0.48, y: st.acf_returns[k], color: C.cyan, label: `lag ${k + 1}`, series: 'Returns' });
+        acfBars.push({ x0: k + 0.52, x1: k + 0.92, y: st.acf_abs[k], color: C.accent, label: `lag ${k + 1}`, series: 'Absolute returns' });
+      }
+      new BarChart(acf.host, {
+        xTicks: Array.from({ length: lags }, (_, k) => [k + 0.5, String(k + 1)]), yFmt: (v) => v.toFixed(2), valueLabel: 'ACF',
+        hlines: [{ y: band, color: C.faint }, { y: -band, color: C.faint }], legend: [[C.cyan, 'returns'], [C.accent, 'absolute returns']],
+      }).set(acfBars);
+    }
     const vp = d.volume_profile;
     if (vp && vp.price.length) {
       const w = vp.price.length > 1 ? vp.price[1] - vp.price[0] : tick;
@@ -3053,6 +3094,7 @@ class XYChart extends Chart {
     for (const hl of this.opts.hlines || []) takeY(hl.y);
     if (!(x0 <= x1)) return;
     if (x0 === x1) { x0 -= 0.5; x1 += 0.5; }
+    if (this.opts.xPad) { const gap = (x1 - x0) * this.opts.xPad; x0 -= gap; x1 += gap; }
     if (!(y0 <= y1)) { y0 = 0; y1 = 1; }
     const pad = (y1 - y0) * 0.08 || Math.abs(y1) * 0.05 || 1;
     y0 -= pad; y1 += pad;
@@ -3110,6 +3152,7 @@ class XYChart extends Chart {
         s.x.forEach((x, i) => { if (Number.isFinite(s.y[i])) { ctx.beginPath(); ctx.arc(sx.px(x), sy.px(s.y[i]), 2.2, 0, Math.PI * 2); ctx.fill(); } });
       }
     }
+    const tags = [];
     for (const m of this.marks) {
       const px = Math.round(sx.px(m.x)) + 0.5;
       ctx.strokeStyle = m.color || C.cyan;
@@ -3121,8 +3164,25 @@ class XYChart extends Chart {
         ctx.stroke();
       }
       ctx.fillStyle = m.color || C.cyan;
-      const py = sy.px(m.y);
-      ctx.beginPath(); ctx.moveTo(px, py - 4); ctx.lineTo(px + 4, py); ctx.lineTo(px, py + 4); ctx.lineTo(px - 4, py); ctx.closePath(); ctx.fill();
+      const py = sy.px(m.y), r = m.size || 4;
+      ctx.beginPath(); ctx.moveTo(px, py - r); ctx.lineTo(px + r, py); ctx.lineTo(px, py + r); ctx.lineTo(px - r, py); ctx.closePath(); ctx.fill();
+      if (m.text) tags.push({ px, py, r, text: m.text, color: m.color || C.cyan });
+    }
+    if (tags.length) {
+      // labels beside their marks, pushed apart vertically so neighbours never overprint
+      ctx.font = `10px ${MONO}`;
+      ctx.textBaseline = 'middle';
+      tags.sort((a, b) => a.py - b.py);
+      let floor = -Infinity;
+      for (const t of tags) {
+        t.y = Math.max(t.py, floor + 12);
+        floor = t.y;
+        const w = ctx.measureText(t.text).width;
+        const left = t.px + t.r + 6 + w > p.x + p.w;
+        ctx.textAlign = left ? 'right' : 'left';
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, t.px + (left ? -(t.r + 6) : t.r + 6), t.y);
+      }
     }
     const mouse = this.mouse;
     let tip = null;
@@ -3363,6 +3423,482 @@ function buildRl(root, d) {
   root.append(el('p', { class: 'vq-note', text: 'Simulation on synthetic or caller-supplied data: not evidence of tradable performance. p-values are two-sided paired bootstrap tests on episode returns; "beats" needs a positive mean difference and p < 0.05.' }));
 }
 
+// ======================================================================================
+// portfolio dashboard (kind = "portfolio")
+// ======================================================================================
+const SVGNS = 'http:/' + '/www.w3.org/2000/svg'; // an XML namespace id, never fetched; split so the page holds no URL literal
+function svg(tag, attrs, ...kids) {
+  const node = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) node.setAttribute(k, v);
+  for (const kid of kids) if (kid != null) node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return node;
+}
+const shortName = (s) => (String(s).includes(':') ? String(s).split(':').slice(1).join(':') : String(s));
+const optTitle = (n) => String(n).replace(/_/g, ' ');
+const fmtDec = (s) => Number(s).toLocaleString('en-US', { maximumFractionDigits: 8 });
+
+/** Clustered bars: one group per category, one bar per series; series = [{name, color, values}]. */
+function groupedBars(cats, series, fmt) {
+  const gap = 0.14, w = (1 - 2 * gap) / series.length, bars = [];
+  cats.forEach((cat, i) => series.forEach((s, j) => bars.push({
+    x0: i + gap + j * w + w * 0.05, x1: i + gap + (j + 1) * w - w * 0.05, y: s.values[i], color: s.color, label: cat,
+    rows: [{ c: s.color, l: optTitle(s.name), v: fmt(s.values[i]) }],
+  })));
+  return bars;
+}
+
+/** One stacked column per category; segs = [{label, color, values[]}], negative values stack downwards. */
+class StackedBars extends Chart {
+  constructor(host, opts = {}) {
+    super(host, Object.assign({ margin: { t: 30, b: 28 } }, opts));
+    this.opts = opts;
+    this.cats = [];
+    this.segs = [];
+  }
+  set(cats, segs) { this.cats = cats; this.segs = segs; this.invalidate(); }
+  draw(ctx, p) {
+    const n = this.cats.length;
+    if (!n) return;
+    let hi = 0, lo = 0;
+    for (let i = 0; i < n; i++) {
+      let pos = 0, neg = 0;
+      for (const s of this.segs) { const v = s.values[i]; if (v >= 0) pos += v; else neg += v; }
+      hi = Math.max(hi, pos); lo = Math.min(lo, neg);
+    }
+    const pad = (hi - lo) * 0.06 || 0.05;
+    const sy = new Scale().domain(lo < 0 ? lo - pad : 0, hi + pad).range(p.y + p.h, p.y);
+    const fmt = this.opts.yFmt || ((v) => fmtNum(v));
+    const yt = linearTicks(sy.d0, sy.d1, Math.max(2, p.h / 38));
+    drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt);
+    const slot = p.w / n, bw = Math.min(slot * 0.6, 96);
+    const mx = this.mouse ? this.mouse.x : null;
+    let hit = -1;
+    ctx.font = `10px ${MONO}`;
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < n; i++) {
+      const cx = p.x + slot * (i + 0.5);
+      const hot = mx != null && Math.abs(mx - cx) < slot / 2;
+      if (hot) hit = i;
+      let pos = 0, neg = 0;
+      for (const s of this.segs) {
+        const v = s.values[i];
+        const a = v >= 0 ? pos : neg, b = a + v;
+        if (v >= 0) pos = b; else neg = b;
+        const yTop = sy.px(Math.max(a, b)), yBot = sy.px(Math.min(a, b));
+        ctx.globalAlpha = hot ? 1 : 0.85;
+        ctx.fillStyle = s.color;
+        ctx.fillRect(cx - bw / 2, yTop, bw, Math.max(0.5, yBot - yTop));
+        ctx.globalAlpha = 1;
+        if (yBot - yTop >= 15) {
+          ctx.fillStyle = s.ink || '#0b0e11';
+          ctx.textAlign = 'center';
+          ctx.fillText(fmt(v), cx, (yTop + yBot) / 2 + 0.5);
+        }
+      }
+      ctx.fillStyle = C.axis;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(this.cats[i], cx, p.y + p.h + 8);
+      ctx.textBaseline = 'middle';
+    }
+    if (sy.d0 < 0) {
+      ctx.strokeStyle = C.gridStrong;
+      const y0 = Math.round(sy.px(0)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(p.x, y0); ctx.lineTo(p.x + p.w, y0); ctx.stroke();
+    }
+    drawFrame(ctx, p);
+    drawSwatches(ctx, { x: p.x, y: p.y - 24 }, this.segs.map((s) => [s.color, s.label]));
+    if (hit >= 0) this.showTip(this.mouse.x, this.mouse.y, this.cats[hit], this.segs.map((s) => ({ c: s.color, l: s.label, v: fmt(s.values[hit]) })));
+    else this.hideTip();
+  }
+}
+
+function buildPortfolio(root, d) {
+  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(renderKpis(d.metrics));
+  const grid = el('div', { class: 'vq-grid' });
+  root.append(grid);
+  const add = (p) => { grid.append(p.root); return p; };
+  const names = d.portfolios.map((p) => p.name);
+  const color = (n) => PALETTE[Math.max(0, names.indexOf(n)) % PALETTE.length];
+  const assets = d.assets.map((a) => a.name);
+  const pct0 = (v) => fmtPct(v, 0), pct1 = (v) => fmtPct(v, 1);
+
+  // ---- efficient frontier with the chosen portfolios
+  const fp = add(panel('Efficient frontier', 's7', 'h-md', { hint: `annualised \u00b7 ${d.covariance.replace(/_/g, ' ')} covariance \u00b7 \u25c6 = optimiser portfolios, grey = single assets` }));
+  const fx = new XYChart(fp.host, { xName: 'volatility', xLabel: 'annualised volatility', xFmt: pct1, yFmt: pct1, xPad: 0.07, legend: [[C.accent, 'efficient frontier'], ...d.portfolios.map((q) => [color(q.name), optTitle(q.name)])] });
+  fx.set(
+    [{ label: 'frontier', color: C.accent, x: d.frontier.volatility, y: d.frontier.return, width: 2, noTip: true }],
+    [
+      ...d.assets.map((a) => ({ x: a.volatility, y: a.expected_return, color: '#7d8b9b', size: 3, text: a.name, label: `${a.name} \u00b7 vol ${fmtPct(a.volatility, 1)}` })),
+      ...d.portfolios.map((q) => ({ x: q.volatility, y: q.expected_return, color: color(q.name), label: `${optTitle(q.name)} \u00b7 vol ${fmtPct(q.volatility, 1)}` })),
+    ],
+  );
+
+  // ---- correlation heatmap in hierarchical-clustering order
+  const C0 = d.correlation;
+  const cp = add(panel('Correlation', 's5', 'h-md', { hint: 'assets in hierarchical-clustering (HRP) order' }));
+  new MatrixChart(cp.host, { mode: 'div', vmax: 1, pos: hex(C.cyan), neg: hex(C.down), fmt: (v) => v.toFixed(2), valueLabel: 'Correlation', margin: { l: 72, t: 22, b: 6 } })
+    .set(C0.assets, C0.assets, C0.matrix);
+
+  // ---- weights and risk contributions per optimiser
+  const series = (key) => d.portfolios.map((q) => ({ name: q.name, color: color(q.name), values: q[key] }));
+  const legend = names.map((n) => [color(n), optTitle(n)]);
+  const wp = add(panel('Weights by optimiser', 's7', 'h-md', { hint: 'share of capital' }));
+  new BarChart(wp.host, { xTicks: assets.map((a, i) => [i + 0.5, a]), yFmt: pct0, legend, valueLabel: 'Weight' }).set(groupedBars(assets, series('weights'), pct1));
+  const rp = add(panel('Risk contributions', 's5', 'h-md', { hint: `share of portfolio volatility \u00b7 dashed = equal risk (${pct1(1 / assets.length)})` }));
+  new BarChart(rp.host, { xTicks: assets.map((a, i) => [i + 0.5, a]), yFmt: pct0, hlines: [{ y: 1 / assets.length, color: C.faint }], valueLabel: 'Risk share' })
+    .set(groupedBars(assets, series('risk_contributions'), pct1));
+
+  // ---- factor risk decomposition
+  const F = d.factor;
+  if (F) {
+    const dp = add(panel('Factor risk decomposition', 's7', 'h-md', { hint: `share of model variance \u00b7 ${F.observations} observations` }));
+    const segs = F.factors.map((f, k) => ({ label: f, color: PALETTE[(k + 1) % PALETTE.length], values: F.portfolios.map((q) => q.factor_contributions[k]) }));
+    segs.push({ label: 'specific', color: '#5b6878', ink: C.white, values: F.portfolios.map((q) => q.specific_share) });
+    new StackedBars(dp.host, { yFmt: pct0 }).set(F.portfolios.map((q) => optTitle(q.name)), segs);
+    const ep = add(panel('Factor exposures', 's5', 'h-md', { hint: 'time-series OLS betas per asset' }));
+    new MatrixChart(ep.host, {
+      mode: 'div', pos: hex(C.cyan), neg: hex(C.down), fmt: (v) => v.toFixed(2), valueLabel: 'Beta', margin: { l: 72, t: 22, b: 6 },
+      tipRows: (r) => [{ l: 'R\u00b2', v: F.r_squared[r].toFixed(2) }],
+    }).set(F.assets, F.factors, F.exposures);
+  }
+
+  // ---- summary table
+  const tp = add(panel('Portfolios', 's12', d.portfolios.length <= 4 ? 'h-sm' : 'h-md', { hint: `annualised with ${d.periods_per_year} periods \u00b7 risk-free ${fmtPct(d.risk_free, 2)}` }));
+  const rows = d.portfolios.map((q) => {
+    const top = q.weights.reduce((best, w, i) => (w > q.weights[best] ? i : best), 0);
+    return { ...q, top: `${assets[top]} ${pct1(q.weights[top])}`, converged: q.converged ? 'yes' : 'no' };
+  });
+  new DataTable(tp.host, [
+    { k: 'name', l: 'Optimiser', f: optTitle },
+    { k: 'expected_return', l: 'Expected return', f: (v) => fmtPct(v, 2), cls: (r) => sgn(r.expected_return) },
+    { k: 'volatility', l: 'Volatility', f: (v) => fmtPct(v, 2) },
+    { k: 'sharpe', l: 'Sharpe', f: (v) => (isNum(v) ? v.toFixed(2) : '\u2014'), cls: (r) => sgn(r.sharpe) },
+    { k: 'effective_n', l: 'Effective N', f: (v) => (isNum(v) ? v.toFixed(1) : '\u2014') },
+    { k: 'top', l: 'Largest weight', f: (v) => v },
+    { k: 'converged', l: 'Converged', f: (v) => v },
+  ], rows);
+  root.append(el('p', { class: 'vq-note', text: 'Optimiser weights are fitted in sample on the supplied returns: they are not forecasts. Expected returns are sample means; volatility and returns are annualised.' }));
+}
+
+// ======================================================================================
+// runtime dashboard (kind = "runtime"): a trading-node run
+// ======================================================================================
+const ORDER_COLORS = { submitted: C.violet, accepted: C.cyan, partially_filled: '#5aa9ff', filled: C.up, canceled: '#7d8b9b', rejected: C.down, expired: '#e0c36a' };
+const orderColor = (s) => ORDER_COLORS[s] || C.faint;
+
+/** Vertical lines at x[]; with labels they are dashed full-height flags, without they are short ticks on the floor. */
+PAINT.vmarks = (ctx, L, c) => {
+  const { sx, p } = c;
+  ctx.save();
+  ctx.strokeStyle = L.color;
+  ctx.fillStyle = L.color;
+  ctx.font = `10px ${MONO}`;
+  ctx.textBaseline = 'top';
+  L.x.forEach((t, i) => {
+    const px = Math.round(sx.px(t)) + 0.5;
+    if (px < p.x || px > p.x + p.w) return;
+    ctx.beginPath();
+    if (L.names && L.names[i]) {
+      ctx.setLineDash([5, 3]);
+      ctx.moveTo(px, p.y); ctx.lineTo(px, p.y + p.h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const right = px > p.x + p.w * 0.6;
+      ctx.textAlign = right ? 'right' : 'left';
+      ctx.fillText(L.names[i], px + (right ? -5 : 5), p.y + 20);
+    } else {
+      ctx.moveTo(px, p.y + p.h); ctx.lineTo(px, p.y + p.h - 7);
+      ctx.stroke();
+    }
+  });
+  ctx.restore();
+};
+
+function buildRuntime(root, d) {
+  const status = el('span', { class: 'vq-status' }, el('i', { class: 'vq-dot ' + (d.run.killed ? 'bad' : 'ok') }), d.run.killed ? 'kill switch armed' : 'kill switch idle');
+  root.append(...[header(d, status), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(renderKpis(d.metrics));
+  const grid = el('div', { class: 'vq-grid' });
+  root.append(grid);
+  const add = (p) => { grid.append(p.root); return p; };
+  const sync = new Sync();
+  const timePanel = (title, span, height, layers, opts, hint, actions) => {
+    const p = panel(title, span, height, { hint, actions });
+    const chart = new TimeChart(p.host, Object.assign({ sync }, opts));
+    chart.setLayers(layers);
+    grid.append(p.root);
+    return { p, chart };
+  };
+  const inst = d.instruments.map(shortName);
+  const O = d.orders, F = d.fills, EQ = d.equity;
+  const kills = d.events.filter((e) => e.kind === 'kill');
+  const rejects = d.events.filter((e) => e.kind === 'reject');
+
+  // ---- equity with kill switch and rejections
+  const eqLayers = [
+    { type: 'area', x: EQ.t, y: EQ.value, color: C.cyan, label: 'equity', base: EQ.value[0], width: 1.6 },
+    { type: 'hline', y: EQ.value[0], color: C.faint },
+  ];
+  if (rejects.length) eqLayers.push({ type: 'vmarks', x: rejects.map((e) => e.t), color: 'rgba(255,77,94,0.6)', noscale: true, noTip: true });
+  if (kills.length) eqLayers.push({ type: 'vmarks', x: kills.map((e) => e.t), names: kills.map(() => 'KILL SWITCH'), color: C.down, noscale: true, noTip: true });
+  const eqHint = [d.run.currency, kills.length ? 'dashed = kill switch' : null, rejects.length ? 'ticks = rejected orders' : null].filter(Boolean).join(' \u00b7 ');
+  timePanel('Equity', 's8', 'h-md', eqLayers, { yFmt: (v) => fmtNum(v) }, eqHint);
+
+  // ---- final order states
+  const sp = add(panel('Orders by final state', 's4', 'h-md', { hint: `${O.id.length} orders` }));
+  const present = d.order_states.states.map((s, i) => [s, d.order_states.counts[i]]).filter(([, n]) => n > 0);
+  new BarChart(sp.host, { xLabels: present.map(([s]) => optTitle(s)), yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Orders' })
+    .set(present.map(([s, n], i) => ({ x0: i + 0.12, x1: i + 0.88, y: n, color: orderColor(s), label: optTitle(s) })));
+
+  // ---- order events over time, stacked by state
+  const OE = d.order_events;
+  if (OE.t.length) {
+    const t0 = Math.min(...OE.t), t1 = Math.max(...OE.t);
+    const buckets = 48, width = (t1 - t0) / buckets || 1;
+    // one empty bucket on each side keeps the outer bars inside the plot
+    const x = Array.from({ length: buckets + 2 }, (_, k) => t0 + (k - 0.5) * width);
+    const states = d.order_states.states.filter((s) => OE.state.includes(s));
+    const counts = Object.fromEntries(states.map((s) => [s, new Array(buckets + 2).fill(0)]));
+    OE.t.forEach((t, i) => { counts[OE.state[i]][Math.min(buckets - 1, Math.floor((t - t0) / width)) + 1]++; });
+    timePanel('Order events by state', 's6', 'h-sm', [
+      { type: 'stack', bars: true, x, series: states.map((s) => ({ label: optTitle(s), color: orderColor(s), y: counts[s] })), fmt: (v) => fmtNum(v, 0) },
+    ], { yFmt: (v) => fmtNum(v, 0), yPad: 0.13 }, `${buckets} time buckets \u00b7 each state transition counted once`);
+  }
+
+  // ---- fills on price
+  const priced = new Map(d.prices.series.map((s) => [s.instrument, s]));
+  const traded = d.instruments.map((_, i) => i).filter((i) => priced.has(i) || F.instrument.includes(i));
+  if (traded.length) {
+    const counts = traded.map((i) => F.instrument.filter((j) => j === i).length);
+    let pick = traded[counts.indexOf(Math.max(...counts))];
+    const layersFor = (i) => {
+      const sel = F.t.map((_, k) => k).filter((k) => F.instrument[k] === i);
+      const s = priced.get(i);
+      return [
+        ...(s ? [{ type: 'line', x: s.t, y: s.price, color: '#9aa7b5', label: d.prices.source === 'supplied' ? 'price' : 'fill price', width: 1.3 }] : []),
+        { type: 'markers', x: sel.map((k) => F.t[k]), y: sel.map((k) => F.price[k]), side: sel.map((k) => F.side[k]) },
+      ];
+    };
+    const picker = selectEl('instrument', traded.map((i) => [String(i), inst[i]]), String(pick), (v) => { pick = Number(v); fillChart.chart.setLayers(layersFor(pick)); });
+    const fillChart = timePanel('Fills on price', 's6', 'h-sm', layersFor(pick), { yFmt: (v) => fmtNum(v) }, '\u25b2 buy \u00b7 \u25bc sell', [picker]);
+  }
+
+  // ---- positions over time (rebuilt from fills)
+  if (d.positions.series.length) {
+    const tEnd = EQ.t.length ? EQ.t[EQ.t.length - 1] : d.positions.t[d.positions.t.length - 1];
+    const x = [...d.positions.t, tEnd];
+    timePanel('Positions', 's6', 'h-sm', [
+      { type: 'hline', y: 0 },
+      ...d.positions.series.map((s) => ({ type: 'step', x, y: [...s.quantity, s.quantity[s.quantity.length - 1]], color: PALETTE[s.instrument % PALETTE.length], label: inst[s.instrument], width: 1.5 })),
+    ], { yFmt: (v) => fmtNum(v), yPad: 0.13 }, 'signed quantity, rebuilt from fills');
+  }
+
+  // ---- latency (only when the venue acknowledged orders after submission)
+  const hasLatency = !!(d.latency && d.latency.ack_ms.length);
+  if (hasLatency) {
+    const ack = d.latency.ack_ms.slice().sort((a, b) => a - b);
+    const fill = d.latency.fill_ms.slice().sort((a, b) => a - b);
+    const ms = (v) => (v < 1e3 ? `${fmtNum(v)} ms` : v < 6e4 ? `${(v / 1e3).toFixed(v < 1e4 ? 2 : 1)} s` : v < 3.6e6 ? `${(v / 6e4).toFixed(1)} min` : v < 8.64e7 ? `${(v / 3.6e6).toFixed(1)} h` : `${(v / 8.64e7).toFixed(1)} d`);
+    const lp = add(panel('Acknowledgement latency', 's6', 'h-sm', { hint: `median ${ms(quantile(ack, 0.5))} \u00b7 p95 ${ms(quantile(ack, 0.95))}${fill.length ? ` \u00b7 median time to first fill ${ms(quantile(fill, 0.5))}` : ''}` }));
+    const flat = ack[ack.length - 1] - ack[0] < 1e-9; // every order waited the same: one bar, not 24 empty bins
+    new BarChart(lp.host, flat ? { xLabels: [ms(ack[0])], yFmt: (v) => fmtNum(v, 0), valueLabel: 'Orders' } : { xFmt: ms, yFmt: (v) => fmtNum(v, 0), valueLabel: 'Orders' })
+      .set(flat ? [{ x0: 0.2, x1: 0.8, y: ack.length, color: C.cyan, label: ms(ack[0]) }] : binBars(ack, 24, () => C.cyan, (a, b) => `${ms(a)} \u2026 ${ms(b)}`));
+  }
+
+  // ---- risk events
+  const ep = add(panel('Risk and operational events', hasLatency ? 's12' : 's6', 'h-sm', { hint: `${kills.length} kill switch \u00b7 ${rejects.length} rejected orders \u00b7 ${d.events.length - kills.length - rejects.length} other` }));
+  new DataTable(ep.host, [
+    { k: 't', l: 'Time (UTC)', f: (v) => fmtDateTime(v) },
+    { k: 'kind', l: 'Kind', f: (v) => v, cls: (r) => (r.kind === 'kill' ? 'neg' : 'warn') },
+    { k: 'message', l: 'Message', f: (v) => v, cls: () => 'wide' },
+  ], d.events, { sortKey: 't' });
+
+  // ---- orders
+  const op = add(panel('Orders', 's12', 'h-lg', { hint: 'click a column to sort' }));
+  const rows = O.id.map((id, i) => ({
+    id, instrument: inst[O.instrument[i]], side: O.side[i], type: O.type[i], quantity: O.quantity[i], price: O.price[i],
+    t: O.t_submit[i], state: O.state[i], filled: O.filled[i], reason: O.reason[i],
+  }));
+  new DataTable(op.host, [
+    { k: 't', l: 'Submitted (UTC)', f: (v) => fmtDateTime(v) }, { k: 'id', l: 'Order', f: (v) => v },
+    { k: 'instrument', l: 'Instrument', f: (v) => v }, { k: 'side', l: 'Side', f: (v) => v.toUpperCase(), cls: (r) => r.side },
+    { k: 'type', l: 'Type', f: (v) => v }, { k: 'quantity', l: 'Quantity', f: (v) => fmtNum(v) },
+    { k: 'price', l: 'Limit', f: (v) => (isNum(v) ? fmtNum(v) : '\u2014') }, { k: 'filled', l: 'Filled', f: (v) => fmtNum(v) },
+    { k: 'state', l: 'State', f: (v) => optTitle(v), cls: (r) => (r.state === 'rejected' ? 'neg' : r.state === 'filled' ? 'pos' : '') },
+    { k: 'reason', l: 'Reason', f: (v) => v, cls: () => 'wide' },
+  ], rows, { sortKey: 't' });
+  root.append(el('p', { class: 'vq-note', text: 'Positions are rebuilt from fills starting flat; quantities and prices are shown as floating-point numbers for plotting, the runtime itself accounts in exact decimals.' }));
+}
+
+// ======================================================================================
+// markets dashboard (kind = "markets"): calendar, sessions, tick ladder, price band
+// ======================================================================================
+const PHASE_COLORS = { pre_open: '#5aa9ff', opening_auction: C.violet, continuous: '#1f9d62', break: '#2a3544', closing_auction: C.accent, post_close: C.cyan, closed: '#1c2430' };
+const PHASE_NAMES = { pre_open: 'Pre-open', opening_auction: 'Opening auction', continuous: 'Continuous', break: 'Break', closing_auction: 'Closing auction', post_close: 'Post-close', closed: 'Closed' };
+const PHASE_SHORT = { pre_open: 'Pre', opening_auction: 'Open', continuous: 'Cont.', break: 'Break', closing_auction: 'Close', post_close: 'Post', closed: '' };
+const CAL_COLORS = { holiday: C.down, early: C.accent, special: C.violet };
+const CAL_NAMES = { holiday: 'Closed', early: 'Early close', special: 'Special schedule' };
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const hm = (m) => { const t = Math.round(m); return `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}`; };
+
+function monthBlock(year, m, byDate, weekmask) {
+  const n = new Date(Date.UTC(year, m + 1, 0)).getUTCDate();
+  const lead = (new Date(Date.UTC(year, m, 1)).getUTCDay() + 6) % 7;
+  const cells = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((c) => el('div', { class: 'wd', text: c }));
+  for (let i = 0; i < lead; i++) cells.push(el('div', { class: 'pad' }));
+  let trading = 0;
+  for (let day = 1; day <= n; day++) {
+    const iso = `${year}-${pad2(m + 1)}-${pad2(day)}`;
+    const ex = byDate.get(iso);
+    let cls = '', title = '';
+    if (!weekmask.includes((lead + day - 1) % 7)) cls = 'off';
+    else {
+      if (ex) { cls = ex.kind; title = `${iso} \u00b7 ${CAL_NAMES[ex.kind]}${ex.label ? ': ' + ex.label : ''}`; }
+      if (!ex || ex.kind !== 'holiday') trading++;
+    }
+    cells.push(el('div', { class: cls, title: title || iso, text: String(day) }));
+  }
+  return el('div', { class: 'vq-month' }, el('h4', null, MONTHS[m], el('span', { text: `${trading} trading days` })), el('div', { class: 'g' }, ...cells));
+}
+
+function laneList(d) {
+  const regular = d.sessions.regular.length ? d.sessions.regular : [{ phase: 'continuous', start: 0, end: 1440 }];
+  const lanes = [{ label: d.sessions.regular.length ? 'Regular' : 'Always open', sessions: regular, dates: null }];
+  for (const s of d.sessions.special) lanes.push({ label: s.label === 'early close' ? 'Early close' : 'Special', sessions: s.sessions, dates: s.dates });
+  return lanes;
+}
+
+function renderSessions(host, d) {
+  const lanes = laneList(d);
+  const wrap = el('div');
+  const notes = el('div', { class: 'vq-pad', style: 'padding-top:0' });
+  for (const lane of lanes) {
+    const times = lane.sessions.map((s) => `${PHASE_NAMES[s.phase]} ${hm(s.start)}\u2013${hm(s.end)}`).join(' \u00b7 ');
+    const dates = lane.dates ? ` (${lane.dates.length} day${lane.dates.length === 1 ? '' : 's'}: ${lane.dates.slice(0, 3).join(', ')}${lane.dates.length > 3 ? ', \u2026' : ''})` : '';
+    notes.append(el('p', { class: 'vq-note', style: 'margin:4px 0 0', text: `${lane.label}${dates}: ${times}` }));
+  }
+  host.append(wrap, notes);
+  const all = lanes.flatMap((l) => l.sessions);
+  const lo = Math.max(0, Math.floor((Math.min(...all.map((s) => s.start)) - 20) / 60) * 60);
+  const hi = Math.min(1440, Math.ceil((Math.max(...all.map((s) => s.end)) + 20) / 60) * 60);
+  const draw = () => {
+    const W = host.clientWidth;
+    if (!W) return;
+    const padL = 78, padR = 14, top = 12, laneH = 26, pitch = 56;
+    const H = top + lanes.length * pitch + 4;
+    const x = (m) => padL + ((m - lo) / (hi - lo)) * (W - padL - padR);
+    const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Session phases through the trading day' });
+    const step = hi - lo > 600 ? 120 : 60;
+    for (let m = Math.ceil(lo / step) * step; m <= hi; m += step) {
+      root.append(svg('line', { x1: x(m), x2: x(m), y1: top - 4, y2: H - 18, stroke: C.grid }));
+      root.append(svg('text', { x: x(m), y: H - 4, fill: C.axis, 'font-size': 10, 'font-family': MONO, 'text-anchor': 'middle' }, hm(m)));
+    }
+    lanes.forEach((lane, i) => {
+      const y = top + 14 + i * pitch;
+      root.append(svg('text', { x: padL - 8, y: y + laneH / 2 + 3, fill: C.text, 'font-size': 10, 'font-family': MONO, 'text-anchor': 'end' }, lane.label));
+      for (const s of lane.sessions) {
+        const x0 = x(s.start), x1 = x(s.end), w = x1 - x0;
+        const label = PHASE_NAMES[s.phase];
+        root.append(svg('rect', { x: x0, y, width: Math.max(1, w - 1), height: laneH, fill: PHASE_COLORS[s.phase], 'fill-opacity': s.phase === 'break' ? 1 : 0.92 }, svg('title', null, `${label} ${hm(s.start)}\u2013${hm(s.end)}`)));
+        if (w >= label.length * 6.4 + 10) root.append(svg('text', { x: (x0 + x1) / 2, y: y + laneH / 2 + 3.5, fill: s.phase === 'break' ? C.axis : '#07090c', 'font-size': 10, 'font-family': MONO, 'font-weight': 700, 'text-anchor': 'middle' }, label));
+        else if (PHASE_SHORT[s.phase]) root.append(svg('text', { x: (x0 + x1) / 2, y: y - 4, fill: PHASE_COLORS[s.phase], 'font-size': 10, 'font-family': MONO, 'font-weight': 700, 'text-anchor': 'middle' }, PHASE_SHORT[s.phase]));
+      }
+    });
+    wrap.replaceChildren(root);
+  };
+  new ResizeObserver(draw).observe(host);
+  draw();
+}
+
+function renderTicks(host, d) {
+  const P = d.prices, steps = P.steps, ref = Number(P.reference);
+  const at = steps.reduce((best, s, i) => (ref >= Number(s.from) ? i : best), 0);
+  host.classList.add('vq-pad');
+  host.append(el('div', { class: 'vq-ticks' }, ...steps.map((s, i) => el('div', { class: i === at ? 'on' : '' },
+    el('b', { text: `tick ${fmtDec(s.tick)}` }),
+    el('span', { text: `${fmtDec(s.from)} \u2264 price${i + 1 < steps.length ? ' < ' + fmtDec(steps[i + 1].from) : ''}` })))));
+  host.append(el('p', { class: 'vq-note', text: `Reference ${fmtDec(P.reference)} ${P.currency} trades on a ${fmtDec(steps[at].tick)} tick; buy limits round down and sell limits round up to the grid.` }));
+}
+
+function renderBand(host, d) {
+  const P = d.prices, B = P.band, ref = Number(P.reference);
+  host.classList.add('vq-pad');
+  const left = el('div');
+  const table = el('table', { class: 'vq', style: 'width:auto;min-width:190px' },
+    el('thead', null, el('tr', null, el('th', { text: 'Price' }), el('th', { text: 'Tick' }), el('th', { text: '' }))),
+    el('tbody', null, ...P.ladder.map((r) => el('tr', { style: r.kind === 'reference' ? 'background:#171f2b' : '' },
+      el('td', { class: r.kind === 'reference' ? 'pos' : '', text: fmtDec(r.price) }), el('td', { text: fmtDec(r.tick) }),
+      el('td', { class: r.outside_band ? 'warn' : '', style: 'text-align:left', text: r.kind === 'reference' ? 'reference' : r.outside_band ? 'outside band' : '' })))));
+  if (B) {
+    const floor = Number(B.floor), ceil = Number(B.ceiling);
+    const W = 330, H = 236, top = 16, bot = 16, bx = 128, bw = 22;
+    const y = (v) => top + ((ceil - v) / (ceil - floor)) * (H - top - bot);
+    const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Daily price band around the reference price' });
+    const text = (tx, ty, fill, s, anchor = 'start', weight = 400) => svg('text', { x: tx, y: ty, fill, 'font-size': 10.5, 'font-family': MONO, 'font-weight': weight, 'text-anchor': anchor }, s);
+    root.append(svg('rect', { x: bx, y: y(ceil), width: bw, height: y(ref) - y(ceil), fill: C.up, 'fill-opacity': 0.28 }));
+    root.append(svg('rect', { x: bx, y: y(ref), width: bw, height: y(floor) - y(ref), fill: C.down, 'fill-opacity': 0.28 }));
+    const pct = B.pct == null ? '' : ` ${fmtPct(B.pct, 0)}`;
+    for (const [v, col, label, sub] of [[ceil, C.up, 'ceiling', `+${pct.trim()}`], [ref, C.white, 'reference', ''], [floor, C.down, 'floor', `\u2212${pct.trim()}`]]) {
+      root.append(svg('line', { x1: bx - 8, x2: bx + bw + 8, y1: y(v), y2: y(v), stroke: col, 'stroke-width': 1.5 }));
+      root.append(text(bx - 14, y(v) + 4, col, `${label}${sub ? ' ' + sub : ''}`, 'end', 700));
+      root.append(text(bx + bw + 14, y(v) + 4, C.text, fmtDec(v)));
+    }
+    for (const b of B.tick_boundaries) {
+      const yy = y(Number(b));
+      root.append(svg('line', { x1: bx - 8, x2: bx + bw + 8, y1: yy, y2: yy, stroke: C.accent, 'stroke-dasharray': '3 2' }));
+      root.append(text(bx + bw + 14, yy + 4, C.accent, `tick changes at ${fmtDec(b)}`));
+    }
+    left.append(root, el('p', { class: 'vq-note', style: 'margin-top:0', text: `${B.ticks_to_ceiling} ticks up to the ceiling, ${B.ticks_to_floor} down to the floor.` }));
+  } else left.append(el('p', { class: 'vq-note', text: 'This venue has no daily price limit.' }));
+  host.append(el('div', { style: 'display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap' }, left, table));
+}
+
+function buildMarkets(root, d) {
+  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(renderKpis(d.metrics));
+  const grid = el('div', { class: 'vq-grid' });
+  root.append(grid);
+  const cal = d.calendar;
+  const byDate = new Map(cal.exceptions.map((e) => [e.date, e]));
+
+  const cp = panel(`Trading calendar ${cal.year}`, 's7', '', { hint: `source: ${cal.source}` });
+  cp.header.append(legendRow([[C.down, 'closed'], [C.accent, 'early close'], [C.violet, 'special'], [C.faint, 'weekend']]));
+  cp.host.append(el('div', { class: 'vq-cal' }, ...Array.from({ length: 12 }, (_, m) => monthBlock(cal.year, m, byDate, cal.weekmask))));
+  grid.append(cp.root);
+
+  const stack = el('div', { class: 'vq-stack' });
+  grid.append(stack);
+  const sp = panel('Session phases', '', '', { hint: d.market.timezone });
+  renderSessions(sp.host, d);
+  const tp = panel('Tick ladder', '', '', { hint: `price \u2192 minimum increment \u00b7 lot ${fmtNum(Number(d.metrics.find((m) => m.key === 'lot_size').value))}` });
+  renderTicks(tp.host, d);
+  const bp = panel('Daily price band', '', '', { hint: `reference ${fmtDec(d.prices.reference)} ${d.prices.currency}` });
+  renderBand(bp.host, d);
+  stack.append(sp.root, tp.root, bp.root);
+
+  const closures = cal.exceptions.map((e) => ({ ...e, weekday: WEEKDAYS[new Date(e.date + 'T00:00:00Z').getUTCDay()], what: CAL_NAMES[e.kind] }));
+  const lp = panel('Closures and shortened days', 's6', 'h-md', { hint: `${closures.length} in ${cal.year}` });
+  grid.append(lp.root);
+  new DataTable(lp.host, [
+    { k: 'date', l: 'Date', f: (v) => v }, { k: 'weekday', l: 'Day', f: (v) => v },
+    { k: 'what', l: 'Status', f: (v) => v, cls: (r) => (r.kind === 'holiday' ? 'neg' : 'warn') },
+    { k: 'label', l: 'Reason', f: (v) => v || '\u2014', cls: () => 'wide' },
+  ], closures, { sortKey: 'date' });
+
+  const rp = panel('Venue rules', 's6', 'h-md', { hint: d.market.id });
+  grid.append(rp.root);
+  rp.host.classList.add('vq-pad');
+  const yes = (v) => (v ? 'yes' : 'no');
+  const facts = [
+    ['Short selling', yes(d.market.allow_short)], ['Sell before settlement', yes(d.market.sell_unsettled)],
+    ['Odd lots', yes(d.market.odd_lot_allowed)], ['Order types', d.market.order_types.join(', ') || 'limit and market'],
+  ];
+  rp.host.append(el('table', { class: 'vq', style: 'margin-bottom:6px' }, el('tbody', null, ...facts.map(([k, v]) => el('tr', null, el('td', { text: k }), el('td', { text: v }))))));
+  for (const note of d.market.notes) rp.host.append(el('p', { class: 'vq-note', style: 'margin:4px 0 0', text: note }));
+}
+
 function mount(root, d) {
   patchListeners();
   const scope = new Scope(root);
@@ -3375,6 +3911,9 @@ function mount(root, d) {
       else if (d.kind === 'dataset') buildDataset(app, d);
       else if (d.kind === 'regime') buildRegime(app, d);
       else if (d.kind === 'rl') buildRl(app, d);
+      else if (d.kind === 'portfolio') buildPortfolio(app, d);
+      else if (d.kind === 'runtime') buildRuntime(app, d);
+      else if (d.kind === 'markets') buildMarkets(app, d);
       else if (d.kind === 'live') buildLive(app, d);
       else throw new Error('unknown payload kind: ' + d.kind);
     });

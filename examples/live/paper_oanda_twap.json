@@ -1,0 +1,24 @@
+{
+  "description": "Work a parent order with TWAP against OANDA's practice account (needs OANDA_PRACTICE_TOKEN and OANDA_PRACTICE_ACCOUNT_ID in the environment; orders go to the practice environment only; not run against the real service).",
+  "mode": "paper",
+  "market": "fx.spot",
+  "account": {"currency": "USD", "initial_cash": "100000", "sync_from_broker": true},
+  "feeds": [
+    {"provider": "oanda", "symbols": ["EUR_USD"], "channels": ["quotes"]}
+  ],
+  "venue": {"type": "broker", "provider": "oanda-practice"},
+  "strategies": [
+    {
+      "name": "twap_executor",
+      "params": {
+        "instrument": "OANDA:EUR_USD",
+        "side": "buy",
+        "quantity": "10000",
+        "duration_s": 600,
+        "slices": 10
+      }
+    }
+  ],
+  "risk": {"max_order_notional": "20000", "max_position": "10000"},
+  "run": {"duration_s": 900}
+}

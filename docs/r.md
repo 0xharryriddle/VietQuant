@@ -27,6 +27,10 @@ To use an existing Python ≥ 3.11 that already has `vietquant`, set `Sys.setenv
 | Trades and filter validation | `vq_trade_analysis(bt, risk, indicators)`, `vq_binned(table, x, y, bins)`, `vq_random_filter_benchmark(returns, mask, n, preserve)` |
 | Regime study | `vq_regime_study(config, base_dir)` → `$summary`, `$tables`, `$payload`; works with `vq_dashboard()` ([guide](regimes.md)) |
 | Reinforcement learning | `vq_rl_envs()`, `vq_rl_compare(env_id, config, policies, episodes, seed)`, `vq_rl_experiment(config, base_dir)` → `$summary`, `$tables`, `$payload`, `$agent`; `plot`, `autoplot` and `vq_dashboard()` ([guide](rl.md)) |
+| Venue rules | `vq_markets()`, `vq_market(id)`, `vq_price_limits(id, reference)`, `vq_trading_days(id, start, end)` ([guide](markets.md)) |
+| Portfolio construction and risk | `vq_covariance(returns, method, ...)`, `vq_optimize(returns, method, mu, covariance, cov_options, constraints, ...)`, `vq_risk_contributions(returns, weights, covariance, cov_options)` ([guide](portfolio.md)) |
+| Event runtime | `vq_node_run(config, base_dir)` → `$summary`, `$fills`, `$equity` (always a backtest; [guide](deployment.md)) |
+| Experiment registry | `vq_experiments(path, kind, status, name, tag, metrics, limit)`, `vq_experiment(id, path)` ([guide](experiments.md)) |
 | Catalogs | `vq_strategies()`, `vq_plugins()` |
 
 Bars data frames use the columns `symbol`, `ts` (POSIXct UTC), `open`, `high`, `low`, `close` and `volume`.
@@ -48,6 +52,175 @@ bt <- vq_backtest(list(
 summary(bt)
 ggplot2::autoplot(bt, "drawdown")
 ```
+
+## Venue rules
+
+`vq_markets()` lists the venue profiles of [markets](markets.md) as a data frame. Decimal quantities arrive as doubles; `vq_market(id)` keeps them as exact strings.
+
+```r
+vq_markets()[, c("id", "lot_size", "band_pct", "settlement_days", "commission_bps")]
+```
+
+```text
+# A tibble: 9 × 5
+  id           lot_size band_pct settlement_days commission_bps
+  <chr>           <dbl>    <dbl>           <dbl>          <dbl>
+1 crypto.perp   0.001      NA                  0           5   
+2 crypto.spot   0.00001    NA                  0          10   
+3 futures.cme   1          NA                  0           0   
+4 fx.spot       1          NA                  2           0   
+5 us.equity     1          NA                  1           0   
+6 vn.hnx      100           0.1                2          15   
+7 vn.hose     100           0.07               2          15   
+8 vn.upcom    100           0.15               2          15   
+9 vn.vn30f      1           0.07               1           0.85
+```
+
+The price limits are rounded inward to the tick grid, and the calendar knows the exchange holidays (the Tet closure of 2025-01-27 to 2025-01-31 is missing below). A market without a daily band, such as `crypto.spot`, raises `vq_error`.
+
+```r
+vq_market("vn.hose")$ticks[[3]]            # lower bound and tick of the top step
+vq_price_limits("vn.hose", 25350)
+vq_trading_days("vn.hose", "2025-01-24", "2025-02-05")
+```
+
+```text
+[1] "50000" "100"  
+  floor ceiling 
+  23600   27100 
+[1] "2025-01-24" "2025-02-03" "2025-02-04" "2025-02-05"
+```
+
+## Portfolios
+
+`returns` is a data frame with one numeric column per asset and one row per period (a `ts` column is ignored), or a numeric matrix. Returns are not computed from prices here, and missing values are an error. The example uses synthetic returns.
+
+```r
+set.seed(7)
+n <- 500
+market <- rnorm(n, 0, 0.008)
+rets <- data.frame(
+  EQ1 = market + rnorm(n, 0, 0.006),
+  EQ2 = 0.8 * market + rnorm(n, 0, 0.010),
+  EQ3 = rnorm(n, 0, 0.012),
+  EQ4 = -0.2 * market + rnorm(n, 0, 0.005)
+)
+round(vq_covariance(rets, "ledoit_wolf") * 1e4, 3)
+```
+
+```text
+       EQ1    EQ2    EQ3    EQ4
+EQ1  0.990  0.632  0.018 -0.123
+EQ2  0.632  1.585 -0.010 -0.056
+EQ3  0.018 -0.010  1.515 -0.052
+EQ4 -0.123 -0.056 -0.052  0.270
+```
+
+`vq_optimize()` estimates the covariance (`covariance = "sample"` by default, see `cov_options`), then runs the optimiser. The weights data frame carries the solver diagnostics in `attr(w, "allocation")`. `vq_risk_contributions()` splits the volatility by asset:
+
+```r
+w <- vq_optimize(rets, "risk_parity")
+w
+vq_risk_contributions(rets, w$weight)
+```
+
+```text
+# A tibble: 4 × 2
+  asset weight
+  <chr>  <dbl>
+1 EQ1    0.195
+2 EQ2    0.138
+3 EQ3    0.178
+4 EQ4    0.489
+# A tibble: 4 × 5
+  asset weight marginal component contribution
+  <chr>  <dbl>    <dbl>     <dbl>        <dbl>
+1 EQ1    0.195  0.00536   0.00105        0.250
+2 EQ2    0.138  0.00756   0.00105        0.250
+3 EQ3    0.178  0.00587   0.00105        0.250
+4 EQ4    0.489  0.00214   0.00105        0.250
+```
+
+`"mean_variance"` and `"max_sharpe"` need expected returns (`mu`, one value per asset, named or in column order); no historical mean is substituted. Constraints are a named list (`long_only`, `lower`, `upper`, `budget`, `cash`, `max_gross`, `current`, `turnover_penalty`); other arguments go to the optimiser (`risk_aversion`, `target_return`, `risk_free`, `budgets`, `linkage`).
+
+```r
+vq_optimize(rets, "max_sharpe",
+            mu = c(EQ1 = 0.0004, EQ2 = 0.0007, EQ3 = 0.0003, EQ4 = 0.0002),
+            constraints = list(upper = 0.4))
+```
+
+```text
+# A tibble: 4 × 2
+  asset weight
+  <chr>  <dbl>
+1 EQ1    0.186
+2 EQ2    0.246
+3 EQ3    0.168
+4 EQ4    0.4  
+```
+
+## Event runtime
+
+`vq_node_run(config)` runs a node config (the JSON of `vietquant live run`, see [deployment](deployment.md)) as a deterministic backtest through the event runtime. The mode is always `backtest`: paper and live sessions are not started from R, and a config that sets the live acknowledgement flag is rejected. `strategies` is an array, so one strategy is `list(list(...))`. Write decimals as strings. A backtest is a simulation, not evidence of tradable performance.
+
+```r
+node <- vq_node_run(list(
+  mode = "backtest",
+  account = list(currency = "USD", initial_cash = "100000"),
+  replay = list(synthetic = list(symbols = c("AAA", "BBB", "CCC"), periods = 250, seed = 7,
+                                 start = "2025-01-01T00:00:00+00:00", interval = "1d",
+                                 venue = "SIM")),
+  venue = list(type = "sim", commission_bps = "10", sell_tax_bps = "10", slippage_bps = "2"),
+  strategies = list(list(name = "bar:sma_crossover",
+                         params = list(fast = 10, slow = 40, gross = 0.9))),
+  risk = list(max_order_notional = "200000", max_gross_exposure = "500000")
+))
+node
+head(node$fills, 3)
+tail(node$equity, 3)
+```
+
+```text
+<vq_node_run> backtest: 750 events, 20 orders, 19 fills
+equity 136328.94885  cash 5080.36885  fees 912.89115
+# A tibble: 3 × 8
+  ts                  client_order_id instrument side  price quantity   fee
+  <dttm>              <chr>           <chr>      <chr> <dbl>    <dbl> <dbl>
+1 2025-02-10 00:00:00 VQ-00000001     SIM:AAA    buy    79.2      378  29.9
+2 2025-02-10 00:00:00 VQ-00000002     SIM:BBB    buy   114.       265  30.2
+3 2025-02-10 00:00:00 VQ-00000003     SIM:CCC    buy   107.       275  29.5
+# ℹ 1 more variable: liquidity <chr>
+# A tibble: 3 × 2
+  ts                   equity
+  <dttm>                <dbl>
+1 2025-09-05 00:00:00 137381.
+2 2025-09-06 00:00:00 136008.
+3 2025-09-07 00:00:00 136329.
+```
+
+`node$summary` is the run summary as a list. Money values in it (`cash`, `equity`, `fees`, `positions`) are strings and stay exact; the `fills` and `equity` data frames hold doubles.
+
+## Experiment registry
+
+`vq_experiments(path)` lists the runs of a [registry](experiments.md) as a data frame, newest first, with one `metric.<name>` column per logged metric. `vq_experiment(id, path)` returns one run (full id or unique prefix) with its config, params, metrics and artifacts. Both only read. Without `path` they use `$VIETQUANT_EXPERIMENTS` or `~/.vietquant/experiments.db`; set the variable before the first call into the package, because Python reads it once at start-up. Runs are written from Python (`log_backtest`, `track`) or `vietquant exp`:
+
+```r
+runs <- vq_experiments(tmp)       # tmp: a registry holding two logged backtests
+as.data.frame(runs[, c("id", "name", "kind", "status", "tags", "metric.sharpe")])
+vq_experiments(tmp, metrics = "sharpe>-0.3")$name
+run <- vq_experiment(runs$id[1], tmp)
+run$config$strategy$params$fast
+```
+
+```text
+            id        name     kind status tags metric.sharpe
+1 9bf65489831b sma fast=10 backtest     ok demo    -0.5306846
+2 605acd1c9bcd  sma fast=5 backtest     ok demo    -0.1568922
+[1] "sma fast=5"
+[1] 10
+```
+
+Filters are `kind`, `status`, `name` (substring), `tag`, `metrics` (expressions such as `"sharpe>1"`) and `limit`. An explicit `path` that does not exist is an error, and the registry is never created by a read.
 
 ## Errors
 

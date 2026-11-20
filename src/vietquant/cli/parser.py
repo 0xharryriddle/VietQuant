@@ -6,11 +6,17 @@ import argparse
 from importlib.metadata import version
 from pathlib import Path
 
+from vietquant.cli.bench import add_bench_parser
+from vietquant.cli.catalog import add_catalog_parsers
 from vietquant.cli.data import add_data_parser
+from vietquant.cli.exp import add_exp_parser
 from vietquant.cli.kit import add_kit_parsers
 from vietquant.cli.lab import add_lab_parser
+from vietquant.cli.lake import add_lake_parser
+from vietquant.cli.live import add_feed_parser, add_live_parser
 from vietquant.cli.regime import add_regime_parser
 from vietquant.cli.rl import add_rl_parser
+from vietquant.cli.serve import add_serve_parser
 
 
 def _add_backtest_options(
@@ -316,4 +322,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_data_parser(commands)
     add_regime_parser(commands)
     add_rl_parser(commands)
+    add_lake_parser(commands)
+    add_exp_parser(commands)
+    add_bench_parser(commands)
+    add_serve_parser(commands)
+    add_live_parser(commands)
+    add_feed_parser(commands)
+    add_catalog_parsers(commands)
     return parser

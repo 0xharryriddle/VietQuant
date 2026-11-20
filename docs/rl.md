@@ -1,6 +1,6 @@
 # Reinforcement learning
 
-`vietquant.rl` provides trading environments for reinforcement learning: four tasks that cover the path from signal to execution, built on the same simulators as the rest of the kit. The environments, wrappers, reference agents and evaluation tools run on the standard library. Install the `rl` extra to use them through [Gymnasium](https://gymnasium.farama.org/) with NumPy arrays.
+`vietquant.rl` provides trading environments for reinforcement learning: five tasks that cover the path from signal to execution, built on the same simulators as the rest of the kit. The environments, wrappers, reference agents and evaluation tools run on the standard library. Install the `rl` extra to use them through [Gymnasium](https://gymnasium.farama.org/) with NumPy arrays, and the `drl` extra for deep agents from Stable-Baselines3.
 
 ```bash
 pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git"   # optional: Gymnasium adapters
@@ -16,6 +16,7 @@ For a walkthrough, see [tutorial 8](tutorials/08-reinforcement-learning.md) and 
 | `vietquant/Portfolio-v0` | Allocate across several assets and cash. | Per-asset features, current weights | Continuous weight vector | Bars, next-bar fills |
 | `vietquant/Execution-v0` | Buy or sell a parent order within a deadline. | Remaining quantity and time, spread, imbalance, order flow, drift | 9 discrete order choices | Limit order book |
 | `vietquant/MarketMaking-v0` | Quote both sides under an inventory limit. | Inventory, spread, imbalance, order flow, time | Discrete bid/ask offsets | Limit order book |
+| `vietquant/MultiAgentMarket-v0` | Make markets or trade as one participant among simulated agents. | Inventory, time, spread, imbalances, trade flow, mid return, volatility, own fills | 16 quote styles (maker) or short/flat/long (trader) | Agent-based market |
 
 ```python
 import vietquant.rl as rl
@@ -217,7 +218,56 @@ vec = vq_gym.make_vec("vietquant/MarketMaking-v0", num_envs=4)
 wrapped = vq_gym.to_gymnasium(my_env)      # adapt any vietquant.rl.Env
 ```
 
-All four environments pass `gymnasium.utils.env_checker.check_env`. Discrete environments put an int8 `action_mask` in `info`. Compatibility with specific deep-RL libraries has not been tested.
+All environments pass `gymnasium.utils.env_checker.check_env`. Discrete environments put an int8 `action_mask` in `info`.
+
+## Deep reinforcement learning
+
+The `drl` extra adds [Stable-Baselines3](https://stable-baselines3.readthedocs.io/) and sb3-contrib (PyTorch). `train_sb3` trains PPO, A2C, DQN, SAC, TD3 or MaskablePPO on any environment and returns an ordinary VietQuant agent, so the evaluation tools and the experiment runner treat it like the tabular ones.
+
+```python
+from vietquant.rl import book_policies, make
+from vietquant.rl.evaluate import compare_policies
+from vietquant.rl.sb3 import train_sb3
+
+env = make("vietquant/Execution-v0")
+agent = train_sb3(env, algo="maskable_ppo", total_timesteps=20_000, seed=3)   # 12 s on CPU
+policies = {
+    "twap": book_policies.twap(env),
+    "passive": book_policies.passive(env),
+    "sb3:maskable_ppo": agent.policy(),
+}
+compare_policies(env, policies, episodes=50, seed=2_000_000, baseline="twap")
+```
+
+| policy | mean_return | ci_low | ci_high | diff vs twap | p-value |
+|---|---|---|---|---|---|
+| twap | -0.020 | -0.992 | 0.973 | | |
+| passive | 0.549 | -0.477 | 1.568 | 0.570 | 0.320 |
+| sb3:maskable_ppo | 0.743 | 0.035 | 1.394 | 0.763 | 0.112 |
+
+With 20,000 timesteps the agent is not distinguishable from TWAP or the passive rule on 50 held-out episodes; read such tables by their intervals, not their means.
+
+- Algorithms: `ppo`, `a2c`, `dqn`, `sac`, `td3`, `maskable_ppo`; in experiment configs use the agent names `sb3:ppo` and so on.
+- MaskablePPO trains and acts with the environment's action mask. The other discrete algorithms do not see the mask during training, but `act` never returns a masked action.
+- Training runs on CPU with deterministic PyTorch algorithms; equal seeds give identical weights. Optional `VecNormalize` statistics are frozen for evaluation.
+- `agent.to_dict()` embeds the SB3 model and normalisation statistics, so `Agent.from_dict` and `agent.save(path)` / `load_sb3(path)` round-trip it. Replay buffers of off-policy algorithms are not saved.
+
+## Multi-agent market
+
+`vietquant.market.multiagent` simulates a population of heterogeneous traders on the price-time priority book: noise traders, fundamentalists, chartists, ladder market makers, adaptive Avellaneda–Stoikov makers and informed traders, around a latent fundamental value with jumps and a two-state volatility regime. Accounts are zero-sum and the book is never crossed.
+
+```python
+from vietquant.market.multiagent import simulate_agents
+
+result = simulate_agents(duration_s=1800, seed=1)
+facts = result.stylised_facts()    # 1-second returns
+facts["kurtosis"], facts["acf_returns"][0], facts["acf_abs"][0]
+# (94.54256021448694, -0.023025026863047093, 0.32037116365503243)
+```
+
+The default population produces fat tails, near-zero return autocorrelation and volatility clustering; over 12 seeds of 1800 s the median kurtosis was 63 and the lag-1 autocorrelation of absolute returns 0.31. These facts persist without the exogenous jumps (median kurtosis 13.7). The defaults are hand-tuned, not calibrated: the tail index is heavier than in real markets. `result.book_payload()` renders in the order-book dashboard.
+
+`vietquant/MultiAgentMarket-v0` places a learner in this market as a market maker (`role="market_maker"`) or a directional trader (`role="trader"`). Its orders join the same book, so the population trades against it and reacts to it. `vietquant.rl.multiagent.baseline_policies(env)` gives reference policies, and `ParallelMarketEnv` exposes a PettingZoo-style API for several learners without adding a dependency.
 
 ## Write your own environment
 
@@ -231,4 +281,4 @@ rl.make("myorg/MyTask-v0", {...})
 
 ## Limits
 
-The environments are simulations. Bar environments fill completely at the next open and have no financing, borrow or margin model. The order-book simulator is illustrative, not calibrated to any venue, and its order flow does not respond to the agent beyond consumed liquidity. A policy that scores well here is a research result about the simulator, not evidence of tradable performance. See [methodology](methodology.md).
+The environments are simulations. Bar environments fill completely at the next open and have no financing, borrow or margin model. The order-book simulator is illustrative, not calibrated to any venue, and its order flow does not respond to the agent beyond consumed liquidity; the agent-based market responds to the learner but has no latency, fees or self-trade prevention. A policy that scores well here is a research result about the simulator, not evidence of tradable performance. See [methodology](methodology.md).

@@ -22,6 +22,15 @@ case "${VIETQUANT_VERIFY_R:-0}" in
     fi;;
   *) printf '%s\n' 'VIETQUANT_VERIFY_R must be 0 or 1.' >&2; exit 1;;
 esac
+case "${VIETQUANT_VERIFY_EXTRAS:-0}" in
+  0) all_extra=();;
+  1) all_extra=(--extra all --extra drl);;
+  *) printf '%s\n' 'VIETQUANT_VERIFY_EXTRAS must be 0 or 1.' >&2; exit 1;;
+esac
+case "${VIETQUANT_VERIFY_NATIVE:-0}" in
+  0|1) ;;
+  *) printf '%s\n' 'VIETQUANT_VERIFY_NATIVE must be 0 or 1.' >&2; exit 1;;
+esac
 
 scratch_root="${RUNNER_TEMP:-${TMPDIR:-}}"
 if [[ -z "$scratch_root" || ! -d "$scratch_root" ]]; then
@@ -35,7 +44,8 @@ if [[ "$scratch_root" == "$project_root" || "$scratch_root" == "$project_root/"*
   exit 1
 fi
 
-uv sync --locked --group dev ${rl_extra[@]+"${rl_extra[@]}"} ${data_extra[@]+"${data_extra[@]}"}
+uv sync --locked --group dev ${rl_extra[@]+"${rl_extra[@]}"} ${data_extra[@]+"${data_extra[@]}"} \
+  ${all_extra[@]+"${all_extra[@]}"}
 uv run --locked --no-sync ruff check src tests tools examples
 uv run --locked --no-sync ruff format --check src tests tools examples
 uv run --locked --no-sync python tools/pytest_execution_guard.py
@@ -86,4 +96,20 @@ done
       bash "$project_root/tools/smoke/r_package.sh"
   fi
 )
+if [[ "${VIETQUANT_VERIFY_NATIVE:-0}" == "1" ]]; then
+  (
+    cd rust/vietquant-core
+    cargo test --quiet
+    cargo fmt --check
+    cargo clippy --quiet --all-targets --features python -- -D warnings
+  )
+  uv run --locked --no-sync maturin build --release --quiet -o "$scratch/native" \
+    --interpreter .venv/bin/python -m rust/vietquant-core/Cargo.toml
+  mkdir "$scratch/native/site"
+  native_wheels=("$scratch"/native/*.whl)
+  uv run --locked --no-sync python -m zipfile -e "${native_wheels[0]}" "$scratch/native/site"
+  PYTHONPATH="$scratch/native/site" VIETQUANT_REQUIRE_NATIVE=1 \
+    uv run --locked --no-sync python tools/pytest_execution_guard.py -q -p no:cacheprovider \
+    tests/test_native.py
+fi
 printf '%s\n' 'Local verification passed. Remote CI and release are separate gates.'

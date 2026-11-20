@@ -569,7 +569,7 @@ def test_catalog_serves_the_rl_demo_and_environment_list(server):
     envs = {e["id"]: e for e in catalog["rl"]["envs"]}
     assert set(envs) == {
         "vietquant/Trading-v0", "vietquant/Portfolio-v0", "vietquant/Execution-v0",
-        "vietquant/MarketMaking-v0",
+        "vietquant/MarketMaking-v0", "vietquant/MultiAgentMarket-v0",
     }  # fmt: skip
     assert envs["vietquant/Execution-v0"]["default_baselines"][0] == "twap"
     assert (

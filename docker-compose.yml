@@ -1,0 +1,26 @@
+# docker compose up --build
+# Needs VIETQUANT_SERVER_TOKENS in the environment or in an untracked .env file, for example
+#   VIETQUANT_SERVER_TOKENS=alice:trader:<sha256 of her token>,bob:<sha256 of his token>
+# Create a token and digest with:  vietquant serve --new-token
+# The API speaks plain HTTP: keep the published port on localhost or behind a TLS proxy.
+services:
+  vietquant:
+    build: .
+    image: vietquant:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8800:8800"
+    environment:
+      VIETQUANT_SERVER_TOKENS: ${VIETQUANT_SERVER_TOKENS:?set VIETQUANT_SERVER_TOKENS (name:role:sha256 entries)}
+    volumes:
+      - vietquant-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  vietquant-data:

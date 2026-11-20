@@ -1,0 +1,302 @@
+"""``vietquant live …`` and ``vietquant feed …``: run the event runtime and record feeds.
+
+* ``live run CONFIG``: backtest, paper or live session from a node config (``--mode`` overrides
+  the config; ``live`` mode also needs ``--live`` and the config's explicit acknowledgement).
+* ``live replay CONFIG``: run the config's ``replay`` section as a deterministic backtest.
+* ``feed record PROVIDER``: stream a provider's events into a JSONL directory.
+* ``feed tail PROVIDER``: print a provider's events as JSON lines.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def add_live_parser(commands: argparse._SubParsersAction) -> None:
+    """Register ``live`` and its subcommands on the top-level parser."""
+    live = commands.add_parser(
+        "live", help="run strategies on the event runtime: backtest, paper or live"
+    )
+    actions = live.add_subparsers(dest="live_command", required=True)
+
+    run = actions.add_parser("run", help="run a node config (default mode: the config's)")
+    run.add_argument("config", type=Path)
+    run.add_argument("--mode", choices=("backtest", "paper", "live"), help="override config mode")
+    run.add_argument(
+        "--live",
+        action="store_true",
+        help="allow real orders (mode live also needs i_understand_this_sends_real_orders)",
+    )
+    run.add_argument("--duration", type=float, help="stop a paper/live session after N seconds")
+    run.add_argument("--json", action="store_true", help="print the summary as JSON")
+    run.add_argument("--html", type=Path, help="write the runtime dashboard to this file")
+
+    replay = actions.add_parser("replay", help="run the config's replay section as a backtest")
+    replay.add_argument("config", type=Path)
+    replay.add_argument("--json", action="store_true", help="print the summary as JSON")
+    replay.add_argument("--html", type=Path, help="write the runtime dashboard to this file")
+
+
+def add_feed_parser(commands: argparse._SubParsersAction) -> None:
+    """Register ``feed`` and its subcommands on the top-level parser."""
+    feed = commands.add_parser("feed", help="record or tail a market-data provider's live stream")
+    actions = feed.add_subparsers(dest="feed_command", required=True)
+    for name, text in (("record", "write events to JSONL files"), ("tail", "print events")):
+        sub = actions.add_parser(name, help=text)
+        sub.add_argument("provider", help="provider name (see `vietquant providers`)")
+        sub.add_argument("--symbols", required=True, help="comma-separated provider symbols")
+        sub.add_argument(
+            "--channels", default="trades", help="comma-separated: trades,quotes,book,bars,status"
+        )
+        sub.add_argument("--duration", type=float, help="stop after N seconds")
+        sub.add_argument(
+            "--option",
+            action="append",
+            default=[],
+            metavar="KEY=VALUE",
+            help="provider constructor option (repeatable; values are strings)",
+        )
+        if name == "record":
+            sub.add_argument("--out", type=Path, required=True, help="output directory")
+            sub.add_argument("--gzip", action="store_true", help="gzip the JSONL files")
+            sub.add_argument(
+                "--kinds", help="comma-separated event kinds to keep (default: market data)"
+            )
+        else:
+            sub.add_argument("--limit", type=int, help="stop after N events")
+
+
+def _fail(message: str) -> int:
+    print(f"vietquant: error: {message}", file=sys.stderr)
+    return 2
+
+
+def _load_config(path: Path) -> dict[str, Any]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"cannot read {path}: {exc.strerror}") from None
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON: {exc}") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return data
+
+
+def run_live(args: argparse.Namespace) -> int:
+    """Dispatch ``live`` (and ``feed``) subcommands; invalid input exits 2 with a message."""
+    if getattr(args, "command", None) == "feed":
+        return run_feed(args)
+    from vietquant.adapters.base import AdapterError
+    from vietquant.runtime.node import NodeConfigError
+
+    try:
+        return _LIVE_HANDLERS[args.live_command](args)
+    except ModuleNotFoundError as exc:
+        return _fail(
+            f"this command needs the optional package {exc.name!r}: install vietquant[live]"
+        )
+    except (NodeConfigError, AdapterError, ValueError, OSError) as exc:
+        return _fail(str(exc))
+
+
+def run_feed(args: argparse.Namespace) -> int:
+    from vietquant.adapters.base import AdapterError
+
+    try:
+        return _FEED_HANDLERS[args.feed_command](args)
+    except ModuleNotFoundError as exc:
+        return _fail(
+            f"this command needs the optional package {exc.name!r}: install vietquant[live]"
+        )
+    except (AdapterError, ValueError, OSError) as exc:
+        return _fail(str(exc))
+
+
+def _print_result(result: Any, as_json: bool) -> None:
+    summary = result.summary()
+    if as_json:
+        print(json.dumps(summary, sort_keys=True))
+        return
+    print(f"mode: {summary['mode']}   events: {summary['events']}")
+    print(f"orders: {summary['orders']} {summary['order_states']}   fills: {summary['fills']}")
+    print(f"cash: {summary['cash']}   equity: {summary['equity']}   fees: {summary['fees']}")
+    for instrument, quantity in summary["positions"].items():
+        print(f"position {instrument}: {quantity}")
+    if summary["warnings"] or summary["errors"]:
+        print(f"log: {summary['warnings']} warnings, {summary['errors']} errors")
+        problems = [log for log in result.logs if log.level in ("warning", "error")]
+        for log in problems[:5]:
+            print(f"  {log.level}: {log.message}")
+        if len(problems) > 5:
+            print(f"  … {len(problems) - 5} more (use --json for counts, record logs for all)")
+    if summary["killed"]:
+        print(f"KILL SWITCH ACTIVE: {summary['kill_reason']}")
+
+
+class _PriceSink:
+    """Collects bar closes and trade prices per instrument for the dashboard's price panel."""
+
+    def __init__(self) -> None:
+        self.prices: dict[str, list[tuple[int, Any]]] = {}
+
+    def write(self, event: Any) -> None:
+        from vietquant.runtime.events import BarEvent, TradeTick
+
+        if isinstance(event, BarEvent):
+            self.prices.setdefault(event.instrument, []).append((event.ts_event, event.close))
+        elif isinstance(event, TradeTick):
+            self.prices.setdefault(event.instrument, []).append((event.ts_event, event.price))
+
+    def flush(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+def _write_html(result: Any, prices: _PriceSink, path: Path) -> None:
+    from vietquant.viz import node_payload, write_dashboard
+
+    write_dashboard(node_payload(result, prices=prices.prices), path)
+    print(f"dashboard: {path}")
+
+
+def _run(args: argparse.Namespace) -> int:
+    from vietquant.runtime.node import TradingNode
+
+    config = _load_config(args.config)
+    if args.duration is not None:
+        if args.duration <= 0:
+            raise ValueError("--duration must be positive")
+        run = dict(config.get("run", {}))
+        run["duration_s"] = args.duration
+        config["run"] = run
+    prices = _PriceSink()
+    node = TradingNode(
+        config,
+        base_dir=args.config.parent,
+        allow_live=args.live,
+        mode=args.mode,
+        sinks=[prices] if args.html else (),
+    )
+    if node.mode == "backtest":
+        result = node.run()
+    else:
+        result = asyncio.run(node.run_live())
+    _print_result(result, args.json)
+    if args.html:
+        _write_html(result, prices, args.html)
+    return 3 if result.killed else 0
+
+
+def _replay(args: argparse.Namespace) -> int:
+    from vietquant.runtime.node import TradingNode
+
+    prices = _PriceSink()
+    node = TradingNode(
+        _load_config(args.config),
+        base_dir=args.config.parent,
+        mode="backtest",
+        sinks=[prices] if args.html else (),
+    )
+    result = node.run()
+    _print_result(result, args.json)
+    if args.html:
+        _write_html(result, prices, args.html)
+    return 0
+
+
+def _options(items: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise ValueError(f"--option must look like KEY=VALUE, got {item!r}")
+        out[key] = value
+    return out
+
+
+def _feed_args(args: argparse.Namespace) -> tuple[Any, list[str], list[str]]:
+    from vietquant.adapters import get_provider
+
+    symbols = [s for s in args.symbols.split(",") if s]
+    channels = [c for c in args.channels.split(",") if c]
+    if not symbols or not channels:
+        raise ValueError("--symbols and --channels must not be empty")
+    if args.duration is not None and args.duration <= 0:
+        raise ValueError("--duration must be positive")
+    return get_provider(args.provider, **_options(args.option)), symbols, channels
+
+
+async def _stream(
+    provider: Any,
+    symbols: list[str],
+    channels: list[str],
+    duration: float | None,
+    sink: Any,
+    limit: int | None = None,
+) -> int:
+    count = 0
+
+    async def consume() -> None:
+        nonlocal count
+        async with contextlib.aclosing(provider.stream(symbols, channels)) as stream:
+            async for event in stream:
+                sink(event)
+                count += 1
+                if limit is not None and count >= limit:
+                    return
+
+    try:
+        await asyncio.wait_for(consume(), timeout=duration)
+    except (TimeoutError, KeyboardInterrupt, asyncio.CancelledError):
+        pass
+    finally:
+        await provider.close()
+    return count
+
+
+def _record(args: argparse.Namespace) -> int:
+    from vietquant.runtime.events import EVENT_TYPES, MARKET_DATA
+    from vietquant.runtime.recorder import JsonlSink
+
+    provider, symbols, channels = _feed_args(args)
+    kinds = {c.kind for c in MARKET_DATA} if not args.kinds else set(args.kinds.split(","))
+    unknown = sorted(kinds - set(EVENT_TYPES))
+    if unknown:
+        raise ValueError(f"unknown event kinds {unknown}")
+    sink = JsonlSink(args.out, compress=args.gzip)
+
+    def write(event: Any) -> None:
+        if event.kind in kinds:
+            sink.write(event)
+
+    try:
+        asyncio.run(_stream(provider, symbols, channels, args.duration, write))
+    finally:
+        sink.close()
+    print(f"recorded {sink.written} events to {args.out}")
+    return 0
+
+
+def _tail(args: argparse.Namespace) -> int:
+    provider, symbols, channels = _feed_args(args)
+
+    def show(event: Any) -> None:
+        print(json.dumps(event.to_dict(), separators=(",", ":")), flush=True)
+
+    asyncio.run(_stream(provider, symbols, channels, args.duration, show, args.limit))
+    return 0
+
+
+_LIVE_HANDLERS = {"run": _run, "replay": _replay}
+_FEED_HANDLERS = {"record": _record, "tail": _tail}

@@ -36,6 +36,7 @@ from vietquant.backtest.execution import (
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import AssetClass, Fill, Instrument, to_ms, to_ns
 from vietquant.data.bars import MarketData, load_bars_csv, synthetic_universe
+from vietquant.data.corporate import CorporateAction, load_actions_csv, parse_action
 from vietquant.market import micro
 from vietquant.market.book import BookSnapshot, Trade
 from vietquant.market.flow import (
@@ -45,6 +46,8 @@ from vietquant.market.flow import (
     MarketSimulation,
     iter_market,
 )
+from vietquant.markets import get_market
+from vietquant.markets.base import MarketRules
 from vietquant.tables import Table
 from vietquant.viz import insights
 
@@ -318,7 +321,93 @@ def _slippage_model(spec: object) -> SlippageModel:
     return SquareRootImpact(_decimal(spec.get("coefficient", "0.1"), "slippage.coefficient"))
 
 
-def backtest_config(spec: Mapping[str, Any], symbols: Sequence[str]) -> BacktestConfig:
+def _market(market_id: object, name: str) -> MarketRules:
+    if not isinstance(market_id, str):
+        raise LabConfigError(f"{name} must be a market id such as 'vn.hose'")
+    try:
+        return get_market(market_id)
+    except ValueError as exc:
+        raise LabConfigError(f"{name}: {exc}") from None
+
+
+def _market_rules(spec: Mapping[str, Any], symbols: Sequence[str]) -> dict[str, MarketRules]:
+    """``market`` applies to every symbol; ``instruments[symbol].market`` overrides it."""
+    default = spec.get("market")
+    rules = {} if default is None else dict.fromkeys(symbols, _market(default, "market"))
+    declared = spec.get("instruments")
+    if declared is None:
+        return rules
+    if not isinstance(declared, dict):
+        raise LabConfigError("instruments must be an object keyed by symbol")
+    unknown = sorted(set(declared) - set(symbols))
+    if unknown:
+        raise LabConfigError(f"instruments names symbols not in the data: {unknown}")
+    for symbol, entry in declared.items():
+        entry = _object(entry, f"instruments.{symbol}", required=set(), optional={"market"})
+        if "market" in entry:
+            rules[symbol] = _market(entry["market"], f"instruments.{symbol}.market")
+    return rules
+
+
+def _corporate_actions(
+    spec: object, base_dir: Path | None
+) -> tuple[tuple[CorporateAction, ...], Decimal, bool]:
+    spec = _object(
+        spec,
+        "corporate_actions",
+        required=set(),
+        optional={"path", "actions", "dividend_tax", "reinvest_dividends"},
+    )
+    if ("path" in spec) == ("actions" in spec):
+        raise LabConfigError("corporate_actions needs exactly one of path or actions")
+    try:
+        if "path" in spec:
+            path = Path(_text(spec["path"], "corporate_actions.path"))
+            if base_dir is not None and not path.is_absolute():
+                path = base_dir / path
+            actions = load_actions_csv(path)
+        else:
+            records = spec["actions"]
+            if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+                raise LabConfigError("corporate_actions.actions must be a list of objects")
+            actions = [
+                parse_action(r, where=f"corporate_actions.actions[{i}]")
+                for i, r in enumerate(records)
+            ]
+    except OSError as exc:
+        raise LabConfigError(f"corporate_actions.path: {exc.strerror or exc}") from None
+    except ValueError as exc:
+        if isinstance(exc, LabConfigError):
+            raise
+        raise LabConfigError(f"corporate_actions: {exc}") from None
+    tax = _decimal(spec.get("dividend_tax", "0"), "corporate_actions.dividend_tax")
+    if tax >= 1:
+        raise LabConfigError("corporate_actions.dividend_tax must be below 1")
+    reinvest = spec.get("reinvest_dividends", False)
+    if not isinstance(reinvest, bool):
+        raise LabConfigError("corporate_actions.reinvest_dividends must be a boolean")
+    return tuple(actions), tax, reinvest
+
+
+def with_market_instruments(
+    instruments: Mapping[str, Instrument], markets: Mapping[str, MarketRules]
+) -> dict[str, Instrument]:
+    """Ruled symbols take currency, lot, finest tick and multiplier from their venue."""
+    out = dict(instruments)
+    for symbol, rules in markets.items():
+        out[symbol] = replace(
+            out[symbol],
+            currency=rules.currency,
+            tick_size=min(tick for _, tick in rules.ticks.steps),
+            lot_size=Decimal(1) if rules.odd_lot_allowed else rules.lot_size,
+            multiplier=rules.multiplier,
+        )
+    return out
+
+
+def backtest_config(
+    spec: Mapping[str, Any], symbols: Sequence[str], *, base_dir: Path | None = None
+) -> BacktestConfig:
     account = _object(
         spec.get("account", {}),
         "account",
@@ -326,7 +415,10 @@ def backtest_config(spec: Mapping[str, Any], symbols: Sequence[str]) -> Backtest
         optional={"initial_cash", "currency", "max_leverage", "allow_short"},
     )
     execution = _object(
-        spec.get("execution", {}), "execution", required=set(), optional={"max_participation"}
+        spec.get("execution", {}),
+        "execution",
+        required=set(),
+        optional={"max_participation", "rounding"},
     )
     benchmark = spec.get("benchmark")
     if benchmark is not None and benchmark not in symbols:
@@ -335,18 +427,38 @@ def backtest_config(spec: Mapping[str, Any], symbols: Sequence[str]) -> Backtest
     if not isinstance(allow_short, bool):
         raise LabConfigError("account.allow_short must be a boolean")
     participation = execution.get("max_participation")
-    return BacktestConfig(
-        initial_cash=_decimal(account.get("initial_cash", "1000000"), "account.initial_cash"),
-        base_currency=_text(account.get("currency"), "account.currency", "USD"),
-        cost=_cost_model(spec.get("costs")),
-        slippage=_slippage_model(spec.get("slippage")),
-        max_participation=None
-        if participation is None
-        else _decimal(participation, "execution.max_participation"),
-        max_leverage=_decimal(account.get("max_leverage", "1"), "account.max_leverage"),
-        allow_short=allow_short,
-        benchmark=benchmark,
-    )
+    rounding = execution.get("rounding", "round")
+    if rounding not in ("round", "reject"):
+        raise LabConfigError("execution.rounding must be 'round' or 'reject'")
+    markets = _market_rules(spec, symbols)
+    currencies = sorted({rules.currency for rules in markets.values()})
+    default_currency = currencies[0] if len(currencies) == 1 else "USD"
+    actions: tuple[CorporateAction, ...] = ()
+    dividend_tax, reinvest = Decimal(0), False
+    if spec.get("corporate_actions") is not None:
+        actions, dividend_tax, reinvest = _corporate_actions(spec["corporate_actions"], base_dir)
+    try:
+        return BacktestConfig(
+            initial_cash=_decimal(account.get("initial_cash", "1000000"), "account.initial_cash"),
+            base_currency=_text(account.get("currency"), "account.currency", default_currency),
+            cost=None if spec.get("costs") is None else _cost_model(spec["costs"]),
+            slippage=_slippage_model(spec.get("slippage")),
+            max_participation=None
+            if participation is None
+            else _decimal(participation, "execution.max_participation"),
+            max_leverage=_decimal(account.get("max_leverage", "1"), "account.max_leverage"),
+            allow_short=allow_short,
+            benchmark=benchmark,
+            markets=markets,
+            rounding=rounding,
+            corporate_actions=actions,
+            dividend_tax=dividend_tax,
+            reinvest_dividends=reinvest,
+        )
+    except ValueError as exc:
+        if isinstance(exc, LabConfigError):
+            raise
+        raise LabConfigError(str(exc)) from None
 
 
 # --------------------------------------------------------------------------- backtests
@@ -359,6 +471,9 @@ _BACKTEST_KEYS = {
     "costs",
     "slippage",
     "execution",
+    "market",
+    "instruments",
+    "corporate_actions",
     "benchmark",
     "analysis",
     "sweep",
@@ -403,6 +518,17 @@ def _strategy_spec(spec: object) -> tuple[str, dict[str, Any]]:
     if name not in plugins.strategies:
         raise LabConfigError(f"strategy.name must be one of {plugins.strategies.names()}")
     return name, _params(spec, "strategy")
+
+
+def _resolve_file_params(params: dict[str, Any], base_dir: Path | None) -> dict[str, Any]:
+    """Resolve relative ``*_file`` strategy parameters against the config file's directory."""
+    if base_dir is None:
+        return params
+    resolved = dict(params)
+    for key, value in params.items():
+        if key.endswith("_file") and isinstance(value, str) and not Path(value).is_absolute():
+            resolved[key] = str(base_dir / value)
+    return resolved
 
 
 def strategy_catalog() -> dict[str, Any]:
@@ -467,7 +593,12 @@ def run_backtest_config(
     spec = _object(spec, "config", required={"data", "strategy"}, optional=_BACKTEST_KEYS)
     loaded = load_data(spec["data"], base_dir=base_dir)
     name, params = _strategy_spec(spec["strategy"])
-    config = backtest_config(spec, loaded.data.symbols)
+    params = _resolve_file_params(params, base_dir)
+    config = backtest_config(spec, loaded.data.symbols, base_dir=base_dir)
+    if config.markets:
+        loaded = replace(
+            loaded, instruments=with_market_instruments(loaded.instruments, config.markets)
+        )
     analysis = _analysis(spec.get("analysis"))
     regime = None
     if spec.get("regime") is not None:

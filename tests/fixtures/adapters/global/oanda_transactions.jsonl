@@ -1,0 +1,8 @@
+{"type":"HEARTBEAT","lastTransactionID":"100","time":"2026-03-02T10:00:00.000000000Z"}
+{"type":"LIMIT_ORDER","id":"101","time":"2026-03-02T10:00:01.000000000Z","instrument":"EUR_USD","units":"1000","price":"1.08400","timeInForce":"GTC","clientExtensions":{"id":"c-1"}}
+{"type":"ORDER_FILL","id":"102","time":"2026-03-02T10:00:02.000000000Z","orderID":"101","clientOrderID":"c-1","instrument":"EUR_USD","units":"400","price":"1.08390","commission":"0.0","reason":"LIMIT_ORDER"}
+{"type":"ORDER_FILL","id":"103","time":"2026-03-02T10:00:03.000000000Z","orderID":"101","clientOrderID":"c-1","instrument":"EUR_USD","units":"600","price":"1.08395","commission":"0.0","reason":"LIMIT_ORDER"}
+{"type":"MARKET_ORDER","id":"104","time":"2026-03-02T10:01:00.000000000Z","instrument":"GBP_USD","units":"-500","timeInForce":"FOK","clientExtensions":{"id":"c-2"}}
+{"type":"ORDER_CANCEL","id":"105","time":"2026-03-02T10:01:00.100000000Z","orderID":"104","clientOrderID":"c-2","reason":"INSUFFICIENT_LIQUIDITY"}
+{"type":"LIMIT_ORDER_REJECT","id":"106","time":"2026-03-02T10:02:00.000000000Z","instrument":"USD_JPY","units":"100","price":"1.0","rejectReason":"PRICE_PRECISION_EXCEEDED","clientExtensions":{"id":"c-3"}}
+{"type":"ORDER_FILL","id":"107","time":"2026-03-02T10:03:00.000000000Z","orderID":"900","instrument":"EUR_USD","units":"10","price":"1.08","reason":"STOP_LOSS_ORDER"}

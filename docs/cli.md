@@ -1,6 +1,6 @@
 # CLI reference
 
-Every command prints JSON to stdout and errors to stderr. It exits with `0` on success and `2` on invalid input. Run `vietquant <command> --help` for the full list of options. All files named below are synthetic examples under [`examples/`](../examples).
+Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`, `markets`, `providers` and `live` print readable text and accept `--json`. A command exits with `0` on success and `2` on invalid input. Run `vietquant <command> --help` for the full list of options. All files named below are synthetic examples under [`examples/`](../examples).
 
 ## Kit
 
@@ -26,6 +26,16 @@ Every command prints JSON to stdout and errors to stderr. It exits with `0` on s
 | `vietquant rl check ENV_ID [--config F]` | Assert the environment contract and report steps per second. |
 | `vietquant rl run CONFIG [--html F] [--json] [--export DIR --format csv\|parquet] [--save-agent F]` | Train an agent and evaluate it out of sample against baselines. |
 | `vietquant rl evaluate CONFIG --agent F [--json]` | Evaluate a saved agent without training. |
+| `vietquant lake info\|ingest\|query\|compact\|export` | Local Parquet data lake ([guide](lake.md), [reference](#vietquant-lake)). |
+| `vietquant exp ls\|show\|compare\|reproduce\|rm` | Experiment registry ([guide](experiments.md), [reference](#vietquant-exp)). |
+| `vietquant bench [--quick]` | Benchmark the engines ([guide](performance.md), [reference](#vietquant-bench)). |
+| `vietquant markets [ID] [--json] [--html F --year N --reference P]` | List market profiles, print one profile's rules, or write its calendar, session and price-band dashboard ([guide](markets.md)). |
+| `vietquant providers [NAME] [--json]` | List data and broker providers with what they offer, whether they need a key and what was verified live, or describe one ([guide](providers.md)). |
+| `vietquant live run CONFIG [--mode backtest\|paper\|live] [--live] [--duration S] [--json] [--html F]` | Run a trading node. Exits 3 if the kill switch fired. Real orders need `--live` and the config acknowledgement ([guide](live.md)). |
+| `vietquant live replay CONFIG [--json] [--html F]` | Run the config's replay section as a deterministic backtest. |
+| `vietquant feed tail PROVIDER --symbols S [--channels C] [--limit N] [--duration S]` | Print a provider's normalised live events as JSON lines. |
+| `vietquant feed record PROVIDER --symbols S --out DIR [--channels C] [--duration S] [--gzip] [--kinds K]` | Record a live feed to JSONL files that `live replay` can read. |
+| `vietquant serve [--host H] [--port 8800] [--tokens SPEC] [--workspace DIR] [--experiments-dir DIR] [--node CONFIG]… [--allow-live]` | The authenticated API server; `--new-token` and `--hash-token` manage tokens ([guide](deployment.md)). |
 
 ## Point-in-time research
 
@@ -71,6 +81,134 @@ A private SQLite store of content-addressed snapshots. Research results can then
 | `stream-episode` | `examples/synthetic_stream_episode.json` |
 | `stream-journal-init/append/show/get` | Durable, retry-safe processing of stream chunks. |
 | `train-q FILE [--seeds 1,2,3]` | `examples/synthetic_training.json` (requires `[rl]`) |
+
+## `vietquant lake`
+
+Inspect, fill, query, compact and export the local [data lake](lake.md). It needs the `data` extra (pyarrow and duckdb). Every subcommand takes `--root DIR`, which defaults to `$VIETQUANT_LAKE` or `~/.vietquant/lake`. An invalid request exits with `2` and a one-line message.
+
+| Command | Purpose |
+|---|---|
+| `lake info [--hashes] [--coverage] [--json]` | List what the lake holds: one row per kind, interval, venue and symbol, with partitions, files, rows, first and last timestamp and size. `--hashes` adds a content hash per series; `--coverage` lists the fetched ranges instead. |
+| `lake ingest PROVIDER --symbols S [S ...] --start T [--end T] [--interval 1d] [--venue V] [--strict] [--refetch] [--json]` | Fetch the bars that the lake does not cover yet from a registered provider. `S` is `SYMBOL` or `VENUE:SYMBOL`; `T` is an ISO date or datetime (UTC without an offset); a bare `--end` date includes the whole day, and the default end is now. `--strict` stores nothing when the audit finds an error-severity issue. `--refetch` ignores the coverage log. Exits `1` if any symbol failed or was rejected. |
+| `lake query SQL [--format text\|csv\|json]` | Run DuckDB SQL over the views `bars`, `trades`, `quotes` and the other kinds. |
+| `lake compact [--kind K] [--min-files 2] [--json]` | Merge small files per partition and verify that the content hash is unchanged. |
+| `lake export OUT (--sql SQL \| --interval I --symbols S [S ...] [--venue V] [--start T] [--end T])` | Write a query result or a bar selection to a `.csv` or `.parquet` file. |
+
+A session on a lake filled by an offline provider (see the [lake guide](lake.md#4-incremental-ingestion)):
+
+```console
+$ vietquant lake info
+lake: /tmp/gd/lake
+series: 2  files: 4  rows: 304  bytes: 27551
+kind  interval  venue  symbol  partitions  files  rows  first                 last                  bytes
+bars  1d        DEMO   AAA     1           2      152   2024-01-01T00:00:00Z  2024-05-31T00:00:00Z  13796
+bars  1d        DEMO   BBB     1           2      152   2024-01-01T00:00:00Z  2024-05-31T00:00:00Z  13755
+$ vietquant lake info --coverage
+lake: /tmp/gd/lake
+series: 2  files: 4  rows: 304  bytes: 27551
+kind  interval  instrument  start                 end                   source
+bars  1d        DEMO:AAA    2024-01-01T00:00:00Z  2024-05-31T00:00:00Z  synthetic
+bars  1d        DEMO:BBB    2024-01-01T00:00:00Z  2024-05-31T00:00:00Z  synthetic
+$ vietquant lake query "SELECT symbol, count(*) AS n, min(ts) AS first, max(ts) AS last, round(avg(close),2) AS mean_close FROM bars GROUP BY symbol ORDER BY symbol"
+symbol  n    first                 last                  mean_close
+AAA     152  2024-01-01T00:00:00Z  2024-05-31T00:00:00Z  71.04
+BBB     152  2024-01-01T00:00:00Z  2024-05-31T00:00:00Z  41.63
+$ vietquant lake query --format csv "SELECT symbol, ts, close FROM bars WHERE symbol='AAA' ORDER BY ts LIMIT 3"
+symbol,ts,close
+AAA,2024-01-01T00:00:00Z,71.49
+AAA,2024-01-02T00:00:00Z,72.4
+AAA,2024-01-03T00:00:00Z,70.75
+$ vietquant lake compact
+compacted 2 partitions: 4 -> 2 files, 304 rows, 0 duplicates removed
+$ vietquant lake export aaa.csv --interval 1d --symbols DEMO:AAA --start 2024-05-01 --end 2024-05-03
+wrote 3 rows to aaa.csv
+$ vietquant lake query "SELECT nope FROM bars"
+vietquant: error: query failed: Binder Error: Referenced column "nope" not found in FROM clause!
+Candidate bindings: "open", "close", "source", "volume", "interval"
+
+LINE 1: SELECT nope FROM bars
+               ^
+```
+
+The last command exits with `2`. Query and export results pass through `float`, so a long decimal can print with a trailing digit error (`70.85000000000001`); read exact values through the Python API. The `ingest` command was not run for this reference, because every real provider needs a network. Use `--json` on `info`, `ingest` and `compact` for scripts.
+
+## `vietquant exp`
+
+Browse, compare, reproduce and delete the runs in the [experiment registry](experiments.md). `--db FILE` goes before the subcommand and defaults to `$VIETQUANT_EXPERIMENTS` or `~/.vietquant/experiments.db`. Runs are created from Python with `log_backtest`, `log_rl`, `log_regime` or `track`, not from this command. Run ids can be abbreviated to any unambiguous prefix.
+
+| Command | Purpose |
+|---|---|
+| `exp ls [--kind K] [--status S] [--tag T] [--name TEXT] [--metric EXPR] [--limit 50] [--json]` | List runs, newest first. `K` is `backtest`, `regime`, `rl`, `ml` or `custom`; `S` is `running`, `ok` or `failed`; `--tag` and `--metric` repeat, and all conditions must hold. `EXPR` looks like `sharpe>1`. |
+| `exp show RUN_ID [--json]` | One run in full: config hash, code version, data fingerprint, parameters, metrics and artifacts. |
+| `exp compare RUN_ID [RUN_ID ...] [--json]` | Side-by-side table of fields, parameters and metrics, with a `delta` column for two runs. |
+| `exp reproduce RUN_ID [--rel-tol 1e-9] [--json]` | Re-run a backtest, RL or regime config and report every metric that differs. Exits `0` when all match and `1` when any differs; `2` for runs that cannot be re-run. |
+| `exp rm RUN_ID [RUN_ID ...]` | Delete runs from the registry. Artifact files are kept. |
+
+```console
+$ vietquant exp ls
+id            created (UTC)        kind      status  name                    sharpe    secs        tags
+89e43f166b61  2026-11-20 03:22:04  custom    failed  custom                  -         2.959e-06
+ed29172093db  2026-11-20 03:22:04  custom    ok      manual run              -         0.00152992  demo
+1be31741fbf8  2026-11-20 03:22:04  backtest  ok      portfolio risk_parity   0.410005  -           portfolio,demo
+145ec9b44bb9  2026-11-20 03:22:03  backtest  ok      portfolio min_variance  0.490854  -           portfolio,demo
+$ vietquant exp ls --tag portfolio --metric 'sharpe>0.45'
+id            created (UTC)        kind      status  name                    sharpe    secs  tags
+145ec9b44bb9  2026-11-20 03:22:03  backtest  ok      portfolio min_variance  0.490854  -     portfolio,demo
+$ vietquant exp show 145ec9b44bb9
+145ec9b44bb9  portfolio min_variance  [backtest, ok]
+  created        2026-11-20T03:22:03.855815+00:00
+  duration_s     -
+  code_version   0.0.0.dev0+g238c77c1e7e5.dirty
+  config_hash    1b3f914e9ead7cc1e9854bc4552932d5301477ac076dd161e1ec2687af109cdb
+  data           ae630ffee24b02937a116258057199a6b9ea9bdffe1da1437cf4596a3de82cb9
+  tags           portfolio, demo
+  params:
+    strategy = optimized_portfolio
+    strategy.covariance = ledoit_wolf
+    …
+  metrics:
+    alpha = 0.028057
+    …
+$ vietquant exp reproduce 145ec9b44bb9
+run 145ec9b44bb9: REPRODUCED
+  metrics compared   35
+  config hash match  True
+  data match         True
+$ vietquant exp reproduce ed29172093db
+vietquant: error: cannot reproduce a 'custom' run: only backtest, rl and regime configs re-run
+$ vietquant exp show nope
+vietquant: error: invalid run id 'nope'
+```
+
+`exp ls` shows the `sharpe` metric when a run has one, and `secs` is the duration (empty when the logger did not record one). The runs above were logged by the snippets in the [experiments guide](experiments.md).
+
+## `vietquant bench`
+
+Benchmark the engines and components, and print a Markdown table (or JSON). See the [performance guide](performance.md#4-benchmarks) for what each row measures and for full results.
+
+| Option | Meaning |
+|---|---|
+| `--quick` | Small sizes and one repeat: a few seconds. |
+| `--only SUITE` | Run only this suite (repeatable): `event`, `fast`, `sweep`, `book`, `rl` or `runtime`. |
+| `--repeats N` | Runs per benchmark; the best is reported. The default is 3, or 1 with `--quick`. |
+| `--json` | Print the report as JSON instead of Markdown. |
+| `--out DIR` | Also write `bench-<mode>.json` and `bench-<mode>.md` into `DIR`. |
+
+```console
+$ vietquant bench --quick --only event --only fast
+# VietQuant benchmarks (quick, best of 1)
+
+Created 2026-11-20T03:32:20+00:00 on Apple M4 (10 logical CPUs), macOS-26.5.1-arm64-arm-64bit, Python 3.11.15, numpy 2.4.6.
+
+| benchmark | work | seconds | rate | notes |
+|---|---:|---:|---:|---|
+| event engine, 10 symbols | 1,200 bars | 0.005 | 246,198 bars/s | 120 bars/symbol, 52 fills |
+| event engine, 50 symbols | 6,000 bars | 0.024 | 246,264 bars/s | 120 bars/symbol, 188 fills |
+| fast engine, 10 symbols | 1,200 bars | 0.002 | 536,643 bars/s | 2x event engine |
+| fast engine, 50 symbols | 6,000 bars | 0.002 | 3,753,618 bars/s | 15x event engine |
+```
+
+The fast engine rows need the `fast` extra; without numpy they are reported as skipped, not faked. An unknown suite or `--repeats 0` exits with `2`. The same suite runs from `tools/bench/run.py`, which writes to `tools/bench/results/` by default.
 
 ## Local JSON tools
 

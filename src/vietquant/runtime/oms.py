@@ -1,0 +1,373 @@
+"""Order management: client order ids, the order state machine and broker reconciliation.
+
+State machine (``OrderState``)::
+
+    SUBMITTED -> ACCEPTED | REJECTED | PARTIALLY_FILLED | FILLED | CANCELED | EXPIRED
+    ACCEPTED  -> PARTIALLY_FILLED | FILLED | CANCELED | EXPIRED | REJECTED
+    PARTIALLY_FILLED -> PARTIALLY_FILLED | FILLED | CANCELED | EXPIRED | REJECTED
+
+(REJECTED after acceptance is a venue refusing to match, for example a leverage or margin
+check at fill time; the filled quantity so far stays booked.)
+
+Terminal states (``REJECTED``, ``FILLED``, ``CANCELED``, ``EXPIRED``) accept nothing further.
+Anything else raises :class:`InvalidTransition`; an exact repeat of what was already applied
+(same state and nothing new, or a fill with a ``trade_id`` seen before) is ignored, which makes
+replayed or duplicated venue reports harmless.
+
+Fills drive the filled quantity and the PARTIALLY_FILLED / FILLED states.  A venue's own
+``OrderEvent`` with a fill state is only recorded as ``reported_filled``; if it exceeds what
+fills explain, :meth:`OrderManager.unexplained_fills` lists the order so it can be reconciled.
+Client order ids are ``<prefix>-<counter>``: deterministic for a given run, unique per run
+through the prefix (the live node includes a run stamp).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from vietquant.adapters.base import OrderRequest
+from vietquant.core.domain import Side
+from vietquant.runtime.events import FillEvent, OrderEvent, OrderState
+
+_ZERO = Decimal(0)
+_S = OrderState
+_ALLOWED: dict[OrderState, frozenset[OrderState]] = {
+    _S.SUBMITTED: frozenset(
+        {_S.ACCEPTED, _S.REJECTED, _S.PARTIALLY_FILLED, _S.FILLED, _S.CANCELED, _S.EXPIRED}
+    ),
+    _S.ACCEPTED: frozenset({_S.PARTIALLY_FILLED, _S.FILLED, _S.CANCELED, _S.EXPIRED, _S.REJECTED}),
+    _S.PARTIALLY_FILLED: frozenset(
+        {_S.PARTIALLY_FILLED, _S.FILLED, _S.CANCELED, _S.EXPIRED, _S.REJECTED}
+    ),
+}
+_FILL_STATES = frozenset({_S.PARTIALLY_FILLED, _S.FILLED})
+
+
+class OmsError(Exception):
+    """Base class of order-management errors."""
+
+
+class InvalidTransition(OmsError, ValueError):
+    """An order event or fill that the state machine does not allow."""
+
+
+class UnknownOrder(OmsError, KeyError):
+    """An event for a client order id the OMS never created."""
+
+    def __str__(self) -> str:
+        return f"unknown client order id {self.args[0]!r}"
+
+
+@dataclass(slots=True)
+class ManagedOrder:
+    client_order_id: str
+    instrument: str
+    side: Side
+    quantity: Decimal
+    order_type: str
+    price: Decimal | None
+    time_in_force: str
+    strategy_id: str
+    ts_created: int
+    tags: dict[str, str] = field(default_factory=dict)
+    state: OrderState = OrderState.SUBMITTED
+    filled: Decimal = _ZERO
+    notional: Decimal = _ZERO  # sum of fill price * quantity
+    venue_order_id: str = ""
+    reason: str = ""
+    ts_updated: int = 0
+    reported_filled: Decimal = _ZERO
+    external: bool = False
+    trade_ids: set[str] = field(default_factory=set)
+
+    @property
+    def remaining(self) -> Decimal:
+        return self.quantity - self.filled
+
+    @property
+    def is_open(self) -> bool:
+        return not self.state.is_terminal
+
+    @property
+    def average_price(self) -> Decimal | None:
+        return self.notional / self.filled if self.filled else None
+
+    def request(self) -> OrderRequest:
+        return OrderRequest(
+            client_order_id=self.client_order_id,
+            instrument=self.instrument,
+            side=self.side,
+            quantity=self.quantity,
+            order_type=self.order_type,
+            price=self.price,
+            time_in_force=self.time_in_force,
+            tags=dict(self.tags),
+        )
+
+    def event(self, ts_event: int, ts_init: int, reason: str = "") -> OrderEvent:
+        return OrderEvent(
+            ts_event=ts_event,
+            ts_init=ts_init,
+            client_order_id=self.client_order_id,
+            instrument=self.instrument,
+            state=self.state,
+            side=self.side,
+            quantity=self.quantity,
+            order_type=self.order_type,
+            price=self.price,
+            filled=self.filled,
+            venue_order_id=self.venue_order_id,
+            reason=reason or self.reason,
+        )
+
+    def _same_as(self, request: OrderRequest) -> bool:
+        return (
+            self.instrument == request.instrument
+            and self.side is request.side
+            and self.quantity == request.quantity
+            and self.order_type == request.order_type
+            and self.price == request.price
+            and self.time_in_force == request.time_in_force
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileReport:
+    """Outcome of comparing broker order reports with the local book.
+
+    ``adopted``: broker orders unknown locally (now tracked as ``external``);
+    ``advanced``: local orders moved forward to the broker's state;
+    ``missing``: local open orders the broker did not report;
+    ``mismatches``: human-readable disagreements the OMS could not or should not resolve.
+    """
+
+    adopted: tuple[str, ...] = ()
+    advanced: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
+    mismatches: tuple[str, ...] = ()
+
+    @property
+    def clean(self) -> bool:
+        return not (self.adopted or self.advanced or self.missing or self.mismatches)
+
+
+class OrderManager:
+    """Owns every order of a run; the single writer of order state."""
+
+    def __init__(self, prefix: str = "VQ") -> None:
+        if not prefix or "/" in prefix:
+            raise ValueError("order id prefix must be nonempty and contain no '/'")
+        self._prefix = prefix
+        self._counter = 0
+        self._orders: dict[str, ManagedOrder] = {}
+
+    # -- creation ---------------------------------------------------------------------
+
+    def new_id(self) -> str:
+        self._counter += 1
+        return f"{self._prefix}-{self._counter:08d}"
+
+    def create(
+        self,
+        *,
+        instrument: str,
+        side: Side,
+        quantity: Decimal,
+        order_type: str = "market",
+        price: Decimal | None = None,
+        time_in_force: str = "day",
+        strategy_id: str = "",
+        ts: int = 0,
+        client_order_id: str | None = None,
+        tags: Mapping[str, str] | None = None,
+    ) -> tuple[ManagedOrder, bool]:
+        """Create a SUBMITTED order; returns ``(order, created)``.
+
+        Idempotent: an existing ``client_order_id`` with identical parameters returns the
+        existing order and ``created=False`` (so a retried submit cannot double-send);
+        different parameters raise ``ValueError``.
+        """
+        cid = client_order_id or self.new_id()
+        order = ManagedOrder(
+            client_order_id=cid,
+            instrument=instrument,
+            side=side,
+            quantity=quantity,
+            order_type=order_type,
+            price=price,
+            time_in_force=time_in_force,
+            strategy_id=strategy_id,
+            ts_created=ts,
+            tags=dict(tags or {}),
+            ts_updated=ts,
+        )
+        existing = self._orders.get(cid)
+        if existing is not None:
+            if not existing._same_as(order.request()):
+                raise ValueError(f"client order id {cid!r} already used for a different order")
+            return existing, False
+        self._orders[cid] = order
+        return order, True
+
+    # -- queries ----------------------------------------------------------------------
+
+    def get(self, client_order_id: str) -> ManagedOrder:
+        try:
+            return self._orders[client_order_id]
+        except KeyError:
+            raise UnknownOrder(client_order_id) from None
+
+    def find(self, client_order_id: str) -> ManagedOrder | None:
+        return self._orders.get(client_order_id)
+
+    def owner(self, client_order_id: str) -> str | None:
+        order = self._orders.get(client_order_id)
+        return None if order is None else order.strategy_id
+
+    def orders(self) -> list[ManagedOrder]:
+        return list(self._orders.values())
+
+    def open_orders(
+        self, instrument: str | None = None, strategy_id: str | None = None
+    ) -> list[ManagedOrder]:
+        return [
+            o
+            for o in self._orders.values()
+            if o.is_open
+            and (instrument is None or o.instrument == instrument)
+            and (strategy_id is None or o.strategy_id == strategy_id)
+        ]
+
+    def __len__(self) -> int:
+        return len(self._orders)
+
+    # -- transitions ------------------------------------------------------------------
+
+    def reject(self, order: ManagedOrder, reason: str, ts: int) -> OrderEvent:
+        """Reject locally (risk engine, venue send failure)."""
+        self._move(order, _S.REJECTED, ts)
+        order.reason = reason
+        return order.event(ts, ts, reason)
+
+    def on_order_event(self, event: OrderEvent) -> OrderEvent | None:
+        """Apply a venue's order report.  Returns the event to publish, or ``None`` if the
+        report adds nothing (duplicate, or a fill-state report that fills will confirm)."""
+        order = self.get(event.client_order_id)
+        if event.venue_order_id and not order.venue_order_id:
+            order.venue_order_id = event.venue_order_id
+        state = event.state
+        if state in _FILL_STATES:
+            order.reported_filled = max(order.reported_filled, event.filled)
+            if state is _S.FILLED and event.filled > order.quantity:
+                raise InvalidTransition(f"{order.client_order_id}: reported fill exceeds quantity")
+            return None
+        if state is order.state:
+            return None  # duplicate report
+        if state is _S.SUBMITTED:
+            raise InvalidTransition(f"{order.client_order_id}: cannot return to submitted")
+        self._move(order, state, event.ts_init)
+        order.reason = event.reason or order.reason
+        return order.event(event.ts_event, event.ts_init, event.reason)
+
+    def on_fill(self, fill: FillEvent) -> OrderEvent | None:
+        """Apply one execution; returns the resulting order event, or ``None`` for a
+        duplicate ``trade_id``."""
+        order = self.get(fill.client_order_id)
+        if fill.trade_id and fill.trade_id in order.trade_ids:
+            return None
+        if order.state.is_terminal:
+            raise InvalidTransition(f"{order.client_order_id}: fill on {order.state.value} order")
+        if not fill.quantity > 0:
+            raise InvalidTransition(f"{order.client_order_id}: fill quantity must be positive")
+        if fill.side is not order.side or fill.instrument != order.instrument:
+            raise InvalidTransition(f"{order.client_order_id}: fill does not match the order")
+        if fill.quantity > order.remaining:
+            raise InvalidTransition(
+                f"{order.client_order_id}: fill {fill.quantity} exceeds remaining {order.remaining}"
+            )
+        new_state = _S.FILLED if fill.quantity == order.remaining else _S.PARTIALLY_FILLED
+        self._move(order, new_state, fill.ts_init)
+        order.filled += fill.quantity
+        order.notional += fill.quantity * fill.price
+        if fill.trade_id:
+            order.trade_ids.add(fill.trade_id)
+        return order.event(fill.ts_event, fill.ts_init)
+
+    def _move(self, order: ManagedOrder, state: OrderState, ts: int) -> None:
+        if state not in _ALLOWED.get(order.state, frozenset()):
+            raise InvalidTransition(
+                f"{order.client_order_id}: {order.state.value} -> {state.value} is not allowed"
+            )
+        order.state = state
+        order.ts_updated = ts
+
+    # -- reconciliation ---------------------------------------------------------------
+
+    def unexplained_fills(self) -> list[ManagedOrder]:
+        """Orders whose venue-reported fill quantity exceeds the fills received."""
+        return [o for o in self._orders.values() if o.reported_filled > o.filled]
+
+    def reconcile(self, reports: Iterable[OrderEvent], *, ts: int = 0) -> ReconcileReport:
+        """Align local orders with a broker's snapshot of its orders.
+
+        Unknown broker orders are adopted as ``external`` (tracked, never re-sent).  A local
+        order behind the broker is advanced along the legal transitions.  A broker report
+        that is *behind* the local state is stale and ignored.  Disagreements that cannot be
+        merged (terminal local state vs a different broker state, fill quantity differences)
+        are reported, never silently overwritten; position differences are for
+        ``Accounting.reconcile_positions``.
+        """
+        adopted: list[str] = []
+        advanced: list[str] = []
+        mismatches: list[str] = []
+        seen: set[str] = set()
+        for report in reports:
+            cid = report.client_order_id
+            seen.add(cid)
+            order = self._orders.get(cid)
+            if order is None:
+                order = ManagedOrder(
+                    client_order_id=cid,
+                    instrument=report.instrument,
+                    side=report.side,
+                    quantity=report.quantity,
+                    order_type=report.order_type,
+                    price=report.price,
+                    time_in_force="gtc",
+                    strategy_id="",
+                    ts_created=ts or report.ts_init,
+                    state=report.state,
+                    filled=report.filled,
+                    notional=(report.price or _ZERO) * report.filled,
+                    venue_order_id=report.venue_order_id,
+                    reason=report.reason,
+                    ts_updated=ts or report.ts_init,
+                    reported_filled=report.filled,
+                    external=True,
+                )
+                self._orders[cid] = order
+                adopted.append(cid)
+                continue
+            if report.filled != order.filled:
+                mismatches.append(
+                    f"{cid}: broker filled {report.filled}, local filled {order.filled}"
+                )
+                order.reported_filled = max(order.reported_filled, report.filled)
+            if report.state is order.state:
+                continue
+            if report.state in _ALLOWED.get(order.state, frozenset()) and (
+                report.state not in _FILL_STATES or report.filled >= order.filled
+            ):
+                self._move(order, report.state, ts or report.ts_init)
+                order.reason = report.reason or order.reason
+                if report.venue_order_id and not order.venue_order_id:
+                    order.venue_order_id = report.venue_order_id
+                advanced.append(cid)
+            elif order.state.is_terminal:
+                mismatches.append(f"{cid}: local {order.state.value}, broker {report.state.value}")
+        missing = tuple(
+            o.client_order_id for o in self.open_orders() if o.client_order_id not in seen
+        )
+        return ReconcileReport(tuple(adopted), tuple(advanced), missing, tuple(mismatches))

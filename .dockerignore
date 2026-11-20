@@ -1,0 +1,10 @@
+# Allow-list: only what `pip install .` needs enters the build context.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!NOTICE
+!src/
+**/__pycache__
+**/*.py[cod]
+**/*.so

@@ -1,0 +1,20 @@
+{
+  "title": "Inverse-volatility allocation · synthetic equities",
+  "data": {
+    "synthetic": {
+      "symbols": ["EQ00", "EQ01", "EQ02", "EQ03", "EQ04", "EQ05", "EQ06", "EQ07", "EQ08", "EQ09"],
+      "periods": 1008,
+      "seed": 5,
+      "n_sectors": 3,
+      "start": "2019-01-01T00:00:00Z"
+    }
+  },
+  "strategy": {
+    "name": "inverse_volatility",
+    "params": {"window": 126, "rebalance_every": 21, "gross": 0.95}
+  },
+  "account": {"initial_cash": "1000000"},
+  "costs": {"commission_bps": "5"},
+  "slippage": {"model": "fixed_bps", "bps": "2"},
+  "benchmark": "EQ00"
+}

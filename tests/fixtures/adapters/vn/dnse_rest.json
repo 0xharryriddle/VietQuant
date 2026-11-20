@@ -1,0 +1,69 @@
+{
+  "_note": "Hand-made from the DNSE OpenAPI spec 2026-09-15 response examples; not real account or market data.",
+  "ohlc": {
+    "t": [1773715500, 1773716400, 1773717300],
+    "o": [23.8, 23.75, 23.9],
+    "h": [23.9, 23.95, 24.0],
+    "l": [23.7, 23.7, 23.85],
+    "c": [23.75, 23.9, 23.95],
+    "v": [2530900, 1000100, 750000],
+    "nextTime": 0
+  },
+  "ohlc_page_1": {"t": [1773715500], "o": [23.8], "h": [23.9], "l": [23.7], "c": [23.75], "v": [2530900], "nextTime": 1773716400},
+  "ohlc_page_2": {"t": [1773716400], "o": [23.75], "h": [23.95], "l": [23.7], "c": [23.9], "v": [1000100], "nextTime": 0},
+  "ohlc_broken": {"t": [1773715500, 1773716400], "o": [23.8], "h": [23.9], "l": [23.7], "c": [23.75], "v": [2530900], "nextTime": 0},
+  "secdef": {
+    "marketId": "STO", "boardId": "G1", "isin": "VN000000HPG4", "symbol": "HPG", "productGrpId": "STO",
+    "securityGroupId": "ST", "basicPrice": 94.1, "ceilingPrice": 100.6, "floorPrice": 87.6,
+    "securityStatus": "NO_HALT", "symbolAdminStatusCode": "NRM", "symbolTradingMethodStatusCode": "NRM",
+    "symbolTradingSanctionStatusCode": "NRM", "listingDate": "2007-11-15T00:00:00Z",
+    "time": "2026-08-04 08:00:24.008"
+  },
+  "accounts": {
+    "name": "Test User", "custodyCode": "064CTEST01", "investorId": "1000000001",
+    "accounts": [
+      {"id": "0001000115", "dealAccount": true, "derivativeAccount": false},
+      {"id": "0001000116", "dealAccount": false, "derivativeAccount": true, "derivative": {"status": "ACTIVE"}}
+    ]
+  },
+  "balances": {
+    "stock": {"totalCash": 316338724, "availableCash": 316341327, "depositInterest": 71570, "totalDebt": 9491548,
+              "depositFeeAmount": 4122, "secureAmount": 11174173, "orderSecured": 7903713,
+              "withdrawableCash": 312369318, "cashDividendReceiving": 11100000},
+    "derivative": {"pendingDepositWithdraw": 826996062, "remainSecure": 120234072489, "usedSecure": 307491492,
+                   "pendingSecure": 826996062, "holdTaxAndFee": 0, "totalLoanDebt": 4907500},
+    "bond": {"totalValue": 40102762100}
+  },
+  "stock_positions": {
+    "positions": [
+      {"id": 8426, "accountNo": "0001000115", "symbol": "ACB", "status": "OPEN", "loanPackageId": 5757, "side": "NB",
+       "accumulateQuantity": 2400, "tradeQuantity": 2100, "closedQuantity": 300, "openQuantity": 2000,
+       "costPrice": 23125.21, "marketPrice": 23100, "breakEvenPrice": 23251.3689,
+       "createdDate": "2025-07-28T06:20:21.655809Z", "modifiedDate": "2026-05-07T11:10:08.787906Z"},
+      {"id": 8427, "accountNo": "0001000115", "symbol": "ACB", "status": "OPEN", "loanPackageId": 5758, "side": "NB",
+       "accumulateQuantity": 1000, "tradeQuantity": 1000, "closedQuantity": 0, "openQuantity": 1000,
+       "costPrice": 24000, "marketPrice": 23100, "breakEvenPrice": 24100,
+       "createdDate": "2025-07-28T06:20:21.655809Z", "modifiedDate": "2026-05-08T11:10:08.787906Z"},
+      {"id": 8428, "accountNo": "0001000115", "symbol": "HPG", "status": "CLOSED", "loanPackageId": 5757, "side": "NB",
+       "openQuantity": 0, "costPrice": 25000, "createdDate": "2025-07-28T06:20:21Z", "modifiedDate": "2026-05-08T11:10:08Z"}
+    ],
+    "pageIndex": 0, "pageSize": 20
+  },
+  "derivative_positions": {
+    "positions": [
+      {"id": 177410795472387, "symbol": "41I1G4000", "accountNo": "0001000116", "status": "OPEN", "loanPackageId": 2278,
+       "side": "NS", "accumulateQuantity": 6, "tradeQuantity": 1, "closedQuantity": 3, "openQuantity": 3,
+       "overNightQuantity": 0, "costPrice": 1834.5, "marketPrice": 1706.1, "breakEvenPrice": 1834.95691,
+       "createdDate": "2026-03-23T03:08:32.773651Z", "modifiedDate": "2026-03-23T04:07:45.692156Z"}
+    ],
+    "pageIndex": 0, "pageSize": 20, "pageNumber": 1, "total": 1
+  },
+  "trading_token": {"tradingToken": "00000000-test-token"},
+  "order_placed": {
+    "id": "1631", "accountNo": "0001000115", "orderCategory": "NORMAL", "marketType": "STOCK", "symbol": "MBS",
+    "side": "NB", "orderType": "LO", "orderStatus": "PendingNew", "price": 18600, "quantity": 300,
+    "loanPackageId": 5757, "transDate": "2026-01-29", "createdDate": "2026-08-03T07:27:34.272131175Z",
+    "modifiedDate": "2026-08-03T07:27:34.272132175Z"
+  },
+  "loan_packages": {"loanPackages": [{"id": 5757, "name": "Cash"}, {"id": 5758, "name": "Margin"}]}
+}

@@ -1,0 +1,20 @@
+{
+  "description": "Deterministic backtest of the built-in SMA crossover through the event runtime (same fills as `vietquant backtest`). Run: vietquant live run examples/live/backtest_sma.json",
+  "mode": "backtest",
+  "account": {"currency": "USD", "initial_cash": "100000"},
+  "replay": {
+    "synthetic": {
+      "symbols": ["AAA", "BBB", "CCC"],
+      "periods": 250,
+      "seed": 7,
+      "start": "2025-01-01T00:00:00+00:00",
+      "interval": "1d",
+      "venue": "SIM"
+    }
+  },
+  "venue": {"type": "sim", "commission_bps": "10", "sell_tax_bps": "10", "slippage_bps": "2"},
+  "strategies": [
+    {"name": "bar:sma_crossover", "params": {"fast": 10, "slow": 40, "gross": 0.9}}
+  ],
+  "risk": {"max_order_notional": "200000", "max_gross_exposure": "500000"}
+}

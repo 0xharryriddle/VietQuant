@@ -7,6 +7,7 @@ never leave the bar's ``[low, high]`` range.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Protocol
@@ -21,6 +22,7 @@ from vietquant.core.domain import (
     Side,
     TimeInForce,
 )
+from vietquant.markets.base import MarketRules
 
 _ZERO = Decimal(0)
 _BPS = Decimal(10_000)
@@ -101,6 +103,22 @@ class CompositeCost:
 
     def fee(self, instrument: Instrument, side: Side, quantity: Decimal, price: Decimal) -> Decimal:
         return sum((m.fee(instrument, side, quantity, price) for m in self.models), _ZERO)
+
+
+class MarketFees:
+    """Per-symbol venue fee schedules (``MarketRules.fees``); other symbols pay ``fallback``."""
+
+    __slots__ = ("fallback", "rules")
+
+    def __init__(self, rules: Mapping[str, MarketRules], fallback: CostModel) -> None:
+        self.rules = dict(rules)
+        self.fallback = fallback
+
+    def fee(self, instrument: Instrument, side: Side, quantity: Decimal, price: Decimal) -> Decimal:
+        rules = self.rules.get(instrument.symbol)
+        if rules is None:
+            return self.fallback.fee(instrument, side, quantity, price)
+        return rules.fees.fee(side, quantity, price, instrument.multiplier)
 
 
 class SlippageModel(Protocol):
@@ -233,8 +251,11 @@ class BarExecutionModel:
     def _quote(
         self, order: Order, quantity: Decimal, bar: Bar, instrument: Instrument
     ) -> tuple[Decimal, Liquidity] | None:
-        if order.type is OrderType.MARKET:
+        if order.type is OrderType.MARKET or order.type is OrderType.AT_OPEN:
             price = self.slippage.adjust(instrument, order.side, quantity, bar.open, bar)
+            return price, Liquidity.TAKER
+        if order.type is OrderType.AT_CLOSE:
+            price = self.slippage.adjust(instrument, order.side, quantity, bar.close, bar)
             return price, Liquidity.TAKER
         limit = order.limit_price
         if order.side is Side.BUY:

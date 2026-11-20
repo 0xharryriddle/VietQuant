@@ -1,0 +1,33 @@
+{
+  "title": "Ridge walk-forward predictions, long top-2 / short bottom-2 \u00b7 synthetic equities",
+  "data": {
+    "synthetic": {
+      "symbols": ["EQ01", "EQ02", "EQ03", "EQ04", "EQ05", "EQ06"],
+      "periods": 700,
+      "seed": 5,
+      "start": "2020-01-02T00:00:00Z"
+    }
+  },
+  "strategy": {
+    "name": "ml_signal",
+    "params": {
+      "predictions_file": "ml_predictions.csv",
+      "mode": "rank",
+      "top": 2,
+      "bottom": 2,
+      "long_only": false,
+      "gross": 0.95
+    }
+  },
+  "account": {
+    "initial_cash": "1000000",
+    "allow_short": true
+  },
+  "costs": {
+    "commission_bps": "3"
+  },
+  "slippage": {
+    "model": "fixed_bps",
+    "bps": "2"
+  }
+}

@@ -19,7 +19,7 @@ from decimal import Decimal
 from typing import ClassVar, Protocol
 
 from vietquant.backtest.portfolio import Portfolio
-from vietquant.core.domain import Fill, Instrument, Order, Side, TimeInForce
+from vietquant.core.domain import Fill, Instrument, Order, OrderType, Side, TimeInForce
 from vietquant.data.bars import MarketData
 
 
@@ -34,6 +34,7 @@ class OrderSink(Protocol):
         limit_price: Decimal | None,
         tif: TimeInForce,
         tag: str,
+        order_type: OrderType = OrderType.MARKET,
     ) -> int: ...
 
     def cancel(self, order_id: int) -> bool: ...
@@ -41,6 +42,29 @@ class OrderSink(Protocol):
     def open_orders(self, symbol: str | None) -> tuple[Order, ...]: ...
 
     def record(self, ts_ns: int, values: Mapping[str, float]) -> None: ...
+
+
+_ORDER_TYPE_NAMES = {
+    "market": OrderType.MARKET,
+    "limit": OrderType.LIMIT,
+    "at_open": OrderType.AT_OPEN,
+    "ato": OrderType.AT_OPEN,
+    "moo": OrderType.AT_OPEN,
+    "at_close": OrderType.AT_CLOSE,
+    "atc": OrderType.AT_CLOSE,
+    "moc": OrderType.AT_CLOSE,
+}
+
+
+def _order_type(value: OrderType | str) -> OrderType:
+    if isinstance(value, OrderType):
+        return value
+    try:
+        return _ORDER_TYPE_NAMES[str(value).lower()]
+    except KeyError:
+        raise ValueError(
+            f"unknown order type {value!r}; use one of {sorted(_ORDER_TYPE_NAMES)}"
+        ) from None
 
 
 class Context:
@@ -83,16 +107,31 @@ class Context:
         limit: Decimal | None = None,
         tif: TimeInForce = TimeInForce.GTC,
         tag: str = "",
+        type: OrderType | str | None = None,
     ) -> int:
         """Submit a signed order (``quantity > 0`` buys).  Returns the order id, or 0 if the
-        quantity rounds to zero lots and nothing was submitted."""
+        quantity rounds to zero lots and nothing was submitted.
+
+        ``type`` selects ``"market"``/``"limit"`` (inferred from ``limit`` when omitted) or an
+        auction order: ``"ATO"``/``"MOO"``/``"at_open"`` fills at the open of the first eligible
+        bar of a session and ``"ATC"``/``"MOC"``/``"at_close"`` at the close of the last one.
+        Auction orders carry no ``limit``."""
         instrument = self._instrument(symbol)
+        kind = None if type is None else _order_type(type)
+        if kind in (OrderType.AT_OPEN, OrderType.AT_CLOSE) and limit is not None:
+            raise ValueError(f"{kind.value} orders must not carry a limit price")
+        if kind is OrderType.LIMIT and limit is None:
+            raise ValueError("limit orders require a limit price")
+        if kind is OrderType.MARKET and limit is not None:
+            raise ValueError("market orders must not carry a limit price")
         rounded = instrument.round_quantity(quantity)
         if rounded == 0:
             return 0
         side = Side.BUY if rounded > 0 else Side.SELL
         price = None if limit is None else instrument.round_price(limit, side)
-        return self._sink.submit(symbol, side, abs(rounded), price, tif, tag)
+        if kind is None:
+            kind = OrderType.MARKET if price is None else OrderType.LIMIT
+        return self._sink.submit(symbol, side, abs(rounded), price, tif, tag, kind)
 
     def order_target_quantity(self, symbol: str, target: Decimal) -> int:
         instrument = self._instrument(symbol)

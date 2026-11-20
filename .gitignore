@@ -20,3 +20,9 @@ data/private/
 # Outputs written by the example notebooks
 examples/notebooks/*.parquet
 examples/notebooks/*.html
+
+# Benchmark reports written by tools/bench/run.py
+tools/bench/results/
+
+# Recordings written by examples/live configs
+examples/live/runs/

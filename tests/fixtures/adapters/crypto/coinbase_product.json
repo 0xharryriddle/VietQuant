@@ -1,0 +1,1 @@
+{"id": "BTC-USD", "base_currency": "BTC", "quote_currency": "USD", "quote_increment": "0.01", "base_increment": "0.00000001", "display_name": "BTC-USD", "min_market_funds": "1", "status": "online", "trading_disabled": false}

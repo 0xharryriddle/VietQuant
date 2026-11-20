@@ -11,6 +11,8 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from functools import cache
 from html import escape
 from importlib.resources import files
@@ -27,7 +29,7 @@ __all__ = [
 ]
 
 METRIC_FORMATS = frozenset({"pct", "ratio", "num", "int", "money", "bps", "periods"})
-_KINDS = ("backtest", "orderbook", "dataset", "regime", "rl")
+_KINDS = ("backtest", "orderbook", "dataset", "regime", "rl", "portfolio", "runtime", "markets")
 _SIDES = frozenset({"buy", "sell"})
 _SEVERITIES = ("info", "warning", "error")
 _DIRECTIONS = frozenset({"long", "short"})
@@ -334,6 +336,24 @@ def _check_orderbook(p: Mapping[str, Any]) -> None:
         _table(p["volume_profile"], "volume_profile", {"price": "num", "buy": "num", "sell": "num"})
     if p.get("spread_hist") is not None:
         _table(p["spread_hist"], "spread_hist", {"ticks": "num", "count": "num"})
+    if p.get("stylised") is not None:
+        _check_stylised(_mapping(p["stylised"], "stylised"))
+
+
+def _check_stylised(s: Mapping[str, Any]) -> None:
+    """Optional ``stylised`` section of an agent-based order-book run (return statistics)."""
+    _require(s, ("horizon_s", "returns", "acf_returns", "acf_abs", "white_noise_band"), "stylised")
+    if not (_is_number(s["horizon_s"]) and s["horizon_s"] > 0):
+        raise _fail("stylised.horizon_s must be a positive finite number")
+    if len(_numbers(s["returns"], "stylised.returns")) < 2:
+        raise _fail("stylised.returns needs at least two returns")
+    lags = len(_numbers(s["acf_returns"], "stylised.acf_returns"))
+    if not lags or len(_numbers(s["acf_abs"], "stylised.acf_abs")) != lags:
+        raise _fail("stylised.acf_returns and stylised.acf_abs must be nonempty and equal length")
+    if not (_is_number(s["white_noise_band"]) and s["white_noise_band"] > 0):
+        raise _fail("stylised.white_noise_band must be a positive finite number")
+    for key in ("return_std", "skewness", "kurtosis", "hill_alpha"):
+        _nullable_number(s.get(key), f"stylised.{key}")
 
 
 def _check_agent(a: Mapping[str, Any]) -> None:
@@ -712,6 +732,240 @@ def _check_rl(p: Mapping[str, Any]) -> None:
         raise _fail("comparison must have one row per evaluation policy")
 
 
+def _record(value: object, where: str, spec: Mapping[str, str]) -> Mapping[str, Any]:
+    """One object whose keys have the given kinds: ``str``, ``num``, ``num?``, ``bool``, ``dec``
+    (a string holding a finite decimal number)."""
+    node = _mapping(value, where)
+    _require(node, tuple(spec), where)
+    for key, kind in spec.items():
+        item, here = node[key], f"{where}.{key}"
+        if kind == "str":
+            if not isinstance(item, str):
+                raise _fail(f"{here} must be a string")
+        elif kind == "bool":
+            if not isinstance(item, bool):
+                raise _fail(f"{here} must be a boolean")
+        elif kind == "dec":
+            try:
+                ok = isinstance(item, str) and Decimal(item).is_finite()
+            except InvalidOperation:
+                ok = False
+            if not ok:
+                raise _fail(f"{here} must be a string holding a finite decimal number")
+        elif kind == "num?":
+            _nullable_number(item, here)
+        elif not _is_number(item):
+            raise _fail(f"{here} must be a finite number")
+    return node
+
+
+def _indices(value: object, count: int, where: str) -> None:
+    for item in _list(value, where):
+        if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item < count:
+            raise _fail(f"{where} must hold integer indices below {count}")
+
+
+def _check_portfolio(p: Mapping[str, Any]) -> None:
+    """``kind = "portfolio"``: weights, risk contributions, frontier, correlations, factors."""
+    _require(p, ("assets", "portfolios", "frontier", "correlation", "periods_per_year"), "payload")
+    assets = _list(p["assets"], "assets")
+    n = len(assets)
+    if n < 2:
+        raise _fail("assets must list at least two assets")
+    names = [
+        _record(a, f"assets[{i}]", {"name": "str", "volatility": "num", "expected_return": "num"})[
+            "name"
+        ]
+        for i, a in enumerate(assets)
+    ]
+    portfolios = _list(p["portfolios"], "portfolios")
+    if not portfolios:
+        raise _fail("portfolios must not be empty")
+    for i, entry in enumerate(portfolios):
+        where = f"portfolios[{i}]"
+        node = _record(
+            entry, where,
+            {"name": "str", "volatility": "num", "expected_return": "num", "sharpe": "num?",
+             "effective_n": "num?", "converged": "bool"},
+        )  # fmt: skip
+        _sized(node.get("weights"), n, f"{where}.weights", nullable=False)
+        _sized(node.get("risk_contributions"), n, f"{where}.risk_contributions", nullable=False)
+    frontier = _mapping(p["frontier"], "frontier")
+    _columns(frontier, ("volatility", "return"), (), "frontier")
+    corr = _mapping(p["correlation"], "correlation")
+    _require(corr, ("assets", "matrix"), "correlation")
+    if sorted(_strings(corr["assets"], "correlation.assets")) != sorted(names):
+        raise _fail("correlation.assets must be a permutation of the asset names")
+    _check_matrix(corr["matrix"], n, n, "correlation.matrix")
+    if p.get("factor") is not None:
+        factor = _mapping(p["factor"], "factor")
+        _require(factor, ("factors", "assets", "exposures", "r_squared", "portfolios"), "factor")
+        k = len(_strings(factor["factors"], "factor.factors"))
+        if list(_strings(factor["assets"], "factor.assets")) != names:
+            raise _fail("factor.assets must equal the asset names in order")
+        _check_matrix(factor["exposures"], n, k, "factor.exposures")
+        _sized(factor["r_squared"], n, "factor.r_squared", nullable=False)
+        entries = _list(factor["portfolios"], "factor.portfolios")
+        if len(entries) != len(portfolios):
+            raise _fail("factor.portfolios must have one entry per portfolio")
+        for i, entry in enumerate(entries):
+            where = f"factor.portfolios[{i}]"
+            node = _record(
+                entry, where, {"name": "str", "factor_share": "num", "specific_share": "num"}
+            )
+            _sized(
+                node.get("factor_contributions"), k, f"{where}.factor_contributions", nullable=False
+            )
+            _sized(node.get("exposures"), k, f"{where}.exposures", nullable=False)
+
+
+def _check_runtime(p: Mapping[str, Any]) -> None:
+    """``kind = "runtime"``: a node run's equity, orders, fills, positions, risk events."""
+    _require(
+        p,
+        ("run", "instruments", "equity", "orders", "order_states", "order_events", "fills",
+         "prices", "positions", "events"),
+        "payload",
+    )  # fmt: skip
+    _record(p["run"], "run", {"mode": "str", "events": "num", "killed": "bool"})
+    count = len(_strings(p["instruments"], "instruments"))
+    _table(p["equity"], "equity", {"t": "num", "value": "num"})
+    orders = p["orders"]
+    _table(
+        orders, "orders",
+        {"id": "str", "instrument": "num", "side": "str", "type": "str", "quantity": "num",
+         "price": "num?", "t_submit": "num", "t_end": "num", "state": "str", "filled": "num",
+         "reason": "str"},
+    )  # fmt: skip
+    _indices(orders["instrument"], count, "orders.instrument")
+    if not all(s in _SIDES for s in orders["side"]):
+        raise _fail("orders.side must be buy or sell")
+    states = _mapping(p["order_states"], "order_states")
+    _require(states, ("states", "counts"), "order_states")
+    known = _strings(states["states"], "order_states.states")
+    _sized(states["counts"], len(known), "order_states.counts", nullable=False)
+    _table(p["order_events"], "order_events", {"t": "num", "state": "str"})
+    if not all(s in known for s in p["order_events"]["state"]) or not all(
+        s in known for s in orders["state"]
+    ):
+        raise _fail("order states must be listed in order_states.states")
+    fills = p["fills"]
+    _table(
+        fills, "fills",
+        {"t": "num", "instrument": "num", "side": "str", "price": "num", "quantity": "num",
+         "fee": "num"},
+    )  # fmt: skip
+    _indices(fills["instrument"], count, "fills.instrument")
+    if not all(s in _SIDES for s in fills["side"]):
+        raise _fail("fills.side must be buy or sell")
+    prices = _mapping(p["prices"], "prices")
+    _require(prices, ("source", "series"), "prices")
+    if prices["source"] not in ("supplied", "fills"):
+        raise _fail("prices.source must be supplied or fills")
+    for i, s in enumerate(_list(prices["series"], "prices.series")):
+        where = f"prices.series[{i}]"
+        node = _mapping(s, where)
+        _require(node, ("instrument", "t", "price"), where)
+        _indices([node["instrument"]], count, f"{where}.instrument")
+        _columns(node, ("t", "price"), (), where)
+    pos = _mapping(p["positions"], "positions")
+    _require(pos, ("t", "series"), "positions")
+    n_t = len(_numbers(pos["t"], "positions.t"))
+    for i, s in enumerate(_list(pos["series"], "positions.series")):
+        where = f"positions.series[{i}]"
+        node = _mapping(s, where)
+        _require(node, ("instrument", "quantity"), where)
+        _indices([node["instrument"]], count, f"{where}.instrument")
+        _sized(node["quantity"], n_t, f"{where}.quantity", nullable=False)
+    for i, e in enumerate(_list(p["events"], "events")):
+        node = _record(
+            e, f"events[{i}]",
+            {"t": "num", "level": "str", "source": "str", "kind": "str", "message": "str"},
+        )  # fmt: skip
+        if node["kind"] not in ("kill", "reject", "log"):
+            raise _fail(f"events[{i}].kind must be kill, reject or log")
+    if p.get("latency") is not None:
+        lat = _mapping(p["latency"], "latency")
+        _require(lat, ("ack_ms", "fill_ms"), "latency")
+        _numbers(lat["ack_ms"], "latency.ack_ms")
+        _numbers(lat["fill_ms"], "latency.fill_ms")
+
+
+_PHASES = (
+    "pre_open", "opening_auction", "continuous", "break", "closing_auction", "post_close", "closed"
+)  # fmt: skip
+_CALENDAR_KINDS = ("holiday", "early", "special")
+
+
+def _check_sessions(value: object, where: str) -> None:
+    for i, s in enumerate(_list(value, where)):
+        node = _record(s, f"{where}[{i}]", {"phase": "str", "start": "num", "end": "num"})
+        if node["phase"] not in _PHASES:
+            raise _fail(f"{where}[{i}].phase must be one of {', '.join(_PHASES)}")
+        if not 0 <= node["start"] < node["end"] <= 24 * 60:
+            raise _fail(f"{where}[{i}] must satisfy 0 <= start < end <= 1440 minutes")
+
+
+def _check_markets(p: Mapping[str, Any]) -> None:
+    """``kind = "markets"``: calendar of one year, session phases, tick ladder, price band."""
+    _require(p, ("market", "calendar", "sessions", "prices"), "payload")
+    market = _record(
+        p["market"], "market",
+        {"id": "str", "name": "str", "currency": "str", "timezone": "str"},
+    )  # fmt: skip
+    _strings(market.get("notes", []), "market.notes")
+    cal = _record(p["calendar"], "calendar", {"year": "num", "source": "str"})
+    year = cal["year"]
+    if not isinstance(year, int):
+        raise _fail("calendar.year must be an integer")
+    for day in _numbers(cal.get("weekmask"), "calendar.weekmask"):
+        if day not in range(7):
+            raise _fail("calendar.weekmask must hold weekdays 0..6")
+    for i, e in enumerate(_list(cal.get("exceptions"), "calendar.exceptions")):
+        node = _record(
+            e, f"calendar.exceptions[{i}]", {"date": "str", "kind": "str", "label": "str"}
+        )
+        if node["kind"] not in _CALENDAR_KINDS:
+            raise _fail(
+                f"calendar.exceptions[{i}].kind must be one of {', '.join(_CALENDAR_KINDS)}"
+            )
+        try:
+            when = date.fromisoformat(node["date"])
+        except ValueError:
+            raise _fail(f"calendar.exceptions[{i}].date must be an ISO date") from None
+        if when.year != year:
+            raise _fail(f"calendar.exceptions[{i}].date must fall in {year}")
+    sessions = _mapping(p["sessions"], "sessions")
+    _require(sessions, ("regular", "special"), "sessions")
+    _check_sessions(sessions["regular"], "sessions.regular")
+    for i, s in enumerate(_list(sessions["special"], "sessions.special")):
+        where = f"sessions.special[{i}]"
+        node = _mapping(s, where)
+        _require(node, ("label", "dates", "sessions"), where)
+        _strings(node["dates"], f"{where}.dates")
+        _check_sessions(node["sessions"], f"{where}.sessions")
+    prices = _record(p["prices"], "prices", {"reference": "dec", "currency": "str"})
+    steps = _list(prices.get("steps"), "prices.steps")
+    if not steps:
+        raise _fail("prices.steps must not be empty")
+    for i, s in enumerate(steps):
+        _record(s, f"prices.steps[{i}]", {"from": "dec", "tick": "dec"})
+    band = prices.get("band")
+    if band is not None:
+        node = _record(
+            band, "prices.band",
+            {"pct": "num?", "floor": "dec", "ceiling": "dec", "ticks_to_ceiling": "num",
+             "ticks_to_floor": "num"},
+        )  # fmt: skip
+        for item in _list(node.get("tick_boundaries"), "prices.band.tick_boundaries"):
+            _record({"v": item}, "prices.band.tick_boundaries", {"v": "dec"})
+    for i, row in enumerate(_list(prices.get("ladder"), "prices.ladder")):
+        _record(
+            row, f"prices.ladder[{i}]",
+            {"price": "dec", "tick": "dec", "kind": "str", "outside_band": "bool"},
+        )  # fmt: skip
+
+
 def validate_payload(payload: Mapping[str, Any]) -> None:
     """Raises ``ValueError`` unless ``payload`` satisfies the documented viz schema."""
     data = _mapping(payload, "payload")
@@ -730,6 +984,9 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
         "dataset": _check_dataset,
         "regime": _check_regime_study,
         "rl": _check_rl,
+        "portfolio": _check_portfolio,
+        "runtime": _check_runtime,
+        "markets": _check_markets,
     }[kind](data)
 
 

@@ -1,0 +1,478 @@
+"""Vietnam venue profiles as of November 2026: HOSE, HNX, UPCoM and the VN30 futures (VN30F).
+
+``get_market("vn.hose")`` etc. return :class:`~vietquant.markets.base.MarketRules`.  All prices
+are in **VND** (index points for VN30F).  Public data feeds often quote stock prices in
+*thousands* of VND (``25.35`` means 25,350 VND); convert with :func:`to_vnd` before using these
+rules, and :func:`from_vnd` to go back.
+
+Rules per venue (each read in an exchange or broker/exchange summary on 2026-11-20; the keys
+in brackets index :data:`SOURCES`, whose URLs are repeated in each profile's ``notes``):
+
+* **HOSE** ``vn.hose`` [hose_rules, acbs_hnx_hose_upcom]: band +-7%; first listing day and
+  return after a 25+ trading-day suspension +-20%; tick <10,000 VND 10, 10,000-49,950 VND 50,
+  >=50,000 VND 100 (ETF/CW: 10); board lot 100, odd lots 1-99 on a separate board; max 500,000
+  per board-lot order; ATO 09:00-09:15, continuous 09:15-11:30 and 13:00-14:30, ATC
+  14:30-14:45 (no PLO); LO, ATO, ATC, MTL; T+2.
+* **HNX** ``vn.hnx`` [ssi_hnx, sbs_hnx, acbs_hnx_hose_upcom]: band +-10%, first day +-30%; tick
+  100 VND; lot 100 / odd 1-99; continuous 09:00-11:30 and 13:00-14:30, ATC 14:30-14:45, PLO
+  14:45-15:00; LO, MTL, MOK, MAK, ATC, PLO; T+2.
+* **UPCoM** ``vn.upcom`` [ssi_upcom, acbs_hnx_hose_upcom]: band +-15%, first day +-40%; tick 100
+  VND; lot 100 / odd 1-99; continuous 09:00-11:30 and 13:00-15:00; LO only; T+2.
+* **VN30F** ``vn.vn30f`` [mbs_vn30f, vpbanks_vn30f, yuanta_vn30f_margin_tax]: band +-7% of the
+  reference (previous settlement price); tick 0.1 point; multiplier 100,000 VND per point;
+  max 500 contracts per order; ATO 08:45-09:00, continuous 09:00-11:30 and 13:00-14:30, ATC
+  14:30-14:45; LO, ATO, ATC, MTL, MOK, MAK; daily mark-to-market; initial margin 17%.
+* **Stocks, all venues**: short selling not allowed; shares bought are sellable only after
+  settlement; default costs 15 bps commission (broker default) and 10 bps sale tax (0.1%
+  personal income tax).  **VN30F** costs: 7,250 VND per contract (exchange 2,700 + VSDC 2,550 +
+  broker 2,000, VPS schedule) plus 0.85 bps income tax per fill [vps_derivative_fees,
+  pit_derivatives_2026].
+
+Honest limits: broker commissions, margins and per-contract broker fees are *broker-specific
+defaults*, not exchange rules.  The caps on single orders for HNX and UPCoM were not stated in
+the 2025-26 sources read, so ``max_order_quantity`` is ``None`` there.  Ex-rights-day bands,
+CW price limits, restricted-stock periodic auctions (PCA) and negotiated (block) trades are not
+modelled.  HNX stocks are scheduled to move to HOSE with the first HOSE session on 2026-12-28
+(last HNX stock session 2026-12-23); ``vn.hnx`` describes the exchange up to that date.
+
+Holidays and the lunar calendar live in :mod:`vietquant.markets.vn_calendar`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, time, timedelta
+from decimal import Decimal
+
+from vietquant.core.domain import Side
+from vietquant.markets.base import (
+    FeeSchedule,
+    MarketRules,
+    Phase,
+    PriceBand,
+    Session,
+    TickLadder,
+    TradingCalendar,
+)
+from vietquant.markets.vn_calendar import vn_trading_calendar
+
+#: Where each rule comes from; keys are used in the profiles' notes.
+SOURCES: dict[str, str] = {
+    "hose_rules": (
+        "https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/"
+        "HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf"
+    ),  # HOSE, Feb 2026: sessions, lots, max order, ticks, +-7%/+-20%, order types, T+2
+    "acbs_hnx_hose_upcom": "https://acbs.com.vn/acbsmedia/2026/09/Giao-dich-chung-khoanco-phieu-Trai-phieu.pdf",
+    "ssi_hnx": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-hnx",
+    "ssi_upcom": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-upcom",
+    "sbs_hnx": "https://sbsc.com.vn/ho-tro/quy-dinh-giao-dich-san-hnx",
+    "mbs_vn30f": "https://www.mbs.com.vn/files/uploads/2025/05/1.-Quy-dinh-giao-dich-hdtl-csvn30.pdf",
+    "vpbanks_vn30f": "https://hdsd.vpbanks.com.vn/phai-sinh/quy-dinh-giao-dich-phai-sinh/quy-dinh-ve-hdtl-chi-so-vn30",
+    "yuanta_vn30f_margin_tax": (
+        "https://support.yuanta.com.vn/support/hop-dong-tuong-lai/"
+        "dieu-kien-dieu-khoan-giao-dich-chung-khoan-phai-sinh-25"
+    ),  # IM 17%, personal income tax formula, position limits (effective 2025-10-10)
+    "vps_derivative_fees": (
+        "https://images.vps.com.vn/2025/files/bieu-phi-giao-dich-chung-khoan-phai-sinh-05052025-cd8e.pdf"
+    ),  # exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND/contract (<200 contracts/day)
+    "pit_derivatives_2026": (
+        "https://luatvietnam.vn/tin-van-ban-moi/"
+        "tu-01-7-2026-thue-tncn-voi-chuyen-nhuong-chung-khoan-phai-sinh-la-01-moi-lan-chuyen-nhuong-186-110281-article.html"
+    ),  # Circular 87/2026/TT-BTC, effective 2026-07-01
+    "hnx_to_hose_2026": (
+        "https://vietstock.vn/2026/11/"
+        "co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
+    ),  # HNX stocks move to HOSE on 2026-12-28; T+0 under study
+    "holidays": "https://vietstock.vn/2025/12/hose-thong-bao-lich-nghi-giao-dich-nam-2026-830-1379614.htm",
+}
+
+#: Daily band after a first listing day or a 25+ trading-day suspension (and the VN30F first day).
+FIRST_DAY_BAND_PCT: dict[str, Decimal] = {
+    "vn.hose": Decimal("0.20"),
+    "vn.hnx": Decimal("0.30"),
+    "vn.upcom": Decimal("0.40"),
+    "vn.vn30f": Decimal("0.07"),
+}
+
+_THOUSAND = Decimal(1000)
+_UNITS = ("vnd", "thousand_vnd")
+_ODD_LOT_NOTE = (
+    "Odd lots (1-99 shares) trade on a separate board with LO only; an order is either a "
+    "multiple of 100 or 1-99 shares (check_order enforces it)."
+)
+
+
+def _decimal(value: object, name: str) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, Decimal | int | str | float):
+        raise ValueError(f"{name} must be a Decimal, int, str or float, got {type(value).__name__}")
+    out = Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
+    if not out.is_finite():
+        raise ValueError(f"{name} must be finite")
+    return out
+
+
+def to_vnd(price: Decimal | int | str | float, unit: str = "thousand_vnd") -> Decimal:
+    """Price in VND from a feed quote; ``unit`` is ``"thousand_vnd"`` (default) or ``"vnd"``.
+
+    Floats are converted through their shortest repr (``25.35`` -> 25350 exactly).
+    """
+    if unit not in _UNITS:
+        raise ValueError(f"unit must be one of {_UNITS}, got {unit!r}")
+    value = _decimal(price, "price")
+    return value * _THOUSAND if unit == "thousand_vnd" else value
+
+
+def from_vnd(price: Decimal | int | str, unit: str = "thousand_vnd") -> Decimal:
+    """Inverse of :func:`to_vnd`."""
+    if unit not in _UNITS:
+        raise ValueError(f"unit must be one of {_UNITS}, got {unit!r}")
+    value = _decimal(price, "price")
+    return value / _THOUSAND if unit == "thousand_vnd" else value
+
+
+@dataclass(frozen=True, slots=True)
+class VNPriceBand(PriceBand):
+    """Band with the Vietnamese tiny-price adjustment.
+
+    When rounding to the tick grid leaves the ceiling or floor equal to the reference price, the
+    ceiling becomes reference + one tick and the floor reference - one tick; if that floor would
+    be zero or negative it stays at the reference (HOSE and UPCoM rulebooks, via ACBS).
+    """
+
+    def limits(self, reference: Decimal, ladder: TickLadder) -> tuple[Decimal, Decimal]:
+        floor, ceiling = PriceBand.limits(self, reference, ladder)
+        if ceiling <= reference:
+            ceiling = reference + ladder.tick(reference)
+        if floor >= reference:
+            lowered = reference - ladder.tick(reference)
+            floor = lowered if lowered > 0 else reference
+        return floor, ceiling
+
+
+@dataclass(frozen=True, slots=True)
+class VNEquityRules(MarketRules):
+    """Cash equities: board lots of 100 or odd lots of 1-99, whole shares only."""
+
+    def check_order(
+        self, side: Side, quantity: Decimal, price: Decimal | None, reference: Decimal | None
+    ) -> str | None:
+        if quantity > 0:
+            if quantity != quantity.to_integral_value():
+                return f"quantity {quantity} must be a whole number of shares"
+            if quantity > self.lot_size and quantity % self.lot_size != 0:
+                return (
+                    f"quantity {quantity} is neither a board lot (multiple of {self.lot_size}) "
+                    f"nor an odd lot (1-{self.lot_size - 1})"
+                )
+        return MarketRules.check_order(self, side, quantity, price, reference)
+
+
+# --- tick ladders ------------------------------------------------------------------------------
+
+#: HOSE stocks and closed-end funds: <10,000 -> 10; 10,000-49,950 -> 50; >=50,000 -> 100 VND.
+HOSE_STOCK_TICKS = TickLadder(
+    (
+        (Decimal(0), Decimal(10)),
+        (Decimal(10_000), Decimal(50)),
+        (Decimal(50_000), Decimal(100)),
+    )
+)
+#: HOSE ETFs and covered warrants: 10 VND at every price.
+HOSE_ETF_TICKS = TickLadder.flat(10)
+#: HNX and UPCoM stocks: 100 VND at every price (ETFs on HNX quote 1 VND; not modelled).
+HNX_TICKS = TickLadder.flat(100)
+#: VN30F: 0.1 index point.
+VN30F_TICKS = TickLadder.flat("0.1")
+
+
+# --- sessions ----------------------------------------------------------------------------------
+
+_HOSE_SESSIONS = (
+    Session(Phase.OPENING_AUCTION, time(9, 0), time(9, 15)),
+    Session(Phase.CONTINUOUS, time(9, 15), time(11, 30)),
+    Session(Phase.BREAK, time(11, 30), time(13, 0)),
+    Session(Phase.CONTINUOUS, time(13, 0), time(14, 30)),
+    Session(Phase.CLOSING_AUCTION, time(14, 30), time(14, 45)),
+)
+_HNX_SESSIONS = (
+    Session(Phase.CONTINUOUS, time(9, 0), time(11, 30)),
+    Session(Phase.BREAK, time(11, 30), time(13, 0)),
+    Session(Phase.CONTINUOUS, time(13, 0), time(14, 30)),
+    Session(Phase.CLOSING_AUCTION, time(14, 30), time(14, 45)),
+    Session(Phase.POST_CLOSE, time(14, 45), time(15, 0)),
+)
+_UPCOM_SESSIONS = (
+    Session(Phase.CONTINUOUS, time(9, 0), time(11, 30)),
+    Session(Phase.BREAK, time(11, 30), time(13, 0)),
+    Session(Phase.CONTINUOUS, time(13, 0), time(15, 0)),
+)
+_VN30F_SESSIONS = (
+    Session(Phase.OPENING_AUCTION, time(8, 45), time(9, 0)),
+    Session(Phase.CONTINUOUS, time(9, 0), time(11, 30)),
+    Session(Phase.BREAK, time(11, 30), time(13, 0)),
+    Session(Phase.CONTINUOUS, time(13, 0), time(14, 30)),
+    Session(Phase.CLOSING_AUCTION, time(14, 30), time(14, 45)),
+)
+
+# --- fees --------------------------------------------------------------------------------------
+
+#: Broker commission (15 bps incl. exchange/VSDC fees, typical retail range 15-35 bps) and the
+#: 0.1% personal income tax on sale proceeds.
+EQUITY_FEES = FeeSchedule(commission_bps=Decimal(15), sell_tax_bps=Decimal(10))
+VN30F_MARGIN = Decimal("0.17")
+#: Derivative income tax: 0.1% of price x multiplier x contracts x initial-margin rate / 2, per
+#: fill on both sides (MoF dispatch 11133/BTC-CST of 2017; Circular 87/2026/TT-BTC from 2026-07-01).
+VN30F_TAX_BPS = Decimal(10) * VN30F_MARGIN / 2
+#: Exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND per contract (VPS, <200 contracts/day).
+VN30F_FEES = FeeSchedule(commission_bps=VN30F_TAX_BPS, per_contract=Decimal(7_250))
+
+
+def _equity_notes(*extra: str) -> tuple[str, ...]:
+    return (
+        *extra,
+        "Prices in VND; feeds quoting thousands of VND must go through vn.to_vnd().",
+        "Settlement T+2; shares bought are usable only after settlement (before 13:00 on T+2): "
+        "sell_unsettled=False. Intraday (T+0) trading is only under study: "
+        + SOURCES["hnx_to_hose_2026"],
+        "Short selling of cash equities is not allowed.",
+        "Fees: 15 bps commission is a broker default; 10 bps sale tax is the 0.1% personal "
+        "income tax. Holidays: vietquant.markets.vn_calendar (official lists 2023-2026).",
+    )
+
+
+def hose() -> MarketRules:
+    """HOSE (Ho Chi Minh Stock Exchange) listed stocks and closed-end funds, as of 2026-11."""
+    return VNEquityRules(
+        id="vn.hose",
+        name="HOSE (Ho Chi Minh Stock Exchange) stocks",
+        currency="VND",
+        calendar=vn_trading_calendar("vn.hose", _HOSE_SESSIONS),
+        ticks=HOSE_STOCK_TICKS,
+        lot_size=Decimal(100),
+        odd_lot_allowed=True,
+        band=VNPriceBand(Decimal("0.07")),
+        settlement_days=2,
+        sell_unsettled=False,
+        allow_short=False,
+        fees=EQUITY_FEES,
+        order_types=("LO", "ATO", "ATC", "MTL"),
+        max_order_quantity=Decimal(500_000),
+        notes=_equity_notes(
+            f"HOSE rulebook summary (Feb 2026): {SOURCES['hose_rules']}",
+            "Band +-7%; first listing day and return after a 25+ trading-day suspension +-20% "
+            "(FIRST_DAY_BAND_PCT). Reference price = previous close. ETFs/CWs use a 10 VND "
+            "tick (HOSE_ETF_TICKS); CW limits derive from the underlying and are not modelled.",
+            "Max 500,000 shares per board-lot order. " + _ODD_LOT_NOTE,
+            "No PLO on HOSE: unmatched LO/ATC orders expire at 14:45 (ACBS: "
+            + SOURCES["acbs_hnx_hose_upcom"]
+            + ").",
+        ),
+    )
+
+
+def hnx() -> MarketRules:
+    """HNX listed stocks, as of 2026-11 (stocks migrate to HOSE from 2026-12-28)."""
+    return VNEquityRules(
+        id="vn.hnx",
+        name="HNX (Hanoi Stock Exchange) stocks",
+        currency="VND",
+        calendar=vn_trading_calendar("vn.hnx", _HNX_SESSIONS),
+        ticks=HNX_TICKS,
+        lot_size=Decimal(100),
+        odd_lot_allowed=True,
+        band=VNPriceBand(Decimal("0.10")),
+        settlement_days=2,
+        sell_unsettled=False,
+        allow_short=False,
+        fees=EQUITY_FEES,
+        order_types=("LO", "MTL", "MOK", "MAK", "ATC", "PLO"),
+        max_order_quantity=None,
+        notes=_equity_notes(
+            f"HNX rules (SSI): {SOURCES['ssi_hnx']}; {SOURCES['sbs_hnx']}; "
+            f"{SOURCES['acbs_hnx_hose_upcom']}",
+            "Band +-10%; first listing day / return after 25+ days +-30%. Reference = previous "
+            "close. Tick 100 VND (ETFs 1 VND, not modelled).",
+            "PLO (post-close limit order at the closing price) 14:45-15:00. " + _ODD_LOT_NOTE,
+            "No single-order cap found in the 2025-26 sources read: max_order_quantity=None.",
+            "All 299 HNX stocks move to HOSE on 2026-12-28 (last HNX session 2026-12-23): "
+            + SOURCES["hnx_to_hose_2026"],
+        ),
+    )
+
+
+def upcom() -> MarketRules:
+    """UPCoM (unlisted public company market) stocks, as of 2026-11."""
+    return VNEquityRules(
+        id="vn.upcom",
+        name="UPCoM (HNX unlisted public company market) stocks",
+        currency="VND",
+        calendar=vn_trading_calendar("vn.upcom", _UPCOM_SESSIONS),
+        ticks=HNX_TICKS,
+        lot_size=Decimal(100),
+        odd_lot_allowed=True,
+        band=VNPriceBand(Decimal("0.15")),
+        settlement_days=2,
+        sell_unsettled=False,
+        allow_short=False,
+        fees=EQUITY_FEES,
+        order_types=("LO",),
+        max_order_quantity=None,
+        notes=_equity_notes(
+            f"UPCoM rules (SSI): {SOURCES['ssi_upcom']}; {SOURCES['acbs_hnx_hose_upcom']}",
+            "Band +-15%; first day / return after 25+ days / some ex-rights days +-40%. "
+            "Reference = volume-weighted average of the previous day's continuous trades. "
+            "Tick 100 VND; continuous matching 09:00-11:30 and 13:00-15:00 with LO only "
+            "(an MBS Dec-2025 sheet says 09:15; SSI and ACBS 2026 say 09:00, used here).",
+            _ODD_LOT_NOTE,
+            "No single-order cap found in the 2025-26 sources read: max_order_quantity=None.",
+        ),
+    )
+
+
+def vn30f() -> MarketRules:
+    """VN30 index futures on HNX (cash settled, 100,000 VND per index point)."""
+    return MarketRules(
+        id="vn.vn30f",
+        name="VN30 index futures (HNX derivatives market)",
+        currency="VND",
+        calendar=vn_trading_calendar("vn.vn30f", _VN30F_SESSIONS),
+        ticks=VN30F_TICKS,
+        lot_size=Decimal(1),
+        odd_lot_allowed=False,
+        band=VNPriceBand(Decimal("0.07")),
+        settlement_days=1,
+        sell_unsettled=True,
+        allow_short=True,
+        fees=VN30F_FEES,
+        order_types=("LO", "ATO", "ATC", "MTL", "MOK", "MAK"),
+        max_order_quantity=Decimal(500),
+        multiplier=Decimal(100_000),
+        margin=VN30F_MARGIN,
+        notes=(
+            f"Contract spec (MBS, 2025): {SOURCES['mbs_vn30f']}; {SOURCES['vpbanks_vn30f']}",
+            "Band +-7% of the reference (previous settlement price; theoretical price on the "
+            "first day); tick 0.1 point; max 500 contracts per order; ATO 08:45-09:00, "
+            "continuous 09:00-11:30 / 13:00-14:30, ATC 14:30-14:45; MTL/MOK/MAK only in "
+            "continuous trading.",
+            "Daily mark-to-market: variation margin is paid by 08:30 of the next day "
+            "(settlement_days=1 describes that cash leg). Last trading day = third Thursday of "
+            "the contract month (vn30f_expiry); final settlement the next business day.",
+            f"Initial margin 17% (broker-applied VSDC rate; Yuanta, effective 2025-10-10): "
+            f"{SOURCES['yuanta_vn30f_margin_tax']}. VSDC revises the rate; override margin if "
+            "yours differs. Position limit 5,000 contracts (individuals), not enforced here.",
+            f"Fees: exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND per contract "
+            f"(VPS, <200 contracts/day): {SOURCES['vps_derivative_fees']}. The fee schedule's "
+            f"commission_bps carries the personal income tax, 0.1% x margin / 2 = 0.85 bps of "
+            f"notional on every fill: {SOURCES['pit_derivatives_2026']}.",
+            "Prices are index points, not VND; to_vnd() does not apply to them.",
+        ),
+    )
+
+
+def price_limits(
+    rules: MarketRules, reference: Decimal, *, first_day: bool = False
+) -> tuple[Decimal, Decimal]:
+    """``(floor, ceiling)`` for a Vietnamese profile; ``first_day`` selects the wide band.
+
+    The wide band applies on a stock's first listing day and on its return after a suspension of
+    25 or more trading days.  Use :meth:`MarketRules.limits` for the normal band.
+    """
+    if rules.id not in FIRST_DAY_BAND_PCT:
+        raise ValueError(f"{rules.id!r} is not a Vietnamese profile")
+    if first_day:
+        return VNPriceBand(FIRST_DAY_BAND_PCT[rules.id]).limits(reference, rules.ticks)
+    limits = rules.limits(reference)
+    if limits is None:
+        raise ValueError(f"{rules.id!r} has no price band")
+    return limits
+
+
+# --- VN30F contract calendar and symbols ---------------------------------------------------------
+
+_SHARED_CALENDAR: TradingCalendar | None = None
+#: Year letters of the KRX-style codes: 2020 -> A ... 2039 -> W (20 letters, skipping I, O, U).
+_YEAR_LETTERS = "ABCDEFGHJKLMNPQRSTVW"
+_MONTH_CHARS = "123456789ABC"
+_QUARTER_ENDS = (3, 6, 9, 12)
+
+
+def _calendar() -> TradingCalendar:
+    global _SHARED_CALENDAR
+    if _SHARED_CALENDAR is None:
+        _SHARED_CALENDAR = vn_trading_calendar("vn.vn30f", _VN30F_SESSIONS)
+    return _SHARED_CALENDAR
+
+
+def vn30f_expiry(year: int, month: int, calendar: TradingCalendar | None = None) -> date:
+    """Last trading day: the third Thursday of the month, or the previous trading day if closed."""
+    if not 1 <= month <= 12:
+        raise ValueError("month must be 1..12")
+    cal = calendar or _calendar()
+    first = date(year, month, 1)
+    thursday = first + timedelta(days=(3 - first.weekday()) % 7 + 14)
+    for _ in range(10):
+        if cal.is_trading_day(thursday):
+            return thursday
+        thursday -= timedelta(days=1)
+    raise ValueError(f"no trading day found before {year}-{month:02d} third Thursday")
+
+
+def vn30f_contract_months(
+    on: date, calendar: TradingCalendar | None = None
+) -> tuple[tuple[int, int], ...]:
+    """Listed ``(year, month)`` contracts on ``on``: current, next, then the next two quarter-ends.
+
+    After the current month's last trading day the current month is the next one.  Example:
+    on 2026-11-20 (after the 2026-11-19 expiry) -> Dec-26, Jan-27, Mar-27, Jun-27.
+    """
+    year, month = on.year, on.month
+    if on > vn30f_expiry(year, month, calendar):
+        year, month = _add_month(year, month, 1)
+    months = [(year, month), _add_month(year, month, 1)]
+    cursor = months[1]
+    while len(months) < 4:
+        cursor = _add_month(*cursor, 1)
+        if cursor[1] in _QUARTER_ENDS:
+            months.append(cursor)
+    return tuple(months)
+
+
+def _add_month(year: int, month: int, n: int) -> tuple[int, int]:
+    index = year * 12 + (month - 1) + n
+    return index // 12, index % 12 + 1
+
+
+def vn30f_symbol(year: int, month: int, style: str = "legacy") -> str:
+    """Contract code: ``"legacy"`` -> ``VN30F2612``; ``"krx"`` -> ``41I1GC000`` (Dec 2026).
+
+    The KRX-style code is ``4`` (derivative) ``1`` (futures) ``I1`` (VN30) + year letter
+    (2020=A ... 2039=W) + month character (1-9, A=Oct, B=Nov, C=Dec) + ``000``.  The A-W year
+    mapping is from the MBS contract sheet; the letters after H are inferred from "2020 = A ...
+    2039 = W" (20 letters, skipping I, O, U) and only 2025 = F (MBS example 41I1F6000) and
+    2026 = G are confirmed by examples.
+    """
+    if not 1 <= month <= 12:
+        raise ValueError("month must be 1..12")
+    if style == "legacy":
+        if not 2000 <= year <= 2099:
+            raise ValueError("legacy symbols cover years 2000-2099")
+        return f"VN30F{year % 100:02d}{month:02d}"
+    if style == "krx":
+        if not 2020 <= year <= 2039:
+            raise ValueError("KRX-style symbols cover years 2020-2039")
+        return f"41I1{_YEAR_LETTERS[year - 2020]}{_MONTH_CHARS[month - 1]}000"
+    raise ValueError("style must be 'legacy' or 'krx'")
+
+
+def parse_vn30f_symbol(symbol: str) -> tuple[int, int]:
+    """``(year, month)`` of a legacy (``VN30F2612``) or KRX-style (``41I1GC000``) code."""
+    text = symbol.strip().upper()
+    if text.startswith("VN30F") and len(text) == 9 and text[5:].isdigit():
+        year, month = 2000 + int(text[5:7]), int(text[7:9])
+        if 1 <= month <= 12:
+            return year, month
+    elif len(text) == 9 and text.startswith("41I1") and text.endswith("000"):
+        letter, mchar = text[4], text[5]
+        if letter in _YEAR_LETTERS and mchar in _MONTH_CHARS:
+            return 2020 + _YEAR_LETTERS.index(letter), _MONTH_CHARS.index(mchar) + 1
+    raise ValueError(f"not a VN30F contract symbol: {symbol!r}")

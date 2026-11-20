@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "vietquant-core"
+version = "0.1.0"
+description = "Optional native core for VietQuant (L3 order book, call auction)"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+
+[tool.maturin]
+module-name = "vietquant_core"
+features = ["python"]

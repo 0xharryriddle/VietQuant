@@ -3,7 +3,10 @@
 Invariants (``m`` = instrument multiplier, sums over positions):
 
 * ``equity == cash + sum(quantity * mark * m)``
-* ``equity == initial_cash + realized_pnl + unrealized_pnl - fees_paid``
+* ``equity == initial_cash + realized_pnl + unrealized_pnl - fees_paid + dividends``
+
+``dividends`` is the net cash received from cash dividends (negative for short positions, which
+pay them; zero unless the engine runs with corporate actions).
 
 Realized P&L is gross of fees; fees reduce cash and accumulate in ``fees_paid``.
 Realized P&L is booked when a fill reduces or flips a position; a flip resets the
@@ -17,7 +20,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
 from vietquant.core.domain import Fill, Instrument
 
@@ -88,6 +91,7 @@ class Portfolio:
         self.base_currency = base_currency
         self.cash = initial_cash
         self.fees_paid = _ZERO
+        self.dividends = _ZERO
         self._instruments = dict(instruments)
         self._positions: dict[str, Position] = {}
         self._marks: dict[str, Decimal] = {}
@@ -108,6 +112,46 @@ class Portfolio:
         self._marks[fill.symbol] = fill.price
         self.cash -= delta * fill.price * instrument.multiplier + fill.fee
         self.fees_paid += fill.fee
+
+    def credit_dividend(self, amount: Decimal) -> None:
+        """Book net dividend cash (negative for a short position paying the dividend)."""
+        self.cash += amount
+        self.dividends += amount
+
+    def rescale_mark(self, symbol: str, factor: Decimal) -> None:
+        """Multiply the last mark by an ex-date price ``factor`` (no-op without a mark)."""
+        self._instrument(symbol)
+        if symbol in self._marks:
+            self._marks[symbol] *= factor
+
+    def scale_position(self, symbol: str, ratio: Decimal, price: Decimal) -> Decimal:
+        """Bonus/split: multiply the holding by ``ratio``, keeping the total cost basis.
+
+        Whole shares are kept (fractions truncated toward zero) and the fractional remainder is
+        settled in cash at ``price`` against its share of the cost basis (realized P&L).  Returns
+        the cash credited (negative if a short owes a fraction).
+        """
+        instrument = self._instrument(symbol)
+        position = self.position(symbol)
+        if position.quantity == 0:
+            return _ZERO
+        raw = position.quantity * ratio
+        whole = raw.to_integral_value(rounding=ROUND_DOWN)
+        fraction = raw - whole
+        avg = position.avg_price / ratio
+        cash = fraction * price * instrument.multiplier
+        realized = position.realized_pnl + fraction * (price - avg) * instrument.multiplier
+        self._positions[symbol] = Position(symbol, whole, avg if whole else _ZERO, realized)
+        self.cash += cash
+        return cash
+
+    def reinvest(self, symbol: str, quantity: Decimal, price: Decimal) -> None:
+        """Buy from cash without fee or order (dividend reinvestment)."""
+        instrument = self._instrument(symbol)
+        self._positions[symbol] = _reduce(
+            self.position(symbol), quantity, price, instrument.multiplier
+        )
+        self.cash -= quantity * price * instrument.multiplier
 
     def mark(self, prices: Mapping[str, Decimal]) -> None:
         for symbol, price in prices.items():

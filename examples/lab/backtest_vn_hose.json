@@ -1,0 +1,15 @@
+{
+  "title": "Inverse-volatility allocation · synthetic HOSE stocks",
+  "data": {"csv": "vn_hose_bars.csv"},
+  "market": "vn.hose",
+  "strategy": {"name": "inverse_volatility", "params": {"window": 60, "rebalance_every": 21}},
+  "account": {"initial_cash": "1000000000"},
+  "corporate_actions": {
+    "actions": [
+      {"symbol": "VNA", "ex_date": "2026-03-12", "type": "dividend", "value": "1000"},
+      {"symbol": "VNB", "ex_date": "2026-06-15", "type": "bonus", "value": "0.1"}
+    ],
+    "dividend_tax": "0.05"
+  },
+  "benchmark": "VNA"
+}

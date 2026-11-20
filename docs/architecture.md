@@ -1,37 +1,44 @@
 # Architecture
 
-VietQuant is a single pure-Python package. Lower layers never import higher ones, and only `vietquant.lab` knows every subsystem.
+VietQuant is a pure-Python package with an optional Rust core. Lower layers never import higher ones; `vietquant.lab` orchestrates research runs and `vietquant.runtime` orchestrates event-driven trading.
 
 ```mermaid
 flowchart LR
   tables[tables<br/>Table interchange] --> data
-  core[core<br/>identity · domain · jsonio] --> data[data<br/>bars · frames · io · inspect · temporal · stores]
+  core[core<br/>identity · domain · jsonio] --> data[data<br/>bars · frames · io · inspect · corporate · stores]
+  core --> markets[markets<br/>calendars · ticks · bands · settlement · fees]
   data --> features[features<br/>indicators · panels · factors]
   stats[stats<br/>ACF · HMM · GARCH · bootstrap] --> features
-  features --> regimes[regimes<br/>classify · persistence · gating · study]
-  backtest --> regimes
-  regimes --> lab
-  core --> market[market<br/>book · flow · micro · profile]
-  data --> backtest[backtest<br/>engine · portfolio · execution · strategy]
-  data --> research[research<br/>decision · manifest · trades · validation]
-  market --> sim[sim<br/>quote & temporal simulators]
-  market --> rl[rl<br/>environments · wrappers · agents · evaluation]
-  features --> rl
-  rl --> lab
+  features --> regimes[regimes<br/>classify · gating · study]
+  features --> ml[ml<br/>purged CV · models · ml_signal]
+  markets --> backtest[backtest<br/>engine · venue · portfolio · execution]
+  data --> backtest
+  markets --> market[market<br/>book · auction · flow · multiagent]
+  native[_native<br/>optional Rust core] -.-> market
+  market --> rl[rl<br/>environments · agents · sb3 · evaluation]
+  data --> portfolio[portfolio<br/>covariance · optimisers · risk]
+  data --> fast[fast<br/>vectorised engine · sweeps · bench]
+  markets --> runtime[runtime<br/>bus · OMS · risk · venues · node]
+  backtest --> runtime
+  adapters[adapters<br/>data feeds · brokers] --> runtime
+  runtime --> lake[lake<br/>Parquet · DuckDB]
+  adapters --> lake
   backtest --> lab[lab<br/>config → run → payload]
-  market --> lab
-  analytics --> lab
-  plugins --> lab
+  regimes --> lab
+  rl --> lab
+  portfolio --> lab
+  ml --> lab
+  lab --> experiments[experiments<br/>run registry]
   lab --> viz[viz<br/>HTML dashboards]
   lab --> app[app<br/>local web UI]
-  lab --> live[live<br/>SSE server]
-  lab --> tools[tools<br/>JSON tool protocol]
+  lab --> server[server<br/>REST · WebSocket · auth]
+  runtime --> server
   viz --> cli[cli]
   app --> cli
-  live --> cli
-  tools --> cli
-  research --> cli
-  sim --> cli
+  server --> cli
+  runtime --> cli
+  lake --> cli
+  experiments --> cli
 ```
 
 ## Packages
@@ -40,30 +47,42 @@ flowchart LR
 |---|---|
 | `core` | Value types shared by every layer: instruments, bars, orders, fills, time helpers (`domain`), resource identity and capability records (`identity`), strict JSON parsing (`jsonio`). |
 | `tables` | `Table`, the columnar interchange format, which converts to pandas, polars, Arrow, Parquet, CSV and R data frames. |
-| `data` | Market data containers and I/O: OHLCV `MarketData` and CSV (`bars`), DataFrame conversion (`frames`), Parquet and DuckDB SQL plus resampling (`io`), the bar quality audit (`inspect`), revision-aware observations (`temporal`), quality policies, content-addressed snapshot stores and stream journals. |
-| `market` | Microstructure: a price-time-priority L3 `OrderBook`, a Hawkes order-flow simulator with pluggable market makers (`flow`), and microstructure statistics (`micro`). |
-| `backtest` | The event-driven bar engine: portfolio and ledger, cost and slippage models, bar execution rules, the strategy base class with built-in strategies, and tidy result tables (`tables`). |
+| `data` | Market data containers and I/O: OHLCV `MarketData` and CSV (`bars`), DataFrame conversion (`frames`), Parquet and DuckDB SQL plus resampling (`io`), the bar quality audit (`inspect`), corporate actions and price adjustment (`corporate`), revision-aware observations (`temporal`), quality policies, content-addressed snapshot stores and stream journals. |
+| `markets` | Venue rules as data: trading calendars and session phases, tick ladders, lot sizes, daily price bands, settlement cycles, short-selling and fee schedules for Vietnam, US equities, crypto, FX and CME futures, plus the Vietnamese lunar holiday calendar. |
+| `market` | Microstructure: a price-time-priority L3 `OrderBook` with session phases and price bands, call auctions (`auction`), a Hawkes order-flow simulator with pluggable market makers (`flow`), an agent-based market (`multiagent`), and microstructure statistics (`micro`). |
+| `backtest` | The event-driven bar engine: portfolio and ledger, cost and slippage models, bar execution rules, venue rule enforcement (`venue`), the strategy base class with built-in strategies, and tidy result tables (`tables`). |
+| `runtime` | The event-driven trading runtime: normalised events, clocks, the message bus, cache, order management, pre-trade risk with a kill switch, accounting with settlement, simulated/paper/broker venues, replay, recording and `TradingNode`. The same strategy code runs in backtest, paper and live mode. |
+| `adapters` | Data-feed and broker adapters (crypto exchanges, US and FX providers, SSI and DNSE for Vietnam) behind the `DataProvider` and `Broker` protocols, with a registry that records what each provider offers and what was verified. |
+| `lake` | A local data lake: Hive-partitioned Parquet with exact decimals, DuckDB views, idempotent writes, incremental ingestion, compaction and content hashes. |
+| `portfolio` | Covariance estimators, constrained optimisers (minimum variance, mean–variance, maximum Sharpe, risk parity, HRP, Black–Litterman), risk contributions, VaR/CVaR, a factor risk model and the `optimized_portfolio` strategy, in pure Python. |
+| `experiments` / `ml` | A SQLite run registry with config hashes, code versions, data fingerprints and reproduction; purged and walk-forward cross-validation, model factories (`[ml]`) and the `ml_signal` strategy. |
+| `fast` | A NumPy vectorised backtester and parameter sweeps with the event engine's timing (`[fast]`), and the benchmark suite. |
+| `_native` | Loader for the optional Rust core (`rust/vietquant-core`): order book and call auction with output identical to the Python implementation. |
 | `analytics` | Performance, risk, significance (probabilistic and deflated Sharpe) and factor statistics as pure functions. |
 | `features` | Leakage-safe indicators, feature panels with forward-return labels, factor reports and time-ordered splits. |
 | `stats` | Pure-Python time-series statistics: ACF/PACF and Ljung–Box, rolling percentile ranks, directionality (efficiency ratio, ADX, variance ratio, Hurst, rolling regression), GARCH(1,1), a Gaussian HMM, bootstrap confidence intervals and Benjamini–Hochberg control. |
 | `regimes` | Market regimes: rule-based and HMM classification, persistence and indicator lag, per-regime performance, `RegimeGatedStrategy`, and the end-to-end regime study (which runs backtests through `lab`). |
 | `research` / `sim` | Point-in-time decision research, purged walk-forward folds, trade-level analysis (`trades`), regime-filter validation (`validation`), and quote-tape and temporal simulators. |
-| `rl` | Reinforcement learning on the standard library: the `Env` contract and spaces, four environments (trading, portfolio, execution, market making), wrappers, reference agents, baseline policies, paired evaluation, and the experiment runner (which loads data through `lab`). `rl.gym` holds the Gymnasium adapters (`[rl]` extra). |
+| `rl` | Reinforcement learning on the standard library: the `Env` contract and spaces, five environments (trading, portfolio, execution, market making, multi-agent market), wrappers, reference agents, baseline policies, paired evaluation, and the experiment runner (which loads data through `lab`). `rl.gym` holds the Gymnasium adapters (`[rl]` extra) and `rl.sb3` the Stable-Baselines3 agents (`[drl]`). |
 | `plugins` | Registries that merge built-ins, in-process registrations and entry points. |
 | `lab` | Strict config parsing and orchestration: data → strategy → engine → analytics → dashboard payload, and book spec → simulation → frames. |
 | `viz` | Self-contained HTML dashboards (backtest, order book, dataset), payload computations (`insights`), static SVG charts and tearsheets (`svg`), and notebook display (`notebook`). |
 | `app`, `live` | Loopback-only HTTP servers: the interactive app and a live order-book stream (server-sent events). |
+| `server` | The authenticated API server: REST and WebSocket on asyncio, bearer tokens with roles, rate limits, a bounded job pool, and extension routes for trading nodes. |
 | `tools` | Allow-listed JSON request/response methods for scripts and AI agents (`vietquant tool`, `vietquant tool-session`). |
 | `cli` | The `vietquant` command. |
 
 ## Invariants
 
-- **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`) and NumPy and Gymnasium (`[rl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it.
+- **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`), NumPy and Gymnasium (`[rl]`, `[fast]`), scikit-learn and LightGBM (`[ml]`), websockets and msgpack (`[live]`), ccxt and yfinance (`[providers]`), and PyTorch with Stable-Baselines3 (`[drl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it. The Rust core is optional; every native path has a pure-Python equivalent.
 - **Light import.** `import vietquant` loads only `vietquant/__init__.py`. Public names resolve on first access.
-- **Exact money.** Backtest prices, quantities, cash and fees, and order-book prices and sizes, are `Decimal`. Floats are used in analytics and in the stochastic models of the order-flow simulator, including maker quotes, which are rounded to the tick grid.
-- **Determinism.** Every stochastic component takes an explicit seed, and equal inputs give equal results.
+- **Exact money.** Backtest and runtime prices, quantities, cash and fees, order-book prices and sizes, and lake price columns are `Decimal` (or `decimal128` in Parquet). Floats are used in analytics, optimisation, the vectorised engine and the stochastic models of the simulators.
+- **Determinism.** Every stochastic component takes an explicit seed, and equal inputs give equal results. Replays merge events by `ts_init` with stable tie-breaking.
 - **Causality.** Orders fill no earlier than the bar after the decision. Point-in-time research only sees observations whose `available_at` is at or before the decision time.
-- **Loopback servers.** `app` and `live` bind to `127.0.0.1`/`localhost` and reject non-loopback `Host` headers (see [SECURITY](../SECURITY.md)).
+- **One rule set.** `MarketRules` are enforced by the bar engine, the runtime's risk engine and the simulated venue alike.
+- **Credentials.** Adapters read secrets from environment variables only and never put them in events, logs or files.
+- **Live orders need two keys.** A node sends orders to a real broker only in `live` mode with both the `--live` flag and an acknowledgement in its config.
+- **Servers.** `app` and `live` bind to `127.0.0.1`/`localhost` and reject non-loopback `Host` headers. The API server refuses a non-loopback bind without tokens (see [SECURITY](../SECURITY.md) and [deployment](deployment.md)).
 
 ## Dashboard payloads
 

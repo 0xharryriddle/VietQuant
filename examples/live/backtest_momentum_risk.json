@@ -1,0 +1,23 @@
+{
+  "description": "Cross-sectional momentum on synthetic bars with a daily loss limit that arms the kill switch.",
+  "mode": "backtest",
+  "account": {"currency": "USD", "initial_cash": "250000"},
+  "replay": {
+    "synthetic": {
+      "symbols": ["AAA", "BBB", "CCC", "DDD", "EEE"],
+      "periods": 300,
+      "seed": 11,
+      "start": "2024-01-01T00:00:00+00:00",
+      "interval": "1d"
+    }
+  },
+  "venue": {"type": "sim", "commission_bps": "5"},
+  "strategies": [
+    {
+      "name": "bar:xs_momentum",
+      "params": {"lookback": 60, "skip": 5, "top": 2, "bottom": 2, "rebalance_every": 10, "gross": 0.8}
+    }
+  ],
+  "risk": {"daily_loss_limit": "30000", "max_position_notional": "150000"},
+  "record": {"dir": "runs/recordings/backtest_momentum", "gzip": true}
+}

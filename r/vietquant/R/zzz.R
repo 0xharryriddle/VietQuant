@@ -11,6 +11,23 @@ bridge <- NULL
     delay_load = TRUE,
     convert = FALSE
   )
+  reg.finalizer(vq_env, finalize_python, onexit = TRUE)
+}
+
+# Shut the embedded Python down before R exits. Without it, native thread pools of
+# pyarrow, polars and DuckDB can still be running while the process tears down, which
+# intermittently crashed R at exit after all work had finished.
+finalize_python <- function(env) {
+  if (!reticulate::py_available(initialize = FALSE)) {
+    return(invisible(NULL))
+  }
+  ns <- asNamespace("reticulate")
+  finalized <- get0("is_python_finalized", envir = ns, mode = "function")
+  finalize <- get0("py_finalize", envir = ns, mode = "function")
+  if (!is.null(finalize) && !(is.function(finalized) && isTRUE(finalized()))) {
+    try(finalize(), silent = TRUE)
+  }
+  invisible(NULL)
 }
 
 # Import a vietquant sub-module on demand (reticulate caches imports).

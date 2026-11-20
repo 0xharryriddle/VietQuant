@@ -1,0 +1,36 @@
+{
+  "_note": "Hand-made from the SSI FastConnect V3 API reference response examples and the quick-start page; not real account or market data.",
+  "token": {"tokenType": "Bearer", "accessToken": "access-1", "expiresAt": 1779806203, "refreshToken": "refresh-1", "refreshExpiresAt": 1779892603},
+  "token_far": {"tokenType": "Bearer", "accessToken": "access-far", "expiresAt": 4102444800, "refreshToken": "refresh-far", "refreshExpiresAt": 4102531200},
+  "token_ms": {"tokenType": "Bearer", "accessToken": "access-ms", "expiresAt": 1779806203000, "refreshToken": "refresh-ms", "refreshExpiresAt": 1779892603000},
+  "token_refreshed": {"tokenType": "Bearer", "accessToken": "access-2", "expiresAt": 1779809803, "refreshToken": "refresh-2", "refreshExpiresAt": 1779896203},
+  "otp_pending": {"code": 401114, "msg": "Push-approval is pending"},
+  "otp_request": {"message": "Thanh cong", "transactionId": "f306c510-0647-417b-9210-bb5b7e155e77"},
+  "ohlc_daily": {"pageSize": 1000, "pageIndex": 1, "data": [
+    {"symbol": "SSI", "tradingDate": "2026/01/02", "open": "42.00", "high": "43.50", "low": "41.80", "close": "43.20", "volume": "980000", "value": "41860000000"},
+    {"symbol": "SSI", "tradingDate": "2026/01/05", "open": "43.20", "high": "44.00", "low": "42.90", "close": "43.75", "volume": "1120000", "value": "49000000000"}
+  ]},
+  "ohlc_intraday": {"pageSize": 1000, "pageIndex": 1, "data": [
+    {"symbol": "SSI", "tradingDate": "2026/07/29 09:15:00", "open": "45.50", "high": "45.60", "low": "45.45", "close": "45.55", "volume": "12000", "value": "546000000"},
+    {"symbol": "SSI", "tradingDate": "2026/07/29 09:16:00", "open": "45.55", "high": "45.70", "low": "45.50", "close": "45.65", "volume": "8000", "value": "364000000"}
+  ]},
+  "masterdata": {"pageSize": 1000, "pageIndex": 1, "pagesCount": 1, "itemsCount": 3, "data": [
+    {"symbol": "SSI", "exchange": "HOSE", "tradingDate": "2026/07/29", "ceiling": "48.50", "floor": "42.10", "refPrice": "45.30"},
+    {"symbol": "SHS", "exchange": "HNX", "tradingDate": "2026/07/29", "ceiling": "13.60", "floor": "11.20", "refPrice": "12.40"},
+    {"symbol": "BSR", "exchange": "UPCOM", "tradingDate": "2026/07/29", "ceiling": "20.10", "floor": "17.50", "refPrice": "18.80"}
+  ]},
+  "securities_by_board": [{"symbol": "VNM", "board": "HOSE", "lotSize": "100"}],
+  "account_info": [{"accountNo": "0901351", "accountType": "CASH"}, {"accountNo": "1231998", "accountType": "DERIVATIVE"}],
+  "order_placed": {"clientRequestId": "req-20240226-001", "orderId": "ORD123456", "orderStatus": "PD"},
+  "order_placed_derivative": {"clientRequestId": "der-1", "orderId": null, "orderStatus": "PD"},
+  "account_balance": {"equity": {"accountNo": "0901351", "accountBalance": "125000000", "totalDebt": "5000000", "withdrawable": "100000000"},
+                      "derivative": {"accountNo": "1231998", "accountBalance": "300000000", "floatingPL": "0"}},
+  "ppmmr": {"equity": {"accountNo": "0901351", "totalEquity": "180000000", "purchasingPower": "250000000"},
+            "derivative": {"accountNo": "1231998", "accountBalance": "300000000", "totalEquity": "310000000", "marginReqSSI": "40000000", "eeSSI": "270000000"}},
+  "positions": {"data": {
+    "equity": [{"accountNo": "0901351", "symbol": "VNM", "quantity": "1500", "sellableQuantity": "1200", "costPrice": "71250.5"}],
+    "derivative": {"accountNo": "1231998", "derOpenPositions": [
+      {"symbol": "VN30F2612", "long": "3", "short": "1", "net": "2", "bidAvgPrice": "1880.5", "askAvgPrice": "1882.0", "tradePrice": "1881.2", "tradingPL": "250000.5", "floatingPL": "140000.75"},
+      {"symbol": "VN30F2603", "long": "0", "short": "2", "net": "-2", "bidAvgPrice": "1870.0", "askAvgPrice": "1872.5", "tradePrice": "1871.0", "tradingPL": "0", "floatingPL": "-5000"}
+    ], "derClosePositions": []}}}
+}

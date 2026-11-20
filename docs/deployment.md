@@ -1,0 +1,114 @@
+# Deployment
+
+VietQuant ships an API server for programmatic and multi-user access, a Docker image and a docs site configuration. The desktop app (`vietquant app`) stays a loopback-only tool for one user; the API server is the component you deploy.
+
+## API server
+
+```bash
+vietquant serve                       # 127.0.0.1:8800, no tokens: every local client is a trader
+vietquant serve --new-token           # print a fresh token and its sha256 digest
+```
+
+The server is stdlib-only asyncio: HTTP/1.1 REST and a WebSocket endpoint on one port, JSON everywhere. The OpenAPI 3.1 document at `/openapi.json` is generated from the route table.
+
+### Authentication
+
+Tokens are configured as sha256 digests, never in clear text, through `VIETQUANT_SERVER_TOKENS` or `--tokens` (comma-separated entries or a file path). An entry is `name:sha256` (role `read`) or `name:role:sha256` with role `read` or `trader`.
+
+```console
+$ printf %s "$TOKEN" | vietquant serve --hash-token
+85d35da9c6db00a7d7c61ffbb863b3b94a0b9c6c26f96f3ed4f62ac1b612069f
+$ VIETQUANT_SERVER_TOKENS="alice:trader:85d35da9…" vietquant serve &
+$ curl -s -o /dev/null -w "%{http_code}\n" localhost:8800/version
+401
+$ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
+{"version":"0.0.0.dev0","python":"3.11.15","api":1}
+```
+
+- `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
+- Digests are compared in constant time. Failed authentication is rate-limited per client address, and every token has a request rate limit (`--rate-limit`).
+- Binding to a non-loopback address without tokens is refused. `--host 0.0.0.0` prints a warning.
+- The server speaks plain HTTP. Put it behind a TLS-terminating proxy before exposing it beyond the host.
+
+### Endpoints
+
+| Route | Role | Purpose |
+|---|---|---|
+| `GET /health`, `/openapi.json` | public | Liveness and the API description. |
+| `GET /version`, `/markets`, `/markets/{id}`, `/providers`, `/strategies` | read | Package version, [market profiles](markets.md), data and broker [providers](providers.md), strategies. |
+| `POST /backtest`, `/regime-study`, `/rl-experiment` | trader | Run a lab config; `?html=1` adds the dashboard, `?async=1` returns `202` and a job id. |
+| `GET /jobs`, `/jobs/{id}` | read | Jobs submitted by the caller. |
+| `GET /experiments`, `/experiments/{id}` | read | Runs in the [experiment registry](experiments.md) under `--experiments-dir`. |
+| `WS /ws` | read | `{"op": "subscribe", "topics": ["jobs"]}`; pushes `{"topic", "event"}` in the runtime event JSON form. |
+
+```console
+$ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -X POST localhost:8800/backtest \
+    -d '{"data": {"synthetic": {"symbols": ["AAA", "BBB"], "periods": 300, "seed": 7}},
+         "strategy": {"name": "sma_crossover", "params": {"fast": 10, "slow": 40}}}'
+{"job": …, "summary": {… "performance": {… "max_drawdown": -0.15582411920935957, … "sharpe": -0.5306845631488274, … "total_return": -0.08221680000000009, …}}}
+```
+
+Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace`; `parquet`, `sql` and plugin sources are rejected. Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
+
+### Extending the server
+
+`serve(config, extensions=[register_routes])` accepts functions that add routes and WebSocket topics. The trading node uses this to publish its control endpoints and live events; see [live trading](live.md).
+
+### Trading nodes
+
+`--node CONFIG` (repeatable) exposes a [node config](live.md) under `/nodes`. Configs are read from disk once at startup; there is no upload endpoint. A node is named by its config's `name` or the file stem. `--node-market-data-ms MS` additionally streams trades, quotes and bars (at most one per instrument per `MS` of event time).
+
+```bash
+vietquant serve --node examples/live/backtest_sma.json
+curl -s -H "Authorization: Bearer $TOKEN" -X POST localhost:8800/nodes/backtest_sma/start
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/nodes/backtest_sma
+```
+
+```text
+{"name":"backtest_sma","mode":"backtest","state":"queued","started":"2026-11-20T03:41:46+00:00","events":0,…}
+{"name": "backtest_sma", "mode": "backtest", "state": "finished", "events": 750, "equity": "136328.94885", …}
+```
+
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `GET /nodes` | read | name, mode, state, started, events processed, equity, kill state |
+| `GET /nodes/{name}` | read | adds positions, orders by state, fill count, cash, risk limits, last log lines, final result |
+| `GET /nodes/{name}/orders`, `/fills`, `/positions` | read | current or last run; `limit`, `offset`, and `state` (orders) |
+| `POST /nodes/{name}/start` | trader | backtest nodes run to completion on the job pool; paper nodes run on the server's event loop |
+| `POST /nodes/{name}/stop` | trader | graceful stop of a paper node (open orders are cancelled) |
+| `POST /nodes/{name}/halt` | trader | kill switch, body `{"reason": "…"}`: blocks new orders, cancels open ones, keeps feeds running |
+| `POST /nodes/{name}/rearm` | trader | clear the kill switch |
+
+States are `idle`, `queued`, `running`, `stopping`, `finished` and `failed`. A node cannot be started twice at once (409); starting a finished node builds it afresh. A running backtest cannot be stopped or halted. `/orders`, `/fills` and `/positions` reflect only the current or last run.
+
+WebSocket topic `node:<name>` carries the node's orders, fills, positions, account and log events as `event.to_dict()` JSON, plus server messages (`source: "server.nodes"`) for start, stop, rearm, finish and failure. A backtest streams through a bounded buffer; if a subscriber stalls the worker for more than five seconds, the node counts `events_dropped` in its summary rather than growing without limit.
+
+**Live nodes.** The server refuses a config with `"mode": "live"` at startup unless it is run with `--allow-live` and the config itself carries `"i_understand_this_sends_real_orders": true`. Without the flag, `vietquant serve` exits with status 2 naming the node. Backtest and paper nodes do not trade real money; simulation and paper results are not live results.
+
+Programmatic use: `serve(config, extensions=[node_extension(load_node_specs(paths))])` from `vietquant.server.nodes`. The endpoints appear in `/openapi.json`.
+
+## Docker
+
+```bash
+docker build -t vietquant .
+vietquant serve --new-token            # keep the token, put the digest in the environment
+VIETQUANT_SERVER_TOKENS="alice:trader:<sha256>" docker compose up --build
+```
+
+The image is multi-stage on `python:3.11-slim`, installs `vietquant[live,data]`, runs as an unprivileged user (uid 10001) and has a health check on `/health`. Compose publishes the port on `127.0.0.1` only, mounts a `/data` volume (`workspace`, `experiments`, `lake`), runs with a read-only root filesystem and drops all capabilities. Compose refuses to start without `VIETQUANT_SERVER_TOKENS`.
+
+## Docs site
+
+`mkdocs.yml` builds this documentation with Material for MkDocs:
+
+```bash
+uv sync --locked --group docs
+uv run --locked --no-sync mkdocs build --strict -d site
+```
+
+Links from the docs to files outside `docs/` (examples, license, changelog) resolve on GitHub but not in the built site; they are reported at info level.
+
+## Continuous integration and releases
+
+Workflow definitions live in `.github/workflows-disabled/`: `ci.yml` (lint, tests and the verification gate on Linux and macOS, Python 3.11–3.13), `release.yml` (build the sdist and wheel on a tag, publish through PyPI trusted publishing) and `docs.yml` (deploy the site). They are disabled on purpose and have not been run; enabling them and publishing to PyPI are the owner's decisions. The local gate is `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)).

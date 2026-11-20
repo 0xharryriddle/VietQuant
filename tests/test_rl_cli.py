@@ -60,7 +60,7 @@ def test_envs_lists_every_registered_environment(capsys: pytest.CaptureFixture[s
 def test_envs_json_describes_spaces(capsys: pytest.CaptureFixture[str]) -> None:
     code, out, _ = run(capsys, "envs", "--json")
     rows = {row["id"]: row for row in json.loads(out)}
-    assert code == 0 and len(rows) == 4
+    assert code == 0 and len(rows) == 5
     trading = rows["vietquant/Trading-v0"]
     assert trading["action"] == {"type": "discrete", "n": 3, "names": ["short", "flat", "long"]}
     assert trading["observation"]["size"] == len(trading["observation"]["names"])

@@ -1,0 +1,86 @@
+site_name: VietQuant
+site_description: Research-to-live infrastructure for quantitative trading across markets.
+site_url: https://0xharryriddle.github.io/VietQuant/
+repo_url: https://github.com/0xharryriddle/VietQuant
+repo_name: 0xharryriddle/VietQuant
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+
+# The docs link to repo files outside docs/ (examples, LICENSE, CHANGELOG) with relative paths
+# that resolve on GitHub but not in the built site; mkdocs cannot check them, so they are
+# reported at info level.  Everything else (nav, anchors, absolute links) still fails --strict.
+validation:
+  omitted_files: info
+  absolute_links: warn
+  not_found: info
+  unrecognized_links: info
+  anchors: info
+
+nav:
+  - Home: README.md
+  - Getting started: getting-started.md
+  - Tutorials:
+      - Your first backtest: tutorials/01-first-backtest.md
+      - Bring your own data: tutorials/02-your-own-data.md
+      - Write a strategy: tutorials/03-write-a-strategy.md
+      - Feature and factor research: tutorials/04-feature-research.md
+      - Market regimes: tutorials/05-market-regimes.md
+      - Order books and market making: tutorials/06-order-books-and-market-making.md
+      - The R workflow: tutorials/07-r-workflow.md
+      - Reinforcement learning: tutorials/08-reinforcement-learning.md
+      - The Vietnamese market: tutorials/09-vietnamese-market.md
+      - Portfolio optimization: tutorials/10-portfolio-optimization.md
+      - A machine-learning pipeline: tutorials/11-ml-pipeline.md
+      - From backtest to paper trading: tutorials/12-paper-trading.md
+  - Guides:
+      - Data engineering: data.md
+      - Features and factors: features.md
+      - Market regimes: regimes.md
+      - Reinforcement learning: rl.md
+      - Markets: markets.md
+      - Live trading: live.md
+      - Providers: providers.md
+      - Data lake: lake.md
+      - Portfolio construction: portfolio.md
+      - Experiments and ML: experiments.md
+      - Performance: performance.md
+      - Deployment: deployment.md
+      - Visualization: visualization.md
+      - Plugins: plugins.md
+      - Methodology: methodology.md
+  - Reference:
+      - Configuration: configuration.md
+      - CLI: cli.md
+      - Python API: python-api.md
+      - R: r.md
+      - Architecture: architecture.md
