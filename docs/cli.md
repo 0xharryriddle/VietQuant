@@ -37,6 +37,11 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant rl tune CONFIG [--html F] [--json] [--export DIR]` | Grid, random, successive-halving or Hyperband search with a selection-bias report. |
 | `vietquant rl offline CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Offline RL study: log or load data, fit offline agents, estimate their value off-policy and online ([tutorial 14](tutorials/14-offline-rl-and-ope.md)). |
 | `vietquant rl marl CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Train learners together in the agent-based market: independent, fictitious play, league or centralised critic ([tutorial 16](tutorials/16-multi-agent-markets.md)). |
+| `vietquant studio data demo\|fetch\|import … --out DIR` | Build a hashed market dataset: synthetic demo, SSI or DNSE with your keys (`--source ssi\|dnse --start --end --index\|--symbols`), or your CSV export ([guide](studio.md)). |
+| `vietquant studio market DATA --out DIR [--date ISO] [--lang vi,en] [--brand B] [--llm]` | Daily market report bundle: X threads, articles, charts, facts and a hash manifest ([tutorial 19](tutorials/19-studio-reports.md)). |
+| `vietquant studio myth DATA NAME --out DIR [--hold N] [--start ISO] [--end ISO] [--n-random N] [--seed N]`, `studio myths` | Test a popular trading belief under VN rules and costs against same-day random entries; list the built-in beliefs. |
+| `vietquant studio audit --trades F\|--returns F --out DIR [--data DIR] [--n-trials N] [--client NAME]` | Independent strategy review bundle with significance, robustness and VN rule checks. |
+| `vietquant studio verify DIR` | Re-check a bundle's hashes, post lengths, numbers, wording and disclaimers; exits 1 on any problem. |
 | `vietquant lake info\|ingest\|query\|compact\|export` | Local Parquet data lake ([guide](lake.md), [reference](#vietquant-lake)). |
 | `vietquant exp ls\|show\|compare\|reproduce\|rm` | Experiment registry ([guide](experiments.md), [reference](#vietquant-exp)). |
 | `vietquant bench [--quick]` | Benchmark the engines ([guide](performance.md), [reference](#vietquant-bench)). |

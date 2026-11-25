@@ -154,6 +154,16 @@ CONTROL_TESTS = (
     "test_synth_rough.py",
     "test_methods_cli.py",
     "test_rl_deep_statarb.py",
+    "test_studio_audit.py",
+    "test_studio_bundle.py",
+    "test_studio_charts.py",
+    "test_studio_cli.py",
+    "test_studio_facts.py",
+    "test_studio_market.py",
+    "test_studio_myth.py",
+    "test_studio_panel.py",
+    "test_studio_sources.py",
+    "test_studio_textcheck.py",
 )
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 

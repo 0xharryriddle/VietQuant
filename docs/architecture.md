@@ -39,6 +39,10 @@ flowchart LR
   runtime --> cli
   lake --> cli
   experiments --> cli
+  regimes --> studio[studio<br/>datasets · facts · reports · bundles]
+  markets --> studio
+  adapters --> studio
+  studio --> cli
 ```
 
 ## Packages
@@ -70,11 +74,12 @@ flowchart LR
 | `app`, `live` | Loopback-only HTTP servers: the interactive app and a live order-book stream (server-sent events). |
 | `server` | The authenticated API server: REST and WebSocket on asyncio, bearer tokens with roles, rate limits, a bounded job pool, and extension routes for trading nodes. |
 | `tools` | Allow-listed JSON request/response methods for scripts and AI agents (`vietquant tool`, `vietquant tool-session`). |
+| `studio` | Publishable research: a hashed VN market dataset (`panel`, `sources`), typed bilingual facts (`facts`), templates and checks for numbers, X length and advisory wording (`writer`, `textcheck`, `llm`), PNG charts (`charts`, `[studio]`), the market, myth and strategy-review reports (`market`, `myth`, `audit`) and hashed bundles (`bundle`). The top layer: it may import any package below it and nothing imports it except `cli`. |
 | `cli` | The `vietquant` command. |
 
 ## Invariants
 
-- **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`), NumPy and Gymnasium (`[rl]`, `[fast]`), scikit-learn and LightGBM (`[ml]`), websockets and msgpack (`[live]`), ccxt and yfinance (`[providers]`), and PyTorch with Stable-Baselines3 (`[drl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it. The Rust core is optional; every native path has a pure-Python equivalent.
+- **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`), NumPy and Gymnasium (`[rl]`, `[fast]`), scikit-learn and LightGBM (`[ml]`), websockets and msgpack (`[live]`), ccxt and yfinance (`[providers]`), matplotlib (`[studio]`), and PyTorch with Stable-Baselines3 (`[drl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it. The Rust core is optional; every native path has a pure-Python equivalent.
 - **Light import.** `import vietquant` loads only `vietquant/__init__.py`. Public names resolve on first access.
 - **Exact money.** Backtest and runtime prices, quantities, cash and fees, order-book prices and sizes, and lake price columns are `Decimal` (or `decimal128` in Parquet). Floats are used in analytics, optimisation, the vectorised engine and the stochastic models of the simulators.
 - **Determinism.** Every stochastic component takes an explicit seed, and equal inputs give equal results. Replays merge events by `ts_init` with stable tie-breaking.

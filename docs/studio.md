@@ -1,0 +1,116 @@
+# Studio: publishable market research
+
+`vietquant.studio` turns VietQuant analyses into finished content about the Vietnamese stock market: X threads and articles in Vietnamese and English, PNG charts sized for X, and the facts behind every number. It is a top layer built on the framework (the regime model, analytics, VN market rules and data tables), and it publishes nothing on its own. Each run writes a *bundle* directory that you review and post by hand.
+
+Three report kinds ship with it:
+
+| Report | Command | What it says |
+|---|---|---|
+| Daily market report | `vietquant studio market DATA` | Breadth, ceiling and floor hits, % of stocks above MA20/50/200, one-year highs and lows, liquidity against its 20-session average, foreign net flows, sector returns, index volatility and the jump-model regime. |
+| Myth check | `vietquant studio myth DATA NAME` | Tests a popular trading belief under Vietnamese trading rules and costs against random entries on the same days. |
+| Independent strategy review | `vietquant studio audit --trades … / --returns …` | Performance, significance after the number of strategies tried, robustness by year, regime and cost, and VN rule checks for a strategy's trades. |
+
+[Tutorial 19](tutorials/19-studio-reports.md) runs all three on the synthetic demo dataset.
+
+## Statistics, not advice
+
+The State Securities Commission of Vietnam has warned (notice of 17 April 2026) that publishing unlicensed analysis with buy, sell or hold recommendations breaches article 12(4) of the Securities Law. Studio is designed so its output stays on the statistics side of that line:
+
+- every number in a post or article must come from the report's fact sheet; `check_numbers` rejects any other number, so a rewrite cannot invent a price target;
+- a compliance lint rejects advisory phrases in both languages ("nên mua", "điểm mua", "giá mục tiêu", "should buy", "price target", …);
+- every thread ends with the disclaimer *"Thống kê từ dữ liệu quá khứ, không phải khuyến nghị đầu tư."* / *"Historical statistics, not investment advice."*, and every chart carries a short version in its footer;
+- symbols appear only as data (for example the largest foreign net buyers of the day) and are labelled as such.
+
+These checks catch common mistakes. They are not legal advice, and a passing bundle is not a guarantee that publishing it is lawful. Read what you publish.
+
+## Data
+
+Every report reads a `MarketDataset`: a panel (one row per session and stock: OHLCV in VND, the exchange reference price, ceiling and floor, foreign buy and sell value, venue, sector) and an index table. A dataset directory holds `panel.csv`, `indices.csv` and a `manifest.json` of SHA-256 hashes, so each published number can be traced to the exact bytes it came from; the first eight hex digits of the dataset hash are printed on every chart.
+
+```bash
+vietquant studio data demo --out data/demo                    # synthetic, offline
+vietquant studio data fetch --source ssi --index VN30 \
+  --start 2023-01-01 --end 2026-03-31 --out data/vn30         # SSI FastConnect Data (your keys)
+vietquant studio data fetch --source dnse --symbols FPT,HPG,VNM \
+  --start 2023-01-01 --end 2026-03-31 --out data/dnse         # DNSE (your keys)
+vietquant studio data import export.csv --indices index.csv \
+  --price-unit thousand_vnd --out data/mine                   # your own CSV export
+```
+
+- **Returns are corporate-action safe when the reference price is present.** Vietnamese exchanges lower the reference price on ex-rights days, so the adjusted close is chained as `adj_t = adj_{t-1} · close_t / ref_t`. Without `ref` the fallback `close / previous close` shows a false drop on every ex-date.
+- **SSI** (`SSI_API_KEY`, `SSI_API_SECRET`) uses the FastConnect Data endpoints `securitiesByBoard`, `securitiesSummary` and `indexSummary`. **DNSE** (`DNSE_API_KEY`, `DNSE_API_SECRET`) supplies OHLCV only; the reference price is the previous close, bands come from the venue rules, and foreign columns are empty. Both clients were written from the providers' SDKs and documentation and tested against recorded-shape responses; they have not been run against the live services in this repository.
+- **Data terms.** Check your provider's terms before you publish derived content commercially. Free scrapers whose licence forbids commercial use are deliberately not supported.
+- **Synthetic data is labelled.** `demo_dataset` is a seeded random universe with Vietnamese mechanics (three venues, ±7/10/15% bands, the tick grid, 100-share lots, ex-dividend reference adjustments, foreign flows). Reports built from it begin with "[Dữ liệu mô phỏng]" / "[Synthetic data]" and say so in the article. Its numbers describe nothing real.
+
+## Bundles
+
+```text
+out/
+├── thread.vi.txt          # posts separated by "-----", each headed "[i/n] length/280"
+├── thread.en.txt
+├── article.vi.md          # long form, ends with a "Method and data" block
+├── article.en.md
+├── charts/<name>.<lang>.png   # 1600×900, needs the [studio] extra
+├── facts.json             # every number, with its kind, labels and provenance
+├── manifest.json          # SHA-256 of every file, data hash, code version
+└── *.csv                  # report-specific tables (trades, daily series, rule violations)
+```
+
+Post lengths follow X's weighted count (twitter-text v3: Vietnamese letters with diacritics in U+1EA0–U+1EF9 count 2, URLs count 23), so a 280-character post is accepted as typed. Posts reference their images with markers such as `[ảnh: breadth.vi]`; attach that PNG and delete the marker when you post.
+
+`vietquant studio verify out/` re-hashes every file and re-runs the length, number, compliance and disclaimer checks on the stored text, so a post edited by hand or a swapped image is caught before publishing. The manifest is not signed: the hashes detect accidental edits, not a forger who also rewrites the manifest.
+
+## Myth checks
+
+`vietquant studio myths` lists the built-in beliefs:
+
+| Name | Claim |
+|---|---|
+| `ceiling_follow_through` | A stock that closes at the ceiling keeps rising the next session. |
+| `floor_rebound` | A stock that closes at the floor will rebound. |
+| `golden_cross` | MA50 crossing above MA200 signals an uptrend. |
+| `rsi_oversold` | RSI14 below 30 means the price will rebound. |
+| `foreign_buy_streak` | Foreign net buying for 3 sessions in a row lifts the price. |
+| `volume_breakout` | A 20-session high on double the average volume runs further. |
+
+The trade model follows Vietnamese rules: a signal at the close enters at the next session's open; an open already at the ceiling counts as unfilled; shares settle T+2, so a position is held at least 3 sessions including the entry day (5 by default) and exits at the close; an exit day closing at the floor rolls to the next session. Costs are `markets.vn.EQUITY_FEES` (0.15% commission each way plus 0.1% sale tax). The literal, untradable claim (next close against the signal close) is reported separately.
+
+Results are compared with random entries on the same days and in the same number (`--n-random` draws, a permutation p-value), with a date-clustered t statistic, a date block-bootstrap interval, the probabilistic and deflated Sharpe ratio of the equal-weight signal portfolio, and a yearly breakdown. Running several myths with `run_myths` adds Benjamini–Hochberg q-values. The verdict is one of *no evidence after costs*, *statistically supported*, *contradicted* or *sample too small to conclude* (fewer than 30 filled trades): a statement about past data, not a forecast.
+
+A myth is a plugin: pass your own `Myth(name, claim_vi, claim_en, signal)` to `run_myth` or `build_myth_report`. `signal(history)` receives the dataset up to the signal day and returns the flagged symbols; supply the optional vectorised `flags` for speed.
+
+## Independent strategy review
+
+`vietquant studio audit` takes a trade log (`symbol, entry_date, exit_date, side, quantity, entry_price, exit_price[, fees]`) or a daily return series (`date, return[, benchmark]`), plus `--n-trials`, the number of strategy variants tried before this one. With `--data` it also checks every trade against the panel (lot size on HOSE and HNX, price inside the day's floor–ceiling band and low–high range, exit before T+2, short sales, fills exactly at the ceiling when buying or the floor when selling) and splits performance by the index regime.
+
+The report covers performance (annualised return and volatility, Sharpe, Sortino, maximum drawdown and its duration, Calmar), trade statistics, significance (PSR, DSR with the declared trials, a bootstrap Sharpe interval, minimum track-record length), robustness (Sharpe by year and by regime, cost sensitivity at 1×, 2× and 3× fees and the break-even cost) and a list of findings. Without a dataset, Sharpe-type statistics use per-trade returns and the report says so.
+
+## Narrative and the optional LLM
+
+The default text comes from deterministic templates: identical facts give identical posts. `--llm` sends each thread to an OpenAI-compatible chat endpoint configured with `VIETQUANT_LLM_BASE_URL`, `VIETQUANT_LLM_API_KEY` and `VIETQUANT_LLM_MODEL` for a stylistic rewrite. The rewrite goes through the same length, number and compliance checks; if it fails, the template draft is kept and the reason is recorded in the fact sheet's notes. The API key is sent only in the `Authorization` header.
+
+## Python API
+
+```python
+from vietquant.studio.panel import demo_dataset, MarketDataset
+from vietquant.studio.market import build_market_report, market_facts
+from vietquant.studio.myth import MYTHS, run_myth, run_myths, build_myth_report
+from vietquant.studio.audit import audit, build_audit_report, load_trades, load_returns
+from vietquant.studio.bundle import verify_bundle
+
+dataset = demo_dataset()                      # or MarketDataset.load("data/vn30")
+path = build_market_report(dataset, "out/market")
+assert verify_bundle(path) == []
+```
+
+Lower-level pieces are reusable for your own report kinds: `facts.FactSheet` holds typed, bilingual facts; `writer.render` fills `{key}` templates from it; `textcheck.finalize_thread` numbers posts, adds the disclaimer and enforces every check; `charts` draws the PNGs; `bundle.write_bundle` writes and hashes the result.
+
+## Installation
+
+The text, facts and checks are standard library only. Charts need matplotlib:
+
+```bash
+pip install 'vietquant[studio]'
+```
+
+Without it, reports are written without images and the bundle notes that charts were skipped.

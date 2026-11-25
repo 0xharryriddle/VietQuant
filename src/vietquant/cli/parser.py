@@ -18,6 +18,7 @@ from vietquant.cli.methods import add_methods_parser
 from vietquant.cli.regime import add_regime_parser
 from vietquant.cli.rl import add_rl_parser
 from vietquant.cli.serve import add_serve_parser
+from vietquant.cli.studio import add_studio_parser
 
 
 def _add_backtest_options(
@@ -324,6 +325,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_regime_parser(commands)
     add_methods_parser(commands)
     add_rl_parser(commands)
+    add_studio_parser(commands)
     add_lake_parser(commands)
     add_exp_parser(commands)
     add_bench_parser(commands)

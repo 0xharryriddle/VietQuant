@@ -76,6 +76,13 @@ All notable changes to this project are documented here. The format follows [Kee
   - Rough volatility: `synth.rough_bergomi_paths` (hybrid scheme) and `synth.roughness_exponent`.
   - Command line: `vietquant regime jump` and `vietquant methods conformal-var|forecast-compare|factor-test|learn-portfolio|roughness|rough-bergomi`.
   - R wrappers: `vq_jump_regimes`, `vq_conformal_var`, `vq_conformal_intervals`, `vq_forecast_compare`, `vq_double_selection`, `vq_learn_portfolio`, `vq_rough_bergomi` and `vq_roughness`.
+- Studio (`vietquant.studio`, [guide](docs/studio.md), [tutorial 19](docs/tutorials/19-studio-reports.md)): publishable, verifiable reports on the Vietnamese market for manual posting, built on the framework:
+  - `MarketDataset`: a hashed panel of VN stocks (OHLCV, reference price, ceiling and floor, foreign flows, sector) and indices, with reference-chained adjusted closes, a synthetic `demo_dataset`, and loaders for SSI FastConnect Data, DNSE and CSV exports.
+  - Fact sheets, deterministic bilingual templates, X weighted-length counting, a number check that ties every number in the text to a fact, an advisory-phrase lint, disclaimers, an optional OpenAI-compatible LLM rewrite held to the same checks, and hashed bundles with `verify_bundle`.
+  - PNG charts sized for X (`[studio]` extra, matplotlib).
+  - Reports: the daily market report, myth checks of six popular trading beliefs under VN trading rules and costs against same-day random entries, and an independent strategy review with VN rule checks.
+  - Command line: `vietquant studio data demo|fetch|import`, `market`, `myth`, `myths`, `audit` and `verify`.
+- The `studio` extra (matplotlib), included in `all`.
 - Deployment ([guide](docs/deployment.md)): an authenticated REST and WebSocket API server (`vietquant serve`) with roles, rate limits and trading-node control, a Dockerfile and Compose file, an MkDocs site configuration, and CI, docs and release workflows kept disabled.
 - Extras `live`, `fast`, `ml`, `providers` and `drl`, and the `docs` dependency group.
 - Tutorials 9–12: the Vietnamese market, portfolio optimization, a machine-learning pipeline and paper trading.

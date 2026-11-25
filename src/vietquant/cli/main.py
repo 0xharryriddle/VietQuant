@@ -269,6 +269,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_rl(args)
 
+    if args.command == "studio":
+        from vietquant.cli.studio import run_studio
+
+        return run_studio(args)
+
     if args.command == "lake":
         from vietquant.cli.lake import run_lake
 

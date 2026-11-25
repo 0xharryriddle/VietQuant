@@ -24,6 +24,7 @@ Step-by-step lessons that run end to end on synthetic data.
 16. [Multi-agent markets](tutorials/16-multi-agent-markets.md): independent learners, self-play, leagues and centralised critics in the agent-based market, with exploitability and market quality.
 17. [Execution, routing and deployment](tutorials/17-rl-execution-and-deployment.md): Almgren–Chriss liquidation, order routing, and a trained agent as the `rl_policy` strategy of a node.
 18. [Research methods from the literature](tutorials/18-research-methods.md): jump-model regimes, conformal VaR, forecast and factor tests, learned portfolios with random features, rough volatility and the CNN-transformer statistical-arbitrage allocator.
+19. [Publishable market reports with Studio](tutorials/19-studio-reports.md): a daily market report, a myth check and an independent strategy review as verified bilingual threads, articles and charts.
 
 ## Guides
 
@@ -47,6 +48,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |
 | [Plugins](plugins.md) | Shipping strategies, data sources, cost and slippage models, and market makers as packages. |
 | [Research methods](research-methods.md) | Seven methods from peer-reviewed papers: statistical jump models, adaptive conformal inference, forecast evaluation, testing new factors, cost-aware learned portfolios, residual statistical arbitrage and rough volatility. |
+| [Studio](studio.md) | Publishable Vietnamese market reports: data sources, bundles, the number and compliance checks, myth checks, strategy reviews and the optional LLM rewrite. |
 | [Methodology](methodology.md) | What the simulators model, the biases to avoid, and how to report results. |
 
 ## Reference

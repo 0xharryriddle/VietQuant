@@ -61,6 +61,7 @@ pip install "git+https://github.com/0xharryriddle/VietQuant.git"
 | `fast` | numpy (engine vector hóa) | `pip install "vietquant[fast] @ git+…"` |
 | `ml` | numpy, scikit-learn, lightgbm | `pip install "vietquant[ml] @ git+…"` |
 | `rl` | gymnasium (adapter Gymnasium) | `pip install "vietquant[rl] @ git+…"` |
+| `studio` | matplotlib (biểu đồ PNG cho báo cáo Studio) | `pip install "vietquant[studio] @ git+…"` |
 | `drl` | PyTorch, Stable-Baselines3, sb3-contrib | `pip install "vietquant[drl] @ git+…"` |
 | `all` | mọi extra trừ `drl` | `pip install "vietquant[all] @ git+…"` |
 
@@ -145,6 +146,7 @@ Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên d
 | 16 | [Multi-agent markets](docs/tutorials/16-multi-agent-markets.md) | Huấn luyện nhiều market maker cùng lúc, chạy fictitious self-play và league, đo exploitability và chất lượng thị trường. |
 | 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Thanh lý so với Almgren–Chriss, định tuyến lệnh giữa các sàn, và chạy agent đã huấn luyện trong một node paper trading. |
 | 18 | [Research methods from the literature](docs/tutorials/18-research-methods.md) | Regime theo jump model và bẫy look-ahead của nó, VaR conformal, kiểm định dự báo và nhân tố, danh mục học từ tín hiệu với random features, rough volatility và bộ phân bổ CNN-transformer cho statistical arbitrage. |
+| 19 | [Publishable market reports with Studio](docs/tutorials/19-studio-reports.md) | Tạo báo cáo thị trường hằng ngày, bài kiểm chứng huyền thoại và báo cáo đánh giá độc lập chiến lược dưới dạng thread X, bài viết và biểu đồ song ngữ đã được kiểm tra. |
 
 Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, market regime, và reinforcement learning.
 
@@ -272,6 +274,7 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 | [Live trading](docs/live.md) · [Providers](docs/providers.md) | Runtime sự kiện, rủi ro và sàn; nguồn dữ liệu và broker |
 | [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Bảng, nguồn file và SQL, kiểm tra chất lượng; lưu trữ Parquet/DuckDB và nạp dữ liệu |
 | [Features and factors](docs/features.md) · [Market regimes](docs/regimes.md) | Feature panel và báo cáo factor; nhận diện và kiểm định regime |
+| [Studio](docs/studio.md) | Báo cáo thị trường Việt Nam có thể xuất bản và kiểm chứng: thread X, bài viết và biểu đồ tiếng Việt và tiếng Anh, có kiểm tra số liệu và ngôn từ |
 | [Portfolio construction](docs/portfolio.md) · [Experiments and ML](docs/experiments.md) | Bộ tối ưu và mô hình rủi ro; kho thí nghiệm và kiểm định mô hình |
 | [Reinforcement learning](docs/rl.md) | Môi trường, agent, deep RL, RL offline và đánh giá off-policy, kiểm định và tìm siêu tham số, huấn luyện nhiều agent, triển khai, Gymnasium |
 | [Synthetic markets](docs/synth.md) · [Derivatives](docs/derivatives.md) | Mô hình ngẫu nhiên, bootstrap, hiệu chỉnh tham số và kịch bản; định giá quyền chọn, Greeks, thực hiện quyền kiểu Mỹ |

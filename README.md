@@ -61,6 +61,7 @@ pip install "git+https://github.com/0xharryriddle/VietQuant.git"
 | `fast` | numpy (vectorised engine) | `pip install "vietquant[fast] @ git+…"` |
 | `ml` | numpy, scikit-learn, lightgbm | `pip install "vietquant[ml] @ git+…"` |
 | `rl` | gymnasium (Gymnasium adapters) | `pip install "vietquant[rl] @ git+…"` |
+| `studio` | matplotlib (PNG charts for Studio reports) | `pip install "vietquant[studio] @ git+…"` |
 | `drl` | PyTorch, Stable-Baselines3, sb3-contrib | `pip install "vietquant[drl] @ git+…"` |
 | `all` | every extra except `drl` | `pip install "vietquant[all] @ git+…"` |
 
@@ -145,6 +146,7 @@ Step-by-step walkthroughs; each one runs end to end on synthetic data (tutorial 
 | 16 | [Multi-agent markets](docs/tutorials/16-multi-agent-markets.md) | Train market makers together, run fictitious self-play and leagues, and measure exploitability and market quality. |
 | 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Liquidate against Almgren–Chriss, route orders across venues, and run a trained agent in a paper trading node. |
 | 18 | [Research methods from the literature](docs/tutorials/18-research-methods.md) | Jump-model regimes and their look-ahead trap, conformal VaR, forecast and factor tests, learned portfolios with random features, rough volatility and a CNN-transformer statistical-arbitrage allocator. |
+| 19 | [Publishable market reports with Studio](docs/tutorials/19-studio-reports.md) | Build a daily market report, a myth check and an independent strategy review as verified bilingual X threads, articles and charts. |
 
 Runnable notebooks live in [`examples/notebooks`](examples/notebooks): data to backtest, feature research, market regimes, and reinforcement learning.
 
@@ -270,6 +272,7 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 | [Live trading](docs/live.md) · [Providers](docs/providers.md) | The event runtime, risk and venues; data feeds and brokers |
 | [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Tables, file and SQL sources, quality audits; Parquet and DuckDB storage and ingestion |
 | [Features and factors](docs/features.md) · [Market regimes](docs/regimes.md) | Feature panels and factor reports; regime detection and validation |
+| [Studio](docs/studio.md) | Publishable, verifiable Vietnamese market reports: X threads, articles and charts in Vietnamese and English, with number and compliance checks |
 | [Portfolio construction](docs/portfolio.md) · [Experiments and ML](docs/experiments.md) | Optimisers and risk models; the run registry and model validation |
 | [Reinforcement learning](docs/rl.md) | Environments, agents, deep RL, offline RL and off-policy evaluation, validation and tuning, multi-agent training, deployment, Gymnasium |
 | [Synthetic markets](docs/synth.md) · [Derivatives](docs/derivatives.md) | Stochastic models, bootstrap, calibration and scenarios; option pricing, Greeks, American exercise |

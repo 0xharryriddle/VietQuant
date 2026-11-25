@@ -39,9 +39,10 @@ fast = ["numpy>=1.26,<3"]
 ml = ["numpy>=1.26,<3", "scikit-learn>=1.5,<2", "lightgbm>=4,<5"]
 providers = ["ccxt>=4.4,<5", "yfinance>=0.2.50,<2"]
 drl = ["gymnasium==1.3.0", "stable-baselines3>=2.4,<3", "sb3-contrib>=2.4,<3"]
+studio = ["matplotlib>=3.8,<4"]
 all = [
-  "ccxt>=4.4,<5", "duckdb>=1.1,<2", "gymnasium==1.3.0", "lightgbm>=4,<5", "msgpack>=1.0,<2",
-  "numpy>=1.26,<3", "pandas>=2.2,<3", "polars>=1.0,<2", "pyarrow>=17",
+  "ccxt>=4.4,<5", "duckdb>=1.1,<2", "gymnasium==1.3.0", "lightgbm>=4,<5", "matplotlib>=3.8,<4",
+  "msgpack>=1.0,<2", "numpy>=1.26,<3", "pandas>=2.2,<3", "polars>=1.0,<2", "pyarrow>=17",
   "scikit-learn>=1.5,<2", "websockets>=14,<17", "yfinance>=0.2.50,<2",
 ]
 
