@@ -35,15 +35,35 @@ Fact keys (``kind``).  Optional groups are ``None`` when the dataset lacks the i
   turbulent), ``regime_vi`` / ``regime_en`` (text), ``regime_spell`` (int sessions in the
   current state), ``regime_turb_share_60`` (pct of the last 60 sessions flagged turbulent).
   Skipped with a note when the history is too short.
+Context for takeaway titles (``int`` unless noted; ``None`` when the history is too short):
+``win_252`` (int); ``breadth_best_sessions`` / ``breadth_worst_sessions`` (number of prior
+sessions in a row whose advancers-minus-decliners was not better / not worse than today's),
+``value_high_sessions`` / ``value_low_sessions`` (same for matched value),
+``foreign_buy_streak`` / ``foreign_sell_streak`` (sessions in a row of foreign net buying /
+selling ending today; ``None`` when today is the other side), ``index_dd_252`` (pct, index close
+versus its highest close of the last 252 sessions, 0 at a high).
+
+Index points (estimated): ``index_points_1d`` (number, index close minus the previous close) and
+the estimated contribution of each member stock: previous-day (reference price x listed shares)
+weights of the index's venue members (``VNINDEX`` -> HOSE, ``HNXINDEX`` -> HNX, ``UPCOMINDEX`` ->
+UPCOM), times the stock's 1-day return, scaled so that the contributions sum exactly to
+``index_points_1d``.  ``contrib_up1..5_symbol`` / ``contrib_up1..5_points`` (largest positive)
+and ``contrib_down1..5_symbol`` / ``contrib_down1..5_points`` (largest negative, most negative
+first), ``contrib_n`` (int, members used).  Skipped with a note when ``listed_shares`` is
+missing, the venue index is not defined, or the estimate and the index move disagree in sign.
+It is an estimate: the real index uses free-float weights.
 
 Tables: ``sector_returns`` (sector, median_return, n_stocks), ``foreign_top`` (side, rank,
 symbol, net_value), ``breadth_history`` (last 60 sessions: date, advances, declines, unchanged,
 net, ceilings, floors), ``foreign_history`` (last 20 sessions: date, net_value),
 ``above_ma_history`` (last 252 sessions: date, pct_above_ma20/50/200) and ``index_regime``
 (last 252 sessions: date, close, state).
+``contributions`` (symbol, points, ret: every member used, best first).
 
 Images are referenced in threads as ``[ảnh: breadth.vi]`` / ``[image: breadth.en]``; every
 language gets its own chart set, ``charts/<name>.<lang>.png`` (:func:`chart_name`).
+``market_map`` and ``contributions`` are the new X charts (treemap and ranked bars); the daily
+bundle also carries a TikTok photo carousel per language (:func:`market_carousels`).
 """
 
 from __future__ import annotations
@@ -73,7 +93,21 @@ BREADTH_DAYS = 60
 FOREIGN_DAYS = 20
 HISTORY_DAYS = 252
 MIN_SECTOR_STOCKS = 3
-CHART_NAMES = ("summary", "breadth", "above_ma", "foreign_flow", "sectors", "index_regime")
+CHART_NAMES = (
+    "summary",
+    "market_map",
+    "contributions",
+    "breadth",
+    "above_ma",
+    "foreign_flow",
+    "sectors",
+    "index_regime",
+)
+INDEX_VENUE = {"VNINDEX": "HOSE", "HNXINDEX": "HNX", "UPCOMINDEX": "UPCOM"}
+CONTRIB_TOP = 5
+CONTRIB_RATIO = (0.2, 5.0)  # accepted scale between the estimate and the real index move
+RANK_MIN = 10  # a "best in N sessions" claim needs at least this many sessions
+MAP_MAX_TILES = 250
 _UNCHANGED_EPS = 1e-12
 _SECTOR_VI = {
     "Banks": "Ngân hàng",
@@ -296,6 +330,7 @@ def market_facts(
     add("n_sessions", len(sessions), "int", "Số phiên dữ liệu", "Sessions of data")
     for n in (5, 20, 60):
         add(f"win_{n}", n, "int", f"Cửa sổ {n} phiên", f"{n}-session window")
+    add("win_252", HISTORY_DAYS, "int", "Cửa sổ 252 phiên", "252-session window")
     add("index_close", closes[-1], "number", f"{index} đóng cửa", f"{index} close")
     for n in (1, 5, 20):
         add(
@@ -521,6 +556,107 @@ def market_facts(
         0,
     )
 
+    # Rank context for takeaway titles.
+    net_days = [breadth[d][0] - breadth[d][1] for d in sessions if d in breadth]
+    add(
+        "breadth_best_sessions",
+        _run(net_days, higher=True),
+        "int",
+        "Số phiên liền trước có độ rộng không tốt hơn hôm nay",
+        "Prior sessions with breadth no better than today",
+        0,
+    )
+    add(
+        "breadth_worst_sessions",
+        _run(net_days, higher=False),
+        "int",
+        "Số phiên liền trước có độ rộng không kém hơn hôm nay",
+        "Prior sessions with breadth no worse than today",
+        0,
+    )
+    value_series = [value[d] for d in value_days]
+    add(
+        "value_high_sessions",
+        _run(value_series, higher=True),
+        "int",
+        "Số phiên liền trước có giá trị khớp không cao hơn hôm nay",
+        "Prior sessions with matched value no higher than today",
+        0,
+    )
+    add(
+        "value_low_sessions",
+        _run(value_series, higher=False),
+        "int",
+        "Số phiên liền trước có giá trị khớp không thấp hơn hôm nay",
+        "Prior sessions with matched value no lower than today",
+        0,
+    )
+    flow_series = [foreign[d] for d in foreign_days]
+    flow_today = bool(foreign_days) and foreign_days[-1] == day
+    for key, positive, vi, en in (
+        ("foreign_buy_streak", True, "mua ròng", "net buying"),
+        ("foreign_sell_streak", False, "bán ròng", "net selling"),
+    ):
+        streak = _streak(flow_series, positive) if flow_today else 0
+        add(
+            key,
+            streak or None,
+            "int",
+            f"Số phiên liên tiếp khối ngoại {vi}",
+            f"Sessions in a row of foreign {en}",
+            0,
+        )
+    window = closes[-HISTORY_DAYS:]
+    add(
+        "index_dd_252",
+        closes[-1] / max(window) - 1.0,
+        "pct",
+        f"{index} so với đỉnh 252 phiên",
+        f"{index} versus its 252-session high",
+    )
+
+    # Estimated index points contributed per member stock.
+    contrib, contrib_note = _contributions(panel, index, day, index_rows)
+    points_1d = closes[-1] - closes[-2] if len(closes) >= 2 else None
+    add(
+        "index_points_1d",
+        points_1d,
+        "number",
+        f"{index} thay đổi (điểm)",
+        f"{index} change (points)",
+    )
+    gainers = [r for r in (contrib or ()) if r[1] > 0][:CONTRIB_TOP]
+    losers = [r for r in reversed(contrib or ()) if r[1] < 0][:CONTRIB_TOP]
+    for tag, rows, vi, en in (
+        ("up", gainers, "kéo chỉ số lên", "lifting the index"),
+        ("down", losers, "kéo chỉ số xuống", "pulling the index down"),
+    ):
+        for rank in range(1, CONTRIB_TOP + 1):
+            symbol, points, _ret = rows[rank - 1] if rank <= len(rows) else (None, None, None)
+            add(
+                f"contrib_{tag}{rank}_symbol",
+                symbol,
+                "text",
+                f"Mã {vi} #{rank}",
+                f"Stock {en} #{rank}",
+            )
+            add(
+                f"contrib_{tag}{rank}_points",
+                points,
+                "number",
+                f"Điểm đóng góp ước tính #{rank} ({tag})",
+                f"Estimated points contributed #{rank} ({tag})",
+            )
+    add(
+        "contrib_n",
+        len(contrib) if contrib is not None else None,
+        "int",
+        "Số mã dùng để ước tính điểm đóng góp",
+        "Stocks used for the points estimate",
+    )
+    if contrib_note:
+        notes.append(contrib_note)
+
     # Tables.
     breadth_days = sessions[-BREADTH_DAYS:]
     rows = []
@@ -577,6 +713,9 @@ def market_facts(
         [(d, c, states.get(d)) for d, c in index_rows[-HISTORY_DAYS:]],
         ("date", "close", "state"),
         "index_regime",
+    )
+    sheet.tables["contributions"] = _table(
+        list(contrib or ()), ("symbol", "points", "ret"), "contributions"
     )
 
     notes.extend(
@@ -650,6 +789,136 @@ def _sector_returns(panel, rets, day: date) -> list[tuple[str, float, int]]:
     return rows
 
 
+def _run(values: Sequence[float], *, higher: bool) -> int | None:
+    """Prior sessions in a row (looking back) whose value is not better than today's."""
+    if len(values) < 2:
+        return None
+    today = values[-1]
+    count = 0
+    for v in reversed(values[:-1]):
+        if (v > today) if higher else (v < today):
+            break
+        count += 1
+    return count
+
+
+def _streak(values: Sequence[float], positive: bool) -> int:
+    count = 0
+    for v in reversed(values):
+        if (v > 0) if positive else (v < 0):
+            count += 1
+        else:
+            break
+    return count
+
+
+def _contributions(
+    panel, index: str, day: date, index_rows: list[tuple[date, float]]
+) -> tuple[list[tuple[str, float, float]] | None, str | None]:
+    """Estimated index points per member: ``([(symbol, points, ret)] best first, note)``.
+
+    Weights are the previous-day capitalisation (reference price x listed shares) of the
+    venue's stocks; ``points = prev_level * weight * ret * k`` with ``k`` chosen so the points
+    sum to the actual index change.  Returns ``(None, note)`` when it cannot be estimated.
+    """
+    skip = "Index points contributions skipped"
+    venue = INDEX_VENUE.get(index)
+    if venue is None:
+        return None, (
+            f"{skip}: members of {index} are not defined; "
+            f"Bỏ qua điểm đóng góp: chưa xác định mã thành phần của {index}."
+        )
+    if len(index_rows) < 2:
+        return None, f"{skip}: one index row; Bỏ qua điểm đóng góp: chỉ có một phiên chỉ số."
+    today: dict[str, tuple[float, float | None, float | None]] = {}
+    prev: dict[str, float] = {}
+    for d, symbol, v, close, ref, shares in zip(
+        panel["date"],
+        panel["symbol"],
+        panel["venue"],
+        panel["close"],
+        panel["ref"],
+        panel["listed_shares"],
+        strict=True,
+    ):
+        if v != venue:
+            continue
+        if d == day:
+            today[symbol] = (close, ref, shares)
+        elif d < day:
+            prev[symbol] = close
+    members: list[tuple[str, float, float]] = []  # symbol, previous capitalisation, return
+    missing = 0
+    for symbol, (close, ref, shares) in today.items():
+        base = ref if ref is not None and ref > 0 else prev.get(symbol)
+        if close is None or not base:
+            continue
+        if shares is None or shares <= 0:
+            missing += 1
+            continue
+        members.append((symbol, base * shares, close / base - 1.0))
+    if not members:
+        return None, (
+            f"{skip}: listed_shares missing; Bỏ qua điểm đóng góp: thiếu số cổ phiếu niêm yết."
+        )
+    total = sum(cap for _, cap, _ in members)
+    weighted = sum(cap * r for _, cap, r in members) / total
+    level = index_rows[-2][1]
+    index_ret = index_rows[-1][1] / level - 1.0
+    if weighted == 0 or index_ret == 0 or weighted * index_ret < 0:
+        return None, (
+            f"{skip}: cap-weighted move and index move disagree; "
+            "Bỏ qua điểm đóng góp: biến động theo vốn hóa và chỉ số không khớp."
+        )
+    ratio = index_ret / weighted
+    if not CONTRIB_RATIO[0] <= ratio <= CONTRIB_RATIO[1]:
+        return None, (
+            f"{skip}: estimate is {ratio:.2f}x the index move; "
+            "Bỏ qua điểm đóng góp: ước tính lệch quá xa biến động chỉ số."
+        )
+    rows = [(s, level * cap / total * r * ratio, r) for s, cap, r in members]
+    rows.sort(key=lambda t: (-t[1], t[0]))
+    if missing:
+        return rows, (
+            f"Points estimate excludes {missing} {venue} stocks without listed_shares; "
+            f"Ước tính điểm đóng góp bỏ qua {missing} mã {venue} thiếu số cổ phiếu niêm yết."
+        )
+    return rows, None
+
+
+def _map_rows(panel, day: date) -> list[tuple[str, str, float, float, str]]:
+    """Market-map tiles ``(symbol, sector, matched value, 1-day return, state)``, largest first.
+
+    Every stock with a positive matched value and a 1-day return on ``day`` (capped at
+    :data:`MAP_MAX_TILES` by value); ``state`` is ``"ceiling"`` / ``"floor"`` or ``""``.
+    """
+    ret_today = {
+        s: series[-1][1] for s, series in daily_returns(panel).items() if series[-1][0] == day
+    }
+    rows = []
+    for d, symbol, close, ceiling, floor, traded, sector in zip(
+        panel["date"],
+        panel["symbol"],
+        panel["close"],
+        panel["ceiling"],
+        panel["floor"],
+        panel["value"],
+        panel["sector"],
+        strict=True,
+    ):
+        if d != day or traded is None or traded <= 0 or symbol not in ret_today:
+            continue
+        ret = ret_today[symbol]
+        state = ""
+        if ceiling is not None and ret > 0 and _close(close, ceiling):
+            state = "ceiling"
+        elif floor is not None and ret < 0 and _close(close, floor):
+            state = "floor"
+        rows.append((symbol, sector or "", float(traded), ret, state))
+    rows.sort(key=lambda t: (-t[2], t[0]))
+    return rows[:MAP_MAX_TILES]
+
+
 # --------------------------------------------------------------------------- text
 
 
@@ -676,6 +945,14 @@ def _top_list(tag: str, sheet: FactSheet, limit: int) -> str:
     )
 
 
+def _contrib_list(side: str, sheet: FactSheet, limit: int) -> str:
+    return ", ".join(
+        f"{{contrib_{side}{r}_symbol}} ({{contrib_{side}{r}_points:+}})"
+        for r in range(1, limit + 1)
+        if sheet.value(f"contrib_{side}{r}_symbol") is not None
+    )
+
+
 def _sector_list(side: str, sheet: FactSheet, limit: int, lang: str) -> str:
     suffix = "vi" if lang == "vi" else "name"
     return ", ".join(
@@ -688,7 +965,7 @@ def _sector_list(side: str, sheet: FactSheet, limit: int, lang: str) -> str:
 def market_posts(
     sheet: FactSheet, lang: str, *, images: Collection[str] | None = None
 ) -> list[str]:
-    """Unfinalized template posts (4-7 for a complete dataset); numbers come from ``sheet``.
+    """Unfinalized template posts (4-8 for a complete dataset); numbers come from ``sheet``.
 
     ``images`` lists the chart names that exist (default: all of :data:`CHART_NAMES`); only
     those get an ``[ảnh: name]`` marker.  Groups whose inputs are missing (no foreign data,
@@ -719,7 +996,7 @@ def market_posts(
             "Độ rộng: {advances} mã tăng, {declines} mã giảm, {unchanged} mã đứng giá "
             "({advance_share} số mã tăng). Đóng cửa ở giá trần: HOSE {ceiling_hose}, HNX "
             "{ceiling_hnx}, UPCOM {ceiling_upcom}. Giá sàn: HOSE {floor_hose}, HNX {floor_hnx}, "
-            "UPCOM {floor_upcom}." + mark("breadth")
+            "UPCOM {floor_upcom}." + mark("breadth") + mark("market_map")
         )
     else:
         head = (
@@ -736,8 +1013,26 @@ def market_posts(
             "Breadth: {advances} advancers, {declines} decliners, {unchanged} unchanged "
             "({advance_share} of stocks up). Closed at ceiling: HOSE {ceiling_hose}, HNX "
             "{ceiling_hnx}, UPCOM {ceiling_upcom}. At floor: HOSE {floor_hose}, HNX {floor_hnx}, "
-            "UPCOM {floor_upcom}." + mark("breadth")
+            "UPCOM {floor_upcom}." + mark("breadth") + mark("market_map")
         )
+    if _known(sheet, "contrib_up1_symbol", "index_points_1d"):
+        if vi:
+            text = (
+                "Điểm đóng góp (ước tính) vào {index_name} {index_points_1d:+} điểm: kéo lên "
+                + _contrib_list("up", sheet, 3)
+            )
+            if _known(sheet, "contrib_down1_symbol"):
+                text += "; kéo xuống " + _contrib_list("down", sheet, 3)
+            text += "."
+        else:
+            text = (
+                "Estimated index points: {index_name} {index_points_1d:+} points; lifted by "
+                + _contrib_list("up", sheet, 3)
+            )
+            if _known(sheet, "contrib_down1_symbol"):
+                text += "; pulled down by " + _contrib_list("down", sheet, 3)
+            text += "."
+        posts.append(text + mark("contributions"))
     if _any(sheet, "pct_above_ma20", "pct_above_ma50", "pct_above_ma200"):
         if vi:
             text = (
@@ -1016,6 +1311,36 @@ def market_article(sheet: FactSheet, lang: str, *, charts: Collection[str] | Non
             " ".join(parts_vi),
             " ".join(parts_en),
         )
+    if _known(sheet, "contrib_up1_symbol", "index_points_1d"):
+        down_vi = (
+            "; các mã kéo xuống nhiều nhất: " + _contrib_list("down", sheet, 5)
+            if _known(sheet, "contrib_down1_symbol")
+            else ""
+        )
+        down_en = (
+            "; the largest negative contributors: " + _contrib_list("down", sheet, 5)
+            if _known(sheet, "contrib_down1_symbol")
+            else ""
+        )
+        add(
+            "Điểm đóng góp (ước tính)",
+            "Index points contributed (estimated)",
+            "{index_name} thay đổi {index_points_1d:+} điểm. Ước tính điểm đóng góp của "
+            "{contrib_n} mã cùng sàn dùng quyền số là giá trị vốn hóa của phiên trước (giá "
+            "tham chiếu nhân số cổ phiếu niêm yết), nhân lợi suất một phiên, rồi quy về đúng số "
+            "điểm chỉ số thay đổi. Các mã kéo lên nhiều nhất: "
+            + _contrib_list("up", sheet, 5)
+            + down_vi
+            + ". Đây là ước tính, chỉ số thực dùng tỷ lệ cổ phiếu tự do chuyển nhượng.",
+            "{index_name} changed by {index_points_1d:+} points. The estimate covers "
+            "{contrib_n} stocks of the same venue, weighted by the previous session's market "
+            "capitalisation (reference price times listed shares), multiplied by the one-day "
+            "return and rescaled to the actual index change in points. Largest positive "
+            "contributors: "
+            + _contrib_list("up", sheet, 5)
+            + down_en
+            + ". This is an estimate; the real index weights by free float.",
+        )
     available = CHART_NAMES if charts is None else charts
     names = [chart_name(n, lang) for n in CHART_NAMES if n in available]
     return article_markdown(sheet, lang, sections, charts=names)
@@ -1024,127 +1349,399 @@ def market_article(sheet: FactSheet, lang: str, *, charts: Collection[str] | Non
 # --------------------------------------------------------------------------- charts
 
 
-def market_charts(
-    dataset: MarketDataset,
-    sheet: FactSheet,
-    *,
-    brand: str = "VietQuant",
-    langs: Sequence[str] = ("vi", "en"),
-) -> dict[str, bytes]:
-    """PNG charts per language (:func:`chart_name`); raises ``ImportError`` without matplotlib.
+def market_titles(sheet: FactSheet, lang: str) -> dict[str, str]:
+    """Takeaway sentence per chart (``cover`` and chart names); numbers come from ``sheet``.
 
-    Charts whose inputs are missing (no foreign data, no regime) are omitted.
+    Entries are omitted when their inputs are unknown.  A rank clause ("best breadth in N
+    sessions") is added only when at least :data:`RANK_MIN` prior sessions back it.
     """
-    from vietquant.studio import charts as ch
+    if lang not in ("vi", "en"):
+        raise ValueError(f"unsupported language {lang!r}; use 'vi' or 'en'")
+    vi = lang == "vi"
+    out: dict[str, str] = {}
 
-    source = str(sheet.provenance.get("source") or dataset.meta.get("source", "unknown"))
-    sha = str(sheet.provenance.get("data_sha256", ""))
-    out: dict[str, bytes] = {}
-    for lang in langs:
-        vi = lang == "vi"
-        meta = ch.ChartMeta(lang, sheet.as_of, source, sha, brand)
-        index = str(sheet.value("index_name"))
+    def put(name: str, vi_text: str, en_text: str, *keys: str) -> None:
+        if _known(sheet, *keys):
+            out[name] = render(vi_text if vi else en_text, sheet, lang)
 
-        def put(name: str, data: bytes, lang: str = lang) -> None:
-            out[chart_name(name, lang)] = data
+    def at_least(key: str, n: int) -> bool:
+        value = sheet.value(key)
+        return value is not None and value >= n
 
-        rows = list(sheet.tables["breadth_history"].rows())
-        if rows:
-            put(
-                "breadth",
-                ch.time_bars(
-                    [(r["date"], float(r["net"])) for r in rows],
-                    title="Mã tăng trừ mã giảm" if vi else "Advancers minus decliners",
-                    subtitle=(
-                        f"{len(rows)} phiên gần nhất" if vi else f"Last {len(rows)} sessions"
-                    ),
-                    meta=meta,
-                    value_kind="int",
-                ),
-            )
-        rows = list(sheet.tables["foreign_history"].rows())
-        if rows:
-            put(
-                "foreign_flow",
-                ch.time_bars(
-                    [(r["date"], float(r["net_value"])) for r in rows],
-                    title="Giá trị ròng của khối ngoại" if vi else "Foreign net value",
-                    subtitle=f"{len(rows)} phiên gần nhất" if vi else f"Last {len(rows)} sessions",
-                    meta=meta,
-                    value_kind="vnd",
-                ),
-            )
-        rows = list(sheet.tables["sector_returns"].rows())
-        if len(rows) > 20:
-            rows = rows[:10] + rows[-10:]
-        if rows:
-            put(
-                "sectors",
-                ch.bar_chart(
-                    [
-                        _SECTOR_VI.get(str(r["sector"]), str(r["sector"]))
-                        if vi
-                        else str(r["sector"])
-                        for r in rows
-                    ],
-                    [float(r["median_return"]) for r in rows],
-                    title="Lợi suất trung vị theo ngành" if vi else "Median return by sector",
-                    subtitle="Phiên " + format_value(sheet.as_of, "date", "vi")
-                    if vi
-                    else "Session " + format_value(sheet.as_of, "date", "en"),
-                    meta=meta,
-                    value_kind="pct",
-                ),
-            )
-        ma_rows = list(sheet.tables["above_ma_history"].rows())
-        series = {
-            f"MA{w}": [
-                (r["date"], float(r[f"pct_above_ma{w}"]))
-                for r in ma_rows
-                if r[f"pct_above_ma{w}"] is not None
-            ]
-            for w in (50, 200)
-        }
-        series = {k: v for k, v in series.items() if v}
-        if series:
-            put(
-                "above_ma",
-                ch.line_chart(
-                    series,
-                    title="Tỷ lệ mã trên đường trung bình động"
-                    if vi
-                    else "Share of stocks above moving average",
-                    subtitle="MA50 và MA200, giá đóng cửa đã điều chỉnh"
-                    if vi
-                    else "MA50 and MA200, adjusted closes",
-                    meta=meta,
-                    value_kind="pct",
-                ),
-            )
-        regime_rows = list(sheet.tables["index_regime"].rows())
-        if regime_rows:
-            spans = _turbulent_spans(regime_rows)
+    vi_text = "{advances} mã tăng, {declines} mã giảm"
+    en_text = "{advances} stocks up, {declines} down"
+    if at_least("breadth_best_sessions", RANK_MIN):
+        vi_text += ": độ rộng tốt nhất trong {breadth_best_sessions} phiên"
+        en_text += ": best breadth in {breadth_best_sessions} sessions"
+    elif at_least("breadth_worst_sessions", RANK_MIN):
+        vi_text += ": độ rộng yếu nhất trong {breadth_worst_sessions} phiên"
+        en_text += ": weakest breadth in {breadth_worst_sessions} sessions"
+    put("cover", vi_text, en_text, "advances", "declines")
+    put(
+        "market_map",
+        "{index_name} {index_ret_1d:+}: {advances} mã tăng, {declines} mã giảm, "
+        "{unchanged} mã đứng giá",
+        "{index_name} {index_ret_1d:+}: {advances} stocks up, {declines} down, "
+        "{unchanged} unchanged",
+        "index_ret_1d",
+        "advances",
+        "declines",
+        "unchanged",
+    )
+    down_vi = down_en = ""
+    if _known(sheet, "contrib_down1_symbol"):
+        down_vi = ", {contrib_down1_symbol} ({contrib_down1_points:+} điểm) kéo xuống"
+        down_en = ", {contrib_down1_symbol} ({contrib_down1_points:+} points) pulls down"
+    put(
+        "contributions",
+        "{contrib_up1_symbol} ({contrib_up1_points:+} điểm) kéo {index_name} lên" + down_vi,
+        "{contrib_up1_symbol} ({contrib_up1_points:+} points) lifts {index_name}" + down_en,
+        "contrib_up1_symbol",
+    )
+    put(
+        "breadth",
+        "{advance_share} số mã tăng; {ceiling_total} mã đóng cửa giá trần, "
+        "{floor_total} mã giá sàn",
+        "{advance_share} of stocks rose; {ceiling_total} closed at ceiling, {floor_total} at floor",
+        "advance_share",
+        "ceiling_total",
+        "floor_total",
+    )
+    five = " ({foreign_net_5d:+} sau {win_5} phiên)" if _known(sheet, "foreign_net_5d") else ""
+    five_en = " ({foreign_net_5d:+} over {win_5} sessions)" if five else ""
+    if at_least("foreign_sell_streak", 3):
+        put(
+            "foreign_flow",
+            "Khối ngoại bán ròng {foreign_sell_streak} phiên liên tiếp, hôm nay "
+            "{foreign_net_today:+}",
+            "Foreign net selling for {foreign_sell_streak} sessions in a row, "
+            "{foreign_net_today:+} today",
+            "foreign_net_today",
+        )
+    elif at_least("foreign_buy_streak", 3):
+        put(
+            "foreign_flow",
+            "Khối ngoại mua ròng {foreign_buy_streak} phiên liên tiếp, hôm nay "
+            "{foreign_net_today:+}",
+            "Foreign net buying for {foreign_buy_streak} sessions in a row, "
+            "{foreign_net_today:+} today",
+            "foreign_net_today",
+        )
+    else:
+        put(
+            "foreign_flow",
+            "Khối ngoại ròng {foreign_net_today:+} trong phiên" + five,
+            "Foreign net {foreign_net_today:+} on the day" + five_en,
+            "foreign_net_today",
+        )
+    put(
+        "sectors",
+        "{sector_best1_vi} dẫn đầu ({sector_best1_ret:+}), {sector_worst1_vi} thấp nhất "
+        "({sector_worst1_ret:+})",
+        "{sector_best1_name} leads ({sector_best1_ret:+}), {sector_worst1_name} lags "
+        "({sector_worst1_ret:+})",
+        "sector_best1_name",
+        "sector_worst1_name",
+    )
+    put(
+        "above_ma",
+        "{pct_above_ma50} số mã trên MA50, {pct_above_ma200} trên MA200",
+        "{pct_above_ma50} of stocks above MA50, {pct_above_ma200} above MA200",
+        "pct_above_ma50",
+        "pct_above_ma200",
+    )
+    regime_vi = ", mô hình xếp trạng thái {regime_vi}" if _known(sheet, "regime_vi") else ""
+    regime_en = ", jump model regime: {regime_en}" if regime_vi else ""
+    if _known(sheet, "index_dd_252"):
+        if sheet.value("index_dd_252") == 0:
             put(
                 "index_regime",
-                ch.line_chart(
-                    {index: [(r["date"], float(r["close"])) for r in regime_rows]},
-                    title=f"{index} và các giai đoạn biến động cao"
-                    if vi
-                    else f"{index} and turbulent regimes",
-                    subtitle=(
-                        "Vùng tô: mô hình jump báo trạng thái biến động cao "
-                        "(chỉ dùng dữ liệu quá khứ)"
-                        if vi
-                        else "Shaded: jump model flags the turbulent state (past data only)"
-                    ),
-                    meta=meta,
-                    value_kind="number",
-                    shade=spans,
+                "{index_name} đóng cửa ở mức cao nhất {win_252} phiên" + regime_vi,
+                "{index_name} closed at its {win_252}-session high" + regime_en,
+                "index_name",
+            )
+        else:
+            put(
+                "index_regime",
+                "{index_name} ở mức {index_dd_252} so với đỉnh {win_252} phiên" + regime_vi,
+                "{index_name} at {index_dd_252} versus its {win_252}-session high" + regime_en,
+                "index_name",
+            )
+    return out
+
+
+def _extremes(points: Sequence[tuple[date, float]], kind: str, lang: str, decimals: int, fm):
+    """Callouts at the last, highest and lowest point of a series."""
+    if len(points) < 2:
+        return []
+    vi = lang == "vi"
+    names = {
+        "last": "Hôm nay" if vi else "Latest",
+        "hi": "Cao nhất" if vi else "High",
+        "lo": "Thấp nhất" if vi else "Low",
+    }
+    hi = max(range(len(points)), key=lambda i: points[i][1])
+    lo = min(range(len(points)), key=lambda i: points[i][1])
+    labels: dict[int, list[str]] = {}
+    for idx, key in ((len(points) - 1, "last"), (hi, "hi"), (lo, "lo")):
+        labels.setdefault(idx, []).append(names[key])
+    return [
+        fm.Annotation(
+            points[idx][0],
+            f"{' / '.join(parts)}: "
+            f"{format_value(points[idx][1], kind, lang, decimals=decimals, signed=kind == 'vnd')}",
+        )
+        for idx, parts in sorted(labels.items())
+    ]
+
+
+def _synthetic(sheet: FactSheet, lang: str) -> str:
+    if sheet.provenance.get("source") != "synthetic":
+        return ""
+    return "[Dữ liệu mô phỏng] " if lang == "vi" else "[Synthetic data] "
+
+
+def _render_set(dataset, sheet: FactSheet, lang: str, brand: str, *, story: bool):
+    """Chart drawers ``{name: (draw(page) -> bytes, visible text)}`` for X or the carousel.
+
+    Needs matplotlib.  ``story`` selects the 1080x1920 canvas (JPEG) with annotated lines instead
+    of the daily-bar charts.
+    """
+    from dataclasses import replace
+
+    from vietquant.studio import charts as ch
+    from vietquant.studio import formats as fm
+
+    vi = lang == "vi"
+    canvas = fm.STORY if story else fm.X_WIDE
+    img = "jpeg" if story else "png"
+    source = str(sheet.provenance.get("source") or dataset.meta.get("source", "unknown"))
+    sha = str(sheet.provenance.get("data_sha256", ""))
+    index = str(sheet.value("index_name"))
+    titles = market_titles(sheet, lang)
+    meta = ch.ChartMeta(lang, sheet.as_of, source, sha, brand)
+    synth = _synthetic(sheet, lang)
+    when = sheet.fmt("as_of", lang)
+    out: dict[str, tuple] = {}
+
+    def frame(name: str, kicker: str, subtitle: str = "", note: str = ""):
+        return fm.Frame(
+            lang,
+            sheet.as_of,
+            source,
+            sha,
+            brand,
+            kicker=synth + kicker,
+            title=titles.get(name, ""),
+            subtitle=subtitle,
+            note=note,
+        )
+
+    def put(name: str, fr, draw) -> None:
+        text = "\n".join(p for p in (fr.kicker, fr.title, fr.subtitle, fr.note) if p)
+        out[name] = (lambda page, fr=fr, draw=draw: draw(replace(fr, page=page)), text)
+
+    view = dataset.until(sheet.as_of)
+    rows = _map_rows(view.panel, sheet.as_of)
+    if rows:
+        limit = 150 if story else MAP_MAX_TILES
+        other = "Khác" if vi else "Other"
+        tiles = [
+            fm.Tile(
+                s,
+                v,
+                r,
+                group=(_SECTOR_VI.get(sec, sec) if vi else sec) or other,
+                state=st,
+            )
+            for s, sec, v, r, st in rows[:limit]
+        ]
+        put(
+            "market_map",
+            frame(
+                "market_map",
+                "BẢN ĐỒ THỊ TRƯỜNG" if vi else "MARKET MAP",
+                "Kích thước: giá trị khớp lệnh; màu: lợi suất trong phiên"
+                if vi
+                else "Size: matched value; colour: return on the day",
+                "Tím: đóng cửa giá trần; xanh lơ: giá sàn"
+                if vi
+                else "Purple: closed at ceiling; cyan: at floor",
+            ),
+            lambda fr, tiles=tiles: fm.treemap(fr, tiles, canvas=canvas, fmt=img),
+        )
+    contrib = list(sheet.tables["contributions"].rows())
+    if contrib:
+        n = 7 if story else 10
+        ups = [r for r in contrib if r["points"] > 0][:n]
+        downs = [r for r in reversed(contrib) if r["points"] < 0][:n]
+        items = [(str(r["symbol"]), float(r["points"])) for r in ups + downs]
+        put(
+            "contributions",
+            frame(
+                "contributions",
+                "ĐIỂM ĐÓNG GÓP" if vi else "POINTS CONTRIBUTED",
+                f"Điểm của {index} (ước tính)" if vi else f"{index} points (estimated)",
+                "Ước tính theo vốn hóa phiên trước, quy về đúng số điểm thay đổi của chỉ số"
+                if vi
+                else "Estimated from previous-day capitalisation, scaled to the index change",
+            ),
+            lambda fr, items=items: fm.ranked_bars(
+                fr, items, value_kind="number", max_items=2 * n, canvas=canvas, fmt=img
+            ),
+        )
+    breadth_rows = list(sheet.tables["breadth_history"].rows())
+    if breadth_rows:
+        sub = f"{len(breadth_rows)} phiên gần nhất" if vi else f"Last {len(breadth_rows)} sessions"
+        fr = frame(
+            "breadth",
+            "ĐỘ RỘNG THỊ TRƯỜNG" if vi else "MARKET BREADTH",
+            "Mã tăng trừ mã giảm" if vi else "Advancers minus decliners",
+        )
+        points = [(r["date"], float(r["net"])) for r in breadth_rows]
+        if story:
+            label = "Tăng trừ giảm" if vi else "Up minus down"
+            put(
+                "breadth",
+                fr,
+                lambda f, p=points, label=label: fm.annotated_line(
+                    f,
+                    {label: p},
+                    highlight=label,
+                    annotations=_extremes(p, "int", lang, 0, fm),
+                    value_kind="int",
+                    hlines=[0.0],
+                    canvas=canvas,
+                    fmt=img,
                 ),
             )
+        else:
+            put(
+                "breadth",
+                fr,
+                lambda f, p=points, sub=sub: ch.time_bars(
+                    p, title=f.title, subtitle=sub, meta=meta, value_kind="int"
+                ),
+            )
+    flow_rows = list(sheet.tables["foreign_history"].rows())
+    if flow_rows:
+        sub = f"{len(flow_rows)} phiên gần nhất" if vi else f"Last {len(flow_rows)} sessions"
+        fr = frame(
+            "foreign_flow",
+            "KHỐI NGOẠI" if vi else "FOREIGN FLOW",
+            "Giá trị ròng mỗi phiên (dương là mua ròng)"
+            if vi
+            else "Net value per session (positive = net buying)",
+        )
+        points = [(r["date"], float(r["net_value"])) for r in flow_rows]
+        if story:
+            label = "Ròng" if vi else "Net"
+            put(
+                "foreign_flow",
+                fr,
+                lambda f, p=points, label=label: fm.annotated_line(
+                    f,
+                    {label: p},
+                    highlight=label,
+                    annotations=_extremes(p, "vnd", lang, 1, fm),
+                    value_kind="vnd",
+                    hlines=[0.0],
+                    canvas=canvas,
+                    fmt=img,
+                ),
+            )
+        else:
+            put(
+                "foreign_flow",
+                fr,
+                lambda f, p=points, sub=sub: ch.time_bars(
+                    p, title=f.title, subtitle=sub, meta=meta, value_kind="vnd"
+                ),
+            )
+    sector_rows = list(sheet.tables["sector_returns"].rows())
+    cap = 10 if story else 20
+    if len(sector_rows) > cap:
+        sector_rows = sector_rows[: cap // 2] + sector_rows[-(cap // 2) :]
+    if sector_rows:
+        items = [
+            (
+                _SECTOR_VI.get(str(r["sector"]), str(r["sector"])) if vi else str(r["sector"]),
+                float(r["median_return"]),
+            )
+            for r in sector_rows
+        ]
+        put(
+            "sectors",
+            frame(
+                "sectors",
+                "NGÀNH" if vi else "SECTORS",
+                "Lợi suất trung vị của các mã trong ngành; chỉ ngành có ít nhất ba mã"
+                if vi
+                else "Median return of member stocks; only sectors with at least three stocks",
+            ),
+            lambda fr, items=items: fm.ranked_bars(
+                fr, items, value_kind="pct", max_items=cap, canvas=canvas, fmt=img
+            ),
+        )
+    ma_rows = list(sheet.tables["above_ma_history"].rows())
+    ma_series = {
+        f"MA{w}": [
+            (r["date"], float(r[f"pct_above_ma{w}"]))
+            for r in ma_rows
+            if r[f"pct_above_ma{w}"] is not None
+        ]
+        for w in (50, 200)
+    }
+    ma_series = {k: v for k, v in ma_series.items() if v}
+    if ma_series:
+        top = next(iter(ma_series))
+        put(
+            "above_ma",
+            frame(
+                "above_ma",
+                "XU HƯỚNG NỘI TẠI" if vi else "INTERNAL TREND",
+                "Tỷ lệ mã đóng cửa trên đường trung bình động, giá đã điều chỉnh"
+                if vi
+                else "Share of stocks closing above their moving average, adjusted prices",
+            ),
+            lambda fr, s=ma_series, top=top: fm.annotated_line(
+                fr,
+                s,
+                highlight=top,
+                annotations=_extremes(s[top], "pct", lang, 1, fm),
+                value_kind="pct",
+                canvas=canvas,
+                fmt=img,
+            ),
+        )
+    regime_rows = list(sheet.tables["index_regime"].rows())
+    if regime_rows:
+        points = [(r["date"], float(r["close"])) for r in regime_rows]
+        spans = _turbulent_spans(regime_rows)
+        put(
+            "index_regime",
+            frame(
+                "index_regime",
+                "CHẾ ĐỘ THỊ TRƯỜNG" if vi else "MARKET REGIME",
+                "Vùng tô: mô hình jump báo trạng thái biến động cao (chỉ dùng dữ liệu quá khứ)"
+                if vi
+                else "Shaded: jump model flags the turbulent state (past data only)",
+            ),
+            lambda fr, p=points, spans=spans: fm.annotated_line(
+                fr,
+                {index: p},
+                highlight=index,
+                annotations=_extremes(p, "number", lang, 2, fm),
+                value_kind="number",
+                shade=spans,
+                canvas=canvas,
+                fmt=img,
+            ),
+        )
+    if not story:
         card = [
             (
-                f"{index}",
+                index,
                 f"{sheet.fmt('index_close', lang)} "
                 f"({sheet.fmt('index_ret_1d', lang, signed=True)})",
             ),
@@ -1164,18 +1761,234 @@ def market_charts(
                 sheet.fmt("foreign_net_today", lang, signed=True),
             ),
         ]
-        put(
-            "summary",
-            ch.stat_card(
-                "Thị trường phiên " + sheet.fmt("as_of", lang)
-                if vi
-                else "Market session " + sheet.fmt("as_of", lang),
+        heading = ("Thị trường phiên " if vi else "Market session ") + when
+        out["summary"] = (
+            lambda page: ch.stat_card(
+                heading,
                 card,
                 subtitle="Thống kê tổng hợp" if vi else "Summary statistics",
                 meta=meta,
             ),
+            heading,
         )
     return out
+
+
+def market_charts(
+    dataset: MarketDataset,
+    sheet: FactSheet,
+    *,
+    brand: str = "VietQuant",
+    langs: Sequence[str] = ("vi", "en"),
+) -> dict[str, bytes]:
+    """X charts per language (:func:`chart_name`, 16:9 PNG); ``ImportError`` without matplotlib.
+
+    Titles are takeaway sentences from :func:`market_titles`.  Charts whose inputs are missing
+    (no foreign data, no regime, no listed shares) are omitted.
+    """
+    out: dict[str, bytes] = {}
+    for lang in langs:
+        for name, (draw, _text) in _render_set(dataset, sheet, lang, brand, story=False).items():
+            out[chart_name(name, lang)] = draw("")
+    return out
+
+
+def _caption(sheet: FactSheet, lang: str) -> tuple[str, str]:
+    """Unfinalized TikTok ``(title, description)`` with 3-6 key numbers."""
+    from vietquant.studio.carousel import TITLE_LIMIT, utf16_len
+
+    vi = lang == "vi"
+    synth = _synthetic(sheet, lang)
+    title = render(
+        synth
+        + (
+            "{index_name} {index_ret_1d:+}: {advances} mã tăng, {declines} mã giảm"
+            if vi
+            else "{index_name} {index_ret_1d:+}: {advances} up, {declines} down"
+        ),
+        sheet,
+        lang,
+    )
+    if utf16_len(title) > TITLE_LIMIT:
+        title = render(synth + "{index_name} {index_ret_1d:+}", sheet, lang)
+    lines = [
+        synth
+        + (
+            "Phiên {as_of}: {index_name} đóng cửa {index_close} điểm ({index_ret_1d:+})."
+            if vi
+            else "Session {as_of}: {index_name} closed at {index_close} ({index_ret_1d:+})."
+        )
+    ]
+    if _known(sheet, "advances", "declines", "unchanged"):
+        lines.append(
+            "{advances} mã tăng, {declines} mã giảm, {unchanged} mã đứng giá."
+            if vi
+            else "{advances} up, {declines} down, {unchanged} unchanged."
+        )
+    if _known(sheet, "ceiling_total", "floor_total"):
+        lines.append(
+            "{ceiling_total} mã đóng cửa giá trần, {floor_total} mã giá sàn."
+            if vi
+            else "{ceiling_total} closed at ceiling, {floor_total} at floor."
+        )
+    if _known(sheet, "value_total"):
+        lines.append("Giá trị khớp lệnh {value_total}." if vi else "Matched value {value_total}.")
+    if _known(sheet, "foreign_net_today"):
+        lines.append(
+            "Khối ngoại ròng {foreign_net_today:+}." if vi else "Foreign net {foreign_net_today:+}."
+        )
+    if _known(sheet, "contrib_up1_symbol"):
+        lines.append(
+            "Mã đóng góp điểm nhiều nhất (ước tính): {contrib_up1_symbol} "
+            "({contrib_up1_points:+} điểm)."
+            if vi
+            else "Largest estimated point contributor: {contrib_up1_symbol} "
+            "({contrib_up1_points:+} points)."
+        )
+    lines.append(
+        "Chỉ là thống kê mô tả từ dữ liệu giao dịch. Lưu lại để so sánh với phiên sau."
+        if vi
+        else "Descriptive statistics from trading data only. Save it to compare next session."
+    )
+    return title, render("\n".join(lines), sheet, lang)
+
+
+def market_carousels(
+    dataset: MarketDataset,
+    sheet: FactSheet,
+    *,
+    brand: str = "VietQuant",
+    langs: Sequence[str] = ("vi", "en"),
+):
+    """TikTok photo carousel per language (``{lang: Carousel}``, 1080x1920 JPEG slides).
+
+    Cover (index change as the hook), market map, points contributed, breadth, foreign flow,
+    sectors, trend, regime and a closing method slide; slides whose inputs are missing are
+    left out.  ``ImportError`` without matplotlib.  Synthetic data is labelled on every slide
+    and in the caption.
+    """
+    from dataclasses import replace
+
+    from vietquant.studio import formats as fm
+    from vietquant.studio.carousel import Carousel, Slide, finalize_caption
+    from vietquant.studio.textcheck import DISCLAIMER
+
+    result = {}
+    for lang in langs:
+        ret = sheet.value("index_ret_1d")
+        if ret is None:
+            continue
+        vi = lang == "vi"
+        source = str(sheet.provenance.get("source", "unknown"))
+        sha = str(sheet.provenance.get("data_sha256", ""))
+        synth = _synthetic(sheet, lang)
+        titles = market_titles(sheet, lang)
+        charts = _render_set(dataset, sheet, lang, brand, story=True)
+        when = sheet.fmt("as_of", lang)
+        cover_frame = fm.Frame(
+            lang,
+            sheet.as_of,
+            source,
+            sha,
+            brand,
+            kicker=synth + (f"SAU PHIÊN {when}" if vi else f"CLOSE {when}"),
+            title=titles.get("cover", ""),
+        )
+        points = (
+            f" ({sheet.fmt('index_points_1d', lang, signed=True)} {'điểm' if vi else 'points'})"
+            if _known(sheet, "index_points_1d")
+            else ""
+        )
+        big = sheet.fmt("index_ret_1d", lang, signed=True)
+        caption = (
+            f"{sheet.fmt('index_name', lang)} "
+            + ("đóng cửa " if vi else "closed at ")
+            + sheet.fmt("index_close", lang)
+            + (" điểm" if vi else "")
+            + points
+        )
+        tone = "up" if ret > 0 else "down" if ret < 0 else "neutral"
+        cover_text = "\n".join(
+            p for p in (cover_frame.kicker, big, caption, cover_frame.title) if p
+        )
+        label = fm.source_text(source, lang)
+        lines = [f"Nguồn dữ liệu: {label}" if vi else f"Data source: {label}"]
+        if _known(sheet, "contrib_up1_symbol"):
+            lines.append(
+                "Điểm đóng góp là ước tính theo vốn hóa phiên trước"
+                if vi
+                else "Points contributed are estimated from previous-day capitalisation"
+            )
+        lines.append(
+            "Độ rộng, trần/sàn và ngành chỉ tính trên các mã có trong dữ liệu"
+            if vi
+            else "Breadth, limits and sectors only cover stocks in the dataset"
+        )
+        lines.append(
+            "Chỉ là thống kê mô tả, không phải khuyến nghị đầu tư"
+            if vi
+            else "Descriptive statistics only, not investment advice"
+        )
+        if synth:
+            lines.append(
+                "Dữ liệu mô phỏng, không phải dữ liệu thị trường thật"
+                if vi
+                else "Synthetic data, not real market data"
+            )
+        lines.append(
+            "Lưu lại để so sánh với phiên sau" if vi else "Save it to compare with the next session"
+        )
+        closing_frame = fm.Frame(
+            lang,
+            sheet.as_of,
+            source,
+            sha,
+            brand,
+            kicker=synth + ("PHƯƠNG PHÁP" if vi else "METHOD"),
+            title="Phương pháp và nguồn dữ liệu" if vi else "Method and data sources",
+        )
+        closing_text = "\n".join(
+            [closing_frame.kicker, closing_frame.title, *lines, DISCLAIMER[lang]]
+        )
+        order = [n for n in CHART_NAMES if n in charts and n != "summary"]
+        total = len(order) + 2
+        slides = [
+            Slide(
+                "cover",
+                fm.cover(
+                    cover_frame,
+                    big=big,
+                    big_caption=caption,
+                    tone=tone,
+                    canvas=fm.STORY,
+                    fmt="jpeg",
+                ),
+                cover_text,
+            )
+        ]
+        for i, name in enumerate(order, 2):
+            draw, text = charts[name]
+            slides.append(Slide(name, draw(f"{i}/{total}"), text))
+        slides.append(
+            Slide(
+                "closing",
+                fm.closing(
+                    replace(closing_frame, page=f"{total}/{total}"),
+                    lines=lines,
+                    canvas=fm.STORY,
+                    fmt="jpeg",
+                ),
+                closing_text,
+            )
+        )
+        title, description = _caption(sheet, lang)
+        tags = ["#chungkhoan", "#dulieu"] if vi else ["#stocks", "#marketdata"]
+        name = str(sheet.value("index_name"))
+        if name.isalpha():
+            tags.append(f"#{name}")
+        title, description = finalize_caption(title, description, lang, sheet, hashtags=tags)
+        result[lang] = Carousel(lang, title, description, tuple(slides))
+    return result
 
 
 def _turbulent_spans(rows: Sequence[dict[str, object]]) -> list[tuple[date, date]]:
@@ -1213,8 +2026,10 @@ def build_market_report(
     """
     sheet = market_facts(dataset, as_of)
     charts: dict[str, bytes] = {}
+    carousels: dict = {}
     try:
         charts = market_charts(dataset, sheet, brand=brand, langs=tuple(langs))
+        carousels = market_carousels(dataset, sheet, brand=brand, langs=tuple(langs))
     except ImportError as exc:
         sheet.notes.append(f"charts skipped: {exc}")
     images = sorted({name.split(".")[0] for name in charts})
@@ -1229,4 +2044,6 @@ def build_market_report(
             threads[lang], llm_notes = polish(draft, sheet, lang, llm)
             sheet.notes.extend(f"{lang}: {note}" for note in llm_notes)
     articles = {lang: market_article(sheet, lang, charts=images) for lang in langs}
-    return write_bundle(out_dir, sheet, Draft(threads, articles), charts=charts)
+    return write_bundle(
+        out_dir, sheet, Draft(threads, articles), charts=charts, carousels=carousels
+    )

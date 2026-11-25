@@ -99,6 +99,14 @@ def _new_figure(plt: Any) -> Any:
     return plt.figure(figsize=(WIDTH_PX / _DPI, HEIGHT_PX / _DPI), dpi=_DPI)
 
 
+_SOURCE_NAMES = {"synthetic": {"vi": "dữ liệu mô phỏng", "en": "synthetic data"}}
+
+
+def source_text(source: str, lang: str) -> str:
+    """Reader-facing name of a dataset source (``synthetic`` reads as "dữ liệu mô phỏng")."""
+    return _SOURCE_NAMES.get(source, {}).get(lang, source)
+
+
 def _header_footer(fig: Any, title: str, subtitle: str, meta: ChartMeta) -> None:
     n = len(title)
     size = 28 if n <= 52 else 24 if n <= 62 else 20
@@ -107,7 +115,11 @@ def _header_footer(fig: Any, title: str, subtitle: str, meta: ChartMeta) -> None
         sub = "\n".join(textwrap.wrap(subtitle, 70)[:2])
         fig.text(0.04, 0.95 - 0.085, sub, fontsize=16, color=MUTED, va="top", ha="left")
     fig.add_artist(plt_line(fig, (0.04, 0.96), (0.075, 0.075)))
-    left = [meta.brand, format_value(meta.as_of, "date", meta.lang), meta.source]
+    left = [
+        meta.brand,
+        format_value(meta.as_of, "date", meta.lang),
+        source_text(meta.source, meta.lang),
+    ]
     if meta.data_sha256:
         left.append(meta.data_sha256[:8])
     fig.text(0.04, 0.035, " · ".join(p for p in left if p), fontsize=12, color=MUTED, va="center")

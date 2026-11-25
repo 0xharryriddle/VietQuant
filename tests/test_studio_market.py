@@ -195,7 +195,7 @@ def test_short_history_skips_regime_with_note():
 def test_threads_finalize(lang):
     sheet = market.market_facts(demo_dataset())
     posts = market.market_posts(sheet, lang)
-    assert 4 <= len(posts) <= 7
+    assert 4 <= len(posts) <= 8
     assert f"[{'ảnh' if lang == 'vi' else 'image'}: summary.{lang}]" in posts[0]
     final = finalize_thread(posts, lang, sheet)
     assert len(final) >= len(posts)
@@ -244,6 +244,13 @@ def test_build_report_with_charts(tmp_path):
     assert verify_bundle(out) == []
     names = {p.name for p in (out / "charts").glob("*.png")}
     assert {"breadth.vi.png", "breadth.en.png", "index_regime.vi.png", "summary.en.png"} <= names
+    assert {"market_map.vi.png", "contributions.en.png", "sectors.en.png"} <= names
+    for lang in ("vi", "en"):
+        slides = sorted((out / "carousel" / lang).glob("*.jpg"))
+        assert 7 <= len(slides) <= 10
+        assert (out / f"caption.{lang}.txt").exists()
+    assert "[image: market_map.en]" in (out / "thread.en.txt").read_text(encoding="utf-8")
+    assert "[image: contributions.en]" in (out / "thread.en.txt").read_text(encoding="utf-8")
     assert "breadth.png" not in names
     for p in (out / "charts").glob("*.png"):
         assert p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
@@ -295,3 +302,142 @@ def test_synthetic_source_is_disclosed():
     assert not market.market_posts(sheet, "vi")[0].startswith("[")
     assert "mô phỏng" not in market.market_article(sheet, "vi").split("<!-- method -->")[0]
     assert "synthetic" not in market.market_article(sheet, "en").lower().split("<!-- method -->")[0]
+
+
+# --------------------------------------------------------------------------- formats additions
+
+
+def _with_shares(data: MarketDataset, shares: dict[str, float]) -> MarketDataset:
+    cols = {c: list(data.panel[c]) for c in data.panel.columns}
+    cols["listed_shares"] = [shares[s] for s in cols["symbol"]]
+    return MarketDataset(Table(cols, name="panel"), data.indices, dict(data.meta))
+
+
+def test_contributions_sum_to_index_points_hand_built():
+    data = _with_shares(
+        tiny_dataset(), {"AAA": 3000.0, "BBB": 1000.0, "CCC": 1000.0, "DDD": 500.0, "EEE": 500.0}
+    )
+    sheet = market.market_facts(data)
+    rows = list(sheet.tables["contributions"].rows())
+    assert {r["symbol"] for r in rows} == {"AAA", "BBB", "CCC"}  # HOSE members only
+    assert sum(r["points"] for r in rows) == pytest.approx(10.0)
+    assert sheet.value("index_points_1d") == pytest.approx(10.0)
+    # Weights .6/.2/.2 on reference prices, returns +7%/-7%/0: weighted move 2.8%, index +10/1030.
+    ratio = (10.0 / 1030.0) / 0.028
+    by_symbol = {r["symbol"]: r["points"] for r in rows}
+    assert by_symbol["AAA"] == pytest.approx(1030 * 0.6 * 0.07 * ratio)
+    assert by_symbol["BBB"] == pytest.approx(-1030 * 0.2 * 0.07 * ratio)
+    assert by_symbol["CCC"] == 0.0
+    assert sheet.value("contrib_up1_symbol") == "AAA"
+    assert sheet.value("contrib_up2_symbol") is None
+    assert sheet.value("contrib_down1_symbol") == "BBB"
+    assert sheet.value("contrib_n") == 3
+
+
+def test_contributions_sum_on_demo():
+    sheet = market.market_facts(demo_dataset())
+    total = sum(r["points"] for r in sheet.tables["contributions"].rows())
+    assert total == pytest.approx(sheet.value("index_points_1d"), abs=1e-6)
+    ups = [sheet.value(f"contrib_up{i}_points") for i in range(1, 6)]
+    assert ups == sorted(ups, reverse=True) and ups[0] > 0
+    downs = [sheet.value(f"contrib_down{i}_points") for i in range(1, 6)]
+    assert downs == sorted(downs) and downs[0] < 0
+
+
+def test_contributions_skipped_without_listed_shares():
+    sheet = market.market_facts(tiny_dataset())
+    assert sheet.value("contrib_up1_symbol") is None
+    assert sheet.value("contrib_n") is None
+    assert len(sheet.tables["contributions"]) == 0
+    assert any("listed_shares" in n for n in sheet.notes)
+    assert "contributions" not in market.market_titles(sheet, "vi")
+    assert not any("ước tính" in p for p in market.market_posts(sheet, "vi"))
+    finalize_thread(market.market_posts(sheet, "vi"), "vi", sheet)
+
+
+def test_contributions_skipped_for_undefined_index():
+    data = tiny_dataset()
+    idx = data.indices
+    cols = {c: list(idx[c]) for c in idx.columns}
+    cols["index"] = ["VN30"] * len(cols["index"])
+    other = MarketDataset(data.panel, Table(cols, name="indices"), dict(data.meta))
+    sheet = market.market_facts(other, index="VN30")
+    assert sheet.value("contrib_up1_symbol") is None
+    assert any("VN30" in n for n in sheet.notes)
+
+
+def test_map_rows_are_stocks_with_value():
+    rows = market._map_rows(tiny_dataset().panel, DAYS[4])
+    assert sorted(r[0] for r in rows) == ["AAA", "BBB", "CCC", "DDD", "EEE"]
+    states = {r[0]: r[4] for r in rows}
+    assert states == {"AAA": "ceiling", "BBB": "floor", "CCC": "", "DDD": "", "EEE": "floor"}
+    data = demo_dataset()
+    day = data.dates()[-1]
+    panel = data.panel
+    traded = {
+        s
+        for d, s, v in zip(panel["date"], panel["symbol"], panel["value"], strict=True)
+        if d == day and v and v > 0
+    }
+    assert {r[0] for r in market._map_rows(panel, day)} == traded
+
+
+def test_rank_facts_and_titles():
+    from dataclasses import replace
+
+    from vietquant.studio.textcheck import check_numbers
+
+    sheet = market.market_facts(demo_dataset())
+    assert sheet.value("win_252") == 252
+    assert -1 < sheet.value("index_dd_252") <= 0
+    for lang in ("vi", "en"):
+        titles = market.market_titles(sheet, lang)
+        assert {"cover", "market_map", "contributions", "breadth", "sectors"} <= set(titles)
+        for title in titles.values():
+            assert check_numbers(title, sheet.allowed_numbers(lang)) == []
+    sheet.facts["breadth_best_sessions"] = replace(sheet.facts["breadth_best_sessions"], value=12)
+    vi = market.market_titles(sheet, "vi")["cover"]
+    en = market.market_titles(sheet, "en")["cover"]
+    assert vi.endswith("độ rộng tốt nhất trong 12 phiên")
+    assert en.endswith("best breadth in 12 sessions")
+    sheet.facts["breadth_best_sessions"] = replace(sheet.facts["breadth_best_sessions"], value=3)
+    assert "tốt nhất" not in market.market_titles(sheet, "vi")["cover"]
+
+
+def test_market_run_helpers():
+    assert market._run([5.0, 1.0, 2.0, 3.0], higher=True) == 2  # 2, 1 are <= 3; 5 is better
+    assert market._run([1.0, 4.0, 2.0, 3.0], higher=True) == 1
+    assert market._run([1.0, 4.0, 2.0, 3.0], higher=False) == 0  # 2 is worse than 3
+    assert market._run([3.0], higher=True) is None
+    assert market._streak([-1.0, 2.0, 3.0], True) == 2
+    assert market._streak([1.0, -2.0], True) == 0
+
+
+@pytest.mark.parametrize("lang", ["vi", "en"])
+def test_carousel_slides_and_caption(lang):
+    pytest.importorskip("matplotlib")
+    from vietquant.studio.carousel import (
+        DESCRIPTION_LIMIT,
+        TITLE_LIMIT,
+        check_carousel,
+        jpeg_size,
+        utf16_len,
+    )
+
+    data = demo_dataset()
+    sheet = market.market_facts(data)
+    carousels = market.market_carousels(data, sheet, langs=(lang,))
+    car = carousels[lang]
+    assert 7 <= len(car.slides) <= 10
+    assert [s.name for s in car.slides][0] == "cover" and car.slides[-1].name == "closing"
+    assert all(jpeg_size(s.image) == (1080, 1920) for s in car.slides)
+    assert check_carousel(car, sheet) == []
+    assert utf16_len(car.title) <= TITLE_LIMIT
+    assert utf16_len(car.description) <= DESCRIPTION_LIMIT
+    label = "[Dữ liệu mô phỏng]" if lang == "vi" else "[Synthetic data]"
+    assert label in car.slides[0].text
+    assert label in car.title and label in car.description
+    assert "#VNINDEX" in car.description
+    assert not any(
+        ch.isdigit() for tag in car.description.split() if tag.startswith("#") for ch in tag
+    )

@@ -74,7 +74,7 @@ flowchart LR
 | `app`, `live` | Loopback-only HTTP servers: the interactive app and a live order-book stream (server-sent events). |
 | `server` | The authenticated API server: REST and WebSocket on asyncio, bearer tokens with roles, rate limits, a bounded job pool, and extension routes for trading nodes. |
 | `tools` | Allow-listed JSON request/response methods for scripts and AI agents (`vietquant tool`, `vietquant tool-session`). |
-| `studio` | Publishable research: a hashed VN market dataset (`panel`, `sources`), typed bilingual facts (`facts`), templates and checks for numbers, X length and advisory wording (`writer`, `textcheck`, `llm`), PNG charts (`charts`, `[studio]`), the market, myth and strategy-review reports (`market`, `myth`, `audit`) and hashed bundles (`bundle`). The top layer: it may import any package below it and nothing imports it except `cli`. |
+| `studio` | Publishable research: a hashed VN market dataset (`panel`, `sources`), typed bilingual facts (`facts`), templates and checks for numbers, X length and advisory wording (`writer`, `textcheck`, `llm`), images (`charts`, `formats`, `[studio]`), TikTok carousels (`carousel`), the market, myth, index-history and strategy-review reports (`market`, `myth`, `history`, `audit`) and hashed bundles (`bundle`). The top layer: it may import any package below it and nothing imports it except `cli`. |
 | `cli` | The `vietquant` command. |
 
 ## Invariants

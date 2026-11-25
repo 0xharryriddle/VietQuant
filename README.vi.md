@@ -146,7 +146,7 @@ Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên d
 | 16 | [Multi-agent markets](docs/tutorials/16-multi-agent-markets.md) | Huấn luyện nhiều market maker cùng lúc, chạy fictitious self-play và league, đo exploitability và chất lượng thị trường. |
 | 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Thanh lý so với Almgren–Chriss, định tuyến lệnh giữa các sàn, và chạy agent đã huấn luyện trong một node paper trading. |
 | 18 | [Research methods from the literature](docs/tutorials/18-research-methods.md) | Regime theo jump model và bẫy look-ahead của nó, VaR conformal, kiểm định dự báo và nhân tố, danh mục học từ tín hiệu với random features, rough volatility và bộ phân bổ CNN-transformer cho statistical arbitrage. |
-| 19 | [Publishable market reports with Studio](docs/tutorials/19-studio-reports.md) | Tạo báo cáo thị trường hằng ngày, bài kiểm chứng huyền thoại và báo cáo đánh giá độc lập chiến lược dưới dạng thread X, bài viết và biểu đồ song ngữ đã được kiểm tra. |
+| 19 | [Publishable market reports with Studio](docs/tutorials/19-studio-reports.md) | Tạo báo cáo thị trường hằng ngày, bài kiểm chứng huyền thoại, lịch sử chỉ số và báo cáo đánh giá độc lập chiến lược dưới dạng thread X, carousel TikTok, bài viết và biểu đồ song ngữ đã được kiểm tra. |
 
 Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, market regime, và reinforcement learning.
 

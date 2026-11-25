@@ -79,9 +79,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - Studio (`vietquant.studio`, [guide](docs/studio.md), [tutorial 19](docs/tutorials/19-studio-reports.md)): publishable, verifiable reports on the Vietnamese market for manual posting, built on the framework:
   - `MarketDataset`: a hashed panel of VN stocks (OHLCV, reference price, ceiling and floor, foreign flows, sector) and indices, with reference-chained adjusted closes, a synthetic `demo_dataset`, and loaders for SSI FastConnect Data, DNSE and CSV exports.
   - Fact sheets, deterministic bilingual templates, X weighted-length counting, a number check that ties every number in the text to a fact, an advisory-phrase lint, disclaimers, an optional OpenAI-compatible LLM rewrite held to the same checks, and hashed bundles with `verify_bundle`.
-  - PNG charts sized for X (`[studio]` extra, matplotlib).
-  - Reports: the daily market report, myth checks of six popular trading beliefs under VN trading rules and costs against same-day random entries, and an independent strategy review with VN rule checks.
-  - Command line: `vietquant studio data demo|fetch|import`, `market`, `myth`, `myths`, `audit` and `verify`.
+  - Charts sized for X (`[studio]` extra, matplotlib) and evidence-based templates (`studio.formats`): takeaway-title frames, annotated lines, ranked bars, tables, treemap market maps in Vietnamese board colours, small multiples, calendar heatmaps, belief-versus-data cards, covers and closing slides, at 16:9, 4:5 and 9:16.
+  - TikTok photo carousels (`studio.carousel`): 1080×1920 JPEG slides inside TikTok's safe zone, a caption within TikTok's title and description limits, and slide text and captions re-checked by `verify_bundle`.
+  - Reports: the daily market report (with a market map and estimated index points contributed), myth checks of six popular trading beliefs under VN trading rules and costs against same-day random entries, an index history (drawdown episodes, largest moves, monthly returns), and an independent strategy review with VN rule checks.
+  - Command line: `vietquant studio data demo|fetch|import`, `market`, `myth`, `myths`, `history`, `audit` and `verify`.
 - The `studio` extra (matplotlib), included in `all`.
 - Deployment ([guide](docs/deployment.md)): an authenticated REST and WebSocket API server (`vietquant serve`) with roles, rate limits and trading-node control, a Dockerfile and Compose file, an MkDocs site configuration, and CI, docs and release workflows kept disabled.
 - Extras `live`, `fast`, `ml`, `providers` and `drl`, and the `docs` dependency group.

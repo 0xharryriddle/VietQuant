@@ -252,8 +252,11 @@ WHEEL_FILES = (
     "vietquant/studio/__init__.py",
     "vietquant/studio/audit.py",
     "vietquant/studio/bundle.py",
+    "vietquant/studio/carousel.py",
     "vietquant/studio/charts.py",
     "vietquant/studio/facts.py",
+    "vietquant/studio/formats.py",
+    "vietquant/studio/history.py",
     "vietquant/studio/llm.py",
     "vietquant/studio/market.py",
     "vietquant/studio/myth.py",
@@ -809,6 +812,12 @@ SDIST_FILES = (
     "tests/test_studio_panel.py",
     "tests/test_studio_sources.py",
     "tests/test_studio_textcheck.py",
+    "src/vietquant/studio/carousel.py",
+    "src/vietquant/studio/formats.py",
+    "src/vietquant/studio/history.py",
+    "tests/test_studio_carousel.py",
+    "tests/test_studio_formats.py",
+    "tests/test_studio_history.py",
 )
 
 

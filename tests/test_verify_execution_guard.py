@@ -164,6 +164,9 @@ CONTROL_TESTS = (
     "test_studio_panel.py",
     "test_studio_sources.py",
     "test_studio_textcheck.py",
+    "test_studio_carousel.py",
+    "test_studio_formats.py",
+    "test_studio_history.py",
 )
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 

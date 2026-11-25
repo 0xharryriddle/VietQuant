@@ -327,6 +327,36 @@ def test_charts_are_png_and_report_includes_them(small: MarketDataset, tmp_path:
     assert verify_bundle(out) == []
 
 
+def test_carousel_slides_caption_and_bundle(small: MarketDataset, tmp_path: Path) -> None:
+    pytest.importorskip("matplotlib")
+    from vietquant.studio.carousel import TITLE_LIMIT, check_carousel, utf16_len
+
+    result = run_myth(small, "ceiling_follow_through", n_random=30)
+    sheet = myth_facts(result, small)
+    carousels = myth_mod.myth_carousels(result, sheet)
+    for lang, car in carousels.items():
+        assert [s.name for s in car.slides][:2] == ["cover", "design"]
+        assert {"random", "equity", "verdict", "closing"} <= {s.name for s in car.slides}
+        assert check_carousel(car, sheet) == []
+        assert utf16_len(car.title) <= TITLE_LIMIT
+        assert "mô phỏng" in car.title if lang == "vi" else "Synthetic" in car.title
+        assert all(s.image[:2] == b"\xff\xd8" for s in car.slides)
+    out = build_myth_report(small, "ceiling_follow_through", tmp_path / "c", n_random=30)
+    assert verify_bundle(out) == []
+    assert len(list((out / "carousel" / "vi").glob("*.jpg"))) == len(carousels["vi"].slides)
+    assert (out / "caption.en.txt").is_file()
+
+
+def test_every_builtin_myth_carousel_passes_gates(small: MarketDataset) -> None:
+    pytest.importorskip("matplotlib")
+    from vietquant.studio.carousel import check_carousel
+
+    for result in run_myths(small, n_random=30):
+        sheet = myth_facts(result, small)
+        car = myth_mod.myth_carousel(result, sheet, "vi")
+        assert check_carousel(car, sheet) == [], result.myth.name
+
+
 def test_default_demo_runtime_is_small() -> None:
     dataset = demo_dataset()
     start = time.perf_counter()

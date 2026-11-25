@@ -1,16 +1,17 @@
 # Studio: publishable market research
 
-`vietquant.studio` turns VietQuant analyses into finished content about the Vietnamese stock market: X threads and articles in Vietnamese and English, PNG charts sized for X, and the facts behind every number. It is a top layer built on the framework (the regime model, analytics, VN market rules and data tables), and it publishes nothing on its own. Each run writes a *bundle* directory that you review and post by hand.
+`vietquant.studio` turns VietQuant analyses into finished content about the Vietnamese stock market: X threads and articles in Vietnamese and English, charts sized for X, TikTok photo carousels, and the facts behind every number. It is a top layer built on the framework (the regime model, analytics, VN market rules and data tables), and it publishes nothing on its own. Each run writes a *bundle* directory that you review and post by hand.
 
-Three report kinds ship with it:
+Four report kinds ship with it:
 
 | Report | Command | What it says |
 |---|---|---|
 | Daily market report | `vietquant studio market DATA` | Breadth, ceiling and floor hits, % of stocks above MA20/50/200, one-year highs and lows, liquidity against its 20-session average, foreign net flows, sector returns, index volatility and the jump-model regime. |
 | Myth check | `vietquant studio myth DATA NAME` | Tests a popular trading belief under Vietnamese trading rules and costs against random entries on the same days. |
+| Index history | `vietquant studio history DATA [--index VNINDEX]` | Past drawdowns of 10% or more with their depth and recovery time, the largest one-session moves, a calendar of monthly returns and the current distance from the peak: historical context, no forecast. |
 | Independent strategy review | `vietquant studio audit --trades … / --returns …` | Performance, significance after the number of strategies tried, robustness by year, regime and cost, and VN rule checks for a strategy's trades. |
 
-[Tutorial 19](tutorials/19-studio-reports.md) runs all three on the synthetic demo dataset.
+[Tutorial 19](tutorials/19-studio-reports.md) runs them on the synthetic demo dataset.
 
 ## Statistics, not advice
 
@@ -50,7 +51,10 @@ out/
 ├── thread.en.txt
 ├── article.vi.md          # long form, ends with a "Method and data" block
 ├── article.en.md
-├── charts/<name>.<lang>.png   # 1600×900, needs the [studio] extra
+├── charts/<name>.<lang>.png   # 16:9 images for X, needs the [studio] extra
+├── carousel/<lang>/NN-<name>.jpg  # 1080×1920 TikTok photo-mode slides, in posting order
+├── carousel/<lang>/slides.json    # the text visible on each slide, re-checked by verify
+├── caption.<lang>.txt     # TikTok title (first line) and description with hashtags
 ├── facts.json             # every number, with its kind, labels and provenance
 ├── manifest.json          # SHA-256 of every file, data hash, code version
 └── *.csv                  # report-specific tables (trades, daily series, rule violations)
@@ -59,6 +63,23 @@ out/
 Post lengths follow X's weighted count (twitter-text v3: Vietnamese letters with diacritics in U+1EA0–U+1EF9 count 2, URLs count 23), so a 280-character post is accepted as typed. Posts reference their images with markers such as `[ảnh: breadth.vi]`; attach that PNG and delete the marker when you post.
 
 `vietquant studio verify out/` re-hashes every file and re-runs the length, number, compliance and disclaimer checks on the stored text, so a post edited by hand or a swapped image is caught before publishing. The manifest is not signed: the hashes detect accidental edits, not a forger who also rewrites the manifest.
+
+## Formats that travel
+
+The images follow what measurably spreads for finance data on X and what TikTok's photo mode needs. Each choice and its evidence:
+
+| Choice | Evidence |
+|---|---|
+| The chart title states the finding ("38 up, 15 down: best breadth in 12 sessions"), not a label. | The title is the part of a chart people look at first and recall most (Borkin et al., [via Tableau](https://www.tableau.com/blog/6-tips-to-design-charts-for-social-media)); a narrative title with annotations beat minimal charts in the study cited by the FT's John Burn-Murdoch ([GIJN/iMEdD](https://lab.imedd.org/en/from-data-to-storytelling-concept-and-design-tips-from-the-financial-times-john-burn-murdoch)). |
+| One highlighted series, the rest grey; labels on the lines instead of a legend; callouts on the key points. | Burn-Murdoch: "minimise distraction, maximise contrast"; the Kobeissi Letter's most-viewed charts are annotated lines (1.9M views, 8.1× its usual post, per [ViralChart](https://viral-chart.com/charts/kobeissi-letter/nasdaq-futures-2026-11/)). |
+| Small multiples, treemap market maps, tables of historical episodes, ranked bars. | Kobeissi's small multiples drew 1.5M views (6.5× usual, [ViralChart](https://viral-chart.com/charts/kobeissi-letter/stock-price-trends-2026-10/)); Social Capital's treemap of US stock losses drew 20× its usual likes ([ViralChart](https://viral-chart.com/charts/social-capital/)); Charlie Bilello's correction tables put today's drop in historical context ("the 34th correction above 5% since 2009", [ViralChart](https://viral-chart.com/charts/charlie-bilello/sp-500-corrections-2026-11/)). |
+| A big number first, then concrete follow-on numbers. | ViralChart's reading of Kobeissi's small-multiples post: a share-of-index statistic, then a named count, then a total in dollars. |
+| Source, date, data hash and disclaimer printed on every image. | Reshared images lose their post text ([Tableau](https://www.tableau.com/blog/6-tips-to-design-charts-for-social-media)); ViralChart flags missing source lines as the part not to copy. |
+| Vietnamese board colours in the market map: green up, red down, amber unchanged, purple at the ceiling, cyan at the floor; index points contributed per stock. | The colour convention of Vietnamese price boards; "top stocks by index points contributed" is a standard chart in Vietnamese market recaps ([FiinTrade 2025 recap](https://fiintrade.vn/upload/RECAP/FiinTrade_TTCK_2025_Recap.pdf)). |
+| TikTok carousels: 1080×1920 JPEG, at most 35 slides, title ≤ 90 and description ≤ 4000 UTF-16 units; nothing but a faint brand line in the bottom quarter, a margin on the right for TikTok's buttons, and slide 1 designed as the cover. | TikTok's Content Posting API limits ([summary](https://adaptlypost.com/blog/tiktok-photo-mode)); the caption bar and the icon column cover the bottom quarter and the right edge ([Carouscale](https://www.carouscale.com/en/tiktok-carousel-size)). |
+| Myth-busting, comparisons, lists and series. | Finance posts that are saved and shared most on TikTok take these angles ([Viryze, 2026](https://viryze.com/blog/tiktok-finance-trends-2026)). |
+
+These sources describe what spread for other accounts, often helped by a hot topic and a large audience; they are design guidance, not a promise of reach.
 
 ## Myth checks
 
@@ -95,6 +116,7 @@ The default text comes from deterministic templates: identical facts give identi
 from vietquant.studio.panel import demo_dataset, MarketDataset
 from vietquant.studio.market import build_market_report, market_facts
 from vietquant.studio.myth import MYTHS, run_myth, run_myths, build_myth_report
+from vietquant.studio.history import build_history_report, drawdown_episodes
 from vietquant.studio.audit import audit, build_audit_report, load_trades, load_returns
 from vietquant.studio.bundle import verify_bundle
 
@@ -103,7 +125,7 @@ path = build_market_report(dataset, "out/market")
 assert verify_bundle(path) == []
 ```
 
-Lower-level pieces are reusable for your own report kinds: `facts.FactSheet` holds typed, bilingual facts; `writer.render` fills `{key}` templates from it; `textcheck.finalize_thread` numbers posts, adds the disclaimer and enforces every check; `charts` draws the PNGs; `bundle.write_bundle` writes and hashes the result.
+Lower-level pieces are reusable for your own report kinds: `facts.FactSheet` holds typed, bilingual facts; `writer.render` fills `{key}` templates from it; `textcheck.finalize_thread` numbers posts, adds the disclaimer and enforces every check; `formats` draws takeaway-titled images on the X, portrait and TikTok canvases; `carousel.finalize_caption` checks a TikTok caption; `bundle.write_bundle` writes and hashes the result, threads, charts and carousels alike.
 
 ## Installation
 

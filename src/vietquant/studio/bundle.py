@@ -1,7 +1,9 @@
 """Publishable bundles: copy-ready text, chart images and a hash manifest, with re-verification.
 
 A bundle directory holds ``facts.json``, ``thread.<lang>.txt``, ``article.<lang>.md``,
-``charts/<name>.png``, extra files and ``manifest.json`` with the SHA-256 of every file.
+``charts/<name>.png``, optional TikTok carousels (``carousel/<lang>/NN-<name>.jpg``,
+``carousel/<lang>/slides.json`` with each slide's visible text, ``caption.<lang>.txt`` = title,
+blank line, description), extra files and ``manifest.json`` with the SHA-256 of every file.
 :func:`verify_bundle` re-hashes everything and re-runs the number and compliance gates on the
 stored text against the stored facts, so a hand-edited post or swapped image is caught before it
 is published.
@@ -22,10 +24,20 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+from vietquant.studio.carousel import (
+    MAX_SLIDES,
+    Carousel,
+    check_caption,
+    check_carousel,
+    check_image,
+    check_name,
+    check_slide_text,
+)
 from vietquant.studio.facts import FactSheet
 from vietquant.studio.textcheck import (
     DISCLAIMER,
     X_LIMIT,
+    ContentError,
     check_numbers,
     compliance_issues,
     x_length,
@@ -89,6 +101,7 @@ def write_bundle(
     *,
     charts: Mapping[str, bytes] = {},  # noqa: B006
     files: Mapping[str, bytes | str] = {},  # noqa: B006
+    carousels: Mapping[str, Carousel] = {},  # noqa: B006
 ) -> Path:
     """Write the bundle into ``out_dir`` (created) and return it.
 
@@ -117,6 +130,21 @@ def write_bundle(
         if "/" in stem or "\\" in stem:
             raise ValueError(f"chart name {name!r} must not contain a path separator")
         put(f"charts/{stem}.png", bytes(data))
+    for lang, car in carousels.items():
+        if lang != car.lang:
+            raise ValueError(f"carousel key {lang!r} differs from its lang {car.lang!r}")
+        if issues := check_carousel(car, sheet):
+            raise ContentError([f"carousel {lang}: {p}" for p in issues])
+        index = []
+        for i, slide in enumerate(car.slides, 1):
+            file = f"{i:02d}-{slide.name}.jpg"
+            put(f"carousel/{lang}/{file}", bytes(slide.image))
+            index.append({"file": file, "name": slide.name, "text": slide.text})
+        put(
+            f"carousel/{lang}/slides.json",
+            (json.dumps(index, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        )
+        put(f"caption.{lang}.txt", f"{car.title}\n\n{car.description}\n".encode())
     for relpath, content in files.items():
         put(relpath, content.encode("utf-8") if isinstance(content, str) else bytes(content))
 
@@ -188,6 +216,63 @@ def verify_bundle(directory: str | Path) -> list[str]:
         problems.extend(_check_thread(path, path.name.split(".")[1], sheet))
     for path in sorted(root.glob("article.*.md")):
         problems.extend(_check_article(path, path.name.split(".")[1], sheet))
+    problems.extend(_check_carousels(root, sheet))
+    return problems
+
+
+def _check_carousels(root: Path, sheet: FactSheet) -> list[str]:
+    problems: list[str] = []
+    langs = {p.parent.name for p in root.glob("carousel/*/slides.json")}
+    langs |= {p.name.split(".")[1] for p in root.glob("caption.*.txt")}
+    langs |= {p.name for p in root.glob("carousel/*") if p.is_dir()}
+    for lang in sorted(langs):
+        if lang not in DISCLAIMER:
+            problems.append(f"carousel/{lang}: unsupported language")
+            continue
+        problems.extend(_check_carousel_lang(root, lang, sheet))
+    return problems
+
+
+def _check_carousel_lang(root: Path, lang: str, sheet: FactSheet) -> list[str]:
+    folder = root / "carousel" / lang
+    index = folder / "slides.json"
+    caption = root / f"caption.{lang}.txt"
+    problems: list[str] = []
+    try:
+        entries = json.loads(index.read_text(encoding="utf-8"))
+        entries = [(str(e["file"]), str(e["name"]), str(e["text"])) for e in entries]
+    except (OSError, ValueError, KeyError, TypeError):
+        problems.append(f"carousel/{lang}/slides.json is missing or invalid")
+        entries = []
+    if index.is_file() and not 1 <= len(entries) <= MAX_SLIDES:
+        problems.append(f"carousel/{lang}: slide count {len(entries)} not in 1..{MAX_SLIDES}")
+    listed: set[str] = set()
+    for file, name, text in entries:
+        label = f"carousel/{lang}/{file}"
+        if "/" in file or "\\" in file or not file.endswith(".jpg"):
+            problems.append(f"{label}: unsafe slide file name")
+            continue
+        listed.add(file)
+        if (issue := check_name(name)) is not None:
+            problems.append(f"{label}: {issue}")
+        path = folder / file
+        if not path.is_file():
+            problems.append(f"{label}: slide file is missing")
+        else:
+            problems.extend(check_image(label, path.read_bytes()))
+        problems.extend(check_slide_text(label, text, lang, sheet))
+    for path in sorted(folder.glob("*.jpg")):
+        if path.name not in listed:
+            problems.append(f"carousel/{lang}/{path.name}: not listed in slides.json")
+    if not caption.is_file():
+        problems.append(f"{caption.name} is missing")
+        return problems
+    title, sep, description = caption.read_text(encoding="utf-8").partition("\n\n")
+    if not sep:
+        problems.append(f"{caption.name}: expected title, blank line, description")
+    problems.extend(
+        f"{caption.name}: {p}" for p in check_caption(title, description.rstrip("\n"), lang, sheet)
+    )
     return problems
 
 

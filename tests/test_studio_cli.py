@@ -79,6 +79,16 @@ def test_myth_report_and_listing(
     assert run(capsys, "verify", str(bundle))[0] == 0
 
 
+def test_history_report_verifies(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, data: Path
+) -> None:
+    bundle = tmp_path / "history"
+    code, _, err = run(capsys, "history", str(data), "--out", str(bundle), "--lang", "en")
+    assert code == 0, err
+    assert (bundle / "thread.en.txt").is_file()
+    assert run(capsys, "verify", str(bundle))[0] == 0
+
+
 def test_audit_report_from_returns(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     returns = tmp_path / "returns.csv"
     rows = ["date,return"] + [
@@ -100,6 +110,7 @@ def test_audit_report_from_returns(capsys: pytest.CaptureFixture[str], tmp_path:
         (["audit", "--out", "x"], "--trades, --returns"),
         (["myth", "missing-dir", "no_such_myth", "--out", "x"], "unknown myth"),
         (["market", "missing-dir", "--out", "x", "--lang", "fr"], "--lang"),
+        (["history", "missing-dir", "--out", "x", "--threshold", "10"], "--threshold"),
         (
             ["data", "fetch", "--source", "ssi", "--start", "2025-01-02", "--end", "2025-01-09"],
             "--index or --symbols",

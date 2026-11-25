@@ -74,6 +74,17 @@ def add_studio_parser(commands: argparse._SubParsersAction) -> None:
 
     actions.add_parser("myths", help="list the built-in myths")
 
+    history = actions.add_parser(
+        "history", help="an index in history: drawdowns, big moves and monthly returns"
+    )
+    history.add_argument("data", type=Path)
+    history.add_argument("--index", default="VNINDEX", help="index name in the dataset")
+    history.add_argument("--date", help="as-of day, YYYY-MM-DD (default: last day in the data)")
+    history.add_argument(
+        "--threshold", type=float, default=0.10, help="smallest drawdown listed, as a fraction"
+    )
+    report_options(history)
+
     audit = actions.add_parser("audit", help="strategy audit report from trades or returns")
     audit.add_argument("--trades", type=Path, help="CSV: symbol, entry_date, exit_date, side, ...")
     audit.add_argument("--returns", type=Path, help="CSV: date, return [, benchmark]")
@@ -226,6 +237,23 @@ def _myths(args: argparse.Namespace) -> int:
     return 0
 
 
+def _history(args: argparse.Namespace) -> int:
+    from vietquant.studio.history import build_history_report
+
+    if not 0 < args.threshold < 1:
+        raise ValueError("--threshold must be between 0 and 1, e.g. 0.10 for 10%")
+    options: dict[str, Any] = {
+        "index": args.index,
+        "as_of": _day(args.date, "--date"),
+        "threshold": args.threshold,
+        "langs": _langs(args.lang),
+        "llm": _llm(args),
+        "brand": args.brand,
+    }
+    path = build_history_report(_load(args.data), args.out, **options)
+    return _report(path)
+
+
 def _audit(args: argparse.Namespace) -> int:
     from vietquant.studio.audit import build_audit_report, load_returns, load_trades
 
@@ -261,6 +289,7 @@ _HANDLERS = {
     "market": _market,
     "myth": _myth,
     "myths": _myths,
+    "history": _history,
     "audit": _audit,
     "verify": _verify,
 }
