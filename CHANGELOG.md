@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-26
+
+First public release, published on [GitHub](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.1.0) (wheel and sdist attached; not on PyPI). The `Changed` entries below are relative to earlier development snapshots on `main`.
+
 ### Added
 
 - Verifiable research: every result checked against the traps that make backtests lie.
@@ -117,3 +121,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - The console script now points to `vietquant.cli.main:main`.
 - `cscv` and `CSCVResult` moved from `vietquant.rl.validation` to `vietquant.stats.overfitting`; `vietquant.rl.validation` imports them from there.
 - Lab configs and the runtime resolve venue rules from dated rulebooks. A backtest dated before a rulebook's first sourced version (for example `vn.hose` before 2016-09-12) is now an error instead of silently using today's rules.
+
+[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/0xharryriddle/VietQuant/releases/tag/v0.1.0

@@ -2,13 +2,17 @@
 
 ## Install
 
-VietQuant needs Python ≥ 3.11 and has no runtime dependencies. It is not on PyPI yet, so install it from the repository:
+VietQuant needs Python ≥ 3.11 and has no runtime dependencies. The current release is [0.1.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.1.0). It is not on PyPI yet, so install it from GitHub:
 
 ```bash
-pip install "git+https://github.com/0xharryriddle/VietQuant.git"
-# optional extras: [data] = pandas, polars, pyarrow, duckdb; [rl] = gymnasium; [all] = both
-pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git"
+pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.1.0"
+# optional extras: [data] = pandas, polars, pyarrow, duckdb; [rl] = gymnasium; [all] = every extra except drl
+pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.1.0"
+# or the wheel attached to the release
+pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.1.0/vietquant-0.1.0-py3-none-any.whl"
 ```
+
+Drop `@v0.1.0` to install the latest `main`.
 
 For R, see [R](r.md). To work from source, run `uv sync --group dev --extra all` instead (see [CONTRIBUTING](../CONTRIBUTING.md)). Check the install:
 

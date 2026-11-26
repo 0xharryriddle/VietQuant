@@ -3,7 +3,7 @@
 This page shows how to move market data in and out of VietQuant, check its quality and export results. The core runs on the standard library. Parquet, SQL and DataFrame support needs the `data` extra:
 
 ```bash
-pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git"   # pandas, polars, pyarrow, duckdb
+pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.1.0"   # pandas, polars, pyarrow, duckdb
 ```
 
 ## Tables

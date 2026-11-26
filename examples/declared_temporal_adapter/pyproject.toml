@@ -7,7 +7,7 @@ name = "vietquant-example-temporal-adapters"
 version = "0.0.0.dev0"
 description = "Synthetic external temporal adapter example for VietQuant"
 requires-python = ">=3.11"
-dependencies = ["vietquant==0.0.0.dev0"]
+dependencies = ["vietquant==0.1.0"]
 
 [tool.hatch.build.targets.wheel]
 only-include = ["src/vietquant_example_adapters.py"]

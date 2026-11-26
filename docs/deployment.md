@@ -22,7 +22,7 @@ $ VIETQUANT_SERVER_TOKENS="alice:trader:85d35da9…" vietquant serve &
 $ curl -s -o /dev/null -w "%{http_code}\n" localhost:8800/version
 401
 $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
-{"version":"0.0.0.dev0","python":"3.11.15","api":1}
+{"version":"0.1.0","python":"3.11.15","api":1}
 ```
 
 - `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
@@ -112,3 +112,13 @@ Links from the docs to files outside `docs/` (examples, license, changelog) reso
 ## Continuous integration and releases
 
 Workflow definitions live in `.github/workflows-disabled/`: `ci.yml` (lint, tests and the verification gate on Linux and macOS, Python 3.11–3.13), `release.yml` (build the sdist and wheel on a tag, publish through PyPI trusted publishing) and `docs.yml` (deploy the site). They are disabled on purpose and have not been run; enabling them and publishing to PyPI are the owner's decisions. The local gate is `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)).
+
+Releases are cut locally until then. For version `X.Y.Z`:
+
+1. **Set the version.** Update `pyproject.toml` (and `uv lock`), `CITATION.cff`, `r/vietquant/DESCRIPTION` and the `vq_install()` default source.
+2. **Update the changelog.** Move `Unreleased` in `CHANGELOG.md` to `[X.Y.Z] - date`.
+3. **Run the full gate.** `VIETQUANT_VERIFY_RL=1 VIETQUANT_VERIFY_DATA=1 VIETQUANT_VERIFY_R=1 ./verify.sh`.
+4. **Build and check the artifacts.** `uv build --out-dir dist` and `uv run --locked --no-sync python tools/check_artifacts.py dist`.
+5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach the wheel and sdist to a GitHub release (`gh release create vX.Y.Z dist/*`).
+
+0.1.0 was released this way, on GitHub only, not on PyPI.

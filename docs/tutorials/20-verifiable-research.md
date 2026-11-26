@@ -17,7 +17,7 @@ vietquant trapbench run
 ```
 
 ```text
-Trap Bench: vietquant 0.0.0.dev0 (2026-11-26)
+Trap Bench: vietquant 0.1.0 (2026-11-26)
 
 | trap | verdict | graded metric | VietQuant | oracle truth | naive (inflated) | naive verdict |
 |---|---|---|---:|---:|---:|---|

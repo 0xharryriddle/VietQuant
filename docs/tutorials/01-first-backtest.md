@@ -2,7 +2,7 @@
 
 You write a JSON config for a synthetic three-stock universe, run an SMA crossover strategy, read the summary, open the dashboard, add trading costs, sweep parameters and reproduce the run from Python.
 
-**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git"` (see [Getting started](../getting-started.md)). About 15 minutes. All data in this tutorial is synthetic.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.1.0"` (see [Getting started](../getting-started.md)). About 15 minutes. All data in this tutorial is synthetic.
 
 Create a scratch directory and work in it:
 

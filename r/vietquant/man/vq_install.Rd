@@ -7,7 +7,7 @@
 vq_install(
   envname = "r-vietquant",
   extras = "data",
-  source = "git+https://github.com/0xharryriddle/VietQuant.git",
+  source = "git+https://github.com/0xharryriddle/VietQuant.git@v0.1.0",
   python = NULL,
   ...
 )
@@ -20,7 +20,7 @@ is needed for Parquet and SQL; \code{"rl"} adds the reinforcement-learning
 environment. Use \code{NULL} for the core only.}
 
 \item{source}{The pip requirement for the base package, by default the
-GitHub repository. A local checkout path also works.}
+matching GitHub release tag. A local checkout path also works.}
 
 \item{python}{Path to the Python (>= 3.11) used to create the virtualenv.}
 

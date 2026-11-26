@@ -69,7 +69,7 @@ vq_available <- function() {
 #'   is needed for Parquet and SQL; `"rl"` adds the reinforcement-learning
 #'   environment. Use `NULL` for the core only.
 #' @param source The pip requirement for the base package, by default the
-#'   GitHub repository. A local checkout path also works.
+#'   matching GitHub release tag. A local checkout path also works.
 #' @param python Path to the Python (>= 3.11) used to create the virtualenv.
 #' @param ... Passed on to [reticulate::virtualenv_create()].
 #' @return The virtualenv name, invisibly.
@@ -79,7 +79,7 @@ vq_available <- function() {
 #' }
 #' @export
 vq_install <- function(envname = "r-vietquant", extras = "data",
-                       source = "git+https://github.com/0xharryriddle/VietQuant.git",
+                       source = "git+https://github.com/0xharryriddle/VietQuant.git@v0.1.0",
                        python = NULL, ...) {
   if (!reticulate::virtualenv_exists(envname)) {
     reticulate::virtualenv_create(envname, python = python, ...)
