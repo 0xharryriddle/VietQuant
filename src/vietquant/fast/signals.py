@@ -46,6 +46,14 @@ def _schedule(computable: Any, every: int) -> Any:
     return due
 
 
+def sma_windows(fast: object, slow: object) -> tuple[int, int]:
+    """Validated ``(fast, slow)`` windows of :func:`sma_crossover`."""
+    fast, slow = _positive_int(fast, "fast"), _positive_int(slow, "slow")
+    if fast >= slow:
+        raise ValueError("fast must be smaller than slow")
+    return fast, slow
+
+
 def sma_crossover(
     panel: Panel,
     fast: int = 20,
@@ -54,9 +62,8 @@ def sma_crossover(
     gross: float = 0.95,
 ) -> Any:
     """Long ``gross / n`` per symbol while SMA(fast) > SMA(slow), else flat; orders on changes."""
-    fast, slow, gross = _positive_int(fast, "fast"), _positive_int(slow, "slow"), _gross(gross)
-    if fast >= slow:
-        raise ValueError("fast must be smaller than slow")
+    fast, slow = sma_windows(fast, slow)
+    gross = _gross(gross)
     mask = panel.select(symbols)
     mean_fast = panel.cached(("sma", fast), lambda: rolling_mean(panel.close, fast))
     mean_slow = panel.cached(("sma", slow), lambda: rolling_mean(panel.close, slow))
@@ -65,6 +72,47 @@ def sma_crossover(
     previous = np.vstack([np.zeros((1, state.shape[1]), dtype=bool), state[:-1]])
     changed = (state != previous) & valid[:, None] & mask
     return np.where(changed, np.where(state, gross / int(mask.sum()), 0.0), np.nan)
+
+
+_BLOCK_ELEMENTS = 2_000_000  # elements of one (sets, T, N) temporary in the batched signal
+
+
+def sma_crossover_batch(
+    panel: Panel,
+    fast: Any,
+    slow: Any,
+    symbols: Sequence[str] | None = None,
+    gross: float = 0.95,
+) -> Any:
+    """:func:`sma_crossover` for ``P`` window pairs at once: ``(P, T, N)`` weights.
+
+    ``fast`` and ``slow`` are length-``P`` arrays of windows that already passed
+    :func:`sma_windows`.  Each window's rolling mean is computed once (and cached on the panel);
+    the pairs are then compared as 2-D array operations over blocks of sets, so the result
+    equals ``sma_crossover`` called set by set, element for element."""
+    gross = _gross(gross)
+    mask = panel.select(symbols)
+    fast, slow = np.asarray(fast), np.asarray(slow)
+    t_len, n = panel.shape
+    weight = gross / int(mask.sum())
+    means = {
+        int(w): panel.cached(("sma", int(w)), lambda w=int(w): rolling_mean(panel.close, w))
+        for w in np.unique(np.concatenate([fast, slow]))
+    }
+    bars = np.arange(t_len)
+    out = np.empty((len(fast), t_len, n))
+    block = max(1, _BLOCK_ELEMENTS // (t_len * n))
+    for lo in range(0, len(fast), block):
+        f, s = fast[lo : lo + block], slow[lo : lo + block]
+        valid = (bars[None, :] >= (s - 1)[:, None])[:, :, None] & mask  # (b, T, N)
+        state = (
+            np.stack([means[int(w)] for w in f]) > np.stack([means[int(w)] for w in s])
+        ) & valid
+        previous = np.zeros_like(state)
+        previous[:, 1:] = state[:, :-1]
+        changed = (state != previous) & valid
+        out[lo : lo + len(f)] = np.where(changed, np.where(state, weight, 0.0), np.nan)
+    return out
 
 
 def xs_momentum(

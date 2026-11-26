@@ -167,6 +167,13 @@ CONTROL_TESTS = (
     "test_studio_carousel.py",
     "test_studio_formats.py",
     "test_studio_history.py",
+    "test_backtest_dated_rules.py",
+    "test_features_alpha158.py",
+    "test_markets_rulebook.py",
+    "test_mcp_server.py",
+    "test_pit_universe_fundamentals.py",
+    "test_study.py",
+    "test_trapbench.py",
 )
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 

@@ -46,8 +46,9 @@ from vietquant.market.flow import (
     MarketSimulation,
     iter_market,
 )
-from vietquant.markets import get_market
+from vietquant.markets import get_rulebook
 from vietquant.markets.base import MarketRules
+from vietquant.markets.rulebook import Rulebook, all_rules
 from vietquant.tables import Table
 from vietquant.viz import insights
 
@@ -321,16 +322,16 @@ def _slippage_model(spec: object) -> SlippageModel:
     return SquareRootImpact(_decimal(spec.get("coefficient", "0.1"), "slippage.coefficient"))
 
 
-def _market(market_id: object, name: str) -> MarketRules:
+def _market(market_id: object, name: str) -> Rulebook:
     if not isinstance(market_id, str):
         raise LabConfigError(f"{name} must be a market id such as 'vn.hose'")
     try:
-        return get_market(market_id)
+        return get_rulebook(market_id)
     except ValueError as exc:
         raise LabConfigError(f"{name}: {exc}") from None
 
 
-def _market_rules(spec: Mapping[str, Any], symbols: Sequence[str]) -> dict[str, MarketRules]:
+def _market_rules(spec: Mapping[str, Any], symbols: Sequence[str]) -> dict[str, Rulebook]:
     """``market`` applies to every symbol; ``instruments[symbol].market`` overrides it."""
     default = spec.get("market")
     rules = {} if default is None else dict.fromkeys(symbols, _market(default, "market"))
@@ -390,17 +391,24 @@ def _corporate_actions(
 
 
 def with_market_instruments(
-    instruments: Mapping[str, Instrument], markets: Mapping[str, MarketRules]
+    instruments: Mapping[str, Instrument], markets: Mapping[str, MarketRules | Rulebook]
 ) -> dict[str, Instrument]:
-    """Ruled symbols take currency, lot, finest tick and multiplier from their venue."""
+    """Ruled symbols take currency, lot, finest tick and multiplier from their venue.
+
+    For a rulebook the finest tick over every version and the finest lot (one share when any
+    version has an odd-lot board) are used; the engine conforms orders to the version in force."""
     out = dict(instruments)
-    for symbol, rules in markets.items():
+    for symbol, source in markets.items():
+        versions = all_rules(source)
+        latest = versions[-1]
         out[symbol] = replace(
             out[symbol],
-            currency=rules.currency,
-            tick_size=min(tick for _, tick in rules.ticks.steps),
-            lot_size=Decimal(1) if rules.odd_lot_allowed else rules.lot_size,
-            multiplier=rules.multiplier,
+            currency=latest.currency,
+            tick_size=min(tick for r in versions for _, tick in r.ticks.steps),
+            lot_size=Decimal(1)
+            if any(r.odd_lot_allowed for r in versions)
+            else min(r.lot_size for r in versions),
+            multiplier=latest.multiplier,
         )
     return out
 
@@ -478,6 +486,7 @@ _BACKTEST_KEYS = {
     "analysis",
     "sweep",
     "regime",
+    "study",
 }
 
 
@@ -586,12 +595,49 @@ def _analysis(spec: object) -> dict[str, Any]:
     }
 
 
+def _open_study(value: object, base_dir: Path | None) -> Any:
+    """A :class:`~vietquant.research.study.Study` from a config ``study`` value: a name, or
+    ``{"name": ..., "path": ..., "hypothesis": ...}`` (``path`` relative to ``base_dir``)."""
+    from vietquant.research.study import Study
+
+    if isinstance(value, str):
+        value = {"name": value}
+    value = _object(value, "study", required={"name"}, optional={"path", "hypothesis"})
+    path = value.get("path")
+    if path is not None:
+        path = Path(_text(path, "study.path"))
+        if base_dir is not None and not path.is_absolute():
+            path = base_dir / path
+    return Study.open(
+        _text(value["name"], "study.name"),
+        path=path,
+        hypothesis=_text(value.get("hypothesis"), "study.hypothesis"),
+    )
+
+
 def run_backtest_config(
-    spec: object, *, base_dir: Path | None = None, title: str | None = None
+    spec: object,
+    *,
+    base_dir: Path | None = None,
+    title: str | None = None,
+    study: Any = None,
 ) -> BacktestRun:
-    """Run one backtest (and an optional parameter sweep) described by a JSON config."""
+    """Run one backtest (and an optional parameter sweep) described by a JSON config.
+
+    ``study`` (a :class:`~vietquant.research.study.Study`) or the config key ``study`` (a name
+    or ``{"name", "path", "hypothesis"}``) records the run -- and every sweep grid point -- as a
+    trial, so the search effort behind a reported result is counted.  Giving both is an error.
+    If the study has a sealed lockbox, the run only sees the bars before it
+    (:meth:`~vietquant.research.study.Study.research_view`).
+    """
     spec = _object(spec, "config", required={"data", "strategy"}, optional=_BACKTEST_KEYS)
+    if spec.get("study") is not None:
+        if study is not None:
+            raise LabConfigError("pass the study as an argument or as config 'study', not both")
+        study = _open_study(spec["study"], base_dir)
     loaded = load_data(spec["data"], base_dir=base_dir)
+    if study is not None and study.sealed_start_ns is not None:
+        loaded = replace(loaded, data=study.research_view(loaded.data))
     name, params = _strategy_spec(spec["strategy"])
     params = _resolve_file_params(params, base_dir)
     config = backtest_config(spec, loaded.data.symbols, base_dir=base_dir)
@@ -613,7 +659,16 @@ def run_backtest_config(
     summary = summarize(result, loaded.instruments, periods_per_year=analysis["periods_per_year"])
     sweep = None
     if spec.get("sweep") is not None:
-        sweep = run_sweep(spec["sweep"], loaded, name, params, config, analysis)
+        sweep = run_sweep(
+            spec["sweep"],
+            loaded,
+            name,
+            params,
+            config,
+            analysis,
+            study=study,
+            study_config={k: v for k, v in spec.items() if k not in ("study", "sweep")},
+        )
         summary["sweep"] = {k: v for k, v in sweep.items() if k != "matrix"}
     if regime is not None:
         unfiltered = result
@@ -637,6 +692,12 @@ def run_backtest_config(
     )
     if regime is not None:
         payload["regime"] = _regime_payload(regime)
+    if study is not None:
+        study.record_backtest(
+            result,
+            config={k: v for k, v in spec.items() if k != "study"},
+            label=title or _text(spec.get("title"), "title", f"{name} backtest"),
+        )
     return BacktestRun(result, summary, payload, loaded.instruments, loaded.data)
 
 
@@ -891,8 +952,14 @@ def run_sweep(
     params: Mapping[str, Any],
     config: BacktestConfig,
     analysis: Mapping[str, Any],
+    study: Any = None,
+    study_config: object = None,
 ) -> dict[str, Any]:
-    """Grid search with a deflated Sharpe ratio for the selected trial."""
+    """Grid search with a deflated Sharpe ratio for the selected trial.
+
+    With a ``study`` every evaluated grid point is recorded as a ``sweep`` trial, so the study's
+    report deflates for the whole grid (this function's own DSR covers this grid only).
+    """
     spec = _object(spec, "sweep", required={"x"}, optional={"y", "metric"})
     x_param, x_values = _grid_axis(spec["x"], "sweep.x")
     y_param, y_values = _grid_axis(spec["y"], "sweep.y") if "y" in spec else (None, [None])
@@ -925,6 +992,16 @@ def run_sweep(
             per_period = va.sharpe_ratio(returns, periods_per_year=1)
             if score is not None and per_period is not None:
                 trials.append((score, trial, returns))
+            if study is not None and len(returns) >= 2:
+                study.record(
+                    returns,
+                    config={"strategy": name, "params": trial, "fixed_config": study_config},
+                    kind="sweep",
+                    source="sweep",
+                    label=", ".join(f"{k}={v}" for k, v in trial.items()),
+                    periods_per_year=ppy,
+                    timestamps=list(result.timestamps)[1:],
+                )
         matrix.append(row)
     best = max(trials, key=lambda item: item[0], default=None)
     deflated = None

@@ -24,6 +24,10 @@ def add_catalog_parsers(commands: argparse._SubParsersAction) -> None:
     markets.add_argument("--year", type=int, help="calendar year for --html (default: this year)")
     markets.add_argument("--reference", help="reference price for the --html price band")
     markets.add_argument("--json", action="store_true", help="print JSON")
+    markets.add_argument(
+        "--history", action="store_true", help="with ID: every dated rule version and its sources"
+    )
+    markets.add_argument("--on", help="with ID: the rules in force on this date (YYYY-MM-DD)")
 
 
 def run_catalog(args: argparse.Namespace) -> int:
@@ -72,12 +76,30 @@ def _providers(args: argparse.Namespace) -> int:
 
 
 def _markets(args: argparse.Namespace) -> int:
-    from vietquant.markets import get_market, list_markets
+    from vietquant.markets import get_market, get_rulebook, list_markets
 
     if args.html and not args.id:
         raise ValueError("--html needs a market id")
+    if (args.history or args.on) and not args.id:
+        raise ValueError("--history and --on need a market id")
+    if args.id and args.history:
+        versions = get_rulebook(args.id).describe()
+        if args.json:
+            print(json.dumps(versions, indent=2, sort_keys=True))
+            return 0
+        for version in versions:
+            print(f"{version['effective']}  {version['summary']}")
+            for source in version["sources"]:
+                print(f"            {source}")
+        return 0
     if args.id:
-        description = get_market(args.id).describe()
+        if args.on:
+            import datetime
+
+            day = datetime.date.fromisoformat(args.on)
+            description = get_rulebook(args.id).at(day).rules.describe()
+        else:
+            description = get_market(args.id).describe()
         if args.html:
             import datetime
 

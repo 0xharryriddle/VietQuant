@@ -35,6 +35,10 @@ CW price limits, restricted-stock periodic auctions (PCA) and negotiated (block)
 modelled.  HNX stocks are scheduled to move to HOSE with the first HOSE session on 2026-12-28
 (last HNX stock session 2026-12-23); ``vn.hnx`` describes the exchange up to that date.
 
+These profiles are the *current* rules.  Dated changes read in sources (settlement, lot, odd-lot
+board, order types, the HNX -> HOSE transfer) live in :mod:`vietquant.markets.vn_history` and are
+served by ``get_rulebook``; ``get_market`` always returns the latest version.
+
 Holidays and the lunar calendar live in :mod:`vietquant.markets.vn_calendar`.
 """
 
@@ -154,7 +158,13 @@ class VNEquityRules(MarketRules):
     """Cash equities: board lots of 100 or odd lots of 1-99, whole shares only."""
 
     def check_order(
-        self, side: Side, quantity: Decimal, price: Decimal | None, reference: Decimal | None
+        self,
+        side: Side,
+        quantity: Decimal,
+        price: Decimal | None,
+        reference: Decimal | None,
+        *,
+        wide: bool = False,
     ) -> str | None:
         if quantity > 0:
             if quantity != quantity.to_integral_value():
@@ -164,7 +174,15 @@ class VNEquityRules(MarketRules):
                     f"quantity {quantity} is neither a board lot (multiple of {self.lot_size}) "
                     f"nor an odd lot (1-{self.lot_size - 1})"
                 )
-        return MarketRules.check_order(self, side, quantity, price, reference)
+        return MarketRules.check_order(self, side, quantity, price, reference, wide=wide)
+
+
+#: Missed trading days after which a stock's first day back trades on the wide band.
+WIDE_BAND_AFTER_DAYS = 25
+
+
+def _wide(market_id: str) -> VNPriceBand:
+    return VNPriceBand(FIRST_DAY_BAND_PCT[market_id])
 
 
 # --- tick ladders ------------------------------------------------------------------------------
@@ -257,6 +275,8 @@ def hose() -> MarketRules:
         fees=EQUITY_FEES,
         order_types=("LO", "ATO", "ATC", "MTL"),
         max_order_quantity=Decimal(500_000),
+        wide_band=_wide("vn.hose"),
+        wide_band_after_days=WIDE_BAND_AFTER_DAYS,
         notes=_equity_notes(
             f"HOSE rulebook summary (Feb 2026): {SOURCES['hose_rules']}",
             "Band +-7%; first listing day and return after a 25+ trading-day suspension +-20% "
@@ -287,6 +307,8 @@ def hnx() -> MarketRules:
         fees=EQUITY_FEES,
         order_types=("LO", "MTL", "MOK", "MAK", "ATC", "PLO"),
         max_order_quantity=None,
+        wide_band=_wide("vn.hnx"),
+        wide_band_after_days=WIDE_BAND_AFTER_DAYS,
         notes=_equity_notes(
             f"HNX rules (SSI): {SOURCES['ssi_hnx']}; {SOURCES['sbs_hnx']}; "
             f"{SOURCES['acbs_hnx_hose_upcom']}",
@@ -317,6 +339,8 @@ def upcom() -> MarketRules:
         fees=EQUITY_FEES,
         order_types=("LO",),
         max_order_quantity=None,
+        wide_band=_wide("vn.upcom"),
+        wide_band_after_days=WIDE_BAND_AFTER_DAYS,
         notes=_equity_notes(
             f"UPCoM rules (SSI): {SOURCES['ssi_upcom']}; {SOURCES['acbs_hnx_hose_upcom']}",
             "Band +-15%; first day / return after 25+ days / some ex-rights days +-40%. "
@@ -346,6 +370,7 @@ def vn30f() -> MarketRules:
         fees=VN30F_FEES,
         order_types=("LO", "ATO", "ATC", "MTL", "MOK", "MAK"),
         max_order_quantity=Decimal(500),
+        wide_band=_wide("vn.vn30f"),
         multiplier=Decimal(100_000),
         margin=VN30F_MARGIN,
         notes=(
@@ -374,14 +399,13 @@ def price_limits(
 ) -> tuple[Decimal, Decimal]:
     """``(floor, ceiling)`` for a Vietnamese profile; ``first_day`` selects the wide band.
 
-    The wide band applies on a stock's first listing day and on its return after a suspension of
-    25 or more trading days.  Use :meth:`MarketRules.limits` for the normal band.
+    The wide band (``rules.wide_band``) applies on a stock's first listing day and on its first
+    day back after a suspension of ``rules.wide_band_after_days`` trading days; the bar engine
+    applies it the same way.  Without ``first_day`` this is :meth:`MarketRules.limits`.
     """
     if rules.id not in FIRST_DAY_BAND_PCT:
         raise ValueError(f"{rules.id!r} is not a Vietnamese profile")
-    if first_day:
-        return VNPriceBand(FIRST_DAY_BAND_PCT[rules.id]).limits(reference, rules.ticks)
-    limits = rules.limits(reference)
+    limits = rules.limits(reference, wide=first_day)
     if limits is None:
         raise ValueError(f"{rules.id!r} has no price band")
     return limits

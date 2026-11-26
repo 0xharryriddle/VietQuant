@@ -465,3 +465,47 @@ def test_lab_rejects_malformed_corporate_action_blocks(
 ) -> None:
     with pytest.raises(lab.LabConfigError, match=message):
         lab.run_backtest_config(_spec(**block))
+
+
+def test_csv_loader_reads_the_optional_listing_date_column() -> None:
+    text = (
+        "symbol,ex_date,type,value,price,listing_date\n"
+        "AAA,2026-03-10,bonus,0.1,,2026-04-02\n"
+        "AAA,2026-06-01,rights,0.2,9000,\n"
+    )
+    bonus, rights = load_actions_csv(io.StringIO(text))
+    assert bonus.listing_date == date(2026, 4, 2) and bonus.price is None
+    assert rights.listing_date is None and rights.price == D(9000)
+    only = load_actions_csv(
+        io.StringIO("symbol,ex_date,type,value,listing_date\nAAA,2026-03-10,split,2,2026-03-10\n")
+    )
+    assert only[0].listing_date == date(2026, 3, 10)
+    with pytest.raises(ValueError, match="listing_date must be YYYY-MM-DD"):
+        load_actions_csv(
+            io.StringIO("symbol,ex_date,type,value,listing_date\nAAA,2026-03-10,split,2,soon\n")
+        )
+    with pytest.raises(ValueError, match="do not take a listing_date"):
+        load_actions_csv(
+            io.StringIO(
+                "symbol,ex_date,type,value,listing_date\nAAA,2026-03-10,cash,100,2026-03-12\n"
+            )
+        )
+
+
+def test_lab_inline_actions_accept_listing_date() -> None:
+    spec = {
+        "market": None,
+        "corporate_actions": {
+            "actions": [
+                {
+                    "symbol": "AAA",
+                    "ex_date": "2026-03-10",
+                    "type": "bonus",
+                    "value": "0.1",
+                    "listing_date": "2026-04-02",
+                }
+            ]
+        },
+    }
+    config = lab.backtest_config(spec, ["AAA"])
+    assert config.corporate_actions[0].listing_date == date(2026, 4, 2)

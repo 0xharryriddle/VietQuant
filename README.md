@@ -2,9 +2,9 @@
 
 # VietQuant
 
-**Quantitative research and trading infrastructure, from backtest to paper and live trading.**
+**Quantitative research and trading infrastructure where every number is verifiable.**
 
-Backtest under real venue rules for Vietnam (HOSE, HNX, UPCoM, VN30F), US equities, crypto, FX and futures; run the same strategy code in replay, paper and live mode; collect market data into a local data lake; optimise portfolios, train ML and deep-RL models, and track every experiment. Use it as an app, a CLI, an API server, a Python library or an R package.
+Backtests lie in known ways: they trade on prices you could not have traded, keep stocks that went bankrupt, read earnings before they were announced, apply today's exchange rules to last decade, and report the best of a thousand tries as if it were the only one. VietQuant is built so that each of these is either impossible or flagged, from research to paper and live trading, for Vietnam (HOSE, HNX, UPCoM, VN30F), US equities, crypto, FX and futures. Built in Vietnam, for every market. Use it as a Python library, a CLI, an app, an API server, an MCP server for AI agents, or an R package.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
@@ -20,18 +20,42 @@ Backtest under real venue rules for Vietnam (HOSE, HNX, UPCoM, VN30F), US equiti
 
 ## Why VietQuant
 
-- **Honest by construction.** Orders fill no earlier than the next bar, indicators only see closed bars, and look-ahead variants are labelled wherever they exist for teaching. Parameter sweeps report a deflated Sharpe ratio, models are validated with purged walk-forward splits, and every provider states what was verified against the real service.
-- **One code path.** A bar strategy runs unchanged in the backtest engine, in the event runtime's replay, against a live feed with a paper venue, and through a broker; the runtime reproduces the backtest engine's fills exactly.
-- **Venue rules as data.** Price bands, tick ladders, board lots, T+2 settlement, ATO/ATC auctions, sale taxes, holiday calendars and corporate actions are enforced the same way in backtests, the simulated venue and pre-trade risk.
-- **Zero core dependencies.** The core is pure Python. pandas, DuckDB, NumPy, scikit-learn, LightGBM, PyTorch, websockets and the Rust core are optional, imported only when you use them.
-- **Local and reproducible.** Everything runs on your machine. Every run is described by a JSON config, every stochastic component takes a seed, and the experiment registry records config hashes, code versions and data fingerprints.
+- **Every trial counts.** A [`Study`](docs/studies.md) records every backtest, sweep point, model and agent run, deflates the best result by the number of trials actually run (deflated Sharpe ratio) and estimates the probability of backtest overfitting. A sealed holdout opens once.
+- **Point-in-time by construction.** A [`Universe`](docs/data.md#point-in-time-universe-and-fundamentals) of listings, delistings and index memberships as of each date, fundamentals that become visible on their announcement date (restatements on theirs), and orders that fill no earlier than the next bar.
+- **Venue rules as dated data.** Price bands, tick ladders, board lots, T+n settlement, auctions, taxes, holidays, corporate actions and futures margin, as sourced [versions with effective dates](docs/markets.md#rule-history): a backtest of 2017 runs under 2017's rules, and the 299 HNX stocks moving to HOSE on 2026-12-28 switch rules that day.
+- **One code path.** A bar strategy runs unchanged in the backtest engine, the event runtime's replay, a paper venue on a live feed, and a broker; the simulated venue enforces the same market rules and reproduces the engine's fills.
+- **AI agents with guard rails.** `vietquant mcp` lets Claude, Codex or any MCP client research with VietQuant while every backtest it runs is a counted trial under a budget, the lockbox stays sealed and every result carries its evidence ([guide](docs/mcp.md)).
+- **Measured, not claimed.** The [Trap Bench](docs/trapbench.md) runs ten research traps through VietQuant and other frameworks against independent oracles, Alpha158 is [checked against Qlib](docs/alpha158.md) itself, and [speed](docs/performance.md#5-versus-other-frameworks) is measured against backtrader, backtesting.py, NautilusTrader and vectorbt on the same workload, losses included.
+- **Zero core dependencies, local and reproducible.** The core is pure Python with exact `Decimal` money; pandas, NumPy, scikit-learn, LightGBM, PyTorch and the Rust core are optional. Every run is a JSON config with a seed, and the registry records config hashes, code versions and data fingerprints.
+
+## Measured against other frameworks
+
+The [Trap Bench](docs/trapbench.md) builds ten seeded synthetic worlds, each hiding one way a backtest can lie, and computes the realistic result with a small independent oracle that shares no code with the engine. Each framework then does the task the way its documentation does it, with default settings. `✓` reports the realistic result or refuses the trade; `✗` reports the inflated one; `–` has no way to express the task; *not run* could express it (Qlib's point-in-time operators, zipline's Pipeline loaders) but was not set up. Every cell was run on 2026-11-26 except those marked *doc*, which are read from the framework's documentation.
+
+| Trap | VietQuant | vectorbt 1.2.1 | backtrader 1.9.78 | backtesting.py 0.6.6 | bt 1.4.1 | NautilusTrader 1.231 | zipline-reloaded 3.0.4 | Qlib 0.9.7 |
+|---|---|---|---|---|---|---|---|---|
+| `same_bar`: fill at the close that made the signal | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✓ | – |
+| `search`: best of 500 noise strategies | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ *doc* | ✗ *doc* | ✗ *doc* |
+| `survivorship`: delisted stocks dropped | ✓ | ✗ | ✗ | – | ✗ | – | ✗ | *not run* |
+| `announcement_lag`: earnings read at period end | ✓ | – | – | – | – | – | *not run* | *not run* |
+| `limit_lock`: buying a stock locked at its ceiling | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | ✗ |
+| `settlement`: selling before T+2 | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | – |
+| `rule_change`: today's rules applied to 2022 | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | – |
+| `parity`: backtest and simulated venue disagree | ✓ | – | – | – | – | – | – | – |
+| `lockbox`: holdout evaluated twice | ✓ | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* |
+| `agent_search`: an AI agent's 200 tries | ✓ | – | – | – | – | – | – | – |
+
+Several of these frameworks can pass a trap with custom code, and NautilusTrader and LEAN share one code path between backtest and live by design; the [per-cell remarks](benchmarks/trapbench/results/2026-11-26.md) say how. The limit, settlement and rule-change traps test Vietnamese venue rules that the others do not model, which is exactly the inflation a researcher would get using them for HOSE. QuantConnect's MCP server, checked from its documentation, has no trial ledger for `agent_search`. Reproduce with `vietquant trapbench run` and [`benchmarks/trapbench`](benchmarks/trapbench/README.md).
+
+The verdicts do not depend on a lucky seed: `vietquant trapbench robustness --seeds 1-20` rebuilds every world on 20 seeds, and VietQuant matches the oracle on all 200 runs while the naive path misses all 200.
 
 ## Features
 
 | Area | What you get |
 |---|---|
-| **Markets** | Venue profiles for HOSE, HNX, UPCoM and VN30F (official holiday lists, lunar calendar, price bands, lots, T+2, ATO/ATC, taxes), US equities (NYSE calendar, T+1), crypto spot and perpetuals, 24/5 FX and CME futures. |
-| **Backtesting** | Event-driven multi-asset bar engine with exact `Decimal` accounting, venue rules, corporate actions, commissions and taxes, slippage and market-impact models, participation caps, leverage and short limits. A NumPy vectorised engine with the same timing for large sweeps. |
+| **Verifiable research** | Search accounting with deflated Sharpe ratios and PBO across every trial, a one-shot lockbox, a point-in-time universe with delistings and index membership, announcement-dated fundamentals with a look-ahead audit, and the [Trap Bench](docs/trapbench.md). |
+| **Markets** | Venue profiles for HOSE, HNX, UPCoM and VN30F (official holiday lists, lunar calendar, price bands with the wide listing-day band, lots, T+2, ATO/ATC, taxes, futures margin) with a sourced, dated rule history, US equities (NYSE calendar, T+1), crypto spot and perpetuals, 24/5 FX and CME futures. |
+| **Backtesting** | Event-driven multi-asset bar engine with exact `Decimal` accounting, dated venue rules, a point-in-time universe, corporate actions with listing dates, commissions and taxes, slippage and market-impact models, participation caps, leverage, margin and short limits. A NumPy vectorised engine with the same timing for large sweeps. |
 | **Trading runtime** | Event bus, order management, pre-trade risk with a kill switch, accounting with settlement, simulated, paper and broker venues, recording and deterministic replay. Adapters for Binance, Coinbase, Kraken, CCXT, Alpaca, OANDA, Finnhub, yfinance, FRED, SSI and DNSE. |
 | **Data lake** | Partitioned Parquet with exact decimals, DuckDB SQL, incremental ingestion from providers, event recording, compaction and content hashes. |
 | **Portfolio construction** | Ledoit–Wolf and EWMA covariances, minimum-variance, mean–variance, maximum-Sharpe, risk-parity, HRP and Black–Litterman optimisers, risk contributions, VaR/CVaR and a factor risk model; portfolio weights learned from signals net of trading costs, the double-selection test of new factors, and out-of-sample PCA residuals for statistical arbitrage. |
@@ -40,9 +64,9 @@ Backtest under real venue rules for Vietnam (HOSE, HNX, UPCoM, VN30F), US equiti
 | **Microstructure** | L3 price-time-priority order book with call auctions, Hawkes order-flow simulator, agent-based market, Avellaneda–Stoikov market maker, microprice, order-flow imbalance and Kyle's λ. An optional Rust core for the book and the auction. |
 | **Analytics and regimes** | Sharpe, Sortino, Calmar, drawdowns, VaR/CVaR, adaptive conformal VaR with a Kupiec backtest, factor ICs, deflated Sharpe ratios; trend/range × quiet/volatile regimes, a causal HMM, statistical jump models, GARCH; trade-level research and filter validation. |
 | **Simulation and pricing** | Synthetic markets (GBM, Heston, rough Bergomi, Merton jumps, OU, GARCH, regime switching, cointegrated pairs, factor models with mean-reverting residuals), a roughness estimator, bootstrap resampling, calibration and stress scenarios; Black–Scholes, implied volatility, binomial trees for American options and Longstaff–Schwartz. |
-| **Data engineering** | CSV, Parquet and DuckDB SQL sources, resampling, a data-quality audit usable as a pipeline gate, 30+ leakage-safe features, and tidy result tables for pandas, polars and Arrow. |
+| **Data engineering** | CSV, Parquet and DuckDB SQL sources, resampling, a data-quality audit usable as a pipeline gate, 28 leakage-safe indicators plus Qlib's Alpha158 set, and tidy result tables for pandas, polars and Arrow. |
 | **Visualization** | Self-contained HTML dashboards for backtests, order books, datasets, regimes, RL experiments, RL walk-forward, tuning, offline RL and multi-agent training, portfolios, trading sessions and market calendars; tearsheets; SVG charts; notebook display. |
-| **Interfaces** | A local web app, the `vietquant` CLI, an authenticated REST and WebSocket API server, Docker images, a lazily loaded Python API, and an R package. |
+| **Interfaces** | A local web app, the `vietquant` CLI, an MCP server for AI agents, an authenticated REST and WebSocket API server, Docker images, a lazily loaded Python API, and an R package. |
 | **Extensibility** | Strategies, data sources, cost and slippage models, market makers, market profiles and providers ship as ordinary plugins. |
 
 ## Installation
@@ -74,6 +98,9 @@ For R, run `remotes::install_github("0xharryriddle/VietQuant", subdir = "r/vietq
 Every dashboard below comes from one command on the bundled synthetic examples:
 
 ```bash
+vietquant trapbench run                                                          # ten research traps, each against an independent oracle
+vietquant trapbench robustness --seeds 1-20                                      # every trap again on 20 seeds
+vietquant markets vn.hose --history                                              # dated, sourced venue rule versions
 vietquant lab backtest examples/lab/backtest_momentum.json --html momentum.html  # backtest, sweep and factor report
 vietquant lab backtest examples/lab/backtest_vn_hose.json                        # the same engine under HOSE rules
 vietquant live run examples/live/backtest_sma.json                               # the event runtime, same fills
@@ -147,6 +174,7 @@ Step-by-step walkthroughs; each one runs end to end on synthetic data (tutorial 
 | 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Liquidate against Almgren–Chriss, route orders across venues, and run a trained agent in a paper trading node. |
 | 18 | [Research methods from the literature](docs/tutorials/18-research-methods.md) | Jump-model regimes and their look-ahead trap, conformal VaR, forecast and factor tests, learned portfolios with random features, rough volatility and a CNN-transformer statistical-arbitrage allocator. |
 | 19 | [Publishable market reports with Studio](docs/tutorials/19-studio-reports.md) | Build a daily market report, a myth check, an index history and an independent strategy review as verified bilingual X threads, TikTok carousels, articles and charts. |
+| 20 | [Verifiable research end to end](docs/tutorials/20-verifiable-research.md) | See the traps that make backtests lie, trade under the rules and listings of each date, count every try, open a sealed lockbox once, and let an AI agent research without hiding its tries. |
 
 Runnable notebooks live in [`examples/notebooks`](examples/notebooks): data to backtest, feature research, market regimes, and reinforcement learning.
 
@@ -267,16 +295,17 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 | Guide | Covers |
 |---|---|
 | [Getting started](docs/getting-started.md) | Installation, the app, the CLI and your own data |
+| [Trap Bench](docs/trapbench.md) · [Studies](docs/studies.md) · [AI agents (MCP)](docs/mcp.md) | The traps and how frameworks score; search accounting and the lockbox; the guard-railed agent server |
 | [Configuration](docs/configuration.md) | Every field of the backtest and order-book configs, including market rules and corporate actions |
 | [Markets](docs/markets.md) | Venue rules for Vietnam, US equities, crypto, FX and futures |
 | [Live trading](docs/live.md) · [Providers](docs/providers.md) | The event runtime, risk and venues; data feeds and brokers |
 | [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Tables, file and SQL sources, quality audits; Parquet and DuckDB storage and ingestion |
-| [Features and factors](docs/features.md) · [Market regimes](docs/regimes.md) | Feature panels and factor reports; regime detection and validation |
+| [Features and factors](docs/features.md) · [Alpha158](docs/alpha158.md) · [Market regimes](docs/regimes.md) | Feature panels, point-in-time inputs and factor reports; Qlib's Alpha158 checked against Qlib; regime detection and validation |
 | [Studio](docs/studio.md) | Publishable, verifiable Vietnamese market reports: X threads, articles and charts in Vietnamese and English, with number and compliance checks |
 | [Portfolio construction](docs/portfolio.md) · [Experiments and ML](docs/experiments.md) | Optimisers and risk models; the run registry and model validation |
 | [Reinforcement learning](docs/rl.md) | Environments, agents, deep RL, offline RL and off-policy evaluation, validation and tuning, multi-agent training, deployment, Gymnasium |
 | [Synthetic markets](docs/synth.md) · [Derivatives](docs/derivatives.md) | Stochastic models, bootstrap, calibration and scenarios; option pricing, Greeks, American exercise |
-| [Performance](docs/performance.md) · [Deployment](docs/deployment.md) | Vectorised engine, Rust core and benchmarks; API server, Docker and workflows |
+| [Performance](docs/performance.md) · [Deployment](docs/deployment.md) | Vectorised engine, Rust core, benchmarks and measured comparisons with other frameworks; API server, Docker and workflows |
 | [Visualization](docs/visualization.md) | Dashboards, tearsheets, SVG charts, notebooks |
 | [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [R](docs/r.md) | Library usage, every command, the R package |
 | [Plugins](docs/plugins.md) | Extending VietQuant with packages |

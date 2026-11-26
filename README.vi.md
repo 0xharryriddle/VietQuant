@@ -2,9 +2,9 @@
 
 # VietQuant
 
-**Hạ tầng nghiên cứu và giao dịch định lượng, từ backtest tới paper trading và giao dịch thật.**
+**Hạ tầng nghiên cứu và giao dịch định lượng, nơi mọi con số đều kiểm chứng được.**
 
-Backtest theo đúng luật của sàn cho Việt Nam (HOSE, HNX, UPCoM, VN30F), cổ phiếu Mỹ, crypto, FX và futures; chạy cùng một mã chiến lược ở chế độ replay, paper và live; thu thập dữ liệu thị trường vào data lake cục bộ; tối ưu danh mục, huấn luyện mô hình ML và deep RL, và theo dõi mọi thí nghiệm. Dùng được qua app, CLI, API server, thư viện Python hoặc package R.
+Backtest nói dối theo những cách đã biết: khớp lệnh ở mức giá không thể khớp, giữ lại những cổ phiếu đã phá sản, đọc báo cáo tài chính trước khi nó được công bố, áp luật sàn hôm nay cho thập kỷ trước, và báo cáo kết quả tốt nhất trong một nghìn lần thử như thể đó là lần thử duy nhất. VietQuant được xây để mỗi lỗi đó hoặc không thể xảy ra, hoặc bị gắn cờ, từ nghiên cứu tới paper trading và giao dịch thật, cho Việt Nam (HOSE, HNX, UPCoM, VN30F), cổ phiếu Mỹ, crypto, FX và futures. Do người Việt xây, cho mọi thị trường. Dùng được như thư viện Python, CLI, app, API server, MCP server cho AI agent, hoặc package R.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
@@ -20,18 +20,42 @@ Backtest theo đúng luật của sàn cho Việt Nam (HOSE, HNX, UPCoM, VN30F),
 
 ## Vì sao chọn VietQuant
 
-- **Trung thực ngay từ thiết kế.** Lệnh khớp sớm nhất ở bar kế tiếp, chỉ báo chỉ dùng các bar đã đóng, và mọi biến thể có look-ahead (chỉ để minh họa) đều được gắn nhãn. Quét tham số báo cáo deflated Sharpe ratio, mô hình được kiểm định bằng purged walk-forward, và mỗi nhà cung cấp dữ liệu ghi rõ những gì đã được kiểm tra với dịch vụ thật.
-- **Một đường code duy nhất.** Chiến lược trên bar chạy nguyên vẹn trong engine backtest, trong replay của runtime sự kiện, trên luồng dữ liệu thật với sàn paper, và qua broker; runtime tái lập chính xác các lệnh khớp của engine backtest.
-- **Luật sàn là dữ liệu.** Biên độ giá, bước giá, lô chẵn, thanh toán T+2, phiên khớp lệnh định kỳ ATO/ATC, thuế bán, lịch nghỉ và sự kiện doanh nghiệp được áp dụng giống nhau trong backtest, sàn mô phỏng và kiểm soát rủi ro trước giao dịch.
-- **Lõi không có dependency.** Phần lõi là Python thuần. pandas, DuckDB, NumPy, scikit-learn, LightGBM, PyTorch, websockets và lõi Rust là tùy chọn, chỉ được import khi bạn dùng tới.
-- **Cục bộ và tái lập được.** Mọi thứ chạy trên máy bạn. Mỗi lần chạy được mô tả bằng một config JSON, mọi thành phần ngẫu nhiên nhận seed, và kho thí nghiệm lưu hash của config, phiên bản code và dấu vân tay của dữ liệu.
+- **Mọi lần thử đều được đếm.** Một [`Study`](docs/studies.md) ghi lại mọi backtest, mọi điểm quét tham số, mọi mô hình và mọi lần chạy của agent, điều chỉnh kết quả tốt nhất theo số lần thử thực tế (deflated Sharpe ratio) và ước lượng xác suất backtest bị overfit. Tập holdout được niêm phong chỉ mở một lần.
+- **Point-in-time ngay từ thiết kế.** Một [`Universe`](docs/data.md#point-in-time-universe-and-fundamentals) gồm niêm yết, hủy niêm yết và thành phần chỉ số tại từng ngày, dữ liệu cơ bản chỉ hiện ra từ ngày công bố (bản điều chỉnh từ ngày của nó), và lệnh khớp sớm nhất ở bar kế tiếp.
+- **Luật sàn là dữ liệu có ngày hiệu lực.** Biên độ giá, bước giá, lô chẵn, thanh toán T+n, phiên khớp lệnh định kỳ, thuế, lịch nghỉ, sự kiện doanh nghiệp và ký quỹ phái sinh, dưới dạng các [phiên bản có nguồn và ngày hiệu lực](docs/markets.md#rule-history): backtest năm 2017 chạy theo luật năm 2017, và 299 cổ phiếu HNX chuyển sang HOSE ngày 28/12/2026 đổi luật đúng ngày đó.
+- **Một đường code duy nhất.** Chiến lược trên bar chạy nguyên vẹn trong engine backtest, trong replay của runtime sự kiện, trên sàn paper với dữ liệu thật, và qua broker; sàn mô phỏng áp cùng luật thị trường và tái lập chính xác các lệnh khớp của engine.
+- **AI agent có rào chắn.** `vietquant mcp` cho Claude, Codex hay bất kỳ MCP client nào nghiên cứu bằng VietQuant, trong khi mọi backtest agent chạy đều là một lần thử được đếm trong giới hạn ngân sách, lockbox vẫn niêm phong và mọi kết quả đều kèm bằng chứng ([hướng dẫn](docs/mcp.md)).
+- **Đo đạc, không tuyên bố suông.** [Trap Bench](docs/trapbench.md) chạy mười cái bẫy nghiên cứu qua VietQuant và các framework khác, đối chiếu với oracle độc lập; Alpha158 được [đối chiếu với chính Qlib](docs/alpha158.md); [tốc độ](docs/performance.md#5-versus-other-frameworks) được đo so với backtrader, backtesting.py, NautilusTrader và vectorbt trên cùng một workload, kể cả những chỗ VietQuant chậm hơn.
+- **Lõi không có dependency, chạy cục bộ và tái lập được.** Lõi là Python thuần với tiền tệ `Decimal` chính xác; pandas, NumPy, scikit-learn, LightGBM, PyTorch và lõi Rust là tùy chọn. Mỗi lần chạy là một config JSON có seed, và kho thí nghiệm lưu hash của config, phiên bản code và dấu vân tay của dữ liệu.
+
+## Đo đạc so với các framework khác
+
+[Trap Bench](docs/trapbench.md) dựng mười thế giới tổng hợp có seed, mỗi thế giới giấu một cách khiến backtest nói dối, và tính kết quả thực tế bằng một oracle nhỏ, độc lập, không dùng chung code với engine. Mỗi framework làm cùng nhiệm vụ theo đúng cách tài liệu của nó hướng dẫn, với thiết lập mặc định. `✓` là báo kết quả thực tế hoặc từ chối lệnh; `✗` là báo kết quả bị thổi phồng; `–` là không có cách diễn đạt nhiệm vụ; *chưa chạy* là diễn đạt được (toán tử point-in-time của Qlib, Pipeline loader của zipline) nhưng chưa được dựng. Mọi ô đều được chạy thật ngày 26/11/2026, trừ các ô ghi *doc*, lấy từ tài liệu của framework.
+
+| Bẫy | VietQuant | vectorbt 1.2.1 | backtrader 1.9.78 | backtesting.py 0.6.6 | bt 1.4.1 | NautilusTrader 1.231 | zipline-reloaded 3.0.4 | Qlib 0.9.7 |
+|---|---|---|---|---|---|---|---|---|
+| `same_bar`: khớp tại chính giá đóng cửa tạo ra tín hiệu | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✓ | – |
+| `search`: chiến lược tốt nhất trong 500 chiến lược nhiễu | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ *doc* | ✗ *doc* | ✗ *doc* |
+| `survivorship`: bỏ mất cổ phiếu đã hủy niêm yết | ✓ | ✗ | ✗ | – | ✗ | – | ✗ | *chưa chạy* |
+| `announcement_lag`: đọc lợi nhuận ngay khi kết thúc kỳ | ✓ | – | – | – | – | – | *chưa chạy* | *chưa chạy* |
+| `limit_lock`: mua cổ phiếu đang khóa trần | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | ✗ |
+| `settlement`: bán trước T+2 | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | – |
+| `rule_change`: áp luật hôm nay cho năm 2022 | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | – |
+| `parity`: backtest và sàn mô phỏng lệch nhau | ✓ | – | – | – | – | – | – | – |
+| `lockbox`: đánh giá holdout hai lần | ✓ | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* |
+| `agent_search`: 200 lần thử của một AI agent | ✓ | – | – | – | – | – | – | – |
+
+Nhiều framework trong số này có thể vượt một bẫy nếu viết thêm code riêng, và NautilusTrader cùng LEAN dùng chung một đường code giữa backtest và live theo thiết kế; [ghi chú cho từng ô](benchmarks/trapbench/results/2026-11-26.md) giải thích cách làm. Các bẫy biên độ, thanh toán và thay đổi luật kiểm tra luật sàn Việt Nam mà các framework khác không mô hình hóa, và đó chính là mức thổi phồng mà người nghiên cứu sẽ gặp khi dùng chúng cho HOSE. MCP server của QuantConnect, kiểm tra theo tài liệu, không có sổ ghi lần thử cho `agent_search`. Tái lập bằng `vietquant trapbench run` và [`benchmarks/trapbench`](benchmarks/trapbench/README.md).
+
+Kết quả không phụ thuộc vào một seed may mắn: `vietquant trapbench robustness --seeds 1-20` dựng lại mọi thế giới trên 20 seed, và VietQuant khớp oracle ở cả 200 lần chạy trong khi cách làm ngây thơ sai cả 200 lần.
 
 ## Tính năng
 
 | Mảng | Nội dung |
 |---|---|
-| **Thị trường** | Hồ sơ sàn HOSE, HNX, UPCoM và VN30F (lịch nghỉ chính thức, âm lịch, biên độ giá, lô, T+2, ATO/ATC, thuế), cổ phiếu Mỹ (lịch NYSE, T+1), crypto spot và perpetual, FX 24/5 và futures CME. |
-| **Backtest** | Engine event-driven trên bar cho nhiều tài sản, kế toán `Decimal` chính xác, luật sàn, sự kiện doanh nghiệp, phí và thuế, mô hình slippage và market impact, giới hạn tỷ lệ tham gia khối lượng, đòn bẩy và bán khống. Engine vector hóa bằng NumPy cùng quy ước thời điểm khớp cho các lần quét lớn. |
+| **Nghiên cứu kiểm chứng được** | Kế toán tìm kiếm với deflated Sharpe ratio và PBO trên mọi lần thử, lockbox chỉ mở một lần, universe point-in-time có hủy niêm yết và thành phần chỉ số, dữ liệu cơ bản theo ngày công bố kèm kiểm tra look-ahead, và [Trap Bench](docs/trapbench.md). |
+| **Thị trường** | Hồ sơ sàn HOSE, HNX, UPCoM và VN30F (lịch nghỉ chính thức, âm lịch, biên độ giá kèm biên độ rộng ngày niêm yết đầu tiên, lô, T+2, ATO/ATC, thuế, ký quỹ phái sinh) với lịch sử luật có nguồn và ngày hiệu lực, cổ phiếu Mỹ (lịch NYSE, T+1), crypto spot và perpetual, FX 24/5 và futures CME. |
+| **Backtest** | Engine event-driven trên bar cho nhiều tài sản, kế toán `Decimal` chính xác, luật sàn theo ngày hiệu lực, universe point-in-time, sự kiện doanh nghiệp có ngày niêm yết bổ sung, phí và thuế, mô hình slippage và market impact, giới hạn tỷ lệ tham gia khối lượng, đòn bẩy, ký quỹ và bán khống. Engine vector hóa bằng NumPy cùng quy ước thời điểm khớp cho các lần quét lớn. |
 | **Runtime giao dịch** | Event bus, quản lý lệnh, kiểm soát rủi ro trước giao dịch có kill switch, kế toán có thanh toán T+n, sàn mô phỏng, paper và broker, ghi và replay tất định. Adapter cho Binance, Coinbase, Kraken, CCXT, Alpaca, OANDA, Finnhub, yfinance, FRED, SSI và DNSE. |
 | **Data lake** | Parquet phân vùng với số thập phân chính xác, DuckDB SQL, nạp dữ liệu tăng dần từ nhà cung cấp, ghi sự kiện, gộp file và hash nội dung. |
 | **Xây dựng danh mục** | Hiệp phương sai Ledoit–Wolf và EWMA, tối ưu minimum-variance, mean–variance, maximum-Sharpe, risk parity, HRP và Black–Litterman, đóng góp rủi ro, VaR/CVaR và mô hình rủi ro theo factor; danh mục học trọng số trực tiếp từ tín hiệu sau phí giao dịch, kiểm định double-selection cho factor mới, và phần dư PCA ngoài mẫu cho chênh lệch thống kê. |
@@ -40,9 +64,9 @@ Backtest theo đúng luật của sàn cho Việt Nam (HOSE, HNX, UPCoM, VN30F),
 | **Vi cấu trúc thị trường** | Order book L3 khớp theo giá rồi thời gian, có phiên khớp lệnh định kỳ, mô phỏng dòng lệnh Hawkes, thị trường dựa trên agent, market maker Avellaneda–Stoikov, microprice, order-flow imbalance và Kyle's λ. Lõi Rust tùy chọn cho order book và phiên khớp định kỳ. |
 | **Phân tích và regime** | Sharpe, Sortino, Calmar, drawdown, VaR/CVaR, VaR conformal thích nghi kèm kiểm định Kupiec, IC của factor, deflated Sharpe ratio; regime xu hướng/đi ngang × êm/biến động mạnh, HMM nhân quả, mô hình bước nhảy thống kê (statistical jump model), GARCH; phân tích theo từng lệnh và kiểm định bộ lọc. |
 | **Mô phỏng và định giá** | Thị trường tổng hợp (GBM, Heston, rough Bergomi, bước nhảy Merton, OU, GARCH, chuyển regime, cặp đồng tích hợp, mô hình factor có phần dư hồi quy về trung bình), ước lượng độ nhám (roughness), bootstrap, hiệu chỉnh tham số và kịch bản stress; Black–Scholes, biến động ngầm định, cây nhị thức cho quyền chọn kiểu Mỹ và Longstaff–Schwartz. |
-| **Data engineering** | Nguồn CSV, Parquet và DuckDB SQL, resample, kiểm tra chất lượng dữ liệu dùng được làm cổng trong pipeline, hơn 30 feature không look-ahead, và bảng kết quả dạng tidy cho pandas, polars và Arrow. |
+| **Data engineering** | Nguồn CSV, Parquet và DuckDB SQL, resample, kiểm tra chất lượng dữ liệu dùng được làm cổng trong pipeline, 28 chỉ báo không look-ahead cùng bộ Alpha158 của Qlib, và bảng kết quả dạng tidy cho pandas, polars và Arrow. |
 | **Trực quan hóa** | Dashboard HTML độc lập cho backtest, order book, tập dữ liệu, regime, thí nghiệm RL, walk-forward RL, tìm siêu tham số, RL offline và huấn luyện nhiều agent, danh mục, phiên giao dịch và lịch sàn; tearsheet; biểu đồ SVG; hiển thị trong notebook. |
-| **Giao diện** | App web cục bộ, CLI `vietquant`, API server REST và WebSocket có xác thực, image Docker, API Python nạp lười (lazy), và package R. |
+| **Giao diện** | App web cục bộ, CLI `vietquant`, MCP server cho AI agent, API server REST và WebSocket có xác thực, image Docker, API Python nạp lười (lazy), và package R. |
 | **Mở rộng** | Chiến lược, nguồn dữ liệu, mô hình phí/slippage, market maker, hồ sơ sàn và nhà cung cấp dữ liệu phát hành được dưới dạng plugin thông thường. |
 
 ## Cài đặt
@@ -74,6 +98,9 @@ Với R: chạy `remotes::install_github("0xharryriddle/VietQuant", subdir = "r/
 Mỗi dashboard bên dưới đến từ một lệnh trên các ví dụ dữ liệu tổng hợp đi kèm:
 
 ```bash
+vietquant trapbench run                                                          # mười cái bẫy nghiên cứu, mỗi bẫy đối chiếu với một oracle độc lập
+vietquant trapbench robustness --seeds 1-20                                      # chạy lại mọi bẫy trên 20 seed
+vietquant markets vn.hose --history                                              # các phiên bản luật sàn có ngày hiệu lực và nguồn
 vietquant lab backtest examples/lab/backtest_momentum.json --html momentum.html  # backtest, quét tham số, báo cáo factor
 vietquant lab backtest examples/lab/backtest_vn_hose.json                        # cùng engine, theo luật HOSE
 vietquant live run examples/live/backtest_sma.json                               # runtime sự kiện, cùng kết quả khớp lệnh
@@ -147,6 +174,7 @@ Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên d
 | 17 | [RL execution and deployment](docs/tutorials/17-rl-execution-and-deployment.md) | Thanh lý so với Almgren–Chriss, định tuyến lệnh giữa các sàn, và chạy agent đã huấn luyện trong một node paper trading. |
 | 18 | [Research methods from the literature](docs/tutorials/18-research-methods.md) | Regime theo jump model và bẫy look-ahead của nó, VaR conformal, kiểm định dự báo và nhân tố, danh mục học từ tín hiệu với random features, rough volatility và bộ phân bổ CNN-transformer cho statistical arbitrage. |
 | 19 | [Publishable market reports with Studio](docs/tutorials/19-studio-reports.md) | Tạo báo cáo thị trường hằng ngày, bài kiểm chứng huyền thoại, lịch sử chỉ số và báo cáo đánh giá độc lập chiến lược dưới dạng thread X, carousel TikTok, bài viết và biểu đồ song ngữ đã được kiểm tra. |
+| 20 | [Verifiable research end to end](docs/tutorials/20-verifiable-research.md) | Xem các bẫy khiến backtest nói sai, giao dịch theo đúng quy định và danh sách niêm yết của từng ngày, đếm mọi lần thử, mở lockbox đã niêm phong đúng một lần, và để AI agent nghiên cứu mà không giấu được số lần thử. |
 
 Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, market regime, và reinforcement learning.
 
@@ -269,16 +297,17 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 | Hướng dẫn | Nội dung |
 |---|---|
 | [Getting started](docs/getting-started.md) | Cài đặt, app, CLI và dữ liệu riêng |
+| [Trap Bench](docs/trapbench.md) · [Studies](docs/studies.md) · [AI agents (MCP)](docs/mcp.md) | Các cái bẫy và điểm của từng framework; kế toán tìm kiếm và lockbox; server cho agent có rào chắn |
 | [Configuration](docs/configuration.md) | Mọi trường của config backtest và order book, gồm luật sàn và sự kiện doanh nghiệp |
 | [Markets](docs/markets.md) | Luật sàn cho Việt Nam, cổ phiếu Mỹ, crypto, FX và futures |
 | [Live trading](docs/live.md) · [Providers](docs/providers.md) | Runtime sự kiện, rủi ro và sàn; nguồn dữ liệu và broker |
 | [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Bảng, nguồn file và SQL, kiểm tra chất lượng; lưu trữ Parquet/DuckDB và nạp dữ liệu |
-| [Features and factors](docs/features.md) · [Market regimes](docs/regimes.md) | Feature panel và báo cáo factor; nhận diện và kiểm định regime |
+| [Features and factors](docs/features.md) · [Alpha158](docs/alpha158.md) · [Market regimes](docs/regimes.md) | Feature panel, đầu vào point-in-time và báo cáo factor; Alpha158 của Qlib đối chiếu với chính Qlib; nhận diện và kiểm định regime |
 | [Studio](docs/studio.md) | Báo cáo thị trường Việt Nam có thể xuất bản và kiểm chứng: thread X, bài viết và biểu đồ tiếng Việt và tiếng Anh, có kiểm tra số liệu và ngôn từ |
 | [Portfolio construction](docs/portfolio.md) · [Experiments and ML](docs/experiments.md) | Bộ tối ưu và mô hình rủi ro; kho thí nghiệm và kiểm định mô hình |
 | [Reinforcement learning](docs/rl.md) | Môi trường, agent, deep RL, RL offline và đánh giá off-policy, kiểm định và tìm siêu tham số, huấn luyện nhiều agent, triển khai, Gymnasium |
 | [Synthetic markets](docs/synth.md) · [Derivatives](docs/derivatives.md) | Mô hình ngẫu nhiên, bootstrap, hiệu chỉnh tham số và kịch bản; định giá quyền chọn, Greeks, thực hiện quyền kiểu Mỹ |
-| [Performance](docs/performance.md) · [Deployment](docs/deployment.md) | Engine vector hóa, lõi Rust và benchmark; API server, Docker và workflow |
+| [Performance](docs/performance.md) · [Deployment](docs/deployment.md) | Engine vector hóa, lõi Rust, benchmark và so sánh đo đạc với framework khác; API server, Docker và workflow |
 | [Visualization](docs/visualization.md) | Dashboard, tearsheet, biểu đồ SVG, notebook |
 | [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [R](docs/r.md) | Dùng thư viện, mọi lệnh CLI, package R |
 | [Plugins](docs/plugins.md) | Mở rộng VietQuant bằng gói plugin |

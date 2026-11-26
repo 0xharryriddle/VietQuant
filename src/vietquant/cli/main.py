@@ -284,6 +284,21 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_exp(args)
 
+    if args.command == "study":
+        from vietquant.cli.study import run_study
+
+        return run_study(args)
+
+    if args.command == "mcp":
+        from vietquant.cli.mcp import run_mcp
+
+        return run_mcp(args)
+
+    if args.command == "trapbench":
+        from vietquant.cli.trapbench import run_trapbench
+
+        return run_trapbench(args)
+
     if args.command == "bench":
         from vietquant.cli.bench import run_bench
 

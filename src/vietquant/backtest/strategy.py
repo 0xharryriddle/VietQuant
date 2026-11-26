@@ -14,13 +14,19 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
-from decimal import Decimal
-from typing import ClassVar, Protocol
+from collections.abc import Callable, Mapping, Sequence
+from decimal import Context as DecimalContext
+from decimal import Decimal, Inexact, getcontext
+from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from vietquant.backtest.portfolio import Portfolio
 from vietquant.core.domain import Fill, Instrument, Order, OrderType, Side, TimeInForce
 from vietquant.data.bars import MarketData
+
+if TYPE_CHECKING:
+    from datetime import date
+
+    from vietquant.data.universe import Universe
 
 
 class OrderSink(Protocol):
@@ -93,6 +99,23 @@ class Context:
     def history(self, symbol: str, n: int, field: str = "close") -> list[Decimal]:
         """Up to ``n`` latest ``field`` values, the current bar included."""
         return self._data.history(symbol, self.ts_ns, n, field)
+
+    def view(
+        self, symbol: str, field: str = "close", n: int | None = None
+    ) -> tuple[list[Decimal], int]:
+        """``(column, hi)`` without copying: ``column[:hi]`` are the values up to now, the current
+        bar included.  The list is shared with the data and must not be modified.  Use it for
+        running statistics that update in O(1) per bar instead of re-slicing :meth:`history`.
+
+        ``n`` is the number of trailing values the caller will read.  Backtest data returns the
+        same full column on every call, so indices stay valid from bar to bar; a data source that
+        keeps only a sliding window (the live runtime) returns a fresh list of the last ``n``
+        values instead, so callers must not assume that the list object or its length persists."""
+        view = getattr(self._data, "view", None)
+        if view is not None:
+            return view(symbol, self.ts_ns, field)
+        column = self._data.history(symbol, self.ts_ns, 1 << 31 if n is None else n, field)
+        return column, len(column)
 
     def price(self, symbol: str) -> Decimal | None:
         """Last close at or before now, or ``None`` if the symbol has no bar yet."""
@@ -167,6 +190,34 @@ class Context:
     def open_orders(self, symbol: str | None = None) -> tuple[Order, ...]:
         return self._sink.open_orders(symbol)
 
+    def is_listed(self, symbol: str) -> bool:
+        """Whether ``symbol`` is listed today (the venue date of its rules, else UTC).
+
+        Needs ``BacktestConfig.universe``; raises ``RuntimeError`` without one."""
+        universe, day = self._universe(symbol)
+        return universe.is_listed(symbol, day)
+
+    def listed(self, market: str | None = None) -> tuple[str, ...]:
+        """Symbols listed today (optionally only on ``market``), sorted."""
+        universe, day = self._universe(None)
+        return universe.listed(day, market)
+
+    def members(self, index: str) -> tuple[str, ...]:
+        """Members of ``index`` today, sorted (point in time, so delisted names are included
+        while they were members)."""
+        universe, day = self._universe(None)
+        return universe.members(index, day)
+
+    def _universe(self, symbol: str | None) -> tuple[Universe, date]:
+        at = getattr(self._sink, "universe_at", None)
+        found = None if at is None else at(self.ts_ns, symbol)
+        if found is None:
+            raise RuntimeError(
+                "this run has no universe: set BacktestConfig.universe to use "
+                "is_listed(), listed() and members()"
+            )
+        return found
+
     def record(self, **values: float) -> None:
         """Attach named float series points to this timestamp."""
         if not all(math.isfinite(v) for v in values.values()):
@@ -231,6 +282,75 @@ def _mean(values: Sequence[Decimal]) -> Decimal:
     return sum(values, Decimal(0)) / len(values)
 
 
+class _RunningSum:
+    """Sum of the last ``window`` values of each symbol's column, updated in O(1) per bar.
+
+    The sums are exact: every update runs under a context that traps rounding, so a value is
+    only returned when it equals the left-to-right ``sum()`` of the window (all values are
+    positive, so that sum is exact whenever the final value fits the context's precision).  When
+    an update would round, ``get`` returns ``None`` for that symbol from then on and the caller
+    uses the direct formula, which keeps results identical to recomputing every bar."""
+
+    __slots__ = ("_add", "_state", "_sub", "_window")
+
+    def __init__(self, window: int) -> None:
+        current = getcontext()
+        exact = DecimalContext(
+            prec=current.prec,
+            rounding=current.rounding,
+            Emin=current.Emin,
+            Emax=current.Emax,
+            traps=[Inexact],
+        )
+        self._add, self._sub = exact.add, exact.subtract
+        self._window = window
+        self._state: dict[str, tuple[int, Decimal, list[Decimal]] | None] = {}
+
+    def get(self, symbol: str, column: list[Decimal], hi: int) -> Decimal | None:
+        """Sum of ``column[hi - window : hi]`` (needs ``hi >= window``), or ``None``."""
+        window, add = self._window, self._add
+        state = self._state.get(symbol, ())
+        if state is None:
+            return None
+        try:
+            if state and state[2] is column and state[0] <= hi:
+                start, total, _ = state
+                for i in range(start, hi):
+                    total = add(self._sub(total, column[i - window]), column[i])
+            else:
+                total = Decimal(0)
+                for value in column[hi - window : hi]:
+                    total = add(total, value)
+        except Inexact:
+            self._state[symbol] = None
+            return None
+        self._state[symbol] = (hi, total, column)
+        return total
+
+
+class _Series:
+    """Per-symbol ``convert(value)`` of a column, extended by one conversion per new bar."""
+
+    __slots__ = ("_convert", "_values")
+
+    def __init__(self, convert: Callable[[Decimal], float]) -> None:
+        self._convert = convert
+        self._values: dict[str, tuple[list[Decimal], list[float]]] = {}
+
+    def upto(self, symbol: str, column: list[Decimal], hi: int) -> list[float]:
+        """Converted values; at least the first ``hi`` entries are valid."""
+        cached = self._values.get(symbol)
+        if (
+            cached is None or cached[0] is not column
+        ):  # first use, or a provider with no stable column
+            cached = self._values[symbol] = (column, [])
+        values = cached[1]
+        convert = self._convert
+        for i in range(len(values), hi):
+            values.append(convert(column[i]))
+        return values
+
+
 class BuyAndHold(Strategy):
     """Invest ``gross`` of equity once, split by relative ``weights`` (equal by default)."""
 
@@ -283,17 +403,27 @@ class SmaCrossover(Strategy):
         self._selection = None if symbols is None else tuple(symbols)
         self._universe: tuple[str, ...] = ()
         self._long: set[str] = set()
+        self._fast_sums = _RunningSum(fast)
+        self._slow_sums = _RunningSum(slow)
 
     def on_start(self, ctx: Context) -> None:  # noqa: B027
         self._universe = _resolve(ctx, self._selection)
         self._long = set()
+        self._fast_sums = _RunningSum(self._fast)
+        self._slow_sums = _RunningSum(self._slow)
 
     def on_bar(self, ctx: Context) -> None:
+        fast, slow = self._fast, self._slow
         for symbol in self._universe:
-            closes = ctx.history(symbol, self._slow)
-            if len(closes) < self._slow:
+            closes, hi = ctx.view(symbol, n=self._slow)
+            if hi < slow:
                 continue
-            want_long = _mean(closes[-self._fast :]) > _mean(closes)
+            fast_sum = self._fast_sums.get(symbol, closes, hi)
+            slow_sum = self._slow_sums.get(symbol, closes, hi)
+            if fast_sum is None or slow_sum is None:  # a sum that needs rounding: direct formula
+                want_long = _mean(closes[hi - fast : hi]) > _mean(closes[hi - slow : hi])
+            else:
+                want_long = fast_sum / fast > slow_sum / slow
             if want_long == (symbol in self._long):
                 continue
             weight = self._gross / len(self._universe) if want_long else 0.0
@@ -362,9 +492,11 @@ class CrossSectionalMomentum(_Periodic):
     def _weights(self, ctx: Context) -> dict[str, float] | None:
         scores = {}
         for symbol in ctx.symbols:
-            closes = ctx.history(symbol, self._lookback + 1)
-            if len(closes) == self._lookback + 1:
-                scores[symbol] = float(closes[-1 - self._skip] / closes[0]) - 1.0
+            closes, hi = ctx.view(symbol, n=self._lookback + 1)
+            if hi >= self._lookback + 1:
+                scores[symbol] = (
+                    float(closes[hi - 1 - self._skip] / closes[hi - 1 - self._lookback]) - 1.0
+                )
         if len(scores) < self._top + self._bottom:
             return None
         ranked = sorted(scores, key=lambda s: (scores[s], s))
@@ -408,10 +540,12 @@ class ZScoreMeanReversion(Strategy):
         self._selection = None if symbols is None else tuple(symbols)
         self._universe: tuple[str, ...] = ()
         self._state: dict[str, int] = {}
+        self._floats = _Series(float)
 
     def on_start(self, ctx: Context) -> None:  # noqa: B027
         self._universe = _resolve(ctx, self._selection)
         self._state = {}
+        self._floats = _Series(float)
 
     def on_bar(self, ctx: Context) -> None:
         for symbol in self._universe:
@@ -425,10 +559,10 @@ class ZScoreMeanReversion(Strategy):
                 ctx.order_target_percent(symbol, target * self._gross / len(self._universe))
 
     def _zscore(self, ctx: Context, symbol: str) -> float | None:
-        closes = ctx.history(symbol, self._window)
-        if len(closes) < self._window:
+        closes, hi = ctx.view(symbol, n=self._window)
+        if hi < self._window:
             return None
-        values = [float(c) for c in closes]
+        values = self._floats.upto(symbol, closes, hi)[hi - self._window : hi]
         mean = math.fsum(values) / len(values)
         variance = math.fsum((v - mean) ** 2 for v in values) / (len(values) - 1)
         return (values[-1] - mean) / math.sqrt(variance) if variance > 0 else None
@@ -453,14 +587,19 @@ class InverseVolatility(_Periodic):
             raise ValueError("window must be at least 2")
         super().__init__(rebalance_every, window=window, gross=gross)
         self._window, self._gross = window, gross
+        self._logs = _Series(lambda close: math.log(float(close)))
+
+    def on_start(self, ctx: Context) -> None:
+        super().on_start(ctx)
+        self._logs = _Series(lambda close: math.log(float(close)))
 
     def _weights(self, ctx: Context) -> dict[str, float] | None:
         inverse = {}
         for symbol in ctx.symbols:
-            closes = ctx.history(symbol, self._window + 1)
-            if len(closes) < self._window + 1:
+            closes, hi = ctx.view(symbol, n=self._window + 1)
+            if hi < self._window + 1:
                 continue
-            logs = [math.log(float(c)) for c in closes]
+            logs = self._logs.upto(symbol, closes, hi)[hi - self._window - 1 : hi]
             returns = [b - a for a, b in zip(logs, logs[1:], strict=False)]
             mean = math.fsum(returns) / len(returns)
             variance = math.fsum((r - mean) ** 2 for r in returns) / (len(returns) - 1)

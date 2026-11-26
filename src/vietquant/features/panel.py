@@ -12,6 +12,16 @@ Leakage contract
 
 Because a label at ``ts`` reaches ``h`` bars ahead, train/test splits must leave an embargo of
 at least ``max(horizons)`` bars between them; see :func:`train_test_split_time`.
+
+Point-in-time inputs
+--------------------
+* ``universe=`` (with optional ``index=``) keeps, per date, only the symbols listed (or members
+  of the index) on that calendar date.  Indicators and labels are still computed from each
+  symbol's full history; only rows of non-members are left out, so a delisted symbol appears up
+  to its delisting and never after, and cross-sectional steps see that date's members only.
+* ``fundamentals=`` joins, per row, the value of the latest fiscal period announced at or before
+  the row's ``ts`` (``FundamentalStore.asof``); a restatement is seen only from its own
+  announcement.  Fields with nothing announced yet are ``None``.
 """
 
 from __future__ import annotations
@@ -21,11 +31,14 @@ import math
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, tzinfo
 from typing import Any
 
 from vietquant.analytics import _quantile
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData
+from vietquant.data.fundamentals import FundamentalStore
+from vietquant.data.universe import Universe
 from vietquant.features import indicators as ind
 from vietquant.stats.rolling import rolling_percentile_rank
 from vietquant.tables import Table
@@ -208,29 +221,106 @@ def _check_horizons(horizons: Sequence[int]) -> tuple[int, ...]:
     return out
 
 
+def _check_universe(universe: Universe | None, index: str | None) -> None:
+    if universe is not None and not isinstance(universe, Universe):
+        raise TypeError("universe must be a vietquant.data.universe.Universe")
+    if index is not None:
+        if universe is None:
+            raise ValueError("index= needs a universe")
+        universe.members(index, date.min)  # raises for an unknown index
+
+
+def _in_universe(universe: Universe, index: str | None, symbol: str, day: date) -> bool:
+    if index is None:
+        return universe.is_listed(symbol, day)
+    return universe.was_member(index, symbol, day)
+
+
+def _to_date(ts: object, tz: tzinfo) -> date:
+    if not isinstance(ts, datetime):
+        raise ValueError(f"ts must be a datetime to apply a universe, got {ts!r}")
+    return (ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)).astimezone(tz).date()
+
+
+def restrict_to_universe(
+    table: Table,
+    universe: Universe | None,
+    *,
+    index: str | None = None,
+    tz: tzinfo = UTC,
+    symbol_col: str = "symbol",
+    ts_col: str = "ts",
+) -> Table:
+    """Rows of ``table`` whose symbol is listed (or an ``index`` member) on its ``ts`` date.
+
+    ``tz`` maps timestamps to the venue's calendar date.  ``universe=None`` returns ``table``
+    unchanged.  Symbols the universe has never heard of raise rather than vanish silently
+    (unless ``index`` is given, where non-members are the point).
+    """
+    _check_universe(universe, index)
+    if universe is None:
+        return table
+    symbols, stamps = _column(table, symbol_col), _column(table, ts_col)
+    if index is None:
+        unknown = sorted({str(s) for s in symbols if not universe.knows(s)})  # type: ignore[arg-type]
+        if unknown:
+            raise ValueError(f"symbols unknown to the universe: {', '.join(unknown)}")
+    keep = [
+        i
+        for i in range(len(table))
+        if _in_universe(universe, index, symbols[i], _to_date(stamps[i], tz))  # type: ignore[arg-type]
+    ]
+    if len(keep) == len(table):
+        return table
+    return take_rows(table, keep)
+
+
 def compute_features(
     data: MarketData,
     specs: Sequence[FeatureSpec | str | Mapping[str, Any]],
     *,
     horizons: Sequence[int] = (1, 5, 21),
     dropna: bool = False,
+    universe: Universe | None = None,
+    index: str | None = None,
+    tz: tzinfo = UTC,
+    fundamentals: FundamentalStore | None = None,
+    fundamental_fields: Sequence[str] = (),
 ) -> Table:
     """Long panel ``symbol, ts, <features...>, fwd_ret_<h>...`` (rows by symbol then time).
 
     See the module docstring for the leakage contract.  With ``dropna=True`` every row that has
     a ``None`` in any feature *or* label column is dropped (use it for model training, not for
     scoring the latest bar, whose labels are necessarily missing).
+
+    ``universe`` keeps only rows whose symbol is listed on the row's date in ``tz`` (or, with
+    ``index``, a member of that index then); data symbols the universe does not know raise.
+    ``fundamentals`` + ``fundamental_fields`` add one float column per field holding the value
+    announced at or before each row's ``ts`` (``None`` before the first announcement).
     """
+    _check_universe(universe, index)
+    if bool(fundamental_fields) != (fundamentals is not None):
+        raise ValueError("fundamentals and fundamental_fields must be given together")
+    fund_fields = tuple(fundamental_fields)
+    if len(set(fund_fields)) != len(fund_fields) or isinstance(fundamental_fields, str):
+        raise ValueError("fundamental_fields must be a sequence of distinct field names")
+    if fundamentals is not None and not isinstance(fundamentals, FundamentalStore):
+        raise TypeError("fundamentals must be a FundamentalStore")
     parsed = [FeatureSpec.parse(s) for s in specs]
     if not parsed:
         raise ValueError("at least one feature spec is required")
     horizons = _check_horizons(horizons)
     columns = [c for spec in parsed for c in spec.columns]
     labels = [f"fwd_ret_{h}" for h in horizons]
-    if len(set(columns)) != len(columns) or set(columns) & {"symbol", "ts", *labels}:
-        raise ValueError(f"feature column names must be unique, got {columns}")
+    all_columns = [*columns, *fund_fields]
+    if len(set(all_columns)) != len(all_columns) or set(all_columns) & {"symbol", "ts", *labels}:
+        raise ValueError(f"feature column names must be unique, got {all_columns}")
+    if universe is not None and index is None:
+        unknown = sorted(set(data.symbols) - set(universe.symbols))
+        if unknown:
+            raise ValueError(f"data symbols unknown to the universe: {', '.join(unknown)}")
 
-    out: dict[str, list[object]] = {k: [] for k in ("symbol", "ts", *columns, *labels)}
+    out: dict[str, list[object]] = {k: [] for k in ("symbol", "ts", *all_columns, *labels)}
     for symbol in data.symbols:
         ts_ns, closes = data.series(symbol, "close")
         n = len(ts_ns)
@@ -267,7 +357,21 @@ def compute_features(
                 closes_f[i + h] / closes_f[i] - 1.0 if i + h < n else None for i in range(n)
             ]
 
+        if fundamentals is not None:
+            stamps = [from_ns(t) for t in ts_ns]
+            for fund in fund_fields:
+                series[fund] = [
+                    None if r is None else float(r.value)
+                    for r in fundamentals.asof_many(symbol, fund, stamps)
+                ]
+
         keep = range(n)
+        if universe is not None:
+            keep = [
+                i
+                for i in keep
+                if _in_universe(universe, index, symbol, _to_date(from_ns(ts_ns[i]), tz))
+            ]
         if dropna:
             keep = [i for i in keep if all(series[c][i] is not None for c in series)]
         out["symbol"].extend([symbol] * len(keep))
@@ -315,12 +419,22 @@ def average_ranks(values: Sequence[float]) -> list[float]:
 
 
 def cross_sectional_rank(
-    table: Table, column: str, *, by: str = "ts", output: str | None = None
+    table: Table,
+    column: str,
+    *,
+    by: str = "ts",
+    output: str | None = None,
+    universe: Universe | None = None,
+    index: str | None = None,
+    tz: tzinfo = UTC,
 ) -> Table:
     """Add ``<column>_rank``: percentile rank in ``(0, 1]`` within each ``by`` group (per date).
 
     Ties share their mean rank; ``None``/non-finite entries stay ``None`` and do not count.
+    With ``universe`` (and ``index``) only that date's listed symbols (index members) are kept
+    and ranked; the others' rows are dropped (see :func:`restrict_to_universe`).
     """
+    table = restrict_to_universe(table, universe, index=index, tz=tz)
     values = _column(table, column)
     output = output or f"{column}_rank"
     if output in table:
@@ -335,11 +449,24 @@ def cross_sectional_rank(
 
 
 def winsorize(
-    table: Table, column: str, lower: float = 0.01, upper: float = 0.99, *, by: str | None = None
+    table: Table,
+    column: str,
+    lower: float = 0.01,
+    upper: float = 0.99,
+    *,
+    by: str | None = None,
+    universe: Universe | None = None,
+    index: str | None = None,
+    tz: tzinfo = UTC,
 ) -> Table:
-    """Clip ``column`` to its ``lower``/``upper`` quantiles (pooled, or per ``by`` group)."""
+    """Clip ``column`` to its ``lower``/``upper`` quantiles (pooled, or per ``by`` group).
+
+    With ``universe`` (and ``index``) the quantiles come from, and the result holds, only rows
+    whose symbol is listed (an index member) on the row's date.
+    """
     if not (0.0 <= lower < upper <= 1.0):
         raise ValueError("require 0 <= lower < upper <= 1")
+    table = restrict_to_universe(table, universe, index=index, tz=tz)
     values = _column(table, column)
     clipped = list(values)
     for rows in _groups(table, by).values():

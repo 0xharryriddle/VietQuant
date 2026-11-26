@@ -1,5 +1,6 @@
 """Stdlib-only feature and factor toolkit for data scientists and quant researchers."""
 
+from vietquant.features.alpha158 import alpha158, alpha158_names
 from vietquant.features.factors import FactorReport, factor_report, spearman
 from vietquant.features.indicators import (
     adx,
@@ -39,12 +40,15 @@ from vietquant.features.panel import (
     compute_features,
     cross_sectional_rank,
     feature_names,
+    restrict_to_universe,
     train_test_split_time,
     winsorize,
 )
 
 __all__ = [
     "adx",
+    "alpha158",
+    "alpha158_names",
     "amihud_illiquidity",
     "atr",
     "atr_pct",
@@ -76,6 +80,7 @@ __all__ = [
     "sma",
     "spearman",
     "stochastic",
+    "restrict_to_universe",
     "train_test_split_time",
     "true_range",
     "variance_ratio",

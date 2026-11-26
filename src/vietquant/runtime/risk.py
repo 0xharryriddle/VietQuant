@@ -18,6 +18,11 @@ price; with no price the order is rejected rather than waved through.  The kill 
 lives here; the runtime's ``kill_switch()`` also cancels open orders.  The daily loss limit
 compares equity with equity at the first check of the (``timezone``) day; with
 ``auto_kill_on_daily_loss`` a breach found by :meth:`on_account` arms the kill switch.
+
+``rules_of`` may return a :class:`~vietquant.markets.rulebook.Rulebook`: the version in force on
+the venue-local date of the event clock is used (an order dated before the book's first version
+is rejected, "no market rules").  The position ledger's own settlement rules
+(:class:`~vietquant.runtime.accounting.Accounting`) still come from its ``rules_of``.
 """
 
 from __future__ import annotations
@@ -25,13 +30,15 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from vietquant.adapters.base import OrderRequest
-from vietquant.core.domain import NS_PER_SECOND, Side, from_ns
+from vietquant.core.domain import NS_PER_SECOND, Side, from_ns, to_ns
 from vietquant.markets.base import MarketRules, Phase
+from vietquant.markets.rulebook import Rulebook, rules_on
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.cache import Cache
 from vietquant.runtime.events import InstrumentStatus
@@ -108,7 +115,7 @@ class RiskEngine:
         self,
         config: RiskConfig,
         *,
-        rules_of: Callable[[str], MarketRules],
+        rules_of: Callable[[str], MarketRules | Rulebook],
         cache: Cache,
         accounting: Accounting,
         oms: OrderManager,
@@ -189,7 +196,8 @@ class RiskEngine:
         if cfg.daily_loss_limit is not None and self.daily_pnl() <= -cfg.daily_loss_limit:
             return f"daily loss limit {cfg.daily_loss_limit} reached"
         try:
-            rules = self._rules_of(request.instrument)
+            source = self._rules_of(request.instrument)
+            rules = self._resolve(source)
         except (KeyError, ValueError) as exc:
             return f"no market rules for {request.instrument}: {exc}"
         reason = self._well_formed(request, rules)
@@ -207,6 +215,14 @@ class RiskEngine:
         if reason:
             return reason
         return self._limits(request, rules)
+
+    def _resolve(self, source: MarketRules | Rulebook) -> MarketRules:
+        """Rules in force on the (venue-local) date of the event clock; a plain
+        :class:`MarketRules` is always in force."""
+        if not isinstance(source, Rulebook):
+            return source
+        tz = source.latest.rules.calendar.tz
+        return rules_on(source, from_ns(self._now()).astimezone(tz).date())
 
     @staticmethod
     def _well_formed(request: OrderRequest, rules: MarketRules) -> str | None:
@@ -267,7 +283,7 @@ class RiskEngine:
             _ZERO,
         )
         if rules.settlement_days > 0 and not rules.sell_unsettled:
-            available = acct.settled_quantity(request.instrument) - pending
+            available = self._settled_by_next_session(request.instrument, rules) - pending
             if request.quantity > available and (position > 0 or not rules.allow_short):
                 return (
                     f"sell {request.quantity} exceeds settled quantity "
@@ -279,6 +295,29 @@ class RiskEngine:
                 f"exceeds position {max(position, _ZERO)} less open sells {pending}"
             )
         return None
+
+    def _settled_by_next_session(self, instrument: str, rules: MarketRules) -> Decimal:
+        """Long quantity settled when an order sent now can first trade.
+
+        Bar-fed instruments trade from the next bar (the bar engine's rule), so settlement is
+        judged at the start of the next trading day; tick-fed ones can fill at once and are
+        judged now."""
+        acct = self._accounting
+        pos = acct._positions.get(instrument)
+        if pos is None or pos.quantity <= 0:
+            return _ZERO
+        cache = self._cache
+        if (
+            cache.bar(instrument) is None
+            or cache.quote(instrument) is not None
+            or cache.trade(instrument) is not None
+        ):
+            return acct.settled_quantity(instrument)  # tick-fed: an order can fill at once
+        cal = rules.calendar
+        today = from_ns(self._now()).astimezone(cal.tz).date()
+        horizon = to_ns(datetime.combine(cal.next_trading_day(today), time(0), tzinfo=cal.tz))
+        locked = sum((lot[1] for lot in pos.lots if lot[0] > horizon), _ZERO)
+        return pos.quantity - locked
 
     def _others(self, request: OrderRequest) -> list[ManagedOrder]:
         """Open orders on the instrument other than the one being checked (it is already in

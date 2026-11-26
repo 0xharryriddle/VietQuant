@@ -45,8 +45,11 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant studio verify DIR` | Re-check a bundle's hashes, post lengths, numbers, wording and disclaimers; exits 1 on any problem. |
 | `vietquant lake info\|ingest\|query\|compact\|export` | Local Parquet data lake ([guide](lake.md), [reference](#vietquant-lake)). |
 | `vietquant exp ls\|show\|compare\|reproduce\|rm` | Experiment registry ([guide](experiments.md), [reference](#vietquant-exp)). |
+| `vietquant study [--db PATH] list\|show NAME\|report NAME [--json]\|seal NAME --start ISO` | Search accounting: list studies, show their trials, print the deflated-Sharpe and PBO verdict, seal a lockbox ([guide](studies.md)). |
+| `vietquant mcp --study NAME [--db PATH] [--root DIR]… [--max-trials N] [--seal ISO]` | Serve VietQuant to AI agents over the Model Context Protocol (stdio); every backtest is a counted trial ([guide](mcp.md)). |
+| `vietquant trapbench run [--json] [--trap ID]…`, `trapbench export DIR` | Run the Trap Bench on VietQuant against independent oracles, or export the trap worlds as plain files for other frameworks ([guide](trapbench.md)). |
 | `vietquant bench [--quick]` | Benchmark the engines ([guide](performance.md), [reference](#vietquant-bench)). |
-| `vietquant markets [ID] [--json] [--html F --year N --reference P]` | List market profiles, print one profile's rules, or write its calendar, session and price-band dashboard ([guide](markets.md)). |
+| `vietquant markets [ID] [--json] [--history] [--on ISO] [--html F --year N --reference P]` | List market profiles, print one profile's rules, every dated version of them with sources (`--history`), the version in force on a date (`--on`), or write its calendar, session and price-band dashboard ([guide](markets.md)). |
 | `vietquant providers [NAME] [--json]` | List data and broker providers with what they offer, whether they need a key and what was verified live, or describe one ([guide](providers.md)). |
 | `vietquant live run CONFIG [--mode backtest\|paper\|live] [--live] [--duration S] [--json] [--html F]` | Run a trading node. Exits 3 if the kill switch fired. Real orders need `--live` and the config acknowledgement ([guide](live.md)). |
 | `vietquant live replay CONFIG [--json] [--html F]` | Run the config's replay section as a deterministic backtest. |

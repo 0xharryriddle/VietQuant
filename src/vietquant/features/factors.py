@@ -11,10 +11,16 @@ import math
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
-from vietquant.features.panel import _check_horizons, _finite_number, average_ranks
+from vietquant.data.universe import Universe
+from vietquant.features.panel import (
+    _check_horizons,
+    _finite_number,
+    average_ranks,
+    restrict_to_universe,
+)
 from vietquant.tables import Table
 
 _MIN_IC_NAMES = 3
@@ -84,6 +90,9 @@ def factor_report(
     *,
     horizons: Sequence[int] = (1, 5, 21),
     quantiles: int = 5,
+    universe: Universe | None = None,
+    index: str | None = None,
+    tz: tzinfo = UTC,
 ) -> FactorReport:
     """Evaluate ``factor`` against the ``fwd_ret_<h>`` labels in ``table``.
 
@@ -91,7 +100,11 @@ def factor_report(
     are skipped.  Quantile membership uses the factor's average rank, so tied values always land
     in the same bucket.  ``quantile_returns.mean_return`` averages the per-date bucket mean
     return; ``count`` is the number of observations behind it.
+
+    With ``universe`` (and ``index``) only rows whose symbol is listed (an index member) on the
+    row's date enter the ICs and quantile buckets; use it when the panel was built without one.
     """
+    table = restrict_to_universe(table, universe, index=index, tz=tz)
     horizons = _check_horizons(horizons)
     if isinstance(quantiles, bool) or not isinstance(quantiles, int) or quantiles < 2:
         raise ValueError("quantiles must be an integer >= 2")

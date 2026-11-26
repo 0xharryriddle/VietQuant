@@ -40,6 +40,32 @@ Every function also works on plain lists. `vietquant.features.rsi(closes, 14)` r
 
 Panel helpers: `cross_sectional_rank(table, column)` and `winsorize(table, column, lower, upper)` return new tables.
 
+## Point-in-time inputs
+
+```python
+from zoneinfo import ZoneInfo
+from vietquant.data.fundamentals import load_fundamentals_csv
+from vietquant.data.universe import universe_from_csv
+
+universe = universe_from_csv("listings.csv", "memberships.csv")
+store = load_fundamentals_csv("fundamentals.csv")
+
+panel = vq.compute_features(
+    data, ["momentum:126:21"], universe=universe, index="VN30", tz=ZoneInfo("Asia/Ho_Chi_Minh"),
+    fundamentals=store, fundamental_fields=["eps"],
+)
+```
+
+| Parameter | Effect |
+|---|---|
+| `universe=` | Per row date (in `tz`, default UTC), keep only symbols listed that day. A delisted symbol is in the panel before its delisting and absent after. Data symbols the universe does not know raise. Indicators and labels still use each symbol's full history; only rows are filtered. |
+| `index=` | With `universe`, keep only members of that index on the date instead of all listed symbols. |
+| `fundamentals=`, `fundamental_fields=` | Add one float column per field: the value of the latest period announced at or before the row's `ts` (`None` before the first announcement). A restatement shows up only from its own `available_at`. Both must be given together. |
+
+`cross_sectional_rank`, `winsorize` and `factor_report` accept the same `universe=`, `index=` and `tz=`, for panels built without them: non-member rows are dropped before ranks, clipping quantiles, ICs or quantile buckets are computed. `restrict_to_universe(table, universe, index=...)` does the filtering on its own.
+
+A row's `ts` is its decision time, so a fundamental announced after the bar timestamp is not visible even if announced later the same day. Daily bars stamped at midnight therefore see yesterday's announcements only.
+
 ## Factor report
 
 | Table | Content |

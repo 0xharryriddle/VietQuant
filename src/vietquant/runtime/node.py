@@ -55,13 +55,14 @@ from vietquant.backtest.execution import (
     FixedBpsSlippage,
     NoSlippage,
 )
-from vietquant.core.domain import NS_PER_DAY, Instrument, Side, to_ns
+from vietquant.core.domain import NS_PER_DAY, Instrument, Side, from_ns, to_ns
 from vietquant.markets.base import (
     FeeSchedule,
     MarketRules,
     TickLadder,
     TradingCalendar,
 )
+from vietquant.markets.rulebook import Rulebook, latest_rules, rules_on
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.bus import Bus, Subscription
 from vietquant.runtime.cache import Cache
@@ -108,16 +109,17 @@ class UnknownMarket(NodeConfigError, KeyError):
 
 
 class RulesRegistry:
-    """Resolve an instrument id to its :class:`MarketRules`: exact id, then venue prefix, then
-    the ``"*"`` default."""
+    """Resolve an instrument id to its :class:`MarketRules` or effective-dated
+    :class:`~vietquant.markets.rulebook.Rulebook`: exact id, then venue prefix, then the ``"*"``
+    default.  Consumers resolve a rulebook by the date of the event they handle."""
 
-    def __init__(self, rules: Mapping[str, MarketRules] | None = None) -> None:
+    def __init__(self, rules: Mapping[str, MarketRules | Rulebook] | None = None) -> None:
         self._rules = dict(rules or {})
 
-    def add(self, key: str, rules: MarketRules) -> None:
+    def add(self, key: str, rules: MarketRules | Rulebook) -> None:
         self._rules[key] = rules
 
-    def __call__(self, instrument: str) -> MarketRules:
+    def __call__(self, instrument: str) -> MarketRules | Rulebook:
         rules = self._rules.get(instrument)
         if rules is None:
             venue = instrument.partition(":")[0]
@@ -166,7 +168,7 @@ class Runtime:
     def __init__(
         self,
         *,
-        rules: Callable[[str], MarketRules] | Mapping[str, MarketRules],
+        rules: Callable[[str], MarketRules | Rulebook] | Mapping[str, MarketRules | Rulebook],
         venue: Venue,
         clock: Clock | None = None,
         initial_cash: Decimal = Decimal(100_000),
@@ -217,7 +219,13 @@ class Runtime:
     # -- StrategyHost -----------------------------------------------------------------
 
     def rules(self, instrument: str) -> MarketRules:
-        rules = self.rules_of(instrument)
+        """Rules in force now: the version of a rulebook on the event clock's venue-local date
+        (the latest while the clock has not started)."""
+        source = self.rules_of(instrument)
+        rules = latest_rules(source)
+        if isinstance(source, Rulebook) and self.clock.now_ns > 0:
+            day = from_ns(self.clock.now_ns).astimezone(rules.calendar.tz).date()
+            rules = rules_on(source, day)
         if instrument not in self._currency_ok:
             if rules.currency != self.accounting.currency:
                 raise ValueError(
@@ -603,7 +611,7 @@ class TradingNode:
         base_dir: Path | None = None,
         allow_live: bool = False,
         mode: str | None = None,
-        rules: Mapping[str, MarketRules] | None = None,
+        rules: Mapping[str, MarketRules | Rulebook] | None = None,
         events: Iterable[Event] | None = None,
         provider_factory: Callable[..., Any] | None = None,
         sinks: Sequence[EventSink] = (),
@@ -641,7 +649,7 @@ class TradingNode:
         path = Path(value)
         return path if path.is_absolute() else self.base_dir / path
 
-    def _build(self, explicit_rules: Mapping[str, MarketRules] | None) -> None:
+    def _build(self, explicit_rules: Mapping[str, MarketRules | Rulebook] | None) -> None:
         cfg = self.config
         run = _obj(
             cfg.get("run", {}),
@@ -721,7 +729,7 @@ class TradingNode:
                         ),
                     )
         if currency is None:
-            known = list(named.values()) + list((explicit_rules or {}).values())
+            known = [latest_rules(r) for r in (*named.values(), *(explicit_rules or {}).values())]
             currency = known[0].currency if known else "USD"
         cash = _dec(account.get("initial_cash", "100000"), "account.initial_cash")
 
@@ -791,18 +799,20 @@ class TradingNode:
 
         return ParquetEventSink(root)
 
-    def _named_markets(self, cfg: Mapping[str, Any]) -> dict[str, MarketRules]:
-        from vietquant.markets import get_market
+    def _named_markets(self, cfg: Mapping[str, Any]) -> dict[str, Rulebook]:
+        from vietquant.markets import get_rulebook
 
-        out: dict[str, MarketRules] = {}
+        out: dict[str, Rulebook] = {}
         try:
             if "market" in cfg:
-                out["*"] = get_market(_text(cfg["market"], "market"))
+                out["*"] = get_rulebook(_text(cfg["market"], "market"))
             markets = cfg.get("markets", {})
             if not isinstance(markets, dict):
                 raise NodeConfigError("markets must map venue names to market ids")
             for venue, market_id in markets.items():
-                out[_text(venue, "markets key")] = get_market(_text(market_id, f"markets.{venue}"))
+                out[_text(venue, "markets key")] = get_rulebook(
+                    _text(market_id, f"markets.{venue}")
+                )
         except ValueError as exc:
             if isinstance(exc, NodeConfigError):
                 raise

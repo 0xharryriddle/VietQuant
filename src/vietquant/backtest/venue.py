@@ -20,22 +20,39 @@ Fill windows, from the venue calendar:
 Price band: the reference is the previous bar-date's last close (rescaled on ex-dates), so the first
 trading day of a series has no band.  A bar with ``open == high == low == close`` at or beyond the
 ceiling is locked up (no sell-side liquidity for buyers); at or below the floor it is locked down.
+The venue's ``wide_band`` replaces the band on a symbol's first listing day (when the clock is told
+which date that is) and on its first bar after at least ``wide_band_after_days`` missed trading days
+(by the venue calendar); both need a reference close, so a series' very first day is never banded.
+
+Dated rules: the clock may follow a :class:`~vietquant.markets.rulebook.Rulebook`.  The rules in
+force are resolved from the bar date each time the date rolls, so band, ticks, lots, settlement,
+sessions and fees all follow the version of that day; a T+n release date is computed with the rules
+of the *trade* date.  Sellability is also limited by listing locks (bonus shares that have been
+credited but are not yet listed).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, date, tzinfo
+from datetime import UTC, date, timedelta, tzinfo
 from decimal import Decimal
 
 from vietquant.core.domain import NS_PER_SECOND, Bar, OrderType, from_ns
 from vietquant.markets.base import MarketRules, Phase
+from vietquant.markets.rulebook import Rulebook
 
 DAILY_GAP_NS = 20 * 3600 * NS_PER_SECOND
 
 
 @dataclass(slots=True)
 class SymbolClock:
+    """Venue state of one symbol; ``rules`` is the rule set in force on ``date``.
+
+    Pass ``book`` to resolve ``rules`` from a rulebook at every date roll (``rules`` then starts
+    as the book's latest version).  ``new_listing(day)`` says whether ``day`` is the symbol's
+    first listing day; ``windows=False`` makes every bar tradable (always-open venues)."""
+
     rules: MarketRules | None
     daily: bool
     tz: tzinfo = UTC
@@ -48,22 +65,47 @@ class SymbolClock:
     locked_up: bool = False
     locked_down: bool = False
     rolled: bool = False
+    wide: bool = False
+    book: Rulebook | None = None
+    new_listing: Callable[[date], bool] | None = None
+    windows: bool = True
     _open_seen: bool = False
     lots: list[tuple[date, Decimal]] = field(default_factory=list)
+    listing_lots: list[tuple[date, Decimal]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        if self.book is not None:
+            self.rules = self.book.latest.rules
         if self.rules is not None:
             self.tz = self.rules.calendar.tz
 
     def advance(self, bar: Bar) -> None:
-        """Move to ``bar``: roll the date, then derive the tradability flags."""
+        """Move to ``bar``: roll the date (resolving the rules in force), then flag the day."""
         instant = bar.ts_ns if self.daily else bar.ts_ns - 1
         today = from_ns(instant).astimezone(self.tz).date()
         self.rolled = today != self.date
         if self.rolled:
+            previous = self.date
+            if self.book is not None:
+                self.rules = self.book.at(today).rules
             self.reference = self.last_close
             self.date = today
             self._open_seen = False
+            self.wide = self._wide_band_today(previous, today)
+
+    def _wide_band_today(self, previous: date | None, today: date) -> bool:
+        rules = self.rules
+        if rules is None or rules.wide_band is None or self.reference is None:
+            return False
+        if self.new_listing is not None and self.new_listing(today):
+            return True
+        after = rules.wide_band_after_days
+        if after is None or previous is None or (today - previous).days - 1 < after:
+            return False
+        missed = rules.calendar.trading_days(
+            previous + timedelta(days=1), today - timedelta(days=1)
+        )
+        return len(missed) >= after
 
     def finish(self, bar: Bar) -> None:
         """Classify ``bar`` (after any ex-date reference rescale) and remember its close."""
@@ -74,7 +116,9 @@ class SymbolClock:
             return
         calendar = rules.calendar
         assert self.date is not None
-        if self.daily:
+        if not self.windows:
+            self.cont_ok = self.open_ok = self.close_ok = True
+        elif self.daily:
             ok = calendar.is_trading_day(self.date)
             self.cont_ok = self.open_ok = self.close_ok = ok
         else:
@@ -87,7 +131,9 @@ class SymbolClock:
             self.close_ok = closing and self._at_day_end(bar)
         tradable = self.cont_ok or self.open_ok or self.close_ok
         if rules.band is not None and self.reference is not None and tradable:
-            floor, ceiling = rules.band.limits(self.reference, rules.ticks)
+            limits = rules.limits(self.reference, wide=self.wide)
+            assert limits is not None
+            floor, ceiling = limits
             flat = bar.open == bar.high == bar.low == bar.close
             self.locked_up = flat and bar.close >= ceiling
             self.locked_down = flat and bar.close <= floor
@@ -113,13 +159,38 @@ class SymbolClock:
             return self.close_ok
         return self.cont_ok
 
-    # -- settlement ------------------------------------------------------------------
+    # -- settlement and listing locks ----------------------------------------------------
 
     def sellable(self, held: Decimal) -> Decimal:
-        """Long shares that have settled as of the current date."""
+        """Long shares that are settled and listed as of the current date."""
         assert self.date is not None
         self.lots = [(d, q) for d, q in self.lots if d > self.date]
-        return held - sum((q for _, q in self.lots), Decimal(0))
+        self.listing_lots = [(d, q) for d, q in self.listing_lots if d > self.date]
+        locked = sum((q for _, q in self.lots), Decimal(0))
+        return held - locked - sum((q for _, q in self.listing_lots), Decimal(0))
+
+    @property
+    def has_locks(self) -> bool:
+        return bool(self.lots or self.listing_lots)
+
+    def lock_reason(self, sold: Decimal, sellable: Decimal) -> str:
+        """Why ``sold`` shares cannot be sold when only ``sellable`` are free (call after
+        :meth:`sellable`)."""
+        free = max(sellable, Decimal(0))
+        unsettled = bool(self.lots) and self.rules is not None
+        if unsettled and not self.listing_lots:
+            assert self.rules is not None
+            return (
+                f"selling {sold} but only {free} shares are settled "
+                f"(T+{self.rules.settlement_days} on {self.rules.id}, {self.date})"
+            )
+        if self.listing_lots and not unsettled:
+            until = max(d for d, _ in self.listing_lots)
+            return (
+                f"selling {sold} but only {free} shares are listed "
+                f"(bonus shares list on {until}, {self.date})"
+            )
+        return f"selling {sold} but only {free} shares are settled and listed ({self.date})"
 
     def record_buy(self, quantity: Decimal) -> None:
         """Track newly bought long shares until they settle (T+n, ``sell_unsettled`` False)."""
@@ -129,3 +200,9 @@ class SymbolClock:
         assert self.date is not None
         settle = rules.calendar.add_trading_days(self.date, rules.settlement_days)
         self.lots.append((settle, quantity))
+
+    def lock_until_listed(self, listing_date: date, quantity: Decimal) -> None:
+        """Bonus/split shares credited today stay unsellable until ``listing_date``."""
+        assert self.date is not None
+        if quantity > 0 and listing_date > self.date:
+            self.listing_lots.append((listing_date, quantity))

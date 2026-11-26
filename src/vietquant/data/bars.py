@@ -28,7 +28,7 @@ _TRADING_DAYS_PER_YEAR = 252
 class MarketData:
     """Immutable bars indexed by symbol and close timestamp, stored column-wise."""
 
-    __slots__ = ("_bars", "_columns", "_timeline", "_ts")
+    __slots__ = ("_bars", "_columns", "_symbols", "_timeline", "_ts")
 
     def __init__(self, bars_by_symbol: dict[str, list[Bar]]) -> None:
         self._bars = {s: tuple(bars) for s, bars in sorted(bars_by_symbol.items())}
@@ -37,6 +37,7 @@ class MarketData:
             s: {f: [getattr(b, f) for b in bars] for f in FIELDS} for s, bars in self._bars.items()
         }
         self._timeline = tuple(sorted({t for ts in self._ts.values() for t in ts}))
+        self._symbols = tuple(self._bars)
 
     @classmethod
     def from_bars(cls, bars: Iterable[Bar]) -> MarketData:
@@ -53,7 +54,7 @@ class MarketData:
 
     @property
     def symbols(self) -> tuple[str, ...]:
-        return tuple(self._bars)
+        return self._symbols
 
     @property
     def timeline(self) -> tuple[int, ...]:
@@ -62,9 +63,19 @@ class MarketData:
 
     def bar(self, symbol: str, ts_ns: int) -> Bar | None:
         """The bar closing exactly at ``ts_ns``."""
-        ts = self._ts_of(symbol)
+        try:
+            ts = self._ts[symbol]
+        except KeyError:
+            raise ValueError(f"unknown symbol {symbol!r}") from None
         i = bisect_right(ts, ts_ns)
         return self._bars[symbol][i - 1] if i and ts[i - 1] == ts_ns else None
+
+    def rows(self, symbol: str) -> tuple[Bar, ...]:
+        """All bars of ``symbol`` in time order (for engines that walk the timeline in step)."""
+        try:
+            return self._bars[symbol]
+        except KeyError:
+            raise ValueError(f"unknown symbol {symbol!r}") from None
 
     def last_bar(self, symbol: str, ts_ns: int) -> Bar | None:
         """Latest bar closing at or before ``ts_ns``."""
@@ -75,9 +86,24 @@ class MarketData:
         """Up to ``n`` most recent ``field`` values with bar close <= ``end_ts_ns`` (inclusive)."""
         if n < 1:
             raise ValueError("n must be positive")
-        column = self._column(symbol, field)
+        try:
+            column = self._columns[symbol][field]
+        except KeyError:
+            column = self._column(symbol, field)  # raises the precise error
         hi = bisect_right(self._ts[symbol], end_ts_ns)
         return column[max(0, hi - n) : hi]
+
+    def view(self, symbol: str, end_ts_ns: int, field: str = "close") -> tuple[list[Decimal], int]:
+        """``(column, hi)``: the symbol's whole ``field`` column and the number of bars closing at
+        or before ``end_ts_ns``, so ``column[:hi]`` is what :meth:`history` slices from.
+
+        No copy is made: the list is shared storage and must not be modified.  Strategies use it
+        to read single values or to update running statistics in O(1) per bar."""
+        try:
+            column = self._columns[symbol][field]
+        except KeyError:
+            column = self._column(symbol, field)  # raises the precise error
+        return column, bisect_right(self._ts[symbol], end_ts_ns)
 
     def series(self, symbol: str, field: str) -> tuple[list[int], list[Decimal]]:
         column = self._column(symbol, field)

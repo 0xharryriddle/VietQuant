@@ -388,3 +388,42 @@ def test_orders_in_a_foreign_currency_are_rejected_not_booked():
     rt.process([quote(1)])
     rejected(probe, send(rt, Side.BUY, 1), "quoted in EUR")
     assert rt.venue.open_order_count == 0
+
+
+def test_risk_resolves_a_rulebook_by_the_event_date():
+    from datetime import date
+
+    from vietquant.adapters.base import OrderRequest
+    from vietquant.markets.rulebook import Rulebook, RuleVersion
+    from vietquant.runtime.accounting import Accounting
+    from vietquant.runtime.cache import Cache
+    from vietquant.runtime.oms import OrderManager
+    from vietquant.runtime.risk import RiskEngine
+
+    old, new = rules(lot_size=D(10)), rules(lot_size=D(100))
+    book = Rulebook(
+        "t.risk",
+        [
+            RuleVersion(date(2026, 1, 1), old, summary="lot 10"),
+            RuleVersion(date(2026, 11, 12), new, summary="lot 100"),
+        ],
+    )
+    now = [to_ns(datetime(2026, 11, 11, 12, tzinfo=UTC))]
+    engine = RiskEngine(
+        RiskConfig(),
+        rules_of=lambda _i: book,
+        cache=Cache(),
+        accounting=Accounting(D(1_000_000), "USD", lambda _i: old),
+        oms=OrderManager("VQ"),
+        now_ns=lambda: now[0],
+    )
+
+    def request(quantity: int) -> OrderRequest:
+        return OrderRequest("c1", A, Side.BUY, D(quantity), "limit", D("10.00"), "day")
+
+    assert engine.check(request(30)) is None  # lot 10 in force on Nov 11
+    now[0] = to_ns(datetime(2026, 11, 12, 12, tzinfo=UTC))
+    assert "not a multiple of the lot size 100" in (engine.check(request(30)) or "")
+    assert engine.check(request(300)) is None
+    now[0] = to_ns(datetime(2025, 6, 1, 12, tzinfo=UTC))  # before the book starts
+    assert "no market rules" in (engine.check(request(300)) or "")

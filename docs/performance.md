@@ -119,7 +119,7 @@ The result's `table` has one row per parameter set: the parameters, then `final_
 
 Other options:
 
-- `batched=True` calls the signal once per chunk with each parameter as a length-`P` array. The built-in `zscore_reversion` supports it and is then much faster, because the sets share the rolling z-scores. A custom signal must return `(P, T, N)`.
+- `batched=True` calls the signal once per chunk with each parameter as a length-`P` array. The built-in `zscore_reversion` supports it and is then much faster, because the sets share the rolling z-scores. A custom signal must return `(P, T, N)`. The built-in `sma_crossover` needs no flag: when the sets differ only in `fast` and `slow`, the sweep computes each rolling mean once and compares all pairs as 2-D array operations (the weights are element-for-element those of the per-set signal).
 - `fixed={...}` passes parameters to every call. `skip_invalid=True` lists parameter sets that the signal rejects in `res.skipped` instead of raising; it is not available with `batched`.
 - `max_chunk_mb` bounds the memory of one chunk. The signal can be any function `fn(panel, **params)` that returns `(T, N)` weights.
 
@@ -137,7 +137,7 @@ print(len(bad.sets), bad.skipped)
 2 ({'fast': 50, 'slow': 20}, {'fast': 50, 'slow': 40})
 ```
 
-For the grid above, one sweep of 30 sets took about 0.02 s on the fast engine. Running the same 30 parameter sets one by one through the event engine took about 2 to 3 s, roughly 100 times longer. Three runs on one machine gave ratios between 112 and 125. The panel was already built; building it is a separate cost (see the next section).
+For the grid above, one sweep of 30 sets took about 0.011 s on the fast engine. Running the same 30 parameter sets one by one through the event engine took about 0.73 s, roughly 68 times longer (three runs gave 68 to 69). The same comparison took 0.016 s against 1.9 s (about 115 times) before the event engine was tuned: the event engine's built-in `SmaCrossover` now keeps running sums, so the gap to the fast engine shrank although the fast engine got faster too. The panel was already built; building it is a separate cost (see the next section).
 
 The `vietquant lab backtest` sweep (the `sweep` block of a [backtest config](configuration.md)) uses the event engine. The fast engine is available from Python only.
 
@@ -160,39 +160,39 @@ Measured on an Apple M4 (10 logical CPUs), macOS 26.5.1, Python 3.11.15, numpy 2
 
 | benchmark | work | seconds | rate | notes |
 |---|---:|---:|---:|---|
-| event engine, 10 symbols | 5,000 bars | 0.020 | 250,664 bars/s | 500 bars/symbol, 208 fills |
-| event engine, 50 symbols | 25,000 bars | 0.115 | 217,546 bars/s | 500 bars/symbol, 938 fills |
-| event engine, 100 symbols | 50,000 bars | 0.275 | 181,656 bars/s | 500 bars/symbol, 1729 fills |
-| event engine, 500 symbols | 60,000 bars | 0.568 | 105,583 bars/s | 120 bars/symbol, 1666 fills |
-| fast engine, 10 symbols | 5,000 bars | 0.006 | 881,744 bars/s | 4x event engine |
-| fast engine, 50 symbols | 25,000 bars | 0.006 | 4,261,424 bars/s | 20x event engine |
-| fast engine, 100 symbols | 50,000 bars | 0.006 | 8,107,889 bars/s | 45x event engine |
-| fast engine, 500 symbols | 60,000 bars | 0.002 | 24,705,765 bars/s | 234x event engine |
-| sweep sma_crossover (per-set signals) | 1,000 sets | 0.174 | 5,732 sets/s | |
-| sweep zscore_reversion (batched) | 1,008 sets | 0.218 | 4,629 sets/s | |
-| order book (limit+market+cancel mix) | 300,000 ops | 0.390 | 768,534 ops/s | 575,852 orders/s, 111845 fills |
-| rl env vietquant/Trading-v0 | 10,000 steps | 0.017 | 602,339 steps/s | 6 episodes |
-| rl env vietquant/Portfolio-v0 | 10,000 steps | 0.071 | 140,054 steps/s | 6 episodes |
-| runtime event JSON round trip | 100,000 events | 0.810 | 123,455 events/s | |
-| runtime bus publish (2 subscribers) | 100,000 events | 0.022 | 4,517,358 events/s | |
+| event engine, 10 symbols | 5,000 bars | 0.012 | 424,642 bars/s | 500 bars/symbol, 208 fills |
+| event engine, 50 symbols | 25,000 bars | 0.061 | 411,566 bars/s | 500 bars/symbol, 938 fills |
+| event engine, 100 symbols | 50,000 bars | 0.139 | 359,781 bars/s | 500 bars/symbol, 1729 fills |
+| event engine, 500 symbols | 60,000 bars | 0.239 | 250,921 bars/s | 120 bars/symbol, 1666 fills |
+| fast engine, 10 symbols | 5,000 bars | 0.005 | 921,992 bars/s | 2x event engine |
+| fast engine, 50 symbols | 25,000 bars | 0.006 | 4,485,176 bars/s | 11x event engine |
+| fast engine, 100 symbols | 50,000 bars | 0.006 | 8,476,911 bars/s | 24x event engine |
+| fast engine, 500 symbols | 60,000 bars | 0.002 | 28,430,965 bars/s | 113x event engine |
+| sweep sma_crossover (window grid) | 1,000 sets | 0.145 | 6,884 sets/s | |
+| sweep zscore_reversion (batched) | 1,008 sets | 0.206 | 4,897 sets/s | |
+| order book (limit+market+cancel mix) | 300,000 ops | 0.391 | 766,898 ops/s | 574,626 orders/s, 111845 fills |
+| rl env vietquant/Trading-v0 | 10,000 steps | 0.014 | 708,100 steps/s | 6 episodes |
+| rl env vietquant/Portfolio-v0 | 10,000 steps | 0.070 | 143,679 steps/s | 6 episodes |
+| runtime event JSON round trip | 100,000 events | 0.767 | 130,373 events/s | |
+| runtime bus publish (2 subscribers) | 100,000 events | 0.022 | 4,528,746 events/s | |
 
 And with `vietquant bench --quick` (one repeat, small sizes):
 
 | benchmark | work | seconds | rate | notes |
 |---|---:|---:|---:|---|
-| event engine, 10 symbols | 1,200 bars | 0.005 | 256,474 bars/s | 120 bars/symbol, 52 fills |
-| event engine, 50 symbols | 6,000 bars | 0.022 | 269,412 bars/s | 120 bars/symbol, 188 fills |
-| fast engine, 10 symbols | 1,200 bars | 0.002 | 791,274 bars/s | 3x event engine |
-| fast engine, 50 symbols | 6,000 bars | 0.002 | 3,963,774 bars/s | 15x event engine |
-| sweep sma_crossover (per-set signals) | 200 sets | 0.047 | 4,283 sets/s | |
-| sweep zscore_reversion (batched) | 200 sets | 0.068 | 2,957 sets/s | |
-| order book (limit+market+cancel mix) | 50,000 ops | 0.034 | 1,488,283 ops/s | 1,112,938 orders/s, 18552 fills |
-| rl env vietquant/Trading-v0 | 2,000 steps | 0.004 | 460,436 steps/s | 1 episodes |
-| rl env vietquant/Portfolio-v0 | 2,000 steps | 0.016 | 122,985 steps/s | 1 episodes |
-| runtime event JSON round trip | 20,000 events | 0.153 | 130,636 events/s | |
-| runtime bus publish (2 subscribers) | 20,000 events | 0.005 | 4,415,498 events/s | |
+| event engine, 10 symbols | 1,200 bars | 0.003 | 412,885 bars/s | 120 bars/symbol, 52 fills |
+| event engine, 50 symbols | 6,000 bars | 0.012 | 487,562 bars/s | 120 bars/symbol, 188 fills |
+| fast engine, 10 symbols | 1,200 bars | 0.001 | 816,211 bars/s | 2x event engine |
+| fast engine, 50 symbols | 6,000 bars | 0.001 | 4,133,538 bars/s | 8x event engine |
+| sweep sma_crossover (window grid) | 200 sets | 0.046 | 4,380 sets/s | |
+| sweep zscore_reversion (batched) | 200 sets | 0.058 | 3,464 sets/s | |
+| order book (limit+market+cancel mix) | 50,000 ops | 0.034 | 1,470,691 ops/s | 1,099,783 orders/s, 18552 fills |
+| rl env vietquant/Trading-v0 | 2,000 steps | 0.004 | 461,166 steps/s | 1 episodes |
+| rl env vietquant/Portfolio-v0 | 2,000 steps | 0.016 | 122,907 steps/s | 1 episodes |
+| runtime event JSON round trip | 20,000 events | 0.166 | 120,208 events/s | |
+| runtime bus publish (2 subscribers) | 20,000 events | 0.004 | 4,484,765 events/s | |
 
-These numbers describe one machine on one day, which was shared with other running jobs (the load average was between 5 and 10 during the runs). Two earlier runs on the same machine under a load average of about 17 gave event-engine and sweep rates about 25 to 35% lower. Compare numbers within one machine, not across machines, and repeat a run before you conclude that anything changed.
+These numbers describe one machine on one day, which was shared with other running jobs: the load average was between 2.0 and 2.1 at the start and end of the final runs. Earlier runs on the same machine under a load average of 3 to 10, and about 17, gave rates 25 to 35% lower, so the comparison with earlier versions of this table (event engine about 250,000 bars/s at 10 symbols, 105,000 bars/s at 500) mixes code changes with a quieter machine. Same-load comparisons of old and new code are in [section 5](#5-versus-other-frameworks). Compare numbers within one machine, not across machines, and repeat a run before you conclude that anything changed.
 
 ### What each benchmark measures
 
@@ -200,7 +200,7 @@ These numbers describe one machine on one day, which was shared with other runni
 |---|---|---|
 | `event engine, N symbols` | Bars per second through `run_backtest` with `SmaCrossover(10, 30)`, 5 bps commission and 3 bps slippage. One bar is one symbol at one timestamp. | Synthetic daily bars. The time per bar depends on the strategy and the number of fills. The 500-symbol row uses 120 bars per symbol and one repeat, so it is shorter and noisier than the others. |
 | `fast engine, N symbols` | The same strategy and costs through `sma_crossover` plus `backtest`, on the same universes. The rolling-mean cache is cleared before every timing, so the signal computation is included. | The conversion from exact `Decimal` bars to the float panel is **not** timed; it is recorded as `panel_conversion_seconds` in the JSON report. The `Nx event engine` note divides event time by fast time without it. See below. |
-| `sweep sma_crossover` | Parameter sets per second on 10 symbols × 1,260 bars, with the signal computed set by set. | The count of sets is 1,000 in the full run and 200 in the quick run. Rolling means are shared across sets, which flatters the rate for grids with many repeated windows. |
+| `sweep sma_crossover` | Parameter sets per second on 10 symbols × 1,260 bars through the window-grid path: every rolling mean is computed once, and the sets are compared as 2-D array operations. | The count of sets is 1,000 in the full run and 200 in the quick run. Rolling means are shared across sets, which flatters the rate for grids with many repeated windows. |
 | `sweep zscore_reversion (batched)` | The same with `batched=True`: weights for a whole chunk in one call. | A different strategy from the row above, so the two rates are not comparable. |
 | `order book` | Limit orders, market orders and cancels through `OrderBook.submit_ticks`, in a fixed random mix. | Operations per second include cancels. The mix is not a model of any real market. |
 | `rl env ...` | Steps per second with uniformly random actions, resets included, construction excluded. | Random actions say nothing about agent training speed, which also includes the learning algorithm. |
@@ -209,8 +209,91 @@ These numbers describe one machine on one day, which was shared with other runni
 
 ### Reading the fast-engine speedup
 
-The speedup grows with the number of symbols (4× to 234× in the full run) for a structural reason: the fast engine loops over time, and each step is one numpy operation over all symbols. In this run its time stayed at about 6 ms for 10, 50 and 100 symbols with 500 bars each, while the event engine's cost grows with the number of bars. A larger universe is therefore better for the fast engine, and the 234× at 500 symbols (only 120 bars per symbol) does not carry over to other shapes.
+The speedup grows with the number of symbols (2× to 113× in the full run) for a structural reason: the fast engine loops over time, and each step is one numpy operation over all symbols. In this run its time stayed at about 5 to 6 ms for 10, 50 and 100 symbols with 500 bars each, while the event engine's cost grows with the number of bars. A larger universe is therefore better for the fast engine, and the 113× at 500 symbols (only 120 bars per symbol) does not carry over to other shapes. The event engine got faster in recent releases (see section 5), so these ratios are lower than in earlier runs of the same benchmark (4× to 234×) although the fast engine did not get slower.
 
-The timed region leaves out the conversion from `Decimal` bars to the float panel. In the same run, that conversion took 0.002 s for 10 symbols and 0.024 s for 500 symbols, which puts the end-to-end speedup, conversion included, at about 3× for 10 symbols and 21× for 500. The conversion time is the less stable figure: an earlier run under heavy load measured 0.25 s for 500 symbols. Convert once and reuse the panel across sweeps, as the sweeps above do. A one-off backtest from `MarketData` gains much less than the headline number.
+The timed region leaves out the conversion from `Decimal` bars to the float panel. In the same run, that conversion took 0.002 s for 10 symbols and 0.022 s for 500 symbols, which puts the end-to-end speedup, conversion included, at about 1.5× for 10 symbols and 10× for 500. The conversion time is the less stable figure: an earlier run under heavy load measured 0.25 s for 500 symbols. Convert once and reuse the panel across sweeps, as the sweeps above do. A one-off backtest from `MarketData` gains much less than the headline number.
 
 Finally, the fast engine does less per bar: no lot rounding, no limit checks, no risk checks. Part of the speedup is simply that work is not done. That is why the [parity statement](#parity-statement) matters: for strategies inside its scope the two engines agree, and outside it only the event engine is right.
+
+## 5. Versus other frameworks
+
+The numbers above compare VietQuant with itself. This section compares it with four other frameworks on one workload, measured on one machine on 2026-11-26. The scripts, data generator and raw results are in `benchmarks/speed/` (not part of the wheel); `benchmarks/speed/results/2026-11-26.json` and `.md` are the source of every figure below. The same day's first run, before the performance work described below, is kept as `pre-tuning-2026-11-26.json` and `.md`.
+
+Machine: Apple M4, 10 cores, macOS 26.5.1. VietQuant ran from the repo environment (Python 3.11.15, numpy 2.5.5); the others ran from a separate environment (Python 3.12): backtrader 1.9.78.123, backtesting.py 0.6.6, NautilusTrader 1.231.0, vectorbt 1.2.1, pandas 3.1.1. The load average (1, 5, 15 minutes) was 2.5, 2.3, 3.1 at the start of the VietQuant run and 3.0, 2.4, 3.1 at the end of the external run, because other jobs shared the machine (see Limits).
+
+### Method
+
+- **Data.** Seeded synthetic daily OHLCV from `vietquant.data.bars.synthetic_universe`, exported once to CSV by `make_data.py`. Every framework reads the same files.
+- **(a) Event-driven, one run.** SMA(10)/SMA(50) of the close; long 100 shares while the fast average is above the slow one, flat otherwise; decided at the close, market order filled at the next bar's open; zero commission and slippage; 100,000,000 starting cash so cash never binds. Two shapes: 1 symbol × 10,000 bars and 50 symbols × 2,520 bars. VietQuant runs `run_backtest` with a fixed-size strategy written for this test (the built-in `SmaCrossover` sizes by 95% of equity, so its trades differ; it is timed separately below).
+- **(b) Vectorised sweep.** The same crossover over 120 (fast, slow) pairs on 1 symbol × 5,000 bars: `vietquant.fast.sweep` against vectorbt `MA.run` plus `Portfolio.from_signals`. The signal computation is inside the timed region for both.
+- **Timing.** One warm-up, then 5 timed runs. The table shows the best of the first 3 and the median of all 5. Only the run is timed. Loading the CSV and converting it for a framework are recorded separately and are not in the table.
+
+### Results
+
+Time is wall seconds for the run. `×` is the framework's best time divided by VietQuant's best time: above 1 the framework is slower than VietQuant, below 1 it is faster. Bars are symbol-timestamps; for the sweep a "bar" is one bar of one parameter set (120 × 5,000).
+
+| workload | framework | best of 3 (s) | median of 5 (s) | bars/s (best) | × VietQuant |
+|---|---|---:|---:|---:|---:|
+| (a) 1 × 10,000 | **VietQuant** | 0.0327 | 0.0346 | 305,794 | 1.00 |
+| (a) 1 × 10,000 | backtesting.py | 0.0255 | 0.0258 | 392,236 | **0.78** (faster) |
+| (a) 1 × 10,000 | backtrader | 0.2582 | 0.2625 | 38,737 | 7.89 |
+| (a) 1 × 10,000 | NautilusTrader | 0.2523 | 0.2649 | 39,642 | 7.71 |
+| (a) 50 × 2,520 | **VietQuant** | 0.2431 | 0.2447 | 518,313 | 1.00 |
+| (a) 50 × 2,520 | backtesting.py | 0.4407 | 0.4458 | 285,926 | 1.81 |
+| (a) 50 × 2,520 | backtrader | 2.8699 | 2.8767 | 43,903 | 11.81 |
+| (a) 50 × 2,520 | NautilusTrader | 3.9284 | 3.9284 | 32,074 | 16.16 |
+| (b) sweep, 120 pairs × 5,000 | **VietQuant** `fast.sweep` | 0.0142 | 0.0143 | 42,212,150 | 1.00 |
+| (b) sweep, 120 pairs × 5,000 | vectorbt | 0.0230 | 0.0230 | 26,054,530 | 1.62 |
+
+VietQuant's built-in `SmaCrossover` (95% sizing, timing only) took 0.0353 s on 1 × 10,000 and 0.2954 s on 50 × 2,520; the same fixed-size rule recomputed from `ctx.history` on every bar took 0.0434 s and 0.3963 s (rows "ctx.history each bar" in the JSON).
+
+**The benchmark strategy keeps running sums.** The VietQuant strategy in this comparison keeps running sums of the last 10 and 50 closes and updates them in O(1) per bar, the way a user who cares about speed would write it with `Context.view`. The trades and equity are identical to the `ctx.history` version (same 143 / 142 and 1,699 / 1,685 entries and exits, same final equity), so the cross-check holds. This is a comparison of what each framework's idiomatic fast path costs: VietQuant strategies keep running sums, backtesting.py precomputes the indicators with pandas, backtrader and NautilusTrader use their own incremental indicators. It is not a comparison of identical code.
+
+**What changed.** *First pass:* the event engine marks and records each bar in one pass (one cursor per symbol instead of a bisect per lookup, one traversal of the positions for equity, gross, net and weights, no price re-validation of bars that were validated on construction) and `fast.sweep` evaluates the SMA grid with shared rolling means, an order-driven simulation loop and cheaper metrics. *This release:* the built-in `SmaCrossover` keeps exact running sums of the last `fast` and `slow` closes per symbol (updated in O(1) per bar through the new `Context.view`, which returns the shared column and the bar count without copying; any update that would round falls back to the old formula, so results never differ), `CrossSectionalMomentum` reads its two closes directly, and `ZScoreMeanReversion` and `InverseVolatility` convert each close to a float (or log) once per symbol instead of per window; their sums stay exact `fsum`s over the window, so they remain O(window) at rebalance time. Results are unchanged: a golden comparison of fills, orders, equity series, weights and warnings over 840 configurations (VN rules and rulebooks, corporate actions, a universe with a delisting, ragged series with missing bars, 27-digit prices that force the exact-sum fallback, benchmark, leverage and participation limits, ten strategies, six seeds) is byte-identical before and after, and sweep tables agree to 1e-16.
+
+| workload | original code (load ≈ 3.5) | tuned engine and sweep, history-based strategy (load ≈ 1.7) | built-in strategies and strategy in this release (load ≈ 2.5) |
+|---|---:|---:|---:|
+| (a) 1 × 10,000, benchmark strategy | 0.0640 | 0.0424 | 0.0327 |
+| (a) 50 × 2,520, benchmark strategy | 0.5509 | 0.3904 | 0.2431 |
+| (a) 1 × 10,000, built-in `SmaCrossover` | 0.0638 | 0.0430 | 0.0353 |
+| (a) 50 × 2,520, built-in `SmaCrossover` | 0.5932 | 0.4046 | 0.2954 |
+| (b) sweep, 120 pairs × 5,000 | 0.0520 | 0.0136 | 0.0142 |
+
+The first column is the code before any of this work, measured back to back with the code of the second column's first rewrite at a load of about 3.5; the second column was measured at about 1.7 back to back with an intermediate run, the third at about 2.5 (the second is the same code with the built-in strategies and `Decimal` sums not yet incremental, the benchmark strategy hand-rolled from `ctx.history`). Loads differ between the columns, so small differences (such as the sweep, 0.0136 s against 0.0142 s, whose code did not change) are noise.
+
+**Where VietQuant is slower.** On one symbol × 10,000 bars backtesting.py is still faster: 0.0255 s against 0.0327 s (VietQuant 1.28× slower). About half of VietQuant's time is the engine itself (a strategy that does nothing takes about 0.017 s on this data: per bar it marks, books exact `Decimal` equity, exposure and weights, and records a benchmark curve); backtesting.py precomputes both averages with pandas and does not do that work. On 50 symbols VietQuant is faster than backtesting.py (1.81×), but backtesting.py has no multi-asset mode, so that row is 50 independent single-asset runs whose profits are summed, and it keeps its indicators as vectorised pandas arrays. It also does not model what VietQuant's event engine does per order (lot rounding, risk checks, a `Decimal` ledger); the work is not equal, only the answer is. VietQuant is faster than backtrader (8 to 12×) and NautilusTrader (8 to 16×). On the sweep VietQuant is faster than vectorbt (1.62×).
+
+### Cross-check
+
+Every framework had to produce the same trades and the same equity on workload (a) before its time counted. The result is in the JSON for each row.
+
+| workload | framework | entries / exits | final equity | difference to VietQuant |
+|---|---|---:|---:|---:|
+| 1 × 10,000 | VietQuant | 143 / 142 | 99,981,522 | reference |
+| 1 × 10,000 | backtrader, backtesting.py, NautilusTrader | 143 / 142 each | 99,981,522 each | 0.00 |
+| 50 × 2,520 | VietQuant | 1,699 / 1,685 | 100,124,089 | reference |
+| 50 × 2,520 | backtrader, backtesting.py, NautilusTrader | 1,699 / 1,685 each | 100,124,089 each | 0.00 |
+
+The tolerance is 1.0 on 100,000,000 (float rounding); all differences were 0.00. Getting there needed three adjustments, all documented in `bench_external.py`:
+
+- **backtesting.py** compares exact integer sums of closes in cents. Prices on the 0.01 grid make the two averages tie exactly on some bars (symbol `S023`, bar 1044), and pandas' rolling mean rounds a tie either way, which gave one extra round trip. Its warm-up values are also zero-filled, because it otherwise starts calling `next()` one bar after the first complete average and delays an entry that is already due.
+- **NautilusTrader** fills a market order at the close of the bar that triggered it, which is a different fill rule (equity differed by 11,602 on the first workload). To fill at the next open, each bar's open is also published as a quote and the venue gets a 2 hour order latency so the order lands after that quote. The data is the same, but the engine processes two events per bar, and that is in the timing.
+- **backtrader** needed nothing: default broker, next-open fills.
+
+For the sweep, the two frameworks do not match to rounding by construction. Entry counts are equal on all 120 pairs, but the final equity differs by a median of 0.51% and at most 2.95% (pair 5/150). The cause is sizing: VietQuant's fast engine sizes an entry from the equity at the signal bar's close (`w × equity / close`), vectorbt from the cash at the fill bar's open. A float64 reference loop for each rule reproduces the framework that uses it: VietQuant to 0 relative difference and vectorbt to 1e-15, on all 120 pairs. The speed ratio compares two correct answers to slightly different models.
+
+### Reading the comparison
+
+- Event-driven speed is mostly Python overhead per bar and per order. VietQuant's event engine uses exact `Decimal` arithmetic and the others use floats; this probably accounts for part of the gap to the faster frameworks, but no benchmark here isolates it.
+- The sweep is a win for VietQuant (14.2 ms against vectorbt's 23.0 ms for 120 sets, 8,450 against 5,200 sets/s), but not for the reason vectorbt is fast elsewhere: vectorbt compiles its simulation with numba, VietQuant steps over order events in numpy and computes the signals as 2-D array operations. The margin depends on the grid shape and the order density: when a set orders on more than a third of the bars VietQuant falls back to its bar-by-bar loop, and a sweep of 1,000 sets × 10 symbols × 1,260 bars takes 0.145 s.
+- Loading and conversion differ a lot and are not in the table: for 50 × 2,520, VietQuant's CSV parse took 0.276 s plus 0.057 s to build `MarketData`; building the pandas frames took 0.17 to 0.34 s for the others, plus framework object construction inside the timed runs for backtrader and NautilusTrader.
+
+### Limits
+
+- One machine, one day, one seed per dataset, and a machine that was not idle: the load average was 2.5 at the start of the final VietQuant run and 3.0 at the end of the external run (10 cores; other jobs shared the machine, so this is not an idle-machine measurement). Earlier runs the same day at load averages of 3.4 to 6.8, and about 15 before that, gave different numbers: for example NautilusTrader's 1 × 10,000 run took 0.52 s at a load of 3.8 to 6.8 and 0.25 s in the final run. Treat every ratio as "about", and repeat on an idle machine before quoting one.
+- Two Python versions: VietQuant ran on 3.11 and the others on 3.12, because they live in separate environments.
+- One strategy, one asset class, daily bars, zero costs. The ranking can change with a heavier strategy, with costs and slippage, with limit orders, or with tick data. Nothing here measures live trading.
+- Defaults are used for every framework except the changes listed above (cash, size, zero commission, logging bypassed for NautilusTrader, `trade_on_close=False` for backtesting.py). No framework was tuned beyond that; an expert could probably find some speed in each, including in VietQuant's own strategy code.
+- The built-in `SmaCrossover` and the benchmark strategy keep running sums; the previous way, recomputing both sums from `ctx.history` on every bar, took 0.0434 s and 0.3963 s here (row "ctx.history each bar" in the JSON). With a strategy that does nothing the engine alone takes about 0.017 s on 1 × 10,000 and about 0.042 s on 50 × 2,520 (separate runs on the same machine), so on one symbol roughly half of the remaining time is the engine's per-bar bookkeeping. Whether a strategy can keep exact running sums depends on the indicator: the built-in z-score and inverse-volatility strategies still sum their window at each rebalance or bar because their `fsum` results must not change.
+
+To reproduce, see `benchmarks/speed/README.md`.

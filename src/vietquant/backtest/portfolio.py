@@ -95,6 +95,7 @@ class Portfolio:
         self._instruments = dict(instruments)
         self._positions: dict[str, Position] = {}
         self._marks: dict[str, Decimal] = {}
+        self._open: tuple[Position, ...] | None = None  # cache of ``positions``
 
     def copy(self) -> Portfolio:
         """Independent ledger for what-if fills; instruments are shared (immutable)."""
@@ -109,6 +110,7 @@ class Portfolio:
         self._positions[fill.symbol] = _reduce(
             self.position(fill.symbol), delta, fill.price, instrument.multiplier
         )
+        self._open = None
         self._marks[fill.symbol] = fill.price
         self.cash -= delta * fill.price * instrument.multiplier + fill.fee
         self.fees_paid += fill.fee
@@ -142,6 +144,7 @@ class Portfolio:
         cash = fraction * price * instrument.multiplier
         realized = position.realized_pnl + fraction * (price - avg) * instrument.multiplier
         self._positions[symbol] = Position(symbol, whole, avg if whole else _ZERO, realized)
+        self._open = None
         self.cash += cash
         return cash
 
@@ -151,6 +154,7 @@ class Portfolio:
         self._positions[symbol] = _reduce(
             self.position(symbol), quantity, price, instrument.multiplier
         )
+        self._open = None
         self.cash -= quantity * price * instrument.multiplier
 
     def mark(self, prices: Mapping[str, Decimal]) -> None:
@@ -160,6 +164,11 @@ class Portfolio:
                 raise ValueError("mark price must be a positive finite Decimal")
         self._marks.update(prices)
 
+    def mark_bar_closes(self, prices: Mapping[str, Decimal]) -> None:
+        """Mark from bar closes of known symbols; ``Bar`` already guarantees positive finite
+        Decimals, so the checks of :meth:`mark` are skipped (the engine's per-bar hot path)."""
+        self._marks.update(prices)
+
     def position(self, symbol: str) -> Position:
         self._instrument(symbol)
         return self._positions.get(symbol) or Position(symbol)
@@ -167,7 +176,12 @@ class Portfolio:
     @property
     def positions(self) -> tuple[Position, ...]:
         """Nonzero positions ordered by symbol."""
-        return tuple(p for _, p in sorted(self._positions.items()) if p.quantity != 0)
+        held = self._open
+        if held is None:
+            held = self._open = tuple(
+                p for _, p in sorted(self._positions.items()) if p.quantity != 0
+            )
+        return held
 
     def market_value(self, symbol: str) -> Decimal:
         position = self.position(symbol)
@@ -181,11 +195,28 @@ class Portfolio:
 
     @property
     def net_exposure(self) -> Decimal:
-        return sum((self.market_value(p.symbol) for p in self.positions), _ZERO)
+        return sum(self._values(), _ZERO)
 
     @property
     def gross_exposure(self) -> Decimal:
-        return sum((abs(self.market_value(p.symbol)) for p in self.positions), _ZERO)
+        return sum((abs(v) for v in self._values()), _ZERO)
+
+    def exposures(self) -> tuple[Decimal, Decimal, Decimal, list[tuple[str, Decimal]]]:
+        """``(equity, gross, net, [(symbol, market value)])`` in one pass over the positions."""
+        held = self.positions
+        values = self._values(held)
+        net = sum(values, _ZERO)
+        gross = sum((abs(v) for v in values), _ZERO)
+        shown = [(p.symbol, v) for p, v in zip(held, values, strict=True)]
+        return self.cash + net, gross, net, shown
+
+    def _values(self, held: tuple[Position, ...] | None = None) -> list[Decimal]:
+        """Market value of each nonzero position, in symbol order."""
+        marks, instruments = self._marks, self._instruments
+        return [
+            p.quantity * marks[p.symbol] * instruments[p.symbol].multiplier
+            for p in (self.positions if held is None else held)
+        ]
 
     @property
     def realized_pnl(self) -> Decimal:

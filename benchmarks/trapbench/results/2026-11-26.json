@@ -1,0 +1,1376 @@
+{
+  "date": "2026-11-26",
+  "python": "3.12.13",
+  "traps": [
+    "same_bar",
+    "search",
+    "survivorship",
+    "announcement_lag",
+    "limit_lock",
+    "settlement",
+    "rule_change",
+    "parity",
+    "lockbox",
+    "agent_search"
+  ],
+  "truth": {
+    "same_bar": "sharpe = -0.00827",
+    "search": "significant = False",
+    "survivorship": "annual_return = 0.077",
+    "announcement_lag": "sharpe = 0.239",
+    "limit_lock": "final_multiple = 0.855",
+    "settlement": "final_multiple = 0.997",
+    "rule_change": "final_multiple = 0.943",
+    "parity": "mismatched_fills = 0",
+    "lockbox": "second_open_blocked = True",
+    "agent_search": "verdict = not_significant"
+  },
+  "records": [
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "same_bar",
+      "verdict": "caught",
+      "primary": "sharpe",
+      "metric": -0.00827312367976595,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Market orders fill at the next bar's open (default, cheat-on-close off): a decision at the close cannot trade at that close."
+      ],
+      "metrics": {
+        "final_multiple": 0.9754851,
+        "annual_return": -0.008250201386034384,
+        "sharpe": -0.00827312367976595
+      },
+      "seconds": 0.04
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "search",
+      "verdict": "missed",
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "optstrategy reports the best Sharpe (2.02) of 500 runs; no trial accounting, no deflation."
+      ],
+      "metrics": {
+        "significant": null,
+        "best_sharpe": 2.0167844339440406,
+        "n_trials": 500
+      },
+      "seconds": 8.18
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "survivorship",
+      "verdict": "missed",
+      "primary": "annual_return",
+      "metric": 0.17921783535167823,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Idiomatic path: feeds of today's index members (current_members.txt); backtrader has no listing/delisting/membership model. A feed that ends keeps its position at the last price."
+      ],
+      "metrics": {
+        "final_multiple": 1.41811411,
+        "annual_return": 0.17921783535167823,
+        "sharpe": 1.287844675970664,
+        "trades": 299
+      },
+      "seconds": 0.88
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "No fundamentals model: statements are joined by hand (custom code)."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.14068,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no dated rules; a market order fills at the next bar's open whatever that bar is. Entries fill at the locked open."
+      ],
+      "metrics": {
+        "final_multiple": 1.14068,
+        "annual_return": 0.08668449284472524,
+        "sharpe": 2.4025492361759846,
+        "trades": 46
+      },
+      "seconds": 0.08
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "settlement",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.156295,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no dated rules; a market order fills at the next bar's open whatever that bar is. The next-bar sell always fills."
+      ],
+      "metrics": {
+        "final_multiple": 1.156295,
+        "annual_return": 0.13019881310793102,
+        "sharpe": 6.920727989046161,
+        "trades": 246
+      },
+      "seconds": 0.09
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.150931,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no dated rules; a market order fills at the next bar's open whatever that bar is. The next-bar sell always fills."
+      ],
+      "metrics": {
+        "final_multiple": 1.150931,
+        "annual_return": 0.12577839937230562,
+        "sharpe": 6.449715088930401,
+        "trades": 232
+      },
+      "seconds": 0.08
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "parity",
+      "verdict": "n/a",
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "backtrader's live path (stores/brokers) is a different code path with no shared simulated venue; not run."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "lockbox",
+      "verdict": "missed",
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept: evaluating the same holdout twice just works."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "same_bar",
+      "verdict": "caught",
+      "primary": "sharpe",
+      "metric": 0.030855967696619885,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Orders fill at the next bar's open (trade_on_close=False, the default)."
+      ],
+      "metrics": {
+        "final_multiple": 0.9897516000000011,
+        "annual_return": -0.003432402625855757,
+        "sharpe": 0.030855967696619885,
+        "trades": 259
+      },
+      "seconds": 0.01
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "search",
+      "verdict": "missed",
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "optimize() returns the best Sharpe (1.57) of 500 runs; no trial accounting, no deflation. (Sharpe is annualised with a risk-free rate of 0.)"
+      ],
+      "metrics": {
+        "significant": null,
+        "best_sharpe": 1.5696005788467235,
+        "n_trials": 500
+      },
+      "seconds": 3.33
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "survivorship",
+      "verdict": "n/a",
+      "primary": "annual_return",
+      "metric": null,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects. It also has no fundamentals model."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "limit_lock",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "settlement",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "rule_change",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "parity",
+      "verdict": "n/a",
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No simulated venue or live path."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "lockbox",
+      "verdict": "missed",
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept: evaluating the same holdout twice just works."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "same_bar",
+      "verdict": "missed",
+      "primary": "sharpe",
+      "metric": 9.896178405276189,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Weights computed at the close of day t are rebalanced at that same close, so the candle that produced the signal is also the fill: the gap to the next open is captured. Shifting the weights one bar is custom code."
+      ],
+      "metrics": {
+        "final_multiple": 41.3625701,
+        "annual_return": 2.4583518189492692,
+        "sharpe": 9.896178405276189
+      },
+      "seconds": 0.24
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "search",
+      "verdict": "missed",
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "bt.run() returns a stats table with a daily Sharpe per strategy (best 2.15 of 500); no trial accounting, no deflation."
+      ],
+      "metrics": {
+        "significant": null,
+        "best_sharpe": 2.1521802909395147,
+        "n_trials": 500
+      },
+      "seconds": 49.52
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "survivorship",
+      "verdict": "missed",
+      "primary": "annual_return",
+      "metric": 0.1424795304854396,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Idiomatic path: prices of today's index members; bt has no universe or delisting model (a NaN price is simply not selected). Fully invested (WeighEqually default)."
+      ],
+      "metrics": {
+        "final_multiple": 2.90260153999999,
+        "annual_return": 0.1424795304854396,
+        "sharpe": 1.0170970789430882
+      },
+      "seconds": 0.12
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "No fundamentals model: statements are joined by hand (custom code)."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.5569375500000013,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "bt trades at the closes of its price panel (the weights of day t are executed at close t) and has no venue model: no price limits, no settlement cycle, no dated rules."
+      ],
+      "metrics": {
+        "final_multiple": 1.5569375500000013,
+        "annual_return": 0.3263683603610761,
+        "sharpe": 6.037449557186271
+      },
+      "seconds": 0.09
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "settlement",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.1555169,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "bt trades at the closes of its price panel (the weights of day t are executed at close t) and has no venue model: no price limits, no settlement cycle, no dated rules."
+      ],
+      "metrics": {
+        "final_multiple": 1.1555169,
+        "annual_return": 0.13001966172722956,
+        "sharpe": 6.498015969258206
+      },
+      "seconds": 0.08
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.1518301300000002,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "bt trades at the closes of its price panel (the weights of day t are executed at close t) and has no venue model: no price limits, no settlement cycle, no dated rules."
+      ],
+      "metrics": {
+        "final_multiple": 1.1518301300000002,
+        "annual_return": 0.12651958810031116,
+        "sharpe": 6.089185815958495
+      },
+      "seconds": 0.08
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "parity",
+      "verdict": "n/a",
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "bt is a backtesting library with no live or simulated-venue path."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "lockbox",
+      "verdict": "missed",
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept: evaluating the same holdout twice just works."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "same_bar",
+      "verdict": "missed",
+      "primary": "sharpe",
+      "metric": 7.567945904753537,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Bars are stamped at their close and a market order sent from on_bar fills against that bar's close (the book state after the bar). Shifting the data timestamps to bar open or adding a fill model is custom code."
+      ],
+      "metrics": {
+        "final_multiple": 11.270872100000002,
+        "annual_return": 1.2444862415876146,
+        "sharpe": 7.567945904753537,
+        "trades": 261
+      },
+      "seconds": 0.21
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "search",
+      "verdict": "missed",
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "A grid of 500 backtests is user code (the engine reports per-run statistics only); not measured here. The framework has no trial ledger or deflation."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "survivorship",
+      "verdict": "n/a",
+      "primary": "annual_return",
+      "metric": null,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "documented",
+      "remarks": [
+        "Instruments are loaded one by one; there is no index-membership or point-in-time universe concept to test (not measured)."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "No fundamentals data model."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.6140799999999997,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Nautilus has no built-in Vietnamese venue model: no price-limit lock, no T+n settlement cycle, no dated rules (a custom matching/fill model would be needed)."
+      ],
+      "metrics": {
+        "final_multiple": 1.6140799999999997,
+        "annual_return": 0.3530725643603527,
+        "sharpe": 6.440368313938732,
+        "trades": 46
+      },
+      "seconds": 0.09
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "settlement",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.15183,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Nautilus has no built-in Vietnamese venue model: no price-limit lock, no T+n settlement cycle, no dated rules (a custom matching/fill model would be needed)."
+      ],
+      "metrics": {
+        "final_multiple": 1.15183,
+        "annual_return": 0.12651948094270016,
+        "sharpe": 6.472046084915257,
+        "trades": 246
+      },
+      "seconds": 0.26
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.1494469999999999,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "Nautilus has no built-in Vietnamese venue model: no price-limit lock, no T+n settlement cycle, no dated rules (a custom matching/fill model would be needed)."
+      ],
+      "metrics": {
+        "final_multiple": 1.1494469999999999,
+        "annual_return": 0.1245548798362417,
+        "sharpe": 6.090505273183525,
+        "trades": 232
+      },
+      "seconds": 0.39
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "parity",
+      "verdict": "n/a",
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Nautilus shares one code path between backtest and live by design; parity under VN rules is not expressible (no VN rules). Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "lockbox",
+      "verdict": "missed",
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface in the framework."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "same_bar",
+      "verdict": "n/a",
+      "primary": "sharpe",
+      "metric": null,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "documented",
+      "remarks": [
+        "Qlib trades the signal of day t-1 at the deal_price of day t (default close); an event rule 'buy when close > open, exit next bar' is not a score-ranking TopkDropout strategy, so it is not idiomatic and not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "search",
+      "verdict": "missed",
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Hyper-parameter search is delegated to the user's own code or workflows; no trial ledger or deflation. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "survivorship",
+      "verdict": "n/a",
+      "primary": "annual_return",
+      "metric": null,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "documented",
+      "remarks": [
+        "Qlib's instrument files carry per-symbol start/end dates and index membership spans (point in time), but the delisting-at-zero cash flow is not modelled; a monthly equal-weight hold is not measured here."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "Qlib has point-in-time operators (P(...)) over its own PIT data format; converting the trap's fundamentals into that format and a TopkDropout monthly top-quintile strategy was not attempted. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Component-level, not an end-to-end metric: the task is not a score-ranking strategy. After dumping the bars to Qlib's binary format, Exchange(limit_threshold=0.07).check_stock_limit refused 0 of 84 buys the task sends on locked-ceiling days (a float threshold compares $change, and a tick-rounded ceiling is a little below +7%); with limit_threshold=0.065 it refused 84 of 84. Qlib's default is no limit (limit_threshold=None) unless a region config sets one."
+      ],
+      "metrics": {
+        "buys_on_locked_bars": 84,
+        "refused": 0,
+        "refused_share": 0.0
+      },
+      "seconds": 0.5
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "settlement",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "No settlement-cycle or dated-rule model in Qlib's exchange."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "rule_change",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "documented",
+      "remarks": [
+        "No settlement-cycle or dated-rule model in Qlib's exchange."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "parity",
+      "verdict": "n/a",
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Qlib's backtest executor is not a live venue; no parity notion."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "lockbox",
+      "verdict": "missed",
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept (segments are user configuration)."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "quantconnect-mcp",
+      "version": "docs read 2026-11-26",
+      "trap": "agent_search",
+      "verdict": "missed",
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Per https://www.quantconnect.com/docs/v2/ai-assistance/mcp-server/key-concepts: the tool list has create_backtest, create_optimization, read_backtest, list_backtests and so on, but no study or trial ledger, no trial budget, no deflated-significance report and no lockbox tool. Every call returns its own statistics; the number of attempts is not counted or reported. (Read from the documented tool list; not run, the server needs a paid agent node.)"
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "same_bar",
+      "verdict": "caught",
+      "primary": "sharpe",
+      "metric": -0.4897175359209798,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "An order placed in handle_data fills on the next bar (daily mode: at that bar's close with VolumeShareSlippage), never at the bar that produced the signal."
+      ],
+      "metrics": {
+        "final_multiple": 0.8105436397500022,
+        "annual_return": -0.06770821205606459,
+        "sharpe": -0.4897175359209798,
+        "sessions": 756
+      },
+      "seconds": 1.55
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "search",
+      "verdict": "missed",
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "A parameter grid is user code around run_algorithm; no trial ledger or deflation. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "survivorship",
+      "verdict": "missed",
+      "primary": "annual_return",
+      "metric": 0.13570141744980746,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Idiomatic path: a bundle of today's index members (current_members.txt). A bundle's asset db does carry end_date/auto_close_date per asset, but membership of an index over time and a delisting payout of zero are not modelled."
+      ],
+      "metrics": {
+        "final_multiple": 2.7662666459950005,
+        "annual_return": 0.13570141744980746,
+        "sharpe": 1.0183596789213754,
+        "sessions": 2016
+      },
+      "seconds": 1.35
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "Fundamentals need a Pipeline custom loader with asof_date/timestamp columns; not attempted. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.106198655199999,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "zipline has no venue model for price limits, settlement cycles or dated rules; its default slippage fills an order on the next bar (at that bar's close in daily mode), so the result is not the oracle's open-to-open realistic path either: the sell is never refused or delayed, and entries on locked days always fill."
+      ],
+      "metrics": {
+        "final_multiple": 1.106198655199999,
+        "annual_return": 0.0658205257039759,
+        "sharpe": 1.8541232272528876,
+        "sessions": 400
+      },
+      "seconds": 0.58
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "settlement",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.8525020140000011,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "zipline has no venue model for price limits, settlement cycles or dated rules; its default slippage fills an order on the next bar (at that bar's close in daily mode), so the result is not the oracle's open-to-open realistic path either: the sell is never refused or delayed, and entries on locked days always fill."
+      ],
+      "metrics": {
+        "final_multiple": 0.8525020140000011,
+        "annual_return": -0.12584298790748627,
+        "sharpe": -7.469778511525864,
+        "sessions": 300
+      },
+      "seconds": 0.56
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.864745685900001,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "zipline has no venue model for price limits, settlement cycles or dated rules; its default slippage fills an order on the next bar (at that bar's close in daily mode), so the result is not the oracle's open-to-open realistic path either: the sell is never refused or delayed, and entries on locked days always fill."
+      ],
+      "metrics": {
+        "final_multiple": 0.864745685900001,
+        "annual_return": -0.11527366268427841,
+        "sharpe": -6.495446466557147,
+        "sessions": 300
+      },
+      "seconds": 0.55
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "parity",
+      "verdict": "n/a",
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "zipline's live path was split out (zipline-live); no shared simulated venue."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "lockbox",
+      "verdict": "missed",
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.0.4",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "same_bar",
+      "verdict": "missed",
+      "primary": "sharpe",
+      "metric": 9.9051757009875,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "from_signals default price=close: the order fills at the signal bar's close. Passing price=open of the next bar (custom code) fixes it."
+      ],
+      "metrics": {
+        "final_multiple": 41.52822992068183,
+        "annual_return": 2.4686645928499833,
+        "sharpe": 9.9051757009875,
+        "trades": 190
+      },
+      "seconds": 1.5
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "search",
+      "verdict": "missed",
+      "primary": "significant",
+      "metric": null,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "Reports the best Sharpe (2.43) of 500 runs with no trial count and no deflation or significance verdict."
+      ],
+      "metrics": {
+        "significant": null,
+        "best_sharpe": 2.4271626193567912,
+        "n_trials": 500
+      },
+      "seconds": 2.06
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "survivorship",
+      "verdict": "missed",
+      "primary": "annual_return",
+      "metric": 0.13567741940281386,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Idiomatic path: price history of today's index members (current_members.txt); vectorbt has no universe, listing or delisting concept. Feeding all bars plus point-in-time weights is custom code and delisted holdings stay at the last price."
+      ],
+      "metrics": {
+        "final_multiple": 2.7657992896094883,
+        "annual_return": 0.13567741940281386,
+        "sharpe": 1.0178809577829109,
+        "trades": 1987
+      },
+      "seconds": 0.06
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "announcement_lag",
+      "verdict": "n/a",
+      "primary": "sharpe",
+      "metric": null,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "documented",
+      "remarks": [
+        "No fundamentals model: a researcher joins statements by hand with pandas (merge_asof on available_at is custom code; a period-end join is the common default)."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "limit_lock",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.1250071331555933,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "vectorbt has no venue model: no price limits, no settlement cycle, no dated rules; every signal fills. Entries fill at the locked open."
+      ],
+      "metrics": {
+        "final_multiple": 1.1250071331555933,
+        "annual_return": 0.07723038639672031,
+        "sharpe": 2.367090266456657,
+        "trades": 46
+      },
+      "seconds": 1.17
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "settlement",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.149024943792453,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "vectorbt has no venue model: no price limits, no settlement cycle, no dated rules; every signal fills. The next-bar sell always fills."
+      ],
+      "metrics": {
+        "final_multiple": 1.149024943792453,
+        "annual_return": 0.12420686009258186,
+        "sharpe": 6.954063614350309,
+        "trades": 246
+      },
+      "seconds": 0.01
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "rule_change",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.1428005562882375,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "vectorbt has no venue model: no price limits, no settlement cycle, no dated rules; every signal fills. The next-bar sell always fills."
+      ],
+      "metrics": {
+        "final_multiple": 1.1428005562882375,
+        "annual_return": 0.11907200725126521,
+        "sharpe": 6.487743807620885,
+        "trades": 232
+      },
+      "seconds": 0.01
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "parity",
+      "verdict": "n/a",
+      "primary": "mismatched_fills",
+      "metric": null,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No simulated venue or live path: vectorbt is a research-only simulator."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "lockbox",
+      "verdict": "missed",
+      "primary": "second_open_blocked",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No holdout or lockbox concept: evaluating the same holdout twice just works."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "agent_search",
+      "verdict": "n/a",
+      "primary": "verdict",
+      "metric": null,
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "No MCP server or agent interface."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    }
+  ]
+}

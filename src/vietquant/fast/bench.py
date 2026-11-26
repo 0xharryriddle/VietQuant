@@ -206,7 +206,7 @@ def bench_sweep(quick: bool, repeats: int) -> list[dict[str, Any]]:
     seconds, result = _best(
         lambda: sweep(panel, "sma_crossover", sma_grid, costs_bps=_COST_BPS), repeats
     )
-    rows.append(_row("sweep sma_crossover (per-set signals)", len(result.sets), "sets/s", seconds))
+    rows.append(_row("sweep sma_crossover (window grid)", len(result.sets), "sets/s", seconds))
     seconds, result = _best(
         lambda: sweep(panel, "zscore_reversion", z_grid, batched=True, costs_bps=_COST_BPS),
         repeats,

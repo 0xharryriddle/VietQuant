@@ -33,6 +33,7 @@ from decimal import Decimal
 
 from vietquant.core.domain import Side, from_ns, to_ns
 from vietquant.markets.base import MarketRules
+from vietquant.markets.rulebook import Rulebook, latest_rules, rules_on
 from vietquant.runtime.events import AccountEvent, Event, FillEvent, PositionEvent
 
 _ZERO = Decimal(0)
@@ -78,7 +79,7 @@ class Accounting:
         self,
         initial_cash: Decimal,
         currency: str,
-        rules_of: Callable[[str], MarketRules],
+        rules_of: Callable[[str], MarketRules | Rulebook],
     ) -> None:
         if (
             not isinstance(initial_cash, Decimal)
@@ -92,7 +93,10 @@ class Accounting:
         self.currency = currency
         self.cash = initial_cash
         self.fees_paid = _ZERO
-        self._rules_of = rules_of
+        # Marks, margin and currency use the latest version (they are one value per rulebook);
+        # a fill is booked under the version in force on its venue-local date.
+        self._source_of = rules_of
+        self._rules_of = lambda instrument: latest_rules(rules_of(instrument))
         self._positions: dict[str, _Position] = {}
         self._marks: dict[str, Decimal] = {}
         self._cash_due: list[tuple[int, int, Decimal]] = []  # heap of (due_ns, seq, amount)
@@ -114,6 +118,10 @@ class Accounting:
     def apply_fill(self, fill: FillEvent) -> list[Event]:
         """Book one execution; returns the resulting ``PositionEvent`` and ``AccountEvent``."""
         rules = self.rules(fill.instrument)
+        source = self._source_of(fill.instrument)
+        if isinstance(source, Rulebook):
+            day = from_ns(fill.ts_init).astimezone(rules.calendar.tz).date()
+            rules = rules_on(source, day)
         mult = rules.multiplier
         pos = self._positions.get(fill.instrument)
         if pos is None:

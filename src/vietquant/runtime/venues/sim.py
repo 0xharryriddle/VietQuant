@@ -10,11 +10,26 @@ the bar open (plus ``slippage``), limit orders when the bar's range reaches the 
 orders lapse after the bar that could have filled them.  Fills are stamped with the bar's
 close time.  Eligible orders of one timestamp run position-reducing first, then by creation
 order.  ``ATO`` fills at the bar open and ``ATC`` at the bar close (daily-bar approximation of
-the auctions).  Differences from the bar engine, deliberately kept: (1) the engine's opt-in
-``markets`` rules (fill windows, price bands, locked limits, T+n) are not applied here; lot,
-tick, band, session and settlement checks happen pre-trade in the risk engine; (2) on account
-ruin (equity <= 0) the engine cancels everything and stops, while the runtime keeps running
-and merely stops calling the bar strategy.  ``tests/test_runtime_parity.py`` pins the rest.
+the auctions).
+
+The venue's rules apply as in the engine, through the same
+:class:`~vietquant.backtest.venue.SymbolClock` (``rules_of`` may return a
+:class:`~vietquant.markets.rulebook.Rulebook`, resolved by the bar date): fill windows (a
+non-trading day does not fill; for intraday bars only CONTINUOUS phases do, ATO/ATC in their
+auction windows), the one-time order check (lot, cap, tick grid, daily band around the previous
+close, the wide band on a return after ``wide_band_after_days`` missed days), ceiling/floor locks
+(a bar with open = high = low = close at the limit fills no buys / no sells), T+n settlement (a
+sell of unsettled shares is rejected), no shorting where the rules forbid it, and fees with the
+rules of the bar date.  A venue whose calendar has no sessions is always open.  ``max_leverage``
+is checked on a requirement that counts margined rules (futures) at ``margin`` x notional, like
+the engine.  Deliberate differences: the engine *rounds* an order to lots and ticks at entry
+(``rounding="round"``) while here the risk engine rejects a non-conforming order before it
+reaches the venue, so strategies size through ``Instrument`` lots and ticks; the risk engine also
+checks settlement when the order is *sent* (the engine and this venue check at the fill), so a
+sell sent on T+1 for the T+2 bar is refused by the runtime but would fill in the engine; there
+are no corporate actions or universe; and on account ruin (equity <= 0) the engine cancels
+everything and stops, while the runtime keeps running and merely stops calling the bar strategy.
+``tests/test_runtime_parity.py`` pins the rest.
 
 **Ticks** (trades, quotes, book events).  An order reaches the venue ``latency_ns`` after it
 was submitted (a clock alarm, so it is evaluated against the book as of just before any event
@@ -54,7 +69,9 @@ from decimal import Decimal
 
 from vietquant.adapters.base import OrderRequest
 from vietquant.backtest.execution import BarExecutionModel
+from vietquant.backtest.venue import DAILY_GAP_NS, SymbolClock
 from vietquant.core.domain import (
+    NS_PER_SECOND,
     Bar,
     Instrument,
     Liquidity,
@@ -65,6 +82,7 @@ from vietquant.core.domain import (
     from_ns,
 )
 from vietquant.markets.base import MarketRules, Phase
+from vietquant.markets.rulebook import Rulebook, latest_rules, rules_on
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.cache import OrderBook
 from vietquant.runtime.clock import Clock
@@ -92,16 +110,33 @@ _LIQUIDITY = {Liquidity.MAKER: "maker", Liquidity.TAKER: "taker"}
 _BAR_TYPES = {"market": OrderType.MARKET, "ATO": OrderType.AT_OPEN, "ATC": OrderType.AT_CLOSE}
 
 FeeModel = Callable[[str, Side, Decimal, Decimal], Decimal]
+RulesOf = Callable[[str], MarketRules | Rulebook]
+_UNIT_NS = {
+    "s": NS_PER_SECOND,
+    "m": 60 * NS_PER_SECOND,
+    "h": 3600 * NS_PER_SECOND,
+    "d": 86_400 * NS_PER_SECOND,
+    "w": 7 * 86_400 * NS_PER_SECOND,
+}
+
+
+def _interval_ns(interval: str) -> int:
+    """Length of a bar interval such as ``"1m"`` or ``"1d"`` in nanoseconds."""
+    count, unit = interval[:-1], interval[-1:]
+    if unit not in _UNIT_NS or not count.isdigit():
+        raise ValueError(f"unrecognised bar interval {interval!r} (use e.g. '1m', '1h', '1d')")
+    return int(count) * _UNIT_NS[unit]
 
 
 class RulesCost:
-    """``CostModel`` over market rules: commission, sell tax and per-contract fees."""
+    """``CostModel`` over market rules: commission, sell tax and per-contract fees (the latest
+    version of a rulebook; the venue prices bar fills with the version in force)."""
 
-    def __init__(self, rules_of: Callable[[str], MarketRules]) -> None:
+    def __init__(self, rules_of: RulesOf) -> None:
         self._rules_of = rules_of
 
     def fee(self, instrument: Instrument, side: Side, quantity: Decimal, price: Decimal) -> Decimal:
-        rules = self._rules_of(f"{instrument.venue}:{instrument.symbol}")
+        rules = latest_rules(self._rules_of(f"{instrument.venue}:{instrument.symbol}"))
         return rules.fees.fee(side, quantity, price, rules.multiplier)
 
 
@@ -114,6 +149,7 @@ class _Order:
     state: str = "inflight"  # inflight -> working -> done
     queue_ahead: Decimal = _ZERO
     venue_id: str = ""
+    checked: bool = False  # bar path: the one-time venue check (lot, cap, tick, band) was done
 
     @property
     def instrument(self) -> str:
@@ -156,7 +192,7 @@ class SimulatedVenue:
 
     def __init__(
         self,
-        rules_of: Callable[[str], MarketRules],
+        rules_of: RulesOf,
         *,
         latency_ns: int = 0,
         queue: str = "back",
@@ -178,6 +214,7 @@ class SimulatedVenue:
         self.queue = queue
         self.respect_top_size = respect_top_size
         self._bar_model = bar_model or BarExecutionModel(cost=RulesCost(rules_of))
+        self._default_bar_cost = bar_model is None
         self._fee_model = fee_model
         self.max_leverage = max_leverage
         self.allow_short = allow_short
@@ -190,7 +227,8 @@ class SimulatedVenue:
         self._markets: dict[str, _Market] = {}
         self._reference: dict[str, Decimal | None] = {}
         self._bar_seen: set[str] = set()
-        self._instruments: dict[tuple[str, Decimal], Instrument] = {}
+        self._instruments: dict[tuple[str, Decimal, Decimal], Instrument] = {}
+        self._clocks: dict[str, SymbolClock] = {}
         self._seq = itertools.count(1)
         self._venue_ids = itertools.count(1)
         self._trade_ids = itertools.count(1)
@@ -262,6 +300,17 @@ class SimulatedVenue:
         assert self._clock is not None
         return self._clock.now_ns
 
+    def _resolve(self, instrument: str) -> MarketRules:
+        """The rules of ``instrument`` in force now (a rulebook is resolved by the venue date)."""
+        source = self._rules_of(instrument)
+        if not isinstance(source, Rulebook):
+            return source
+        clock = self._clocks.get(instrument)
+        if clock is not None and clock.rules is not None:
+            return clock.rules  # the bar path's date-rolled rules (bar date, not wall time)
+        tz = source.latest.rules.calendar.tz
+        return rules_on(source, from_ns(self._now()).astimezone(tz).date())
+
     def _emit(self, event: Event) -> None:
         assert self._sink is not None
         self._sink(event)
@@ -315,7 +364,7 @@ class SimulatedVenue:
         if o.state != "inflight":
             return
         req = o.request
-        rules = self._rules_of(req.instrument)
+        rules = self._resolve(req.instrument)
         reason = self._validate(o, rules)
         if reason:
             o.state = "working"  # so _finish can remove it
@@ -418,33 +467,74 @@ class SimulatedVenue:
     def _fee(self, instrument: str, side: Side, qty: Decimal, price: Decimal) -> Decimal:
         if self._fee_model is not None:
             return self._fee_model(instrument, side, qty, price)
-        rules = self._rules_of(instrument)
+        rules = self._resolve(instrument)
         return rules.fees.fee(side, qty, price, rules.multiplier)
 
     def _violation(
-        self, instrument: str, side: Side, qty: Decimal, price: Decimal, fee: Decimal
+        self,
+        instrument: str,
+        side: Side,
+        qty: Decimal,
+        price: Decimal,
+        fee: Decimal,
+        clock: SymbolClock | None = None,
     ) -> str:
+        """The bar engine's per-fill rules; ``clock`` (bar path) adds the venue's own: no shorting
+        where the rules forbid it and unsettled / unlisted shares cannot be sold."""
         acct = self._accounting
         assert acct is not None
         before = acct.quantity(instrument)
         after = before + qty * side.sign
+        rules = None if clock is None else clock.rules
+        if after < 0 and rules is not None and not rules.allow_short:
+            return f"short selling not allowed on {rules.id}"
         if after < 0 and not self.allow_short:
             return "short selling disabled"
+        if side is Side.SELL and before > 0 and clock is not None and clock.has_locks:
+            sold = min(qty, before)
+            sellable = clock.sellable(before)
+            if sold > sellable:
+                return clock.lock_reason(sold, sellable)
         if abs(after) <= abs(before) or self.max_leverage is None:
             return ""
-        equity, gross = acct.trial_fill(instrument, side, qty, price, fee)
-        if equity <= 0 or gross > self.max_leverage * equity:
+        equity, _ = acct.trial_fill(instrument, side, qty, price, fee)
+        required = self._requirement_after(instrument, side, qty, price)
+        if equity <= 0 or required > self.max_leverage * equity:
             return "leverage limit exceeded"
         return ""
 
+    def _requirement_after(
+        self, instrument: str, side: Side, qty: Decimal, price: Decimal
+    ) -> Decimal:
+        """Collateral after the fill: full notional, or ``margin`` x notional for margined rules
+        (equal to the gross exposure when no instrument is margined)."""
+        acct = self._accounting
+        assert acct is not None
+        total = _ZERO
+        for position in acct.positions():
+            if position.instrument == instrument:
+                continue
+            margin = self._resolve(position.instrument).margin
+            value = abs(position.market_value)
+            total += value if margin is None else margin * value
+        rules = self._resolve(instrument)
+        notional = abs(acct.quantity(instrument) + qty * side.sign) * price * rules.multiplier
+        return total + (notional if rules.margin is None else rules.margin * notional)
+
     def _fill(
-        self, o: _Order, qty: Decimal, price: Decimal, liquidity: str, fee: Decimal | None = None
+        self,
+        o: _Order,
+        qty: Decimal,
+        price: Decimal,
+        liquidity: str,
+        fee: Decimal | None = None,
+        clock: SymbolClock | None = None,
     ) -> bool:
         """Execute ``qty`` at ``price``; returns False if the fill was refused (order rejected)."""
         req = o.request
         if fee is None:
             fee = self._fee(req.instrument, req.side, qty, price)
-        reason = self._violation(req.instrument, req.side, qty, price, fee)
+        reason = self._violation(req.instrument, req.side, qty, price, fee, clock)
         if reason:
             self._finish(o, OrderState.REJECTED, reason)
             return False
@@ -512,7 +602,7 @@ class SimulatedVenue:
                 o.queue_ahead -= size
 
     def _auction_print(self, o: _Order, price: Decimal, ts: int) -> None:
-        phase = self._rules_of(o.instrument).calendar.phase_at(from_ns(ts))
+        phase = self._resolve(o.instrument).calendar.phase_at(from_ns(ts))
         if o.kind == "ATO":
             if phase is Phase.CONTINUOUS:
                 self._fill(o, o.remaining, price, "auction")
@@ -588,7 +678,7 @@ class SimulatedVenue:
 
     def _instrument(self, instrument: str, rules: MarketRules, price: Decimal) -> Instrument:
         tick = rules.ticks.tick(price)
-        key = (instrument, tick)
+        key = (instrument, tick, rules.lot_size)
         found = self._instruments.get(key)
         if found is None:
             venue, symbol = split_instrument(instrument)
@@ -602,9 +692,28 @@ class SimulatedVenue:
             )
         return found
 
+    def _clock_for(self, event: BarEvent) -> SymbolClock:
+        """The instrument's venue clock (made at its first bar); its rules follow the bar date."""
+        clock = self._clocks.get(event.instrument)
+        if clock is None:
+            source = self._rules_of(event.instrument)
+            latest = latest_rules(source)
+            clock = self._clocks[event.instrument] = SymbolClock(
+                latest,
+                _interval_ns(event.interval) >= DAILY_GAP_NS,
+                book=source if isinstance(source, Rulebook) else None,
+                windows=bool(latest.calendar.regular),  # an always-open venue has no windows
+            )
+        return clock
+
     def _on_bars(self, bars: list[BarEvent]) -> None:
         ts = bars[0].ts_init
         by_instrument = {b.instrument: b for b in bars}
+        for event in bars:  # venue state follows every bar, orders or not
+            bar = self._bar_of(event)
+            clock = self._clock_for(event)
+            clock.advance(bar)
+            clock.finish(bar)
         self._bar_seen.update(by_instrument)
         acct = self._accounting
         assert acct is not None
@@ -639,22 +748,50 @@ class SimulatedVenue:
                         o, OrderState.CANCELED, f"{o.request.time_in_force} remainder cancelled"
                     )
 
-    def _bar_attempt(self, o: _Order, event: BarEvent, used: dict[str, Decimal]) -> None:
-        req = o.request
-        rules = self._rules_of(req.instrument)
-        _, symbol = split_instrument(req.instrument)
-        bar = Bar(
+    @staticmethod
+    def _bar_of(event: BarEvent) -> Bar:
+        _, symbol = split_instrument(event.instrument)
+        return Bar(
             symbol, event.ts_init, event.open, event.high, event.low, event.close, event.volume
         )
-        instrument = self._instrument(req.instrument, rules, bar.open)
+
+    def _venue_allows(self, o: _Order, kind: OrderType, clock: SymbolClock) -> bool:
+        """The bar engine's venue gate: fill window, one-time order check, locked limits."""
+        rules = clock.rules
+        assert rules is not None
+        req = o.request
+        if not clock.accepts(kind):
+            return False
+        if not o.checked:
+            o.checked = True
+            reason = rules.check_order(
+                req.side, req.quantity, req.price, clock.reference, wide=clock.wide
+            )
+            if reason:
+                self._finish(o, OrderState.REJECTED, reason)
+                return False
+        return not (clock.locked_up if req.side is Side.BUY else clock.locked_down)
+
+    def _bar_attempt(self, o: _Order, event: BarEvent, used: dict[str, Decimal]) -> None:
+        req = o.request
+        clock = self._clock_for(event)
+        rules = clock.rules
+        assert rules is not None
+        symbol = split_instrument(req.instrument)[1]
+        bar = self._bar_of(event)
         limit = req.price if req.order_type == "limit" else None
         kind = _BAR_TYPES.get(req.order_type, OrderType.MARKET)
+        if limit is not None:
+            kind = OrderType.LIMIT
+        if not self._venue_allows(o, kind, clock):
+            return
+        instrument = self._instrument(req.instrument, rules, bar.open)
         order = Order(
             o.seq,
             symbol,
             req.side,
             o.remaining,
-            OrderType.LIMIT if limit is not None else kind,
+            kind,
             limit,
             TimeInForce(req.time_in_force),
             o.ts_submit,
@@ -667,7 +804,13 @@ class SimulatedVenue:
         fee = fill.fee
         if self._fee_model is not None:
             fee = self._fee_model(req.instrument, req.side, fill.quantity, fill.price)
-        if self._fill(o, fill.quantity, fill.price, liquidity, fee):
+        elif self._default_bar_cost:  # price the fill with the rules in force on the bar date
+            fee = rules.fees.fee(req.side, fill.quantity, fill.price, rules.multiplier)
+        before = self._accounting.quantity(req.instrument) if self._accounting else _ZERO
+        if self._fill(o, fill.quantity, fill.price, liquidity, fee, clock):
+            if req.side is Side.BUY:
+                covered = min(fill.quantity, -before) if before < 0 else _ZERO
+                clock.record_buy(fill.quantity - covered)
             used[req.instrument] = spent + fill.quantity
 
 

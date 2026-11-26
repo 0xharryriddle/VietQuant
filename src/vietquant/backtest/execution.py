@@ -106,12 +106,15 @@ class CompositeCost:
 
 
 class MarketFees:
-    """Per-symbol venue fee schedules (``MarketRules.fees``); other symbols pay ``fallback``."""
+    """Per-symbol venue fee schedules (``MarketRules.fees``); other symbols pay ``fallback``.
+
+    ``rules`` is read on every fill, so a mapping that resolves the rules in force on the current
+    date (the engine's dated rulebooks) makes fees follow the rule version."""
 
     __slots__ = ("fallback", "rules")
 
     def __init__(self, rules: Mapping[str, MarketRules], fallback: CostModel) -> None:
-        self.rules = dict(rules)
+        self.rules = rules
         self.fallback = fallback
 
     def fee(self, instrument: Instrument, side: Side, quantity: Decimal, price: Decimal) -> Decimal:
@@ -119,6 +122,22 @@ class MarketFees:
         if rules is None:
             return self.fallback.fee(instrument, side, quantity, price)
         return rules.fees.fee(side, quantity, price, instrument.multiplier)
+
+
+@dataclass(frozen=True, slots=True)
+class SyntheticFill(Fill):
+    """A fill the venue imposes (a delisting liquidation).  Unlike an execution it may be priced
+    at zero: a total loss."""
+
+    def __post_init__(self) -> None:
+        if not self.symbol:
+            raise ValueError("symbol must be a non-empty string")
+        if not isinstance(self.quantity, Decimal) or not self.quantity > 0:
+            raise ValueError("quantity must be a positive Decimal")
+        if not isinstance(self.price, Decimal) or not self.price.is_finite() or self.price < 0:
+            raise ValueError("price must be a nonnegative finite Decimal")
+        if not isinstance(self.fee, Decimal) or not self.fee.is_finite() or self.fee < 0:
+            raise ValueError("fee must be a nonnegative finite Decimal")
 
 
 class SlippageModel(Protocol):

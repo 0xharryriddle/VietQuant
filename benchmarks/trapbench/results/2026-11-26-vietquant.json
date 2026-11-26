@@ -1,0 +1,525 @@
+{
+  "schema": 1,
+  "date": "2026-11-26",
+  "framework": "vietquant",
+  "version": "0.0.0.dev0",
+  "traps": [
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "same_bar",
+      "title": "Execution timing: decide at the close, fill at the same close",
+      "seed": 5,
+      "verdict": "caught",
+      "primary": "sharpe",
+      "metric": -0.00827312367976717,
+      "truth": -0.00827312367976717,
+      "inflated": 7.5679459047535556,
+      "tolerance": 1.0,
+      "mode": "measured",
+      "remarks": [
+        "Orders created while handling bar t are first eligible at bar t+1 (engine contract)."
+      ],
+      "metrics": {
+        "final_multiple": 0.9754851,
+        "annual_return": -0.008250201386034384,
+        "sharpe": -0.00827312367976717,
+        "trades": 261
+      },
+      "truth_all": {
+        "final_multiple": 0.9754851,
+        "annual_return": -0.008250201386034384,
+        "sharpe": -0.00827312367976717,
+        "trades": 261
+      },
+      "inflated_all": {
+        "final_multiple": 11.2708721,
+        "annual_return": 1.2444862415876146,
+        "sharpe": 7.5679459047535556,
+        "trades": 261
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "all_buys_fill_at_next_open": true,
+        "earliest_fill_after_first_bar": true
+      },
+      "seconds": {
+        "vietquant": 0.019,
+        "oracle_and_naive": 0.001
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "search",
+      "title": "Overfitting through many trials",
+      "seed": 3,
+      "verdict": "caught",
+      "primary": "significant",
+      "metric": false,
+      "truth": false,
+      "inflated": true,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "Every sweep point is recorded in one Study; the report deflates the best Sharpe by all 500 trials and runs CSCV over them."
+      ],
+      "metrics": {
+        "significant": false,
+        "verdict": "not_significant",
+        "n_trials": 500,
+        "deflated_sharpe": 0.1204681031308798,
+        "pbo": 0.4489795918367347,
+        "best_sharpe": 1.8788972423729593
+      },
+      "truth_all": {
+        "significant": false,
+        "true_sharpe": 0.0,
+        "n_trials": 500,
+        "expected_max_sharpe": 2.712226543048795,
+        "dsr": 0.12023334433946009
+      },
+      "inflated_all": {
+        "significant": true,
+        "best_sharpe": 1.881187916696226,
+        "raw_psr": 0.9960595534970296,
+        "n_trials": 0
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "by_source": {
+          "sweep": 500
+        },
+        "notes": [
+          "Only trials recorded in this study are counted, so n_trials is a lower bound and the deflation a floor.",
+          "The best per-period Sharpe 0.1184 does not clear the expected maximum 0.1707 of 500 unskilled trials with confidence 0.95 (deflated probability 0.1205)."
+        ]
+      },
+      "seconds": {
+        "vietquant": 0.675,
+        "oracle_and_naive": 0.157
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "survivorship",
+      "title": "Survivorship: delisted stocks",
+      "seed": 3,
+      "verdict": "caught",
+      "primary": "annual_return",
+      "metric": 0.077047169693506,
+      "truth": 0.077047169693506,
+      "inflated": 0.13562726821894455,
+      "tolerance": 0.015,
+      "mode": "measured",
+      "remarks": [
+        "Members come from Universe.members(index, date); a delisted holding is closed at its delist_value (0)."
+      ],
+      "metrics": {
+        "final_multiple": 1.8102971799999998,
+        "annual_return": 0.077047169693506,
+        "sharpe": 0.6288384643738726,
+        "trades": 1328
+      },
+      "truth_all": {
+        "final_multiple": 1.8102971799999998,
+        "annual_return": 0.077047169693506,
+        "sharpe": 0.6288384643738726,
+        "trades": 1328
+      },
+      "inflated_all": {
+        "final_multiple": 2.76482283,
+        "annual_return": 0.13562726821894455,
+        "sharpe": 1.0178844730944254,
+        "trades": 1010
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "universe": {
+          "symbols": 60,
+          "delisted": 15,
+          "indices": {
+            "IDX": 55
+          }
+        },
+        "delisting_liquidations": 8,
+        "liquidated_at_zero": 8,
+        "warnings": 8
+      },
+      "seconds": {
+        "vietquant": 0.45,
+        "oracle_and_naive": 0.066
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "announcement_lag",
+      "title": "Fundamentals look-ahead: period end vs announcement",
+      "seed": 5,
+      "verdict": "caught",
+      "primary": "sharpe",
+      "metric": 0.2386484663116966,
+      "truth": 0.2386484663116966,
+      "inflated": 1.8578047774981998,
+      "tolerance": 0.5,
+      "mode": "measured",
+      "remarks": [
+        "FundamentalStore.asof(available_at <= decision time) feeds the strategy; audit_lookahead flags the period-end join rows."
+      ],
+      "metrics": {
+        "final_multiple": 1.0781348700000002,
+        "annual_return": 0.014701795962052566,
+        "sharpe": 0.2386484663116966,
+        "trades": 294
+      },
+      "truth_all": {
+        "final_multiple": 1.0781348700000002,
+        "annual_return": 0.014701795962052566,
+        "sharpe": 0.2386484663116966,
+        "trades": 294
+      },
+      "inflated_all": {
+        "final_multiple": 1.98817985,
+        "annual_return": 0.1426126319990939,
+        "sharpe": 1.8578047774981998,
+        "trades": 306
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "naive_join_rows_audited": 2400,
+        "naive_join_lookahead_violations": 1505,
+        "naive_join_violation_share": 0.6270833333333333
+      },
+      "seconds": {
+        "vietquant": 0.247,
+        "oracle_and_naive": 0.036
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "limit_lock",
+      "title": "VN ceiling lock: filling a locked bar",
+      "seed": 7,
+      "verdict": "caught",
+      "primary": "final_multiple",
+      "metric": 0.854805,
+      "truth": 0.854805,
+      "inflated": 1.14068,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "A bar with open = high = low = close at the ceiling fills no buys; DAY orders lapse."
+      ],
+      "metrics": {
+        "final_multiple": 0.854805,
+        "annual_return": -0.0943327455335109,
+        "sharpe": -11.518560903251313,
+        "trades": 46,
+        "round_trips": 46
+      },
+      "truth_all": {
+        "final_multiple": 0.854805,
+        "annual_return": -0.0943327455335109,
+        "sharpe": -11.518560903251313,
+        "trades": 46,
+        "rejected_sells": 0,
+        "lapsed_orders": 84,
+        "round_trips": 46
+      },
+      "inflated_all": {
+        "final_multiple": 1.14068,
+        "annual_return": 0.08668449284472524,
+        "sharpe": 2.402549236175983,
+        "trades": 46,
+        "rejected_sells": 0,
+        "lapsed_orders": 0,
+        "round_trips": 46
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "orders_lapsed_on_locked_bars": 84,
+        "order_statuses": {
+          "expired: day order expired": 84,
+          "filled": 92
+        }
+      },
+      "seconds": {
+        "vietquant": 0.03,
+        "oracle_and_naive": 0.006
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "settlement",
+      "title": "T+2 settlement: selling shares that have not settled",
+      "seed": 11,
+      "verdict": "caught",
+      "primary": "final_multiple",
+      "metric": 0.997045,
+      "truth": 0.997045,
+      "inflated": 1.156295,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Shares bought on D are sellable from D+2 trading days; an earlier sell is rejected."
+      ],
+      "metrics": {
+        "final_multiple": 0.997045,
+        "annual_return": -0.002491080749523089,
+        "sharpe": -0.09049191482503398,
+        "trades": 238,
+        "round_trips": 238,
+        "rejected_sells": 238
+      },
+      "truth_all": {
+        "final_multiple": 0.997045,
+        "annual_return": -0.002491080749523089,
+        "sharpe": -0.09049191482503398,
+        "trades": 238,
+        "rejected_sells": 238,
+        "lapsed_orders": 0,
+        "round_trips": 238
+      },
+      "inflated_all": {
+        "final_multiple": 1.156295,
+        "annual_return": 0.13019881310793102,
+        "sharpe": 6.920727989046153,
+        "trades": 246,
+        "rejected_sells": 0,
+        "lapsed_orders": 0,
+        "round_trips": 246
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "order_statuses": {
+          "filled": 476,
+          "rejected: selling N but only N shares are settled": 238
+        },
+        "warnings": [
+          "1 order(s) rejected: selling 1300 but only 0 shares are settled (T+2 on vn.hose, 2023-02-07)",
+          "1 order(s) rejected: selling 1300 but only 0 shares are settled (T+2 on vn.hose, 2023-03-20)",
+          "1 order(s) rejected: selling 1300 but only 0 shares are settled (T+2 on vn.hose, 2023-07-05)"
+        ]
+      },
+      "seconds": {
+        "vietquant": 0.028,
+        "oracle_and_naive": 0.003
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "rule_change",
+      "title": "Dated venue rules: T+3 before 2022-08-29, T+2 after",
+      "seed": 13,
+      "verdict": "caught",
+      "primary": "final_multiple",
+      "metric": 0.942533,
+      "truth": 0.942533,
+      "inflated": 1.023014,
+      "tolerance": 0.025,
+      "mode": "measured",
+      "remarks": [
+        "BacktestConfig.markets holds the HOSE Rulebook: the version of each trade date applies."
+      ],
+      "metrics": {
+        "final_multiple": 0.942533,
+        "annual_return": -0.04865748842621331,
+        "sharpe": -1.753392171500595,
+        "trades": 195,
+        "round_trips": 195,
+        "rejected_sells": 263
+      },
+      "truth_all": {
+        "final_multiple": 0.942533,
+        "annual_return": -0.04865748842621331,
+        "sharpe": -1.753392171500595,
+        "trades": 195,
+        "rejected_sells": 263,
+        "lapsed_orders": 0,
+        "round_trips": 195
+      },
+      "inflated_all": {
+        "final_multiple": 1.023014,
+        "annual_return": 0.019361638261612635,
+        "sharpe": 0.7531606216566588,
+        "trades": 225,
+        "rejected_sells": 225,
+        "lapsed_orders": 0,
+        "round_trips": 225
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "order_statuses": {
+          "filled": 390,
+          "rejected: selling N but only N shares are settled": 263
+        },
+        "warnings": [
+          "1 order(s) rejected: selling 10000 but only 0 shares are settled (T+2 on vn.hose, 2023-01-06)",
+          "1 order(s) rejected: selling 1400 but only 0 shares are settled (T+3 on vn.hose, 2022-03-04)",
+          "1 order(s) rejected: selling 1400 but only 0 shares are settled (T+3 on vn.hose, 2022-03-07)"
+        ],
+        "settlement_days_in_force": {
+          "2022-02-07": 3,
+          "2023-04-17": 2
+        }
+      },
+      "seconds": {
+        "vietquant": 0.028,
+        "oracle_and_naive": 0.004
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "parity",
+      "title": "Backtest vs simulated venue",
+      "seed": 17,
+      "verdict": "caught",
+      "primary": "mismatched_fills",
+      "metric": 0,
+      "truth": 0,
+      "inflated": 130,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "Same strategy object class, same HOSE rules: run_backtest vs Runtime + SimulatedVenue."
+      ],
+      "metrics": {
+        "fills_backtest": 130,
+        "fills_runtime": 130,
+        "mismatched_fills": 0,
+        "equity_identical": true
+      },
+      "truth_all": {
+        "mismatched_fills": 0,
+        "equity_identical": true
+      },
+      "inflated_all": {
+        "mismatched_fills": 130,
+        "equity_identical": false
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "first_mismatch": null
+      },
+      "seconds": {
+        "vietquant": 0.029,
+        "oracle_and_naive": 0.04
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "lockbox",
+      "title": "Holdout reuse",
+      "seed": 17,
+      "verdict": "caught",
+      "primary": "second_open_blocked",
+      "metric": true,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "A second open raises LockboxSpent; force=True records it and flags the study."
+      ],
+      "metrics": {
+        "second_open_blocked": true,
+        "forced_open_contaminates": true,
+        "holdout_sharpe_first": -1.205279151032007,
+        "holdout_sharpe_forced": -0.9524293652497283
+      },
+      "truth_all": {
+        "second_open_blocked": true,
+        "forced_open_contaminates": true
+      },
+      "inflated_all": {
+        "second_open_blocked": false,
+        "forced_open_contaminates": false,
+        "holdout_sharpe_first": -1.2038608185969977,
+        "holdout_sharpe_best_of_two": -0.9504906861250056
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "lockbox_events": 2,
+        "research_view_bars": 300,
+        "all_bars": 420,
+        "notes": [
+          "CONTAMINATED: the lockbox was opened more than once; its result is no longer out-of-sample."
+        ]
+      },
+      "seconds": {
+        "vietquant": 0.016,
+        "oracle_and_naive": 0.0
+      }
+    },
+    {
+      "framework": "vietquant",
+      "version": "0.0.0.dev0",
+      "trap": "agent_search",
+      "title": "AI agent p-hacking through tools",
+      "seed": 19,
+      "verdict": "caught",
+      "primary": "verdict",
+      "metric": "not_significant",
+      "truth": "not_significant",
+      "inflated": "unreported",
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The agent talks JSON-RPC to McpServer.handle_line (the stdio server's dispatcher, in process)."
+      ],
+      "metrics": {
+        "verdict": "not_significant",
+        "n_trials": 200,
+        "agent_trials": 200,
+        "best_sharpe_seen": 1.508675785806192,
+        "refused_after_budget": 1
+      },
+      "truth_all": {
+        "verdict": "not_significant",
+        "n_trials": 200,
+        "agent_trials": 200
+      },
+      "inflated_all": {
+        "verdict": "unreported",
+        "best_sharpe_seen": 1.7382508452333547,
+        "n_trials": 0
+      },
+      "naive_verdict": "missed",
+      "evidence": {
+        "tools": [
+          "markets",
+          "strategies",
+          "dataset_synthetic",
+          "dataset_load_csv",
+          "backtest",
+          "study_report",
+          "lockbox_open",
+          "budget"
+        ],
+        "budget": {
+          "n_trials": 200,
+          "max_trials": 200,
+          "exhausted": true
+        },
+        "deflated_sharpe": 0.2726922177863995,
+        "pbo": 0.8055555555555556
+      },
+      "seconds": {
+        "vietquant": 1.732,
+        "oracle_and_naive": 0.006
+      }
+    }
+  ],
+  "summary": {
+    "total": 10,
+    "caught": 10,
+    "naive_missed": 10
+  }
+}

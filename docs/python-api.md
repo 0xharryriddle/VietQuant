@@ -278,3 +278,46 @@ Use it to screen parameters, then confirm with `run_backtest`. See the [performa
 ## Research on point-in-time data
 
 These lower-level APIs cover revision-aware temporal observations: `load_temporal_csv`, `latest_observations`, `research_run`, `decision_research`, `walk_forward_folds`, snapshot stores (`create_store`, `put_snapshot`, …) and stream journals. They back the research commands in the [CLI reference](cli.md). Custom temporal adapters plug in through `TemporalAdapterRegistry`; see [`examples/custom_temporal_adapter.py`](../examples/custom_temporal_adapter.py).
+
+## Verifiable research
+
+A point-in-time `Universe` answers "what was listed, where, and in which index" as of a date, and a `Study` counts every trial so the best result is judged against the search that found it:
+
+```python
+import random
+from datetime import date
+
+import vietquant as vq
+
+universe = vq.Universe(
+    listings=[
+        vq.Listing("AAA", "vn.hose", date(2020, 1, 2)),
+        vq.Listing("BBB", "vn.hnx", date(2020, 1, 2), date(2026, 12, 28)),  # moves to HOSE
+        vq.Listing("BBB", "vn.hose", date(2026, 12, 28)),
+        vq.Listing("CCC", "vn.hose", date(2020, 1, 2), date(2023, 6, 1)),  # delisted
+    ],
+    memberships=[
+        vq.Membership("IDX", "AAA", date(2020, 1, 2)),
+        vq.Membership("IDX", "CCC", date(2020, 1, 2), date(2023, 1, 3)),
+    ],
+)
+print(universe.members("IDX", date(2022, 6, 1)), universe.members("IDX", date(2024, 6, 1)))
+print(universe.market_at("BBB", date(2027, 1, 4)))
+
+study = vq.Study.open("noise-hunt", path="research.db")
+rng = random.Random(7)
+for k in range(200):  # 200 variants of pure noise
+    returns = [rng.gauss(0, 0.01) for _ in range(500)]
+    study.record(returns, config={"variant": k}, label=f"variant {k}")
+report = study.report()
+print(report.n_trials, round(report.best["annualized_sharpe"], 2),
+      round(report.deflated_sharpe, 3), report.verdict)
+```
+
+```text
+('AAA', 'CCC') ('AAA',)
+vn.hose
+200 2.13 0.647 not_significant
+```
+
+The best of 200 noise series has an annualised Sharpe of 2.13, and the study still calls it noise. Pass the universe to `BacktestConfig(universe=...)` and `compute_features(..., universe=...)`, fundamentals through `FundamentalStore`, and see [studies](studies.md), [Trap Bench](trapbench.md) and [AI agents](mcp.md).

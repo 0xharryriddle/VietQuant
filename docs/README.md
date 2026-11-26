@@ -25,14 +25,19 @@ Step-by-step lessons that run end to end on synthetic data.
 17. [Execution, routing and deployment](tutorials/17-rl-execution-and-deployment.md): Almgren–Chriss liquidation, order routing, and a trained agent as the `rl_policy` strategy of a node.
 18. [Research methods from the literature](tutorials/18-research-methods.md): jump-model regimes, conformal VaR, forecast and factor tests, learned portfolios with random features, rough volatility and the CNN-transformer statistical-arbitrage allocator.
 19. [Publishable market reports with Studio](tutorials/19-studio-reports.md): a daily market report, a myth check, an index history and an independent strategy review as verified bilingual threads, TikTok carousels, articles and charts.
+20. [Verifiable research end to end](tutorials/20-verifiable-research.md): the Trap Bench, rules of the trading date, a point-in-time universe, a counted and sealed study, one lockbox look and an AI agent whose tries are counted.
 
 ## Guides
 
 | Guide | Covers |
 |---|---|
 | [Getting started](getting-started.md) | Installation, the app, the CLI and your own data. |
+| [Trap Bench](trapbench.md) | Ten synthetic traps (same-bar fills, search, survivorship, announcement lag, limit locks, T+2, dated rules, parity, holdout reuse, agent p-hacking) with independent oracles, and how VietQuant and other frameworks score on them. |
+| [Studies and the lockbox](studies.md) | Search accounting: every trial recorded, the best result deflated by the true trial count (DSR) and checked for overfitting (PBO), and a holdout that opens once. |
+| [AI agents (MCP)](mcp.md) | The guard-railed MCP server: agents research through VietQuant tools, every backtest is a counted trial, budgets are enforced and the lockbox stays sealed. |
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
 | [Features and factors](features.md) | Leakage-safe feature panels, factor reports and time-ordered splits. |
+| [Alpha158 features](alpha158.md) | Qlib's Alpha158 feature set in pure Python, matched against Qlib itself. |
 | [Market regimes](regimes.md) | Regime detection, persistence, regime filters and their validation. |
 | [Reinforcement learning](rl.md) | Fifteen environments (trading, portfolio, execution, market making, hedging, optimal stopping, liquidation, routing, runtime, wealth, pairs, multi-asset statistical arbitrage, Vietnamese equities, strategy selection, multi-agent), 47 agents, reward shaping, evaluation, validation, tuning, offline RL and off-policy evaluation, imitation, vectorised environments, multi-agent training, deployment and Gymnasium. |
 | [Synthetic markets](synth.md) | Path generators (GBM, Heston, rough Bergomi, Merton, OU, GARCH, regimes, cointegration, factor models with mean-reverting residuals), calibration, bootstraps, stress scenarios and OHLCV construction. |

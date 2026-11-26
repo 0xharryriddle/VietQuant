@@ -237,6 +237,10 @@ class MarketRules:
       ``"MOO"``, ``"MOC"``, ``"MTL"``, ...), for reference and validation.
     * ``max_order_quantity``: largest single order, if the venue caps it.
     * ``margin``: initial margin fraction for derivatives (``None`` for cash products).
+    * ``wide_band``: the wider daily band of a first listing day and of the first day back after a
+      long gap (``None`` if the venue has none); ``wide_band_after_days`` is the number of missed
+      trading days (by this venue's calendar) that triggers it on a return (``None``: only the
+      first listing day applies).  The bar engine applies both; :meth:`limits` takes ``wide=True``.
     """
 
     id: str
@@ -256,6 +260,8 @@ class MarketRules:
     multiplier: Decimal = Decimal(1)
     margin: Decimal | None = None
     notes: tuple[str, ...] = ()
+    wide_band: PriceBand | None = None
+    wide_band_after_days: int | None = None
 
     def __post_init__(self) -> None:
         if not self.id or "." not in self.id:
@@ -266,18 +272,32 @@ class MarketRules:
             raise ValueError("settlement_days must be nonnegative")
         if self.margin is not None and not Decimal(0) < self.margin <= 1:
             raise ValueError("margin must be in (0, 1]")
+        if self.wide_band_after_days is not None:
+            if self.wide_band is None:
+                raise ValueError("wide_band_after_days needs a wide_band")
+            if isinstance(self.wide_band_after_days, bool) or self.wide_band_after_days < 1:
+                raise ValueError("wide_band_after_days must be a positive integer")
 
-    def limits(self, reference: Decimal) -> tuple[Decimal, Decimal] | None:
-        """``(floor, ceiling)`` for the day, or ``None`` without a price band."""
-        return None if self.band is None else self.band.limits(reference, self.ticks)
+    def limits(self, reference: Decimal, *, wide: bool = False) -> tuple[Decimal, Decimal] | None:
+        """``(floor, ceiling)`` for the day, or ``None`` without a price band.
+
+        ``wide=True`` uses :attr:`wide_band` where the venue has one."""
+        band = self.wide_band if wide and self.wide_band is not None else self.band
+        return None if band is None else band.limits(reference, self.ticks)
 
     def check_order(
-        self, side: Side, quantity: Decimal, price: Decimal | None, reference: Decimal | None
+        self,
+        side: Side,
+        quantity: Decimal,
+        price: Decimal | None,
+        reference: Decimal | None,
+        *,
+        wide: bool = False,
     ) -> str | None:
         """Why an order would be rejected, or ``None`` if the venue accepts it.
 
-        Checks lot size, the order cap, the tick grid and the price band.  Session and
-        settlement checks need state and live in the engines.
+        Checks lot size, the order cap, the tick grid and the price band (the wide band when
+        ``wide``).  Session and settlement checks need state and live in the engines.
         """
         if not quantity > 0:
             return "quantity must be positive"
@@ -288,8 +308,9 @@ class MarketRules:
         if price is not None:
             if not self.ticks.on_grid(price):
                 return f"price {price} is not on the tick grid ({self.ticks.tick(price)})"
-            if reference is not None and self.band is not None:
-                floor, ceiling = self.band.limits(reference, self.ticks)
+            band = self.wide_band if wide and self.wide_band is not None else self.band
+            if reference is not None and band is not None:
+                floor, ceiling = band.limits(reference, self.ticks)
                 if not floor <= price <= ceiling:
                     return f"price {price} is outside the daily band [{floor}, {ceiling}]"
         return None
@@ -309,6 +330,8 @@ class MarketRules:
             "lot_size": str(self.lot_size),
             "odd_lot_allowed": self.odd_lot_allowed,
             "band_pct": None if self.band is None else str(self.band.pct),
+            "wide_band_pct": None if self.wide_band is None else str(self.wide_band.pct),
+            "wide_band_after_days": self.wide_band_after_days,
             "settlement_days": self.settlement_days,
             "sell_unsettled": self.sell_unsettled,
             "allow_short": self.allow_short,
@@ -318,6 +341,9 @@ class MarketRules:
                 "per_contract": str(self.fees.per_contract),
             },
             "order_types": list(self.order_types),
+            "max_order_quantity": (
+                None if self.max_order_quantity is None else str(self.max_order_quantity)
+            ),
             "multiplier": str(self.multiplier),
             "margin": None if self.margin is None else str(self.margin),
             "notes": list(self.notes),

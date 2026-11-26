@@ -14,15 +14,17 @@ import itertools
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vietquant import analytics
 from vietquant.fast._np import np
 from vietquant.fast.engine import _check_costs, check_weights, simulate
 from vietquant.fast.panel import as_panel
-from vietquant.fast.signals import SIGNALS
+from vietquant.fast.signals import SIGNALS, sma_crossover_batch, sma_windows
 from vietquant.tables import Table
 
+if TYPE_CHECKING:
+    from vietquant.research.study import Study
 _FLAT = 1e-12  # same flat-series guard as vietquant.analytics
 
 METRICS = (
@@ -81,6 +83,21 @@ def expand_grid(grid: Mapping[str, Sequence[Any]] | Sequence[Mapping[str, Any]])
     return sets
 
 
+def _sma_grid(panel: Any, base: Mapping[str, Any], sets: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether ``sma_crossover`` sets differ only in their windows, so the whole grid can run
+    through :func:`~vietquant.fast.signals.sma_crossover_batch` (anything else, including
+    invalid ``gross``/``symbols``, takes the per-set path with its per-set errors)."""
+    if not set(base) <= {"fast", "slow", "symbols", "gross"}:
+        return False
+    if any(not set(params) <= {"fast", "slow"} for params in sets):
+        return False
+    try:
+        gross = base.get("gross", 0.95)
+        return math.isfinite(gross) and gross > 0 and bool(panel.select(base.get("symbols")).any())
+    except (ValueError, TypeError):
+        return False
+
+
 def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
     """Vectorised twins of the :mod:`vietquant.analytics` formulas for ``(P, T)`` equity."""
     periods = equity.shape[1] - 1
@@ -94,7 +111,8 @@ def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
         growth = equity[:, -1] / equity[:, 0]
         peak = np.maximum.accumulate(equity, axis=1)
         centred = r - mean[:, None]
-        m2 = (centred**2).mean(axis=1)
+        squared = centred * centred
+        m2 = squared.mean(axis=1)
         out = {
             "final_equity": equity[:, -1],
             "total_return": growth - 1.0,
@@ -105,8 +123,8 @@ def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
             "annual_turnover": turnover.mean(axis=1) * ppy,
             "ruined": ruined,
             "_sr": mean / std,
-            "_skew": np.where(m2 > 0, (centred**3).mean(axis=1) / m2**1.5, np.nan),
-            "_kurt": np.where(m2 > 0, (centred**4).mean(axis=1) / m2**2, np.nan),
+            "_skew": np.where(m2 > 0, (squared * centred).mean(axis=1) / m2**1.5, np.nan),
+            "_kurt": np.where(m2 > 0, (squared * squared).mean(axis=1) / m2**2, np.nan),
         }
     return out
 
@@ -114,6 +132,54 @@ def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
 def _opt(value: Any) -> float | None:
     value = float(value)
     return value if math.isfinite(value) else None
+
+
+def _plain(value: Any) -> Any:
+    """JSON-friendly copy: numpy scalars become Python numbers, callables their name."""
+    if isinstance(value, Mapping):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    if hasattr(value, "item") and not isinstance(value, str | bytes):
+        return value.item()
+    if callable(value):
+        return getattr(value, "__name__", repr(value))
+    return value
+
+
+def _record_trials(
+    study: Study,
+    panel: Any,
+    equity: Any,
+    kept: Sequence[Mapping[str, Any]],
+    signal: str,
+    base: Mapping[str, Any],
+    sim: Mapping[str, Any],
+    ppy: int,
+) -> None:
+    """Record each row of the ``(P, T)`` equity matrix as a sweep trial."""
+    with np.errstate(all="ignore"):
+        r = np.where(equity[:, :-1] > 0, equity[:, 1:] / equity[:, :-1] - 1.0, 0.0)
+    r = np.where(np.isfinite(r), r, 0.0)
+    stamps = [int(t) for t in panel.ts_ns[1:]]
+    study.record_batch(
+        [
+            {
+                "returns": row.tolist(),
+                "config": {
+                    "signal": signal,
+                    "params": _plain({**base, **params}),
+                    "sim": dict(sim),
+                },
+                "kind": "sweep",
+                "source": "sweep",
+                "label": ", ".join(f"{k}={_plain(v)}" for k, v in params.items()),
+                "periods_per_year": ppy,
+                "timestamps": stamps,
+            }
+            for row, params in zip(r, kept, strict=True)
+        ]
+    )
 
 
 def sweep(
@@ -130,6 +196,7 @@ def sweep(
     periods_per_year: int = 252,
     skip_invalid: bool = False,
     max_chunk_mb: float = 256.0,
+    study: Study | None = None,
 ) -> SweepResult:
     """Evaluate every parameter set of ``param_grid`` on ``prices``.
 
@@ -140,6 +207,12 @@ def sweep(
     ``fixed`` params are passed to every call.  Invalid sets raise ``ValueError`` naming the
     set, or are listed in ``skipped`` with ``skip_invalid=True`` (not available with
     ``batched``).  Costs and timing are those of :func:`vietquant.fast.backtest`.
+
+    ``study`` (a :class:`vietquant.research.study.Study`) records every evaluated parameter
+    set as a trial (``source="sweep"``, ``label`` = the params), so repeated sweeps accumulate
+    in one ledger.  ``SweepResult.dsr`` deflates only for the sets of *this* call; the study's
+    report deflates for all sweeps and every other recorded trial.  Rejected (skipped) sets are
+    not trials.  Equity that hits zero contributes ``0.0`` returns after ruin.
     """
     panel = as_panel(prices)
     _check_costs(
@@ -161,6 +234,7 @@ def sweep(
             ) from None
     else:
         fn = signal_fn
+    signal_name = signal_fn if isinstance(signal_fn, str) else getattr(signal_fn, "__name__", "fn")
     base = dict(fixed or {})
     sets = expand_grid(param_grid)
     if len(sets) < 2:
@@ -177,6 +251,8 @@ def sweep(
         "slippage_bps": slippage_bps,
         "sell_tax_bps": sell_tax_bps,
     }
+    gross = base.get("gross", 0.95)
+    grid_sma = signal_fn == "sma_crossover" and not batched and _sma_grid(panel, base, sets)
     for lo in range(0, len(sets), chunk):
         batch = sets[lo : lo + chunk]
         if batched:
@@ -188,6 +264,22 @@ def sweep(
             if w.shape[0] != len(batch):
                 raise ValueError("batched signal must return one weight matrix per set")
             kept = batch
+        elif grid_sma:
+            pairs, kept = [], []
+            for params in batch:
+                merged = {**base, **params}
+                try:
+                    pairs.append(sma_windows(merged.get("fast", 20), merged.get("slow", 50)))
+                except ValueError as exc:
+                    if not skip_invalid:
+                        raise ValueError(f"parameter set {params}: {exc}") from None
+                    skipped.append(params)
+                    continue
+                kept.append(params)
+            if not pairs:
+                continue
+            fast_w, slow_w = np.array(pairs).T
+            w = sma_crossover_batch(panel, fast_w, slow_w, base.get("symbols"), gross)
         else:
             stack, kept = [], []
             for params in batch:
@@ -204,6 +296,8 @@ def sweep(
             w = np.stack(stack)
         equity, turnover, _ = simulate(panel, w, **sim)
         parts.append(_metrics(equity, turnover, periods_per_year))
+        if study is not None:
+            _record_trials(study, panel, equity, kept, signal_name, base, sim, periods_per_year)
         evaluated.extend(kept)
     if len(evaluated) < 2:
         raise ValueError("fewer than two valid parameter sets")

@@ -44,7 +44,35 @@ Every profile carries its sources in `rules.notes`. Defaults that are broker-spe
 - **Calendar.** Asia/Ho_Chi_Minh, Monday to Friday. Exchange holidays for 2023–2026 come from the announced HOSE/HNX schedules (`vn_calendar.OFFICIAL_SOURCES`). Other years fall back to a computed baseline from a Vietnamese lunar calendar (Tết, Hùng Kings day) plus the fixed solar holidays; announced bridge days are not predictable and are missing there.
 - **VN30F.** Expiry is the third Thursday of the contract month (rolled back if closed). `vn30f_contract_months`, `vn30f_symbol` and `parse_vn30f_symbol` handle both `VN30F2612` and KRX-style `41I1G2000` codes.
 
-Not modelled: ex-rights-day bands, covered-warrant limits, periodic auctions for restricted stocks, block trades. The announced migration of HNX-listed stocks to HOSE (December 2026) is not reflected in the profiles.
+Not modelled: ex-rights-day bands, covered-warrant limits, periodic auctions for restricted stocks, block trades. The announced migration of HNX-listed stocks to HOSE (December 2026) is available as `vn_history.hnx_to_hose` rather than in the current profiles; see below.
+
+## Rule history
+
+Rules change. `get_rulebook("vn.hose")` returns a `Rulebook`: an ordered list of `RuleVersion(effective, rules, sources, summary)`. `rulebook.at(day)` gives the `MarketRules` in force on a date (a date before the first version raises `ValueError`), `rulebook.latest` the current rules, `rulebook.describe()` every version with a `changed` diff, and `Rulebook.single(rules)` wraps one profile. `get_market(id)` still returns the current `MarketRules`; `list_rulebooks()` lists ids.
+
+`BacktestConfig.markets` accepts a `MarketRules` or a `Rulebook` per symbol. The engine resolves the version at each trading date, so a 2018 order is checked against 2018 lot, tick, band and settlement. The runtime risk engine and `SimulatedVenue` accept a `Rulebook` from `rules_of` too (`Runtime(rules=...)` still takes plain `MarketRules`). A new listing, and a stock back after 25 or more missed trading days, trade on the wider first-day band (`wide_band`, `wide_band_after_days`); it needs a reference close, so the very first bar of a series is never banded.
+
+`settlement_days` is the day shares become *sellable*, not the legal settlement date.
+
+Encoded changes (each read from the source listed; fields a version does not touch are carried from the current profile and are unverified for that era):
+
+| Venue | Effective | Change | Source |
+|---|---|---|---|
+| HOSE | 2016-09-12 | first version: lot 10, ticks 10/50/100, order cap 500,000, band ±7%, sellable T+3, order type `MP` | [HOSE notice (PDF)](https://staticfile.hsx.vn/Uploads/LocalFiles/7224f772fb924fe2af4b3536a5fb6018/20160909_20160905_Don%20vi%20giao%20dich,%20don%20vi%20yet%20gia%20092016.pdf), [CafeF](https://cafef.vn/hose-dieu-chinh-buoc-gia-xuong-10-dong-tang-khoi-luong-dat-lenh-len-500000-co-phieu-ke-tu-12-9-2016-20160825111002197.chn) |
+| HOSE | 2021-01-04 | lot 10 → 100 | [VnExpress](https://vnexpress.net/hose-chinh-thuc-tang-lo-giao-dich-tu-10-len-100-chung-khoan-4214248.html), [Báo Đầu tư](https://baodautu.vn/hose-tang-lo-giao-dich-tu-10-len-100-co-phieu-tu-dau-nam-2021-d135847.html) |
+| HOSE, HNX, UPCoM | 2022-08-29 | shares sellable on the afternoon of T+2 (was T+3) | [Chinhphu](https://xaydungchinhsach.chinhphu.vn/chu-ky-thanh-toan-chung-khoan-chinh-thuc-rut-ngan-xuong-t2-119220829211822366.htm) |
+| HOSE | 2022-09-12 | odd-lot board | [Công lý](https://baove.congly.vn/tu-ngay-12-9-nha-dau-tu-duoc-giao-dich-co-phieu-le-tren-hose-275288.html) |
+| HOSE | 2025-05-05 | KRX go-live: `MP` → `MTL` | [PHS](https://www.phs.vn/tin-tuc/krx-chot-ngay-go-live-he-thong-moi-co-thay-doi-gi/6267422) |
+
+HNX and UPCoM have a single version from 2022-08-29; VN30F has none (the 2026-07-01 personal-income-tax circular uses the formula already in the profile).
+
+**HNX → HOSE transfer.** 299 HNX stocks move to HOSE with unified band, tick and order types: last HNX session 2026-12-23, first HOSE session 2026-12-28 ([Vietstock](https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm)). `vn_history.hnx_to_hose(symbol_id, on)` builds the symbol's rulebook; `venue_transfer(before, after, on)` is the generic form. T+0 is only under study and not encoded.
+
+**Not encoded.** Sourced but not encodable: the 2013-01-15 band change (HOSE ±5→±7%, HNX ±7→±10%) because the surrounding rule set is unverified; the 2016-01-04 T+3→T+2 legal settlement (shares stayed sellable from T+3). Unverified: the pre-2016-09-12 tick ladder and order cap and the lot before it; UPCoM ±10→±15% (date not found); HNX/UPCoM before 2022-08-29; first-day wide-band history before 2026; KRX effects beyond `MP`→`MTL` (ATO/ATC priority, odd-lot hours, restricted-stock auctions); VN30F margin history. Add your own versions with `RuleVersion` and a source.
+
+## Universe, delisting and futures margin
+
+With `BacktestConfig.universe` set, orders on a symbol not listed that day are rejected, a delisting liquidates the position at `delist_value` (else the last close) with tag `delisting`, and strategies can call `ctx.is_listed`, `ctx.listed` and `ctx.members`. Bonus and split shares can be locked until a `listing_date`. For margined instruments (VN30F) the requirement is Σ|value| for unmargined plus margin × |value| for margined positions, rejected above `max_leverage × equity`.
 
 ## United States
 

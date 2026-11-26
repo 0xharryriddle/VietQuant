@@ -69,9 +69,16 @@ nav:
       - Execution, routing and deployment: tutorials/17-rl-execution-and-deployment.md
       - Research methods from the literature: tutorials/18-research-methods.md
       - Publishable market reports with Studio: tutorials/19-studio-reports.md
+      - Verifiable research end to end: tutorials/20-verifiable-research.md
+  - Verifiable research:
+      - Trap Bench: trapbench.md
+      - Studies and the lockbox: studies.md
+      - AI agents (MCP): mcp.md
+      - Methodology: methodology.md
   - Guides:
       - Data engineering: data.md
       - Features and factors: features.md
+      - Alpha158 features: alpha158.md
       - Market regimes: regimes.md
       - Reinforcement learning: rl.md
       - Synthetic markets: synth.md
@@ -88,7 +95,6 @@ nav:
       - Plugins: plugins.md
       - Research methods: research-methods.md
       - Studio: studio.md
-      - Methodology: methodology.md
   - Reference:
       - Configuration: configuration.md
       - CLI: cli.md

@@ -902,3 +902,21 @@ def test_shutdown_cancels_resting_orders_at_the_broker():
     assert broker.canceled == [request.client_order_id]
     assert result.summary()["order_states"] == {"canceled": 1}
     assert node.runtime.oms.open_orders() == [] and broker.closed
+
+
+def test_named_markets_build_rulebooks_resolved_by_the_clock_date():
+    from vietquant.core.domain import to_ns
+    from vietquant.markets import get_market
+    from vietquant.markets.rulebook import Rulebook
+
+    config = backtest_config(
+        markets={"SIM": "vn.hose"}, account={"currency": "VND", "initial_cash": "1000000"}
+    )
+    config.pop("venue", None)
+    rt = TradingNode(config).runtime
+    source = rt.rules_of("SIM:AAA")
+    assert isinstance(source, Rulebook) and source.latest.rules is get_market("vn.hose")
+    assert rt.rules("SIM:AAA") is source.latest.rules  # clock not started: latest
+    for day, settlement in ((26, 3), (29, 2)):  # sellable T+3 until 2022-08-29, T+2 from it
+        rt.clock.advance_to(to_ns(datetime(2022, 8, day, 3, tzinfo=UTC)))
+        assert rt.rules("SIM:AAA").settlement_days == settlement

@@ -123,7 +123,10 @@ def run_lab(args: argparse.Namespace) -> int:
         print("vietquant: error: unable to read or write a local file", file=sys.stderr)
         return 2
     except (ValueError, TypeError, RecursionError, UnicodeError) as exc:
-        message = str(exc) if isinstance(exc, lab.LabConfigError) else "invalid lab input"
+        from vietquant.markets.rulebook import RulebookDateError
+
+        shown = (lab.LabConfigError, RulebookDateError)
+        message = str(exc) if isinstance(exc, shown) else "invalid lab input"
         print(f"vietquant: error: {message}", file=sys.stderr)
         return 2
     return 0

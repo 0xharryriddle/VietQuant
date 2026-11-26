@@ -211,6 +211,41 @@ def test_sweep_matches_individual_backtests(panel: Panel) -> None:
         assert result.table["final_equity"][i] == pytest.approx(single.equity[-1])
 
 
+def test_sma_grid_sweep_equals_the_per_set_signal_path(panel: Panel) -> None:
+    from vietquant.fast.signals import sma_crossover, sma_crossover_batch
+
+    grid = {"fast": [2, 5, 9, 14], "slow": [20, 31, PERIODS - 1]}
+    fixed = {"gross": 0.7, "symbols": SYMBOLS[:4]}
+    fast = sweep(panel, "sma_crossover", grid, fixed=fixed, costs_bps=5, slippage_bps=3)
+    plain = sweep(panel, sma_crossover, grid, fixed=fixed, costs_bps=5, slippage_bps=3)
+    assert fast.sets == plain.sets
+    for name in ("final_equity", "sharpe", "max_drawdown", "annual_turnover", "dsr"):
+        assert fast.table[name] == pytest.approx(plain.table[name], rel=1e-12, abs=1e-12)
+    pairs = [(2, 20), (14, PERIODS - 1), (5, 31)]
+    batch = sma_crossover_batch(
+        panel, [f for f, _ in pairs], [s for _, s in pairs], fixed["symbols"], 0.7
+    )
+    for i, (f, s) in enumerate(pairs):
+        single = sma_crossover(panel, f, s, fixed["symbols"], 0.7)
+        assert np.array_equal(batch[i], single, equal_nan=True)
+
+
+def test_order_driven_simulation_matches_the_bar_by_bar_loop(panel: Panel) -> None:
+    from vietquant.fast import engine
+
+    rng = np.random.default_rng(3)
+    shape = (5, PERIODS, len(SYMBOLS))
+    weights = np.where(rng.random(shape) < 0.01, rng.normal(0.2, 0.3, shape), np.nan)
+    weights[1] = np.nan  # a set that never orders
+    weights[2, ::7] = 0.1  # a set that orders on whole rows
+    costs = {"initial_cash": 1e6, "costs_bps": 5.0, "slippage_bps": 3.0, "sell_tax_bps": 10.0}
+    dense = engine._simulate_dense(panel, weights, 1e6, 5.0, 3.0, 10.0, keep_weights=False)
+    both = engine.simulate(panel, weights, **costs)
+    assert both[2] is None
+    assert np.allclose(dense[0], both[0], rtol=1e-12, atol=0)
+    assert np.allclose(dense[1], both[1], rtol=1e-12, atol=1e-15)
+
+
 def test_batched_zscore_sweep_equals_scalar_signals(panel: Panel) -> None:
     grid = {"window": [10, 20], "entry": [1.2, 2.0], "exit": [0.0, 0.5]}
     batched = sweep(panel, "zscore_reversion", grid, batched=True, costs_bps=5)

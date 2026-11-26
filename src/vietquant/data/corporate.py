@@ -68,13 +68,18 @@ _ALIASES = {
 
 @dataclass(frozen=True, slots=True)
 class CorporateAction:
-    """One action effective at the open of ``ex_date`` (see the module docstring for ``value``)."""
+    """One action effective at the open of ``ex_date`` (see the module docstring for ``value``).
+
+    ``listing_date`` (bonus shares and splits only, on or after ``ex_date``) is the day the new
+    shares start trading; the bar engine credits them on the ex-date but does not let them be
+    sold before ``listing_date``.  ``None`` means they are sellable at once."""
 
     symbol: str
     ex_date: date
     type: ActionType
     value: Decimal
     price: Decimal | None = None
+    listing_date: date | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol:
@@ -92,6 +97,13 @@ class CorporateAction:
             _positive(self.price, "price")
         elif self.price is not None:
             raise ValueError(f"{self.type.value} actions do not take a price")
+        if self.listing_date is not None:
+            if not isinstance(self.listing_date, date):
+                raise TypeError("listing_date must be a date")
+            if not self.adds_shares:
+                raise ValueError(f"{self.type.value} actions do not take a listing_date")
+            if self.listing_date < self.ex_date:
+                raise ValueError("listing_date must be on or after ex_date")
 
     @property
     def adds_shares(self) -> bool:
@@ -145,7 +157,7 @@ def volume_factor(action: CorporateAction) -> Decimal:
 
 def parse_action(record: Mapping[str, object], *, where: str = "action") -> CorporateAction:
     """Build an action from ``{"symbol", "ex_date", "type", "value", "price"?}`` (strings)."""
-    unknown = set(record) - {"symbol", "ex_date", "type", "value", "price"}
+    unknown = set(record) - {"symbol", "ex_date", "type", "value", "price", "listing_date"}
     if unknown:
         raise ValueError(f"{where}: unknown fields {sorted(unknown)}")
     missing = {"symbol", "ex_date", "type", "value"} - set(record)
@@ -169,21 +181,38 @@ def parse_action(record: Mapping[str, object], *, where: str = "action") -> Corp
         price = None if price_text in (None, "") else Decimal(str(price_text).strip())
     except InvalidOperation:
         raise ValueError(f"{where}: value and price must be decimal numbers") from None
+    listing_text = record.get("listing_date")
+    listing_date = None
+    if listing_text not in (None, ""):
+        try:
+            listing_date = date.fromisoformat(str(listing_text).strip())
+        except ValueError:
+            raise ValueError(
+                f"{where}: listing_date must be YYYY-MM-DD, got {listing_text!r}"
+            ) from None
     try:
-        return CorporateAction(str(record["symbol"]).strip(), ex_date, kind, value, price)
+        return CorporateAction(
+            str(record["symbol"]).strip(), ex_date, kind, value, price, listing_date
+        )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{where}: {exc}") from None
 
 
 def load_actions_csv(source: TextIO | str | Path) -> list[CorporateAction]:
-    """Parse ``symbol,ex_date,type,value[,price]`` rows (header required, ISO dates)."""
+    """Parse ``symbol,ex_date,type,value[,price][,listing_date]`` rows (header required, ISO
+    dates)."""
     if isinstance(source, str | Path):
         with open(source, newline="", encoding="utf-8") as handle:
             return load_actions_csv(handle)
     reader = csv.reader(source)
     header = [h.strip() for h in next(reader, [])]
-    if header[:4] != ["symbol", "ex_date", "type", "value"] or header[4:] not in ([], ["price"]):
-        raise ValueError("corporate action csv header must be symbol,ex_date,type,value[,price]")
+    optional = [["price"], ["listing_date"], ["price", "listing_date"]]
+    if header[:4] != ["symbol", "ex_date", "type", "value"] or (
+        header[4:] and header[4:] not in optional
+    ):
+        raise ValueError(
+            "corporate action csv header must be symbol,ex_date,type,value[,price][,listing_date]"
+        )
     actions = []
     for row in reader:
         if not row:

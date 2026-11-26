@@ -82,7 +82,7 @@ The summary gains a `regime` section with time shares, the unfiltered strategy's
 
 ### Markets
 
-`"market": "vn.hose"` enforces a [market profile](markets.md) on every symbol; `instruments.<SYM>.market` overrides it per symbol. Ruled instruments take currency, lot, tick and multiplier from the venue, and the account currency defaults to the market's currency. Without a market, the engine behaves exactly as before.
+`"market": "vn.hose"` enforces a [market profile](markets.md) on every symbol; `instruments.<SYM>.market` overrides it per symbol. Named markets resolve to an effective-dated rulebook, so each bar is checked against the rules in force on its date (see [rule history](markets.md#rule-history)). Ruled instruments take currency, lot, tick and multiplier from the venue, and the account currency defaults to the market's currency. Without a market, the engine behaves exactly as before.
 
 - **Venue checks** run the first time an order meets a bar it could trade in: lot size, tick grid, short selling and the daily price band (reference = previous trading close). A violation rejects the order with the venue's reason.
 - **Limit-locked bars** (open = high = low = close at the ceiling or floor) cannot fill buys at the ceiling or sells at the floor.
@@ -102,7 +102,7 @@ Exactly one of `path` (CSV `symbol,ex_date,type,value[,price]`, resolved against
 | `split` | new shares per old share (`2` = 2-for-1, `0.5` reverse) | Scales shares, marks and the band reference. |
 | `rights` | new shares per held share, with subscription `price` | Only for `vietquant.data.corporate.adjust_bars`; the engine rejects it. |
 
-Actions apply at the first bar dated on or after the ex-date; share-changing actions cancel resting limit orders. A raw price series plus its actions gives the same equity as the adjusted series for splits, bonuses and reinvested dividends. Bonus shares arrive on the ex-date, whereas in Vietnam they list weeks later.
+Actions apply at the first bar dated on or after the ex-date; share-changing actions cancel resting limit orders. A raw price series plus its actions gives the same equity as the adjusted series for splits, bonuses and reinvested dividends. Bonus shares arrive on the ex-date; an optional `listing_date` (JSON key, or CSV column `listing_date`; only for `bonus` and `split`, on or after the ex-date) locks the new shares against selling until then, as in Vietnam where they list weeks later.
 
 ### Execution timing
 

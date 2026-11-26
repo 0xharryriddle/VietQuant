@@ -1,7 +1,9 @@
 """Venue rules for every market VietQuant models: Vietnam, US equities, crypto, FX, futures.
 
-``get_market("vn.hose")`` returns a :class:`~vietquant.markets.base.MarketRules`.  Profiles
-are imported lazily, so listing them loads nothing.  See ``docs/markets.md``.
+``get_market("vn.hose")`` returns the current :class:`~vietquant.markets.base.MarketRules`;
+``get_rulebook("vn.hose")`` the effective-dated :class:`~vietquant.markets.rulebook.Rulebook`
+whose latest version is those same rules.  Profiles are imported lazily, so listing them loads
+nothing.  See ``docs/markets.md``.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from vietquant.markets.base import (
     TickLadder,
     TradingCalendar,
 )
+from vietquant.markets.rulebook import Rulebook, RuleVersion, venue_transfer
 
 #: id -> "module:attribute" of a zero-argument factory returning MarketRules.
 _BUILTIN: dict[str, str] = {
@@ -32,6 +35,13 @@ _BUILTIN: dict[str, str] = {
 }
 _CUSTOM: dict[str, MarketRules] = {}
 _CACHE: dict[str, MarketRules] = {}
+#: id -> "module:attribute" of a ``(latest_rules) -> Rulebook`` factory for profiles with history.
+_HISTORY: dict[str, str] = {
+    "vn.hose": "vietquant.markets.vn_history:hose_rulebook",
+    "vn.hnx": "vietquant.markets.vn_history:hnx_rulebook",
+    "vn.upcom": "vietquant.markets.vn_history:upcom_rulebook",
+}
+_BOOKS: dict[str, Rulebook] = {}
 
 
 def list_markets() -> list[str]:
@@ -50,6 +60,27 @@ def get_market(market_id: str) -> MarketRules:
             raise RuntimeError(f"profile {market_id!r} returned the wrong rules")
         _CACHE[market_id] = rules
     return _CACHE[market_id]
+
+
+def get_rulebook(market_id: str) -> Rulebook:
+    """Effective-dated rules of ``market_id``; its ``latest`` version is ``get_market(id)``.
+
+    A profile without recorded history (and every custom registered market) is a single version
+    effective for all time."""
+    if market_id in _CUSTOM or market_id not in _HISTORY:
+        return Rulebook.single(get_market(market_id))
+    if market_id not in _BOOKS:
+        module, _, attr = _HISTORY[market_id].partition(":")
+        book = getattr(importlib.import_module(module), attr)(get_market(market_id))
+        if book.latest.rules is not get_market(market_id):
+            raise RuntimeError(f"rulebook {market_id!r} does not end at the current rules")
+        _BOOKS[market_id] = book
+    return _BOOKS[market_id]
+
+
+def list_rulebooks() -> list[str]:
+    """Ids with a rulebook: every market (those without history have one version)."""
+    return list_markets()
 
 
 def register_market(rules: MarketRules) -> None:
@@ -72,11 +103,16 @@ __all__ = [
     "MarketRules",
     "Phase",
     "PriceBand",
+    "RuleVersion",
+    "Rulebook",
     "Session",
     "TickLadder",
     "TradingCalendar",
     "get_market",
+    "get_rulebook",
     "list_markets",
+    "list_rulebooks",
     "register_market",
     "unregister_market",
+    "venue_transfer",
 ]

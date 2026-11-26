@@ -14,11 +14,14 @@ from vietquant.cli.kit import add_kit_parsers
 from vietquant.cli.lab import add_lab_parser
 from vietquant.cli.lake import add_lake_parser
 from vietquant.cli.live import add_feed_parser, add_live_parser
+from vietquant.cli.mcp import add_mcp_parser
 from vietquant.cli.methods import add_methods_parser
 from vietquant.cli.regime import add_regime_parser
 from vietquant.cli.rl import add_rl_parser
 from vietquant.cli.serve import add_serve_parser
 from vietquant.cli.studio import add_studio_parser
+from vietquant.cli.study import add_study_parser
+from vietquant.cli.trapbench import add_trapbench_parser
 
 
 def _add_backtest_options(
@@ -328,6 +331,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_studio_parser(commands)
     add_lake_parser(commands)
     add_exp_parser(commands)
+    add_study_parser(commands)
+    add_mcp_parser(commands)
+    add_trapbench_parser(commands)
     add_bench_parser(commands)
     add_serve_parser(commands)
     add_live_parser(commands)

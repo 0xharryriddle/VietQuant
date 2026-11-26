@@ -96,7 +96,65 @@ def simulate(
     ``keep_weights`` else ``None``.  The loop is over time; every step is a numpy operation over
     the parameter and symbol axes.
     """
-    open_, close = panel.open, panel.close
+    p_count, t_len, n = weights.shape
+    if not keep_weights and t_len > 3:
+        orders = (~np.isnan(weights)).any(axis=2)  # (P, T): a target is decided at this close
+        orders[:, -1] = False  # an order decided on the last bar never executes
+        if int(orders.sum(axis=1).max()) * _SPARSE_RATIO <= t_len:
+            return (
+                *_simulate_sparse(
+                    panel, weights, orders, initial_cash, costs_bps, slippage_bps, sell_tax_bps
+                ),
+                None,
+            )
+    return _simulate_dense(
+        panel, weights, initial_cash, costs_bps, slippage_bps, sell_tax_bps, keep_weights
+    )
+
+
+#: the order-driven path runs when no set orders on more than ``1 / _SPARSE_RATIO`` of the bars
+_SPARSE_RATIO = 3
+
+
+def _trade(
+    panel: Panel,
+    t: Any,
+    pending: Any,
+    held: Any,
+    cash: Any,
+    commission: float,
+    slippage: float,
+    tax: float,
+) -> tuple[Any, Any]:
+    """Fill ``pending`` shares at the open of bar ``t`` (``t`` may differ per parameter set).
+
+    Updates ``held`` and ``cash`` in place; returns ``(traded_notional, delta)``."""
+    delta = np.where(np.isnan(pending), 0.0, pending - held)
+    price = panel.open[t] * (1.0 + slippage * np.sign(delta))
+    if slippage and panel.high is not None:
+        price = np.minimum(np.maximum(price, panel.low[t]), panel.high[t])
+    notional = delta * price
+    traded = np.abs(notional)
+    total = traded.sum(axis=1)
+    fees = commission * total
+    if tax:
+        fees += tax * np.where(delta < 0, traded, 0.0).sum(axis=1)
+    cash -= notional.sum(axis=1) + fees
+    held += delta
+    return total, delta
+
+
+def _simulate_dense(
+    panel: Panel,
+    weights: Any,
+    initial_cash: float,
+    costs_bps: float,
+    slippage_bps: float,
+    sell_tax_bps: float,
+    keep_weights: bool,
+) -> tuple[Any, Any, Any | None]:
+    """One numpy step per bar over the parameter and symbol axes."""
+    close = panel.close
     p_count, t_len, n = weights.shape
     commission, slippage, tax = costs_bps / 1e4, slippage_bps / 1e4, sell_tax_bps / 1e4
     cash = np.full(p_count, float(initial_cash))
@@ -107,18 +165,8 @@ def simulate(
     pending = None
     for t in range(t_len):
         if pending is not None:
-            delta = np.where(np.isnan(pending), 0.0, pending - held)
-            price = open_[t] * (1.0 + slippage * np.sign(delta))
-            if slippage and panel.high is not None:
-                price = np.minimum(np.maximum(price, panel.low[t]), panel.high[t])
-            notional = delta * price
-            traded = np.abs(notional)
-            fees = commission * traded.sum(axis=1)
-            if tax:
-                fees += tax * np.where(delta < 0, traded, 0.0).sum(axis=1)
-            cash -= notional.sum(axis=1) + fees
-            held += delta
-            turnover[:, t] = traded.sum(axis=1) / equity[:, t - 1]
+            total, _ = _trade(panel, t, pending, held, cash, commission, slippage, tax)
+            turnover[:, t] = total / equity[:, t - 1]
         marked = held * close[t]
         equity[:, t] = cash + marked.sum(axis=1)
         if keep_weights:
@@ -127,6 +175,63 @@ def simulate(
         row = weights[:, t]
         pending = row * equity[:, t, None] / close[t]
     return equity, turnover, kept
+
+
+def _simulate_sparse(
+    panel: Panel,
+    weights: Any,
+    orders: Any,
+    initial_cash: float,
+    costs_bps: float,
+    slippage_bps: float,
+    sell_tax_bps: float,
+) -> tuple[Any, Any]:
+    """Same model as :func:`_simulate_dense`, stepping over order events instead of bars.
+
+    Shares and cash only change at the open after an order bar, so each set's ``k``-th order is
+    executed for all sets at once (sets with fewer orders idle), the post-trade state is
+    recorded, and the equity of every bar follows from the state in force at that bar."""
+    close = panel.close
+    p_count, t_len, n = weights.shape
+    commission, slippage, tax = costs_bps / 1e4, slippage_bps / 1e4, sell_tax_bps / 1e4
+    rank = np.cumsum(orders, axis=1) - 1
+    rows, bars = np.nonzero(orders)
+    steps = int(orders.sum(axis=1).max())
+    when = np.full((p_count, steps), -1, dtype=np.intp)  # bar of each set's k-th order
+    when[rows, rank[rows, bars]] = bars
+    sets = np.arange(p_count)
+    cash = np.full(p_count, float(initial_cash))
+    held = np.zeros((p_count, n))
+    cash_after = np.empty((p_count, steps + 1))
+    held_after = np.empty((p_count, steps + 1, n))
+    cash_after[:, 0], held_after[:, 0] = cash, held
+    turnover = np.zeros((p_count, t_len))
+    for k in range(steps):
+        t0 = when[:, k]
+        live = t0 >= 0
+        at = np.where(live, t0, 0)
+        equity = cash + (held * close[at]).sum(axis=1)
+        pending = weights[sets, at] * equity[:, None] / close[at]
+        pending[~live] = np.nan
+        total, _ = _trade(panel, at + 1, pending, held, cash, commission, slippage, tax)
+        turnover[sets[live], t0[live] + 1] = total[live] / equity[live]
+        cash_after[:, k + 1], held_after[:, k + 1] = cash, held
+    executed = np.zeros((p_count, t_len), dtype=np.intp)
+    executed[rows, bars + 1] = 1  # orders sit on bars < T - 1, so ``bars + 1`` is in range
+    state = np.cumsum(executed, axis=1)  # number of fills so far, per set and bar
+    equity = np.empty((p_count, t_len))
+    block = max(1, _BLOCK_ELEMENTS // (t_len * n))
+    for lo in range(0, p_count, block):
+        part = slice(lo, lo + block)
+        index = state[part]
+        shares = held_after[part][np.arange(index.shape[0])[:, None], index]  # (b, T, N)
+        equity[part] = np.take_along_axis(cash_after[part], index, axis=1) + (shares * close).sum(
+            axis=2
+        )
+    return equity, turnover
+
+
+_BLOCK_ELEMENTS = 4_000_000  # elements of one gathered (sets, T, N) share block
 
 
 def backtest(
