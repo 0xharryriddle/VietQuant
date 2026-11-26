@@ -32,20 +32,22 @@ The app runs entirely on your machine and listens on loopback only.
 
 ![The Backtest page of the app](assets/app-backtest.webp)
 
-Its sections:
+Every run page works the same way:
+- **Settings (left).** A preset to start from, the settings in plain words with their units, and a run button that names the action. Run with ⌘/Ctrl + Enter. Settings are checked when you leave a field, and a run with an invalid field takes you to it.
+- **Results (right).** Before the first run, a plain description of what the run will do. While it runs, the elapsed time and Cancel. After it, the dashboard and the exports: the standalone HTML report, the data as JSON and the configuration. If you change a setting afterwards, the page says the result is out of date.
 
 | Section | What you do there |
 |---|---|
-| **Home** | Quick starts and your recent runs. |
-| **Backtest** | Pick data (synthetic, a workspace CSV or a plugin source), a strategy and its parameters, costs and slippage, and an optional parameter sweep. Run with ⌘/Ctrl + Enter. Export a standalone HTML dashboard, the payload JSON or the config. |
-| **Regimes** | Classify market regimes, fit an HMM, gate strategies by regime, and validate the filter with walk-forward and random-filter benchmarks. Export the regime dashboard. |
-| **RL** | Pick an environment and an agent, train it, and compare it with baselines on out-of-sample episodes. Export the RL dashboard. |
-| **Order book** | Simulate a limit order book with Hawkes order flow and an optional market maker, then explore depth, the 3D book, trades and the maker's P&L. |
-| **Live** | Stream a simulated book in real time, with speed control. |
-| **Market making** | Compare baseline quoting policies on the RL environment. |
+| **Runs** | Start a run, or reopen or repeat one from this device. |
+| **Backtest** | Pick data (synthetic, a workspace CSV or a plugin source), a strategy and its parameters, costs and slippage, and an optional parameter sweep. |
+| **Regimes** | Classify market regimes, fit an HMM or a jump model, test strategies by regime, and validate the filter walk-forward against random filters. |
+| **Reinforcement learning** | Pick an environment and an agent, train it, and compare it with baselines on out-of-sample episodes. |
+| **Order book** | Simulate a limit order book with Hawkes order flow and an optional market maker, then explore depth, trades and the maker's P&L. |
+| **Live stream** | Stream a simulated book in real time, with speed control. |
+| **Market making** | Compare the reference quoting policies on identical seeds. |
 | **Data** | List, preview, upload and inspect CSV files in the workspace. |
 
-Press ⌘/Ctrl + K to open the command palette. Every form has a JSON view that edits the same config the CLI accepts (see [configuration](configuration.md)).
+Press ⌘/Ctrl + K for the command palette. "Edit as JSON" switches any form to the same configuration the CLI accepts (see [configuration](configuration.md)). The theme follows the system unless you choose light or dark in the sidebar. The design rules behind the app and the dashboards are in [Interface design](design.md).
 
 ## 2. Use the CLI
 

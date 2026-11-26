@@ -53,7 +53,7 @@ VIETQUANT_VERIFY_DATA=1 VIETQUANT_VERIFY_R=1 ./verify.sh   # also builds and che
 - **Determinism.** Simulations take explicit seeds, and equal inputs must produce equal outputs.
 - **No silent fallbacks.** Invalid input raises a clear error (`LabConfigError` for configs). Never substitute defaults the caller did not ask for.
 - **Honest outputs.** Results are simulations. Do not add wording that suggests tradable performance, venue accuracy or live execution.
-- **Front-end.** Dashboards and the app use vanilla JS/CSS with no frameworks, CDNs or network calls at view time. Check scripts with `node --check`.
+- **Front-end.** Dashboards and the app use vanilla JS/CSS with no frameworks, CDNs or network calls at view time. Check scripts with `node --check`. Visual and interaction changes follow [docs/design.md](docs/design.md): use its tokens, check both themes and audit the page against its checklist.
 
 ## Tests
 

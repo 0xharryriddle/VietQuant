@@ -1457,7 +1457,7 @@ def book_payload(spec: BookSpec, simulation: MarketSimulation) -> dict[str, Any]
             [snapshot.ts_ns for snapshot in snapshots],
             [_price(snapshot.mid) for snapshot in snapshots],
         )
-        metrics.append(_metric("agent_pnl", "Maker PnL", final_pnl, "money"))
+        metrics.append(_metric("agent_pnl", "Maker P&L", final_pnl, "money"))
         metrics.append(_metric("agent_fills", "Maker fills", len(report.fills), "int"))
         final_inventory = agent["inventory"][-1] if agent["inventory"] else None
         metrics.append(_metric("agent_inventory", "Maker inventory", final_inventory, "num"))
@@ -1512,7 +1512,7 @@ _BOOK_METRICS = (
     ("mean_spread", "Mean spread", "num"),
     ("mean_spread_bps", "Mean spread", "bps"),
     ("mean_depth_imbalance", "Depth imbalance (5 lvl)", "ratio"),
-    ("realized_volatility", "Realized vol (session)", "pct"),
+    ("realized_volatility", "Realized volatility (session)", "pct"),
     ("trade_sign_autocorrelation_lag1", "Trade-sign autocorr", "ratio"),
     ("kyle_lambda", "Kyle λ", "num"),
     ("kyle_r2", "Kyle R²", "ratio"),

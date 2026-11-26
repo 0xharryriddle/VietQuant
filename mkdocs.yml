@@ -101,3 +101,4 @@ nav:
       - Python API: python-api.md
       - R: r.md
       - Architecture: architecture.md
+      - Interface design: design.md

@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The app and the dashboards are redesigned on a written design contract ([Interface design](docs/design.md)), built from published rules against generic AI-generated interfaces (Anthropic's frontend-design skill, Impeccable, Vercel's web interface guidelines, NN/g, Tufte and Few, among others).
+  - Light and dark themes from one set of colour tokens shared by the app and the standalone dashboards. The theme follows the system, or System, Light or Dark in the sidebar. Gain and loss are always signed, never colour alone.
+  - Every run page has settings on the left and results on the right. Before a run, the page describes in plain words what will run. While it runs, it shows the elapsed time and Cancel. Afterwards it says when the run finished, offers the exports and flags a result made with settings you have since changed. Errors say what to change.
+  - Settings use plain labels with units instead of parameter names. They are checked when you leave the field, and Run takes you to the first invalid one. Presets ("Start from"), "Edit as JSON", and Reset with Undo are available on every run page.
+  - Dashboards open with a run statement (one sentence on what happened compared with the benchmark) and the provenance needed to reproduce the run. At most four headline figures come with context; the rest are in a list. Legends sit above the plot instead of over the data, and the 3-D views (order book, sweep surface) open on request with "Show 3-D view". Sentence case everywhere, no glow.
+  - Payload labels read as words: "Walk-forward Sharpe" (was "WF OOS Sharpe"), "Trend Sharpe, gated", "Maker P&L", "Realized volatility (session)", "Agent minus best baseline". The regime study's look-ahead note starts "Look-ahead, for teaching only" instead of "LOOK-AHEAD".
+  - The Runs page replaces the home card grid with a list of what you can start and a table of recent runs.
+  - The RL page lists only the environments that have app defaults, which fixes a crash when another environment was selected.
+
 ## [0.1.0] - 2026-11-26
 
 First public release, published on [GitHub](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.1.0) (wheel and sdist attached; not on PyPI). The `Changed` entries below are relative to earlier development snapshots on `main`.

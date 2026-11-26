@@ -65,6 +65,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Python API](python-api.md) | Using VietQuant as a library and writing strategies. |
 | [R](r.md) | The R package. |
 | [Architecture](architecture.md) | Package layout, invariants and data flow. |
+| [Interface design](design.md) | The design contract for the app and the dashboards: tokens, components, states and the anti-slop rules. |
 
 ## Project
 

@@ -80,7 +80,7 @@ from vietquant.tables import Table
 
 __all__ = ["DEMO_REGIME_STUDY", "RegimeStudy", "run_regime_study"]
 
-LOOK_AHEAD_NOTE = "LOOK-AHEAD, for teaching only: these variants use information from the future."
+LOOK_AHEAD_NOTE = "Look-ahead, for teaching only: these variants use information from the future."
 _KEYS = {
     "title",
     "data",
@@ -1459,13 +1459,15 @@ def _build_payload(ctx: dict[str, Any]) -> dict[str, Any]:
         ]
     for key, row in summary.get("uses", {}).get("series", {}).items():
         if key.endswith("_base"):
-            metrics.append(_metric(f"sharpe_{key}", f"{key[:-5]} Sharpe", row["sharpe"], "ratio"))
+            name = key[:-5].replace("_", " ").capitalize()
+            metrics.append(_metric(f"sharpe_{key}", f"{name} Sharpe", row["sharpe"], "ratio"))
         elif key.endswith("_filter"):
-            metrics.append(_metric(f"sharpe_{key}", f"{key[:-7]} gated", row["sharpe"], "ratio"))
+            name = key[:-7].replace("_", " ").capitalize() + " Sharpe, gated"
+            metrics.append(_metric(f"sharpe_{key}", name, row["sharpe"], "ratio"))
     v = summary.get("validation")
     if v:
         wf = v["walk_forward"]["stitched_sharpe"]
-        metrics.append(_metric("wf_sharpe", "WF OOS Sharpe", wf, "ratio"))
+        metrics.append(_metric("wf_sharpe", "Walk-forward Sharpe", wf, "ratio"))
         if v.get("random"):
             pct = v["random"]["percentile"]
             share = None if pct is None else pct / 100
@@ -1782,6 +1784,6 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
         }
     )  # fmt: skip
     if summary["lookahead"]["look_ahead"]:
-        summary["warnings"].append(LOOK_AHEAD_NOTE + " See the lookahead section.")
+        summary["warnings"].append(LOOK_AHEAD_NOTE + " See the look-ahead comparison.")
     payload["warnings"] = list(summary["warnings"])
     return RegimeStudy(_safe(summary), tables, _safe(payload))

@@ -1076,7 +1076,7 @@ def _build_payload(
         _metric("test_episodes", "Test episodes", test["episodes"], "int"),
         _metric("agent_return", "Agent test return", pol[AGENT]["mean_return"], "num"),
         _metric("best_baseline_return", f"Best baseline ({best})", pol[best]["mean_return"], "num"),
-        _metric("diff_vs_best", "Agent - best baseline", best_vs["diff_mean"], "num"),
+        _metric("diff_vs_best", "Agent minus best baseline", best_vs["diff_mean"], "num"),
         _metric("p_value", "Paired p-value", best_vs["p_value"], "num"),
         _metric("baselines_beaten", f"Baselines beaten (of {len(versus)})", beaten, "int"),
     ]

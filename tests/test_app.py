@@ -441,7 +441,7 @@ def test_regime_study_returns_valid_payload_and_summary(server):
     validate_payload(result["payload"])
     assert result["payload"]["kind"] == "regime"
     assert result["summary"]["regimes"]["n_switches"] >= 0 and "uses" in result["summary"]
-    assert "LOOK-AHEAD" in result["summary"]["lookahead"]["note"]
+    assert "look-ahead" in result["summary"]["lookahead"]["note"].lower()
 
 
 def test_catalog_serves_the_regime_demo(server):

@@ -11,16 +11,85 @@
 'use strict';
 
 // ======================================================================================
+// theme: every colour is read from the CSS custom properties at mount (docs/design.md)
+// ======================================================================================
+/** The light token values. Used only when a custom property is missing. */
+const FALLBACK = {
+  bg: '#f4f8f6', surface: '#fcfdfc', sunken: '#edf1ef', line: '#d9dedb', lineStrong: '#878e8b',
+  text: '#19201d', text2: '#4a524e', text3: '#676e6a',
+  accent: '#155aa7', accentSoft: '#e0ecfc', accentFg: '#ffffff',
+  up: '#21763c', upSoft: '#e3f6e6', down: '#b6322b', downSoft: '#ffe9e5', warn: '#915c08', warnSoft: '#fdf1d8', bench: '#818885',
+  c1: '#1666aa', c2: '#d27908', c3: '#178771', c4: '#a04c9a', c5: '#778a2d', c6: '#554a88', c7: '#ab3415',
+};
+const TOKEN = {
+  bg: '--bg', surface: '--surface', sunken: '--sunken', line: '--line', lineStrong: '--line-strong',
+  text: '--text', text2: '--text-2', text3: '--text-3', accent: '--accent', accentSoft: '--accent-soft', accentFg: '--accent-fg',
+  up: '--up', upSoft: '--up-soft', down: '--down', downSoft: '--down-soft', warn: '--warn', warnSoft: '--warn-soft', bench: '--bench',
+  c1: '--c1', c2: '--c2', c3: '--c3', c4: '--c4', c5: '--c5', c6: '--c6', c7: '--c7',
+};
+/** Live theme colours (filled by applyTheme): the token names plus ink (the subject series), grid and axis. */
+const C = {};
+const PALETTE = [];
+const REGIME_COLORS = {}, STATE_COLORS = [], ORDER_COLORS = {}, PHASE_COLORS = {}, SEVERITY_COLOR = {};
+let UI = '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif';
+let BID_LUT = null, ASK_LUT = null;
+
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+function rgbOf(c) {
+  if (c[0] === '#') return hex(c);
+  const m = /rgba?\(([^)]+)\)/.exec(c);
+  return m ? m[1].split(',').slice(0, 3).map(Number) : hex(FALLBACK.text);
+}
+const hexF = (c) => rgbOf(c).map((v) => v / 255);
+const alpha = (c, a) => { const [r, g, b] = rgbOf(c); return `rgba(${r},${g},${b},${a})`; };
+const mixC = (a, b, t) => { const p = rgbOf(a), q = rgbOf(b); return p.map((v, i) => v + (q[i] - v) * t); };
+const lum = ([r, g, b]) => {
+  const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+};
+const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p); return (hi + 0.05) / (lo + 0.05); };
+/** Text colour (--text or --surface) that reads best on a fill. */
+function inkOn(color) {
+  const bg = rgbOf(color);
+  return contrast(bg, rgbOf(C.text)) >= contrast(bg, rgbOf(C.surface)) ? C.text : C.surface;
+}
+const font = (px, weight) => `${weight ? weight + ' ' : ''}${px}px ${UI}`;
+
+function applyTheme() {
+  const cs = getComputedStyle(document.documentElement);
+  const probe = document.createElement('canvas').getContext('2d');
+  for (const key of Object.keys(TOKEN)) {
+    const raw = cs.getPropertyValue(TOKEN[key]).trim();
+    probe.fillStyle = FALLBACK[key];
+    if (raw) probe.fillStyle = raw; // an invalid value leaves the fallback in place
+    C[key] = probe.fillStyle;
+  }
+  C.ink = C.text; C.grid = C.line; C.axis = C.text3;
+  const ui = cs.getPropertyValue('--font-ui').trim();
+  if (ui) UI = ui;
+  PALETTE.splice(0, PALETTE.length, C.c1, C.c2, C.c3, C.c4, C.c5, C.c6, C.c7);
+  Object.assign(REGIME_COLORS, { trend_quiet: C.c3, trend_volatile: C.c1, range_quiet: C.bench, range_volatile: C.c2 });
+  STATE_COLORS.splice(0, STATE_COLORS.length, C.c3, C.c1, C.c2, C.c7, C.c4, C.c6);
+  Object.assign(ORDER_COLORS, { submitted: C.c6, accepted: C.c1, partially_filled: C.c3, filled: C.up, canceled: C.bench, rejected: C.down, expired: C.warn });
+  Object.assign(PHASE_COLORS, { pre_open: C.c1, opening_auction: C.c6, continuous: C.c3, break: C.line, closing_auction: C.c2, post_close: C.c4, closed: C.sunken });
+  Object.assign(SEVERITY_COLOR, { error: C.down, warning: C.warn, info: C.c1 });
+  const ramp = (col) => [[0, mixC(C.surface, col, 0.12)], [0.5, mixC(C.surface, col, 0.5)], [1, mixC(C.surface, col, 0.9)]];
+  BID_LUT = rampLut(ramp(C.up));
+  ASK_LUT = rampLut(ramp(C.down));
+}
+
+const NA = 'n/a';
+/** Real minus sign for negative numbers in displayed text. */
+const minus = (s) => (typeof s === 'string' ? s.replace(/(^|[\s(\[,])-(?=[\d.])/g, '$1\u2212') : s);
+const b = (t) => el('b', { text: minus(String(t)) });
+const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+const mv = (d, k) => { const m = (d.metrics || []).find((x) => x.key === k); return m ? m.value : NaN; };
+const signedNum = (v) => (!isNum(v) ? NA : (v > 0 ? '+' : '') + fmtNum(v));
+const signedPct = (v) => (!isNum(v) ? NA : (v > 0 ? '+' : '') + fmtPct(v));
+
+// ======================================================================================
 // util / format
 // ======================================================================================
-const C = {
-  bg: '#0d1117', grid: '#19212b', gridStrong: '#243040', axis: '#7d8b9b', text: '#cfd8e3',
-  white: '#eef3f9', up: '#26d07c', down: '#ff4d5e', accent: '#ffb000', cyan: '#4cc9f0',
-  violet: '#b388ff', faint: '#4a5666', pane: '#07090c',
-};
-const PALETTE = [C.accent, C.cyan, C.violet, '#7ee081', '#ff8fab', '#5aa9ff', '#e0c36a',
-  '#9aa7b5', '#ff9f43', '#2ec4b6'];
-const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
 const DAY = 86400000;
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -82,8 +151,9 @@ function fmtSI(v) {
   return null;
 }
 /** Adaptive human number: thousands separators, 4 significant digits for small values. */
-function fmtNum(v, digits) {
-  if (!isNum(v)) return '\u2014';
+const fmtNum = (v, digits) => minus(rawNum(v, digits));
+function rawNum(v, digits) {
+  if (!isNum(v)) return NA;
   if (digits != null) return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const a = Math.abs(v);
   if (a === 0) return '0';
@@ -92,9 +162,10 @@ function fmtNum(v, digits) {
   if (a >= 1) return v.toLocaleString('en-US', { maximumFractionDigits: 3 });
   return v.toPrecision(3);
 }
-const fmtPct = (v, d = 2) => (isNum(v) ? (v * 100).toFixed(d) + '%' : '\u2014');
+const fmtPct = (v, d = 2) => (isNum(v) ? minus((v * 100).toFixed(d) + '%') : NA);
 /** Axis label whose precision follows the tick step. */
-function fmtAxis(v, step) {
+const fmtAxis = (v, step) => minus(rawAxis(v, step));
+function rawAxis(v, step) {
   if (Math.abs(v) >= 1e6) return fmtSI(v);
   if (Math.abs(v) >= 1e4 && step >= 1000) return fmtSI(v);
   return v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: clamp(decimalsOf(step), 0, 8) });
@@ -102,15 +173,15 @@ function fmtAxis(v, step) {
 
 const METRIC_FORMATS = {
   pct: (v) => fmtPct(v),
-  ratio: (v) => v.toFixed(2),
+  ratio: (v) => minus(v.toFixed(2)),
   num: (v) => fmtNum(v),
-  int: (v) => Math.round(v).toLocaleString('en-US'),
-  money: (v) => (v < 0 ? '-$' : '$') + (fmtSI(Math.abs(v)) || Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 })),
-  bps: (v) => v.toFixed(1) + ' bps',
+  int: (v) => minus(Math.round(v).toLocaleString('en-US')),
+  money: (v) => minus(v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2 })),
+  bps: (v) => minus(v.toFixed(1)) + ' bps',
   periods: (v) => Math.round(v).toLocaleString('en-US') + ' bars',
 };
 function fmtMetric(v, format) {
-  if (!isNum(v)) return '\u2014';
+  if (!isNum(v)) return NA;
   return (METRIC_FORMATS[format] || METRIC_FORMATS.num)(v);
 }
 
@@ -249,14 +320,14 @@ class Chart {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
-    ctx.fillStyle = C.bg;
+    ctx.fillStyle = C.surface;
     ctx.fillRect(0, 0, this.w, this.h);
     this.draw(ctx, this.plot);
   }
   showTip(x, y, header, rows) {
     const t = this.tipEl;
     t.replaceChildren(el('div', { class: 'h', text: header }),
-      ...rows.map((r) => el('div', { class: 'r' }, el('span', null, r.c ? el('i', { style: `background:${r.c}` }) : null, r.l), el('b', { text: r.v }))));
+      ...rows.map((r) => el('div', { class: 'r' }, el('span', null, r.c ? el('i', { style: `background:${r.c}` }) : null, r.l), el('b', { text: minus(String(r.v)) }))));
     t.style.display = 'block';
     const bw = t.offsetWidth, bh = t.offsetHeight;
     t.style.left = (x + 14 + bw > this.w ? Math.max(0, x - bw - 14) : x + 14) + 'px';
@@ -270,7 +341,7 @@ class Chart {
 
 /** Draws horizontal grid lines + y labels (left), returns nothing. Pixel-snapped 1px lines. */
 function drawYAxis(ctx, p, sy, ticks, step, fmt) {
-  ctx.font = `10px ${MONO}`;
+  ctx.font = font(11);
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   for (const v of ticks) {
@@ -279,21 +350,22 @@ function drawYAxis(ctx, p, sy, ticks, step, fmt) {
     ctx.strokeStyle = C.grid;
     ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke();
     ctx.fillStyle = C.axis;
-    ctx.fillText(fmt ? fmt(v) : fmtAxis(v, step), p.x - 6, y);
+    ctx.fillText(minus(fmt ? fmt(v) : fmtAxis(v, step)), p.x - 6, y);
   }
 }
+/** The x axis baseline only: no box around the plot. */
 function drawFrame(ctx, p) {
-  ctx.strokeStyle = C.gridStrong;
-  ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w, p.h);
+  ctx.strokeStyle = C.lineStrong;
+  ctx.beginPath(); ctx.moveTo(p.x, Math.round(p.y + p.h) + 0.5); ctx.lineTo(p.x + p.w, Math.round(p.y + p.h) + 0.5); ctx.stroke();
 }
 function drawLabelBox(ctx, text, x, y, align, bounds) {
-  ctx.font = `10px ${MONO}`;
+  ctx.font = font(11);
   const w = ctx.measureText(text).width + 8;
   let bx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
   bx = clamp(bx, bounds.x - (align === 'right' ? w : 0), bounds.x + bounds.w + 20 - w);
   ctx.fillStyle = C.accent;
   ctx.fillRect(bx, y - 8, w, 16);
-  ctx.fillStyle = '#0b0e11';
+  ctx.fillStyle = C.accentFg;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, bx + 4, y + 0.5);
@@ -365,7 +437,7 @@ function strokeSegments(ctx, segs) {
 
 const PAINT = {
   line(ctx, L, c) {
-    ctx.strokeStyle = L.color || C.accent;
+    ctx.strokeStyle = L.color || C.ink;
     ctx.lineWidth = L.width || 1.4;
     ctx.lineJoin = 'round';
     ctx.setLineDash(L.dash || []);
@@ -377,7 +449,7 @@ const PAINT = {
     const { p, sy } = c;
     const base = L.base != null && !sy.log ? clamp(sy.px(L.base), p.y, p.y + p.h) : p.y + p.h;
     const segs = segments(L, c);
-    ctx.fillStyle = L.fill || (L.color || C.accent) + '30';
+    ctx.fillStyle = L.fill || alpha(L.color || C.ink, 0.12);
     for (const s of segs) {
       ctx.beginPath();
       ctx.moveTo(s[0], base);
@@ -421,7 +493,7 @@ const PAINT = {
       }
       flush();
     }
-    ctx.fillStyle = C.gridStrong;
+    ctx.fillStyle = C.lineStrong;
     if (y0 >= p.y && y0 <= p.y + p.h) ctx.fillRect(p.x, Math.round(y0), p.w, 1);
   },
   candles(ctx, L, c) {
@@ -454,7 +526,7 @@ const PAINT = {
     const bw = Math.max(1, Math.floor(spacingPx(x, c) * 0.7));
     for (let i = i0; i <= i1; i++) {
       if (!(v[i] > 0)) continue;
-      ctx.fillStyle = dir[i] >= 0 ? 'rgba(38,208,124,0.35)' : 'rgba(255,77,94,0.35)';
+      ctx.fillStyle = alpha(dir[i] >= 0 ? C.up : C.down, 0.3);
       const hh = Math.max(1, (v[i] / vmax) * band);
       ctx.fillRect(Math.round(sx.px(x[i])) - Math.floor(bw / 2), p.y + p.h - hh, bw, hh);
     }
@@ -467,7 +539,7 @@ const PAINT = {
       if (px < p.x || px > p.x + p.w || py < p.y || py > p.y + p.h) continue;
       const buy = side[i] === 'buy';
       ctx.fillStyle = buy ? C.up : C.down;
-      ctx.strokeStyle = '#05070a';
+      ctx.strokeStyle = C.surface;
       ctx.lineWidth = 1;
       ctx.beginPath();
       if (buy) { ctx.moveTo(px, py + 1); ctx.lineTo(px - 5, py + 10); ctx.lineTo(px + 5, py + 10); }
@@ -486,7 +558,7 @@ const PAINT = {
       const r = 2 + Math.sqrt(Math.max(0, q[i]) / L._qmax) * 10;
       ctx.beginPath();
       ctx.arc(px, py, r, 0, Math.PI * 2);
-      ctx.fillStyle = side[i] === 'buy' ? 'rgba(38,208,124,0.45)' : 'rgba(255,77,94,0.45)';
+      ctx.fillStyle = alpha(side[i] === 'buy' ? C.up : C.down, 0.3);
       ctx.fill();
       ctx.strokeStyle = side[i] === 'buy' ? C.up : C.down;
       ctx.lineWidth = 1;
@@ -500,7 +572,7 @@ const PAINT = {
     if (L.bars) {
       const bw = Math.max(1, spacingPx(x, c) * 0.78);
       L.series.forEach((s, k) => {
-        ctx.fillStyle = s.color + 'dd';
+        ctx.fillStyle = alpha(s.color, 0.87);
         for (let i = i0; i <= i1; i++) {
           const top = sy.px(b.hi[k][i]), bot = sy.px(b.lo[k][i]);
           if (bot - top >= 0.3 || top - bot >= 0.3) ctx.fillRect(sx.px(x[i]) - bw / 2, Math.min(top, bot), bw, Math.max(1, Math.abs(bot - top)));
@@ -513,7 +585,7 @@ const PAINT = {
       for (let i = i0; i <= i1; i++) ctx[i === i0 ? 'moveTo' : 'lineTo'](sx.px(x[i]), sy.px(b.hi[k][i]));
       for (let i = i1; i >= i0; i--) ctx.lineTo(sx.px(x[i]), sy.px(b.lo[k][i]));
       ctx.closePath();
-      ctx.fillStyle = s.color + 'cc';
+      ctx.fillStyle = alpha(s.color, 0.8);
       ctx.fill();
       ctx.strokeStyle = s.color;
       ctx.lineWidth = 0.8;
@@ -523,7 +595,7 @@ const PAINT = {
   hline(ctx, L, c) {
     const y = Math.round(c.sy.px(L.y)) + 0.5;
     if (y < c.p.y || y > c.p.y + c.p.h) return;
-    ctx.strokeStyle = L.color || C.faint;
+    ctx.strokeStyle = L.color || C.bench;
     ctx.setLineDash(L.dash || [4, 4]);
     ctx.beginPath(); ctx.moveTo(c.p.x, y); ctx.lineTo(c.p.x + c.p.w, y); ctx.stroke();
     ctx.setLineDash([]);
@@ -563,11 +635,11 @@ function stackBounds(L) {
   return L._b;
 }
 
-function layerColor(L) { return L.color || (L.type === 'candles' ? C.up : C.accent); }
+function layerColor(L) { return L.color || (L.type === 'candles' ? C.up : C.ink); }
 
 class TimeChart extends Chart {
   constructor(host, opts = {}) {
-    super(host, opts);
+    super(host, Object.assign({}, opts, { margin: Object.assign({ l: 70 }, opts.margin) }));
     this.opts = Object.assign({ yLog: false, yFmt: null, legend: true, freeY: false, yPad: 0.06 }, opts);
     this.sync = opts.sync || new Sync();
     this.sync.sub(this);
@@ -580,7 +652,7 @@ class TimeChart extends Chart {
     this.cv.addEventListener('pointerup', (e) => this.onUp(e));
     this.cv.addEventListener('dblclick', () => { this.yUser = null; this.sync.set({ view: null }); });
   }
-  setLayers(layers) { this.layers = layers; this._ext = null; this.invalidate(); }
+  setLayers(layers) { this.layers = layers; this._ext = null; this.m.t = this.opts.legend && this.legendEntries().length ? 26 : 10; this.invalidate(); }
   /** Full x extent over layers (and a hint of the point count for the zoom floor). */
   extent() {
     if (this._ext) return this._ext;
@@ -638,7 +710,7 @@ class TimeChart extends Chart {
     const yt = this.opts.yLog ? logTicks(y0, y1) : linearTicks(y0, y1, Math.max(2, p.h / 38));
     drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt || (this.opts.yLog ? (v) => fmtNum(v) : null));
     const tt = timeTicks(v0, v1, p.w / 96);
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (const t of tt.ticks) {
@@ -662,14 +734,14 @@ class TimeChart extends Chart {
     if (scrub != null) {
       const x = Math.round(sx.px(scrub)) + 0.5;
       if (x >= p.x && x <= p.x + p.w) {
-        ctx.strokeStyle = 'rgba(255,176,0,0.75)';
+        ctx.strokeStyle = C.accent;
         ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
       }
     }
     const m = this.mouse;
     const inPlot = m && m.x >= p.x && m.x <= p.x + p.w && m.y >= p.y && m.y <= p.y + p.h;
     if (inPlot) {
-      ctx.strokeStyle = 'rgba(207,216,227,0.35)';
+      ctx.strokeStyle = alpha(C.accent, 0.5);
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(Math.round(m.x) + 0.5, p.y); ctx.lineTo(Math.round(m.x) + 0.5, p.y + p.h);
@@ -684,32 +756,41 @@ class TimeChart extends Chart {
     } else if (cursor != null && !m) {
       const x = Math.round(sx.px(cursor)) + 0.5;
       if (x >= p.x && x <= p.x + p.w) {
-        ctx.strokeStyle = 'rgba(207,216,227,0.25)';
+        ctx.strokeStyle = alpha(C.accent, 0.35);
         ctx.setLineDash([3, 3]);
         ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
         ctx.setLineDash([]);
       }
     }
   }
+  legendEntries() {
+    const out = [];
+    for (const L of this.layers) {
+      if (L.type === 'stack') L.series.slice(0, 8).forEach((s) => out.push({ color: s.color, label: s.label }));
+      else if (L.label && L.type !== 'ghost') out.push({ color: layerColor(L), label: L.label, line: L.type === 'line' || L.type === 'step' || L.type === 'area', dash: L.dash });
+    }
+    return out;
+  }
+  /** Legend in a strip above the plot, so it never covers data. */
   drawLegend(ctx, p) {
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    let x = p.x + 8;
-    const y = p.y + 11;
-    const entries = [];
-    for (const L of this.layers) {
-      if (L.type === 'stack') L.series.slice(0, 8).forEach((s) => entries.push([s.color, s.label]));
-      else if (L.label) entries.push([layerColor(L), L.label]);
-    }
-    for (const [color, label] of entries) {
-      const w = ctx.measureText(label).width;
-      if (x + w + 20 > p.x + p.w) break;
-      ctx.fillStyle = color;
-      ctx.fillRect(x, y - 4, 8, 8);
-      ctx.fillStyle = C.text;
-      ctx.fillText(label, x + 12, y);
-      x += w + 26;
+    let x = p.x;
+    const y = p.y - 13;
+    for (const e of this.legendEntries()) {
+      const w = ctx.measureText(e.label).width;
+      if (x + w + 24 > p.x + p.w) break;
+      ctx.fillStyle = ctx.strokeStyle = e.color;
+      if (e.line) {
+        ctx.lineWidth = 2; ctx.setLineDash(e.dash || []);
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 14, y); ctx.stroke();
+        ctx.setLineDash([]); ctx.lineWidth = 1;
+        x += 18;
+      } else { ctx.fillRect(x, y - 4, 8, 8); x += 12; }
+      ctx.fillStyle = C.text2;
+      ctx.fillText(e.label, x, y);
+      x += w + 16;
     }
   }
   tooltip(m, t) {
@@ -728,7 +809,7 @@ class TimeChart extends Chart {
       } else if (L.type === 'stack') {
         L.series.slice(0, 12).forEach((s) => rows.push({ c: s.color, l: s.label, v: L.fmt ? f(s.y[i]) : fmtPct(s.y[i], 1) }));
       } else if (L.label && L.y && L.type !== 'markers' && L.type !== 'bubbles') {
-        rows.push({ c: layerColor(L), l: L.label, v: Number.isFinite(L.y[i]) ? f(L.y[i]) : '\u2014' });
+        rows.push({ c: layerColor(L), l: L.label, v: Number.isFinite(L.y[i]) ? f(L.y[i]) : NA });
       }
     }
     if (!rows.length || stamp == null) { this.hideTip(); return; }
@@ -800,15 +881,16 @@ class TimeChart extends Chart {
 // ======================================================================================
 /** Small colour-keyed legend in the top-left corner of a plot. */
 function drawSwatches(ctx, p, entries) {
-  ctx.font = `10px ${MONO}`;
+  ctx.font = font(11);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  let x = p.x + 8;
+  let x = p.x;
+  const y = p.y - 13;
   for (const [color, label] of entries) {
     ctx.fillStyle = color;
-    ctx.fillRect(x, p.y + 7, 8, 8);
-    ctx.fillStyle = C.text;
-    ctx.fillText(label, x + 12, p.y + 11);
+    ctx.fillRect(x, y - 4, 8, 8);
+    ctx.fillStyle = C.text2;
+    ctx.fillText(label, x + 12, y);
     x += ctx.measureText(label).width + 28;
   }
 }
@@ -816,12 +898,12 @@ function drawSwatches(ctx, p, entries) {
 class BarChart extends Chart {
   /** bars: [{x0, x1, y, color, label}]; curve: [[x, y]] overlay; xLabels: category tick labels. */
   constructor(host, opts = {}) {
-    super(host, opts);
+    super(host, Object.assign({}, opts, { margin: Object.assign({ t: opts.legend ? 26 : 10 }, opts.margin) }));
     this.opts = opts;
     this.bars = [];
     this.curve = null;
   }
-  set(bars, curve) { this.bars = bars; this.curve = curve || null; this.invalidate(); }
+  set(bars, curve) { this.bars = bars; this.curve = curve || null; this.m.t = this.opts.legend ? 26 : 10; this.invalidate(); }
   draw(ctx, p) {
     const bars = this.bars;
     if (!bars.length) return;
@@ -837,7 +919,7 @@ class BarChart extends Chart {
     this.sx = sx; this.sy = sy;
     const yt = linearTicks(sy.d0, sy.d1, Math.max(2, p.h / 36));
     drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt);
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.fillStyle = C.axis;
@@ -870,7 +952,7 @@ class BarChart extends Chart {
       ctx.globalAlpha = 1;
       if (Number.isFinite(b.lo) && Number.isFinite(b.hi)) {
         const cx = Math.round((x0 + x1) / 2) + 0.5, cap = Math.max(2, Math.min(8, (x1 - x0) / 3));
-        ctx.strokeStyle = C.white;
+        ctx.strokeStyle = C.ink;
         ctx.beginPath();
         ctx.moveTo(cx, sy.px(b.lo)); ctx.lineTo(cx, sy.px(b.hi));
         ctx.moveTo(cx - cap, sy.px(b.lo)); ctx.lineTo(cx + cap, sy.px(b.lo));
@@ -879,10 +961,10 @@ class BarChart extends Chart {
       }
       if (b.outline) { ctx.strokeStyle = b.outline; ctx.lineWidth = 1.5; ctx.strokeRect(x0, Math.min(y, y0), Math.max(1, x1 - x0), Math.max(1, Math.abs(y - y0))); ctx.lineWidth = 1; }
     });
-    ctx.strokeStyle = C.gridStrong;
+    ctx.strokeStyle = C.lineStrong;
     ctx.beginPath(); ctx.moveTo(p.x, Math.round(y0) + 0.5); ctx.lineTo(p.x + p.w, Math.round(y0) + 0.5); ctx.stroke();
     if (this.curve) {
-      ctx.strokeStyle = C.accent;
+      ctx.strokeStyle = C.ink;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       this.curve.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](sx.px(x), sy.px(y)));
@@ -893,22 +975,22 @@ class BarChart extends Chart {
     ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
     for (const hl of this.opts.hlines || []) {
       const yy = Math.round(sy.px(hl.y)) + 0.5;
-      ctx.strokeStyle = hl.color || C.accent;
+      ctx.strokeStyle = hl.color || C.bench;
       ctx.setLineDash(hl.dash || [4, 3]);
       ctx.beginPath(); ctx.moveTo(p.x, yy); ctx.lineTo(p.x + p.w, yy); ctx.stroke();
     }
     for (const vl of this.opts.vlines || []) {
       const xx = Math.round(sx.px(vl.x)) + 0.5;
-      ctx.strokeStyle = vl.color || C.white;
+      ctx.strokeStyle = vl.color || C.ink;
       ctx.setLineDash(vl.dash || []);
       ctx.lineWidth = vl.width || 1.5;
       ctx.beginPath(); ctx.moveTo(xx, p.y); ctx.lineTo(xx, p.y + p.h); ctx.stroke();
       ctx.lineWidth = 1;
       if (vl.label) {
         ctx.setLineDash([]);
-        ctx.font = `10px ${MONO}`;
+        ctx.font = font(11);
         ctx.textBaseline = 'top';
-        ctx.fillStyle = vl.color || C.white;
+        ctx.fillStyle = vl.color || C.ink;
         const right = xx > p.x + p.w * 0.6;
         ctx.textAlign = right ? 'right' : 'left';
         ctx.fillText(vl.label, xx + (right ? -5 : 5), p.y + 20);
@@ -928,8 +1010,6 @@ class BarChart extends Chart {
 function lerpColor(a, b, t) {
   return `rgb(${Math.round(a[0] + (b[0] - a[0]) * t)},${Math.round(a[1] + (b[1] - a[1]) * t)},${Math.round(a[2] + (b[2] - a[2]) * t)})`;
 }
-const CELL_BG = [20, 26, 34];
-const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 
 class MatrixChart extends Chart {
   /** values[row][col]; mode 'div' (symmetric around 0) or 'seq' (min..max). */
@@ -950,14 +1030,14 @@ class MatrixChart extends Chart {
     if (!Number.isFinite(v)) return null;
     if (this.opts.mode === 'seq') {
       const t = (v - this.vmin) / (this.vhi - this.vmin || 1);
-      return lerpColor(CELL_BG, hex(C.accent), 0.08 + 0.92 * t);
+      return lerpColor(hex(C.surface), hex(C.c1), 0.1 + 0.85 * t);
     }
     if (this.opts.mode === 'cov') {
       // complete coverage is a calm green; any shortfall turns red in proportion
-      return v >= 0.999 ? lerpColor(CELL_BG, hex(C.up), 0.5) : lerpColor(CELL_BG, hex(C.down), 0.3 + 0.7 * (1 - clamp(v, 0, 1)));
+      return v >= 0.999 ? lerpColor(hex(C.surface), hex(C.up), 0.5) : lerpColor(hex(C.surface), hex(C.down), 0.3 + 0.7 * (1 - clamp(v, 0, 1)));
     }
     const t = Math.min(1, Math.abs(v) / this.vmax) ** 0.8;
-    return lerpColor(CELL_BG, v >= 0 ? this.opts.pos : this.opts.neg, 0.9 * t);
+    return lerpColor(hex(C.surface), v >= 0 ? this.opts.pos : this.opts.neg, 0.85 * t);
   }
   geometry() {
     const p = this.plot, rows = this.rowLabels.length, cols = this.colLabels.length;
@@ -973,7 +1053,7 @@ class MatrixChart extends Chart {
   draw(ctx) {
     if (!this.values) return;
     const { p, cw, ch } = this.geometry();
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     ctx.fillStyle = C.axis;
@@ -986,16 +1066,16 @@ class MatrixChart extends Chart {
     this.values.forEach((row, r) => row.forEach((v, c) => {
       const x = p.x + c * cw, y = p.y + r * ch;
       const col = this.color(v);
-      ctx.fillStyle = col || '#0f141b';
+      ctx.fillStyle = col || C.sunken;
       ctx.fillRect(x + 0.5, y + 0.5, Math.max(0.5, cw - 1), Math.max(0.5, ch - 1));
       if (showText && col) {
-        ctx.fillStyle = C.white;
+        ctx.fillStyle = inkOn(col);
         ctx.textAlign = 'center';
-        ctx.fillText(this.opts.fmt(v), x + cw / 2, y + ch / 2 + 0.5);
+        ctx.fillText(minus(this.opts.fmt(v)), x + cw / 2, y + ch / 2 + 0.5);
       }
     }));
     if (this.highlight) {
-      ctx.strokeStyle = C.white;
+      ctx.strokeStyle = C.ink;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(p.x + this.highlight[1] * cw + 1, p.y + this.highlight[0] * ch + 1, cw - 2, ch - 2);
       ctx.lineWidth = 1;
@@ -1007,7 +1087,7 @@ class MatrixChart extends Chart {
       const v = this.values[h[0]][h[1]];
       const extra = this.opts.tipRows ? this.opts.tipRows(h[0], h[1]) : [];
       this.showTip(this.mouse.x, this.mouse.y, `${this.rowLabels[h[0]]} \u00d7 ${this.colLabels[h[1]]}`,
-        [{ l: this.opts.valueLabel || 'Value', v: Number.isFinite(v) ? this.opts.fmt(v) : '\u2014' }, ...extra]);
+        [{ l: this.opts.valueLabel || 'Value', v: Number.isFinite(v) ? this.opts.fmt(v) : NA }, ...extra]);
     } else this.hideTip();
   }
 }
@@ -1039,7 +1119,7 @@ class ScatterChart extends Chart {
     const yt = linearTicks(y0, y1, Math.max(2, p.h / 38));
     drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt);
     const xt = linearTicks(x0, x1, Math.max(2, p.w / 84));
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (const t of xt.ticks) {
@@ -1050,10 +1130,10 @@ class ScatterChart extends Chart {
       ctx.fillStyle = C.axis;
       ctx.fillText(this.opts.xFmt ? this.opts.xFmt(t) : fmtAxis(t, xt.step), x, p.y + p.h + 6);
     }
-    if (this.opts.xLabel) { ctx.fillStyle = C.faint; ctx.fillText(this.opts.xLabel, p.x + p.w / 2, p.y + p.h + 20); }
+    if (this.opts.xLabel) { ctx.fillStyle = C.axis; ctx.fillText(this.opts.xLabel, p.x + p.w / 2, p.y + p.h + 20); }
     ctx.save();
     ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
-    ctx.strokeStyle = C.gridStrong;
+    ctx.strokeStyle = C.lineStrong;
     for (const [horizontal, v] of [[true, 0], [false, 0]]) {
       ctx.beginPath();
       if (horizontal) { const y = Math.round(sy.px(v)) + 0.5; ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); }
@@ -1062,7 +1142,7 @@ class ScatterChart extends Chart {
     }
     if (this.opts.diag) {
       const lo = Math.max(x0, y0), hi = Math.min(x1, y1);
-      ctx.strokeStyle = C.accent;
+      ctx.strokeStyle = C.bench;
       ctx.setLineDash([5, 4]);
       ctx.beginPath(); ctx.moveTo(sx.px(lo), sy.px(lo)); ctx.lineTo(sx.px(hi), sy.px(hi)); ctx.stroke();
       ctx.setLineDash([]);
@@ -1074,13 +1154,13 @@ class ScatterChart extends Chart {
       if (!Number.isFinite(q.x[i]) || !Number.isFinite(q.y[i])) continue;
       const px = sx.px(q.x[i]), py = sy.px(q.y[i]);
       if (m) { const d = (px - m.x) ** 2 + (py - m.y) ** 2; if (d < best) { best = d; hit = i; } }
-      ctx.fillStyle = (q.color ? q.color[i] : C.cyan);
+      ctx.fillStyle = (q.color ? q.color[i] : C.c1);
       ctx.globalAlpha = 0.7;
       ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
     if (hit >= 0) {
-      ctx.strokeStyle = C.white;
+      ctx.strokeStyle = C.ink;
       ctx.beginPath(); ctx.arc(sx.px(q.x[hit]), sy.px(q.y[hit]), r + 2, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.restore();
@@ -1097,7 +1177,7 @@ PAINT.issues = (ctx, L, c) => {
     const px = sx.px(L.x[i]), py = sy.px(L.y[i]);
     if (!Number.isFinite(py) || px < p.x - 6 || px > p.x + p.w + 6 || py < p.y - 6 || py > p.y + p.h + 6) continue;
     ctx.fillStyle = L.color[i];
-    ctx.strokeStyle = '#05070a';
+    ctx.strokeStyle = C.surface;
     ctx.beginPath();
     ctx.moveTo(px, py - 5); ctx.lineTo(px + 4, py); ctx.lineTo(px, py + 5); ctx.lineTo(px - 4, py);
     ctx.closePath();
@@ -1114,9 +1194,13 @@ class DataTable {
     this.onPick = opts.onPick || null;
     this.sortKey = opts.sortKey || null;
     this.asc = opts.asc !== false;
+    this.rh = 24;
+    // one alignment per column, shared by its header and its body cells: numbers right, text left
+    this.align = cols.map((c) => c.align || (rows.some((r) => typeof r[c.k] === 'number') ? 'r' : 'l'));
     this.wrap = el('div', { class: 'vq-table-wrap' });
     this.tbody = el('tbody');
-    this.heads = cols.map((c) => el('th', { text: c.l, onclick: () => this.sort(c.k) }));
+    this.heads = cols.map((c, i) => el('th', { class: 'a-' + this.align[i], scope: 'col', 'aria-sort': 'none', onclick: () => this.sort(c.k) },
+      el('span', { class: 'th-in' }, el('span', { text: c.l }), el('i', { class: 'dir', 'aria-hidden': 'true' }))));
     this.wrap.append(el('table', { class: 'vq' }, el('thead', null, el('tr', null, ...this.heads)), this.tbody));
     host.append(this.wrap);
     this.wrap.addEventListener('scroll', () => this.render());
@@ -1139,12 +1223,13 @@ class DataTable {
     this.heads.forEach((h, i) => {
       const on = this.cols[i].k === key;
       h.classList.toggle('sorted', on);
-      h.textContent = this.cols[i].l + (on ? (this.asc ? ' \u25b2' : ' \u25bc') : '');
+      h.setAttribute('aria-sort', on ? (this.asc ? 'ascending' : 'descending') : 'none');
+      h.querySelector('.dir').textContent = on ? (this.asc ? '\u25b2' : '\u25bc') : '';
     });
     this.render();
   }
   render() {
-    const RH = 22, n = this.rows.length;
+    const RH = this.rh, n = this.rows.length;
     const start = Math.max(0, Math.floor(this.wrap.scrollTop / RH) - 6);
     const end = Math.min(n, start + Math.ceil((this.wrap.clientHeight || 300) / RH) + 12);
     const spacer = (h) => { const td = el('td'); td.colSpan = this.cols.length; td.style.height = h + 'px'; return el('tr', { class: 'spacer' }, td); };
@@ -1153,7 +1238,7 @@ class DataTable {
     for (let i = start; i < end; i++) {
       const r = this.rows[i];
       rows.push(el('tr', { class: this.onPick ? 'row' : '', onclick: this.onPick ? () => this.onPick(r) : null },
-        ...this.cols.map((c) => el('td', { class: c.cls ? c.cls(r) : '', text: c.f(r[c.k], r) }))));
+        ...this.cols.map((c, j) => el('td', { class: `a-${this.align[j]} ${c.cls ? c.cls(r) : ''}`.trim(), text: minus(c.f(r[c.k], r)) }))));
     }
     if (end < n) rows.push(spacer((n - end) * RH));
     if (!n) rows.push(el('tr', { class: 'spacer' }, el('td', { colspan: this.cols.length, class: 'none', text: 'No rows' })));
@@ -1220,8 +1305,6 @@ function rampLut(stops) {
   }
   return lut;
 }
-const BID_LUT = rampLut([[0, [10, 40, 30]], [0.35, [16, 120, 76]], [0.7, [38, 208, 124]], [1, [225, 255, 238]]]);
-const ASK_LUT = rampLut([[0, [44, 14, 20]], [0.35, [140, 30, 46]], [0.7, [255, 77, 94]], [1, [255, 228, 231]]]);
 
 /** Log-scaled intensity image, one pixel per cell, price increasing upward. */
 function renderHeatImage(g) {
@@ -1308,19 +1391,19 @@ class Ladder extends Chart {
   set(frame, tick) { this.frame = frame; this.tick = tick; this.invalidate(); }
   draw(ctx) {
     const f = this.frame, W = this.w, H = this.h;
-    ctx.font = `11px ${MONO}`;
+    ctx.font = font(12);
     ctx.textBaseline = 'middle';
     const RH = 17, head = 22;
     ctx.fillStyle = C.axis;
     ctx.textAlign = 'right';
-    ctx.fillText('PRICE', 78, 11);
-    ctx.fillText('SIZE', 142, 11);
+    ctx.fillText('Price', 78, 11);
+    ctx.fillText('Size', 142, 11);
     ctx.textAlign = 'left';
-    ctx.fillText('DEPTH', 154, 11);
-    ctx.strokeStyle = C.gridStrong;
+    ctx.fillText('Depth', 154, 11);
+    ctx.strokeStyle = C.lineStrong;
     ctx.beginPath(); ctx.moveTo(0, head - 0.5); ctx.lineTo(W, head - 0.5); ctx.stroke();
     if (!f || (!f.bids.length && !f.asks.length)) {
-      ctx.fillStyle = C.faint; ctx.textAlign = 'center'; ctx.fillText('no book', W / 2, H / 2);
+      ctx.fillStyle = C.axis; ctx.textAlign = 'center'; ctx.fillText('no book', W / 2, H / 2);
       return;
     }
     const tick = this.tick, dec = decimalsOf(tick);
@@ -1350,19 +1433,19 @@ class Ladder extends Chart {
     for (let k = top; k >= bottom && y + RH <= H + 1; k--, y += RH) {
       const s = sizes.get(k);
       const col = s ? (s[1] === 'a' ? C.down : C.up) : null;
-      if (k === last) { ctx.fillStyle = C.accent; ctx.fillRect(0, y + 1, 3, RH - 2); }
+      if (k === last) { ctx.fillStyle = C.ink; ctx.fillRect(0, y + 1, 3, RH - 2); }
       if (cums.has(k) && cums.get(k) > 0) {
-        ctx.fillStyle = s && s[1] === 'a' ? 'rgba(255,77,94,0.10)' : 'rgba(38,208,124,0.10)';
+        ctx.fillStyle = s && s[1] === 'a' ? alpha(C.down, 0.1) : alpha(C.up, 0.1);
         ctx.fillRect(154, y + 1, (cums.get(k) / cmax) * (W - 160), RH - 2);
       }
       if (s) {
-        ctx.fillStyle = col + '88';
+        ctx.fillStyle = alpha(col, 0.35);
         ctx.fillRect(154, y + 3, Math.max(1, (s[0] / maxSize) * (W - 160)), RH - 6);
       }
       ctx.textAlign = 'right';
-      ctx.fillStyle = col || C.faint;
+      ctx.fillStyle = col || C.axis;
       ctx.fillText((k * tick).toFixed(dec), 78, y + RH / 2 + 0.5);
-      ctx.fillStyle = s ? C.white : C.faint;
+      ctx.fillStyle = s ? C.text : C.axis;
       ctx.fillText(s ? fmtNum(s[0]) : '', 142, y + RH / 2 + 0.5);
       ctx.fillStyle = C.grid;
       ctx.fillRect(0, y + RH - 1, W, 1);
@@ -1392,7 +1475,7 @@ class DepthChart extends Chart {
     const yt = linearTicks(0, ymax, Math.max(2, p.h / 36));
     drawYAxis(ctx, p, sy, yt.ticks, yt.step);
     const xt = linearTicks(x0, x1, Math.max(2, p.w / 70));
-    ctx.font = `10px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = C.axis;
+    ctx.font = font(11); ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = C.axis;
     const dec = decimalsOf(this.tick);
     for (const t of xt.ticks) ctx.fillText(t.toFixed(dec), sx.px(t), p.y + p.h + 6);
     const side = (levels, color) => {
@@ -1405,13 +1488,13 @@ class DepthChart extends Chart {
       });
       ctx.lineTo(sx.px(levels[levels.length - 1][0]), sy.px(0));
       ctx.closePath();
-      ctx.fillStyle = color + '33'; ctx.fill();
+      ctx.fillStyle = alpha(color, 0.14); ctx.fill();
       ctx.strokeStyle = color; ctx.lineWidth = 1.3; ctx.stroke();
     };
     side(bids, C.up);
     side(asks, C.down);
     if (isNum(f.mid)) {
-      ctx.strokeStyle = C.accent; ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = C.ink; ctx.setLineDash([3, 3]);
       ctx.beginPath(); ctx.moveTo(Math.round(sx.px(f.mid)) + 0.5, p.y); ctx.lineTo(Math.round(sx.px(f.mid)) + 0.5, p.y + p.h); ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -1459,11 +1542,11 @@ varying vec3 vCol; varying vec3 vNor; varying float vH; varying float vX;
 void main(){ vCol=aCol; vNor=aNor; vH=aPos.y/uHmax; vX=aPos.x; gl_Position=uMVP*vec4(aPos,1.0); }`;
 const FS = `precision mediump float;
 varying vec3 vCol; varying vec3 vNor; varying float vH; varying float vX;
-uniform vec3 uLight; uniform float uCursor; uniform float uCurW;
+uniform vec3 uLight; uniform float uCursor; uniform float uCurW; uniform vec3 uCurCol;
 void main(){
   vec3 n=normalize(vNor); float d=max(dot(n,normalize(uLight)),0.0);
-  vec3 col=vCol*(0.36+0.9*d) + vec3(0.10)*vH*vH;
-  float cd=(vX-uCursor)/uCurW; col += vec3(1.0,0.78,0.25)*0.38*exp(-cd*cd);
+  vec3 col=vCol*(0.62+0.5*d);
+  float cd=(vX-uCursor)/uCurW; col=mix(col,uCurCol,0.4*exp(-cd*cd));
   gl_FragColor=vec4(col,1.0);
 }`;
 const WX = 2.0, WZ = 1.4, HMAX = 0.75;
@@ -1525,7 +1608,7 @@ class Surface3D {
       aPos: gl.getAttribLocation(prog, 'aPos'), aNor: gl.getAttribLocation(prog, 'aNor'), aCol: gl.getAttribLocation(prog, 'aCol'),
       uMVP: gl.getUniformLocation(prog, 'uMVP'), uHmax: gl.getUniformLocation(prog, 'uHmax'),
       uLight: gl.getUniformLocation(prog, 'uLight'), uCursor: gl.getUniformLocation(prog, 'uCursor'),
-      uCurW: gl.getUniformLocation(prog, 'uCurW'),
+      uCurW: gl.getUniformLocation(prog, 'uCurW'), uCurCol: gl.getUniformLocation(prog, 'uCurCol'),
     };
     this.vbo = gl.createBuffer();
     this.ibo = gl.createBuffer();
@@ -1561,6 +1644,8 @@ class Surface3D {
   height(s, cap) { return Math.sqrt(Math.min(1, s / cap)) * HMAX; }
   upload(g) {
     const { nCols, nRows } = g;
+    const S = hexF(C.surface), E = hexF(C.sunken), Up = hexF(C.up), Dn = hexF(C.down), T = hexF(C.text);
+    const mix3 = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
     const H = new Float32Array(nCols * nRows);
     const side = new Int8Array(nCols * nRows);
     for (let i = 0; i < H.length; i++) {
@@ -1577,9 +1662,9 @@ class Surface3D {
         const nx = -(at(r, c + 1) - at(r, c - 1)) / (2 * dx), nz = -(at(r + 1, c) - at(r - 1, c)) / (2 * dz);
         const nl = Math.hypot(nx, 1, nz);
         let rgb;
-        if (side[i] === 1) rgb = [0.05 + 0.30 * u, 0.34 + 0.66 * u, 0.22 + 0.43 * u];
-        else if (side[i] === -1) rgb = [0.45 + 0.55 * u, 0.08 + 0.37 * u, 0.13 + 0.37 * u];
-        else rgb = [0.07, 0.09, 0.12];
+        if (side[i] === 1) rgb = mix3(mix3(S, Up, 0.35), mix3(Up, T, 0.3), u);
+        else if (side[i] === -1) rgb = mix3(mix3(S, Dn, 0.35), mix3(Dn, T, 0.3), u);
+        else rgb = E;
         verts.set([c * dx - WX / 2, h, r * dz - WZ / 2, nx / nl, 1 / nl, nz / nl, ...rgb], o);
       }
     }
@@ -1612,13 +1697,14 @@ class Surface3D {
     const gl = this.gl;
     if (!this.w) return;
     gl.viewport(0, 0, this.cv.width, this.cv.height);
-    gl.clearColor(0.027, 0.035, 0.047, 1);
+    const sc = hexF(C.surface);
+    gl.clearColor(sc[0], sc[1], sc[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
     if (!this.mesh) {
-      ctx.fillStyle = C.faint; ctx.font = `12px ${MONO}`; ctx.textAlign = 'center';
+      ctx.fillStyle = C.axis; ctx.font = font(12); ctx.textAlign = 'center';
       ctx.fillText('waiting for order book data\u2026', this.w / 2, this.h / 2);
       return;
     }
@@ -1631,6 +1717,7 @@ class Surface3D {
     const cx = this.cursorT != null ? this.xOf(colFloat(g, this.cursorT), g) : -99;
     gl.uniform1f(this.loc.uCursor, cx);
     gl.uniform1f(this.loc.uCurW, (WX / g.nCols) * 2.5);
+    gl.uniform3f(this.loc.uCurCol, ...hexF(C.accent));
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
     for (const [name, off] of [['aPos', 0], ['aNor', 12], ['aCol', 24]]) {
@@ -1662,14 +1749,14 @@ class Surface3D {
     const pt = linearTicks(pLo, pHi, 6), dec = clamp(decimalsOf(pt.step), 0, 8);
     const tt = timeTicks(g.t[0], g.tEnd, 5);
     // floor grid
-    for (const p of pt.ticks) { const z = this.zOf(p, g); line([P(-hw, 0, z), P(hw, 0, z)], 'rgba(120,140,160,0.14)'); }
+    for (const p of pt.ticks) { const z = this.zOf(p, g); line([P(-hw, 0, z), P(hw, 0, z)], alpha(C.axis, 0.2)); }
     const tx = tt.ticks.map((t) => [t, this.xOf(colFloat(g, t), g)]);
-    for (const [, x] of tx) line([P(x, 0, -hz), P(x, 0, hz)], 'rgba(120,140,160,0.14)');
-    line([P(-hw, 0, -hz), P(hw, 0, -hz), P(hw, 0, hz), P(-hw, 0, hz), P(-hw, 0, -hz)], 'rgba(160,176,196,0.45)');
+    for (const [, x] of tx) line([P(x, 0, -hz), P(x, 0, hz)], alpha(C.axis, 0.2));
+    line([P(-hw, 0, -hz), P(hw, 0, -hz), P(hw, 0, hz), P(-hw, 0, hz), P(-hw, 0, -hz)], alpha(C.axis, 0.5));
     // axis side selection: price labels on the screen-right edge, time labels on the near edge
     const right = (P(hw, 0, 0) || [0])[0] >= (P(-hw, 0, 0) || [0])[0] ? 1 : -1;
     const near = (P(0, 0, hz) || [0, 0])[1] >= (P(0, 0, -hz) || [0, 0])[1] ? 1 : -1;
-    ctx.font = `10px ${MONO}`; ctx.fillStyle = C.axis; ctx.textBaseline = 'middle';
+    ctx.font = font(11); ctx.fillStyle = C.axis; ctx.textBaseline = 'middle';
     for (const p of pt.ticks) {
       const q = P(right * (hw + 0.06), 0, this.zOf(p, g));
       if (q) { ctx.textAlign = right > 0 ? 'left' : 'right'; ctx.fillText(p.toFixed(dec), q[0], q[1]); }
@@ -1680,27 +1767,27 @@ class Surface3D {
       if (q) ctx.fillText(fmtTick(t, tt.kind), q[0], q[1]);
     }
     const qp = P(right * (hw + 0.06), 0, -near * hz), qt = P(0, 0, near * (hz + 0.2));
-    ctx.fillStyle = C.accent;
-    if (qp) { ctx.textAlign = right > 0 ? 'left' : 'right'; ctx.fillText('PRICE', qp[0], qp[1] - 14); }
-    if (qt) { ctx.textAlign = 'center'; ctx.fillText('TIME', qt[0], qt[1]); }
+    ctx.fillStyle = C.text2;
+    if (qp) { ctx.textAlign = right > 0 ? 'left' : 'right'; ctx.fillText('Price', qp[0], qp[1] - 14); }
+    if (qt) { ctx.textAlign = 'center'; ctx.fillText('Time', qt[0], qt[1]); }
     // size axis (vertical) on the far-left corner
     const ax = -right * hw, az = -near * hz;
-    line([P(ax, 0, az), P(ax, HMAX, az)], 'rgba(160,176,196,0.6)');
+    line([P(ax, 0, az), P(ax, HMAX, az)], alpha(C.axis, 0.7));
     ctx.fillStyle = C.axis; ctx.textAlign = right > 0 ? 'right' : 'left';
     for (const s of linearTicks(0, g.cap, 3).ticks) {
       const h = this.height(s, g.cap);
       const a = P(ax, h, az), b = P(ax - right * 0.03, h, az);
-      if (a && b) { line([a, b], 'rgba(160,176,196,0.6)'); ctx.fillText(fmtNum(s), b[0] - right * 4, b[1]); }
+      if (a && b) { line([a, b], alpha(C.axis, 0.7)); ctx.fillText(fmtNum(s), b[0] - right * 4, b[1]); }
     }
     const qs = P(ax, HMAX + 0.08, az);
-    if (qs) { ctx.fillStyle = C.accent; ctx.textAlign = 'center'; ctx.fillText('SIZE', qs[0], qs[1]); }
+    if (qs) { ctx.fillStyle = C.text2; ctx.textAlign = 'center'; ctx.fillText('Size', qs[0], qs[1]); }
     // mid-price path along the floor
     const mid = [];
     for (let c = 0; c < g.nCols; c++) mid.push(Number.isFinite(g.mid[c]) ? P(this.xOf(c, g), 0.004, this.zOf(g.mid[c], g)) : null);
-    line(mid, C.accent, 1.6);
+    line(mid, C.ink, 1.6);
     if (this.cursorT != null) {
       const x = this.xOf(colFloat(g, this.cursorT), g);
-      line([P(x, 0.002, -hz), P(x, 0.002, hz)], 'rgba(255,176,0,0.8)', 1);
+      line([P(x, 0.002, -hz), P(x, 0.002, hz)], C.accent, 1);
     }
   }
 }
@@ -1730,14 +1817,15 @@ class SweepSurface extends Surface3D {
     const at = (r, c) => H[clamp(r, 0, nRows - 1) * nCols + clamp(c, 0, nCols - 1)];
     const verts = new Float32Array(nCols * nRows * 9);
     const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    const S = hexF(C.surface), A = hexF(C.c1), E = hexF(C.sunken), T = hexF(C.text);
     for (let r = 0; r < nRows; r++) {
       for (let c = 0; c < nCols; c++) {
         const i = r * nCols + c, h = H[i], u = h / HMAX;
         const nx = -(at(r, c + 1) - at(r, c - 1)) / (2 * dx), nz = -(at(r + 1, c) - at(r - 1, c)) / (2 * dz);
         const nl = Math.hypot(nx, 1, nz);
         const rgb = Number.isFinite(g.matrix[r][c])
-          ? (u < 0.5 ? lerp3([0.12, 0.2, 0.55], [0.15, 0.75, 0.95], u * 2) : lerp3([0.15, 0.75, 0.95], [1, 0.7, 0], (u - 0.5) * 2))
-          : [0.07, 0.09, 0.12];
+          ? lerp3(lerp3(S, A, 0.3), lerp3(A, T, 0.3), u)
+          : E;
         verts.set([c * dx - WX / 2, h, r * dz - WZ / 2, nx / nl, 1 / nl, nz / nl, ...rgb], i * 9);
       }
     }
@@ -1769,37 +1857,37 @@ class SweepSurface extends Surface3D {
     };
     const hw = WX / 2, hz = WZ / 2;
     const xAt = (c) => (c / (g.nCols - 1) - 0.5) * WX, zAt = (r) => (r / (g.nRows - 1) - 0.5) * WZ;
-    for (let c = 0; c < g.nCols; c++) line([P(xAt(c), 0, -hz), P(xAt(c), 0, hz)], 'rgba(120,140,160,0.14)');
-    for (let r = 0; r < g.nRows; r++) line([P(-hw, 0, zAt(r)), P(hw, 0, zAt(r))], 'rgba(120,140,160,0.14)');
-    line([P(-hw, 0, -hz), P(hw, 0, -hz), P(hw, 0, hz), P(-hw, 0, hz), P(-hw, 0, -hz)], 'rgba(160,176,196,0.45)');
+    for (let c = 0; c < g.nCols; c++) line([P(xAt(c), 0, -hz), P(xAt(c), 0, hz)], alpha(C.axis, 0.2));
+    for (let r = 0; r < g.nRows; r++) line([P(-hw, 0, zAt(r)), P(hw, 0, zAt(r))], alpha(C.axis, 0.2));
+    line([P(-hw, 0, -hz), P(hw, 0, -hz), P(hw, 0, hz), P(-hw, 0, hz), P(-hw, 0, -hz)], alpha(C.axis, 0.5));
     const right = (P(hw, 0, 0) || [0])[0] >= (P(-hw, 0, 0) || [0])[0] ? 1 : -1;
     const near = (P(0, 0, hz) || [0, 0])[1] >= (P(0, 0, -hz) || [0, 0])[1] ? 1 : -1;
-    ctx.font = `10px ${MONO}`; ctx.fillStyle = C.axis; ctx.textBaseline = 'middle';
+    ctx.font = font(11); ctx.fillStyle = C.axis; ctx.textBaseline = 'middle';
     const cs = Math.max(1, Math.ceil(g.nCols / 8)), rs = Math.max(1, Math.ceil(g.nRows / 8));
     ctx.textAlign = 'center';
     for (let c = 0; c < g.nCols; c += cs) { const q = P(xAt(c), 0, near * (hz + 0.07)); if (q) ctx.fillText(g.xs[c], q[0], q[1]); }
     ctx.textAlign = right > 0 ? 'left' : 'right';
     for (let r = 0; r < g.nRows; r += rs) { const q = P(right * (hw + 0.06), 0, zAt(r)); if (q) ctx.fillText(g.ys[r], q[0], q[1]); }
-    ctx.fillStyle = C.accent;
+    ctx.fillStyle = C.text2;
     const qx = P(0, 0, near * (hz + 0.2)), qy = P(right * (hw + 0.3), 0, 0);
-    if (qx) { ctx.textAlign = 'center'; ctx.fillText(g.xParam.toUpperCase(), qx[0], qx[1]); }
-    if (qy) { ctx.textAlign = 'center'; ctx.fillText(g.yParam.toUpperCase(), qy[0] + right * 22, qy[1]); }
+    if (qx) { ctx.textAlign = 'center'; ctx.fillText(g.xParam, qx[0], qx[1]); }
+    if (qy) { ctx.textAlign = 'center'; ctx.fillText(g.yParam, qy[0] + right * 22, qy[1]); }
     const ax = -right * hw, az = -near * hz;
-    line([P(ax, 0, az), P(ax, HMAX, az)], 'rgba(160,176,196,0.6)');
+    line([P(ax, 0, az), P(ax, HMAX, az)], alpha(C.axis, 0.7));
     ctx.fillStyle = C.axis; ctx.textAlign = right > 0 ? 'right' : 'left';
     for (const v of linearTicks(g.vmin, g.vmax, 3).ticks) {
       if (v < g.vmin || v > g.vmax) continue;
       const h = this.hOf(v, g), a = P(ax, h, az), b = P(ax - right * 0.03, h, az);
-      if (a && b) { line([a, b], 'rgba(160,176,196,0.6)'); ctx.fillText(fmtNum(v), b[0] - right * 4, b[1]); }
+      if (a && b) { line([a, b], alpha(C.axis, 0.7)); ctx.fillText(fmtNum(v), b[0] - right * 4, b[1]); }
     }
     const ql = P(ax, HMAX + 0.08, az);
-    if (ql) { ctx.fillStyle = C.accent; ctx.textAlign = 'center'; ctx.fillText(g.metric.toUpperCase(), ql[0], ql[1]); }
+    if (ql) { ctx.fillStyle = C.text2; ctx.textAlign = 'center'; ctx.fillText(g.metric, ql[0], ql[1]); }
     if (g.best) {
       const [r, c] = g.best, h = this.hOf(g.matrix[r][c], g);
       const top = P(xAt(c), h, zAt(r)), base = P(xAt(c), 0, zAt(r));
-      line([base, top], 'rgba(255,255,255,0.7)');
+      line([base, top], alpha(C.ink, 0.7));
       if (top) {
-        ctx.fillStyle = C.white; ctx.beginPath(); ctx.arc(top[0], top[1], 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(top[0], top[1], 3.5, 0, Math.PI * 2); ctx.fill();
         ctx.textAlign = 'center'; ctx.fillText(`best ${fmtNum(g.matrix[r][c], 3)}`, top[0], top[1] - 11);
       }
     }
@@ -1807,7 +1895,7 @@ class SweepSurface extends Surface3D {
 }
 
 // ======================================================================================
-// panels, KPI tiles, table
+// panels, KPIs, header
 // ======================================================================================
 function panel(title, span, height, extra) {
   const hint = extra && extra.hint ? el('span', { class: 'hint', text: extra.hint }) : null;
@@ -1821,23 +1909,56 @@ function panel(title, span, height, extra) {
 }
 
 const POSITIVE_GOOD = /return|sharpe|sortino|calmar|alpha|pnl|cagr|profit|win|information/i;
-function kpiTile(label, text, tone) {
-  const v = el('div', { class: 'v' + (tone ? ' ' + tone : ''), text });
-  return { root: el('div', { class: 'vq-kpi' }, el('div', { class: 'l', title: label, text: label }), v), v };
+const toneOf = (v, key = '') => (!isNum(v) ? '' : v < 0 ? 'neg' : v > 0 && POSITIVE_GOOD.test(key) ? 'pos' : '');
+const signedMetric = (v, format) => (isNum(v) && v > 0 && ['pct', 'ratio', 'num', 'bps', 'money'].includes(format) ? '+' : '') + fmtMetric(v, format);
+
+/** Rows [label, value, tone?, key?] as a two-column definition list on hairline rules. */
+function dlList(rows, refs) {
+  return el('dl', { class: 'vq-dl' }, ...rows.map(([label, value, tone, key]) => {
+    const dd = el('dd', { class: tone || '', text: minus(value) });
+    if (key && refs) refs[key] = dd;
+    return el('div', null, el('dt', { text: label }), dd);
+  }));
 }
-function metricTone(m) {
-  if (!isNum(m.value)) return 'na';
-  if (m.value < 0) return 'neg';
-  return m.value > 0 && POSITIVE_GOOD.test(m.key + ' ' + m.label) ? 'pos' : '';
+function dlBox(host, rows) { host.append(dlList(rows)); }
+
+/** At most four headline figures, each with context underneath, over a definition list of the rest. */
+function kpiBlock(heads, rest = []) {
+  const refs = {};
+  const root = el('section', { class: 'vq-kpis', 'aria-label': 'Key figures' });
+  if (heads.length) {
+    root.append(el('div', { class: 'vq-heads' }, ...heads.slice(0, 4).map((h) => {
+      const v = el('div', { class: 'v' + (h.tone ? ' ' + h.tone : ''), text: minus(h.value) });
+      if (h.key) refs[h.key] = v;
+      return el('div', { class: 'vq-kpi' }, el('div', { class: 'l', text: h.label }), v, h.ctx ? el('div', { class: 'c', text: minus(h.ctx) }) : null);
+    })));
+  }
+  if (rest.length) root.append(dlList(rest, refs));
+  root.refs = refs;
+  return root;
 }
-function renderKpis(metrics) {
-  return el('div', { class: 'vq-kpis' }, ...metrics.map((m) => kpiTile(m.label, fmtMetric(m.value, m.format), metricTone(m)).root));
+/** heads: [{key, ctx(m, byKey), signed, tone, also, label}] or [{custom: {label, value, ctx, tone}}]; unused metrics go to the list. */
+function kpiFromMetrics(metrics, heads, extra = []) {
+  const by = Object.fromEntries(metrics.map((m) => [m.key, m]));
+  const used = new Set();
+  const shown = [];
+  for (const h of heads) {
+    if (h.custom) { shown.push(h.custom); continue; }
+    const m = by[h.key];
+    if (!m) continue;
+    used.add(h.key);
+    (h.also || []).forEach((k) => used.add(k));
+    const tone = typeof h.tone === 'function' ? h.tone(m) : h.signed ? toneOf(m.value, 'return') : '';
+    shown.push({ label: h.label || m.label, value: h.signed ? signedMetric(m.value, m.format) : fmtMetric(m.value, m.format), tone, ctx: h.ctx ? h.ctx(m, by) : '' });
+  }
+  const rest = metrics.filter((m) => !used.has(m.key)).map((m) => [m.label, fmtMetric(m.value, m.format), '']);
+  return kpiBlock(shown, [...extra, ...rest]);
 }
 
 function toggleButton(label, onChange, initial = false) {
   const b = el('button', { text: label });
   let on = initial;
-  const sync = () => b.classList.toggle('on', on);
+  const sync = () => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
   b.addEventListener('click', () => { on = !on; sync(); onChange(on); });
   sync();
   return b;
@@ -1846,25 +1967,30 @@ function toggleButton(label, onChange, initial = false) {
 function fillsTable(host, fills, onPick) {
   const cols = [
     { k: 't', l: 'Time (UTC)', f: (v) => fmtDateTime(v) }, { k: 'symbol', l: 'Symbol', f: (v) => v },
-    { k: 'side', l: 'Side', f: (v) => v.toUpperCase(), cls: (r) => r.side }, { k: 'qty', l: 'Quantity', f: (v) => fmtNum(v) },
+    { k: 'side', l: 'Side', f: cap, cls: (r) => r.side }, { k: 'qty', l: 'Quantity', f: (v) => fmtNum(v) },
     { k: 'price', l: 'Price', f: (v) => fmtNum(v, 4) }, { k: 'notional', l: 'Notional', f: (v) => fmtNum(v, 2) },
     { k: 'fee', l: 'Fee', f: (v) => fmtNum(v, 4) },
   ];
   return new DataTable(host, cols, fills.map((f) => ({ ...f, notional: f.qty * f.price })), { sortKey: 't', onPick });
 }
 
-function header(payload, extraRight) {
-  return el('div', { class: 'vq-head' },
-    el('div', null,
-      el('div', { class: 'vq-brand', text: 'VietQuant Lab' }),
-      el('h1', { class: 'vq-title', text: payload.title || 'VietQuant Lab' }),
-      payload.subtitle ? el('div', { class: 'vq-sub', text: payload.subtitle }) : null),
-    el('div', { class: 'vq-spacer' }),
-    extraRight || null,
-    payload.generated_at ? el('div', { class: 'vq-stamp', text: 'generated ' + payload.generated_at }) : null);
+function fmtStamp(s) {
+  const ms = Date.parse(s);
+  return 'generated ' + (Number.isNaN(ms) ? s : fmtDateTime(ms) + ' UTC');
+}
+/** Title, then the run statement (one plain sentence), then provenance items, per docs/design.md. */
+function header(payload, { statement, right } = {}) {
+  const items = payload.subtitle ? String(payload.subtitle).split(/\s+\u00b7\s+/).filter(Boolean) : [];
+  if (payload.generated_at) items.push(fmtStamp(payload.generated_at));
+  return el('header', { class: 'vq-head' },
+    el('div', { class: 'vq-head-row' }, el('h1', { class: 'vq-title', text: payload.title || 'VietQuant Lab' }), right || null),
+    statement ? el('p', { class: 'vq-statement' }, ...statement.map((part) => (typeof part === 'string' ? minus(part) : part))) : null,
+    items.length ? el('ul', { class: 'vq-prov' }, ...items.map((t) => el('li', { text: t }))) : null);
 }
 function warningsBanner(warnings) {
-  return warnings && warnings.length ? el('div', { class: 'vq-warn' }, ...warnings.map((w) => el('div', { text: '\u26a0 ' + w }))) : null;
+  return warnings && warnings.length
+    ? el('div', { class: 'vq-warn', role: 'note' }, el('strong', { text: 'Note' }), el('div', { class: 'items' }, ...warnings.map((w) => el('p', { text: minus(w) }))))
+    : null;
 }
 
 // ======================================================================================
@@ -1930,16 +2056,26 @@ function binBars(values, bins, colorOf, labelOf) {
   for (const v of values) counts[Math.min(bins - 1, Math.floor((v - lo) / w))]++;
   return counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: colorOf(lo + (i + 0.5) * w), label: labelOf(lo + i * w, lo + (i + 1) * w) }));
 }
-const fmtMoney = (v) => METRIC_FORMATS.money(v);
+const fmtMoney = (v) => minus((v < 0 ? '-' : '') + (fmtSI(Math.abs(v)) || Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 })));
 const fmtDays = (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)}d`;
 
 function buildBacktest(root, d) {
-  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
-  if (d.metrics.length) root.append(renderKpis(d.metrics));
-  const grid = el('div', { class: 'vq-grid' });
-  root.append(grid);
   const s = d.series;
   const t = s.t;
+  const bench = s.benchmark ? s.benchmark.filter(isNum) : [];
+  const br = bench.length > 1 && bench[0] > 0 ? bench[bench.length - 1] / bench[0] - 1 : NaN;
+  const tr = mv(d, 'total_return');
+  const nBars = t.length.toLocaleString('en-US');
+  root.append(...[header(d, { statement: [isNum(tr) ? (tr < 0 ? 'Lost ' : 'Gained ') : 'Total return n/a', ...(isNum(tr) ? [b(fmtPct(Math.abs(tr)))] : []), ` over ${nBars} bars`,
+    ...(isNum(br) ? [`; the benchmark ${br < 0 ? 'lost' : 'gained'} `, b(fmtPct(Math.abs(br)))] : []), '.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(kpiFromMetrics(d.metrics, [
+    { key: 'total_return', signed: true, ctx: () => (isNum(br) ? `vs benchmark ${signedPct(br)}` : `over ${nBars} bars`) },
+    { key: 'cagr', signed: true, ctx: () => 'annualised' },
+    { key: 'sharpe', ctx: (m, by) => (by.psr ? `probability > 0: ${fmtPct(by.psr.value, 0)}` : 'annualised'), also: ['psr'] },
+    { key: 'max_drawdown', ctx: (m, by) => (by.max_drawdown_duration ? `${fmtMetric(by.max_drawdown_duration.value, 'int')} bars long` : 'peak to trough'), also: ['max_drawdown_duration'] },
+  ]));
+  const grid = el('div', { class: 'vq-grid' });
+  root.append(grid);
   const sync = new Sync();
   const pctFmt = (v) => fmtPct(v, 1);
   const add = (p) => { grid.append(p.root); return p; };
@@ -1950,24 +2086,22 @@ function buildBacktest(root, d) {
     return r;
   };
 
-  // equity vs benchmark
-  const eq = [{ type: 'area', x: t, y: arr(s.equity), color: C.accent, label: 'Strategy' }];
-  if (hasData(s.benchmark)) eq.push({ type: 'line', x: t, y: arr(s.benchmark), color: C.cyan, label: 'Benchmark', width: 1.2 });
-  const ep = timePanel('Equity', 's12', 'h-lg', eq, { margin: { l: 70 } }, 'scroll = zoom \u00b7 drag = pan \u00b7 dblclick = reset');
-  ep.p.header.append(toggleButton('LOG', (on) => { ep.chart.opts.yLog = on; ep.chart.invalidate(); }));
-
-  // underwater curve + the five worst episodes
-  timePanel('Underwater', 's6', 'h-md', [
-    { type: 'area', x: t, y: arr(s.drawdown), color: C.down, base: 0, label: 'Drawdown', fmt: pctFmt },
-  ], { yFmt: pctFmt });
+  // equity vs benchmark, with the underwater curve right under it on the same x axis
+  const eq = [{ type: 'line', x: t, y: arr(s.equity), color: C.ink, label: 'Strategy', width: 1.6 }];
+  if (hasData(s.benchmark)) eq.push({ type: 'line', x: t, y: arr(s.benchmark), color: C.bench, dash: [5, 4], label: 'Benchmark', width: 1.3 });
+  const ep = timePanel('Equity', 's12', 'h-lg', eq, {}, 'portfolio value; scroll = zoom, drag = pan, double-click = reset');
+  ep.p.header.append(toggleButton('Log scale', (on) => { ep.chart.opts.yLog = on; ep.chart.invalidate(); }));
+  timePanel('Underwater', 's12', 'h-sm', [
+    { type: 'area', x: t, y: arr(s.drawdown), color: C.down, base: 0, fill: alpha(C.down, 0.1), label: 'Drawdown', fmt: pctFmt },
+  ], { yFmt: pctFmt }, 'share below the previous peak');
   if (d.drawdowns && d.drawdowns.length) {
-    const p = add(panel('Worst drawdowns', 's6', 'h-md', { hint: 'click a row to zoom' }));
+    const p = add(panel('Worst drawdowns', 's6', 'h-md', { hint: 'click a row to zoom the equity curve' }));
     const rows = d.drawdowns.map((x, i) => ({ ...x, n: i + 1 }));
     new DataTable(p.host, [
       { k: 'n', l: '#', f: (v) => v },
       { k: 'depth', l: 'Depth', f: (v) => fmtPct(v, 2), cls: () => 'neg' },
       { k: 'start', l: 'Peak', f: fmtDate }, { k: 'trough', l: 'Trough', f: fmtDate },
-      { k: 'recovery', l: 'Recovered', f: (v) => (v == null ? 'ongoing' : fmtDate(v)) },
+      { k: 'recovery', l: 'Recovered', f: (v) => (v == null ? 'ongoing' : fmtDate(v)), align: 'r' },
       { k: 'length', l: 'Length', f: (v) => `${v.toLocaleString('en-US')} bars` },
     ], rows, {
       onPick: (r) => {
@@ -1980,33 +2114,33 @@ function buildBacktest(root, d) {
   if (hasData(s.rolling_sharpe)) {
     timePanel('Rolling Sharpe', 's6', 'h-md', [
       { type: 'hline', y: 0 },
-      { type: 'line', x: t, y: arr(s.rolling_sharpe), color: C.cyan, label: 'Sharpe', fmt: (v) => v.toFixed(2) },
+      { type: 'line', x: t, y: arr(s.rolling_sharpe), color: C.c1, label: 'Sharpe', fmt: (v) => v.toFixed(2) },
     ]);
   }
   if (hasData(s.rolling_vol)) {
     timePanel('Rolling volatility', 's6', 'h-md', [
-      { type: 'line', x: t, y: arr(s.rolling_vol), color: C.violet, label: 'Vol (ann.)', fmt: pctFmt },
+      { type: 'line', x: t, y: arr(s.rolling_vol), color: C.c4, label: 'Volatility (annualised)', fmt: pctFmt },
     ], { yFmt: pctFmt });
   }
   if (hasData(s.rolling_beta)) {
     timePanel('Rolling beta to benchmark', 's6', 'h-md', [
       { type: 'hline', y: 1 },
-      { type: 'line', x: t, y: arr(s.rolling_beta), color: C.violet, label: 'Beta', fmt: (v) => v.toFixed(2) },
+      { type: 'line', x: t, y: arr(s.rolling_beta), color: C.c4, label: 'Beta', fmt: (v) => v.toFixed(2) },
     ], { yFmt: (v) => v.toFixed(2) });
   }
   if (hasData(s.rolling_corr)) {
     timePanel('Rolling correlation to benchmark', 's6', 'h-md', [
       { type: 'hline', y: 0 },
-      { type: 'line', x: t, y: arr(s.rolling_corr), color: C.cyan, label: 'Correlation', fmt: (v) => v.toFixed(2) },
+      { type: 'line', x: t, y: arr(s.rolling_corr), color: C.c1, label: 'Correlation', fmt: (v) => v.toFixed(2) },
     ], { yFmt: (v) => v.toFixed(2) });
   }
   const exp = [];
-  if (hasData(s.gross_exposure)) exp.push({ type: 'line', x: t, y: arr(s.gross_exposure), color: C.accent, label: 'Gross' });
-  if (hasData(s.net_exposure)) exp.push({ type: 'line', x: t, y: arr(s.net_exposure), color: C.cyan, label: 'Net' });
-  if (exp.length) timePanel('Exposure', 's6', 'h-md', exp, { margin: { l: 70 } });
+  if (hasData(s.gross_exposure)) exp.push({ type: 'line', x: t, y: arr(s.gross_exposure), color: C.ink, label: 'Gross' });
+  if (hasData(s.net_exposure)) exp.push({ type: 'line', x: t, y: arr(s.net_exposure), color: C.c1, label: 'Net' });
+  if (exp.length) timePanel('Exposure', 's6', 'h-md', exp, {}, 'share of equity');
   const al = d.allocation || d.weights;
   if (al && al.t.length && al.symbols.length) {
-    const series = al.symbols.map((sym, k) => ({ label: sym, color: sym === 'Other' ? C.faint : PALETTE[k % PALETTE.length], y: al.values.map((row) => num(row[k])) }));
+    const series = al.symbols.map((sym, k) => ({ label: sym, color: sym === 'Other' ? C.bench : PALETTE[k % PALETTE.length], y: al.values.map((row) => num(row[k])) }));
     timePanel('Allocation', 's6', 'h-md', [{ type: 'stack', x: al.t, series }], { yFmt: pctFmt }, d.allocation ? 'largest positions + other' : null);
   }
 
@@ -2017,11 +2151,11 @@ function buildBacktest(root, d) {
     const bars = [];
     ar.years.forEach((yr, i) => {
       const w = both ? 0.4 : 0.8;
-      if (isNum(ar.strategy[i])) bars.push({ x0: i + 0.1, x1: i + 0.1 + w, y: ar.strategy[i], color: C.accent, label: String(yr), series: 'Strategy' });
-      if (both && isNum(ar.benchmark[i])) bars.push({ x0: i + 0.5, x1: i + 0.9, y: ar.benchmark[i], color: C.cyan, label: String(yr), series: 'Benchmark' });
+      if (isNum(ar.strategy[i])) bars.push({ x0: i + 0.1, x1: i + 0.1 + w, y: ar.strategy[i], color: C.ink, label: String(yr), series: 'Strategy' });
+      if (both && isNum(ar.benchmark[i])) bars.push({ x0: i + 0.5, x1: i + 0.9, y: ar.benchmark[i], color: C.bench, label: String(yr), series: 'Benchmark' });
     });
     const p = add(panel('Annual returns', 's6', 'h-md'));
-    const bc = new BarChart(p.host, { xTicks: ar.years.map((yr, i) => [i + 0.5, String(yr)]), yFmt: (v) => fmtPct(v, 1), legend: both ? [[C.accent, 'Strategy'], [C.cyan, 'Benchmark']] : null });
+    const bc = new BarChart(p.host, { xTicks: ar.years.map((yr, i) => [i + 0.5, String(yr)]), yFmt: (v) => fmtPct(v, 1), legend: both ? [[C.ink, 'Strategy'], [C.bench, 'Benchmark']] : null });
     bc.set(bars);
   }
   if (d.monthly_returns.length) {
@@ -2037,13 +2171,13 @@ function buildBacktest(root, d) {
     bc.set(h.bars, h.curve);
   }
   if (d.qq) {
-    const p = add(panel('QQ plot vs normal', 's6', 'h-md', { hint: 'standardised returns \u00b7 dashed = normal' }));
+    const p = add(panel('QQ plot vs normal', 's6', 'h-md', { hint: 'standardised returns; dashed = normal' }));
     const q = d.qq;
     const sc = new ScatterChart(p.host, {
       diag: true, xLabel: 'Normal quantile', yFmt: (v) => v.toFixed(1), xFmt: (v) => v.toFixed(1),
       tip: (i) => ({ h: 'Quantile', rows: [{ l: 'Normal', v: q.theoretical[i].toFixed(2) }, { l: 'Sample', v: q.sample[i].toFixed(2) }] }),
     });
-    sc.set({ x: q.theoretical, y: q.sample, color: q.sample.map(() => C.accent) });
+    sc.set({ x: q.theoretical, y: q.sample, color: q.sample.map(() => C.c1) });
   }
 
   // candles + fills
@@ -2055,8 +2189,8 @@ function buildBacktest(root, d) {
     for (const f of d.fills) counts[f.symbol] = (counts[f.symbol] || 0) + 1;
     const first = symbols.slice().sort((a, b) => (counts[b] || 0) - (counts[a] || 0))[0];
     const select = el('select', { 'aria-label': 'symbol' }, ...symbols.map((sym) => el('option', { value: sym, text: sym })));
-    const p = add(panel('Price & fills', 's12', 'h-xl', { actions: [select], hint: '\u25b2 buy \u25bc sell' }));
-    const chart = new TimeChart(p.host, { sync: priceSync, freeY: true, margin: { l: 70 }, yFmt: (v) => fmtNum(v, 2) });
+    const p = add(panel('Price and fills', 's12', 'h-xl', { actions: [select], hint: '\u25b2 buy \u25bc sell' }));
+    const chart = new TimeChart(p.host, { sync: priceSync, freeY: true, yFmt: (v) => fmtNum(v, 2) });
     const show = (sym) => {
       const px = d.prices[sym];
       const fills = d.fills.filter((f) => f.symbol === sym);
@@ -2086,35 +2220,35 @@ function buildBacktest(root, d) {
     const bc = new BarChart(p.host, { xLabels: c.symbols, yFmt: fmtMoney, valueLabel: 'P&L' });
     bc.set(c.pnl.map((y, i) => ({ x0: i + 0.1, x1: i + 0.9, y, label: c.symbols[i] })));
   }
-  const tr = d.trades;
-  if (tr && tr.symbol.length) {
-    const wins = tr.pnl.filter((v) => v > 0).length;
-    const p = add(panel('Trade analysis', 's6', 'h-md', { hint: `${tr.symbol.length.toLocaleString('en-US')} round trips \u00b7 ${wins} wins \u00b7 ${tr.symbol.length - wins} losses` }));
+  const tr2 = d.trades;
+  if (tr2 && tr2.symbol.length) {
+    const wins = tr2.pnl.filter((v) => v > 0).length;
+    const p = add(panel('Trade analysis', 's6', 'h-md', { hint: `${tr2.symbol.length.toLocaleString('en-US')} round trips, ${wins} wins, ${tr2.symbol.length - wins} losses` }));
     const sc = new ScatterChart(p.host, {
       xLabel: 'Holding period (days)', yFmt: (v) => fmtPct(v, 1), xFmt: (v) => fmtDays(v),
-      tip: (i) => ({ h: `${tr.symbol[i]} \u00b7 ${tr.direction[i]}`, rows: [
-        { l: 'Entry', v: fmtDate(tr.entry[i]) }, { l: 'Exit', v: fmtDate(tr.exit[i]) },
-        { l: 'Held', v: fmtDays(tr.holding[i]) }, { l: 'Return', v: fmtPct(tr.ret[i], 2) }, { l: 'P&L', v: fmtMoney(tr.pnl[i]) }] }),
+      tip: (i) => ({ h: `${tr2.symbol[i]} \u00b7 ${tr2.direction[i]}`, rows: [
+        { l: 'Entry', v: fmtDate(tr2.entry[i]) }, { l: 'Exit', v: fmtDate(tr2.exit[i]) },
+        { l: 'Held', v: fmtDays(tr2.holding[i]) }, { l: 'Return', v: fmtPct(tr2.ret[i], 2) }, { l: 'P&L', v: fmtMoney(tr2.pnl[i]) }] }),
     });
-    sc.set({ x: tr.holding, y: tr.ret, color: tr.pnl.map((v) => (v >= 0 ? C.up : C.down)) });
+    sc.set({ x: tr2.holding, y: tr2.ret, color: tr2.pnl.map((v) => (v >= 0 ? C.up : C.down)) });
     const hp = add(panel('Holding period', 's6', 'h-md', { hint: 'distribution of round-trip durations' }));
-    const bins = clamp(Math.ceil(Math.sqrt(tr.holding.length)), 6, 30);
+    const bins = clamp(Math.ceil(Math.sqrt(tr2.holding.length)), 6, 30);
     const bc = new BarChart(hp.host, { xFmt: fmtDays, valueLabel: 'Trades', yFmt: (v) => fmtNum(v, 0) });
-    bc.set(binBars(tr.holding, bins, () => C.cyan, (a, b) => `${fmtDays(a)} \u2026 ${fmtDays(b)}`));
+    bc.set(binBars(tr2.holding, bins, () => C.c1, (a, b) => `${fmtDays(a)} \u2026 ${fmtDays(b)}`));
   }
   if (s.turnover && s.turnover.some((v) => v > 0)) {
     timePanel('Turnover', 's6', 'h-md', [
-      { type: 'bars', x: t, y: arr(s.turnover), pos: C.cyan, neg: C.cyan, label: 'Traded / equity', fmt: pctFmt },
+      { type: 'bars', x: t, y: arr(s.turnover), pos: C.c1, neg: C.c1, label: 'Traded / equity', fmt: pctFmt },
     ], { yFmt: pctFmt, yMin: 0 }, 'one-way traded notional per bar');
   }
   if (s.cum_fees && s.cum_fees.some((v) => v > 0)) {
     timePanel('Cumulative fees', 's6', 'h-md', [
-      { type: 'area', x: t, y: arr(s.cum_fees), color: C.violet, base: 0, label: 'Fees', fmt: fmtMoney },
-    ], { yFmt: fmtMoney, margin: { l: 70 } }, 'commissions and taxes; slippage is in the fill prices');
+      { type: 'line', x: t, y: arr(s.cum_fees), color: C.c2, label: 'Fees', fmt: fmtMoney },
+    ], { yFmt: fmtMoney, yMin: 0 }, 'commissions and taxes; slippage is in the fill prices');
   }
   if (d.correlation.symbols.length > 1) {
     const p = add(panel('Return correlation', 's6', 'h-md'));
-    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => v.toFixed(2), pos: hex(C.accent), neg: hex('#3b82f6'), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
+    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => v.toFixed(2), pos: hex(C.c1), neg: hex(C.c2), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
     hm.set(d.correlation.symbols, d.correlation.symbols, d.correlation.matrix.map((r) => r.map(num)));
   }
 
@@ -2122,10 +2256,10 @@ function buildBacktest(root, d) {
   if (d.factor) {
     const f = d.factor, fs = new Sync();
     const ic = f.ic.value.map(num);
-    grid.append(seriesPanel(`${f.name} \u2014 information coefficient`, 's6', 'h-md', [{ type: 'bars', x: f.ic.t, y: ic, label: 'IC', fmt: (v) => v.toFixed(3) }], { sync: fs }).p.root);
+    grid.append(seriesPanel(`${f.name}: information coefficient`, 's6', 'h-md', [{ type: 'bars', x: f.ic.t, y: ic, label: 'IC', fmt: (v) => v.toFixed(3) }], { sync: fs }).p.root);
     let acc = 0;
     const cum = ic.map((v) => (acc += Number.isFinite(v) ? v : 0));
-    grid.append(seriesPanel('Cumulative IC', 's6', 'h-md', [{ type: 'area', x: f.ic.t, y: cum, color: C.cyan, label: 'Cum. IC', fmt: (v) => v.toFixed(3) }], { sync: fs }).p.root);
+    grid.append(seriesPanel('Cumulative IC', 's6', 'h-md', [{ type: 'line', x: f.ic.t, y: cum, color: C.c1, label: 'Cumulative IC', fmt: (v) => v.toFixed(3) }], { sync: fs }).p.root);
     const p = add(panel('Quantile mean returns', 's6', 'h-md'));
     const bc = new BarChart(p.host, { xLabels: f.quantiles.labels, yFmt: (v) => fmtPct(v, 2), valueLabel: 'Mean return' });
     bc.set(f.quantiles.mean_return.map((y, i) => ({ x0: i + 0.1, x1: i + 0.9, y: num(y), label: f.quantiles.labels[i] })));
@@ -2137,21 +2271,30 @@ function buildBacktest(root, d) {
   }
   if (d.sweep) {
     const w = d.sweep;
-    const p = add(panel(`Sweep \u2014 ${w.metric}`, 's6', 'h-md', { hint: `${w.y_param} (rows) \u00d7 ${w.x_param} (cols)` }));
+    const p = add(panel(`Sweep: ${w.metric}`, 's6', 'h-md', { hint: `${w.y_param} (rows) \u00d7 ${w.x_param} (cols)` }));
     const hm = new MatrixChart(p.host, { mode: 'seq', fmt: (v) => fmtNum(v, 3), valueLabel: w.metric, margin: { l: 70, t: 24 } });
     const g = SweepSurface.prepare(w);
     hm.set(g.ys, g.xs, g.matrix, { highlight: g.best });
     if (g.nRows > 1 && g.nCols > 1) {
-      const rotate = toggleButton('ROTATE', (on) => surface.setAuto(on));
-      const reset = el('button', { text: 'RESET', onclick: () => surface.resetView() });
-      const p3 = add(panel(`Sweep 3D \u2014 ${w.metric}`, 's6', 'h-md', { hint: 'drag = orbit \u00b7 wheel = zoom', actions: [rotate, reset] }));
-      const surface = new SweepSurface(p3.host);
-      surface.setGrid(g);
+      // the 3-D surface is an optional view: built only when asked for
+      let surface = null;
+      const show = el('button', { text: 'Show 3-D view' });
+      const p3 = add(panel(`Sweep in 3-D: ${w.metric}`, 's6', '', { hint: 'optional; the heatmap shows the same data', actions: [show] }));
+      p3.host.append(el('p', { class: 'vq-note vq-pad', text: 'The surface is drawn only when you ask for it.' }));
+      show.addEventListener('click', () => {
+        const rotate = toggleButton('Rotate', (on) => surface.setAuto(on));
+        const reset = el('button', { text: 'Reset view', onclick: () => surface.resetView() });
+        show.replaceWith(rotate, reset);
+        p3.host.replaceChildren();
+        p3.body.className = 'body h-md';
+        surface = new SweepSurface(p3.host);
+        surface.setGrid(g);
+      });
     }
   }
 
   // fills table
-  const tp = add(panel('Fills', 's12', 'h-lg', { hint: `${d.fills.length.toLocaleString('en-US')} fills \u00b7 click header to sort \u00b7 click row to locate` }));
+  const tp = add(panel('Fills', 's12', 'h-lg', { hint: `${d.fills.length.toLocaleString('en-US')} fills, click a header to sort, click a row to locate` }));
   fillsTable(tp.host, d.fills, (f) => { if (pickFill) pickFill(f); });
 }
 
@@ -2183,8 +2326,8 @@ class BookView {
     this.kpis = el('div');
     this.root.append(this.kpis);
     // scrubber
-    this.playBtn = el('button', { class: 'play', text: 'PLAY', onclick: () => this.togglePlay() });
-    this.speedSel = el('select', { 'aria-label': 'speed' }, ...SPEEDS.map((v) => el('option', { value: v, text: v + 'x' })));
+    this.playBtn = el('button', { class: 'play', text: 'Play', onclick: () => this.togglePlay() });
+    this.speedSel = el('select', { 'aria-label': 'Replay speed' }, ...SPEEDS.map((v) => el('option', { value: v, text: v + '\u00d7' })));
     this.speedSel.value = '1';
     this.speedSel.addEventListener('change', () => { this.speed = Number(this.speedSel.value); });
     this.slider = el('input', { type: 'range', min: 0, max: 0, value: 0, step: 1, 'aria-label': 'time' });
@@ -2192,11 +2335,11 @@ class BookView {
     this.clock = el('div', { class: 'clock' });
     const bar = el('div', { class: 'vq-scrub' });
     if (this.live) {
-      this.followBtn = el('button', { text: 'FOLLOW', onclick: () => { this.follow = !this.follow; this.syncFollowBtn(); this.refresh(); } });
-      this.pauseBtn = el('button', { text: 'PAUSE', onclick: () => { this.paused = !this.paused; this.pauseBtn.classList.toggle('on', this.paused); this.refresh(); } });
+      this.followBtn = el('button', { text: 'Follow', onclick: () => { this.follow = !this.follow; this.syncFollowBtn(); this.refresh(); } });
+      this.pauseBtn = el('button', { text: 'Pause', onclick: () => { this.paused = !this.paused; this.pauseBtn.classList.toggle('on', this.paused); this.refresh(); } });
       bar.append(this.followBtn, this.pauseBtn);
     } else bar.append(this.playBtn, this.speedSel);
-    this.readout = el('div', { class: 'vq-sub' });
+    this.readout = el('div', { class: 'vq-readout' });
     bar.append(this.slider, this.readout, this.clock);
     this.root.append(bar);
 
@@ -2204,23 +2347,33 @@ class BookView {
     this.root.append(grid);
     const sp = (title, span, height, extra) => { const p = panel(title, span, height, extra); grid.append(p.root); return p; };
 
-    const autoBtn = toggleButton('ROTATE', (on) => this.surface.setAuto(on));
-    const resetBtn = el('button', { text: 'RESET', onclick: () => this.surface.resetView() });
-    const p3 = sp('Order book 3D', 's6', 'h-xl', { hint: 'drag = orbit \u00b7 wheel = zoom', actions: [autoBtn, resetBtn] });
-    this.surface = new Surface3D(p3.host);
-    this.ladder = new Ladder(sp('Price ladder', 's3', 'h-xl').host);
-    this.depth = new DepthChart(sp('Cumulative depth', 's3', 'h-xl').host);
-
     const tick = m.tick, dec = decimalsOf(tick);
     const priceFmt = (v) => v.toFixed(dec);
     this.heat = new TimeChart(sp('Liquidity heatmap', 's12', 'h-xl', { hint: 'scroll = zoom \u00b7 shift+scroll = price zoom \u00b7 drag = pan \u00b7 click = scrub \u00b7 dblclick = reset' }).host,
-      { sync: this.sync, freeY: true, yPad: 0.3, minSpan: tick * 40, yFmt: priceFmt, margin: { l: 70 } });
+      { sync: this.sync, freeY: true, yPad: 0.3, minSpan: tick * 40, yFmt: priceFmt });
+    this.ladder = new Ladder(sp('Price ladder', 's4', 'h-lg').host);
+    this.depth = new DepthChart(sp('Cumulative depth', 's8', 'h-lg').host);
     this.spread = new TimeChart(sp('Spread (ticks)', 's4', 'h-sm').host, { sync: this.sync, yFmt: (v) => v.toFixed(1), yMin: 0 });
     this.imb = new TimeChart(sp('Top-of-book imbalance', 's4', 'h-sm').host, { sync: this.sync, yFmt: (v) => v.toFixed(2) });
     this.ofi = new TimeChart(sp('Order-flow imbalance', 's4', 'h-sm').host, { sync: this.sync, yFmt: (v) => fmtNum(v) });
+    this.surface = null;
+    this.showBtn = el('button', { text: 'Show 3-D view', onclick: () => this.open3D() });
+    this.p3 = sp('Order book in 3-D', 's12', '', { hint: 'optional; the heatmap above shows the same data', actions: [this.showBtn] });
+    this.p3.host.append(el('p', { class: 'vq-note vq-pad', text: 'The surface is drawn only when you ask for it.' }));
     this.agentCharts = null;
     this.agentGrid = grid;
     this.agentBuilt = false;
+  }
+  open3D() {
+    if (this.surface) return;
+    const autoBtn = toggleButton('Rotate', (on) => this.surface.setAuto(on));
+    const resetBtn = el('button', { text: 'Reset view', onclick: () => this.surface.resetView() });
+    this.showBtn.replaceWith(autoBtn, resetBtn);
+    this.p3.host.replaceChildren();
+    this.p3.body.className = 'body h-xl';
+    this.surface = new Surface3D(this.p3.host);
+    this.surface.setGrid(buildGrid(this.frames, this.model.tick, 120, 400));
+    if (this.frames.length) this.surface.setCursor(this.frames[this.idx].t);
   }
   buildAgent() {
     const a = this.model.agent;
@@ -2247,23 +2400,23 @@ class BookView {
       let outside = 0;
       for (const r of st.returns) { const k = Math.floor((r - lo) / w); if (k >= 0 && k < nb) counts[k]++; else outside++; }
       const dist = sp('Return distribution vs normal', 's6', 'h-md', {
-        hint: `${st.n_returns.toLocaleString('en-US')} mid-price returns over ${st.horizon_s}s \u00b7 excess kurtosis ${isNum(st.kurtosis) ? (st.kurtosis - 3).toFixed(1) : '\u2014'} \u00b7 bp${outside ? ` \u00b7 ${outside} beyond \u00b16\u03c3 not shown` : ''}`,
+        hint: `${st.n_returns.toLocaleString('en-US')} mid-price returns over ${st.horizon_s}s \u00b7 excess kurtosis ${isNum(st.kurtosis) ? (st.kurtosis - 3).toFixed(1) : NA} \u00b7 bp${outside ? ` \u00b7 ${outside} beyond \u00b16\u03c3 not shown` : ''}`,
       });
       const curve = Array.from({ length: 121 }, (_, i) => { const x = lo + (12 * sd * i) / 120; return [x, ((n * w) / (sd * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((x - mean) / sd) ** 2)]; });
-      new BarChart(dist.host, { xFmt: bp, yFmt: (v) => fmtNum(v, 0), valueLabel: 'Returns', legend: [[C.cyan, 'returns'], [C.accent, 'normal with the same mean and sd']] })
-        .set(counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: C.cyan, label: `${bp(lo + i * w)} \u2026 ${bp(lo + (i + 1) * w)} bp` })), curve);
+      new BarChart(dist.host, { xFmt: bp, yFmt: (v) => fmtNum(v, 0), valueLabel: 'Returns', legend: [[C.c1, 'returns'], [C.ink, 'normal with the same mean and sd']] })
+        .set(counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: C.c1, label: `${bp(lo + i * w)} \u2026 ${bp(lo + (i + 1) * w)} bp` })), curve);
       const lags = st.acf_returns.length, band = st.white_noise_band;
       const acf = sp('Autocorrelation: returns vs absolute returns', 's6', 'h-md', {
         hint: `lags 1\u2013${lags} \u00b7 dashed = 95% white-noise band \u00b1${band.toFixed(3)}${st.volatility_clustering ? ' \u00b7 volatility clusters' : ''}`,
       });
       const acfBars = [];
       for (let k = 0; k < lags; k++) {
-        acfBars.push({ x0: k + 0.08, x1: k + 0.48, y: st.acf_returns[k], color: C.cyan, label: `lag ${k + 1}`, series: 'Returns' });
-        acfBars.push({ x0: k + 0.52, x1: k + 0.92, y: st.acf_abs[k], color: C.accent, label: `lag ${k + 1}`, series: 'Absolute returns' });
+        acfBars.push({ x0: k + 0.08, x1: k + 0.48, y: st.acf_returns[k], color: C.c1, label: `lag ${k + 1}`, series: 'Returns' });
+        acfBars.push({ x0: k + 0.52, x1: k + 0.92, y: st.acf_abs[k], color: C.c2, label: `lag ${k + 1}`, series: 'Absolute returns' });
       }
       new BarChart(acf.host, {
         xTicks: Array.from({ length: lags }, (_, k) => [k + 0.5, String(k + 1)]), yFmt: (v) => v.toFixed(2), valueLabel: 'ACF',
-        hlines: [{ y: band, color: C.faint }, { y: -band, color: C.faint }], legend: [[C.cyan, 'returns'], [C.accent, 'absolute returns']],
+        hlines: [{ y: band, color: C.bench }, { y: -band, color: C.bench }], legend: [[C.c1, 'returns'], [C.c2, 'absolute returns']],
       }).set(acfBars);
     }
     const vp = d.volume_profile;
@@ -2286,7 +2439,7 @@ class BookView {
       new BarChart(p.host, {
         xTicks: sh.ticks.map((k, i) => [i + 0.5, i === last && k === 20 ? `${k}+` : String(k)]), yFmt: (v) => fmtNum(v, 0), valueLabel: 'Snapshots',
       }).set(sh.count.map((y, i) => ({
-        x0: i + 0.1, x1: i + 0.9, y, color: C.accent,
+        x0: i + 0.1, x1: i + 0.9, y, color: C.c1,
         label: `${sh.ticks[i]}${i === last && sh.ticks[i] === 20 ? '+' : ''} tick spread \u00b7 ${((y / total) * 100).toFixed(1)}%`,
       })));
     }
@@ -2295,9 +2448,9 @@ class BookView {
       const p = sp('Maker P&L decomposition', 's6', 'h-md', { hint: 'spread capture vs inventory / mark-to-market' });
       new TimeChart(p.host, { sync: this.sync, yFmt: (v) => fmtNum(v) }).setLayers([
         { type: 'hline', y: 0 },
-        { type: 'line', x: a.t, y: arr(a.pnl), color: C.white, label: 'Total', width: 1.6 },
-        { type: 'line', x: a.t, y: arr(a.spread_pnl), color: C.up, label: 'Spread capture' },
-        { type: 'line', x: a.t, y: arr(a.inventory_pnl), color: C.violet, label: 'Inventory / MTM' },
+        { type: 'line', x: a.t, y: arr(a.pnl), color: C.ink, label: 'Total', width: 1.6 },
+        { type: 'line', x: a.t, y: arr(a.spread_pnl), color: C.c3, label: 'Spread capture' },
+        { type: 'line', x: a.t, y: arr(a.inventory_pnl), color: C.c4, label: 'Inventory / MTM' },
       ]);
     }
     if (d.trades.length) {
@@ -2305,7 +2458,7 @@ class BookView {
       const p = sp('Trade tape', 's6', 'h-md', { hint: `last ${rows.length} of ${d.trades.length.toLocaleString('en-US')} \u00b7 click a row to scrub` });
       new DataTable(p.host, [
         { k: 't', l: 'Time (UTC)', f: (v) => fmtClock(v, true) },
-        { k: 'side', l: 'Aggressor', f: (v) => v.toUpperCase(), cls: (r) => r.side },
+        { k: 'side', l: 'Aggressor', f: cap, cls: (r) => r.side },
         { k: 'price', l: 'Price', f: priceFmt }, { k: 'qty', l: 'Quantity', f: (v) => fmtNum(v) },
       ], rows, { onPick: (r) => this.pick(r.t) });
     }
@@ -2321,10 +2474,10 @@ class BookView {
     this.clock.textContent = fmtDateTime(f.t, true);
     this.ladder.set(f, this.model.tick);
     this.depth.set(f, this.model.tick);
-    this.surface.setCursor(f.t);
+    if (this.surface) this.surface.setCursor(f.t);
     const dec = decimalsOf(this.model.tick);
-    const fx = (v) => (isNum(v) ? v.toFixed(dec) : '\u2014');
-    this.readout.textContent = `mid ${fx(f.mid)}  spr ${isNum(f.spread) ? (f.spread / this.model.tick).toFixed(1) : '\u2014'}t  imb ${isNum(f.imbalance) ? f.imbalance.toFixed(2) : '\u2014'}`;
+    const fx = (v) => (isNum(v) ? v.toFixed(dec) : NA);
+    this.readout.textContent = minus(`mid ${fx(f.mid)}  spread ${isNum(f.spread) ? (f.spread / this.model.tick).toFixed(1) : NA} ticks  imbalance ${isNum(f.imbalance) ? f.imbalance.toFixed(2) : NA}`);
     this.sync.set({ scrub: f.t });
   }
   pick(t) {
@@ -2336,7 +2489,7 @@ class BookView {
   syncFollowBtn() { if (this.followBtn) this.followBtn.classList.toggle('on', this.follow); }
   togglePlay() {
     this.playing = !this.playing;
-    this.playBtn.textContent = this.playing ? 'PAUSE' : 'PLAY';
+    this.playBtn.textContent = this.playing ? 'Pause' : 'Play';
     this.playBtn.classList.toggle('on', this.playing);
     if (this.playing) {
       if (this.idx >= this.frames.length - 1) this.setIdx(0);
@@ -2370,35 +2523,34 @@ class BookView {
     if (!frames.length) return;
     const cols = deriveColumns(frames, tick);
     const heatGrid = buildGrid(frames, tick, 360, 1500);
-    const surfGrid = buildGrid(frames, tick, 120, 400);
-    this.surface.setGrid(surfGrid);
+    if (this.surface) this.surface.setGrid(buildGrid(frames, tick, 120, 400));
     const tr = m.trades;
     const layers = [
       { type: 'heat', x: heatGrid ? Array.from(heatGrid.t) : [], grid: heatGrid, noTip: true },
-      { type: 'line', x: cols.t, y: cols.mid, color: C.white, width: 1.2, label: 'Mid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
-      { type: 'line', x: cols.t, y: cols.micro, color: C.violet, width: 1, label: 'Microprice', fmt: (v) => v.toFixed(decimalsOf(tick) + 1) },
+      { type: 'line', x: cols.t, y: cols.mid, color: C.ink, width: 1.2, label: 'Mid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
+      { type: 'line', x: cols.t, y: cols.micro, color: C.c4, width: 1, label: 'Microprice', fmt: (v) => v.toFixed(decimalsOf(tick) + 1) },
       { type: 'bubbles', x: tr.map((x) => x.t), y: tr.map((x) => x.price), q: tr.map((x) => x.qty), side: tr.map((x) => x.side) },
     ];
     const a = m.agent;
     if (a) {
-      layers.push({ type: 'step', x: a.t, y: arr(a.bid), color: C.cyan, width: 1, label: 'Agent bid' });
-      layers.push({ type: 'step', x: a.t, y: arr(a.ask), color: C.accent, width: 1, label: 'Agent ask' });
+      layers.push({ type: 'step', x: a.t, y: arr(a.bid), color: C.c1, width: 1.2, label: 'Agent bid' });
+      layers.push({ type: 'step', x: a.t, y: arr(a.ask), color: C.c2, width: 1.2, label: 'Agent ask' });
     }
     this.heat.setLayers(layers);
-    this.spread.setLayers([{ type: 'step', x: cols.t, y: cols.spread, color: C.accent, label: 'Spread' }]);
-    this.imb.setLayers([{ type: 'hline', y: 0 }, { type: 'line', x: cols.t, y: cols.imb, color: C.cyan, label: 'Imbalance' }]);
+    this.spread.setLayers([{ type: 'step', x: cols.t, y: cols.spread, color: C.ink, label: 'Spread' }]);
+    this.imb.setLayers([{ type: 'hline', y: 0 }, { type: 'line', x: cols.t, y: cols.imb, color: C.c1, label: 'Imbalance' }]);
     this.ofi.setLayers([{ type: 'bars', x: cols.t, y: cols.ofi, label: 'OFI', pos: C.up, neg: C.down }]);
     if (a) {
       if (!this.agentBuilt) this.buildAgent();
       const fills = a.fills || [];
       this.quotes.setLayers([
-        { type: 'line', x: cols.t, y: cols.mid, color: C.white, width: 1.2, label: 'Mid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
-        { type: 'step', x: a.t, y: arr(a.bid), color: C.cyan, label: 'Agent bid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
-        { type: 'step', x: a.t, y: arr(a.ask), color: C.accent, label: 'Agent ask', fmt: (v) => v.toFixed(decimalsOf(tick)) },
+        { type: 'line', x: cols.t, y: cols.mid, color: C.ink, width: 1.2, label: 'Mid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
+        { type: 'step', x: a.t, y: arr(a.bid), color: C.c1, label: 'Agent bid', fmt: (v) => v.toFixed(decimalsOf(tick)) },
+        { type: 'step', x: a.t, y: arr(a.ask), color: C.c2, label: 'Agent ask', fmt: (v) => v.toFixed(decimalsOf(tick)) },
         { type: 'markers', x: fills.map((f) => f.t), y: fills.map((f) => f.price), side: fills.map((f) => f.side) },
       ]);
-      this.inv.setLayers([{ type: 'hline', y: 0 }, { type: 'step', x: a.t, y: arr(a.inventory), color: C.violet, label: 'Inventory' }]);
-      this.pnl.setLayers([{ type: 'hline', y: 0 }, { type: 'line', x: a.t, y: arr(a.pnl), color: C.up, label: 'PnL' }]);
+      this.inv.setLayers([{ type: 'hline', y: 0 }, { type: 'step', x: a.t, y: arr(a.inventory), color: C.c4, label: 'Inventory' }]);
+      this.pnl.setLayers([{ type: 'hline', y: 0 }, { type: 'line', x: a.t, y: arr(a.pnl), color: C.ink, label: 'PnL' }]);
     }
     if (this.live && this.follow) this.setIdx(frames.length - 1);
     else this.setIdx(Math.min(this.idx, frames.length - 1));
@@ -2409,8 +2561,17 @@ const TAPE_ROWS = 200;
 
 
 function buildOrderbook(root, d) {
-  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
-  if (d.metrics.length) root.append(renderKpis(d.metrics));
+  const pnl = mv(d, 'agent_pnl');
+  root.append(...[header(d, { statement: [b(fmtNum(mv(d, 'trades'), 0)), ' trades moved ', b(fmtNum(mv(d, 'volume'), 0)), ' units at a mean spread of ', b(fmtNum(mv(d, 'mean_spread_bps'), 2)), ' bps',
+    ...(isNum(pnl) ? ['; the market maker made ', b((pnl > 0 ? '+' : '') + fmtNum(pnl, 2)), ' over ', b(fmtNum(mv(d, 'agent_fills'), 0)), ' fills'] : []), '.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(kpiFromMetrics(d.metrics, [
+    { key: 'trades', ctx: (m, by) => `${fmtMetric(by.volume && by.volume.value, 'num')} units traded`, also: ['volume'] },
+    { key: 'mean_spread_bps', ctx: (m, by) => `${fmtMetric(by.mean_spread && by.mean_spread.value, 'num')} price units`, also: ['mean_spread'] },
+    isNum(pnl)
+      ? { key: 'agent_pnl', signed: true, ctx: (m, by) => `${fmtMetric(by.agent_fills && by.agent_fills.value, 'int')} fills, inventory ${fmtMetric(by.agent_inventory && by.agent_inventory.value, 'num')}`, also: ['agent_fills', 'agent_inventory'] }
+      : { key: 'trade_sign_autocorrelation_lag1', ctx: () => 'lag-1 autocorrelation' },
+    { key: 'realized_volatility', ctx: () => 'over the session' },
+  ]));
   const model = new BookModel(d.instrument);
   for (const f of d.frames) model.frames.push(f);
   model.trades = d.trades.slice();
@@ -2424,22 +2585,14 @@ function buildOrderbook(root, d) {
 // ======================================================================================
 // dataset-quality dashboard
 // ======================================================================================
-const SEVERITY_COLOR = { error: C.down, warning: C.accent, info: C.cyan };
-
 function datasetKpis(d) {
-  const tone = (m) => {
-    if (!isNum(m.value)) return 'na';
-    if (m.key === 'score') return m.value >= 90 ? 'pos' : m.value < 60 ? 'neg' : 'warn';
-    if (m.key === 'errors') return m.value > 0 ? 'neg' : 'pos';
-    if (m.key === 'warnings') return m.value > 0 ? 'warn' : 'pos';
-    return '';
-  };
-  const box = el('div', { class: 'vq-kpis' }, ...d.metrics.map((m) => kpiTile(m.label, fmtMetric(m.value, m.format), tone(m)).root));
   const s = d.summary;
-  box.append(kpiTile('Frequency', s.frequency || '\u2014').root,
-    kpiTile('Start', isNum(s.start) ? fmtDate(s.start) : '\u2014').root,
-    kpiTile('End', isNum(s.end) ? fmtDate(s.end) : '\u2014').root);
-  return box;
+  return kpiFromMetrics(d.metrics, [
+    { key: 'score', ctx: () => 'out of 100' },
+    { key: 'coverage', ctx: () => 'bars present of those expected' },
+    { key: 'rows', ctx: (m, by) => `${fmtMetric(by.symbols && by.symbols.value, 'int')} symbols`, also: ['symbols'] },
+    { key: 'errors', tone: (m) => (m.value > 0 ? 'neg' : 'pos'), ctx: (m, by) => `${fmtMetric(by.warnings && by.warnings.value, 'int')} warnings, ${fmtMetric(by.info && by.info.value, 'int')} info`, also: ['warnings', 'info'] },
+  ], [['Frequency', s.frequency || NA], ['Start', isNum(s.start) ? fmtDate(s.start) : NA], ['End', isNum(s.end) ? fmtDate(s.end) : NA]]);
 }
 
 function buildDataset(root, d) {
@@ -2466,7 +2619,7 @@ function buildDataset(root, d) {
   const kp = add(panel('Issues by kind', 's6', 'h-md', { hint: `${d.issues.total.toLocaleString('en-US')} total` }));
   if (kinds.length) {
     const bc = new BarChart(kp.host, { xLabels: kinds.map(([k]) => k.replace(/_/g, ' ')), yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Issues' });
-    bc.set(kinds.map(([k, n], i) => ({ x0: i + 0.1, x1: i + 0.9, y: n, color: C.accent, label: k.replace(/_/g, ' ') })));
+    bc.set(kinds.map(([k, n], i) => ({ x0: i + 0.1, x1: i + 0.9, y: n, color: C.c1, label: k.replace(/_/g, ' ') })));
   } else {
     kp.host.replaceWith(el('div', { class: 'vq-empty', text: 'No issues found.' }));
   }
@@ -2477,16 +2630,16 @@ function buildDataset(root, d) {
     const counts = {};
     for (const r of rows) counts[r.symbol] = (counts[r.symbol] || 0) + 1;
     const select = el('select', { 'aria-label': 'symbol' }, ...symbols.map((sym) => el('option', { value: sym, text: sym })));
-    const p = add(panel('Price, volume & issues', 's12', 'h-xl', { actions: [select], hint: '\u25c6 error \u25c6 warning \u25c6 info' }));
+    const p = add(panel('Price, volume and issues', 's12', 'h-xl', { actions: [legendRow([[C.down, 'error'], [C.warn, 'warning'], [C.c1, 'info']]), select], hint: 'diamonds mark issues' }));
     const chart = new TimeChart(p.host, { sync: new Sync(), margin: { l: 70 }, yFmt: (v) => fmtNum(v, 2) });
     const show = (sym) => {
       const px = d.prices[sym];
       const hits = rows.filter((r) => r.symbol === sym && isNum(r.t));
       chart.sync.set({ view: null });
       chart.setLayers([
-        { type: 'line', x: px.t, y: px.c, color: C.accent, label: 'Close', fmt: (v) => fmtNum(v, 2) },
+        { type: 'line', x: px.t, y: px.c, color: C.ink, label: 'Close', fmt: (v) => fmtNum(v, 2) },
         { type: 'volbars', x: px.t, v: px.v, dir: px.c.map((c, i) => (i ? c - px.c[i - 1] : 0)) },
-        { type: 'issues', noscale: true, noTip: true, x: hits.map((r) => r.t), y: hits.map((r) => px.c[nearest(px.t, r.t)]), color: hits.map((r) => SEVERITY_COLOR[r.severity] || C.faint) },
+        { type: 'issues', noscale: true, noTip: true, x: hits.map((r) => r.t), y: hits.map((r) => px.c[nearest(px.t, r.t)]), color: hits.map((r) => SEVERITY_COLOR[r.severity] || C.bench) },
       ]);
     };
     select.value = symbols.slice().sort((a, b) => (counts[b] || 0) - (counts[a] || 0))[0];
@@ -2505,7 +2658,7 @@ function buildDataset(root, d) {
   const hint = el('span', { class: 'hint' });
   ip.header.insertBefore(hint, kindSel);
   const table = new DataTable(ip.host, [
-    { k: 't', l: 'Time (UTC)', f: (v) => (isNum(v) ? fmtDateTime(v) : '\u2014') },
+    { k: 't', l: 'Time (UTC)', f: (v) => (isNum(v) ? fmtDateTime(v) : NA) },
     { k: 'symbol', l: 'Symbol', f: (v) => v },
     { k: 'kind', l: 'Kind', f: (v) => v.replace(/_/g, ' ') },
     { k: 'severity', l: 'Severity', f: (v) => v, cls: (r) => 'sev-' + r.severity },
@@ -2527,11 +2680,11 @@ function buildDataset(root, d) {
     for (const k of Object.keys(st)) if (k !== 'symbol') r[k] = st[k][i];
     return r;
   });
-  const count = (v) => (isNum(v) ? v.toLocaleString('en-US') : '\u2014');
+  const count = (v) => (isNum(v) ? v.toLocaleString('en-US') : NA);
   const sp = add(panel('Per-symbol quality', 's12', srows.length <= 6 ? 'h-sm' : 'h-md', { hint: 'click a row to chart the symbol' }));
   new DataTable(sp.host, [
     { k: 'symbol', l: 'Symbol', f: (v) => v }, { k: 'rows', l: 'Rows', f: count },
-    { k: 'first', l: 'First', f: (v) => (isNum(v) ? fmtDate(v) : '\u2014') }, { k: 'last', l: 'Last', f: (v) => (isNum(v) ? fmtDate(v) : '\u2014') },
+    { k: 'first', l: 'First', f: (v) => (isNum(v) ? fmtDate(v) : NA) }, { k: 'last', l: 'Last', f: (v) => (isNum(v) ? fmtDate(v) : NA) },
     { k: 'missing', l: 'Missing', f: count }, { k: 'duplicates', l: 'Duplicates', f: count }, { k: 'invalid_ohlc', l: 'Bad OHLC', f: count },
     { k: 'zero_volume', l: 'Zero vol', f: count }, { k: 'outliers', l: 'Outliers', f: count }, { k: 'stale', l: 'Stale', f: count },
     { k: 'coverage', l: 'Coverage', f: (v) => fmtPct(v, 1) },
@@ -2544,7 +2697,7 @@ function buildDataset(root, d) {
   }
   if (d.correlation.symbols.length > 1) {
     const p = add(panel('Return correlation', 's6', 'h-md', { hint: 'pairwise on common timestamps' }));
-    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => v.toFixed(2), pos: hex(C.accent), neg: hex('#3b82f6'), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
+    const hm = new MatrixChart(p.host, { vmax: 1, fmt: (v) => v.toFixed(2), pos: hex(C.c1), neg: hex(C.c2), valueLabel: 'Correlation', margin: { l: 70, t: 24 } });
     hm.set(d.correlation.symbols, d.correlation.symbols, d.correlation.matrix.map((r) => r.map(num)));
   }
 }
@@ -2558,7 +2711,7 @@ function buildLive(root, cfg) {
   const setStatus = (kind, text) => { dot.className = 'vq-dot ' + kind; label.textContent = text; };
   const head = el('div');
   root.append(head);
-  head.append(header({ title: cfg.title || 'Live order book', subtitle: 'live stream \u00b7 ' + cfg.stream_path }, status));
+  head.append(header({ title: cfg.title || 'Live order book', subtitle: 'live stream \u00b7 ' + cfg.stream_path }, { right: status }));
   const body = el('div');
   root.append(body);
   body.append(el('div', { class: 'vq-empty', text: 'Waiting for stream\u2026' }));
@@ -2569,16 +2722,17 @@ function buildLive(root, cfg) {
   function start(meta) {
     body.replaceChildren();
     model = new BookModel(meta.instrument, LIVE_CAP);
-    const tiles = [['mid', 'Mid'], ['spr', 'Spread (ticks)'], ['imb', 'Imbalance'], ['ofi', 'OFI'], ['last', 'Last'], ['trades', 'Trades (buffer)'], ['frames', 'Frames'], ['rate', 'Frames / s']];
-    const wrap = el('div', { class: 'vq-kpis' });
-    for (const [k, l] of tiles) { kp[k] = kpiTile(l, '\u2014', ''); wrap.append(kp[k].root); }
+    const wrap = kpiBlock(
+      [['mid', 'Mid', 'latest mid price'], ['spr', 'Spread (ticks)', 'quoted spread'], ['last', 'Last', 'last trade price'], ['rate', 'Frames per second', 'received since connecting']].map(([key, label, ctx]) => ({ key, label, value: NA, ctx })),
+      [['Imbalance', NA, '', 'imb'], ['Order-flow imbalance', NA, '', 'ofi'], ['Trades in buffer', NA, '', 'trades'], ['Frames received', NA, '', 'frames']]);
+    for (const k of Object.keys(kp)) kp[k] = { v: wrap.refs[k] };
     body.append(wrap);
     view = new BookView(body, model, { live: true });
     frameCount = 0; firstAt = performance.now();
     view.onRefresh = (cols) => {
       const n = cols.t.length, dec = decimalsOf(model.tick);
       const last = model.frames[n - 1];
-      const f = (v, d) => (isNum(v) ? v.toFixed(d) : '\u2014');
+      const f = (v, d) => (isNum(v) ? v.toFixed(d) : NA);
       kp.mid.v.textContent = f(last.mid, dec);
       kp.spr.v.textContent = f(cols.spread[n - 1], 1);
       kp.imb.v.textContent = f(last.imbalance, 2);
@@ -2719,10 +2873,8 @@ function patchListeners() {
 // ======================================================================================
 // regime study app (kind = "regime")
 // ======================================================================================
-const REGIME_COLORS = { trend_quiet: '#26d07c', trend_volatile: '#4cc9f0', range_quiet: '#7d8b9b', range_volatile: '#ff4d5e' };
-const STATE_COLORS = [C.cyan, C.down, C.accent, C.violet, '#7ee081', '#5aa9ff'];
 const regimeTitle = (r) => String(r).replace('_', ' ');
-const regimeColor = (r) => REGIME_COLORS[r] || C.faint;
+const regimeColor = (r) => REGIME_COLORS[r] || C.bench;
 
 /** Background bands: one rectangle per run of equal labels; L = {x, labels, colors}. */
 PAINT.bands = (ctx, L, c) => {
@@ -2758,12 +2910,18 @@ const section = (text) => el('h2', { class: 'vq-sec', text });
 const sgn = (v) => (!isNum(v) ? '' : v < 0 ? 'neg' : v > 0 ? 'pos' : '');
 
 function tileBox(host, tiles) {
-  host.append(el('div', { class: 'vq-tiles' }, ...tiles.map(([label, text, tone]) => kpiTile(label, text, tone).root)));
+  dlBox(host, tiles);
 }
 
 function buildRegime(root, d) {
-  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
-  if (d.metrics.length) root.append(renderKpis(d.metrics));
+  root.append(...[header(d, { statement: [b(d.price.symbol), ': ', b(fmtNum(mv(d, 'bars'), 0)), ' bars sorted into ', b(String(d.price.labels.length)), ' regimes with ', b(fmtNum(mv(d, 'switches'), 0)), ' switches (', fmtNum(mv(d, 'switches_single'), 0),
+    ' before hysteresis); a regime lasts ', b(fmtNum(mv(d, 'mean_spell'), 1)), ' bars on average against an indicator lag of ', b(fmtNum(mv(d, 'indicator_lag'), 1)), ' bars.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(kpiFromMetrics(d.metrics, [
+    { key: 'switches', ctx: (m, by) => `${fmtMetric(by.switches_single && by.switches_single.value, 'int')} before hysteresis`, also: ['switches_single'] },
+    { key: 'mean_spell', ctx: (m, by) => `decision lag ${fmtMetric(by.indicator_lag && by.indicator_lag.value, 'num')} bars`, also: ['indicator_lag'] },
+    { key: 'wf_sharpe', ctx: (m, by) => `holdout Sharpe ${fmtMetric(by.holdout_sharpe && by.holdout_sharpe.value, 'ratio')}`, also: ['holdout_sharpe'] },
+    { key: 'random_pct', ctx: (m, by) => `random-filter p = ${fmtMetric(by.random_p && by.random_p.value, 'ratio')}`, also: ['random_p'] },
+  ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
   const sync = new Sync();
@@ -2774,23 +2932,23 @@ function buildRegime(root, d) {
     return r;
   };
   const pct0 = (v) => fmtPct(v, 0);
-  const f2 = (v) => (isNum(v) ? v.toFixed(2) : '\u2014');
-  const f3 = (v) => (isNum(v) ? v.toFixed(3) : '\u2014');
+  const f2 = (v) => (isNum(v) ? v.toFixed(2) : NA);
+  const f3 = (v) => (isNum(v) ? v.toFixed(3) : NA);
   const tone = (v) => sgn(v);
   const pr = d.price, t = pr.t;
   const legend = legendRow(Object.entries(REGIME_COLORS).map(([k, c]) => [c, regimeTitle(k)]));
 
   // ---- price with regime bands
-  const bandColors = Object.fromEntries(Object.entries(REGIME_COLORS).map(([k, c]) => [k, c + '30']));
+  const bandColors = Object.fromEntries(Object.entries(REGIME_COLORS).map(([k, c]) => [k, alpha(c, 0.14)]));
   let single = false;
   const bands = () => ({ type: 'bands', x: t, labels: single && pr.regime_single ? pr.regime_single : pr.regime, colors: bandColors, noscale: true, noTip: true });
-  const price = { type: 'line', x: t, y: arr(pr.close), color: C.white, label: pr.symbol, width: 1.2 };
-  const pp = timePanel('Price \u00b7 regimes', 's12', 'h-lg', [bands(), price], { margin: { l: 70 } }, 'band = regime known at that close \u00b7 scroll = zoom \u00b7 drag = pan');
+  const price = { type: 'line', x: t, y: arr(pr.close), color: C.ink, label: pr.symbol, width: 1.2 };
+  const pp = timePanel('Price and regimes', 's12', 'h-lg', [bands(), price], {}, 'band = regime known at that close, scroll = zoom, drag = pan');
   pp.p.header.append(legend);
   if (pr.regime_single) {
-    pp.p.header.append(toggleButton('NO HYSTERESIS', (on) => { single = on; pp.chart.setLayers([bands(), price]); }));
+    pp.p.header.append(toggleButton('Without hysteresis', (on) => { single = on; pp.chart.setLayers([bands(), price]); }));
   }
-  pp.p.header.append(toggleButton('LOG', (on) => { pp.chart.opts.yLog = on; pp.chart.invalidate(); }));
+  pp.p.header.append(toggleButton('Log scale', (on) => { pp.chart.opts.yLog = on; pp.chart.invalidate(); }));
 
   // ---- HMM
   if (d.hmm) {
@@ -2799,13 +2957,13 @@ function buildRegime(root, d) {
     const layer = (probs) => ({ type: 'stack', x: h.t, series: probs.map((y, j) => ({ label: stateLabel(j), color: STATE_COLORS[j % STATE_COLORS.length], y: arr(y) })) });
     const hp = timePanel('HMM state probabilities', 's12', 'h-sm', [layer(h.filtered)], { yMin: 0, yMax: 1, yPad: 0, yFmt: pct0 }, h.in_sample ? 'filtered \u00b7 parameters fitted on the whole sample (in-sample)' : 'filtered (causal) \u00b7 parameters fitted on the training window');
     if (h.smoothed) {
-      const warn = badge('LOOK-AHEAD', true);
-      hp.p.header.append(warn, toggleButton('SMOOTHED', (on) => { hp.chart.setLayers([layer(on ? h.smoothed : h.filtered)]); warn.style.display = on ? '' : 'none'; }));
+      const warn = badge('Look-ahead', true);
+      hp.p.header.append(warn, toggleButton('Smoothed', (on) => { hp.chart.setLayers([layer(on ? h.smoothed : h.filtered)]); warn.style.display = on ? '' : 'none'; }));
     }
     const ps = add(panel('HMM parameters', 's6', 'h-sm', { hint: 'states ordered by variance of the first feature' }));
     const rows = h.means.map((mu, j) => ({ state: stateLabel(j), ...Object.fromEntries(h.features.flatMap((f, m) => [['mean_' + f, mu[m]], ['var_' + f, h.variances[j][m]]])), stay: h.transition ? h.transition[j][j] : null }));
     const cols = [{ k: 'state', l: 'State', f: (v) => v }];
-    h.features.forEach((f) => cols.push({ k: 'mean_' + f, l: 'Mean ' + f, f: (v) => fmtNum(v, 5) }, { k: 'var_' + f, l: 'Var ' + f, f: (v) => (isNum(v) ? v.toExponential(2) : '\u2014') }));
+    h.features.forEach((f) => cols.push({ k: 'mean_' + f, l: 'Mean ' + f, f: (v) => fmtNum(v, 5) }, { k: 'var_' + f, l: 'Var ' + f, f: (v) => (isNum(v) ? v.toExponential(2) : NA) }));
     cols.push({ k: 'stay', l: 'P(stay)', f: pct0 });
     new DataTable(ps.host, cols, rows);
     if (h.transition) {
@@ -2823,8 +2981,8 @@ function buildRegime(root, d) {
     const hint = (J.in_sample ? 'online labels \u00b7 centroids fitted on the whole sample (in-sample)' : 'online labels (causal) \u00b7 centroids fitted on the training window') + ` \u00b7 penalty ${fmtNum(J.jump_penalty, 1)}`;
     const jp = timePanel('Jump model regimes', 's12', 'h-sm', [layer(J.online)], { yMin: 0, yMax: 1, yPad: 0, yFmt: pct0 }, hint);
     if (J.insample) {
-      const warn = badge('LOOK-AHEAD', true);
-      jp.p.header.append(warn, toggleButton('BACK-TRACKED', (on) => { jp.chart.setLayers([layer(on ? J.insample : J.online)]); warn.style.display = on ? '' : 'none'; }));
+      const warn = badge('Look-ahead', true);
+      jp.p.header.append(warn, toggleButton('Back-tracked', (on) => { jp.chart.setLayers([layer(on ? J.insample : J.online)]); warn.style.display = on ? '' : 'none'; }));
     }
     const js = add(panel('Jump model states', 's6', 'h-sm', { hint: isNum(J.label_agreement) ? `online labels agree with the back-tracked path on ${pct0(J.label_agreement)} of bars` : 'states ordered by training volatility' }));
     new DataTable(js.host, [
@@ -2841,14 +2999,14 @@ function buildRegime(root, d) {
 
   // ---- indicators
   if (d.indicators) {
-    grid.append(section('Indicators \u00b7 causal percentiles and thresholds'));
+    grid.append(section('Indicators: causal percentiles and thresholds'));
     for (const pn of d.indicators.panels) {
       const layers = [];
       if (pn.enter != null) {
-        layers.push({ type: 'hline', y: pn.enter, color: C.up }, { type: 'hline', y: pn.exit, color: C.down }, { type: 'hline', y: pn.quantile, color: C.faint, dash: [2, 4] });
+        layers.push({ type: 'hline', y: pn.enter, color: C.up }, { type: 'hline', y: pn.exit, color: C.down }, { type: 'hline', y: pn.quantile, color: C.bench, dash: [2, 4] });
       }
-      layers.push({ type: 'line', x: t, y: arr(pn.pct), color: pn.axis === 'volatility' ? C.violet : C.cyan, label: pn.name + ' percentile', fmt: pct0 });
-      layers.push({ type: 'ghost', x: t, y: arr(pn.values), label: pn.name, color: C.faint, noscale: true, fmt: (v) => fmtNum(v, 4) });
+      layers.push({ type: 'line', x: t, y: arr(pn.pct), color: pn.axis === 'volatility' ? C.c4 : C.c1, label: pn.name + ' percentile', fmt: pct0 });
+      layers.push({ type: 'ghost', x: t, y: arr(pn.values), label: pn.name, color: C.bench, noscale: true, fmt: (v) => fmtNum(v, 4) });
       const hint = (pn.enter != null ? `enter ${pn.enter.toFixed(2)} / exit ${pn.exit.toFixed(2)} \u00b7 ` : '') + (isNum(pn.lag) ? `lag \u2248 ${pn.lag.toFixed(1)} bars` : '');
       timePanel(`${pn.name.replace(/_/g, ' ')} (${pn.axis})`, 's6', 'h-md', layers, { yMin: 0, yMax: 1, yPad: 0, yFmt: pct0 }, hint);
     }
@@ -2861,16 +3019,16 @@ function buildRegime(root, d) {
 
   // ---- ACF
   if (d.acf) {
-    grid.append(section('Autocorrelation \u00b7 direction vs volatility clustering (whole-sample, descriptive)'));
+    grid.append(section('Autocorrelation: direction vs volatility clustering (whole sample, descriptive)'));
     const peak = Math.max(...['returns', 'abs_returns'].flatMap((s) => d.acf[s].acf.map(Math.abs).concat(d.acf[s].upper.map(Math.abs))));
-    const ghost = 'rgba(0,0,0,0)';
+    const ghost = 'transparent';
     for (const [key, title] of [['returns', 'ACF of returns'], ['abs_returns', 'ACF of |returns|']]) {
       const a = d.acf[key];
       const lbp = a.ljung_box_p;
-      const p = add(panel(title, 's6', 'h-md', { hint: `Ljung\u2013Box p = ${isNum(lbp) ? (lbp < 0.001 ? lbp.toExponential(1) : lbp.toFixed(3)) : '\u2014'} \u00b7 amber = outside 95% band` }));
+      const p = add(panel(title, 's6', 'h-md', { hint: `Ljung\u2013Box p = ${isNum(lbp) ? (lbp < 0.001 ? lbp.toExponential(1) : lbp.toFixed(3)) : NA} \u00b7 orange = outside 95% band` }));
       const bars = a.lag.map((lag, i) => ({
         x0: lag - 0.4, x1: lag + 0.4, y: a.acf[i], label: `lag ${lag}`,
-        color: Math.abs(a.acf[i]) > a.upper[i] ? C.accent : C.cyan,
+        color: Math.abs(a.acf[i]) > a.upper[i] ? C.c2 : C.c1,
         rows: [{ l: 'ACF', v: f3(a.acf[i]) }, { l: '95% band', v: '\u00b1' + f3(a.upper[i]) }],
       }));
       const band = a.upper[0];
@@ -2880,21 +3038,21 @@ function buildRegime(root, d) {
 
   // ---- persistence and whipsaw
   if (d.persistence) {
-    grid.append(section('Persistence \u00b7 do regimes outlast the indicator lag?'));
+    grid.append(section('Persistence: do regimes outlast the indicator lag?'));
     const ps = d.persistence;
     const pm = add(panel('Transition matrix', 's6', 'h-md', { hint: 'P(next regime | current regime)' }));
     new MatrixChart(pm.host, { mode: 'seq', fmt: pct0, valueLabel: 'P(to | from)', margin: { l: 100, t: 24 } }).set(ps.labels.map(regimeTitle), ps.labels.map(regimeTitle), ps.matrix.map((r) => r.map(num)));
     const lens = ps.spell_length;
-    const dp = add(panel('Spell durations', 's6', 'h-md', { hint: isNum(ps.lag) ? `red = shorter than the decision lag (${ps.lag.toFixed(1)} bars)` : 'bars per spell' }));
+    const dp = add(panel('Spell durations', 's6', 'h-md', { hint: isNum(ps.lag) ? `orange = shorter than the decision lag (${ps.lag.toFixed(1)} bars)` : 'bars per spell' }));
     if (lens.length) {
       const maxLen = Math.max(...lens), w = Math.max(1, Math.ceil(maxLen / 40));
       const nb = Math.ceil(maxLen / w), counts = new Array(nb).fill(0);
       for (const v of lens) counts[Math.min(nb - 1, Math.floor((v - 1) / w))]++;
       const bars = counts.map((y, i) => {
         const x0 = 1 + i * w - 0.5;
-        return { x0, x1: x0 + w, y, color: x0 + w / 2 < (ps.lag ?? 0) ? C.down : C.up, label: w === 1 ? `${i + 1} bars` : `${1 + i * w}\u2013${(i + 1) * w} bars` };
+        return { x0, x1: x0 + w, y, color: x0 + w / 2 < (ps.lag ?? 0) ? C.c2 : C.c1, label: w === 1 ? `${i + 1} bars` : `${1 + i * w}\u2013${(i + 1) * w} bars` };
       });
-      new BarChart(dp.host, { yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Spells', vlines: isNum(ps.lag) ? [{ x: ps.lag + 0.5, label: `indicator lag \u2248 ${ps.lag.toFixed(1)}`, color: C.accent, dash: [5, 4] }] : [] }).set(bars);
+      new BarChart(dp.host, { yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Spells', vlines: isNum(ps.lag) ? [{ x: ps.lag + 0.5, label: `indicator lag \u2248 ${ps.lag.toFixed(1)}`, color: C.ink, dash: [5, 4] }] : [] }).set(bars);
     }
   }
   if (d.whipsaw) {
@@ -2902,18 +3060,18 @@ function buildRegime(root, d) {
     const names = { single_threshold: 'Single threshold', hysteresis: 'Hysteresis + min duration' };
     const wp = add(panel('Whipsaw \u00b7 regime switches', 's6', 'h-sm', { hint: 'same percentiles, with and without hysteresis' }));
     new BarChart(wp.host, { xLabels: w.variant.map((v) => names[v] || v), yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Switches' })
-      .set(w.n_switches.map((n, i) => ({ x0: i + 0.15, x1: i + 0.85, y: n, color: w.variant[i] === 'hysteresis' ? C.up : C.down, label: names[w.variant[i]] || w.variant[i] })));
+      .set(w.n_switches.map((n, i) => ({ x0: i + 0.15, x1: i + 0.85, y: n, color: w.variant[i] === 'hysteresis' ? C.c3 : C.c2, label: names[w.variant[i]] || w.variant[i] })));
     const wt = add(panel('Whipsaw table', 's6', 'h-sm'));
     new DataTable(wt.host, [
       { k: 'variant', l: 'Variant', f: (v) => names[v] || v }, { k: 'n_switches', l: 'Switches', f: (v) => fmtNum(v, 0) },
-      { k: 'spells', l: 'Spells', f: (v) => fmtNum(v, 0) }, { k: 'mean_spell', l: 'Mean spell', f: (v) => (isNum(v) ? v.toFixed(1) : '\u2014') },
+      { k: 'spells', l: 'Spells', f: (v) => fmtNum(v, 0) }, { k: 'mean_spell', l: 'Mean spell', f: (v) => (isNum(v) ? v.toFixed(1) : NA) },
       { k: 'share_shorter_than_lag', l: '< lag', f: pct0 },
     ], rowsOf(w, ['variant', 'n_switches', 'spells', 'mean_spell', 'share_shorter_than_lag']));
   }
 
   // ---- performance by regime
   if (d.performance && d.performance.subjects.length) {
-    grid.append(section('Performance by regime \u00b7 returns earned under the regime known at the previous close'));
+    grid.append(section('Performance by regime: returns earned under the regime known at the previous close'));
     for (const s of d.performance.subjects) {
       const sp = add(panel(`${s.name}`, 's6', 'h-sm', { hint: 'regime performance' }));
       new DataTable(sp.host, [
@@ -2928,13 +3086,13 @@ function buildRegime(root, d) {
 
   // ---- four uses
   if (d.uses && d.uses.series.length) {
-    grid.append(section('Four uses of regimes \u00b7 filter, size, adapt, allocate (returns-level, regime lagged)'));
+    grid.append(section('Four uses of regimes: filter, size, adapt, allocate (returns-level, regime lagged)'));
     const U = d.uses;
-    const USE_COLORS = { base: C.white, filter: C.up, size: C.cyan, adapt: C.violet, allocation_static: C.faint, allocation_regime: C.accent };
+    const USE_COLORS = { base: C.ink, filter: C.c3, size: C.c1, adapt: C.c4, allocation_static: C.bench, allocation_regime: C.c2 };
     const strategies = [...new Set(U.series.map((s) => s.strategy))];
     const choose = (who) => U.series.filter((s) => who === 'all' || s.strategy === who);
-    const mk = (who) => choose(who).map((s) => ({ type: 'line', x: U.t, y: arr(s.equity), color: USE_COLORS[s.use] || C.cyan, label: `${s.strategy} ${s.use.replace('allocation_', 'alloc ')}`, width: s.use === 'base' ? 1.1 : 1.5, fmt: f2 }));
-    const up = timePanel('Equity \u00b7 four uses', 's8', 'h-lg', mk('all'), { yFmt: f2, margin: { l: 56 } }, 'growth of 1 \u00b7 gated by the regime of the previous close');
+    const mk = (who) => choose(who).map((s) => ({ type: 'line', x: U.t, y: arr(s.equity), color: USE_COLORS[s.use] || C.c5, label: `${s.strategy} ${s.use.replace('allocation_', 'alloc ')}`, width: s.use === 'base' ? 1.1 : 1.5, fmt: f2 }));
+    const up = timePanel('Equity: four uses', 's8', 'h-lg', mk('all'), { yFmt: f2 }, 'growth of 1, gated by the regime of the previous close');
     const tbl = add(panel('Sharpe and exposure', 's4', 'h-lg', { hint: 'click header to sort' }));
     const table = new DataTable(tbl.host, [
       { k: 'key', l: 'Series', f: (v) => v.replace(/_/g, ' ') },
@@ -2947,37 +3105,37 @@ function buildRegime(root, d) {
       table.setRows(choose(who));
     });
     up.p.header.append(sel);
-    up.p.header.append(toggleButton('LOG', (on) => { up.chart.opts.yLog = on; up.chart.invalidate(); }));
+    up.p.header.append(toggleButton('Log scale', (on) => { up.chart.opts.yLog = on; up.chart.invalidate(); }));
   }
 
   // ---- look-ahead
   if (d.lookahead) {
-    grid.append(section('Look-ahead traps \u00b7 why the causal version matters'));
+    grid.append(section('Look-ahead traps: why the causal version matters'));
     const L = d.lookahead;
     const lp = add(panel('Look-ahead comparison', 's6', 'h-md', { hint: isNum(L.label_agreement) ? `full-sample labels agree with causal on ${pct0(L.label_agreement)} of bars` : '' }));
-    lp.header.append(badge('LOOK-AHEAD'));
+    lp.header.append(badge('Look-ahead'));
     const rows = rowsOf(L, ['strategy', 'variant', 'label', 'look_ahead', 'sharpe', 'ann_return', 'sharpe_vs_causal']);
     const who = [...new Set(rows.map((r) => r.strategy))];
-    const lc = new BarChart(lp.host, { yFmt: f2, valueLabel: 'Sharpe', legend: [[C.up, 'causal'], [C.down, 'look-ahead']] });
+    const lc = new BarChart(lp.host, { yFmt: f2, valueLabel: 'Sharpe', legend: [[C.c3, 'causal'], [C.c7, 'look-ahead']] });
     const drawLook = (name) => {
       const sub = rows.filter((r) => r.strategy === name);
       lc.opts.xLabels = sub.map((r) => r.variant.replace('rule_', 'rule ').replace('hmm_', 'hmm ').replace(/_/g, ' '));
-      lc.set(sub.map((r, i) => ({ x0: i + 0.1, x1: i + 0.9, y: isNum(r.sharpe) ? r.sharpe : 0, color: r.look_ahead ? C.down : C.up, label: `${r.strategy} \u00b7 ${r.variant.replace(/_/g, ' ')}`, rows: [{ l: r.look_ahead ? 'LOOK-AHEAD' : 'causal', v: f2(r.sharpe) }] })));
+      lc.set(sub.map((r, i) => ({ x0: i + 0.1, x1: i + 0.9, y: isNum(r.sharpe) ? r.sharpe : 0, color: r.look_ahead ? C.c7 : C.c3, label: `${r.strategy} \u00b7 ${r.variant.replace(/_/g, ' ')}`, rows: [{ l: r.look_ahead ? 'look-ahead' : 'causal', v: f2(r.sharpe) }] })));
     };
     drawLook(who[who.length - 1]);
     lp.header.append(selectEl('strategy', who.map((s) => [s, s]), who[who.length - 1], drawLook));
     const lt = add(panel('Look-ahead table', 's6', 'h-md', { hint: L.note }));
     new DataTable(lt.host, [
       { k: 'strategy', l: 'Strategy', f: (v) => v }, { k: 'variant', l: 'Variant', f: (v) => v.replace(/_/g, ' '), cls: (r) => (r.look_ahead ? 'neg' : '') },
-      { k: 'look_ahead', l: 'Look-ahead', f: (v) => (v ? 'YES' : 'no'), cls: (r) => (r.look_ahead ? 'neg' : '') },
-      { k: 'sharpe', l: 'Sharpe', f: f2 }, { k: 'sharpe_vs_causal', l: '\u0394 vs causal', f: (v) => (isNum(v) ? (v > 0 ? '+' : '') + v.toFixed(2) : '\u2014'), cls: (r) => (r.look_ahead ? 'warn' : '') },
+      { k: 'look_ahead', l: 'Look-ahead', f: (v) => (v ? 'Yes' : 'No'), cls: (r) => (r.look_ahead ? 'neg' : '') },
+      { k: 'sharpe', l: 'Sharpe', f: f2 }, { k: 'sharpe_vs_causal', l: '\u0394 vs causal', f: (v) => (isNum(v) ? (v > 0 ? '+' : '') + v.toFixed(2) : NA), cls: (r) => (r.look_ahead ? 'warn' : '') },
     ], rows);
   }
 
   // ---- trade analysis
   if (d.trades && d.trades.strategies.length) {
     for (const tr of d.trades.strategies) {
-      grid.append(section(`Trade analysis \u00b7 ${tr.name} \u00b7 ${tr.n} trades`));
+      grid.append(section(`Trade analysis: ${tr.name}, ${tr.n} trades`));
       const inds = tr.indicators.map((c) => c.replace(/_entry$/, ''));
       const dotColor = tr.regime.map((r) => regimeColor(r));
       if (inds.length) {
@@ -2997,7 +3155,7 @@ function buildRegime(root, d) {
           bc.opts.xLabels = rows.map((r) => `${fmtNum(r.lo, 2)}\u2013${fmtNum(r.hi, 2)}`);
           bc.set(rows.map((r, i) => ({
             x0: i + 0.12, x1: i + 0.88, y: num(r.mean), lo: num(r.ci_low), hi: num(r.ci_high),
-            color: r.mean >= 0 ? C.up : C.down, outline: r.significant_bh ? C.white : null,
+            color: r.mean >= 0 ? C.up : C.down, outline: r.significant_bh ? C.ink : null,
             label: `${cur} bin ${r.bin + 1}`,
             rows: [{ l: 'mean R', v: f2(r.mean) }, { l: '95% CI', v: `${f2(r.ci_low)} \u2026 ${f2(r.ci_high)}` }, { l: 'n', v: String(r.n) }, { l: 'BH significant', v: r.significant_bh ? 'yes' : 'no' }],
           })));
@@ -3032,7 +3190,7 @@ function buildRegime(root, d) {
     sp.host.classList.add('vq-pad');
     tileBox(sp.host, [
       ['Individual false positives', fmtPct(sn.false_positive_rate, 1)], ['Any "discovery", raw', fmtPct(sn.raw_any_rate, 0), 'neg'],
-      ['Any "discovery", BH', fmtPct(sn.bh_any_rate, 0), 'pos'], ['Raw discoveries / trial', isNum(sn.raw_mean_discoveries) ? sn.raw_mean_discoveries.toFixed(2) : '\u2014'],
+      ['Any "discovery", BH', fmtPct(sn.bh_any_rate, 0), 'pos'], ['Raw discoveries / trial', isNum(sn.raw_mean_discoveries) ? sn.raw_mean_discoveries.toFixed(2) : NA],
     ]);
     sp.host.append(el('p', { class: 'vq-note', text: 'Scan many bins and something always looks significant. Benjamini\u2013Hochberg keeps the false-discovery rate near its nominal level.' }));
   }
@@ -3040,7 +3198,7 @@ function buildRegime(root, d) {
   // ---- validation
   if (d.validation) {
     const V = d.validation;
-    grid.append(section(`Validation \u00b7 ${V.indicator} filter on ${V.strategy} \u00b7 out-of-sample only`));
+    grid.append(section(`Validation: ${V.indicator} filter on ${V.strategy}, out of sample only`));
     const signs = [...new Set(V.curve.sign)];
     const bestSign = V.chosen.sign;
     let curSign = signs.includes(bestSign) ? bestSign : signs[0];
@@ -3050,7 +3208,7 @@ function buildRegime(root, d) {
       const idx = V.curve.q.map((q, i) => i).filter((i) => V.curve.sign[i] === curSign);
       const qs = idx.map((i) => V.curve.q[i]);
       const step = qs.length > 1 ? Math.min(...qs.slice(1).map((q, i) => q - qs[i])) : 0.05;
-      cc.opts.vlines = curSign === bestSign ? [{ x: V.chosen.q, label: `chosen q = ${V.chosen.q.toFixed(2)}`, color: C.accent }] : [];
+      cc.opts.vlines = curSign === bestSign ? [{ x: V.chosen.q, label: `chosen q = ${V.chosen.q.toFixed(2)}`, color: C.ink }] : [];
       cc.set(idx.map((i) => ({ x0: V.curve.q[i] - step * 0.42, x1: V.curve.q[i] + step * 0.42, y: num(V.curve.sharpe[i]), color: V.curve.sharpe[i] >= 0 ? C.up : C.down, label: `q = ${V.curve.q[i].toFixed(2)}`, rows: [{ l: 'raw Sharpe', v: f2(V.curve.sharpe[i]) }, { l: 'smoothed', v: f2(V.curve.smoothed[i]) }] })),
         idx.filter((i) => isNum(V.curve.smoothed[i])).map((i) => [V.curve.q[i], V.curve.smoothed[i]]));
     };
@@ -3066,21 +3224,21 @@ function buildRegime(root, d) {
 
     const sp = new Sync();
     const ep = seriesPanel('Stitched out-of-sample equity', 's6', 'h-md', [
-      { type: 'line', x: V.stitched.t, y: arr(V.stitched.unfiltered), color: C.faint, label: 'unfiltered', fmt: f2 },
-      { type: 'line', x: V.stitched.t, y: arr(V.stitched.filtered), color: C.accent, label: 'filtered', fmt: f2, width: 1.6 },
+      { type: 'line', x: V.stitched.t, y: arr(V.stitched.unfiltered), color: C.bench, dash: [5, 4], label: 'unfiltered', fmt: f2 },
+      { type: 'line', x: V.stitched.t, y: arr(V.stitched.filtered), color: C.ink, label: 'filtered', fmt: f2, width: 1.6 },
     ], { sync: sp, yFmt: f2 }, isNum(V.stitched_sharpe) ? `filtered OOS Sharpe ${f2(V.stitched_sharpe)}` : '');
     grid.append(ep.p.root);
 
     if (V.random) {
       const R = V.random;
       const xs = R.sharpes.filter(isNum);
-      const rp = add(panel('Random-filter benchmark', 's6', 'h-md', { hint: `${R.n} random filters with the same exposure \u00b7 real beats ${isNum(R.percentile) ? R.percentile.toFixed(1) : '\u2014'}% \u00b7 p = ${f3(R.p_value)}` }));
+      const rp = add(panel('Random-filter benchmark', 's6', 'h-md', { hint: `${R.n} random filters with the same exposure \u00b7 real beats ${isNum(R.percentile) ? R.percentile.toFixed(1) : NA}% \u00b7 p = ${f3(R.p_value)}` }));
       if (xs.length) {
         const lo = Math.min(...xs, R.real_sharpe), hi = Math.max(...xs, R.real_sharpe);
         const nb = 30, w = (hi - lo) / nb || 1, counts = new Array(nb).fill(0);
         for (const v of xs) counts[Math.min(nb - 1, Math.floor((v - lo) / w))]++;
-        const bars = counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: lo + (i + 0.5) * w >= R.real_sharpe ? C.down : C.cyan, label: `Sharpe ${f2(lo + i * w)} \u2026 ${f2(lo + (i + 1) * w)}` }));
-        new BarChart(rp.host, { yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Random filters', xFmt: f2, vlines: [{ x: R.real_sharpe, label: `real ${f2(R.real_sharpe)}`, color: C.accent }] }).set(bars);
+        const bars = counts.map((y, i) => ({ x0: lo + i * w, x1: lo + (i + 1) * w, y, color: lo + (i + 0.5) * w >= R.real_sharpe ? C.c2 : C.c1, label: `Sharpe ${f2(lo + i * w)} \u2026 ${f2(lo + (i + 1) * w)}` }));
+        new BarChart(rp.host, { yFmt: (v) => (Number.isInteger(v) ? fmtNum(v, 0) : ''), valueLabel: 'Random filters', xFmt: f2, vlines: [{ x: R.real_sharpe, label: `real ${f2(R.real_sharpe)}`, color: C.ink }] }).set(bars);
       }
     }
     if (V.holdout) {
@@ -3089,7 +3247,7 @@ function buildRegime(root, d) {
       hp.host.classList.add('vq-pad');
       tileBox(hp.host, [
         ['Holdout Sharpe', f2(H.sharpe), tone(H.sharpe)], ['Unfiltered Sharpe', f2(H.unfiltered_sharpe)],
-        ['Exposure', pct0(H.exposure)], ['Switches', isNum(H.n_switches) ? fmtNum(H.n_switches, 0) : '\u2014'], ['Bars', isNum(H.n_bars) ? fmtNum(H.n_bars, 0) : '\u2014'],
+        ['Exposure', pct0(H.exposure)], ['Switches', isNum(H.n_switches) ? fmtNum(H.n_switches, 0) : NA], ['Bars', isNum(H.n_bars) ? fmtNum(H.n_bars, 0) : NA],
         ['Filter', `${H.sign > 0 ? '+' : '\u2212'} q ${f2(H.q)}`],
       ]);
       hp.host.append(el('p', { class: 'vq-note', text: 'The filter was frozen on pre-holdout data. Re-testing a holdout until it looks good turns it into training data.' }));
@@ -3103,7 +3261,7 @@ function buildRegime(root, d) {
 /** Numeric-x line chart: series [{label, color, x[], y[], width, dash, step, points}], marks [{x, y, lo, hi, color, label}]. */
 class XYChart extends Chart {
   constructor(host, opts = {}) {
-    super(host, Object.assign({ margin: { b: 30 } }, opts));
+    super(host, Object.assign({}, opts, { margin: Object.assign({ b: 30, t: opts.legend ? 26 : 10 }, opts.margin) }));
     this.opts = opts;
     this.series = [];
     this.marks = [];
@@ -3129,7 +3287,7 @@ class XYChart extends Chart {
     const yt = linearTicks(y0, y1, Math.max(2, p.h / 38));
     drawYAxis(ctx, p, sy, yt.ticks, yt.step, this.opts.yFmt);
     const xt = linearTicks(x0, x1, Math.max(2, p.w / 84));
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (const t of xt.ticks) {
@@ -3139,14 +3297,14 @@ class XYChart extends Chart {
       ctx.fillStyle = C.axis;
       ctx.fillText(this.opts.xFmt ? this.opts.xFmt(t) : fmtAxis(t, xt.step), x, p.y + p.h + 6);
     }
-    if (this.opts.xLabel) { ctx.fillStyle = C.faint; ctx.fillText(this.opts.xLabel, p.x + p.w / 2, p.y + p.h + 18); }
+    if (this.opts.xLabel) { ctx.fillStyle = C.axis; ctx.fillText(this.opts.xLabel, p.x + p.w / 2, p.y + p.h + 18); }
     ctx.save();
     ctx.beginPath(); ctx.rect(p.x, p.y, p.w, p.h); ctx.clip();
-    ctx.strokeStyle = C.gridStrong;
+    ctx.strokeStyle = C.lineStrong;
     if (y0 < 0 && y1 > 0) { const y = Math.round(sy.px(0)) + 0.5; ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke(); }
     for (const hl of this.opts.hlines || []) {
       const y = Math.round(sy.px(hl.y)) + 0.5;
-      ctx.strokeStyle = hl.color || C.faint;
+      ctx.strokeStyle = hl.color || C.bench;
       ctx.setLineDash(hl.dash || [4, 3]);
       ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke();
     }
@@ -3179,7 +3337,7 @@ class XYChart extends Chart {
     const tags = [];
     for (const m of this.marks) {
       const px = Math.round(sx.px(m.x)) + 0.5;
-      ctx.strokeStyle = m.color || C.cyan;
+      ctx.strokeStyle = m.color || C.c1;
       if (Number.isFinite(m.lo) && Number.isFinite(m.hi)) {
         ctx.beginPath();
         ctx.moveTo(px, sy.px(m.lo)); ctx.lineTo(px, sy.px(m.hi));
@@ -3187,14 +3345,14 @@ class XYChart extends Chart {
         ctx.moveTo(px - 3, sy.px(m.hi)); ctx.lineTo(px + 3, sy.px(m.hi));
         ctx.stroke();
       }
-      ctx.fillStyle = m.color || C.cyan;
+      ctx.fillStyle = m.color || C.c1;
       const py = sy.px(m.y), r = m.size || 4;
       ctx.beginPath(); ctx.moveTo(px, py - r); ctx.lineTo(px + r, py); ctx.lineTo(px, py + r); ctx.lineTo(px - r, py); ctx.closePath(); ctx.fill();
-      if (m.text) tags.push({ px, py, r, text: m.text, color: m.color || C.cyan });
+      if (m.text) tags.push({ px, py, r, text: m.text, color: C.text2 });
     }
     if (tags.length) {
       // labels beside their marks, pushed apart vertically so neighbours never overprint
-      ctx.font = `10px ${MONO}`;
+      ctx.font = font(11);
       ctx.textBaseline = 'middle';
       tags.sort((a, b) => a.py - b.py);
       let floor = -Infinity;
@@ -3213,7 +3371,7 @@ class XYChart extends Chart {
     if (mouse && mouse.x >= p.x && mouse.x <= p.x + p.w) {
       const xv = sx.inv(mouse.x);
       const gx = Math.round(mouse.x) + 0.5;
-      ctx.strokeStyle = C.faint;
+      ctx.strokeStyle = alpha(C.accent, 0.5);
       ctx.beginPath(); ctx.moveTo(gx, p.y); ctx.lineTo(gx, p.y + p.h); ctx.stroke();
       const rows = [];
       let head = null;
@@ -3221,11 +3379,11 @@ class XYChart extends Chart {
         if (!s.x.length || s.noTip) continue;
         const i = nearest(s.x, xv);
         if (head == null) head = (this.opts.xName || 'x') + ' ' + xfmt(s.x[i]);
-        rows.push({ c: s.color, l: s.label, v: Number.isFinite(s.y[i]) ? yfmt(s.y[i]) : '\u2014' });
+        rows.push({ c: s.color, l: s.label, v: Number.isFinite(s.y[i]) ? yfmt(s.y[i]) : NA });
       }
       let best = null;
       for (const m of this.marks) if (Math.abs(sx.px(m.x) - mouse.x) < 9 && (!best || Math.abs(m.x - xv) < Math.abs(best.x - xv))) best = m;
-      if (best) rows.push({ c: best.color || C.cyan, l: best.label || 'mark', v: yfmt(best.y) + (Number.isFinite(best.lo) ? ` [${yfmt(best.lo)}, ${yfmt(best.hi)}]` : '') });
+      if (best) rows.push({ c: best.color || C.c1, l: best.label || 'mark', v: yfmt(best.y) + (Number.isFinite(best.lo) ? ` [${yfmt(best.lo)}, ${yfmt(best.hi)}]` : '') });
       if (rows.length) tip = [mouse.x, mouse.y, head || '', rows];
     }
     ctx.restore();
@@ -3265,12 +3423,12 @@ class StripChart extends Chart {
     const slot = p.w / this.groups.length;
     if (sy.d0 < 0 && sy.d1 > 0) {
       const y = Math.round(sy.px(0)) + 0.5;
-      ctx.strokeStyle = C.gridStrong;
+      ctx.strokeStyle = C.lineStrong;
       ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke();
     }
     let hit = -1;
     const mx = this.mouse ? this.mouse.x : null;
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     this.groups.forEach((g, gi) => {
       const cx = p.x + slot * (gi + 0.5);
       if (mx != null && Math.abs(mx - cx) < slot / 2) hit = gi;
@@ -3283,7 +3441,7 @@ class StripChart extends Chart {
       const half = Math.min(26, slot * 0.28);
       ctx.strokeStyle = g.color;
       ctx.beginPath(); ctx.moveTo(Math.round(cx) + 0.5, sy.px(s.min)); ctx.lineTo(Math.round(cx) + 0.5, sy.px(s.max)); ctx.stroke();
-      ctx.fillStyle = g.color + '22';
+      ctx.fillStyle = alpha(g.color, 0.15);
       ctx.fillRect(cx - half, sy.px(s.q3), half * 2, Math.max(1, sy.px(s.q1) - sy.px(s.q3)));
       ctx.strokeRect(cx - half + 0.5, sy.px(s.q3) + 0.5, half * 2, Math.max(1, sy.px(s.q1) - sy.px(s.q3)));
       ctx.lineWidth = 2;
@@ -3297,7 +3455,7 @@ class StripChart extends Chart {
         ctx.beginPath(); ctx.arc(cx + jitter, sy.px(v), 2.4, 0, Math.PI * 2); ctx.fill();
       });
       ctx.globalAlpha = 1;
-      ctx.fillStyle = C.white;
+      ctx.fillStyle = C.ink;
       const my = sy.px(s.mean);
       ctx.beginPath(); ctx.moveTo(cx, my - 5); ctx.lineTo(cx + 5, my); ctx.lineTo(cx, my + 5); ctx.lineTo(cx - 5, my); ctx.closePath(); ctx.fill();
     });
@@ -3312,36 +3470,44 @@ class StripChart extends Chart {
   }
 }
 
-const policyColor = (names, name) => PALETTE[Math.max(0, names.indexOf(name))];
-const fmtP = (v) => (!isNum(v) ? '\u2014' : v < 0.001 ? '<0.001' : v.toFixed(3));
+function policyColor(names, name, ref, subject = 'agent') {
+  if (name === subject) return C.ink;
+  if (name === ref) return C.bench;
+  const rest = names.filter((n) => n !== subject && n !== ref);
+  return PALETTE[Math.max(0, rest.indexOf(name)) % PALETTE.length];
+}
+const fmtP = (v) => (!isNum(v) ? NA : v < 0.001 ? '<0.001' : v.toFixed(3));
 const nameOf = (names, v) => (names && Number.isInteger(v) && names[v] !== undefined ? `${v} \u00b7 ${names[v]}` : fmtNum(v));
+/** Policy identifiers read in prose: `buy_and_hold` -> "buy and hold", `sma_trend` -> "SMA trend". */
+const policyWords = (id) => String(id).split('_').map((w) => (/^(sma|ema|twap|vwap|hmm|ppo|dqn|cem)$/.test(w) ? w.toUpperCase() : w)).join(' ');
 
 function buildRl(root, d) {
-  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
-  const envTile = kpiTile('Environment', d.env.id, 'txt').root;
-  envTile.classList.add('span2');
-  const kpis = [envTile, kpiTile('Agent', d.agent.name, 'txt').root];
-  for (const m of d.metrics) {
-    const tone = m.key === 'diff_vs_best' ? sgn(m.value) : m.key === 'p_value' || m.key === 'train_episodes' || m.key === 'test_episodes' ? '' : metricTone(m);
-    kpis.push(kpiTile(m.label, fmtMetric(m.value, m.format), tone).root);
-  }
-  root.append(el('div', { class: 'vq-kpis' }, ...kpis));
+  const bestName = policyWords((((d.metrics.find((m) => m.key === 'best_baseline_return') || {}).label) || '').replace(/^[^(]*\(/, '').replace(/\)$/, ''));
+  const pv = mv(d, 'p_value');
+  root.append(...[header(d, { statement: ['The agent returned ', b(fmtNum(mv(d, 'agent_return'))), ' per test episode against ', b(fmtNum(mv(d, 'best_baseline_return'))), ` for the best baseline${bestName ? ' (' + bestName + ')' : ''}; the difference of `,
+    b(signedNum(mv(d, 'diff_vs_best'))), isNum(pv) && pv < 0.05 ? ' is significant' : ' is not significant', ' (paired p = ', b(fmtP(pv)), ').'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(kpiFromMetrics(d.metrics, [
+    { key: 'agent_return', ctx: (m, by) => `best baseline${bestName ? ' ' + bestName : ''} ${fmtNum(by.best_baseline_return && by.best_baseline_return.value)}`, also: ['best_baseline_return'] },
+    { key: 'diff_vs_best', signed: true, ctx: (m, by) => `paired p = ${fmtP(by.p_value && by.p_value.value)}`, also: ['p_value'] },
+    { key: 'baselines_beaten', ctx: () => 'on mean test return' },
+    { key: 'test_episodes', ctx: (m, by) => `${fmtMetric(by.train_episodes && by.train_episodes.value, 'int')} training episodes`, also: ['train_episodes'] },
+  ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
   const add = (p) => { grid.append(p.root); return p; };
   const names = d.evaluation.policies, ref = d.evaluation.reference;
-  const color = (n) => policyColor(names, n);
+  const color = (n) => policyColor(names, n, ref);
   const policyLegend = legendRow(names.map((n) => [color(n), n]));
 
   // ---- environment card
   const ec = add(panel('Environment', d.learning ? 's5' : 's12', '', { hint: d.env.id }));
   ec.host.classList.add('vq-pad');
-  ec.host.append(el('p', { class: 'vq-note', style: 'margin-top:0', text: d.env.summary || '' }));
+  ec.host.append(el('p', { class: 'vq-note', text: d.env.summary || '' }));
   ec.host.append(el('p', { class: 'vq-note', text: `Observation (${d.env.observation.size}): ${d.env.observation.names.join(', ')}` }));
   const act = d.env.action;
   const isBox = act.type === 'box';
   const actRows = act.names.map((name, i) => ({ i, name, range: isBox ? `[${act.low[i] == null ? '-\u221e' : fmtNum(act.low[i])}, ${act.high[i] == null ? '\u221e' : fmtNum(act.high[i])}]` : '' }));
-  const tableHost = el('div', { style: `height:${Math.min(220, 28 + 22 * Math.max(2, actRows.length))}px;margin-top:8px` });
+  const tableHost = el('div', { class: 'vq-tbl', style: `height:${Math.min(220, 32 + 24 * Math.max(2, actRows.length))}px` });
   ec.host.append(el('p', { class: 'vq-note', text: isBox ? `Continuous action, ${actRows.length} dimension(s):` : `Discrete actions (${actRows.length}):` }), tableHost);
   new DataTable(tableHost, [{ k: 'i', l: isBox ? 'Dim' : '#', f: (v) => String(v) }, { k: 'name', l: 'Name', f: (v) => v }, ...(isBox ? [{ k: 'range', l: 'Range', f: (v) => v }] : [])], actRows);
   ec.host.append(el('p', { class: 'vq-note', text: d.env.reward }));
@@ -3357,28 +3523,28 @@ function buildRl(root, d) {
     const lp = add(panel('Learning curve', 's7', 'h-lg', { hint: `smoothed over ${L.window} episodes` }));
     const x = L.episode.map((e) => e + 1);
     const chart = new XYChart(lp.host, {
-      xName: 'episode', xLabel: 'training episode', legend: [[C.faint, 'episode return'], [C.accent, 'smoothed'], ...(L.valid_episode.length ? [[C.cyan, 'greedy evaluation on training data']] : [])],
+      xName: 'episode', xLabel: 'training episode', legend: [[C.bench, 'episode return'], [C.ink, 'smoothed'], ...(L.valid_episode.length ? [[C.c1, 'greedy evaluation on training data']] : [])],
     });
     chart.set([
-      { label: 'episode return', color: C.faint, x, y: arr(L.reward), width: 1 },
-      { label: 'smoothed', color: C.accent, x, y: arr(L.reward_smoothed), width: 2 },
-    ], L.valid_episode.map((e, i) => ({ x: e + 1, y: L.valid_return[i], lo: L.valid_low ? L.valid_low[i] : null, hi: L.valid_high ? L.valid_high[i] : null, color: C.cyan, label: 'greedy, train data' })));
+      { label: 'episode return', color: C.bench, x, y: arr(L.reward), width: 1 },
+      { label: 'smoothed', color: C.ink, x, y: arr(L.reward_smoothed), width: 2 },
+    ], L.valid_episode.map((e, i) => ({ x: e + 1, y: L.valid_return[i], lo: L.valid_low ? L.valid_low[i] : null, hi: L.valid_high ? L.valid_high[i] : null, color: C.c1, label: 'greedy, train data' })));
   }
 
   // ---- out-of-sample comparison
-  grid.append(section('Out of sample \u00b7 same test episodes for every policy'));
+  grid.append(section('Out of sample: same test episodes for every policy'));
   const E = d.evaluation;
   const cp = add(panel('Mean test return', 's6', 'h-md', { hint: `${E.episodes} episodes \u00b7 bars = mean, whiskers = 95% bootstrap CI \u00b7 dashed = ${ref}` }));
   const bars = names.map((n, i) => ({
     x0: i - 0.35, x1: i + 0.35, y: E.mean[i], lo: E.ci_low[i], hi: E.ci_high[i], color: color(n), label: n,
     rows: [{ l: 'mean return', v: fmtNum(E.mean[i]) }, { l: '95% CI', v: `${fmtNum(E.ci_low[i])} \u2026 ${fmtNum(E.ci_high[i])}` }],
   }));
-  new BarChart(cp.host, { xLabels: names, yFmt: (v) => fmtNum(v), hlines: [{ y: E.mean[names.indexOf(ref)], color: C.faint }] }).set(bars);
+  new BarChart(cp.host, { xLabels: names, yFmt: (v) => fmtNum(v), hlines: [{ y: E.mean[names.indexOf(ref)], color: C.bench }] }).set(bars);
   const dp = add(panel('Per-episode test returns', 's6', 'h-md', { hint: 'box = quartiles \u00b7 line = median \u00b7 \u25c7 = mean \u00b7 dot = episode' }));
   new StripChart(dp.host, { yFmt: (v) => fmtNum(v) }).set(names.map((n, i) => ({ label: n, color: color(n), values: E.returns[i] })));
 
   // ---- one test episode
-  grid.append(section('One test episode \u00b7 every policy on the same seed ' + d.rollout.seed));
+  grid.append(section('One test episode: every policy on the same seed ' + d.rollout.seed));
   const R = d.rollout;
   const hasEquity = R.series.every((s) => s.equity);
   let mode = 'cumulative';
@@ -3386,9 +3552,9 @@ function buildRl(root, d) {
   rp.header.append(policyLegend);
   const rc = new XYChart(rp.host, { xName: 'step', xLabel: 'decision step' });
   const drawRoll = () => {
-    rc.set(R.series.map((s) => ({ label: s.policy, color: color(s.policy), x: s.step, y: arr(mode === 'equity' ? s.equity : s.cumulative), width: s.policy === 'agent' ? 2.2 : 1.2 })));
+    rc.set(R.series.map((s) => ({ label: s.policy, color: color(s.policy), x: s.step, y: arr(mode === 'equity' ? s.equity : s.cumulative), width: s.policy === 'agent' ? 2.2 : 1.2, dash: s.policy === ref ? [5, 4] : null })));
   };
-  if (hasEquity) rp.header.append(toggleButton('EQUITY', (on) => { mode = on ? 'equity' : 'cumulative'; rp.root.querySelector('h3').textContent = on ? 'Equity' : 'Cumulative reward'; drawRoll(); }));
+  if (hasEquity) rp.header.append(toggleButton('Show equity', (on) => { mode = on ? 'equity' : 'cumulative'; rp.root.querySelector('h3').textContent = on ? 'Equity' : 'Cumulative reward'; drawRoll(); }));
   drawRoll();
   const hasState = R.series.some((s) => s.state);
   const hasAction = R.series.some((s) => s.action) && !!R.action_names;
@@ -3404,7 +3570,7 @@ function buildRl(root, d) {
       } else sc.set(R.series.filter((s) => s.state).map((s) => ({ label: s.policy, color: color(s.policy), x: s.step, y: arr(s.state), width: s.policy === 'agent' ? 2.2 : 1.2, step: true })));
       sp.root.querySelector('h3').textContent = view === 'action' ? 'Agent action' : R.state_label;
     };
-    if (hasState && hasAction) sp.header.append(toggleButton('AGENT ACTIONS', (on) => { view = on ? 'action' : 'state'; sc.m.l = on ? 104 : 58; sc.resize(); drawState(); }));
+    if (hasState && hasAction) sp.header.append(toggleButton('Show agent actions', (on) => { view = on ? 'action' : 'state'; sc.m.l = on ? 104 : 58; sc.resize(); drawState(); }));
     drawState();
   }
 
@@ -3438,11 +3604,11 @@ function buildRl(root, d) {
     { k: 'policy', l: 'Policy', f: (v) => v }, { k: 'kind', l: 'Kind', f: (v) => v },
     { k: 'mean_return', l: 'Mean return', f: (v) => fmtNum(v), cls: (r) => sign(r.mean_return) },
     { k: 'ci_low', l: 'CI low', f: (v) => fmtNum(v) }, { k: 'ci_high', l: 'CI high', f: (v) => fmtNum(v) },
-    { k: 'diff_mean', l: `Diff vs ${ref}`, f: (v) => (isNum(v) ? fmtNum(v) : '\u2014'), cls: (r) => sign(r.diff_mean) },
+    { k: 'diff_mean', l: `Diff vs ${ref}`, f: (v) => (isNum(v) ? fmtNum(v) : NA), cls: (r) => sign(r.diff_mean) },
     { k: 'diff_pvalue', l: 'p', f: fmtP },
-    { k: 'agent_diff_mean', l: 'Agent \u2212 policy', f: (v) => (isNum(v) ? fmtNum(v) : '\u2014'), cls: (r) => sign(r.agent_diff_mean) },
+    { k: 'agent_diff_mean', l: 'Agent \u2212 policy', f: (v) => (isNum(v) ? fmtNum(v) : NA), cls: (r) => sign(r.agent_diff_mean) },
     { k: 'agent_diff_pvalue', l: 'p', f: fmtP },
-    { k: 'agent_beats', l: 'Agent beats', f: (v) => (v === true ? 'yes' : v === false ? 'no' : '\u2014'), cls: (r) => (r.agent_beats === true ? 'pos' : r.agent_beats === false ? 'warn' : '') },
+    { k: 'agent_beats', l: 'Agent beats', f: (v) => (v === true ? 'yes' : v === false ? 'no' : NA), cls: (r) => (r.agent_beats === true ? 'pos' : r.agent_beats === false ? 'warn' : '') },
   ], rows);
   root.append(el('p', { class: 'vq-note', text: 'Simulation on synthetic or caller-supplied data: not evidence of tradable performance. p-values are two-sided paired bootstrap tests on episode returns; "beats" needs a positive mean difference and p < 0.05.' }));
 }
@@ -3497,7 +3663,7 @@ class StackedBars extends Chart {
     const slot = p.w / n, bw = Math.min(slot * 0.6, 96);
     const mx = this.mouse ? this.mouse.x : null;
     let hit = -1;
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     ctx.textBaseline = 'middle';
     for (let i = 0; i < n; i++) {
       const cx = p.x + slot * (i + 0.5);
@@ -3514,7 +3680,7 @@ class StackedBars extends Chart {
         ctx.fillRect(cx - bw / 2, yTop, bw, Math.max(0.5, yBot - yTop));
         ctx.globalAlpha = 1;
         if (yBot - yTop >= 15) {
-          ctx.fillStyle = s.ink || '#0b0e11';
+          ctx.fillStyle = inkOn(s.color);
           ctx.textAlign = 'center';
           ctx.fillText(fmt(v), cx, (yTop + yBot) / 2 + 0.5);
         }
@@ -3526,20 +3692,27 @@ class StackedBars extends Chart {
       ctx.textBaseline = 'middle';
     }
     if (sy.d0 < 0) {
-      ctx.strokeStyle = C.gridStrong;
+      ctx.strokeStyle = C.lineStrong;
       const y0 = Math.round(sy.px(0)) + 0.5;
       ctx.beginPath(); ctx.moveTo(p.x, y0); ctx.lineTo(p.x + p.w, y0); ctx.stroke();
     }
     drawFrame(ctx, p);
-    drawSwatches(ctx, { x: p.x, y: p.y - 24 }, this.segs.map((s) => [s.color, s.label]));
+    drawSwatches(ctx, p, this.segs.map((s) => [s.color, s.label]));
     if (hit >= 0) this.showTip(this.mouse.x, this.mouse.y, this.cats[hit], this.segs.map((s) => ({ c: s.color, l: s.label, v: fmt(s.values[hit]) })));
     else this.hideTip();
   }
 }
 
 function buildPortfolio(root, d) {
-  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
-  root.append(renderKpis(d.metrics));
+  const best = d.portfolios.reduce((a, q) => (q.sharpe > a.sharpe ? q : a), d.portfolios[0]);
+  const calm = d.portfolios.reduce((a, q) => (q.volatility < a.volatility ? q : a), d.portfolios[0]);
+  root.append(...[header(d, { statement: ['In sample, ', b(optTitle(best.name)), ' has the highest Sharpe ratio (', b(fmtNum(best.sharpe, 2)), ') and ', b(optTitle(calm.name)), ' the lowest volatility (', b(fmtPct(calm.volatility)), ') across ', b(String(d.assets.length)), ' assets.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(kpiFromMetrics(d.metrics, [
+    { key: 'best_sharpe', ctx: () => `${optTitle(best.name)}, in sample` },
+    { key: 'min_volatility', ctx: () => `${optTitle(calm.name)}, annualised` },
+    { key: 'mean_corr', ctx: () => 'average pairwise correlation' },
+    { key: 'assets', ctx: (m, by) => `${fmtMetric(by.observations && by.observations.value, 'int')} periods`, also: ['observations'] },
+  ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
   const add = (p) => { grid.append(p.root); return p; };
@@ -3550,11 +3723,11 @@ function buildPortfolio(root, d) {
 
   // ---- efficient frontier with the chosen portfolios
   const fp = add(panel('Efficient frontier', 's7', 'h-md', { hint: `annualised \u00b7 ${d.covariance.replace(/_/g, ' ')} covariance \u00b7 \u25c6 = optimiser portfolios, grey = single assets` }));
-  const fx = new XYChart(fp.host, { xName: 'volatility', xLabel: 'annualised volatility', xFmt: pct1, yFmt: pct1, xPad: 0.07, legend: [[C.accent, 'efficient frontier'], ...d.portfolios.map((q) => [color(q.name), optTitle(q.name)])] });
+  const fx = new XYChart(fp.host, { xName: 'volatility', xLabel: 'annualised volatility', xFmt: pct1, yFmt: pct1, xPad: 0.07, legend: [[C.bench, 'efficient frontier'], ...d.portfolios.map((q) => [color(q.name), optTitle(q.name)])] });
   fx.set(
-    [{ label: 'frontier', color: C.accent, x: d.frontier.volatility, y: d.frontier.return, width: 2, noTip: true }],
+    [{ label: 'frontier', color: C.bench, dash: [5, 4], x: d.frontier.volatility, y: d.frontier.return, width: 2, noTip: true }],
     [
-      ...d.assets.map((a) => ({ x: a.volatility, y: a.expected_return, color: '#7d8b9b', size: 3, text: a.name, label: `${a.name} \u00b7 vol ${fmtPct(a.volatility, 1)}` })),
+      ...d.assets.map((a) => ({ x: a.volatility, y: a.expected_return, color: C.bench, size: 3, text: a.name, label: `${a.name} \u00b7 vol ${fmtPct(a.volatility, 1)}` })),
       ...d.portfolios.map((q) => ({ x: q.volatility, y: q.expected_return, color: color(q.name), label: `${optTitle(q.name)} \u00b7 vol ${fmtPct(q.volatility, 1)}` })),
     ],
   );
@@ -3562,7 +3735,7 @@ function buildPortfolio(root, d) {
   // ---- correlation heatmap in hierarchical-clustering order
   const C0 = d.correlation;
   const cp = add(panel('Correlation', 's5', 'h-md', { hint: 'assets in hierarchical-clustering (HRP) order' }));
-  new MatrixChart(cp.host, { mode: 'div', vmax: 1, pos: hex(C.cyan), neg: hex(C.down), fmt: (v) => v.toFixed(2), valueLabel: 'Correlation', margin: { l: 72, t: 22, b: 6 } })
+  new MatrixChart(cp.host, { mode: 'div', vmax: 1, pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => v.toFixed(2), valueLabel: 'Correlation', margin: { l: 72, t: 22, b: 6 } })
     .set(C0.assets, C0.assets, C0.matrix);
 
   // ---- weights and risk contributions per optimiser
@@ -3571,7 +3744,7 @@ function buildPortfolio(root, d) {
   const wp = add(panel('Weights by optimiser', 's7', 'h-md', { hint: 'share of capital' }));
   new BarChart(wp.host, { xTicks: assets.map((a, i) => [i + 0.5, a]), yFmt: pct0, legend, valueLabel: 'Weight' }).set(groupedBars(assets, series('weights'), pct1));
   const rp = add(panel('Risk contributions', 's5', 'h-md', { hint: `share of portfolio volatility \u00b7 dashed = equal risk (${pct1(1 / assets.length)})` }));
-  new BarChart(rp.host, { xTicks: assets.map((a, i) => [i + 0.5, a]), yFmt: pct0, hlines: [{ y: 1 / assets.length, color: C.faint }], valueLabel: 'Risk share' })
+  new BarChart(rp.host, { xTicks: assets.map((a, i) => [i + 0.5, a]), yFmt: pct0, hlines: [{ y: 1 / assets.length, color: C.bench }], valueLabel: 'Risk share' })
     .set(groupedBars(assets, series('risk_contributions'), pct1));
 
   // ---- factor risk decomposition
@@ -3579,11 +3752,11 @@ function buildPortfolio(root, d) {
   if (F) {
     const dp = add(panel('Factor risk decomposition', 's7', 'h-md', { hint: `share of model variance \u00b7 ${F.observations} observations` }));
     const segs = F.factors.map((f, k) => ({ label: f, color: PALETTE[(k + 1) % PALETTE.length], values: F.portfolios.map((q) => q.factor_contributions[k]) }));
-    segs.push({ label: 'specific', color: '#5b6878', ink: C.white, values: F.portfolios.map((q) => q.specific_share) });
+    segs.push({ label: 'specific', color: C.bench, values: F.portfolios.map((q) => q.specific_share) });
     new StackedBars(dp.host, { yFmt: pct0 }).set(F.portfolios.map((q) => optTitle(q.name)), segs);
     const ep = add(panel('Factor exposures', 's5', 'h-md', { hint: 'time-series OLS betas per asset' }));
     new MatrixChart(ep.host, {
-      mode: 'div', pos: hex(C.cyan), neg: hex(C.down), fmt: (v) => v.toFixed(2), valueLabel: 'Beta', margin: { l: 72, t: 22, b: 6 },
+      mode: 'div', pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => v.toFixed(2), valueLabel: 'Beta', margin: { l: 72, t: 22, b: 6 },
       tipRows: (r) => [{ l: 'R\u00b2', v: F.r_squared[r].toFixed(2) }],
     }).set(F.assets, F.factors, F.exposures);
   }
@@ -3598,8 +3771,8 @@ function buildPortfolio(root, d) {
     { k: 'name', l: 'Optimiser', f: optTitle },
     { k: 'expected_return', l: 'Expected return', f: (v) => fmtPct(v, 2), cls: (r) => sgn(r.expected_return) },
     { k: 'volatility', l: 'Volatility', f: (v) => fmtPct(v, 2) },
-    { k: 'sharpe', l: 'Sharpe', f: (v) => (isNum(v) ? v.toFixed(2) : '\u2014'), cls: (r) => sgn(r.sharpe) },
-    { k: 'effective_n', l: 'Effective N', f: (v) => (isNum(v) ? v.toFixed(1) : '\u2014') },
+    { k: 'sharpe', l: 'Sharpe', f: (v) => (isNum(v) ? v.toFixed(2) : NA), cls: (r) => sgn(r.sharpe) },
+    { k: 'effective_n', l: 'Effective N', f: (v) => (isNum(v) ? v.toFixed(1) : NA) },
     { k: 'top', l: 'Largest weight', f: (v) => v },
     { k: 'converged', l: 'Converged', f: (v) => v },
   ], rows);
@@ -3609,8 +3782,7 @@ function buildPortfolio(root, d) {
 // ======================================================================================
 // runtime dashboard (kind = "runtime"): a trading-node run
 // ======================================================================================
-const ORDER_COLORS = { submitted: C.violet, accepted: C.cyan, partially_filled: '#5aa9ff', filled: C.up, canceled: '#7d8b9b', rejected: C.down, expired: '#e0c36a' };
-const orderColor = (s) => ORDER_COLORS[s] || C.faint;
+const orderColor = (s) => ORDER_COLORS[s] || C.bench;
 
 /** Vertical lines at x[]; with labels they are dashed full-height flags, without they are short ticks on the floor. */
 PAINT.vmarks = (ctx, L, c) => {
@@ -3618,7 +3790,7 @@ PAINT.vmarks = (ctx, L, c) => {
   ctx.save();
   ctx.strokeStyle = L.color;
   ctx.fillStyle = L.color;
-  ctx.font = `10px ${MONO}`;
+  ctx.font = font(11);
   ctx.textBaseline = 'top';
   L.x.forEach((t, i) => {
     const px = Math.round(sx.px(t)) + 0.5;
@@ -3642,8 +3814,15 @@ PAINT.vmarks = (ctx, L, c) => {
 
 function buildRuntime(root, d) {
   const status = el('span', { class: 'vq-status' }, el('i', { class: 'vq-dot ' + (d.run.killed ? 'bad' : 'ok') }), d.run.killed ? 'kill switch armed' : 'kill switch idle');
-  root.append(...[header(d, status), warningsBanner(d.warnings)].filter(Boolean));
-  root.append(renderKpis(d.metrics));
+  const total = mv(d, 'total_return');
+  root.append(...[header(d, { right: status, statement: ['Ended at ', b(fmtNum(mv(d, 'final_equity'))), ` ${d.run.currency || ''}`.trimEnd(), isNum(total) ? ` (${total < 0 ? 'down' : 'up'} ${fmtPct(Math.abs(total))})` : '', '; ', b(fmtNum(mv(d, 'orders'), 0)), ' orders, ',
+    b(fmtNum(mv(d, 'fills'), 0)), ' filled and ', b(fmtNum(mv(d, 'rejected'), 0)), ' rejected', d.run.killed ? '; the kill switch armed.' : '.'] }), warningsBanner(d.warnings)].filter(Boolean));
+  root.append(kpiFromMetrics(d.metrics, [
+    { key: 'final_equity', ctx: () => d.run.currency || 'account currency' },
+    { key: 'total_return', signed: true, ctx: () => 'over the run' },
+    { key: 'max_drawdown', ctx: () => 'deepest peak-to-trough fall' },
+    { key: 'rejected', ctx: (m, by) => `of ${fmtMetric(by.orders && by.orders.value, 'int')} orders`, also: ['orders'] },
+  ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
   const add = (p) => { grid.append(p.root); return p; };
@@ -3662,11 +3841,11 @@ function buildRuntime(root, d) {
 
   // ---- equity with kill switch and rejections
   const eqLayers = [
-    { type: 'area', x: EQ.t, y: EQ.value, color: C.cyan, label: 'equity', base: EQ.value[0], width: 1.6 },
-    { type: 'hline', y: EQ.value[0], color: C.faint },
+    { type: 'hline', y: EQ.value[0], color: C.bench },
+    { type: 'line', x: EQ.t, y: EQ.value, color: C.ink, label: 'equity', width: 1.5 },
   ];
-  if (rejects.length) eqLayers.push({ type: 'vmarks', x: rejects.map((e) => e.t), color: 'rgba(255,77,94,0.6)', noscale: true, noTip: true });
-  if (kills.length) eqLayers.push({ type: 'vmarks', x: kills.map((e) => e.t), names: kills.map(() => 'KILL SWITCH'), color: C.down, noscale: true, noTip: true });
+  if (rejects.length) eqLayers.push({ type: 'vmarks', x: rejects.map((e) => e.t), color: alpha(C.down, 0.6), noscale: true, noTip: true });
+  if (kills.length) eqLayers.push({ type: 'vmarks', x: kills.map((e) => e.t), names: kills.map(() => 'Kill switch'), color: C.down, noscale: true, noTip: true });
   const eqHint = [d.run.currency, kills.length ? 'dashed = kill switch' : null, rejects.length ? 'ticks = rejected orders' : null].filter(Boolean).join(' \u00b7 ');
   timePanel('Equity', 's8', 'h-md', eqLayers, { yFmt: (v) => fmtNum(v) }, eqHint);
 
@@ -3701,7 +3880,7 @@ function buildRuntime(root, d) {
       const sel = F.t.map((_, k) => k).filter((k) => F.instrument[k] === i);
       const s = priced.get(i);
       return [
-        ...(s ? [{ type: 'line', x: s.t, y: s.price, color: '#9aa7b5', label: d.prices.source === 'supplied' ? 'price' : 'fill price', width: 1.3 }] : []),
+        ...(s ? [{ type: 'line', x: s.t, y: s.price, color: C.ink, label: d.prices.source === 'supplied' ? 'price' : 'fill price', width: 1.3 }] : []),
         { type: 'markers', x: sel.map((k) => F.t[k]), y: sel.map((k) => F.price[k]), side: sel.map((k) => F.side[k]) },
       ];
     };
@@ -3728,7 +3907,7 @@ function buildRuntime(root, d) {
     const lp = add(panel('Acknowledgement latency', 's6', 'h-sm', { hint: `median ${ms(quantile(ack, 0.5))} \u00b7 p95 ${ms(quantile(ack, 0.95))}${fill.length ? ` \u00b7 median time to first fill ${ms(quantile(fill, 0.5))}` : ''}` }));
     const flat = ack[ack.length - 1] - ack[0] < 1e-9; // every order waited the same: one bar, not 24 empty bins
     new BarChart(lp.host, flat ? { xLabels: [ms(ack[0])], yFmt: (v) => fmtNum(v, 0), valueLabel: 'Orders' } : { xFmt: ms, yFmt: (v) => fmtNum(v, 0), valueLabel: 'Orders' })
-      .set(flat ? [{ x0: 0.2, x1: 0.8, y: ack.length, color: C.cyan, label: ms(ack[0]) }] : binBars(ack, 24, () => C.cyan, (a, b) => `${ms(a)} \u2026 ${ms(b)}`));
+      .set(flat ? [{ x0: 0.2, x1: 0.8, y: ack.length, color: C.c1, label: ms(ack[0]) }] : binBars(ack, 24, () => C.c1, (a, b) => `${ms(a)} \u2026 ${ms(b)}`));
   }
 
   // ---- risk events
@@ -3747,9 +3926,9 @@ function buildRuntime(root, d) {
   }));
   new DataTable(op.host, [
     { k: 't', l: 'Submitted (UTC)', f: (v) => fmtDateTime(v) }, { k: 'id', l: 'Order', f: (v) => v },
-    { k: 'instrument', l: 'Instrument', f: (v) => v }, { k: 'side', l: 'Side', f: (v) => v.toUpperCase(), cls: (r) => r.side },
+    { k: 'instrument', l: 'Instrument', f: (v) => v }, { k: 'side', l: 'Side', f: cap, cls: (r) => r.side },
     { k: 'type', l: 'Type', f: (v) => v }, { k: 'quantity', l: 'Quantity', f: (v) => fmtNum(v) },
-    { k: 'price', l: 'Limit', f: (v) => (isNum(v) ? fmtNum(v) : '\u2014') }, { k: 'filled', l: 'Filled', f: (v) => fmtNum(v) },
+    { k: 'price', l: 'Limit', f: (v) => (isNum(v) ? fmtNum(v) : NA) }, { k: 'filled', l: 'Filled', f: (v) => fmtNum(v) },
     { k: 'state', l: 'State', f: (v) => optTitle(v), cls: (r) => (r.state === 'rejected' ? 'neg' : r.state === 'filled' ? 'pos' : '') },
     { k: 'reason', l: 'Reason', f: (v) => v, cls: () => 'wide' },
   ], rows, { sortKey: 't' });
@@ -3759,10 +3938,8 @@ function buildRuntime(root, d) {
 // ======================================================================================
 // markets dashboard (kind = "markets"): calendar, sessions, tick ladder, price band
 // ======================================================================================
-const PHASE_COLORS = { pre_open: '#5aa9ff', opening_auction: C.violet, continuous: '#1f9d62', break: '#2a3544', closing_auction: C.accent, post_close: C.cyan, closed: '#1c2430' };
 const PHASE_NAMES = { pre_open: 'Pre-open', opening_auction: 'Opening auction', continuous: 'Continuous', break: 'Break', closing_auction: 'Closing auction', post_close: 'Post-close', closed: 'Closed' };
 const PHASE_SHORT = { pre_open: 'Pre', opening_auction: 'Open', continuous: 'Cont.', break: 'Break', closing_auction: 'Close', post_close: 'Post', closed: '' };
-const CAL_COLORS = { holiday: C.down, early: C.accent, special: C.violet };
 const CAL_NAMES = { holiday: 'Closed', early: 'Early close', special: 'Special schedule' };
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hm = (m) => { const t = Math.round(m); return `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}`; };
@@ -3797,11 +3974,11 @@ function laneList(d) {
 function renderSessions(host, d) {
   const lanes = laneList(d);
   const wrap = el('div');
-  const notes = el('div', { class: 'vq-pad', style: 'padding-top:0' });
+  const notes = el('div', { class: 'vq-pad vq-notes' });
   for (const lane of lanes) {
     const times = lane.sessions.map((s) => `${PHASE_NAMES[s.phase]} ${hm(s.start)}\u2013${hm(s.end)}`).join(' \u00b7 ');
     const dates = lane.dates ? ` (${lane.dates.length} day${lane.dates.length === 1 ? '' : 's'}: ${lane.dates.slice(0, 3).join(', ')}${lane.dates.length > 3 ? ', \u2026' : ''})` : '';
-    notes.append(el('p', { class: 'vq-note', style: 'margin:4px 0 0', text: `${lane.label}${dates}: ${times}` }));
+    notes.append(el('p', { class: 'vq-note', text: `${lane.label}${dates}: ${times}` }));
   }
   host.append(wrap, notes);
   const all = lanes.flatMap((l) => l.sessions);
@@ -3817,17 +3994,17 @@ function renderSessions(host, d) {
     const step = hi - lo > 600 ? 120 : 60;
     for (let m = Math.ceil(lo / step) * step; m <= hi; m += step) {
       root.append(svg('line', { x1: x(m), x2: x(m), y1: top - 4, y2: H - 18, stroke: C.grid }));
-      root.append(svg('text', { x: x(m), y: H - 4, fill: C.axis, 'font-size': 10, 'font-family': MONO, 'text-anchor': 'middle' }, hm(m)));
+      root.append(svg('text', { x: x(m), y: H - 4, fill: C.axis, 'font-size': 11, 'font-family': UI, 'text-anchor': 'middle' }, hm(m)));
     }
     lanes.forEach((lane, i) => {
       const y = top + 14 + i * pitch;
-      root.append(svg('text', { x: padL - 8, y: y + laneH / 2 + 3, fill: C.text, 'font-size': 10, 'font-family': MONO, 'text-anchor': 'end' }, lane.label));
+      root.append(svg('text', { x: padL - 8, y: y + laneH / 2 + 3, fill: C.text, 'font-size': 11, 'font-family': UI, 'text-anchor': 'end' }, lane.label));
       for (const s of lane.sessions) {
         const x0 = x(s.start), x1 = x(s.end), w = x1 - x0;
         const label = PHASE_NAMES[s.phase];
         root.append(svg('rect', { x: x0, y, width: Math.max(1, w - 1), height: laneH, fill: PHASE_COLORS[s.phase], 'fill-opacity': s.phase === 'break' ? 1 : 0.92 }, svg('title', null, `${label} ${hm(s.start)}\u2013${hm(s.end)}`)));
-        if (w >= label.length * 6.4 + 10) root.append(svg('text', { x: (x0 + x1) / 2, y: y + laneH / 2 + 3.5, fill: s.phase === 'break' ? C.axis : '#07090c', 'font-size': 10, 'font-family': MONO, 'font-weight': 700, 'text-anchor': 'middle' }, label));
-        else if (PHASE_SHORT[s.phase]) root.append(svg('text', { x: (x0 + x1) / 2, y: y - 4, fill: PHASE_COLORS[s.phase], 'font-size': 10, 'font-family': MONO, 'font-weight': 700, 'text-anchor': 'middle' }, PHASE_SHORT[s.phase]));
+        if (w >= label.length * 6.4 + 10) root.append(svg('text', { x: (x0 + x1) / 2, y: y + laneH / 2 + 3.5, fill: inkOn(PHASE_COLORS[s.phase]), 'font-size': 11, 'font-family': UI, 'font-weight': 600, 'text-anchor': 'middle' }, label));
+        else if (PHASE_SHORT[s.phase]) root.append(svg('text', { x: (x0 + x1) / 2, y: y - 4, fill: C.text, 'font-size': 11, 'font-family': UI, 'font-weight': 600, 'text-anchor': 'middle' }, PHASE_SHORT[s.phase]));
       }
     });
     wrap.replaceChildren(root);
@@ -3850,45 +4027,50 @@ function renderBand(host, d) {
   const P = d.prices, B = P.band, ref = Number(P.reference);
   host.classList.add('vq-pad');
   const left = el('div');
-  const table = el('table', { class: 'vq', style: 'width:auto;min-width:190px' },
-    el('thead', null, el('tr', null, el('th', { text: 'Price' }), el('th', { text: 'Tick' }), el('th', { text: '' }))),
-    el('tbody', null, ...P.ladder.map((r) => el('tr', { style: r.kind === 'reference' ? 'background:#171f2b' : '' },
-      el('td', { class: r.kind === 'reference' ? 'pos' : '', text: fmtDec(r.price) }), el('td', { text: fmtDec(r.tick) }),
-      el('td', { class: r.outside_band ? 'warn' : '', style: 'text-align:left', text: r.kind === 'reference' ? 'reference' : r.outside_band ? 'outside band' : '' })))));
+  const table = el('table', { class: 'vq auto' },
+    el('thead', null, el('tr', null, el('th', { class: 'a-r', text: 'Price' }), el('th', { class: 'a-r', text: 'Tick' }), el('th', { class: 'a-l', text: 'Status' }))),
+    el('tbody', null, ...P.ladder.map((r) => el('tr', { class: r.kind === 'reference' ? 'ref' : '' },
+      el('td', { class: 'a-r ' + (r.kind === 'reference' ? 'pos' : ''), text: fmtDec(r.price) }), el('td', { class: 'a-r', text: fmtDec(r.tick) }),
+      el('td', { class: 'a-l ' + (r.outside_band ? 'warn' : ''), text: r.kind === 'reference' ? 'reference' : r.outside_band ? 'outside band' : '' })))));
   if (B) {
     const floor = Number(B.floor), ceil = Number(B.ceiling);
     const W = 330, H = 236, top = 16, bot = 16, bx = 128, bw = 22;
     const y = (v) => top + ((ceil - v) / (ceil - floor)) * (H - top - bot);
     const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Daily price band around the reference price' });
-    const text = (tx, ty, fill, s, anchor = 'start', weight = 400) => svg('text', { x: tx, y: ty, fill, 'font-size': 10.5, 'font-family': MONO, 'font-weight': weight, 'text-anchor': anchor }, s);
-    root.append(svg('rect', { x: bx, y: y(ceil), width: bw, height: y(ref) - y(ceil), fill: C.up, 'fill-opacity': 0.28 }));
-    root.append(svg('rect', { x: bx, y: y(ref), width: bw, height: y(floor) - y(ref), fill: C.down, 'fill-opacity': 0.28 }));
+    const text = (tx, ty, fill, s, anchor = 'start', weight = 400) => svg('text', { x: tx, y: ty, fill, 'font-size': 11, 'font-family': UI, 'font-weight': weight, 'text-anchor': anchor }, s);
+    root.append(svg('rect', { x: bx, y: y(ceil), width: bw, height: y(ref) - y(ceil), fill: C.up, 'fill-opacity': 0.14 }));
+    root.append(svg('rect', { x: bx, y: y(ref), width: bw, height: y(floor) - y(ref), fill: C.down, 'fill-opacity': 0.14 }));
     const pct = B.pct == null ? '' : ` ${fmtPct(B.pct, 0)}`;
-    for (const [v, col, label, sub] of [[ceil, C.up, 'ceiling', `+${pct.trim()}`], [ref, C.white, 'reference', ''], [floor, C.down, 'floor', `\u2212${pct.trim()}`]]) {
+    for (const [v, col, label, sub] of [[ceil, C.up, 'ceiling', `+${pct.trim()}`], [ref, C.ink, 'reference', ''], [floor, C.down, 'floor', `\u2212${pct.trim()}`]]) {
       root.append(svg('line', { x1: bx - 8, x2: bx + bw + 8, y1: y(v), y2: y(v), stroke: col, 'stroke-width': 1.5 }));
-      root.append(text(bx - 14, y(v) + 4, col, `${label}${sub ? ' ' + sub : ''}`, 'end', 700));
+      root.append(text(bx - 14, y(v) + 4, col, `${label}${sub ? ' ' + sub : ''}`, 'end', 600));
       root.append(text(bx + bw + 14, y(v) + 4, C.text, fmtDec(v)));
     }
     for (const b of B.tick_boundaries) {
       const yy = y(Number(b));
-      root.append(svg('line', { x1: bx - 8, x2: bx + bw + 8, y1: yy, y2: yy, stroke: C.accent, 'stroke-dasharray': '3 2' }));
-      root.append(text(bx + bw + 14, yy + 4, C.accent, `tick changes at ${fmtDec(b)}`));
+      root.append(svg('line', { x1: bx - 8, x2: bx + bw + 8, y1: yy, y2: yy, stroke: C.warn, 'stroke-dasharray': '3 2' }));
+      root.append(text(bx + bw + 14, yy + 4, C.warn, `tick changes at ${fmtDec(b)}`));
     }
-    left.append(root, el('p', { class: 'vq-note', style: 'margin-top:0', text: `${B.ticks_to_ceiling} ticks up to the ceiling, ${B.ticks_to_floor} down to the floor.` }));
+    left.append(root, el('p', { class: 'vq-note', text: `${B.ticks_to_ceiling} ticks up to the ceiling, ${B.ticks_to_floor} down to the floor.` }));
   } else left.append(el('p', { class: 'vq-note', text: 'This venue has no daily price limit.' }));
-  host.append(el('div', { style: 'display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap' }, left, table));
+  host.append(el('div', { class: 'vq-band' }, left, table));
 }
 
 function buildMarkets(root, d) {
   root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
-  root.append(renderKpis(d.metrics));
+  root.append(kpiFromMetrics(d.metrics, [
+    { key: 'trading_days', ctx: (m, by) => `${fmtMetric(by.holidays && by.holidays.value, 'int')} closures in ${d.calendar.year}`, also: ['holidays'] },
+    { key: 'band', ctx: () => 'either side of the reference price' },
+    { key: 'lot_size', ctx: () => 'minimum order size' },
+    { key: 'settlement_days', ctx: () => 'trade date plus n days' },
+  ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
   const cal = d.calendar;
   const byDate = new Map(cal.exceptions.map((e) => [e.date, e]));
 
   const cp = panel(`Trading calendar ${cal.year}`, 's7', '', { hint: `source: ${cal.source}` });
-  cp.header.append(legendRow([[C.down, 'closed'], [C.accent, 'early close'], [C.violet, 'special'], [C.faint, 'weekend']]));
+  cp.header.append(legendRow([[C.down, 'closed'], [C.warn, 'early close'], [C.accent, 'special'], [C.axis, 'weekend']]));
   cp.host.append(el('div', { class: 'vq-cal' }, ...Array.from({ length: 12 }, (_, m) => monthBlock(cal.year, m, byDate, cal.weekmask))));
   grid.append(cp.root);
 
@@ -3896,7 +4078,7 @@ function buildMarkets(root, d) {
   grid.append(stack);
   const sp = panel('Session phases', '', '', { hint: d.market.timezone });
   renderSessions(sp.host, d);
-  const tp = panel('Tick ladder', '', '', { hint: `price \u2192 minimum increment \u00b7 lot ${fmtNum(Number(d.metrics.find((m) => m.key === 'lot_size').value))}` });
+  const tp = panel('Tick ladder', '', '', { hint: `price to minimum increment, lot ${fmtNum(Number(d.metrics.find((m) => m.key === 'lot_size').value))}` });
   renderTicks(tp.host, d);
   const bp = panel('Daily price band', '', '', { hint: `reference ${fmtDec(d.prices.reference)} ${d.prices.currency}` });
   renderBand(bp.host, d);
@@ -3908,7 +4090,7 @@ function buildMarkets(root, d) {
   new DataTable(lp.host, [
     { k: 'date', l: 'Date', f: (v) => v }, { k: 'weekday', l: 'Day', f: (v) => v },
     { k: 'what', l: 'Status', f: (v) => v, cls: (r) => (r.kind === 'holiday' ? 'neg' : 'warn') },
-    { k: 'label', l: 'Reason', f: (v) => v || '\u2014', cls: () => 'wide' },
+    { k: 'label', l: 'Reason', f: (v) => v || NA, cls: () => 'wide' },
   ], closures, { sortKey: 'date' });
 
   const rp = panel('Venue rules', 's6', 'h-md', { hint: d.market.id });
@@ -3919,8 +4101,8 @@ function buildMarkets(root, d) {
     ['Short selling', yes(d.market.allow_short)], ['Sell before settlement', yes(d.market.sell_unsettled)],
     ['Odd lots', yes(d.market.odd_lot_allowed)], ['Order types', d.market.order_types.join(', ') || 'limit and market'],
   ];
-  rp.host.append(el('table', { class: 'vq', style: 'margin-bottom:6px' }, el('tbody', null, ...facts.map(([k, v]) => el('tr', null, el('td', { text: k }), el('td', { text: v }))))));
-  for (const note of d.market.notes) rp.host.append(el('p', { class: 'vq-note', style: 'margin:4px 0 0', text: note }));
+  dlBox(rp.host, facts);
+  for (const note of d.market.notes) rp.host.append(el('p', { class: 'vq-note', text: note }));
 }
 
 // ======================================================================================
@@ -3928,14 +4110,14 @@ function buildMarkets(root, d) {
 // (kinds "rl_walk_forward", "rl_tune", "marl", "rl_offline")
 // ======================================================================================
 const colRows = (cols) => rowsOf(cols, Object.keys(cols));
-const pctOrDash = (v) => (isNum(v) ? fmtPct(v) : '\u2014');
-const numOrDash = (v) => (isNum(v) ? fmtNum(v) : '\u2014');
-const tableHeight = (n, max = 320) => `${Math.min(max, 34 + 22 * Math.max(1, n))}px`;
+const pctOrDash = (v) => (isNum(v) ? fmtPct(v) : NA);
+const numOrDash = (v) => (isNum(v) ? fmtNum(v) : NA);
+const tableHeight = (n, max = 320) => `${Math.min(max, 36 + 24 * Math.max(1, n))}px`;
 
-function rlHead(root, d, grid = true) {
-  root.append(...[header(d), warningsBanner(d.warnings)].filter(Boolean));
-  if (d.metrics && d.metrics.length) root.append(renderKpis(d.metrics));
-  if (!grid) return null;
+function rlHead(root, d, plan = {}) {
+  root.append(...[header(d, { statement: plan.statement }), warningsBanner(d.warnings)].filter(Boolean));
+  if (plan.kpis) root.append(plan.kpis);
+  else if (d.metrics && d.metrics.length) root.append(kpiFromMetrics(d.metrics, plan.heads || [], plan.extra || []));
   const g = el('div', { class: 'vq-grid' });
   root.append(g);
   return g;
@@ -3955,16 +4137,25 @@ function tablePanel(grid, title, span, cols, rows, opts, extra) {
 }
 
 function buildWalkForward(root, d) {
-  const grid = rlHead(root, d);
   const names = d.policies, ref = d.reference;
-  const color = (n) => policyColor(names, n);
+  const color = (n) => policyColor(names, n, ref, names[0]);
+  const grid = rlHead(root, d, {
+    statement: ['Retrained on ', b(fmtNum(mv(d, 'folds'), 0)), ' rolling folds, the agent returned ', b(signedPct(mv(d, 'stitched_return'))), ' stitched out of sample against ',
+      b(signedPct(mv(d, 'ref_stitched_return'))), ` for ${ref || 'the reference'}; it beat the reference in `, b(fmtPct(mv(d, 'win_rate'), 0)), ' of folds.'],
+    heads: [
+      { key: 'stitched_return', signed: true, ctx: (m, by) => `reference ${signedPct(by.ref_stitched_return && by.ref_stitched_return.value)}`, also: ['ref_stitched_return'] },
+      { key: 'stitched_sharpe', ctx: () => 'out of sample, annualised' },
+      { key: 'stitched_max_drawdown', ctx: () => 'deepest peak-to-trough fall' },
+      { key: 'win_rate', ctx: (m, by) => `of ${fmtMetric(by.folds && by.folds.value, 'int')} folds`, also: ['folds'] },
+    ],
+  });
   const F = d.folds;
   const foldIds = [...new Set(F.fold)].sort((a, b) => a - b);
   const lookup = new Map(F.fold.map((f, i) => [`${f}|${F.policy[i]}`, i]));
   const valueAt = (key, fold, policy) => { const i = lookup.get(`${fold}|${policy}`); return i === undefined ? NaN : num(F[key][i]); };
   const legend = legendRow(names.map((n) => [color(n), n]));
 
-  grid.append(section('Out of sample \u00b7 each fold is tested on bars the agent never trained on'));
+  grid.append(section('Out of sample: each fold is tested on bars the agent never trained on'));
   const METRICS = {
     total_return: ['Return per fold', pctOrDash, 'total return over the test window'],
     sharpe: ['Sharpe per fold', numOrDash, 'annualised, per test window'],
@@ -3988,7 +4179,7 @@ function buildWalkForward(root, d) {
       const row = lookup.get(`${f}|${names[0]}`);
       return [i + 0.5, row === undefined ? `#${f}` : `#${f} ${String(F.test_start[row]).slice(0, 10)}`];
     });
-    bc.set(bars.length ? bars : [{ x0: 0, x1: 1, y: 0, color: C.faint, label: 'no data' }]);
+    bc.set(bars.length ? bars : [{ x0: 0, x1: 1, y: 0, color: C.bench, label: 'no data' }]);
   };
   bp.header.append(selectEl('Metric', Object.entries(METRICS).map(([k, v]) => [k, v[0]]), 'total_return', (k) => {
     bp.root.querySelector('h3').textContent = METRICS[k][0];
@@ -4000,8 +4191,8 @@ function buildWalkForward(root, d) {
   const S = d.stitched;
   const sp = addPanel(grid, 'Stitched out-of-sample equity', 's5', 'h-lg', { hint: 'test windows compounded in order, start = 1' });
   sp.header.append(legend.cloneNode(true));
-  const chart = new XYChart(sp.host, { xName: S.t ? 'date' : 'step', xFmt: S.t ? fmtDate : null, yFmt: (v) => v.toFixed(3), hlines: [{ y: 1, color: C.faint }] });
-  chart.set(S.series.map((s) => ({ label: s.policy, color: color(s.policy), x: S.t || s.equity.map((_, i) => i), y: arr(s.equity), width: s.policy === names[0] ? 2.2 : 1.3 })));
+  const chart = new XYChart(sp.host, { xName: S.t ? 'date' : 'step', xFmt: S.t ? fmtDate : null, yFmt: (v) => v.toFixed(3), hlines: [{ y: 1, color: C.bench }] });
+  chart.set(S.series.map((s) => ({ label: s.policy, color: color(s.policy), x: S.t || s.equity.map((_, i) => i), y: arr(s.equity), width: s.policy === names[0] ? 2.2 : 1.3, dash: s.policy === ref ? [5, 4] : null })));
 
   grid.append(section('Comparison'));
   const sign = (v) => sgn(v);
@@ -4021,12 +4212,12 @@ function buildWalkForward(root, d) {
     { k: 'diff_ci_low', l: 'CI low', f: pctOrDash },
     { k: 'diff_ci_high', l: 'CI high', f: pctOrDash },
     { k: 'diff_pvalue', l: 'p', f: fmtP },
-    { k: 'win_rate', l: 'Win rate', f: (v) => (isNum(v) ? fmtPct(v, 0) : '\u2014') },
+    { k: 'win_rate', l: 'Win rate', f: (v) => (isNum(v) ? fmtPct(v, 0) : NA) },
   ], colRows(d.comparison), { maxHeight: 220 }, { hint: ref ? `paired bootstrap on per-fold return differences \u00b7 reference ${ref}` : '' });
 
   const foldRows = foldIds.map((f) => {
     const i = lookup.get(`${f}|${names[0]}`);
-    const row = { fold: f, train: `${String(F.train_start[i]).slice(0, 10)} \u2192 ${String(F.train_end[i]).slice(0, 10)}`, test: `${String(F.test_start[i]).slice(0, 10)} \u2192 ${String(F.test_end[i]).slice(0, 10)}` };
+    const row = { fold: f, train: `${String(F.train_start[i]).slice(0, 10)} to ${String(F.train_end[i]).slice(0, 10)}`, test: `${String(F.test_start[i]).slice(0, 10)} to ${String(F.test_end[i]).slice(0, 10)}` };
     for (const n of names) row[n] = valueAt('total_return', f, n);
     return row;
   });
@@ -4046,30 +4237,39 @@ const SELECTION_ROWS = [
   ['bootstrap_optimism', 'Bootstrap optimism', numOrDash, 'Average amount by which the best in-sample resample overstates that config on held-out episodes.'],
   ['corrected_score', 'Corrected score', numOrDash, 'Best score minus the bootstrap optimism: a more honest estimate of what to expect.'],
   ['sharpe', 'Winner Sharpe', numOrDash, (S) => `Per-episode Sharpe ratio ${basisText(S)}.`],
-  ['psr_zero', 'PSR (SR > 0)', (v) => (isNum(v) ? v.toFixed(3) : '\u2014'), (S) => `P(true Sharpe > 0) ${basisText(S)}; not deflated.`],
-  ['dsr', 'Deflated Sharpe', (v) => (isNum(v) ? v.toFixed(3) : '\u2014'), (S) => `PSR deflated for the number of configurations tried; below about 0.95 the result is not distinguishable from luck.${S.sharpe_basis === 'returns' ? ' Computed on raw returns: not meaningful for cost-type objectives with negative returns.' : ''}`],
+  ['psr_zero', 'PSR (SR > 0)', (v) => (isNum(v) ? v.toFixed(3) : NA), (S) => `P(true Sharpe > 0) ${basisText(S)}; not deflated.`],
+  ['dsr', 'Deflated Sharpe', (v) => (isNum(v) ? v.toFixed(3) : NA), (S) => `PSR deflated for the number of configurations tried; below about 0.95 the result is not distinguishable from luck.${S.sharpe_basis === 'returns' ? ' Computed on raw returns: not meaningful for cost-type objectives with negative returns.' : ''}`],
   ['pvalue_bonferroni', 'Bonferroni p-value', fmtP, 'Paired p-value against the reference policy, multiplied by the number of configurations.'],
 ];
 
 function buildTune(root, d) {
-  const grid = rlHead(root, d);
   const T = d.trials, B = d.best, S = d.selection, n = T.trial.length;
+  const grid = rlHead(root, d, {
+    statement: ['Best of ', b(fmtNum(mv(d, 'n_configs'), 0)), ' configurations scored ', b(fmtNum(mv(d, 'best_score'))), '; corrected for selection it is ', b(fmtNum(mv(d, 'corrected_score'))),
+      ', with a deflated Sharpe of ', b(fmtNum(mv(d, 'dsr'))), ' and a Bonferroni p of ', b(fmtNum(mv(d, 'pvalue_bonferroni'))), '.'],
+    heads: [
+      { key: 'best_score', ctx: (m, by) => `${fmtMetric(by.n_evaluations && by.n_evaluations.value, 'int')} evaluations` },
+      { key: 'corrected_score', ctx: () => 'after bootstrap optimism' },
+      { key: 'dsr', ctx: () => 'deflated Sharpe; below 0.95 looks like luck' },
+      { key: 'pvalue_bonferroni', ctx: () => 'against the reference policy' },
+    ],
+  });
   const dir = d.maximize ? 'higher is better' : 'lower is better';
   const budgets = [...new Set(T.budget)];
   let mode = T.bracket.some((b) => b !== T.bracket[0]) ? 'bracket' : 'rung';
-  const colorOf = (i) => (T.trial[i] === B.trial ? C.white : PALETTE[(mode === 'bracket' ? T.bracket[i] : T.rung[i]) % PALETTE.length]);
+  const colorOf = (i) => (T.trial[i] === B.trial ? C.ink : PALETTE[(mode === 'bracket' ? T.bracket[i] : T.rung[i]) % PALETTE.length]);
   const keyOf = (i) => (mode === 'bracket' ? T.bracket[i] : T.rung[i]);
 
   // best config card
-  const bp = addPanel(grid, 'Best configuration', 's4', '', { hint: `trial ${B.trial} \u00b7 ${dir}` });
+  const bp = addPanel(grid, 'Best configuration', 's4', '', { hint: `trial ${B.trial}, ${dir}` });
   bp.host.classList.add('vq-pad');
   const facts = [['Score', numOrDash(B.score)], ['Budget', fmtNum(B.budget, 0)], ['Config', `#${B.config}`], ...Object.entries(B.params).map(([k, v]) => [optTitle(k), typeof v === 'number' ? fmtNum(v) : String(v)])];
   for (const [k, v] of Object.entries(B.metrics)) if (isNum(v)) facts.push([optTitle(k), fmtNum(v)]);
-  bp.host.append(el('table', { class: 'vq', style: 'margin-bottom:6px' }, el('tbody', null, ...facts.map(([k, v]) => el('tr', null, el('td', { text: k }), el('td', { text: v }))))));
-  bp.host.append(el('p', { class: 'vq-note', style: 'margin:4px 0 0', text: `${d.method} search over ${S.n_configs} configurations and ${n} evaluations.` }));
+  dlBox(bp.host, facts);
+  bp.host.append(el('p', { class: 'vq-note', text: `${d.method} search over ${S.n_configs} configurations and ${n} evaluations.` }));
 
   // score vs budget
-  const sp = addPanel(grid, 'Score vs budget', 's8', 'h-lg', { hint: 'one dot per evaluation \u00b7 white = chosen trial' });
+  const sp = addPanel(grid, 'Score vs budget', 's8', 'h-lg', { hint: 'one dot per evaluation, dark = chosen trial' });
   const legendHost = el('span');
   sp.header.append(legendHost);
   const sc = new ScatterChart(sp.host, {
@@ -4088,7 +4288,7 @@ function buildTune(root, d) {
   drawScatter();
 
   // selection bias
-  grid.append(section('Selection bias \u00b7 how much of the winning score is luck?'));
+  grid.append(section('Selection bias: how much of the winning score is luck?'));
   const rows = SELECTION_ROWS.filter(([k]) => isNum(S[k])).map(([k, label, fmt, why]) => ({ label, value: fmt(S[k]), why: typeof why === 'function' ? why(S) : why }));
   tablePanel(grid, 'Selection-bias report', 's8', [
     { k: 'label', l: 'Diagnostic', f: (v) => v }, { k: 'value', l: 'Value', f: (v) => v },
@@ -4106,7 +4306,7 @@ function buildTune(root, d) {
     { k: 'trial', l: 'Trial', f: (v) => String(v) }, { k: 'config', l: 'Config', f: (v) => String(v) },
     { k: 'bracket', l: 'Bracket', f: (v) => String(v) }, { k: 'rung', l: 'Rung', f: (v) => String(v) },
     { k: 'budget', l: 'Budget', f: (v) => fmtNum(v, 0) }, { k: 'score', l: 'Score', f: (v) => fmtNum(v), cls: (r) => (r.trial === B.trial ? 'pos' : '') },
-    { k: 'seconds', l: 'Seconds', f: (v) => (isNum(v) ? v.toFixed(2) : '\u2014') }, { k: 'params', l: 'Parameters', f: (v) => v, cls: () => 'wide' },
+    { k: 'seconds', l: 'Seconds', f: (v) => (isNum(v) ? v.toFixed(2) : NA) }, { k: 'params', l: 'Parameters', f: (v) => v, cls: () => 'wide' },
   ], trialRows, { sortKey: 'score', asc: !d.maximize, maxHeight: 380 }, { hint: `${budgets.length} distinct budget(s) \u00b7 click a header to sort` });
 }
 
@@ -4117,13 +4317,19 @@ function flatten(prefix, value, out) {
   } else out.push([prefix, value]);
   return out;
 }
-const showCell = (v) => (isNum(v) ? fmtNum(v, Number.isInteger(v) ? 0 : undefined) : v === null || v === undefined ? '\u2014' : Array.isArray(v) ? v.join(', ') : String(v));
+const showCell = (v) => (isNum(v) ? fmtNum(v, Number.isInteger(v) ? 0 : undefined) : v === null || v === undefined ? NA : Array.isArray(v) ? v.join(', ') : String(v));
 
 function buildMarl(root, d) {
-  const grid = rlHead(root, { ...d, subtitle: `method: ${d.method}` });
   const flat = flatten('', d.summary, []);
-  const tiles = flat.filter(([, v]) => isNum(v) || typeof v === 'string').slice(0, 10);
-  if (tiles.length) root.insertBefore(el('div', { class: 'vq-kpis' }, ...tiles.map(([k, v]) => kpiTile(optTitle(k), showCell(v), typeof v === 'string' ? 'txt' : '').root)), grid);
+  const Sm = d.summary;
+  const heads = flat.filter(([, v]) => isNum(v)).slice(0, 4);
+  const headKeys = new Set(heads.map(([k]) => k));
+  const grid = rlHead(root, { ...d, subtitle: `method: ${d.method}` }, {
+    statement: [b(String(d.method)), ' learners', Array.isArray(Sm.learners) ? ` (${Sm.learners.join(', ')})` : '', isNum(Sm.episodes_per_learner) ? ' trained for ' : ' trained together', ...(isNum(Sm.episodes_per_learner) ? [b(fmtNum(Sm.episodes_per_learner, 0)), ' episodes each'] : []),
+      ...(isNum(Sm.spread_ticks) ? ['; the market ended with a mean spread of ', b(fmtNum(Sm.spread_ticks)), ' ticks'] : []), '.'],
+    kpis: kpiBlock(heads.map(([k, v]) => ({ label: optTitle(k), value: showCell(v), ctx: 'training summary' })),
+      flat.filter(([k, v]) => !headKeys.has(k) && (isNum(v) || typeof v === 'string')).map(([k, v]) => [optTitle(k), showCell(v)])),
+  });
 
   const tableOf = (name) => d.tables[name] || d.tables.training;
   const colOf = (t, c) => t.rows.map((r) => num(r[t.columns.indexOf(c)]));
@@ -4180,7 +4386,7 @@ class IntervalChart extends Chart {
     const total = G.reduce((s, g) => s + g.rows.length + 1, 0);
     const rh = Math.min(22, p.h / total);
     const xt = linearTicks(sx.d0, sx.d1, Math.max(2, p.w / 90));
-    ctx.font = `10px ${MONO}`;
+    ctx.font = font(11);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     for (const t of xt.ticks) {
@@ -4194,13 +4400,13 @@ class IntervalChart extends Chart {
     let tip = null, y = p.y;
     G.forEach((g) => {
       const top = y, h = (g.rows.length + 1) * rh;
-      ctx.fillStyle = 'rgba(255,255,255,0.025)';
+      ctx.fillStyle = alpha(C.text, 0.04);
       ctx.fillRect(p.x - this.m.l + 4, top, p.w + this.m.l - 4, h);
       if (g.truth) {
-        ctx.fillStyle = 'rgba(255,176,0,0.13)';
+        ctx.fillStyle = alpha(C.ink, 0.1);
         ctx.fillRect(sx.px(g.truth.lo), top + rh, Math.max(1, sx.px(g.truth.hi) - sx.px(g.truth.lo)), h - rh);
         const tx = Math.round(sx.px(g.truth.est)) + 0.5;
-        ctx.strokeStyle = C.accent;
+        ctx.strokeStyle = C.ink;
         ctx.setLineDash([4, 3]);
         ctx.beginPath(); ctx.moveTo(tx, top + rh * 0.6); ctx.lineTo(tx, top + h); ctx.stroke();
         ctx.setLineDash([]);
@@ -4208,15 +4414,15 @@ class IntervalChart extends Chart {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = g.color;
-      ctx.font = `700 10.5px ${MONO}`;
+      ctx.font = font(12, 600);
       ctx.fillText(g.label, p.x - this.m.l + 10, top + rh / 2);
-      ctx.font = `10px ${MONO}`;
+      ctx.font = font(11);
       g.rows.forEach((r, i) => {
         const cy = top + rh * (i + 1.5);
         ctx.textAlign = 'right';
-        ctx.fillStyle = r.truth ? C.accent : C.axis;
+        ctx.fillStyle = r.truth ? C.ink : C.axis;
         ctx.fillText(r.label, p.x - 8, cy);
-        const col = r.truth ? C.accent : g.color;
+        const col = r.truth ? C.ink : g.color;
         const hot = mouse && Math.abs(mouse.y - cy) < rh / 2 && mouse.x < p.x + p.w + 4;
         ctx.strokeStyle = col;
         ctx.lineWidth = hot ? 2 : 1.4;
@@ -4239,15 +4445,15 @@ class IntervalChart extends Chart {
         if (hot) {
           const f = (v) => fmtNum(v);
           tip = [mouse.x, mouse.y, `${g.label} \u00b7 ${r.label}`, [
-            { l: 'estimate', v: f(r.est) }, { l: '95% interval', v: isNum(r.lo) ? `${f(r.lo)} \u2026 ${f(r.hi)}` : '\u2014' },
-            ...(g.truth && !r.truth ? [{ l: 'online truth', v: f(g.truth.est) }, { l: 'error', v: isNum(r.est) ? f(r.est - g.truth.est) : '\u2014' }] : []),
+            { l: 'estimate', v: f(r.est) }, { l: '95% interval', v: isNum(r.lo) ? `${f(r.lo)} \u2026 ${f(r.hi)}` : NA },
+            ...(g.truth && !r.truth ? [{ l: 'online truth', v: f(g.truth.est) }, { l: 'error', v: isNum(r.est) ? f(r.est - g.truth.est) : NA }] : []),
             ...(isNum(r.ess) ? [{ l: 'ESS fraction', v: fmtPct(r.ess, 1) }] : []),
           ]];
         }
       });
       y += h;
     });
-    ctx.strokeStyle = C.gridStrong;
+    ctx.strokeStyle = C.grid;
     ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w, total * rh);
     if (tip) this.showTip(...tip); else this.hideTip();
   }
@@ -4255,21 +4461,27 @@ class IntervalChart extends Chart {
 
 function buildOffline(root, d) {
   const S = d.summary, E = d.estimates;
-  const tiles = [kpiTile('Environment', S.env_id || '\u2014', 'txt').root, kpiTile('Best online', S.best_online || '\u2014', 'txt').root];
-  if (S.behaviour) tiles.push(kpiTile('Behaviour', `${S.behaviour.policy} \u00b7 \u03b5 ${S.behaviour.epsilon ?? '\u2014'}`, 'txt').root);
-  tiles.push(kpiTile('OPE ranks like online', S.ope_ranking_agrees === true ? 'yes' : S.ope_ranking_agrees === false ? 'no' : '\u2014', S.ope_ranking_agrees === true ? 'pos' : S.ope_ranking_agrees === false ? 'warn' : '').root);
   const warns = d.warnings.length > 5 ? [...d.warnings.slice(0, 4), `\u2026 and ${d.warnings.length - 5} more estimator warnings (see summary.warnings in the payload)`, d.warnings[d.warnings.length - 1]] : d.warnings;
-  root.append(...[header(d), warningsBanner(warns)].filter(Boolean));
-  const metricTiles = renderKpis(d.metrics);
-  metricTiles.prepend(...tiles);
-  root.append(metricTiles);
+  const verdictText = S.ope_ranking_agrees === true ? 'rank the policies like the online truth' : S.ope_ranking_agrees === false ? 'do not rank the policies like the online truth' : 'were checked against the online truth';
+  root.append(...[header(d, { statement: [
+    'Behaviour policy returned ', b(fmtNum(mv(d, 'behaviour_return'))), ' per episode over ', b(fmtNum(mv(d, 'episodes'), 0)), ' logged episodes; the best online policy returned ',
+    b(fmtNum(mv(d, 'best_online'))), '. Offline estimates ', verdictText, '.'] }), warningsBanner(warns)].filter(Boolean));
+  root.append(kpiFromMetrics(d.metrics, [
+    { key: 'behaviour_return', ctx: (m, by) => `mean over ${fmtMetric(by.episodes && by.episodes.value, 'int')} logged episodes`, also: ['episodes'] },
+    { key: 'best_online', ctx: () => 'best policy on fresh simulated episodes' },
+    { custom: { label: 'OPE ranks like online', value: S.ope_ranking_agrees === true ? 'Yes' : S.ope_ranking_agrees === false ? 'No' : NA, ctx: 'doubly-robust estimate against the online truth', tone: S.ope_ranking_agrees === true ? 'pos' : S.ope_ranking_agrees === false ? 'warn' : '' } },
+    { key: 'policies', ctx: () => 'evaluated offline and online' },
+  ], [
+    ['Environment', S.env_id || NA], ['Best online policy', S.best_online || NA],
+    ...(S.behaviour ? [['Behaviour policy', `${S.behaviour.policy}, \u03b5 ${S.behaviour.epsilon ?? NA}`]] : []),
+  ]));
   const grid = el('div', { class: 'vq-grid' });
   root.append(grid);
 
   const names = [...new Set(E.policy)].sort((a, b) => (a === 'behaviour') - (b === 'behaviour') || S.policies.indexOf(a) - S.policies.indexOf(b));
   const order = ['online', ...S.methods, 'behaviour'];
   const rank = (m) => { const i = order.indexOf(m); return i < 0 ? order.length : i; };
-  const color = (n) => (n === 'behaviour' ? C.faint : policyColor(S.policies, n));
+  const color = (n) => (n === 'behaviour' ? C.bench : policyColor(S.policies, n));
   const index = new Map(E.policy.map((p, i) => [`${p}|${E.method[i]}`, i]));
   const rowAt = (i) => ({ est: E.estimate[i], lo: E.ci_low[i], hi: E.ci_high[i], ess: E.ess_fraction[i], n: E.n_episodes[i] });
   const groups = names.map((policy) => {
@@ -4277,31 +4489,31 @@ function buildOffline(root, d) {
     const t = index.get(`${policy}|online`);
     return { label: policy, color: color(policy), truth: t === undefined || !isNum(E.estimate[t]) ? null : rowAt(t), rows: ids.map((i) => ({ label: E.method[i], truth: E.method[i] === 'online', ...rowAt(i) })) };
   });
-  grid.append(section('Off-policy estimates vs the online truth \u00b7 does evaluating on logged data predict deployment?'));
+  grid.append(section('Off-policy estimates against the online truth'));
   const rowsTotal = groups.reduce((s, g) => s + g.rows.length + 1, 0);
-  const ip = addPanel(grid, 'Estimated policy value', 's8', '', { hint: 'dot = estimate \u00b7 whisker = 95% interval \u00b7 \u25c6 and dashed line = online truth' });
+  const ip = addPanel(grid, 'Estimated policy value', 's8', '', { hint: 'dot = estimate, whisker = 95% interval, diamond and dashed line = online truth' });
   ip.body.style.height = `${Math.max(240, rowsTotal * 22 + 44)}px`;
   new IntervalChart(ip.host).set(groups);
 
   // ESS
   const essMethods = S.methods.filter((m) => E.method.some((x, i) => x === m && isNum(E.ess_fraction[i])));
   const essPolicies = names.filter((n) => n !== 'behaviour');
-  const ep = addPanel(grid, 'Effective sample size', 's4', 'h-md', { hint: 'ESS / episodes \u00b7 low = a few episodes dominate' });
+  const ep = addPanel(grid, 'Effective sample size', 's4', 'h-md', { hint: 'ESS / episodes; low means a few episodes dominate' });
   if (essMethods.length) {
-    const series = essMethods.map((m, j) => ({ name: m, color: PALETTE[(j + 3) % PALETTE.length], values: essPolicies.map((n) => { const i = index.get(`${n}|${m}`); return i === undefined ? NaN : num(E.ess_fraction[i]); }) }));
+    const series = essMethods.map((m, j) => ({ name: m, color: PALETTE[j % PALETTE.length], values: essPolicies.map((n) => { const i = index.get(`${n}|${m}`); return i === undefined ? NaN : num(E.ess_fraction[i]); }) }));
     ep.header.append(legendRow(series.map((s) => [s.color, s.name])));
     const bars = groupedBars(essPolicies, series, (v) => fmtPct(v, 1)).filter((b) => isNum(b.y));
-    new BarChart(ep.host, { yFmt: (v) => fmtPct(v, 1), xTicks: essPolicies.map((n, i) => [i + 0.5, n]) }).set(bars.length ? bars : [{ x0: 0, x1: 1, y: 0, color: C.faint, label: 'no data' }]);
+    new BarChart(ep.host, { yFmt: (v) => fmtPct(v, 1), xTicks: essPolicies.map((n, i) => [i + 0.5, n]) }).set(bars.length ? bars : [{ x0: 0, x1: 1, y: 0, color: C.bench, label: 'no data' }]);
   } else ep.host.append(el('div', { class: 'vq-empty', text: 'No estimator reported an effective sample size.' }));
 
   // dataset
   grid.append(section('Logged dataset and fitting'));
   const returns = d.dataset.return.filter(isNum);
-  const hp = addPanel(grid, 'Behaviour episode returns', d.fit ? 's6' : 's12', 'h-md', { hint: `${returns.length} logged episodes \u00b7 line = mean` });
+  const hp = addPanel(grid, 'Behaviour episode returns', d.fit ? 's6' : 's12', 'h-md', { hint: `${returns.length} logged episodes, line = mean` });
   if (returns.length) {
     const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
-    const bars = binBars(returns, clamp(Math.ceil(Math.sqrt(returns.length)), 6, 40), () => C.cyan, (a, b) => `${fmtNum(a)} \u2026 ${fmtNum(b)}`);
-    new BarChart(hp.host, { xFmt: (v) => fmtNum(v), valueLabel: 'episodes', vlines: [{ x: mean, color: C.accent, label: `mean ${fmtNum(mean)}` }] }).set(bars);
+    const bars = binBars(returns, clamp(Math.ceil(Math.sqrt(returns.length)), 6, 40), () => C.c1, (a, b) => `${fmtNum(a)} \u2026 ${fmtNum(b)}`);
+    new BarChart(hp.host, { xFmt: (v) => fmtNum(v), valueLabel: 'episodes', vlines: [{ x: mean, color: C.ink, label: `mean ${fmtNum(mean)}` }] }).set(bars);
   }
   if (d.fit) {
     const F = d.fit;
@@ -4328,15 +4540,16 @@ function buildOffline(root, d) {
   tablePanel(grid, 'Estimates', 's12', [
     { k: 'policy', l: 'Policy', f: (v) => v }, { k: 'method', l: 'Method', f: (v) => v },
     { k: 'estimate', l: 'Estimate', f: numOrDash }, { k: 'ci_low', l: 'CI low', f: numOrDash }, { k: 'ci_high', l: 'CI high', f: numOrDash },
-    { k: 'error', l: 'Error vs online', f: numOrDash }, { k: 'ess_fraction', l: 'ESS', f: (v) => (isNum(v) ? fmtPct(v, 1) : '\u2014') },
-    { k: 'n_episodes', l: 'Episodes', f: (v) => (isNum(v) ? fmtNum(v, 0) : '\u2014') },
+    { k: 'error', l: 'Error vs online', f: numOrDash }, { k: 'ess_fraction', l: 'ESS', f: (v) => (isNum(v) ? fmtPct(v, 1) : NA) },
+    { k: 'n_episodes', l: 'Episodes', f: (v) => (isNum(v) ? fmtNum(v, 0) : NA) },
   ], rows, { sortKey: 'policy', maxHeight: 340 }, { hint: 'online rows are the Monte-Carlo truth from fresh episodes' });
-  const verdict = S.ope_ranking_agrees === true ? 'The doubly-robust estimate ranks the policies the same way as the online truth.' : S.ope_ranking_agrees === false ? 'The doubly-robust estimate does NOT rank the policies like the online truth: do not trust offline evaluation of this data for policy selection.' : '';
+  const verdict = S.ope_ranking_agrees === true ? 'The doubly-robust estimate ranks the policies the same way as the online truth.' : S.ope_ranking_agrees === false ? 'The doubly-robust estimate does not rank the policies like the online truth: do not trust offline evaluation of this data for policy selection.' : '';
   root.append(el('p', { class: 'vq-note', text: `Off-policy estimators (IS, WIS, PDIS, DR, FQE) re-weight or model logged behaviour data to value other policies; their variance grows with the mismatch between behaviour and target policy, which the effective sample size exposes. The online truth is measured on fresh simulated episodes and is only available because this is a simulator. ${verdict}`.trim() }));
 }
 
 function mount(root, d) {
   patchListeners();
+  applyTheme();
   const scope = new Scope(root);
   try {
     const app = el('div', { class: 'vq-app' });
@@ -4374,7 +4587,7 @@ function boot() {
     document.title = (d.title || 'VietQuant Lab') + ' \u00b7 VietQuant Lab';
     mount(root, d);
   } catch (err) {
-    root.replaceChildren(el('div', { class: 'vq-app' }, el('div', { class: 'vq-error', text: 'Dashboard error: ' + err.message })));
+    root.replaceChildren(el('div', { class: 'vq-app' }, el('div', { class: 'vq-error', role: 'alert' }, el('strong', { text: 'Error' }), el('span', { text: 'Dashboard failed to render: ' + err.message }))));
     throw err;
   }
 }

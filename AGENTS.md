@@ -4,6 +4,7 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md). In addition:
 
 - Read `docs/architecture.md` before changing module boundaries. The runtime stays stdlib-only; optional dependencies sit behind extras and lazy imports.
 - `import vietquant` must stay light. Top-level names resolve lazily from `_EXPORTS` in `src/vietquant/__init__.py`.
+- Read `docs/design.md` before changing the app or the dashboards. Use its tokens and run its audit checklist on every page you touch, in both themes.
 - Run `./verify.sh` before you report a change as verified, and quote its real output. Never claim a capability, benchmark or compatibility you did not run.
 - Simulation and paper results are not live execution. In-process plugins are not a sandbox.
 - Keep secrets, personal data and licensed data out of code, tests, logs and docs. Fixtures are synthetic.

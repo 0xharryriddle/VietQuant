@@ -3,11 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f8f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141715" media="(prefers-color-scheme: dark)">
 <title>VietQuant</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23155aa7'/%3E%3Cpath d='M4 11.5V7M8 11.5V4.5M12 11.5V8.5' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/dashboard.css">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js"></script>
+<script src="/static/dashboard.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -18,8 +22,6 @@
 <div id="toasts" role="region" aria-label="Notifications"></div>
 <div id="announce" class="sr-only" role="status" aria-live="polite"></div>
 <div id="palette" hidden></div>
-<noscript><p style="padding:24px">VietQuant needs JavaScript (no network access required).</p></noscript>
-<script src="/static/dashboard.js" defer></script>
-<script src="/static/app.js" defer></script>
+<noscript><p style="padding:24px">The VietQuant app needs JavaScript. It makes no network requests beyond this local server.</p></noscript>
 </body>
 </html>

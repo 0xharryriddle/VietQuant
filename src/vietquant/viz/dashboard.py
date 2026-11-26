@@ -1191,6 +1191,9 @@ def _page(title: str, config: object) -> str:
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="color-scheme" content="light dark">\n'
+        '<meta name="theme-color" content="#f4f8f6" media="(prefers-color-scheme: light)">\n'
+        '<meta name="theme-color" content="#141715" media="(prefers-color-scheme: dark)">\n'
         f"<title>{_text(title)} \u00b7 VietQuant Lab</title>\n"
         f"<style>\n{_asset('dashboard.css')}</style>\n</head>\n<body>\n"
         '<div id="app"></div>\n'
@@ -1249,10 +1252,12 @@ def render_index(entries: Sequence[Mapping[str, str]], title: str) -> str:
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="color-scheme" content="light dark">\n'
+        '<meta name="theme-color" content="#f4f8f6" media="(prefers-color-scheme: light)">\n'
+        '<meta name="theme-color" content="#141715" media="(prefers-color-scheme: dark)">\n'
         f"<title>{_text(title)} \u00b7 VietQuant Lab</title>\n"
         f"<style>\n{_asset('dashboard.css')}</style>\n</head>\n<body>\n"
-        '<div class="vq-app">\n<div class="vq-head"><div>'
-        '<div class="vq-brand">VietQuant Lab</div>\n'
-        f'<h1 class="vq-title">{_text(title)}</h1></div></div>\n'
+        '<div class="vq-app">\n<header class="vq-head">'
+        f'<h1 class="vq-title">{_text(title)}</h1></header>\n'
         f'<div class="vq-cards">\n{body}\n</div>\n</div>\n</body>\n</html>\n'
     )

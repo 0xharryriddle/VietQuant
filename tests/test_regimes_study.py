@@ -372,8 +372,8 @@ def test_lookahead_section_is_labelled(study: RegimeStudy) -> None:
     deltas = [r["sharpe_vs_causal"] for r in table.rows() if not r["look_ahead"]]
     assert all(d is None for d in deltas)
     assert study.summary["lookahead"]["look_ahead"] is True
-    assert "LOOK-AHEAD" in study.summary["lookahead"]["note"]
-    assert any("LOOK-AHEAD" in w for w in study.payload["warnings"])
+    assert "look-ahead" in study.summary["lookahead"]["note"].lower()
+    assert any("look-ahead" in w.lower() for w in study.payload["warnings"])
     labels = study.tables["lookahead_labels"]
     assert labels.columns == ("ts", "regime_causal", "regime_full_sample")
     assert 0.0 < study.summary["lookahead"]["label_agreement"] < 1.0
