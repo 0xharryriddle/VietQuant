@@ -263,6 +263,8 @@ class TimeState:
         self._warming: dict[int, bool] = {}
         self.fired: list[tuple[int, int]] = []  # (schedule index, ts_ns), for tests and audits
         self._current_ts: int | None = None
+        self._idle = False  # every owner's warm-up is zero bars, as of the last refresh
+        self.warm_dirty = True  # a warm-up declaration changed since the last refresh
 
     # -- registration ----------------------------------------------------------------
     def add_owner(self, strategy: Strategy, wrap: Wrap) -> _Owner:
@@ -272,6 +274,7 @@ class TimeState:
             getattr(cls, name, None) is not getattr(_base_class(), name) for name in _LIFECYCLE
         )
         self.owners.append(owner)
+        self.warm_dirty = True
         return owner
 
     def owner_of(self, strategy: object) -> _Owner:
@@ -339,40 +342,59 @@ class TimeState:
         ts = ctx.ts_ns
         self.steps += 1
         data = ctx._data
-        symbols = ctx.symbols
-        for frame in self.frames.values():
-            frame.advance(ts, data, symbols)
-        self._update_warmup(ts)
-        for cons in self.consolidators:
-            self._feed(cons, ctx, ts, data)
-        for index, sched in enumerate(self.schedules):
-            prev, sched.prev = sched.prev, ts
-            if sched.schedule.fires(prev, ts):
-                self.fired.append((index, ts))
-                owner = sched.owner
-                if not self._is_warming(owner):
-                    sched.fn(owner.wrap(ctx))
-        for i, owner in enumerate(self.owners):
-            if self._warming.get(i):
-                hook = getattr(owner.strategy, "on_warmup", None)
-                if hook is not None:
-                    hook(owner.wrap(ctx))
+        if self.frames:
+            symbols = ctx.symbols
+            for frame in self.frames.values():
+                frame.advance(ts, data, symbols)
+        warming = self._update_warmup(ts)
+        if self.consolidators:
+            for cons in self.consolidators:
+                self._feed(cons, ctx, ts, data)
+        if self.schedules:
+            for index, sched in enumerate(self.schedules):
+                prev, sched.prev = sched.prev, ts
+                if sched.schedule.fires(prev, ts):
+                    self.fired.append((index, ts))
+                    owner = sched.owner
+                    if not self._is_warming(owner):
+                        sched.fn(owner.wrap(ctx))
+        if warming:
+            for i, owner in enumerate(self.owners):
+                if self._warming.get(i):
+                    hook = getattr(owner.strategy, "on_warmup", None)
+                    if hook is not None:
+                        hook(owner.wrap(ctx))
 
     def _is_warming(self, owner: _Owner) -> bool:
         return self._warming.get(self.owners.index(owner), False)
 
-    def _update_warmup(self, ts: int) -> None:
+    def _update_warmup(self, ts: int) -> bool:
+        """Refresh every owner's warm-up flag; whether any owner is warming up.
+
+        While no owner declares a warm-up the flags stay ``False`` and nothing is recomputed;
+        ``set_warmup`` and ``add_owner`` mark the state dirty."""
+        if self._idle and not self.warm_dirty:
+            return False
+        any_warm = False
+        idle = True
         for i, owner in enumerate(self.owners):
-            spec = owner.strategy._vq_warmup_spec()
+            strategy = owner.strategy
+            spec = strategy._vq_warmup_spec()
             if spec.bars == 0:
                 warm = False
-            elif spec.timeframe is None:
-                warm = self.steps <= spec.bars
             else:
-                frame = self.frame(spec.timeframe)
-                warm = any(len(sf.bars) < spec.bars for sf in frame.series.values())
+                idle = False
+                if spec.timeframe is None:
+                    warm = self.steps <= spec.bars
+                else:
+                    frame = self.frame(spec.timeframe)
+                    warm = any(len(sf.bars) < spec.bars for sf in frame.series.values())
             self._warming[i] = warm
-            owner.strategy.__dict__["_vq_warm"] = warm
+            strategy.__dict__["_vq_warm"] = warm
+            any_warm = any_warm or warm
+        self._idle = idle
+        self.warm_dirty = False
+        return any_warm
 
     def _feed(self, cons: _Cons, ctx: Context, ts: int, data: Any) -> None:
         bar = data.bar(cons.symbol, ts)

@@ -44,7 +44,7 @@ import asyncio
 import signal
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -56,6 +56,8 @@ from vietquant.backtest.execution import (
     FixedBpsSlippage,
     NoSlippage,
 )
+from vietquant.backtest.financing import Financing
+from vietquant.backtest.margin import MarginEvent, MarginPolicy, MarginRequest
 from vietquant.backtest.orders import BarPolicy, OrderSpec
 from vietquant.core.domain import (
     NS_PER_DAY,
@@ -73,7 +75,7 @@ from vietquant.markets.base import (
     TradingCalendar,
 )
 from vietquant.markets.rulebook import Rulebook, latest_rules, rules_on
-from vietquant.runtime.accounting import Accounting
+from vietquant.runtime.accounting import Accounting, AccountOps
 from vietquant.runtime.bus import Bus, Subscription
 from vietquant.runtime.cache import Cache
 from vietquant.runtime.clock import Clock, LiveClock, SimClock
@@ -192,13 +194,22 @@ class Runtime:
         on_handler_error: Callable[[Exception, Subscription, Event], None] | None = None,
         protections: ProtectionHook | None = None,
         notifier: NotificationManager | None = None,
+        financing: Financing | None = None,
+        margin: MarginPolicy | None = None,
+        account_tz: tzinfo | None = None,
+        oms: str = "netting",
     ) -> None:
         self.rules_of = RulesRegistry(rules) if isinstance(rules, Mapping) else rules
         self.clock: Clock = clock or SimClock()
         self.bus = Bus(on_error=on_handler_error)
         self.cache = Cache(bar_history=bar_history)
-        self.oms = OrderManager(order_prefix)
+        self.oms = OrderManager(order_prefix, oms=oms)
         self.accounting = Accounting(initial_cash, currency, self.rules_of)
+        self.account_ops: AccountOps | None = (
+            None
+            if financing is None and margin is None
+            else AccountOps(self.accounting, financing=financing, margin=margin, tz=account_tz)
+        )
         self.risk = RiskEngine(
             risk or RiskConfig(),
             rules_of=self.rules_of,
@@ -520,6 +531,9 @@ class Runtime:
         ``exit_reason``) and sends the ``fill`` notification."""
         order = self.oms.get(fill.client_order_id)
         reason = order.tags.get("exit_reason") or _EXIT_REASON.get(order.order_type, "")
+        if self.account_ops is not None and order.tags.get("exit_reason") == _MARGIN_CALL:
+            for event in self.account_ops.liquidation_fee(fill):
+                self.bus.publish(event)
         hook = self.protections
         if hook is not None:
             hook.on_fill(
@@ -583,6 +597,20 @@ class Runtime:
             for event in acct.on_time(ts):
                 self.bus.publish(event)
         market = [e for e in events if e.kind in _MARKET_TYPES]
+        ops = self.account_ops
+        if ops is not None and market:
+            closes = {e.instrument: e.close for e in market if type(e) is BarEvent}  # type: ignore[attr-defined]
+            daily = any(
+                type(e) is BarEvent and e.interval[-1:] in _DAILY_UNITS  # type: ignore[attr-defined]
+                for e in market
+            )
+            for event in ops.begin(
+                ts,
+                closes,
+                daily=daily,
+                instruments=[e.instrument for e in market],  # type: ignore[attr-defined]
+            ):
+                self.bus.publish(event)
         if market:
             self.venue.on_market_events(market)
         cache = self.cache
@@ -606,11 +634,51 @@ class Runtime:
             self.equity_curve.append((ts, acct.equity))
         if self._check_loss and market:
             self._check_risk()
+        if ops is not None and ops.margin is not None and market:
+            self._margin_check(ts)
         publish = self.bus.publish
         for event in events:
             publish(event)
         self._instant = ts
         self.events_processed += len(events)
+
+    def _margin_check(self, ts: int) -> None:
+        """Margin state of the book at the instant's marks; a call sends reduce-only market orders
+        (tag ``exit_reason=margin_call``) through the normal risk checks and venue."""
+        ops = self.account_ops
+        assert ops is not None
+        pending: dict[str, Decimal] = {}
+        for order in self.oms.open_orders():
+            if order.tags.get("exit_reason") == _MARGIN_CALL:
+                pending[order.instrument] = pending.get(order.instrument, _ZERO) + order.remaining
+        seen = len(ops.margin_events)
+        ops.margin_step(ts, pending, self._send_liquidation)
+        for event in ops.margin_events[seen:]:
+            self._log_margin(event)
+
+    def _send_liquidation(self, request: MarginRequest) -> None:
+        self.submit_order(
+            _MARGIN_OWNER,
+            request.symbol,
+            request.side,
+            request.quantity,
+            "market",
+            None,
+            "gtc",
+            tags={"exit_reason": _MARGIN_CALL},
+            spec=OrderSpec(reduce_only=True),
+        )
+
+    def _log_margin(self, event: MarginEvent) -> None:
+        level = "info" if event.kind == "warning" else "warning"
+        self.log(level, f"margin {event.kind}: {event.detail}", "margin", {"kind": event.kind})
+        self._notify(
+            "margin",
+            state=event.kind,
+            equity=str(event.equity),
+            requirement=str(event.requirement),
+            detail=event.detail,
+        )
 
     def _end_instant(self) -> None:
         ts = self._instant
@@ -648,7 +716,13 @@ class Runtime:
         return self.events_processed
 
 
+_VENUE_FAULT_KEYS = ("plo", "negotiated", "odd_lot", "reject_prob", "reject_seed")
+
 # -- config -----------------------------------------------------------------------------
+
+_MARGIN_CALL = "margin_call"
+_MARGIN_OWNER = "margin"
+_DAILY_UNITS = "dwM"
 
 _EXIT_REASON = {
     "STOP": "stop_loss",
@@ -665,6 +739,8 @@ _TOP_KEYS = {
     "market",
     "markets",
     "account",
+    "financing",
+    "margin",
     "feeds",
     "replay",
     "venue",
@@ -749,6 +825,9 @@ class NodeResult:
     positions: list[PositionEvent] = field(default_factory=list)
     killed: bool = False
     kill_reason: str = ""
+    financing_net: Decimal | None = None
+    ledger: list[Any] = field(default_factory=list)
+    margin_events: list[MarginEvent] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
         final: dict[str, OrderEvent] = {}
@@ -757,7 +836,7 @@ class NodeResult:
         states: dict[str, int] = {}
         for event in final.values():
             states[event.state.value] = states.get(event.state.value, 0) + 1
-        return {
+        out: dict[str, Any] = {
             "mode": self.mode,
             "events": self.events,
             "orders": len(final),
@@ -772,6 +851,10 @@ class NodeResult:
             "killed": self.killed,
             "kill_reason": self.kill_reason,
         }
+        if self.financing_net is not None:
+            out["financing_net"] = str(self.financing_net)
+            out["margin_events"] = len(self.margin_events)
+        return out
 
 
 class TradingNode:
@@ -831,9 +914,12 @@ class TradingNode:
         )
         self._run_cfg = run
         account = _obj(
-            cfg.get("account", {}), "account", {"currency", "initial_cash", "sync_from_broker"}
+            cfg.get("account", {}),
+            "account",
+            {"currency", "initial_cash", "sync_from_broker", "oms"},
         )
         self._account_cfg = account
+        self._oms_mode = self._parse_oms(account)
         replay = self._parse_replay(cfg.get("replay"))
         self._replay = replay
         if self.mode == "backtest" and self._injected is None and replay is None:
@@ -864,6 +950,7 @@ class TradingNode:
                 "queue_unit",
                 "consume_liquidity",
                 "stop_latency_ns",
+                *_VENUE_FAULT_KEYS,
             },
         )
         default_type = "sim" if self.mode == "backtest" else "paper"
@@ -926,6 +1013,7 @@ class TradingNode:
         clock: Clock = SimClock() if self.mode == "backtest" else LiveClock()
         venue = self._make_venue(venue_cfg, registry, derived)
         on_error = None if self.mode == "backtest" else self._handler_error
+        financing, margin, account_tz = self._parse_account_rules(registry)
         self.runtime = Runtime(
             rules=registry,
             venue=venue,
@@ -940,6 +1028,10 @@ class TradingNode:
             on_handler_error=on_error,
             protections=self._make_protections(named),
             notifier=self._make_notifier(),
+            financing=financing,
+            margin=margin,
+            account_tz=account_tz,
+            oms=self._oms_mode,
         )
         self._capture()
         for spec in self._parse_strategies(cfg.get("strategies", [])):
@@ -1004,6 +1096,66 @@ class TradingNode:
             raise NodeConfigError(str(exc)) from None
         return out
 
+    def _known_instruments(self) -> list[str]:
+        """Instruments the config names: replay instruments and those of the strategies."""
+        known = list(self._instruments)
+        entries = self.config.get("strategies", [])
+        for entry in entries if isinstance(entries, list) else []:
+            names = entry.get("instruments") if isinstance(entry, dict) else None
+            if isinstance(names, list):
+                known += [n for n in names if isinstance(n, str) and n not in known]
+        return known
+
+    def _parse_account_rules(
+        self, registry: RulesRegistry
+    ) -> tuple[Financing | None, MarginPolicy | None, tzinfo | None]:
+        """The ``financing`` and ``margin`` blocks (the lab's keys; ``financing.borrow`` /
+        ``funding`` are keyed by instrument id or by bare symbol, a bare symbol meaning every
+        known instrument with that symbol) and the account timezone (the single calendar timezone
+        of the known instruments, else UTC, as in the bar engine)."""
+        cfg = self.config
+        if "financing" not in cfg and "margin" not in cfg:
+            return None, None, None
+        from vietquant.lab import LabConfigError, _financing, _margin_policy
+
+        known = self._known_instruments()
+        by_symbol: dict[str, list[str]] = {}
+        for instrument in known:
+            by_symbol.setdefault(split_instrument(instrument)[1], []).append(instrument)
+        try:
+            financing, settlement = _financing(cfg.get("financing"), [*known, *by_symbol])
+            margin = _margin_policy(cfg.get("margin"))
+        except LabConfigError as exc:
+            raise NodeConfigError(str(exc)) from None
+        if settlement is not None:
+            raise NodeConfigError(
+                "financing.cash_settlement is not a node option: T+n settlement follows the "
+                "market rules' settlement_days"
+            )
+        if financing is not None:
+            if financing.locate:
+                raise NodeConfigError(
+                    "financing.locate is not enforced by the node's risk engine; remove it"
+                )
+
+            def expand(table: Mapping[str, Any]) -> dict[str, Any]:
+                out: dict[str, Any] = {}
+                for key, value in table.items():
+                    for instrument in by_symbol.get(key, [key]):
+                        out[instrument] = value
+                return out
+
+            financing = replace(
+                financing, borrow=expand(financing.borrow), funding=expand(financing.funding)
+            )
+        zones = set()
+        for instrument in known:
+            try:
+                zones.add(latest_rules(registry(instrument)).calendar.tz)
+            except (KeyError, ValueError):
+                continue
+        return financing, margin, (zones.pop() if len(zones) == 1 else UTC)
+
     def _make_protections(self, named: Mapping[str, Rulebook]) -> ProtectionHook | None:
         """``protections``: a list of ``{"method": ...}`` specs, or ``{"protections": [...],
         "bar_ns": n}``.  ``"N sessions"`` durations use the first named market's calendar."""
@@ -1034,8 +1186,49 @@ class TradingNode:
         except (ValueError, TypeError) as exc:
             raise NodeConfigError(f"notify: {exc}") from None
 
+    def _parse_oms(self, account: Mapping[str, Any]) -> str:
+        """``account.oms`` (``netting`` default or ``hedging``), validated like the lab's."""
+        if "oms" not in account:
+            return "netting"
+        from vietquant.lab import LabConfigError, _oms
+
+        try:
+            return _oms(account["oms"])
+        except LabConfigError as exc:
+            raise NodeConfigError(str(exc)) from None
+
+    def _fault_options(self, cfg: Mapping[str, Any]) -> dict[str, Any]:
+        """Venue keyword arguments for ``oms``, the extra order boards (``plo``, ``negotiated``,
+        ``odd_lot``), ``reject_prob`` and ``reject_seed``, with the lab's names and parsing
+        (the lab's ``execution.*`` keys sit under ``venue`` here).  Empty when none is set."""
+        out: dict[str, Any] = {}
+        if self._oms_mode != "netting":
+            out["oms"] = self._oms_mode
+        if not ({*_VENUE_FAULT_KEYS} & set(cfg)):
+            return out
+        from vietquant.lab import LabConfigError, _boards, _number
+        from vietquant.lab import _int as lab_int
+
+        try:
+            if "reject_prob" in cfg:
+                out["reject_prob"] = _number(cfg["reject_prob"], "venue.reject_prob", 0.0, 1.0)
+            if "reject_seed" in cfg:
+                out["reject_seed"] = lab_int(cfg["reject_seed"], "venue.reject_seed", 0, 2**63 - 1)
+            boards = _boards(cfg)
+        except LabConfigError as exc:
+            raise NodeConfigError(str(exc).replace("execution.", "venue.")) from None
+        if boards is not None:
+            out["boards"] = boards
+        return out
+
     def _make_venue(self, cfg: dict, registry: RulesRegistry, derived: bool) -> Venue:
         if self._venue_type == "broker":
+            wrong = sorted(({*_VENUE_FAULT_KEYS} & set(cfg)) | ({"oms"} & set(self._account_cfg)))
+            if wrong:
+                raise NodeConfigError(
+                    f"{', '.join(wrong)}: only simulated and paper venues model these; with a "
+                    "broker venue the broker decides"
+                )
             self._broker_cfg = _obj(
                 {"provider": cfg.get("provider"), "options": cfg.get("options", {})},
                 "venue",
@@ -1092,6 +1285,7 @@ class TradingNode:
                     cfg.get("consume_liquidity", False), "venue.consume_liquidity"
                 ),
                 stop_latency_ns=_int(cfg.get("stop_latency_ns", 0), "venue.stop_latency_ns"),
+                **self._fault_options(cfg),
             )
         except ValueError as exc:
             raise NodeConfigError(f"venue: {exc}") from None
@@ -1246,6 +1440,10 @@ class TradingNode:
         result.equity_curve = list(rt.equity_curve)
         result.account = rt.accounting.account_event(rt.clock.now_ns)
         result.positions = rt.accounting.position_events(rt.clock.now_ns)
+        if rt.account_ops is not None:
+            result.financing_net = rt.accounting.financing_net
+            result.ledger = list(rt.account_ops.entries)
+            result.margin_events = list(rt.account_ops.margin_events)
         result.killed = rt.risk.killed
         result.kill_reason = rt.risk.kill_reason
         if rt.notifier is not None:

@@ -61,6 +61,10 @@ class Side(Enum):
     BUY = "buy"
     SELL = "sell"
 
+    # Identity hash (C speed): ``Enum.__hash__`` is a Python-level ``hash(self._name_)`` that the
+    # engines pay for on every set/dict lookup keyed by a member.  Members compare by identity.
+    __hash__ = object.__hash__
+
     @property
     def sign(self) -> int:
         return 1 if self is Side.BUY else -1
@@ -86,6 +90,10 @@ class OrderType(Enum):
     TRAILING_STOP = "trailing_stop"  # STOP whose level follows the market by ``trail``
     TRAILING_STOP_LIMIT = "trailing_stop_limit"  # trailing level, limit ``trail.limit_offset`` away
     MTL = "mtl"  # market-to-limit: takes the best price, the remainder rests at that price
+    PLO = "plo"  # HNX post-close limit order: priceless, fills only at the day's closing price
+    NEGOTIATED = "negotiated"  # put-through: agreed ``limit_price``, no impact on board prices
+
+    __hash__ = object.__hash__
 
 
 class TimeInForce(Enum):
@@ -94,6 +102,8 @@ class TimeInForce(Enum):
     IOC = "ioc"  # fill what is possible immediately, cancel the rest
     FOK = "fok"  # fill completely immediately or not at all
     GTD = "gtd"  # rests until filled, cancelled or ``Order.expire_ts_ns``
+
+    __hash__ = object.__hash__
 
 
 class OrderStatus(Enum):
@@ -110,6 +120,8 @@ class OrderStatus(Enum):
     TRIGGERED = "triggered"  # the trigger condition was met
     RELEASED = "released"  # an emulated order sent on as the venue's native type
 
+    __hash__ = object.__hash__
+
     @property
     def is_terminal(self) -> bool:
         return self in _TERMINAL
@@ -124,6 +136,8 @@ class Liquidity(Enum):
     MAKER = "maker"
     TAKER = "taker"
 
+    __hash__ = object.__hash__
+
 
 def _positive(value: Decimal, name: str) -> None:
     if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
@@ -133,6 +147,9 @@ def _positive(value: Decimal, name: str) -> None:
 def _symbol(value: str) -> None:
     if not isinstance(value, str) or not value or value.strip() != value:
         raise ValueError("symbol must be a nonempty string without surrounding whitespace")
+
+
+_TICK_ROUNDING = {None: ROUND_HALF_EVEN, Side.BUY: ROUND_FLOOR, Side.SELL: ROUND_CEILING}
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +177,7 @@ class Instrument:
 
     def round_price(self, price: Decimal, side: Side | None = None) -> Decimal:
         """Snap to the tick grid; buys round down and sells round up (passive)."""
-        rounding = {None: ROUND_HALF_EVEN, Side.BUY: ROUND_FLOOR, Side.SELL: ROUND_CEILING}[side]
+        rounding = _TICK_ROUNDING[side]
         steps = (price / self.tick_size).to_integral_value(rounding=rounding)
         return steps * self.tick_size
 
@@ -290,7 +307,9 @@ class Contingency:
 _LIMIT_TYPES = frozenset({OrderType.LIMIT})
 _TRIGGER_TYPES = frozenset({OrderType.STOP, OrderType.STOP_LIMIT, OrderType.MIT, OrderType.LIT})
 _TRAIL_TYPES = frozenset({OrderType.TRAILING_STOP, OrderType.TRAILING_STOP_LIMIT})
-_LIMIT_NEEDED = frozenset({OrderType.LIMIT, OrderType.STOP_LIMIT, OrderType.LIT})
+_LIMIT_NEEDED = frozenset(
+    {OrderType.LIMIT, OrderType.STOP_LIMIT, OrderType.LIT, OrderType.NEGOTIATED}
+)
 
 
 @dataclass(frozen=True, slots=True)

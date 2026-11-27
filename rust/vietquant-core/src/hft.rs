@@ -13,7 +13,7 @@
 //! Python side applies in order.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 
 pub const NO_ASK: i64 = 1 << 62;
@@ -104,6 +104,49 @@ impl Hasher for Fx {
 }
 
 type FxMap<V> = HashMap<i64, V, BuildHasherDefault<Fx>>;
+
+// ---- market-impact overlay -----------------------------------------------------------------
+
+/// `hft/impact.py::ImpactModel`: `recovery_ns < 0` means no timed return; `decay` is `decay_ns`.
+#[derive(Clone, Copy, Debug)]
+pub struct ImpactCfg {
+    pub consume: bool,
+    pub recovery_ns: i64,
+    pub shift: f64,
+    pub decay: f64,
+    pub visible: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ImpEntry {
+    expiry: i64,
+    side: i64,
+    px: i64,
+    qty: i64,
+    gen: u64,
+}
+
+const LN2_HI: f64 = 0.693_147_180_369_123_8;
+const LN2_LO: f64 = 1.908_214_929_270_587_7e-10;
+const INV_LN2: f64 = std::f64::consts::LOG2_E;
+
+/// `hft/impact.py::exp_neg`: `exp(-x)` from IEEE `+ - * /` only, bit-identical to the Python.
+pub fn exp_neg(x: f64) -> f64 {
+    if x <= 0.0 {
+        return 1.0;
+    }
+    if x > 700.0 {
+        return 0.0;
+    }
+    let k = (x * INV_LN2 + 0.5).floor() as i64;
+    let kf = k as f64;
+    let r = (x - kf * LN2_HI) - kf * LN2_LO;
+    let mut p = 1.0;
+    for n in (1..=18).rev() {
+        p = 1.0 + (-r / (n as f64)) * p;
+    }
+    p * f64::from_bits(((1023 - k) as u64) << 52)
+}
 
 // ---- queue models ---------------------------------------------------------------------------
 
@@ -483,6 +526,18 @@ macro_rules! min_heap_order {
 min_heap_order!(ToExch);
 min_heap_order!(ToLocal);
 
+/// A visible-book adjustment due at `time` (`hft/impact.py`): `delta` lots at `(side, px)` made
+/// on the exchange at `t_c`.
+struct VisMsg {
+    time: i64,
+    seq: u64,
+    side: i64,
+    px: i64,
+    delta: i64,
+    t_c: i64,
+}
+min_heap_order!(VisMsg);
+
 #[derive(Clone, Copy, Debug)]
 pub struct Ev {
     pub ts: i64,
@@ -490,6 +545,8 @@ pub struct Ev {
     pub side: i64,
     pub price: i64,
     pub qty: i64,
+    /// The same event's timestamp on the other clock (`-1` if it has none).
+    pub other: i64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -500,6 +557,7 @@ pub struct Config {
     pub entry_ns: i64,
     pub resp_ns: i64,
     pub record_interval: Option<i64>,
+    pub impact: Option<ImpactCfg>,
 }
 
 /// Records produced since the last drain, in processing order.
@@ -552,6 +610,18 @@ pub struct Core {
     pub moved_x: i64,
     pub moved_l: i64,
     scratch: Vec<usize>,
+    /// Market-impact overlay: pending returns in expiry order, per-level generation, transient
+    /// price displacement (ticks) as of `imp_t`.
+    imp_q: VecDeque<ImpEntry>,
+    imp_gen: HashMap<(i64, i64), u64>,
+    imp_s: f64,
+    imp_t: i64,
+    vis_q: BinaryHeap<VisMsg>,
+    vis_seq: u64,
+    vis_lat: i64,
+    vis_applied: HashMap<(i64, i64), Vec<(i64, i64)>>,
+    vis_void: HashMap<(i64, i64), i64>,
+    vis_void_side: HashMap<i64, i64>,
 }
 
 /// Stable time sort; returns how many adjacent inversions there were (as `split_timelines`).
@@ -577,6 +647,7 @@ impl Core {
                     side,
                     price,
                     qty,
+                    other: lt,
                 });
             }
             if lt >= 0 {
@@ -586,6 +657,7 @@ impl Core {
                     side,
                     price,
                     qty,
+                    other: xt,
                 });
             }
         }
@@ -626,6 +698,16 @@ impl Core {
             moved_x,
             moved_l,
             scratch: Vec::new(),
+            imp_q: VecDeque::new(),
+            imp_gen: HashMap::new(),
+            imp_s: 0.0,
+            imp_t: 0,
+            vis_q: BinaryHeap::new(),
+            vis_seq: 0,
+            vis_lat: 0,
+            vis_applied: HashMap::new(),
+            vis_void: HashMap::new(),
+            vis_void_side: HashMap::new(),
         }
     }
 
@@ -724,6 +806,8 @@ impl Core {
                 INF
             };
             let d = self.to_local.peek().map_or(INF, |m| m.time);
+            let r = self.imp_head();
+            let v = self.vis_q.peek().map_or(INF, |x| x.time);
             let mut m = if a <= b { a } else { b };
             if c < m {
                 m = c;
@@ -731,13 +815,21 @@ impl Core {
             if d < m {
                 m = d;
             }
+            if r < m {
+                m = r;
+            }
+            if v < m {
+                m = v;
+            }
             if m > until || m == INF {
                 break;
             }
             if m >= self.next_rec {
                 self.record_until(m);
             }
-            if a == m {
+            if r == m {
+                self.imp_restore(m);
+            } else if a == m {
                 let e = self.ex[self.ie];
                 self.x_event(e);
                 self.ie += 1;
@@ -755,6 +847,8 @@ impl Core {
                     info.hit = true;
                     break;
                 }
+            } else if v == m {
+                self.vis_apply();
             } else {
                 let msg = self.to_local.pop().expect("peeked");
                 info.now = m;
@@ -792,13 +886,112 @@ impl Core {
     // ===================================================================================
 
     fn l_event(&mut self, e: Ev) {
+        let vis = self.cfg.impact.is_some_and(|c| c.visible);
         match e.kind {
             DEPTH | SNAPSHOT => {
                 self.l_depth.set_level(e.side, e.price, e.qty);
+                if vis {
+                    self.vis_feed(e.side, e.price, e.other, e.qty);
+                }
             }
             TRADE => self.out.trades.push((e.ts, e.side, e.price, e.qty)),
-            CLEAR => self.l_depth.clear(e.side),
+            CLEAR => {
+                self.l_depth.clear(e.side);
+                if vis {
+                    self.vis_clear(e.side, e.other);
+                }
+            }
             _ => {}
+        }
+    }
+
+    // ---- visible depletion (`hft/impact.py`) -------------------------------------------------
+
+    /// Schedule a visible-book adjustment one feed latency after the exchange change.
+    fn vis_add(&mut self, ts: i64, side: i64, px: i64, delta: i64) {
+        self.vis_seq += 1;
+        let lat = self.vis_lat.max(0);
+        self.vis_q.push(VisMsg {
+            time: ts + lat,
+            seq: self.vis_seq,
+            side,
+            px,
+            delta,
+            t_c: ts,
+        });
+    }
+
+    fn vis_apply(&mut self) {
+        let m = self.vis_q.pop().expect("peeked");
+        let key = (m.side, m.px);
+        let void = self
+            .vis_void
+            .get(&key)
+            .copied()
+            .unwrap_or(-1)
+            .max(self.vis_void_side.get(&m.side).copied().unwrap_or(-1));
+        if self.vis_q.is_empty() {
+            self.vis_void.clear();
+            self.vis_void_side.clear();
+        }
+        if m.t_c < void {
+            return;
+        }
+        let d = &self.l_depth;
+        if m.delta > 0 {
+            let crossed = if m.side > 0 {
+                d.best_ask <= m.px
+            } else {
+                d.best_bid >= m.px
+            };
+            if crossed {
+                return; // the visible feed moved the other side through the level
+            }
+        }
+        let new = d.qty_at(m.side, m.px) + m.delta;
+        self.l_depth.set_level(m.side, m.px, new.max(0));
+        self.vis_applied
+            .entry(key)
+            .or_default()
+            .push((m.t_c, m.delta));
+    }
+
+    /// A local feed update of one level: drop adjustments the exchange voided at `tx`.
+    fn vis_feed(&mut self, side: i64, px: i64, tx: i64, qty: i64) {
+        let key = (side, px);
+        if tx >= 0 && !self.vis_q.is_empty() && tx > self.vis_void.get(&key).copied().unwrap_or(-1)
+        {
+            self.vis_void.insert(key, tx);
+        }
+        let Some(lst) = self.vis_applied.get_mut(&key) else {
+            return;
+        };
+        lst.retain(|x| tx < 0 || x.0 >= tx);
+        if lst.is_empty() {
+            self.vis_applied.remove(&key);
+        } else {
+            let net = qty + lst.iter().map(|x| x.1).sum::<i64>();
+            self.l_depth.set_level(side, px, net.max(0));
+        }
+    }
+
+    fn vis_clear(&mut self, side: i64, tx: i64) {
+        for s in [1i64, -1] {
+            if side != 0 && side != s {
+                continue;
+            }
+            if tx >= 0
+                && !self.vis_q.is_empty()
+                && tx > self.vis_void_side.get(&s).copied().unwrap_or(-1)
+            {
+                self.vis_void_side.insert(s, tx);
+            }
+            for (k, lst) in self.vis_applied.iter_mut() {
+                if k.0 == s {
+                    lst.retain(|x| tx < 0 || x.0 >= tx);
+                }
+            }
+            self.vis_applied.retain(|_, lst| !lst.is_empty());
         }
     }
 
@@ -1002,6 +1195,14 @@ impl Core {
     }
 
     fn x_fill(&mut self, o: &mut Order, price: i64, qty: i64, maker: bool, ts: i64) {
+        let book_px = price;
+        let mut price = price;
+        let imp = self.cfg.impact;
+        if let Some(c) = imp {
+            if !maker {
+                price = self.imp_price(c, o, price, qty, ts);
+            }
+        }
         o.exec_qty += qty;
         o.leaves -= qty;
         o.traded_value += price * qty;
@@ -1032,6 +1233,123 @@ impl Core {
             o.status = S_PARTIAL;
         }
         self.respond(ts, R_FILL, o);
+        if let Some(c) = imp {
+            if !maker && c.consume {
+                self.imp_consume(c, -o.side, book_px, qty, ts);
+            }
+        }
+    }
+
+    // ---- market-impact overlay (`hft/impact.py`) ----------------------------------------
+
+    /// Execution price of a taker fill under the transient impact; advances the state.
+    fn imp_price(&mut self, c: ImpactCfg, o: &Order, price: i64, qty: i64, ts: i64) -> i64 {
+        let g = c.shift;
+        if g == 0.0 {
+            return price;
+        }
+        let s = self.imp_s * exp_neg((ts - self.imp_t) as f64 / c.decay);
+        let inst = g * (qty as f64);
+        let shift = (s + (o.side as f64) * (inst * 0.5) + 0.5).floor() as i64;
+        let mut px = price + shift;
+        if o.otype == LIMIT {
+            px = if o.side > 0 {
+                px.min(o.price)
+            } else {
+                px.max(o.price)
+            };
+        }
+        if px < 1 {
+            px = 1;
+        }
+        self.imp_s = s + (o.side as f64) * inst;
+        self.imp_t = ts;
+        px
+    }
+
+    /// Remove up to `qty` lots of our taker fill from the exchange book level.
+    fn imp_consume(&mut self, c: ImpactCfg, side: i64, px: i64, qty: i64, ts: i64) {
+        let cur = self.x_depth.qty_at(side, px);
+        let n = qty.min(cur);
+        if n <= 0 {
+            return;
+        }
+        let prev_best = if side > 0 {
+            self.x_depth.best_bid
+        } else {
+            self.x_depth.best_ask
+        };
+        self.x_depth.set_level(side, px, cur - n);
+        if c.visible {
+            self.vis_add(ts, side, px, -n);
+        }
+        if c.recovery_ns >= 0 {
+            let gen = *self.imp_gen.entry((side, px)).or_insert(0);
+            self.imp_q.push_back(ImpEntry {
+                expiry: ts + c.recovery_ns,
+                side,
+                px,
+                qty: n,
+                gen,
+            });
+        }
+        if !self.by_id.is_empty() {
+            self.x_depth_changed(side, px, cur, cur - n, ts, prev_best);
+        }
+    }
+
+    /// Expiry of the next live pending return (voided ones are dropped), `INF` if none.
+    fn imp_head(&mut self) -> i64 {
+        while let Some(&e) = self.imp_q.front() {
+            if e.gen == self.imp_gen[&(e.side, e.px)] {
+                return e.expiry;
+            }
+            self.imp_q.pop_front();
+        }
+        INF
+    }
+
+    /// Give the oldest pending return back to the exchange book (its expiry is `ts`).
+    fn imp_restore(&mut self, ts: i64) {
+        let Some(e) = self.imp_q.pop_front() else {
+            return;
+        };
+        let d = &self.x_depth;
+        let stale = if e.side > 0 {
+            d.best_ask <= e.px
+        } else {
+            d.best_bid >= e.px
+        };
+        if stale {
+            return; // the feed moved the other side through the level: the lots are stale
+        }
+        let cur = d.qty_at(e.side, e.px);
+        let prev_best = if e.side > 0 { d.best_bid } else { d.best_ask };
+        self.x_depth.set_level(e.side, e.px, cur + e.qty);
+        if self.cfg.impact.is_some_and(|c| c.visible) {
+            self.vis_add(ts, e.side, e.px, e.qty);
+        }
+        if !self.by_id.is_empty() {
+            self.x_depth_changed(e.side, e.px, cur, cur + e.qty, ts, prev_best);
+        }
+    }
+
+    /// A feed update of one level (or of a whole side for `px = None`) voids its returns.
+    fn imp_refresh(&mut self, side: i64, px: Option<i64>) {
+        match px {
+            Some(p) => {
+                if let Some(g) = self.imp_gen.get_mut(&(side, p)) {
+                    *g += 1;
+                }
+            }
+            None => {
+                for (k, g) in self.imp_gen.iter_mut() {
+                    if side == 0 || k.0 == side {
+                        *g += 1;
+                    }
+                }
+            }
+        }
     }
 
     /// Persist a resting order's state after a handler changed its copy.
@@ -1086,8 +1404,14 @@ impl Core {
     // ---- exchange feed -------------------------------------------------------------------
 
     fn x_event(&mut self, e: Ev) {
+        if self.cfg.impact.is_some_and(|c| c.visible) && e.other >= 0 {
+            self.vis_lat = e.other - e.ts;
+        }
         match e.kind {
             DEPTH | SNAPSHOT => {
+                if self.cfg.impact.is_some_and(|c| c.recovery_ns >= 0) {
+                    self.imp_refresh(e.side, Some(e.price));
+                }
                 let prev_best = if e.side > 0 {
                     self.x_depth.best_bid
                 } else {
@@ -1103,7 +1427,12 @@ impl Core {
                     self.x_trade(e.side, e.price, e.qty, e.ts);
                 }
             }
-            CLEAR => self.x_depth.clear(e.side),
+            CLEAR => {
+                if self.cfg.impact.is_some_and(|c| c.recovery_ns >= 0) {
+                    self.imp_refresh(e.side, None);
+                }
+                self.x_depth.clear(e.side);
+            }
             _ => {}
         }
     }
@@ -1247,6 +1576,17 @@ mod tests {
             entry_ns: 0,
             resp_ns: 0,
             record_interval: None,
+            impact: None,
+        }
+    }
+
+    fn impact_cfg(recovery_ns: i64, shift: f64, decay: f64) -> ImpactCfg {
+        ImpactCfg {
+            consume: true,
+            recovery_ns,
+            shift,
+            decay,
+            visible: false,
         }
     }
 
@@ -1354,5 +1694,69 @@ mod tests {
         assert_eq!(f, [(101, 2), (102, 2)]);
         let last = &c.out.resps[c.out.resps.len() - RESP_STRIDE..];
         assert_eq!((last[2], last[4]), (i64::from(S_FILLED), 4));
+    }
+    #[test]
+    fn exp_neg_matches_libm_closely() {
+        assert_eq!(exp_neg(0.0), 1.0);
+        assert_eq!(exp_neg(701.0), 0.0);
+        let mut x = 1e-9;
+        while x < 700.0 {
+            let (got, want) = (exp_neg(x), (-x).exp());
+            assert!((got - want).abs() <= 1e-14 * want, "x = {x}");
+            x *= 1.37;
+        }
+    }
+
+    #[test]
+    fn consecutive_market_buys_walk_the_book_and_recover() {
+        let rows = [
+            depth(1, 1, 100, 5),
+            depth(1, -1, 101, 5),
+            depth(1, -1, 102, 10),
+        ];
+        let mut cf = cfg(Queue::RiskAverse, true);
+        cf.impact = Some(impact_cfg(1000, 0.0, 0.0));
+        let mut c = Core::new(cf, &rows);
+        c.run(5, false, -1, false);
+        let mut m1 = buy(1, 0, 3);
+        m1.otype = MARKET;
+        c.send(A_NEW, 5, m1);
+        let mut m2 = buy(2, 0, 4);
+        m2.otype = MARKET;
+        c.send(A_NEW, 6, m2);
+        c.run(10, false, -1, false);
+        let f: Vec<(i64, i64)> = fills(&c).iter().map(|r| (r[4], r[5])).collect();
+        assert_eq!(f, [(101, 3), (101, 2), (102, 2)]);
+        assert_eq!(c.x_depth.levels(-1, 5), [(102, 8)]);
+        c.run(1005, false, -1, false);
+        assert_eq!(c.x_depth.levels(-1, 5), [(101, 3), (102, 8)]);
+        c.run(1006, false, -1, false);
+        assert_eq!(c.x_depth.levels(-1, 5), [(101, 5), (102, 10)]);
+    }
+
+    #[test]
+    fn transient_impact_shifts_the_fill_price() {
+        let rows = [depth(1, 1, 100, 500), depth(1, -1, 101, 500)];
+        let mut cf = cfg(Queue::RiskAverse, true);
+        cf.impact = Some(ImpactCfg {
+            consume: false,
+            recovery_ns: -1,
+            shift: 2.0,
+            decay: 1000.0,
+            visible: false,
+        });
+        let mut c = Core::new(cf, &rows);
+        c.run(5, false, -1, false);
+        let mut m1 = buy(1, 0, 1);
+        m1.otype = MARKET;
+        c.send(A_NEW, 5, m1);
+        c.run(10, false, -1, false);
+        let mut m2 = buy(2, 0, 1);
+        m2.otype = MARKET;
+        c.send(A_NEW, 1005, m2);
+        c.run(2000, false, -1, false);
+        let p: Vec<i64> = fills(&c).iter().map(|r| r[4]).collect();
+        // floor(0 + 1 + .5) = 1, then floor(2 e^-1 + 1 + .5) = 2
+        assert_eq!(p, [102, 103]);
     }
 }

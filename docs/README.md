@@ -57,6 +57,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Financing, margin and settlement](financing.md) | Margin-loan and cash interest, borrow fees, perpetual funding, T+n cash settlement with advances, margin calls with forced liquidation, cash flows and time-weighted returns, initial positions, VN30F variation margin, expiry, limits and rolls, rights issues, foreign room and stock status. |
 | [Strategy time features](strategies.md) | Multi-timeframe data with completed bars only, calendar schedules, warm-up, consolidators and position lifecycle hooks, identical in the bar engine and the runtime. |
 | [Executors](executors.md) | Hummingbot-style position (triple barrier with trailing), DCA, grid, TWAP, arbitrage and cross-exchange market-making executors with controllers, identical in the bar engine and the runtime. |
+| [Algorithm framework, sizers and nested execution](framework.md) | LEAN-style insights with scoring, portfolio construction, risk and execution models; backtrader-style sizers; Qlib-style nested execution of daily decisions on intraday bars with implementation shortfall. |
 | [Live trading](live.md) | The event runtime: one strategy code path for backtest, replay, paper and live trading, with order management and pre-trade risk. |
 | [Providers](providers.md) | Data feeds and brokers: what is free, what needs a key, what was verified, and the credentials each one reads. |
 | [Data lake](lake.md) | Parquet and DuckDB storage, incremental ingestion, event recording, compaction and content hashes. |

@@ -575,16 +575,20 @@ Long 100 shares at the open after each SMA up-cross while flat, with a stop at `
 
 | shape | framework | best (s) | median (s) | bars/s | × VietQuant |
 |---|---|---:|---:|---:|---:|
-| 1 × 10,000 | **VietQuant** | 0.0533 | 0.0673 | 187,641 | 1.00 |
-| 1 × 10,000 | backtesting.py | 0.0178 | 0.0179 | 562,232 | **0.33** (faster) |
-| 1 × 10,000 | backtrader | 0.2226 | 0.2263 | 44,927 | 4.18 |
-| 50 × 2,520 | **VietQuant** | 0.3374 | 0.3617 | 373,478 | 1.00 |
-| 50 × 2,520 | backtesting.py | 0.3724 | 0.4366 | 338,327 | 1.10 |
-| 50 × 2,520 | backtrader | 2.5977 | 2.7126 | 48,504 | 7.70 |
+| 1 × 10,000 | **VietQuant** | 0.0322 | 0.0328 | 310,559 | 1.00 |
+| 1 × 10,000 | backtesting.py | 0.0178 | 0.0179 | 562,232 | **0.55** (faster) |
+| 1 × 10,000 | backtrader | 0.2226 | 0.2263 | 44,927 | 6.91 |
+| 50 × 2,520 | **VietQuant** | 0.2361 | 0.2412 | 533,672 | 1.00 |
+| 50 × 2,520 | backtesting.py | 0.3724 | 0.4366 | 338,327 | 1.58 |
+| 50 × 2,520 | backtrader | 2.5977 | 2.7126 | 48,504 | 11.00 |
 
-VietQuant is faster than backtrader (4.2× and 7.7×), slower than backtesting.py on one symbol (3.0×; backtesting.py's engine is numpy/pandas-based and does no `Decimal` accounting, so this probably accounts for part of the gap, which no benchmark here isolates), and about level with it on 50 symbols (1.10×; backtesting.py has no multi-asset mode, so that row is 50 independent runs). The VietQuant median of the 1 × 10,000 row (0.0673 s) is 26% above its best, so the single-symbol ratio is noisier than the others.
+**The VietQuant rows were re-measured after the EngineSpeed work; the competitor rows are from the original 2026-11-27 run and were not re-run**, so the × column mixes two runs. The VietQuant rows are the best and median of three runs of `benchmarks/speed/profile_event.py` (same data and strategy as `bench_stops_vietquant.py`) on the Apple M4, load average 2.6 at the start; the original run's load average was 4 to 5. Before the work the same script gave 0.0453 s (1 × 10,000) and 0.2956 s (50 × 2,520) at load 2.9, and the original table 0.0533 s and 0.3374 s. Fills and results are bit-identical (a golden test over 224 configurations and the 840-case `golden_engine.py` digests are unchanged).
 
-The event engine was not changed by the engine work; re-running it in the later, busier session (load 8 to 16) gave 0.0518 s (median 0.0526 s) on 1 × 10,000 and 0.3016 s (median 0.3213 s) on 50 × 2,520, within about 10% of the table. The competitor rows were not re-run.
+VietQuant is faster than backtrader (6.9× and 11×) and, on 50 symbols, faster than backtesting.py (1.58×; backtesting.py has no multi-asset mode, so that row is 50 independent runs). It is still slower than backtesting.py on one symbol (1.8×, down from 3.0×; backtesting.py's engine is numpy/pandas-based and does no `Decimal` accounting, which probably accounts for part of the gap and which no benchmark here isolates). With a strategy that does nothing the engine itself takes 0.0125 s for 10,000 bars (1.25 µs per bar: Decimal equity, exposure, benchmark and weight records on every bar); the remaining 0.02 s of the bracket case is the strategy and the order lifecycle (423 orders, 282 fills).
+
+What changed in the engine: the per-bar loop binds its invariants once and builds the bar and close maps in one pass over per-symbol cursors; the equity, exposure and weight records skip the work when nothing is held; the buy-and-hold benchmark keeps each symbol's term instead of recomputing all of them; the time-feature hook and warm-up check do nothing while no schedule, frame, consolidator or warm-up is declared; a single order or none is not ranked; enum members hash at C speed; the run releases its reference cycles, so that its objects are freed at once rather than by a later full garbage collection; and the heap that exists when a run starts (the bars) is frozen out of the collector for the run (`gc.freeze` / `gc.unfreeze`, reference counted across threads; nothing is disabled). The last two account for about 0.06 s of the 0.3 s on 50 × 2,520. `vietquant bench --quick --only event` moved by less than its noise: 10 symbols 285,000 to 344,000 bars/s over three alternating runs (0.004 s), 50 symbols 409,000 to 435,000 (0.014 s); those runs are too short to show the larger shapes' gain.
+
+**Heap freeze (process-global, so guarded).** `run_backtest` calls `gc.freeze()` when the first of any concurrent runs starts and `gc.unfreeze()` when the last one ends, but only if `gc.get_freeze_count() == 0` at that moment: a heap that something else froze is never touched, frozen again or thawed. Set the environment variable `VIETQUANT_GC_FREEZE=0` (read at the start of each run, independent of `BacktestConfig`) to leave the collector alone; the run is then about 0.04 to 0.05 s slower on 50 × 2,520. Tests: `tests/test_enginespeed_gcfreeze.py`.
 
 Parity (fills compared one by one as `(symbol, bar, signed quantity, price)`):
 

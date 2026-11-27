@@ -318,10 +318,15 @@ class Portfolio:
 
     def exposures(self) -> tuple[Decimal, Decimal, Decimal, list[tuple[str, Decimal]]]:
         """``(equity, gross, net, [(symbol, market value)])`` in one pass over the positions."""
-        held = self.positions
-        values = self._values(held)
+        held = self._open
+        if held is None:
+            held = self.positions
+        if not held:
+            return self._equity(_ZERO), _ZERO, _ZERO, []
+        marks, instruments = self._marks, self._instruments
+        values = [p.quantity * marks[p.symbol] * instruments[p.symbol].multiplier for p in held]
         net = sum(values, _ZERO)
-        gross = sum((abs(v) for v in values), _ZERO)
+        gross = sum(map(abs, values), _ZERO)
         shown = [(p.symbol, v) for p, v in zip(held, values, strict=True)]
         return self._equity(net), gross, net, shown
 

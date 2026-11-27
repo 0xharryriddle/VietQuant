@@ -100,6 +100,7 @@ nav:
       - Financing, margin and settlement: financing.md
       - Strategy time features: strategies.md
       - Executors: executors.md
+      - Algorithm framework and sizers: framework.md
       - Providers: providers.md
       - Data lake: lake.md
       - Portfolio construction: portfolio.md

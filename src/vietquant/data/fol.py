@@ -5,9 +5,18 @@
 and foreign room): foreign buy/sell volume and value, the remaining room in shares and
 optionally the listed shares and the foreign ownership limit (FOL) in percent.
 :func:`load_foreign_csv` reads them; :func:`to_table` returns a :class:`~vietquant.tables.Table`.
-The FOL percentages themselves are legal limits that differ per company and sector (Decree
-155/2020/ND-CP and Decree 245/2025/ND-CP; typically 49% by default, 30% for banks, with
-company-specific caps) - **they are data you supply; none are hard-coded here** [unverified].
+The FOL percentages themselves are legal limits that differ per company and sector and are
+**data you supply; none are hard-coded here**.  Rule in force (Decree 155/2020/ND-CP art.
+139(1), from 2021-01-01, https://lawplayer.com/vn/article/vn-vbpl-146467/e0139): the limit is the
+one set by a treaty, else by the sector's law, else by the list of sectors with conditional market
+access (50% of charter capital when the list sets none), else **unrestricted**; a company with
+several sectors takes the lowest.  Decree 245/2025/ND-CP of 2025-09-11 amended the decree and
+repealed point (e), the company's own lower cap set in its charter (reported on
+chinhphu.vn / thuvienphapluat.vn; the amending text itself was not read, **[unverified]**).
+The often-quoted 49% default and the 30% bank cap come from the earlier regime (Decree
+60/2015/ND-CP art. 1(2), applied through Circular 123/2015/TT-BTC art. 11, https://lawplayer.com/
+vn/act/vn-vbpl-110892/section/chapter-4) and the banking law; their text was not read, so those
+two figures and their end dates are **[unverified]**.
 
 **Ledger.**  :class:`RoomLedger` replays the KRX-era room rules, from VNDirect's "Nhung thay doi
 quan trong cua he thong KRX", item 8 (https://support.vndirect.com.vn/hc/vi/articles/
@@ -27,8 +36,11 @@ quan trong cua he thong KRX", item 8 (https://support.vndirect.com.vn/hc/vi/arti
   it unchanged (:meth:`RoomLedger.negotiated_buy`, :meth:`RoomLedger.negotiated_sell`).
 
 Two behaviours are assumptions and **[unverified]**: unfilled buy orders lapse at the end of the
-day and give their room back (:meth:`RoomLedger.end_of_day`), and the ledger may optionally be
-capped (``cap``) so that releases cannot push the room above the limit.
+day and give their room back (:meth:`RoomLedger.end_of_day`; VNDirect's KRX list item 7 says an
+unfilled LO/ATC/PLO order *expires* without being cancelled, and item 8 returns room only on
+an investor or system *cancellation*, so whether expiry returns the room is not stated; searched
+HOSE/HNX notices, Decision 22/QD-HDTV and VSDC texts without finding it), and the ledger may
+optionally be capped (``cap``) so that releases cannot push the room above the limit.
 
 The identity ``room == initial_room - reserved - consumed + released`` holds after every
 operation (:meth:`RoomLedger.check`); the room never goes negative.

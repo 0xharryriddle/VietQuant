@@ -123,15 +123,21 @@ async function copyText(text) {
 const STRATEGY_NAMES = {
   sma_crossover: 'SMA crossover', xs_momentum: 'Cross-sectional momentum', zscore_reversion: 'Z-score mean reversion',
   inverse_volatility: 'Inverse volatility', buy_and_hold: 'Buy and hold', optimized_portfolio: 'Optimised portfolio', ml_signal: 'ML signal',
-  pipeline: 'Algo pipeline', executor_controller: 'Executor controller',
+  pipeline: 'Algo pipeline', executor_controller: 'Executor controller', framework: 'Alpha framework', nested: 'Nested execution',
 };
 const stratLabel = (n) => STRATEGY_NAMES[n] || humanize(n || 'strategy');
 /** Structured strategies are started from a working example; their settings are edited as JSON. */
 const STRATEGY_STARTERS = {
   pipeline: { schedule: { every: 21 }, select: { top: 2, by: 'momentum' }, weigh: 'risk_parity', limits: { cap: 0.6 }, gross: 0.95, lookback: 126 },
   executor_controller: { executor: { type: 'position', side: 'buy', quantity: '100', barriers: { stop_loss: '0.03', take_profit: '0.06', time_limit: 10 } }, every: 10 },
+  framework: { alpha: { name: 'momentum' }, portfolio: 'equal', risk: { name: 'trailing_stop' }, execution: 'immediate', alpha_every: 1, rebalance_every: 21 },
+  nested: { outer: { name: 'sma_crossover', params: { fast: 20, slow: 100 } }, algo: 'twap', timeframe: '1d', tz: 'UTC', carry: false },
 };
-const JSON_PARAMS = { pipeline: ['schedule', 'select', 'weigh', 'limits', 'calendar'], executor_controller: ['executor', 'rules'] };
+const JSON_PARAMS = {
+  pipeline: ['schedule', 'select', 'weigh', 'limits', 'calendar'], executor_controller: ['executor', 'rules'],
+  framework: ['alpha', 'portfolio', 'risk', 'execution', 'algo_options'], nested: ['outer', 'algo', 'calendar', 'rules'],
+};
+const DEC_PARAMS = ['max_child_qty', 'min_quantity', 'band'];
 const JSON_HINTS = {
   schedule: 'When to rebalance, such as {"every": 21} bars or {"every": "M"} for month ends.',
   select: 'Which names to hold, such as {"top": 2, "by": "momentum"}. Empty means every symbol.',
@@ -140,6 +146,31 @@ const JSON_HINTS = {
   calendar: 'A market id such as vn.hose, or weekdays or always. Empty means weekdays.',
   executor: 'The executor to start, as JSON: position, dca or grid with its barriers and levels.',
   rules: 'Optional rules for the executors, as JSON.',
+  alpha: 'The signal model: a name such as momentum, ema_cross or mean_reversion, or {"name": "momentum", "lookback": 60}.',
+  portfolio: 'How insights become weights: equal, insight_weighted, mean_variance or black_litterman, or {"name": ..., ...}.',
+  risk: 'One risk rule or a list, such as {"name": "trailing_stop"}, max_drawdown or sector_cap. Empty means none.',
+  execution: 'How orders are sent: immediate, vwap, pov or spread_gated. Empty means immediate.',
+  algo_options: 'Optional limits for the execution algorithm, such as {"max_child_qty": "500"}.',
+  outer: 'The daily strategy that decides, as {"name": "sma_crossover", "params": {"fast": 20, "slow": 100}}.',
+  algo: 'How each day\u2019s orders are worked: twap, vwap, pov or spread_gated, or {"name": ..., ...}.',
+};
+const STRAT_DESC = {
+  framework: 'An alpha model emits insights, portfolio construction turns them into weights, risk rules adjust them and an execution model sends the orders.',
+  nested: 'An outer daily strategy decides; its orders are worked by an execution algorithm on finer bars.',
+};
+/** Labels for the composed strategies' settings, which would otherwise borrow another strategy's wording. */
+const STRAT_LABELS = {
+  alpha: 'Alpha model', portfolio: 'Portfolio construction', risk: 'Risk rules', execution: 'Execution model', algo_options: 'Algorithm options',
+  alpha_every: 'Run alpha every', rebalance_every: 'Rebalance every', flat_tolerance: 'Flat tolerance', min_change: 'Smallest weight change',
+  outer: 'Outer strategy', algo: 'Execution algorithm', timeframe: 'Outer bar', tz: 'Time zone', carry: 'Carry unfinished orders to the next day',
+  max_child_qty: 'Largest child order', min_quantity: 'Smallest child order', band: 'Price band',
+};
+const STRAT_UNITS = { alpha_every: 'bars', rebalance_every: 'bars', max_child_qty: 'shares', min_quantity: 'shares' };
+const STRAT_HELP = {
+  alpha_every: 'How often the alpha model produces insights.', rebalance_every: 'How often the targets are rebuilt and orders sent.',
+  flat_tolerance: 'A flat insight counts as a hit when the realised move is within this fraction.', min_change: 'Orders go out only when a target moves by more than this weight.',
+  timeframe: 'The decision bar of the outer strategy, such as 1d.', tz: 'The zone whose calendar date is the day, such as Asia/Ho_Chi_Minh for Vietnam.',
+  max_child_qty: 'Optional. Caps each child order. Empty means no cap.', min_quantity: 'Child orders below this size are skipped.', band: 'Optional. Keeps child orders within this fraction of the decision price.',
 };
 /** key -> [label, unit, help] */
 const PARAMS = {
@@ -764,20 +795,21 @@ function backtestForm(F, st, rerender) {
 
   const jsonParams = JSON_PARAMS[stratName] || [];
   const strat = [F.select('Strategy', 'strategy.name', strategies.map((s) => [s, stratLabel(s)]).concat(def ? [] : [[stratName, stratName]]), {
-    wide: true, hint: def && def.description ? def.description.replace(/``?/g, '') : null,
+    wide: true, hint: STRAT_DESC[stratName] || (def && def.description ? def.description.replace(/``?/g, '') : null),
     onSet: (v) => { c.strategy = { name: v, params: clone(STRATEGY_STARTERS[v] || cat.strategies[v].params) }; delete c.sweep; rerender(); },
   })];
   for (const [k, v] of Object.entries(params)) {
+    const label = STRAT_LABELS[k] || paramLabel(k);
     if (jsonParams.includes(k)) {
-      strat.push(F.area(paramLabel(k), 'strategy.params.' + k, { json: true, rows: 3, optional: true, hint: JSON_HINTS[k] }));
+      strat.push(F.area(label, 'strategy.params.' + k, { json: true, rows: 3, optional: true, hint: JSON_HINTS[k] }));
       continue;
     }
-    if (typeof v === 'boolean') { strat.push(F.bool(paramLabel(k), 'strategy.params.' + k, { wide: false })); continue; }
-    const kind = typeof v === 'number' ? (Number.isInteger(v) && !/gross|weight|threshold|lambda|aversion|penalty/.test(k) ? 'int' : 'num') : v == null ? 'list' : 'text';
+    if (typeof v === 'boolean') { strat.push(F.bool(label, 'strategy.params.' + k, { wide: false })); continue; }
+    const kind = DEC_PARAMS.includes(k) ? 'dec' : typeof v === 'number' ? (Number.isInteger(v) && !/gross|weight|threshold|lambda|aversion|penalty|tolerance|min_change/.test(k) ? 'int' : 'num') : v == null ? 'list' : 'text';
     const cur = getPath(c, 'strategy.params.' + k);
-    strat.push(F.input(paramLabel(k), 'strategy.params.' + k, {
-      kind, unit: paramUnit(k), min: kind === 'int' ? 0 : undefined, optional: true, def: v == null ? null : v,
-      placeholder: v == null ? 'All' : undefined, hint: paramHelp(k) || (v == null ? null : cur == null ? `Default ${fmtVal(v)}.` : null),
+    strat.push(F.input(label, 'strategy.params.' + k, {
+      kind, unit: STRAT_UNITS[k] || paramUnit(k), min: kind === 'int' ? 0 : undefined, optional: true, def: v == null ? null : v,
+      placeholder: v == null ? (DEC_PARAMS.includes(k) ? 'No limit' : 'All') : undefined, hint: STRAT_HELP[k] || paramHelp(k) || (v == null ? null : cur == null ? `Default ${fmtVal(v)}.` : null),
       wide: v == null || typeof v === 'string',
     }));
   }
@@ -892,6 +924,25 @@ function backtestForm(F, st, rerender) {
     F.input('Maintenance margin', 'margin.maintenance', { kind: 'num', unit: '%', min: 0.01, max: 100, optional: true, enc: pctString.enc, dec: pctString.dec, hint: 'Positions are liquidated below this level.', onSet: () => { if (c.margin && !Object.keys(c.margin).length) delete c.margin; } }),
   ];
   const financingOn = !!(c.financing || c.margin);
+  const boardOn = (key) => { if (ex[key] === true) ex[key] = {}; return ex[key] != null && ex[key] !== false; };
+  const board = (key, label, hint, fields) => [
+    F.checkbox(label, boardOn(key), (on) => { setPath(c, 'execution.' + key, on ? {} : undefined); tidy(); rerender(); }, { hint }),
+    ...(boardOn(key) ? fields : [])];
+  const bps = (key, hint) => F.input('Discount', 'execution.' + key + '.discount_bps', { kind: 'dec', min: 0, max: 9999, unit: 'bps', optional: true, def: 0, hint });
+  const share = (key, label, hint, field = 'participation') => F.input(label, 'execution.' + key + '.' + field, { kind: 'dec', min: 0.0001, max: 1, optional: true, placeholder: 'No limit', hint });
+  const venue = [
+    F.select('Position accounting', 'account.oms', [['', 'Netting (default)'], ...cat.oms_modes.filter((m) => m !== 'netting').map((m) => [m, humanize(m)])], {
+      wide: true, hint: 'Netting keeps one position per symbol. Hedging keeps a long and a short leg, and only reduce-only orders close a leg.' }),
+    ...board('plo', 'HNX post-close orders (PLO)', 'Priceless orders on HNX that fill after the close at the day\u2019s closing price, with no slippage.',
+      [share('plo', 'Share of bar volume', 'Caps a bar\u2019s post-close fills. Empty fills in full.')]),
+    ...board('negotiated', 'Negotiated (put-through) orders', 'Orders traded off the board at an agreed price. Minimum sizes follow the venue: 20,000 shares on HOSE, 5,000 on HNX.',
+      [bps('negotiated', 'What the counterparty asks, relative to the bar\u2019s open.'), share('negotiated', 'Share of bar volume', 'Caps one order\u2019s fill. Empty fills in full.', 'cap_adv')]),
+    ...board('odd_lot', 'Odd-lot board', 'Limit orders below one board lot trade on a separate board with its own liquidity.',
+      [bps('odd_lot', 'Shifts the tape against the order, so buys see higher prices.'), share('odd_lot', 'Share of bar volume', 'Caps a bar\u2019s odd-lot fills. Empty fills in full.')]),
+    F.input('Order rejection chance', 'execution.reject_prob', { kind: 'num', min: 0, max: 1, optional: true, def: 0, hint: 'Each order is refused by the venue with this probability. 0 never refuses.', onSet: tidy }),
+    F.input('Rejection seed', 'execution.reject_seed', { kind: 'int', min: 0, optional: true, def: 0, hint: 'The same seed refuses the same orders.', onSet: tidy }),
+  ];
+  const venueOn = !!(getPath(c, 'account.oms') === 'hedging' || ex.plo || ex.negotiated || ex.odd_lot || ex.reject_prob);
   const out = [
     group('Run', [F.input('Title', 'title', { wide: true })]),
     group('Data', dataFields),
@@ -904,6 +955,7 @@ function backtestForm(F, st, rerender) {
     group('Costs', costFields),
     group('Orders and exits', orders, { collapsible: true, open: ordersOn, summary: ordersOn ? 'On' : 'Default' }),
     group('Fills and slippage', fills, { collapsible: true, open: fillsOn, summary: fillsOn ? 'Changed' : 'Default' }),
+    group('Boards and venue', venue, { collapsible: true, open: venueOn, summary: venueOn ? 'On' : 'Default' }),
     group('Parameter sweep', sweep, { collapsible: true, open: sweepOn, summary: sweepOn ? 'On' : 'Off' }),
     group('Analysis', analysis, { collapsible: true, open: factorOn }),
   ];
@@ -950,8 +1002,15 @@ function describeBacktest(c) {
   const tp = Object.entries(ex.type_participation || {}).map(([k, v]) => `${(PART_NAMES[k] || k).toLowerCase()} ${pc(v)}`);
   if (tp.length) items.push(`Share of bar volume an order may take: ${tp.join(', ')}.`);
   if (c.financing || c.margin) items.push(`Financing and margin rules are on${c.financing && c.financing.cash_settlement ? ', with sale proceeds held until they settle' : ''}.`);
+  if (acct.oms === 'hedging') items.push('Positions are kept as separate long and short legs; only reduce-only orders close a leg.');
+  if (ex.plo) items.push(`HNX post-close orders fill at the day\u2019s closing price${ex.plo.participation ? `, up to ${pc(ex.plo.participation)} of the bar\u2019s volume` : ''}.`);
+  if (ex.negotiated) items.push(`Negotiated orders trade off the board at the agreed price; the counterparty asks ${fmtVal(ex.negotiated.discount_bps || 0)}\u00a0bps${ex.negotiated.cap_adv ? ` and takes up to ${pc(ex.negotiated.cap_adv)} of the bar\u2019s volume` : ''}.`);
+  if (ex.odd_lot) items.push(`Odd lots trade on their own board at ${fmtVal(ex.odd_lot.discount_bps || 0)}\u00a0bps against the order${ex.odd_lot.participation ? `, up to ${pc(ex.odd_lot.participation)} of the bar\u2019s volume` : ''}.`);
+  if (ex.reject_prob) items.push(`The venue refuses ${pc(ex.reject_prob)} of orders at random (seed ${fmtVal(ex.reject_seed ?? 0)}).`);
   if (s.name === 'pipeline') items.push('The pipeline runs schedule, selection, weighting and limits in order on every bar; its settings are the JSON fields under Strategy.');
   if (s.name === 'executor_controller') items.push('The controller starts the configured executor on each symbol every few bars while none of its own is running; the executor is the JSON field under Strategy.');
+  if (s.name === 'framework') items.push('The framework turns the alpha\u2019s insights into weights, passes them through the risk rules and sends orders with the execution model; its models are the JSON fields under Strategy.');
+  if (s.name === 'nested') items.push('The outer strategy decides on daily bars and each order is worked by the chosen algorithm on finer bars. Synthetic data has daily bars only, so each order is worked in one slice; load an intraday CSV to see slicing across a day.');
   if (c.sweep && c.sweep.x) {
     const nx = (c.sweep.x.values || []).length, ny = c.sweep.y ? (c.sweep.y.values || []).length : 1;
     items.push(`Sweeps ${paramLabel(c.sweep.x.param).toLowerCase()}${c.sweep.y ? ` and ${paramLabel(c.sweep.y.param).toLowerCase()}` : ''}: ${plural(nx * ny, 'run')}, ranked by ${c.sweep.metric || 'sharpe'}, with the best Sharpe ratio deflated for ${fmtInt(nx * ny)} tries.`);
@@ -972,6 +1031,9 @@ const backtestPage = (box, intent) => configPage(box, intent, {
     'Pipeline demo': { ...DEFAULT_BACKTEST(), title: 'Algo pipeline: monthly top-2 momentum, risk parity', strategy: { name: 'pipeline', params: clone(STRATEGY_STARTERS.pipeline) } },
     'Executor controller demo': { ...DEFAULT_BACKTEST(), title: 'Executor controller: position with stop, target and time limit', strategy: { name: 'executor_controller', params: clone(STRATEGY_STARTERS.executor_controller) } },
     'Exits demo': { ...DEFAULT_BACKTEST(), title: 'SMA crossover with stop, target and trailing stop', exits: { stop_loss_pct: 0.05, take_profit_pct: 0.12, trailing_pct: 0.06 } },
+    'Alpha framework demo': { ...DEFAULT_BACKTEST(), title: 'Alpha framework: momentum, equal weights, trailing-stop risk', strategy: { name: 'framework', params: clone(STRATEGY_STARTERS.framework) } },
+    'Nested execution demo': { ...DEFAULT_BACKTEST(), title: 'Nested execution: SMA crossover worked by TWAP', strategy: { name: 'nested', params: clone(STRATEGY_STARTERS.nested) } },
+    'Boards and venue demo': { ...DEFAULT_BACKTEST(), title: 'SMA crossover with a hedging account and 2% order rejections', account: { ...DEFAULT_BACKTEST().account, allow_short: true, oms: 'hedging' }, execution: { reject_prob: 0.02, reject_seed: 7 } },
   }),
   actions: (r, cfg) => [h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: () => go('optimize', { config: optimizeFrom(cfg) }) }, 'Optimize parameters')],
   form: backtestForm, describe: describeBacktest,

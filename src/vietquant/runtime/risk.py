@@ -51,7 +51,7 @@ from vietquant.runtime.oms import ManagedOrder, OrderManager
 
 _ZERO = Decimal(0)
 _TIF = frozenset({"day", "gtc", "ioc", "fok", "gtd"})
-_LIMIT_TYPES = frozenset({"limit", "STOP_LIMIT", "LIT"})
+_LIMIT_TYPES = frozenset({"limit", "STOP_LIMIT", "LIT", "NEGOTIATED"})
 _TRIGGER_TYPES = frozenset({"STOP", "STOP_LIMIT", "MIT", "LIT"})
 _TRAIL_TYPES = frozenset({"TRAILING_STOP", "TRAILING_STOP_LIMIT"})
 _MARKETABLE = frozenset({"market", "MTL", "MOK", "MAK"})
@@ -281,7 +281,7 @@ class RiskEngine:
         if not isinstance(qty, Decimal) or not qty.is_finite() or qty <= 0:
             return "quantity must be a positive finite number"
         kind = request.order_type
-        if kind not in _BASE_TYPES and kind not in rules.order_types:
+        if kind not in _BASE_TYPES and kind != "NEGOTIATED" and kind not in rules.order_types:
             emulated = kind in CONDITIONAL_ORDER_TYPES and self.config.emulate_conditional
             if not emulated:
                 return f"order type {kind!r} is not supported by {rules.id}"
@@ -315,7 +315,12 @@ class RiskEngine:
                     return f"price {request.price} is above the ceiling {status.ceiling}"
             if status.floor is None and status.ceiling is None:
                 reference = status.reference
-        reason = rules.check_order(request.side, request.quantity, request.price, reference)
+        # a negotiated price steps in 1 VND and needs no lot: the venue checks its size and band
+        reason = (
+            None
+            if request.order_type == "NEGOTIATED"
+            else rules.check_order(request.side, request.quantity, request.price, reference)
+        )
         trigger = self._trigger(request)
         if reason is None and trigger is not None:
             if status is not None and status.floor is not None and trigger < status.floor:
@@ -363,6 +368,8 @@ class RiskEngine:
             return f"ATO orders are only accepted in the opening session (now {phase.value})"
         if kind == "ATC" and phase not in _AUCTION_CLOSE:
             return f"ATC orders are only accepted in the closing auction (now {phase.value})"
+        if kind == "PLO" and phase is not Phase.POST_CLOSE:
+            return f"PLO orders are only accepted in the post-close session (now {phase.value})"
         if kind in _MARKETABLE and phase is not Phase.CONTINUOUS:
             return f"market orders need continuous trading (now {phase.value})"
         return None
@@ -370,6 +377,13 @@ class RiskEngine:
     def _selling(self, request: OrderRequest, rules: MarketRules) -> str | None:
         if request.side is not Side.SELL or self._exit_like(request):
             return None  # exits wait at the venue (T+n) instead of being refused here
+        if self._oms.hedging:  # a plain sell opens a short leg; reduce-only closes a long one
+            if not rules.allow_short:
+                return (
+                    f"short selling is not allowed on {rules.id}: under hedging a sell opens a "
+                    "short leg (use reduce_only to close a long)"
+                )
+            return None
         acct = self._accounting
         position = acct.quantity(request.instrument)
         pending = sum(
@@ -472,12 +486,17 @@ class RiskEngine:
         if per is not None and request.instrument in per:
             max_position = per[request.instrument]
         if max_position is not None or cfg.max_position_notional is not None:
-            held = self._accounting.quantity(request.instrument)
-            working = sum(
-                (o.remaining * o.side.sign for o in self._others(request)),
-                _ZERO,
-            )
-            projected = held + working + sign * request.quantity
+            if self._oms.hedging:  # gross: both legs count, whatever the net
+                held = sum(self._oms.legs(request.instrument), _ZERO)
+                working = sum((o.remaining for o in self._others(request)), _ZERO)
+                projected = held + working + request.quantity
+            else:
+                held = self._accounting.quantity(request.instrument)
+                working = sum(
+                    (o.remaining * o.side.sign for o in self._others(request)),
+                    _ZERO,
+                )
+                projected = held + working + sign * request.quantity
             if max_position is not None and abs(projected) > max_position:
                 return f"projected position {projected} exceeds max_position {max_position}"
             if cfg.max_position_notional is not None:
@@ -488,9 +507,19 @@ class RiskEngine:
                         f"max_position_notional {cfg.max_position_notional}"
                     )
         if cfg.max_gross_exposure is not None:
-            held = self._accounting.quantity(request.instrument)
-            growth = max(abs(held + sign * request.quantity) - abs(held), _ZERO) * price * mult  # type: ignore[operator]
-            gross = self._accounting.gross_exposure + growth
+            if self._oms.hedging:  # an order that is not reduce-only always adds gross exposure
+                growth = request.quantity * price * mult  # type: ignore[operator]
+                hidden = _ZERO  # notional held on both sides, which the net exposure hides
+                for name in self._oms.hedged_instruments():
+                    mark = self._accounting.mark_of(name)
+                    if mark is not None:
+                        both = 2 * min(self._oms.legs(name))
+                        hidden += both * mark * self._resolve(self._rules_of(name)).multiplier
+                gross = self._accounting.gross_exposure + hidden + growth
+            else:
+                held = self._accounting.quantity(request.instrument)
+                growth = max(abs(held + sign * request.quantity) - abs(held), _ZERO) * price * mult  # type: ignore[operator]
+                gross = self._accounting.gross_exposure + growth
             if gross > cfg.max_gross_exposure:
                 return (
                     f"gross exposure {gross} would exceed "

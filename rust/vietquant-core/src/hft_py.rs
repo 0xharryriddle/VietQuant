@@ -3,7 +3,7 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::hft::{self, Config, Core, Order, ProbFn, Queue};
+use crate::hft::{self, Config, Core, ImpactCfg, Order, ProbFn, Queue};
 
 type LogRow = hft::LogRow;
 type Trade = (i64, i64, i64, i64);
@@ -52,7 +52,7 @@ impl HftCore {
     /// `tape` rows are `(kind, exch_ts, local_ts, side, price, qty, order_id)`; only depth,
     /// snapshot, clear and trade kinds are supported.
     #[new]
-    #[pyo3(signature = (tape, queue_kind, prob_fn, prob_n, partial, cap, entry_ns, resp_ns, record_interval=None))]
+    #[pyo3(signature = (tape, queue_kind, prob_fn, prob_n, partial, cap, entry_ns, resp_ns, record_interval=None, impact=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         tape: Vec<(i64, i64, i64, i64, i64, i64, i64)>,
@@ -64,6 +64,7 @@ impl HftCore {
         entry_ns: i64,
         resp_ns: i64,
         record_interval: Option<i64>,
+        impact: Option<(bool, i64, f64, f64, bool)>,
     ) -> PyResult<Self> {
         let mut rows = Vec::with_capacity(tape.len());
         for (kind, xt, lt, side, price, qty, _) in tape {
@@ -81,6 +82,13 @@ impl HftCore {
             entry_ns,
             resp_ns,
             record_interval,
+            impact: impact.map(|(consume, recovery_ns, shift, decay, visible)| ImpactCfg {
+                consume,
+                recovery_ns,
+                shift,
+                decay,
+                visible,
+            }),
         };
         Ok(HftCore {
             core: Core::new(cfg, &rows),

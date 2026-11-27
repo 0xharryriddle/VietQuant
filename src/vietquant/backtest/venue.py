@@ -30,6 +30,12 @@ sessions and fees all follow the version of that day; a T+n release date is comp
 of the *trade* date.  Sellability is also limited by listing locks (bonus shares that have been
 credited but are not yet listed).
 
+Boards: besides the fill windows, the clock tells the order boards of
+:mod:`vietquant.backtest.boards`
+what they need: ``plo_ok`` (the post-close session trades in this bar; every trading day on daily
+bars), ``day_close`` with its ceiling / floor lock (the last tradable close of the date, the price a
+PLO order fills at) and ``listing_day`` (needs ``new_listing``; negotiated orders are refused).
+
 Status timeline: with ``statuses`` (``date -> vn_status.Status``) the clock applies the stock's
 status each time the date rolls.  A ``SUSPENDED`` day does not trade (every window is closed and
 the bar never becomes a reference close); a ``RESTRICTED`` day uses
@@ -53,6 +59,15 @@ DAILY_GAP_NS = 20 * 3600 * NS_PER_SECOND
 # Call-auction phases in which a restricted stock's limit orders can match (the core phase enum
 # has no dedicated periodic phase; vn_status.PERIODIC_PHASE is the opening-auction phase).
 _CALL_PHASES = frozenset({Phase.OPENING_AUCTION, Phase.CLOSING_AUCTION})
+
+# One-slot memo (a tuple swap is atomic, so runs in several threads stay consistent): the clocks
+# of all symbols of a bar ask for the local date of the same instant.
+_LOCAL_DAY: tuple[object, int, date] = (None, 0, date.min)  # (tz, instant ns, local date)
+
+
+def _set_local_day(value: tuple[object, int, date]) -> None:
+    global _LOCAL_DAY
+    _LOCAL_DAY = value
 
 
 @dataclass(slots=True)
@@ -82,6 +97,11 @@ class SymbolClock:
     statuses: Callable[[date], Status] | None = None
     status: Status | None = None
     suspended: bool = False
+    listing_day: bool = False  # the date is the symbol's first listing day (needs ``new_listing``)
+    plo_ok: bool = False  # the post-close session (PLO) trades in this bar
+    day_close: Decimal | None = None  # the date's closing price: the last tradable close
+    day_locked_up: bool = False  # ... and whether that close was locked at the ceiling
+    day_locked_down: bool = False  # ... or at the floor
     _open_seen: bool = False
     _base: MarketRules | None = None
     _status_cache: dict = field(default_factory=dict)
@@ -98,7 +118,12 @@ class SymbolClock:
     def advance(self, bar: Bar) -> None:
         """Move to ``bar``: roll the date (resolving the rules in force), then flag the day."""
         instant = bar.ts_ns if self.daily else bar.ts_ns - 1
-        today = from_ns(instant).astimezone(self.tz).date()
+        memo = _LOCAL_DAY
+        if memo[0] is self.tz and memo[1] == instant:  # the symbols of one bar share the instant
+            today = memo[2]
+        else:
+            today = from_ns(instant).astimezone(self.tz).date()
+            _set_local_day((self.tz, instant, today))
         self.rolled = today != self.date
         if self.rolled:
             previous = self.date
@@ -111,6 +136,9 @@ class SymbolClock:
             self.date = today
             self._open_seen = False
             self.wide = self._wide_band_today(previous, today)
+            self.listing_day = self.new_listing is not None and self.new_listing(today)
+            self.day_close = None
+            self.day_locked_up = self.day_locked_down = False
 
     def _apply_status(self, today: date) -> None:
         """Stock status of ``today``: suspended stocks do not trade; restricted ones trade under
@@ -144,6 +172,7 @@ class SymbolClock:
     def finish(self, bar: Bar) -> None:
         """Classify ``bar`` (after any ex-date reference rescale) and remember its close."""
         self.locked_up = self.locked_down = False
+        self.plo_ok = False
         if self.suspended:  # a suspended stock does not trade, whatever the bar shows
             self.cont_ok = self.open_ok = self.close_ok = False
             return
@@ -158,11 +187,13 @@ class SymbolClock:
         elif self.daily:
             ok = calendar.is_trading_day(self.date)
             self.cont_ok = self.open_ok = self.close_ok = ok
+            self.plo_ok = ok
         else:
             phase = calendar.phase_at(from_ns(bar.ts_ns - 1))
             self.cont_ok = phase is Phase.CONTINUOUS or (
                 self.status in RESTRICTED_STATUSES and phase in _CALL_PHASES
             )
+            self.plo_ok = phase is Phase.POST_CLOSE
             opening = phase in (Phase.OPENING_AUCTION, Phase.CONTINUOUS)
             self.open_ok = opening and not self._open_seen
             self._open_seen = self._open_seen or opening
@@ -177,7 +208,8 @@ class SymbolClock:
             self.locked_up = flat and bar.close >= ceiling
             self.locked_down = flat and bar.close <= floor
         if tradable:  # closes printed outside trading hours never become a reference price
-            self.last_close = bar.close
+            self.last_close = self.day_close = bar.close  # the last one of a date is its close
+            self.day_locked_up, self.day_locked_down = self.locked_up, self.locked_down
 
     def _at_day_end(self, bar: Bar) -> bool:
         assert self.rules is not None and self.date is not None
@@ -196,6 +228,8 @@ class SymbolClock:
             return self.open_ok
         if kind is OrderType.AT_CLOSE:
             return self.close_ok
+        if kind is OrderType.PLO:
+            return self.plo_ok
         return self.cont_ok
 
     # -- settlement and listing locks ----------------------------------------------------

@@ -118,6 +118,36 @@ States are `idle`, `queued`, `running`, `stopping`, `finished` and `failed`. A n
 
 WebSocket topic `node:<name>` carries the node's orders, fills, positions, account and log events as `event.to_dict()` JSON, plus server messages (`source: "server.nodes"`) for start, stop, rearm, finish and failure. A backtest streams through a bounded buffer; if a subscriber stalls the worker for more than five seconds, the node counts `events_dropped` in its summary rather than growing without limit.
 
+### Webhook alerts
+
+A node whose config has a `webhook` strategy (see [live trading](live.md)) accepts TradingView-style alerts on `POST /nodes/{name}/webhook`. The route is registered only when at least one loaded node has such a strategy; any other node, and unknown names, answer `404`. It takes **no bearer token** (a charting platform cannot send one): the alert authenticates itself with `X-VQ-Signature: sha256=<hex>` (`mode: "hmac"`, the HMAC-SHA256 of the raw body under the strategy's secret) or with the `secret` field of the body (`mode: "secret"`).
+
+- Bodies over 16,384 bytes get `413` before they are read; the `Content-Type` must be `application/json` (`415`).
+- The route is rate-limited per client address and node with the server's `--rate-limit` (`429`).
+- The node must be running (`503 node_not_running` otherwise). The answer is the strategy's `{"status", "code", "message", "key"}` with that status: `200` means queued, not filled; refusals carry the strategy's own status (bad signature, replayed key, validation, rate limit). An accepted alert still goes through the node's risk checks.
+- The server never logs bodies or headers. Send alerts over HTTPS (a TLS proxy); in `secret` mode the secret travels with every alert.
+
+```python
+import json, time, urllib.request
+from vietquant.runtime.webhook import sign
+
+SECRET = "webhook-shared-secret-123"
+body = json.dumps({"symbol": "AAA", "side": "buy", "qty": "100", "id": "a1", "ts": int(time.time())}).encode()
+request = urllib.request.Request(
+    "http://127.0.0.1:8800/nodes/hooked/webhook", data=body, method="POST",
+    headers={"Content-Type": "application/json", "X-VQ-Signature": "sha256=" + sign(SECRET, body)},
+)
+print(urllib.request.urlopen(request).read())
+```
+
+The same call with curl, with `SIG` set to the value `sign(SECRET, body)` returns:
+
+```console
+$ curl -s -X POST localhost:8800/nodes/hooked/webhook -H "Content-Type: application/json" \
+    -H "X-VQ-Signature: sha256=$SIG" -d "$BODY"
+{"status": 200, "code": "accepted", "message": "queued", "key": "a1"}
+```
+
 **Live nodes.** The server refuses a config with `"mode": "live"` at startup unless it is run with `--allow-live` and the config itself carries `"i_understand_this_sends_real_orders": true`. Without the flag, `vietquant serve` exits with status 2 naming the node. Backtest and paper nodes do not trade real money; simulation and paper results are not live results.
 
 Programmatic use: `serve(config, extensions=[node_extension(load_node_specs(paths))])` from `vietquant.server.nodes`. The endpoints appear in `/openapi.json`.

@@ -52,12 +52,14 @@ import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from xml.etree.ElementTree import ParseError, fromstring
 
 from vietquant.adapters import _global as g
+from vietquant.adapters import vn_flows as flows
+from vietquant.adapters import vn_reference as ref
 from vietquant.adapters._http import RateLimiter, request
 from vietquant.adapters._ws import RECONNECTED
 from vietquant.adapters.base import (
@@ -68,6 +70,7 @@ from vietquant.adapters.base import (
     credential,
 )
 from vietquant.core.domain import Side
+from vietquant.data.provenance import sourced, sourced_bars
 from vietquant.runtime.events import (
     AccountEvent,
     BarEvent,
@@ -817,7 +820,20 @@ class SsiData:
             rows.extend(_ohlc_row(item, scale, seconds) for item in data)
             if len(data) < page_size:
                 break
-        return g.bars_table(symbol, rows, start, end)
+        fetched = datetime.now(UTC)
+        return sourced_bars(
+            g.bars_table(symbol, rows, start, end),
+            seconds,
+            source="ssi",
+            endpoint="/api/v3/data/ohlc",
+            params={
+                "symbol": symbol,
+                "interval": interval,
+                "from": start.isoformat(),
+                "to": end.isoformat(),
+            },
+            fetched_at=fetched,
+        )
 
     def price_limits(self, symbols: Sequence[str] | None = None) -> list[StatusEvent]:
         """Latest ceiling/floor/reference per symbol (``GET /api/v3/data/masterdata``).
@@ -893,6 +909,533 @@ def _ohlc_row(item: Mapping[str, Any], scale: int, seconds: int) -> tuple[Any, .
         _price(_need(item, "close"), scale, "close"),
         _size(_need(item, "volume"), "volume"),
     )
+
+
+# --------------------------------------------------------------------------- reference and flows
+
+_SUMMARY_PAGE = 100  # page size for securitiesSummary / corporateActions (docs allow 10..100)
+_EVENT_SPAN_DAYS = 5  # corporateActions: "from" and "to" at most 5 days apart
+_SSI_SOURCE = "ssi"
+_VN_INFO = ProviderInfo(
+    name="ssi-vn",
+    title="SSI FastConnect V3 reference and flow data (listings, members, limits, flows)",
+    markets=("vn.hose", "vn.hnx", "vn.upcom"),
+    data=True,
+    streaming=False,
+    trading=False,
+    paper_trading=False,
+    requires_key=True,
+    free_tier="same market-data key and rate limits as `ssi`; no extra fee documented",
+    terms_url=_INFO.terms_url,
+    docs_url=_INFO.docs_url,
+    env=(KEY_ENV, SECRET_ENV),
+    extras=(),
+    verified="",
+    notes=(
+        "reference and flow tables (not bars): listing, index_members, industries, "
+        "corporate_events, price_limits, trading_days, foreign_flow, foreign_room, "
+        "proprietary_flow, block_trades; status and volume_profile are not documented by SSI",
+        "built from the official docs only and run against synthetic payloads, never live",
+        "index membership, listings and sector codes are current-state only; snapshot them",
+        "units not stated by the docs are [unverified] and configurable (value_scale)",
+    ),
+)
+
+
+def _opt_text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _opt_number(value: object, field: str, scale: Decimal | int = 1) -> Decimal | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    return _price(value, scale, field)
+
+
+def _ticker(symbol: str) -> str:
+    """Bare upper-case ticker of ``SSI`` or ``HOSE:SSI``."""
+    ticker = symbol.rsplit(":", 1)[-1].strip().upper()
+    if not _SYMBOL.fullmatch(ticker):
+        raise ValueError(f"symbol must be letters and digits (optionally VENUE:SYMBOL): {symbol!r}")
+    return ticker
+
+
+def _ssi_kind(item: Mapping[str, Any]) -> str:
+    """Instrument kind of a securitiesByBoard row.  The response has no security-type field:
+    a covered-warrant underlying means ``cw``, an indicative NAV means ``etf`` [unverified
+    inference from the field names], anything else ``stock``."""
+    if _opt_text(item.get("cwUnderlyingSymbol")):
+        return "cw"
+    if _opt_text(item.get("iNav")):
+        return "etf"
+    return "stock"
+
+
+class SsiVnData:
+    """SSI Market Data REST as :class:`~vietquant.adapters.vn_reference.VnReference` and
+    :class:`~vietquant.adapters.vn_flows.VnFlows` (``/api/v3/data/...``; needs a market-data key).
+
+    ``publication_lag`` is added to the close of a trading day to get ``available_at`` of daily
+    rows (SSI documents no publication time [unverified]); ``value_scale`` converts the value
+    fields of ``securitiesSummary`` / ``indexSummary`` to VND (1: the unit is not stated in the
+    docs; ``studio.sources`` assumes VND [unverified]).  Prices keep the REST convention of
+    thousands of VND (x1000).
+
+    Not documented by SSI, so ``NotAvailable``: instrument status (only the WebSocket market
+    flag carries it), tick history (volume profile) and index weights (``weight`` is ``None``).
+    ``index_members`` and ``listing`` serve the current state only.
+    """
+
+    info = _VN_INFO
+
+    def __init__(
+        self,
+        data: SsiData | None = None,
+        *,
+        api_url: str = API_URL,
+        publication_lag: timedelta = timedelta(0),
+        value_scale: Decimal | int = 1,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._api = (data or SsiData(api_url=api_url))._api
+        self._lag = publication_lag
+        self._value_scale = Decimal(value_scale)
+        self._clock = clock
+
+    # ----------------------------------------------------------------- transport
+
+    def _rows(self, path: str, query: Mapping[str, Any], *, size: int | None = None) -> list[Any]:
+        """All rows of a (possibly paged) GET; an empty body (HTTP 204) is no rows."""
+        if size is None:
+            return _page_rows(self._api.call("GET", path, query=query))
+        rows: list[Any] = []
+        for index in range(1, 10_000):
+            reply = self._api.call(
+                "GET", path, query={**query, "pageIndex": index, "pageSize": size}
+            )
+            data = _page_rows(reply)
+            rows.extend(data)
+            pages = reply.get("pagesCount") if isinstance(reply, dict) else None
+            if isinstance(pages, int) and pages > 0:
+                if index >= pages:
+                    break
+            elif len(data) < size:
+                break
+        return rows
+
+    def _cite(self, table: Any, path: str, params: Mapping[str, Any], fetched: datetime) -> Any:
+        return sourced(table, source=_SSI_SOURCE, endpoint=path, params=params, fetched_at=fetched)
+
+    def _closed(self, day: date) -> datetime:
+        return ref.at(day, ref.CLOSE_TIME) + self._lag
+
+    @staticmethod
+    def _venue_scale(exchange: str) -> int:
+        return 1 if exchange == "HNXDS" else REST_PRICE_SCALE
+
+    # ----------------------------------------------------------------- reference
+
+    def listing(self, exchange: str, kind: str = "stock") -> Table:
+        """``GET /api/v3/data/securitiesByBoard?board=`` filtered to ``kind`` (see ``_ssi_kind``).
+
+        ``future`` and ``bond`` raise ``NotAvailable``: the endpoint lists the HOSE, HNX and
+        UPCoM boards only.  Prices (CW exercise price) are x1000 like the other REST prices
+        [unverified unit].
+        """
+        board, wanted = ref.exchange_of(exchange), ref.kind_of(kind)
+        if wanted in ("future", "bond"):
+            raise ref.NotAvailable(
+                f"SSI securitiesByBoard lists the HOSE, HNX and UPCOM boards only; no {wanted} list"
+            )
+        fetched = self._clock()
+        path = "/api/v3/data/securitiesByBoard"
+        out = []
+        for item in self._rows(path, {"board": board}):
+            if _ssi_kind(item) != wanted:
+                continue
+            out.append(
+                {
+                    "symbol": str(_need(item, "symbol")).upper(),
+                    "exchange": board,
+                    "kind": wanted,
+                    "name": _opt_text(item.get("symbolNameVi")),
+                    "name_en": _opt_text(item.get("symbolNameEn")),
+                    "lot_size": _opt_number(item.get("lotSize"), "lotSize"),
+                    "listed_date": ref.optional_day(
+                        item.get("firstTradingDate"), "firstTradingDate"
+                    ),
+                    "last_trading_date": ref.optional_day(
+                        item.get("lastTradingDate"), "lastTradingDate"
+                    ),
+                    "maturity_date": ref.optional_day(item.get("maturityDate"), "maturityDate"),
+                    "underlying": _opt_text(item.get("cwUnderlyingSymbol")),
+                    "exercise_price": _opt_number(
+                        item.get("cwExercisePrice"), "cwExercisePrice", REST_PRICE_SCALE
+                    ),
+                    "exercise_ratio": _opt_number(item.get("cwExecutionRatio"), "cwExecutionRatio"),
+                    "listed_shares": _opt_number(item.get("listedShare"), "listedShare"),
+                    "index_names": None,
+                    "available_at": fetched,
+                }
+            )
+        out.sort(key=lambda r: r["symbol"])
+        table = ref.build("vn_listing", ref.LISTING_COLUMNS, out)
+        return self._cite(table, path, {"board": board, "kind": wanted}, fetched)
+
+    def index_members(self, index: str, on: date | None = None) -> Table:
+        """Current members of ``index`` (``GET securitiesByBoard?index=``); ``weight`` is ``None``
+        (SSI documents no weights).  ``on`` other than today raises ``NotAvailable``."""
+        if on is not None and on != ref.today():
+            raise ref.NotAvailable(
+                "SSI serves the current index membership only; read a ReferenceStore snapshot"
+            )
+        name = index.strip().upper()
+        if not _SYMBOL.fullmatch(name):
+            raise ValueError(f"index must be letters and digits, got {index!r}")
+        fetched = self._clock()
+        path = "/api/v3/data/securitiesByBoard"
+        rows = self._rows(path, {"index": name})
+        if not rows:
+            raise AdapterError(f"SSI returned no members for index {name!r}; is the code right?")
+        symbols = sorted({str(_need(item, "symbol")).upper() for item in rows})
+        table = ref.build(
+            "vn_index_members",
+            ref.MEMBER_COLUMNS,
+            [
+                {"index": name, "symbol": s, "weight": None, "available_at": fetched}
+                for s in symbols
+            ],
+        )
+        ref.ensure(ref.check_index_members(table), f"SSI members of {name}")
+        return self._cite(table, path, {"index": name}, fetched)
+
+    def industries(self) -> Table:
+        """ICB code and name per symbol from ``securitiesByBoard`` of all three boards."""
+        fetched = self._clock()
+        path = "/api/v3/data/securitiesByBoard"
+        out = []
+        for board in ref.EXCHANGES:
+            for item in self._rows(path, {"board": board}):
+                out.append(
+                    {
+                        "symbol": str(_need(item, "symbol")).upper(),
+                        "exchange": board,
+                        "icb_code": _opt_text(item.get("icbCode")),
+                        "icb_name": _opt_text(item.get("icbName")),
+                        "available_at": fetched,
+                    }
+                )
+        out.sort(key=lambda r: (r["exchange"], r["symbol"]))
+        table = ref.build("vn_industries", ref.INDUSTRY_COLUMNS, out)
+        return self._cite(table, path, {"boards": list(ref.EXCHANGES)}, fetched)
+
+    def corporate_events(self, start: date, end: date) -> Table:
+        """Events from ``GET /api/v3/data/corporateActions`` for ``[start, end]``.
+
+        The endpoint accepts at most 5 days per call, so the range is cut into windows of five
+        days.  Dated events are filtered by ex-rights date; events announced but not yet dated
+        come back by their execution or announcement date with ``ex_date`` and ``ratio`` empty
+        (``None``).  ``available_at`` is the fetch time: the announcement time is not returned.
+        """
+        ref.window(start, end)
+        fetched = self._clock()
+        path = "/api/v3/data/corporateActions"
+        seen: dict[tuple[Any, ...], dict[str, Any]] = {}
+        cursor = start
+        while cursor <= end:
+            last = min(cursor + timedelta(days=_EVENT_SPAN_DAYS - 1), end)
+            query = {"from": cursor.strftime("%Y/%m/%d"), "to": last.strftime("%Y/%m/%d")}
+            for item in self._rows(path, query, size=_SUMMARY_PAGE):
+                row = {
+                    "symbol": str(_need(item, "symbol")).upper(),
+                    "exchange": _opt_text(item.get("exchange")),
+                    "title": _opt_text(item.get("eventTitle")),
+                    "ex_date": ref.optional_day(item.get("exrightDate"), "exrightDate"),
+                    "record_date": ref.optional_day(item.get("recordDate"), "recordDate"),
+                    "issue_date": ref.optional_day(item.get("issueDate"), "issueDate"),
+                    "ratio": _opt_number(item.get("ratio"), "ratio"),
+                    "available_at": fetched,
+                }
+                key = (row["symbol"], row["title"], row["ex_date"], row["record_date"])
+                seen[key] = row
+            cursor = last + timedelta(days=1)
+        out = sorted(
+            seen.values(), key=lambda r: (r["ex_date"] or date.max, r["symbol"], r["title"] or "")
+        )
+        table = ref.build("vn_corporate_events", ref.EVENT_COLUMNS, out)
+        params = {"from": start.isoformat(), "to": end.isoformat()}
+        return self._cite(table, path, params, fetched)
+
+    def price_limits(self, on: date | None = None, symbols: Sequence[str] | None = None) -> Table:
+        """Ceiling, floor and reference per symbol for ``on`` (``GET data/masterdata``; the
+        latest day when ``on`` is None).  Prices x1000 to VND, derivatives in points.  A row with
+        ``ceiling < reference < floor`` order violated is refused.  ``available_at`` is 08:00
+        Vietnam time of the trading day (DNSE's secdef sample is stamped 08:00 [unverified])."""
+        fetched = self._clock()
+        path = "/api/v3/data/masterdata"
+        query: dict[str, Any] = {}
+        if on is not None:
+            query = {"from": on.strftime("%Y/%m/%d"), "to": on.strftime("%Y/%m/%d")}
+        wanted = {_ticker(s) for s in symbols} if symbols else None
+        out = []
+        for item in self._rows(path, query, size=1000):
+            symbol = str(_need(item, "symbol")).upper()
+            if wanted is not None and symbol not in wanted:
+                continue
+            board = str(_need(item, "exchange")).upper()
+            venue = _BOARD_VENUES.get(board)
+            if venue is None:
+                raise AdapterError(f"unknown SSI exchange {board!r} in master data")
+            scale = self._venue_scale(venue)
+            day = ref.day_of(_need(item, "tradingDate"), "tradingDate")
+            out.append(
+                {
+                    "symbol": symbol,
+                    "exchange": venue,
+                    "date": day,
+                    "ceiling": _price(_need(item, "ceiling"), scale, "ceiling"),
+                    "floor": _price(_need(item, "floor"), scale, "floor"),
+                    "reference": _price(_need(item, "refPrice"), scale, "refPrice"),
+                    "available_at": ref.at(day, ref.OPEN_TIME),
+                }
+            )
+        out.sort(key=lambda r: (r["date"], r["symbol"]))
+        table = ref.build("vn_price_limits", ref.LIMIT_COLUMNS, out)
+        ref.ensure(ref.check_price_limits(table), "SSI price limits")
+        params = {"on": on.isoformat() if on else None}
+        return self._cite(table, path, params, fetched)
+
+    def status(self, symbols: Sequence[str]) -> Table:
+        raise ref.NotAvailable(
+            "SSI Data documents no instrument-status endpoint; status arrives only as the "
+            "WebSocket market flag (SsiData.stream, channel 'status')"
+        )
+
+    def trading_days(self, start: date, end: date) -> Table:
+        """Days with a VNINDEX summary row in ``securitiesSummary`` [unverified: SSI documents
+        no calendar endpoint, so a trading day is a day the index has a summary]."""
+        ref.window(start, end)
+        fetched = self._clock()
+        path = "/api/v3/data/securitiesSummary"
+        query = {
+            "index": "VNINDEX",
+            "from": start.strftime("%Y/%m/%d"),
+            "to": end.strftime("%Y/%m/%d"),
+        }
+        days = {
+            ref.day_of(_need(item, "tradingDate"), "tradingDate")
+            for item in self._rows(path, query, size=_SUMMARY_PAGE)
+        }
+        rows = [
+            {"date": d, "available_at": self._closed(d)} for d in sorted(days) if start <= d <= end
+        ]
+        table = ref.build("vn_trading_days", ref.DAY_COLUMNS, rows)
+        return self._cite(table, path, query, fetched)
+
+    # ----------------------------------------------------------------- flows
+
+    def _summary(
+        self, symbol: str, start: date, end: date
+    ) -> tuple[str, list[dict[str, Any]], dict]:
+        ref.window(start, end)
+        ticker = _ticker(symbol)
+        query = {
+            "symbol": ticker,
+            "from": start.strftime("%Y/%m/%d"),
+            "to": end.strftime("%Y/%m/%d"),
+        }
+        rows = self._rows("/api/v3/data/securitiesSummary", query, size=_SUMMARY_PAGE)
+        by_day: dict[date, dict[str, Any]] = {}
+        for item in rows:
+            day = ref.day_of(_need(item, "tradingDate"), "tradingDate")
+            if start <= day <= end:
+                by_day[day] = item
+        return ticker, [dict(by_day[d], _day=d) for d in sorted(by_day)], query
+
+    def foreign_flow(self, symbol: str, start: date, end: date) -> Table:
+        """Daily foreign buy/sell volume and value from ``securitiesSummary``
+        (``totalForeignBuy``, ``totalForeignBuyValue``, ``totalForeignSell``,
+        ``totalForeignSellValue``); ``net`` is computed as buy minus sell."""
+        fetched = self._clock()
+        ticker, items, query = self._summary(symbol, start, end)
+        out = []
+        for item in items:
+            buy_v = _size(_need(item, "totalForeignBuy"), "totalForeignBuy")
+            sell_v = _size(_need(item, "totalForeignSell"), "totalForeignSell")
+            buy_x = _size(_need(item, "totalForeignBuyValue"), "totalForeignBuyValue")
+            sell_x = _size(_need(item, "totalForeignSellValue"), "totalForeignSellValue")
+            scale = self._value_scale
+            out.append(
+                {
+                    "symbol": ticker,
+                    "date": item["_day"],
+                    "buy_volume": buy_v,
+                    "buy_value": buy_x * scale,
+                    "sell_volume": sell_v,
+                    "sell_value": sell_x * scale,
+                    "net_volume": buy_v - sell_v,
+                    "net_value": (buy_x - sell_x) * scale,
+                    "available_at": self._closed(item["_day"]),
+                }
+            )
+        table = ref.build("vn_foreign_flow", flows.FOREIGN_FLOW_COLUMNS, out)
+        ref.ensure(flows.check_flow(table), f"SSI foreign flow of {ticker}")
+        return self._cite(table, "/api/v3/data/securitiesSummary", query, fetched)
+
+    def foreign_room(self, symbol: str, start: date, end: date) -> Table:
+        """Daily ``totalForeignRoom`` and ``remainForeignRoom`` (shares) from
+        ``securitiesSummary``.  What ``totalForeignRoom`` counts is not defined in the docs
+        [unverified]."""
+        fetched = self._clock()
+        ticker, items, query = self._summary(symbol, start, end)
+        out = [
+            {
+                "symbol": ticker,
+                "date": item["_day"],
+                "room_total": _size(_need(item, "totalForeignRoom"), "totalForeignRoom"),
+                "room_remaining": _size(_need(item, "remainForeignRoom"), "remainForeignRoom"),
+                "available_at": self._closed(item["_day"]),
+            }
+            for item in items
+        ]
+        table = ref.build("vn_foreign_room", flows.FOREIGN_ROOM_COLUMNS, out)
+        ref.ensure(flows.check_foreign_room(table), f"SSI foreign room of {ticker}")
+        return self._cite(table, "/api/v3/data/securitiesSummary", query, fetched)
+
+    def block_trades(self, symbol: str, start: date, end: date) -> Table:
+        """Daily put-through totals (``totalDeal`` shares, ``totalDealValue``) from
+        ``securitiesSummary``; days without put-through are skipped.  SSI returns no
+        individual put-through trades, so ``granularity`` is ``"day"`` and ``price``/``ts`` are
+        ``None``."""
+        fetched = self._clock()
+        ticker, items, query = self._summary(symbol, start, end)
+        out = []
+        for item in items:
+            quantity = _size(_need(item, "totalDeal"), "totalDeal")
+            if quantity == 0:
+                continue
+            out.append(
+                {
+                    "symbol": ticker,
+                    "date": item["_day"],
+                    "ts": None,
+                    "board": "put-through",
+                    "price": None,
+                    "quantity": quantity,
+                    "value": _size(_need(item, "totalDealValue"), "totalDealValue")
+                    * self._value_scale,
+                    "granularity": "day",
+                    "available_at": self._closed(item["_day"]),
+                }
+            )
+        table = ref.build("vn_block_trades", flows.BLOCK_COLUMNS, out)
+        ref.ensure(flows.check_block_trades(table), f"SSI put-through totals of {ticker}")
+        return self._cite(table, "/api/v3/data/securitiesSummary", query, fetched)
+
+    def volume_profile(self, symbol: str, on: date, board: str = "G1") -> Table:
+        raise ref.NotAvailable(
+            "SSI Data documents no tick or trade-history endpoint, so no volume profile can be "
+            "built; use DnseVnData.volume_profile or the 1m bars"
+        )
+
+    def _index_days(self, index: str, start: date, end: date) -> tuple[str, list[tuple[date, Any]]]:
+        """``indexSummary`` rows per weekday of ``[start, end]`` (one call per weekday: the
+        endpoint takes a single ``tradingDate``; holidays answer with an empty body)."""
+        ref.window(start, end)
+        name = index.strip().upper()
+        if not _SYMBOL.fullmatch(name):
+            raise ValueError(f"index must be letters and digits, got {index!r}")
+        found: dict[date, Any] = {}
+        day = start
+        while day <= end:
+            if day.weekday() < 5:
+                query = {"index": name, "tradingDate": day.strftime("%Y/%m/%d")}
+                for item in self._rows("/api/v3/data/indexSummary", query):
+                    found[ref.day_of(_need(item, "tradingDate"), "tradingDate")] = item
+            day += timedelta(days=1)
+        return name, [(d, found[d]) for d in sorted(found) if start <= d <= end]
+
+    def _index_table(
+        self,
+        index: str,
+        start: date,
+        end: date,
+        fields: tuple[str, str, str, str],
+        name: str,
+        net: tuple[str, str] | None = None,
+    ) -> tuple[Table, dict[str, Any], datetime]:
+        """Flow table from ``indexSummary``; ``net`` names the API's own net volume and value
+        fields, which must equal buy minus sell."""
+        fetched = self._clock()
+        label, items = self._index_days(index, start, end)
+        buy_v, buy_x, sell_v, sell_x = fields
+        scale = self._value_scale
+        out = []
+        mismatches = []
+        for day, item in items:
+            bv, bx = _size(_need(item, buy_v), buy_v), _size(_need(item, buy_x), buy_x)
+            sv, sx = _size(_need(item, sell_v), sell_v), _size(_need(item, sell_x), sell_x)
+            if net is not None:
+                given_v = _size(_need(item, net[0]), net[0])
+                given_x = _size(_need(item, net[1]), net[1])
+                if given_v != bv - sv or given_x != bx - sx:
+                    mismatches.append(
+                        f"{label} {day}: {net[0]} {given_v} / {net[1]} {given_x} differ from "
+                        f"buy - sell {bv - sv} / {bx - sx}"
+                    )
+            out.append(
+                {
+                    "index": label,
+                    "date": day,
+                    "buy_volume": bv,
+                    "buy_value": bx * scale,
+                    "sell_volume": sv,
+                    "sell_value": sx * scale,
+                    "net_volume": bv - sv,
+                    "net_value": (bx - sx) * scale,
+                    "available_at": self._closed(day),
+                }
+            )
+        ref.ensure(mismatches, f"SSI {name} of {label}")
+        table = ref.build(name, flows.PROP_FLOW_COLUMNS, out)
+        ref.ensure(flows.check_flow(table), f"SSI {name} of {label}")
+        return table, {"index": label, "from": start.isoformat(), "to": end.isoformat()}, fetched
+
+    def proprietary_flow(self, index: str, start: date, end: date) -> Table:
+        """Daily proprietary-desk buy/sell of ``index`` from ``indexSummary`` (``totalPropBuy``,
+        ``totalPropBuyValue``, ``totalPropSell``, ``totalPropSellValue``).  Market level only:
+        SSI documents no per-symbol proprietary flow.  Units of the volume fields are
+        [unverified]."""
+        table, params, fetched = self._index_table(
+            index,
+            start,
+            end,
+            ("totalPropBuy", "totalPropBuyValue", "totalPropSell", "totalPropSellValue"),
+            "vn_proprietary_flow",
+        )
+        return self._cite(table, "/api/v3/data/indexSummary", params, fetched)
+
+    def index_foreign_flow(self, index: str, start: date, end: date) -> Table:
+        """Daily foreign buy/sell of the whole ``index`` from ``indexSummary``
+        (``totalBuyForeign`` ...).  SSI also returns ``netPurchasesForeignVolume`` and
+        ``netPurchasesForeignValue``: a row whose net differs from buy minus sell is refused."""
+        table, params, fetched = self._index_table(
+            index,
+            start,
+            end,
+            (
+                "totalBuyForeign",
+                "totalBuyForeignValue",
+                "totalSellForeign",
+                "totalSellForeignValue",
+            ),
+            "vn_index_foreign_flow",
+            net=("netPurchasesForeignVolume", "netPurchasesForeignValue"),
+        )
+        return self._cite(table, "/api/v3/data/indexSummary", params, fetched)
 
 
 # --------------------------------------------------------------------------- trading

@@ -119,6 +119,7 @@ HFT_EXCHANGES = {
 
 def catalog_extras() -> dict[str, Any]:
     """Names and one-line explanations the new pages build their controls from."""
+    from vietquant.backtest.boards import OMS_MODES
     from vietquant.backtest.orders import INTRABAR_POLICIES, TRAIL_UPDATES
     from vietquant.portfolio.estimators import COVARIANCE_METHODS_EXT
     from vietquant.portfolio.hierarchical import LINKAGES
@@ -129,6 +130,7 @@ def catalog_extras() -> dict[str, Any]:
     return {
         "intrabar_policies": list(INTRABAR_POLICIES),
         "trail_updates": list(TRAIL_UPDATES),
+        "oms_modes": list(OMS_MODES),
         "fill_policies": [
             {"name": "touch", "params": {}},
             {"name": "through", "params": {"through_ticks": 1}},

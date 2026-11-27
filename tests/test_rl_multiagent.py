@@ -210,6 +210,7 @@ def test_baselines_run_through_compare_policies_and_pause_earns_nothing():
     env = _env()
     policies = baseline_policies(env)
     assert set(policies) == {"quote_touch", "quote_back", "inventory_skew", "pause"}
+    assert set(baseline_policies(env, analytic=True)) == set(policies) | {"avellaneda_stoikov"}
     table = compare_policies(env, policies, episodes=3, seed=11, baseline="pause", n_boot=200)
     rows = {r["policy"]: r for r in table.rows()}
     assert rows["pause"]["mean_return"] == 0.0

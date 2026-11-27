@@ -40,7 +40,8 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.server.routes import ApiError, Request, RouteTable
+from vietquant.server.auth import RateLimiter
+from vietquant.server.routes import ApiError, Request, Response, RouteTable, dumps
 
 if TYPE_CHECKING:
     from vietquant.runtime.node import TradingNode
@@ -58,6 +59,7 @@ _LOG_TAIL = 20
 _PAGE_DEFAULT, _PAGE_MAX = 1000, 10_000
 _OUTBOX_MAX = 5000  # worker-thread events waiting for the loop (back-pressure above this)
 _BATCH = 50  # events published per loop turn when draining a backtest
+_WEBHOOK_MAX_BODY = 16_384  # bytes of one alert; larger bodies are refused unread
 _STALL_S = 5.0  # longest the worker waits for the loop before counting events as dropped
 
 
@@ -97,6 +99,7 @@ class _Entry:
         self.name = spec.name
         self.mode = mode
         self.node: TradingNode | None = None
+        self.webhook_id: str | None = None  # id of the node's webhook strategy, if configured
         self.state = "idle"
         self.started: str | None = None
         self.finished: str | None = None
@@ -178,7 +181,10 @@ def node_extension(
                 '"i_understand_this_sends_real_orders": true)'
             )
         probe = make(spec.config, base_dir=spec.base_dir, allow_live=allow_live)
-        entries[spec.name] = _Entry(spec, probe.mode, dataclasses.asdict(probe.runtime.risk.config))
+        entry = _Entry(spec, probe.mode, dataclasses.asdict(probe.runtime.risk.config))
+        hook = _webhook_strategy(probe)
+        entry.webhook_id = None if hook is None else hook.id
+        entries[spec.name] = entry
     interval_ns = None if market_data_ms is None else market_data_ms * 1_000_000
 
     def register_routes(table: RouteTable, server: ApiServer) -> None:
@@ -220,6 +226,30 @@ def node_extension(
             tags=tags,
             response=obj,
         )
+        if any(entry.webhook_id is not None for entry in entries.values()):
+            table.add(
+                "POST",
+                "/nodes/{name}/webhook",
+                ext.webhook,
+                public=True,
+                summary=(
+                    "Receive a TradingView-style alert for a node with a webhook strategy. "
+                    "No bearer token: the alert's HMAC signature (X-VQ-Signature: sha256=<hex>) "
+                    "or body secret authenticates it. Bodies over 16384 bytes are refused (413)."
+                ),
+                tags=tags,
+                request={"type": "object", "description": "alert JSON (docs/live.md)"},
+                response={
+                    "type": "object",
+                    "properties": {
+                        "status": {"type": "integer"},
+                        "code": {"type": "string"},
+                        "message": {"type": "string"},
+                        "key": {"type": "string"},
+                    },
+                },
+                max_body=_WEBHOOK_MAX_BODY,
+            )
         for action, text, status in (
             ("start", "Start a node (backtests run on the job pool, paper nodes live)", 202),
             ("stop", "Gracefully stop a running paper node", 202),
@@ -262,6 +292,8 @@ class _Nodes:
         self.make = make
         self.allow_live = allow_live
         self.interval_ns = interval_ns
+        cfg = server.config
+        self._hook_limiter = RateLimiter(cfg.rate_per_minute, cfg.rate_burst)
 
     # -- lookup and views ---------------------------------------------------------------
 
@@ -554,6 +586,24 @@ class _Nodes:
             raise ApiError(409, "node_not_running", f"Node {entry.name!r} is not running.")
         return node
 
+    async def webhook(self, req: Request) -> Response:
+        """Hand one alert to the running node's webhook strategy.  The alert authenticates
+        itself; this handler never logs or echoes the body or the headers."""
+        entry = self.entries.get(req.params["name"])
+        if entry is None or entry.webhook_id is None:
+            raise ApiError(404, "not_found", "Not found.")
+        wait = self._hook_limiter.check(f"{req.ip}|{entry.name}")
+        if wait > 0:
+            raise ApiError(
+                429, "rate_limited", "Rate limit exceeded.", {"Retry-After": str(int(wait) + 1)}
+            )
+        node = entry.node
+        strategy = None if node is None or entry.state not in _BUSY else _webhook_strategy(node)
+        if strategy is None:
+            raise ApiError(503, "node_not_running", "The node is not running.")
+        answer = strategy.ingest(req.body, req.headers.get("x-vq-signature"))
+        return Response(answer.status, dumps(answer.to_dict()))
+
     async def stop(self, req: Request) -> dict[str, Any]:
         entry = self._entry(req)
         node = self._running_paper(entry, "stopped")
@@ -586,6 +636,13 @@ class _Nodes:
         node.runtime.rearm()
         self._announce(entry, "warning", f"kill switch cleared by {req.principal.name}")
         return self._brief(entry)
+
+
+def _webhook_strategy(node: TradingNode) -> Any:
+    """The node's :class:`WebhookStrategy`, or ``None``."""
+    from vietquant.runtime.webhook import WebhookStrategy
+
+    return next((s for s in node.runtime.strategies if isinstance(s, WebhookStrategy)), None)
 
 
 def _paged(key: str, items: list[Any], offset: int, limit: int) -> dict[str, Any]:

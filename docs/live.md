@@ -154,6 +154,8 @@ To use a strategy from a config, register it under a name before building the no
 | `bar:<name>` | Any bar strategy from `vietquant lab strategies` (or a plugin) through `BarStrategyAdapter`, on `bar` events |
 | `market_maker` | Quotes a bid and an ask around the mid every `refresh_s` seconds, snapped to the tick ladder and skewed by `skew_bps_per_unit` per unit of inventory; params `instrument`, `half_spread_bps`, `quote_size`, `max_position`, `skew_bps_per_unit`, `refresh_s` |
 | `twap_executor` | Works a parent order evenly over `duration_s` in `slices` child orders, market or limit at the touch; params `instrument`, `side`, `quantity`, `duration_s`, `slices`, `order_type`, `limit_offset_bps`, `tif` |
+| `algo_executor` | Works parent orders with the bar engine's execution algorithms (VWAP, POV, iceberg, spread-gated, TWAP) on bar events; params `algo` (a spec, see [Execution algos](#execution-algos)), `by_tag`, `max_child_qty`, `band`, `min_quantity`, `parents` (list of `{"instrument", "side", "quantity", "limit"?, "tag"?}` started at the first instant with a price) |
+| `webhook` | Turns authenticated TradingView-style JSON alerts into orders through the risk engine; params `secret` or `secret_env`, `mode`, `allow_symbols`, `max_qty`, `max_target_percent`, `rate_limit`, `window_s`, `require_timestamp`, `venue`; see [operations](operations.md#4-webhook-intake) |
 
 `market_maker` and `twap_executor` are examples of the strategy API, not production algorithms.
 
@@ -167,7 +169,10 @@ A node config is one JSON object. Unknown keys are errors that name the field. M
 | `mode` | `backtest`, `paper` (default) or `live` |
 | `market` | Market-rules id used for every instrument (see [markets](markets.md)), for example `crypto.spot` |
 | `markets` | Rules per venue prefix, for example `{"HOSE": "vn.hose"}`; an exact instrument id also works as key |
-| `account` | `currency` (default: the rules' currency, else `USD`), `initial_cash` (default `"100000"`), `sync_from_broker` (default `true`; broker venues only) |
+| `account` | `currency` (default: the rules' currency, else `USD`), `initial_cash` (default `"100000"`), `sync_from_broker` (default `true`; broker venues only), `oms` (`netting`, the default, or `hedging`: separate long and short legs per instrument; simulated and paper venues only) |
+| `venue` (simulation-only keys) | `reject_prob` / `reject_seed` (a seeded share of orders refused when they reach the venue), `plo`, `negotiated`, `odd_lot` (the extra order boards): the lab's `execution.*` keys and parsing, placed under `venue`; a broker venue rejects them and `account.oms` with an error, because the broker decides |
+| `financing` | Interest, cash interest, borrow fees and perpetual funding booked by the ledger, with the lab's keys (`margin_apr`, `cash_apr`, `day_count`, `borrow`, `default_borrow`, `funding`); `borrow` and `funding` are keyed by bare symbol (every known instrument with that symbol) or by instrument id. `locate` and `cash_settlement` are rejected; see [Financing, funding and margin](#financing-funding-and-margin) |
+| `margin` | Margin model and margin-call policy with the lab's keys (`initial`, `maintenance`, `futures_maintenance_ratio`, `warn`, `buffer`, `order`, `liquidation_fee_rate`); a call sends reduce-only market orders through the risk engine |
 | `feeds` | Paper/live: list of `{"provider", "symbols", "channels", "options"}`; `channels` from `trades`, `quotes`, `book`, `bars`, `status` (default `["trades"]`); `options` go to the provider constructor, for example `{"base_url": "https://data-api.binance.vision"}` |
 | `replay` | Backtest data, one or more of `synthetic`, `csv`, `files`, plus `start` / `end` (ISO-8601 with offset) |
 | `venue` | See [Venues](#venues) |
@@ -234,6 +239,90 @@ The ledger is single-currency and exact: every instrument's rules must quote the
 - Marks are the last trade, bar close or fill price; before any trade or bar, the quote mid.
 
 Identities checked by the tests: `equity == cash + market value` for cash products and `equity == initial_cash + realized_pnl + unrealized_pnl − fees` for every product. With a broker venue and `sync_from_broker` (default), the ledger starts from the broker's cash and positions and the account currency must match; otherwise start-up position mismatches are logged.
+
+### Financing, funding and margin
+
+With a `financing` and/or `margin` block the node runs the bar engine's account rules (`vietquant.runtime.accounting.AccountOps`; both blocks use the same keys and semantics as the lab's, see [financing](financing.md)). Nothing changes without them: results are identical.
+
+- **Accrual.** When the venue-local date rolls, interest on negative cash (`margin_apr`), interest on positive cash (`cash_apr`) and borrow fees on shorts (`|market value| × borrow rate`) accrue for the calendar days since the last date, on the balances carried over (before the new instant's fills), as `amount × apr × days / day_count`. The date of an instant is its timestamp for daily bars and the timestamp less one nanosecond for finer data, in the single calendar timezone of the known instruments (else UTC).
+- **Funding.** A `funding` schedule per instrument settles `-quantity × mark × multiplier × rate` for every settlement time in `(previous instant, now]` on the position carried into the instant; the mark is the close of that instant's bar when the settlement falls on it, else the last mark.
+- **Margin.** After the marks of an instant are updated the book is assessed (`ok`, `warning`, `call`). A call plans liquidation orders (`order`: `largest_loss`, `largest_position` or `pro_rata`, restoring `equity >= (1 + buffer) × maintenance requirement`) and sends them as reduce-only market orders tagged `exit_reason=margin_call` through `submit_order`, so the risk engine and the venue still apply. Quantity already requested by forced orders that are still open is not requested twice. `liquidation_fee_rate` of each forced fill's notional is charged to cash. Warnings and calls are logged (`margin` source) and sent as `margin` notifications.
+- **Report.** `NodeResult.ledger` lists every booked flow, `NodeResult.margin_events` every margin state change, and `summary()` gains `financing_net` and `margin_events`. `equity == initial_cash + realized_pnl + unrealized_pnl − fees + financing_net` holds.
+
+```python
+from vietquant.runtime.node import TradingNode
+
+config = {
+    "mode": "backtest",
+    "account": {"currency": "USD", "initial_cash": "100000"},
+    "replay": {
+        "synthetic": {
+            "symbols": ["AAA"], "periods": 30, "seed": 3,
+            "start": "2026-01-05T00:00:00+00:00", "period_ns": 604_800_000_000_000,
+        }
+    },
+    "venue": {"type": "sim", "max_leverage": "3"},
+    "strategies": [{"name": "bar:buy_and_hold", "instruments": ["SIM:AAA"]}],
+    "financing": {"cash_apr": "0.02", "margin_apr": "0.12", "borrow": {"AAA": "0.05"}},
+    "margin": {"initial": "0.5", "maintenance": "0.3"},
+}
+result = TradingNode(config).run()
+summary = result.summary()
+print(summary["financing_net"], summary["margin_events"])
+```
+
+```text
+93.08100163586128257446349912 0
+```
+
+A replayed node and the bar engine book the same cash, equity, fills and margin events on the same bars (`tests/test_runtimeops_financing.py`: margin interest checked against a hand computation, borrow fees, cash interest, funding and a margin call with its liquidation fee).
+
+**Limits.** The node has no `locate` (borrow availability) check and no `cash_settlement` option: T+n follows the rules' `settlement_days`. Futures daily variation and expiry (`futures_lifecycle`) are not driven by the node. A margin call does not pause strategy callbacks while the forced orders are pending, unlike the bar engine when equity is not positive. The strategy hooks `on_margin_warning` / `on_margin_call` of the bar engine do not exist on runtime strategies.
+
+### Execution algos
+
+`vietquant.runtime.executors.AlgoExecutor` is the runtime counterpart of the bar engine's execution algorithms. It wraps a real `vietquant.backtest.algos.AlgoStrategy` and gives it a runtime-backed `Context`, so the slicing code is the engine's own: a child schedule equals the engine's on the same bars (`tests/test_runtimeops_executors.py` compares fills and shortfall reports for explicit and historical VWAP, POV, TWAP, iceberg and spread-gated). Children are ordinary orders, so the risk engine, venue rules and kill switch apply. Parents are advanced once per instant that delivered a bar of their instrument, in `on_instant`, so a child sent at the end of bar `t` trades on later data.
+
+`algo` and `by_tag` take an algorithm object or a spec (`algo_from_config`): `{"type": "twap", "slices", "every"}`, `{"type": "vwap", "profile": [..] | "historical", "horizon", "period", "lookback"}`, `{"type": "pov", "rate", "max_slice"}`, `{"type": "iceberg", "display", "refresh", "offset_ticks", "reprice"}`, `{"type": "spread_gated", "inner": {...}, "max_spread_bps", "max_wait"}`; bad specs raise `ValueError` naming the key. While the bar of a parent's instrument is locked at the ceiling (buys) or floor (sells) of the price band of its `MarketRules` (the rule version of the bar's date; `band` overrides with a fraction), no child is sent.
+
+```python
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal as D
+
+from vietquant.core.domain import Bar, Instrument, to_ns
+from vietquant.runtime.executors import AlgoExecutor
+from vietquant.runtime.node import Runtime, rules_from_instrument
+from vietquant.runtime.replay import bar_events
+from vietquant.runtime.venues.sim import SimulatedVenue
+
+def ts(i):
+    return to_ns(datetime.combine(date(2026, 1, 5) + timedelta(days=i), time(0), tzinfo=UTC))
+
+bars = [Bar("AAA", ts(i), D(100), D(101), D(99), D(100), D(10_000)) for i in range(10)]
+instrument = Instrument("AAA", tick_size=D("0.01"), lot_size=D(100))
+rules = {"SIM:AAA": rules_from_instrument("SIM", instrument, currency="USD")}
+rt = Runtime(rules=rules, venue=SimulatedVenue(rules.__getitem__), initial_cash=D(10**8))
+executor = AlgoExecutor(
+    None,
+    ["SIM:AAA"],
+    algo={"type": "pov", "rate": "0.1"},
+    parents=[{"instrument": "SIM:AAA", "side": "buy", "quantity": "3000"}],
+)
+rt.add_strategy(executor)
+rt.run(bar_events(bars))
+print([str(f.quantity) for f in rt.cache.fills()])
+report = executor.reports()[0]
+print(report.status, report.filled, report.avg_price, report.shortfall)
+```
+
+```text
+['1000', '1000', '1000']
+done 3000 100 0
+```
+
+Start parents from code with `executor.execute(instrument, side, quantity, limit=None, tag="", algo=None)` (returns a negative parent id), stop one with `cancel_parent(id)`, read `reports()` (one row per parent: average price, shortfall against the decision price, opportunity cost, fees, status). It is also available to configs as the strategy name `algo_executor`.
+
+**Limits.** Algorithms decide on bar events only (no tick-driven slicing); `AlgoExecutor` is not an `Executor` of the executor orchestrator and has no executor report row. A POV or VWAP slice is a target; a hard participation cap needs the venue's `max_participation`.
 
 ## Venues
 
@@ -388,3 +477,4 @@ The configs in `examples/live/` are ready to run: `backtest_sma.json` (the bar s
 - **Paper time is wall time.** A recording of a paper session replays deterministically, but not to the same orders: timers and latency alarms that ran on the wall clock run on the data's clock in a replay.
 - **Fees and sessions come from market rules**, which are generic profiles, not your broker's schedule (see [markets](markets.md)).
 - **No real broker has been exercised.** Vietnamese broker adapters (SSI, DNSE) need credentials that were not available, and OANDA, Alpaca and the Binance testnet adapters were not used to place orders.
+- **Node financing and margin are the bar engine's rules on events.** Accrual runs only on market-data instants, futures variation and expiry are not driven, `locate` is not enforced and a margin call does not suspend strategy handlers (see [Financing, funding and margin](#financing-funding-and-margin)).

@@ -338,6 +338,10 @@ _EXPORTS: dict[str, str] = {
     "GridExecutor": "vietquant.backtest.executors",
     "PositionExecutor": "vietquant.backtest.executors",
     "executor_report": "vietquant.backtest.executors",
+    # algorithm framework
+    "FrameworkStrategy": "vietquant.backtest.framework",
+    "Insight": "vietquant.backtest.framework",
+    "NestedStrategy": "vietquant.backtest.nested",
 }
 
 __all__ = sorted([*_EXPORTS, "__version__"])

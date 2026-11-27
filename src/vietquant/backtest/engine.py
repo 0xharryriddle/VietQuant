@@ -81,10 +81,20 @@ returns through ``BacktestResult.returns``), ``futures`` (daily variation, expir
 settlement price, position limits, rolls), ``foreign`` (FOL room), ``statuses`` (suspended and
 restricted stocks) and rights issues.  The cash-flow logic lives in
 :class:`~vietquant.backtest.account.BarAccount`.
+
+Order boards and venue faults (opt-in, :mod:`vietquant.backtest.boards`): ``boards`` turns on the
+HNX post-close board (``OrderType.PLO``), negotiated put-through orders and a separate odd-lot
+board; ``reject_prob`` / ``reject_seed`` make the venue refuse a seeded random share of orders;
+``oms="hedging"`` keeps separate long and short legs per symbol (``reduce_only`` closes the
+matching leg; leverage and margin see the gross exposure of both legs); ``Context.basket`` places
+several legs as one group and, with ``all_or_none``, fills every leg on a bar or none.
 """
 
 from __future__ import annotations
 
+import gc
+import os
+import threading
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -94,6 +104,17 @@ from typing import Any
 
 from vietquant.backtest import orders as ord_
 from vietquant.backtest.account import BarAccount, ForeignAccount
+from vietquant.backtest.boards import (
+    SPECIAL_TYPES,
+    BasketLeg,
+    BasketReport,
+    BoardRuntime,
+    Boards,
+    HedgeBook,
+    basket_report,
+    check_faults,
+    rejected,
+)
 from vietquant.backtest.detail import IntrabarData
 from vietquant.backtest.execution import (
     BarExecutionModel,
@@ -118,6 +139,7 @@ from vietquant.backtest.orders import (
     CONDITIONAL_TYPES,
     BarOrder,
     BarPolicy,
+    BasketLink,
     Cancel,
     ContingencyManager,
     OrderSpec,
@@ -133,6 +155,7 @@ from vietquant.core.domain import (
     ContingencyKind,
     Fill,
     Instrument,
+    Liquidity,
     Order,
     OrderStatus,
     OrderType,
@@ -199,6 +222,10 @@ class BacktestConfig:
     foreign: ForeignAccount | None = None
     statuses: StatusTimeline | None = None
     rights_policy: str = "subscribe"
+    boards: Boards | None = None
+    oms: str = "netting"
+    reject_prob: float = 0.0
+    reject_seed: int = 0
 
     def __post_init__(self) -> None:
         if not isinstance(self.initial_cash, Decimal) or not self.initial_cash > 0:
@@ -222,6 +249,9 @@ class BacktestConfig:
                 raise ValueError("corporate_actions must be CorporateAction records")
         if self.rights_policy not in RIGHTS_POLICIES:
             raise ValueError(f"rights_policy must be one of {RIGHTS_POLICIES}")
+        check_faults(self.reject_prob, self.oms)
+        if isinstance(self.reject_seed, bool) or not isinstance(self.reject_seed, int):
+            raise ValueError("reject_seed must be an integer")
         for name, kind in (
             ("financing", Financing),
             ("cash_settlement", CashSettlement),
@@ -229,6 +259,7 @@ class BacktestConfig:
             ("futures", FuturesConfig),
             ("foreign", ForeignAccount),
             ("statuses", StatusTimeline),
+            ("boards", Boards),
         ):
             value = getattr(self, name)
             if value is not None and not isinstance(value, kind):
@@ -294,6 +325,8 @@ class BacktestResult:
     unsettled: tuple[Decimal, ...] = ()
     ledger: tuple[LedgerEntry, ...] = ()
     margin_events: tuple[MarginEvent, ...] = ()
+    baskets: tuple[BasketReport, ...] = ()
+    hedge_legs: tuple[tuple[str, Decimal, Decimal], ...] = ()
 
     def returns(self) -> list[float]:
         """Per-bar returns of the equity curve.  Without external cash flows these are simple
@@ -359,6 +392,12 @@ class BacktestResult:
                     "detail": m.detail,
                 }
                 for m in self.margin_events
+            ]
+        if self.baskets:
+            out["baskets"] = [b.to_dict() for b in self.baskets]
+        if self.hedge_legs:
+            out["hedge_legs"] = [
+                {"symbol": s, "long": str(a), "short": str(b)} for s, a, b in self.hedge_legs
             ]
         return out
 
@@ -475,6 +514,7 @@ class _Ticket:
     room: bool = False  # FOL room already taken (or checked) for this buy order
     nominal: Decimal = _ZERO  # requested quantity before any OUO reduction
     reduced: Decimal = _ZERO
+    basket: BasketLink | None = None  # leg of a combo order
     history: list[tuple[int, OrderStatus, str, Decimal]] = field(default_factory=list)
 
     def record(self) -> OrderRecord:
@@ -504,27 +544,42 @@ class _Benchmark:
         self._slice = initial_cash / len(symbols)
         self._first: dict[str, Decimal] = {}
         self._last: dict[str, Decimal] = {}
+        self._terms: dict[str, Decimal] = {}  # slice * last / first, in ``_first`` order
         self._symbols = symbols
         self._members = frozenset(symbols)
+        self._value: Decimal | None = None  # ``equity`` until a close or a rescale changes it
+        self._pad_n = -1
+        self._pad = _ZERO
 
     def update(self, closes: Mapping[str, Decimal]) -> None:
+        members, first, last, terms = self._members, self._first, self._last, self._terms
         for symbol, close in closes.items():
-            if symbol not in self._members:
+            if symbol not in members:
                 continue
-            self._first.setdefault(symbol, close)
-            self._last[symbol] = close
+            start = first.get(symbol)
+            if start is None:
+                start = first[symbol] = close
+            last[symbol] = close
+            terms[symbol] = self._slice * close / start
+            self._value = None
 
     def rescale(self, symbol: str, factor: Decimal) -> None:
         """Ex-date price ``factor``: keeps the slice's total return continuous."""
         if symbol in self._first:
             self._first[symbol] *= factor
+            self._terms[symbol] = self._slice * self._last[symbol] / self._first[symbol]
+            self._value = None
 
     @property
     def equity(self) -> Decimal:
-        total = self._slice * (len(self._symbols) - len(self._first))
-        return total + sum(
-            (self._slice * self._last[s] / self._first[s] for s in self._first), _ZERO
-        )
+        value = self._value
+        if value is None:
+            entered = len(self._first)
+            if entered != self._pad_n:  # the slices still in cash change only on a first bar
+                self._pad_n = entered
+                self._pad = self._slice * (len(self._symbols) - entered)
+            value = self._value = self._pad + sum(self._terms.values(), _ZERO)
+        return value
 
 
 class _InForce(Mapping):
@@ -594,8 +649,8 @@ class _Simulation:
         self._benchmark = _Benchmark(bench, config.initial_cash)
         self._ctx: Context | None = None
         self.time_state: Any = None  # StrategyTime's TimeState, set in run() (Context reads it)
-        self._series = {s: data.rows(s) for s in data.symbols}
-        self._cursor = dict.fromkeys(self._series, 0)
+        # [symbol, rows, number of rows, cursor]: each symbol's cursor only ever moves forward
+        self._walk = [[s, data.rows(s), len(data.rows(s)), 0] for s in data.symbols]
         self._bars: dict[str, Bar] = {}  # bars closing at the current timestamp
         self._ts = 0
         self._next_id = 1
@@ -628,8 +683,15 @@ class _Simulation:
         self._futures_warnings: list[str] = []
         self._margin_state = "ok"
         self._roll_at: dict[int, list[RollSpec]] = {}
+        self._boards = BoardRuntime(config.boards, self._exchange)
+        self._hedge = HedgeBook() if config.oms == "hedging" else None
+        self._baskets: dict[str, list[int]] = {}
+        self._basket_links: dict[str, BasketLink] = {}
         for symbol, (quantity, cost_basis) in sorted(config.initial_positions.items()):
             self._portfolio.seed_position(symbol, quantity, cost_basis)
+        if self._hedge is not None:
+            for symbol, (quantity, cost_basis) in sorted(config.initial_positions.items()):
+                self._hedge.seed(symbol, quantity, cost_basis)
         if (
             config.financing is not None
             or config.cash_settlement is not None
@@ -765,10 +827,14 @@ class _Simulation:
         rules = None if clock is None else clock.rules
         if rules is not None:
             quantity, limit_price, trigger, reason = self._conform(
-                rules, side, quantity, limit_price, trigger
+                rules, side, quantity, limit_price, trigger, order_type
             )
             if not reason:
                 reason, emulated = self._venue_type(rules, order_type, spec)
+        if not reason and (order_type in SPECIAL_TYPES or self._boards.active):
+            reason = self._boards.entry_issue(order_type, quantity, rules)
+        if not reason and spec.basket is not None:
+            reason = self._basket_issue(order_type, spec)
         order = Order(
             self._next_id,
             symbol,
@@ -786,6 +852,9 @@ class _Simulation:
             spec.expire_ts_ns,
             spec.contingency,
         )
+        if not reason and self._config.reject_prob:
+            if rejected(self._config.reject_prob, self._config.reject_seed, order.id, self._ts):
+                reason = "rejected by the venue (reject_prob)"
         self._prio += 1
         ticket = _Ticket(
             order,
@@ -794,10 +863,13 @@ class _Simulation:
             ready_ts=self._ts,
             trail_since=self._ts + 1,
             nominal=quantity,
+            basket=spec.basket,
         )
         ticket.history.append((self._ts, OrderStatus.SUBMITTED, "", _ZERO))
         self._tickets[order.id] = ticket
         self._next_id += 1
+        if spec.basket is not None:
+            self._join_basket(order.id, spec.basket)
         if reason:
             ticket.status, ticket.reason = OrderStatus.REJECTED, reason
             ticket.history.append((self._ts, OrderStatus.REJECTED, reason, _ZERO))
@@ -881,12 +953,20 @@ class _Simulation:
         quantity: Decimal,
         limit: Decimal | None,
         trigger: Decimal | None = None,
+        kind: OrderType = OrderType.MARKET,
     ) -> tuple[Decimal, Decimal | None, Decimal | None, str]:
         """Round quantity down to lots and snap limit and trigger to the ladder
-        (``rounding="round"``)."""
+        (``rounding="round"``).  A negotiated order keeps single-share sizes and snaps its agreed
+        price to the negotiated step instead of the board's ladder."""
         if self._config.rounding == "reject":
             return quantity, limit, trigger, ""
         lot = rules.lot_size
+        if kind is OrderType.NEGOTIATED and self._boards.boards.negotiated is not None:
+            if limit is not None:
+                limit = self._boards.snap_negotiated(limit)
+                if limit <= 0:
+                    return quantity, limit, trigger, "price rounds to zero on the negotiated step"
+            return quantity, limit, trigger, ""
         if quantity >= lot:  # board lots: round down; odd lots (below one lot) pass if allowed
             quantity = (quantity / lot).to_integral_value(rounding=ROUND_FLOOR) * lot
         elif not rules.odd_lot_allowed:
@@ -1127,39 +1207,56 @@ class _Simulation:
         portfolio = self._portfolio
         acct = self._acct
         dated = acct is not None or self._rights_possible
+        # Per-bar hot path: everything that never changes during the run is bound once.
+        add_row, add_weights, add_bench = rows.append, weights.append, bench.append
+        data, instruments = self._data, self._instruments
+        pending, trailing = self._pending, self._trailing
+        delist_at, roll_at = self._delist_at, self._roll_at
+        clocks, hedge, strategy = self._clocks, self._hedge, self._strategy
+        benchmark_equity = self._benchmark
+        exposures, weights_of = portfolio.exposures, self._weights
+        load_bars, mark = self._load_bars, self._mark
+        before_bar = self.time_state.before_bar
+        on_bar = strategy.on_bar
+        margined = acct is not None and acct.margin is not None
         for index, ts in enumerate(timeline):
-            self._enter(ts)
-            self._load_bars(ts)
+            self._ts = ts
+            self._ctx = ctx = Context(ts, data, instruments, portfolio, self)
+            closes = load_bars(ts)
             if dated:
                 self._today = self._local_date(ts, self._tz_all)
             if acct is not None:
-                acct.begin_bar(ts, self._today, {s: b.close for s, b in self._bars.items()})
-            self._begin_bar()
+                acct.begin_bar(ts, self._today, closes)
+            if clocks:
+                self._begin_bar()
             if self._rights_due:
                 self._pay_rights()
-            for symbol in self._delist_at.get(ts, ()):
-                self._liquidate(symbol)
-            if self._pending:
+            if delist_at:
+                for symbol in delist_at.get(ts, ()):
+                    self._liquidate(symbol)
+            if pending:
                 self._execute_pending()
-            if self._trailing:
+            if trailing:
                 self._fold_trailing()
-            self._mark()
+            mark(closes)
             if acct is not None:
                 self._close_of_day(index, ts)
-            equity, gross, net, values = portfolio.exposures()
-            rows.append((equity, portfolio.cash, gross, net))
-            weights.append(self._weights(equity, values))
-            bench.append(self._benchmark.equity)
-            if acct is not None and acct.margin is not None:
+            equity, gross, net, values = exposures()
+            if hedge is not None:
+                gross += self._overlap_value()
+            add_row((equity, portfolio.cash, gross, net))
+            add_weights(weights_of(equity, values))
+            add_bench(benchmark_equity.equity)
+            if margined:
                 self._margin_step(ts, equity)
             if equity <= 0:
                 if acct is None or acct.margin is None or not portfolio.positions:
                     self._halt(ts)
                     break
                 continue  # margin model: the forced liquidation is pending; no new decisions
-            self.time_state.before_bar(self._ctx)
-            self._strategy.on_bar(self._ctx)
-            if self._roll_at:
+            before_bar(ctx)
+            on_bar(ctx)
+            if roll_at:
                 self._roll(ts)
         if self._ruined_at is None and self._delist_end:
             closed = [self._liquidate(symbol, at_end=True) for symbol in self._delist_end]
@@ -1192,39 +1289,53 @@ class _Simulation:
             else (),
             ledger=() if acct is None else tuple(acct.ledger),
             margin_events=() if acct is None else tuple(acct.margin_events),
+            baskets=self._basket_reports(),
+            hedge_legs=self._hedge_legs(),
         )
+
+    def release(self) -> None:
+        """Drop the references that tie the finished run into reference cycles, so the run's
+        objects are freed by reference counting instead of waiting for a full garbage collection
+        (the engine and its contexts point at each other)."""
+        self._ctx = None
 
     def _enter(self, ts: int) -> None:
         self._ts = ts
         self._ctx = Context(ts, self._data, self._instruments, self._portfolio, self)
 
-    def _load_bars(self, ts: int) -> None:
-        """Bars closing exactly at ``ts``: each symbol's cursor only ever moves forward."""
+    def _load_bars(self, ts: int) -> dict[str, Decimal]:
+        """Bars closing exactly at ``ts`` (each symbol's cursor only ever moves forward); returns
+        their closes by symbol."""
         bars: dict[str, Bar] = {}
-        cursor = self._cursor
-        for symbol, series in self._series.items():
-            i = cursor[symbol]
-            if i < len(series) and series[i].ts_ns == ts:
-                bars[symbol] = series[i]
-                cursor[symbol] = i + 1
+        closes: dict[str, Decimal] = {}
+        for walk in self._walk:
+            i = walk[3]
+            if i < walk[2]:
+                bar = walk[1][i]
+                if bar.ts_ns == ts:
+                    symbol = walk[0]
+                    bars[symbol] = bar
+                    closes[symbol] = bar.close
+                    walk[3] = i + 1
         self._bars = bars
+        return closes
 
-    def _mark(self) -> None:
-        closes = {s: b.close for s, b in self._bars.items()}
+    def _mark(self, closes: dict[str, Decimal]) -> None:
         self._portfolio.mark_bar_closes(closes)
         self._benchmark.update(closes)
 
     @staticmethod
     def _weights(equity: Decimal, values: list[tuple[str, Decimal]]) -> dict[str, float]:
-        if equity <= 0:
+        if equity <= 0 or not values:
             return {}
         return {symbol: float(value / equity) for symbol, value in values}
 
     # -- venue state and corporate actions -------------------------------------------
 
     def _begin_bar(self) -> None:
+        bars = self._bars
         for symbol, clock in self._clocks.items():
-            bar = self._bars.get(symbol)
+            bar = bars.get(symbol)
             if bar is None:
                 continue
             clock.advance(bar)
@@ -1302,18 +1413,27 @@ class _Simulation:
             eligible = [t for t in self._pending.values() if t.ready_ts < ts and not t.held]
             eligible = self._ranked(eligible, step)
             volume_used: dict[str, Decimal] = {}  # a finer bar's volume cap restarts per step
+            baskets: set[str] = set()
             for ticket in eligible:
                 if ticket.order.id not in self._pending or ticket.ready_ts >= ts:
                     continue  # cancelled or amended by a callback earlier in this bar
-                bar = step.get(ticket.order.symbol)
-                if bar is not None:
-                    self._attempt(ticket, bar, volume_used)
+                link = ticket.basket
+                if link is not None and link.all_or_none:
+                    if link.group_id not in baskets:  # the group runs once, at its first leg
+                        baskets.add(link.group_id)
+                        self._run_basket(link, step, volume_used, ts)
+                else:
+                    bar = step.get(ticket.order.symbol)
+                    if bar is not None:
+                        self._attempt(ticket, bar, volume_used)
                 if last and ticket.order.id in self._pending and ticket.order.tif not in _RESTING:
                     self._finish(ticket, *self._lapse(ticket))
 
     def _ranked(self, eligible: list[_Ticket], step: Mapping[str, Bar]) -> list[_Ticket]:
         """Position-reducing orders first, then by priority; the members of a contingency group
         share their slots but act in the intrabar policy's order."""
+        if len(eligible) < 2:  # nothing to order (the key functions have no side effects)
+            return eligible
         if not self._linked:
             eligible.sort(key=lambda t: (self._adds_risk(t), t.prio))
             return eligible
@@ -1351,10 +1471,218 @@ class _Simulation:
                 self._finish(ticket, OrderStatus.EXPIRED, f"gtd order expired at {expiry}", expiry)
 
     def _adds_risk(self, ticket: _Ticket) -> bool:
-        """True if filling the order in full would enlarge the symbol's absolute position."""
+        """True if filling the order in full would enlarge the symbol's absolute position (under
+        ``oms="hedging"``: if it is not a ``reduce_only`` order)."""
+        if self._hedge is not None:
+            return not ticket.order.reduce_only
         held = self._portfolio.position(ticket.order.symbol).quantity
         sign = ticket.order.side.sign
         return abs(held + sign * ticket.remaining) > abs(held)
+
+    @property
+    def hedging(self) -> bool:
+        """Whether positions are kept as separate long and short legs (``oms="hedging"``)."""
+        return self._hedge is not None
+
+    def legs(self, symbol: str) -> tuple[Decimal, Decimal]:
+        """``(long, short)`` of ``symbol``: the hedge book's legs under ``oms="hedging"``, else
+        the net position split by sign."""
+        if self._hedge is not None:
+            return self._hedge.legs(symbol)
+        held = self._portfolio.position(symbol).quantity
+        return max(held, _ZERO), max(-held, _ZERO)
+
+    def _hedge_legs(self) -> tuple[tuple[str, Decimal, Decimal], ...]:
+        hedge = self._hedge
+        if hedge is None:
+            return ()
+        return tuple((s, *hedge.legs(s)) for s in hedge.symbols())
+
+    def _margin_items(self, acct: BarAccount) -> list[MarginItem]:
+        """Positions as the margin check sees them: the net positions, or each leg of the hedge
+        book separately (so a hedged pair carries the margin of both legs)."""
+        hedge = self._hedge
+        if hedge is None:
+            return acct.margin_items()
+        policy = acct.margin
+        assert policy is not None
+        items: list[MarginItem] = []
+        for symbol in hedge.symbols():
+            mark = self._portfolio.mark_of(symbol)
+            assert mark is not None
+            rules = self._rules_of(symbol)
+            instrument = self._instruments[symbol]
+            _, maintenance = policy.rates(None if rules is None else rules.margin)
+            long, short = hedge.legs(symbol)
+            gain_long, gain_short = hedge.unrealized(symbol, mark, instrument.multiplier)
+            for size, gain in ((long, gain_long), (-short, gain_short)):
+                if size:
+                    items.append(
+                        MarginItem(
+                            symbol,
+                            size,
+                            mark,
+                            instrument.multiplier,
+                            gain,
+                            maintenance,
+                            instrument.lot_size,
+                        )
+                    )
+        return items
+
+    def _overlap_value(self) -> Decimal:
+        """Notional held on both sides, which the net exposure hides (added to the gross)."""
+        hedge = self._hedge
+        assert hedge is not None
+        total = _ZERO
+        for symbol in hedge.symbols():
+            mark = self._portfolio.mark_of(symbol)
+            if mark is not None:
+                total += hedge.overlap(symbol) * mark * self._instruments[symbol].multiplier
+        return total
+
+    def _execute(
+        self,
+        order: Order,
+        quantity: Decimal,
+        bar: Bar,
+        instrument: Instrument,
+        used: Decimal,
+        clock: SymbolClock | None,
+        *,
+        reference: Decimal | None = None,
+        fixed: tuple[Decimal, Liquidity] | None = None,
+    ) -> Fill | None:
+        """Quote a plain order on the main board, or on its own board (PLO, negotiated, odd lot)."""
+        boards = self._boards
+        rules = None if clock is None else clock.rules
+        if order.type in SPECIAL_TYPES or (
+            boards.active and reference is None and fixed is None and boards.is_odd(order, rules)
+        ):
+            assert clock is not None
+            return boards.fill(order, quantity, bar, instrument, clock, used)
+        return self._exchange.execute(
+            order, quantity, bar, instrument, used, reference=reference, fixed=fixed
+        )
+
+    def _basket_issue(self, kind: OrderType, spec: OrderSpec) -> str:
+        if kind not in _PLAIN_TYPES or not spec.is_plain_leg:
+            return "basket legs must be plain market, limit, at_open or at_close orders"
+        return ""
+
+    def _join_basket(self, order_id: int, link: BasketLink) -> None:
+        members = self._baskets.setdefault(link.group_id, [])
+        if len(members) >= link.size:
+            raise ValueError(f"basket {link.group_id} already has its {link.size} legs")
+        members.append(order_id)
+        self._basket_links[link.group_id] = link
+
+    def _kill_basket(self, legs: list[_Ticket], reason: str) -> None:
+        for ticket in legs:
+            if ticket.order.id in self._pending:
+                self._finish(ticket, OrderStatus.CANCELLED, reason)
+
+    def _run_basket(
+        self, link: BasketLink, step: Mapping[str, Bar], volume_used: dict[str, Decimal], ts: int
+    ) -> None:
+        """All-or-none basket on one bar: every leg fills in full or none does.  The legs are first
+        quoted against a trial ledger (earlier legs applied, volume tallies shared); only when each
+        can fill in full are the real fills made, so the real run repeats the trial.  A leg the
+        venue rejects (or a risk rule refuses) ends the whole basket."""
+        group = link.group_id
+        members = [self._tickets[i] for i in self._baskets[group]]
+        live = [t for t in members if t.order.id in self._pending]
+        dead = next(
+            (t for t in members if t.status.is_terminal and t.remaining == t.order.quantity), None
+        )
+        if dead is not None:
+            self._kill_basket(live, f"basket {group}: leg {dead.order.id} {dead.status.value}")
+            return
+        if len(members) < link.size or any(
+            t.ready_ts >= ts or t.held or t.order.symbol not in step for t in live
+        ):
+            return
+        live.sort(key=lambda t: (self._adds_risk(t), t.prio))
+        trial = self._portfolio.copy()
+        hedge = None if self._hedge is None else self._hedge.copy()
+        tally = dict(volume_used)
+        acct = self._acct
+        for ticket in live:
+            order = ticket.order
+            clock = self._clocks.get(order.symbol)
+            ruled = clock if clock is not None and clock.rules is not None else None
+            ended = f"basket {group}: leg {order.id} rejected"
+            if ruled is not None and not self._venue_open(ticket, ruled):
+                if order.id not in self._pending:  # the one-time venue check refused the leg
+                    self._kill_basket(live, ended)
+                return
+            if acct is not None and order.symbol in acct.expired:
+                self._finish(
+                    ticket,
+                    OrderStatus.REJECTED,
+                    f"{order.symbol} contract expired on {acct.expired[order.symbol]}",
+                )
+                self._kill_basket(live, ended)
+                return
+            if (
+                ruled is not None
+                and order.type is not OrderType.NEGOTIATED
+                and (ruled.locked_up if order.side is Side.BUY else ruled.locked_down)
+            ):
+                return
+            instrument = self._instruments[order.symbol]
+            key = self._boards.volume_key(order, None if ruled is None else ruled.rules)
+            used = tally.get(key, _ZERO)
+            fill = self._execute(
+                order, ticket.remaining, step[order.symbol], instrument, used, ruled
+            )
+            if fill is None or fill.quantity < ticket.remaining:
+                return
+            why = self._violation(fill, trial, hedge)
+            if why:
+                self._finish(ticket, OrderStatus.REJECTED, why)
+                self._kill_basket(live, ended)
+                return
+            trial.apply(fill)
+            if hedge is not None:
+                hedge.apply(
+                    order.symbol,
+                    fill.side,
+                    fill.quantity,
+                    fill.price,
+                    instrument.multiplier,
+                    reduce_only=order.reduce_only,
+                )
+            tally[key] = used + fill.quantity
+        for ticket in live:
+            self._attempt(ticket, step[ticket.order.symbol], volume_used)
+
+    def _basket_reports(self) -> tuple[BasketReport, ...]:
+        if not self._baskets:
+            return ()
+        by_order: dict[int, list[Fill]] = {}
+        for fill in self._fills:
+            by_order.setdefault(fill.order_id, []).append(fill)
+        out = []
+        for group, ids in self._baskets.items():
+            legs = []
+            for order_id in ids:
+                ticket = self._tickets[order_id]
+                symbol = ticket.order.symbol
+                legs.append(
+                    BasketLeg(
+                        order_id,
+                        symbol,
+                        ticket.status.value,
+                        tuple(
+                            (f.signed_quantity, f.price, f.fee) for f in by_order.get(order_id, ())
+                        ),
+                        self._instruments[symbol].multiplier,
+                        self._portfolio.mark_of(symbol),
+                    )
+                )
+            out.append(basket_report(group, self._basket_links[group].all_or_none, legs))
+        return tuple(out)
 
     def _fold_trailing(self) -> None:
         """Fold each completed bar into the trailing stops of its symbol (after the bar's checks:
@@ -1400,16 +1728,19 @@ class _Simulation:
                 if reason:
                     self._finish(ticket, OrderStatus.REJECTED, reason)
                     return
-        locked = ruled is not None and (
-            ruled.locked_up if order.side is Side.BUY else ruled.locked_down
+        locked = (  # a put-through trade does not need the board's liquidity
+            ruled is not None
+            and order.type is not OrderType.NEGOTIATED
+            and (ruled.locked_up if order.side is Side.BUY else ruled.locked_down)
         )
         instrument = self._instruments[order.symbol]
-        used = volume_used.get(order.symbol, _ZERO)
+        key = self._boards.volume_key(order, None if ruled is None else ruled.rules)
+        used = volume_used.get(key, _ZERO)
         bo = ticket.bo
         if bo is None:
             if locked:
                 return
-            fill = self._exchange.execute(order, ticket.remaining, bar, instrument, used)
+            fill = self._execute(order, ticket.remaining, bar, instrument, used, ruled)
         else:
             fill = self._plan_fill(ticket, bo, bar, instrument, used, ruled, locked)
         if fill is None:
@@ -1420,13 +1751,22 @@ class _Simulation:
             return
         before = self._portfolio.position(order.symbol).quantity
         self._portfolio.apply(fill)
+        if self._hedge is not None:
+            self._hedge.apply(
+                order.symbol,
+                fill.side,
+                fill.quantity,
+                fill.price,
+                instrument.multiplier,
+                reduce_only=order.reduce_only,
+            )
         if clock is not None and fill.side is Side.BUY:
             covered = min(fill.quantity, -before) if before < 0 else _ZERO
             clock.record_buy(fill.quantity - covered)
         self._fills.append(fill)
         if self._acct is not None:
             self._after_fill(fill, before, order.tag)
-        volume_used[order.symbol] = used + fill.quantity
+        volume_used[key] = used + fill.quantity
         ticket.remaining -= fill.quantity
         ticket.notional += fill.quantity * fill.price
         if bo is not None:
@@ -1459,6 +1799,9 @@ class _Simulation:
         """Run the conditional / extended order logic for this bar; the fill it asks for."""
         order = ticket.order
         held = self._portfolio.position(order.symbol).quantity
+        if self._hedge is not None:  # a reduce-only order sees the leg it would close
+            reducible = self._hedge.reducible(order.symbol, order.side)
+            held = reducible if order.side is Side.SELL else -reducible
         sellable = None
         if clock is not None and held > 0 and order.side is Side.SELL and clock.has_locks:
             sellable = clock.sellable(held)
@@ -1494,12 +1837,13 @@ class _Simulation:
                 if why:
                     self._finish(ticket, OrderStatus.REJECTED, f"released order: {why}")
                     return None
-        return self._exchange.execute(
+        return self._execute(
             plan.order,
             plan.quantity,
             bar,
             instrument,
             used,
+            clock,
             reference=plan.reference,
             fixed=plan.fixed,
         )
@@ -1514,9 +1858,15 @@ class _Simulation:
             return False
         if not ticket.checked:
             ticket.checked = True
-            reason = rules.check_order(
-                order.side, order.quantity, order.limit_price, clock.reference, wide=clock.wide
-            )
+            if order.type is OrderType.NEGOTIATED:
+                assert order.limit_price is not None
+                reason = self._boards.negotiated_issue(
+                    order.quantity, order.limit_price, rules, clock
+                )
+            else:
+                reason = rules.check_order(
+                    order.side, order.quantity, order.limit_price, clock.reference, wide=clock.wide
+                )
             if not reason and order.trigger_price is not None:
                 why = rules.check_order(
                     order.side,
@@ -1539,62 +1889,95 @@ class _Simulation:
             return self._config.max_leverage / acct.margin.initial
         return self._config.max_leverage
 
-    def _violation(self, fill: Fill) -> str:
-        """Reason the fill breaks a risk rule, or an empty string."""
-        before = self._portfolio.position(fill.symbol).quantity
-        after = before + fill.signed_quantity
-        clock = self._clocks.get(fill.symbol)
+    def _violation(
+        self, fill: Fill, portfolio: Portfolio | None = None, hedge: HedgeBook | None = None
+    ) -> str:
+        """Reason the fill breaks a risk rule, or an empty string.  A basket's dry run passes a
+        trial ``portfolio`` / ``hedge`` book with its earlier legs applied."""
+        portfolio = self._portfolio if portfolio is None else portfolio
+        hedge = self._hedge if hedge is None else hedge
+        symbol = fill.symbol
+        clock = self._clocks.get(symbol)
         rules = clock.rules if clock is not None else None
-        if after < 0 and rules is not None and not rules.allow_short:
+        sell = fill.side is Side.SELL
+        if hedge is None:
+            before = portfolio.position(symbol).quantity
+            after = before + fill.signed_quantity
+            grows = abs(after) > abs(before)
+            opens_short, short_size, held_long, leg_after = after < 0, -after, before, after
+            sells_long = sell
+        else:  # hedging: a reduce-only fill closes a leg, anything else opens or adds to one
+            reduce = self._tickets[fill.order_id].order.reduce_only
+            long, short = hedge.legs(symbol)
+            grows = not reduce
+            opens_short = sell and not reduce
+            short_size = short + fill.quantity if opens_short else short
+            held_long = long
+            leg_after = -short_size if opens_short else long + fill.quantity
+            sells_long = sell and reduce
+        if opens_short and rules is not None and not rules.allow_short:
             return f"short selling not allowed on {rules.id}"
-        if after < 0 and not self._config.allow_short:
+        if opens_short and not self._config.allow_short:
             return "short selling disabled"
         acct = self._acct
         if acct is not None:
             fin = acct.financing
-            if after < 0 and fill.side is Side.SELL and fin is not None:
-                available = fin.shortable(fill.symbol, self._today)
-                if available is not None and -after > available:
+            if opens_short and sell and fin is not None:
+                available = fin.shortable(symbol, self._today)
+                if available is not None and short_size > available:
                     return (
-                        f"no borrow available for {fill.symbol}: short {-after} exceeds the "
+                        f"no borrow available for {symbol}: short {short_size} exceeds the "
                         f"{available} shares located"
                     )
-            if (
-                acct.futures is not None
-                and fill.symbol in acct.futures_symbols
-                and abs(after) > abs(before)
-            ):
-                why = acct.futures.position_issue(after)
+            if acct.futures is not None and symbol in acct.futures_symbols and grows:
+                why = acct.futures.position_issue(leg_after)
                 if why:
                     return f"position limit: {why}"
-        if fill.side is Side.SELL and before > 0 and clock is not None and clock.has_locks:
-            sold = min(fill.quantity, before)
-            sellable = clock.sellable(before)
+        if sells_long and held_long > 0 and clock is not None and clock.has_locks:
+            sold = min(fill.quantity, held_long)
+            sellable = clock.sellable(held_long)
             if sold > sellable:
                 return clock.lock_reason(sold, sellable)
-        if abs(after) <= abs(before):
+        if not grows:
             return ""
-        trial = self._portfolio.copy()
+        trial = portfolio.copy()
         trial.apply(fill)
-        if trial.equity <= 0 or self._requirement(trial) > self._config.max_leverage * trial.equity:
+        trial_hedge = None
+        if hedge is not None:
+            trial_hedge = hedge.copy()
+            multiplier = self._instruments[symbol].multiplier
+            trial_hedge.apply(symbol, fill.side, fill.quantity, fill.price, multiplier)
+        if (
+            trial.equity <= 0
+            or self._requirement(trial, trial_hedge) > self._config.max_leverage * trial.equity
+        ):
             return "leverage limit exceeded"
         if acct is not None and acct.settlement is not None and fill.side is Side.BUY:
             return acct.settlement_issue(fill, rules, self._today, self._leverage_cap())
         return ""
 
-    def _requirement(self, portfolio: Portfolio) -> Decimal:
+    def _requirement(self, portfolio: Portfolio, hedge: HedgeBook | None = None) -> Decimal:
         """Collateral the book needs: full notional, ``margin`` x notional for margined rules, or
-        the margin model's initial fraction of notional."""
+        the margin model's initial fraction of notional.  Under hedging the notional is the gross
+        of both legs."""
         total = _ZERO
         acct = self._acct
         modelled = acct is not None and acct.margin is not None
-        for position in portfolio.positions:
-            value = abs(portfolio.market_value(position.symbol))
+        if hedge is None:
+            rows = [(p.symbol, abs(portfolio.market_value(p.symbol))) for p in portfolio.positions]
+        else:
+            rows = []
+            for symbol in hedge.symbols():
+                mark = portfolio.mark_of(symbol)
+                if mark is not None:
+                    value = hedge.gross(symbol) * mark * self._instruments[symbol].multiplier
+                    rows.append((symbol, value))
+        for symbol, value in rows:
             if modelled:
                 assert acct is not None
-                total += acct.initial_rate(position.symbol) * value
+                total += acct.initial_rate(symbol) * value
                 continue
-            clock = self._clocks.get(position.symbol)
+            clock = self._clocks.get(symbol)
             margin = None if clock is None or clock.rules is None else clock.rules.margin
             total += value if margin is None else margin * value
         return total
@@ -1638,6 +2021,8 @@ class _Simulation:
         for ticket in list(self._pending.values()):
             if ticket.order.symbol == symbol:
                 self._finish(ticket, OrderStatus.CANCELLED, "delisted")
+        if self._hedge is not None:
+            self._hedge.flatten(symbol)
         held = self._portfolio.position(symbol).quantity
         if held == 0:
             return False
@@ -1680,6 +2065,8 @@ class _Simulation:
         for ticket in list(self._pending.values()):
             if ticket.order.symbol == symbol:
                 self._finish(ticket, OrderStatus.CANCELLED, "contract expired")
+        if self._hedge is not None:
+            self._hedge.flatten(symbol)
         held = self._portfolio.position(symbol).quantity
         if held == 0:
             return
@@ -1689,15 +2076,37 @@ class _Simulation:
         self._synthetic_close(symbol, held, price, "expiry", "expired")
 
     def _roll(self, ts: int) -> None:
-        """Send the close / open pair of every roll due after this bar (tag ``roll``)."""
+        """Send the close / open pair of every roll due after this bar (tag ``roll``); under
+        hedging each leg is closed by a reduce-only order and reopened on the next contract."""
         for spec in self._roll_at.get(ts, ()):
-            held = self._portfolio.position(spec.from_symbol).quantity
-            if held == 0:
+            if self._hedge is None:
+                held = self._portfolio.position(spec.from_symbol).quantity
+                if held == 0:
+                    continue
+                closing = Side.SELL if held > 0 else Side.BUY
+                opening = Side.BUY if held > 0 else Side.SELL
+                self.submit(spec.from_symbol, closing, abs(held), None, TimeInForce.GTC, "roll")
+                self.submit(spec.to_symbol, opening, abs(held), None, TimeInForce.GTC, "roll")
                 continue
-            closing = Side.SELL if held > 0 else Side.BUY
-            opening = Side.BUY if held > 0 else Side.SELL
-            self.submit(spec.from_symbol, closing, abs(held), None, TimeInForce.GTC, "roll")
-            self.submit(spec.to_symbol, opening, abs(held), None, TimeInForce.GTC, "roll")
+            long, short = self._hedge.legs(spec.from_symbol)
+            for size, closing, opening in (
+                (long, Side.SELL, Side.BUY),
+                (short, Side.BUY, Side.SELL),
+            ):
+                if size == 0:
+                    continue
+                close = OrderSpec(reduce_only=True)
+                self.submit(
+                    spec.from_symbol,
+                    closing,
+                    size,
+                    None,
+                    TimeInForce.GTC,
+                    "roll",
+                    OrderType.MARKET,
+                    close,
+                )
+                self.submit(spec.to_symbol, opening, size, None, TimeInForce.GTC, "roll")
 
     def _register_rights(self, action: CorporateAction, quantity: Decimal) -> None:
         """Entitle a long holder at the ex-date: ``floor(quantity * value)`` new shares at the
@@ -1756,13 +2165,14 @@ class _Simulation:
         if clock is not None and clock.date is not None and action.listing_date is not None:
             clock.lock_until_listed(action.listing_date, affordable)
 
-    def _forced_pending(self) -> dict[str, Decimal]:
-        """Quantity per symbol that working ``margin_call`` orders are still closing."""
-        out: dict[str, Decimal] = {}
+    def _forced_pending(self) -> dict[tuple[str, Side], Decimal]:
+        """Quantity per ``(symbol, closing side)`` that working ``margin_call`` orders are still
+        closing."""
+        out: dict[tuple[str, Side], Decimal] = {}
         for ticket in self._pending.values():
             if ticket.order.tag == "margin_call":
-                symbol = ticket.order.symbol
-                out[symbol] = out.get(symbol, _ZERO) + ticket.remaining
+                key = (ticket.order.symbol, ticket.order.side)
+                out[key] = out.get(key, _ZERO) + ticket.remaining
         return out
 
     def _margin_step(self, ts: int, equity: Decimal) -> None:
@@ -1770,7 +2180,7 @@ class _Simulation:
         (market orders tagged ``margin_call``, so every venue rule still applies)."""
         acct = self._acct
         assert acct is not None and acct.margin is not None
-        items = acct.margin_items()
+        items = self._margin_items(acct)
         status = acct.assess(equity, items)
         requirement = status.maintenance_requirement
         if status.state == "ok":
@@ -1796,7 +2206,8 @@ class _Simulation:
         pending = self._forced_pending()
         virtual: list[MarginItem] = []
         for item in items:
-            left = abs(item.quantity) - pending.get(item.symbol, _ZERO)
+            closing = Side.SELL if item.quantity > 0 else Side.BUY
+            left = abs(item.quantity) - pending.get((item.symbol, closing), _ZERO)
             if left > 0:
                 virtual.append(replace(item, quantity=left if item.quantity > 0 else -left))
         requests: list[MarginRequest] = plan_liquidation(acct.margin, equity, virtual)
@@ -1820,6 +2231,8 @@ class _Simulation:
                 None,
                 TimeInForce.GTC,
                 "margin_call",
+                OrderType.MARKET,
+                OrderSpec(reduce_only=True) if self._hedge is not None else None,
             )
             self._fprio -= 1
             self._tickets[order_id].prio = self._fprio
@@ -1908,13 +2321,48 @@ class _Simulation:
         return tuple(warnings)
 
 
+_FREEZE_LOCK = threading.Lock()
+_FREEZE_DEPTH = 0
+_FREEZE_OWNED = False  # this module froze the heap, so it must thaw it
+
+
+def _freeze_heap() -> None:
+    """Move the objects that exist now (the bar data, mostly) out of the collector's sight for the
+    duration of a run: otherwise each full collection during the run re-scans every ``Bar``.
+
+    Only the first of several concurrent runs freezes, and only when nothing is frozen yet (a heap
+    someone else froze is left alone, now and afterwards).  ``VIETQUANT_GC_FREEZE=0`` turns it
+    off.  Nothing is disabled or lost; the heap is thawed when the last concurrent run ends."""
+    global _FREEZE_DEPTH, _FREEZE_OWNED
+    with _FREEZE_LOCK:
+        if _FREEZE_DEPTH == 0:
+            _FREEZE_OWNED = False
+            if os.environ.get("VIETQUANT_GC_FREEZE") != "0" and gc.get_freeze_count() == 0:
+                gc.freeze()
+                _FREEZE_OWNED = True
+        _FREEZE_DEPTH += 1
+
+
+def _thaw_heap() -> None:
+    global _FREEZE_DEPTH, _FREEZE_OWNED
+    with _FREEZE_LOCK:
+        _FREEZE_DEPTH -= 1
+        if _FREEZE_DEPTH == 0 and _FREEZE_OWNED:
+            gc.unfreeze()
+            _FREEZE_OWNED = False
+
+
 def run_backtest(
     data: MarketData,
     instruments: Mapping[str, Instrument],
     strategy: Strategy,
     config: BacktestConfig,
 ) -> BacktestResult:
-    """Run ``strategy`` over ``data``; the strategy object is reset through ``on_start``."""
+    """Run ``strategy`` over ``data``; the strategy object is reset through ``on_start``.
+
+    While a run is in progress the objects that already exist (the bars) are frozen out of the
+    cyclic garbage collector with ``gc.freeze`` unless something is already frozen; set the
+    environment variable ``VIETQUANT_GC_FREEZE=0`` to leave the collector untouched."""
     missing = sorted(set(data.symbols) - set(instruments))
     if missing:
         raise ValueError(f"no instrument for symbols: {', '.join(missing)}")
@@ -1955,4 +2403,10 @@ def run_backtest(
         if unknown:
             raise ValueError(f"futures config names symbols not in the data: {', '.join(unknown)}")
     held = {s: instruments[s] for s in data.symbols}
-    return _Simulation(data, held, strategy, config).run()
+    sim = _Simulation(data, held, strategy, config)
+    _freeze_heap()
+    try:
+        return sim.run()
+    finally:
+        sim.release()
+        _thaw_heap()

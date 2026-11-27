@@ -103,10 +103,15 @@ _EXPORTS = {
     # multi-agent
     "MarketGame": "marl",
     "train_marl": "marl",
+    # analytic baselines
+    "AvellanedaStoikov": "analytic",
+    "CarteaJaimungalExecution": "analytic",
+    "as_maker_policy": "analytic",
 }
 _SUBMODULES = frozenset(
     {
         "agents",
+        "analytic",
         "bandits",
         "book_policies",
         "core",

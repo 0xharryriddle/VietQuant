@@ -33,6 +33,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from vietquant.adapters.base import OrderRequest
+from vietquant.backtest.boards import OMS_MODES, HedgeBook
 from vietquant.backtest.orders import OrderSpec
 from vietquant.core.domain import Side
 from vietquant.runtime.events import FillEvent, OrderEvent, OrderState
@@ -190,12 +191,35 @@ class ReconcileReport:
 class OrderManager:
     """Owns every order of a run; the single writer of order state."""
 
-    def __init__(self, prefix: str = "VQ") -> None:
+    def __init__(self, prefix: str = "VQ", *, oms: str = "netting") -> None:
         if not prefix or "/" in prefix:
             raise ValueError("order id prefix must be nonempty and contain no '/'")
+        if oms not in OMS_MODES:
+            raise ValueError(f"oms must be one of {list(OMS_MODES)}")
         self._prefix = prefix
         self._counter = 0
         self._orders: dict[str, ManagedOrder] = {}
+        self.oms = oms
+        self._hedge = HedgeBook() if oms == "hedging" else None
+
+    # -- hedging legs -----------------------------------------------------------------
+
+    @property
+    def hedging(self) -> bool:
+        """Whether positions are kept as separate long and short legs (``oms="hedging"``)."""
+        return self._hedge is not None
+
+    def legs(self, instrument: str) -> tuple[Decimal, Decimal]:
+        """``(long, short)`` sizes of ``instrument`` built from the fills this OMS applied (only
+        under ``oms="hedging"``; a plain buy adds to the long leg, a plain sell to the short leg,
+        a reduce-only order closes the matching leg)."""
+        if self._hedge is None:
+            raise OmsError("legs are only tracked with oms='hedging'")
+        return self._hedge.legs(instrument)
+
+    def hedged_instruments(self) -> tuple[str, ...]:
+        """Instruments with an open leg."""
+        return () if self._hedge is None else self._hedge.symbols()
 
     # -- creation ---------------------------------------------------------------------
 
@@ -338,6 +362,16 @@ class OrderManager:
         self._move(order, new_state, fill.ts_init)
         order.filled += fill.quantity
         order.notional += fill.quantity * fill.price
+        if self._hedge is not None:
+            reduce = order.spec is not None and order.spec.reduce_only
+            self._hedge.apply(
+                order.instrument,
+                fill.side,
+                fill.quantity,
+                fill.price,
+                Decimal(1),
+                reduce_only=reduce,
+            )
         if fill.trade_id:
             order.trade_ids.add(fill.trade_id)
         return order.event(fill.ts_event, fill.ts_init)

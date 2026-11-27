@@ -27,6 +27,7 @@ from vietquant.cli.serve import add_serve_parser
 from vietquant.cli.studio import add_studio_parser
 from vietquant.cli.study import add_study_parser
 from vietquant.cli.trapbench import add_trapbench_parser
+from vietquant.cli.vndata import add_vndata_parser
 
 
 def _add_backtest_options(
@@ -349,4 +350,5 @@ def build_parser() -> argparse.ArgumentParser:
     add_hft_parser(commands)
     add_audit_parser(commands)
     add_calibrate_parser(commands)
+    add_vndata_parser(commands)
     return parser

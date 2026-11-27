@@ -41,6 +41,13 @@ def add_lake_parser(commands: argparse._SubParsersAction) -> None:
     ingest.add_argument("--venue", help="venue for bare symbols (default: provider name)")
     ingest.add_argument("--strict", action="store_true", help="store nothing on quality errors")
     ingest.add_argument("--refetch", action="store_true", help="ignore the coverage log")
+    ingest.add_argument(
+        "--partial-last-bar",
+        choices=("raise", "warn", "drop", "allow"),
+        default="warn",
+        help="last bar fetched before its session closed: warn (default, store and leave the "
+        "range uncovered), drop, raise or allow",
+    )
     ingest.add_argument("--json", action="store_true")
 
     query = actions.add_parser("query", help="run DuckDB SQL over the views bars, trades, ...")
@@ -167,6 +174,7 @@ def _ingest(args: argparse.Namespace) -> int:
             venue=args.venue,
             strict=args.strict,
             refetch=args.refetch,
+            partial_last_bar=args.partial_last_bar,
         )
     finally:
         asyncio.run(provider.close())

@@ -26,16 +26,18 @@ Conventions
 Filing lags
 -----------
 When an upstream feed carries only the fiscal period, :func:`statement_available_at` and
-:func:`build_records` assume the statement became public at the **legal deadline** of Circular
-96/2020/TT-BTC art. 14 (read via the Appendix III text at
-https://accgroup.vn/phu-luc-iii-thong-tu-96-2020-tt-btc and the consolidated text VBHN 10/VBHN-BTC,
-https://vbpl.vn): quarterly statements within **20 days** of quarter end (30 days for a parent
-company or accounting unit with subsidiary units), a reviewed half-year/quarterly report
-within 45 days, the audited annual statements within **90 days** of year end.  The deadline is a
-conservative, look-ahead-safe availability (filings are normally earlier), but companies do file
-late and the actual announcement dates should replace these defaults whenever a feed has them.
-The deadlines are the configurable :class:`FilingLags`; whether they hold for a given issuer
-(small public companies, banks) is **[unverified]**.
+:func:`build_records` assume the statement became public at the **legal deadline** in force at
+the period end, taken from the dated rules of :mod:`vietquant.data.vn_disclosure` (MoF Circulars
+52/2012/TT-BTC from 2012-06-01, 155/2015/TT-BTC from 2016-01-01 and 96/2020/TT-BTC from
+2021-01-01, read in their texts; the consolidated 10/VBHN-BTC of 2026 keeps the 2021 figures):
+quarterly statements within **20 days** of quarter end (30 days for a parent company or
+accounting unit with subsidiary units from 2021), a reviewed half-year report within 45 days (60
+for parents from 2021), the audited annual statements within **90 days** of year end.  The
+deadline is a conservative, look-ahead-safe availability (filings are normally earlier), but
+companies do file late and the actual announcement dates should replace these defaults whenever a
+feed has them.  :class:`FilingLags` overrides the dated rules with fixed day counts; public
+companies that are neither listed nor large-scale owe only the annual statement (use
+``vn_disclosure.statement_deadline(..., full_disclosure=False)``).
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from vietquant.data import vn_disclosure as _disclosure
 from vietquant.data.fundamentals import FundamentalRecord, FundamentalStore
 
 _TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -89,13 +92,26 @@ def statement_available_at(
     kind: str = "quarterly",
     *,
     parent: bool = False,
-    lags: FilingLags = DEFAULT_LAGS,
+    lags: FilingLags | None = None,
 ) -> datetime:
     """End of the legal filing deadline (23:59:59 Vietnam time) for a statement of
-    ``period_end``: ``kind`` is ``"quarterly"`` (20 days, 30 for ``parent`` companies),
-    ``"reviewed"`` (45 days) or ``"annual_audited"`` (90 days)."""
+    ``period_end``: ``kind`` is ``"quarterly"``, ``"reviewed"`` (a reviewed half-year report; 45
+    days, 60 for ``parent`` companies from 2021) or ``"annual_audited"`` (90 days).
+
+    By default the deadline of the circular in force at ``period_end`` is used
+    (:mod:`vietquant.data.vn_disclosure`: 52/2012, 155/2015, 96/2020; ``RulebookDateError``
+    before 2012-06-01).  Passing ``lags`` overrides every deadline with those fixed day counts.
+    """
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
+    if lags is None:
+        got = _disclosure.statement_available_at(
+            period_end,
+            "semiannual_reviewed" if kind == "reviewed" else kind,
+            parent=parent,
+        )
+        assert got is not None  # full_disclosure=True always has a deadline for these kinds
+        return got
     days = {
         "quarterly": lags.quarterly_parent if parent else lags.quarterly,
         "reviewed": lags.reviewed,
@@ -110,7 +126,7 @@ def build_records(
     *,
     kind: str = "quarterly",
     parent: bool = False,
-    lags: FilingLags = DEFAULT_LAGS,
+    lags: FilingLags | None = None,
     revision: str = "",
 ) -> list[FundamentalRecord]:
     """``(symbol, field, period, value)`` rows -> records available at the default deadline."""

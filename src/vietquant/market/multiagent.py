@@ -25,9 +25,11 @@ heavy tails and volatility clustering; the participants amplify and propagate th
 :func:`stylised_facts` measures.  With ``jump_rate = 0`` and ``regime_vol_mult = 1`` the price
 process is driven by order flow alone.
 
-Limits.  Latency, fees, hidden orders, order-to-trade limits and self-trade prevention are not
+Limits.  Fees, hidden orders, order-to-trade limits and self-trade prevention are not
 modelled (a participant can trade with its own resting order); sizes are integer lots; the market
-is synthetic and results say nothing about real markets.  Everything is driven by
+is synthetic and results say nothing about real markets.  Latency is off by default; pass
+``pipeline=ExchangePipeline(...)`` (:mod:`vietquant.market.latency`) to delay the orders and the
+book view of the built-in participants.  Everything is driven by
 ``random.Random`` instances derived from ``seed``, so equal arguments give equal runs.
 
 ``AgentMarket`` also lets an outside participant (a learning agent, see
@@ -40,7 +42,7 @@ import heapq
 import math
 import random
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -54,6 +56,7 @@ from vietquant.market.flow import (
     AgentReport,
     MarketSimulation,
 )
+from vietquant.market.latency import ExchangePipeline
 
 __all__ = [
     "Account",
@@ -472,7 +475,7 @@ class _Chartist(_Poisson):
 
     def act(self, m: AgentMarket) -> None:
         spec, rng = self.spec, self.rng
-        hist = m.history
+        hist = m.seen_history()
         if len(hist) < spec.slow:
             return
         recent = list(hist)[-spec.slow :]
@@ -558,6 +561,15 @@ class _AvellanedaStoikov(_LadderMaker):
         self.requote(m, reservation, half, spec.size, 1, spec.max_inventory)
 
 
+class _Pending:
+    """An order or cancel message in flight to the matching engine."""
+
+    __slots__ = ("fn",)
+
+    def __init__(self, fn: Callable[[], object]) -> None:
+        self.fn = fn
+
+
 # --------------------------------------------------------------------------------- market
 class AgentMarket:
     """The simulated venue: book, clock, scheduler, participants and the trading gateway.
@@ -581,6 +593,7 @@ class AgentMarket:
         history_dt: float = 0.5,
         history_len: int = 256,
         start_ns: int = DEFAULT_START_NS,
+        pipeline: ExchangePipeline | Mapping[str, Any] | None = None,
     ) -> None:
         self.instrument = instrument or default_instrument()
         self.population = population or Population()
@@ -609,15 +622,31 @@ class AgentMarket:
         self._grid_next = history_dt
         self._vol = 0.0  # EWMA of |mid change| per grid step, ticks
         self._seq = 0
-        self._heap: list[tuple[float, int, _Participant]] = []
+        self._heap: list[tuple[float, int, _Participant | _Pending]] = []
         self._makers: list[_LadderMaker] = []
         self._reacting = False
+        self._pipeline: ExchangePipeline | None = None
+        self._latency_rng = random.Random(self.seed * _SEED_STRIDE + 500_000)
+        self._actor: _Participant | None = None
+        self._view: tuple[int | None, int | None, float] | None = None
+        self._view_lag = 0.0
+        self._qlog: deque[tuple[float, int | None, int | None, float]] | None = None
+        self._keep_s = 1.0
+        if pipeline is not None:
+            self._pipeline = (
+                pipeline
+                if isinstance(pipeline, ExchangePipeline)
+                else ExchangePipeline.from_mapping(pipeline)
+            )
+            self._keep_s = self._pipeline.max_data_delay() + 1.0
 
         self._fundamental = _Fundamental(
             fundamental or FundamentalSpec(), start + 0.5, random.Random(self.seed * _SEED_STRIDE)
         )
         self._seed_book(start, seed_levels, seed_size)
         self._build_participants()
+        if self._pipeline is not None:
+            self._qlog = deque([(0.0, self.best_bid, self.best_ask, self._peek_mid())])
 
     # ---- construction ------------------------------------------------------------------
     def _seed_book(self, start: int, levels: int, size: int) -> None:
@@ -673,15 +702,20 @@ class AgentMarket:
     # ---- market state ------------------------------------------------------------------
     @property
     def best_bid(self) -> int | None:
-        return self.book.best_bid_ticks()
+        return self._view[0] if self._view is not None else self.book.best_bid_ticks()
 
     @property
     def best_ask(self) -> int | None:
-        return self.book.best_ask_ticks()
+        return self._view[1] if self._view is not None else self.book.best_ask_ticks()
 
     @property
     def mid_ticks(self) -> float:
-        """Mid in ticks; with one side empty, the last mid kept on the right side of the touch."""
+        """Mid in ticks; with one side empty, the last mid kept on the right side of the touch.
+
+        Inside the wake-up of a participant under a market-data delay this is the delayed mid.
+        """
+        if self._view is not None:
+            return self._view[2]
         bid, ask = self.book.best_bid_ticks(), self.book.best_ask_ticks()
         if bid is not None and ask is not None:
             self._ref = (bid + ask) / 2.0
@@ -690,6 +724,52 @@ class AgentMarket:
         elif bid is not None:
             self._ref = max(self._ref, bid + 0.5)
         return self._ref
+
+    def seen_history(self) -> Sequence[float]:
+        """The mid history a participant sees: older by the market-data delay of its wake-up."""
+        hist = self.history
+        lag = round(self._view_lag / self.history_dt)
+        if lag <= 0:
+            return hist
+        return list(hist)[: max(len(hist) - lag, 1)]
+
+    def _peek_mid(self) -> float:
+        """The mid ``mid_ticks`` would return from the live book, without updating the fallback."""
+        bid, ask = self.book.best_bid_ticks(), self.book.best_ask_ticks()
+        if bid is not None and ask is not None:
+            return (bid + ask) / 2.0
+        if ask is not None:
+            return min(self._ref, ask - 0.5)
+        if bid is not None:
+            return max(self._ref, bid + 0.5)
+        return self._ref
+
+    def _log_quote(self) -> None:
+        """Record the live touch for market-data delays (only when a pipeline is configured)."""
+        log = self._qlog
+        if log is None:
+            return
+        entry = (
+            self.now,
+            self.book.best_bid_ticks(),
+            self.book.best_ask_ticks(),
+            self._peek_mid(),
+        )
+        if log[-1][1:] == entry[1:]:
+            return
+        log.append(entry)
+        horizon = self.now - self._keep_s
+        while len(log) > 1 and log[1][0] <= horizon:
+            log.popleft()
+
+    def _view_at(self, t: float) -> tuple[int | None, int | None, float]:
+        """The ``(bid, ask, mid)`` that was live at time ``t`` (the oldest kept one before that)."""
+        log = self._qlog
+        assert log is not None
+        for entry in reversed(log):
+            if entry[0] <= t:
+                return entry[1], entry[2], entry[3]
+        return log[0][1], log[0][2], log[0][3]
 
     @property
     def fundamental_ticks(self) -> float:
@@ -726,7 +806,21 @@ class AgentMarket:
     def limit(
         self, acct: Account, buy: bool, price: int, lots: int, *, post_only: bool = False
     ) -> int | None:
-        """Submit a GTC limit order (marketable ones trade); the resting order id or ``None``."""
+        """Submit a GTC limit order (marketable ones trade); the resting order id or ``None``.
+
+        A built-in participant under an :class:`ExchangePipeline` only sends the order: it
+        reaches the book after the order-entry and matching delay and this returns ``None``.
+        """
+        if self._deferring(acct):
+            self._defer(acct, lambda: self._limit_now(acct, buy, price, lots, post_only))
+            return None
+        out = self._limit_now(acct, buy, price, lots, post_only)
+        self._log_quote()
+        return out
+
+    def _limit_now(
+        self, acct: Account, buy: bool, price: int, lots: int, post_only: bool
+    ) -> int | None:
         if price <= 0 or lots <= 0:
             return None
         order_id = self._next_id
@@ -749,7 +843,19 @@ class AgentMarket:
         return self.limit(acct, buy, price, lots, post_only=True)
 
     def market(self, acct: Account, buy: bool, lots: int) -> int:
-        """Immediate-or-cancel market order; the number of lots filled (0 on an empty side)."""
+        """Immediate-or-cancel market order; the number of lots filled (0 on an empty side).
+
+        Under an :class:`ExchangePipeline` a built-in participant's order is delayed and this
+        returns 0.
+        """
+        if self._deferring(acct):
+            self._defer(acct, lambda: self._market_now(acct, buy, lots))
+            return 0
+        out = self._market_now(acct, buy, lots)
+        self._log_quote()
+        return out
+
+    def _market_now(self, acct: Account, buy: bool, lots: int) -> int:
         if lots <= 0:
             return 0
         order_id = self._next_id
@@ -774,6 +880,7 @@ class AgentMarket:
             return
         if self.book.best_bid_ticks() is not None and self.book.best_ask_ticks() is not None:
             return
+        view, self._view = self._view, None
         self._reacting = True
         try:
             for maker in self._makers:
@@ -787,10 +894,11 @@ class AgentMarket:
                         self.post_only(self._seeder, buy, price, self._seed_size)
         finally:
             self._reacting = False
+            self._view = view
 
     def passive(self, acct: Account, buy: bool, offset: int, lots: int) -> int | None:
         """Limit order ``offset`` ticks inside the opposite quote (never crossing it)."""
-        bid, ask = self.book.best_bid_ticks(), self.book.best_ask_ticks()
+        bid, ask = self.best_bid, self.best_ask
         if buy:
             price = (ask if ask is not None else math.ceil(self.mid_ticks) + 1) - offset
             if ask is not None:
@@ -803,7 +911,7 @@ class AgentMarket:
 
     def improve(self, acct: Account, buy: bool, lots: int) -> int | None:
         """Limit order one tick better than the own-side touch, never crossing."""
-        bid, ask = self.book.best_bid_ticks(), self.book.best_ask_ticks()
+        bid, ask = self.best_bid, self.best_ask
         if buy:
             price = (bid + 1) if bid is not None else math.floor(self.mid_ticks)
             if ask is not None:
@@ -817,6 +925,16 @@ class AgentMarket:
     def cancel(self, acct: Account, order_id: int) -> bool:
         if order_id not in acct.orders:
             return False
+        if self._deferring(acct):
+            self._defer(acct, lambda: self._cancel_now(acct, order_id))
+            return True
+        done = self._cancel_now(acct, order_id)
+        self._log_quote()
+        return done
+
+    def _cancel_now(self, acct: Account, order_id: int) -> bool:
+        if order_id not in acct.orders:
+            return False
         self.book.cancel_ticks(order_id)
         del acct.orders[order_id]
         self._owner.pop(order_id, None)
@@ -824,8 +942,87 @@ class AgentMarket:
         return True
 
     def cancel_all(self, acct: Account) -> None:
-        for order_id in list(acct.orders):
-            self.cancel(acct, order_id)
+        ids = list(acct.orders)
+        if self._deferring(acct):
+            if ids:
+                self._defer(acct, lambda: [self._cancel_now(acct, i) for i in ids])
+            return
+        for order_id in ids:
+            self._cancel_now(acct, order_id)
+        if ids:
+            self._log_quote()
+
+    # ---- exchange pipeline ---------------------------------------------------------------
+    def _deferring(self, acct: Account) -> bool:
+        actor = self._actor
+        return actor is not None and actor.account is acct and not self._reacting
+
+    def _defer(self, acct: Account, fn: Callable[[], object]) -> float:
+        pipeline = self._pipeline
+        assert pipeline is not None
+        arrival = self.now + pipeline.entry_delay(acct.name, acct.kind, self._latency_rng)
+        self._seq += 1
+        heapq.heappush(self._heap, (arrival, self._seq, _Pending(fn)))
+        return arrival
+
+    def _need_pipeline(self) -> None:
+        if self._pipeline is None:
+            raise ValueError(
+                "this market has no ExchangePipeline; pass pipeline=... to AgentMarket"
+            )
+
+    def send(
+        self,
+        acct: Account,
+        *,
+        buy: bool,
+        lots: int,
+        price: int | None = None,
+        post_only: bool = False,
+    ) -> float:
+        """Send an order of an outside account through the pipeline; its arrival time (seconds).
+
+        ``price=None`` is a market order.  The order is processed by the matching engine at
+        ``now + order-entry delay + matching_s``; orders that arrive at the same instant are
+        processed in the order they were sent.  Run :meth:`advance` past the arrival time for
+        the order to take effect.
+        """
+        self._need_pipeline()
+        if price is None:
+            return self._defer(acct, lambda: self._market_now(acct, buy, lots))
+        return self._defer(acct, lambda: self._limit_now(acct, buy, price, lots, post_only))
+
+    def send_cancel(self, acct: Account, order_id: int) -> float:
+        """Send a cancel of an outside account's resting order; its arrival time (seconds)."""
+        self._need_pipeline()
+        return self._defer(acct, lambda: self._cancel_now(acct, order_id))
+
+    def quote_for(self, acct: Account) -> tuple[int | None, int | None, float]:
+        """``(best bid, best ask, mid)`` in ticks as ``acct`` sees them now.
+
+        Under a market-data delay this is the touch as it stood one sampled delay ago; without
+        a pipeline it is the live touch.
+        """
+        if self._pipeline is None:
+            return self.book.best_bid_ticks(), self.book.best_ask_ticks(), self._peek_mid()
+        delay = self._pipeline.data_delay(acct.name, acct.kind, self._latency_rng)
+        return self._view_at(self.now - delay)
+
+    def _act_delayed(self, participant: _Participant) -> None:
+        pipeline = self._pipeline
+        assert pipeline is not None
+        acct = participant.account
+        delay = pipeline.data_delay(acct.name, acct.kind, self._latency_rng)
+        if delay > 0.0:
+            self._view = self._view_at(self.now - delay)
+            self._view_lag = delay
+        self._actor = participant
+        try:
+            participant.act(self)
+        finally:
+            self._actor = None
+            self._view = None
+            self._view_lag = 0.0
 
     def _settle(self, taker: Account, buy: bool, taker_id: int, fills: Sequence[Any]) -> None:
         if not fills:
@@ -875,12 +1072,21 @@ class AgentMarket:
             raise ValueError("cannot advance backwards")
         heap = self._heap
         while heap and heap[0][0] < t_stop:
-            t, _, participant = heapq.heappop(heap)
+            t, _, item = heapq.heappop(heap)
             self._grid_to(t)
             self.now = t
-            participant.act(self)
+            if isinstance(item, _Pending):
+                item.fn()
+                self._react()
+                self._log_quote()
+                continue
+            if self._pipeline is None:
+                item.act(self)
+            else:
+                self._act_delayed(item)
             self._react()
-            self._push(t + participant.delay(), participant)
+            self._log_quote()
+            self._push(t + item.delay(), item)
         self._grid_to(t_stop)
         self.now = t_stop
 

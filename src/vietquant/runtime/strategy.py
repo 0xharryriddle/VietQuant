@@ -782,6 +782,21 @@ class _Sink:
     ) -> int:
         return self._a._sink_submit(symbol, side, quantity, limit_price, tif, tag, order_type, spec)
 
+    @property
+    def hedging(self) -> bool:
+        """Whether the simulated venue keeps long and short legs (``oms="hedging"``)."""
+        return getattr(getattr(self._a.host, "venue", None), "oms", "netting") == "hedging"
+
+    def legs(self, symbol: str) -> tuple[Decimal, Decimal]:
+        """``(long, short)`` of ``symbol``: the venue's legs, else the net position split."""
+        host = self._a.host
+        instrument = self._a._ids[symbol]
+        legs = getattr(getattr(host, "venue", None), "legs", None)
+        if legs is not None:
+            return legs(instrument)
+        held = host.accounting.quantity(instrument)
+        return max(held, Decimal(0)), max(-held, Decimal(0))
+
     def cancel(self, order_id: int) -> bool:
         return self._a._sink_cancel(order_id)
 
@@ -997,6 +1012,11 @@ STRATEGIES: dict[str, type[Strategy]] = {
     MarketMaker.name: MarketMaker,
     TwapExecutor.name: TwapExecutor,
 }
+# Strategies whose module registers them on import; loaded the first time a config names them.
+_LAZY_STRATEGIES = {
+    "algo_executor": "vietquant.runtime.executors",
+    "webhook": "vietquant.runtime.webhook",
+}
 
 
 def register_strategy(name: str, cls: type[Strategy]) -> None:
@@ -1029,11 +1049,14 @@ def make_strategy(
         from vietquant.rl.runtime_env import register_policy_strategy
 
         register_policy_strategy()
+    if name not in STRATEGIES and name in _LAZY_STRATEGIES:
+        from importlib import import_module
+
+        import_module(_LAZY_STRATEGIES[name])
     cls = STRATEGIES.get(name)
     if cls is None:
-        raise ValueError(
-            f"unknown strategy {name!r}; choose from {sorted(STRATEGIES)} or 'bar:<name>'"
-        )
+        choices = sorted({*STRATEGIES, *_LAZY_STRATEGIES})
+        raise ValueError(f"unknown strategy {name!r}; choose from {choices} or 'bar:<name>'")
     try:
         return cls(strategy_id=strategy_id, instruments=instruments, **params)
     except TypeError as exc:

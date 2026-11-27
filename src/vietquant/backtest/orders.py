@@ -92,6 +92,7 @@ _VENUE_NAMES = {
     OrderType.TRAILING_STOP: "TRAILING_STOP",
     OrderType.TRAILING_STOP_LIMIT: "TRAILING_STOP_LIMIT",
     OrderType.MTL: "MTL",
+    OrderType.PLO: "PLO",
 }
 
 
@@ -108,13 +109,29 @@ def is_conditional(kind: OrderType) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class BasketLink:
+    """Membership of a combo / basket order: ``size`` legs share ``group_id``.  With
+    ``all_or_none`` every leg must be fillable on the same bar or none fills."""
+
+    group_id: str
+    size: int
+    all_or_none: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.group_id, str) or not self.group_id:
+            raise ValueError("basket group_id must be a nonempty string")
+        if isinstance(self.size, bool) or not isinstance(self.size, int) or self.size < 1:
+            raise ValueError("basket size must be a positive integer")
+
+
+@dataclass(frozen=True, slots=True)
 class OrderSpec:
     """Everything beyond type / limit / TIF that an order sink needs to create an order.
 
     ``venue_type`` names a venue-specific type the order maps from (``"MOK"`` / ``"MAK"``: a
     market-or-kill / market-and-cancel order is a market order with FOK / IOC semantics) which a
     ruled symbol must list.  ``wait_bars`` delays eligibility by that many further bars of the
-    symbol after release (a time stop)."""
+    symbol after release (a time stop).  ``basket`` makes the order one leg of a combo order."""
 
     trigger_price: Decimal | None = None
     trail: Trail | None = None
@@ -124,16 +141,24 @@ class OrderSpec:
     contingency: Contingency | None = None
     venue_type: str | None = None
     wait_bars: int = 0
+    basket: BasketLink | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.wait_bars, bool) or not isinstance(self.wait_bars, int):
             raise ValueError("wait_bars must be a nonnegative integer")
         if self.wait_bars < 0:
             raise ValueError("wait_bars must be a nonnegative integer")
+        if self.basket is not None and not isinstance(self.basket, BasketLink):
+            raise ValueError("basket must be a BasketLink")
 
     @property
     def is_default(self) -> bool:
         return self == _DEFAULT_SPEC
+
+    @property
+    def is_plain_leg(self) -> bool:
+        """True if nothing but the basket link is set: the leg is a plain order."""
+        return replace(self, basket=None).is_default
 
 
 _DEFAULT_SPEC = OrderSpec()

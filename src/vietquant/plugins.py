@@ -203,6 +203,8 @@ def _target(value: object) -> str:
 
 def _builtin_strategies() -> dict[str, Any]:
     from vietquant.backtest.executors import ExecutorControllerStrategy
+    from vietquant.backtest.framework import FrameworkStrategy
+    from vietquant.backtest.nested import NestedStrategy
     from vietquant.backtest.pipeline import PipelineStrategy
     from vietquant.backtest.strategy import STRATEGIES
     from vietquant.ml.strategy import MLSignalStrategy
@@ -213,6 +215,8 @@ def _builtin_strategies() -> dict[str, Any]:
     builtins["optimized_portfolio"] = OptimizedPortfolio
     builtins["pipeline"] = PipelineStrategy
     builtins["executor_controller"] = ExecutorControllerStrategy
+    builtins["framework"] = FrameworkStrategy
+    builtins["nested"] = NestedStrategy
     return builtins
 
 

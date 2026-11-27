@@ -90,6 +90,15 @@ SOURCES: dict[str, str] = {
         "co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
     ),  # HNX stocks move to HOSE on 2026-12-28; T+0 under study
     "holidays": "https://vietstock.vn/2025/12/hose-thong-bao-lich-nghi-giao-dich-nam-2026-830-1379614.htm",
+    "ssi_equity_rules": (
+        "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich/quy-dinh-giao-dich-co-phieu"
+    ),  # SSI, read 2026-11: negotiated minimums, PLO, odd-lot boards, no negotiated on a first day
+    "vn_exchange_decision_22": (
+        "https://dulieuphapluat.vn/van-ban/van-ban-moi/quyet-dinh-22qd-hdtv-nam-2025-ve-quy-che-"
+        "niem-yet-va-giao-dich-chung-khoan-niem-yet-do-so-giao-dich-chung-khoan-viet-nam-ban-"
+        "hanh-1222606.html"
+    ),  # Vietnam Exchange Decision 22/QD-HDTV, 2025-04-18 (from 2025-05-05): annex III negotiated
+    # minimums (HOSE 20,000, HNX 5,000), art. 24 negotiated limits, art. 32 odd lots, HNX hours
 }
 
 #: Daily band after a first listing day or a 25+ trading-day suspension (and the VN30F first day).
@@ -99,6 +108,19 @@ FIRST_DAY_BAND_PCT: dict[str, Decimal] = {
     "vn.upcom": Decimal("0.40"),
     "vn.vn30f": Decimal("0.07"),
 }
+
+#: Smallest negotiated (put-through) order in shares: HOSE 20,000, HNX 5,000 (SSI trading-rules
+#: page, retrieved 2026-11, citing the exchange rules).  UPCoM sets no minimum there (the unit is
+#: one share), so 1.  Negotiated prices must lie inside the day's band and are quoted in 1 VND
+#: steps (``NEGOTIATED_TICK``); they are not allowed on a stock's first listing day or on its
+#: first day back after a 25+ trading-day suspension, and do not set the closing price or move
+#: the indices.  Override per run with ``NegotiatedBoard.min_quantity``.
+NEGOTIATED_MIN_QUANTITY: dict[str, Decimal] = {
+    "vn.hose": Decimal(20_000),
+    "vn.hnx": Decimal(5_000),
+    "vn.upcom": Decimal(1),
+}
+NEGOTIATED_TICK = Decimal(1)
 
 _THOUSAND = Decimal(1000)
 _UNITS = ("vnd", "thousand_vnd")
@@ -342,7 +364,9 @@ def hnx() -> MarketRules:
             f"{SOURCES['acbs_hnx_hose_upcom']}",
             "Band +-10%; first listing day / return after 25+ days +-30%. Reference = previous "
             "close. Tick 100 VND (ETFs 1 VND, not modelled).",
-            "PLO (post-close limit order at the closing price) 14:45-15:00. " + _ODD_LOT_NOTE,
+            "PLO (post-close limit order at the closing price) 14:45-15:00: board lots only, "
+            "fills against a counter-order at the closing price, cancelled at 15:00, refused "
+            "when no closing price was set (" + SOURCES["ssi_equity_rules"] + "). " + _ODD_LOT_NOTE,
             "No single-order cap found in the 2025-26 sources read: max_order_quantity=None.",
             "All 299 HNX stocks move to HOSE on 2026-12-28 (last HNX session 2026-12-23): "
             + SOURCES["hnx_to_hose_2026"],

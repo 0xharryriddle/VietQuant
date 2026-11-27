@@ -19,7 +19,7 @@ vn.hose    2016-09-12   first version: lot 10, ticks 10/50/100 VND, cap 500,000,
 vn.hose    2021-01-04   board lot 10 -> 100 (no odd-lot board yet)
 vn.hose    2022-08-29   shares bought on T+0 sellable from T+2 afternoon (was T+3)
 vn.hose    2022-09-12   odd-lot board 1-99 shares opens
-vn.hose    2025-05-05   KRX go-live: market order ``MP`` becomes ``MTL``
+vn.hose    2025-05-05   KRX go-live: market order ``MP`` becomes ``MTL`` (+ the effects below)
 vn.hnx     2022-08-29   first version: sellable T+2 afternoon (before: T+3)
 vn.upcom   2022-08-29   first version: sellable T+2 afternoon (before: T+3)
 ========== ===========  ====================================================================
@@ -31,6 +31,18 @@ the engine's ``settlement_days`` models that day), and before 2016-09-12 HOSE us
 VND tick ladder and a 19,990-share order cap with an unread lot size.  See ``docs/markets.md``
 for the list of candidates that could not be verified.
 
+**KRX go-live, 2025-05-05.**  HOSE's own notice fixes the date (``hose_krx_notice``); the Vietnam
+Exchange's Decision 22/QD-HDTV of 2025-04-18 (``sgdcvn_qd22``, effective at that go-live, replacing
+Decision 17/QD-HDTV of 2022-03-31) is the rulebook after it.  Order types and sessions it lists
+(annex III): HOSE LO/ATO (09:00-09:15), LO/MTL (continuous), LO/ATC (14:30-14:45), no MOK/MAK;
+HNX has no opening auction, trades LO/MTL/MOK/MAK from 09:00 to 14:30, LO/ATC 14:30-14:45 and
+an after-hours session 14:45-15:00 (14:45-14:55 periodic, 14:55-15:00 continuous) with
+"limit orders without price" (the old PLO); odd lots take limit orders only; round lots of a
+stock restricted from trading go through 15-minute periodic auctions only.  Negotiated trades:
+HOSE from 20,000 shares, HNX from 5,000 (annex III 1.1 and 2.1), not on a security's first day
+and inside the day's band (art. 24).  Pre-KRX order sets are encoded only for HOSE
+(``_PRE_KRX_HOSE_TYPES``); the pre-KRX HNX order set was not read, so HNX has one version.
+
 :func:`hnx_to_hose` gives the symbol-level book of a stock that moves from HNX to HOSE on the
 announced date, 2026-12-28 (last HNX session 2026-12-23).
 
@@ -40,7 +52,10 @@ trading are only *under study* by the Ministry of Finance (VietnamPlus 2026-10-0
 :func:`scenario_rulebook` builds a separate book whose last version is a
 :class:`ScenarioRuleVersion` (``scenario=True``, summary starting ``[SCENARIO - not law]``);
 :func:`official_versions` returns only the real ones.  Every term of a scenario (borrow fee,
-locate requirement) is an assumption **[unverified]**, not a rule.
+locate requirement) is an assumption **[unverified]**, not a rule: no circular, decree or
+exchange text fixes a borrow fee or locate rule (searched 2026-11-27 for MoF drafts on short
+selling, securities lending and T+0: only statements of intent by the Finance Minister and
+press reports, none with a number).
 """
 
 from __future__ import annotations
@@ -89,6 +104,16 @@ HISTORY_SOURCES: dict[str, str] = {
         "https://baove.congly.vn/tu-ngay-12-9-nha-dau-tu-duoc-giao-dich-co-phieu-le-tren-hose-275288.html"
     ),  # HOSE odd-lot board (1-99 shares) from 2022-09-12
     "phs_krx_2025": "https://www.phs.vn/tin-tuc/krx-chot-ngay-go-live-he-thong-moi-co-thay-doi-gi/6267422",
+    "hose_krx_notice": "https://www.phs.vn/cms/assets/0009fc3a-37d5-46b7-8e9e-ad64a28dead8",
+    # HOSE notice: the new IT system (KRX) operates from 2025-05-05
+    "sgdcvn_qd22": (
+        "https://dulieuphapluat.vn/van-ban/van-ban-moi/quyet-dinh-22qd-hdtv-nam-2025-ve-quy-che-"
+        "niem-yet-va-giao-dich-chung-khoan-niem-yet-do-so-giao-dich-chung-khoan-viet-nam-ban-"
+        "hanh-1222606.html"
+    ),  # Vietnam Exchange Decision 22/QD-HDTV, 2025-04-18, effective at the KRX go-live: art. 17,
+    # 30, 32, annex III (order types and sessions per exchange)
+    "vndirect_krx": "https://support.vndirect.com.vn/hc/vi/articles/46212519665689",
+    # broker FAQ of the KRX changes (items 1-8)
     "hnx_to_hose_2026": (
         "https://vietstock.vn/2026/11/"
         "co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
@@ -154,9 +179,17 @@ def hose_rulebook(latest: MarketRules) -> Rulebook:
             RuleVersion(
                 date(2025, 5, 5),
                 latest,
-                (_S["phs_krx_2025"],),
+                (
+                    _S["hose_krx_notice"],
+                    _S["sgdcvn_qd22"],
+                    _S["vndirect_krx"],
+                    _S["phs_krx_2025"],
+                ),
                 "KRX trading system go-live: market order MP renamed MTL (unfilled remainder "
-                "becomes a limit order one tick from the last match)",
+                "becomes a limit order one tick from the last match); ATO/ATC no longer ahead of "
+                "earlier ceiling/floor limits (see market.auction priority='krx'); HOSE limit "
+                "orders may be amended in continuous trading; odd lots also trade in the opening "
+                "and closing auctions (limit price only); unfilled orders expire, not cancel",
             ),
         ],
     )

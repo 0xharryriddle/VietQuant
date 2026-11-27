@@ -16,6 +16,7 @@ from vietquant.hft.events import (
     validate_event_order,
 )
 from vietquant.hft.exchange import NoPartialFill, PartialFill
+from vietquant.hft.impact import ImpactModel
 from vietquant.hft.latency import (
     ConstantLatency,
     CubicLatency,
@@ -45,6 +46,7 @@ __all__ = [
     "HftAsset",
     "HftBacktest",
     "HftResult",
+    "ImpactModel",
     "IntpOrderLatency",
     "L3FifoQueue",
     "LatencyModel",

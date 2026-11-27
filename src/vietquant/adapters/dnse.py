@@ -39,14 +39,16 @@ import hmac
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
-from datetime import UTC, datetime, timedelta, timezone
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import format_datetime
 from typing import Any
 from urllib.parse import quote
 
 from vietquant.adapters import _global as g
+from vietquant.adapters import vn_flows as flows
+from vietquant.adapters import vn_reference as ref
 from vietquant.adapters._http import RateLimiter, request
 from vietquant.adapters._ws import RECONNECTED, stream_messages
 from vietquant.adapters.base import (
@@ -57,6 +59,7 @@ from vietquant.adapters.base import (
     credential,
 )
 from vietquant.core.domain import Side
+from vietquant.data.provenance import sourced, sourced_bars
 from vietquant.runtime.events import (
     AccountEvent,
     BarEvent,
@@ -732,7 +735,20 @@ class DnseData:
             if following <= cursor:
                 break
             cursor = following
-        return g.bars_table(symbol, rows, start, end)
+        fetched = datetime.now(UTC)
+        return sourced_bars(
+            g.bars_table(symbol, rows, start, end),
+            seconds,
+            source="dnse",
+            endpoint="/price/ohlc",
+            params={
+                "symbol": symbol,
+                "interval": interval,
+                "from": start.isoformat(),
+                "to": end.isoformat(),
+            },
+            fetched_at=fetched,
+        )
 
     def security_definition(self, symbol: str, board: str = "G1") -> list[StatusEvent]:
         """Today's price band and halt state (``GET /price/{symbol}/secdef``) as ``StatusEvent``."""
@@ -788,6 +804,492 @@ def _rest_bars(page: Mapping[str, Any], scale: int, seconds: int) -> list[tuple[
             )
         )
     return rows
+
+
+# --------------------------------------------------------------------------- reference and flows
+
+_MARKET_IDS = {"HOSE": "STO", "HNX": "STX", "UPCOM": "UPX"}
+_GROUPS = {"stock": "ST", "etf": "EF", "cw": "EW", "future": "FU", "bond": "BS"}
+_GROUP_KINDS = {v: k for k, v in _GROUPS.items()}
+_PUT_THROUGH_BOARDS = ("T1", "T3", "T4", "T6")  # secdef docs: in-session / post-close, lot / odd
+_DNSE_SOURCE = "dnse"
+_VN_INFO = ProviderInfo(
+    name="dnse-vn",
+    title="DNSE OpenAPI reference and flow data (listings, members, status, flows, trades)",
+    markets=("vn.hose", "vn.hnx", "vn.upcom", "vn.vn30f"),
+    data=True,
+    streaming=False,
+    trading=False,
+    paper_trading=False,
+    requires_key=True,
+    free_tier="same API key and rate limits as `dnse`; no extra fee documented",
+    terms_url=_INFO.terms_url,
+    docs_url=_INFO.docs_url,
+    env=(KEY_ENV, SECRET_ENV),
+    extras=(),
+    verified="",
+    notes=(
+        "reference and flow tables (not bars): listing, index_members, price_limits, status, "
+        "trading_days, foreign_flow, foreign_room, block_trades, volume_profile; industries, "
+        "corporate_events and proprietary_flow are not documented by DNSE",
+        "built from the official OpenAPI spec only and run against synthetic payloads, never live",
+        "index membership and listings are current-state only; snapshot them",
+    ),
+)
+
+
+def _text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _bare(symbol: str) -> tuple[str | None, str]:
+    """``(venue or None, ticker)`` of ``HPG`` or ``HOSE:HPG``."""
+    if ":" in symbol:
+        venue, ticker = _split(symbol)
+        return venue, ticker
+    ticker = symbol.strip().upper()
+    if not ticker or not ticker.isalnum():
+        raise ValueError(f"symbol must be letters and digits (optionally VENUE:SYMBOL): {symbol!r}")
+    return None, ticker
+
+
+class DnseVnData:
+    """DNSE OpenAPI market data as :class:`~vietquant.adapters.vn_reference.VnReference` and
+    :class:`~vietquant.adapters.vn_flows.VnFlows` (signed REST; needs ``DNSE_API_KEY`` and
+    ``DNSE_API_SECRET``).
+
+    ``publication_lag`` is added to the close of a trading day for ``available_at`` of daily
+    rows (not documented [unverified]).  ``page_limit`` is the ``limit`` sent to paged endpoints
+    (the maximum is not documented [unverified]).  ``block_boards`` are the put-through boards
+    scanned by :meth:`block_trades`.
+
+    Not documented by DNSE, so ``NotAvailable``: sector (ICB) codes, market-level corporate
+    events (``corporate-action-history`` is per account), proprietary flow, bonds, the price
+    band of a past day, index weights (``weight`` is ``None``).  ``index_members`` and
+    ``listing`` serve the current state only.
+    """
+
+    info = _VN_INFO
+
+    def __init__(
+        self,
+        data: DnseData | None = None,
+        *,
+        publication_lag: timedelta = timedelta(0),
+        page_limit: int = 1000,
+        block_boards: Sequence[str] = _PUT_THROUGH_BOARDS,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        if page_limit <= 0:
+            raise ValueError("page_limit must be positive")
+        if not block_boards:
+            raise ValueError("block_boards must not be empty")
+        self._rest = (data or DnseData())._rest
+        self._lag = publication_lag
+        self._limit = page_limit
+        self._blocks = tuple(block_boards)
+        self._clock = clock
+
+    # ----------------------------------------------------------------- transport
+
+    def _cite(self, table: Any, path: str, params: Mapping[str, Any], fetched: datetime) -> Any:
+        return sourced(table, source=_DNSE_SOURCE, endpoint=path, params=params, fetched_at=fetched)
+
+    def _closed(self, day: date) -> datetime:
+        return ref.at(day, ref.CLOSE_TIME) + self._lag
+
+    def _instruments(self, query: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+        """All rows of ``GET /market/instruments`` (paged by ``page``/``limit``)."""
+        rows: list[Mapping[str, Any]] = []
+        for page in range(1, 10_000):
+            reply = self._rest.call(
+                "GET",
+                "/market/instruments",
+                query={**query, "limit": self._limit, "page": page},
+            )
+            data = reply.get("data") if isinstance(reply, dict) else None
+            if not data:
+                break
+            if not isinstance(data, list):
+                raise AdapterError("DNSE instruments response has an unexpected shape")
+            rows.extend(data)
+            total = reply.get("total")
+            if len(data) < self._limit or (isinstance(total, int) and len(rows) >= total):
+                break
+        return rows
+
+    def _secdef_rows(self, symbols: Sequence[str]) -> tuple[list[Mapping[str, Any]], datetime]:
+        if not symbols:
+            raise ValueError("pass at least one symbol: DNSE serves the price band per symbol")
+        fetched = self._clock()
+        out: list[Mapping[str, Any]] = []
+        for symbol in symbols:
+            _, ticker = _bare(symbol)
+            raw = self._rest.call(
+                "GET", f"/price/{quote(ticker, safe='')}/secdef", query={"boardId": "G1"}
+            )
+            out.extend(raw if isinstance(raw, list) else [raw])
+        return out, fetched
+
+    @staticmethod
+    def _day_bounds(day: date) -> tuple[int, int]:
+        first = datetime.combine(day, datetime.min.time(), tzinfo=_ICT)
+        return int(first.timestamp()), int(first.timestamp()) + 86399
+
+    @staticmethod
+    def _weekdays(start: date, end: date) -> list[date]:
+        ref.window(start, end)
+        days = (start + timedelta(days=i) for i in range((end - start).days + 1))
+        return [d for d in days if d.weekday() < 5]
+
+    # ----------------------------------------------------------------- reference
+
+    def listing(self, exchange: str, kind: str = "stock") -> Table:
+        """``GET /market/instruments?marketId=&securityGroupId=``.  Exchange HOSE, HNX or UPCOM;
+        ``kind="future"`` needs ``exchange="HNXDS"`` (marketId DVX); ``bond`` raises
+        ``NotAvailable`` (HCX is not supported).  ``index_names`` is the comma-joined list of the
+        indices the symbol belongs to."""
+        wanted = ref.kind_of(kind)
+        if wanted == "bond":
+            raise ref.NotAvailable("DNSE bonds (HCX) are not supported by VietQuant")
+        if wanted == "future":
+            if exchange.strip().upper() != "HNXDS":
+                raise ValueError("future listings live on exchange 'HNXDS'")
+            board, market = "HNXDS", "DVX"
+        else:
+            board = ref.exchange_of(exchange)
+            market = _MARKET_IDS[board]
+        fetched = self._clock()
+        query = {"marketId": market, "securityGroupId": _GROUPS[wanted]}
+        out = []
+        for item in self._instruments(query):
+            group = _GROUP_KINDS.get(str(item.get("securityGroupId")))
+            if str(item.get("marketId")) != market or group != wanted:
+                raise AdapterError(
+                    f"DNSE instrument {item.get('symbol')!r} does not match the request "
+                    f"{market}/{_GROUPS[wanted]}"
+                )
+            out.append(
+                {
+                    "symbol": str(_need(item, "symbol")).upper(),
+                    "exchange": board,
+                    "kind": wanted,
+                    "name": _text(item.get("name")) or _text(item.get("shortName")),
+                    "listed_date": ref.optional_day(item.get("listedDate"), "listedDate"),
+                    "index_names": ",".join(item.get("indexName") or []) or None,
+                    "available_at": fetched,
+                }
+            )
+        out.sort(key=lambda r: r["symbol"])
+        table = ref.build("vn_listing", ref.LISTING_COLUMNS, out)
+        return self._cite(table, "/market/instruments", query, fetched)
+
+    def index_members(self, index: str, on: date | None = None) -> Table:
+        """Current members of ``index`` (``VN30``, ``VN100``, ``HNX30`` are documented) from
+        ``/market/instruments?indexName=``; ``weight`` is ``None``.  ``on`` other than today
+        raises ``NotAvailable``."""
+        if on is not None and on != ref.today():
+            raise ref.NotAvailable(
+                "DNSE serves the current index membership only; read a ReferenceStore snapshot"
+            )
+        name = index.strip().upper()
+        if not name.isalnum():
+            raise ValueError(f"index must be letters and digits, got {index!r}")
+        fetched = self._clock()
+        query = {"indexName": name}
+        rows = self._instruments(query)
+        if not rows:
+            raise AdapterError(f"DNSE returned no members for index {name!r}; is the code right?")
+        symbols = sorted({str(_need(item, "symbol")).upper() for item in rows})
+        members = [
+            {"index": name, "symbol": s, "weight": None, "available_at": fetched} for s in symbols
+        ]
+        table = ref.build("vn_index_members", ref.MEMBER_COLUMNS, members)
+        ref.ensure(ref.check_index_members(table), f"DNSE members of {name}")
+        return self._cite(table, "/market/instruments", query, fetched)
+
+    def industries(self) -> Table:
+        raise ref.NotAvailable(
+            "DNSE OpenAPI exposes no sector (ICB) codes [unverified]; use SsiVnData.industries"
+        )
+
+    def corporate_events(self, start: date, end: date) -> Table:
+        raise ref.NotAvailable(
+            "DNSE documents corporate-action history per account only "
+            "(/accounts/{accountNo}/corporate-action-history); use SsiVnData.corporate_events"
+        )
+
+    def price_limits(self, on: date | None = None, symbols: Sequence[str] | None = None) -> Table:
+        """Today's ceiling, floor and reference of ``symbols`` (``GET /price/{symbol}/secdef``;
+        required, the endpoint is per symbol).  A past ``on`` raises ``NotAvailable``.  Stock
+        prices x1000 to VND.  ``available_at`` is the record time of the band."""
+        if on is not None and on != ref.today():
+            raise ref.NotAvailable("DNSE secdef gives today's price band only")
+        items, fetched = self._secdef_rows(list(symbols or ()))
+        out = []
+        for item in items:
+            venue = _venue_of(item)
+            scale = PRICE_SCALE[venue]
+            stamp = g.ns_to_datetime(ts_ns(_need(item, "time")))
+            out.append(
+                {
+                    "symbol": str(_need(item, "symbol")).upper(),
+                    "exchange": venue,
+                    "date": stamp.astimezone(_ICT).date(),
+                    "ceiling": _price(_need(item, "ceilingPrice"), scale, "ceilingPrice"),
+                    "floor": _price(_need(item, "floorPrice"), scale, "floorPrice"),
+                    "reference": _price(_need(item, "basicPrice"), scale, "basicPrice"),
+                    "available_at": stamp,
+                }
+            )
+        table = ref.build("vn_price_limits", ref.LIMIT_COLUMNS, out)
+        ref.ensure(ref.check_price_limits(table), "DNSE price limits")
+        params = {"symbols": list(symbols or ())}
+        return self._cite(table, "/price/{symbol}/secdef", params, fetched)
+
+    def status(self, symbols: Sequence[str]) -> Table:
+        """Halt flag and administrative, method and sanction codes of ``symbols`` today
+        (``GET /price/{symbol}/secdef``).  ``halted`` follows the adapter's stream mapping:
+        ``securityStatus == HALT`` or sanction ``SUS``/``TFR``."""
+        items, fetched = self._secdef_rows(list(symbols))
+        out = []
+        for item in items:
+            venue = _venue_of(item)
+            scale = PRICE_SCALE[venue]
+            stamp = g.ns_to_datetime(ts_ns(_need(item, "time")))
+            sanction = _text(item.get("symbolTradingSanctionStatusCode"))
+            out.append(
+                {
+                    "symbol": str(_need(item, "symbol")).upper(),
+                    "exchange": venue,
+                    "board": _text(item.get("boardId")),
+                    "halted": item.get("securityStatus") == "HALT" or sanction in ("SUS", "TFR"),
+                    "admin_status": _text(item.get("symbolAdminStatusCode")),
+                    "method_status": _text(item.get("symbolTradingMethodStatusCode")),
+                    "sanction_status": sanction,
+                    "ceiling": _price(_need(item, "ceilingPrice"), scale, "ceilingPrice"),
+                    "floor": _price(_need(item, "floorPrice"), scale, "floorPrice"),
+                    "reference": _price(_need(item, "basicPrice"), scale, "basicPrice"),
+                    "listed_date": ref.optional_day(item.get("listingDate"), "listingDate"),
+                    "final_trade_date": ref.optional_day(
+                        item.get("finalTradeDate"), "finalTradeDate"
+                    ),
+                    "as_of": stamp,
+                    "available_at": stamp,
+                }
+            )
+        table = ref.build("vn_status", ref.STATUS_COLUMNS, out)
+        ref.ensure(ref.check_price_limits(table), "DNSE status price band")
+        return self._cite(table, "/price/{symbol}/secdef", {"symbols": list(symbols)}, fetched)
+
+    def trading_days(self, start: date, end: date) -> Table:
+        """Days of ``GET /market/working-dates`` inside ``[start, end]``.  The endpoint lists a
+        window around today; a range it does not cover raises ``NotAvailable`` rather than
+        answering a partial calendar.  Whether it takes range parameters is not documented
+        [unverified]."""
+        ref.window(start, end)
+        fetched = self._clock()
+        reply = self._rest.call("GET", "/market/working-dates")
+        raw = reply.get("workingDates") if isinstance(reply, dict) else None
+        if not isinstance(raw, list) or not raw:
+            raise AdapterError("DNSE working-dates response has no workingDates")
+        days = sorted({ref.day_of(v, "workingDates") for v in raw})
+        if start < days[0] or end > days[-1]:
+            raise ref.NotAvailable(
+                f"DNSE working-dates covers {days[0]}..{days[-1]}, not {start}..{end}"
+            )
+        rows = [{"date": d, "available_at": fetched} for d in days if start <= d <= end]
+        table = ref.build("vn_trading_days", ref.DAY_COLUMNS, rows)
+        return self._cite(table, "/market/working-dates", {}, fetched)
+
+    # ----------------------------------------------------------------- flows
+
+    def _last_foreign_rows(
+        self, symbol: str, start: date, end: date
+    ) -> tuple[str, list[tuple[date, Mapping[str, Any]]], datetime]:
+        """The last intraday row of each weekday from ``GET /price/{symbol}/foreign-trading``
+        (the ``total*`` fields are cumulative for the day)."""
+        _, ticker = _bare(symbol)
+        fetched = self._clock()
+        found = []
+        for day in self._weekdays(start, end):
+            first, last = self._day_bounds(day)
+            reply = self._rest.call(
+                "GET",
+                f"/price/{quote(ticker, safe='')}/foreign-trading",
+                query={"boardId": "G1", "from": first, "to": last, "limit": 1, "order": "DESC"},
+            )
+            rows = reply.get("foreigners") if isinstance(reply, dict) else None
+            if not rows:
+                continue
+            latest = max(rows, key=lambda r: ts_ns(_need(r, "time")))
+            stamp = g.ns_to_datetime(ts_ns(_need(latest, "time"))).astimezone(_ICT).date()
+            if stamp != day:
+                raise AdapterError(f"DNSE foreign-trading for {day} returned a row of {stamp}")
+            found.append((day, latest))
+        return ticker, found, fetched
+
+    def foreign_flow(self, symbol: str, start: date, end: date) -> Table:
+        """Daily foreign buy/sell from the last ``foreign-trading`` row of each day
+        (``totalBuyVolume``, ``totalBuyTradedAmount`` ... cumulative for the day; the amounts are
+        VND judging from the documentation sample [unverified]).  ``net`` = buy - sell.  One
+        request per weekday.  Round-lot board G1 only."""
+        ticker, found, fetched = self._last_foreign_rows(symbol, start, end)
+        out = []
+        for day, row in found:
+            bv = _size(_need(row, "totalBuyVolume"), "totalBuyVolume")
+            sv = _size(_need(row, "totalSellVolume"), "totalSellVolume")
+            bx = _size(_need(row, "totalBuyTradedAmount"), "totalBuyTradedAmount")
+            sx = _size(_need(row, "totalSellTradedAmount"), "totalSellTradedAmount")
+            out.append(
+                {
+                    "symbol": ticker,
+                    "date": day,
+                    "buy_volume": bv,
+                    "buy_value": bx,
+                    "sell_volume": sv,
+                    "sell_value": sx,
+                    "net_volume": bv - sv,
+                    "net_value": bx - sx,
+                    "available_at": self._closed(day),
+                }
+            )
+        table = ref.build("vn_foreign_flow", flows.FOREIGN_FLOW_COLUMNS, out)
+        ref.ensure(flows.check_flow(table), f"DNSE foreign flow of {ticker}")
+        params = {"symbol": ticker, "from": start.isoformat(), "to": end.isoformat()}
+        return self._cite(table, "/price/{symbol}/foreign-trading", params, fetched)
+
+    def foreign_room(self, symbol: str, start: date, end: date) -> Table:
+        """Daily ``foreignerOrderLimitQuantity`` (room_total) and ``foreignerBuyPossibleQuantity``
+        (room_remaining) at the last ``foreign-trading`` row of each day.  The documentation
+        sample has remaining above total, so the meaning of both is [unverified] and only
+        negative values are refused."""
+        ticker, found, fetched = self._last_foreign_rows(symbol, start, end)
+        out = [
+            {
+                "symbol": ticker,
+                "date": day,
+                "room_total": _size(
+                    _need(row, "foreignerOrderLimitQuantity"), "foreignerOrderLimitQuantity"
+                ),
+                "room_remaining": _size(
+                    _need(row, "foreignerBuyPossibleQuantity"), "foreignerBuyPossibleQuantity"
+                ),
+                "available_at": self._closed(day),
+            }
+            for day, row in found
+        ]
+        table = ref.build("vn_foreign_room", flows.FOREIGN_ROOM_COLUMNS, out)
+        ref.ensure(flows.check_foreign_room(table), f"DNSE foreign room of {ticker}")
+        params = {"symbol": ticker, "from": start.isoformat(), "to": end.isoformat()}
+        return self._cite(table, "/price/{symbol}/foreign-trading", params, fetched)
+
+    def proprietary_flow(self, index: str, start: date, end: date) -> Table:
+        raise ref.NotAvailable(
+            "DNSE OpenAPI documents no proprietary flow; use SsiVnData.proprietary_flow"
+        )
+
+    def _trades(self, ticker: str, board: str, day: date) -> list[Mapping[str, Any]]:
+        """Every row of ``GET /price/{symbol}/trades`` for one board and day, following
+        ``nextPageToken`` (sent back as the ``nextPageToken`` query parameter [unverified])."""
+        first, last = self._day_bounds(day)
+        rows: list[Mapping[str, Any]] = []
+        token: str | None = None
+        for _ in range(100_000):
+            query: dict[str, Any] = {
+                "boardId": board,
+                "from": first,
+                "to": last,
+                "limit": self._limit,
+            }
+            if token:
+                query["nextPageToken"] = token
+            reply = self._rest.call("GET", f"/price/{quote(ticker, safe='')}/trades", query=query)
+            page = reply.get("trades") if isinstance(reply, dict) else None
+            rows.extend(page or [])
+            token = _text(reply.get("nextPageToken")) if isinstance(reply, dict) else None
+            if not token or not page:
+                break
+        return rows
+
+    def block_trades(self, symbol: str, start: date, end: date) -> Table:
+        """Put-through trades from ``/price/{symbol}/trades`` on boards ``block_boards``
+        (T1/T3 round lot, T4/T6 odd lot): one row per trade (``granularity="trade"``), prices
+        x1000 to VND for stocks.  One or more requests per weekday and board."""
+        venue, ticker = _bare(symbol)
+        scale = PRICE_SCALE.get(venue or "HOSE", 1)
+        fetched = self._clock()
+        out = []
+        for day in self._weekdays(start, end):
+            for board in self._blocks:
+                for row in self._trades(ticker, board, day):
+                    price = _price(_need(row, "matchPrice"), scale, "matchPrice")
+                    quantity = _size(_need(row, "matchQtty"), "matchQtty")
+                    stamp = g.ns_to_datetime(ts_ns(_need(row, "time")))
+                    out.append(
+                        {
+                            "symbol": ticker,
+                            "date": day,
+                            "ts": stamp,
+                            "board": str(row.get("boardId") or board),
+                            "price": price,
+                            "quantity": quantity,
+                            "value": price * quantity,
+                            "granularity": "trade",
+                            "available_at": stamp + self._lag,
+                        }
+                    )
+        out.sort(key=lambda r: (r["ts"], r["board"]))
+        table = ref.build("vn_block_trades", flows.BLOCK_COLUMNS, out)
+        ref.ensure(flows.check_block_trades(table), f"DNSE put-through trades of {ticker}")
+        params = {
+            "symbol": ticker,
+            "boards": list(self._blocks),
+            "from": start.isoformat(),
+            "to": end.isoformat(),
+        }
+        return self._cite(table, "/price/{symbol}/trades", params, fetched)
+
+    def volume_profile(self, symbol: str, on: date, board: str = "G1") -> Table:
+        """Traded volume per price on ``on`` for ``board`` (G1 round lot by default), aggregated
+        from ``/price/{symbol}/trades``: ``buy_volume``/``sell_volume`` by the reported
+        aggressor side, ``other_volume`` for unspecified.  The profile adds up to the sum of
+        the trades' ``matchQtty``."""
+        venue, ticker = _bare(symbol)
+        scale = PRICE_SCALE.get(venue or "HOSE", 1)
+        fetched = self._clock()
+        bins: dict[Decimal, list[Decimal]] = {}
+        counts: dict[Decimal, int] = {}
+        for row in self._trades(ticker, board, on):
+            price = _price(_need(row, "matchPrice"), scale, "matchPrice")
+            quantity = _size(_need(row, "matchQtty"), "matchQtty")
+            slot = bins.setdefault(price, [Decimal(0), Decimal(0), Decimal(0)])
+            side = str(row.get("side") or "").upper()
+            slot[0 if side == "BUY" else 1 if side == "SELL" else 2] += quantity
+            counts[price] = counts.get(price, 0) + 1
+        stamp = self._closed(on)
+        out = [
+            {
+                "symbol": ticker,
+                "date": on,
+                "board": board,
+                "price": price,
+                "volume": sum(bins[price]),
+                "buy_volume": bins[price][0],
+                "sell_volume": bins[price][1],
+                "other_volume": bins[price][2],
+                "trades": counts[price],
+                "available_at": stamp,
+            }
+            for price in sorted(bins)
+        ]
+        table = ref.build("vn_volume_profile", flows.PROFILE_COLUMNS, out)
+        ref.ensure(flows.check_profile(table), f"DNSE volume profile of {ticker}")
+        params = {"symbol": ticker, "date": on.isoformat(), "board": board}
+        return self._cite(table, "/price/{symbol}/trades", params, fetched)
 
 
 # --------------------------------------------------------------------------- trading

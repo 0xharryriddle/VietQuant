@@ -42,6 +42,8 @@ _BUILTIN: dict[str, str] = {
     "ssi-trading": "vietquant.adapters.ssi:SsiBroker",
     "dnse": "vietquant.adapters.dnse:DnseData",
     "dnse-trading": "vietquant.adapters.dnse:DnseBroker",
+    "ssi-vn": "vietquant.adapters.ssi:SsiVnData",
+    "dnse-vn": "vietquant.adapters.dnse:DnseVnData",
     "vnstock": "vietquant.adapters.vnstock_bridge:VnstockData",
 }
 _CUSTOM: dict[str, type] = {}

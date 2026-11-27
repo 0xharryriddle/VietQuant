@@ -28,10 +28,21 @@ executors only need ``instrument -> rules``, orders and quotes.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
+from vietquant.backtest.algos import (
+    AlgoStrategy,
+    Iceberg,
+    ParentReport,
+    Pov,
+    SpreadGated,
+    Twap,
+    Vwap,
+)
 from vietquant.backtest.executors import (
     CloseType,
     ControllerView,
@@ -44,7 +55,8 @@ from vietquant.backtest.executors import (
     board_quantity,
 )
 from vietquant.backtest.orders import OrderSpec
-from vietquant.core.domain import ContingencyKind, Side, Trail
+from vietquant.backtest.strategy import Strategy as BarStrategy
+from vietquant.core.domain import Bar, ContingencyKind, Side, TimeInForce, Trail
 from vietquant.markets.base import MarketRules
 from vietquant.runtime.events import (
     BarEvent,
@@ -54,7 +66,13 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.runtime.strategy import Strategy, TwapExecutor, to_decimal
+from vietquant.runtime.strategy import (
+    STRATEGIES,
+    Strategy,
+    TwapExecutor,
+    register_strategy,
+    to_decimal,
+)
 
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
@@ -797,7 +815,364 @@ class XemmExecutor(Executor):
             super().stop(port, close_type)
 
 
+# --------------------------------------------------------------------------- execution algos
+
+
+class _NoopBar(BarStrategy):
+    """The inner strategy an :class:`~vietquant.backtest.algos.AlgoStrategy` needs but never
+    runs here: orders come from :meth:`AlgoExecutor.execute`."""
+
+    name = "noop"
+
+    def on_bar(self, ctx: Any) -> None:
+        return None
+
+
+class _HostRules(Mapping):
+    """``instrument -> rules (or rulebook)`` of the strategy's runtime, for the algo wrapper's
+    price-limit lock check."""
+
+    def __init__(self, owner: AlgoExecutor) -> None:
+        self._owner = owner
+
+    def __getitem__(self, key: str) -> Any:
+        host = self._owner.host
+        source = getattr(host, "rules_of", None)
+        return source(key) if source is not None else host.rules(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(())
+
+    def __len__(self) -> int:
+        return 0
+
+
+class _RuleInstrument:
+    """What the algorithms read from an ``Instrument``, taken from market rules: the lot, the
+    tick at the last close, tick rounding and board-lot quantity rounding."""
+
+    __slots__ = ("_rules", "lot_size", "tick_size")
+
+    def __init__(self, rules: MarketRules, last_close: Decimal) -> None:
+        self._rules = rules
+        self.lot_size = rules.lot_size
+        self.tick_size = rules.ticks.tick(last_close)
+
+    def round_price(self, price: Decimal, side: Side | None = None) -> Decimal:
+        return self._rules.ticks.round(price, side)
+
+    def round_quantity(self, quantity: Decimal) -> Decimal:
+        rules = self._rules
+        return board_quantity(quantity, _ONE, rules.lot_size, rules.odd_lot_allowed)
+
+
+class _Instruments:
+    def __init__(self, owner: AlgoExecutor) -> None:
+        self._owner = owner
+
+    def __getitem__(self, symbol: str) -> _RuleInstrument:
+        owner = self._owner
+        bars = owner._bars.get(symbol)
+        if not bars:
+            raise KeyError(f"no bar yet for {symbol}")
+        return _RuleInstrument(owner.rules(symbol), bars[-1].close)
+
+
+class _BarsView:
+    def __init__(self, owner: AlgoExecutor) -> None:
+        self._owner = owner
+
+    def bar(self, symbol: str) -> Bar | None:
+        bars = self._owner._bars.get(symbol)
+        return bars[-1] if bars else None
+
+
+class _RuntimeCtx:
+    """The slice of the bar engine's ``Context`` that
+    :class:`~vietquant.backtest.algos.AlgoStrategy` uses, on a runtime strategy."""
+
+    def __init__(self, owner: AlgoExecutor) -> None:
+        self._owner = owner
+        self.data = _BarsView(owner)
+        self.instruments = _Instruments(owner)
+
+    @property
+    def ts_ns(self) -> int:
+        return self._owner.clock.now_ns
+
+    def price(self, symbol: str) -> Decimal | None:
+        return self._owner.cache.price(symbol)
+
+    def history(self, symbol: str, n: int, field_name: str = "close") -> list[Decimal]:
+        bars = self._owner._bars.get(symbol, ())
+        return [getattr(b, field_name) for b in list(bars)[-n:]]
+
+    def open_orders(self, symbol: str | None = None) -> list[SimpleNamespace]:
+        orders = self._owner.cache.orders(symbol, open_only=True)
+        return [SimpleNamespace(id=o.client_order_id) for o in orders]
+
+    def cancel(self, order_id: str) -> None:
+        self._owner.cancel(order_id)
+
+    def order(
+        self,
+        symbol: str,
+        quantity: Decimal,
+        *,
+        limit: Decimal | None = None,
+        tif: TimeInForce = TimeInForce.DAY,
+        tag: str = "",
+        type: str = "market",  # noqa: A002 (the Context.order keyword)
+    ) -> str:
+        owner = self._owner
+        side = Side.BUY if quantity > 0 else Side.SELL
+        try:
+            return owner.submit(
+                symbol,
+                side,
+                abs(quantity),
+                type,
+                limit,
+                tif,
+                tags={"tag": tag} if tag else None,
+            )
+        except (ValueError, TypeError) as exc:
+            owner.log(f"child order for {symbol} refused: {exc}", "warning")
+            return ""
+
+
+@dataclass(frozen=True, slots=True)
+class _ChildFill:
+    order_id: str
+    quantity: Decimal
+    price: Decimal
+    fee: Decimal
+
+
+def _positive_decimal(value: Any, path: str) -> Decimal:
+    out = to_decimal(value, path)
+    if not out > 0:
+        raise ValueError(f"{path} must be positive")
+    return out
+
+
+def algo_from_config(spec: Mapping[str, Any] | Any, path: str = "algo") -> Any:
+    """Build an execution algorithm of :mod:`vietquant.backtest.algos` from a JSON-style spec:
+    ``{"type": "twap", "slices": 10, "every": 1}``, ``{"type": "vwap", "profile": [..] |
+    "historical", "horizon": n, "period": n, "lookback": n}``, ``{"type": "pov", "rate": "0.1",
+    "max_slice": q}``, ``{"type": "iceberg", "display": q, "refresh": n, "offset_ticks": n,
+    "reprice": bool}`` or ``{"type": "spread_gated", "inner": {...}, "max_spread_bps": x,
+    "max_wait": n}``; every algorithm takes ``child_type`` (``market``, ``at_open``,
+    ``at_close``) where the class does.  An algorithm object is returned unchanged.  Unknown
+    keys and bad values raise ``ValueError`` naming the key."""
+    if not isinstance(spec, Mapping):
+        return spec
+    spec = dict(spec)
+    kind = spec.pop("type", None)
+    kinds: dict[str, tuple[Any, set[str]]] = {
+        "twap": (Twap, {"slices", "every", "child_type"}),
+        "vwap": (Vwap, {"profile", "horizon", "period", "lookback", "child_type"}),
+        "pov": (Pov, {"rate", "max_slice", "child_type"}),
+        "iceberg": (Iceberg, {"display", "refresh", "offset_ticks", "reprice"}),
+        "spread_gated": (SpreadGated, {"inner", "max_spread_bps", "max_wait"}),
+    }
+    if kind not in kinds:
+        raise ValueError(f"{path}.type must be one of {sorted(kinds)}")
+    cls, allowed = kinds[kind]
+    unknown = sorted(set(spec) - allowed)
+    if unknown:
+        raise ValueError(f"{path}: unknown keys {unknown}; allowed: {sorted(allowed)}")
+    if "rate" in spec:
+        spec["rate"] = _positive_decimal(spec["rate"], f"{path}.rate")
+    for key in ("max_slice", "display"):
+        if key in spec and spec[key] is not None:
+            spec[key] = _positive_decimal(spec[key], f"{path}.{key}")
+    if "inner" in spec:
+        spec["inner"] = algo_from_config(spec["inner"], f"{path}.inner")
+    try:
+        return cls(**spec)
+    except TypeError as exc:
+        raise ValueError(f"{path}: {exc}") from None
+
+
+class AlgoExecutor(Strategy):
+    """Runtime counterpart of the bar engine's execution algorithms (VWAP, POV, iceberg,
+    spread-gated, TWAP): a parent order is worked as child orders, one decision per bar.
+
+    The slicing is :mod:`vietquant.backtest.algos` itself: the executor wraps a real
+    :class:`~vietquant.backtest.algos.AlgoStrategy` and gives it a runtime-backed ``Context``, so a
+    child schedule is the engine's by construction (``tests/test_runtimeops_executors.py``
+    compares them on the same bars).  Children are ordinary orders through the risk engine and
+    the venue, so every rule still applies.  While the bar of the parent's instrument is locked
+    at the ceiling (buys) or the floor (sells) of its price band (``MarketRules`` of the rule
+    version in force; ``band`` overrides) no child is sent.  Timing follows the engine: a
+    parent created while a bar is handled is first advanced at the end of that instant, and its
+    children trade on later data.
+
+    ``algo`` / ``by_tag`` are algorithm objects or specs (:func:`algo_from_config`);
+    ``max_child_qty`` caps one child; ``parents`` (a list of ``{"instrument", "side",
+    "quantity", "limit"?, "tag"?}``) are started at the first instant with a price.  Start more
+    with :meth:`execute`; :meth:`reports` gives the per-parent shortfall report.
+    """
+
+    name = "algo_executor"
+
+    def __init__(
+        self,
+        strategy_id: str | None = None,
+        instruments: Sequence[str] = (),
+        *,
+        algo: Any = None,
+        by_tag: Mapping[str, Any] | None = None,
+        max_child_qty: Decimal | int | str | None = None,
+        band: Decimal | int | str | None = None,
+        min_quantity: Decimal | int | str = 0,
+        parents: Sequence[Mapping[str, Any]] = (),
+        history_limit: int = 1000,
+    ) -> None:
+        wanted = list(instruments) + [p["instrument"] for p in parents if "instrument" in p]
+        super().__init__(strategy_id, tuple(dict.fromkeys(wanted)))
+        self._algo = AlgoStrategy(
+            _NoopBar(),
+            None if algo is None else algo_from_config(algo),
+            by_tag={k: algo_from_config(v, f"by_tag.{k}") for k, v in (by_tag or {}).items()},
+            min_quantity=to_decimal(min_quantity, "min_quantity"),
+            max_child_qty=None
+            if max_child_qty is None
+            else to_decimal(max_child_qty, "max_child_qty"),
+            rules=_HostRules(self),
+            band=None if band is None else to_decimal(band, "band"),
+        )
+        self._parents_spec = [dict(p) for p in parents]
+        self._bars: dict[str, deque[Bar]] = {}
+        self._history_limit = history_limit
+        self._seen: set[str] = set()
+        self._early: dict[str, list[_ChildFill]] = {}
+        self._ctx = _RuntimeCtx(self)
+
+    # -- API ------------------------------------------------------------------------------
+
+    @property
+    def parents(self) -> dict[int, Any]:
+        """Parent orders by id (negative integers), in creation order."""
+        return self._algo.parents
+
+    def execute(
+        self,
+        instrument: str,
+        side: Side | str,
+        quantity: Decimal | int | str,
+        limit: Decimal | int | str | None = None,
+        *,
+        tag: str = "",
+        algo: Any = None,
+    ) -> int:
+        """Start a parent order; returns its id.  ``algo`` (object or spec) overrides the
+        executor's algorithm for this parent; the last price is its decision price."""
+        quantity = to_decimal(quantity, "quantity")
+        if not quantity > 0:
+            raise ValueError("quantity must be positive")
+        chosen = algo_from_config(algo) if algo is not None else self._algo._select(tag, quantity)
+        if chosen is None:
+            raise ValueError("no algorithm: pass algo=, or give the executor algo / by_tag")
+        return self._algo._adopt(
+            self._ctx,
+            chosen,
+            instrument,
+            _side_of(side),
+            quantity,
+            None if limit is None else to_decimal(limit, "limit"),
+            tag,
+        )
+
+    def cancel_parent(self, parent_id: int) -> bool:
+        """Cancel a working parent and its open children; ``False`` if it was not working."""
+        return self._algo._cancel_parent(self._ctx, parent_id)
+
+    def reports(self) -> list[ParentReport]:
+        """One report per parent (shortfall against the decision price, fees, status)."""
+        return self._algo.reports(self._ctx)
+
+    # -- events ---------------------------------------------------------------------------
+
+    def on_bar(self, event: BarEvent) -> None:
+        series = self._bars.setdefault(event.instrument, deque(maxlen=self._history_limit))
+        series.append(
+            Bar(
+                event.instrument,
+                event.ts_init,
+                event.open,
+                event.high,
+                event.low,
+                event.close,
+                event.volume,
+            )
+        )
+        self._seen.add(event.instrument)
+
+    def on_fill(self, event: FillEvent) -> None:
+        self._apply_fill(_ChildFill(event.client_order_id, event.quantity, event.price, event.fee))
+
+    def _apply_fill(self, fill: _ChildFill) -> None:
+        algo = self._algo
+        parent_id = algo._child_parent.get(fill.order_id)
+        if parent_id is None:  # a venue may fill inside submit, before the child is registered
+            self._early.setdefault(fill.order_id, []).append(fill)
+            return
+        parent = algo.parents[parent_id]
+        parent.filled += fill.quantity
+        parent.notional += fill.quantity * fill.price
+        parent.fees += fill.fee
+        algo._child_filled[fill.order_id] += fill.quantity
+        if parent.status == "working" and parent.remaining <= 0:
+            parent.status = "done"
+
+    def on_instant(self, ts_ns: int) -> None:
+        if self._parents_spec:
+            ready = [
+                spec
+                for spec in self._parents_spec
+                if self.cache.price(spec["instrument"]) is not None
+            ]
+            for spec in ready:
+                self._parents_spec.remove(spec)
+                self.execute(
+                    spec["instrument"],
+                    spec["side"],
+                    spec["quantity"],
+                    spec.get("limit"),
+                    tag=spec.get("tag", ""),
+                )
+        seen, self._seen = self._seen, set()
+        algo = self._algo
+        for parent in list(algo.parents.values()):
+            if parent.status == "working" and parent.symbol in seen:
+                algo._advance(self._ctx, parent)
+        for cid in [c for c in self._early if c in algo._child_parent]:
+            for fill in self._early.pop(cid):
+                self._apply_fill(fill)
+
+    def on_stop(self) -> None:
+        for parent in self._algo.parents.values():
+            if parent.status == "working":
+                parent.status = "unfilled"
+
+
+def _side_of(value: Side | str) -> Side:
+    if isinstance(value, Side):
+        return value
+    try:
+        return Side(str(value).lower())
+    except ValueError:
+        raise ValueError(f"side must be 'buy' or 'sell', got {value!r}") from None
+
+
+if "algo_executor" not in STRATEGIES:
+    register_strategy("algo_executor", AlgoExecutor)
+
+
 __all__ = [
+    "AlgoExecutor",
     "ArbitrageConfig",
     "ArbitrageExecutor",
     "RuntimeExecutorStrategy",

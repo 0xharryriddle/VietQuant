@@ -248,4 +248,92 @@ print(manager.enabled, manager.render(NotifyEvent.from_fill(fill)))
 - `NotificationManager.from_config(config, environ=None, clock=...)`: from a node config's `"notify"` object (keys `channels`, `settings`, `templates`, `rate_limit`, `bypass_rate_limit`, `background`). `None` or `{}` gives a disabled manager; unknown keys raise `ValueError`.
 - Event builders: `NotifyEvent.from_fill(fill, reason="")` and `NotifyEvent.from_lock(lock)`.
 
-**Limits / not modelled.** Delivery is best effort with no retry or persistence. Telegram commands (`/status`, `/forceexit`) and TradingView-style webhook intake are not implemented; a chat channel must never be the only key that lets a real order out.
+**Limits / not modelled.** Delivery is best effort with no retry or persistence. Telegram commands (`/status`, `/forceexit`) are not implemented; a chat channel must never be the only key that lets a real order out. Inbound alerts are a separate feature: [webhook intake](#4-webhook-intake).
+
+## 4. Webhook intake
+
+`vietquant.runtime.webhook` accepts TradingView-style JSON alerts and turns them into orders (or signals) on a node. It never bypasses the risk engine: an accepted alert is only a `Strategy.submit` call, so order limits, sessions, protection locks and the kill switch decide whether it reaches the venue.
+
+An alert is a JSON object:
+
+| Field | Meaning |
+|---|---|
+| `symbol` | Symbol (`AAA`, resolved with the strategy's `venue`) or instrument id (`HOSE:AAA`); required |
+| `side` | `buy` / `sell`; required with `qty`, optional with `target_percent` (it then fixes the sign) |
+| `qty` or `target_percent` | Exactly one. `qty` is an order size; `target_percent` is the wanted position value as a percent of equity (negative = short), sized at `price` or the last price and rounded down to the board lot |
+| `type`, `price` | `market` (default) or `limit` (needs `price`) |
+| `id` | Idempotency key (`[A-Za-z0-9_.:-]{1,64}`); default: SHA-256 of the body |
+| `ts` | When the alert was made: epoch seconds, ms, µs or ns, or ISO-8601 with an offset (`{{timenow}}`); required unless `require_timestamp=False` |
+| `tif`, `tag` | Optional time in force and label (kept in the order's tags) |
+| `secret` | The shared secret, in `mode="secret"` only |
+
+**Authentication.** `mode="hmac"` (default) expects `hex(HMAC-SHA256(secret, raw body))` in a signature header (`sign(secret, body)` produces it; a leading `sha256=` is accepted). `mode="secret"` expects the secret in the body, for senders that cannot sign (TradingView cannot): it travels with every alert, so use HTTPS only. Both compare in constant time, secrets must be at least 16 characters, and no error text contains the secret. `WebhookStrategy(secret_env="NAME")` reads the secret from an environment variable so it stays out of config files.
+
+**Gates, in order:** body size (`max_body_bytes`, 413), JSON (400), authentication (401), rate limit (`rate_limit=(count, seconds)` over authenticated requests, 429), field validation (422), timestamp window (`window_s`, default 300 s, both directions: stale or future alerts are refused with 409 `stale_timestamp`), `allow_symbols` (403), `max_qty` / `max_target_percent` (422), idempotency (a key already accepted inside the window is refused with 409 `duplicate`). A refused alert does not consume its key, and the idempotency store refuses new alerts (503 `store_full`) rather than forget a live key. `intake.stats` counts outcomes by code.
+
+```python
+import json
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal as D
+
+from vietquant.core.domain import Bar, Instrument, to_ns
+from vietquant.runtime.node import Runtime, rules_from_instrument
+from vietquant.runtime.replay import bar_events
+from vietquant.runtime.risk import RiskConfig
+from vietquant.runtime.venues.sim import SimulatedVenue
+from vietquant.runtime.webhook import WebhookStrategy, sign
+
+SECRET = "a-long-shared-secret-123"
+
+def ts(i):
+    return to_ns(datetime.combine(date(2026, 1, 5) + timedelta(days=i), time(0), tzinfo=UTC))
+
+bars = [Bar("AAA", ts(i), D(100), D(101), D(99), D(100), D(10_000)) for i in range(4)]
+instrument = Instrument("AAA", tick_size=D("0.01"), lot_size=D(100))
+rules = {"SIM:AAA": rules_from_instrument("SIM", instrument, currency="USD")}
+rt = Runtime(
+    rules=rules,
+    venue=SimulatedVenue(rules.__getitem__),
+    initial_cash=D(100_000),
+    risk=RiskConfig(max_order_notional=D(60_000)),
+)
+hook = WebhookStrategy(
+    None, ["SIM:AAA"], secret=SECRET, venue="SIM", allow_symbols=["AAA"], max_qty=1000
+)
+rt.add_strategy(hook)
+
+events = list(bar_events(bars))
+rt.start(events[0].ts_init)
+for i, event in enumerate(events):
+    rt.process([event])
+    if i == 0:
+        now = event.ts_init
+        for alert in (
+            {"symbol": "AAA", "side": "buy", "qty": "300", "id": "a1", "ts": now // 10**9},
+            {"symbol": "AAA", "side": "buy", "qty": "300", "id": "a1", "ts": now // 10**9},
+            {"symbol": "AAA", "side": "buy", "qty": "700", "id": "a2", "ts": now // 10**9},
+            {"symbol": "AAA", "side": "buy", "qty": "100", "id": "a3", "ts": now // 10**9 - 3600},
+        ):
+            raw = json.dumps(alert).encode()
+            print(alert["id"], hook.ingest(raw, sign(SECRET, raw), now_ns=now).to_dict()["code"])
+rt.stop()
+print([(r.outcome, rt.oms.get(r.order_id).state.value) for r in hook.records])
+print(rt.accounting.quantity("SIM:AAA"))
+```
+
+```text
+a1 accepted
+a1 duplicate
+a2 accepted
+a3 stale_timestamp
+[('order', 'filled'), ('order', 'rejected')]
+300
+```
+
+The 700-share alert passed the intake (it is under `max_qty`) and was then rejected by the risk engine (`max_order_notional`), which is the point: the intake adds gates, it does not replace the risk checks.
+
+**Serving it.** `WebhookStrategy.ingest(body, signature, now_ns=None)` is thread-safe, never raises and returns a `WebhookResponse` (`status`, `code`, `message`, `key`; `to_dict()`); status 200 means the alert was queued. The node's own thread dispatches queued alerts at the end of every instant and, in paper and live sessions, every `poll_ms` (default 100 ms); `drain()` does it by hand. An HTTP route only has to pass the raw request body and the signature header to `ingest` and return the response's `status` and `to_dict()`; the route is not part of this module. With `on_alert(alert, instrument)` set, accepted alerts are handed to your callback as signals instead of becoming orders.
+
+As a node strategy: `{"name": "webhook", "params": {"secret_env": "VQ_WEBHOOK_SECRET", "venue": "HOSE", "allow_symbols": ["FPT", "VNM"], "max_qty": "5000", "rate_limit": [30, 60]}}`.
+
+**Limits / not modelled.** The idempotency store is in memory: a restart forgets it, so an alert already accepted but younger than the window can be accepted again after a restart. Without timestamps (`require_timestamp=False`) a key only blocks replays for `window_s` after it was first seen. There is one shared secret, no per-sender keys or key rotation. `status 200` means queued; the order's fate is in its `OrderEvent`s and `strategy.records`. Alerts are not persisted.

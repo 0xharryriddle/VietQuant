@@ -372,19 +372,23 @@ def make_hft_core(
     entry_ns: int = 0,
     resp_ns: int = 0,
     record_interval: int | None = None,
+    impact: tuple[bool, int, float, float, bool] | None = None,
 ) -> Any:
     """Build a native replay core over ``tape`` (a list of 7-tuple ``hft.events.Event``).
 
     ``queue_kind``: 0 risk-averse, 1 front, 2 strict, 3 probabilistic (``prob_fn``: 0 power,
-    1 power2, 2 power3, 3 log, 4 log2, with exponent ``prob_n``).  Raises ``ImportError`` when the
-    module is missing and ``ValueError`` for an event kind it does not support (market-by-order).
+    1 power2, 2 power3, 3 log, 4 log2, with exponent ``prob_n``).  ``impact`` is the market-impact
+    overlay ``(consume, recovery_ns or -1, shift_ticks_per_lot, decay_ns, visible)``; it is passed
+    to the core only when set, so a core built without the overlay still serves overlay-free runs
+    and raises ``TypeError`` for an overlay run.  Raises ``ImportError`` when the module is missing
+    and ``ValueError`` for an event kind it does not support (market-by-order).
     """
     if not hft_available():
         raise ImportError(
             "the native HFT core is not available; "
             f"build it with: {BUILD_COMMAND} (needs a Rust toolchain and maturin)"
         )
-    return load().HftCore(
+    args: list[Any] = [
         tape,
         queue_kind,
         prob_fn,
@@ -394,4 +398,7 @@ def make_hft_core(
         entry_ns,
         resp_ns,
         record_interval,
-    )
+    ]
+    if impact is not None:
+        args.append(impact)
+    return load().HftCore(*args)

@@ -82,6 +82,18 @@ def build_core(
         if type(q) is ProbQueue:
             code, n = q.prob.native_spec  # type: ignore[attr-defined]
             spec = (_PROB, code, float(n))
+        imp = bt._imp
+        impact = (
+            None
+            if imp is None
+            else (
+                imp.consume,
+                -1 if imp.recovery_ns is None else imp.recovery_ns,
+                imp.shift_ticks_per_lot,
+                float(imp.decay_ns),
+                imp.visible,
+            )
+        )
         try:
             return _native.make_hft_core(
                 tape,
@@ -93,6 +105,7 @@ def build_core(
                 entry_ns=bt.latency.entry_ns,  # type: ignore[attr-defined]
                 resp_ns=bt.latency.response_ns,  # type: ignore[attr-defined]
                 record_interval=record_interval_ns,
+                impact=impact,
             )
         except (ValueError, TypeError, OverflowError) as exc:
             reason = str(exc)

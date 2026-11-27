@@ -27,6 +27,8 @@ take ``Decimal`` prices/sizes and convert at the edge, the ``*_ticks`` methods t
 from __future__ import annotations
 
 import heapq
+import math
+from collections import deque
 from collections.abc import Iterable
 from decimal import Decimal
 
@@ -35,6 +37,7 @@ from vietquant.hft import native as hft_native
 from vietquant.hft.asset import FeeModel, HftAsset, State
 from vietquant.hft.depth import Depth
 from vietquant.hft.exchange import NoPartialFill, PartialFill, make_exchange
+from vietquant.hft.impact import ImpactModel, exp_neg
 from vietquant.hft.latency import ConstantLatency, LatencyModel
 from vietquant.hft.orders import Fill, Order, OrderType, Request, Status, TimeInForce
 from vietquant.hft.queue import L3FifoQueue, QueueModel, make_queue
@@ -61,6 +64,7 @@ class HftBacktest:
         record_interval_ns: int | None = None,
         on_disorder: str = "sort",
         native: bool | None = None,
+        impact: ImpactModel | dict[str, object] | None = None,
     ) -> None:
         if on_disorder not in ("sort", "raise"):
             raise ValueError("on_disorder must be 'sort' or 'raise'")
@@ -75,6 +79,31 @@ class HftBacktest:
         self._l3q: L3FifoQueue | None = self.queue if getattr(self.queue, "l3", False) else None  # type: ignore[assignment]
 
         tape = events if isinstance(events, list) else list(events)
+        self._imp = ImpactModel.coerce(impact)
+        if self._imp is not None and (self._l3 or any(e[0] > ev.TRADE for e in tape)):
+            raise ValueError(
+                "impact needs a market-by-price feed and a non-L3 queue model "
+                "(market-by-order events are not supported)"
+            )
+        # overlay state: pending returns ``[expiry, side, price, lots, generation]`` in expiry
+        # order, per-level generation (a feed update of the level voids its pending returns) and
+        # the signed transient displacement ``_imp_s`` (ticks) as of ``_imp_t``
+        self._imp_q: deque[list[int]] | None = (
+            deque() if self._imp is not None and self._imp.recovery_ns is not None else None
+        )
+        self._imp_gen: dict[tuple[int, int], int] = {}
+        self._imp_s = 0.0
+        self._imp_t = 0
+        # visible depletion: heap of ``(visible_ts, seq, side, price, delta, exchange_ts)``, the
+        # applied adjustments per level, void times set by local feed updates and the latest
+        # exchange-feed latency
+        self._vis = self._imp is not None and self._imp.visible
+        self._vis_q: list[tuple[int, int, int, int, int, int]] = []
+        self._vis_seq = 0
+        self._vis_lat = 0
+        self._vis_applied: dict[tuple[int, int], list[tuple[int, int]]] = {}
+        self._vis_void: dict[tuple[int, int], int] = {}
+        self._vis_void_side: dict[int, int] = {}
         if record_interval_ns is not None and record_interval_ns < 1:
             raise ValueError("record_interval_ns must be positive")
         self._core = None
@@ -434,22 +463,32 @@ class HftBacktest:
         ie, il = self._ie, self._il
         hit = False
         count = 0
+        imp_q = self._imp_q
+        vis_q = self._vis_q
         try:
             while True:
                 a = ex_ts[ie] if ie < nex else _INF
                 b = to_exch[0][0] if to_exch else _INF
                 c = lc_ts[il] if il < nlc else _INF
                 d = to_local[0][0] if to_local else _INF
+                r = self._imp_head() if imp_q is not None else _INF
+                v = vis_q[0][0] if vis_q else _INF
                 m = a if a <= b else b
                 if c < m:
                     m = c
                 if d < m:
                     m = d
+                if r < m:
+                    m = r
+                if v < m:
+                    m = v
                 if m > until or m == _INF:
                     break
                 if m >= self._next_rec:
                     self._record_until(m)
-                if a == m:
+                if r == m:
+                    self._imp_restore(m)
+                elif a == m:
                     self._x_event(ex[ie], m)
                     ie += 1
                     count += 1
@@ -464,6 +503,8 @@ class HftBacktest:
                     if stop_feed:
                         hit = True
                         break
+                elif v == m:
+                    self._vis_apply()
                 else:
                     _, _, kind, order = heapq.heappop(to_local)
                     self.now = m
@@ -496,16 +537,74 @@ class HftBacktest:
     # ===================================================================================
 
     def _l_event(self, e: ev.Event, ts: int) -> None:
-        kind, _, _, side, px, qty, oid = e
+        kind, tx, _, side, px, qty, oid = e
         d = self.l_depth
         if kind == ev.DEPTH or kind == ev.SNAPSHOT:
             d.set_level(side, px, qty)
+            if self._vis:
+                self._vis_feed(side, px, tx, qty)
         elif kind == ev.TRADE:
             self.last_trades.append((ts, side, px, qty))
         elif kind == ev.CLEAR:
             d.clear(side)
+            if self._vis:
+                self._vis_clear(side, tx)
         else:
             self._apply_l3(d, kind, side, px, qty, oid, ts, local=True)
+
+    # ---- visible depletion (see :mod:`vietquant.hft.impact`) -------------------------------
+
+    def _vis_add(self, ts: int, side: int, px: int, delta: int) -> None:
+        """Schedule a visible-book adjustment one feed latency after the exchange change."""
+        self._vis_seq += 1
+        lat = self._vis_lat if self._vis_lat > 0 else 0
+        heapq.heappush(self._vis_q, (ts + lat, self._vis_seq, side, px, delta, ts))
+
+    def _vis_apply(self) -> None:
+        _, _, side, px, delta, t_c = heapq.heappop(self._vis_q)
+        key = (side, px)
+        void = max(self._vis_void.get(key, -1), self._vis_void_side.get(side, -1))
+        if not self._vis_q:
+            self._vis_void.clear()
+            self._vis_void_side.clear()
+        if t_c < void:
+            return
+        d = self.l_depth
+        if delta > 0 and ((d.best_ask <= px) if side > 0 else (d.best_bid >= px)):
+            return  # the visible feed moved the other side through the level
+        levels = d.bids if side > 0 else d.asks
+        new = levels.get(px, 0) + delta
+        d.set_level(side, px, new if new > 0 else 0)
+        self._vis_applied.setdefault(key, []).append((t_c, delta))
+
+    def _vis_feed(self, side: int, px: int, tx: int, qty: int) -> None:
+        """A local feed update of one level: drop adjustments the exchange voided at ``tx``."""
+        key = (side, px)
+        if tx >= 0 and self._vis_q and tx > self._vis_void.get(key, -1):
+            self._vis_void[key] = tx
+        lst = self._vis_applied.get(key)
+        if not lst:
+            return
+        keep = [x for x in lst if tx < 0 or x[0] >= tx]
+        if keep:
+            self._vis_applied[key] = keep
+            net = qty + sum(x[1] for x in keep)
+            self.l_depth.set_level(side, px, net if net > 0 else 0)
+        else:
+            del self._vis_applied[key]
+
+    def _vis_clear(self, side: int, tx: int) -> None:
+        for s in (1, -1):
+            if side != 0 and side != s:
+                continue
+            if tx >= 0 and self._vis_q and tx > self._vis_void_side.get(s, -1):
+                self._vis_void_side[s] = tx
+            for key in [k for k in self._vis_applied if k[0] == s]:
+                keep = [x for x in self._vis_applied[key] if tx < 0 or x[0] >= tx]
+                if keep:
+                    self._vis_applied[key] = keep
+                else:
+                    del self._vis_applied[key]
 
     def _l_response(self, kind: int, snap: Order, ts: int) -> None:
         local = self.orders.get(snap.order_id)
@@ -665,6 +764,9 @@ class HftBacktest:
         self._x_end(o, ts, Status.EXPIRED, "remainder not executable")
 
     def _x_fill(self, o: Order, price: int, qty: int, maker: bool, ts: int) -> None:
+        book_px = price
+        if self._imp is not None and not maker:
+            price = self._imp_price(o, price, qty, ts)
         o.exec_qty += qty
         o.leaves -= qty
         o.traded_value += price * qty
@@ -687,6 +789,89 @@ class HftBacktest:
         else:
             o.status = Status.PARTIALLY_FILLED
         self._respond(ts, R_FILL, o)
+        if self._imp is not None and not maker and self._imp.consume:
+            self._imp_consume(-o.side, book_px, qty, ts)
+
+    # ---- market-impact overlay (see :mod:`vietquant.hft.impact`) --------------------------
+
+    def _imp_price(self, o: Order, price: int, qty: int, ts: int) -> int:
+        """Execution price of a taker fill under the transient impact; advances the state."""
+        imp = self._imp
+        assert imp is not None
+        g = imp.shift_ticks_per_lot
+        if g == 0.0:
+            return price
+        s = self._imp_s * exp_neg(float(ts - self._imp_t) / float(imp.decay_ns))
+        inst = g * qty
+        shift = math.floor(s + o.side * (inst * 0.5) + 0.5)
+        px = price + shift
+        if o.otype is OrderType.LIMIT:
+            px = min(px, o.price) if o.side > 0 else max(px, o.price)
+        if px < 1:
+            px = 1
+        self._imp_s = s + o.side * inst
+        self._imp_t = ts
+        return px
+
+    def _imp_consume(self, side: int, px: int, qty: int, ts: int) -> None:
+        """Remove up to ``qty`` lots of our taker fill from the exchange book level."""
+        d = self.x_depth
+        levels = d.bids if side > 0 else d.asks
+        cur = levels.get(px, 0)
+        n = qty if qty < cur else cur
+        if n <= 0:
+            return
+        prev_best = d.best_bid if side > 0 else d.best_ask
+        d.set_level(side, px, cur - n)
+        if self._vis:
+            self._vis_add(ts, side, px, -n)
+        q = self._imp_q
+        if q is not None:
+            key = (side, px)
+            gen = self._imp_gen.setdefault(key, 0)
+            q.append([ts + self._imp.recovery_ns, side, px, n, gen])  # type: ignore[union-attr,list-item]
+        if self._x_orders:
+            self._x_depth_changed(side, px, cur, cur - n, ts, prev_best)
+
+    def _imp_head(self) -> int:
+        """Expiry of the next live pending return (voided ones are dropped), ``_INF`` if none."""
+        q = self._imp_q
+        assert q is not None
+        gens = self._imp_gen
+        while q:
+            e = q[0]
+            if e[4] == gens[(e[1], e[2])]:
+                return e[0]
+            q.popleft()
+        return _INF
+
+    def _imp_restore(self, ts: int) -> None:
+        """Give the oldest pending return back to the exchange book (its expiry is ``ts``)."""
+        q = self._imp_q
+        assert q is not None
+        _, side, px, n, _ = q.popleft()
+        d = self.x_depth
+        if (d.best_ask <= px) if side > 0 else (d.best_bid >= px):
+            return  # the feed moved the other side through the level: the lots are stale
+        levels = d.bids if side > 0 else d.asks
+        cur = levels.get(px, 0)
+        prev_best = d.best_bid if side > 0 else d.best_ask
+        d.set_level(side, px, cur + n)
+        if self._vis:
+            self._vis_add(ts, side, px, n)
+        if self._x_orders:
+            self._x_depth_changed(side, px, cur, cur + n, ts, prev_best)
+
+    def _imp_refresh(self, side: int, px: int | None) -> None:
+        """A feed update of one level (or of a whole side for ``px=None``) voids its returns."""
+        gens = self._imp_gen
+        if px is not None:
+            if (side, px) in gens:
+                gens[(side, px)] += 1
+            return
+        for key in gens:
+            if side == 0 or key[0] == side:
+                gens[key] += 1
 
     def _x_cancel(self, snap: Order, ts: int) -> None:
         o = self._x_orders.get(snap.order_id)
@@ -721,8 +906,12 @@ class HftBacktest:
     # ---- exchange feed -------------------------------------------------------------------
 
     def _x_event(self, e: ev.Event, ts: int) -> None:
-        kind, _, _, side, px, qty, oid = e
+        kind, tx, tl, side, px, qty, oid = e
+        if self._vis and tl >= 0 and tx >= 0:
+            self._vis_lat = tl - tx
         if kind == ev.DEPTH or kind == ev.SNAPSHOT:
+            if self._imp_q is not None:
+                self._imp_refresh(side, px)
             d = self.x_depth
             prev_best = d.best_bid if side > 0 else d.best_ask
             prev = d.set_level(side, px, qty)
@@ -732,6 +921,8 @@ class HftBacktest:
             if self._x_orders and not self._l3:
                 self._x_trade(side, px, qty, ts)
         elif kind == ev.CLEAR:
+            if self._imp_q is not None:
+                self._imp_refresh(side, None)
             self.x_depth.clear(side)
             if self._l3q is not None:
                 self._l3q.feed_clear(side)

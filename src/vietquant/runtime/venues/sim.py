@@ -73,6 +73,14 @@ triggered exit (stop / take-profit / reduce-only / contingent child) selling sha
 not yet settled (T+n) stays pending, trimmed to the settled quantity, until it can be sold; a
 plain sell of unsettled shares is rejected.
 
+Order boards, hedging, faults, baskets (bar path; see :mod:`vietquant.backtest.boards`): ``boards``
+enables ``PLO`` and ``NEGOTIATED`` orders and the odd-lot board, ``oms="hedging"`` keeps long and
+short legs (``reduce_only`` closes the matching one; leverage sees both legs), ``reject_prob`` /
+``reject_seed`` refuse a seeded share of orders when they reach the venue, and legs of an
+all-or-none basket (``OrderSpec.basket``) fill together on one bar or not at all, checked on a copy
+of the ledger first (``baskets()`` reports them).  PLO and negotiated orders are rejected on
+instruments that have tick data.
+
 Not modelled: market impact on the book beyond the displayed size of one update, our own queue
 priority among our orders, hidden liquidity.  Fees come from the market rules unless
 ``fee_model`` is given.  ``max_leverage`` / ``allow_short`` reproduce the bar engine's
@@ -88,10 +96,22 @@ from decimal import Decimal
 
 from vietquant.adapters.base import OrderRequest
 from vietquant.backtest import orders as ord_
+from vietquant.backtest.boards import (
+    SPECIAL_TYPES,
+    BasketLeg,
+    BasketReport,
+    BoardRuntime,
+    Boards,
+    HedgeBook,
+    basket_report,
+    check_faults,
+    rejected,
+)
 from vietquant.backtest.execution import BarExecutionModel
 from vietquant.backtest.orders import (
     BarOrder,
     BarPolicy,
+    BasketLink,
     Cancel,
     ContingencyManager,
     OrderSpec,
@@ -104,6 +124,7 @@ from vietquant.core.domain import (
     Bar,
     Contingency,
     ContingencyKind,
+    Fill,
     Instrument,
     Liquidity,
     Order,
@@ -146,6 +167,8 @@ _BAR_TYPES = {
     "MOK": OrderType.MARKET,
     "MAK": OrderType.MARKET,
     "MTL": OrderType.MTL,
+    "PLO": OrderType.PLO,
+    "NEGOTIATED": OrderType.NEGOTIATED,
     "limit": OrderType.LIMIT,
     "STOP": OrderType.STOP,
     "STOP_LIMIT": OrderType.STOP_LIMIT,
@@ -155,9 +178,10 @@ _BAR_TYPES = {
     "TRAILING_STOP_LIMIT": OrderType.TRAILING_STOP_LIMIT,
 }
 _KIND_ALIAS = {"MOK": "market", "MAK": "market"}  # market orders with FOK / IOC time in force
-_LIMIT_KINDS = frozenset({"limit", "STOP_LIMIT", "LIT"})
+_LIMIT_KINDS = frozenset({"limit", "STOP_LIMIT", "LIT", "NEGOTIATED"})
 _TRIGGER_KINDS = frozenset({"STOP", "STOP_LIMIT", "MIT", "LIT"})
 _TRAIL_KINDS = frozenset({"TRAILING_STOP", "TRAILING_STOP_LIMIT"})
+_BOARD_KINDS = frozenset({"PLO", "NEGOTIATED"})  # boards modelled on bar-fed instruments only
 _STATE_OF = {
     OrderStatus.TRIGGERED: OrderState.TRIGGERED,
     OrderStatus.RELEASED: OrderState.RELEASED,
@@ -311,6 +335,10 @@ class SimulatedVenue:
         queue_unit: Decimal = Decimal(1),
         consume_liquidity: bool = False,
         stop_latency_ns: int = 0,
+        boards: Boards | None = None,
+        oms: str = "netting",
+        reject_prob: float = 0.0,
+        reject_seed: int = 0,
     ) -> None:
         for label, value in (
             ("latency_ns", latency_ns),
@@ -325,6 +353,9 @@ class SimulatedVenue:
             raise ValueError(f"trigger_source must be one of {list(_TRIGGER_SOURCES)}")
         if not queue_unit > 0:
             raise ValueError("queue_unit must be positive")
+        check_faults(reject_prob, oms)
+        if isinstance(reject_seed, bool) or not isinstance(reject_seed, int):
+            raise ValueError("reject_seed must be an integer")
         if latency is not None and (latency_ns or response_latency_ns):
             raise ValueError("give either latency or latency_ns / response_latency_ns, not both")
         from vietquant.hft.queue import make_queue  # lazy: keeps ``import vietquant`` light
@@ -352,6 +383,13 @@ class SimulatedVenue:
         self.respect_top_size = respect_top_size
         self._bar_model = bar_model or BarExecutionModel(cost=RulesCost(rules_of))
         self._default_bar_cost = bar_model is None
+        self._boards = BoardRuntime(boards, self._bar_model)
+        self._hedge = HedgeBook() if oms == "hedging" else None
+        self.oms = oms
+        self._reject_prob, self._reject_seed = float(reject_prob), reject_seed
+        self._baskets: dict[str, list[_Order]] = {}
+        self._basket_links: dict[str, BasketLink] = {}
+        self._leg_fills: dict[str, list[tuple[Decimal, Decimal, Decimal]]] = {}
         self._fee_model = fee_model
         self.max_leverage = max_leverage
         self.allow_short = allow_short
@@ -458,6 +496,8 @@ class SimulatedVenue:
         order = _Order(request, next(self._seq), now, request.quantity)
         self._orders[request.client_order_id] = order
         self._by_instrument.setdefault(order.instrument, []).append(order)
+        if order.spec is not None and order.spec.basket is not None:
+            self._join_basket(order)
         link = None if order.spec is None else order.spec.contingency
         if link is not None:
             self._linked = True
@@ -646,6 +686,7 @@ class SimulatedVenue:
 
     def _finish(self, o: _Order, state: OrderState, reason: str) -> None:
         o.state = "done"
+        o.label = state
         self._by_instrument[o.instrument].remove(o)
         self._send(o, self._order_event(o, state, reason))
         actions = self._contingency.on_terminal(
@@ -844,6 +885,8 @@ class SimulatedVenue:
         req = o.request
         rules = self._resolve(req.instrument)
         reason = self._validate(o, rules)
+        if not reason and rejected(self._reject_prob, self._reject_seed, o.seq, o.ts_submit):
+            reason = "rejected by the venue (reject_prob)"
         if reason:
             o.state = "working"  # so _finish can remove it
             self._finish(o, OrderState.REJECTED, reason)
@@ -888,6 +931,13 @@ class SimulatedVenue:
 
     def _arrive(self, o: _Order, market: _Market) -> None:
         """An order that is live and has a price to meet: trigger it, post-only check, or match."""
+        if o.request.order_type in _BOARD_KINDS:
+            self._finish(
+                o,
+                OrderState.REJECTED,
+                f"{o.request.order_type} orders are modelled on bar-fed instruments only",
+            )
+            return
         if o.spec is not None and o.spec.post_only and not o.triggered:
             if self._would_cross(o, market):
                 self._finish(o, OrderState.REJECTED, "post-only order would take liquidity")
@@ -957,7 +1007,7 @@ class SimulatedVenue:
     def _validate(self, o: _Order, rules: MarketRules) -> str | None:
         req = o.request
         kind = req.order_type
-        if kind not in ("market", "limit") and kind not in rules.order_types:
+        if kind not in ("market", "limit", "NEGOTIATED") and kind not in rules.order_types:
             if not (kind in CONDITIONAL_ORDER_TYPES and self.emulate_conditional):
                 return f"order type {kind!r} is not supported by {rules.id}"
         if kind == "limit" and req.price is None:
@@ -974,13 +1024,25 @@ class SimulatedVenue:
             return f"{kind} order needs a trail"
         if req.time_in_force == "gtd" and (spec is None or spec.expire_ts_ns is None):
             return "gtd orders need an expiry"
-        if spec is not None or kind in ("MTL", *CONDITIONAL_ORDER_TYPES):
+        if spec is not None and spec.basket is not None:
+            if kind not in ("market", "limit", "ATO", "ATC") or not spec.is_plain_leg:
+                return "basket legs must be plain market, limit, at_open or at_close orders"
+        if kind in _BOARD_KINDS or self._boards.active:
+            why = self._boards.entry_issue(
+                _BAR_TYPES.get(kind, OrderType.MARKET), req.quantity, rules
+            )
+            if why:
+                return why
+        plain_leg = spec is not None and spec.basket is not None and spec.is_plain_leg
+        if (spec is not None and not plain_leg) or kind in ("MTL", *CONDITIONAL_ORDER_TYPES):
             try:
                 domain = self._domain_order(o)
             except ValueError as exc:
                 return str(exc)
             o.bo = BarOrder(domain, wait_bars=0 if spec is None else spec.wait_bars)
             o.bo.cond = o.cond
+        if kind == "NEGOTIATED":
+            return None  # size, step and band are checked when the order first meets a bar
         reference = self._reference.get(req.instrument)
         reason = rules.check_order(req.side, req.quantity, req.price, reference)
         if reason is None and trigger is not None:
@@ -1275,47 +1337,83 @@ class SimulatedVenue:
         price: Decimal,
         fee: Decimal,
         clock: SymbolClock | None = None,
+        *,
+        reduce: bool = False,
+        acct: Accounting | None = None,
+        hedge: HedgeBook | None = None,
     ) -> str:
         """The bar engine's per-fill rules; ``clock`` (bar path) adds the venue's own: no shorting
-        where the rules forbid it and unsettled / unlisted shares cannot be sold."""
-        acct = self._accounting
+        where the rules forbid it and unsettled / unlisted shares cannot be sold.  Under hedging a
+        ``reduce`` fill closes a leg and anything else opens or adds to one.  ``acct`` / ``hedge``
+        give a trial ledger (a basket's dry run); the default is the live one."""
+        acct = self._accounting if acct is None else acct
+        hedge = self._hedge if hedge is None else hedge
         assert acct is not None
-        before = acct.quantity(instrument)
-        after = before + qty * side.sign
         rules = None if clock is None else clock.rules
-        if after < 0 and rules is not None and not rules.allow_short:
+        sell = side is Side.SELL
+        if hedge is None:
+            before = acct.quantity(instrument)
+            after = before + qty * side.sign
+            grows, opens_short, held_long, sells_long = (
+                abs(after) > abs(before),
+                after < 0,
+                before,
+                sell,
+            )
+        else:
+            grows, opens_short = not reduce, sell and not reduce
+            held_long, sells_long = hedge.legs(instrument)[0], sell and reduce
+        if opens_short and rules is not None and not rules.allow_short:
             return f"short selling not allowed on {rules.id}"
-        if after < 0 and not self.allow_short:
+        if opens_short and not self.allow_short:
             return "short selling disabled"
-        if side is Side.SELL and before > 0 and clock is not None and clock.has_locks:
-            sold = min(qty, before)
-            sellable = clock.sellable(before)
+        if sells_long and held_long > 0 and clock is not None and clock.has_locks:
+            sold = min(qty, held_long)
+            sellable = clock.sellable(held_long)
             if sold > sellable:
                 return clock.lock_reason(sold, sellable)
-        if abs(after) <= abs(before) or self.max_leverage is None:
+        if not grows or self.max_leverage is None:
             return ""
         equity, _ = acct.trial_fill(instrument, side, qty, price, fee)
-        required = self._requirement_after(instrument, side, qty, price)
+        required = self._requirement_after(instrument, side, qty, price, acct, hedge)
         if equity <= 0 or required > self.max_leverage * equity:
             return "leverage limit exceeded"
         return ""
 
     def _requirement_after(
-        self, instrument: str, side: Side, qty: Decimal, price: Decimal
+        self,
+        instrument: str,
+        side: Side,
+        qty: Decimal,
+        price: Decimal,
+        acct: Accounting,
+        hedge: HedgeBook | None,
     ) -> Decimal:
         """Collateral after the fill: full notional, or ``margin`` x notional for margined rules
-        (equal to the gross exposure when no instrument is margined)."""
-        acct = self._accounting
-        assert acct is not None
+        (equal to the gross exposure when no instrument is margined).  Under hedging the notional
+        is the gross of both legs."""
         total = _ZERO
-        for position in acct.positions():
-            if position.instrument == instrument:
-                continue
-            margin = self._resolve(position.instrument).margin
-            value = abs(position.market_value)
-            total += value if margin is None else margin * value
+        if hedge is None:
+            for position in acct.positions():
+                if position.instrument == instrument:
+                    continue
+                margin = self._resolve(position.instrument).margin
+                value = abs(position.market_value)
+                total += value if margin is None else margin * value
+        else:
+            for symbol in hedge.symbols():
+                mark = acct.mark_of(symbol)
+                if symbol == instrument or mark is None:
+                    continue
+                rules = self._resolve(symbol)
+                value = hedge.gross(symbol) * mark * rules.multiplier
+                total += value if rules.margin is None else rules.margin * value
         rules = self._resolve(instrument)
-        notional = abs(acct.quantity(instrument) + qty * side.sign) * price * rules.multiplier
+        if hedge is None:
+            held = abs(acct.quantity(instrument) + qty * side.sign)
+        else:
+            held = hedge.gross(instrument) + qty
+        notional = held * price * rules.multiplier
         return total + (notional if rules.margin is None else rules.margin * notional)
 
     def _fill(
@@ -1334,8 +1432,11 @@ class SimulatedVenue:
         ``book`` the taken size leaves the displayed liquidity (``took`` = the price taken)."""
         req = o.request
         if o.spec is not None and o.spec.reduce_only:
-            held = self._accounting.quantity(req.instrument) if self._accounting else _ZERO
-            reducible = held if req.side is Side.SELL else -held
+            if self._hedge is not None:
+                reducible = self._hedge.reducible(req.instrument, req.side)
+            else:
+                held = self._accounting.quantity(req.instrument) if self._accounting else _ZERO
+                reducible = held if req.side is Side.SELL else -held
             if reducible <= 0:
                 self._finish(
                     o, OrderState.CANCELED, "reduce-only order cancelled: no position to reduce"
@@ -1348,13 +1449,15 @@ class SimulatedVenue:
                 return _ZERO
         if fee is None:
             fee = self._fee(req.instrument, req.side, qty, price)
-        reason = self._violation(req.instrument, req.side, qty, price, fee, clock)
+        reduce = o.spec is not None and o.spec.reduce_only
+        reason = self._violation(req.instrument, req.side, qty, price, fee, clock, reduce=reduce)
         if reason:
             self._finish(o, OrderState.REJECTED, reason)
             return _ZERO
         now = self._now()
         o.remaining -= qty
         self.fills += 1
+        self._book_legs(o, qty, price, fee)
         if book is not None:
             self._consume(o, book, price if took is None else took, qty)
         self._send(
@@ -1571,12 +1674,19 @@ class SimulatedVenue:
             ]
         ranked = self._ranked(eligible, by_instrument)
         used: dict[str, Decimal] = {}
+        groups: set[str] = set()
         for o in ranked:
             if o.state != "working" or o.held:
                 continue  # canceled by a callback earlier in this timestamp
-            bar = by_instrument.get(o.instrument)
-            if bar is not None:
-                self._bar_attempt(o, bar, used)
+            link = None if o.spec is None else o.spec.basket
+            if link is not None and link.all_or_none:
+                if link.group_id not in groups:  # the group runs once, at its first leg
+                    groups.add(link.group_id)
+                    self._run_basket(link, by_instrument, used, ts)
+            else:
+                bar = by_instrument.get(o.instrument)
+                if bar is not None:
+                    self._bar_attempt(o, bar, used)
             if o.state == "working" and o.request.time_in_force not in ("gtc", "gtd"):
                 if o.request.time_in_force == "day":
                     self._finish(o, OrderState.EXPIRED, "day order expired")
@@ -1593,8 +1703,7 @@ class SimulatedVenue:
         assert acct is not None
 
         def base(o: _Order) -> tuple:
-            held = acct.quantity(o.instrument)
-            return (abs(held + o.request.side.sign * o.remaining) > abs(held), o.seq)
+            return (self._adds_risk(o), o.seq)
 
         if not self._linked:
             return sorted(eligible, key=base)
@@ -1645,7 +1754,8 @@ class SimulatedVenue:
         )
 
     def _venue_allows(self, o: _Order, kind: OrderType, clock: SymbolClock) -> bool:
-        """The bar engine's venue gate: fill window, one-time order check, locked limits."""
+        """The bar engine's venue gate: fill window, one-time order check, locked limits (a
+        negotiated order needs no board liquidity, so a locked bar does not stop it)."""
         rules = clock.rules
         assert rules is not None
         req = o.request
@@ -1653,12 +1763,18 @@ class SimulatedVenue:
             return False
         if not o.checked:
             o.checked = True
-            reason = rules.check_order(
-                req.side, req.quantity, req.price, clock.reference, wide=clock.wide
-            )
+            if req.order_type == "NEGOTIATED":
+                assert req.price is not None
+                reason = self._boards.negotiated_issue(req.quantity, req.price, rules, clock)
+            else:
+                reason = rules.check_order(
+                    req.side, req.quantity, req.price, clock.reference, wide=clock.wide
+                )
             if reason:
                 self._finish(o, OrderState.REJECTED, reason)
                 return False
+        if req.order_type == "NEGOTIATED":
+            return True
         return not (clock.locked_up if req.side is Side.BUY else clock.locked_down)
 
     def _bar_attempt(self, o: _Order, event: BarEvent, used: dict[str, Decimal]) -> None:
@@ -1671,10 +1787,8 @@ class SimulatedVenue:
         if o.bo is not None:
             self._planned_attempt(o, o.bo, bar, event, clock, used)
             return
-        limit = req.price if req.order_type == "limit" else None
+        limit = req.price if req.order_type in ("limit", "NEGOTIATED") else None
         kind = _BAR_TYPES.get(req.order_type, OrderType.MARKET)
-        if limit is not None:
-            kind = OrderType.LIMIT
         if not self._venue_allows(o, kind, clock):
             return
         instrument = self._instrument(req.instrument, rules, bar.open)
@@ -1688,11 +1802,53 @@ class SimulatedVenue:
             TimeInForce(req.time_in_force),
             o.ts_submit,
         )
-        spent = used.get(req.instrument, _ZERO)
-        fill = self._bar_model.execute(order, o.remaining, bar, instrument, spent)
+        key = self._boards.volume_key(order, rules)
+        spent = used.get(key, _ZERO)
+        fill = self._bar_execute(order, o.remaining, bar, instrument, spent, clock)
         if fill is None:
             return
-        self._bar_book(o, fill.quantity, fill.price, fill.liquidity, fill.fee, clock, used, spent)
+        self._bar_book(
+            o, fill.quantity, fill.price, fill.liquidity, fill.fee, clock, used, spent, key
+        )
+
+    def _bar_execute(
+        self,
+        order: Order,
+        quantity: Decimal,
+        bar: Bar,
+        instrument: Instrument,
+        spent: Decimal,
+        clock: SymbolClock,
+        *,
+        reference: Decimal | None = None,
+        fixed: tuple[Decimal, Liquidity] | None = None,
+    ) -> Fill | None:
+        """Quote a plain order on the main board, or on its own board (PLO, negotiated, odd lot)."""
+        boards = self._boards
+        if order.type in SPECIAL_TYPES or (
+            boards.active
+            and reference is None
+            and fixed is None
+            and boards.is_odd(order, clock.rules)
+        ):
+            return boards.fill(order, quantity, bar, instrument, clock, spent)
+        return self._bar_model.execute(
+            order, quantity, bar, instrument, spent, reference=reference, fixed=fixed
+        )
+
+    def _bar_fee(
+        self,
+        req: OrderRequest,
+        quantity: Decimal,
+        price: Decimal,
+        model_fee: Decimal,
+        rules: MarketRules,
+    ) -> Decimal:
+        if self._fee_model is not None:
+            return self._fee_model(req.instrument, req.side, quantity, price)
+        if self._default_bar_cost:  # price the fill with the rules in force on the bar date
+            return rules.fees.fee(req.side, quantity, price, rules.multiplier)
+        return model_fee
 
     def _bar_book(
         self,
@@ -1704,23 +1860,21 @@ class SimulatedVenue:
         clock: SymbolClock,
         used: dict[str, Decimal],
         spent: Decimal,
+        key: str,
     ) -> bool:
         req = o.request
         rules = clock.rules
         assert rules is not None
-        liquidity = "auction" if req.order_type in _AUCTION_TYPES else _LIQUIDITY[liquidity_kind]
-        fee = model_fee
-        if self._fee_model is not None:
-            fee = self._fee_model(req.instrument, req.side, quantity, price)
-        elif self._default_bar_cost:  # price the fill with the rules in force on the bar date
-            fee = rules.fees.fee(req.side, quantity, price, rules.multiplier)
+        auction = req.order_type in _AUCTION_TYPES or req.order_type == "PLO"
+        liquidity = "auction" if auction else _LIQUIDITY[liquidity_kind]
+        fee = self._bar_fee(req, quantity, price, model_fee, rules)
         before = self._accounting.quantity(req.instrument) if self._accounting else _ZERO
         if not self._fill(o, quantity, price, liquidity, fee, clock):
             return False
         if req.side is Side.BUY:
             covered = min(quantity, -before) if before < 0 else _ZERO
             clock.record_buy(quantity - covered)
-        used[req.instrument] = spent + quantity
+        used[key] = spent + quantity
         return True
 
     def _planned_attempt(
@@ -1743,7 +1897,13 @@ class SimulatedVenue:
             o.checked = True
             spec = o.spec
             limit = o.shown_price if req.order_type in _LIMIT_KINDS else None
-            reason = rules.check_order(req.side, o.total, limit, clock.reference, wide=clock.wide)
+            if req.order_type == "NEGOTIATED":
+                assert limit is not None
+                reason = self._boards.negotiated_issue(o.total, limit, rules, clock)
+            else:
+                reason = rules.check_order(
+                    req.side, o.total, limit, clock.reference, wide=clock.wide
+                )
             if reason is None and spec is not None and spec.trigger_price is not None:
                 why = rules.check_order(
                     req.side, o.total, spec.trigger_price, clock.reference, wide=clock.wide
@@ -1752,11 +1912,16 @@ class SimulatedVenue:
             if reason:
                 self._finish(o, OrderState.REJECTED, reason)
                 return
-        locked = clock.locked_up if req.side is Side.BUY else clock.locked_down
+        locked = req.order_type != "NEGOTIATED" and (
+            clock.locked_up if req.side is Side.BUY else clock.locked_down
+        )
         instrument = self._instrument(req.instrument, rules, bar.open)
         acct = self._accounting
         assert acct is not None
         position = acct.quantity(req.instrument)
+        if self._hedge is not None:  # a reduce-only order sees the leg it would close
+            reducible = self._hedge.reducible(req.instrument, req.side)
+            position = reducible if req.side is Side.SELL else -reducible
         sellable = None
         if req.side is Side.SELL and position > 0 and clock.has_locks:
             sellable = clock.sellable(position)
@@ -1795,23 +1960,205 @@ class SimulatedVenue:
                 if why:
                     self._finish(o, OrderState.REJECTED, f"released order: {why}")
                     return
-        spent = used.get(req.instrument, _ZERO)
-        fill = self._bar_model.execute(
+        key = self._boards.volume_key(bo.order, rules)
+        spent = used.get(key, _ZERO)
+        fill = self._bar_execute(
             plan.order,
             plan.quantity,
             bar,
             instrument,
             spent,
+            clock,
             reference=plan.reference,
             fixed=plan.fixed,
         )
         if fill is None:
             return
         if self._bar_book(
-            o, fill.quantity, fill.price, fill.liquidity, fill.fee, clock, used, spent
+            o, fill.quantity, fill.price, fill.liquidity, fill.fee, clock, used, spent, key
         ):
             ord_.after_fill(bo, fill.price, o.remaining)
             o.eff_kind = _kind_name(bo.effective)
+
+    # -- hedging, baskets and reports -----------------------------------------------------
+
+    def _adds_risk(self, o: _Order) -> bool:
+        """Whether filling the order in full would enlarge the position (under hedging: whether
+        it is not a reduce-only order)."""
+        if self._hedge is not None:
+            return not (o.spec is not None and o.spec.reduce_only)
+        assert self._accounting is not None
+        held = self._accounting.quantity(o.instrument)
+        return abs(held + o.request.side.sign * o.remaining) > abs(held)
+
+    def legs(self, instrument: str) -> tuple[Decimal, Decimal]:
+        """``(long, short)`` of ``instrument``: the hedge book's legs under ``oms="hedging"``,
+        else the net position split by sign."""
+        if self._hedge is not None:
+            return self._hedge.legs(instrument)
+        held = self._accounting.quantity(instrument) if self._accounting else _ZERO
+        return max(held, _ZERO), max(-held, _ZERO)
+
+    def _book_legs(self, o: _Order, qty: Decimal, price: Decimal, fee: Decimal) -> None:
+        """Record a fill in the hedge book and in its basket's leg tally."""
+        req = o.request
+        if self._hedge is not None:
+            self._hedge.apply(
+                req.instrument,
+                req.side,
+                qty,
+                price,
+                self._resolve(req.instrument).multiplier,
+                reduce_only=o.spec is not None and o.spec.reduce_only,
+            )
+        if o.spec is not None and o.spec.basket is not None:
+            self._leg_fills.setdefault(req.client_order_id, []).append(
+                (qty * req.side.sign, price, fee)
+            )
+
+    def _join_basket(self, o: _Order) -> None:
+        assert o.spec is not None and o.spec.basket is not None
+        link = o.spec.basket
+        members = self._baskets.setdefault(link.group_id, [])
+        if len(members) >= link.size:
+            raise ValueError(f"basket {link.group_id} already has its {link.size} legs")
+        members.append(o)
+        self._basket_links[link.group_id] = link
+
+    def _kill_basket(self, legs: list[_Order], reason: str) -> None:
+        for o in legs:
+            if o.state != "done":
+                self._finish(o, OrderState.CANCELED, reason)
+
+    def _run_basket(
+        self,
+        link: BasketLink,
+        by_instrument: dict[str, BarEvent],
+        used: dict[str, Decimal],
+        ts: int,
+    ) -> None:
+        """All-or-none basket on one bar, as in the bar engine: the legs are quoted against a
+        trial ledger (earlier legs applied, shared volume tallies) and only if each can fill in
+        full are the real fills made.  A leg the venue rejects ends the whole basket."""
+        group = link.group_id
+        members = self._baskets[group]
+        live = [m for m in members if m.state != "done"]
+        dead = next((m for m in members if m.state == "done" and m.remaining == m.total), None)
+        if dead is not None:
+            self._kill_basket(
+                live, f"basket {group}: leg {dead.request.client_order_id} {dead.label.value}"
+            )
+            return
+        if len(members) < link.size or any(
+            m.state != "working"
+            or m.held
+            or m.ready + m.entry_ns >= ts
+            or m.instrument not in by_instrument
+            for m in live
+        ):
+            return
+        assert self._accounting is not None
+        live.sort(key=lambda m: (self._adds_risk(m), m.seq))
+        trial = self._accounting.copy()
+        hedge = None if self._hedge is None else self._hedge.copy()
+        tally = dict(used)
+        for o in live:
+            req = o.request
+            event = by_instrument[o.instrument]
+            clock = self._clock_for(event)
+            rules = clock.rules
+            assert rules is not None
+            ended = f"basket {group}: leg {req.client_order_id} rejected"
+            kind = _BAR_TYPES.get(req.order_type, OrderType.MARKET)
+            if not self._venue_allows(o, kind, clock):
+                if o.state == "done":
+                    self._kill_basket(live, ended)
+                return
+            bar = self._bar_of(event)
+            limit = req.price if req.order_type in ("limit", "NEGOTIATED") else None
+            instrument = self._instrument(req.instrument, rules, bar.open)
+            order = Order(
+                o.seq,
+                split_instrument(req.instrument)[1],
+                req.side,
+                o.remaining,
+                kind,
+                limit,
+                TimeInForce(req.time_in_force),
+                o.ts_submit,
+            )
+            key = self._boards.volume_key(order, rules)
+            spent = tally.get(key, _ZERO)
+            fill = self._bar_execute(order, o.remaining, bar, instrument, spent, clock)
+            if fill is None or fill.quantity < o.remaining:
+                return
+            fee = self._bar_fee(req, fill.quantity, fill.price, fill.fee, rules)
+            why = self._violation(
+                req.instrument,
+                req.side,
+                fill.quantity,
+                fill.price,
+                fee,
+                clock,
+                acct=trial,
+                hedge=hedge,
+            )
+            if why:
+                self._finish(o, OrderState.REJECTED, why)
+                self._kill_basket(live, ended)
+                return
+            now = self._now()
+            trial.apply_fill(
+                FillEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    client_order_id=req.client_order_id,
+                    instrument=req.instrument,
+                    side=req.side,
+                    price=fill.price,
+                    quantity=fill.quantity,
+                    fee=fee,
+                )
+            )
+            if hedge is not None:
+                hedge.apply(
+                    req.instrument,
+                    req.side,
+                    fill.quantity,
+                    fill.price,
+                    rules.multiplier,
+                    reduce_only=False,
+                )
+            tally[key] = spent + fill.quantity
+        for o in live:
+            self._bar_attempt(o, by_instrument[o.instrument], used)
+
+    def baskets(self) -> tuple[BasketReport, ...]:
+        """One report per basket (combined mark-to-market P&L of its fills, net of fees)."""
+        status = {
+            OrderState.FILLED: "filled",
+            OrderState.REJECTED: "rejected",
+            OrderState.CANCELED: "cancelled",
+            OrderState.EXPIRED: "expired",
+        }
+        out = []
+        for group, members in self._baskets.items():
+            legs = []
+            for o in members:
+                instrument = o.instrument
+                mark = self._accounting.mark_of(instrument) if self._accounting else None
+                legs.append(
+                    BasketLeg(
+                        o.seq,
+                        split_instrument(instrument)[1],
+                        status.get(o.label, "open"),
+                        tuple(self._leg_fills.get(o.request.client_order_id, ())),
+                        self._resolve(instrument).multiplier,
+                        mark,
+                    )
+                )
+            out.append(basket_report(group, self._basket_links[group].all_or_none, legs))
+        return tuple(out)
 
 
 def _kind_name(order: Order) -> str:

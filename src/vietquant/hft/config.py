@@ -20,6 +20,8 @@ Top-level keys (all optional unless noted)::
       "exchange": "no_partial" | "partial" | "partial_capped",
       "fees":     {"maker_bps": "-1", "taker_bps": "3", "sell_tax_bps": "0", "per_lot": "0"}
                 | "market",
+      "impact":   {"recovery_ns": 1000000000, "consume": true,
+                   "shift_ticks_per_lot": 0.5, "decay_ns": 5000000000},   (default: off)
       "initial_cash": "0",
       "record_interval_ns": 1000000000,
       "strategy": {"name": "market_maker", "half_spread_ticks": 2} | {"callable": "mod:fn"}
@@ -46,7 +48,7 @@ from vietquant.hft.strategies import make_strategy
 
 _TOP = {
     "data", "asset", "latency", "queue", "exchange", "fees", "initial_cash",
-    "record_interval_ns", "strategy",
+    "record_interval_ns", "strategy", "impact",
 }  # fmt: skip
 
 
@@ -163,6 +165,7 @@ def run_config(cfg: dict[str, Any]) -> HftResult:
         fees=build_fees(cfg.get("fees"), rules),
         initial_cash=Decimal(str(cfg.get("initial_cash", 0))),
         record_interval_ns=cfg.get("record_interval_ns", 1_000_000_000),
+        impact=cfg.get("impact"),
     )
     make_strategy(cfg.get("strategy", {"name": "market_maker"}))(bt)
     return bt.finish()  # type: ignore[return-value]

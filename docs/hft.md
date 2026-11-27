@@ -218,6 +218,48 @@ Depth changes alone never fill an order, as in hftbacktest.
 `FeeModel(maker_bps, taker_bps, sell_tax_bps, per_lot, min_fee)`: negative bps is a rebate;
 `FeeModel.from_rules(rules)` takes commission and sell tax from a `MarketRules` profile.
 
+## Market-impact overlay
+
+A replayed feed ignores your orders: without the overlay the same displayed liquidity fills every
+crossing order you send. `HftBacktest(..., impact=ImpactModel(...))` (config key `"impact"`, dict or
+`null`) is opt-in; with `impact=None` (default) results are identical to before.
+
+```python
+from vietquant.hft import ImpactModel
+bt = HftBacktest(events, asset, exchange=PartialFill(),
+                 impact=ImpactModel(recovery_ns=1_000_000_000,
+                                    shift_ticks_per_lot=0.5, decay_ns=5_000_000_000))
+```
+
+* **Depletion** (`consume=True`, default). Every lot a *taker* fill of yours (market, marketable
+  limit, IOC/FOK) takes from a level is removed from that level of the exchange book, so the next
+  order sweeps a thinner book (`NoPartialFill` removes at most the displayed size of the touched
+  level). `recovery_ns` returns the lots that many ns after the fill; `None` returns them only when
+  the feed updates that level. A `DEPTH`/`SNAPSHOT` for the level (or a `CLEAR` of its side) replaces
+  the book with the feed's value and cancels the pending return; a return that would cross the
+  book (the feed moved the other side through the level meanwhile) is dropped. Passive fills are
+  not depleted: the feed's own size changes already contain the trades that filled them.
+* **Queue positions.** Your resting orders at a depleted or restored level see the change as an
+  ordinary depth change in their queue model (a decrease clamps or moves `front` as a feed cancel
+  would; a return behind the queue never moves it).
+* **Visible depletion** (`visible=True`, default `False`). The strategy's `depth` shows each
+  depletion and each return one feed latency after it happens on the exchange (the `local_ts -
+  exch_ts` of the latest exchange-feed event). A local feed update of a level stamped with exchange
+  time `tx` drops the adjustments made before `tx` (the exchange book voided them then) and keeps
+  later ones on top of the feed value. Needs `consume=True`.
+* **Transient price impact** (Obizhaeva-Wang, exponential kernel). With `S` the signed price
+  displacement in ticks, a taker fill of `n` lots at book price `p` and time `t` executes at
+  `p + floor(S(t-) + side * g * n / 2 + 0.5)` ticks (`g = shift_ticks_per_lot`), never beyond its
+  limit price and never below 1 tick; afterwards `S += side * g * n`, and
+  `S(t) = S(t0) * exp(-(t - t0) / decay_ns)`. A buy after a sell therefore pays less. Fees use the
+  shifted price.
+* `consume=False` with `shift_ticks_per_lot > 0` gives price impact alone. Each key is validated
+  (`impact.recovery_ns`, `impact.consume`, `impact.shift_ticks_per_lot`, `impact.decay_ns`).
+* Scope: the exchange book only (the strategy's `depth` still shows the feed, you know your own
+  fills); market-by-price feeds and non-L3 queue models (market-by-order tapes and `L3FifoQueue`
+  raise `ValueError`). The equity mid is marked on the depleted book. Calibrate `g` and the decay
+  time against your own fills; they are model parameters, not market facts.
+
 ## Statistics
 
 `HftResult.stats` (also `result.to_dict()`): `pnl`, `final_equity`, `fees`, `sharpe`, `sortino`,
@@ -308,6 +350,11 @@ those calls. Build it with `maturin develop --release -m rust/vietquant-core/Car
   (including negative entry latency). Market-by-order tapes, `L3FifoQueue`, custom queue or
   probability functions, `IntpOrderLatency`/`FeedLatency`/`CubicLatency` and custom exchange models
   run in Python.
+* The market-impact overlay (above) runs natively too (`ImpactModel` is passed to the core); the
+  decay uses `vietquant.hft.impact.exp_neg`, built from IEEE `+ - * /` only, so the Rust and Python
+  prices are bit-identical. `tests/test_hft_impact.py` repeats the native comparison for every
+  overlay setting. Cores built before this feature do not accept it: with `native=None` the Python
+  engine runs, with `native=True` you get the `ValueError`.
 * Results are identical, not just close: `tests/test_hft_native.py` replays the same tapes and a
   seeded random order flow (limit, market, IOC, FOK, post-only, cancel, modify, rejected-on-entry,
   disordered tapes) through both engines for every queue family and exchange model and compares
@@ -376,8 +423,10 @@ Where the two intentionally differ (the cross-check works around each):
 
 ## Limits / not modelled
 
-* No market impact: your orders never change the replayed book, and the same displayed liquidity can
-  fill repeated crossing orders (consumed size is not removed).
+* No market impact by default: your orders never change the replayed book, and the same displayed
+  liquidity can fill repeated crossing orders. Switch on `impact=ImpactModel(...)` (above) for
+  depletion and transient price impact; it is a stylised model (own taker flow only, one
+  displacement for all levels, no permanent impact, no effect on other participants).
 * Queue models are statistical approximations; calibrate against your own fills (hftbacktest's
   "backtest vs live discrepancy" checklist: latency first, then queue model, then size).
 * `L3FifoQueue` assumes the feed's executions are the counterfactual's; after our fill the feed's

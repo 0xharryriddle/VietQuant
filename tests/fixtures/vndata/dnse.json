@@ -1,0 +1,251 @@
+{
+  "instruments_sto_st": {
+    "data": [
+      {
+        "symbol": "ACB",
+        "marketId": "STO",
+        "securityGroupId": "ST",
+        "symbolType": "",
+        "listedDate": "2020-12-09",
+        "shortName": "Ngân hàng Á Châu",
+        "name": "Ngân hàng TMCP Á Châu",
+        "indexName": ["VN100", "VN30"]
+      },
+      {
+        "symbol": "SSI",
+        "marketId": "STO",
+        "securityGroupId": "ST",
+        "symbolType": "",
+        "listedDate": "2007-10-29",
+        "shortName": "Chứng khoán SSI",
+        "name": "CTCP Chứng khoán SSI",
+        "indexName": ["VN100", "VN30"]
+      },
+      {
+        "symbol": "DSE",
+        "marketId": "STO",
+        "securityGroupId": "ST",
+        "symbolType": "",
+        "listedDate": "2024-07-01",
+        "shortName": "Chứng khoán DNSE",
+        "name": "CTCP Chứng khoán DNSE",
+        "indexName": ["VN100"]
+      }
+    ],
+    "total": 3,
+    "page": 1,
+    "pageSize": 100
+  },
+  "instruments_vn30": {
+    "data": [
+      {
+        "symbol": "ACB",
+        "marketId": "STO",
+        "securityGroupId": "ST",
+        "symbolType": "",
+        "listedDate": "2020-12-09",
+        "shortName": "Ngân hàng Á Châu",
+        "name": "Ngân hàng TMCP Á Châu",
+        "indexName": ["VN100", "VN30"]
+      },
+      {
+        "symbol": "SSI",
+        "marketId": "STO",
+        "securityGroupId": "ST",
+        "symbolType": "",
+        "listedDate": "2007-10-29",
+        "shortName": "Chứng khoán SSI",
+        "name": "CTCP Chứng khoán SSI",
+        "indexName": ["VN100", "VN30"]
+      }
+    ],
+    "total": 2,
+    "page": 1,
+    "pageSize": 100
+  },
+  "secdef_HPG": [
+    {
+      "marketId": "STO",
+      "boardId": "G1",
+      "isin": "VN000000HPG4",
+      "symbol": "HPG",
+      "productGrpId": "STO",
+      "securityGroupId": "ST",
+      "basicPrice": 26.9,
+      "ceilingPrice": 28.75,
+      "floorPrice": 25.05,
+      "securityStatus": "NO_HALT",
+      "symbolAdminStatusCode": "NRM",
+      "symbolTradingMethodStatusCode": "NRM",
+      "symbolTradingSanctionStatusCode": "NRM",
+      "finalTradeDate": null,
+      "listingDate": "2007-11-15T00:00:00Z",
+      "time": "2026-08-04 08:00:24.008"
+    }
+  ],
+  "secdef_XYZ": [
+    {
+      "marketId": "STX",
+      "boardId": "G1",
+      "isin": "VN000000XYZ1",
+      "symbol": "XYZ",
+      "productGrpId": "STX",
+      "securityGroupId": "ST",
+      "basicPrice": 5.0,
+      "ceilingPrice": 5.5,
+      "floorPrice": 4.5,
+      "securityStatus": "NO_HALT",
+      "symbolAdminStatusCode": "WID",
+      "symbolTradingMethodStatusCode": "NRM",
+      "symbolTradingSanctionStatusCode": "SUS",
+      "finalTradeDate": null,
+      "listingDate": "2010-01-04T00:00:00Z",
+      "time": "2026-08-04 08:00:24.100"
+    }
+  ],
+  "foreign_trading_ACB_20260803": {
+    "foreigners": [
+      {
+        "marketId": "STO",
+        "boardId": "G1",
+        "symbol": "ACB",
+        "tradingSessionId": "40",
+        "sellVolume": 200,
+        "sellTradedAmount": 19800000,
+        "buyVolume": 500,
+        "buyTradedAmount": 49350000,
+        "totalSellVolume": 200,
+        "totalSellTradedAmount": 19800000,
+        "totalBuyVolume": 500,
+        "totalBuyTradedAmount": 49350000,
+        "foreignerOrderLimitQuantity": 62397864,
+        "foreignerBuyPossibleQuantity": 265119351,
+        "time": "2026-08-03 11:30:00.091"
+      },
+      {
+        "marketId": "STO",
+        "boardId": "G1",
+        "symbol": "ACB",
+        "tradingSessionId": "40",
+        "sellVolume": 100,
+        "sellTradedAmount": 9900000,
+        "buyVolume": 300,
+        "buyTradedAmount": 29610000,
+        "totalSellVolume": 100,
+        "totalSellTradedAmount": 9900000,
+        "totalBuyVolume": 300,
+        "totalBuyTradedAmount": 29610000,
+        "foreignerOrderLimitQuantity": 62397864,
+        "foreignerBuyPossibleQuantity": 265119551,
+        "time": "2026-08-03 11:28:00.092"
+      }
+    ],
+    "nextPageToken": null
+  },
+  "trades_ACB_G1_20260804_page1": {
+    "trades": [
+      {
+        "marketId": "STO",
+        "boardId": "G1",
+        "isin": "VN000000ACB1",
+        "symbol": "ACB",
+        "matchPrice": 24.5,
+        "matchQtty": 100,
+        "side": "BUY",
+        "avgPrice": 24.5,
+        "totalVolumeTraded": 100,
+        "grossTradeAmount": 2.45,
+        "highestPrice": 24.5,
+        "lowestPrice": 24.5,
+        "openPrice": 24.5,
+        "time": "2026-08-04 09:00:01.000"
+      },
+      {
+        "marketId": "STO",
+        "boardId": "G1",
+        "isin": "VN000000ACB1",
+        "symbol": "ACB",
+        "matchPrice": 24.55,
+        "matchQtty": 300,
+        "side": "SELL",
+        "avgPrice": 24.54,
+        "totalVolumeTraded": 400,
+        "grossTradeAmount": 9.81,
+        "highestPrice": 24.55,
+        "lowestPrice": 24.5,
+        "openPrice": 24.5,
+        "time": "2026-08-04 09:00:02.000"
+      }
+    ],
+    "nextPageToken": "page-2-token"
+  },
+  "trades_ACB_G1_20260804_page2": {
+    "trades": [
+      {
+        "marketId": "STO",
+        "boardId": "G1",
+        "isin": "VN000000ACB1",
+        "symbol": "ACB",
+        "matchPrice": 24.5,
+        "matchQtty": 200,
+        "side": "SELL",
+        "avgPrice": 24.52,
+        "totalVolumeTraded": 600,
+        "grossTradeAmount": 14.71,
+        "highestPrice": 24.55,
+        "lowestPrice": 24.5,
+        "openPrice": 24.5,
+        "time": "2026-08-04 09:00:03.000"
+      },
+      {
+        "marketId": "STO",
+        "boardId": "G1",
+        "isin": "VN000000ACB1",
+        "symbol": "ACB",
+        "matchPrice": 24.5,
+        "matchQtty": 50,
+        "side": "UNSPECIFIED",
+        "avgPrice": 24.52,
+        "totalVolumeTraded": 650,
+        "grossTradeAmount": 15.94,
+        "highestPrice": 24.55,
+        "lowestPrice": 24.5,
+        "openPrice": 24.5,
+        "time": "2026-08-04 09:00:04.000"
+      }
+    ],
+    "nextPageToken": ""
+  },
+  "trades_ACB_T1_20260804": {
+    "trades": [
+      {
+        "marketId": "STO",
+        "boardId": "T1",
+        "isin": "VN000000ACB1",
+        "symbol": "ACB",
+        "matchPrice": 24.6,
+        "matchQtty": 50000,
+        "side": "UNSPECIFIED",
+        "avgPrice": 24.6,
+        "totalVolumeTraded": 50000,
+        "grossTradeAmount": 1230.0,
+        "highestPrice": 24.6,
+        "lowestPrice": 24.6,
+        "openPrice": 24.6,
+        "time": "2026-08-04 10:15:00.000"
+      }
+    ],
+    "nextPageToken": null
+  },
+  "trades_empty": {"trades": [], "nextPageToken": null},
+  "working_dates": {
+    "workingDates": [
+      "2026-08-03",
+      "2026-08-04",
+      "2026-08-05",
+      "2026-08-06",
+      "2026-08-07",
+      "2026-08-10"
+    ]
+  }
+}

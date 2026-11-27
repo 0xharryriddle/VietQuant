@@ -449,6 +449,66 @@ The default population produces fat tails, near-zero return autocorrelation and 
 
 Evaluation tools: `play` (policies against each other, paired by seed), `empirical_game`, `nash_conv`, `fictitious_play_matrix`, `nash_2x2` (exact exploitability for matrix games), `best_response_gain`, `elo_ratings`, `rate_policies`, `market_quality` (spread, depth, volatility, trade count, and pricing error against the hidden fundamental) and `welfare_split` (profit and loss by participant kind). The result's tables are `training`, `evaluation` (learned policies against the seat's baselines with the paired error), `market_quality` and `welfare`, plus `exploitability` and `payoff`, `league_ratings` or `critic` by method. The dashboard payload is `MARLResult.payload()` (kind `marl`). A learner is only judged against the seat's baselines.
 
+## Analytic baselines and exchange latency
+
+`vietquant.rl.analytic` holds closed-form agents in the style of `mbt_gym`. They need no training and give a reference that a learned policy must beat. Everything is plain floats and deterministic.
+
+```python
+from vietquant.rl.analytic import (
+    AvellanedaStoikov, CarteaJaimungalExecution, ac_continuous, as_maker_policy,
+)
+
+# Avellaneda–Stoikov (2008): r = s - q γ σ² τ,  spread = γ σ² τ + (2/γ) ln(1 + γ/k)
+quoter = AvellanedaStoikov(gamma=0.1, sigma=2.0, k=1.5, horizon=60.0)
+quotes = quoter.quotes(mid=100.0, inventory=3, t=10.0)
+print(quotes.reservation, quotes.bid, quotes.ask)
+
+# Cartea–Jaimungal liquidation: running penalty phi, terminal penalty alpha, impact k
+ex = CarteaJaimungalExecution(initial=1000.0, horizon=60.0, k=0.05, phi=0.0005, alpha=5.0)
+print(ex.schedule(6))                    # inventory at 7 equally spaced times
+print(ex.speed(t=10.0, inventory=700.0)) # feedback trading speed
+
+# Almgren–Chriss in continuous time (the discrete ac_trajectory, ac_cost_variance and
+# ac_frontier of rl.liquidation are re-exported from the same module)
+ac = ac_continuous(1000.0, 60.0, sigma=0.3, eta=0.05, risk_aversion=0.4)
+print(ac["kappa"], ac["expected_cost"], ac["variance"], ac["holdings"](30.0))
+
+# Avellaneda–Stoikov as a discrete policy for the multi-agent market maker
+import vietquant.rl as rl
+env = rl.make("vietquant/MultiAgentMarket-v0", {"role": "market_maker", "horizon_s": 10, "warmup_s": 5})
+policy = as_maker_policy(env, gamma=0.1, k=1.5, sigma_ticks=2.0)
+obs, _ = env.reset(seed=1)
+print(env.action_names[policy(obs)])
+```
+
+The Cartea–Jaimungal constants are derived for the cost `∫(k ν² + φ q²)dt + α q_T²` (see the module docstring); `phi = 0` gives a constant speed and `alpha = math.inf` forces the inventory to zero at `T`. `as_maker_policy` maps the optimal depths to the styles `improve`, `touch`, `back` and `none` and needs a `role: "market_maker"` environment.
+
+The agent-based market of `vietquant.market.multiagent` can run with ABIDES-style latency. Pass `pipeline=ExchangePipeline(...)` (or a mapping) to `AgentMarket` or `simulate_agents`:
+
+```python
+from vietquant.market.latency import ExchangePipeline, MatrixLatency
+from vietquant.market.multiagent import AgentMarket
+
+pipeline = ExchangePipeline(
+    order_entry={"kind": "cubic", "min_s": 0.002, "scale_s": 0.001},  # agent -> exchange
+    matching_s=0.0005,                                                  # exchange processing
+    market_data=MatrixLatency({"market_maker": 0.001}, default=0.05), # exchange -> agent
+)
+market = AgentMarket(seed=1, pipeline=pipeline)
+market.advance(30.0)
+
+# two outside accounts send at the same instant: the smaller sampled delay reaches the book first
+fast, slow = market.add_account("fast"), market.add_account("slow")
+ask = market.best_ask
+market.send(fast, buy=True, lots=1, price=ask)
+market.send(slow, buy=True, lots=1, price=ask)
+market.advance(31.0)
+```
+
+Built-in participants send their orders through the pipeline (they reach the book after `order_entry + matching_s`) and decide on the touch and mid history of `t - market_data`. Outside accounts keep the immediate gateway (`limit`, `market`, `cancel`); `send`, `send_cancel` and `quote_for` are their delayed counterparts. Latency models are `ConstantLatency`, `MatrixLatency` (by agent name, then kind), `JitterLatency` and `CubicLatency`; all draws come from a generator derived from the market seed, so equal seeds give equal runs. Without `pipeline` the market is unchanged.
+
+Limits / not modelled: acknowledgements and own fills reach the agent without delay; the fundamental value and the volatility estimate are not delayed; there is no queueing or bandwidth model; the Avellaneda–Stoikov formulas assume Brownian prices and exponential fill intensities, which the agent-based market only approximates. The latency parameters are illustrative, not calibrated to any venue.
+
 ## Deployment
 
 `RuntimeTradingEnv` trains through the same machinery that trades. It drives a `vietquant.runtime` node over a replayed event stream, and `PolicyStrategy` is the same agent as a runtime strategy, registered as **`rl_policy`**: any trained agent or policy plays in a `TradingNode` backtest, paper or live session through the identical observation builder, action decoder and order generator. With the same policy and the same replay, the environment and the node produce the same orders, fills and equity; the tests prove it and [tutorial 17](tutorials/17-rl-execution-and-deployment.md#5-parity-what-was-trained-is-what-trades) shows it fill by fill (24 and 87 identical fills in two runs).

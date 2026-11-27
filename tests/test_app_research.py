@@ -655,3 +655,83 @@ def test_hft_cli_writes_the_dashboard(tmp_path):
     )
     assert _cli("hft", "run", tmp_path / "hft.json", "--html", tmp_path / "hft.html") == 0
     assert _page_kind(tmp_path / "hft.html") == "hft"
+
+
+# ------------------------------------------------------- boards, venue and composed strategies
+
+FRAMEWORK = {
+    "alpha": {"name": "momentum"},
+    "portfolio": "equal",
+    "risk": {"name": "trailing_stop"},
+    "execution": "immediate",
+    "alpha_every": 1,
+    "rebalance_every": 21,
+}
+NESTED = {
+    "outer": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}},
+    "algo": "twap",
+    "timeframe": "1d",
+    "tz": "UTC",
+    "carry": False,
+}
+
+
+def test_catalog_lists_account_modes_and_composed_strategies(server):
+    from vietquant.backtest.boards import OMS_MODES
+
+    cat = catalog(server)
+    assert cat["oms_modes"] == list(OMS_MODES)
+    assert {"framework", "nested"} <= set(cat["strategies"])
+    assert set(cat["strategies"]["framework"]["params"]) >= set(FRAMEWORK)
+
+
+@pytest.mark.parametrize(
+    "strategy", [{"name": "framework", "params": FRAMEWORK}, {"name": "nested", "params": NESTED}]
+)
+def test_backtest_runs_the_composed_strategies(server, strategy):
+    result = ok(server, "/api/backtest", {**BACKTEST, "strategy": strategy})
+    validate_payload(result["payload"])
+
+
+def test_backtest_accepts_boards_hedging_and_rejections(server):
+    config = {
+        **BACKTEST,
+        "account": {"initial_cash": "1000000", "oms": "hedging"},
+        "execution": {
+            "plo": {"participation": "0.1"},
+            "negotiated": {"discount_bps": "40", "cap_adv": "0.02"},
+            "odd_lot": {"discount_bps": "25", "participation": "0.01"},
+            "reject_prob": 0.05,
+            "reject_seed": 7,
+        },
+    }
+    validate_payload(ok(server, "/api/backtest", config)["payload"])
+    on = {**BACKTEST, "execution": {"plo": {}, "negotiated": {}, "odd_lot": {}}}
+    validate_payload(ok(server, "/api/backtest", on)["payload"])
+
+
+@pytest.mark.parametrize(
+    ("patch", "needle"),
+    [
+        ({"account": {"initial_cash": "1000", "oms": "pairs"}}, "account.oms"),
+        ({"execution": {"reject_prob": 1.5}}, "reject_prob"),
+        ({"execution": {"plo": {"participation": "2"}}}, "execution.plo.participation"),
+        ({"execution": {"negotiated": {"discount_bps": "10000"}}}, "discount_bps"),
+        ({"execution": {"odd_lot": {"cap": "1"}}}, "execution.odd_lot"),
+    ],
+)
+def test_backtest_board_errors_name_the_setting(server, patch, needle):
+    assert needle in bad(server, "/api/backtest", {**BACKTEST, **patch})["message"]
+
+
+def test_app_js_exposes_boards_and_composed_strategies():
+    js = (Path(__file__).parents[1] / "src/vietquant/app/static/app.js").read_text(encoding="utf-8")
+    for text in (
+        "Boards and venue",
+        "execution.reject_prob",
+        "account.oms",
+        "'Alpha framework demo'",
+        "'Nested execution demo'",
+        "load an intraday CSV",
+    ):
+        assert text in js

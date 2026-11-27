@@ -1,0 +1,357 @@
+{
+  "securitiesByBoard_hose": [
+    {
+      "symbol": "HPG",
+      "symbolNameVi": "Tập đoàn Hòa Phát",
+      "symbolNameEn": "Hoa Phat Group",
+      "board": "HOSE",
+      "lotSize": "100",
+      "maturityDate": "",
+      "firstTradingDate": "2007/11/15",
+      "lastTradingDate": "",
+      "cwUnderlyingSymbol": "",
+      "cwExercisePrice": "",
+      "cwExecutionRatio": "",
+      "listedShare": "6000000000",
+      "icbCode": "1757",
+      "icbName": "Steel",
+      "iIndex": "",
+      "iNav": "",
+      "openInterest": "",
+      "settlementPrice": ""
+    },
+    {
+      "symbol": "SSI",
+      "symbolNameVi": "Chứng khoán SSI",
+      "symbolNameEn": "SSI Securities",
+      "board": "HOSE",
+      "lotSize": "100",
+      "maturityDate": "",
+      "firstTradingDate": "2007/10/29",
+      "lastTradingDate": "",
+      "cwUnderlyingSymbol": "",
+      "cwExercisePrice": "",
+      "cwExecutionRatio": "",
+      "listedShare": "2000000000",
+      "icbCode": "8777",
+      "icbName": "Investment Services",
+      "iIndex": "",
+      "iNav": "",
+      "openInterest": "",
+      "settlementPrice": ""
+    },
+    {
+      "symbol": "CHPG2601",
+      "symbolNameVi": "CW HPG test",
+      "symbolNameEn": "HPG warrant test",
+      "board": "HOSE",
+      "lotSize": "100",
+      "maturityDate": "2026/12/30",
+      "firstTradingDate": "2026/06/01",
+      "lastTradingDate": "2026/12/28",
+      "cwUnderlyingSymbol": "HPG",
+      "cwExercisePrice": "27.5",
+      "cwExecutionRatio": "4",
+      "listedShare": "10000000",
+      "icbCode": "",
+      "icbName": "",
+      "iIndex": "",
+      "iNav": "",
+      "openInterest": "",
+      "settlementPrice": ""
+    },
+    {
+      "symbol": "E1VFVN30",
+      "symbolNameVi": "ETF VN30 test",
+      "symbolNameEn": "VN30 ETF test",
+      "board": "HOSE",
+      "lotSize": "100",
+      "maturityDate": "",
+      "firstTradingDate": "2014/10/06",
+      "lastTradingDate": "",
+      "cwUnderlyingSymbol": "",
+      "cwExercisePrice": "",
+      "cwExecutionRatio": "",
+      "listedShare": "50000000",
+      "icbCode": "",
+      "icbName": "",
+      "iIndex": "",
+      "iNav": "28.1",
+      "openInterest": "",
+      "settlementPrice": ""
+    }
+  ],
+  "securitiesByBoard_hnx": [
+    {
+      "symbol": "SHS",
+      "symbolNameVi": "Chứng khoán SG-HN",
+      "symbolNameEn": "SHS test",
+      "board": "HNX",
+      "lotSize": "100",
+      "maturityDate": "",
+      "firstTradingDate": "2009/06/25",
+      "lastTradingDate": "",
+      "cwUnderlyingSymbol": "",
+      "cwExercisePrice": "",
+      "cwExecutionRatio": "",
+      "listedShare": "1000000000",
+      "icbCode": "8777",
+      "icbName": "Investment Services",
+      "iIndex": "",
+      "iNav": "",
+      "openInterest": "",
+      "settlementPrice": ""
+    }
+  ],
+  "securitiesByBoard_upcom": [],
+  "securitiesByBoard_index_VN30": [
+    {"symbol": "HPG", "board": "HOSE"},
+    {"symbol": "SSI", "board": "HOSE"}
+  ],
+  "corporateActions": {
+    "2026/10/08": {
+      "pageSize": 100,
+      "pageIndex": 1,
+      "pagesCount": 1,
+      "itemsCount": 2,
+      "data": [
+        {
+          "symbol": "GDA",
+          "eventTitle": "Cổ tức bằng tiền mặt test",
+          "exrightDate": "2026/10/12",
+          "recordDate": "2026/10/13",
+          "issueDate": "2026/10/30",
+          "exchange": "HOSE",
+          "ratio": "0.9388"
+        },
+        {
+          "symbol": "ABC",
+          "eventTitle": "Họp ĐHĐCĐ test",
+          "exrightDate": "",
+          "recordDate": "",
+          "issueDate": "",
+          "exchange": "HNX",
+          "ratio": ""
+        }
+      ]
+    },
+    "2026/10/13": {
+      "pageSize": 100,
+      "pageIndex": 1,
+      "pagesCount": 1,
+      "itemsCount": 2,
+      "data": [
+        {
+          "symbol": "GDA",
+          "eventTitle": "Cổ tức bằng tiền mặt test",
+          "exrightDate": "2026/10/12",
+          "recordDate": "2026/10/13",
+          "issueDate": "2026/10/30",
+          "exchange": "HOSE",
+          "ratio": "0.9388"
+        },
+        {
+          "symbol": "XYZ",
+          "eventTitle": "Thưởng cổ phiếu test",
+          "exrightDate": "2026/10/14",
+          "recordDate": "2026/10/15",
+          "issueDate": "2026/11/20",
+          "exchange": "UPCOM",
+          "ratio": "0.1"
+        }
+      ]
+    }
+  },
+  "masterdata_20261012": {
+    "pageSize": 1000,
+    "pageIndex": 1,
+    "pagesCount": 1,
+    "itemsCount": 3,
+    "data": [
+      {
+        "symbol": "HPG",
+        "exchange": "HOSE",
+        "tradingDate": "2026/10/12",
+        "ceiling": "27.50",
+        "floor": "23.90",
+        "refPrice": "25.70"
+      },
+      {
+        "symbol": "SHS",
+        "exchange": "HNX",
+        "tradingDate": "2026/10/12",
+        "ceiling": "15.40",
+        "floor": "12.60",
+        "refPrice": "14.00"
+      },
+      {
+        "symbol": "VN30F2612",
+        "exchange": "DER",
+        "tradingDate": "2026/10/12",
+        "ceiling": "1355.5",
+        "floor": "1180.5",
+        "refPrice": "1268.0"
+      }
+    ]
+  },
+  "securitiesSummary_HPG": {
+    "pageSize": 100,
+    "pageIndex": 1,
+    "pagesCount": 1,
+    "itemsCount": 3,
+    "data": [
+      {
+        "symbol": "HPG",
+        "tradingDate": "2026/10/12",
+        "priceChange": "0.1",
+        "priceChangePercentage": "0.39",
+        "open": "25.70",
+        "high": "26.00",
+        "low": "25.60",
+        "close": "25.80",
+        "average": "25.82",
+        "totalMatch": "1500000",
+        "totalMatchValue": "38730000000",
+        "totalBuy": "0",
+        "totalTradeBuy": "0",
+        "totalSell": "0",
+        "totalTradeSell": "0",
+        "totalForeignBuy": "0",
+        "totalForeignBuyValue": "0",
+        "totalForeignSell": "30000",
+        "totalForeignSellValue": "774000000",
+        "remainForeignRoom": "480000000",
+        "totalForeignRoom": "1900000000",
+        "totalDeal": "0",
+        "totalDealValue": "0",
+        "openInterest": "",
+        "settlementPrice": ""
+      },
+      {
+        "symbol": "HPG",
+        "tradingDate": "2026/10/08",
+        "priceChange": "-0.2",
+        "priceChangePercentage": "-0.77",
+        "open": "25.90",
+        "high": "26.10",
+        "low": "25.60",
+        "close": "25.70",
+        "average": "25.80",
+        "totalMatch": "1200000",
+        "totalMatchValue": "30960000000",
+        "totalBuy": "0",
+        "totalTradeBuy": "0",
+        "totalSell": "0",
+        "totalTradeSell": "0",
+        "totalForeignBuy": "100000",
+        "totalForeignBuyValue": "2580000000",
+        "totalForeignSell": "40000",
+        "totalForeignSellValue": "1032000000",
+        "remainForeignRoom": "500000000",
+        "totalForeignRoom": "1900000000",
+        "totalDeal": "0",
+        "totalDealValue": "0",
+        "openInterest": "",
+        "settlementPrice": ""
+      },
+      {
+        "symbol": "HPG",
+        "tradingDate": "2026/10/09",
+        "priceChange": "0.1",
+        "priceChangePercentage": "0.39",
+        "open": "25.70",
+        "high": "26.00",
+        "low": "25.50",
+        "close": "25.80",
+        "average": "25.75",
+        "totalMatch": "1000000",
+        "totalMatchValue": "25750000000",
+        "totalBuy": "0",
+        "totalTradeBuy": "0",
+        "totalSell": "0",
+        "totalTradeSell": "0",
+        "totalForeignBuy": "80000",
+        "totalForeignBuyValue": "2060000000",
+        "totalForeignSell": "120000",
+        "totalForeignSellValue": "3090000000",
+        "remainForeignRoom": "490000000",
+        "totalForeignRoom": "1900000000",
+        "totalDeal": "500000",
+        "totalDealValue": "12900000000",
+        "openInterest": "",
+        "settlementPrice": ""
+      }
+    ]
+  },
+  "securitiesSummary_VNINDEX": {
+    "pageSize": 100,
+    "pageIndex": 1,
+    "pagesCount": 1,
+    "itemsCount": 3,
+    "data": [
+      {"symbol": "VNINDEX", "tradingDate": "2026/10/12"},
+      {"symbol": "VNINDEX", "tradingDate": "2026/10/08"},
+      {"symbol": "VNINDEX", "tradingDate": "2026/10/09"}
+    ]
+  },
+  "indexSummary_VN30": {
+    "2026/10/08": [
+      {
+        "tradingDate": "2026/10/08",
+        "totalTrade": "100000",
+        "totalTradeValue": "9000000000000",
+        "totalMatch": "300000000",
+        "totalMatchValue": "8000000000000",
+        "totalDeal": "20000000",
+        "totalDealValue": "1000000000000",
+        "indexChange": "5.2",
+        "indexChangePercentage": "0.31",
+        "indexValue": "1680.5",
+        "totalAdvanceStock": "18",
+        "totalCeilingStock": "1",
+        "totalDeclineStock": "10",
+        "totalFloorStock": "0",
+        "totalNoChangeStock": "2",
+        "totalPropBuy": "5000000",
+        "totalPropBuyValue": "150000000000",
+        "totalPropSell": "4000000",
+        "totalPropSellValue": "120000000000",
+        "totalBuyForeign": "9000000",
+        "totalBuyForeignValue": "270000000000",
+        "totalSellForeign": "12000000",
+        "totalSellForeignValue": "360000000000",
+        "netPurchasesForeignVolume": "-3000000",
+        "netPurchasesForeignValue": "-90000000000"
+      }
+    ],
+    "2026/10/09": [
+      {
+        "tradingDate": "2026/10/09",
+        "totalTrade": "110000",
+        "totalTradeValue": "9500000000000",
+        "totalMatch": "310000000",
+        "totalMatchValue": "8200000000000",
+        "totalDeal": "10000000",
+        "totalDealValue": "500000000000",
+        "indexChange": "-2.0",
+        "indexChangePercentage": "-0.12",
+        "indexValue": "1678.5",
+        "totalAdvanceStock": "12",
+        "totalCeilingStock": "0",
+        "totalDeclineStock": "16",
+        "totalFloorStock": "0",
+        "totalNoChangeStock": "2",
+        "totalPropBuy": "3000000",
+        "totalPropBuyValue": "90000000000",
+        "totalPropSell": "6000000",
+        "totalPropSellValue": "180000000000",
+        "totalBuyForeign": "8000000",
+        "totalBuyForeignValue": "240000000000",
+        "totalSellForeign": "7000000",
+        "totalSellForeignValue": "210000000000",
+        "netPurchasesForeignVolume": "1000000",
+        "netPurchasesForeignValue": "30000000000"
+      }
+    ]
+  }
+}

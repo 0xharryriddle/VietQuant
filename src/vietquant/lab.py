@@ -21,6 +21,14 @@ from typing import Any
 from vietquant import analytics as va
 from vietquant import plugins
 from vietquant.backtest.account import ForeignAccount
+from vietquant.backtest.boards import (
+    OMS_MODES,
+    BlockFill,
+    Boards,
+    NegotiatedBoard,
+    OddLotBoard,
+    PloBoard,
+)
 from vietquant.backtest.detail import IntrabarData
 from vietquant.backtest.engine import BacktestConfig, BacktestResult, run_backtest
 from vietquant.backtest.execution import (
@@ -789,6 +797,80 @@ def _slip_types(spec: object) -> tuple[str, ...] | None:
     return tuple(spec)
 
 
+def _share(value: object, name: str) -> Decimal | None:
+    """A fraction in (0, 1], or ``None`` for no cap."""
+    if value is None:
+        return None
+    out = _decimal(value, name)
+    if not Decimal(0) < out <= 1:
+        raise LabConfigError(f"{name} must lie in (0, 1]")
+    return out
+
+
+def _discount(value: object, name: str) -> Decimal:
+    out = _decimal(value, name)
+    if out >= 10_000:
+        raise LabConfigError(f"{name} must be below 10000")
+    return out
+
+
+def _board_spec(spec: object, name: str, optional: set[str]) -> dict | None:
+    """``null`` / ``false`` leave a board off, ``true`` turns it on with defaults."""
+    if spec is None or spec is False:
+        return None
+    if spec is True:
+        return {}
+    return _object(spec, name, required=set(), optional=optional)
+
+
+def _boards(execution: Mapping[str, Any]) -> Boards | None:
+    """``execution.plo`` / ``negotiated`` / ``odd_lot``: the extra order boards."""
+    plo = _board_spec(execution.get("plo"), "execution.plo", {"participation"})
+    neg = _board_spec(
+        execution.get("negotiated"),
+        "execution.negotiated",
+        {"min_quantity", "discount_bps", "cap_adv", "tick"},
+    )
+    odd = _board_spec(
+        execution.get("odd_lot"), "execution.odd_lot", {"discount_bps", "participation"}
+    )
+    if plo is None and neg is None and odd is None:
+        return None
+    board_plo = board_neg = board_odd = None
+    if plo is not None:
+        board_plo = PloBoard(_share(plo.get("participation"), "execution.plo.participation"))
+    if neg is not None:
+        sizes = neg.get("min_quantity", {})
+        if not isinstance(sizes, dict):
+            raise LabConfigError(
+                "execution.negotiated.min_quantity must be an object {market: shares}"
+            )
+        minimum = {
+            str(k): _decimal(v, f"execution.negotiated.min_quantity.{k}", minimum=Decimal(1))
+            for k, v in sizes.items()
+        }
+        block = BlockFill(
+            _discount(neg.get("discount_bps", "0"), "execution.negotiated.discount_bps"),
+            _share(neg.get("cap_adv"), "execution.negotiated.cap_adv"),
+        )
+        tick = _decimal(
+            neg.get("tick", "1"), "execution.negotiated.tick", minimum=Decimal("0.0001")
+        )
+        board_neg = NegotiatedBoard(block, minimum, tick)
+    if odd is not None:
+        board_odd = OddLotBoard(
+            _discount(odd.get("discount_bps", "0"), "execution.odd_lot.discount_bps"),
+            _share(odd.get("participation"), "execution.odd_lot.participation"),
+        )
+    return Boards(board_plo, board_neg, board_odd)
+
+
+def _oms(value: object) -> str:
+    if value not in OMS_MODES:
+        raise LabConfigError(f"account.oms must be one of {list(OMS_MODES)}")
+    return str(value)
+
+
 def _detail(spec: object, base_dir: Path | None) -> IntrabarData | None:
     """``detail``: ``{"bars": <data spec of finer bars>}`` (intrabar order resolution)."""
     if spec is None:
@@ -831,7 +913,7 @@ def backtest_config(
         spec.get("account", {}),
         "account",
         required=set(),
-        optional={"initial_cash", "currency", "max_leverage", "allow_short"},
+        optional={"initial_cash", "currency", "max_leverage", "allow_short", "oms"},
     )
     execution = _object(
         spec.get("execution", {}),
@@ -849,6 +931,11 @@ def backtest_config(
             "slip_types",
             "auction_bps",
             "detail",
+            "reject_prob",
+            "reject_seed",
+            "plo",
+            "negotiated",
+            "odd_lot",
         },
     )
     benchmark = spec.get("benchmark")
@@ -887,6 +974,10 @@ def backtest_config(
     if execution.get("detail") is not None and spec.get("detail") is not None:
         raise LabConfigError("give detail at the top level or in execution, not both")
     detail = _detail(execution.get("detail", spec.get("detail")), base_dir)
+    oms = _oms(account.get("oms", "netting"))
+    reject_prob = _number(execution.get("reject_prob", 0), "execution.reject_prob", 0.0, 1.0)
+    reject_seed = _int(execution.get("reject_seed", 0), "execution.reject_seed", 0, 2**63 - 1)
+    boards = _boards(execution)
     financing, cash_settlement = _financing(spec.get("financing"), symbols)
     try:
         return BacktestConfig(
@@ -923,6 +1014,10 @@ def backtest_config(
             futures=_futures(spec.get("futures"), symbols),
             foreign=_foreign(spec.get("foreign"), symbols),
             statuses=_statuses(spec.get("statuses"), symbols, base_dir),
+            boards=boards,
+            oms=oms,
+            reject_prob=reject_prob,
+            reject_seed=reject_seed,
         )
     except ValueError as exc:
         if isinstance(exc, LabConfigError):

@@ -507,7 +507,11 @@ class ApiServer:
                 raise ApiError(
                     501, "unsupported", "Transfer-Encoding is not supported; send Content-Length."
                 )
-            length = _content_length(headers, self.config.max_body_bytes)
+            limit = self.config.max_body_bytes
+            route = self.routes.match(method, urlsplit(target).path)[0]
+            if route is not None and route.max_body is not None:
+                limit = min(limit, route.max_body)  # refused before the body is read
+            length = _content_length(headers, limit)
         except ApiError as exc:
             await self._write(writer, _error_response(exc), False)
             return False
@@ -637,6 +641,7 @@ class ApiServer:
                 body=body,
                 principal=principal,
                 server=self,
+                ip=ip,
             )
             result = await route.handler(request)
             if isinstance(result, Response):

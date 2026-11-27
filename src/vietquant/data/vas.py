@@ -4,18 +4,24 @@ Statements are filed on four templates; each item here has a stable **id** (used
 ``field`` of :class:`vietquant.data.fundamentals.FundamentalRecord`) and, where verified, the
 official **code** (*ma so*) of the line:
 
-* ``DN`` - ordinary enterprises (most listed companies): Circular 200/2014/TT-BTC, forms B01-DN
-  (balance sheet), B02-DN (income statement), B03-DN (cash flow).
-* ``TCTD`` - credit institutions (banks): Circular 49/2014/TT-NHNN **[line items unverified]**.
-* ``CTCK`` - securities companies: Circular 334/2016/TT-BTC **[unverified]**.
-* ``DNPNT`` - non-life insurers **[unverified]**.
+* ``DN`` - ordinary enterprises (most listed companies): Circular 200/2014/TT-BTC (fiscal years
+  from 2015; replaced by Circular 99/2025/TT-BTC for fiscal years starting 2026-01-01, see
+  :func:`dn_regime`), forms B01-DN (balance sheet), B02-DN (income statement), B03-DN (cash flow).
+* ``TCTD`` - credit institutions (banks): the reporting regime of Decision 16/2007/QD-NHNN as
+  amended by Circular 49/2014/TT-NHNN (issued 2014-12-31, effective 2015-02-15, amended once more
+  2022-04-01; title and dates read, the forms were not) **[line items unverified]**.
+* ``CTCK`` - securities companies: Circular 334/2016/TT-BTC (issued and effective 2016-12-27;
+  it replaces annexes 02 and 04 of Circular 210/2014/TT-BTC; title and dates read, the forms
+  were not) **[line items unverified]**.
+* ``DNPNT`` - non-life insurers and reinsurers: Circular 232/2012/TT-BTC (issued 2012-12-28,
+  effective 2014-01-01; title and dates read, the forms were not) **[line items unverified]**.
 
-* **DN codes** were read in the form B02-DN of Circular 200/2014/TT-BTC (income statement:
-  01, 02, 10, 11, 20-25, 30-32, 40, 50-52, 60, 70, 71; https://acac.vn/wp-content/uploads/
-  mau-bao-cao-ket-qua-hoat-dong-kinh-doanh.doc.pdf).  The balance-sheet and cash-flow codes
-  (100-440 and 20-70) follow the same circular from the author's knowledge of the form and were
-  **not re-read** in a source this session **[unverified]**; ``code`` is metadata only and no
-  computation depends on it.
+* **DN codes** were read in the official forms of Circular 200/2014/TT-BTC: income statement
+  B02-DN (01, 02, 10, 11, 20-25, 30-32, 40, 50-52, 60, 70, 71; ``tt200_b02``), balance sheet B01-DN
+  (100, 110, 120, 130, 140, 200, 220, 270, 300, 310, 330, 400, 440; ``tt200_b01``) and cash flow
+  B03-DN (20, 30, 40, 50, 61; ``tt200_b03``).  Codes 61 and 62 of the income statement belong to
+  the consolidated form B02-DN/HN, which was not read **[unverified]**.  ``code`` is metadata
+  only and no computation depends on it.
 * TCTD, CTCK and DNPNT items are the headline lines every such report carries; their ids are a
   stable naming convention of this module, with ``code=None``.
 
@@ -34,14 +40,54 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 TEMPLATES = ("DN", "TCTD", "CTCK", "DNPNT")
 SOURCES: dict[str, str] = {
+    "tt200_b01": (
+        "https://dulieuphapluat.vn/bieu-mau/bang-can-doi-ke-toan-nam-cua-doanh-nghiep-hoat-dong-"
+        "lien-tuc-mau-so-b-01-dn-thong-tu-so-2002014tt-btc-1662604182-241.html"
+    ),
     "tt200_b02": (
         "https://acac.vn/wp-content/uploads/mau-bao-cao-ket-qua-hoat-dong-kinh-doanh.doc.pdf"
     ),
+    "tt200_b03": (
+        "https://aztax.com.vn/wp-content/uploads/2024/01/Mau-so-B-03-%E2%80%93-DN.doc.pdf"
+    ),
+    "tt200": "https://congbao.chinhphu.vn/van-ban/thong-tu-so-200-2014-tt-btc-6697.htm",
+    "tt99_2025": "https://congbao.chinhphu.vn/van-ban/thong-tu-so-99-2025-tt-btc-46529.htm",
+    "tt49_2014_nhnn": "https://congbao.chinhphu.vn/van-ban/thong-tu-so-49-2014-tt-nhnn-5158.htm",
+    "tt334_2016": "https://congbao.chinhphu.vn/van-ban/thong-tu-so-334-2016-tt-btc-22357.htm",
+    "tt232_2012": "https://congbao.chinhphu.vn/van-ban/thong-tu-so-232-2012-tt-btc-3410.htm",
 }
+
+#: Accounting regime of the ``DN`` template by the start of the fiscal year it applies from:
+#: Circular 200/2014/TT-BTC (issued 2014-12-22, effective 2015-02-05, fiscal years starting on or
+#: after 2015-01-01) and Circular 99/2025/TT-BTC (issued 2025-10-27, effective 2026-01-01, fiscal
+#: years starting on or after that date).  Earlier regimes (Decision 15/2006/QD-BTC) are not
+#: encoded.
+DN_REGIMES: tuple[tuple[date, str], ...] = (
+    (date(2015, 1, 1), "200/2014/TT-BTC"),
+    (date(2026, 1, 1), "99/2025/TT-BTC"),
+)
+
+
+def dn_regime(fiscal_year_start: date) -> str:
+    """Circular whose ``DN`` forms govern a fiscal year starting on ``fiscal_year_start``.
+
+    The ``code`` fields of the ``DN`` items are Circular 200/2014's; Circular 99/2025 renumbers
+    some lines (a comparison table of the two forms was read in a secondary source, not the
+    circular's annex), so codes are **[unverified]** for statements of fiscal years from
+    2026.  Item ids do not depend on the regime.
+    """
+    found = None
+    for start, name in DN_REGIMES:
+        if start <= fiscal_year_start:
+            found = name
+    if found is None:
+        raise ValueError(f"no DN accounting regime encoded before {DN_REGIMES[0][0]}")
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -436,6 +482,7 @@ def check_identities(
 
 
 __all__ = [
+    "DN_REGIMES",
     "SOURCES",
     "TEMPLATES",
     "Identity",
@@ -444,6 +491,7 @@ __all__ = [
     "VasItem",
     "by_code",
     "check_identities",
+    "dn_regime",
     "identities",
     "is_flow",
     "item",

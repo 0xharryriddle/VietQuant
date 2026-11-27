@@ -635,14 +635,31 @@ class LiquidationEnv(Env):
 
 # ---------------------------------------------------------------------------- baselines
 def baseline_policies(env: LiquidationEnv, risk_aversion: float | None = None) -> dict[str, Any]:
-    """``ac`` (optimal static trajectory for ``risk_aversion``, default the env's), ``twap`` and
-    ``immediate``, as ``policy(observation, info=None)`` callables for ``compare_policies``.
+    """``ac`` (optimal static trajectory for ``risk_aversion``, default the env's), ``twap``,
+    ``immediate`` and ``cartea_jaimungal`` (the continuous-time Cartea-Jaimungal schedule of
+    :mod:`vietquant.rl.analytic` per asset with ``k = eta``, ``phi = risk_aversion sigma^2`` and
+    no terminal inventory; correlations are ignored), as ``policy(observation, info=None)``
+    callables for ``compare_policies``.
 
     Each sells the fraction of the *planned* remaining inventory that the plan trades in the
     current period, identified from ``time_left``; policies are open-loop, so they ignore the
     realised prices, liquidity and volatility.
     """
     n = env.steps
+
+    from vietquant.rl.analytic import CarteaJaimungalExecution
+
+    lam = env.risk_aversion if risk_aversion is None else risk_aversion
+    cj = [
+        CarteaJaimungalExecution(
+            initial=env.shares[i],
+            horizon=env.horizon,
+            k=env.eta[i],
+            phi=lam * env.sigma[i] ** 2,
+        )
+        for i in range(env.n_assets)
+    ]
+    cj_holdings = [[ex.inventory(env.horizon * j / n) for ex in cj] for j in range(n + 1)]
 
     def fractions_of(holdings: Sequence[Sequence[float]]) -> list[tuple[float, ...]]:
         out = []
@@ -671,6 +688,7 @@ def baseline_policies(env: LiquidationEnv, risk_aversion: float | None = None) -
         "ac": build(env.ac_holdings(risk_aversion)),
         "twap": build(env.twap_holdings()),
         "immediate": build(env.immediate_holdings()),
+        "cartea_jaimungal": build(cj_holdings),
     }
 
 

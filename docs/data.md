@@ -156,6 +156,55 @@ fr.ttm(store, "AAA", "IS_NET_INCOME", at)   # Decimal('40'); None one second bef
 
 Limits: no vendor ratios, no fiscal years that do not end on a calendar quarter, NIM defaults to a total-assets proxy.
 
+## Provenance and point-in-time reference snapshots
+
+**Citations (`vietquant.data.provenance`).** Tables returned by the SSI and DNSE adapters (bars, and every table of `SsiVnData` / `DnseVnData`, see [providers](providers.md#vietnam-reference-and-flow-data)) are `SourcedTable`s: a `Table` that also carries a `Citation`. `cite(table)` returns `source`, `endpoint`, `params`, `fetched_at` (UTC), `content_hash` (SHA-256 over column names and every value), `last_bar_partial`, `resampled_from` and `notes`; `.to_dict()` is JSON-safe. `Table.head()` and `select()` return plain tables without a citation; `derived(table, parent, step=...)` keeps the parent's citation, recomputes the hash and appends `step` to the notes.
+
+- `last_bar_partial` is `True` when the last bar was fetched before it could be final. Intraday bars are partial while the bar's close stamp is after the fetch time; daily bars are partial until 15:00 Vietnam time of their last trading day (a weekly bar covers five days). 15:00 comes from the DNSE board list, whose post-close put-through board T3 runs 14:45-15:00; derivatives close earlier [unverified], so the flag is conservative there. `last_bar_partial(last_ts, interval_seconds, fetched_at, session_close=...)` is the pure function; `sourced_bars` applies it.
+- `require_complete(table, policy="raise" | "warn" | "allow")` is the check an engine or signal should make before treating the last bar as final: it raises `PartialBarError`, warns or passes. Tables without provenance pass.
+- `mark_resampled(resampled, parent, "5m")` sets `resampled_from` and keeps the parent's partial flag.
+
+```python
+from datetime import UTC, datetime
+from vietquant.data.provenance import PartialBarError, cite, require_complete, sourced_bars
+from vietquant.tables import Table
+
+bars = Table({"ts": [datetime(2026, 10, 12, 3, 5, tzinfo=UTC), datetime(2026, 10, 12, 3, 10, tzinfo=UTC)],
+              "close": [25700.0, 25800.0]})
+fetched = datetime(2026, 10, 12, 3, 7, tzinfo=UTC)          # between the two bar closes
+table = sourced_bars(bars, 300, source="demo", endpoint="/bars", fetched_at=fetched)
+print(cite(table).last_bar_partial)                          # True
+try:
+    require_complete(table)
+except PartialBarError as exc:
+    print("refused:", exc)
+```
+
+**Reference snapshots (`vietquant.lake.reference.ReferenceStore`).** SSI and DNSE serve index membership, listings and sector codes as of now only, so history exists only if you keep it. `ReferenceStore(root).write(name, table, key=...)` stores an immutable snapshot stamped with `available_at` (default: the newest value of the table's `available_at` column; a row newer than the stamp is refused) under `<root>/kind=reference/name=<name>/key=<key>/available_at=<UTC>/`, next to the table's `provenance.json`. `read(name, key=..., as_of=t)` returns the newest snapshot with `available_at <= t` (`None` before the first). Re-writing identical content is a no-op; different content under the same stamp is refused. Parquet needs the `vietquant[data]` extra; the bar and event lake ignores this directory.
+
+```python
+import tempfile
+from datetime import UTC, datetime
+from vietquant.lake.reference import ReferenceStore
+from vietquant.tables import Table
+
+def members(at, *symbols):
+    n = len(symbols)
+    return Table({"index": ["VN30"] * n, "symbol": list(symbols), "available_at": [at] * n})
+
+t1, t2 = datetime(2026, 7, 1, tzinfo=UTC), datetime(2026, 8, 1, tzinfo=UTC)
+store = ReferenceStore(tempfile.mkdtemp())
+store.write("index_members", members(t1, "ACB", "SSI"), key="VN30")
+store.write("index_members", members(t2, "ACB", "HPG"), key="VN30")
+print(store.read("index_members", key="VN30", as_of=datetime(2026, 7, 15, tzinfo=UTC))["symbol"])  # ('ACB', 'SSI')
+```
+
+Limits: the citation proves where and when a table was fetched, not that the provider's numbers are right; a daily snapshot only starts the history on the day you first take it. `available_at` of daily flow rows is the close of the trading day plus a configurable `publication_lag`, because neither provider documents when daily figures are final [unverified].
+
+**Partial last bar in lake ingest.** `ingest_bars(..., partial_last_bar=...)` and `vietquant lake ingest --partial-last-bar POLICY` act when a provider's table carries `last_bar_partial=True`. `warn` (the default) stores every row exactly as before and issues a warning; `allow` does the same silently; `drop` stores all but the last bar; `raise` raises `PartialBarError` before storing that fetch. Except for `raise`, the fetched range is not marked covered, so the next run fetches it again and the upsert replaces the forming bar with its final values. The per-symbol report has `partial_last_bar`. Providers without bars (`ssi-vn`, `dnse-vn`) are refused with a `LakeError`.
+
+**Command line.** `vietquant vndata reference|flows PROVIDER METHOD [args] [--out F] [--format csv|json]` prints or writes a table (`--out F` also writes `F.cite.json`; a `.parquet` name writes Parquet); `vndata snapshot PROVIDER METHOD [args] --root DIR [--name N] [--key K]` stores a `ReferenceStore` snapshot; `vndata cite F` prints the stored citation and, for Parquet files and snapshot directories, checks the content hash. `PROVIDER` is `ssi-vn` or `dnse-vn`; dates are `YYYY-MM-DD`; `--on`, `--symbols` and `--board` cover `index_members`, `price_limits`, `status` and `volume_profile`. Usage errors exit 2, provider failures (including undocumented methods) exit 1.
+
 ## Export backtest results
 
 ```python

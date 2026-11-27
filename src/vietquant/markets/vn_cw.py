@@ -1,38 +1,47 @@
 """Vietnamese covered warrants (CW, HOSE): daily price limits and pricing helpers.
 
-**Limits.**  HOSE rulebook, Feb 2026, section 7 (:data:`SOURCES` ``hose_rules``) gives the
-daily limits of a covered warrant from the underlying stock's limits and the conversion ratio
-``N`` (``N`` warrants convert into one share; the rulebook writes the factor as ``1 / ratio``)::
+**Limits.**  HOSE rulebook, Feb 2026, section 7 (:data:`SOURCES` ``hose_rules``) and Decision
+22/QD-HDTV of the Vietnam Exchange of 2025-04-18, art. 30(2)(b) (``sgdcvn_qd22``; the same
+wording is in Decision 17/QD-HDTV of 2022-03-31) give the daily limits of a *call* covered warrant
+on a share, on the first trading day and on every other day alike (so there is no wide first-day
+band), from the underlying stock's limits and the conversion ratio ``N`` (``N`` warrants convert
+into one share; the rulebook writes the factor as ``1 / ratio``)::
 
     ceiling = reference_cw + (ceiling_underlying - reference_underlying) / N
     floor   = reference_cw - (reference_underlying - floor_underlying) / N
 
-:class:`WarrantBand` implements those two formulas for calls.  For puts the sources read give
-no separate formula; the mirror (a fall in the underlying raises the warrant) is used
-**[unverified]**::
+and a floor at or below zero becomes the smallest tick (art. 30(2)(b)).  :class:`WarrantBand`
+implements those formulas for calls.  **Put warrants:** Circular 122/2025/TT-BTC art. 3(1)
+(``tt122_2025``, effective 2026-02-06, replacing 107/2016/TT-BTC) allows only call warrants, and
+no exchange text gives a put limit formula; the mirror below (a fall in the underlying raises the
+warrant) is therefore an assumption for what-if work, **[unverified]** and configurable::
 
     ceiling = reference_cw + (reference_underlying - floor_underlying) / N
     floor   = reference_cw - (ceiling_underlying - reference_underlying) / N
 
-The underlying's own limits use its band (default +-7%) and tick ladder.  Results are rounded
-*inward* to the CW's 10 VND tick (HOSE rulebook section 5: ETFs and CWs tick 10 VND at every
-price) and the floor is never below one tick **[unverified]**.  The warrant limit moves by
-``|underlying move| / N``, so it never exceeds the underlying limit move scaled by the ratio.
-CW lot sizes follow the stock rules (board lot 100, max 500,000 per order; rulebook section 4).
+The underlying's own limits use its band (default +-7%) and tick ladder.  The CW tick is 10 VND
+at every price (annex III 1.2 of Decision 22, HOSE rulebook section 5).  Results are rounded
+*inward* to that tick: art. 30(1) states the round-down of the ceiling and round-up of the floor
+for stocks, closed-end funds and ETFs and does not name warrants, so applying it to warrants is
+**[unverified]**.  The warrant limit moves by ``|underlying move| / N``, so it never exceeds the
+underlying limit move scaled by the ratio.  CW lot sizes follow the stock rules (board lot 100,
+max 500,000 per order, odd lot 1-99; annex III 1.1).
 
 **Pricing.**  A European warrant on one share is worth the Black-Scholes price divided by ``N``
 (:func:`cw_theoretical`, using :func:`vietquant.derivatives.pricing.bs_price`, floats):
 ``C_cw = BS(S, K, T, r, sigma, q) / N`` and by put-call parity
 ``C_cw - P_cw = (S e^{-qT} - K e^{-rT}) / N``.  Also here: intrinsic value, break-even, gearing
 and effective gearing (``gearing x |delta|``), premium and the cash-settlement payoff.
-These are textbook definitions, not issuer terms: how an issuer fixes the maturity settlement
-price (an average of the underlying over the days before maturity) and its market-making
-quotes are **[unverified]** and not modelled.
+**Settlement** is in cash at the arithmetic mean of the underlying's closes over the five trading
+days before expiry, the expiry day excluded (Circular 122/2025/TT-BTC art. 12(1):
+:func:`cw_settlement_price`).  The formulas above are textbook definitions, not issuer terms: an
+issuer's market-making quotes are **[unverified]** and not modelled.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
@@ -48,7 +57,19 @@ from vietquant.markets.vn import (
     SOURCES as VN_SOURCES,
 )
 
-SOURCES: dict[str, str] = {"hose_rules": VN_SOURCES["hose_rules"]}
+SOURCES: dict[str, str] = {
+    "hose_rules": VN_SOURCES["hose_rules"],
+    "sgdcvn_qd22": (
+        "https://dulieuphapluat.vn/van-ban/van-ban-moi/quyet-dinh-22qd-hdtv-nam-2025-ve-quy-che-"
+        "niem-yet-va-giao-dich-chung-khoan-niem-yet-do-so-giao-dich-chung-khoan-viet-nam-ban-"
+        "hanh-1222606.html"
+    ),  # SGDCKVN Decision 22/QD-HDTV, 2025-04-18, art. 30(2)(b), annex III 1.1-1.2
+    "tt122_2025": "https://lawplayer.com/vn/act/vn-vbpl-185863",
+    # MoF Circular 122/2025/TT-BTC, 2025-12-22, effective 2026-02-06, replaces 107/2016/TT-BTC
+}
+
+#: Trading days before expiry whose closes the settlement price averages.
+CW_SETTLEMENT_DAYS = 5
 
 CW_ID = "vn.hose.cw"
 _CALL, _PUT = "call", "put"
@@ -151,10 +172,13 @@ def hose_cw(
         wide_band=None,
         wide_band_after_days=None,
         notes=(
-            f"HOSE rulebook summary (Feb 2026), covered-warrant rows: {SOURCES['hose_rules']}",
-            "Limits derive from the underlying's move divided by the conversion ratio; tick "
+            f"HOSE rulebook summary (Feb 2026), covered-warrant rows: {SOURCES['hose_rules']}; "
+            f"Decision 22/QD-HDTV art. 30(2)(b): {SOURCES['sgdcvn_qd22']}",
+            "Limits derive from the underlying's move divided by the conversion ratio (call "
+            "warrants: the only type the rules allow, Circular 122/2025/TT-BTC art. 3(1)); tick "
             "10 VND at all prices; put limits mirror the call formula [unverified].",
-            "Issuer market making and maturity settlement terms are not modelled.",
+            "Issuer market making is not modelled; the settlement price is the mean of the five "
+            "closes before expiry (cw_settlement_price).",
         ),
     )
 
@@ -232,13 +256,34 @@ def cw_effective_gearing(
 def cw_cash_settlement(
     settlement_price: float, k: float, ratio: float, *, kind: Kind = "call"
 ) -> float:
-    """Cash paid per warrant at maturity: ``cw_intrinsic`` at the issuer's settlement price
-    (how that price is averaged is **[unverified]**)."""
+    """Cash paid per warrant at maturity: ``cw_intrinsic`` at the settlement price
+    (:func:`cw_settlement_price`; Circular 122/2025/TT-BTC art. 12: cash settlement)."""
     return cw_intrinsic(settlement_price, k, ratio, kind=kind)
+
+
+def cw_settlement_price(closes: Sequence[Decimal | int | float | str]) -> Decimal:
+    """Settlement price of a covered warrant: the arithmetic mean of the underlying's closing
+    prices over the :data:`CW_SETTLEMENT_DAYS` trading days before the expiry day (the expiry
+    day itself excluded).
+
+    Circular 122/2025/TT-BTC art. 12(1) (effective 2026-02-06), and the SSC's covered-warrant Q&A
+    for the earlier Circular 107/2016/TT-BTC.  ``closes`` must be exactly that many prices; when
+    the underlying went ex-rights inside the window the circular says the closes before the ex
+    date are adjusted accordingly: do that adjustment before calling (the factor depends on
+    the corporate action).  The result is not rounded: the circular states no rounding rule
+    **[unverified]**.
+    """
+    if len(closes) != CW_SETTLEMENT_DAYS:
+        raise ValueError(f"closes must hold the {CW_SETTLEMENT_DAYS} closes before expiry")
+    values = [Decimal(str(c)) if isinstance(c, float) else Decimal(c) for c in closes]
+    if any(not v.is_finite() or v <= 0 for v in values):
+        raise ValueError("closes must be positive and finite")
+    return sum(values, Decimal(0)) / CW_SETTLEMENT_DAYS
 
 
 __all__ = [
     "CW_ID",
+    "CW_SETTLEMENT_DAYS",
     "SOURCES",
     "WarrantBand",
     "cw_break_even",
@@ -247,6 +292,7 @@ __all__ = [
     "cw_gearing",
     "cw_intrinsic",
     "cw_premium",
+    "cw_settlement_price",
     "cw_theoretical",
     "hose_cw",
     "warrant_limits",

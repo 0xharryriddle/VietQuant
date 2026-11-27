@@ -21,7 +21,7 @@ from decimal import Context as DecimalContext
 from decimal import Decimal, Inexact, getcontext
 from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol
 
-from vietquant.backtest.orders import OrderSpec
+from vietquant.backtest.orders import BasketLink, OrderSpec
 from vietquant.backtest.portfolio import Portfolio, Position
 from vietquant.backtest.timeframes import (
     DataView,
@@ -106,6 +106,8 @@ _ORDER_TYPE_NAMES = {
     "trailing_stop": OrderType.TRAILING_STOP,
     "trailing_stop_limit": OrderType.TRAILING_STOP_LIMIT,
     "mtl": OrderType.MTL,
+    "plo": OrderType.PLO,
+    "negotiated": OrderType.NEGOTIATED,
 }
 # Venue types that are a market (or limit) order with fill-or-kill / immediate-or-cancel
 # semantics; a ruled symbol must list them in ``MarketRules.order_types``.
@@ -205,10 +207,27 @@ class Bracket(NamedTuple):
         return tuple(i for i in self if i)
 
 
+class Leg(NamedTuple):
+    """One leg of :meth:`Context.basket`: a signed quantity (``> 0`` buys) of ``symbol``, at
+    ``limit`` or at the market."""
+
+    symbol: str
+    quantity: Decimal
+    limit: Decimal | None = None
+
+
+class Basket(NamedTuple):
+    """What :meth:`Context.basket` returns: the group id and the leg order ids (empty if a
+    wrapper refused a leg, in which case the legs already placed were cancelled)."""
+
+    group: str
+    ids: tuple[int, ...]
+
+
 class Context:
     """Point-in-time view for one timestamp plus order entry."""
 
-    __slots__ = ("_data", "_owner", "_sink", "instruments", "portfolio", "ts_ns")
+    __slots__ = ("_baskets", "_data", "_owner", "_sink", "instruments", "portfolio", "ts_ns")
 
     def __init__(
         self,
@@ -224,6 +243,7 @@ class Context:
         self._data = data
         self._sink = sink
         self._owner: object = None
+        self._baskets = 0
 
     @property
     def symbols(self) -> tuple[str, ...]:
@@ -365,6 +385,16 @@ class Context:
     def is_flat(self, symbol: str) -> bool:
         return self.position(symbol).quantity == 0
 
+    def legs(self, symbol: str) -> tuple[Decimal, Decimal]:
+        """``(long, short)`` sizes of ``symbol``: the separate legs under ``oms="hedging"``, else
+        the net position split by sign."""
+        self._instrument(symbol)
+        legs = getattr(self._sink, "legs", None)
+        if legs is None:
+            held = self._held(symbol)
+            return max(held, Decimal(0)), max(-held, Decimal(0))
+        return legs(symbol)
+
     def price(self, symbol: str) -> Decimal | None:
         """Last close at or before now, or ``None`` if the symbol has no bar yet."""
         bar = self._data.last_bar(symbol, self.ts_ns)
@@ -399,7 +429,11 @@ class Context:
         semantics (a ruled symbol must list them).  Without ``type`` it is inferred from
         ``limit`` / ``trigger`` / ``trail``.  ``tif="gtd"`` needs ``expire`` (an aware datetime
         or UTC nanoseconds; giving ``expire`` alone implies GTD).  ``post_only`` refuses a limit
-        order that would take liquidity; ``reduce_only`` never lets it grow or flip a position."""
+        order that would take liquidity; ``reduce_only`` never lets it grow or flip a position
+        (under ``oms="hedging"`` it closes the matching leg).  ``"plo"`` is the HNX post-close
+        order (priceless, fills at the closing price) and ``"negotiated"`` a put-through order at
+        the agreed ``limit`` price, which is not rounded to the board's tick; both need the
+        matching board in ``BacktestConfig.boards``."""
         if self.warming_up:
             raise RuntimeError("orders are blocked while the strategy is warming up")
         instrument = self._instrument(symbol)
@@ -412,12 +446,14 @@ class Context:
             tif, kind = forced, None
         else:
             kind = None if type is None else _order_type(type)
-        if kind in (OrderType.AT_OPEN, OrderType.AT_CLOSE) and limit is not None:
+        if kind in (OrderType.AT_OPEN, OrderType.AT_CLOSE, OrderType.PLO) and limit is not None:
             raise ValueError(f"{kind.value} orders must not carry a limit price")
         if kind is OrderType.LIMIT and limit is None:
             raise ValueError("limit orders require a limit price")
         if kind is OrderType.MARKET and limit is not None:
             raise ValueError("market orders must not carry a limit price")
+        if kind is OrderType.NEGOTIATED and limit is None:
+            raise ValueError("negotiated orders require a limit price")
         expire_ns = _expire(expire)
         if expire_ns is not None and tif is TimeInForce.GTC:
             tif = TimeInForce.GTD
@@ -428,7 +464,13 @@ class Context:
         if rounded == 0:
             return 0
         side = Side.BUY if rounded > 0 else Side.SELL
-        price = None if limit is None else instrument.round_price(limit, side)
+        price = (
+            None
+            if limit is None
+            else limit
+            if kind is OrderType.NEGOTIATED
+            else instrument.round_price(limit, side)
+        )
         trig = (
             None if trigger is None else instrument.round_price(_decimal(trigger, "trigger"), side)
         )
@@ -608,6 +650,54 @@ class Context:
             symbol, side, size, limit, TimeInForce.GTC, tag, OrderType.LIMIT, spec
         )
 
+    def basket(
+        self,
+        legs: Sequence[Leg | tuple],
+        *,
+        all_or_none: bool = True,
+        tif: TimeInForce | str = TimeInForce.GTC,
+        tag: str = "",
+    ) -> Basket:
+        """Place several legs as one group (a combo or basket order).
+
+        Each leg is a :class:`Leg` or a tuple ``(symbol, quantity)`` / ``(symbol, quantity,
+        limit)`` with a signed quantity like :meth:`order`; a leg that rounds to zero lots is an
+        error.  With ``all_or_none`` every leg must be fillable in full on the same bar or none
+        fills (the venue's rejection of one leg, or a risk rule refusing it, ends the whole
+        basket); without it the legs are independent orders that only share a group id for
+        reporting.  The group's combined P&L is in ``BacktestResult.baskets``.  Legs are plain
+        market or limit orders, first eligible at the next bar like any order."""
+        if self.warming_up:
+            raise RuntimeError("orders are blocked while the strategy is warming up")
+        tif = _tif(tif)
+        parsed: list[tuple[str, Decimal, Decimal | None, Instrument]] = []
+        for leg in legs:
+            symbol, quantity, *rest = leg
+            instrument = self._instrument(symbol)
+            rounded = instrument.round_quantity(_decimal(quantity, f"{symbol} quantity"))
+            if rounded == 0:
+                raise ValueError(f"basket leg {symbol} rounds to zero lots")
+            limit = None if not rest or rest[0] is None else _decimal(rest[0], f"{symbol} limit")
+            parsed.append((symbol, rounded, limit, instrument))
+        if not parsed:
+            raise ValueError("a basket needs at least one leg")
+        group = f"BK{self.ts_ns}-{self._baskets}"
+        self._baskets += 1
+        link = BasketLink(group, len(parsed), all_or_none)
+        spec = OrderSpec(basket=link)
+        ids: list[int] = []
+        for symbol, rounded, limit, instrument in parsed:
+            side = Side.BUY if rounded > 0 else Side.SELL
+            price = None if limit is None else instrument.round_price(limit, side)
+            kind = OrderType.MARKET if price is None else OrderType.LIMIT
+            order_id = self._sink.submit(symbol, side, abs(rounded), price, tif, tag, kind, spec)
+            if not order_id:  # a wrapper refused the leg: no half basket
+                for placed in ids:
+                    self._sink.cancel(placed)
+                return Basket(group, ())
+            ids.append(order_id)
+        return Basket(group, tuple(ids))
+
     def oco(self, *order_ids: int) -> str:
         """Link open orders so that a fill (even partial) of any cancels the others.  Returns the
         group id."""
@@ -674,11 +764,31 @@ class Context:
         for open_order in self._sink.open_orders(symbol):
             self._sink.cancel(open_order.id)
         delta = instrument.round_quantity(target) - self._held(symbol)
-        return self.order(symbol, delta, **kwargs)  # type: ignore[arg-type]
+        return self._net_order(symbol, delta, **kwargs)
 
     def order_target_quantity(self, symbol: str, target: Decimal) -> int:
         instrument = self._instrument(symbol)
-        return self.order(symbol, instrument.round_quantity(target) - self._held(symbol))
+        return self._net_order(symbol, instrument.round_quantity(target) - self._held(symbol))
+
+    def _net_order(self, symbol: str, delta: Decimal, **kwargs: object) -> int:
+        """Order ``delta`` (a change of the *net* position).  Under ``oms="hedging"`` the opposite
+        leg is closed first with a reduce-only order and only the rest opens or adds to the leg
+        on the order's side, so a target never opens a short leg just to get flat.  Returns the
+        first order id (0 if nothing was ordered)."""
+        if delta == 0 or not getattr(self._sink, "hedging", False):
+            return self.order(symbol, delta, **kwargs)  # type: ignore[arg-type]
+        long, short = self.legs(symbol)
+        sign = 1 if delta > 0 else -1
+        close = min(abs(delta), short if delta > 0 else long)
+        first = 0
+        if close > 0:
+            first = self.order(symbol, sign * close, **{**kwargs, "reduce_only": True})  # type: ignore[arg-type]
+        rest = abs(delta) - close
+        if rest > 0:
+            plain = {k: v for k, v in kwargs.items() if k != "reduce_only"}
+            order_id = self.order(symbol, sign * rest, **plain)  # type: ignore[arg-type]
+            first = first or order_id
+        return first
 
     def order_target_value(self, symbol: str, value: Decimal) -> int:
         """Target signed notional at the last close; 0 if the symbol has no price yet."""
@@ -911,6 +1021,9 @@ class Strategy(ABC):
         (declared) timeframe.  Schedules do not fire and orders are refused meanwhile; frames
         and consolidators keep updating."""
         self._vq_decl().warmup = check_warmup(bars, timeframe)
+        live = self.__dict__.get("_vq_run")
+        if live is not None:
+            live[0].warm_dirty = True
 
     def consolidate(
         self,
@@ -928,8 +1041,18 @@ class Strategy(ABC):
             state.add_consolidator(state.owner_of(self), symbol, consolidator, handler)
 
     def _vq_warmup_spec(self):  # noqa: ANN202
-        spec = self._vq_decl().warmup
-        return spec if spec is not None else check_warmup(type(self).warmup_bars, None)
+        own = self.__dict__
+        decl = own.get("_vq_decl_")
+        spec = None if decl is None else decl.warmup
+        if spec is not None:
+            return spec
+        n = type(self).warmup_bars
+        cached = own.get("_vq_wspec")
+        if cached is not None and cached[0] is n:  # the class default is read once per value
+            return cached[1]
+        spec = check_warmup(n, None)
+        own["_vq_wspec"] = (n, spec)
+        return spec
 
     def _vq_inner(self) -> Strategy | None:
         """The strategy this one wraps (attribute ``inner`` or ``_inner``), if any."""

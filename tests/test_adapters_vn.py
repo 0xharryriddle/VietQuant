@@ -2385,6 +2385,8 @@ def test_vnstock_errors(monkeypatch: pytest.MonkeyPatch) -> None:
         ("ssi-trading", True, ("live",)),
         ("dnse", False, ("live",)),
         ("dnse-trading", True, ("live",)),
+        ("ssi-vn", False, ()),
+        ("dnse-vn", False, ()),
         ("vnstock", False, ()),
     ],
 )

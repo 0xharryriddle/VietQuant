@@ -326,11 +326,141 @@ Lab JSON: `"detail": {"bars": <a data spec, as for "data", holding the finer bar
 
 Limits: main and finer bars must come from the same adjusted source; the engine does not rebuild main bars from the detail. Resolution is only as good as the finer bars (a stop between two 5-minute bars' extremes is still unknown). DAY orders, the participation cap and the volume it uses are applied per sub-bar.
 
+## Order boards, hedging, venue faults and baskets
+
+Everything in this section is opt-in and identical in the bar engine and the runtime simulated venue (`tests/test_boards_parity.py` pins it); with nothing configured a run is exactly as before. The shared logic lives in `vietquant.backtest.boards`.
+
+```python
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal as D
+
+from vietquant import markets
+from vietquant.backtest.boards import BlockFill, Boards, NegotiatedBoard, OddLotBoard, PloBoard
+from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.strategy import Strategy
+from vietquant.core.domain import Bar, Instrument, to_ns
+from vietquant.data.bars import MarketData
+
+
+class Demo(Strategy):
+    name = "demo"
+
+    def on_bar(self, ctx):
+        if ctx.now.date() == date(2026, 11, 9):
+            ctx.order("AAA", D(200), type="plo")  # HNX post-close order
+            ctx.order("AAA", D(50), limit=D(10_000))  # odd lot -> odd-lot board
+            ctx.order("AAA", D(5_000), limit=D(10_050), type="negotiated")  # put-through
+
+
+rows = [(10_000, 10_000, 10_000, 10_000), (10_000, 10_200, 9_900, 10_100)]
+bars = [
+    Bar("AAA", to_ns(datetime(2026, 11, 9 + i, tzinfo=UTC)), *map(D, row), D(1_000_000))
+    for i, row in enumerate(rows)
+]
+boards = Boards(
+    plo=PloBoard(),
+    negotiated=NegotiatedBoard(block=BlockFill(discount_bps=D(20), cap_adv=D("0.05"))),
+    odd_lot=OddLotBoard(discount_bps=D(10), participation=D("0.01")),
+)
+result = run_backtest(
+    MarketData.from_bars(bars),
+    {"AAA": Instrument("AAA", currency="VND", tick_size=D(1), lot_size=D(1))},
+    Demo(),
+    BacktestConfig(
+        initial_cash=D(10**9),
+        base_currency="VND",
+        markets={"AAA": markets.get_market("vn.hnx")},
+        boards=boards,
+    ),
+)
+print([(f.quantity, f.price) for f in result.fills])
+# [(Decimal('200'), Decimal('10100')), (Decimal('50'), Decimal('10000')), (Decimal('5000'), Decimal('10050'))]
+```
+
+### HNX PLO (post-close limit order)
+
+`OrderType.PLO` (`ctx.order(symbol, qty, type="plo")`) is a priceless order for HNX board lots. It is first eligible at the next bar like any order and fills only in the post-close session (intraday bars) or on the day's bar (daily bars), at the day's closing price (the last tradable close of the day), with no slippage and the board's fee and tax. Only a venue whose profile lists `PLO` accepts it (HNX; HOSE and UPCoM reject it as an unsupported type); the board must be on (`Boards(plo=PloBoard(participation=None))`), board lots only. `participation` caps a bar's PLO fills at that fraction of the bar's volume. A day that closed locked at the ceiling gives buys no counter-order (floor: sells). On the venue a PLO order is a day order: give it `tif="day"` to reproduce the 15:00 cancellation. Sources: SSI trading rules (retrieved 2026-11) and Vietnam Exchange Decision 22/QD-HDTV (2025-04-18), annex III 2.1: after-hours matching 14:45-14:55 periodic then 14:55-15:00 continuous, "limit order without price", round lots only, not entered when there was no round-lot match. The real session allocates the closing price pro rata among entered orders; the simulation fills against `participation` of the bar's volume instead. The runtime risk engine (`check_sessions`) accepts PLO only in the post-close session. Lab: `execution.plo` (`true` or `{"participation": "0.5"}`).
+
+### Negotiated (put-through) orders
+
+`OrderType.NEGOTIATED` (`type="negotiated"`, `limit=` the agreed price, not rounded to the board's tick) trades off the board. Rules, from `vietquant.markets.vn`: minimum size HOSE 20,000, HNX 5,000 shares, UPCoM no minimum (`NEGOTIATED_MIN_QUANTITY`, override with `NegotiatedBoard(min_quantity={"vn.hose": D(100)})`); a price inside the day's band quoted in 1 VND steps (`NegotiatedBoard.tick`); refused on a stock's first listing day and on its first day back after a 25+ day suspension; the same commission and sale tax as a board trade; no effect on the board: it does not use `max_participation`, does not lock, and does not set the closing price. The counterparty is a `BlockFill(discount_bps, cap_adv)`: it wants `discount_bps` of the bar's open as compensation, so a buy fills only if its price is at least `open * (1 + discount)` and a sell only if it is at most `open * (1 - discount)`; the fill is at the agreed price for at most `cap_adv` times the bar's volume (daily bars: that day's volume stands in for the average daily volume; the remainder rests). An order of the wrong size, outside the band or on a listing day is rejected with the reason when it first meets a bar. Lab: `execution.negotiated` (`{"min_quantity": {"vn.hose": 30000}, "discount_bps": "40", "cap_adv": "0.02", "tick": "1"}`).
+
+### Odd-lot board
+
+With `Boards(odd_lot=OddLotBoard(discount_bps, participation))`, a limit order below the board lot on a venue that allows odd lots goes to a separate board with its own liquidity: the board's tape is shifted against the order by `discount_bps` (buys see higher prices, sells lower, snapped to the venue's tick ladder against the order) and fills never pass the order's limit; `participation` caps the odd lots of a bar at that fraction of the bar's volume, separately from `max_participation`. Odd lots are limit orders only (Decision 22/QD-HDTV art. 32): a market, ATO or ATC order below the lot is rejected. A venue without odd lots (`odd_lot_allowed=False`) rejects them as before ("below one lot"). The runtime tick path does not model the odd-lot board (it matches against the shown book as before). Lab: `execution.odd_lot` (`{"discount_bps": "25", "participation": "0.01"}`).
+
+### Hedging OMS
+
+`BacktestConfig(oms="hedging")` (lab `account.oms`; default `"netting"`) keeps a long and a short leg per symbol, as MetaTrader's hedging accounts and futures brokers with separate long/short positions do. A plain buy adds to the long leg and a plain sell to the short leg; a `reduce_only` sell closes the long leg and a `reduce_only` buy the short leg, never more than the leg holds. Leverage checks, margin (`margin` policy items, one per leg) and `gross_exposure` use both legs; the cash and equity ledger stays the netted one (equity is the same either way). `ctx.legs(symbol)` returns `(long, short)`; `BacktestResult.hedge_legs` lists the legs left at the end. Expiry, delisting and rolls close every leg (a roll closes each leg with a reduce-only order and reopens it on the next contract). A plain sell on a venue that forbids shorts is rejected: close longs with `reduce_only`. Target helpers (`order_target_quantity` / `_value` / `_percent` / `_risk`, `rebalance`, `order_exclusive`) change the *net* position: under hedging they first close the opposite leg with a `reduce_only` order and only then add the rest on the order's side, so getting flat never opens a short leg (a strategy such as `sma_crossover` gives the same fills and equity as under netting); a plain `ctx.order(...)` keeps the leg semantics above. The runtime `BarStrategyAdapter` follows the same rule when its venue is `SimulatedVenue(oms="hedging")`. In the runtime, `OrderManager(prefix, oms="hedging")` builds the legs from fills (`legs(instrument)`), the risk engine then counts the gross of both legs for `max_position` and `max_gross_exposure`, and `SimulatedVenue(oms="hedging")` applies the same rules as the engine. The runtime `Accounting` stays netted (its own margin status does not see hedged legs).
+
+```python
+from datetime import UTC, date, datetime
+from decimal import Decimal as D
+
+from vietquant import markets
+from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.strategy import Strategy
+from vietquant.core.domain import Bar, Instrument, to_ns
+from vietquant.data.bars import MarketData
+
+
+class Pair(Strategy):
+    name = "pair"
+
+    def __init__(self):
+        super().__init__()
+        self.i = -1
+
+    def on_start(self, ctx):
+        self.i = -1
+
+    def on_bar(self, ctx):
+        self.i += 1
+        if self.i == 0:
+            ctx.order("F", D(3))  # long leg
+        if self.i == 1:
+            ctx.order("F", D(-2))  # a plain sell opens a short leg
+        if self.i == 3:
+            print(ctx.legs("F"))
+            ctx.order("F", D(-3), reduce_only=True)  # closes the long leg only
+
+
+bars = [
+    Bar("F", to_ns(datetime(2026, 11, 9 + i, tzinfo=UTC)), D(1300), D(1305), D(1295), D(1300), D(10_000))
+    for i in range(6)
+]
+inst = Instrument("F", currency="VND", tick_size=D("0.1"), multiplier=D(100_000))
+result = run_backtest(
+    MarketData.from_bars(bars),
+    {"F": inst},
+    Pair(),
+    BacktestConfig(
+        initial_cash=D(300_000_000),
+        base_currency="VND",
+        markets={"F": markets.get_market("vn.vn30f")},
+        oms="hedging",
+    ),
+)
+print(result.hedge_legs)
+# (Decimal('3'), Decimal('2'))
+# (('F', Decimal('0'), Decimal('2')),)
+```
+
+### reject_prob and request latency
+
+`BacktestConfig(reject_prob=0.05, reject_seed=7)` (lab `execution.reject_prob`, `execution.reject_seed`; `SimulatedVenue(reject_prob=, reject_seed=)`) makes the venue refuse each order with that probability, status `REJECTED`, reason `rejected by the venue (reject_prob)`. The draw is a hash of `(seed, order id, creation timestamp)`, so a run is reproducible, independent of the order in which orders are processed, and the engine and the venue draw the same numbers. Per-order request latency already exists: `OrderSpec.wait_bars` delays an order's first eligibility by that many bars (bar engine and venue), and the venue's `latency` models (entry latency per order) delay arrival in time.
+
+### Combo and basket orders
+
+`ctx.basket(legs, all_or_none=True)` places several legs as one group: `legs` are `Leg(symbol, quantity, limit=None)` or tuples with signed quantities like `ctx.order`. It returns `Basket(group, ids)` (empty ids if a wrapper refused a leg: the legs already placed are cancelled). Legs are plain market or limit orders (no stops, no reduce-only). With `all_or_none` every leg must be fillable in full on the same bar, otherwise none fills and the group waits (GTC) or all legs lapse together (DAY/IOC/FOK). The engine first quotes the legs against a trial ledger (earlier legs applied, shared volume tallies, the leverage, short, settlement and position-limit rules), and only if each leg can fill does it make the real fills; a leg the venue rejects, or a risk rule refuses, ends the whole basket (the others are cancelled with the reason). `BacktestResult.baskets` (`SimulatedVenue.baskets()`) holds one `BasketReport` per group: status (`filled`, `partial`, `open`, `rejected`, `cancelled`), net cost, fees and the combined mark-to-market P&L of the group's own fills at the final marks, net of fees.
+
+Limits: the all-or-none dry run does not reserve foreign-room (FOL) for the legs; baskets are not combined with conditional or reduce-only legs; the group P&L ignores what other orders do to the same positions.
+
 ## Limits / not modelled
 
 - Bar data cannot tell the order of events inside a bar; the intrabar policy is an assumption, and `pessimistic` is the conservative one. Use finer bars to narrow it.
 - A trailing stop created by a strategy starts from the last close it could see; a bracket child starts from the parent's fill price.
 - The runtime's tick path does not model `stop_latency_bars` (an emulated order is released at once), T+n settlement waits (the risk engine and ledger handle settlement there) or latency between trigger and release. Amendments are not supported by `BrokerVenue`.
 - Exchange-side priority rules for amended orders (KRX keeps or loses time priority depending on the change) are reduced to "an amendment loses priority".
-- `PLO` (HNX post-close limit order) is not simulated. [unverified] mappings of `MOK`/`MAK` to FOK/IOC follow the venue names, not a measured exchange behaviour.
+- PLO and negotiated orders, the odd-lot board and baskets are modelled on bars only (the runtime tick path rejects PLO / negotiated orders); the PLO price allocation is a volume cap, not the exchange's pro-rata allocation. [unverified] mappings of `MOK`/`MAK` to FOK/IOC follow the venue names, not a measured exchange behaviour.
 - Emulated orders assume the broker releases at the trigger with the configured delay; real brokers add their own latency and may reject.

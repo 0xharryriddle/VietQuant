@@ -36,6 +36,8 @@ Adapters import their optional dependencies only when used: streaming needs `vie
 | `ssi-trading` | HOSE, HNX, UPCoM, VN30F | – | order and position events | live | yes | – |
 | `dnse` | HOSE, HNX, UPCoM, VN30F | yes | trades, quotes, book, bars, status | – | yes | – |
 | `dnse-trading` | HOSE, HNX, UPCoM, VN30F | – | order and position events | live (sandbox exists) | yes | – |
+| `ssi-vn` | HOSE, HNX, UPCoM | reference and flow tables (no bars) | – | – | yes | – |
+| `dnse-vn` | HOSE, HNX, UPCoM, VN30F | reference and flow tables (no bars) | – | – | yes | – |
 | `vnstock` | HOSE, HNX, UPCoM, VN30F | yes | – | – | via vnstock | – |
 
 `provider_info(name)` carries the free-tier limits, terms and documentation URLs, the environment variables and the extras for each entry.
@@ -65,6 +67,40 @@ Broker adapters for Alpaca and OANDA refuse any endpoint that is not the paper o
 - **Venue status.** DNSE `security_definition` and SSI market messages become `StatusEvent`s with reference, floor and ceiling prices, which the risk engine uses for band checks.
 - **Order types.** LO, ATO, ATC, MTL, MOK, MAK and PLO are mapped per venue; unsupported combinations are rejected before sending. Only day orders exist.
 - **vnstock** is an optional bridge to a package you install yourself. Its licence permits personal, learning and research use only and is not an open-source licence, so it is not a dependency of VietQuant and its data must not be redistributed.
+
+### Vietnam reference and flow data
+
+`SsiVnData` (`vietquant.adapters.ssi`) and `DnseVnData` (`vietquant.adapters.dnse`) implement the `VnReference` and `VnFlows` protocols of `vietquant.adapters.vn_reference` / `vn_flows`. They are written from the official SSI FastConnect Data v3 pages and the DNSE OpenAPI spec (`spec/dnse-openapi-2026-09-15.yaml`) only; vnstock is neither used nor copied. Each method returns a `Table` with an `available_at` column and a citation (`vietquant.data.provenance.cite`). Credentials are read at call time as for the market-data adapters; the tests use synthetic payloads shaped like the documented responses (`tests/fixtures/vndata/README.md` names the page of each) and make no network call. Nothing was run against the real services.
+
+| Method | SSI endpoint | DNSE endpoint |
+|---|---|---|
+| `listing(exchange, kind)` | `data/securitiesByBoard?board=` (kind inferred from `cwUnderlyingSymbol`/`iNav` [unverified]; no future or bond list) | `market/instruments` (`securityGroupId`; `HNXDS` for futures) |
+| `index_members(index, on)` | `data/securitiesByBoard?index=` | `market/instruments?indexName=` |
+| `industries()` | ICB code and name from `securitiesByBoard` | not documented |
+| `corporate_events(start, end)` | `data/corporateActions`, five-day windows | not documented (account-level only) |
+| `price_limits(on, symbols)` | `data/masterdata` | `price/{symbol}/secdef` (today only) |
+| `status(symbols)` | not documented (WebSocket market flag only) | `price/{symbol}/secdef` |
+| `trading_days(start, end)` | days with a VNINDEX row in `securitiesSummary` [unverified] | `market/working-dates` (the window it lists) |
+| `foreign_flow(symbol, start, end)` | `securitiesSummary` | `price/{symbol}/foreign-trading`, last row per day |
+| `foreign_room(symbol, start, end)` | `securitiesSummary` | `price/{symbol}/foreign-trading` |
+| `proprietary_flow(index, start, end)` | `indexSummary` (market level) | not documented |
+| `block_trades(symbol, start, end)` | daily `totalDeal` from `securitiesSummary` | trades of boards T1/T3/T4/T6 |
+| `volume_profile(symbol, on, board)` | not documented | aggregated from `price/{symbol}/trades` |
+
+A method a provider does not document raises `NotAvailable`, never an empty table. Index membership, listings and sector codes are current-state only: `index_members(on=...)` for another day raises, and history comes from `ReferenceStore` snapshots you take over time (see [Data](data.md#provenance-and-point-in-time-reference-snapshots)). Neither provider documents index weights, so `weight` is empty. Rows that break an invariant (`ceiling >= reference >= floor`, `net = buy - sell`, volume profile adding up, SSI's own index net equal to buy minus sell) raise `AdapterError`; they are never repaired. `vn_reference.check_index_members` also checks that weights, when you supply them, sum to 1.
+
+```python
+from datetime import date
+from vietquant.adapters.ssi import SsiVnData       # needs SSI_API_KEY and SSI_API_SECRET
+from vietquant.lake.reference import ReferenceStore
+
+ssi = SsiVnData()
+members = ssi.index_members("VN30")                # current members, available_at = fetch time
+ReferenceStore("lake").write("index_members", members, key="VN30")
+flow = ssi.foreign_flow("HOSE:HPG", date(2026, 10, 1), date(2026, 10, 9))
+```
+
+Limits / not modelled: units that the pages do not state are `[unverified]` and configurable (`SsiVnData(value_scale=...)`; SSI summary values are taken as VND, REST prices as thousands of VND, DNSE foreign amounts as VND); DNSE paging of trades sends the token back as `nextPageToken`, which the spec lists only on the response; `proprietary_flow` and `index_foreign_flow` make one request per weekday; DNSE `foreign_flow` makes one request per weekday and uses the cumulative fields of the day's last row; neither provider documents when daily figures become final, so `publication_lag` defaults to zero.
 
 ## Global markets
 

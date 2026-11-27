@@ -37,7 +37,10 @@ Config (all optional): ``role``, ``seed`` (0), ``horizon_s`` (60), ``decision_ms
 ``warmup_s`` (20), ``depth`` (10), ``order_size`` (5), ``max_inventory`` (50), ``inventory_penalty``
 (0.05), ``initial_price`` (100), ``tick_size`` (0.01), ``population`` (see
 :meth:`vietquant.market.multiagent.Population.from_mapping`) and ``fundamental`` (a
-:class:`~vietquant.market.multiagent.FundamentalSpec` field mapping).
+:class:`~vietquant.market.multiagent.FundamentalSpec` field mapping) and ``pipeline`` (an
+:class:`~vietquant.market.latency.ExchangePipeline` mapping; the built-in participants then act
+with order-entry, matching and market-data delay, the learners keep the immediate gateway;
+default none).
 
 :class:`ParallelMarketEnv` runs several learners (a PettingZoo-style parallel API without the
 dependency: ``reset`` returns ``(observations, infos)`` and ``step`` returns dictionaries keyed by
@@ -54,6 +57,7 @@ from typing import Any, ClassVar
 
 from vietquant.core.domain import Side
 from vietquant.market.book import BookSnapshot
+from vietquant.market.latency import ExchangePipeline
 from vietquant.market.multiagent import (
     Account,
     AgentMarket,
@@ -61,6 +65,7 @@ from vietquant.market.multiagent import (
     Population,
     default_instrument,
 )
+from vietquant.rl.analytic import as_maker_policy
 from vietquant.rl.core import Env, StepResult
 from vietquant.rl.market_making import check_keys, config_number
 from vietquant.rl.spaces import Box, Discrete
@@ -107,6 +112,7 @@ _CONFIG_KEYS = frozenset(
         "tick_size",
         "population",
         "fundamental",
+        "pipeline",
     }
 )
 _TRADER_ACTIONS = ("short", "flat", "long")
@@ -301,6 +307,8 @@ class _Setup:
         if not isinstance(fundamental, Mapping):
             raise ValueError("fundamental must be a mapping")
         self.fundamental = FundamentalSpec(**fundamental)
+        pipeline = config.get("pipeline")
+        self.pipeline = None if pipeline is None else ExchangePipeline.from_mapping(pipeline)
 
     def market(self, episode_seed: int) -> AgentMarket:
         market = AgentMarket(
@@ -309,6 +317,7 @@ class _Setup:
             fundamental=self.fundamental,
             seed=episode_seed,
             initial_price=self.initial_price,
+            pipeline=self.pipeline,
         )
         market.advance(self.warmup_s)
         market.drain_trades()
@@ -511,12 +520,14 @@ class ParallelMarketEnv:
         return observations, rewards, terminations, truncations, infos
 
 
-def baseline_policies(env: MultiAgentMarketEnv) -> dict[str, Any]:
+def baseline_policies(env: MultiAgentMarketEnv, analytic: bool = False) -> dict[str, Any]:
     """Reference policies for :func:`vietquant.rl.evaluate.compare_policies` on ``env``.
 
     Maker: ``quote_touch`` (both sides at the touch), ``quote_back`` (two ticks behind),
     ``inventory_skew`` (improve the side that reduces inventory, back off the other),
-    ``pause`` (never quote).  Trader: ``flat``, ``long``, ``short``, ``imbalance`` (follow the
+    ``pause`` (never quote); with ``analytic=True`` also ``avellaneda_stoikov``
+    (:func:`vietquant.rl.analytic.as_maker_policy` with gamma 0.1, k 1.5, sigma 2 ticks/sqrt(s)).
+    Trader: ``flat``, ``long``, ``short``, ``imbalance`` (follow the
     top-of-book imbalance).  Each is ``policy(observation, info=None) -> int``.
     """
     names = env.action_names
@@ -534,12 +545,15 @@ def baseline_policies(env: MultiAgentMarketEnv) -> dict[str, Any]:
                 return index["bid:improve/ask:back"]
             return touch
 
-        return {
+        policies: dict[str, Any] = {
             "quote_touch": lambda observation, info=None: touch,
             "quote_back": lambda observation, info=None: back,
             "inventory_skew": skew,
             "pause": lambda observation, info=None: pause,
         }
+        if analytic:
+            policies["avellaneda_stoikov"] = as_maker_policy(env, gamma=0.1, k=1.5, sigma_ticks=2.0)
+        return policies
     return {
         "flat": lambda observation, info=None: 1,
         "long": lambda observation, info=None: 2,

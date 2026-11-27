@@ -17,8 +17,11 @@ SLS       suspended / halted for 25 or more consecutive trading days      ``SUSP
 NWE/NWN   newly listed stock, fund or ETF / newly listed covered warrant  ``NORMAL``
 ========  ==============================================================  ==================
 
-:class:`Status.DELISTING_PENDING` has no exchange symbol in the sources read; it is accepted by
-name only and its trading consequences are **[unverified]** (no rule change is applied).
+:class:`Status.DELISTING_PENDING` has no exchange symbol; it is accepted by name only.  Art. 45(5)
+of Decision 22 says a stock whose delisting was decided keeps trading for at most 30 days from the
+decision (except the cases of art. 120(4) of Decree 155/2020/ND-CP, which were not read), so no
+board rule changes while it is pending and none is applied; the last trading day and the exception
+are **[unverified]**.
 
 **Restricted stocks** (``RES`` and ``C&R``) trade only whole lots by *periodic* call auctions
 (HOSE rulebook section 3, VNDirect KRX list item 4): the opening auction 09:00-09:15 (LO and
@@ -27,9 +30,13 @@ ATO), then **15 periodic auctions of 15 minutes each** - 09:15-11:30 (nine of th
 day.  No orders may be edited or cancelled during the opening and closing auctions, nor in the
 **last 5 minutes** of each periodic auction.  :func:`restricted_schedule` lists the windows and
 :func:`rules_for_status` turns a HOSE profile into the restricted-stock profile (LO/ATO/ATC only,
-no MTL, no odd lots).  ``CONTROL`` and ``WARNING`` stocks trade normally on the board.  The
-status symbols are applied to the board-lot market only: whether odd lots of restricted stocks
-trade is not stated in the sources, so they are refused **[unverified]**.
+no MTL, no odd lots).  ``CONTROL`` and ``WARNING`` stocks trade normally on the board.  Odd lots of
+a restricted stock are refused: annex III 1(a) of Decision 22/QD-HDTV of the Vietnam Exchange
+(2025-04-18, ``sgdcvn_qd22``) says a restricted stock "trades only round lots by periodic call
+auction" (VNDirect FAQ item 4 repeats it).  The annex does not say whether a negotiated
+(put-through) trade of a restricted stock is allowed, so that is **[unverified]**.  Restricted
+status itself follows art. 38: audited annual or reviewed half-year statements filed more than 45
+days after their deadline, or further disclosure breaches after the stock was put under control.
 
 The core :class:`~vietquant.markets.base.Phase` enum has no periodic-auction phase; the
 restricted sessions use ``Phase.OPENING_AUCTION`` ("call auction that uncrosses at its end") for
@@ -58,6 +65,11 @@ SOURCES: dict[str, str] = {
         "https://support.vndirect.com.vn/hc/vi/articles/"
         "46212519665689-Nh%E1%BB%AFng-thay-%C4%91%E1%BB%95i-quan-tr%E1%BB%8Dng-c%E1%BB%A7a-h%E1%BB%87-th%E1%BB%91ng-KRX"
     ),
+    "sgdcvn_qd22": (
+        "https://dulieuphapluat.vn/van-ban/van-ban-moi/quyet-dinh-22qd-hdtv-nam-2025-ve-quy-che-"
+        "niem-yet-va-giao-dich-chung-khoan-niem-yet-do-so-giao-dich-chung-khoan-viet-nam-ban-"
+        "hanh-1222606.html"
+    ),  # Vietnam Exchange Decision 22/QD-HDTV, 2025-04-18: art. 38, 45(5), annex III 1(a)
 }
 
 #: Length of one periodic call auction of a restricted stock.

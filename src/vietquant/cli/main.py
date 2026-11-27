@@ -344,6 +344,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_calibrate(args)
 
+    if args.command == "vndata":
+        from vietquant.cli.vndata import run_vndata
+
+        return run_vndata(args)
+
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)
 

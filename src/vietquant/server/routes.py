@@ -83,6 +83,7 @@ class Request:
     body: bytes
     principal: Principal
     server: ApiServer
+    ip: str = ""  # peer address of the connection
 
     def json(self) -> Any:
         """The decoded JSON body; a missing or malformed body is a 400."""
@@ -118,6 +119,7 @@ class Route:
     response: dict[str, Any] | None = None
     status: int = 200
     query: tuple[tuple[str, str], ...] = ()  # (name, description) boolean-or-string parameters
+    max_body: int | None = None  # tighter body limit than the server's, checked before reading
     _pattern: re.Pattern[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -155,6 +157,7 @@ class RouteTable:
         response: dict[str, Any] | None = None,
         status: int = 200,
         query: tuple[tuple[str, str], ...] = (),
+        max_body: int | None = None,
     ) -> Route:
         if method not in ("GET", "POST", "PUT", "DELETE") or not path.startswith("/"):
             raise ValueError(f"invalid route {method} {path}")
@@ -165,7 +168,18 @@ class RouteTable:
         if not summary:
             raise ValueError(f"route {method} {path} needs a summary (it is published)")
         route = Route(
-            method, path, handler, role, public, summary, tags, request, response, status, query
+            method,
+            path,
+            handler,
+            role,
+            public,
+            summary,
+            tags,
+            request,
+            response,
+            status,
+            query,
+            max_body,
         )
         self._routes.append(route)
         return route

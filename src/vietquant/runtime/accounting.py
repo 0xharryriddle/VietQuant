@@ -29,12 +29,13 @@ Marks are the last trade/bar/fill price pushed through :meth:`mark`.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
-from datetime import date, datetime, time
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time, tzinfo
 from decimal import Decimal
 
-from vietquant.backtest.financing import Financing, SettlementLedger, accrual
+from vietquant.backtest.financing import Financing, LedgerEntry, SettlementLedger, accrual
 from vietquant.backtest.margin import (
+    MarginEvent,
     MarginItem,
     MarginPolicy,
     MarginRequest,
@@ -114,6 +115,26 @@ class Accounting:
         self._next_due: int | None = None
         self.financing_net = _ZERO  # interest, borrow fees, funding and advance fees (credits +)
         self.advance_fees = _ZERO
+
+    def copy(self) -> Accounting:
+        """An independent ledger in the same state, for what-if fills (``copy().apply_fill``);
+        the rules callables are shared, everything mutable is copied."""
+        other = Accounting(self.initial_cash, self.currency, self._source_of)
+        other.cash = self.cash
+        other.fees_paid = self.fees_paid
+        other.financing_net = self.financing_net
+        other.advance_fees = self.advance_fees
+        other._next_due = self._next_due
+        for instrument, pos in self._positions.items():
+            clone = _Position()
+            clone.quantity = pos.quantity
+            clone.average_price = pos.average_price
+            clone.realized_pnl = pos.realized_pnl
+            clone.lots = [list(lot) for lot in pos.lots]
+            other._positions[instrument] = clone
+        other._marks = dict(self._marks)
+        other._ledger._lots = [list(lot) for lot in self._ledger._lots]
+        return other
 
     # -- fills and marks --------------------------------------------------------------
 
@@ -266,32 +287,55 @@ class Accounting:
         """Interest, cash interest and borrow fees for the calendar days ``last_day`` ->
         ``today`` on the balances now held (call it when the date rolls, before the new day's
         fills): ``-cash * margin_apr`` on negative cash, ``cash * cash_apr`` on positive cash and
-        ``|market value| * borrow rate`` on shorts, each ``* days / day_count``.  The flows are
-        booked to cash and :attr:`financing_net`."""
+        ``|market value| * borrow rate`` on shorts, each ``* days / day_count``.  Each flow is
+        booked to cash and :attr:`financing_net` in the bar engine's order (cash interest first,
+        then the shorts by instrument), so the cash balances agree to the last digit."""
         days = (today - last_day).days
         if days <= 0:
             return []
-        flows = _ZERO
+        flows: list[Decimal] = []
         if self.cash < 0:
-            flows -= accrual(
-                -self.cash, financing.margin_apr.at(last_day), days, financing.day_count
+            flows.append(
+                -accrual(-self.cash, financing.margin_apr.at(last_day), days, financing.day_count)
             )
         elif self.cash > 0:
-            flows += accrual(self.cash, financing.cash_apr.at(last_day), days, financing.day_count)
+            flows.append(
+                accrual(self.cash, financing.cash_apr.at(last_day), days, financing.day_count)
+            )
         for instrument, pos in sorted(self._live()):
             if pos.quantity >= 0:
                 continue
             rate = financing.borrow_rate(instrument, last_day)
-            flows -= accrual(abs(self._value(instrument, pos)), rate, days, financing.day_count)
-        return self._book_financing(flows, ts_ns)
+            flows.append(
+                -accrual(abs(self._value(instrument, pos)), rate, days, financing.day_count)
+            )
+        booked = False
+        for flow in flows:
+            if flow:
+                self.cash += flow
+                self.financing_net += flow
+                booked = True
+        return [self.account_event(ts_ns)] if booked else []
 
-    def settle_funding(self, instrument: str, rate: Decimal, ts_ns: int) -> list[Event]:
+    def settle_funding(
+        self, instrument: str, rate: Decimal, ts_ns: int, mark: Decimal | None = None
+    ) -> list[Event]:
         """Perpetual funding at ``rate``: ``-quantity * mark * multiplier * rate`` (longs pay a
-        positive rate)."""
+        positive rate).  ``mark`` overrides the ledger's last mark (the settlement bar's close)."""
         pos = self._positions.get(instrument)
         if pos is None or pos.quantity == 0:
             return []
-        return self._book_financing(-self._value(instrument, pos) * rate, ts_ns)
+        value = (
+            self._value(instrument, pos)
+            if mark is None
+            else pos.quantity * mark * self._rules_of(instrument).multiplier
+        )
+        return self._book_financing(-value * rate, ts_ns)
+
+    def charge(self, amount: Decimal, ts_ns: int) -> list[Event]:
+        """Debit a non-trade charge (a liquidation fee) from cash; it is part of
+        :attr:`financing_net` so the equity identity keeps holding."""
+        return self._book_financing(-amount, ts_ns)
 
     def _book_financing(self, amount: Decimal, ts_ns: int) -> list[Event]:
         if amount == 0:
@@ -544,6 +588,183 @@ class Accounting:
             if local != remote:
                 issues.append(f"{instrument}: broker position {remote}, local position {local}")
         return issues
+
+
+class AccountOps:
+    """Runs the bar engine's account rules on the event stream of a runtime.
+
+    * ``financing`` (:class:`~vietquant.backtest.financing.Financing`): when the venue-local date
+      rolls, interest on negative cash, cash interest and borrow fees accrue for the calendar days
+      since the last date (before the new instant's fills, on the balances carried over), and
+      perpetual funding settlements falling in ``(previous instant, now]`` are booked on the
+      carried position.  Rate and borrow keys are instrument ids (``"SIM:AAA"``).
+    * ``margin`` (:class:`~vietquant.backtest.margin.MarginPolicy`): after the marks of an instant
+      are updated :meth:`margin_step` assesses the book (``ok`` / ``warning`` / ``call``) and, on a
+      call, plans the liquidation orders and hands them to ``send``; quantity already sent by
+      forced orders that are still open is not requested twice.  The liquidation fee of the policy
+      is charged by :meth:`liquidation_fee` on each executed forced order.
+
+    The date of an instant is ``ts`` for daily bars and ``ts - 1 ns`` for finer data (a bar that
+    ends at midnight belongs to the day it covers), in ``tz`` (default: the single calendar
+    timezone of the instruments seen first, else UTC), as in the bar engine.  ``entries`` lists
+    every booked flow, ``margin_events`` every margin state change.
+    """
+
+    def __init__(
+        self,
+        accounting: Accounting,
+        *,
+        financing: Financing | None = None,
+        margin: MarginPolicy | None = None,
+        tz: tzinfo | None = None,
+    ) -> None:
+        self.accounting = accounting
+        self.financing = financing
+        self.margin = margin
+        self.tz = tz
+        self.entries: list[LedgerEntry] = []
+        self.margin_events: list[MarginEvent] = []
+        self.margin_state = "ok"
+        self._last_date: date | None = None
+        self._prev_ts: int | None = None
+
+    def _zone(self, instruments: Iterable[str]) -> tzinfo:
+        if self.tz is None:
+            zones = set()
+            for instrument in instruments:
+                try:
+                    zones.add(self.accounting.rules(instrument).calendar.tz)
+                except (KeyError, ValueError):
+                    continue
+            self.tz = zones.pop() if len(zones) == 1 else UTC
+        return self.tz
+
+    def begin(
+        self,
+        ts: int,
+        closes: Mapping[str, Decimal],
+        *,
+        daily: bool,
+        instruments: Iterable[str] = (),
+    ) -> list[Event]:
+        """Start of an instant (before the venue matches its data): accrue and settle funding.
+        ``closes`` are the closes of the bars of this instant by instrument."""
+        today = from_ns(ts if daily else ts - 1).astimezone(self._zone(instruments)).date()
+        events: list[Event] = []
+        fin = self.financing
+        last = self._last_date
+        acct = self.accounting
+        if fin is not None:
+            if last is not None and today > last:
+                before = acct.financing_net
+                events += acct.accrue_financing(fin, last, today, ts)
+                booked = acct.financing_net - before
+                if booked:
+                    self.entries.append(
+                        LedgerEntry(ts, "financing", booked, detail=f"{last} -> {today}")
+                    )
+            if self._prev_ts is not None:
+                events += self._funding(ts, closes)
+        if last is None or today > last:
+            self._last_date = today
+        self._prev_ts = ts
+        return events
+
+    def _funding(self, ts: int, closes: Mapping[str, Decimal]) -> list[Event]:
+        fin = self.financing
+        assert fin is not None and self._prev_ts is not None
+        acct = self.accounting
+        out: list[Event] = []
+        for instrument, schedule in sorted(fin.funding.items()):
+            quantity = acct.quantity(instrument)  # carried into this instant
+            if quantity == 0:
+                continue
+            for at, rate in schedule.events(self._prev_ts, ts):
+                mark = closes.get(instrument) if at == ts else None
+                if mark is None:
+                    mark = acct.mark_of(instrument)
+                if mark is None or rate == 0:
+                    continue
+                before = acct.financing_net
+                out += acct.settle_funding(instrument, rate, ts, mark=mark)
+                self.entries.append(
+                    LedgerEntry(
+                        at,
+                        "funding",
+                        acct.financing_net - before,
+                        instrument,
+                        f"rate {rate} on {quantity}",
+                    )
+                )
+        return out
+
+    def margin_step(
+        self,
+        ts: int,
+        pending: Mapping[str, Decimal],
+        send: Callable[[MarginRequest], None],
+    ) -> MarginStatus:
+        """Margin check at the current marks.  ``pending`` is the unfilled quantity of forced
+        orders still open, by instrument; ``send`` is called for each liquidation request."""
+        policy = self.margin
+        assert policy is not None
+        acct = self.accounting
+        equity = acct.equity
+        items = acct.margin_items(policy)
+        status = assess(policy, equity, items)
+        requirement = status.maintenance_requirement
+        if status.state == "ok":
+            self.margin_state = "ok"
+            return status
+        ratio = status.ratio
+        shown = "n/a" if ratio is None else f"{ratio:.4f}"
+        if status.state == "warning":
+            if self.margin_state != "warning":
+                self.margin_events.append(
+                    MarginEvent(ts, "warning", equity, requirement, f"equity/requirement {shown}")
+                )
+            self.margin_state = "warning"
+            return status
+        if self.margin_state != "call":
+            self.margin_events.append(
+                MarginEvent(ts, "call", equity, requirement, f"equity/requirement {shown}")
+            )
+        self.margin_state = "call"
+        virtual: list[MarginItem] = []
+        for item in items:
+            left = abs(item.quantity) - pending.get(item.symbol, _ZERO)
+            if left > 0:
+                virtual.append(replace(item, quantity=left if item.quantity > 0 else -left))
+        requests = plan_liquidation(policy, equity, virtual)
+        if not requests:
+            if not pending:
+                self.margin_events.append(
+                    MarginEvent(ts, "unmet", equity, requirement, "no liquidation order sent")
+                )
+            return status
+        sent = []
+        for request in requests:
+            send(request)
+            sent.append(f"{request.side.value} {request.quantity} {request.symbol}")
+        self.margin_events.append(
+            MarginEvent(ts, "liquidation", equity, requirement, "; ".join(sent))
+        )
+        return status
+
+    def liquidation_fee(self, fill: FillEvent) -> list[Event]:
+        """Charge ``liquidation_fee_rate`` of the notional of an executed forced order."""
+        policy = self.margin
+        if policy is None or policy.liquidation_fee_rate == 0:
+            return []
+        acct = self.accounting
+        fee = (
+            fill.quantity
+            * fill.price
+            * acct.rules(fill.instrument).multiplier
+            * policy.liquidation_fee_rate
+        )
+        self.entries.append(LedgerEntry(fill.ts_init, "liquidation_fee", -fee, fill.instrument))
+        return acct.charge(fee, fill.ts_init)
 
 
 def _due_ns(rules: MarketRules, ts_ns: int) -> int:
