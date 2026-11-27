@@ -341,3 +341,16 @@ def test_lags() -> None:
     with pytest.raises(MacroError):
         validate_lag({"M": True})  # type: ignore[dict-item]
     assert validate_lag({"M": 3}) == {"M": 3}
+
+
+def test_open_readonly_reads_but_never_writes_or_creates(tmp_path: Path) -> None:
+    path = tmp_path / "macro.sqlite"
+    with pytest.raises(MacroError, match="does not exist"):
+        MacroStore.open_readonly(path)
+    assert not path.exists()
+    with MacroStore(path) as writable:
+        writable.ingest(result([pt("2024-01", "1.5")]), lag=LAG, fetched_at=utc(2024, 6, 1))
+    with MacroStore.open_readonly(path) as reader:
+        assert [r.value for r in reader.history("fake:X")] == [Decimal("1.5")]
+        with pytest.raises(sqlite3.OperationalError):
+            reader.ingest(result([pt("2024-02", "2")]), lag=LAG, fetched_at=utc(2024, 6, 1))

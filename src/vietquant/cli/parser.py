@@ -10,6 +10,7 @@ from vietquant.cli.audit import add_audit_parser
 from vietquant.cli.bench import add_bench_parser
 from vietquant.cli.calibrate import add_calibrate_parser
 from vietquant.cli.catalog import add_catalog_parsers
+from vietquant.cli.chart import add_chart_parser
 from vietquant.cli.data import add_data_parser
 from vietquant.cli.exp import add_exp_parser
 from vietquant.cli.factor import add_factor_parser
@@ -354,5 +355,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_calibrate_parser(commands)
     add_vndata_parser(commands)
     add_macro_parser(commands)
+    add_chart_parser(commands)
     add_filings_parser(commands)
     return parser

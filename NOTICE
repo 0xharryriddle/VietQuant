@@ -2,3 +2,9 @@ VietQuant
 Copyright 2026 Nguyen Thai Cong (Harry Riddle)
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material
+--------------------
+src/vietquant/viz/_fonts.py embeds glyph bitmaps from the X11 "misc-fixed" bitmap fonts (6x13,
+6x13B, 9x18, 9x18B, 10x20) from https://gitlab.freedesktop.org/xorg/font/misc-misc, which are
+public domain ("Public domain font.  Share and enjoy.").

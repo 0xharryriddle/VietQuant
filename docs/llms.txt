@@ -1,0 +1,28 @@
+# VietQuant
+
+> Quant research, backtesting and trading for Vietnam (HOSE, HNX, UPCoM, VN30F) and global markets. VietQuant applies dated venue rules and point-in-time data, and counts every trial. Its standard-library Python core comes with a CLI, a local app, a REST API, an R package, and an MCP server through which AI agents can run counted backtests, read the data behind them and see charts as PNG images.
+
+For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or add `--http 127.0.0.1:8765` (Streamable HTTP at `/mcp`), then read the resource `vietquant://guide`. Every backtest is a trial counted under a budget, a sealed lockbox is never served, and reading data or drawing charts is free.
+
+## Agents
+
+- [MCP server for AI agents](https://0xharryriddle.github.io/VietQuant/mcp/): tools, resources (`vietquant://...`), prompts, PNG charts, the MCP Apps dashboard, Streamable HTTP, and client configs for Claude Code, Claude Desktop, Codex, Cursor and VS Code
+- [Tutorial 28: AI agents, data and charts](https://0xharryriddle.github.io/VietQuant/tutorials/28-ai-agents-data-and-charts/): a scripted MCP session with outputs
+- [Studies and the lockbox](https://0xharryriddle.github.io/VietQuant/studies/): why every trial is counted and how the deflated Sharpe and PBO judge a search
+- [CLI](https://0xharryriddle.github.io/VietQuant/cli/): `vietquant chart` (PNG/SVG from CSV, macro series, runs, JSON) and `vietquant tool` (`chart_render`, `lab_backtest`)
+
+## Core guides
+
+- [Getting started](https://0xharryriddle.github.io/VietQuant/getting-started/): install, first backtest, your own data
+- [Configuration](https://0xharryriddle.github.io/VietQuant/configuration/): every field of a lab backtest config
+- [Markets](https://0xharryriddle.github.io/VietQuant/markets/): venue rules as dated data
+- [World macro and micro data](https://0xharryriddle.github.io/VietQuant/macro/): providers, the point-in-time store, concepts and regions
+- [Visualization](https://0xharryriddle.github.io/VietQuant/visualization/): dashboards, SVG charts and PNG output
+- [Deployment](https://0xharryriddle.github.io/VietQuant/deployment/): the REST API server, including the macro and chart routes
+- [Python API](https://0xharryriddle.github.io/VietQuant/python-api/)
+
+## Optional
+
+- [Architecture](https://0xharryriddle.github.io/VietQuant/architecture/)
+- [Methodology](https://0xharryriddle.github.io/VietQuant/methodology/)
+- [Source code](https://github.com/0xharryriddle/VietQuant)

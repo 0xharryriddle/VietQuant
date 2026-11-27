@@ -28,6 +28,11 @@ def add_serve_parser(commands: argparse._SubParsersAction) -> None:
     serve.add_argument("--tokens", help=f"token spec or file (default: ${TOKENS_ENV})")
     serve.add_argument("--workspace", type=Path, help="directory of CSV bars configs may use")
     serve.add_argument("--experiments-dir", type=Path, help="experiment store root")
+    serve.add_argument(
+        "--macro-store",
+        type=Path,
+        help="SQLite macro store served read-only on /macro (default: $VIETQUANT_MACRO if set)",
+    )
     serve.add_argument("--max-body-bytes", type=int, default=1 << 20)
     serve.add_argument("--rate-limit", type=float, default=120.0, help="requests/minute per token")
     serve.add_argument("--max-jobs", type=int, default=2, help="concurrently running jobs")
@@ -84,6 +89,11 @@ def _fail(message: str) -> int:
     return 2
 
 
+def _macro_store(args: argparse.Namespace) -> str | None:
+    chosen = args.macro_store or os.environ.get("VIETQUANT_MACRO")
+    return str(chosen) if chosen else None
+
+
 def run_serve(args: argparse.Namespace) -> int:
     """Start the server; configuration problems exit 2 with a short message."""
     from vietquant.server import (
@@ -111,6 +121,7 @@ def run_serve(args: argparse.Namespace) -> int:
             port=args.port,
             tokens=TokenStore.parse(spec),
             workspace=str(args.workspace) if args.workspace else None,
+            macro_store=_macro_store(args),
             experiments_dir=str(args.experiments_dir) if args.experiments_dir else None,
             max_body_bytes=args.max_body_bytes,
             rate_per_minute=args.rate_limit,

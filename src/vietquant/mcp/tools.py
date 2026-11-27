@@ -25,6 +25,14 @@ from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import Instrument
 from vietquant.data.bars import MarketData
 from vietquant.experiments.registry import canonical_json, code_version, fingerprint
+from vietquant.mcp.registry import (
+    Registry,
+    RunRecord,
+    RunStore,
+    SessionOptions,
+    ToolOutput,
+    resource_link,
+)
 from vietquant.research.study import LockboxSpent, Study, StudyError, equity_returns
 
 MAX_DATASETS = 64
@@ -80,12 +88,20 @@ class Dataset:
 
 @dataclass(frozen=True, slots=True)
 class Tool:
+    """One MCP tool.  ``handler`` returns a JSON dict or a ``ToolOutput``.
+
+    ``annotations`` are MCP tool hints (``readOnlyHint``, ``openWorldHint`` ...); ``meta`` is the
+    tool's ``_meta`` (for example ``{"ui": {"resourceUri": "ui://..."}}`` for an app view).
+    """
+
     name: str
     title: str
     description: str
     input_schema: dict[str, Any]
     output_schema: dict[str, Any] | None
-    handler: Callable[[dict[str, Any]], dict[str, Any]]
+    handler: Callable[[dict[str, Any]], dict[str, Any] | ToolOutput]
+    annotations: dict[str, Any] | None = None
+    meta: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------- schema helpers
@@ -154,6 +170,38 @@ _STRATEGY_FIELDS: dict[str, Any] = {
 }
 _RUN_KEYS = ("market", "markets", "costs", "slippage", "account", "execution", "benchmark")
 
+# MCP tool hints of the built-in tools; tools added by install() modules declare their own.
+_READS = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True}
+_REGISTERS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True}
+_RECORDS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False}
+_HINTS: dict[str, dict[str, bool]] = {
+    "markets": _READS,
+    "strategies": _READS,
+    "study_report": _READS,
+    "budget": _READS,
+    "audit_lookahead": _READS,
+    "labels": _READS,
+    "analytics": _READS,
+    "dataset_synthetic": _REGISTERS,
+    "dataset_load_csv": _REGISTERS,
+    "backtest": _RECORDS,
+    "optimize": _RECORDS,
+    "walk_forward": _RECORDS,
+    "factor_eval": _RECORDS,
+    "factor_mine": _RECORDS,
+    "portfolio_optimize": _RECORDS,
+    # opening the lockbox spends it for good
+    "lockbox_open": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
+}
+
+
+def _hinted(tool: Tool) -> Tool:
+    hints = _HINTS.get(tool.name)
+    if tool.annotations is not None or hints is None:
+        return tool
+    return dataclasses.replace(tool, annotations={**hints, "openWorldHint": False})
+
+
 _EVIDENCE_SCHEMA = _out(
     {
         "config_hash": _STR,
@@ -192,13 +240,24 @@ class ResearchSession:
         *,
         roots: Sequence[Path] = (),
         max_trials: int | None = None,
+        options: SessionOptions | None = None,
     ) -> None:
         self.study = study
         self.roots = tuple(Path(root).resolve() for root in roots)
         self.max_trials = max_trials
+        self.options = options or SessionOptions()
         self.datasets: dict[str, Dataset] = {}
+        self.runs = RunStore(self.options.max_runs)
+        self.registry = Registry()
         self._view_prints: dict[tuple[str, int], str] = {}
-        self.tools: dict[str, Tool] = {tool.name: tool for tool in self._build_tools()}
+        self.tools: dict[str, Tool] = {t.name: _hinted(t) for t in self._build_tools()}
+        for install in _installers():
+            install(self)
+
+    def add_tool(self, tool: Tool) -> None:
+        if tool.name in self.tools:
+            raise ValueError(f"duplicate MCP tool {tool.name!r}")
+        self.tools[tool.name] = tool
 
     # ------------------------------------------------------------------ datasets
     def _register(self, source: str, data: MarketData, instruments: dict[str, Instrument]) -> dict:
@@ -394,7 +453,7 @@ class ResearchSession:
     def _budget(self, args: dict[str, Any]) -> dict[str, Any]:
         return self.budget_state()
 
-    def _backtest(self, args: dict[str, Any]) -> dict[str, Any]:
+    def _backtest(self, args: dict[str, Any]) -> ToolOutput:
         state = self.budget_state()
         if state["exhausted"]:
             raise ToolError(
@@ -410,16 +469,30 @@ class ResearchSession:
         result = self._run(view, instruments, strategy, config)
         ppy = args.get("periods_per_year", 252)
         summary = lab.summarize(result, instruments, periods_per_year=ppy)
+        label = f"{strategy['name']} on {dataset.handle}"
         try:
             trial = self.study.record_backtest(
-                result,
-                config=record_config,
-                source="agent",
-                label=f"{strategy['name']} on {dataset.handle}",
+                result, config=record_config, source="agent", label=label
             )
         except StudyError as exc:
             raise ToolError(f"result not recorded, so not returned: {exc}") from None
-        return sanitize(
+        self.runs.add(
+            RunRecord(
+                trial_id=str(trial.id),
+                trial_seq=trial.seq,
+                dataset=dataset.handle,
+                label=label,
+                strategy=strategy,
+                config=config,
+                result=result,
+                instruments=instruments,
+                view=view,
+                summary=summary,
+                periods_per_year=ppy,
+            )
+        )
+        links = run_links(str(trial.id))
+        payload = sanitize(
             {
                 "dataset": dataset.handle,
                 "strategy": strategy,
@@ -442,8 +515,10 @@ class ResearchSession:
                         canonical_json(result.to_dict()).encode()
                     ).hexdigest(),
                 },
+                "resources": {name: link["uri"] for name, link in links.items()},
             }
         )
+        return ToolOutput(payload, content=tuple(links.values()))
 
     def _study_report(self, args: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -656,3 +731,41 @@ def fingerprint_config(config: object) -> str:
     from vietquant.experiments.registry import config_hash
 
     return config_hash(config)
+
+
+def run_links(trial_id: str) -> dict[str, dict[str, Any]]:
+    """``resource_link`` blocks for one recorded run (served by data_tools and viz_tools)."""
+    base = f"vietquant://runs/{trial_id}"
+    return {
+        "summary": resource_link(
+            f"{base}/summary.json",
+            "summary.json",
+            mime_type="application/json",
+            description="metrics, warnings and evidence of this trial",
+        ),
+        "equity": resource_link(
+            f"{base}/equity.csv",
+            "equity.csv",
+            mime_type="text/csv",
+            description="timestamp, equity, cash, drawdown per bar",
+        ),
+        "trades": resource_link(
+            f"{base}/trades.csv",
+            "trades.csv",
+            mime_type="text/csv",
+            description="one row per fill",
+        ),
+        "chart": resource_link(
+            f"{base}/charts/equity.png",
+            "equity.png",
+            mime_type="image/png",
+            description="equity curve chart (PNG); drawdown.png and .svg variants also served",
+        ),
+    }
+
+
+def _installers() -> list[Callable[[ResearchSession], None]]:
+    """Modules that add tools, resources and prompts to a session, in registration order."""
+    from vietquant.mcp import data_tools, guide, macro_tools, viz_tools
+
+    return [data_tools.install, macro_tools.install, viz_tools.install, guide.install]

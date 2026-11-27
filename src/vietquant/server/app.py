@@ -94,6 +94,7 @@ class ServerConfig:
     tokens: TokenStore = field(default_factory=lambda: TokenStore([]))
     workspace: str | None = None  # directory of CSV bars that configs may reference
     experiments_dir: str | None = None
+    macro_store: str | None = None  # SQLite point-in-time macro store served read-only on /macro
     max_body_bytes: int = 1 << 20
     rate_per_minute: float = 120.0
     rate_burst: int | None = None
@@ -144,6 +145,8 @@ class ServerConfig:
             value = getattr(self, name)
             if value is not None and not Path(value).is_dir():
                 raise ServerConfigError(f"{name} {value!r} is not a directory")
+        if self.macro_store is not None and not Path(self.macro_store).is_file():
+            raise ServerConfigError(f"macro_store {self.macro_store!r} is not a file")
 
     def warnings(self) -> list[str]:
         out = []

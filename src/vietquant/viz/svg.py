@@ -77,11 +77,23 @@ class SvgChart:
     def __repr__(self) -> str:
         return f"SvgChart({self.width}x{self.height})"
 
+    def png(self, scale: float = 2.0) -> bytes:
+        """Rasterize to PNG bytes (stdlib-only; see :func:`vietquant.viz.raster.svg_to_png`)."""
+        from vietquant.viz.raster import svg_to_png
+
+        return svg_to_png(self.svg, scale=scale)
+
     def save(self, path: str | Path) -> Path:
-        """Write the SVG (UTF-8) to ``path``, creating parent directories."""
+        """Write the chart to ``path``: a PNG (2x) for a ``.png`` suffix, else UTF-8 SVG.
+
+        Parent directories are created.
+        """
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(self.svg, encoding="utf-8")
+        if target.suffix.lower() == ".png":
+            target.write_bytes(self.png())
+        else:
+            target.write_text(self.svg, encoding="utf-8")
         return target
 
 

@@ -6,6 +6,33 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- **AI agents read data and see charts** ([guide](docs/mcp.md)).
+  - The MCP server speaks protocol `2025-11-25` (older versions still work).
+    - It serves resources, resource templates, prompts, completion and `logging/setLevel` besides tools.
+    - Every tool declares annotations (`readOnlyHint`, `destructiveHint`, ...).
+  - Agents can read what they research. Everything comes from the research view, so a sealed lockbox is never served.
+    - Resources cover datasets (summary and bars CSV), in-memory runs (summary, equity, trades, orders, positions, dashboard payload), the study report and trials, and the agent guide.
+    - Tools page that data: `runs`, `run_table`, `dataset_bars`, `dataset_stats`.
+    - `backtest` results link to their tables and charts with `resource_link` blocks.
+  - Point-in-time macro data over MCP:
+    - Tools: `macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`.
+    - `macro_fetch` downloads only with `--allow-network`.
+    - The macro store is opened read-only (`MacroStore.open_readonly`) and set with `--macro-store` or `$VIETQUANT_MACRO`.
+  - Charts as images. `chart` draws runs, datasets, macro series or the agent's own numbers.
+    - It returns MCP image content (PNG) with a text description of the numbers, plus PNG and SVG resources.
+    - `dashboard` opens the interactive backtest dashboard as an [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) view (`ui://vietquant/dashboard.html`) and falls back to an equity PNG on other hosts.
+  - Prompts `research_plan`, `backtest_review`, `macro_brief` and `chart_explain`, and a Markdown agent guide at `vietquant://guide`.
+  - `vietquant mcp --http HOST:PORT` serves Streamable HTTP at `/mcp`:
+    - session ids;
+    - `403` for a foreign Origin;
+    - a bearer token required off loopback (`--token-env`);
+    - a 4 MiB body limit.
+  - PNG without dependencies: `viz.raster.svg_to_png` and `SvgChart.png()` rasterise every SVG chart (anti-aliased, deterministic). They use embedded public-domain X11 bitmap fonts that cover Vietnamese, and `SvgChart.save("x.png")` writes PNG.
+  - Charts outside MCP:
+    - `vietquant chart csv|macro|run|data --out F.png|F.svg` draws from the shell, for agents that read image files.
+    - `vietquant tool` gains `chart_render`.
+  - `vietquant serve --macro-store PATH` adds read-only REST routes `/macro/providers`, `/macro/concepts`, `/macro/regions`, `/macro/series` and `/macro/series/{id}` (JSON or CSV, point in time), plus `/macro/series/{id}/chart.png` and `chart.svg`. All are in `/openapi.json` with their media types.
+
 Competitor parity: features researched from LEAN, NautilusTrader, backtrader, zipline, vectorbt, backtesting.py, bt, quantstats, PyPortfolioOpt, Riskfolio-Lib, skfolio, Qlib, mlfinlab, alphalens, FinRL, ABIDES, hftbacktest, freqtrade, Hummingbot, Jesse, vnstock and FiinQuantX, rebuilt on VietQuant's rules (dated venue rules, causality, every trial counted).
 
 - **Orders** ([guide](docs/orders.md)): stop, stop-limit, MIT, LIT, trailing stop and trailing stop-limit, MTL, MOK and MAK orders, GTD, post-only and reduce-only, OCO/OUO/OTO groups and brackets, `Context.modify`, `order_target_risk` and `order_exclusive`. One shared module drives the bar engine and the runtime simulated venue, so their fills match. Intrabar policies (`pessimistic`, `ohlc`, `olhc`, `nearest`) settle a stop and a target hit in the same bar. A stop that gaps through fills at the open. Conditional orders are emulated on venues without native stops (HOSE, HNX). A triggered exit on unsettled T+2 shares stays pending, and locked bars fill nothing. Lab configs gain an `execution` block and an `exits` block (stop loss, take profit, trailing, time stop, break-even) that applies to any strategy.

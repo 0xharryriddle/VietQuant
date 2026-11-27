@@ -46,7 +46,8 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant lake info\|ingest\|query\|compact\|export` | Local Parquet data lake ([guide](lake.md), [reference](#vietquant-lake)). |
 | `vietquant exp ls\|show\|compare\|reproduce\|rm` | Experiment registry ([guide](experiments.md), [reference](#vietquant-exp)). |
 | `vietquant study [--db PATH] list\|show NAME\|report NAME [--json]\|seal NAME --start ISO` | Search accounting: list studies, show their trials, print the deflated-Sharpe and PBO verdict, seal a lockbox ([guide](studies.md)). |
-| `vietquant mcp --study NAME [--db PATH] [--root DIR]… [--max-trials N] [--seal ISO]` | Serve VietQuant to AI agents over the Model Context Protocol (stdio); every backtest is a counted trial ([guide](mcp.md)). |
+| `vietquant mcp --study NAME [--db PATH] [--root DIR]… [--max-trials N] [--seal ISO] [--macro-store PATH] [--allow-network] [--max-runs N] [--http HOST:PORT [--allow-origin URL]… [--token-env NAME]]` | Serve VietQuant to AI agents over the Model Context Protocol (stdio or Streamable HTTP): tools, readable data and macro resources, PNG charts, prompts and an MCP Apps dashboard; every backtest is a counted trial ([guide](mcp.md)). |
+| `vietquant chart csv FILE --y COL[,COL] [--x COL] [--kind line\|area\|bar\|scatter\|histogram]`, `chart macro SERIES [--store PATH] [--as-of ISO] [--start D] [--end D]`, `chart run PAYLOAD [--name equity\|drawdown\|returns\|monthly\|exposure\|trades]`, `chart data SPEC\|- [--kind K]`, each with `--out F.png\|F.svg [--scale 2] [--width W] [--height H] [--title T] [--theme light\|dark]` | Draw a chart as PNG or SVG from a CSV, a macro series, a `lab backtest --payload` file or a JSON data spec, and print a text description of its numbers ([guide](mcp.md#charts-and-images)). |
 | `vietquant trapbench run [--json] [--trap ID]…`, `trapbench export DIR` | Run the Trap Bench on VietQuant against independent oracles, or export the trap worlds as plain files for other frameworks ([guide](trapbench.md)). |
 | `vietquant optimize CONFIG --space JSON [--sampler grid\|random\|lhs\|halving\|hyperband\|tpe\|gp\|genetic\|cmaes] [--trials 50] [--objective sharpe] [--min-trades N] [--workers N] [--engine serial\|thread\|process] [--seed N] [--timeout S] [--cache F] [--study DB --study-name NAME] [--wfo TRAIN,TEST[,STEP]] [--anchored] [--purge N] [--embargo N] [--json] [--html F]` | Search the parameters of a lab backtest config, optionally as walk-forward optimisation; every trial can be counted in a study ([guide](optimization.md)). |
 | `vietquant factor eval EXPR --data F [--symbols A,B] [--label] [--engine auto\|python\|numpy] [--cache [DIR]] [--tail N] [--out F] [--html F]`, `factor mine --data F --study DB [--proposer grammar_random\|mutate] [--rounds N] [--batch N] [--metric rank_ic\|ic_ir\|sharpe] [--holdout F] [--json] [--html F]` | Evaluate one factor expression on a bars file, or propose, score and record candidate expressions with a deflated verdict ([guide](expressions.md)). |
@@ -63,7 +64,7 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant live replay CONFIG [--json] [--html F]` | Run the config's replay section as a deterministic backtest. |
 | `vietquant feed tail PROVIDER --symbols S [--channels C] [--limit N] [--duration S]` | Print a provider's normalised live events as JSON lines. |
 | `vietquant feed record PROVIDER --symbols S --out DIR [--channels C] [--duration S] [--gzip] [--kinds K]` | Record a live feed to JSONL files that `live replay` can read. |
-| `vietquant serve [--host H] [--port 8800] [--tokens SPEC] [--workspace DIR] [--experiments-dir DIR] [--node CONFIG]… [--allow-live] [--max-trials 200] [--max-workers 2] [--research-timeout 120]` | The authenticated API server with backtest and research endpoints; `--new-token` and `--hash-token` manage tokens ([guide](deployment.md)). |
+| `vietquant serve [--host H] [--port 8800] [--tokens SPEC] [--workspace DIR] [--experiments-dir DIR] [--macro-store PATH] [--node CONFIG]… [--allow-live] [--max-trials 200] [--max-workers 2] [--research-timeout 120]` | The authenticated API server with backtest, research and read-only macro and chart endpoints; `--new-token` and `--hash-token` manage tokens ([guide](deployment.md)). |
 
 ## Point-in-time research
 
@@ -246,4 +247,8 @@ The fast engine rows need the `fast` extra; without numpy they are reported as s
 echo '{"method": "lab_orderbook", "params": {"duration_s": 30}}' | vietquant tool
 ```
 
-`lab_backtest` accepts synthetic data only. `lab_orderbook` limits a simulation to 600 seconds.
+`lab_backtest` accepts synthetic data only. `lab_orderbook` limits a simulation to 600 seconds. `chart_render` draws the agent's own numbers. Its `kind` is `line`, `area`, `bar`, `histogram`, `scatter` or `heatmap`, and `data` takes the same shape as the MCP [chart tool](mcp.md#charts-and-images). It returns `{png_base64, svg, alt, width, height}` and reads and writes no files:
+
+```bash
+echo '{"method": "chart_render", "params": {"kind": "bar", "data": {"categories": ["a", "b"], "values": [1, 2]}}}' | vietquant tool
+```

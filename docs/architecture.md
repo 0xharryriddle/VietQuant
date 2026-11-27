@@ -37,8 +37,10 @@ flowchart LR
   ml --> lab
   lab --> experiments[experiments<br/>run registry]
   research --> lab
-  lab --> mcp[mcp<br/>guard-railed agent server]
+  lab --> mcp[mcp<br/>agent server: tools · resources · charts]
   research --> mcp
+  macro --> mcp
+  viz --> mcp
   mcp --> cli
   lab --> trapbench[trapbench<br/>traps · oracles · report]
   runtime --> trapbench
@@ -71,12 +73,12 @@ flowchart LR
 | `backtest` | The event-driven bar engine: portfolio and ledger, cost and slippage models, bar execution rules, venue rule enforcement (`venue`), the strategy base class with built-in strategies, and tidy result tables (`tables`). |
 | `runtime` | The event-driven trading runtime: normalised events, clocks, the message bus, cache, order management, pre-trade risk with a kill switch, accounting with settlement, simulated/paper/broker venues, replay, recording and `TradingNode`. The same strategy code runs in backtest, paper and live mode. |
 | `adapters` | Data-feed and broker adapters (crypto exchanges, US and FX providers, SSI and DNSE for Vietnam) behind the `DataProvider` and `Broker` protocols, with a registry that records what each provider offers and what was verified. |
-| `macro` | World macro and micro data: provider connectors (international organisations over SDMX, World Bank, DBnomics, FRED/ALFRED, UN Comtrade, national statistics offices and central banks, Vietnam's SBV and GSO, and company filings from SEC EDGAR, EDINET and ESEF), a point-in-time SQLite store that dates every value by when it became known (`vintage`, `release`, `captured`, `estimated`), canonical concepts with per-country source chains, dated region memberships, panels and as-of alignment, the backtest feed behind `Context.macro`, the `macro_filter` strategy and growth/inflation quadrants. It sits above `adapters` and `backtest`; `backtest`, `features` and `analytics` never import it, and only `lab`, `app` and `cli` wire it in. |
+| `macro` | World macro and micro data: provider connectors (international organisations over SDMX, World Bank, DBnomics, FRED/ALFRED, UN Comtrade, national statistics offices and central banks, Vietnam's SBV and GSO, and company filings from SEC EDGAR, EDINET and ESEF), a point-in-time SQLite store that dates every value by when it became known (`vintage`, `release`, `captured`, `estimated`), canonical concepts with per-country source chains, dated region memberships, panels and as-of alignment, the backtest feed behind `Context.macro`, the `macro_filter` strategy and growth/inflation quadrants. It sits above `adapters` and `backtest`; `backtest`, `features` and `analytics` never import it, and only `lab`, `app`, `mcp`, `server` and `cli` wire it in. |
 | `lake` | A local data lake: Hive-partitioned Parquet with exact decimals, DuckDB views, idempotent writes, incremental ingestion, compaction and content hashes. |
 | `portfolio` | Covariance estimators, constrained optimisers (minimum variance, mean–variance, maximum Sharpe, risk parity, HRP, Black–Litterman), risk contributions, VaR/CVaR, a factor risk model, cost-aware learned portfolios (`learned`), the double-selection factor test (`factor_zoo`), out-of-sample PCA residuals (`statarb`) and the `optimized_portfolio` strategy, in pure Python. |
 | `experiments` / `ml` | A SQLite run registry with config hashes, code versions, data fingerprints and reproduction; purged and walk-forward cross-validation, model factories (`[ml]`), forecast comparison and conformal intervals (`ml.forecast`, pure Python) and the `ml_signal` strategy. |
 | `research.study` | Search accounting: a `Study` records every trial (backtests, sweep points, models, agent runs) in the experiment database, deflates the best Sharpe by the true trial count, estimates PBO with CSCV (`stats.overfitting`) and keeps a sealed lockbox that opens once. |
-| `mcp` | A Model Context Protocol server on stdio for AI agents: markets, datasets, strategies, backtests, study reports and the lockbox as tools; every backtest is a recorded trial under a budget, and every result carries its evidence. |
+| `mcp` | A Model Context Protocol server for AI agents over stdio or Streamable HTTP (`http`). Markets, datasets, strategies, backtests, research searches, study reports and the lockbox are tools. Every backtest is a recorded trial under a budget, and every result carries its evidence. The same session serves the data an agent may read: research-view datasets, in-memory runs and macro series, as resources and paging tools (`data_tools`, `macro_tools`). It also serves PNG/SVG charts as image content (`viz_tools`), an MCP Apps dashboard view (`app_view`), and the agent guide and prompts (`guide`). `registry` holds the shared content, resource and prompt types; `server` only speaks the protocol. |
 | `trapbench` | The Trap Bench: seeded synthetic worlds for ten research traps, independent oracles, the VietQuant runners, the naive baselines and the report. A top layer like `studio`. |
 | `fast` | A NumPy vectorised backtester and parameter sweeps with the event engine's timing (`[fast]`), and the benchmark suite. |
 | `_native` | Loader for the optional Rust core (`rust/vietquant-core`): order book and call auction with output identical to the Python implementation. |
@@ -88,7 +90,7 @@ flowchart LR
 | `rl` | Reinforcement learning on the standard library: the `Env` contract and spaces, five environments (trading, portfolio, execution, market making, multi-agent market), wrappers, reference agents, baseline policies, paired evaluation, and the experiment runner (which loads data through `lab`). `rl.gym` holds the Gymnasium adapters (`[rl]` extra), `rl.sb3` the Stable-Baselines3 agents and `rl.deep_statarb` the CNN-transformer statistical-arbitrage allocator (both `[drl]`). |
 | `plugins` | Registries that merge built-ins, in-process registrations and entry points. |
 | `lab` | Strict config parsing and orchestration: data → strategy → engine → analytics → dashboard payload, and book spec → simulation → frames. |
-| `viz` | Self-contained HTML dashboards (backtest, order book, dataset), payload computations (`insights`), static SVG charts and tearsheets (`svg`), and notebook display (`notebook`). |
+| `viz` | Self-contained HTML dashboards (backtest, order book, dataset), payload computations (`insights`), static SVG charts and tearsheets (`svg`), a stdlib SVG-to-PNG rasteriser with embedded public-domain bitmap fonts (`raster`), chart builders for agents with text descriptions (`agent_charts`), and notebook display (`notebook`). |
 | `app`, `live` | Loopback-only HTTP servers: the interactive app and a live order-book stream (server-sent events). |
 | `server` | The authenticated API server: REST and WebSocket on asyncio, bearer tokens with roles, rate limits, a bounded job pool, and extension routes for trading nodes. |
 | `tools` | Allow-listed JSON request/response methods for scripts and AI agents (`vietquant tool`, `vietquant tool-session`). |

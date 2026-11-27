@@ -24,7 +24,7 @@ Backtest nói dối theo những cách đã biết: khớp lệnh ở mức giá
 - **Point-in-time ngay từ thiết kế.** Một [`Universe`](docs/data.md#point-in-time-universe-and-fundamentals) gồm niêm yết, hủy niêm yết và thành phần chỉ số tại từng ngày, dữ liệu cơ bản chỉ hiện ra từ ngày công bố (bản điều chỉnh từ ngày của nó), và lệnh khớp sớm nhất ở bar kế tiếp.
 - **Luật sàn là dữ liệu có ngày hiệu lực.** Biên độ giá, bước giá, lô chẵn, thanh toán T+n, phiên khớp lệnh định kỳ, thuế, lịch nghỉ, sự kiện doanh nghiệp và ký quỹ phái sinh, dưới dạng các [phiên bản có nguồn và ngày hiệu lực](docs/markets.md#rule-history): backtest năm 2017 chạy theo luật năm 2017, và 299 cổ phiếu HNX chuyển sang HOSE ngày 28/12/2026 đổi luật đúng ngày đó.
 - **Một đường code duy nhất.** Chiến lược trên bar chạy nguyên vẹn trong engine backtest, trong replay của runtime sự kiện, trên sàn paper với dữ liệu thật, và qua broker; sàn mô phỏng áp cùng luật thị trường và tái lập chính xác các lệnh khớp của engine.
-- **AI agent có rào chắn.** `vietquant mcp` cho Claude, Codex hay bất kỳ MCP client nào nghiên cứu bằng VietQuant, trong khi mọi backtest agent chạy đều là một lần thử được đếm trong giới hạn ngân sách, lockbox vẫn niêm phong và mọi kết quả đều kèm bằng chứng ([hướng dẫn](docs/mcp.md)).
+- **AI agent có rào chắn.** `vietquant mcp` cho Claude, Codex hay bất kỳ MCP client nào nghiên cứu bằng VietQuant, qua stdio hoặc Streamable HTTP. Mọi backtest agent chạy đều là một lần thử được đếm trong giới hạn ngân sách, lockbox vẫn niêm phong và mọi kết quả đều kèm bằng chứng. Agent còn đọc được dữ liệu đằng sau kết quả (bar của dataset, các bảng của lần chạy, chuỗi vĩ mô point-in-time) và xem biểu đồ PNG của chúng. Host hỗ trợ MCP Apps có thêm dashboard tương tác ([hướng dẫn](docs/mcp.md)).
 - **Đo đạc, không tuyên bố suông.** [Trap Bench](docs/trapbench.md) chạy mười lăm cái bẫy nghiên cứu và khớp lệnh qua VietQuant và các framework khác, đối chiếu với oracle độc lập; Alpha158 và Alpha360 được [đối chiếu với chính Qlib](docs/alpha158.md), chỉ báo được đối chiếu với TA-Lib và khớp lệnh cấp tick với hftbacktest; [tốc độ](docs/performance.md#5-versus-other-frameworks) được đo so với backtrader, backtesting.py, NautilusTrader, vectorbt và Optuna trên cùng một workload, kể cả những chỗ VietQuant chậm hơn.
 - **Lõi không có dependency, chạy cục bộ và tái lập được.** Lõi là Python thuần với tiền tệ `Decimal` chính xác; pandas, NumPy, scikit-learn, LightGBM, PyTorch và lõi Rust là tùy chọn. Mỗi lần chạy là một config JSON có seed, và kho thí nghiệm lưu hash của config, phiên bản code và dấu vân tay của dữ liệu.
 
@@ -197,6 +197,7 @@ Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên d
 | 25 | [Tick-level backtesting](docs/tutorials/25-tick-level-backtesting.md) | Chạy market maker trên dữ liệu tick tổng hợp và so sánh mô hình hàng đợi và độ trễ. |
 | 26 | [Factor research with expressions](docs/tutorials/26-factor-mining-with-expressions.md) | Viết biểu thức kiểu Qlib, dựng Alpha360 và khai phá factor với mọi lần thử đều được đếm. |
 | 27 | [World macro data](docs/tutorials/27-world-macro-data.md) | Tải chuỗi vĩ mô chính thức theo point-in-time, lọc backtest theo dữ liệu đó mà không nhìn trước tương lai, và tính Sharpe cùng lợi suất USD dựa trên chúng. |
+| 28 | [AI agents, data and charts](docs/tutorials/28-ai-agents-data-and-charts.md) | Kết nối agent qua MCP, cho agent đọc các bảng đằng sau một backtest và xem biểu đồ của chúng, và vẽ chuỗi vĩ mô như được biết tại một ngày. |
 
 Notebook chạy được nằm trong [`examples/notebooks`](examples/notebooks): từ dữ liệu tới backtest, nghiên cứu feature, market regime, và reinforcement learning.
 
@@ -319,7 +320,7 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 | Hướng dẫn | Nội dung |
 |---|---|
 | [Getting started](docs/getting-started.md) | Cài đặt, app, CLI và dữ liệu riêng |
-| [Trap Bench](docs/trapbench.md) · [Studies](docs/studies.md) · [AI agents (MCP)](docs/mcp.md) | Các cái bẫy và điểm của từng framework; kế toán tìm kiếm và lockbox; server cho agent có rào chắn |
+| [Trap Bench](docs/trapbench.md) · [Studies](docs/studies.md) · [AI agents (MCP)](docs/mcp.md) | Các cái bẫy và điểm của từng framework; kế toán tìm kiếm và lockbox; server cho agent có rào chắn, tài nguyên dữ liệu và biểu đồ của nó |
 | [Configuration](docs/configuration.md) | Mọi trường của config backtest và order book, gồm luật sàn và sự kiện doanh nghiệp |
 | [Markets](docs/markets.md) | Luật sàn cho Việt Nam, cổ phiếu Mỹ, crypto, FX và futures |
 | [Live trading](docs/live.md) · [Providers](docs/providers.md) | Runtime sự kiện, rủi ro và sàn; nguồn dữ liệu và broker |

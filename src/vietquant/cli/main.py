@@ -354,6 +354,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_macro(args)
 
+    if args.command == "chart":
+        from vietquant.cli.chart import run_chart
+
+        return run_chart(args)
+
     if args.command == "filings":
         from vietquant.cli.filings import run_filings
 

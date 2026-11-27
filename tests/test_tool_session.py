@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
+import struct
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -706,3 +708,78 @@ def test_output_error_is_not_masked_by_input_cleanup_error() -> None:
     with pytest.raises(OSError, match="output failure"):
         tool_session.run_tool_session(session, source, output)
     assert not source.closed and not output.closed and session.remaining == 0
+
+
+CHART = {
+    "method": "chart_render",
+    "params": {
+        "kind": "line",
+        "data": {"x": ["2024-01-01", "2024-01-02", "2024-01-03"], "series": {"a": [1, 3, 2]}},
+        "width": 400,
+        "height": 240,
+        "scale": 1,
+        "title": "Price (VND)",
+    },
+}
+
+
+def test_chart_render_returns_png_svg_and_alt() -> None:
+    assert "chart_render" in invoke_local_tool({"method": "capabilities", "params": {}})["methods"]
+    result = invoke_local_tool(CHART)
+    assert set(result) == {"png_base64", "svg", "alt", "width", "height"}
+    png = base64.b64decode(result["png_base64"], validate=True)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert struct.unpack(">II", png[16:24]) == (400, 240)
+    assert (result["width"], result["height"]) == (400, 240)
+    assert result["svg"].lstrip().startswith(("<svg", "<?xml"))
+    assert "Price (VND)" in result["svg"] and "first 1" in result["alt"]
+    assert invoke_local_tool(CHART) == result
+    json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"kind": "line"},
+        {**CHART["params"], "path": "/etc/passwd"},
+        {**CHART["params"], "kind": "pie"},
+        {**CHART["params"], "data": {"series": {"a": [0.0] * 10_001}}},
+        {**CHART["params"], "scale": 4},
+        {**CHART["params"], "scale": True},
+        {**CHART["params"], "width": 2000, "height": 1500, "scale": 3},
+        {**CHART["params"], "title": 5},
+        {**CHART["params"], "theme": "neon"},
+    ],
+)
+def test_chart_render_rejects_bad_params(params: dict) -> None:
+    with pytest.raises(ValueError):
+        invoke_local_tool({"method": "chart_render", "params": params})
+
+
+def test_chart_render_through_session_and_cli() -> None:
+    session = LocalToolSession(["chart_render"], max_attempts=2)
+    reply = session.handle_line(json.dumps(CHART))
+    assert reply["ok"] and reply["result"] == invoke_local_tool(CHART)
+    run = subprocess.run(
+        [sys.executable, "-m", "vietquant", "tool"],
+        input=json.dumps(CHART),
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=ROOT,
+    )
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"ok": True, "result": reply["result"]}
+    bad = subprocess.run(
+        [sys.executable, "-m", "vietquant", "tool"],
+        input=json.dumps({**CHART, "params": {**CHART["params"], "kind": "pie"}}),
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=ROOT,
+    )
+    assert bad.returncode == 2
+    assert json.loads(bad.stdout) == {
+        "ok": False,
+        "error": {"code": "invalid_or_unsupported_request"},
+    }

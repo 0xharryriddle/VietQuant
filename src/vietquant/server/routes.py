@@ -120,6 +120,7 @@ class Route:
     status: int = 200
     query: tuple[tuple[str, str], ...] = ()  # (name, description) boolean-or-string parameters
     max_body: int | None = None  # tighter body limit than the server's, checked before reading
+    media: dict[str, dict[str, Any]] | None = None  # success media types -> schema (not JSON)
     _pattern: re.Pattern[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -158,6 +159,7 @@ class RouteTable:
         status: int = 200,
         query: tuple[tuple[str, str], ...] = (),
         max_body: int | None = None,
+        media: dict[str, dict[str, Any]] | None = None,
     ) -> Route:
         if method not in ("GET", "POST", "PUT", "DELETE") or not path.startswith("/"):
             raise ValueError(f"invalid route {method} {path}")
@@ -180,6 +182,7 @@ class RouteTable:
             status,
             query,
             max_body,
+            media,
         )
         self._routes.append(route)
         return route
@@ -534,12 +537,249 @@ async def _experiment(req: Request) -> dict[str, Any]:
     return {"experiment": run.to_dict()}
 
 
+# ------------------------------------------------------------------------------ macro (read-only)
+
+_BINARY = {"type": "string", "format": "binary"}
+_MACRO_ID = "series id '<provider>:<code>', URL-encoded (a '/' in the code is %2F)"
+_MACRO_VIEW = (
+    ("as_of", "ISO date (00:00 UTC) or timestamp: only what was public then; omit = look-ahead"),
+    ("start", "first period, canonical (2015, 2015-Q1, 2015-03)"),
+    ("end", "last period, canonical"),
+)
+
+
+def _query(req: Request, name: str) -> str | None:
+    values = req.query.get(name)
+    return values[-1] or None if values else None
+
+
+def _macro_path(req: Request) -> str:
+    path = req.server.config.macro_store
+    if path is None:
+        raise ApiError(
+            409,
+            "macro_store_not_configured",
+            "No macro store is configured: start the server with --macro-store PATH "
+            "(or set VIETQUANT_MACRO) and fill it with `vietquant macro fetch`.",
+        )
+    return path
+
+
+async def _macro_call(req: Request, fn: Callable[[Any], Any]) -> Any:
+    """Run ``fn(store)`` on a worker thread with the store opened read-only just for it."""
+    from vietquant.macro.model import MacroError
+    from vietquant.macro.store import MacroStore
+
+    path = _macro_path(req)
+
+    def work() -> Any:
+        with MacroStore.open_readonly(path) as store:
+            return fn(store)
+
+    try:
+        return await asyncio.to_thread(work)
+    except MacroError as exc:
+        missing = str(exc).startswith("unknown series")
+        raise ApiError(
+            404 if missing else 400, "not_found" if missing else "invalid_query", str(exc)
+        ) from None
+    except ValueError as exc:  # a malformed as_of
+        raise ApiError(400, "invalid_query", str(exc)) from None
+
+
+async def _macro_providers(req: Request) -> dict[str, Any]:
+    from dataclasses import asdict
+
+    from vietquant.macro.provider import list_macro_providers
+
+    infos = list_macro_providers().values()
+    return {"providers": [{**asdict(i), "areas": list(i.areas), "env": list(i.env)} for i in infos]}
+
+
+async def _macro_concepts(req: Request) -> dict[str, Any]:
+    from dataclasses import asdict
+
+    from vietquant.macro.baskets import list_baskets
+    from vietquant.macro.concepts import list_concepts
+
+    return {
+        "concepts": [{**asdict(c), "frequencies": list(c.frequencies)} for c in list_concepts()],
+        "baskets": [
+            {**asdict(b), "concepts": list(b.concepts), "areas": list(b.areas)}
+            for b in list_baskets()
+        ],
+    }
+
+
+async def _macro_regions(req: Request) -> dict[str, Any]:
+    from vietquant.macro import regions
+
+    try:
+        on = date.fromisoformat(_query(req, "on")) if _query(req, "on") else None
+        group = _query(req, "group")
+        if group is None:
+            return {"groups": {n: len(regions.members(n, on)) for n in regions.group_names()}}
+        members = []
+        for code in regions.members(group, on):
+            try:
+                c = regions.country(code)
+                members.append(
+                    {"code": code, "name": c.name, "region": c.region, "income": c.income}
+                )
+            except ValueError:  # non-country member such as EUU
+                members.append({"code": code, "name": "", "region": "", "income": ""})
+        return {"group": group, "members": members, "disputed": regions.disputed(group)}
+    except ValueError as exc:
+        raise ApiError(400, "invalid_query", str(exc)) from None
+
+
+async def _macro_search(req: Request) -> dict[str, Any]:
+    from vietquant.cli.macro import _meta_dict
+
+    try:
+        limit = int(_query(req, "limit") or "50")
+    except ValueError:
+        raise ApiError(400, "invalid_query", "limit must be an integer.") from None
+    if not 1 <= limit <= 500:
+        raise ApiError(400, "invalid_query", "limit must be between 1 and 500.")
+
+    def find(store: Any) -> list[Any]:
+        return store.list_series(
+            provider=_query(req, "provider"),
+            area=_query(req, "country"),
+            query=_query(req, "query"),
+        )
+
+    found = await _macro_call(req, find)
+    return {
+        "series": [_meta_dict(m) for m in found[:limit]],
+        "total": len(found),
+        "truncated": len(found) > limit,
+    }
+
+
+def _macro_view(req: Request, store: Any) -> tuple[Any, Any, list[Any]]:
+    """``(meta, as_of, rows)`` of the requested series view: look-ahead unless ``as_of``."""
+    from vietquant.cli.macro import _instant
+
+    series, at = req.params["id"], _instant(_query(req, "as_of"))
+    start, end, strict = _query(req, "start"), _query(req, "end"), req.flag("strict")
+    meta = store.meta(series)
+    if at is None:
+        rows = store.latest(series, start=start, end=end, strict=strict)
+    else:
+        rows = store.asof(series, at, start=start, end=end, strict=strict)
+    return meta, at, rows
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def _binary(body: bytes | str, content_type: str) -> Response:
+    data = body.encode("utf-8") if isinstance(body, str) else body
+    return Response(200, data, content_type, {"Cache-Control": "no-store"})
+
+
+async def _macro_series(req: Request) -> dict | Response:
+    from vietquant.cli.macro import _meta_dict
+
+    fmt = (_query(req, "format") or "json").lower()
+    if fmt not in ("json", "csv"):
+        raise ApiError(400, "invalid_query", "format must be json or csv.")
+
+    def read(store: Any) -> dict[str, Any] | str:
+        meta, at, rows = _macro_view(req, store)
+        if fmt == "csv":
+            import csv
+            import io
+
+            out = io.StringIO()
+            writer = csv.writer(out, lineterminator="\n")
+            writer.writerow(
+                ["series_id", "period", "period_end", "value", "available_at", "pit", "revision"]
+            )
+            for r in rows:
+                writer.writerow(
+                    [meta.id, r.period, r.period_end.isoformat(), str(r.value),
+                     _stamp(r.available_at), r.pit, r.revision]
+                )  # fmt: skip
+            return out.getvalue()
+        return {
+            "series": _meta_dict(meta),
+            "view": "latest" if at is None else "as_of",
+            "as_of": None if at is None else _stamp(at),
+            "look_ahead": at is None,
+            "points": [
+                {
+                    "period": r.period,
+                    "period_end": r.period_end.isoformat(),
+                    "value": str(r.value),
+                    "available_at": _stamp(r.available_at),
+                    "pit": r.pit,
+                    "revision": r.revision,
+                }
+                for r in rows
+            ],
+        }
+
+    result = await _macro_call(req, read)
+    return _binary(result, "text/csv; charset=utf-8") if isinstance(result, str) else result
+
+
+def _macro_chart(png: bool) -> Handler:
+    async def handler(req: Request) -> Response:
+        from vietquant.cli.macro import _meta_dict
+
+        try:
+            scale = float(_query(req, "scale") or "2")
+        except ValueError:
+            raise ApiError(400, "invalid_query", "scale must be a number.") from None
+        if not 0.25 <= scale <= 4:
+            raise ApiError(400, "invalid_query", "scale must be between 0.25 and 4.")
+
+        def read(store: Any) -> tuple[dict[str, Any], list[tuple[str, float]]]:
+            meta, at, rows = _macro_view(req, store)
+            return _meta_dict(meta), [(r.period_end.isoformat(), float(r.value)) for r in rows]
+
+        meta, points = await _macro_call(req, read)
+        if not points:
+            raise ApiError(404, "no_data", "The series has no observations in this view.")
+        svg = _macro_chart_svg(meta, points)
+        if not png:
+            return _binary(svg, "image/svg+xml")
+        try:
+            from vietquant.viz.raster import svg_to_png
+        except ModuleNotFoundError:
+            raise ApiError(501, "not_available", "PNG rendering is not available.") from None
+        return _binary(await asyncio.to_thread(svg_to_png, svg, scale=scale), "image/png")
+
+    return handler
+
+
+def _macro_chart_svg(meta: dict[str, Any], points: list[tuple[str, float]]) -> str:
+    try:
+        from vietquant.viz.agent_charts import macro_chart
+    except ModuleNotFoundError:
+        from vietquant.viz.svg import line_chart
+
+        title = f"{meta['id']}  {meta['title']}"
+        chart = line_chart(
+            [v for _, v in points],
+            [datetime.fromisoformat(d) for d, _ in points],
+            title=title,
+            y_label=str(meta.get("unit") or ""),
+        )
+        return chart.svg
+    return macro_chart(meta, points).chart.svg
+
+
 async def _openapi(req: Request) -> dict[str, Any]:
     return build_openapi(req.server.routes, req.server.hub.topics())
 
 
 _OBJ = {"type": "object", "additionalProperties": True}
-_FLAGS = ("async", "html")  # boolean query parameters (0 or 1)
+_FLAGS = ("async", "html", "strict")  # boolean query parameters (0 or 1)
 _CONFIG_NOTE = " Config: see docs/configuration.md; data is limited to synthetic or workspace csv."
 
 
@@ -586,6 +826,46 @@ def register_builtin_routes(table: RouteTable) -> None:
         ),
     )  # fmt: skip
     add("GET", "/experiments/{id}", _experiment, summary="One logged run", tags=("experiments",))
+    add("GET", "/macro/providers", _macro_providers, summary="List macro data providers",
+        tags=("macro",))  # fmt: skip
+    add("GET", "/macro/concepts", _macro_concepts, summary="Canonical macro concepts and baskets",
+        tags=("macro",))  # fmt: skip
+    add(
+        "GET", "/macro/regions", _macro_regions, tags=("macro",),
+        summary="Region groups, or the members of one group on a date",
+        query=(("group", "group name (omit to list groups)"), ("on", "date YYYY-MM-DD")),
+    )  # fmt: skip
+    add(
+        "GET", "/macro/series", _macro_search, tags=("macro",),
+        summary="Search the series in the macro store (needs --macro-store)",
+        query=(
+            ("query", "case-insensitive substring of the id or title"),
+            ("provider", "exact provider name"), ("country", "exact area code, e.g. VNM"),
+            ("limit", "1-500, default 50"),
+        ),
+    )  # fmt: skip
+    add(
+        "GET", "/macro/series/{id}", _macro_series, tags=("macro",),
+        summary="One stored series, point in time (needs --macro-store)",
+        query=(
+            *_MACRO_VIEW, ("strict", "1 ignores estimated release dates"),
+            ("format", "json (default) or csv"),
+        ),
+        media={
+            "application/json": {"type": "object", "additionalProperties": True},
+            "text/csv": {"type": "string"},
+        },
+    )  # fmt: skip
+    for ext, mime in (("png", "image/png"), ("svg", "image/svg+xml")):
+        add(
+            "GET", f"/macro/series/{{id}}/chart.{ext}", _macro_chart(ext == "png"), tags=("macro",),
+            summary=f"{ext.upper()} line chart of one stored series (needs --macro-store)",
+            query=(
+                *_MACRO_VIEW, ("strict", "1 ignores estimated release dates"),
+                *((("scale", "PNG pixel scale 0.25-4, default 2"),) if ext == "png" else ()),
+            ),
+            media={mime: _BINARY if ext == "png" else {"type": "string"}},
+        )  # fmt: skip
     from vietquant.server.research import register_research_routes
 
     register_research_routes(table)
@@ -623,10 +903,20 @@ def build_openapi(table: RouteTable, topics: list[str]) -> dict[str, Any]:
             "responses": {
                 str(route.status): {
                     "description": "Success",
-                    "content": {"application/json": {"schema": route.response or _OBJ}},
+                    "content": {
+                        mime: {"schema": schema}
+                        for mime, schema in (
+                            route.media or {"application/json": route.response or _OBJ}
+                        ).items()
+                    },
                 },
                 "400": _error("Invalid request"),
                 "404": _error("Not found"),
+                **(
+                    {"409": _error("Macro store not configured")}
+                    if route.path.startswith("/macro/series")
+                    else {}
+                ),
                 "429": _error("Rate limited or too many jobs"),
             },
         }

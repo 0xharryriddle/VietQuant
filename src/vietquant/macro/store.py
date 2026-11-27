@@ -225,6 +225,39 @@ class MacroStore:
             self._db.close()
             raise
 
+    @classmethod
+    def open_readonly(cls, path: str | Path) -> MacroStore:
+        """Open an existing store read-only (SQLite ``mode=ro`` plus ``query_only``).
+
+        Never creates, migrates or writes the file; the connection may be used from other
+        threads (callers serialise access).
+        """
+        target = Path(path).expanduser().resolve()
+        if not target.is_file():
+            raise MacroError(f"{target}: macro store does not exist")
+        db = sqlite3.connect(
+            f"{target.as_uri()}?mode=ro",
+            uri=True,
+            timeout=30.0,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        try:
+            db.execute("PRAGMA query_only=ON")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version != _SCHEMA_VERSION:
+                raise MacroError(f"{target}: unsupported store schema version {version}")
+        except sqlite3.Error as exc:
+            db.close()
+            raise MacroError(f"{target}: not a readable macro store: {exc}") from None
+        except BaseException:
+            db.close()
+            raise
+        store = cls.__new__(cls)
+        store.path = str(target)
+        store._db = db
+        return store
+
     # ------------------------------------------------------------------ lifecycle
     def close(self) -> None:
         self._db.close()

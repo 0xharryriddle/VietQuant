@@ -1,7 +1,9 @@
 # MCP server for AI agents
 
-`vietquant mcp` lets an AI agent (Claude Code, Claude Desktop, Codex, any MCP client) do quant
-research with VietQuant **without being able to fool itself**.
+`vietquant mcp` lets an AI agent (Claude Code, Claude Desktop, Codex, Cursor, VS Code, any MCP
+client) do quant research with VietQuant **without being able to fool itself**. The agent can
+also read the data behind every result (datasets, run tables, point-in-time macro series) and
+look at charts of it as PNG images.
 
 ## Why
 
@@ -23,7 +25,8 @@ of attempts behind it. The harness removes the choice:
 ## Run it
 
 ```bash
-vietquant mcp --study demo [--db PATH] [--root DIR]... [--max-trials N] [--seal YYYY-MM-DD]
+vietquant mcp --study demo [--db PATH] [--root DIR]... [--max-trials N] [--seal YYYY-MM-DD] \
+    [--macro-store PATH] [--allow-network] [--http HOST:PORT]
 ```
 
 | Option | Meaning |
@@ -34,15 +37,25 @@ vietquant mcp --study demo [--db PATH] [--root DIR]... [--max-trials N] [--seal 
 | `--max-trials N` | study-wide budget, counting trials from earlier sessions |
 | `--seal DATE` | lockbox start; a different date is refused once trials exist |
 | `--hypothesis TEXT` | stored with a new study |
+| `--macro-store PATH` | [macro](macro.md) store the macro tools read, opened read-only (default `$VIETQUANT_MACRO`; otherwise none) |
+| `--allow-network` | let `macro_fetch` download series from providers into the macro store (off by default) |
+| `--max-runs N` | backtest runs kept in memory for tables and charts (default 32, oldest evicted) |
+| `--http HOST:PORT` | serve [Streamable HTTP](#streamable-http) at `/mcp` instead of stdio |
+| `--allow-origin URL` | extra browser Origin accepted over HTTP; repeatable |
+| `--token-env NAME` | environment variable holding the bearer token HTTP clients must send; required off loopback |
 
-`python -m vietquant.mcp ...` is equivalent. The transport is stdio: JSON-RPC 2.0, one JSON
-message per line, protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`. stdout carries
-protocol messages only; logs go to stderr. Lines over 1 MiB are refused with `-32600`.
+`python -m vietquant.mcp ...` is equivalent. The default transport is stdio: JSON-RPC 2.0, one
+JSON message per line. stdout carries protocol messages only, and logs go to stderr. Lines over
+1 MiB are refused with `-32600`. Protocol versions are `2025-11-25` (latest), `2025-06-18`,
+`2025-03-26` and `2024-11-05`. Fields newer than the negotiated version are dropped; for versions
+before `2025-06-18`, `resource_link` blocks become text lines.
 
 ### Claude Code
 
 ```bash
 claude mcp add vietquant -- vietquant mcp --study demo --max-trials 200
+# over HTTP, with the server started separately (see Streamable HTTP)
+claude mcp add --transport http vietquant http://127.0.0.1:8765/mcp
 ```
 
 ### Claude Desktop (`claude_desktop_config.json`)
@@ -53,7 +66,8 @@ claude mcp add vietquant -- vietquant mcp --study demo --max-trials 200
     "vietquant": {
       "command": "vietquant",
       "args": ["mcp", "--study", "demo", "--max-trials", "200",
-               "--seal", "2024-01-01", "--root", "/path/to/bars"]
+               "--seal", "2024-01-01", "--root", "/path/to/bars",
+               "--macro-store", "/path/to/macro.sqlite"]
     }
   }
 }
@@ -65,7 +79,21 @@ claude mcp add vietquant -- vietquant mcp --study demo --max-trials 200
 [mcp_servers.vietquant]
 command = "vietquant"
 args = ["mcp", "--study", "demo", "--max-trials", "200"]
+
+# or over HTTP
+[mcp_servers.vietquant_http]
+url = "http://127.0.0.1:8765/mcp"
+bearer_token_env_var = "VQ_MCP_TOKEN"   # only when the server runs with --token-env
 ```
+
+### Cursor (`.cursor/mcp.json`) and VS Code (`.vscode/mcp.json`)
+
+```json
+{ "mcpServers": { "vietquant": { "command": "vietquant", "args": ["mcp", "--study", "demo"] } } }
+```
+
+VS Code uses `"servers"` instead of `"mcpServers"` and takes `"type": "stdio"`, or
+`"type": "http"` with a `"url"`.
 
 ## Tools
 
@@ -75,7 +103,7 @@ args = ["mcp", "--study", "demo", "--max-trials", "200"]
 | `strategies` | built-in strategy names, descriptions and default parameters |
 | `dataset_synthetic` | seeded synthetic universe (`seed`, `symbols`, `days`, ...) to a dataset handle |
 | `dataset_load_csv` | bars CSV under an allowed `--root` to a dataset handle |
-| `backtest` | run through the lab engine; auto-recorded as a trial; returns metrics plus `evidence` |
+| `backtest` | run through the lab engine; auto-recorded as a trial; returns metrics, `evidence` and links to the run's tables and charts |
 | `study_report` | `Study.report()`: trial count, deflated Sharpe, PBO, verdict, lockbox, contamination |
 | `lockbox_open` | evaluate one frozen config on the sealed segment, once; `force=true` is recorded and contaminates the study |
 | `budget` | trials used and remaining, seal state |
@@ -87,16 +115,175 @@ args = ["mcp", "--study", "demo", "--max-trials", "200"]
 | `labels` | triple-barrier labels of one symbol; not a trial |
 | `portfolio_optimize` | `mean_risk`, `herc` or `nco` weights from research-view returns; one trial |
 | `analytics` | extended performance summary of a recorded trial (by `trial_id`); not a trial |
+| `runs`, `run_table` | [read](#reading-data) runs kept in memory and page their tables |
+| `dataset_bars`, `dataset_stats` | page a dataset's bars; per-symbol statistics and return correlations |
+| `macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`, `macro_fetch` | [point-in-time macro data](#macro-data) |
+| `chart` | a [chart](#charts-and-images) of a run, a dataset, a macro series or inline data, as PNG image content |
+| `dashboard` | the interactive run [dashboard](#dashboard-view-mcp-apps) for MCP Apps hosts, with a PNG fallback |
 
 `backtest` takes `dataset`, `strategy`, `params`, `market` (every symbol) or `markets`
 (per symbol), `costs`, `slippage`, `account`, `execution`, `benchmark`. Tool failures (budget
 spent, unknown dataset, lockbox spent, path outside roots, bad config) return a normal result
 with `isError: true` and a text explanation. Protocol faults return JSON-RPC errors: `-32700`
-parse, `-32600` invalid request, `-32601` unknown method, `-32602` bad params. Results of the
-`2025-06-18` protocol also carry `structuredContent` conforming to each tool's `outputSchema`.
+parse, `-32600` invalid request, `-32601` unknown method, `-32602` bad params, `-32002` unknown
+resource. From protocol `2025-06-18` on, results also carry `structuredContent` conforming to
+each tool's `outputSchema`, and every tool declares `annotations` (`readOnlyHint`,
+`openWorldHint`, ...) so a client can auto-approve the read-only ones.
 
-When the study is sealed, `dataset_*` and `backtest` report the research view's period only, and
-`backtest` evidence has `research_view: true`.
+## Reading data
+
+Besides tools, the server exposes MCP resources (`resources/list`, `resources/templates/list`,
+`resources/read`) and completion of their ids (`completion/complete`). Everything an agent can
+read comes from the research view: a sealed lockbox is never served. Reading never records a
+trial or touches the budget.
+
+| URI | Content |
+| --- | --- |
+| `vietquant://guide`, `vietquant://guide/{topic}` | the [agent guide](#prompts-and-the-agent-guide) (Markdown) |
+| `vietquant://study/report.json` | the search-adjusted study report |
+| `vietquant://study/trials.csv` | one row per trial (id, seq, source, label, config hash, Sharpe, moments) |
+| `vietquant://datasets/{dataset}/summary.json` | symbols, research-view period, fingerprint |
+| `vietquant://datasets/{dataset}/bars.csv`, `.../bars/{symbol}.csv` | `symbol,timestamp,open,high,low,close,volume` |
+| `vietquant://runs/{trial_id}/summary.json` | metrics, warnings, strategy, period, evidence |
+| `vietquant://runs/{trial_id}/equity.csv`, `trades.csv`, `orders.csv`, `positions.csv` | run tables |
+| `vietquant://runs/{trial_id}/dashboard.json` | the `kind="backtest"` [dashboard](visualization.md) payload |
+
+A `backtest` result lists these URIs in `resources` and as `resource_link` content blocks. Runs
+live in memory for the server process (`--max-runs`, oldest evicted); an evicted run answers
+`-32002` (resource not found). Resources over 200,000 rows are refused; use the tools to page
+them instead:
+
+- `runs`: runs in memory, newest first, with headline metrics and URIs.
+- `run_table`: `table` (`equity`, `trades`, `orders`, `positions`, `returns`), `offset`, `limit`,
+  `format` (`json` or `csv`). `every` or `max_points` thin the equity and returns tables.
+- `dataset_bars`: `symbol`, `start`, `end`, `columns`, plus paging.
+- `dataset_stats`: per-symbol bars, period, last close, total return, annualised volatility, max
+  drawdown, mean volume and missing bars, plus a return correlation matrix.
+
+CSV is RFC 4180 with `\n` line endings and `YYYY-MM-DDTHH:MM:SSZ` timestamps, and decimals are
+written as plain strings. Put `%2F` in place of a `/` inside an id.
+
+## Macro data
+
+The macro tools read the point-in-time [macro store](macro.md) named by `--macro-store` (or
+`$VIETQUANT_MACRO`), opened read-only. Without a store, the store tools say how to configure
+one. `macro_providers`, `macro_concepts` and `macro_regions` are static and work without a store.
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `macro_providers` | | providers, keyless or not, the env var a key needs and whether it is set (never its value) |
+| `macro_concepts` | `area`, `category` | concept ids, units and provider chains |
+| `macro_regions` | `group`, `on` | groups and their dated memberships |
+| `macro_search` | `query`, `provider`, `country`, `region`, `frequency`, `concept`, `limit` | series in the store |
+| `macro_series` | `series`, `as_of`, `start`, `end`, `strict`, `include` (`values` or `revisions`), `limit`, `format` | the series as known at `as_of` (default now), with `pit_kind` and `available` per point |
+| `macro_world` | `concept` or `concepts`, `region`, `on`, `as_of`, `strict`, `prefer` | one row per country with the value, period, source series and publication lag, plus the countries missing |
+| `macro_fetch` | `series`, or `concept` with `region`; `start`, `end` | downloads into the store; only with `--allow-network` |
+
+A revision published after `as_of` is invisible, so a backtest-time question gets the
+backtest-time answer. `strict=true` drops estimated rows. API keys are read from the server's
+environment and scrubbed from error messages. Resources: `vietquant://macro/providers.json`,
+`concepts.json`, `regions.json`, `catalog.json`, and `vietquant://macro/series/{series}.json`
+or `.csv`.
+
+## Charts and images
+
+`chart` returns an MCP image block (PNG, which vision models see) and a text description with
+the chart's numbers (first, last, min, max, period), so a model without vision still gets the
+content. Links to the PNG and SVG files follow. The charts are the stdlib [SVG charts rendered
+to PNG](visualization.md#png-output); no plotting package is needed.
+
+| `source` | Names | Notes |
+| --- | --- | --- |
+| `run` | `equity`, `drawdown`, `returns`, `monthly`, `exposure`, `trades` | `trial_id` (default the latest run) |
+| `dataset` | `prices`, `correlation`, `<SYMBOL>` | research view only |
+| `macro` | the `series` id | `as_of`, `start`, `end` |
+| `data` | `kind`: `line`, `area`, `bar`, `histogram`, `scatter`, `heatmap` | the agent's own numbers in `data`: at most 20 series, 10,000 points, heatmaps of 200 per side |
+
+Options: `format` (`png`, `svg` or `both`), `scale` (1-3, default 2), `width`, `height`, `theme`
+(`light` or `dark`), `title`. Output is capped at 6 megapixels. The same charts are resources:
+`vietquant://runs/{trial_id}/charts/{name}`, `vietquant://datasets/{dataset}/charts/{name}` and
+`vietquant://macro/charts/{series}`, where `name` ends in `.png` (served as a base64 `blob`) or
+`.svg` (text). Charts with custom options are kept in memory at `vietquant://charts/{id}`
+(64 entries). A chart never records a trial.
+
+Outside MCP, `vietquant chart csv|macro|run|data ... --out FILE.png` draws the same charts from
+the shell. This suits agents that read image files, such as Claude Code or Codex. `vietquant tool`
+draws them with the `chart_render` method ([CLI](cli.md#local-json-tools)).
+
+## Dashboard view (MCP Apps)
+
+`dashboard` (`trial_id`, default the latest run) links the tool to `ui://vietquant/dashboard.html`
+through `_meta.ui.resourceUri`. That resource is an [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)
+view (`text/html;profile=mcp-app`). Hosts that support the extension (`io.modelcontextprotocol/ui`)
+show the full interactive backtest dashboard in the conversation:
+
+- The view has no network access. The dashboard script and styles are inline.
+- It follows the handshake: `ui/initialize`, then `ui/notifications/initialized`, then the host's
+  `ui/notifications/tool-result`.
+- It reports its height (`ui/notifications/size-changed`) and follows the host theme.
+
+Hosts without MCP Apps get a short text summary and an equity PNG from the same call. The full
+payload is in `structuredContent.payload`, not in the text, so it does not fill the model's
+context.
+
+## Prompts and the agent guide
+
+`vietquant://guide` is a Markdown guide written for the agent. It covers the workflow, the tool
+families, the URI scheme, the budget and lockbox rules, and how to cite evidence. Topics are at
+`vietquant://guide/{workflow,data,macro,charts,evidence}`. Prompts (`prompts/list`,
+`prompts/get`) start common tasks:
+
+| Prompt | Arguments | Asks the agent to |
+| --- | --- | --- |
+| `research_plan` | `goal`, `dataset` | write one falsifiable hypothesis and a trial budget before running anything |
+| `backtest_review` | `trial_id` (default latest) | read the run's tables and charts and check costs, PSR/DSR, turnover, concentration and the lockbox |
+| `macro_brief` | `region`, `as_of` | brief a region from point-in-time series and charts, citing series ids |
+| `chart_explain` | `uri` | explain a chart and check it against the underlying table |
+
+## Streamable HTTP
+
+```bash
+vietquant mcp --study demo --http 127.0.0.1:8765
+VQ_MCP_TOKEN=... vietquant mcp --study demo --http 0.0.0.0:8765 --token-env VQ_MCP_TOKEN
+```
+
+The server answers MCP's [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+transport at a single endpoint, `/mcp`:
+
+- `POST` carries one JSON-RPC message and gets a JSON reply. Notifications get `202`.
+- `GET` is `405`, and `DELETE` ends the session.
+- `initialize` returns an `Mcp-Session-Id`. Later requests must send it: missing is `400`,
+  unknown or ended is `404`. A `MCP-Protocol-Version` header naming an unsupported version is `400`.
+- Every session shares one study. Calls are serialised, because the study database has a single
+  writer.
+
+Security:
+
+- The server binds to loopback unless told otherwise.
+- A request whose `Origin` is not a loopback origin, or one added with `--allow-origin`, is
+  refused with `403`. This blocks DNS rebinding from web pages.
+- Binding any other host needs `--token-env NAME`. Clients then send
+  `Authorization: Bearer <token>`, and a wrong token gets `401`.
+- Bodies over 4 MiB get `413`.
+- Remote clients that require HTTPS, such as ChatGPT connectors, need a TLS reverse proxy in
+  front. The server itself speaks plain HTTP.
+
+Real session (`--seal 2021-01-01 --macro-store ... --allow-network`, driven with Python's
+`urllib`, output abbreviated):
+
+```text
+initialize           -> 2025-11-25, capabilities completions logging prompts resources tools
+tools/list           -> 29 tools
+dataset_synthetic    -> ds_3601101225, period end 2020-12-31 (research view)
+backtest             -> trial 1; content: text + 4 resource_link
+resources/read vietquant://runs/1/equity.csv -> text/csv, 580 rows
+chart {"source":"run","name":"monthly"} -> image/png; "Monthly returns heatmap, 2019 to 2020,
+                        19 months. Best +13.98% (2020-03), worst -9.54% (2020-02); 9 up months."
+macro_fetch ["nyfed:EFFR","fed:H15/RIFLGFCY10_N.B"] -> 6633 and 16209 points ingested
+macro_series nyfed:EFFR as_of 2025-06-30 -> last point 2025-06-26 = 4.33, available 2025-06-27T14:00:00Z
+dashboard            -> text + image + 2 resource_link; structuredContent.payload
+resources/read ui://vietquant/dashboard.html -> text/html;profile=mcp-app, 338951 bytes
+```
 
 ## Research tools
 
@@ -164,9 +351,18 @@ is the gap the harness exists to expose.
 ## Limits
 
 - **Not a sandbox.** The server runs in your process with your permissions. The guard rails
-  (no network, shell or arbitrary paths; CSVs only under `--root`; strategy `*_file` parameters
-  refused) constrain the tool surface, not a hostile client, and installed plugins are loaded
-  as usual. Use it for trusted local work.
+  constrain the tool surface, not a hostile client:
+  - no shell and no arbitrary paths;
+  - CSVs only under `--root`;
+  - no network and a read-only macro store, unless `--allow-network` lets `macro_fetch`
+    download into the store;
+  - strategy `*_file` parameters are refused.
+
+  Installed plugins are loaded as usual. Use it for trusted local work.
+- Over HTTP, the token is the only authentication, and the server speaks plain HTTP. Off
+  loopback, put it behind TLS.
+- Runs, their tables and chart files live in memory and are lost when the server stops. The
+  trials themselves stay in the study database.
 - The budget and the seal live in the study database; whoever can edit that file or restart the
   server with another `--db` or study name can reset them. The harness makes an honest agent's
   accounting automatic; it does not stop a determined one.

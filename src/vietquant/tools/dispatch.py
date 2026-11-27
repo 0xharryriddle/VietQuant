@@ -188,6 +188,7 @@ def invoke_local_tool(request: object) -> dict[str, Any]:
                 "episode",
                 "lab_backtest",
                 "lab_orderbook",
+                "chart_render",
             ],
             "mode": "local_only",
             "warnings": [
@@ -213,6 +214,8 @@ def invoke_local_tool(request: object) -> dict[str, Any]:
         return _lab_backtest(params)
     if method == "lab_orderbook":
         return _lab_orderbook(params)
+    if method == "chart_render":
+        return _chart_render(params)
     if method in {
         "backtest_snapshot_group",
         "select_snapshot_group",
@@ -367,6 +370,42 @@ def invoke_local_tool(request: object) -> dict[str, Any]:
             else None
         ),
     )
+
+
+def _chart_render(params: dict[str, Any]) -> dict[str, Any]:
+    """Draw caller-supplied values as a chart; returns PNG (base64), SVG text and a description.
+
+    ``params``: ``kind`` (line, area, bar, histogram, scatter, heatmap) and ``data`` as in
+    :func:`vietquant.viz.agent_charts.data_chart`; optional ``width``, ``height``, ``scale``
+    (1 to 3), ``theme`` and ``title``.  Nothing is read from or written to disk.
+    """
+    required = {"kind", "data"}
+    optional = {"width", "height", "scale", "theme", "title"}
+    if not required <= set(params) or set(params) - required - optional:
+        raise ValueError("invalid chart params")
+    from vietquant.viz.agent_charts import check_png_budget, data_chart
+
+    width, height = params.get("width", 800), params.get("height", 420)
+    scale = params.get("scale", 2)
+    title = params.get("title")
+    if title is not None and not isinstance(title, str):
+        raise ValueError("title must be a string")
+    drawn = data_chart(
+        params["kind"],
+        params["data"],
+        width=width,
+        height=height,
+        theme=params.get("theme", "light"),
+        title=title,
+    )
+    check_png_budget(width, height, scale)
+    return {
+        "png_base64": base64.b64encode(drawn.chart.png(scale=float(scale))).decode("ascii"),
+        "svg": drawn.chart.svg,
+        "alt": drawn.alt,
+        "width": drawn.chart.width,
+        "height": drawn.chart.height,
+    }
 
 
 _LAB_TOOL_MAX_BOOK_SECONDS = 600

@@ -111,13 +111,13 @@ def test_initialize_and_tools_list(spawn) -> None:
         {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "t"}},
     )["result"]
     assert init["protocolVersion"] == "2024-11-05"
-    assert init["capabilities"] == {"tools": {"listChanged": False}}
+    assert init["capabilities"]["tools"] == {"listChanged": False}
     assert init["serverInfo"]["name"] == "vietquant"
     newer = client.request(
         "initialize",
         {"protocolVersion": "2099-01-01", "capabilities": {}, "clientInfo": {"name": "t"}},
     )["result"]
-    assert newer["protocolVersion"] == "2025-06-18"
+    assert newer["protocolVersion"] == "2025-11-25"
     assert client.request("ping")["result"] == {}
     tools = client.request("tools/list")["result"]["tools"]
     names = {t["name"] for t in tools}
@@ -138,6 +138,19 @@ def test_initialize_and_tools_list(spawn) -> None:
         "labels",
         "portfolio_optimize",
         "analytics",
+        "runs",
+        "run_table",
+        "dataset_bars",
+        "dataset_stats",
+        "macro_providers",
+        "macro_concepts",
+        "macro_regions",
+        "macro_search",
+        "macro_series",
+        "macro_world",
+        "macro_fetch",
+        "chart",
+        "dashboard",
     }
     for tool in tools:
         assert tool["description"]

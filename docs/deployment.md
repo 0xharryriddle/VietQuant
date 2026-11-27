@@ -41,6 +41,8 @@ $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
 | `GET /jobs`, `/jobs/{id}` | read | Jobs submitted by the caller. |
 | `GET /experiments`, `/experiments/{id}` | read | Runs in the [experiment registry](experiments.md) under `--experiments-dir`. |
 | `WS /ws` | read | `{"op": "subscribe", "topics": ["jobs"]}`; pushes `{"topic", "event"}` in the runtime event JSON form. |
+| `GET /macro/providers`, `/macro/concepts`, `/macro/regions` | read | [Macro](macro.md) providers, concepts and regions (`?group=&on=` for dated memberships); no store needed. |
+| `GET /macro/series`, `/macro/series/{id}`, `/macro/series/{id}/chart.png`, `chart.svg` | read | [Macro data for agents](#macro-data-and-charts-for-agents): search the store, read a series point in time (JSON or CSV), or draw it. |
 
 ```console
 $ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -84,6 +86,23 @@ Limits (all enforced before the job starts unless noted):
 - Lab configs sent to `/optimize`, `/walk-forward` and `/audit/lookahead` may not carry `study` or `sweep` (the server keeps its own study in a temporary directory; nothing is persisted). Every file a lab config reads (`data`, `execution.detail.bars`, `corporate_actions.path`, `statuses.path`, `*_file` strategy parameters) must be a workspace file; `/backtest` applies the same rule.
 
 Not modelled: results are research evidence, not live performance; the deflated Sharpe in `evidence.study` counts only the trials of that one request.
+
+### Macro data and charts for agents
+
+Start the server with `--macro-store PATH` (default `$VIETQUANT_MACRO`) to serve a [macro store](macro.md) read-only. The store is opened with SQLite `mode=ro` for each request and never written.
+
+| Route | Query | Answer |
+|---|---|---|
+| `GET /macro/series` | `query`, `provider`, `country`, `limit` (1-500, default 50) | `{series, total, truncated}` |
+| `GET /macro/series/{id}` | `as_of`, `start`, `end`, `strict`, `format=json\|csv` | Points as known at `as_of` (`view`, `look_ahead`, and `pit` and `revision` per point); without `as_of` it is the latest-knowledge, look-ahead view. |
+| `GET /macro/series/{id}/chart.png`, `chart.svg` | as above, plus `scale` (0.25-4, default 2; PNG only) | The same view as `image/png` or `image/svg+xml` |
+
+URL-encode the series id (`/` becomes `%2F`). A bare `as_of` date means 00:00 UTC, as in the CLI. Without a store the series routes answer `409 macro_store_not_configured`; an unknown series is `404 not_found`. Binary and CSV answers carry `Content-Length` and `Cache-Control: no-store`, and every route is in `/openapi.json` with its media types.
+
+```console
+$ curl -s -H "Authorization: Bearer $TOKEN" -o rate.png \
+    "localhost:8800/macro/series/fed%3AH15%2FRIFLGFCY10_N.B/chart.png?as_of=2025-06-30"
+```
 
 ### Extending the server
 

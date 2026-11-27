@@ -455,3 +455,20 @@ chart.save("equity.svg")       # notebooks show it automatically
 ```
 
 `line_chart`, `area_chart`, `bar_chart`, `histogram`, `heatmap` and `scatter` take plain sequences and return an `SvgChart`. They accept `theme="light"` (the default) or `"dark"`. Output is deterministic, so a regenerated report diffs cleanly.
+
+### PNG output
+
+Every SVG chart also renders to PNG, without extra dependencies. PNG is what an AI agent with vision reads, and what an image viewer or a chat window shows.
+
+```python
+png_bytes = chart.png()  # scale=2.0 by default: sharp tick labels for vision models
+chart.save("equity.png")  # the suffix picks the format; any other suffix writes SVG
+
+from vietquant.viz.raster import svg_to_png
+
+svg_to_png(chart.svg, scale=1.0, background=None)
+```
+
+`svg_to_png` renders the SVG subset these charts emit. That subset covers rectangles, lines, polylines, polygons, circles, text with anchors and rotation, rectangular clip paths, dash arrays, opacity and transforms. Lines and fills are anti-aliased, and the output is byte-identical for equal input. Output is capped at 16 megapixels; a larger image raises `ValueError`. Text uses the X11 "misc-fixed" bitmap fonts, which are public domain and embedded in the package. They cover ASCII, Latin-1, Latin Extended-A, Vietnamese and common symbols. A 900x480 line chart with 3,000 points takes about 0.1 s at scale 1 and 0.3 s at scale 2.
+
+[Agents](mcp.md#charts-and-images) get the same charts as MCP image content. `vietquant chart` draws them from the command line, and `vietquant tool` draws them with `chart.render`.

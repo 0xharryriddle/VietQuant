@@ -33,6 +33,7 @@ Step-by-step lessons that run end to end on synthetic data.
 25. [Tick-level backtesting](tutorials/25-tick-level-backtesting.md): a synthetic tape, a market maker, and how the queue model and latency move fills.
 26. [Factor research with expressions](tutorials/26-factor-mining-with-expressions.md): Qlib-style expressions, Alpha360, a pre-registered factor against mining, and the deflated verdict.
 27. [World macro data, point in time](tutorials/27-world-macro-data.md): a point-in-time store, live sources, a macro gate in a backtest, risk-free and USD reporting, growth/inflation quadrants.
+28. [AI agents, data and charts](tutorials/28-ai-agents-data-and-charts.md): connect an agent over MCP, read run tables as resources, get charts as PNG images, chart macro series as of a date from the shell.
 
 ## Guides
 

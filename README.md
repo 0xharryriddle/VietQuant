@@ -24,7 +24,7 @@ Backtests lie in known ways: they trade on prices you could not have traded, kee
 - **Point-in-time by construction.** A [`Universe`](docs/data.md#point-in-time-universe-and-fundamentals) of listings, delistings and index memberships as of each date, fundamentals that become visible on their announcement date (restatements on theirs), and orders that fill no earlier than the next bar.
 - **Venue rules as dated data.** Price bands, tick ladders, board lots, T+n settlement, auctions, taxes, holidays, corporate actions and futures margin, as sourced [versions with effective dates](docs/markets.md#rule-history): a backtest of 2017 runs under 2017's rules, and the 299 HNX stocks moving to HOSE on 2026-12-28 switch rules that day.
 - **One code path.** A bar strategy runs unchanged in the backtest engine, the event runtime's replay, a paper venue on a live feed, and a broker; the simulated venue enforces the same market rules and reproduces the engine's fills.
-- **AI agents with guard rails.** `vietquant mcp` lets Claude, Codex or any MCP client research with VietQuant while every backtest it runs is a counted trial under a budget, the lockbox stays sealed and every result carries its evidence ([guide](docs/mcp.md)).
+- **AI agents with guard rails.** `vietquant mcp` lets Claude, Codex or any MCP client research with VietQuant, over stdio or Streamable HTTP. Every backtest the agent runs is a counted trial under a budget, the lockbox stays sealed and every result carries its evidence. The agent can also read the data behind a result (dataset bars, run tables, point-in-time macro series) and look at PNG charts of it. MCP Apps hosts get an interactive dashboard ([guide](docs/mcp.md)).
 - **Measured, not claimed.** The [Trap Bench](docs/trapbench.md) runs fifteen research and execution traps through VietQuant and other frameworks against independent oracles, Alpha158 and Alpha360 are [checked against Qlib](docs/alpha158.md) itself, indicators against TA-Lib and tick-level fills against hftbacktest, and [speed](docs/performance.md#5-versus-other-frameworks) is measured against backtrader, backtesting.py, NautilusTrader, vectorbt and Optuna on the same workload, losses included.
 - **Zero core dependencies, local and reproducible.** The core is pure Python with exact `Decimal` money; pandas, NumPy, scikit-learn, LightGBM, PyTorch and the Rust core are optional. Every run is a JSON config with a seed, and the registry records config hashes, code versions and data fingerprints.
 
@@ -197,6 +197,7 @@ Step-by-step walkthroughs; each one runs end to end on synthetic data (tutorial 
 | 25 | [Tick-level backtesting](docs/tutorials/25-tick-level-backtesting.md) | Run a market maker on a synthetic tape and compare queue models and latency. |
 | 26 | [Factor research with expressions](docs/tutorials/26-factor-mining-with-expressions.md) | Write Qlib-style expressions, build Alpha360, and mine factors with every try counted. |
 | 27 | [World macro data](docs/tutorials/27-world-macro-data.md) | Fetch official macro series point in time, gate a backtest on them without look-ahead, and report Sharpe and USD returns against them. |
+| 28 | [AI agents, data and charts](docs/tutorials/28-ai-agents-data-and-charts.md) | Connect an agent over MCP, let it read the tables behind a backtest and look at charts of them, and chart macro series as of a date. |
 
 Runnable notebooks live in [`examples/notebooks`](examples/notebooks): data to backtest, feature research, market regimes, and reinforcement learning.
 
@@ -317,7 +318,7 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 | Guide | Covers |
 |---|---|
 | [Getting started](docs/getting-started.md) | Installation, the app, the CLI and your own data |
-| [Trap Bench](docs/trapbench.md) · [Studies](docs/studies.md) · [AI agents (MCP)](docs/mcp.md) | The traps and how frameworks score; search accounting and the lockbox; the guard-railed agent server |
+| [Trap Bench](docs/trapbench.md) · [Studies](docs/studies.md) · [AI agents (MCP)](docs/mcp.md) | The traps and how frameworks score; search accounting and the lockbox; the guard-railed agent server, its data resources and its charts |
 | [Configuration](docs/configuration.md) | Every field of the backtest and order-book configs, including market rules and corporate actions |
 | [Markets](docs/markets.md) | Venue rules for Vietnam, US equities, crypto, FX and futures |
 | [Live trading](docs/live.md) · [Providers](docs/providers.md) | The event runtime, risk and venues; data feeds and brokers |
