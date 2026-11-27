@@ -42,7 +42,7 @@ from html.parser import HTMLParser
 
 from vietquant.adapters._http import RateLimiter, request
 from vietquant.adapters.base import AdapterError
-from vietquant.macro.model import FetchResult, MacroPoint, SeriesMeta, period_end
+from vietquant.macro.model import FetchResult, MacroPoint, SeriesMeta, period_end, period_start
 from vietquant.macro.provider import MacroProviderInfo
 from vietquant.macro.providers import _common as common
 
@@ -336,22 +336,22 @@ class VnHnxBonds:
         meta = _SERIES.get(code)
         if meta is None:
             raise AdapterError(f"{_NAME}: unknown series {code!r}; use search()")
-        for bound in (start, end):
-            if bound is not None and len(bound) != 10:
-                raise AdapterError(f"{_NAME}: start and end must be days (YYYY-MM-DD)")
         today = self._today()
-        last = period_end(end) if end else today
-        first = period_end(start) if start else last - timedelta(days=_DEFAULT_DAYS * 2)
+        last = min(period_end(end), today) if end else today
+        first = period_start(start) if start else last - timedelta(days=_DEFAULT_DAYS * 2)
         days = _weekdays(first, last)
         warnings: list[str] = list(self._certificate_check())
         if not start:
             days = days[-_DEFAULT_DAYS:]
         if len(days) > _MAX_DAYS:
+            # Keep the newest days: a sync or a world panel needs the latest curve; older days
+            # are fetched by calling again with an earlier end.
+            skipped = days[: len(days) - _MAX_DAYS]
             warnings.append(
-                f"{len(days)} weekdays requested; fetched the first {_MAX_DAYS}, "
-                f"continue with start={days[_MAX_DAYS].isoformat()}"
+                f"{len(days)} weekdays requested; fetched the latest {_MAX_DAYS}, "
+                f"continue with end={skipped[-1].isoformat()}"
             )
-            days = days[:_MAX_DAYS]
+            days = days[-_MAX_DAYS:]
         points: list[MacroPoint] = []
         bodies: list[bytes] = []
         for day in days:

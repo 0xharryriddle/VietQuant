@@ -926,12 +926,21 @@ def test_hnx_fetch_requests_weekdays_and_caches_days(monkeypatch) -> None:
     assert vn_bonds.VnHnxBonds.publication_lag == {"D": 1}
 
 
-def test_hnx_fetch_caps_the_number_of_days(monkeypatch) -> None:
+def test_hnx_fetch_caps_the_number_of_days_keeping_the_latest(monkeypatch) -> None:
     router = HnxRouter(set())
     monkeypatch.setattr(vn_bonds, "request", router)
     result = hnx().fetch("yield_spot_5y", start="2020-01-01", end="2021-12-31")
     assert len(router.dates) == vn_bonds._MAX_DAYS
-    assert result.points == () and "continue with start=" in result.warnings[0]
+    assert router.dates[-1] == "31/12/2021"
+    assert result.points == () and "continue with end=" in result.warnings[0]
+
+
+def test_hnx_accepts_any_canonical_period_as_bounds(monkeypatch) -> None:
+    router = HnxRouter({"02/11/2026", "27/11/2026"})
+    monkeypatch.setattr(vn_bonds, "request", router)
+    result = hnx().fetch("yield_spot_10y", start="2026-11", end="2026-Q4")
+    assert router.dates[0] == "02/11/2026" and router.dates[-1] == "27/11/2026"
+    assert [p.period for p in result.points] == ["2026-11-02", "2026-11-27"]
 
 
 def test_hnx_passes_the_embedded_intermediate_certificate(monkeypatch) -> None:
@@ -986,8 +995,8 @@ def test_hnx_rejects_vintage_unknown_codes_and_bad_bounds(monkeypatch) -> None:
         provider.fetch("yield_spot_5y", vintage=utc(2026, 1, 1))
     with pytest.raises(AdapterError, match="unknown series"):
         provider.fetch("nope")
-    with pytest.raises(AdapterError, match="YYYY-MM-DD"):
-        provider.fetch("yield_spot_5y", start="2026-11")
+    with pytest.raises(MacroError):
+        provider.fetch("yield_spot_5y", start="2026-13")
     assert [m.code for m in provider.search("yield_par_10y")] == ["yield_par_10y"]
 
 
