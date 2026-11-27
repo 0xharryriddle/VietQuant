@@ -1,0 +1,18 @@
+{
+  "title": "SMA crossover gated by a PMI above 50 \u00b7 synthetic macro store",
+  "data": {"csv": "bars.csv"},
+  "market": "vn.hose",
+  "account": {"initial_cash": "1000000000"},
+  "strategy": {
+    "name": "macro_filter",
+    "params": {
+      "inner": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}},
+      "condition": {"name": "pmi", "op": ">", "value": 50},
+      "when_off": "flat"
+    }
+  },
+  "macro": {
+    "store": "macro.sqlite",
+    "series": [{"name": "pmi", "series": "demo:VN_PMI"}]
+  }
+}

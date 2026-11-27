@@ -2259,6 +2259,604 @@ const hftPage = (box, intent) => configPage(box, intent, {
   headline: (r) => `${plural(r.summary.fills, 'fill')}, P&L ${fmtNum(r.summary.pnl, 2)}`,
 });
 
+// ---------------------------------------------------------------- world data page
+const PIT_INFO = {
+  vintage: ['Vintage', 'The provider states when this value was published or revised.'],
+  release: ['Release', 'A sourced release calendar gives the date it became public.'],
+  captured: ['Captured', 'First seen by one of our fetches, so it is point in time only from that fetch on.'],
+  estimated: ['Estimated', 'Period end plus a typical publication lag. Approximate.'],
+};
+const PIT_ORDER = ['vintage', 'release', 'captured', 'estimated'];
+const pitLabel = (p) => (PIT_INFO[p] ? PIT_INFO[p][0] : humanize(p || 'unknown'));
+const pitBadge = (p) => h('span', { class: 'pit pit-' + p, title: PIT_INFO[p] ? PIT_INFO[p][1] : '' }, h('i', { class: 'pit-dot', 'aria-hidden': 'true' }), pitLabel(p));
+function pitMark(pit, x, y, r = 3.5) {
+  const cls = 'pit-mk pit-' + pit;
+  if (pit === 'release') return svg('rect', { class: cls, x: x - r, y: y - r, width: 2 * r, height: 2 * r });
+  if (pit === 'captured') return svg('rect', { class: cls, x: x - r, y: y - r, width: 2 * r, height: 2 * r, transform: `rotate(45 ${x} ${y})` });
+  return svg('circle', { class: cls, cx: x, cy: y, r });
+}
+const pitLegend = (counts) => h('ul', { class: 'pit-legend', 'aria-label': 'How each value was dated' }, PIT_ORDER.map((p) => h('li', { title: PIT_INFO[p][1] },
+  svg('svg', { class: 'pit-key', viewBox: '0 0 12 12', width: 12, height: 12, 'aria-hidden': 'true' }, pitMark(p, 6, 6, 3.5)),
+  h('span', { text: PIT_INFO[p][0] }), counts && counts[p] ? h('span', { class: 'faint num', text: fmtInt(counts[p]) }) : null)));
+const fmtAt = (s) => (s || '').replace('T', ' ').replace(/:\d\dZ$/, ' UTC');
+const fmtDay = (s) => (s || '').slice(0, 10);
+const nfv = new Map();
+function fmtValue(v) {
+  const n = Number(v);
+  if (v == null || v === '' || !Number.isFinite(n)) return 'n/a';
+  const d = Math.abs(n) >= 1000 ? 0 : Math.abs(n) >= 10 ? 2 : 4;
+  if (!nfv.has(d)) nfv.set(d, new Intl.NumberFormat('en-US', { maximumFractionDigits: d }));
+  return (n < 0 ? MINUS : '') + nfv.get(d).format(Math.abs(n));
+}
+const DAY_MS = 86400000;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function periodSpan(period, endIso) {
+  const end = Date.parse(endIso + 'T00:00:00Z') + DAY_MS;
+  const y = Number(period.slice(0, 4));
+  let start;
+  if (/^\d{4}$/.test(period)) start = Date.UTC(y, 0, 1);
+  else if (/-S[12]$/.test(period)) start = Date.UTC(y, period.endsWith('S1') ? 0 : 6, 1);
+  else if (/-Q[1-4]$/.test(period)) start = Date.UTC(y, (Number(period.slice(-1)) - 1) * 3, 1);
+  else if (/^\d{4}-\d\d$/.test(period)) start = Date.UTC(y, Number(period.slice(5, 7)) - 1, 1);
+  else start = end - DAY_MS;
+  return [start, end];
+}
+function niceTicks(lo, hi, n = 5) {
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+  const step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Number(v.toFixed(12)));
+  return out;
+}
+function timeBands(t0, t1, maxN) {
+  const out = [];
+  const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(t1 - 1).getUTCFullYear();
+  if (y1 - y0 >= 1) {
+    const years = y1 - y0 + 1;
+    const step = [1, 2, 5, 10, 20, 25, 50, 100].find((s) => Math.ceil(years / s) <= maxN) || 100;
+    for (let y = Math.floor(y0 / step) * step; y <= y1; y += step) out.push({ a: Date.UTC(y, 0, 1), b: Date.UTC(y + step, 0, 1), label: String(y) });
+  } else {
+    const m0 = new Date(t0).getUTCMonth(), m1 = new Date(t1 - 1).getUTCMonth();
+    const count = m1 - m0 + 1;
+    const step = count <= maxN ? 1 : count <= maxN * 3 ? 3 : 6;
+    for (let m = Math.floor(m0 / step) * step; m <= m1; m += step) out.push({ a: Date.UTC(y0, m, 1), b: Date.UTC(y0, m + step, 1), label: MONTHS[m] + ' ' + String(y0).slice(2) });
+  }
+  return out;
+}
+
+/**
+ * Line chart of dated points, as SVG that follows the theme through CSS classes. Each point is drawn
+ * where its period sits on a calendar axis and carries the shape of its PIT kind. `spec`: lines
+ * [{label, cls, points: [{t0, t1, y, row}]}], onHover(point|null), onPick(point), label.
+ */
+function lineChart(host, spec) {
+  let hover = -1, picked = null, ro = null;
+  const main = spec.lines[0].points;
+  const all = spec.lines.flatMap((l) => l.points);
+  const wrap = h('div', { class: 'wc' });
+  host.replaceChildren(wrap);
+  function draw() {
+    const W = Math.max(260, Math.floor(wrap.clientWidth || 640)), H = W < 520 ? 250 : 330;
+    const m = { l: 56, r: 14, t: 12, b: 50 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const t0 = Math.min(...all.map((p) => p.t0)), t1 = Math.max(...all.map((p) => p.t1));
+    let lo = Math.min(...all.map((p) => p.y)), hi = Math.max(...all.map((p) => p.y));
+    const pad = (hi - lo || Math.abs(hi) || 1) * 0.06;
+    lo -= pad; hi += pad;
+    const yt = niceTicks(lo, hi, H < 280 ? 4 : 5);
+    lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
+    const X = (t) => m.l + ((t - t0) / (t1 - t0 || 1)) * pw, Y = (v) => m.t + (1 - (v - lo) / (hi - lo || 1)) * ph;
+    const px = (p) => X((p.t0 + p.t1) / 2);
+    const g = svg('svg', { class: 'wc-svg', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', tabindex: '0', 'aria-label': spec.label });
+    for (const v of yt) {
+      g.append(svg('line', { class: 'wc-grid' + (v === 0 ? ' zero' : ''), x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v) }),
+        svg('text', { class: 'wc-tick', x: m.l - 8, y: Y(v) + 4, 'text-anchor': 'end' }, fmtValue(v)));
+    }
+    for (const b of timeBands(t0, t1, Math.max(2, Math.floor(pw / 56)))) {
+      const a = Math.max(t0, b.a), z = Math.min(t1, b.b);
+      if (a >= z) continue;
+      if (b.a >= t0) g.append(svg('line', { class: 'wc-band', x1: X(a), x2: X(a), y1: m.t, y2: m.t + ph + 4 }));
+      if (X(z) - X(a) >= 26) g.append(svg('text', { class: 'wc-tick', x: (X(a) + X(z)) / 2, y: m.t + ph + 18, 'text-anchor': 'middle' }, b.label));
+    }
+    g.append(svg('line', { class: 'wc-axis', x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph }));
+    for (const line of spec.lines) {
+      const d = line.points.map((p, i) => (i ? 'L' : 'M') + px(p).toFixed(1) + ' ' + Y(p.y).toFixed(1)).join('');
+      g.append(svg('path', { class: 'wc-line ' + line.cls, d }));
+    }
+    if (main.length <= 160) {
+      for (const line of spec.lines) for (const p of line.points) g.append(pitMark(p.row.pit, px(p), Y(p.y), line === spec.lines[0] ? 3.5 : 2.5));
+    }
+    const stripY = m.t + ph + 30;
+    g.append(svg('text', { class: 'wc-tick', x: m.l - 8, y: stripY + 4, 'text-anchor': 'end' }, 'Dated'));
+    const bw = Math.max(1.5, Math.min(6, pw / (main.length || 1) - 0.5));
+    for (const p of main) g.append(svg('rect', { class: 'pit-mk pit-' + p.row.pit, x: px(p) - bw / 2, y: stripY - 5, width: bw, height: 10 }));
+    const cur = hover >= 0 ? main[hover] : null;
+    if (cur) g.append(svg('line', { class: 'wc-cursor', x1: px(cur), x2: px(cur), y1: m.t, y2: m.t + ph }), svg('circle', { class: 'wc-ring', cx: px(cur), cy: Y(cur.y), r: 7 }));
+    if (picked) {
+      const p = main.find((q) => q.row.period === picked);
+      if (p) g.append(svg('circle', { class: 'wc-ring picked', cx: px(p), cy: Y(p.y), r: 9 }));
+    }
+    const at = (clientX) => {
+      const box = g.getBoundingClientRect(), x = ((clientX - box.left) / (box.width || 1)) * W;
+      let best = 0;
+      for (let i = 1; i < main.length; i++) if (Math.abs(px(main[i]) - x) < Math.abs(px(main[best]) - x)) best = i;
+      return best;
+    };
+    const set = (i) => { if (i !== hover) { hover = i; draw(); spec.onHover(i >= 0 ? main[i] : null); } };
+    g.addEventListener('pointermove', (e) => set(at(e.clientX)));
+    g.addEventListener('pointerleave', () => { if (document.activeElement !== g) set(-1); });
+    g.addEventListener('click', (e) => { const i = at(e.clientX); picked = main[i].row.period; hover = i; draw(); spec.onHover(main[i]); spec.onPick(main[i]); });
+    g.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); set(Math.max(0, Math.min(main.length - 1, (hover < 0 ? main.length : hover) + (e.key === 'ArrowLeft' ? -1 : 1)))); g.focus(); }
+      else if (e.key === 'Enter' && hover >= 0) { e.preventDefault(); picked = main[hover].row.period; draw(); spec.onPick(main[hover]); g.focus(); }
+    });
+    const hadFocus = wrap.contains(document.activeElement);
+    wrap.replaceChildren(g);
+    if (hadFocus) g.focus();
+  }
+  draw();
+  if (window.ResizeObserver) {
+    let last = wrap.clientWidth;
+    ro = new ResizeObserver(() => { if (wrap.clientWidth !== last) { last = wrap.clientWidth; draw(); } });
+    ro.observe(wrap);
+  }
+  return { pick(period) { picked = period; draw(); }, destroy() { if (ro) ro.disconnect(); } };
+}
+
+function rankBars(rows, unit) {
+  const top = rows.filter((r) => Number.isFinite(Number(r.value))).sort((a, b) => Number(b.value) - Number(a.value)).slice(0, 30);
+  if (!top.length) return h('p', { class: 'faint', text: 'Nothing to rank yet.' });
+  const vals = top.map((r) => Number(r.value));
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), span = hi - lo || 1;
+  const pct = (v) => ((v - lo) / span) * 100, zero = pct(0);
+  return h('div', { class: 'bars rank', role: 'img', 'aria-label': `Countries ranked by value${unit ? ' in ' + unit : ''}: ` + top.slice(0, 5).map((r) => `${r.name} ${fmtValue(r.value)}`).join(', ') + (top.length > 5 ? ' and more' : '') },
+    top.map((r, i) => h('div', { class: 'bar-row' },
+      h('span', { class: 'bar-label', title: r.name }, r.area),
+      h('span', { class: 'bar-track' },
+        h('span', { class: 'bar-fill pit-fill pit-' + r.pit, style: `left:${Math.min(zero, pct(vals[i]))}%;width:${Math.max(0.5, Math.abs(pct(vals[i]) - zero))}%` }),
+        h('span', { class: 'bar-zero', style: `left:${zero}%` })),
+      h('span', { class: 'bar-val num', text: fmtValue(r.value) }))));
+}
+
+function worldPage(box) {
+  const st = (S.pages.world ??= {
+    provider: '', query: '', results: null, sid: '', asOf: '', strict: false, history: false, period: null,
+    preset: 'asean', custom: '', concept: '', pAsOf: '', pStrict: false, sort: { key: 'value', dir: -1 }, job: null,
+  });
+  const env = { providers: [], stored: [], concepts: null, presets: [], status: null };
+  let alive = true, timer = null, chart = null, view = null, panel = null, searching = false;
+  const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+  const control = (id, label, node, hint) => h('div', { class: 'field' }, h('label', { class: 'lab', for: id, text: label }), node, hint ? h('span', { class: 'hint', text: hint }) : null);
+  const errorBlock = (title, message) => h('section', { class: 'alert', role: 'alert' }, h('h2', {}, icon('alert'), title), h('p', { text: message }));
+
+  const jobBox = h('section', { class: 'job', 'aria-label': 'Fetch progress', hidden: true });
+  const asOfNote = h('p', { class: 'fine wd-asof', text: 'An as-of date means 00:00 UTC on that day. Leave it empty for the latest values, which can include revisions that were not public at earlier dates.' });
+
+  // ---- find a series
+  const provSel = h('select', { id: 'wd-provider' });
+  const queryIn = h('input', { id: 'wd-query', type: 'search', placeholder: 'GDP, inflation, unemployment\u2026', autocomplete: 'off', spellcheck: 'false', maxlength: '200' });
+  const searchBtn = h('button', { class: 'btn btn-primary', type: 'button' }, 'Search');
+  const provInfo = h('p', { class: 'fine wd-prov' });
+  const resultsBox = h('div', { class: 'wd-results', 'aria-live': 'polite' });
+  const provider = () => env.providers.find((p) => p.name === provSel.value);
+  function renderProvider() {
+    const p = provider();
+    if (!p) { provInfo.replaceChildren(); return; }
+    st.provider = p.name;
+    const access = !p.requires_key ? 'No key needed.' : p.key_present ? `Uses ${p.env.join(' and ')} from your environment.` : `Needs an API key: set ${p.env.join(' and ')} in your environment and restart \`vietquant app\`.`;
+    put(provInfo, p.coverage + ' ', h('b', { class: p.requires_key && !p.key_present ? 'neg' : null, text: access }), ' ',
+      p.verified ? `Checked live: ${p.verified}. ` : 'Not checked against the live service. ',
+      p.terms_url ? h('a', { href: p.terms_url, target: '_blank', rel: 'noopener noreferrer', text: 'Terms' }) : null);
+  }
+  async function search() {
+    const q = queryIn.value.trim();
+    if (!provSel.value) return;
+    if (!q) { queryIn.setAttribute('aria-invalid', 'true'); queryIn.focus(); return; }
+    queryIn.removeAttribute('aria-invalid');
+    st.query = q;
+    searching = true;
+    searchBtn.disabled = true; searchBtn.setAttribute('aria-busy', 'true'); searchBtn.replaceChildren(h('span', { class: 'spin' }), 'Search');
+    resultsBox.replaceChildren(h('p', { class: 'faint', text: `Searching ${provider().title}\u2026` }));
+    try {
+      st.results = await apiJson('/api/world/search', { method: 'POST', body: { provider: provSel.value, query: q, limit: 50 } });
+    } catch (err) {
+      st.results = { error: err.message };
+    } finally {
+      searching = false;
+      searchBtn.disabled = false; searchBtn.removeAttribute('aria-busy'); searchBtn.replaceChildren('Search');
+    }
+    renderResults();
+  }
+  function renderResults() {
+    const r = st.results;
+    if (!r) {
+      resultsBox.replaceChildren(h('div', { class: 'empty-state' }, h('p', { text: 'Search a provider by keyword, for example \u201cGDP\u201d or \u201cinflation\u201d, then press Fetch on a result to keep it in your store.' }),
+        h('p', {}, 'Every value is saved with the time it became known, so later views show what was public then. The same store is used by ', h('span', { class: 'mono', text: 'vietquant macro' }), '.')));
+      return;
+    }
+    if (r.error) { resultsBox.replaceChildren(errorBlock('The search did not finish', r.error)); return; }
+    if (!r.series.length) { resultsBox.replaceChildren(h('div', { class: 'empty-state' }, h('p', { text: `${provider() ? provider().title : 'The provider'} has no series matching \u201c${r.query}\u201d. Try a shorter or more general word.` }))); return; }
+    const stored = new Set(env.stored.map((m) => m.id));
+    resultsBox.replaceChildren(h('p', { class: 'faint', style: 'margin-bottom: var(--sp-2)', text: `${plural(r.series.length, 'result')} for \u201c${r.query}\u201d.` }),
+      h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+        h('thead', {}, h('tr', {}, ['Series', 'Title', 'Freq.', 'Area', 'Unit', ''].map((t, i) => h('th', { class: i === 5 ? 'acts' : null, text: t })))),
+        h('tbody', {}, r.series.map((m) => h('tr', {},
+          h('td', { class: 'file', text: m.id }), h('td', { class: 'wrap', text: m.title }), h('td', { text: m.frequency }), h('td', { text: m.area }), h('td', { class: 'wrap', text: m.unit }),
+          h('td', { class: 'acts' },
+            stored.has(m.id) ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => showSeries(m.id) }, 'View') : null,
+            h('button', { class: 'btn btn-small', type: 'button', 'aria-label': `Fetch ${m.id}`, onclick: () => startJob('/api/world/fetch', { series: [m.id] }) }, stored.has(m.id) ? 'Fetch again' : 'Fetch'))))))));
+  }
+
+  // ---- jobs
+  function renderJob() {
+    const j = st.job;
+    jobBox.hidden = !j;
+    if (!j) return;
+    const running = j.status === 'running';
+    const failed = j.rows.filter((r) => r.status === 'failed');
+    const pct = j.total ? Math.round((100 * j.done) / j.total) : 0;
+    const summary = j.status === 'failed' ? 'Stopped.' : `${plural(j.ok, 'series', 'series')} stored${j.failed ? `, ${j.failed} failed` : ''} in ${fmtNum(j.seconds, 1)}\u00a0s.`;
+    put(jobBox,
+      h('div', { class: 'job-head' }, running ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : icon(j.status === 'failed' || failed.length ? 'alert' : 'check'), h('b', { text: j.title }),
+        h('span', { class: 'muted', role: 'status', text: running ? `${fmtInt(j.done)} of ${fmtInt(j.total)} done` : summary }),
+        running ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => { st.job = null; renderJob(); } }, 'Dismiss')),
+      running ? h('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(j.total), 'aria-valuenow': String(j.done), 'aria-label': j.title }, h('span', { style: `width:${pct}%` })) : null,
+      j.error ? h('p', { class: 'neg', role: 'alert', text: j.error }) : null,
+      failed.length ? h('ul', { class: 'job-fails' }, failed.slice(0, 40).map((r) => h('li', {}, h('span', { class: 'mono', text: r.label }), ' ', r.message || r.detail || 'failed'))) : null,
+      failed.length > 40 ? h('p', { class: 'faint', text: `and ${failed.length - 40} more.` }) : null);
+  }
+  async function startJob(path, body) {
+    try {
+      st.job = await apiJson(path, { method: 'POST', body });
+    } catch (err) {
+      toast(err.message);
+      return;
+    }
+    renderJob();
+    announce(st.job.title);
+    poll();
+  }
+  function poll() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      if (!alive || !st.job) return;
+      try { st.job = await apiJson('/api/world/job?id=' + encodeURIComponent(st.job.id)); } catch (err) { st.job = { ...st.job, status: 'failed', error: err.message }; }
+      if (!alive) return;
+      renderJob();
+      if (st.job.status === 'running') { poll(); return; }
+      announce(st.job.status === 'failed' ? 'The fetch stopped.' : 'The fetch finished.');
+      await loadStored();
+      renderResults();
+      if (st.job.kind === 'fetch') {
+        const first = st.job.rows.find((r) => r.status === 'ok');
+        if (first && !st.sid) st.sid = first.series_id;
+        fillSeriesSelect();
+        if (first && st.sid === first.series_id) loadView();
+      } else loadPanel();
+    }, 600);
+  }
+
+  // ---- series
+  const serSel = h('select', { id: 'wd-series' });
+  const serAsOf = h('input', { id: 'wd-asof', type: 'date' });
+  const serStrict = h('input', { id: 'wd-strict', type: 'checkbox' });
+  const modeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Lines to draw' });
+  const exportLink = h('a', { class: 'btn', role: 'button' }, 'Export CSV');
+  const serBox = h('div', { class: 'wd-series', 'aria-live': 'polite' });
+  function fillSeriesSelect() {
+    serSel.replaceChildren(...env.stored.map((m) => h('option', { value: m.id, text: `${m.id} \u2013 ${m.title}`.slice(0, 90) })));
+    if (!env.stored.some((m) => m.id === st.sid)) st.sid = env.stored.length ? env.stored[0].id : '';
+    serSel.value = st.sid;
+    serSel.disabled = !env.stored.length;
+  }
+  function renderModes() {
+    modeSeg.replaceChildren(...[[false, 'As-of values'], [true, 'First release vs latest']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(st.history === v), onclick: () => { st.history = v; renderModes(); renderSeries(); } }, l)));
+  }
+  function seriesQuery() {
+    const q = new URLSearchParams({ id: st.sid });
+    if (st.asOf) q.set('as_of', st.asOf);
+    if (st.strict) q.set('strict', '1');
+    return q;
+  }
+  function renderExport() {
+    if (!st.sid || !view) { exportLink.removeAttribute('href'); exportLink.setAttribute('aria-disabled', 'true'); return; }
+    const q = seriesQuery();
+    if (st.history) q.set('revisions', '1');
+    exportLink.href = '/api/world/series/export?' + q;
+    exportLink.removeAttribute('aria-disabled');
+  }
+  async function loadView() {
+    chart && chart.destroy(); chart = null; view = null;
+    renderExport();
+    if (!st.sid) { renderSeries(); return; }
+    serBox.replaceChildren(h('p', { class: 'faint', text: 'Reading the store\u2026' }));
+    const sid = st.sid;
+    try {
+      const v = await apiJson('/api/world/series/view?' + seriesQuery());
+      if (!alive || sid !== st.sid) return;
+      view = v;
+    } catch (err) {
+      if (!alive) return;
+      serBox.replaceChildren(errorBlock('This series could not be shown', err.message));
+      return;
+    }
+    st.period = null;
+    renderExport();
+    renderSeries();
+  }
+  function renderSeries() {
+    chart && chart.destroy(); chart = null;
+    if (!env.stored.length) {
+      serBox.replaceChildren(h('div', { class: 'empty-state' }, h('p', { text: 'No series are stored yet.' }), h('p', {}, 'Search a provider above and press Fetch on a result. It appears here with its full history of revisions.')));
+      return;
+    }
+    if (!view) return;
+    const v = view, m = v.meta;
+    if (!v.rows.length) {
+      serBox.replaceChildren(h('div', { class: 'empty-state' }, h('p', { text: v.as_of ? `Nothing in ${m.id} was public at ${fmtAt(v.as_of)}.` : `${m.id} has no values.` }),
+        h('p', { text: v.as_of ? 'Clear the date, or pick a later one, to see values. The first value in the store became known after this date.' : 'Fetch it again from the search results.' })));
+      return;
+    }
+    const unit = m.unit ? m.unit + (m.scale ? ` (\u00d710^${m.scale})` : '') : 'no unit';
+    const mk = (row) => { const [t0, t1] = periodSpan(row.period, row.period_end); return { t0, t1, y: Number(row.value), row }; };
+    const lines = [{ label: 'Latest visible', cls: 'wc-latest', points: v.rows.map(mk) }];
+    if (st.history) lines.push({ label: 'First release', cls: 'wc-first', points: v.first.map(mk) });
+    const readout = h('p', { class: 'wd-readout mono', role: 'status' }, 'Hover, tap or use the arrow keys on the chart to read a point. Press Enter to list its revisions.');
+    const revBox = h('div', { class: 'wd-revs' });
+    const hostEl = h('div', { class: 'wd-chart' });
+    const counts = v.pit;
+    const keyLine = h('ul', { class: 'pit-legend line-legend', 'aria-label': 'Lines' }, lines.map((l) => h('li', {}, svg('svg', { class: 'line-key', viewBox: '0 0 24 8', width: 24, height: 8, 'aria-hidden': 'true' }, svg('path', { class: 'wc-line ' + l.cls, d: 'M0 4H24' })), h('span', { text: l.label }))));
+    const revised = st.history ? `${fmtInt(v.revised)} of ${plural(v.rows.length, 'period')} were revised after first release.` : null;
+    const caption = v.look_ahead
+      ? 'Showing the latest values. Some may have been revised after the dates you test; set an as-of date to see only what was public then.'
+      : `Showing what was public at ${fmtAt(v.as_of)}${v.strict ? ', ignoring estimated dates' : ''}.`;
+    serBox.replaceChildren(
+      h('p', { class: 'statement', text: `${m.title}` }),
+      h('p', { class: 'mono faint', style: 'margin-bottom: var(--sp-3)', text: [m.id, m.frequency, unit, m.area, m.seasonal].filter(Boolean).join(' \u00b7 ') }),
+      h('p', { class: v.look_ahead ? 'note-block' : 'faint', style: 'margin-bottom: var(--sp-3)' }, v.look_ahead ? h('b', { text: 'Look-ahead' }) : null, caption + (revised ? ' ' + revised : ''),
+        v.truncated ? ` Showing the latest ${fmtInt(v.rows.length)} of ${fmtInt(v.total)} periods.` : ''),
+      h('div', { class: 'wd-legends' }, keyLine, pitLegend(counts)),
+      hostEl, readout, revBox,
+      h('details', { class: 'wd-details' }, h('summary', { text: 'Values as a table' }), valuesTable(v, (period) => showRevisions(period))),
+      h('details', { class: 'wd-details', ontoggle: (e) => { if (e.target.open && !e.target.dataset.loaded) { e.target.dataset.loaded = '1'; loadFetches(e.target); } } }, h('summary', { text: 'Fetch log' })));
+    async function showRevisions(period) {
+      st.period = period;
+      revBox.replaceChildren(h('p', { class: 'faint', text: `Reading revisions of ${period}\u2026` }));
+      try {
+        const r = await apiJson(`/api/world/series/revisions?id=${encodeURIComponent(st.sid)}&period=${encodeURIComponent(period)}`);
+        if (!alive || st.period !== period) return;
+        revBox.replaceChildren(h('h3', { class: 'section-title', text: `Revisions of ${period}` }),
+          h('p', { class: 'faint', style: 'margin-bottom: var(--sp-2)', text: r.rows.length > 1 ? `${plural(r.rows.length, 'value')} stored. Each row is what a reader saw from that moment on.` : 'Only one value is stored for this period; no revision has been seen.' }),
+          h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+            h('thead', {}, h('tr', {}, ['Known from', 'Value', 'Dated by', 'Revision'].map((t, i) => h('th', { class: i === 1 ? 'n' : null, text: t })))),
+            h('tbody', {}, r.rows.map((x) => h('tr', {}, h('td', { class: 'num', text: fmtAt(x.available_at) }), h('td', { class: 'n', text: x.value }), h('td', {}, pitBadge(x.pit)), h('td', { class: 'mono', text: x.revision || '' })))))));
+      } catch (err) { revBox.replaceChildren(errorBlock('Revisions could not be read', err.message)); }
+    }
+    chart = lineChart(hostEl, {
+      lines, label: `${m.title}: ${plural(v.rows.length, 'period')}, ${fmtDay(v.rows[0].period_end)} to ${fmtDay(v.rows[v.rows.length - 1].period_end)}`,
+      onHover: (p) => {
+        readout.textContent = p ? `${p.row.period}  ${fmtValue(p.row.value)}${m.unit ? ' ' + m.unit : ''}  ${pitLabel(p.row.pit)}, known from ${fmtAt(p.row.available_at)}${p.row.revisions > 1 ? `, revision ${p.row.revisions} of ${p.row.revisions}` : ''}` : readout.textContent;
+      },
+      onPick: (p) => showRevisions(p.row.period),
+    });
+    if (st.period) { chart.pick(st.period); showRevisions(st.period); }
+  }
+  function valuesTable(v, onRevs) {
+    const rows = v.rows.slice(-200).reverse();
+    return h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, ['Period', 'Value', 'Known from', 'Dated by', 'Revisions'].map((t, i) => h('th', { class: i === 1 || i === 4 ? 'n' : null, text: t })))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { class: 'num', text: r.period }), h('td', { class: 'n', text: r.value }), h('td', { class: 'num', text: fmtAt(r.available_at) }), h('td', {}, pitBadge(r.pit)),
+        h('td', { class: 'n' }, r.revisions > 1 ? h('button', { class: 'linkish', type: 'button', 'aria-label': `Show the ${r.revisions} revisions of ${r.period}`, onclick: () => onRevs(r.period) }, String(r.revisions)) : '1'))))));
+  }
+  async function loadFetches(details) {
+    try {
+      const r = await apiJson('/api/world/series/fetches?id=' + encodeURIComponent(st.sid));
+      details.append(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+        h('thead', {}, h('tr', {}, ['Fetched', 'Source', 'Points', 'New', 'Revised', 'Unchanged', 'Content hash'].map((t, i) => h('th', { class: i >= 2 && i <= 5 ? 'n' : null, text: t })))),
+        h('tbody', {}, r.fetches.slice().reverse().map((f) => h('tr', {}, h('td', { class: 'num', text: fmtAt(f.fetched_at) }), h('td', { text: f.source }), h('td', { class: 'n', text: fmtInt(f.points) }), h('td', { class: 'n', text: fmtInt(f.new_periods) }), h('td', { class: 'n', text: fmtInt(f.revisions) }), h('td', { class: 'n', text: fmtInt(f.unchanged) }), h('td', { class: 'mono', title: f.content_hash, text: f.content_hash.slice(0, 12) })))))));
+    } catch (err) { details.append(errorBlock('The fetch log could not be read', err.message)); }
+  }
+  function showSeries(id) {
+    st.sid = id;
+    fillSeriesSelect();
+    loadView();
+    serSel.scrollIntoView({ block: 'start' });
+  }
+
+  // ---- region panel
+  const conSel = h('select', { id: 'wd-concept' });
+  const regSel = h('select', { id: 'wd-region' });
+  const customIn = h('input', { id: 'wd-custom', type: 'text', placeholder: 'VNM, THA, SGP or ASEAN', autocomplete: 'off', spellcheck: 'false' });
+  const customField = control('wd-custom', 'Countries or groups', customIn, 'ISO3 codes or group names, comma separated.');
+  const pAsOf = h('input', { id: 'wd-pasof', type: 'date' });
+  const pStrict = h('input', { id: 'wd-pstrict', type: 'checkbox' });
+  const showBtn = h('button', { class: 'btn btn-primary', type: 'button' }, 'Show panel');
+  const syncBtn = h('button', { class: 'btn', type: 'button' }, 'Fetch this region');
+  const panelExport = h('a', { class: 'btn', role: 'button' }, 'Export CSV');
+  const panelBox = h('div', { class: 'wd-panel', 'aria-live': 'polite' });
+  function areasOf() {
+    if (st.preset === 'custom') return listEnc(st.custom.toUpperCase().replace(/\s+/g, ',')).join(',');
+    const p = env.presets.find((x) => x.id === st.preset);
+    return p ? p.areas.join(',') : '';
+  }
+  function panelQuery() {
+    const q = new URLSearchParams({ concept: st.concept, areas: areasOf() });
+    if (st.pAsOf) q.set('as_of', st.pAsOf);
+    if (st.pStrict) q.set('strict', '1');
+    return q;
+  }
+  function syncControls() {
+    customField.hidden = st.preset !== 'custom';
+    const ready = !!(env.concepts && env.concepts.available && st.concept);
+    showBtn.disabled = !ready; syncBtn.disabled = !ready;
+    if (ready && panel) panelExport.href = '/api/world/panel/export?' + panelQuery();
+    else panelExport.removeAttribute('href');
+    panelExport.setAttribute('aria-disabled', String(!(ready && panel && panel.rows.length)));
+    if (!(ready && panel && panel.rows.length)) panelExport.removeAttribute('href');
+  }
+  async function loadPanel() {
+    panel = null;
+    syncControls();
+    if (!env.concepts || !env.concepts.available) { renderPanel(); return; }
+    if (!st.concept) { renderPanel(); return; }
+    const areas = areasOf();
+    if (!areas) { panelBox.replaceChildren(h('div', { class: 'empty-state' }, h('p', { text: 'Type at least one ISO3 country code or a group name such as ASEAN.' }))); return; }
+    panelBox.replaceChildren(h('p', { class: 'faint', text: 'Reading the store\u2026' }));
+    try {
+      const p = await apiJson('/api/world/panel?' + panelQuery());
+      if (!alive) return;
+      panel = p;
+    } catch (err) {
+      if (!alive) return;
+      panelBox.replaceChildren(errorBlock('The panel could not be built', err.message));
+      return;
+    }
+    syncControls();
+    renderPanel();
+  }
+  function sortedRows(rows) {
+    const { key, dir } = st.sort;
+    const val = (r) => (key === 'value' ? Number(r.value) : String(r[key] ?? ''));
+    return rows.slice().sort((a, b) => {
+      const x = val(a), y = val(b);
+      const c = typeof x === 'number' ? (x - y || 0) : x.localeCompare(y);
+      return c * dir || a.name.localeCompare(b.name);
+    });
+  }
+  function renderPanel() {
+    if (!env.concepts) return;
+    if (!env.concepts.available) {
+      panelBox.replaceChildren(h('div', { class: 'empty-state' }, h('p', { text: 'Concept panels are not part of this build, so there is nothing to rank by country yet.' }), h('p', {}, 'You can still fetch and chart single series above, and read them with ', h('span', { class: 'mono', text: 'vietquant macro panel' }), '.')));
+      return;
+    }
+    if (!panel) return;
+    const p = panel, c = p.coverage;
+    if (!p.rows.length) {
+      panelBox.replaceChildren(h('div', { class: 'empty-state' },
+        h('p', { text: p.as_of ? `No country has a ${p.concept.title} value that was public at ${fmtAt(p.as_of)}.` : `No stored series covers ${p.concept.title} for this region yet.` }),
+        h('p', {}, 'Press \u201cFetch this region\u201d to take the first working source for each country (up to 60 countries at a time), or fetch single series in the search above.'),
+        p.as_of ? h('p', { text: 'If you expected values, clear the as-of date: fetches made after it are not visible then.' }) : null));
+      return;
+    }
+    const unit = p.concept.unit;
+    const share = c.estimated_share == null ? 'n/a' : fmtPct(c.estimated_share, 0);
+    const cols = [['name', 'Country'], ['value', 'Value' + (unit ? ` (${unit})` : ''), 'n'], ['period', 'Period'], ['available_at', 'Known from'], ['pit', 'Dated by'], ['series_id', 'Source']];
+    const rows = sortedRows(p.rows);
+    put(panelBox,
+      h('p', { class: 'statement', text: `${p.concept.title}: ${plural(c.countries, 'country', 'countries')} of ${fmtInt(c.requested)}` }),
+      h('p', { class: 'wd-cover', text: `${share} of values have an estimated date. Oldest period ${c.oldest_period || 'n/a'}, newest ${c.newest_period || 'n/a'}. ${p.look_ahead ? 'Latest view (look-ahead).' : 'As of ' + fmtAt(p.as_of) + '.'}` }),
+      p.missing.length ? h('p', { class: 'faint', style: 'margin-top: var(--sp-1)' }, `No value for ${p.missing.length > 14 ? p.missing.slice(0, 14).join(', ') + ` and ${p.missing.length - 14} more` : p.missing.join(', ')}.`) : null,
+      p.notes.length ? h('p', { class: 'faint', text: p.notes.join(' ') }) : null,
+      h('div', { class: 'wd-legends' }, pitLegend(null)),
+      h('div', { class: 'wd-panel-grid' },
+        h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
+          h('thead', {}, h('tr', {}, cols.map(([key, label, cls]) => h('th', { class: cls || null, 'aria-sort': st.sort.key === key ? (st.sort.dir > 0 ? 'ascending' : 'descending') : 'none' },
+            h('button', { class: 'sortbtn', type: 'button', onclick: () => { st.sort = { key, dir: st.sort.key === key ? -st.sort.dir : (key === 'value' ? -1 : 1) }; renderPanel(); } }, label, st.sort.key === key ? h('span', { 'aria-hidden': 'true', text: st.sort.dir > 0 ? '\u2191' : '\u2193' }) : null))))),
+          h('tbody', {}, rows.map((r) => h('tr', {}, h('td', { class: 'wrap' }, r.name, ' ', h('span', { class: 'faint mono', text: r.area })), h('td', { class: 'n', text: fmtValue(r.value) }), h('td', { class: 'num', text: r.period }), h('td', { class: 'num', text: fmtAt(r.available_at) }), h('td', {}, pitBadge(r.pit)),
+            h('td', { class: 'file', text: r.series_id })))))),
+        h('section', { class: 'mm-chart', 'aria-label': 'Ranking' }, h('h3', { text: 'Ranked by value' }), h('p', { text: rows.length > 30 ? 'The 30 highest values. Bar colour shows how the date was set.' : 'Bar colour shows how the date was set.' }), rankBars(p.rows, unit))));
+  }
+
+  // ---- assemble
+  function fillPanelControls() {
+    const list = (env.concepts && env.concepts.concepts) || [];
+    conSel.replaceChildren(...(list.length ? list.map((c) => h('option', { value: c.id, text: c.title })) : [h('option', { value: '', text: 'No concepts available' })]));
+    if (!list.some((c) => c.id === st.concept)) st.concept = list.length ? list[0].id : '';
+    conSel.value = st.concept;
+    conSel.disabled = !list.length;
+    regSel.replaceChildren(...env.presets.map((p) => h('option', { value: p.id, text: `${p.label} (${p.members})` })), h('option', { value: 'custom', text: 'Custom list\u2026' }));
+    regSel.value = st.preset;
+    customIn.value = st.custom;
+    pAsOf.value = st.pAsOf;
+    pStrict.checked = st.pStrict;
+    syncControls();
+  }
+  async function loadStored() {
+    const r = await apiJson('/api/world/series');
+    env.stored = r.series;
+    fillSeriesSelect();
+  }
+  provSel.addEventListener('change', () => { renderProvider(); });
+  queryIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+  searchBtn.addEventListener('click', search);
+  serSel.addEventListener('change', () => { st.sid = serSel.value; loadView(); });
+  serAsOf.addEventListener('change', () => { st.asOf = serAsOf.value; loadView(); });
+  serStrict.addEventListener('change', () => { st.strict = serStrict.checked; loadView(); });
+  conSel.addEventListener('change', () => { st.concept = conSel.value; loadPanel(); });
+  regSel.addEventListener('change', () => { st.preset = regSel.value; syncControls(); if (st.preset !== 'custom') loadPanel(); else customIn.focus(); });
+  customIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); st.custom = customIn.value; loadPanel(); } });
+  customIn.addEventListener('change', () => { st.custom = customIn.value; });
+  pAsOf.addEventListener('change', () => { st.pAsOf = pAsOf.value; loadPanel(); });
+  pStrict.addEventListener('change', () => { st.pStrict = pStrict.checked; loadPanel(); });
+  showBtn.addEventListener('click', () => { st.custom = customIn.value; loadPanel(); });
+  syncBtn.addEventListener('click', () => {
+    st.custom = customIn.value;
+    const body = { concept: st.concept, areas: areasOf().split(',').filter(Boolean) };
+    if (st.pAsOf) body.as_of = st.pAsOf;
+    startJob('/api/world/sync', body);
+  });
+  serAsOf.value = st.asOf;
+  serStrict.checked = st.strict;
+  renderModes();
+
+  const storeLabel = h('span', { class: 'aside mono', title: '' });
+  box.append(h('div', { class: 'page' },
+    h('header', { class: 'page-head' }, h('h1', { text: 'World data' }), h('p', { class: 'lede', text: 'Macro series from official sources, kept point in time: every value remembers when it became known.' }), storeLabel),
+    jobBox,
+    h('h2', { class: 'section-title', text: 'Find a series' }),
+    h('div', { class: 'wd-bar' }, control('wd-provider', 'Provider', provSel), control('wd-query', 'Search', queryIn), searchBtn),
+    provInfo, resultsBox,
+    h('h2', { class: 'section-title', text: 'Series' }),
+    asOfNote,
+    h('div', { class: 'wd-bar' }, h('div', { class: 'field wide-field' }, h('label', { class: 'lab', for: 'wd-series', text: 'Stored series' }), serSel),
+      control('wd-asof', 'As of (00:00 UTC)', serAsOf),
+      h('label', { class: 'field check' }, serStrict, h('span', { class: 'lab', text: 'Ignore estimated dates' })),
+      h('div', { class: 'field seg-field' }, h('span', { class: 'lab', text: 'Lines' }), modeSeg), exportLink),
+    serBox,
+    h('h2', { class: 'section-title', text: 'Regions' }),
+    asOfNote.cloneNode(true),
+    h('div', { class: 'wd-bar' }, control('wd-concept', 'Concept', conSel), control('wd-region', 'Region', regSel), customField,
+      control('wd-pasof', 'As of (00:00 UTC)', pAsOf),
+      h('label', { class: 'field check' }, pStrict, h('span', { class: 'lab', text: 'Ignore estimated dates' })), showBtn, syncBtn, panelExport),
+    panelBox,
+    h('p', { class: 'fine', text: 'Values come from the providers\u2019 own services under their terms. Nothing is bundled with VietQuant. Dates marked Estimated use a typical publication lag and are approximate; use \u201cIgnore estimated dates\u201d for a strict test.' })));
+  resultsBox.replaceChildren(h('p', { class: 'faint', text: 'Reading providers\u2026' }));
+  serBox.replaceChildren(h('p', { class: 'faint', text: 'Reading the store\u2026' }));
+  panelBox.replaceChildren(h('p', { class: 'faint', text: 'Reading concepts\u2026' }));
+  renderJob();
+
+  (async () => {
+    try {
+      const [provs, status, concepts, regs] = await Promise.all([apiJson('/api/world/providers'), apiJson('/api/world/status'), apiJson('/api/world/concepts'), apiJson('/api/world/regions')]);
+      if (!alive) return;
+      env.providers = provs.providers; env.status = status; env.concepts = concepts; env.presets = regs.presets;
+      storeLabel.textContent = 'Store: \u2026/' + status.store.split(/[\\/]/).slice(-2).join('/'); storeLabel.title = 'Macro store: ' + status.store;
+      await loadStored();
+      if (!alive) return;
+    } catch (err) {
+      if (!alive) return;
+      resultsBox.replaceChildren(errorBlock('World data could not be read', err.message));
+      serBox.replaceChildren(); panelBox.replaceChildren();
+      return;
+    }
+    const keyless = env.providers.find((p) => p.name === 'worldbank') || env.providers.find((p) => !p.requires_key) || env.providers[0];
+    provSel.replaceChildren(...env.providers.map((p) => h('option', { value: p.name, text: p.title + (p.requires_key ? (p.key_present ? ' (key set)' : ' (key needed)') : '') })));
+    if (!env.providers.length) provSel.append(h('option', { value: '', text: 'No providers installed' }));
+    provSel.value = env.providers.some((p) => p.name === st.provider) ? st.provider : (keyless ? keyless.name : '');
+    searchBtn.disabled = !env.providers.length;
+    queryIn.value = st.query;
+    renderProvider();
+    renderResults();
+    fillPanelControls();
+    await Promise.all([loadView(), loadPanel()]);
+    if (st.job && st.job.status === 'running') poll();
+  })();
+  return {
+    run: () => queryIn.focus(),
+    destroy() { alive = false; clearTimeout(timer); chart && chart.destroy(); },
+  };
+}
+
 // ---------------------------------------------------------------- router
 const PAGES = [
   { id: 'home', title: 'Runs', mount: homePage },
@@ -2273,8 +2871,9 @@ const PAGES = [
   { id: 'live', title: 'Live stream', mount: livePage },
   { id: 'mm', title: 'Market making', mount: mmPage },
   { id: 'data', title: 'Data', mount: dataPage },
+  { id: 'world', title: 'World data', mount: worldPage },
 ];
-const NAV = [[null, ['home']], ['Research', ['backtest', 'optimize', 'factor', 'portfolio', 'regime', 'rl']], ['Market microstructure', ['book', 'hft', 'live', 'mm']], ['Workspace', ['data']]];
+const NAV = [[null, ['home']], ['Research', ['backtest', 'optimize', 'factor', 'portfolio', 'regime', 'rl']], ['Market microstructure', ['book', 'hft', 'live', 'mm']], ['Workspace', ['data', 'world']]];
 let current = null;
 function route() {
   const id = (location.hash.match(/^#\/(\w+)/) || [])[1];

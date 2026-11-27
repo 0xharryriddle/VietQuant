@@ -1,0 +1,3 @@
+{"metadata":{"parameter":{"date":"2025-06-27","type":"2"},"resultset":{"count":1},"status":"200","message":"OK"},"results":[
+{"seqNumber":1,"docID":"S100TES2","edinetCode":"E02144","secCode":"72030","filerName":"EXAMPLE MOTOR CO","docTypeCode":"130","periodStart":"2024-04-01","periodEnd":"2025-03-31","submitDateTime":"2025-06-27 09:15","withdrawalStatus":"0","csvFlag":"1","xbrlFlag":"1"}
+]}

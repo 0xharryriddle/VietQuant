@@ -1,0 +1,4 @@
+{"status":"REQUEST_SUCCEEDED","responseTime":9,"message":["Series does not exist for Series ZZZ99999999"],"Results":{
+"series":
+[{"seriesID":"ZZZ99999999","data":[]}]
+}}

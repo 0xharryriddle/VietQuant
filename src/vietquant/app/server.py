@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from vietquant import lab
 from vietquant.app import endpoints
 from vietquant.app.errors import ApiError
+from vietquant.app.worlddata import CsvFile, WorldData
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
@@ -277,11 +278,30 @@ def _check_rl_limits(config: object) -> None:
         )
 
 
+def _macro_path(explicit: Path | None, has_workspace: bool, workspace: Path) -> Path:
+    """The macro store: ``macro_store`` if given, else ``$VIETQUANT_MACRO`` (shared with the
+    ``vietquant macro`` commands), else ``vietquant-macro.sqlite`` in an explicit workspace, else
+    the CLI default ``~/.vietquant/macro.sqlite``."""
+    if explicit is not None:
+        return Path(explicit).expanduser().resolve()
+    env = os.environ.get("VIETQUANT_MACRO")
+    if env:
+        return Path(env).expanduser().resolve()
+    if has_workspace:
+        return workspace / "vietquant-macro.sqlite"
+    return Path.home() / ".vietquant" / "macro.sqlite"
+
+
 class AppServer:
     """The ``vietquant app`` server. ``workspace`` holds uploaded/local CSV bars."""
 
     def __init__(
-        self, *, host: str = "127.0.0.1", port: int = 8700, workspace: Path | None = None
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 8700,
+        workspace: Path | None = None,
+        macro_store: Path | None = None,
     ) -> None:
         if host not in BIND_HOSTS:
             raise ValueError("the app server binds loopback addresses only")
@@ -292,6 +312,8 @@ class AppServer:
         self._streams = threading.BoundedSemaphore(MAX_LIVE_STREAMS)
         self._closing = threading.Event()
         self.studies_path = self.workspace / "vietquant-studies.db"
+        self.macro_path = _macro_path(macro_store, workspace is not None, self.workspace)
+        self.world = WorldData(self, self.macro_path)
         self._write_lock = threading.Lock()
         self._cache_lock = threading.Lock()
         self._runs: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -806,6 +828,17 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._send(200, _static_bytes(name), _STATIC[name][2])
             elif path == "/healthz":
                 self._send(200, b"ok\n", "text/plain; charset=utf-8")
+            elif path.startswith("/api/world/"):
+                result = app.world.get(path, query)
+                if isinstance(result, CsvFile):
+                    self._send(
+                        200,
+                        result.text.encode("utf-8"),
+                        "text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{result.name}"'},
+                    )
+                else:
+                    self._json(result)
             elif path == "/api/catalog":
                 self._json(app.catalog())
             elif path == "/api/data":
@@ -870,6 +903,11 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._html(app.hft(self._json_body()), "vietquant-hft.html")
             elif path == "/api/mm-eval":
                 self._json(app.mm_eval(self._json_body()))
+            elif path in ("/api/world/search", "/api/world/fetch", "/api/world/sync"):
+                self._json(
+                    app.world.post(path, self._json_body()),
+                    202 if path != "/api/world/search" else 200,
+                )
             else:
                 raise ApiError(404, "not_found", "Not found.")
 

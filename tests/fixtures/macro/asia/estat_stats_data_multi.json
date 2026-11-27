@@ -1,0 +1,10 @@
+{"GET_STATS_DATA":{"RESULT":{"STATUS":0,"ERROR_MSG":"Normal end.","DATE":"2026-11-27T16:40:00.000+09:00"},"PARAMETER":{"DATA_FORMAT":"J","STATS_DATA_ID":"0003427113"},"STATISTICAL_DATA":{"RESULT_INF":{"TOTAL_NUMBER":4,"FROM_NUMBER":1,"TO_NUMBER":4},"TABLE_INF":{"@id":"0003427113","STATISTICS_NAME":"Monthly Report Consumer Price Index","TITLE":{"@no":"1-1","$":"Made-up CPI table"}},"CLASS_INF":{"CLASS_OBJ":[
+{"@id":"tab","@name":"Tabulated variable","CLASS":{"@code":"1","@name":"Index","@unit":"2020=100"}},
+{"@id":"cat01","@name":"Item","CLASS":[{"@code":"100","@name":"All items","@level":"1"},{"@code":"200","@name":"Food","@level":"1"}]},
+{"@id":"area","@name":"Area","CLASS":{"@code":"00000","@name":"All Japan"}},
+{"@id":"time","@name":"Time","CLASS":[{"@code":"2024000101","@name":"January 2024"},{"@code":"2024000202","@name":"February 2024"}]}]},
+"DATA_INF":{"VALUE":[
+{"@tab":"1","@cat01":"100","@area":"00000","@time":"2024000101","@unit":"2020=100","$":"106.5"},
+{"@tab":"1","@cat01":"100","@area":"00000","@time":"2024000202","@unit":"2020=100","$":"106.8"},
+{"@tab":"1","@cat01":"200","@area":"00000","@time":"2024000101","@unit":"2020=100","$":"111.2"},
+{"@tab":"1","@cat01":"200","@area":"00000","@time":"2024000202","@unit":"2020=100","$":"111.9"}]}}}}

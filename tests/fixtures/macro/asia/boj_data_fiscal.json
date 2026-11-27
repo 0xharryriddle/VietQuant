@@ -1,0 +1,18 @@
+{
+"STATUS":200,
+"MESSAGEID":"M181000I",
+"MESSAGE":"Successfully completed",
+"DATE":"2026-11-27T16:31:10.001+09:00",
+"NEXTPOSITION":null,
+"RESULTSET":[
+{
+"SERIES_CODE":"FYFIXED01",
+"NAME_OF_TIME_SERIES":"Made-up fiscal-year series",
+"UNIT":"100 million Yen",
+"FREQUENCY":"ANNUAL(MAR)",
+"CATEGORY":"Test",
+"LAST_UPDATE":20260601,
+"VALUES":{"SURVEY_DATES":[2023,2024],"VALUES":[1,2]}
+}
+]
+}

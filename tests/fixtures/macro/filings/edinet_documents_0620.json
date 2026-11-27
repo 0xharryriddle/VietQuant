@@ -1,0 +1,6 @@
+{"metadata":{"title":"提出された書類を把握するためのAPI","parameter":{"date":"2025-06-20","type":"2"},"resultset":{"count":4},"processDateTime":"2025-06-20 23:00","status":"200","message":"OK"},"results":[
+{"seqNumber":1,"docID":"S100TEST","edinetCode":"E02144","secCode":"72030","filerName":"EXAMPLE MOTOR CO","docTypeCode":"120","periodStart":"2024-04-01","periodEnd":"2025-03-31","submitDateTime":"2025-06-20 15:30","withdrawalStatus":"0","csvFlag":"1","xbrlFlag":"1"},
+{"seqNumber":2,"docID":"S100OTHR","edinetCode":"E00001","secCode":"12340","filerName":"OTHER CO","docTypeCode":"120","periodStart":"2024-04-01","periodEnd":"2025-03-31","submitDateTime":"2025-06-20 09:00","withdrawalStatus":"0","csvFlag":"1","xbrlFlag":"1"},
+{"seqNumber":3,"docID":"S100HALF","edinetCode":"E02144","secCode":"72030","filerName":"EXAMPLE MOTOR CO","docTypeCode":"160","periodStart":"2024-04-01","periodEnd":"2024-09-30","submitDateTime":"2025-06-20 10:00","withdrawalStatus":"0","csvFlag":"1","xbrlFlag":"1"},
+{"seqNumber":4,"docID":"S100WDRW","edinetCode":"E02144","secCode":"72030","filerName":"EXAMPLE MOTOR CO","docTypeCode":"120","periodStart":"2024-04-01","periodEnd":"2025-03-31","submitDateTime":"2025-06-20 16:00","withdrawalStatus":"1","csvFlag":"1","xbrlFlag":"1"}
+]}

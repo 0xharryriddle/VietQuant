@@ -1,0 +1,4 @@
+{"StatisticSearch":{"list_total_count":2,"row":[
+{"STAT_CODE":"731Y001","STAT_NAME":"Made-up two-group table","ITEM_CODE1":"0000001","ITEM_NAME1":"US dollar","ITEM_CODE2":"0000100","ITEM_NAME2":"Closing","ITEM_CODE3":null,"ITEM_NAME3":null,"ITEM_CODE4":null,"ITEM_NAME4":null,"UNIT_NAME":"Won","WGT":null,"TIME":"20240102","DATA_VALUE":"1300.5"},
+{"STAT_CODE":"731Y001","STAT_NAME":"Made-up two-group table","ITEM_CODE1":"0000001","ITEM_NAME1":"US dollar","ITEM_CODE2":"0000200","ITEM_NAME2":"Average","ITEM_CODE3":null,"ITEM_NAME3":null,"ITEM_CODE4":null,"ITEM_NAME4":null,"UNIT_NAME":"Won","WGT":null,"TIME":"20240102","DATA_VALUE":"1299.25"}
+]}}

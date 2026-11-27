@@ -1,0 +1,6 @@
+{"header":{"success":true,"err_code":"0000","err_msg":"No error found"},"result":{"datasize":4,"records":[
+{"end_of_month":"2024-01","hkd_fer_spot":7.8182},
+{"end_of_month":"2024-02","hkd_fer_spot":7.82625},
+{"end_of_month":"2024-03","hkd_fer_spot":null},
+{"end_of_month":"2024-04","hkd_fer_spot":7.82225}
+]}}

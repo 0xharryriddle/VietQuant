@@ -25,6 +25,11 @@ flowchart LR
   adapters[adapters<br/>data feeds · brokers] --> runtime
   runtime --> lake[lake<br/>Parquet · DuckDB]
   adapters --> lake
+  adapters --> macro[macro<br/>world data · PIT store · concepts · regions]
+  data --> macro
+  backtest --> macro
+  macro --> lab
+  macro --> app
   backtest --> lab[lab<br/>config → run → payload]
   regimes --> lab
   rl --> lab
@@ -66,6 +71,7 @@ flowchart LR
 | `backtest` | The event-driven bar engine: portfolio and ledger, cost and slippage models, bar execution rules, venue rule enforcement (`venue`), the strategy base class with built-in strategies, and tidy result tables (`tables`). |
 | `runtime` | The event-driven trading runtime: normalised events, clocks, the message bus, cache, order management, pre-trade risk with a kill switch, accounting with settlement, simulated/paper/broker venues, replay, recording and `TradingNode`. The same strategy code runs in backtest, paper and live mode. |
 | `adapters` | Data-feed and broker adapters (crypto exchanges, US and FX providers, SSI and DNSE for Vietnam) behind the `DataProvider` and `Broker` protocols, with a registry that records what each provider offers and what was verified. |
+| `macro` | World macro and micro data: provider connectors (international organisations over SDMX, World Bank, DBnomics, FRED/ALFRED, UN Comtrade, national statistics offices and central banks, Vietnam's SBV and GSO, and company filings from SEC EDGAR, EDINET and ESEF), a point-in-time SQLite store that dates every value by when it became known (`vintage`, `release`, `captured`, `estimated`), canonical concepts with per-country source chains, dated region memberships, panels and as-of alignment, the backtest feed behind `Context.macro`, the `macro_filter` strategy and growth/inflation quadrants. It sits above `adapters` and `backtest`; `backtest`, `features` and `analytics` never import it, and only `lab`, `app` and `cli` wire it in. |
 | `lake` | A local data lake: Hive-partitioned Parquet with exact decimals, DuckDB views, idempotent writes, incremental ingestion, compaction and content hashes. |
 | `portfolio` | Covariance estimators, constrained optimisers (minimum variance, mean–variance, maximum Sharpe, risk parity, HRP, Black–Litterman), risk contributions, VaR/CVaR, a factor risk model, cost-aware learned portfolios (`learned`), the double-selection factor test (`factor_zoo`), out-of-sample PCA residuals (`statarb`) and the `optimized_portfolio` strategy, in pure Python. |
 | `experiments` / `ml` | A SQLite run registry with config hashes, code versions, data fingerprints and reproduction; purged and walk-forward cross-validation, model factories (`[ml]`), forecast comparison and conformal intervals (`ml.forecast`, pure Python) and the `ml_signal` strategy. |

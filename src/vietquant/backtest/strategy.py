@@ -848,6 +848,24 @@ class Context:
             )
         return found
 
+    def macro(self, name: str) -> float | None:
+        """Value of the configured macro series ``name`` visible at this bar's close, or ``None``
+        when nothing was published yet (point in time: the feed answers as of ``ts_ns``).
+
+        Needs ``BacktestConfig.macro``; raises ``RuntimeError`` without one and ``KeyError``
+        (listing the names) for an unknown ``name``."""
+        get = getattr(self._sink, "macro_provider", None)
+        provider = None if get is None else get()
+        if provider is None:
+            raise RuntimeError(
+                "this run has no macro data: set BacktestConfig.macro (lab: the 'macro' block) "
+                "to use macro()"
+            )
+        names = provider.names()
+        if name not in names:
+            raise KeyError(f"unknown macro series {name!r}; available: {list(names)}")
+        return provider.value(name, self.ts_ns)
+
     def record(self, **values: float) -> None:
         """Attach named float series points to this timestamp."""
         if not all(math.isfinite(v) for v in values.values()):

@@ -1,0 +1,3 @@
+DATAFLOW,FREQ,REF_AREA,TIME_PERIOD,OBS_VALUE,UNIT_MEASURE,UNIT_MULT,TIME_FORMAT,COMPILATION,DECIMALS,SOURCE_REF,TITLE,OBS_STATUS,OBS_CONF
+BIS:WS_CBPOL(1.0),D,US,2025-01-01,4.375,368,0,,Example note,4,Example source, Central bank policy rates - Example - Daily,A,F
+BIS:WS_CBPOL(1.0),D,US,2025-01-02,4.5,368,0,,Example note,4,Example source, Central bank policy rates - Example - Daily,A,F

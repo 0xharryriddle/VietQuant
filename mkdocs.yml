@@ -76,6 +76,7 @@ nav:
       - Portfolio risk measures: tutorials/24-portfolio-risk-measures.md
       - Tick-level backtesting: tutorials/25-tick-level-backtesting.md
       - Factor research with expressions: tutorials/26-factor-mining-with-expressions.md
+      - World macro data: tutorials/27-world-macro-data.md
   - Verifiable research:
       - Trap Bench: trapbench.md
       - Studies and the lockbox: studies.md
@@ -102,6 +103,7 @@ nav:
       - Executors: executors.md
       - Algorithm framework and sizers: framework.md
       - Providers: providers.md
+      - World macro and micro data: macro.md
       - Data lake: lake.md
       - Portfolio construction: portfolio.md
       - Portfolio estimators: portfolio-estimators.md

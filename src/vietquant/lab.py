@@ -10,8 +10,10 @@ server and ``vietquant app``.  Names not built in resolve through :mod:`vietquan
 from __future__ import annotations
 
 import math
+import re
 import statistics
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -52,7 +54,7 @@ from vietquant.backtest.futures_lifecycle import FuturesConfig, RollSpec
 from vietquant.backtest.margin import MarginPolicy
 from vietquant.backtest.orders import INTRABAR_POLICIES, TRAIL_UPDATES
 from vietquant.backtest.strategy import Strategy, build_strategy
-from vietquant.core.domain import AssetClass, Fill, Instrument, OrderType, to_ms, to_ns
+from vietquant.core.domain import AssetClass, Fill, Instrument, OrderType, from_ns, to_ms, to_ns
 from vietquant.data.bars import MarketData, load_bars_csv, synthetic_universe
 from vietquant.data.corporate import (
     RIGHTS_POLICIES,
@@ -1051,6 +1053,7 @@ _BACKTEST_KEYS = {
     "analysis",
     "sweep",
     "regime",
+    "macro",
     "study",
 }
 
@@ -1140,7 +1143,7 @@ def _analysis(spec: object) -> dict[str, Any]:
         spec or {},
         "analysis",
         required=set(),
-        optional={"periods_per_year", "rolling_window", "factor"},
+        optional={"periods_per_year", "rolling_window", "factor", "risk_free", "report_currency"},
     )
     factor = spec.get("factor")
     if factor is not None:
@@ -1162,7 +1165,310 @@ def _analysis(spec: object) -> dict[str, Any]:
         ),
         "rolling_window": _int(spec.get("rolling_window", 63), "rolling_window", 5, 2_000),
         "factor": factor,
+        "risk_free": _risk_free_spec(spec.get("risk_free", 0.0)),
+        "report_currency": _report_currency_spec(spec.get("report_currency")),
     }
+
+
+# --------------------------------------------------------------------------- macro data
+
+_RISK_FREE_UNITS = ("percent_pa", "fraction_pa")
+_QUOTE = re.compile(r"([A-Z]{3}) per ([A-Z]{3})")
+
+
+def _risk_free_spec(value: object) -> float | dict[str, str]:
+    """``analysis.risk_free``: an annual rate (fraction) or ``{"series", "store", "unit"}``."""
+    if not isinstance(value, dict):
+        return _number(value, "analysis.risk_free", -1.0, 1.0)
+    value = _object(value, "analysis.risk_free", required={"series", "store"}, optional={"unit"})
+    unit = value.get("unit", "percent_pa")
+    if unit not in _RISK_FREE_UNITS:
+        raise LabConfigError(f"analysis.risk_free.unit must be one of {list(_RISK_FREE_UNITS)}")
+    return {
+        "series": _required_text(value["series"], "analysis.risk_free.series"),
+        "store": _required_text(value["store"], "analysis.risk_free.store"),
+        "unit": unit,
+    }
+
+
+def _report_currency_spec(value: object) -> dict[str, str] | None:
+    """``analysis.report_currency``: ``{"currency", "series", "quote", "store"}``."""
+    if value is None:
+        return None
+    value = _object(
+        value,
+        "analysis.report_currency",
+        required={"currency", "series", "quote", "store"},
+        optional=set(),
+    )
+    currency = _text(value["currency"], "analysis.report_currency.currency")
+    quote = _text(value["quote"], "analysis.report_currency.quote")
+    match = _QUOTE.fullmatch(quote)
+    if match is None:
+        raise LabConfigError(
+            "analysis.report_currency.quote must look like 'VND per USD' (units of the first "
+            "currency per one unit of the second)"
+        )
+    if currency not in match.groups():
+        raise LabConfigError(
+            f"analysis.report_currency.currency {currency!r} must be one of the quote's "
+            f"currencies {list(match.groups())}"
+        )
+    return {
+        "currency": currency,
+        "series": _required_text(value["series"], "analysis.report_currency.series"),
+        "quote": quote,
+        "store": _required_text(value["store"], "analysis.report_currency.store"),
+    }
+
+
+def _required_text(value: object, name: str) -> str:
+    text = _text(value, name)
+    if not text:
+        raise LabConfigError(f"{name} must not be empty")
+    return text
+
+
+def _macro_config(value: object) -> dict[str, Any] | None:
+    """Parse the ``macro`` block: ``{"store", "series": [{"name", "series", "transform",
+    "strict"}], "strict"}`` (``None`` when absent)."""
+    if value is None:
+        return None
+    from vietquant.macro.panel import TRANSFORMS
+
+    value = _object(value, "macro", required={"store", "series"}, optional={"strict"})
+    strict = value.get("strict", False)
+    if not isinstance(strict, bool):
+        raise LabConfigError("macro.strict must be a boolean")
+    items = value["series"]
+    if not isinstance(items, list) or not 1 <= len(items) <= 64:
+        raise LabConfigError("macro.series must be a list of 1-64 series")
+    specs: list[dict[str, Any]] = []
+    for i, item in enumerate(items):
+        where = f"macro.series[{i}]"
+        item = _object(item, where, required={"name", "series"}, optional={"transform", "strict"})
+        name = _required_text(item["name"], f"{where}.name")
+        if any(s["name"] == name for s in specs):
+            raise LabConfigError(f"{where}.name {name!r} is duplicated")
+        transform = item.get("transform", "level")
+        if transform not in TRANSFORMS:
+            raise LabConfigError(f"{where}.transform must be one of {list(TRANSFORMS)}")
+        spec_strict = item.get("strict", strict)
+        if not isinstance(spec_strict, bool):
+            raise LabConfigError(f"{where}.strict must be a boolean")
+        specs.append(
+            {
+                "name": name,
+                "series": _required_text(item["series"], f"{where}.series"),
+                "transform": transform,
+                "strict": spec_strict,
+            }
+        )
+    return {
+        "store": _required_text(value["store"], "macro.store"),
+        "series": specs,
+        "strict": strict,
+    }
+
+
+def _open_macro_store(location: str, name: str, base_dir: Path | None) -> Any:
+    """Open an existing macro store file (relative paths resolve against ``base_dir``)."""
+    import sqlite3
+
+    from vietquant.macro.model import MacroError
+    from vietquant.macro.store import MacroStore
+
+    path = Path(location).expanduser()
+    if base_dir is not None and not path.is_absolute():
+        path = base_dir / path
+    if not path.is_file():
+        raise LabConfigError(f"{name}: no macro store file at {path} (see 'vietquant macro fetch')")
+    try:
+        return MacroStore(path)
+    except (MacroError, sqlite3.Error) as exc:
+        raise LabConfigError(f"{name}: {exc}") from None
+
+
+def _open_macro_feed(spec: object, base_dir: Path | None, stack: ExitStack) -> Any:
+    """A :class:`~vietquant.macro.backtest.MacroFeed` over the ``macro`` block; the store closes
+    when ``stack`` does."""
+    from vietquant.macro.backtest import MacroFeed
+    from vietquant.macro.model import MacroError
+
+    parsed = _macro_config(spec)
+    assert parsed is not None
+    store = stack.enter_context(_open_macro_store(parsed["store"], "macro.store", base_dir))
+    try:
+        return MacroFeed(store, parsed["series"], strict=parsed["strict"])
+    except MacroError as exc:
+        raise LabConfigError(f"macro: {exc}") from None
+
+
+def _attach_macro_coverage(summary: dict[str, Any], coverage: Mapping[str, Any] | None) -> None:
+    """``summary["macro_coverage"]`` plus a warning when estimated rows served any lookup."""
+    assert coverage is not None
+    lookups = sum(c["lookups"] for c in coverage.values())
+    estimated = sum(c["estimated"] for c in coverage.values())
+    summary["macro_coverage"] = {
+        "series": dict(coverage),
+        "lookups": lookups,
+        "missing": sum(c["missing"] for c in coverage.values()),
+        "estimated": estimated,
+    }
+    if estimated:
+        names = [n for n, c in coverage.items() if c["estimated"]]
+        summary["warnings"].append(
+            f"macro: {estimated} of {lookups} lookups used estimated rows ({', '.join(names)}); "
+            "their publication dates are assumed from a lag, not stated by the source. "
+            "Set macro.strict to ignore them."
+        )
+
+
+def _macro_values(
+    location: str, name: str, series: str, instants: Sequence[datetime], base_dir: Path | None
+) -> tuple[list[float | None], int]:
+    """Point-in-time values of ``series`` at ``instants`` and how many used estimated rows."""
+    from vietquant.macro.backtest import aligned_floats
+    from vietquant.macro.model import MacroError
+
+    with _open_macro_store(location, f"{name}.store", base_dir) as store:
+        try:
+            found = aligned_floats(store, series, instants)
+        except MacroError as exc:
+            raise LabConfigError(f"{name}: {exc}") from None
+    return [v for v, _ in found], sum(1 for _, pit in found if pit == "estimated")
+
+
+def _risk_free_rates(
+    analysis: Mapping[str, Any], timestamps: Sequence[int], base_dir: Path | None
+) -> tuple[float | list[float], dict[str, Any] | None]:
+    """The risk-free input of :func:`summarize`: the configured annual rate, or one simple
+    return per period from the series value visible at that period's start (``rate / periods
+    per year``, the convention of the constant rate).  Periods with no visible value count as
+    0 and are warned about."""
+    spec = analysis["risk_free"]
+    if not isinstance(spec, dict):
+        return spec, None
+    ppy = analysis["periods_per_year"]
+    starts = [from_ns(t) for t in timestamps[:-1]]
+    values, estimated = _macro_values(
+        spec["store"], "analysis.risk_free", spec["series"], starts, base_dir
+    )
+    scale = 0.01 if spec["unit"] == "percent_pa" else 1.0
+    annual = [0.0 if v is None else v * scale for v in values]
+    missing = sum(1 for v in values if v is None)
+    info: dict[str, Any] = {
+        "series": spec["series"],
+        "unit": spec["unit"],
+        "periods": len(values),
+        "missing": missing,
+        "estimated": estimated,
+        "mean_annual_rate": math.fsum(annual) / len(annual) if annual else None,
+        "warnings": [],
+    }
+    if missing:
+        info["warnings"].append(
+            f"analysis.risk_free: no {spec['series']} value was public at the start of {missing} "
+            f"of {len(values)} periods; those periods use a rate of 0."
+        )
+    if estimated:
+        info["warnings"].append(
+            f"analysis.risk_free: {estimated} of {len(values)} periods used estimated rows "
+            f"(assumed publication lag) of {spec['series']}."
+        )
+    return [rate / ppy for rate in annual], info
+
+
+def _report_currency(
+    spec: Mapping[str, str],
+    result: BacktestResult,
+    base_currency: str,
+    base_dir: Path | None,
+    analysis: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Equity and returns in the report currency: equity times the conversion factor of the FX
+    rate visible at each bar (``value / rate`` when the report currency is the quote's second
+    currency, ``value * rate`` when it is the first).  Presentation only: fills, fees and
+    every other number of the run stay in the base currency.  Returns ``(summary block,
+    payload block)``."""
+    numerator, denominator = _QUOTE.fullmatch(spec["quote"]).groups()  # type: ignore[union-attr]
+    currency = spec["currency"]
+    other = numerator if currency == denominator else denominator
+    if other != base_currency:
+        raise LabConfigError(
+            f"analysis.report_currency: quote {spec['quote']!r} and currency {currency!r} do not "
+            f"convert the account currency {base_currency!r}"
+        )
+    stamps = list(result.timestamps)
+    rates, estimated = _macro_values(
+        spec["store"],
+        "analysis.report_currency",
+        spec["series"],
+        [from_ns(t) for t in stamps],
+        base_dir,
+    )
+    if any(r is not None and not r > 0 for r in rates):
+        raise LabConfigError(f"analysis.report_currency: {spec['series']} has a non-positive rate")
+    divide = currency == denominator
+    factors = [None if r is None else (1.0 / r if divide else r) for r in rates]
+    base_equity = _equity_curve(result)
+    equity = [None if f is None else e * f for e, f in zip(base_equity, factors, strict=True)]
+    first = next((i for i, e in enumerate(equity) if e is not None), None)
+    warnings: list[str] = []
+    block: dict[str, Any] = {
+        "currency": currency,
+        "quote": spec["quote"],
+        "series": spec["series"],
+        "base_currency": base_currency,
+        "note": "presentation only: fills, fees and equity of the run stay in the base currency",
+        "estimated_rates": estimated,
+        "equity": equity,
+        "returns": [],
+        "performance": None,
+        "total_return_base": None,
+        "total_return": None,
+        "fx_contribution": None,
+        "fx_effect": None,
+        "warnings": warnings,
+    }
+    if first is None:
+        warnings.append(
+            f"analysis.report_currency: no {spec['series']} value was public during the run; "
+            f"no {currency} curve."
+        )
+        return block, {**block, "t": [to_ms(t) for t in stamps]}
+    last = first
+    while last + 1 < len(equity) and equity[last + 1] is not None:
+        last += 1
+    if first > 0 or last < len(equity) - 1:
+        warnings.append(
+            f"analysis.report_currency: {spec['series']} covers bars {first}..{last} of "
+            f"{len(equity)}; the {currency} statistics use that window."
+        )
+    window = [e for e in equity[first : last + 1] if e is not None]
+    returns = va.simple_returns(window)
+    perf = va.performance_summary(
+        stamps[first : last + 1], window, periods_per_year=analysis["periods_per_year"]
+    )
+    base_return = base_equity[last] / base_equity[first] - 1.0
+    report_return = window[-1] / window[0] - 1.0
+    block.update(
+        returns=returns,
+        performance={
+            k: perf.get(k) for k in ("total_return", "cagr", "volatility", "sharpe", "max_drawdown")
+        },
+        total_return_base=base_return,
+        total_return=report_return,
+        fx_contribution=report_return - base_return,
+        fx_effect=(1.0 + report_return) / (1.0 + base_return) - 1.0,
+        window=[first, last],
+    )
+    if estimated:
+        warnings.append(
+            f"analysis.report_currency: {estimated} bars used estimated rows (assumed "
+            f"publication lag) of {spec['series']}."
+        )
+    return block, {**block, "t": [to_ms(t) for t in stamps]}
 
 
 def _open_study(value: object, base_dir: Path | None) -> Any:
@@ -1215,7 +1521,19 @@ def run_backtest_config(
     trial, so the search effort behind a reported result is counted.  Giving both is an error.
     If the study has a sealed lockbox, the run only sees the bars before it
     (:meth:`~vietquant.research.study.Study.research_view`).
+
+    The ``macro`` block opens a point-in-time macro store for ``Context.macro`` (and the
+    ``macro_filter`` strategy); ``analysis.risk_free`` and ``analysis.report_currency`` read
+    macro series too (see ``docs/configuration.md``).
     """
+    with ExitStack() as stack:
+        return _run_backtest_config(spec, base_dir, title, study, stack)
+
+
+def _run_backtest_config(
+    spec: object, base_dir: Path | None, title: str | None, study: Any, stack: ExitStack
+) -> BacktestRun:
+    """Body of :func:`run_backtest_config`; macro stores opened on ``stack`` close with it."""
     spec = _object(spec, "config", required={"data", "strategy"}, optional=_BACKTEST_KEYS)
     if spec.get("study") is not None:
         if study is not None:
@@ -1240,6 +1558,11 @@ def run_backtest_config(
         loaded = replace(
             loaded, instruments=with_market_instruments(loaded.instruments, config.markets)
         )
+    feed = None
+    if spec.get("macro") is not None:
+        feed = _open_macro_feed(spec["macro"], base_dir, stack)
+        feed.prepare(loaded.data.timeline)
+        config = replace(config, macro=feed)
     analysis = _analysis(spec.get("analysis"))
     regime = None
     if spec.get("regime") is not None:
@@ -1250,8 +1573,17 @@ def run_backtest_config(
         strategy = _with_exits(build_strategy(name, params), exits)
     except (TypeError, ValueError) as exc:
         raise LabConfigError(f"invalid strategy params: {exc}") from None
+    if feed is not None:
+        feed.reset_coverage()
     result = run_backtest(loaded.data, loaded.instruments, strategy, config)
-    summary = summarize(result, loaded.instruments, periods_per_year=analysis["periods_per_year"])
+    coverage = None if feed is None else feed.coverage()
+    risk_free, rf_info = _risk_free_rates(analysis, result.timestamps, base_dir)
+    summary = summarize(
+        result,
+        loaded.instruments,
+        periods_per_year=analysis["periods_per_year"],
+        risk_free=risk_free,
+    )
     sweep = None
     if spec.get("sweep") is not None:
         sweep = run_sweep(
@@ -1268,11 +1600,18 @@ def run_backtest_config(
         summary["sweep"] = {k: v for k, v in sweep.items() if k != "matrix"}
     if regime is not None:
         unfiltered = result
+        if feed is not None:
+            feed.reset_coverage()
         result, gate = _run_regime_gated(
             regime, loaded, _with_exits(build_strategy(name, params), exits), config
         )
+        if feed is not None:
+            coverage = feed.coverage()
         summary = summarize(
-            result, loaded.instruments, periods_per_year=analysis["periods_per_year"]
+            result,
+            loaded.instruments,
+            periods_per_year=analysis["periods_per_year"],
+            risk_free=risk_free,
         )
         summary["regime"] = _regime_summary(regime, gate, result, unfiltered, analysis)
         if regime["result"].look_ahead:
@@ -1280,6 +1619,18 @@ def run_backtest_config(
                 "regime.spec.full_sample=true ranks indicators against the whole sample: "
                 "look-ahead, for teaching only."
             )
+    if feed is not None:
+        _attach_macro_coverage(summary, coverage)
+    if rf_info is not None:
+        summary["risk_free"] = rf_info
+        summary["warnings"].extend(rf_info.get("warnings", ()))
+    report = None
+    if analysis["report_currency"] is not None:
+        report = _report_currency(
+            analysis["report_currency"], result, config.base_currency, base_dir, analysis
+        )
+        summary["report_currency"] = report[0]
+        summary["warnings"].extend(report[0].get("warnings", ()))
     payload = backtest_payload(
         result,
         loaded,
@@ -1290,6 +1641,8 @@ def run_backtest_config(
     )
     if regime is not None:
         payload["regime"] = _regime_payload(regime)
+    if report is not None:
+        payload["report_currency"] = report[1]
     if study is not None:
         study.record_backtest(
             result,
@@ -1487,13 +1840,28 @@ def summarize(
     instruments: Mapping[str, Instrument],
     *,
     periods_per_year: int = 252,
+    risk_free: float | Sequence[float] = 0.0,
 ) -> dict[str, Any]:
-    """Performance, statistical-significance and trading statistics for one run."""
+    """Performance, statistical-significance and trading statistics for one run.
+
+    ``risk_free`` is an annual rate (a number) or one simple risk-free return per return period
+    (a sequence, for a time-varying rate); it feeds Sharpe and Sortino only."""
     equity = _equity_curve(result)
     benchmark = None if result.benchmark_equity is None else _floats(result.benchmark_equity)
+    constant = risk_free if isinstance(risk_free, int | float) else 0.0
     performance = va.performance_summary(
-        list(result.timestamps), equity, benchmark, periods_per_year=periods_per_year
+        list(result.timestamps),
+        equity,
+        benchmark,
+        periods_per_year=periods_per_year,
+        risk_free=constant,
     )
+    if not isinstance(risk_free, int | float):
+        period_returns = va.simple_returns(equity)
+        performance["sharpe"] = va.sharpe_ratio_series(period_returns, risk_free, periods_per_year)
+        performance["sortino"] = va.sortino_ratio_series(
+            period_returns, risk_free, periods_per_year
+        )
     returns = va.simple_returns(equity)
     significance: dict[str, Any] = {"probabilistic_sharpe": None, "sharpe_ci": None}
     sr = va.sharpe_ratio(returns, periods_per_year=1) if len(returns) > 3 else None

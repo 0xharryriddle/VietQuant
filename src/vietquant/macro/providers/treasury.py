@@ -1,0 +1,316 @@
+"""US Treasury FiscalData API (debt to the penny, average interest rates, reporting rates of
+exchange, daily Treasury statement), keyless.
+
+Base ``https://api.fiscaldata.treasury.gov/services/api/fiscal_service``; API guide
+https://fiscaldata.treasury.gov/api-documentation/.  Treasury offers the data "free, without
+restriction" for commercial and non-commercial use (same page, "License and Authorization").
+
+Series code: ``<endpoint>[?<field>=<value>[&<field>=<value>...]]#<value field>[@<date field>]``
+
+* ``endpoint``: dataset table path including the API version, such as
+  ``v2/accounting/od/avg_interest_rates`` or ``v1/accounting/od/rates_of_exchange``.
+* ``field=value`` pairs become ``filter=field:eq:value`` and must leave one row per date; a
+  value cannot contain ``,`` ``&`` or ``#``.
+* ``value field``: the column read as the observation (``avg_interest_rate_amt``).
+* ``date field``: the column that dates it, ``record_date`` by default.  ``record_date`` is the
+  day the figure describes (month end for monthly tables, quarter end for the reporting rates
+  of exchange, the business day for the debt and DTS tables); ``effective_date`` (reporting
+  rates of exchange) is the day the rate takes effect and equals ``record_date`` there.
+
+Examples: ``v2/accounting/od/debt_to_penny#tot_pub_debt_out_amt`` and
+``v1/accounting/od/rates_of_exchange?country_currency_desc=Vietnam-Dong#exchange_rate``.
+Frequency follows the dates (month ends: monthly, quarter ends: quarterly, else daily).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, ClassVar
+
+from vietquant.adapters._http import RateLimiter, request
+from vietquant.adapters.base import AdapterError
+from vietquant.macro.model import FetchResult, MacroPoint, SeriesMeta
+from vietquant.macro.provider import MacroProviderInfo
+from vietquant.macro.providers._common import (
+    bounds,
+    check_vintage,
+    citation,
+    infer_frequency,
+    load_json,
+    match_curated,
+    parse_decimal,
+    period_of,
+    points_in_bounds,
+)
+
+__all__ = ["TreasuryProvider"]
+
+_BASE = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service"
+_LIMITER = RateLimiter(2.0)
+_PAGE = 10_000
+_MAX_PAGES = 20
+_LICENSE = "Free, without restriction, commercial or non-commercial (FiscalData API documentation)"
+_TERMS = "https://fiscaldata.treasury.gov/api-documentation/"
+_PATH = re.compile(r"^v[12](?:/[a-z0-9_]+){2,5}$")
+_FIELD = re.compile(r"^[a-z][a-z0-9_]*$")
+_UNIT = {"CURRENCY": "USD", "PERCENTAGE": "percent"}
+
+_DEBT = "https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/debt-to-the-penny"
+_RATES = "https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/average-interest-rates-on-u-s-treasury-securities"
+_FX = "https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/treasury-reporting-rates-of-exchange"
+_DTS = "https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/operating-cash-balance"
+
+
+def _meta(
+    code: str,
+    title: str,
+    freq: str,
+    unit: str,
+    area: str,
+    concept: str,
+    url: str,
+    scale: int = 0,
+    notes: tuple[str, ...] = (),
+) -> SeriesMeta:
+    return SeriesMeta(
+        provider="treasury",
+        code=code,
+        title=title,
+        frequency=freq,
+        unit=unit,
+        area=area,
+        concept=concept,
+        scale=scale,
+        source_url=url,
+        license=_LICENSE,
+        notes=notes,
+    )
+
+
+def _fx(desc: str, area: str, name: str) -> SeriesMeta:
+    return _meta(
+        f"v1/accounting/od/rates_of_exchange?country_currency_desc={desc}#exchange_rate",
+        f"Treasury reporting rate of exchange: {name} per US dollar (quarter end)",
+        "Q",
+        f"{name} per USD",
+        area,
+        "fx_usd",
+        _FX,
+    )
+
+
+#: Curated; every endpoint and field is documented on the FiscalData dataset page in ``source_url``.
+_CURATED: tuple[SeriesMeta, ...] = (
+    _meta(
+        "v2/accounting/od/debt_to_penny#tot_pub_debt_out_amt",
+        "Total public debt outstanding (debt to the penny)",
+        "D",
+        "USD",
+        "USA",
+        "",
+        _DEBT,
+    ),
+    _meta(
+        "v2/accounting/od/debt_to_penny#debt_held_public_amt",
+        "Debt held by the public (debt to the penny)",
+        "D",
+        "USD",
+        "USA",
+        "",
+        _DEBT,
+    ),
+    _meta(
+        "v2/accounting/od/avg_interest_rates?security_desc=Treasury Bills#avg_interest_rate_amt",
+        "Average interest rate on marketable Treasury bills",
+        "M",
+        "percent",
+        "USA",
+        "",
+        _RATES,
+    ),
+    _meta(
+        "v2/accounting/od/avg_interest_rates?security_desc=Treasury Notes#avg_interest_rate_amt",
+        "Average interest rate on marketable Treasury notes",
+        "M",
+        "percent",
+        "USA",
+        "",
+        _RATES,
+    ),
+    _meta(
+        "v2/accounting/od/avg_interest_rates?security_desc=Treasury Bonds#avg_interest_rate_amt",
+        "Average interest rate on marketable Treasury bonds",
+        "M",
+        "percent",
+        "USA",
+        "",
+        _RATES,
+    ),
+    _fx("Vietnam-Dong", "VNM", "Vietnamese dong"),
+    _fx("China-Renminbi", "CHN", "Chinese renminbi"),
+    _fx("Japan-Yen", "JPN", "Japanese yen"),
+    _fx("Euro Zone-Euro", "EA20", "euro"),
+    _meta(
+        "v1/accounting/dts/operating_cash_balance"
+        "?account_type=Treasury General Account (TGA) Closing Balance#open_today_bal",
+        "Treasury General Account closing balance (daily Treasury statement)",
+        "D",
+        "USD",
+        "USA",
+        "",
+        _DTS,
+        scale=6,
+        notes=("The DTS reports millions of dollars; the closing balance sits in open_today_bal.",),
+    ),
+)
+
+
+def _parse_code(code: str) -> tuple[str, list[tuple[str, str]], str, str]:
+    left, hash_, right = code.partition("#")
+    value_field, _, date_field = right.partition("@")
+    path, _, query = left.partition("?")
+    filters: list[tuple[str, str]] = []
+    for pair in query.split("&") if query else []:
+        key, eq, val = pair.partition("=")
+        if not eq or not _FIELD.match(key) or not val or "," in val:
+            raise AdapterError(f"treasury: bad filter {pair!r} in code {code!r}")
+        filters.append((key, val))
+    date_field = date_field or "record_date"
+    if (
+        not hash_
+        or not _PATH.match(path)
+        or not _FIELD.match(value_field)
+        or not _FIELD.match(date_field)
+    ):
+        raise AdapterError(
+            f"treasury: code {code!r} is not "
+            "'<endpoint>[?field=value&...]#<value field>[@<date field>]'"
+        )
+    return path, filters, value_field, date_field
+
+
+class TreasuryProvider:
+    """US Treasury FiscalData; no key."""
+
+    info = MacroProviderInfo(
+        name="treasury",
+        title="US Treasury FiscalData",
+        coverage="US public debt, average interest rates, rates of exchange (incl. VND), DTS cash",
+        areas=("USA", "VNM", "CHN", "JPN", "EA20"),
+        requires_key=False,
+        free_tier="keyless; no published rate limit; this client sends 2 requests per second",
+        terms_url=_TERMS,
+        docs_url=_TERMS,
+        license=_LICENSE,
+        env=(),
+        vintages=False,
+        verified="keyless search and fetch, 2026-11-27",
+        notes=(
+            "Code: '<endpoint>[?field=value&...]#<value field>[@<date field>]'.",
+            "The filters must leave one row per date; duplicate dates raise an error.",
+            "The reporting rates of exchange are quarterly (record_date = effective_date).",
+        ),
+    )
+
+    #: Days after period end; [unverified] conservative: debt to the penny and the DTS appear
+    #: on the next business day, monthly average rates in the first weeks of the next month
+    #: (Monthly Statement of Public Debt), reporting rates within a month of quarter end
+    #: (https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/).
+    publication_lag: ClassVar[Mapping[str, int]] = {"D": 2, "M": 20, "Q": 45}
+
+    def search(self, query: str, *, limit: int = 50) -> list[SeriesMeta]:
+        return match_curated(query, _CURATED, limit)
+
+    def fetch(
+        self,
+        code: str,
+        *,
+        start: str | None = None,
+        end: str | None = None,
+        vintage: datetime | None = None,
+    ) -> FetchResult:
+        check_vintage("treasury", vintage)
+        path, filters, value_field, date_field = _parse_code(code)
+        lo, hi = bounds(start, end)
+        clauses = [f"{k}:eq:{v}" for k, v in filters]
+        if lo:
+            clauses.append(f"{date_field}:gte:{lo.isoformat()}")
+        if hi:
+            clauses.append(f"{date_field}:lte:{hi.isoformat()}")
+        params: dict[str, Any] = {
+            "sort": date_field,
+            "fields": f"{date_field},{value_field}",
+            "page[size]": _PAGE,
+        }
+        if clauses:
+            params["filter"] = ",".join(clauses)
+        bodies: list[bytes] = []
+        rows: list[dict[str, Any]] = []
+        labels: dict[str, str] = {}
+        types: dict[str, str] = {}
+        pages = 1
+        page = 1
+        while page <= min(pages, _MAX_PAGES):
+            raw = request(
+                "GET",
+                f"{_BASE}/{path}",
+                params={**params, "page[number]": page},
+                limiter=_LIMITER,
+            )
+            bodies.append(raw)
+            payload = load_json(raw, "treasury")
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                raise AdapterError(f"treasury: unexpected response for {path}")
+            meta = payload.get("meta") or {}
+            pages = int(meta.get("total-pages") or 1)
+            labels, types = meta.get("labels") or labels, meta.get("dataTypes") or types
+            rows.extend(payload["data"])
+            page += 1
+        warnings: list[str] = []
+        if pages > _MAX_PAGES:
+            warnings.append(f"truncated: {pages} pages of {_PAGE} rows; narrow start/end")
+        days: dict[date, Decimal] = {}
+        for row in rows:
+            try:
+                day = date.fromisoformat(str(row.get(date_field)))
+            except ValueError:
+                continue
+            value = parse_decimal(row.get(value_field))
+            if value is None:
+                continue
+            if day in days:
+                raise AdapterError(
+                    f"treasury: several rows for {day}; add filters to the code {code!r}"
+                )
+            days[day] = value
+        curated = next((m for m in _CURATED if m.code == code), None)
+        freq = curated.frequency if curated else infer_frequency(list(days))
+        if freq is None:
+            freq = "D"
+            if len(days) < 2:
+                warnings.append("frequency assumed daily: fewer than two observations")
+        points = points_in_bounds(
+            (MacroPoint(period_of(d, freq), v) for d, v in days.items()),
+            lo,
+            hi,
+        )
+        meta_out = curated or SeriesMeta(
+            provider="treasury",
+            code=code,
+            title=labels.get(value_field) or value_field,
+            frequency=freq,
+            unit=_UNIT.get(types.get(value_field, ""), ""),
+            area="USA",
+            source_url=f"{_BASE}/{path}",
+            license=_LICENSE,
+        )
+        series_citation = citation(
+            "treasury",
+            f"/services/api/fiscal_service/{path}",
+            {**params, "page[number]": f"1-{page - 1}"},
+            bodies,
+        )
+        return FetchResult(meta_out, points, series_citation, tuple(warnings))

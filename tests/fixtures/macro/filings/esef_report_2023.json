@@ -1,0 +1,4 @@
+{"documentInfo":{"documentType":"https://xbrl.org/2021/xbrl-json","namespaces":{}},"facts":{
+"g1":{"value":"8290000000.0","decimals":-6,"dimensions":{"concept":"ifrs-full:Revenue","entity":"scheme:549300CSLHPO6Y1AZN37","period":"2023-01-01T00:00:00/2024-01-01T00:00:00","unit":"iso4217:SEK"}},
+"g2":{"value":"7700000000.0","decimals":-6,"dimensions":{"concept":"ifrs-full:Revenue","entity":"scheme:549300CSLHPO6Y1AZN37","period":"2022-01-01T00:00:00/2023-01-01T00:00:00","unit":"iso4217:SEK"}}
+}}

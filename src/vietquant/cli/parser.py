@@ -13,11 +13,13 @@ from vietquant.cli.catalog import add_catalog_parsers
 from vietquant.cli.data import add_data_parser
 from vietquant.cli.exp import add_exp_parser
 from vietquant.cli.factor import add_factor_parser
+from vietquant.cli.filings import add_filings_parser
 from vietquant.cli.hft import add_hft_parser
 from vietquant.cli.kit import add_kit_parsers
 from vietquant.cli.lab import add_lab_parser
 from vietquant.cli.lake import add_lake_parser
 from vietquant.cli.live import add_feed_parser, add_live_parser
+from vietquant.cli.macro import add_macro_parser
 from vietquant.cli.mcp import add_mcp_parser
 from vietquant.cli.methods import add_methods_parser
 from vietquant.cli.optimize import add_optimize_parser
@@ -351,4 +353,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_audit_parser(commands)
     add_calibrate_parser(commands)
     add_vndata_parser(commands)
+    add_macro_parser(commands)
+    add_filings_parser(commands)
     return parser

@@ -32,6 +32,7 @@ Step-by-step lessons that run end to end on synthetic data.
 24. [Portfolio risk measures](tutorials/24-portfolio-risk-measures.md): minimum variance against minimum CVaR against HERC out of sample, sector caps and whole 100-share lots.
 25. [Tick-level backtesting](tutorials/25-tick-level-backtesting.md): a synthetic tape, a market maker, and how the queue model and latency move fills.
 26. [Factor research with expressions](tutorials/26-factor-mining-with-expressions.md): Qlib-style expressions, Alpha360, a pre-registered factor against mining, and the deflated verdict.
+27. [World macro data, point in time](tutorials/27-world-macro-data.md): a point-in-time store, live sources, a macro gate in a backtest, risk-free and USD reporting, growth/inflation quadrants.
 
 ## Guides
 
@@ -60,6 +61,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Algorithm framework, sizers and nested execution](framework.md) | LEAN-style insights with scoring, portfolio construction, risk and execution models; backtrader-style sizers; Qlib-style nested execution of daily decisions on intraday bars with implementation shortfall. |
 | [Live trading](live.md) | The event runtime: one strategy code path for backtest, replay, paper and live trading, with order management and pre-trade risk. |
 | [Providers](providers.md) | Data feeds and brokers: what is free, what needs a key, what was verified, and the credentials each one reads. |
+| [World macro and micro data](macro.md) | Official macro sources for Vietnam, the US, China, Japan, ASEAN, Europe, the Americas and every country the IMF, World Bank, OECD, BIS, ILO and DBnomics cover, plus company filings (SEC EDGAR, EDINET, ESEF), in a point-in-time store; concepts, dated regions, world panels, `Context.macro` and the World data page. |
 | [Data lake](lake.md) | Parquet and DuckDB storage, incremental ingestion, event recording, compaction and content hashes. |
 | [Portfolio construction](portfolio.md) | Covariance estimators, optimisers and constraints, Black–Litterman, risk analytics, factor model, cost-aware learned portfolios, the double-selection factor test, PCA residuals and the `optimized_portfolio` strategy. |
 | [Portfolio estimators](portfolio-estimators.md) | Shrinkage, denoising and robust covariances, expected-return estimators, entropy pooling and Black–Litterman priors, and hierarchical allocation (HERC, NCO, Schur). |

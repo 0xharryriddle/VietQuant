@@ -72,6 +72,10 @@ position is closed by a synthetic fill at the spell's ``delist_value`` (the last
 an order with reason ``delisted``, and reported in ``warnings``.  ``Context.is_listed``,
 ``listed`` and ``members`` answer as of the context's date.
 
+Macro (opt-in, ``BacktestConfig.macro``): any object with ``value(name, ts_ns) -> float | None``
+and ``names() -> tuple[str, ...]``.  ``Context.macro(name)`` asks it as of the bar close
+(``ctx.ts_ns``); the engine never imports the macro package.  ``None`` changes nothing.
+
 Account realism (opt-in; every option defaults to off and then changes nothing, see
 ``docs/financing.md``): ``financing`` (interest on negative cash, cash interest, borrow fees and
 locates, perpetual funding), ``cash_settlement`` (T+n cash with an optional advance fee),
@@ -226,6 +230,7 @@ class BacktestConfig:
     oms: str = "netting"
     reject_prob: float = 0.0
     reject_seed: int = 0
+    macro: Any = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.initial_cash, Decimal) or not self.initial_cash > 0:
@@ -237,6 +242,11 @@ class BacktestConfig:
                 raise ValueError("markets must map symbol strings to MarketRules or Rulebook")
         if self.universe is not None and not isinstance(self.universe, Universe):
             raise ValueError("universe must be a Universe")
+        if self.macro is not None and not (
+            callable(getattr(self.macro, "value", None))
+            and callable(getattr(self.macro, "names", None))
+        ):
+            raise ValueError("macro must have value(name, ts_ns) and names() methods")
         if self.rounding not in ("round", "reject"):
             raise ValueError("rounding must be 'round' or 'reject'")
         if not isinstance(self.emulate_conditional, bool):
@@ -756,6 +766,10 @@ class _Simulation:
         if universe is None:
             return None
         return universe, self._local_date(ts_ns, self._tz_of(symbol))
+
+    def macro_provider(self) -> Any:
+        """The configured macro feed (``BacktestConfig.macro``), or ``None``."""
+        return self._config.macro
 
     def _rules_of(self, symbol: str) -> MarketRules | None:
         """Rules in force for ``symbol`` now (``None`` for an unruled symbol)."""

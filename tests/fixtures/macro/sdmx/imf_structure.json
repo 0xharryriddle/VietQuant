@@ -1,0 +1,15 @@
+{"data":{
+"dataStructures":[{"id":"DSD_WEO","dataStructureComponents":{"dimensionList":{"dimensions":[
+ {"id":"COUNTRY","position":0,"conceptIdentity":"urn:sdmx:org.sdmx.infomodel.conceptscheme.Concept=IMF.RES:CS_WEO(4.0+.0).COUNTRY"},
+ {"id":"INDICATOR","position":1,"conceptIdentity":"urn:sdmx:org.sdmx.infomodel.conceptscheme.Concept=IMF.RES:CS_WEO(4.0+.0).INDICATOR"},
+ {"id":"FREQUENCY","position":2,"conceptIdentity":"urn:sdmx:org.sdmx.infomodel.conceptscheme.Concept=IMF:CS_MASTER_SYSTEM(1.0+.0).FREQ","localRepresentation":{"enumeration":"urn:sdmx:org.sdmx.infomodel.codelist.Codelist=IMF:CL_FREQ(1.0.2)"}}
+]}}}],
+"conceptSchemes":[{"id":"CS_WEO","agencyID":"IMF.RES","version":"4.0.0","concepts":[
+ {"id":"COUNTRY","coreRepresentation":{"enumeration":"urn:sdmx:org.sdmx.infomodel.codelist.Codelist=IMF.RES:CL_WEO_COUNTRY(1.0+.0)"}},
+ {"id":"INDICATOR","coreRepresentation":{"enumeration":"urn:sdmx:org.sdmx.infomodel.codelist.Codelist=IMF.RES:CL_WEO_INDICATOR(2.0+.0)"}}]}],
+"codelists":[
+ {"id":"CL_WEO_COUNTRY","agencyID":"IMF.RES","version":"1.0.1","codes":[{"id":"VNM","name":"Viet Nam","names":{"en":"Viet Nam"}},{"id":"JPN","names":{"en":"Japan"}}]},
+ {"id":"CL_WEO_COUNTRY","agencyID":"IMF.RES","version":"1.0.0","codes":[{"id":"OLD","names":{"en":"Old"}}]},
+ {"id":"CL_WEO_INDICATOR","agencyID":"IMF.RES","version":"2.0.3","codes":[{"id":"NGDP_RPCH","names":{"en":"Real GDP growth"}}]},
+ {"id":"CL_FREQ","agencyID":"IMF","version":"1.0.2","codes":[{"id":"A","names":{"en":"Annual"}},{"id":"M","names":{"en":"Monthly"}}]}
+]}}

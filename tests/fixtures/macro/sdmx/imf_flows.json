@@ -1,0 +1,9 @@
+{"meta":{"id":"example"},"data":{"dataflows":[
+{"id":"CPI","agencyID":"IMF.STA","version":"4.0.0","name":"Consumer Price Index (CPI)","names":{"en":"Consumer Price Index (CPI)"},"annotations":[]},
+{"id":"CPI","agencyID":"IMF.STA","version":"5.0.0","name":"Consumer Price Index (CPI)","names":{"en":"Consumer Price Index (CPI)"},"annotations":[]},
+{"id":"WEO","agencyID":"IMF.RES","version":"9.0.0","name":"World Economic Outlook (WEO)","names":{"en":"World Economic Outlook (WEO)"},"annotations":[]},
+{"id":"WEO_2025_OCT_VINTAGE","agencyID":"IMF.RES","version":"1.0.0","name":"World Economic Outlook (WEO) 2025 October","names":{"en":"World Economic Outlook (WEO) 2025 October"},"annotations":[{"id":"ORIGIN","title":"IMF.RES:WEO(9.0.0)","type":"SYSTEM"},{"id":"VINTAGE","title":"Vintage for 2025-10-14","type":"SYSTEM"},{"id":"REF_PERIOD","title":"2025-10-14","type":"SYSTEM"}]},
+{"id":"WEO_2026_APR_VINTAGE","agencyID":"IMF.RES","version":"1.0.0","name":"World Economic Outlook (WEO) 2026 April","names":{"en":"World Economic Outlook (WEO) 2026 April"},"annotations":[{"id":"ORIGIN","title":"IMF.RES:WEO(9.0.0)","type":"SYSTEM"},{"id":"REF_PERIOD","title":"2026-04-14","type":"SYSTEM"}]},
+{"id":"WEO_2026_APR_VINTAGE","agencyID":"IMF.RES","version":"2.0.0","name":"World Economic Outlook (WEO) 2026 April","names":{"en":"World Economic Outlook (WEO) 2026 April"},"annotations":[{"id":"ORIGIN","title":"IMF.RES:WEO(9.0.0)","type":"SYSTEM"},{"id":"REF_PERIOD","title":"2026-04-14","type":"SYSTEM"}]},
+{"id":"CPI_2026_FEB_VINTAGE","agencyID":"IMF.STA","version":"1.0.0","name":"Consumer Price Index (CPI) 2026 February","names":{"en":"Consumer Price Index (CPI) 2026 February"},"annotations":[{"id":"ORIGIN","title":"IMF.STA:CPI(5.0.0)"},{"id":"REF_PERIOD","title":"2026-M02"}]}
+]}}

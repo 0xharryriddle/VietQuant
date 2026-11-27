@@ -1,0 +1,5 @@
+{"header":{"success":true,"err_code":"0000","err_msg":"No error found"},"result":{"datasize":3,"records":[
+{"end_of_day":"2026-10-28","ir_overnight":2.75,"ir_1m":2.5},
+{"end_of_day":"2026-10-29","ir_overnight":2.8,"ir_1m":null},
+{"end_of_day":"2026-10-30","ir_overnight":2.77464,"ir_1m":2.70923}
+]}}

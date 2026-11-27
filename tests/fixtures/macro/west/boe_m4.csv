@@ -1,0 +1,7 @@
+SERIES,DESCRIPTION
+LPMXYZA,"Monthly amounts outstanding of a made-up aggregate (in sterling millions) not seasonally adjusted"
+
+DATE,LPMXYZA
+31 Jan 2026,3000000
+28 Feb 2026,3010000
+31 Mar 2026,3020500

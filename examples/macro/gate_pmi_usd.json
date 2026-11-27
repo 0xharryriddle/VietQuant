@@ -1,0 +1,50 @@
+{
+  "title": "Same gated strategy, Sharpe over the policy rate and reported in USD \u00b7 synthetic macro store",
+  "data": {
+    "csv": "bars.csv"
+  },
+  "market": "vn.hose",
+  "account": {
+    "initial_cash": "1000000000"
+  },
+  "strategy": {
+    "name": "macro_filter",
+    "params": {
+      "inner": {
+        "name": "sma_crossover",
+        "params": {
+          "fast": 5,
+          "slow": 20
+        }
+      },
+      "condition": {
+        "name": "pmi",
+        "op": ">",
+        "value": 50
+      },
+      "when_off": "flat"
+    }
+  },
+  "macro": {
+    "store": "macro.sqlite",
+    "series": [
+      {
+        "name": "pmi",
+        "series": "demo:VN_PMI"
+      }
+    ]
+  },
+  "analysis": {
+    "risk_free": {
+      "series": "demo:POLICY_RATE",
+      "store": "macro.sqlite",
+      "unit": "percent_pa"
+    },
+    "report_currency": {
+      "currency": "USD",
+      "series": "demo:VNDUSD",
+      "quote": "VND per USD",
+      "store": "macro.sqlite"
+    }
+  }
+}

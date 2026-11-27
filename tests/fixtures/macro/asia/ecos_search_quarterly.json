@@ -1,0 +1,5 @@
+{"StatisticSearch":{"list_total_count":3,"row":[
+{"STAT_CODE":"200Y102","STAT_NAME":"2.1.1.2. Main Quarterly Indicators (reference year 2020)","ITEM_CODE1":"10211","ITEM_NAME1":"Gross domestic product","ITEM_CODE2":null,"ITEM_NAME2":null,"ITEM_CODE3":null,"ITEM_NAME3":null,"ITEM_CODE4":null,"ITEM_NAME4":null,"UNIT_NAME":"10 Billion Won","WGT":null,"TIME":"2022Q4","DATA_VALUE":"5300000"},
+{"STAT_CODE":"200Y102","STAT_NAME":"2.1.1.2. Main Quarterly Indicators (reference year 2020)","ITEM_CODE1":"10211","ITEM_NAME1":"Gross domestic product","ITEM_CODE2":null,"ITEM_NAME2":null,"ITEM_CODE3":null,"ITEM_NAME3":null,"ITEM_CODE4":null,"ITEM_NAME4":null,"UNIT_NAME":"10 Billion Won","WGT":null,"TIME":"2023Q1","DATA_VALUE":"5310000.5"},
+{"STAT_CODE":"200Y102","STAT_NAME":"2.1.1.2. Main Quarterly Indicators (reference year 2020)","ITEM_CODE1":"10211","ITEM_NAME1":"Gross domestic product","ITEM_CODE2":null,"ITEM_NAME2":null,"ITEM_CODE3":null,"ITEM_NAME3":null,"ITEM_CODE4":null,"ITEM_NAME4":null,"UNIT_NAME":"10 Billion Won","WGT":null,"TIME":"2023Q2","DATA_VALUE":"5320000"}
+]}}

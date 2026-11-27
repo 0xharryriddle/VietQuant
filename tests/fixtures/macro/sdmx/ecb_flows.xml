@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='UTF-8'?><mes:Structure xmlns:mes="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:str="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure" xmlns:com="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common"><mes:Header><mes:ID>X</mes:ID></mes:Header><mes:Structures><str:Dataflows>
+<str:Dataflow urn="urn:x" agencyID="ECB" id="EXR" version="1.0"><com:Name xml:lang="en">Exchange Rates</com:Name></str:Dataflow>
+<str:Dataflow urn="urn:x" agencyID="ECB" id="ICP" version="1.0"><com:Name xml:lang="en">Indices of Consumer Prices</com:Name></str:Dataflow>
+<str:Dataflow urn="urn:x" agencyID="ECB" id="FM" version="1.0"><com:Name xml:lang="en">Financial market data</com:Name></str:Dataflow>
+</str:Dataflows></mes:Structures></mes:Structure>

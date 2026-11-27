@@ -1,0 +1,5 @@
+{"cik":320193,"taxonomy":"us-gaap","tag":"Assets","label":"Assets","description":"made-up","entityName":"Apple Inc.","units":{"USD":[
+{"end":"2023-09-30","val":5000,"accn":"0000320193-23-000106","fy":2023,"fp":"FY","form":"10-K","filed":"2023-11-03"},
+{"end":"2023-12-30","val":5100,"accn":"0000320193-24-000010","fy":2024,"fp":"Q1","form":"10-Q","filed":"2024-02-02"},
+{"end":"2024-09-28","val":5200,"accn":"0000320193-24-000123","fy":2024,"fp":"FY","form":"10-K","filed":"2024-11-01"}
+]}}

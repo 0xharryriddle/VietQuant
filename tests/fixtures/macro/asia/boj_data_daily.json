@@ -1,0 +1,22 @@
+{
+"STATUS":200,
+"MESSAGEID":"M181000I",
+"MESSAGE":"Successfully completed",
+"DATE":"2026-11-27T16:30:44.868+09:00",
+"PARAMETER":{"FORMAT":"JSON","LANG":"EN","DB":"FM01","STARTDATE":"","ENDDATE":"","STARTPOSITION":""},
+"NEXTPOSITION":null,
+"RESULTSET":[
+{
+"SERIES_CODE":"STRDCLUCON",
+"NAME_OF_TIME_SERIES":"Call Rate, Uncollateralized Overnight, Average (Daily)",
+"UNIT":"percent per annum",
+"FREQUENCY":"DAILY",
+"CATEGORY":"Call Rate",
+"LAST_UPDATE":20261127,
+"VALUES":{
+"SURVEY_DATES":[20261121,20261122,20261123,20261124,20261125],
+"VALUES":[1.228,null,null,1.227,1.227]
+}
+}
+]
+}

@@ -54,6 +54,7 @@ The optional `instruments` field, keyed by symbol, applies to every form except 
 | `executor_controller` | Start a Hummingbot-style executor on each symbol every `every` bars while none of its own runs ([executors](executors.md)). | `executor` (`{"type": "position"\|"dca"\|"grid", "side": "buy", ...}` with `barriers` for stop loss, take profit, time limit and trailing), `every` (1), `symbols` (all), `rules` |
 | `framework` | LEAN-style alpha, portfolio construction, risk and execution models ([framework](framework.md)). | `alpha` (a name such as `momentum`, `ema_cross`, `mean_reversion`, or `{"name": ..., **params}`), `portfolio` (`equal`, `insight_weighted`, `mean_variance`, `black_litterman`), `risk` (one or a list of `max_drawdown`, `trailing_stop`, `sector_cap`), `execution` (`immediate`, `vwap`, `pov`, `spread_gated`), `symbols`, `alpha_every` (1), `rebalance_every` (1), `flat_tolerance` (0), `min_change` (0), `algo_options` |
 | `nested` | Run an outer daily strategy and work its orders on the intraday bars of each day ([framework](framework.md)). | `outer` (`{"name", "params"}`), `algo` (`twap`, `vwap`, `pov`, `spread_gated`, or `{"name": ..., **params}`), `timeframe` (`1d`), `calendar`, `tz` (`UTC`; `Asia/Ho_Chi_Minh` for Vietnam), `carry` (false), `max_child_qty`, `min_quantity` (0), `band`, `rules` |
+| `macro_filter` | Run an inner strategy only while a macro condition holds; needs the [`macro`](#macro) block. | `inner` (`{"name", "params"}`), `condition` (`{"name": "<macro name>", "op": "<"\|"<="\|">"\|">="\|"rising"\|"falling", "value": x, "lookback_periods": n}`; `value` for the comparisons, `lookback_periods` (1, in bars) for `rising` / `falling`), `when_off` (`flat`: close the inner positions; `hold`: keep them and freeze the inner strategy's changes). A missing value counts as off. |
 
 ### `account`, `costs`, `slippage`, `execution`
 
@@ -68,7 +69,7 @@ The optional `instruments` field, keyed by symbol, applies to every form except 
 
 ### `analysis` and `sweep`
 
-- `analysis.periods_per_year` (252), `analysis.rolling_window` (63), and `analysis.factor` = `{"type": "momentum", "lookback": 126, "skip": 21, "horizon": 21}`, which adds an information-coefficient and quantile-return panel.
+- `analysis.periods_per_year` (252), `analysis.rolling_window` (63), `analysis.risk_free` and `analysis.report_currency` (both read macro series, see [`macro`](#macro)), and `analysis.factor` = `{"type": "momentum", "lookback": 126, "skip": 21, "horizon": 21}`, which adds an information-coefficient and quantile-return panel.
 - `sweep.x` and the optional `sweep.y` take the form `{"param": "<strategy param>", "values": [...]}` with 1–40 values each and at most 400 trials. `sweep.metric` is one of `sharpe`, `sortino`, `cagr`, `calmar`, `total_return`. The dashboard shows the heatmap, and the summary reports the selected trial with a deflated Sharpe ratio that accounts for the number of trials.
 
 ### `regime`
@@ -84,6 +85,22 @@ Gates or scales the strategy by the market regime of one symbol, using only clos
 | `spec` | `RegimeSpec` fields (defaults): `volatility` (`realized_vol`; or `atr_pct`, `garch`), `vol_window` (20), `direction` (`efficiency_ratio`; or `adx`, `variance_ratio`, `hurst`, `regression_r2`), `dir_window` (20), `percentile_window` (252), `vol_quantile` (0.7), `dir_quantile` (0.55), `hysteresis` (0.05), `min_duration` (5), `shift` (1, minimum 1), `full_sample` (false; true ranks against the whole sample and is flagged as look-ahead). |
 
 The summary gains a `regime` section with time shares, the unfiltered strategy's performance per regime, and exposure. Example: [`examples/lab/backtest_regime.json`](../examples/lab/backtest_regime.json). The standalone regime study has its own config, shown in [`examples/lab/regime_study.json`](../examples/lab/regime_study.json) and described in the [regimes guide](regimes.md).
+
+### `macro`
+
+Opens a point-in-time macro store ([macro data](macro.md)) for `Context.macro(name)` and the `macro_filter` strategy. A strategy sees the value public at the bar's close; a revision published later never reaches back. Unknown names raise `KeyError` listing the names; without the block `Context.macro` raises `RuntimeError`.
+
+| Field | Meaning |
+|---|---|
+| `store` | Path of an existing store file (relative to the config file). Create it with `vietquant macro fetch`. |
+| `series` | 1–64 items `{"name": "vn_cpi_yoy", "series": "vn_gso:...", "transform": "level", "strict": false}`; `transform` is `level`, `yoy`, `pop` or `diff`; `strict` defaults to the block's. |
+| `strict` | `false` (default). `true` ignores `estimated` rows (a publication lag assumed by the store); such series stay empty until a provider-stated or captured row exists. |
+
+The summary gains `macro_coverage` (per name: lookups, missing, estimated, `estimated_share`) and a warning when any lookup used an `estimated` row. Counts cover the run reported (the regime run, with `regime`; the main run, otherwise); sweep trials are not counted.
+
+`analysis.risk_free` is a number (an annual rate as a fraction, default `0`) or `{"series": "fred:DTB3", "store": "macro.sqlite", "unit": "percent_pa"}` (`unit`: `percent_pa`, the default, or `fraction_pa`). With a series, Sharpe and Sortino use a time-varying rate: for each return period, the value public at that period's start, divided by `periods_per_year` (the convention of the constant rate). Periods with no public value use 0 and add a warning; the summary gains `risk_free`. Sweep metrics and the regime tables keep a zero rate.
+
+`analysis.report_currency` = `{"currency": "USD", "series": "fred:DEXVNUS", "quote": "VND per USD", "store": "macro.sqlite"}` adds the equity curve and returns in that currency to `summary["report_currency"]` and the payload: equity divided by the rate public at each bar (multiplied when `currency` is the quote's first currency). The block also has `total_return_base`, `total_return`, `fx_contribution` (`total_return - total_return_base`), `fx_effect` (`(1 + total_return) / (1 + total_return_base) - 1`, which is the FX move over the window) and headline statistics. It is **presentation only**: fills, fees, cash and every other number stay in the account currency, which must be the quote's other currency.
 
 ### Markets
 

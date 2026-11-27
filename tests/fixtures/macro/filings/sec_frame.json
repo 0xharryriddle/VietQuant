@@ -1,0 +1,5 @@
+{"taxonomy":"us-gaap","tag":"Assets","ccp":"CY2023Q4I","uom":"USD","label":"Assets","description":"made-up","pts":3,"data":[
+{"accn":"0000000001-24-000001","cik":1750,"entityName":"EXAMPLE ONE CORP","loc":"US-IL","end":"2023-11-30","val":1965600000},
+{"accn":"0000000002-24-000002","cik":320193,"entityName":"Apple Inc.","loc":"US-CA","end":"2023-12-30","val":353514000000},
+{"accn":"0000000003-24-000003","cik":9999999,"entityName":"EXAMPLE THREE INC","loc":"US-NY","end":"2023-12-31","val":12.5}
+]}

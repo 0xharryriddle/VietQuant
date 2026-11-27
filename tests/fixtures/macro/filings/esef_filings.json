@@ -1,0 +1,5 @@
+{"data":[
+{"type":"filing","id":"3","attributes":{"period_end":"2024-12-31","country":"SE","fxo_id":"549300CSLHPO6Y1AZN37-2024-12-31-ESEF-SE-0","date_added":"2025-05-08 11:28:34.523082","processed":"2025-05-10 04:03:51.038359","published":"2025-03-12 13:00:00","json_url":"/549300CSLHPO6Y1AZN37/2024-12-31/ESEF/SE/0/rep-2024.json","report_url":"/x.xhtml"}},
+{"type":"filing","id":"2","attributes":{"period_end":"2023-12-31","country":"SE","fxo_id":"549300CSLHPO6Y1AZN37-2023-12-31-ESEF-SE-0","date_added":"2024-04-23 18:18:18.677731","processed":"2024-04-24 16:11:31.056392","published":null,"json_url":"/549300CSLHPO6Y1AZN37/2023-12-31/ESEF/SE/0/rep-2023.json","report_url":"/y.xhtml"}},
+{"type":"filing","id":"1","attributes":{"period_end":"2023-12-31","country":"SE","fxo_id":"549300CSLHPO6Y1AZN37-2023-12-31-ESEF-SE-1","date_added":"2024-04-23 18:18:19.000000","published":null,"json_url":null,"report_url":null}}
+],"meta":{"count":3}}

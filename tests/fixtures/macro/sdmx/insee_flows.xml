@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mes:Structure xmlns:mes="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/message" xmlns:com="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common" xmlns:str="http://www.sdmx.org/resources/sdmxml/schemas/v2_1/structure"><mes:Structures><str:Dataflows>
+<str:Dataflow id="BALANCE-PAIEMENTS" agencyID="FR1" version="1.0"><com:Name xml:lang="fr">Balance des paiements</com:Name><com:Name xml:lang="en">Balance of payments</com:Name></str:Dataflow>
+<str:Dataflow id="SERIES_BDM" agencyID="FR1" version="1.0"><com:Name xml:lang="fr">Toutes les séries</com:Name><com:Name xml:lang="en">All series</com:Name></str:Dataflow>
+</str:Dataflows></mes:Structures></mes:Structure>

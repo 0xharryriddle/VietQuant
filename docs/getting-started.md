@@ -50,6 +50,7 @@ Every run page works the same way:
 | **Live stream** | Stream a simulated book in real time, with speed control. |
 | **Market making** | Compare the reference quoting policies on identical seeds. |
 | **Data** | List, preview, upload and inspect CSV files in the workspace. |
+| **World data** | Search macro and company-filing providers, fetch series into the point-in-time macro store, chart a series as it was known on a date (with first-release against latest values and how each date was set), and rank the countries of a region for a concept. See [World macro and micro data](macro.md#world-data-in-the-app). |
 
 Press ⌘/Ctrl + K for the command palette. "Edit as JSON" switches any form to the same configuration the CLI accepts (see [configuration](configuration.md)). The theme follows the system unless you choose light or dark in the sidebar. The design rules behind the app and the dashboards are in [Interface design](design.md).
 

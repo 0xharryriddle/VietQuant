@@ -1,0 +1,73 @@
+{
+ "STATUS":200,
+ "MESSAGEID":"M181000I",
+ "MESSAGE":"Successfully completed",
+ "DATE":"2026-11-27T9:00:02.145+09:00",
+ "DB":"FM08",
+ "RESULTSET":[
+{
+ "SERIES_CODE":"",
+ "NAME_OF_TIME_SERIES":"Foreign Exchange Rates",
+ "UNIT":"",
+ "FREQUENCY":"",
+ "CATEGORY":"",
+ "LAYER1":1,
+ "LAYER2":0,
+ "LAYER3":0,
+ "LAYER4":0,
+ "LAYER5":0,
+ "START_OF_THE_TIME_SERIES":"",
+ "END_OF_THE_TIME_SERIES":"",
+ "LAST_UPDATE":"",
+ "NOTES":""
+}
+,{
+ "SERIES_CODE":"FXERM07",
+ "NAME_OF_TIME_SERIES":"Foreign Exchange Rates, Tokyo Market, US Dollar/Yen, Spot, 17:00, Monthly Average",
+ "UNIT":"Yen per U.S. Dollar",
+ "FREQUENCY":"MONTHLY",
+ "CATEGORY":"Foreign Exchange Rates",
+ "LAYER1":1,
+ "LAYER2":1,
+ "LAYER3":0,
+ "LAYER4":0,
+ "LAYER5":0,
+ "START_OF_THE_TIME_SERIES":"197301",
+ "END_OF_THE_TIME_SERIES":"202610",
+ "LAST_UPDATE":"20261102",
+ "NOTES":""
+}
+,{
+ "SERIES_CODE":"FXERD04",
+ "NAME_OF_TIME_SERIES":"Foreign Exchange Rates, Tokyo Market, US Dollar/Yen, Spot, 17:00, Daily",
+ "UNIT":"Yen per U.S. Dollar",
+ "FREQUENCY":"DAILY",
+ "CATEGORY":"Foreign Exchange Rates",
+ "LAYER1":1,
+ "LAYER2":2,
+ "LAYER3":0,
+ "LAYER4":0,
+ "LAYER5":0,
+ "START_OF_THE_TIME_SERIES":"19980105",
+ "END_OF_THE_TIME_SERIES":"20261126",
+ "LAST_UPDATE":"20261127",
+ "NOTES":""
+}
+,{
+ "SERIES_CODE":"FYFIXED01",
+ "NAME_OF_TIME_SERIES":"Made-up fiscal-year series, seasonally adjusted",
+ "UNIT":"100 million Yen",
+ "FREQUENCY":"ANNUAL(MAR)",
+ "CATEGORY":"Test",
+ "LAYER1":1,
+ "LAYER2":3,
+ "LAYER3":0,
+ "LAYER4":0,
+ "LAYER5":0,
+ "START_OF_THE_TIME_SERIES":"2000",
+ "END_OF_THE_TIME_SERIES":"2025",
+ "LAST_UPDATE":"20260601",
+ "NOTES":""
+}
+]
+}

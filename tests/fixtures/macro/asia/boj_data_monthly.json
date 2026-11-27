@@ -1,0 +1,22 @@
+{
+"STATUS":200,
+"MESSAGEID":"M181000I",
+"MESSAGE":"Successfully completed",
+"DATE":"2026-11-27T16:30:44.868+09:00",
+"PARAMETER":{"FORMAT":"JSON","LANG":"EN","DB":"FM08","STARTDATE":"","ENDDATE":"","STARTPOSITION":""},
+"NEXTPOSITION":null,
+"RESULTSET":[
+{
+"SERIES_CODE":"FXERM07",
+"NAME_OF_TIME_SERIES":"Foreign Exchange Rates, Tokyo Market, US Dollar/Yen, Spot, 17:00, Monthly Average",
+"UNIT":"Yen per U.S. Dollar",
+"FREQUENCY":"MONTHLY",
+"CATEGORY":"Foreign Exchange Rates",
+"LAST_UPDATE":20261102,
+"VALUES":{
+"SURVEY_DATES":[202301,202302,202303,202304,202305],
+"VALUES":[130.25,132.5,null,133.125,137]
+}
+}
+]
+}

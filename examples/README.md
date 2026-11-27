@@ -11,6 +11,7 @@ Everything here is synthetic and exists to demonstrate and test VietQuant. None 
 | `lab/backtest_regime.json` | SMA crossover that trades only in trending regimes of a synthetic index. |
 | `lab/regime_study.json` | The full market-regime workflow for `vietquant regime study` ([guide](../docs/regimes.md)). |
 | `lab/rl_trading.json`, `rl_portfolio.json`, `rl_execution.json`, `rl_market_making.json` | RL experiments for `vietquant rl run`: train a reference agent and compare it with baselines out of sample ([guide](../docs/rl.md)). |
+| `macro/` | A synthetic point-in-time macro store with a revision, a `macro_filter` backtest with and without strict dating, a risk-free series, USD reporting and growth/inflation quadrants ([tutorial 27](../docs/tutorials/27-world-macro-data.md)). |
 | `notebooks/` | Jupyter walk-throughs: data to backtest, feature research, market regimes, reinforcement learning. |
 | `plugin_package/` | An installable plugin with one strategy, data source, cost model, slippage model and market maker ([guide](../docs/plugins.md)). |
 | `declared_temporal_adapter/`, `custom_temporal_adapter.py` | Mapping vendor CSV layouts onto revision-aware observations. |

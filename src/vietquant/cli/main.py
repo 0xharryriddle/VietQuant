@@ -349,6 +349,16 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_vndata(args)
 
+    if args.command == "macro":
+        from vietquant.cli.macro import run_macro
+
+        return run_macro(args)
+
+    if args.command == "filings":
+        from vietquant.cli.filings import run_filings
+
+        return run_filings(args)
+
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)
 

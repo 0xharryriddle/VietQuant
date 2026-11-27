@@ -1,0 +1,12 @@
+[
+  {
+    "id": 9002,
+    "mime_type": "application/pdf",
+    "source_url": "https://www.nso.gov.vn/wp-content/uploads/2026/11/cpi-10.pdf"
+  },
+  {
+    "id": 9001,
+    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "source_url": "https://www.nso.gov.vn/wp-content/uploads/2026/11/cpi-10.xlsx"
+  }
+]

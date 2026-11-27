@@ -1,0 +1,8 @@
+要素ID	項目名	コンテキストID	相対年度	連結・個別	期間・時点	ユニットID	単位	値
+jpdei_cor:NumberOfSubmissionDEI	提出回数	FilingDateInstant	提出日時点	その他	時点	pure		1
+jppfs_cor:NetSales	売上高	CurrentYearDuration	当期	連結	期間	JPY	円	1000000
+jppfs_cor:NetSales	売上高	Prior1YearDuration	当期	連結	期間	JPY	円	900000
+jppfs_cor:Assets	総資産	CurrentYearInstant	当期	連結	期間	JPY	円	5000000
+jppfs_cor:NetAssets	純資産	CurrentYearInstant_NonConsolidatedMember	当期	連結	期間	JPY	円	2000000
+jppfs_cor:OperatingIncome	営業利益	CurrentYearDuration	当期	連結	期間	JPY	円	－
+jpcrp_cor:NotesTextBlock	注記	CurrentYearDuration	当期	連結	期間			long text

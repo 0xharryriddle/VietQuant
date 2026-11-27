@@ -277,3 +277,91 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .sub-head { grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--sp-2); }
 .sub-head b { font-weight: 600; font-size: var(--fs-md); }
 .sub-head .btn { margin-left: auto; align-self: center; }
+
+/* ---- world data ---- */
+/* PIT kinds: colour plus shape (vintage circle, release square, captured diamond, estimated hollow circle). */
+:root { --pit-vintage: var(--c1); --pit-release: var(--c3); --pit-captured: var(--c2); --pit-estimated: var(--c4); }
+.pit { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.pit-dot { display: inline-block; width: 9px; height: 9px; flex: none; background: var(--text-3); }
+.pit-vintage .pit-dot { border-radius: 50%; background: var(--pit-vintage); }
+.pit-release .pit-dot { background: var(--pit-release); }
+.pit-captured .pit-dot { background: var(--pit-captured); transform: rotate(45deg) scale(0.85); }
+.pit-estimated .pit-dot { border-radius: 50%; background: transparent; border: 2px solid var(--pit-estimated); }
+svg .pit-mk { fill: var(--text-3); stroke: none; }
+svg .pit-vintage { fill: var(--pit-vintage); }
+svg .pit-release { fill: var(--pit-release); }
+svg .pit-captured { fill: var(--pit-captured); }
+svg .pit-estimated { fill: var(--surface); stroke: var(--pit-estimated); stroke-width: 1.6; }
+svg rect.pit-estimated { fill: var(--pit-estimated); stroke: none; }
+.pit-fill.pit-vintage { background: var(--pit-vintage); }
+.pit-fill.pit-release { background: var(--pit-release); }
+.pit-fill.pit-captured { background: var(--pit-captured); }
+.pit-fill.pit-estimated { background: repeating-linear-gradient(135deg, var(--pit-estimated) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px var(--pit-estimated); }
+.pit-legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin: 0; padding: 0; list-style: none; color: var(--text-2); font-size: var(--fs-xs); }
+.pit-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.pit-key, .line-key { flex: none; }
+.wd-legends { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); margin-bottom: var(--sp-2); }
+
+.wd-bar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-3); }
+.wd-bar .field { flex: 1 1 150px; max-width: 300px; }
+.wd-bar .field.seg-field { flex: 0 0 auto; }
+.wd-bar .seg button { white-space: nowrap; }
+.wd-bar .field.check { flex: 0 0 auto; padding-bottom: 6px; }
+.wd-bar .btn { flex: none; }
+.wd-bar a.btn { text-decoration: none; }
+a.btn[aria-disabled="true"] { color: var(--text-3); border-color: var(--line); pointer-events: none; }
+.wd-prov { margin: 0 0 var(--sp-3); }
+.wd-results { min-width: 0; }
+.wd-readout { min-height: 1.6em; margin: var(--sp-2) 0 var(--sp-3); color: var(--text-2); overflow-wrap: anywhere; }
+.wd-details { margin-top: var(--sp-4); }
+.wd-details > summary { cursor: pointer; color: var(--text-2); font-size: var(--fs-sm); padding: var(--sp-1) 0; }
+.wd-details[open] > summary { margin-bottom: var(--sp-2); }
+.wd-cover { color: var(--text-2); max-width: 80ch; }
+.wd-panel-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: var(--sp-4); align-items: start; margin-top: var(--sp-3); }
+.wd-panel-grid .tbl-wrap { max-height: 560px; }
+.wd-panel-grid .mm-chart { position: sticky; top: var(--sp-4); }
+.sortbtn { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+.sortbtn:hover { color: var(--text); }
+.tbl th.n .sortbtn { justify-content: flex-end; }
+.rank .bar-row { grid-template-columns: 40px minmax(0, 1fr) 64px; gap: var(--sp-2); }
+.rank .bar-label { font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+.job { padding: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--surface); }
+.job-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
+.job-head .btn { margin-left: auto; }
+.job-head svg.ic { color: var(--up); }
+.meter { height: 6px; margin-top: var(--sp-2); border-radius: 3px; background: var(--sunken); overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--accent); transition: width var(--dur-2) var(--ease); }
+.job-fails { margin: var(--sp-2) 0 0; padding-left: 1.2em; color: var(--text-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.job-fails li + li { margin-top: var(--sp-1); }
+
+.wc { min-width: 0; }
+.wc-svg { display: block; max-width: 100%; height: auto; outline: none; touch-action: pan-y; }
+.wc-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-1); }
+.wc-grid { stroke: var(--line); stroke-width: 1; }
+.wc-grid.zero { stroke: var(--line-strong); }
+.wc-band { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 3; }
+.wc-axis { stroke: var(--line-strong); stroke-width: 1; }
+.wc-tick { fill: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.wc-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.wc-latest { stroke: var(--text); }
+.wc-first { stroke: var(--bench); stroke-dasharray: 6 4; stroke-width: 1.6; }
+.wc-cursor { stroke: var(--line-strong); stroke-width: 1; }
+.wc-ring { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.wc-ring.picked { stroke-width: 2.5; }
+.wd-chart { padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-2); background: var(--surface); }
+.wd-revs .section-title { margin-top: var(--sp-4); }
+
+@media (max-width: 1100px) {
+  .wd-panel-grid { grid-template-columns: 1fr; }
+  .wd-panel-grid .mm-chart { position: static; }
+}
+.wd-bar .field.wide-field { flex: 2 1 300px; max-width: 520px; }
+.wd-asof { margin: 0 0 var(--sp-3); }
+@media (max-width: 760px) {
+  .wd-bar .field { flex: 1 1 100%; max-width: none; }
+  .wd-bar .field.wide-field { flex: 1 1 100%; max-width: none; }
+  .wd-bar .btn { flex: 1 1 auto; }
+  .wd-chart { padding: var(--sp-2); }
+  .page-head .aside { margin-left: 0; overflow-wrap: anywhere; }
+}

@@ -160,26 +160,54 @@ def annualized_volatility(returns: Sequence[float], periods_per_year: int = 252)
     return None if std is None else std * math.sqrt(periods_per_year)
 
 
+def _sharpe_of(excess: Sequence[float], periods_per_year: int) -> float | None:
+    std = _std(excess)
+    return None if std is None else _mean(excess) / std * math.sqrt(periods_per_year)
+
+
+def _sortino_of(excess: Sequence[float], periods_per_year: int) -> float | None:
+    if not excess:
+        return None
+    downside = math.sqrt(math.fsum(min(e, 0.0) ** 2 for e in excess) / len(excess))
+    if downside <= _FLAT * _FLAT:
+        return None
+    return _mean(excess) / downside * math.sqrt(periods_per_year)
+
+
+def _excess_over(returns: Sequence[float], risk_free: Sequence[float]) -> list[float]:
+    if len(risk_free) != len(returns):
+        raise ValueError("risk_free must have one rate per return period")
+    return [r - f for r, f in zip(returns, risk_free, strict=True)]
+
+
 def sharpe_ratio(
     returns: Sequence[float], periods_per_year: int = 252, risk_free: float = 0.0
 ) -> float | None:
     """Annualized ``mean/std`` of excess returns; ``risk_free`` is an annual rate."""
-    excess = [r - risk_free / periods_per_year for r in returns]
-    std = _std(excess)
-    return None if std is None else _mean(excess) / std * math.sqrt(periods_per_year)
+    return _sharpe_of([r - risk_free / periods_per_year for r in returns], periods_per_year)
 
 
 def sortino_ratio(
     returns: Sequence[float], periods_per_year: int = 252, risk_free: float = 0.0
 ) -> float | None:
     """Annualized mean excess return over downside deviation versus 0 across all periods."""
-    if not returns:
-        return None
-    excess = [r - risk_free / periods_per_year for r in returns]
-    downside = math.sqrt(math.fsum(min(e, 0.0) ** 2 for e in excess) / len(excess))
-    if downside <= _FLAT * _FLAT:
-        return None
-    return _mean(excess) / downside * math.sqrt(periods_per_year)
+    return _sortino_of([r - risk_free / periods_per_year for r in returns], periods_per_year)
+
+
+def sharpe_ratio_series(
+    returns: Sequence[float], risk_free: Sequence[float], periods_per_year: int = 252
+) -> float | None:
+    """:func:`sharpe_ratio` with a time-varying risk-free rate: ``risk_free[k]`` is the simple
+    risk-free return of period ``k`` (same length as ``returns``).  A constant sequence of
+    ``rate / periods_per_year`` gives exactly ``sharpe_ratio(..., risk_free=rate)``."""
+    return _sharpe_of(_excess_over(returns, risk_free), periods_per_year)
+
+
+def sortino_ratio_series(
+    returns: Sequence[float], risk_free: Sequence[float], periods_per_year: int = 252
+) -> float | None:
+    """:func:`sortino_ratio` with a per-period risk-free return sequence."""
+    return _sortino_of(_excess_over(returns, risk_free), periods_per_year)
 
 
 def calmar_ratio(returns: Sequence[float], periods_per_year: int = 252) -> float | None:
