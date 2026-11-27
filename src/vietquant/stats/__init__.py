@@ -9,7 +9,16 @@ labelled as look-ahead in their docstrings.
 """
 
 from vietquant.stats.acf import acf, acf_table, ljung_box, pacf
+from vietquant.stats.adf import ADFResult, adf_test
 from vietquant.stats.bootstrap import benjamini_hochberg, bootstrap_ci, bootstrap_pvalue
+from vietquant.stats.breaks import (
+    chow_dickey_fuller,
+    chu_stinchcombe_white,
+    cusum_ols,
+    gsadf,
+    sadf,
+    simulate_critical_values,
+)
 from vietquant.stats.conformal import (
     ConformalResult,
     VaRBacktest,
@@ -41,6 +50,7 @@ from vietquant.stats.rolling import expanding_percentile_rank, rolling_percentil
 from vietquant.stats.volatility import GarchModel, fit_garch
 
 __all__ = [
+    "ADFResult",
     "ConformalResult",
     "DieboldMariano",
     "GarchModel",
@@ -48,6 +58,13 @@ __all__ = [
     "JumpModel",
     "LassoFit",
     "VaRBacktest",
+    "adf_test",
+    "chow_dickey_fuller",
+    "chu_stinchcombe_white",
+    "cusum_ols",
+    "gsadf",
+    "sadf",
+    "simulate_critical_values",
     "acf",
     "acf_table",
     "adaptive_conformal_intervals",

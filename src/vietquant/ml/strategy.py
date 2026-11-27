@@ -10,7 +10,9 @@ predictions themselves are honest: feed it walk-forward output, not in-sample fi
 Modes: ``threshold`` (per symbol: long when ``prediction > threshold``, short when
 ``< -threshold`` unless ``long_only``, else flat; equal capital per universe symbol) and
 ``rank`` (cross-sectional: long the ``top`` highest, short the ``bottom`` lowest of the
-timestamp's predictions, dollar-neutral when ``bottom > 0``).
+timestamp's predictions, dollar-neutral when ``bottom > 0``) and ``topk_drop`` (Qlib's
+low-turnover rotation, see :class:`MLSignalStrategy`).  Predictions come from a table/file or,
+with ``signal_source="online"``, from an :class:`~vietquant.ml.online.OnlineManager`.
 """
 
 from __future__ import annotations
@@ -18,16 +20,17 @@ from __future__ import annotations
 import csv
 import hashlib
 import math
+import random
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from vietquant.backtest.strategy import Context, Strategy
-from vietquant.core.domain import to_ns
+from vietquant.core.domain import Fill, Side, from_ns, to_ns
 from vietquant.tables import Table
 
-_MODES = ("threshold", "rank")
+_MODES = ("threshold", "rank", "topk_drop")
 
 
 def _timestamp_ns(value: object, where: str) -> int:
@@ -81,7 +84,31 @@ def _load_file(path: str) -> list[tuple[object, object, object]]:
 
 
 class MLSignalStrategy(Strategy):
-    """Trade precomputed out-of-sample predictions (``symbol, ts, prediction``) bar by bar."""
+    """Trade precomputed out-of-sample predictions (``symbol, ts, prediction``) bar by bar.
+
+    ``signal_source="table"`` (default) reads ``predictions`` / ``predictions_file``;
+    ``signal_source="online"`` asks an :class:`~vietquant.ml.online.OnlineManager` (``online=``)
+    for the rows visible at each bar's timestamp and uses those stamped exactly at that bar, so
+    the model is retrained on schedule inside the backtest with only data available then.
+
+    ``mode="topk_drop"`` is Qlib's ``TopkDropoutStrategy``: hold ``top`` names with equal
+    weight ``gross / top``; each scoring bar swap out at most ``n_drop`` of the held names that
+    rank worst among the held names and the best ``n_drop`` new candidates.  Turnover is
+    therefore capped at ``2 * n_drop / top`` of the book per bar and is zero while the ranking
+    is static.  A held name is only sold once ``hold_bars`` bars have passed since its buy
+    *filled*; set it to at least the market's settlement days (VN T+2: 2, [unverified], and
+    keep it configurable).  With ``only_tradable`` a candidate buy is skipped when the current
+    bar is locked up (open = high = low = close above the previous close) and a sell when
+    locked down; the engine still applies the real venue state at execution.
+    ``method_buy`` / ``method_sell`` ``"random"`` pick candidates by a ``seed``-ed draw instead
+    of by score; ``rebalance_every`` acts on every N-th scoring bar.
+
+    ``prediction="probability"`` reads predictions as ``P(up)`` from a classifier: ``threshold``
+    mode sizes each position by the López de Prado bet size ``m = erf(z / sqrt 2)`` with
+    ``z = (p - 0.5) / sqrt(p (1 - p))``, rounded to ``size_step`` (a coarse grid avoids
+    re-trading on tiny changes, ``|m| <= threshold`` is flat); ``topk_drop`` only buys names with
+    ``p > 0.5`` and sizes each buy by ``m``.  ``rank`` mode just ranks.
+    """
 
     name = "ml_signal"
 
@@ -96,8 +123,24 @@ class MLSignalStrategy(Strategy):
         gross: float = 0.95,
         long_only: bool = True,
         symbols: Sequence[str] | None = None,
+        n_drop: int = 1,
+        hold_bars: int = 1,
+        only_tradable: bool = True,
+        method_buy: str = "top",
+        method_sell: str = "bottom",
+        rebalance_every: int = 1,
+        seed: int = 0,
+        signal_source: str = "table",
+        online: Any = None,
+        prediction: str = "return",
+        size_step: float = 0.1,
     ) -> None:
-        if (predictions is None) == (predictions_file is None):
+        if signal_source not in ("table", "online"):
+            raise ValueError("signal_source must be 'table' or 'online'")
+        if signal_source == "online":
+            if online is None or predictions is not None or predictions_file is not None:
+                raise ValueError("signal_source='online' needs online= and no predictions")
+        elif online is not None or (predictions is None) == (predictions_file is None):
             raise ValueError("give exactly one of predictions or predictions_file")
         if mode not in _MODES:
             raise ValueError(f"mode must be one of {', '.join(_MODES)}")
@@ -105,23 +148,46 @@ class MLSignalStrategy(Strategy):
             raise ValueError("threshold must be finite and >= 0")
         if not (math.isfinite(gross) and gross > 0):
             raise ValueError("gross must be positive and finite")
-        for key, value, low in (("top", top, 1), ("bottom", bottom, 0)):
+        for key, value, low in (
+            ("top", top, 1),
+            ("bottom", bottom, 0),
+            ("n_drop", n_drop, 0),
+            ("hold_bars", hold_bars, 1),
+            ("rebalance_every", rebalance_every, 1),
+        ):
             if isinstance(value, bool) or not isinstance(value, int) or value < low:
                 raise ValueError(f"{key} must be an integer >= {low}")
-        if predictions_file is not None:
-            rows = _load_file(predictions_file)
-        elif isinstance(predictions, Table):
-            for column in ("symbol", "ts", "prediction"):
-                if column not in predictions:
-                    raise ValueError(f"predictions table is missing column {column!r}")
-            rows = list(
-                zip(
-                    predictions["symbol"], predictions["ts"], predictions["prediction"], strict=True
+        if mode == "topk_drop" and n_drop > top:
+            raise ValueError("n_drop must not exceed top")
+        if method_buy not in ("top", "random") or method_sell not in ("bottom", "random"):
+            raise ValueError("method_buy is top|random and method_sell is bottom|random")
+        if prediction not in ("return", "probability"):
+            raise ValueError("prediction must be 'return' or 'probability'")
+        if not (math.isfinite(size_step) and 0 < size_step <= 1):
+            raise ValueError("size_step must lie in (0, 1]")
+        self._online = online
+        digest = ""
+        self._by_ts: dict[int, dict[str, float]] = {}
+        if signal_source == "table":
+            if predictions_file is not None:
+                rows = _load_file(predictions_file)
+            elif isinstance(predictions, Table):
+                for column in ("symbol", "ts", "prediction"):
+                    if column not in predictions:
+                        raise ValueError(f"predictions table is missing column {column!r}")
+                rows = list(
+                    zip(
+                        predictions["symbol"],
+                        predictions["ts"],
+                        predictions["prediction"],
+                        strict=True,
+                    )
                 )
-            )
-        else:
-            rows = [(r.get("symbol"), r.get("ts"), r.get("prediction")) for r in predictions or ()]
-        self._by_ts, digest = _index(rows)
+            else:
+                rows = [
+                    (r.get("symbol"), r.get("ts"), r.get("prediction")) for r in predictions or ()
+                ]
+            self._by_ts, digest = _index(rows)
         super().__init__(
             predictions_file=predictions_file,
             predictions_sha256=digest,
@@ -132,13 +198,31 @@ class MLSignalStrategy(Strategy):
             gross=gross,
             long_only=long_only,
             symbols=None if symbols is None else list(symbols),
+            n_drop=n_drop,
+            hold_bars=hold_bars,
+            only_tradable=only_tradable,
+            method_buy=method_buy,
+            method_sell=method_sell,
+            rebalance_every=rebalance_every,
+            seed=seed,
+            signal_source=signal_source,
+            prediction=prediction,
+            size_step=size_step,
         )
         self._mode, self._threshold = mode, threshold
         self._top, self._bottom, self._gross, self._long_only = top, bottom, gross, long_only
+        self._n_drop, self._hold, self._only_tradable = n_drop, hold_bars, only_tradable
+        self._method_buy, self._method_sell = method_buy, method_sell
+        self._every, self._seed = rebalance_every, seed
+        self._probability, self._size_step = prediction == "probability", size_step
         self._selection = None if symbols is None else tuple(symbols)
         self._universe: tuple[str, ...] = ()
-        self._state: dict[str, int] = {}
+        self._state: dict[str, float] = {}
         self._last_weights: dict[str, float] | None = None
+        self._book: dict[str, int | None] = {}
+        self._clock = -1
+        self._scored = 0
+        self._rng = random.Random(seed)
 
     def on_start(self, ctx: Context) -> None:
         chosen = self._selection if self._selection is not None else ctx.symbols
@@ -148,26 +232,68 @@ class MLSignalStrategy(Strategy):
         self._universe = tuple(chosen)
         self._state = {}
         self._last_weights = None
+        self._book = {}
+        self._clock, self._scored = -1, 0
+        self._rng = random.Random(self._seed)
+
+    def on_fill(self, ctx: Context, fill: Fill) -> None:
+        # fills of bar t are processed before on_bar(t), so the fill bar is clock + 1
+        if fill.side is Side.BUY and self._book.get(fill.symbol, 0) is None:
+            self._book[fill.symbol] = self._clock + 1
+
+    def _scores(self, ctx: Context) -> dict[str, float]:
+        if self._online is not None:
+            signals = self._online.routine(from_ns(ctx.ts_ns))
+            return {
+                s: float(p)
+                for s, t, p in zip(
+                    signals["symbol"], signals["ts"], signals["prediction"], strict=True
+                )
+                if s in self._universe and to_ns(t) == ctx.ts_ns  # type: ignore[arg-type]
+            }
+        today = self._by_ts.get(ctx.ts_ns)
+        return {s: today[s] for s in self._universe if s in today} if today else {}
 
     def on_bar(self, ctx: Context) -> None:
-        today = self._by_ts.get(ctx.ts_ns)
-        if not today:
+        self._clock += 1
+        scores = self._scores(ctx)
+        if not scores:
             return
-        scores = {s: today[s] for s in self._universe if s in today}
         if self._mode == "threshold":
             self._threshold_orders(ctx, scores)
-        else:
+        elif self._mode == "rank":
             self._rank_orders(ctx, scores)
+        else:
+            self._scored += 1
+            if (self._scored - 1) % self._every == 0:
+                self._topk_orders(ctx, scores)
+
+    def _bet(self, p: float) -> float:
+        """Signed bet size from ``P(up) = p`` via :mod:`vietquant.ml.sizing` (p in [0, 1])."""
+        from vietquant.ml.sizing import bet_size_probability
+
+        return bet_size_probability(p)
+
+    def _discrete(self, size: float) -> float:
+        from vietquant.ml.sizing import discretize_signal
+
+        return float(discretize_signal(size, self._size_step))
 
     def _threshold_orders(self, ctx: Context, scores: Mapping[str, float]) -> None:
         for symbol, score in scores.items():
-            if score > self._threshold:
-                target = 1
+            if self._probability:
+                m = self._bet(score)
+                if abs(m) <= self._threshold or (m < 0 and self._long_only):
+                    target = 0.0
+                else:
+                    target = self._discrete(m)
+            elif score > self._threshold:
+                target = 1.0
             elif score < -self._threshold and not self._long_only:
-                target = -1
+                target = -1.0
             else:
-                target = 0
-            if target != self._state.get(symbol, 0):
+                target = 0.0
+            if target != self._state.get(symbol, 0.0):
                 self._state[symbol] = target
                 ctx.order_target_percent(symbol, target * self._gross / len(self._universe))
 
@@ -182,6 +308,61 @@ class MLSignalStrategy(Strategy):
         if weights != self._last_weights:
             self._last_weights = weights
             ctx.rebalance(weights)
+
+    def _locked(self, ctx: Context, symbol: str) -> int:
+        """``+1`` if the current bar is locked up, ``-1`` locked down, else 0 (price band lock)."""
+        bars = [ctx.history(symbol, 2, f) for f in ("open", "high", "low", "close")]
+        if len(bars[3]) < 2:
+            return 0
+        o, h, low, c = (b[-1] for b in bars)
+        if not (o == h == low == c):
+            return 0
+        return 1 if c > bars[3][0] else -1 if c < bars[3][0] else 0
+
+    def _topk_orders(self, ctx: Context, scores: Mapping[str, float]) -> None:
+        worst = (-math.inf, "")
+
+        def rank_key(s: str) -> tuple[float, str]:
+            return (scores[s], s) if s in scores else worst
+
+        held = sorted(self._book, key=rank_key, reverse=True)
+        candidates = [
+            s
+            for s in sorted(scores, key=rank_key, reverse=True)
+            if s not in self._book and ctx.price(s) is not None
+        ]
+        if self._probability:
+            candidates = [s for s in candidates if scores[s] > 0.5]
+        if self._only_tradable:
+            candidates = [s for s in candidates if self._locked(ctx, s) <= 0]
+        n_new = max(self._n_drop + self._top - len(held), 0)
+        if self._method_buy == "random":
+            today = self._rng.sample(candidates, min(n_new, len(candidates)))
+        else:
+            today = candidates[:n_new]
+        comb = sorted([*held, *today], key=rank_key, reverse=True)
+        bottom = set(comb[max(len(comb) - self._n_drop, 0) :]) if self._n_drop else set()
+        doomed = [s for s in held if s in bottom]
+        if self._method_sell == "random" and self._n_drop:
+            doomed = self._rng.sample(held, min(self._n_drop, len(held)))
+        sells = []
+        for s in doomed:
+            filled = self._book[s]
+            if filled is None or self._clock - filled < self._hold:
+                continue
+            if self._only_tradable and self._locked(ctx, s) < 0:
+                continue
+            sells.append(s)
+        for s in sells:
+            del self._book[s]
+            ctx.order_target_percent(s, 0.0)
+        for s in today[: len(sells) + self._top - len(held)]:
+            size = self._bet(scores[s]) if self._probability else 1.0
+            target = self._discrete(size) if self._probability else size
+            if target <= 0:
+                continue
+            self._book[s] = None
+            ctx.order_target_percent(s, target * self._gross / self._top)
 
 
 def register_ml_signal() -> None:

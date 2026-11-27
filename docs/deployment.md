@@ -37,6 +37,7 @@ $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
 | `GET /health`, `/openapi.json` | public | Liveness and the API description. |
 | `GET /version`, `/markets`, `/markets/{id}`, `/providers`, `/strategies` | read | Package version, [market profiles](markets.md), data and broker [providers](providers.md), strategies. |
 | `POST /backtest`, `/regime-study`, `/rl-experiment` | trader | Run a lab config; `?html=1` adds the dashboard, `?async=1` returns `202` and a job id. |
+| `POST /optimize`, `/walk-forward`, `/factor/eval`, `/factor/mine`, `/hft`, `/portfolio/optimize`, `/audit/lookahead` | trader | [Research jobs](#research-endpoints): search, walk-forward, factors, tick backtests, portfolio weights, look-ahead audit. `?async=1` as above. |
 | `GET /jobs`, `/jobs/{id}` | read | Jobs submitted by the caller. |
 | `GET /experiments`, `/experiments/{id}` | read | Runs in the [experiment registry](experiments.md) under `--experiments-dir`. |
 | `WS /ws` | read | `{"op": "subscribe", "topics": ["jobs"]}`; pushes `{"topic", "event"}` in the runtime event JSON form. |
@@ -49,7 +50,40 @@ $ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" 
 {"job": …, "summary": {… "performance": {… "max_drawdown": -0.15582411920935957, … "sharpe": -0.5306845631488274, … "total_return": -0.08221680000000009, …}}}
 ```
 
-Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace`; `parquet`, `sql` and plugin sources are rejected. Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
+Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace` (the same holds for every file a config reads); `parquet`, `sql` and plugin sources are rejected. Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
+
+### Research endpoints
+
+The research endpoints take the same roles, rate limits, `?async=1` jobs (`202`, `Location: /jobs/{id}`, results on `GET /jobs/{id}` and the `jobs:{id}` WebSocket topic) and data restrictions as `/backtest`. They answer `{"job", "result", "evidence"}`; `evidence` holds `config_hash` (SHA-256 of the canonical request), `data_hash` (fingerprint of the bars; `tape_sha256` for a `csv` HFT tape), the server `limits` and, for searches and mining, the `study` report of a throw-away study that counted every trial (deflated Sharpe, PBO). Bodies are validated strictly: unknown keys, wrong types and out-of-range numbers are `400 invalid_config`.
+
+| Endpoint | Body (required keys in bold) | Library call |
+|---|---|---|
+| `POST /optimize` | **`config`** (lab backtest config), **`space`**, `sampler`, `n_trials`, `objective`, `min_trades`, `workers`, `seed`, `timeout` | [`research.optimize`](optimization.md) |
+| `POST /walk-forward` | as `/optimize` plus **`splitter`** `{train, test, step, purge, embargo, anchored}`, `test_objective`, `rank_candidates` | `research.walk_forward_optimize` |
+| `POST /factor/eval` | **`expression`**, **`data`**, `symbols`, `label`, `vwap`, `engine`, `tail` | [`features.expr`](expressions.md) |
+| `POST /factor/mine` | **`data`**, `proposer`, `seed`, `rounds`, `batch`, `depth`, `metric`, `horizon`, `holdout`, `min_names`, `top`, `engine` | `research.mining.mine` |
+| `POST /hft` | an [hft config](hft.md): `data` (`synthetic` or `{"source": "csv", "path"}`), `asset`, `latency`, `queue`, `exchange`, `fees`, `strategy`, ... | `hft.config.run_config` |
+| `POST /portfolio/optimize` | **`data`**, **`method`** (`mean_risk`, `herc`, `nco`), `symbols`, `lookback`, `params`, `constraints` (`mean_risk` only) | [`portfolio`](portfolio.md) |
+| `POST /audit/lookahead` | **`config`** (lab backtest config), `n_signals`, `n_quiet`, `min_signals`, `seed`, `tolerance` | [`research.lookahead`](strategy-audit.md) |
+
+```console
+$ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -X POST "localhost:8800/optimize?async=1" \
+    -d '{"config": {"data": {"synthetic": {"symbols": ["AAA"], "periods": 300, "seed": 7}},
+                    "strategy": {"name": "sma_crossover"}},
+         "space": {"fast": {"type": "int", "low": 3, "high": 15},
+                   "slow": {"type": "int", "low": 20, "high": 60}},
+         "n_trials": 20, "seed": 1}'
+```
+
+Limits (all enforced before the job starts unless noted):
+
+- `ServerConfig.max_trials` (default 200): `n_trials` per search, `rounds x batch` candidates of `/factor/mine`, and `n_signals + n_quiet` backtests of an audit (also capped at 40). `max_workers` (default 2) caps `workers` (threads). `research_timeout_s` (default 120) is the largest `timeout`; a search stops asking for new trials once it is exceeded and reports `timed_out`. The timeout is soft: a trial already running finishes. Jobs cannot be cancelled after admission, like every job; admission is bounded by `--max-jobs` and `--max-queue`.
+- Data: at most 30 symbols, 5000 synthetic periods and 100000 bars in total; `/walk-forward` at most 20 folds. `/portfolio/optimize` takes 2 to 30 assets (`mean_risk`: 15 assets, 250 scenarios, `distance` limited to `pearson`, `spearman`, `vi`).
+- `/hft`: synthetic tapes of at most 300 s, depth 20, flow rates 200 per second and 50000 book snapshots; `csv` tapes must be workspace files of at most 32 MiB; `strategy.callable`, `jsonl` sources and non-workspace latency tables are rejected. The response keeps at most 1000 fills and equity samples (`n_fills`, `n_equity_samples`, `truncated` say what was cut).
+- Lab configs sent to `/optimize`, `/walk-forward` and `/audit/lookahead` may not carry `study` or `sweep` (the server keeps its own study in a temporary directory; nothing is persisted). Every file a lab config reads (`data`, `execution.detail.bars`, `corporate_actions.path`, `statuses.path`, `*_file` strategy parameters) must be a workspace file; `/backtest` applies the same rule.
+
+Not modelled: results are research evidence, not live performance; the deflated Sharpe in `evidence.study` counts only the trials of that one request.
 
 ### Extending the server
 

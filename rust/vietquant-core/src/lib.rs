@@ -5,6 +5,10 @@
 
 pub mod auction;
 pub mod book;
+pub mod hft;
+
+#[cfg(feature = "python")]
+mod hft_py;
 
 #[cfg(feature = "python")]
 mod py {
@@ -336,6 +340,7 @@ mod py {
     #[pymodule]
     fn vietquant_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_class::<NativeBook>()?;
+        m.add_class::<crate::hft_py::HftCore>()?;
         m.add_function(wrap_pyfunction!(uncross, m)?)?;
         m.add_function(wrap_pyfunction!(indicative, m)?)?;
         m.add("REASONS", PyTuple::new(m.py(), book::REASONS)?)?;

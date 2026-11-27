@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from importlib import metadata
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
 from vietquant.server.auth import Principal
@@ -243,10 +243,14 @@ def restrict_data(spec: object, workspace: str | None, where: str) -> None:
         )
     if "csv" not in spec:
         return
-    name = spec["csv"]
+    workspace_file(spec["csv"], workspace, f"{where}.csv")
+
+
+def workspace_file(name: object, workspace: str | None, where: str) -> Path:
+    """Resolve ``name`` inside the workspace; reject absolute, ``..`` and missing paths."""
     if workspace is None:
         raise ApiError(
-            400, "invalid_config", f"{where}.csv is disabled: start the server with --workspace."
+            400, "invalid_config", f"{where} is disabled: start the server with --workspace."
         )
     bad = (
         not isinstance(name, str)
@@ -259,14 +263,35 @@ def restrict_data(spec: object, workspace: str | None, where: str) -> None:
     )
     if bad:
         raise ApiError(
-            400, "invalid_config", f"{where}.csv must be a relative path inside the workspace."
+            400, "invalid_config", f"{where} must be a relative path inside the workspace."
         )
-    from pathlib import Path
-
-    root = Path(workspace)
-    target = (root / name).resolve()
+    root = Path(workspace).resolve()
+    target = (root / name).resolve()  # type: ignore[operator]
     if not target.is_relative_to(root) or not target.is_file():
-        raise ApiError(400, "invalid_config", f"{where}.csv was not found in the workspace.")
+        raise ApiError(400, "invalid_config", f"{where} was not found in the workspace.")
+    return target
+
+
+def restrict_lab_files(config: dict[str, Any], workspace: str | None) -> None:
+    """Every file a lab config can read must be a workspace file: ``data`` (and the finer
+    ``execution.detail.bars``), ``corporate_actions.path``, ``statuses.path`` and ``*_file``
+    strategy parameters."""
+    restrict_data(config.get("data"), workspace, "data")
+    execution = config.get("execution")
+    for holder, key in ((execution, "detail"), (config, "detail")):
+        detail = holder.get(key) if isinstance(holder, dict) else None
+        if isinstance(detail, dict):
+            restrict_data(detail.get("bars"), workspace, f"{key}.bars")
+    for key in ("corporate_actions", "statuses"):
+        section = config.get(key)
+        if isinstance(section, dict) and "path" in section:
+            workspace_file(section["path"], workspace, f"{key}.path")
+    strategy = config.get("strategy")
+    params = strategy.get("params") if isinstance(strategy, dict) else None
+    if isinstance(params, dict):
+        for name, value in params.items():
+            if isinstance(name, str) and name.endswith("_file") and isinstance(value, str):
+                workspace_file(value, workspace, f"strategy.params.{name}")
 
 
 def _config_object(req: Request) -> dict[str, Any]:
@@ -363,7 +388,7 @@ def _workspace(req: Request) -> str | None:
 async def _backtest(req: Request) -> dict | Response:
     config = _config_object(req)
     workspace = _workspace(req)
-    restrict_data(config.get("data"), workspace, "data")
+    restrict_lab_files(config, workspace)
     html = req.flag("html")
 
     def job() -> dict[str, Any]:
@@ -547,6 +572,9 @@ def register_builtin_routes(table: RouteTable) -> None:
         ),
     )  # fmt: skip
     add("GET", "/experiments/{id}", _experiment, summary="One logged run", tags=("experiments",))
+    from vietquant.server.research import register_research_routes
+
+    register_research_routes(table)
 
 
 # ------------------------------------------------------------------------------ OpenAPI
@@ -683,6 +711,25 @@ def build_openapi(table: RouteTable, topics: list[str]) -> dict[str, Any]:
                         "job": {"type": "string"},
                         "summary": _OBJ,
                         "html": {"type": "string"},
+                    },
+                },
+                "ResearchResult": {
+                    "type": "object",
+                    "required": ["result", "evidence"],
+                    "properties": {
+                        "job": {"type": "string"},
+                        "result": _OBJ,
+                        "evidence": {
+                            "type": "object",
+                            "required": ["endpoint", "config_hash"],
+                            "properties": {
+                                "endpoint": {"type": "string"},
+                                "config_hash": {"type": "string"},
+                                "data_hash": {"type": ["string", "null"]},
+                                "limits": _OBJ,
+                                "study": {"type": ["object", "null"]},
+                            },
+                        },
                     },
                 },
             },

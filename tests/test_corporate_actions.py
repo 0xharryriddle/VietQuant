@@ -359,9 +359,8 @@ def test_resting_limit_orders_are_cancelled_when_shares_change_but_not_for_divid
 
 def test_engine_rejects_unsupported_or_inconsistent_actions() -> None:
     raw = series([100, 100, 100, 98])
-    rights = action(ActionType.RIGHTS, "0.2", date(2026, 1, 8), "80")
-    with pytest.raises(ValueError, match="rights issues are not simulated"):
-        BacktestConfig(corporate_actions=(rights,))
+    with pytest.raises(ValueError, match="rights_policy"):
+        BacktestConfig(rights_policy="keep")
     with pytest.raises(ValueError, match="dividend_tax"):
         BacktestConfig(dividend_tax=D(1))
     with pytest.raises(ValueError, match="CorporateAction records"):
@@ -444,20 +443,7 @@ def test_lab_corporate_actions_inline_and_csv(tmp_path: Path) -> None:
         ({"actions": [], "reinvest_dividends": "yes"}, "must be a boolean"),
         ({"path": "missing.csv"}, "corporate_actions.path"),
         ({"actions": [], "tax": "0"}, "unknown keys"),
-        (
-            {
-                "actions": [
-                    {
-                        "symbol": "A",
-                        "ex_date": "2026-02-02",
-                        "type": "rights",
-                        "value": "0.2",
-                        "price": "10",
-                    }
-                ]
-            },
-            "rights issues are not simulated",
-        ),
+        ({"actions": [], "rights_policy": "keep"}, "rights_policy"),
     ],
 )
 def test_lab_rejects_malformed_corporate_action_blocks(

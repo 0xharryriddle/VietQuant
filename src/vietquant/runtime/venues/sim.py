@@ -54,7 +54,26 @@ stamped at that instant) and is acknowledged (ACCEPTED) then:
   arrival to cover the whole order.  DAY orders expire on a ``StatusEvent`` of ``CLOSED``;
   matching pauses while an instrument is ``HALTED``.
 
-Not modelled: market impact on the book (consumed liquidity is not removed), our own queue
+Pluggable models (tick path).  ``queue`` takes ``"back"`` (risk-averse, the default), ``"front"``
+or any :func:`vietquant.hft.queue.make_queue` spec (``"risk_averse"``, ``"front"``, ``"strict"``,
+``"prob"``, ``{"model": "prob", "fn": "power2", "n": 2}`` or a ``QueueModel``); the queue models
+run on sizes divided by ``queue_unit`` (default 1 share; finer sizes round to the unit).
+``latency`` takes a :mod:`vietquant.hft.latency` model (or ``{"model": "constant" | "intp" |
+"cubic", ...}``) answering separately for *entry* (how long a new / cancel / modify request
+takes to reach the matching engine; a negative value rejects the request after ``-entry``) and
+*response* (how long an acknowledgement, fill or cancel confirmation takes to reach the
+runtime; the event keeps the exchange time in ``ts_event`` and carries the delivery time in
+``ts_init``; one order's responses never overtake each other).  ``latency_ns`` /
+``response_latency_ns`` are the constant shorthand.  A cancel that reaches the engine after a
+fill finds the order done (the race is real: the runtime may still see the order working).
+``consume_liquidity=True`` removes what the venue's own taker fills take from the displayed
+size until the next book update, so two own orders cannot both take the same displayed size.
+Conditional orders: an emulated stop released after ``stop_latency_ns`` (tick path); a
+triggered exit (stop / take-profit / reduce-only / contingent child) selling shares that are
+not yet settled (T+n) stays pending, trimmed to the settled quantity, until it can be sold; a
+plain sell of unsettled shares is rejected.
+
+Not modelled: market impact on the book beyond the displayed size of one update, our own queue
 priority among our orders, hidden liquidity.  Fees come from the market rules unless
 ``fee_model`` is given.  ``max_leverage`` / ``allow_short`` reproduce the bar engine's
 per-fill risk rules (a violating fill rejects the whole order).
@@ -64,24 +83,37 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from vietquant.adapters.base import OrderRequest
+from vietquant.backtest import orders as ord_
 from vietquant.backtest.execution import BarExecutionModel
+from vietquant.backtest.orders import (
+    BarOrder,
+    BarPolicy,
+    Cancel,
+    ContingencyManager,
+    OrderSpec,
+    Reduce,
+    Release,
+)
 from vietquant.backtest.venue import DAILY_GAP_NS, SymbolClock
 from vietquant.core.domain import (
     NS_PER_SECOND,
     Bar,
+    Contingency,
+    ContingencyKind,
     Instrument,
     Liquidity,
     Order,
+    OrderStatus,
     OrderType,
     Side,
     TimeInForce,
     from_ns,
 )
-from vietquant.markets.base import MarketRules, Phase
+from vietquant.markets.base import CONDITIONAL_ORDER_TYPES, MarketRules, Phase
 from vietquant.markets.rulebook import Rulebook, latest_rules, rules_on
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.cache import OrderBook
@@ -107,7 +139,31 @@ _AUCTION_TYPES = frozenset({"ATO", "ATC"})
 _ATO_MISSED = frozenset({Phase.BREAK, Phase.CLOSING_AUCTION, Phase.POST_CLOSE, Phase.CLOSED})
 _ATC_PRINT = frozenset({Phase.POST_CLOSE, Phase.CLOSED})
 _LIQUIDITY = {Liquidity.MAKER: "maker", Liquidity.TAKER: "taker"}
-_BAR_TYPES = {"market": OrderType.MARKET, "ATO": OrderType.AT_OPEN, "ATC": OrderType.AT_CLOSE}
+_BAR_TYPES = {
+    "market": OrderType.MARKET,
+    "ATO": OrderType.AT_OPEN,
+    "ATC": OrderType.AT_CLOSE,
+    "MOK": OrderType.MARKET,
+    "MAK": OrderType.MARKET,
+    "MTL": OrderType.MTL,
+    "limit": OrderType.LIMIT,
+    "STOP": OrderType.STOP,
+    "STOP_LIMIT": OrderType.STOP_LIMIT,
+    "MIT": OrderType.MIT,
+    "LIT": OrderType.LIT,
+    "TRAILING_STOP": OrderType.TRAILING_STOP,
+    "TRAILING_STOP_LIMIT": OrderType.TRAILING_STOP_LIMIT,
+}
+_KIND_ALIAS = {"MOK": "market", "MAK": "market"}  # market orders with FOK / IOC time in force
+_LIMIT_KINDS = frozenset({"limit", "STOP_LIMIT", "LIT"})
+_TRIGGER_KINDS = frozenset({"STOP", "STOP_LIMIT", "MIT", "LIT"})
+_TRAIL_KINDS = frozenset({"TRAILING_STOP", "TRAILING_STOP_LIMIT"})
+_STATE_OF = {
+    OrderStatus.TRIGGERED: OrderState.TRIGGERED,
+    OrderStatus.RELEASED: OrderState.RELEASED,
+    OrderStatus.EMULATED: OrderState.EMULATED,
+}
+_TRIGGER_SOURCES = ("last", "bid_ask", "mid")
 
 FeeModel = Callable[[str, Side, Decimal, Decimal], Decimal]
 RulesOf = Callable[[str], MarketRules | Rulebook]
@@ -140,6 +196,17 @@ class RulesCost:
         return rules.fees.fee(side, quantity, price, rules.multiplier)
 
 
+class _QState:
+    """Queue-model state of one resting order (the attributes the hft queue models use)."""
+
+    __slots__ = ("cum_trade", "front", "front0")
+
+    def __init__(self) -> None:
+        self.front = 0.0
+        self.cum_trade = 0.0
+        self.front0 = 0.0
+
+
 @dataclass(slots=True)
 class _Order:
     request: OrderRequest
@@ -147,9 +214,39 @@ class _Order:
     ts_submit: int
     remaining: Decimal
     state: str = "inflight"  # inflight -> working -> done
-    queue_ahead: Decimal = _ZERO
+    q: _QState | None = None  # tick path: queue-model state once resting
+    entry_ns: int = 0  # request latency applied to this order (bar path: eligible after it)
+    level_seen: Decimal = _ZERO  # displayed size at its price when the queue model last saw it
+    last_delivery: int = 0
+    pending_resp: int = 0
+    skip_resp: bool = False
+    releasing: bool = False  # emulated stop waiting for stop_latency_ns
+    settle_noted: bool = False
     venue_id: str = ""
     checked: bool = False  # bar path: the one-time venue check (lot, cap, tick, band) was done
+    total: Decimal = _ZERO  # current total quantity (amended, sized by a parent, reduced by OUO)
+    eff_kind: str = ""  # matching kind: the request's, or "market"/"limit" once triggered
+    eff_price: Decimal | None = None
+    spec: OrderSpec | None = None
+    bo: BarOrder | None = None  # conditional / extended order state (None for a plain order)
+    held: bool = False  # contingent child waiting for its parent
+    ready: int = 0  # bar path: eligible at a bar with ``ready + latency < bar ts``
+    trail_since: int = 0
+    cap: Decimal | None = None  # released before it arrived: size cap from the parent's fill
+    label: OrderState = OrderState.ACCEPTED  # what the venue last reported for the order
+    emulated: bool = False
+    triggered: bool = False  # tick path: trigger met
+    nominal: Decimal = _ZERO
+    shown_price: Decimal | None = None  # the price reported to the OMS (follows amendments)
+    cond: ord_.CondState = field(default_factory=ord_.CondState)
+
+    def __post_init__(self) -> None:
+        self.total = self.nominal = self.remaining
+        self.eff_kind = _KIND_ALIAS.get(self.request.order_type, self.request.order_type)
+        self.eff_price = self.shown_price = self.request.price
+        self.spec = getattr(self.request, "spec", None)
+        self.ready = self.ts_submit
+        self.trail_since = self.ts_submit + 1
 
     @property
     def instrument(self) -> str:
@@ -157,7 +254,11 @@ class _Order:
 
     @property
     def kind(self) -> str:
-        return self.request.order_type
+        return self.eff_kind
+
+    @property
+    def price(self) -> Decimal | None:
+        return self.eff_price
 
 
 class _Market:
@@ -195,23 +296,59 @@ class SimulatedVenue:
         rules_of: RulesOf,
         *,
         latency_ns: int = 0,
-        queue: str = "back",
+        queue: str | dict | object = "back",
         respect_top_size: bool = True,
         bar_model: BarExecutionModel | None = None,
         fee_model: FeeModel | None = None,
         max_leverage: Decimal | None = None,
         allow_short: bool = True,
         id_prefix: str = "SIM",
+        emulate_conditional: bool = True,
+        policy: BarPolicy | None = None,
+        trigger_source: str = "last",
+        latency: object | dict | None = None,
+        response_latency_ns: int = 0,
+        queue_unit: Decimal = Decimal(1),
+        consume_liquidity: bool = False,
+        stop_latency_ns: int = 0,
     ) -> None:
-        if isinstance(latency_ns, bool) or not isinstance(latency_ns, int) or latency_ns < 0:
-            raise ValueError("latency_ns must be a nonnegative integer")
-        if queue not in ("back", "front"):
-            raise ValueError("queue must be 'back' or 'front'")
+        for label, value in (
+            ("latency_ns", latency_ns),
+            ("response_latency_ns", response_latency_ns),
+            ("stop_latency_ns", stop_latency_ns),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{label} must be a nonnegative integer")
         if max_leverage is not None and not max_leverage > 0:
             raise ValueError("max_leverage must be positive")
-        self._rules_of = rules_of
-        self.latency_ns = latency_ns
+        if trigger_source not in _TRIGGER_SOURCES:
+            raise ValueError(f"trigger_source must be one of {list(_TRIGGER_SOURCES)}")
+        if not queue_unit > 0:
+            raise ValueError("queue_unit must be positive")
+        if latency is not None and (latency_ns or response_latency_ns):
+            raise ValueError("give either latency or latency_ns / response_latency_ns, not both")
+        from vietquant.hft.queue import make_queue  # lazy: keeps ``import vietquant`` light
+
+        if isinstance(queue, str) and queue not in ("back", "front"):
+            queue = {"model": queue}
+        self._queue = make_queue(queue)
+        if self._queue.l3:
+            raise ValueError("an L3 (market-by-order) queue model needs an order-level feed")
         self.queue = queue
+        self._unit = Decimal(queue_unit)
+        self.consume_liquidity = bool(consume_liquidity)
+        self.stop_latency_ns = stop_latency_ns
+        self._latency: object | None = None
+        self._entry_const: int | None = latency_ns
+        self._resp_const: int | None = response_latency_ns
+        if latency is not None:
+            self._set_latency(latency)
+        self.latency_ns = self._entry_const or 0
+        self.emulate_conditional = emulate_conditional
+        self.policy = policy or BarPolicy()
+        self.trigger_source = trigger_source
+        self._contingency: ContingencyManager[str] = ContingencyManager()
+        self._rules_of = rules_of
         self.respect_top_size = respect_top_size
         self._bar_model = bar_model or BarExecutionModel(cost=RulesCost(rules_of))
         self._default_bar_cost = bar_model is None
@@ -230,9 +367,12 @@ class SimulatedVenue:
         self._instruments: dict[tuple[str, Decimal, Decimal], Instrument] = {}
         self._clocks: dict[str, SymbolClock] = {}
         self._seq = itertools.count(1)
+        self._linked = False
+        self._last_close: dict[str, Decimal] = {}
         self._venue_ids = itertools.count(1)
         self._trade_ids = itertools.count(1)
         self.fills = 0
+        self._resp_ids = itertools.count(1)
 
     # -- Venue interface --------------------------------------------------------------
 
@@ -249,6 +389,68 @@ class SimulatedVenue:
     def open_order_count(self) -> int:
         return sum(1 for o in self._orders.values() if o.state != "done")
 
+    def _set_latency(self, spec: object | dict) -> None:
+        """Install the entry / response latency model (constants avoid the hft import)."""
+        from vietquant.hft import latency as hl
+
+        if isinstance(spec, dict):
+            cfg = dict(spec)
+            kind = str(cfg.pop("model", "constant"))
+            if kind == "constant":
+                spec = hl.ConstantLatency(
+                    int(cfg.get("entry_ns", 0)), int(cfg.get("response_ns", 0))
+                )
+            elif kind == "intp":
+                spec = hl.IntpOrderLatency.from_csv(
+                    cfg["table"], latency_offset_ns=int(cfg.get("offset_ns", 0))
+                )
+            elif kind == "cubic":
+                spec = hl.CubicLatency(
+                    int(cfg["min_entry_ns"]),
+                    min_response_ns=cfg.get("min_response_ns"),
+                    jitter=float(cfg.get("jitter", 0.5)),
+                    jitter_clip=float(cfg.get("jitter_clip", 0.1)),
+                    jitter_unit=float(cfg.get("jitter_unit", 10.0)),
+                    seed=int(cfg.get("seed", 0)),
+                )
+            else:
+                raise ValueError(f"unknown latency model {kind!r}; use constant, intp or cubic")
+        if not (hasattr(spec, "entry") and hasattr(spec, "response")):
+            raise ValueError("latency needs entry(ts, order) and response(ts, order)")
+        if isinstance(spec, hl.ConstantLatency):
+            self._entry_const, self._resp_const = spec.entry_ns, spec.response_ns
+            self._latency = None
+        else:
+            self._entry_const = self._resp_const = None
+            self._latency = spec
+
+    def _standin(self, o: _Order) -> object:
+        """The hft ``Order`` a latency model is asked about."""
+        from vietquant.hft.orders import Order as HftOrder
+
+        return HftOrder(
+            o.seq, o.request.side.sign, 0, max(1, int(o.remaining)), local_ts=self._now()
+        )
+
+    def _entry(self, o: _Order | None) -> int:
+        if self._entry_const is not None:
+            return self._entry_const
+        assert self._latency is not None
+        if o is None:
+            return 0
+        return int(self._latency.entry(self._now(), self._standin(o)))  # type: ignore[attr-defined]
+
+    def _response(self, o: _Order) -> int:
+        if o.skip_resp:
+            return 0
+        if self._resp_const is not None:
+            return self._resp_const
+        assert self._latency is not None
+        delay = int(self._latency.response(self._now(), self._standin(o)))  # type: ignore[attr-defined]
+        if delay < 0:
+            raise ValueError("a latency model returned a negative response latency")
+        return delay
+
     def submit(self, request: OrderRequest) -> None:
         if request.client_order_id in self._orders:
             raise ValueError(f"duplicate client order id {request.client_order_id!r}")
@@ -256,26 +458,112 @@ class SimulatedVenue:
         order = _Order(request, next(self._seq), now, request.quantity)
         self._orders[request.client_order_id] = order
         self._by_instrument.setdefault(order.instrument, []).append(order)
-        if self.latency_ns == 0:
+        link = None if order.spec is None else order.spec.contingency
+        if link is not None:
+            self._linked = True
+            self._contingency.register(request.client_order_id, link)
+            parent = None if link.parent_id is None else self._orders.get(str(link.parent_id))
+            if parent is not None and parent.state == "done":
+                filled = parent.total - parent.remaining
+                self._apply(
+                    self._contingency.on_terminal(parent.request.client_order_id, "ended", filled)
+                )
+        delay = self._entry(order)
+        order.entry_ns = max(delay, 0)
+        if delay == 0:
             self._activate(order)
-        else:
-            assert self._clock is not None
-            self._clock.set_alarm(
-                f"{self.name}/arrive/{request.client_order_id}",
-                now + self.latency_ns,
-                lambda _ev, o=order: self._activate(o),
-            )
-
-    def cancel(self, client_order_id: str) -> None:
-        if self.latency_ns == 0:
-            self._cancel_now(client_order_id)
             return
         assert self._clock is not None
+        if delay < 0:
+            self._clock.set_alarm(
+                f"{self.name}/arrive/{request.client_order_id}",
+                now - delay,
+                lambda _ev, o=order: self._reject_entry(o),
+            )
+            return
         self._clock.set_alarm(
-            f"{self.name}/cancel/{client_order_id}",
-            self._now() + self.latency_ns,
-            lambda _ev, c=client_order_id: self._cancel_now(c),
+            f"{self.name}/arrive/{request.client_order_id}",
+            now + delay,
+            lambda _ev, o=order: self._activate(o),
         )
+
+    def _reject_entry(self, o: _Order) -> None:
+        """The latency model rejects the request: the runtime hears of it ``-entry`` ns later."""
+        if o.state != "inflight":
+            return
+        o.skip_resp = True
+        o.state = "working"
+        self._finish(o, OrderState.REJECTED, "rejected on entry")
+
+    def _request(self, kind: str, client_order_id: str, action: Callable[[], None]) -> None:
+        """Run a cancel / modify after its entry latency (a negative latency refuses it)."""
+        o = self._orders.get(client_order_id)
+        delay = self._entry(o)
+        if delay == 0:
+            action()
+            return
+        assert self._clock is not None
+        now = self._now()
+        name = f"{self.name}/{kind}/{client_order_id}/{next(self._seq)}"
+        if delay < 0:
+            self._clock.set_alarm(
+                name,
+                now - delay,
+                lambda _ev: self._emit(
+                    LogEvent(
+                        ts_event=self._now(),
+                        ts_init=self._now(),
+                        level="warning",
+                        message=f"{kind} rejected on entry",
+                        source=self.name,
+                        data={"client_order_id": client_order_id},
+                    )
+                ),
+            )
+            return
+        self._clock.set_alarm(name, now + delay, lambda _ev: action())
+
+    def cancel(self, client_order_id: str) -> None:
+        self._request("cancel", client_order_id, lambda: self._cancel_now(client_order_id))
+
+    def modify(
+        self,
+        client_order_id: str,
+        *,
+        price: Decimal | None = None,
+        quantity: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+    ) -> None:
+        """Amend an open order: new limit price, total quantity and/or trigger.  The order loses
+        its queue priority and, on bars, next acts at the next bar; the entry latency applies."""
+        self._request(
+            "modify",
+            client_order_id,
+            lambda: self._modify_now(client_order_id, price, quantity, trigger_price),
+        )
+
+    def link(self, kind: ContingencyKind, client_order_ids: Sequence[str], group_id: str) -> None:
+        """Make open orders an OCO / OUO group (a later fill of one acts on the others)."""
+        for cid in client_order_ids:
+            o = self._orders.get(cid)
+            if o is None or o.state == "done":
+                raise ValueError(f"order {cid!r} is not open at the venue")
+        self._contingency.link(kind, list(client_order_ids), group_id)
+        self._linked = True
+        for cid in client_order_ids:
+            o = self._orders[cid]
+            parent = (
+                None
+                if o.spec is None or o.spec.contingency is None
+                else o.spec.contingency.parent_id
+            )
+            link = Contingency(kind, group_id, parent)
+            o.spec = replace(o.spec or OrderSpec(), contingency=link)
+            if o.bo is None:
+                o.bo = BarOrder(self._domain_order(o))
+                o.bo.cond = o.cond
+            else:
+                o.bo.order = self._domain_order(o)
 
     def on_market_events(self, events: Sequence[Event]) -> None:
         bars: list[BarEvent] = []
@@ -315,6 +603,28 @@ class SimulatedVenue:
         assert self._sink is not None
         self._sink(event)
 
+    def _send(self, o: _Order, event: Event) -> None:
+        """Deliver an order / fill report to the runtime after the response latency, keeping one
+        order's reports in order."""
+        now = self._now()
+        at = max(now + self._response(o), o.last_delivery)
+        if at <= now and o.pending_resp == 0:
+            self._emit(event)
+            return
+        assert self._clock is not None
+        o.pending_resp += 1
+        o.last_delivery = at
+        late = replace(event, ts_init=at) if at > now else event
+        self._clock.set_alarm(
+            f"{self.name}/resp/{next(self._resp_ids)}",
+            at,
+            lambda _ev, x=o, e=late: self._deliver(x, e),
+        )
+
+    def _deliver(self, o: _Order, event: Event) -> None:
+        o.pending_resp -= 1
+        self._emit(event)
+
     def _order_event(self, o: _Order, state: OrderState, reason: str = "") -> OrderEvent:
         now = self._now()
         req = o.request
@@ -325,21 +635,112 @@ class SimulatedVenue:
             instrument=req.instrument,
             state=state,
             side=req.side,
-            quantity=req.quantity,
+            quantity=o.total,
             order_type=req.order_type,
-            price=req.price,
-            filled=req.quantity - o.remaining,
+            price=o.shown_price,
+            filled=o.total - o.remaining,
             venue_order_id=o.venue_id,
             reason=reason,
+            trigger_price=None if o.spec is None else o.spec.trigger_price,
         )
 
     def _finish(self, o: _Order, state: OrderState, reason: str) -> None:
         o.state = "done"
         self._by_instrument[o.instrument].remove(o)
-        self._emit(self._order_event(o, state, reason))
+        self._send(o, self._order_event(o, state, reason))
+        actions = self._contingency.on_terminal(
+            o.request.client_order_id, state.value, o.total - o.remaining
+        )
+        if actions:
+            self._apply(actions)
 
     def _working(self, instrument: str) -> list[_Order]:
-        return [o for o in self._by_instrument.get(instrument, ()) if o.state == "working"]
+        return [
+            o
+            for o in self._by_instrument.get(instrument, ())
+            if o.state == "working" and not o.held and not o.releasing
+        ]
+
+    def _report(self, o: _Order, state: OrderState, reason: str) -> None:
+        """Tell the runtime about a non-terminal state change and remember it."""
+        o.label = state
+        self._send(o, self._order_event(o, state, reason))
+
+    def _notes(self, o: _Order, notes: Sequence[ord_.Note]) -> None:
+        for status, reason in notes:
+            state = _STATE_OF.get(status)
+            if state is not None:
+                self._report(o, state, reason)
+
+    # -- contingency ------------------------------------------------------------------
+
+    def _apply(self, actions: list, reference: Decimal | None = None) -> None:
+        for action in actions:
+            o = self._orders.get(action.id)
+            if o is None or o.state == "done":
+                continue
+            if isinstance(action, Cancel):
+                self._finish(o, OrderState.CANCELED, action.reason)
+            elif isinstance(action, Reduce):
+                self._reduce(o, action)
+            elif isinstance(action, Release):
+                self._release(o, action, reference)
+
+    def _resize(self, o: _Order, total: Decimal) -> None:
+        filled = o.total - o.remaining
+        o.total = total
+        o.remaining = total - filled
+        if o.bo is not None:
+            o.bo.order = replace(o.bo.order, quantity=total)
+            if o.bo.work is not None:
+                o.bo.work = replace(o.bo.work, quantity=total)
+
+    def _reduce(self, o: _Order, action: Reduce) -> None:
+        if action.by >= o.remaining:
+            self._finish(o, OrderState.CANCELED, f"{action.reason}: reduced to zero")
+            return
+        self._resize(o, o.total - action.by)
+        o.nominal -= action.by
+        self._report(o, o.label, f"{action.reason}: reduced by {action.by}")
+
+    def _release(self, o: _Order, action: Release, reference: Decimal | None) -> None:
+        if o.state == "inflight":  # released before it reached the venue
+            o.held, o.cap = False, action.cap
+            return
+        target = min(o.nominal, action.cap)
+        filled = o.total - o.remaining
+        if not o.held:  # an already released child follows its parent's partial fills
+            total = max(target, filled)
+            if total > filled and total != o.total:
+                self._resize(o, total)
+                self._report(o, o.label, f"{action.reason}: sized to {total}")
+            return
+        o.held = False
+        if target <= 0:
+            self._finish(o, OrderState.CANCELED, f"{action.reason}: nothing to protect")
+            return
+        if target != o.total:
+            self._resize(o, target)
+        now = self._now()
+        o.ready = o.trail_since = now
+        self._report(o, OrderState.RELEASED, f"{action.reason}: sized to {target}")
+        if o.kind in _TRAIL_KINDS and o.bo is not None:
+            self._start_trail(o, reference)
+        market = self._markets.get(o.instrument)
+        if market is not None and market.has_price and market.status is not InstrumentStatus.HALTED:
+            self._arrive(o, market)
+
+    def _start_trail(self, o: _Order, reference: Decimal | None) -> None:
+        assert o.bo is not None
+        market = self._markets.get(o.instrument)
+        if reference is None and market is not None:
+            reference = market.last
+        if reference is None:
+            reference = self._cache_close(o.instrument)
+        ref = reference if reference is not None else Decimal(1)
+        instrument = self._instrument(o.instrument, self._resolve(o.instrument), ref)
+        ord_.init_trail(o.bo.order, o.cond, instrument, reference)
+        o.bo.cond = o.cond
 
     def _cancel_now(self, client_order_id: str) -> None:
         o = self._orders.get(client_order_id)
@@ -358,6 +759,83 @@ class SimulatedVenue:
             return
         self._finish(o, OrderState.CANCELED, "canceled by request")
 
+    def _modify_now(
+        self,
+        client_order_id: str,
+        price: Decimal | None,
+        quantity: Decimal | None,
+        trigger_price: Decimal | None,
+    ) -> None:
+        o = self._orders.get(client_order_id)
+
+        def refuse(why: str) -> None:
+            now = self._now()
+            self._emit(
+                LogEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    level="warning",
+                    message=f"modify rejected: {why}",
+                    source=self.name,
+                    data={"client_order_id": client_order_id},
+                )
+            )
+
+        if o is None or o.state == "done":
+            return refuse("order is not open at the venue")
+        req = o.request
+        filled = o.total - o.remaining
+        new_total = o.total if quantity is None else quantity
+        if new_total <= filled:
+            return refuse(f"quantity {new_total} does not exceed the filled quantity {filled}")
+        if price is not None and req.order_type not in _LIMIT_KINDS:
+            return refuse(f"a {req.order_type} order has no price")
+        if trigger_price is not None:
+            if req.order_type not in _TRIGGER_KINDS or o.triggered:
+                return refuse("the order has no pending trigger price")
+        new_price = o.shown_price if price is None else price
+        spec = o.spec
+        if trigger_price is not None:
+            assert spec is not None
+            spec = replace(spec, trigger_price=trigger_price)
+        rules = self._resolve(req.instrument)
+        why = rules.check_order(req.side, new_total, new_price, self._reference.get(req.instrument))
+        if why:
+            return refuse(why)
+        old = (o.total, o.shown_price, None if o.spec is None else o.spec.trigger_price)
+        self._report(o, OrderState.PENDING_UPDATE, "amendment pending")
+        o.total, o.remaining, o.nominal = new_total, new_total - filled, new_total
+        o.shown_price = new_price
+        if price is not None and o.eff_kind in _LIMIT_KINDS:
+            o.eff_price = price
+        o.spec = spec
+        if o.bo is not None:
+            o.bo.order = self._domain_order(o)
+            work = o.bo.work
+            if work is not None:
+                limit = (
+                    price
+                    if price is not None and work.limit_price is not None
+                    else work.limit_price
+                )
+                o.bo.work = replace(work, quantity=new_total, limit_price=limit)
+        o.seq = next(self._seq)  # back of the queue
+        o.ready = self._now()
+        o.checked = False
+        market = self._markets.get(o.instrument)
+        if o.kind == "limit" and o.state == "working" and market is not None and market.has_price:
+            self._rest(o, market)
+        parts = [f"quantity {old[0]} -> {new_total}"] if new_total != old[0] else []
+        if new_price != old[1]:
+            parts.append(f"price {old[1]} -> {new_price}")
+        if trigger_price is not None and trigger_price != old[2]:
+            parts.append(f"trigger {old[2]} -> {trigger_price}")
+        self._report(
+            o,
+            OrderState.ACCEPTED,
+            "modified: " + (", ".join(parts) or "no change") + "; queue priority lost",
+        )
+
     # -- arrival ----------------------------------------------------------------------
 
     def _activate(self, o: _Order) -> None:
@@ -372,28 +850,269 @@ class SimulatedVenue:
             return
         o.state = "working"
         o.venue_id = f"{self._prefix}-{next(self._venue_ids)}"
-        self._emit(self._order_event(o, OrderState.ACCEPTED))
+        link = None if o.spec is None else o.spec.contingency
+        if (
+            link is not None
+            and link.parent_id is not None
+            and self._contingency.is_held(req.client_order_id)
+        ):
+            o.held = True
+        elif o.cap is not None and o.cap < o.total:
+            self._resize(o, o.cap)
+            o.nominal = o.cap
+        why = "held until the parent order fills" if o.held else ""
+        self._report(o, OrderState.ACCEPTED, why)
+        if req.order_type in CONDITIONAL_ORDER_TYPES and not rules.supports_order_type(
+            req.order_type
+        ):
+            o.emulated = True
+            if o.bo is not None:
+                o.bo.emulated = True
+            self._report(
+                o,
+                OrderState.EMULATED,
+                f"held client-side: {rules.id} has no native {req.order_type}",
+            )
+        if o.spec is not None and o.spec.expire_ts_ns is not None:
+            self._arm_expiry(o, o.spec.expire_ts_ns)
         market = self._markets.get(o.instrument)
-        if o.kind in _AUCTION_TYPES or market is None or not market.has_price:
-            return  # waits for an auction print, or for bars / the first price
+        if o.held or o.kind in _AUCTION_TYPES or market is None or not market.has_price:
+            if not o.held and o.kind in _TRAIL_KINDS:
+                self._start_trail(o, None)
+            return  # waits for an auction print, the parent, or for bars / the first price
         if market.status is InstrumentStatus.HALTED:
+            return
+        if o.kind in _TRAIL_KINDS:
+            self._start_trail(o, None)
+        self._arrive(o, market)
+
+    def _arrive(self, o: _Order, market: _Market) -> None:
+        """An order that is live and has a price to meet: trigger it, post-only check, or match."""
+        if o.spec is not None and o.spec.post_only and not o.triggered:
+            if self._would_cross(o, market):
+                self._finish(o, OrderState.REJECTED, "post-only order would take liquidity")
+                return
+        if o.kind in _TRIGGER_KINDS or o.kind in _TRAIL_KINDS:
+            self._check_trigger(o, market)
             return
         self._match_arrival(o, market)
 
+    def _would_cross(self, o: _Order, market: _Market) -> bool:
+        limit = o.price
+        assert limit is not None
+        opposite = market.ask if o.request.side is Side.BUY else market.bid
+        if opposite is None:
+            opposite = market.last
+        if opposite is None:
+            return False
+        return opposite <= limit if o.request.side is Side.BUY else opposite >= limit
+
+    def _arm_expiry(self, o: _Order, expiry: int) -> None:
+        assert self._clock is not None
+        if expiry > self._now():
+            self._clock.set_alarm(
+                f"{self.name}/gtd/{o.request.client_order_id}",
+                expiry,
+                lambda _ev, x=o, e=expiry: self._expire_now(x, e),
+            )
+        else:
+            self._expire_now(o, expiry)
+
+    def _bar_fed(self, instrument: str) -> bool:
+        market = self._markets.get(instrument)
+        return instrument in self._bar_seen and not (market is not None and market.has_price)
+
+    def _expire_now(self, o: _Order, expiry: int) -> None:
+        if o.state == "done" or self._bar_fed(o.instrument):
+            return  # bar-fed orders expire with the first bar after the expiry (see _on_bars)
+        self._finish(o, OrderState.EXPIRED, f"gtd order expired at {expiry}")
+
+    def _domain_order(self, o: _Order) -> Order:
+        """The bar engine's :class:`Order` for ``o`` (the shared conditional logic works on it)."""
+        req = o.request
+        kind = _BAR_TYPES.get(req.order_type)
+        if kind is None:
+            raise ValueError(f"order type {req.order_type!r} has no simulated equivalent")
+        spec = o.spec or OrderSpec()
+        limit = o.shown_price if req.order_type in _LIMIT_KINDS else None
+        symbol = split_instrument(req.instrument)[1]
+        return Order(
+            o.seq,
+            symbol,
+            req.side,
+            o.total,
+            kind,
+            limit,
+            TimeInForce(req.time_in_force),
+            o.ts_submit,
+            "",
+            spec.trigger_price,
+            spec.trail,
+            spec.post_only,
+            spec.reduce_only,
+            spec.expire_ts_ns,
+            spec.contingency,
+        )
+
     def _validate(self, o: _Order, rules: MarketRules) -> str | None:
         req = o.request
-        if req.order_type not in ("market", "limit") and req.order_type not in rules.order_types:
-            return f"order type {req.order_type!r} is not supported by {rules.id}"
-        if req.order_type == "limit" and req.price is None:
+        kind = req.order_type
+        if kind not in ("market", "limit") and kind not in rules.order_types:
+            if not (kind in CONDITIONAL_ORDER_TYPES and self.emulate_conditional):
+                return f"order type {kind!r} is not supported by {rules.id}"
+        if kind == "limit" and req.price is None:
             return "limit order needs a price"
-        if req.order_type != "limit" and req.price is not None:
-            return f"{req.order_type} order must not carry a price"
-        return rules.check_order(
-            req.side, req.quantity, req.price, self._reference.get(req.instrument)
+        if kind in _LIMIT_KINDS and req.price is None:
+            return f"{kind} order needs a price"
+        if kind not in _LIMIT_KINDS and req.price is not None:
+            return f"{kind} order must not carry a price"
+        spec = o.spec
+        trigger = None if spec is None else spec.trigger_price
+        if kind in _TRIGGER_KINDS and trigger is None:
+            return f"{kind} order needs a trigger price"
+        if kind in _TRAIL_KINDS and (spec is None or spec.trail is None):
+            return f"{kind} order needs a trail"
+        if req.time_in_force == "gtd" and (spec is None or spec.expire_ts_ns is None):
+            return "gtd orders need an expiry"
+        if spec is not None or kind in ("MTL", *CONDITIONAL_ORDER_TYPES):
+            try:
+                domain = self._domain_order(o)
+            except ValueError as exc:
+                return str(exc)
+            o.bo = BarOrder(domain, wait_bars=0 if spec is None else spec.wait_bars)
+            o.bo.cond = o.cond
+        reference = self._reference.get(req.instrument)
+        reason = rules.check_order(req.side, req.quantity, req.price, reference)
+        if reason is None and trigger is not None:
+            why = rules.check_order(req.side, req.quantity, trigger, reference)
+            if why:
+                return f"trigger {why}"
+        return reason
+
+    def _ref_price(self, o: _Order, market: _Market) -> Decimal | None:
+        """The price a trigger is judged against (``trigger_source``)."""
+        sell = o.request.side is Side.SELL
+        mid = (
+            (market.bid + market.ask) / 2
+            if market.bid is not None and market.ask is not None
+            else None
         )
+        if self.trigger_source == "bid_ask":
+            side_price = market.bid if sell else market.ask
+            return side_price if side_price is not None else market.last
+        if self.trigger_source == "mid":
+            return mid if mid is not None else market.last
+        return market.last if market.last is not None else mid
+
+    def _check_trigger(self, o: _Order, market: _Market) -> None:
+        """Tick path: fire a stop / touch / trailing order when the reference price crosses."""
+        if o.state != "working" or o.held or o.triggered or o.bo is None:
+            return
+        ref = self._ref_price(o, market)
+        if ref is None:
+            return
+        side = o.request.side
+        sell = side is Side.SELL
+        kind = o.kind
+        rules = self._resolve(o.instrument)
+        instrument = self._instrument(o.instrument, rules, ref)
+        if kind in _TRAIL_KINDS:
+            trail = o.bo.order.trail
+            assert trail is not None
+            state = o.cond
+            if not state.active:
+                act = trail.activation
+                if act is not None and not (ref >= act if sell else ref <= act):
+                    return
+                state.active = True
+            state.extreme = (
+                ref if state.extreme is None else (max if sell else min)(state.extreme, ref)
+            )
+            state.level = ord_.trail_level(side, trail, state.extreme, instrument, state.level)
+            level = state.level
+            hit = ref <= level if sell else ref >= level
+        else:
+            spec = o.spec
+            assert spec is not None and spec.trigger_price is not None
+            level = spec.trigger_price
+            if kind in ("STOP", "STOP_LIMIT"):
+                hit = ref <= level if sell else ref >= level
+            else:
+                hit = ref >= level if sell else ref <= level
+        if hit:
+            self._fire(o, market, level, ref, instrument)
+
+    def _fire(
+        self, o: _Order, market: _Market, level: Decimal, ref: Decimal, instrument: Instrument
+    ) -> None:
+        assert o.bo is not None
+        o.triggered = o.bo.triggered = True
+        rules = self._resolve(o.instrument)
+        kind, side = o.kind, o.request.side
+        self._report(o, OrderState.TRIGGERED, f"trigger {level} reached at {ref}")
+        if kind in ("STOP_LIMIT", "LIT"):
+            o.eff_kind, o.eff_price = "limit", o.request.price
+        elif kind == "TRAILING_STOP_LIMIT":
+            trail = o.bo.order.trail
+            assert trail is not None
+            raw = level - trail.limit_offset if side is Side.SELL else level + trail.limit_offset
+            o.eff_kind, o.eff_price = "limit", instrument.round_price(raw, side)
+        else:
+            use_mtl = o.emulated and rules.supports_order_type("MTL")
+            o.eff_kind, o.eff_price = ("MTL" if use_mtl else "market"), None
+        if o.emulated and self.stop_latency_ns > 0:
+            assert self._clock is not None
+            o.releasing = True
+            self._clock.set_alarm(
+                f"{self.name}/release/{o.request.client_order_id}",
+                self._now() + self.stop_latency_ns,
+                lambda _ev, x=o: self._release_stop(x),
+            )
+            return
+        self._release_report(o)
+        self._match_arrival(o, market)
+
+    def _release_report(self, o: _Order) -> None:
+        if not o.emulated:
+            return
+        native = (
+            "MTL"
+            if o.eff_kind == "MTL"
+            else ("market" if o.eff_price is None else f"LO at {o.eff_price}")
+        )
+        self._report(o, OrderState.RELEASED, f"released as {native}")
+
+    def _release_stop(self, o: _Order) -> None:
+        """An emulated stop's release after ``stop_latency_ns``: it reaches the venue now."""
+        o.releasing = False
+        if o.state != "working":
+            return
+        self._release_report(o)
+        market = self._markets.get(o.instrument)
+        if market is None or market.status is InstrumentStatus.HALTED:
+            return
+        self._match_arrival(o, market)
+
+    def _mtl(self, o: _Order, market: _Market) -> None:
+        """Market-to-limit: take the best opposing level, rest the remainder at its price."""
+        levels = self._levels(o, market)
+        if not levels:
+            return
+        price, size = levels[0]
+        qty = o.remaining if size is None else min(o.remaining, size)
+        if qty > 0 and not self._fill(o, qty, price, "taker", book=market):
+            return
+        if o.state == "working" and o.remaining > 0:
+            o.eff_kind, o.eff_price = "limit", price
+            self._rest(o, market)
 
     def _match_arrival(self, o: _Order, market: _Market) -> None:
         tif = o.request.time_in_force
+        if o.kind == "MTL":
+            self._mtl(o, market)
+            if tif in ("ioc", "fok") and o.state == "working":
+                self._finish(o, OrderState.CANCELED, f"{tif} remainder canceled")
+            return
         if tif == "fok" and self._available(o, market) < o.remaining:
             self._finish(o, OrderState.CANCELED, "fok: displayed liquidity is insufficient")
             return
@@ -425,7 +1144,7 @@ class SimulatedVenue:
     def _acceptable(self, o: _Order, price: Decimal) -> bool:
         if o.kind != "limit":
             return True
-        limit = o.request.price
+        limit = o.price
         assert limit is not None
         return price <= limit if o.request.side is Side.BUY else price >= limit
 
@@ -445,22 +1164,100 @@ class SimulatedVenue:
                 break
             qty = o.remaining if size is None else min(o.remaining, size)
             if qty > 0:
-                self._fill(o, qty, price, "taker")
+                self._fill(o, qty, price, "taker", book=market)
 
-    def _rest(self, o: _Order, market: _Market) -> None:
-        if self.queue == "front":
-            o.queue_ahead = _ZERO
-            return
-        side, price = o.request.side, o.request.price
+    def _level_size(self, o: _Order, market: _Market) -> Decimal:
+        """Displayed size at the order's price (0 where it improves the best price)."""
+        side, price = o.request.side, o.price
         assert price is not None
         if market.depth is not None:
-            o.queue_ahead = market.depth.size_at(side, price)
-        elif side is Side.BUY and market.bid == price:
-            o.queue_ahead = market.bid_size
-        elif side is Side.SELL and market.ask == price:
-            o.queue_ahead = market.ask_size
-        else:
-            o.queue_ahead = _ZERO
+            return market.depth.size_at(side, price)
+        if side is Side.BUY and market.bid == price:
+            return market.bid_size
+        if side is Side.SELL and market.ask == price:
+            return market.ask_size
+        return _ZERO
+
+    def _rest(self, o: _Order, market: _Market) -> None:
+        level = self._level_size(o, market)
+        o.q = _QState()
+        self._queue.new_order(o.q, float(level / self._unit))  # type: ignore[arg-type]
+        o.level_seen = level
+
+    def _qstate(self, o: _Order) -> _QState:
+        if o.q is None:  # arrived before any price: nothing was ahead of it
+            o.q = _QState()
+            self._queue.new_order(o.q, 0.0)  # type: ignore[arg-type]
+        return o.q
+
+    def _consume(self, o: _Order, market: _Market, price: Decimal, qty: Decimal) -> None:
+        """Remove ``qty`` taken at ``price`` from the displayed liquidity until the next update."""
+        if not self.consume_liquidity or qty <= 0:
+            return
+        buy = o.request.side is Side.BUY
+        depth = market.depth
+        if depth is not None:
+            levels = depth.asks if buy else depth.bids
+            if price in levels:
+                left = levels[price] - qty
+                if left > 0:
+                    levels[price] = left
+                else:
+                    del levels[price]
+                market.sync_from_depth()
+                return
+        if buy and market.ask == price:
+            market.ask_size = max(_ZERO, market.ask_size - qty)
+        elif not buy and market.bid == price:
+            market.bid_size = max(_ZERO, market.bid_size - qty)
+
+    def _settle_cap(self, o: _Order, qty: Decimal) -> Decimal:
+        """Tick path of T+n: the quantity of a sell that may fill now.  A plain sell of unsettled
+        shares is rejected; a triggered exit (stop, take-profit, reduce-only, contingent child)
+        is trimmed to the settled quantity and stays pending until the rest settles."""
+        req = o.request
+        acct = self._accounting
+        if req.side is not Side.SELL or acct is None:
+            return qty
+        held = acct.quantity(req.instrument)
+        if held <= 0:
+            return qty
+        rules = self._resolve(req.instrument)
+        if rules.settlement_days == 0 or rules.sell_unsettled:
+            return qty
+        settled = acct.settled_quantity(req.instrument)
+        sold = min(qty, held)
+        if sold <= settled:
+            return qty
+        spec = o.spec
+        exit_like = req.order_type in CONDITIONAL_ORDER_TYPES or (
+            spec is not None
+            and (
+                spec.reduce_only
+                or (spec.contingency is not None and spec.contingency.parent_id is not None)
+            )
+        )
+        why = (
+            f"selling {sold} but only {max(settled, _ZERO)} shares are settled "
+            f"(T+{rules.settlement_days} on {rules.id})"
+        )
+        if not exit_like:
+            self._finish(o, OrderState.REJECTED, why)
+            return _ZERO
+        if not o.settle_noted:
+            o.settle_noted = True
+            now = self._now()
+            self._emit(
+                LogEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    level="warning",
+                    message=f"exit pending until settled: {why}",
+                    source=self.name,
+                    data={"client_order_id": req.client_order_id},
+                )
+            )
+        return min(qty, settled) if settled > 0 else _ZERO
 
     # -- fills ------------------------------------------------------------------------
 
@@ -529,19 +1326,39 @@ class SimulatedVenue:
         liquidity: str,
         fee: Decimal | None = None,
         clock: SymbolClock | None = None,
-    ) -> bool:
-        """Execute ``qty`` at ``price``; returns False if the fill was refused (order rejected)."""
+        book: _Market | None = None,
+        took: Decimal | None = None,
+    ) -> Decimal:
+        """Execute up to ``qty`` at ``price``; returns the quantity filled (zero if the fill was
+        refused: the order was rejected or cancelled, or a T+n exit is still pending).  With
+        ``book`` the taken size leaves the displayed liquidity (``took`` = the price taken)."""
         req = o.request
+        if o.spec is not None and o.spec.reduce_only:
+            held = self._accounting.quantity(req.instrument) if self._accounting else _ZERO
+            reducible = held if req.side is Side.SELL else -held
+            if reducible <= 0:
+                self._finish(
+                    o, OrderState.CANCELED, "reduce-only order cancelled: no position to reduce"
+                )
+                return _ZERO
+            qty = min(qty, reducible)
+        if clock is None:
+            qty = self._settle_cap(o, qty)
+            if qty <= 0:
+                return _ZERO
         if fee is None:
             fee = self._fee(req.instrument, req.side, qty, price)
         reason = self._violation(req.instrument, req.side, qty, price, fee, clock)
         if reason:
             self._finish(o, OrderState.REJECTED, reason)
-            return False
+            return _ZERO
         now = self._now()
         o.remaining -= qty
         self.fills += 1
-        self._emit(
+        if book is not None:
+            self._consume(o, book, price if took is None else took, qty)
+        self._send(
+            o,
             FillEvent(
                 ts_event=now,
                 ts_init=now,
@@ -553,15 +1370,17 @@ class SimulatedVenue:
                 fee=fee,
                 liquidity=liquidity,
                 trade_id=f"{self._prefix}-T{next(self._trade_ids)}",
-            )
+            ),
         )
-        if o.remaining == 0:
-            o.state = "done"
-            self._by_instrument[o.instrument].remove(o)
-            self._emit(self._order_event(o, OrderState.FILLED))
+        full = o.remaining == 0
+        actions = self._contingency.on_fill(req.client_order_id, qty, o.total - o.remaining, full)
+        if full:
+            self._finish(o, OrderState.FILLED, "")
         else:
-            self._emit(self._order_event(o, OrderState.PARTIALLY_FILLED))
-        return True
+            self._report(o, OrderState.PARTIALLY_FILLED, "")
+        if actions:
+            self._apply(actions, price)
+        return qty
 
     # -- tick events ------------------------------------------------------------------
 
@@ -574,6 +1393,7 @@ class SimulatedVenue:
     def _on_trade(self, event: TradeTick) -> None:
         market = self._market(event.instrument)
         price, size = event.price, event.size
+        market.last = price
         if market.status is not InstrumentStatus.HALTED:
             for o in self._working(event.instrument):
                 if o.state != "working":
@@ -582,24 +1402,26 @@ class SimulatedVenue:
                     self._trade_vs_limit(o, price, size)
                 elif o.kind in _AUCTION_TYPES:
                     self._auction_print(o, price, event.ts_init)
-                elif o.kind == "market":
+                elif o.kind == "market" or o.kind == "MTL":
                     self._fill(o, o.remaining, price, "taker")
-        market.last = price
+                elif o.kind in _TRIGGER_KINDS or o.kind in _TRAIL_KINDS:
+                    self._check_trigger(o, market)
 
     def _trade_vs_limit(self, o: _Order, price: Decimal, size: Decimal) -> None:
-        limit = o.request.price
+        limit = o.price
         assert limit is not None
         buy = o.request.side is Side.BUY
         through = price < limit if buy else price > limit
         if through:
             self._fill(o, o.remaining, limit, "maker")
         elif price == limit:
-            if size > o.queue_ahead:
-                take = min(o.remaining, size - o.queue_ahead)
-                o.queue_ahead = _ZERO
-                self._fill(o, take, limit, "maker")
-            else:
-                o.queue_ahead -= size
+            q = self._qstate(o)
+            queue = self._queue
+            queue.on_trade(q, float(size / self._unit))  # type: ignore[arg-type]
+            executable = queue.filled_lots(q)  # type: ignore[arg-type]
+            if executable > 0:
+                q.front = 0.0  # hftbacktest ``is_filled``: the queue is exhausted on execution
+                self._fill(o, min(o.remaining, executable * self._unit), limit, "maker")
 
     def _auction_print(self, o: _Order, price: Decimal, ts: int) -> None:
         phase = self._resolve(o.instrument).calendar.phase_at(from_ns(ts))
@@ -636,11 +1458,15 @@ class SimulatedVenue:
                 continue
             if o.kind == "market":
                 self._take(o, market)
+            elif o.kind == "MTL":
+                self._mtl(o, market)
             elif o.kind == "limit":
                 self._limit_vs_book(o, market)
+            elif o.kind in _TRIGGER_KINDS or o.kind in _TRAIL_KINDS:
+                self._check_trigger(o, market)
 
     def _limit_vs_book(self, o: _Order, market: _Market) -> None:
-        limit = o.request.price
+        limit = o.price
         assert limit is not None
         if o.request.side is Side.BUY:
             touch, touch_size, opposite, opposite_size = (
@@ -659,10 +1485,19 @@ class SimulatedVenue:
         if opposite is not None and self._acceptable(o, opposite):
             qty = min(o.remaining, opposite_size) if self.respect_top_size else o.remaining
             if qty > 0:
-                self._fill(o, qty, limit, "maker")
+                self._fill(o, qty, limit, "maker", book=market, took=opposite)
             return
-        if self.queue == "back" and touch == limit:
-            o.queue_ahead = min(o.queue_ahead, touch_size)
+        if market.depth is not None:
+            shown: Decimal | None = market.depth.size_at(o.request.side, limit)
+        else:
+            shown = touch_size if touch == limit else None
+        if shown is not None and shown != o.level_seen:
+            self._queue.on_depth(  # type: ignore[arg-type]
+                self._qstate(o),
+                float(o.level_seen / self._unit),
+                float(shown / self._unit),
+            )
+            o.level_seen = shown
 
     def _on_status(self, event: StatusEvent) -> None:
         market = self._market(event.instrument)
@@ -714,6 +1549,7 @@ class SimulatedVenue:
             clock = self._clock_for(event)
             clock.advance(bar)
             clock.finish(bar)
+            self._last_close[event.instrument] = event.close
         self._bar_seen.update(by_instrument)
         acct = self._accounting
         assert acct is not None
@@ -724,29 +1560,82 @@ class SimulatedVenue:
                 continue
             if instrument not in self._bar_seen:
                 continue
+            for o in list(orders):  # good-till-date orders end at the first bar after expiry
+                expiry = None if o.spec is None else o.spec.expire_ts_ns
+                if o.state == "working" and expiry is not None and ts > expiry:
+                    self._finish(o, OrderState.EXPIRED, f"gtd order expired at {expiry}")
             eligible += [
-                o for o in orders if o.state == "working" and o.ts_submit + self.latency_ns < ts
+                o
+                for o in orders
+                if o.state == "working" and not o.held and o.ready + o.entry_ns < ts
             ]
-
-        def adds_risk(o: _Order) -> bool:
-            held = acct.quantity(o.instrument)
-            return abs(held + o.request.side.sign * o.remaining) > abs(held)
-
-        ranked = sorted(eligible, key=lambda o: (adds_risk(o), o.seq))
+        ranked = self._ranked(eligible, by_instrument)
         used: dict[str, Decimal] = {}
         for o in ranked:
-            if o.state != "working":
+            if o.state != "working" or o.held:
                 continue  # canceled by a callback earlier in this timestamp
             bar = by_instrument.get(o.instrument)
             if bar is not None:
                 self._bar_attempt(o, bar, used)
-            if o.state == "working" and o.request.time_in_force != "gtc":
+            if o.state == "working" and o.request.time_in_force not in ("gtc", "gtd"):
                 if o.request.time_in_force == "day":
                     self._finish(o, OrderState.EXPIRED, "day order expired")
                 else:
                     self._finish(
                         o, OrderState.CANCELED, f"{o.request.time_in_force} remainder cancelled"
                     )
+        self._fold_trailing(ts, by_instrument)
+
+    def _ranked(self, eligible: list[_Order], by_instrument: dict[str, BarEvent]) -> list[_Order]:
+        """Position-reducing orders first, then by creation order; the members of a linked group
+        keep their slots but act in the intrabar policy's order (as in the bar engine)."""
+        acct = self._accounting
+        assert acct is not None
+
+        def base(o: _Order) -> tuple:
+            held = acct.quantity(o.instrument)
+            return (abs(held + o.request.side.sign * o.remaining) > abs(held), o.seq)
+
+        if not self._linked:
+            return sorted(eligible, key=base)
+
+        def rank(o: _Order) -> tuple:
+            event = by_instrument.get(o.instrument)
+            if event is None or o.bo is None:
+                return (9, 0, 9, o.seq)
+            work = o.bo.effective
+            return (
+                *ord_.intrabar_rank(work, o.cond, self._bar_of(event), self.policy.intrabar),
+                o.seq,
+            )
+
+        return ord_.sequence(
+            eligible,
+            base,
+            lambda o: None if o.bo is None else ord_.group_id(o.bo.order),
+            rank,
+        )
+
+    def _fold_trailing(self, ts: int, by_instrument: dict[str, BarEvent]) -> None:
+        """Fold each completed bar into the trailing stops of its instrument (after the checks)."""
+        for instrument, event in by_instrument.items():
+            for o in self._by_instrument.get(instrument, ()):
+                if (
+                    o.kind in _TRAIL_KINDS
+                    and o.bo is not None
+                    and not o.triggered
+                    and not o.bo.triggered
+                    and not o.held
+                    and o.state == "working"
+                    and ts >= o.trail_since
+                ):
+                    clock = self._clock_for(event)
+                    assert clock.rules is not None
+                    inst = self._instrument(instrument, clock.rules, event.open)
+                    ord_.update_trail(o.bo.order, o.cond, self._bar_of(event), inst)
+
+    def _cache_close(self, instrument: str) -> Decimal | None:
+        return self._last_close.get(instrument)
 
     @staticmethod
     def _bar_of(event: BarEvent) -> Bar:
@@ -779,6 +1668,9 @@ class SimulatedVenue:
         assert rules is not None
         symbol = split_instrument(req.instrument)[1]
         bar = self._bar_of(event)
+        if o.bo is not None:
+            self._planned_attempt(o, o.bo, bar, event, clock, used)
+            return
         limit = req.price if req.order_type == "limit" else None
         kind = _BAR_TYPES.get(req.order_type, OrderType.MARKET)
         if limit is not None:
@@ -800,18 +1692,134 @@ class SimulatedVenue:
         fill = self._bar_model.execute(order, o.remaining, bar, instrument, spent)
         if fill is None:
             return
-        liquidity = "auction" if req.order_type in _AUCTION_TYPES else _LIQUIDITY[fill.liquidity]
-        fee = fill.fee
+        self._bar_book(o, fill.quantity, fill.price, fill.liquidity, fill.fee, clock, used, spent)
+
+    def _bar_book(
+        self,
+        o: _Order,
+        quantity: Decimal,
+        price: Decimal,
+        liquidity_kind: Liquidity,
+        model_fee: Decimal,
+        clock: SymbolClock,
+        used: dict[str, Decimal],
+        spent: Decimal,
+    ) -> bool:
+        req = o.request
+        rules = clock.rules
+        assert rules is not None
+        liquidity = "auction" if req.order_type in _AUCTION_TYPES else _LIQUIDITY[liquidity_kind]
+        fee = model_fee
         if self._fee_model is not None:
-            fee = self._fee_model(req.instrument, req.side, fill.quantity, fill.price)
+            fee = self._fee_model(req.instrument, req.side, quantity, price)
         elif self._default_bar_cost:  # price the fill with the rules in force on the bar date
-            fee = rules.fees.fee(req.side, fill.quantity, fill.price, rules.multiplier)
+            fee = rules.fees.fee(req.side, quantity, price, rules.multiplier)
         before = self._accounting.quantity(req.instrument) if self._accounting else _ZERO
-        if self._fill(o, fill.quantity, fill.price, liquidity, fee, clock):
-            if req.side is Side.BUY:
-                covered = min(fill.quantity, -before) if before < 0 else _ZERO
-                clock.record_buy(fill.quantity - covered)
-            used[req.instrument] = spent + fill.quantity
+        if not self._fill(o, quantity, price, liquidity, fee, clock):
+            return False
+        if req.side is Side.BUY:
+            covered = min(quantity, -before) if before < 0 else _ZERO
+            clock.record_buy(quantity - covered)
+        used[req.instrument] = spent + quantity
+        return True
+
+    def _planned_attempt(
+        self,
+        o: _Order,
+        bo: BarOrder,
+        bar: Bar,
+        event: BarEvent,
+        clock: SymbolClock,
+        used: dict[str, Decimal],
+    ) -> None:
+        """Bar path of conditional / extended orders: the same shared plan as the bar engine."""
+        req = o.request
+        rules = clock.rules
+        assert rules is not None
+        window = _BAR_TYPES.get(req.order_type, OrderType.MARKET)
+        if not clock.accepts(window):
+            return
+        if not o.checked:
+            o.checked = True
+            spec = o.spec
+            limit = o.shown_price if req.order_type in _LIMIT_KINDS else None
+            reason = rules.check_order(req.side, o.total, limit, clock.reference, wide=clock.wide)
+            if reason is None and spec is not None and spec.trigger_price is not None:
+                why = rules.check_order(
+                    req.side, o.total, spec.trigger_price, clock.reference, wide=clock.wide
+                )
+                reason = f"trigger {why}" if why else None
+            if reason:
+                self._finish(o, OrderState.REJECTED, reason)
+                return
+        locked = clock.locked_up if req.side is Side.BUY else clock.locked_down
+        instrument = self._instrument(req.instrument, rules, bar.open)
+        acct = self._accounting
+        assert acct is not None
+        position = acct.quantity(req.instrument)
+        sellable = None
+        if req.side is Side.SELL and position > 0 and clock.has_locks:
+            sellable = clock.sellable(position)
+        plan = ord_.plan_bar(
+            bo,
+            bar,
+            instrument,
+            o.remaining,
+            self.policy,
+            position=position,
+            sellable=sellable,
+            locked=locked,
+            release_mtl=rules.supports_order_type("MTL"),
+        )
+        o.eff_kind = _kind_name(bo.effective)
+        if bo.work is not None:
+            o.eff_price = bo.work.limit_price
+        self._notes(o, plan.notes)
+        if plan.action == "cancel":
+            state = (
+                OrderState.REJECTED
+                if plan.terminal is OrderStatus.REJECTED
+                else OrderState.CANCELED
+            )
+            self._finish(o, state, plan.reason)
+            return
+        if plan.action == "skip":
+            return
+        assert plan.order is not None
+        if any(st is OrderStatus.TRIGGERED for st, _ in plan.notes):
+            o.triggered = True
+            if plan.order.limit_price is not None:  # re-check what the emulator released
+                why = rules.check_order(
+                    req.side, o.remaining, plan.order.limit_price, clock.reference, wide=clock.wide
+                )
+                if why:
+                    self._finish(o, OrderState.REJECTED, f"released order: {why}")
+                    return
+        spent = used.get(req.instrument, _ZERO)
+        fill = self._bar_model.execute(
+            plan.order,
+            plan.quantity,
+            bar,
+            instrument,
+            spent,
+            reference=plan.reference,
+            fixed=plan.fixed,
+        )
+        if fill is None:
+            return
+        if self._bar_book(
+            o, fill.quantity, fill.price, fill.liquidity, fill.fee, clock, used, spent
+        ):
+            ord_.after_fill(bo, fill.price, o.remaining)
+            o.eff_kind = _kind_name(bo.effective)
+
+
+def _kind_name(order: Order) -> str:
+    """The venue-side kind string of a (possibly converted) domain order."""
+    for name, kind in _BAR_TYPES.items():
+        if kind is order.type and name not in ("MOK", "MAK"):
+            return name
+    return "market"
 
 
 __all__ = ["FeeModel", "RulesCost", "SimulatedVenue"]

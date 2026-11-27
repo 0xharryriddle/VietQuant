@@ -319,6 +319,31 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_catalog(args)
 
+    if args.command == "optimize":
+        from vietquant.cli.optimize import run_optimize
+
+        return run_optimize(args)
+
+    if args.command == "factor":
+        from vietquant.cli.factor import run_factor
+
+        return run_factor(args)
+
+    if args.command == "hft":
+        from vietquant.cli.hft import run_hft
+
+        return run_hft(args)
+
+    if args.command == "audit":
+        from vietquant.cli.audit import run_audit
+
+        return run_audit(args)
+
+    if args.command == "calibrate":
+        from vietquant.cli.calibrate import run_calibrate
+
+        return run_calibrate(args)
+
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)
 

@@ -13,11 +13,15 @@ floats, sequences and dicts.
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
 from statistics import NormalDist
+from typing import Any
 
 from vietquant.core.domain import from_ns
 
@@ -549,8 +553,15 @@ def performance_summary(
     *,
     periods_per_year: int = 252,
     risk_free: float = 0.0,
+    extended: bool = False,
 ) -> dict[str, float | int | None]:
-    """Headline statistics for an equity curve, optionally versus a benchmark equity curve."""
+    """Headline statistics for an equity curve, optionally versus a benchmark equity curve.
+
+    ``extended=True`` adds ulcer index, UPI, tail ratio, gain-to-pain, payoff and win/loss ratio,
+    longest win/loss streaks, discrete and continuous Kelly, recovery factor, risk of ruin
+    (50% loss), adjusted Sortino, average drawdown, omega and stability (and, with a
+    benchmark, up/down capture), all computed from the period returns.
+    """
     _check_series(ts_ns, equity)
     if benchmark is not None and len(benchmark) != len(equity):
         raise ValueError("benchmark must match equity length")
@@ -578,7 +589,36 @@ def performance_summary(
     }
     if benchmark is not None:
         summary.update(_benchmark_stats(returns, benchmark, periods_per_year))
+    if extended:
+        summary.update(_extended_stats(returns, equity, periods_per_year, risk_free))
+        if benchmark is not None:
+            bench_returns = simple_returns(benchmark)
+            summary["up_capture"] = up_capture(returns, bench_returns)
+            summary["down_capture"] = down_capture(returns, bench_returns)
     return summary
+
+
+def _extended_stats(
+    returns: Sequence[float], equity: Sequence[float], periods_per_year: int, risk_free: float
+) -> dict[str, float | int | None]:
+    return {
+        "ulcer_index": ulcer_index(returns),
+        "upi": ulcer_performance_index(returns, periods_per_year, risk_free),
+        "tail_ratio": tail_ratio(returns),
+        "gain_to_pain": gain_to_pain(returns),
+        "payoff_ratio": payoff_ratio(returns),
+        "win_loss_ratio": win_loss_ratio(returns),
+        "max_consecutive_wins": consecutive_wins(returns),
+        "max_consecutive_losses": consecutive_losses(returns),
+        "kelly": kelly_criterion(returns, "discrete"),
+        "kelly_continuous": kelly_criterion(returns, "continuous"),
+        "recovery_factor": recovery_factor(returns),
+        "risk_of_ruin": risk_of_ruin(returns),
+        "adjusted_sortino": adjusted_sortino(returns, periods_per_year, risk_free),
+        "average_drawdown": average_drawdown(equity),
+        "omega": omega_ratio(returns),
+        "stability": stability_of_timeseries(returns),
+    }
 
 
 def _benchmark_stats(
@@ -678,3 +718,493 @@ def forward_returns(
             if prices[i] > 0.0:
                 out.setdefault(stamps[i], {})[symbol] = prices[i + horizon] / prices[i] - 1.0
     return out
+
+
+# --------------------------------------------------------------------------- extended risk metrics
+
+
+def equity_from_returns(returns: Sequence[float], start: float = 1.0) -> list[float]:
+    """Compounded wealth path ``[start, start*(1+r0), ...]`` (one element more than ``returns``)."""
+    equity = [float(start)]
+    for r in returns:
+        equity.append(equity[-1] * (1.0 + r))
+    return equity
+
+
+def _underwater(returns: Sequence[float]) -> list[float]:
+    """Drawdowns (``<= 0``) after each return; the implicit start value 1.0 is the first peak."""
+    return drawdown_series(equity_from_returns(returns))[1:]
+
+
+def ulcer_index(returns: Sequence[float]) -> float | None:
+    """Root-mean-square drawdown ``sqrt(mean(dd_t^2))`` of the compounded path, as a fraction.
+
+    The wealth path starts at 1.0, so a series that falls 10% on the first period and stays there
+    has an ulcer index of exactly 0.10.  ``None`` for empty input.
+    """
+    if not returns:
+        return None
+    dd = _underwater(returns)
+    return math.sqrt(math.fsum(d * d for d in dd) / len(dd))
+
+
+def ulcer_performance_index(
+    returns: Sequence[float], periods_per_year: int = 252, risk_free: float = 0.0
+) -> float | None:
+    """Martin ratio: ``(CAGR - risk_free) / ulcer_index``; ``None`` if undefined or no drawdown."""
+    cagr = annualized_return(returns, periods_per_year)
+    ulcer = ulcer_index(returns)
+    if cagr is None or ulcer is None or ulcer <= _FLAT:
+        return None
+    return (cagr - risk_free) / ulcer
+
+
+def tail_ratio(returns: Sequence[float], level: float = 0.95) -> float | None:
+    """``|q(level)| / |q(1 - level)|`` of the return distribution (1.0 for a symmetric sample)."""
+    _check_open_unit(level, "level")
+    if not returns:
+        return None
+    ordered = sorted(returns)
+    lower = abs(_quantile(ordered, 1.0 - level))
+    return None if lower <= _FLAT * _FLAT else abs(_quantile(ordered, level)) / lower
+
+
+def gain_to_pain(returns: Sequence[float]) -> float | None:
+    """Schwager's gain-to-pain: ``sum(returns) / |sum of negative returns|``."""
+    pain = -math.fsum(r for r in returns if r < 0.0)
+    return None if pain <= 0.0 else math.fsum(returns) / pain
+
+
+def payoff_ratio(returns: Sequence[float]) -> float | None:
+    """Average win divided by the absolute average loss (zeros are neither)."""
+    wins = [r for r in returns if r > 0.0]
+    losses = [r for r in returns if r < 0.0]
+    if not wins or not losses:
+        return None
+    return _mean(wins) / abs(_mean(losses))
+
+
+def win_loss_ratio(returns: Sequence[float]) -> float | None:
+    """Number of winning periods divided by the number of losing periods."""
+    losses = sum(1 for r in returns if r < 0.0)
+    return None if losses == 0 else sum(1 for r in returns if r > 0.0) / losses
+
+
+def _longest_run(returns: Sequence[float], wins: bool) -> int:
+    best = current = 0
+    for r in returns:
+        current = current + 1 if (r > 0.0 if wins else r < 0.0) else 0
+        best = max(best, current)
+    return best
+
+
+def consecutive_wins(returns: Sequence[float]) -> int:
+    """Longest run of strictly positive returns."""
+    return _longest_run(returns, True)
+
+
+def consecutive_losses(returns: Sequence[float]) -> int:
+    """Longest run of strictly negative returns."""
+    return _longest_run(returns, False)
+
+
+def kelly_criterion(returns: Sequence[float], method: str = "discrete") -> float | None:
+    """Kelly fraction of capital to risk per period.
+
+    ``"discrete"``: ``p - (1 - p) / b`` with ``p`` the share of winning periods among decided
+    ones and ``b`` the :func:`payoff_ratio`.  ``"continuous"``: ``mean / variance`` of the
+    returns (growth-optimal leverage of a Gaussian bet, sample variance).  Negative values mean
+    the edge is negative; the result is not capped.
+    """
+    if method not in ("discrete", "continuous"):
+        raise ValueError("method must be 'discrete' or 'continuous'")
+    if method == "continuous":
+        std = _std(returns)
+        return None if std is None else _mean(returns) / (std * std)
+    wins = sum(1 for r in returns if r > 0.0)
+    losses = sum(1 for r in returns if r < 0.0)
+    b = payoff_ratio(returns)
+    if b is None:
+        return None
+    p = wins / (wins + losses)
+    return p - (1.0 - p) / b
+
+
+def recovery_factor(returns: Sequence[float]) -> float | None:
+    """Total compounded return divided by the absolute maximum drawdown."""
+    if not returns:
+        return None
+    equity = equity_from_returns(returns)
+    depth = max_drawdown(equity)[0]
+    return None if depth == 0.0 else (equity[-1] - 1.0) / abs(depth)
+
+
+def risk_of_ruin(returns: Sequence[float], ruin: float = 0.5) -> float | None:
+    """Probability that wealth *ever* falls ``ruin`` (fraction) below its start.
+
+    Diffusion approximation on log returns with drift ``m`` and variance ``s2`` per period:
+    ``exp(-2 m L / s2)`` for ``m > 0``, where ``L = -ln(1 - ruin)``; 1.0 if ``m <= 0``.  An
+    infinite-horizon estimate; use :func:`montecarlo` for a finite horizon or fat tails.
+    """
+    _check_open_unit(ruin, "ruin")
+    if len(returns) < 2:
+        return None
+    if any(r <= -1.0 for r in returns):
+        return 1.0
+    logs = [math.log1p(r) for r in returns]
+    std = _std(logs)
+    mean = _mean(logs)
+    if mean <= 0.0:
+        return 1.0
+    if std is None:
+        return 0.0
+    return min(1.0, math.exp(2.0 * mean * math.log(1.0 - ruin) / (std * std)))
+
+
+def adjusted_sortino(
+    returns: Sequence[float], periods_per_year: int = 252, risk_free: float = 0.0
+) -> float | None:
+    """Sortino divided by ``sqrt(2)`` (Jack Schwager's adjustment for comparability to Sharpe)."""
+    value = sortino_ratio(returns, periods_per_year, risk_free)
+    return None if value is None else value / math.sqrt(2.0)
+
+
+@dataclass(frozen=True, slots=True)
+class Drawdown:
+    """One drawdown episode of an equity curve (indices into the curve).
+
+    ``start`` is the peak, ``valley`` the lowest point, ``end`` the first index at or above the
+    peak again (``None`` while unrecovered).  ``depth`` is the fractional loss (``<= 0``),
+    ``bars_down = valley - start`` and ``bars_recovery = end - valley`` (``None`` if unrecovered).
+    """
+
+    start: int
+    valley: int
+    end: int | None
+    depth: float
+    bars_down: int
+    bars_recovery: int | None
+
+    @property
+    def length(self) -> int | None:
+        """Peak-to-recovery bars, or ``None`` while the drawdown is still open."""
+        return None if self.end is None else self.end - self.start
+
+
+def drawdown_records(equity: Sequence[float]) -> list[Drawdown]:
+    """Every drawdown episode of ``equity`` in time order (vectorbt-style drawdown records)."""
+    records: list[Drawdown] = []
+    peak = 0
+    valley = 0
+    for i in range(1, len(equity)):
+        if equity[i] >= equity[peak]:
+            if valley != peak:
+                depth = equity[valley] / equity[peak] - 1.0
+                records.append(Drawdown(peak, valley, i, depth, valley - peak, i - valley))
+            peak = valley = i
+        elif equity[i] < equity[valley] or valley == peak:
+            valley = i
+    if valley != peak:
+        depth = equity[valley] / equity[peak] - 1.0
+        records.append(Drawdown(peak, valley, None, depth, valley - peak, None))
+    return records
+
+
+def average_drawdown(equity: Sequence[float]) -> float | None:
+    """Mean depth (``<= 0``) of the drawdown episodes; ``0.0`` if there are none."""
+    if not equity:
+        return None
+    records = drawdown_records(equity)
+    return _mean([d.depth for d in records]) if records else 0.0
+
+
+def sqn(trade_returns: Sequence[float], max_trades: int | None = None) -> float | None:
+    """Van Tharp's system quality number ``sqrt(N) * mean / std`` of per-trade results.
+
+    ``max_trades`` caps ``N`` in the square root (Tharp suggests 100) so long histories do not
+    inflate the score.
+    """
+    n = len(trade_returns)
+    std = _std(trade_returns)
+    if std is None:
+        return None
+    if max_trades is not None:
+        n = min(n, max_trades)
+    return math.sqrt(n) * _mean(trade_returns) / std
+
+
+def edge_ratio(
+    mae: Sequence[float], mfe: Sequence[float], norm: Sequence[float] | None = None
+) -> float | None:
+    """E-ratio: average maximum favourable excursion over average maximum adverse excursion.
+
+    Excursions are non-negative.  ``norm`` (for example the entry ATR of each trade) divides each
+    trade's excursions first so volatile and quiet trades weigh the same.  Above 1 means price
+    tends to move more in your favour than against you after entry.
+    """
+    if len(mae) != len(mfe) or (norm is not None and len(norm) != len(mae)):
+        raise ValueError("mae, mfe and norm must have equal length")
+    if not mae:
+        return None
+    scale = norm if norm is not None else [1.0] * len(mae)
+    if any(s <= 0.0 for s in scale):
+        raise ValueError("norm must be positive")
+    adverse = _mean([a / s for a, s in zip(mae, scale, strict=True)])
+    favourable = _mean([f / s for f, s in zip(mfe, scale, strict=True)])
+    return None if adverse <= 0.0 else favourable / adverse
+
+
+def omega_ratio(returns: Sequence[float], threshold: float = 0.0) -> float | None:
+    """Keating-Shadwick omega: ``sum(max(r - t, 0)) / sum(max(t - r, 0))`` (per-period ``t``)."""
+    gains = math.fsum(max(r - threshold, 0.0) for r in returns)
+    losses = math.fsum(max(threshold - r, 0.0) for r in returns)
+    return None if losses <= 0.0 else gains / losses
+
+
+def stability_of_timeseries(returns: Sequence[float]) -> float | None:
+    """R-squared of cumulative log wealth against time (1 = perfectly steady compounding)."""
+    if len(returns) < 3 or any(r <= -1.0 for r in returns):
+        return None
+    cumulative = list(itertools.accumulate(math.log1p(r) for r in returns))
+    corr = _pearson(list(range(len(cumulative))), cumulative)
+    return None if corr is None else corr * corr
+
+
+# --------------------------------------------------------------------------- benchmark-relative
+
+
+def _geometric_mean_return(returns: Sequence[float]) -> float:
+    return math.exp(math.fsum(math.log1p(r) for r in returns) / len(returns)) - 1.0
+
+
+def _capture(returns: Sequence[float], benchmark: Sequence[float], up: bool) -> float | None:
+    _check_paired(returns, benchmark)
+    pairs = [
+        (r, b) for r, b in zip(returns, benchmark, strict=True) if (b > 0.0 if up else b < 0.0)
+    ]
+    if not pairs:
+        return None
+    bench = _geometric_mean_return([b for _, b in pairs])
+    return None if abs(bench) <= _FLAT else _geometric_mean_return([r for r, _ in pairs]) / bench
+
+
+def up_capture(returns: Sequence[float], benchmark_returns: Sequence[float]) -> float | None:
+    """Geometric mean return in benchmark-up periods over the benchmark's own (empyrical)."""
+    return _capture(returns, benchmark_returns, True)
+
+
+def down_capture(returns: Sequence[float], benchmark_returns: Sequence[float]) -> float | None:
+    """Geometric mean return in benchmark-down periods over the benchmark's own (empyrical)."""
+    return _capture(returns, benchmark_returns, False)
+
+
+def up_down_capture(returns: Sequence[float], benchmark_returns: Sequence[float]) -> float | None:
+    """``up_capture / down_capture``; above 1 the strategy captures more upside than downside."""
+    up, down = up_capture(returns, benchmark_returns), down_capture(returns, benchmark_returns)
+    return None if up is None or down is None or abs(down) <= _FLAT else up / down
+
+
+def rolling_beta(
+    returns: Sequence[float], benchmark_returns: Sequence[float], window: int
+) -> list[float | None]:
+    """OLS beta over each trailing ``window``; leading entries (and flat windows) are ``None``."""
+    _check_paired(returns, benchmark_returns)
+    if window < 2:
+        raise ValueError("window must be at least 2")
+    out: list[float | None] = [None] * len(returns)
+    for end in range(window, len(returns) + 1):
+        fit = beta_alpha(returns[end - window : end], benchmark_returns[end - window : end])
+        out[end - 1] = None if fit is None else fit[0]
+    return out
+
+
+def rolling_alpha(
+    returns: Sequence[float],
+    benchmark_returns: Sequence[float],
+    window: int,
+    periods_per_year: int = 252,
+) -> list[float | None]:
+    """Annualized OLS alpha over each trailing ``window`` (see :func:`beta_alpha`)."""
+    _check_paired(returns, benchmark_returns)
+    if window < 2:
+        raise ValueError("window must be at least 2")
+    out: list[float | None] = [None] * len(returns)
+    for end in range(window, len(returns) + 1):
+        fit = beta_alpha(
+            returns[end - window : end], benchmark_returns[end - window : end], periods_per_year
+        )
+        out[end - 1] = None if fit is None else fit[1]
+    return out
+
+
+# --------------------------------------------------------------------------- cash flows, calendar
+
+
+def twr_returns(values: Sequence[float], cash_flows: Sequence[float] | None = None) -> list[float]:
+    """Sub-period returns of a portfolio with external cash flows.
+
+    ``values[i]`` is the portfolio value at the end of period ``i`` *including* the net external
+    flow ``cash_flows[i]`` (deposit positive, withdrawal negative) made at that same instant.
+    The return of period ``i >= 1`` is ``(values[i] - cash_flows[i]) / values[i-1] - 1``, so a
+    deposit never counts as performance.  ``cash_flows[0]`` is the funding of the initial value.
+    """
+    flows = [0.0] * len(values) if cash_flows is None else list(cash_flows)
+    if len(flows) != len(values):
+        raise ValueError("values and cash_flows must have equal length")
+    out: list[float] = []
+    for i in range(1, len(values)):
+        if values[i - 1] <= 0.0:
+            raise ValueError("portfolio values must be positive")
+        out.append((values[i] - flows[i]) / values[i - 1] - 1.0)
+    return out
+
+
+def time_weighted_return(
+    values: Sequence[float], cash_flows: Sequence[float] | None = None
+) -> float | None:
+    """Chain-linked :func:`twr_returns`; ``None`` for fewer than 2 values."""
+    if len(values) < 2:
+        return None
+    growth = 1.0
+    for r in twr_returns(values, cash_flows):
+        growth *= 1.0 + r
+    return growth - 1.0
+
+
+def sessions_per_year(calendar: Any, years: Iterable[int]) -> float:
+    """Average number of trading days per calendar year of ``calendar`` over ``years``.
+
+    ``calendar`` is a :class:`vietquant.markets.base.TradingCalendar` (anything with
+    ``trading_days(start, end)``).  Use it instead of a hard-coded 252, for example the
+    Vietnamese calendar's own session count.
+    """
+    ys = list(years)
+    if not ys:
+        raise ValueError("years must not be empty")
+    total = sum(len(calendar.trading_days(date(y, 1, 1), date(y, 12, 31))) for y in ys)
+    return total / len(ys)
+
+
+def annualization_factor(calendar: Any, years: Iterable[int], bars_per_session: int = 1) -> int:
+    """``periods_per_year`` for a calendar: rounded sessions per year times bars per session."""
+    if bars_per_session < 1:
+        raise ValueError("bars_per_session must be positive")
+    return max(1, round(sessions_per_year(calendar, years) * bars_per_session))
+
+
+# --------------------------------------------------------------------------- Monte Carlo
+
+
+def _distribution(values: Sequence[float]) -> dict[str, float] | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    mean = _mean(ordered)
+    std = math.sqrt(math.fsum((v - mean) ** 2 for v in ordered) / (len(ordered) - 1))
+    return {
+        "mean": mean,
+        "std": std if len(ordered) > 1 else 0.0,
+        "p05": _quantile(ordered, 0.05),
+        "p25": _quantile(ordered, 0.25),
+        "p50": _quantile(ordered, 0.50),
+        "p75": _quantile(ordered, 0.75),
+        "p95": _quantile(ordered, 0.95),
+    }
+
+
+def montecarlo(
+    returns: Sequence[float],
+    sims: int = 1000,
+    bust: float | None = -0.2,
+    goal: float | None = 0.5,
+    method: str = "iid",
+    seed: int = 0,
+    *,
+    block: int | None = None,
+    horizon: int | None = None,
+    compound: bool = True,
+    periods_per_year: int = 252,
+) -> dict[str, object]:
+    """Resample ``returns`` into ``sims`` paths of ``horizon`` periods and report path risk.
+
+    ``method="iid"`` draws periods independently with replacement; ``"block"`` concatenates
+    circular blocks of ``block`` consecutive periods (default ``round(sqrt(n))``) to keep serial
+    dependence.  ``horizon`` defaults to ``len(returns)``.  A path is *bust* if its cumulative
+    return reaches ``bust`` (a negative fraction, e.g. ``-0.2``) at any period and reaches the
+    *goal* likewise; ``None`` disables a barrier.  ``compound=False`` accumulates returns
+    additively (a plain random walk), which is what the gambler's-ruin closed form needs.
+
+    Returns ``bust_probability``, ``goal_probability``, ``bust_first_probability`` (bust hit
+    before the goal), ``goal_first_probability`` and, as ``{mean, std, p05, ..., p95}``
+    dictionaries, ``final_return``, ``cagr``, ``sharpe`` and ``max_drawdown`` over the paths.
+    Seeded: the same arguments always give the same result.
+    """
+    if sims < 1:
+        raise ValueError("sims must be positive")
+    if method not in ("iid", "block"):
+        raise ValueError("method must be 'iid' or 'block'")
+    if not returns:
+        raise ValueError("returns must not be empty")
+    if bust is not None and not bust < 0.0:
+        raise ValueError("bust must be negative")
+    if goal is not None and not goal > 0.0:
+        raise ValueError("goal must be positive")
+    n = len(returns)
+    steps = n if horizon is None else horizon
+    if steps < 1:
+        raise ValueError("horizon must be positive")
+    length = max(1, round(math.sqrt(n))) if block is None else block
+    if method == "block" and not 1 <= length <= n:
+        raise ValueError("block must be between 1 and len(returns)")
+    rng = random.Random(seed)
+    data = list(returns)
+    busts = goals = bust_first = goal_first = 0
+    finals: list[float] = []
+    cagrs: list[float] = []
+    sharpes: list[float] = []
+    depths: list[float] = []
+    for _ in range(sims):
+        if method == "iid":
+            sample = rng.choices(data, k=steps)
+        else:
+            sample = []
+            while len(sample) < steps:
+                start = rng.randrange(n)
+                sample.extend(data[(start + k) % n] for k in range(length))
+            del sample[steps:]
+        level = 1.0
+        peak = 1.0
+        depth = 0.0
+        hit_bust = hit_goal = None
+        for t, r in enumerate(sample):
+            level = level * (1.0 + r) if compound else level + r
+            peak = max(peak, level)
+            if peak > 0.0:
+                depth = min(depth, level / peak - 1.0)
+            if hit_bust is None and bust is not None and level - 1.0 <= bust:
+                hit_bust = t
+            if hit_goal is None and goal is not None and level - 1.0 >= goal:
+                hit_goal = t
+        busts += hit_bust is not None
+        goals += hit_goal is not None
+        bust_first += hit_bust is not None and (hit_goal is None or hit_bust <= hit_goal)
+        goal_first += hit_goal is not None and (hit_bust is None or hit_goal < hit_bust)
+        finals.append(level - 1.0)
+        depths.append(depth)
+        cagrs.append(level ** (periods_per_year / steps) - 1.0 if level > 0.0 else -1.0)
+        sharpe = sharpe_ratio(sample, periods_per_year)
+        if sharpe is not None:
+            sharpes.append(sharpe)
+    return {
+        "sims": sims,
+        "horizon": steps,
+        "method": method,
+        "bust_probability": None if bust is None else busts / sims,
+        "goal_probability": None if goal is None else goals / sims,
+        "bust_first_probability": None if bust is None else bust_first / sims,
+        "goal_first_probability": None if goal is None else goal_first / sims,
+        "final_return": _distribution(finals),
+        "cagr": _distribution(cagrs),
+        "sharpe": _distribution(sharpes),
+        "max_drawdown": _distribution(depths),
+    }

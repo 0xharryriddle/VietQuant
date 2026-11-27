@@ -55,6 +55,53 @@ class SmaCross(Strategy):
             self.position.close()
 
 
+def _bracket_strategy(trap: c.TrapDir):
+    class Bracket(Strategy):
+        stops: list[float] = []
+
+        def init(self) -> None:
+            self.stops = []
+
+        def next(self) -> None:
+            if self.position:
+                return
+            close = float(self.data.Close[-1])
+            qty = c.bracket_qty(trap, float(self.equity), close)
+            if qty <= 0:
+                return
+            stop, target = c.bracket_levels(trap, close)
+            self.stops.append(stop)
+            self.buy(size=qty, sl=stop, tp=target)  # the documented sl= / tp= arguments
+
+    return Bracket
+
+
+class Levered(Strategy):
+    weight = 1.9
+
+    def init(self) -> None:
+        self.done = False
+
+    def next(self) -> None:
+        if not self.done:
+            self.done = True
+            self.buy(size=int(float(self.equity) * self.weight / float(self.data.Close[-1])))
+
+
+def _leaky_strategy(rising):
+    class Hold(Strategy):
+        def init(self) -> None:
+            self.on = self.I(lambda: rising.astype(float), name="rising")
+
+        def next(self) -> None:
+            if self.position and not self.on[-1]:
+                self.position.close()
+            elif not self.position and self.on[-1]:
+                self.buy(size=0.95)
+
+    return Hold
+
+
 def run(trap_id: str, trap: c.TrapDir) -> dict:
     warnings.filterwarnings("ignore")
 
@@ -73,6 +120,56 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     def na(reason, verdict="n/a"):
         return c.not_applicable(FRAMEWORK, trap_id, trap, reason, dist=DIST, verdict=verdict)
 
+    if trap_id in ("stop_gap", "intrabar_conflict"):
+        cls = _bracket_strategy(trap)
+        stats = Backtest(_frame(trap, "SIM"), cls, cash=trap.initial_cash, commission=0.0).run()
+        trades = stats["_trades"]
+        stops = stats._strategy.stops
+        below = int(
+            sum(px < stop - 1e-9 for px, stop in zip(trades["ExitPrice"], stops, strict=False))
+        )
+        eq = stats["_equity_curve"]["Equity"].to_numpy()
+        note = {
+            "stop_gap": "buy(sl=...).",
+            "intrabar_conflict": "buy(sl=..., tp=...).",
+        }[trap_id]
+        return done(
+            {**c.performance(eq), "trades": int(stats["# Trades"]), "exits_below_the_stop": below},
+            [f"{note} {below} of {len(trades)} exits filled below the stop."],
+        )
+    if trap_id == "margin_call":
+        cls = type("L", (Levered,), {"weight": float(trap.task["weight"])})
+        stats = Backtest(
+            _frame(trap, "SIM"), cls, cash=trap.initial_cash, commission=0.0, margin=0.5
+        ).run()  # margin=0.5 is the documented 2x leveraged account
+        eq = stats["_equity_curve"]["Equity"].to_numpy()
+        size = int(stats._strategy.position.size)
+        return done(
+            {**c.performance(eq), "position_size_at_end": size},
+            [
+                "Backtest(margin=0.5) (the documented 2x leveraged account): the 1.9x buy is "
+                f"accepted and {size} shares are still held at the end; the run reports no margin "
+                "call or forced sale."
+            ],
+        )
+    if trap_id == "t2_stop":
+        return na(SINGLE)
+    if trap_id == "lookahead_indicator":
+        close = trap.wide("close")["SIM"]
+        window, sharpes = int(trap.task["window"]), []
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for centred in (True, False):
+                bt_ = Backtest(
+                    _frame(trap, "SIM"), _leaky_strategy(c.sma_rising(close, window, centred)),
+                    cash=trap.initial_cash, commission=0.0,
+                )  # fmt: skip
+                eq = bt_.run()["_equity_curve"]["Equity"].to_numpy()
+                sharpes.append(c.performance(eq)["sharpe"])
+        return c.lookahead_record(
+            FRAMEWORK, trap, sharpes[0], sharpes[1], [str(w.message) for w in caught],
+            [], dist=DIST,
+        )  # fmt: skip
     if trap_id == "same_bar":
         stats = Backtest(_frame(trap, "SIM"), SameBar, cash=trap.initial_cash, commission=0.0).run()
         eq = stats["_equity_curve"]["Equity"].to_numpy()

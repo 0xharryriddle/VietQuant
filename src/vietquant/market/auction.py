@@ -34,13 +34,23 @@ European venues.  Sources:
 * Euronext / Xetra opening and closing calls use the same sequence (maximum volume, minimum
   surplus, market pressure, reference price) - described here from the published rule
   books' general scheme; not checked line by line against them.
-* HOSE ATO/ATC orders are priced after entry; this module instead treats them as market
+* HOSE ATO/ATC orders are priced after entry; by default this module treats them as market
   orders at the auction (no limit), and ranks them ahead of every limit order on their side,
-  time priority among themselves.  A real HOSE ATO does not outrank an earlier limit buy at
-  the ceiling or limit sell at the floor; that exception is not modelled.
+  time priority among themselves (``priority="legacy"``, the pre-KRX rule).  Since the KRX
+  go-live (2025-05-05) an ATO/ATC order *no longer outranks* a limit buy at the ceiling or a
+  limit sell at the floor entered before it (VNDirect, "Nhung thay doi quan trong cua he
+  thong KRX", item 1: https://support.vndirect.com.vn/hc/vi/articles/46212519665689).
+  ``priority="krx"`` models that: a market buy ranks as a limit buy at ``ceiling`` and a
+  market sell as a limit sell at ``floor``, so order among equal-priced orders is by arrival
+  time.  The price, volume and imbalance are identical in both modes (the market order is
+  counted at every candidate price either way); only *who* is filled when one side is
+  short changes.  ``"krx"`` needs ``ceiling`` for market buys and ``floor`` for market sells.
+  The parts of the KRX change list that need order state (orders lapse instead of being
+  auto-cancelled) are outside this pure function; :func:`amend_keeps_priority` encodes the
+  amend rule.
 
-Allocation: priority is market orders first (arrival order), then limit orders by price (higher
-bid / lower ask first), then arrival order.  There is **no pro-rata**: the last order that
+Allocation (legacy): priority is market orders first (arrival order), then limit orders by price
+(higher bid / lower ask first), then arrival order.  There is **no pro-rata**: the last order that
 partly fits is partly filled and later ones get nothing.  Every fill executes at the single
 auction price.  The input sequences are in arrival (time-priority) order.
 
@@ -245,6 +255,47 @@ def _priority(orders: list[AuctionOrder], price: Number, buy: bool) -> list[Auct
     return market + limits
 
 
+def _priority_krx(
+    orders: list[AuctionOrder], price: Number, buy: bool, bound: Number | None
+) -> list[AuctionOrder]:
+    """KRX ranking: a market order is a limit at the band edge (ceiling buy / floor sell)."""
+    if bound is None and any(o.price is None for o in orders):
+        raise ValueError("priority='krx' needs ceiling for market buys and floor for market sells")
+
+    def effective(o: AuctionOrder) -> Number:
+        return bound if o.price is None else o.price  # type: ignore[return-value]
+
+    executable = [
+        o for o in orders if o.price is None or (o.price >= price if buy else o.price <= price)
+    ]
+    # sorted() is stable: equal effective prices keep arrival order.
+    return sorted(executable, key=(lambda o: -effective(o)) if buy else effective)
+
+
+PRIORITIES = ("legacy", "krx")
+
+
+def amend_keeps_priority(
+    old_price: Number, old_quantity: Number, new_price: Number, new_quantity: Number
+) -> bool:
+    """Whether an amended resting limit order keeps its time priority under KRX.
+
+    Rule (HOSE rulebook Feb 2026 section 9.1; VNDirect KRX list item 3): only a *quantity
+    decrease* keeps priority; a quantity increase or a price change re-queues the order at the
+    amendment time.  An amendment must change the price *or* the quantity, not both: that
+    raises ``ValueError``, as does an unchanged order or a non-positive quantity.
+    """
+    if not new_quantity > 0:
+        raise ValueError("quantity must be positive")
+    price_changed = new_price != old_price
+    qty_changed = new_quantity != old_quantity
+    if price_changed and qty_changed:
+        raise ValueError("KRX amends price or quantity, not both")
+    if not (price_changed or qty_changed):
+        raise ValueError("amend changes nothing")
+    return qty_changed and new_quantity < old_quantity
+
+
 def uncross(
     bids: list[AuctionOrder] | tuple[AuctionOrder, ...],
     asks: list[AuctionOrder] | tuple[AuctionOrder, ...],
@@ -254,20 +305,28 @@ def uncross(
     floor: Number | None = None,
     ceiling: Number | None = None,
     market_only_shift: bool = False,
+    priority: str = "legacy",
 ) -> AuctionResult:
     """Clear a call auction: choose the price and allocate executions.
 
     ``bids``/``asks`` are in arrival order.  See the module docstring for the price rule,
-    priority and the ``tick``/band/``market_only_shift`` options.
+    priority (``priority="legacy"`` or ``"krx"``) and the ``tick``/band/``market_only_shift``
+    options.
     """
+    if priority not in PRIORITIES:
+        raise ValueError(f"priority must be one of {PRIORITIES}")
     bid_list, ask_list = list(bids), list(asks)
     price, volume, imbalance = _clear(
         bid_list, ask_list, reference, tick, floor, ceiling, market_only_shift
     )
     if price is None:
         return AuctionResult(None, 0, (), 0, reference)
-    buy_queue = _priority(bid_list, price, True)
-    sell_queue = _priority(ask_list, price, False)
+    if priority == "krx":
+        buy_queue = _priority_krx(bid_list, price, True, ceiling)
+        sell_queue = _priority_krx(ask_list, price, False, floor)
+    else:
+        buy_queue = _priority(bid_list, price, True)
+        sell_queue = _priority(ask_list, price, False)
     fills: list[AuctionFill] = []
     i = j = 0
     left_buy, left_sell = buy_queue[0].quantity, sell_queue[0].quantity

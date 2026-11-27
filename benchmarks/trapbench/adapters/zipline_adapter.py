@@ -95,7 +95,7 @@ def _setup(trap: c.TrapDir, trap_id: str, symbols: list[str]) -> tuple[str, str]
     return name, cal_name
 
 
-def _run(trap: c.TrapDir, trap_id: str, symbols: list[str], handle) -> dict:
+def _run(trap: c.TrapDir, trap_id: str, symbols: list[str], handle, post=None) -> dict:
     from zipline import run_algorithm
     from zipline.api import symbol as zsymbol
     from zipline.utils.calendar_utils import get_calendar
@@ -109,6 +109,7 @@ def _run(trap: c.TrapDir, trap_id: str, symbols: list[str], handle) -> dict:
         ctx.entry = {}
         ctx.month = None
         ctx.trades = 0
+        ctx.live = set()
 
     def handle_data(ctx, data):
         handle(ctx, data)
@@ -124,7 +125,10 @@ def _run(trap: c.TrapDir, trap_id: str, symbols: list[str], handle) -> dict:
         data_frequency="daily",
         trading_calendar=get_calendar(cal_name),
     )
-    return {**c.performance(perf.portfolio_value.to_numpy()), "sessions": int(len(perf))}
+    out = {**c.performance(perf.portfolio_value.to_numpy()), "sessions": int(len(perf))}
+    if post is not None:
+        out.update(post(perf))
+    return out
 
 
 def _same_bar(trap: c.TrapDir):
@@ -174,6 +178,98 @@ def _events(trap: c.TrapDir, kind: str, exit_age: int):
     return handle
 
 
+def _brackets(trap: c.TrapDir):
+    """Flat -> market buy; once filled, a ``StopOrder`` (and a ``LimitOrder`` target) sell.
+
+    zipline has no bracket or OCO order: the idiom is to place the exits after the entry fills
+    and to cancel the survivor once the other has filled.
+    """
+    from zipline.api import cancel_order, get_open_orders, order
+    from zipline.finance.execution import LimitOrder, StopOrder
+
+    levels: dict = {}
+    log: list = []  # (asset, stop level) of every protected position, in order
+
+    def handle(ctx, data):
+        for asset in ctx.assets:
+            pos = ctx.portfolio.positions.get(asset)
+            amount = pos.amount if pos is not None else 0
+            open_orders = get_open_orders(asset)
+            if amount > 0:
+                if asset in levels and not open_orders:
+                    stop, target = levels[asset]
+                    order(asset, -amount, style=StopOrder(stop))
+                    if target is not None:
+                        order(asset, -amount, style=LimitOrder(target))
+                    log.append((asset, stop))
+                    ctx.live.add(asset)
+                continue
+            if asset in ctx.live:  # an exit filled: cancel the other one
+                for o in open_orders:
+                    cancel_order(o)
+                ctx.live.discard(asset)
+                levels.pop(asset, None)
+            if open_orders or asset in levels:
+                continue
+            close = float(data.current(asset, "close"))
+            qty = c.bracket_qty(trap, float(ctx.portfolio.portfolio_value), close)
+            if qty > 0:
+                levels[asset] = c.bracket_levels(trap, close)
+                order(asset, qty)
+
+    def post(perf):
+        sells: dict = {}
+        for txns in perf.transactions:
+            for t in txns:
+                if t["amount"] < 0:
+                    sells.setdefault(t["sid"], []).append(float(t["price"]))
+        below = 0
+        used: dict = {}
+        for asset, stop in log:
+            i = used.get(asset.sid, 0)
+            used[asset.sid] = i + 1
+            prices = sells.get(asset.sid, [])
+            below += i < len(prices) and prices[i] < stop - 1e-9
+        return {"exits_below_the_stop": int(below), "protected_positions": len(log)}
+
+    return handle, post
+
+
+def _levered(trap: c.TrapDir):
+    from zipline.api import order
+
+    def handle(ctx, data):
+        if ctx.bar == 0:
+            asset = ctx.assets[0]
+            close = float(data.current(asset, "close"))
+            order(asset, int(ctx.portfolio.portfolio_value * float(trap.task["weight"]) / close))
+
+    def post(perf):
+        sells = sum(1 for txns in perf.transactions for t in txns if t["amount"] < 0)
+        return {"forced_sells": sells, "min_ending_cash": float(perf.ending_cash.min())}
+
+    return handle, post
+
+
+def _hold(trap: c.TrapDir, rising):
+    from zipline.api import order
+
+    weight = float(trap.task["weight"])
+
+    def handle(ctx, data):
+        asset = ctx.assets[0]
+        on = bool(rising[ctx.bar])
+        pos = ctx.portfolio.positions.get(asset)
+        if pos is not None and pos.amount > 0 and not on:
+            order(asset, -pos.amount)
+        elif (pos is None or pos.amount == 0) and on:
+            qty = int(ctx.portfolio.portfolio_value * weight / data.current(asset, "close"))
+            if qty > 0:
+                order(asset, qty)
+
+    return handle
+
+
 def _monthly(trap: c.TrapDir):
     from zipline.api import order_target_percent
 
@@ -201,6 +297,50 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
         return c.not_applicable(FRAMEWORK, trap_id, trap, reason, dist=DIST, verdict=verdict)
 
     task, all_symbols = trap.task, sorted(trap.bars.symbol.unique())
+    if trap_id in ("stop_gap", "intrabar_conflict", "t2_stop"):
+        handle, post = _brackets(trap)
+        m = _run(trap, trap_id, all_symbols, handle, post)
+        note = {
+            "stop_gap": "order(style=StopOrder(stop)) placed after the entry fills.",
+            "intrabar_conflict": "StopOrder and LimitOrder placed after the entry fills; the "
+            "survivor is cancelled by hand (no OCO).",
+            "t2_stop": NO_RULES + " The StopOrder fires as soon as price crosses it.",
+        }[trap_id]
+        return done(
+            m,
+            [note + " Daily mode: triggers and fills use the bar's close, so a gap or an "
+             f"intraday touch is invisible; {m['exits_below_the_stop']} of "
+             f"{m['protected_positions']} exits filled below the stop."],
+        )  # fmt: skip
+    if trap_id == "margin_call":
+        handle, post = _levered(trap)
+        m = _run(trap, trap_id, ["SIM"], handle, post)
+        return done(
+            m,
+            [
+                "order(asset, qty) for 1.9x equity is accepted (ending cash reached "
+                f"{m['min_ending_cash']:.0f}); {m['forced_sells']} sells in the run: no margin "
+                "model, the loan is never called. Fills at the next bar's close."
+            ],
+        )
+    if trap_id == "lookahead_indicator":
+        import warnings
+
+        close = trap.wide("close")["SIM"]
+        window, sharpes = int(task["window"]), []
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for centred in (True, False):
+                rising = c.sma_rising(close, window, centred)
+                m = _run(trap, trap_id, ["SIM"], _hold(trap, rising))
+                sharpes.append(m["sharpe"])
+        return c.lookahead_record(
+            FRAMEWORK, trap, sharpes[0], sharpes[1], [str(w.message) for w in caught],
+            ["The leaky Sharpe is not inflated here (orders fill at the next bar's close, one bar "
+             "after the order; [INFERENCE] that moves the trade past the bar the centred "
+             "average peeks at), but the strategy is accepted without a flag."],
+            dist=DIST,
+        )  # fmt: skip
     if trap_id == "same_bar":
         return done(
             _run(trap, trap_id, ["SIM"], _same_bar(trap)),

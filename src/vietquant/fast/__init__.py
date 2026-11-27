@@ -1,9 +1,11 @@
 """Vectorised research engine (numpy, ``[fast]`` extra).
 
-``backtest`` runs target weights with the event engine's timing; ``sweep`` evaluates whole
-parameter grids in one batch; ``signals`` holds the built-in strategies as weight matrices.
-Names resolve lazily, so ``import vietquant.fast`` itself needs no numpy; using any of them
-without it raises an error naming the extra.
+``backtest`` runs target weights with the event engine's timing; ``from_signals`` and
+``from_orders`` run entry/exit signals and orders (long/short, stops, cash flows, tradability
+masks) and return trade records; ``sweep`` evaluates whole parameter grids in one batch;
+``indicator`` lifts a function to parameter grids; ``signals`` holds the built-in strategies as
+weight matrices.  Names resolve lazily, so ``import vietquant.fast`` itself needs no numpy;
+using any of them without it raises an error naming the extra.
 """
 
 from __future__ import annotations
@@ -25,8 +27,21 @@ _EXPORTS = {
     "xs_momentum": "signals",
     "zscore_reversion": "signals",
     "inverse_volatility": "signals",
+    "StopSpec": "stops",
+    "from_signals": "portfolio",
+    "from_orders": "portfolio",
+    "PortfolioResult": "portfolio",
+    "TradeRecords": "portfolio",
+    "limit_lock_mask": "portfolio",
+    "indicator": "factory",
+    "Indicator": "factory",
+    "IndicatorFactory": "factory",
+    "IndicatorResult": "factory",
+    "INDICATORS": "factory",
+    "crossed_above": "factory",
+    "crossed_below": "factory",
 }
-_SUBMODULES = frozenset({"engine", "panel", "signals", "grid"})
+_SUBMODULES = frozenset({"engine", "panel", "signals", "grid", "stops", "portfolio", "factory"})
 
 __all__ = sorted(_EXPORTS)
 

@@ -12,20 +12,48 @@ changes rather than on every bar.
 
 from __future__ import annotations
 
+import functools
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from decimal import Context as DecimalContext
 from decimal import Decimal, Inexact, getcontext
-from typing import TYPE_CHECKING, ClassVar, Protocol
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol
 
-from vietquant.backtest.portfolio import Portfolio
-from vietquant.core.domain import Fill, Instrument, Order, OrderType, Side, TimeInForce
-from vietquant.data.bars import MarketData
+from vietquant.backtest.orders import OrderSpec
+from vietquant.backtest.portfolio import Portfolio, Position
+from vietquant.backtest.timeframes import (
+    DataView,
+    Informative,
+    TimeState,
+    canonical_timeframe,
+    check_warmup,
+    make_schedule,
+    make_time_bars,
+)
+from vietquant.core.domain import (
+    Bar,
+    Contingency,
+    ContingencyKind,
+    Fill,
+    Instrument,
+    Order,
+    OrderType,
+    Side,
+    TimeInForce,
+    Trail,
+    TrailKind,
+    from_ns,
+    to_ns,
+)
+from vietquant.core.schedule import DateRule, TimeRule
+from vietquant.data.bars import FIELDS, MarketData
 
 if TYPE_CHECKING:
     from datetime import date
 
+    from vietquant.data.consolidate import Consolidator
     from vietquant.data.universe import Universe
 
 
@@ -41,9 +69,21 @@ class OrderSink(Protocol):
         tif: TimeInForce,
         tag: str,
         order_type: OrderType = OrderType.MARKET,
+        spec: OrderSpec | None = None,
     ) -> int: ...
 
     def cancel(self, order_id: int) -> bool: ...
+
+    def link(self, kind: ContingencyKind, order_ids: tuple[int, ...]) -> str: ...
+
+    def modify(
+        self,
+        order_id: int,
+        *,
+        limit_price: Decimal | None = None,
+        quantity: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+    ) -> bool: ...
 
     def open_orders(self, symbol: str | None) -> tuple[Order, ...]: ...
 
@@ -59,7 +99,17 @@ _ORDER_TYPE_NAMES = {
     "at_close": OrderType.AT_CLOSE,
     "atc": OrderType.AT_CLOSE,
     "moc": OrderType.AT_CLOSE,
+    "stop": OrderType.STOP,
+    "stop_limit": OrderType.STOP_LIMIT,
+    "mit": OrderType.MIT,
+    "lit": OrderType.LIT,
+    "trailing_stop": OrderType.TRAILING_STOP,
+    "trailing_stop_limit": OrderType.TRAILING_STOP_LIMIT,
+    "mtl": OrderType.MTL,
 }
+# Venue types that are a market (or limit) order with fill-or-kill / immediate-or-cancel
+# semantics; a ruled symbol must list them in ``MarketRules.order_types``.
+_VENUE_TYPES = {"mok": ("MOK", TimeInForce.FOK), "mak": ("MAK", TimeInForce.IOC)}
 
 
 def _order_type(value: OrderType | str) -> OrderType:
@@ -69,14 +119,96 @@ def _order_type(value: OrderType | str) -> OrderType:
         return _ORDER_TYPE_NAMES[str(value).lower()]
     except KeyError:
         raise ValueError(
-            f"unknown order type {value!r}; use one of {sorted(_ORDER_TYPE_NAMES)}"
+            f"unknown order type {value!r}; use one of "
+            f"{sorted(_ORDER_TYPE_NAMES) + sorted(_VENUE_TYPES)}"
         ) from None
+
+
+def _tif(value: TimeInForce | str) -> TimeInForce:
+    if isinstance(value, TimeInForce):
+        return value
+    try:
+        return TimeInForce(str(value).lower())
+    except ValueError:
+        raise ValueError(f"unknown time in force {value!r}") from None
+
+
+def _decimal(value: object, name: str) -> Decimal:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a number")
+    try:
+        out = value if isinstance(value, Decimal) else Decimal(str(value))
+    except Exception:
+        raise ValueError(f"{name} must be a number, got {value!r}") from None
+    if not out.is_finite():
+        raise ValueError(f"{name} must be finite")
+    return out
+
+
+def _trail(
+    value: Trail | Decimal | int | float | str,
+    activation: Decimal | None = None,
+    limit_offset: Decimal | None = None,
+) -> Trail:
+    """A :class:`Trail` from ``Trail``, a price offset or text such as ``"2%"``, ``"50bps"``,
+    ``"3 ticks"``."""
+    if isinstance(value, Trail):
+        if activation is None and limit_offset is None:
+            return value
+        return Trail(
+            value.kind,
+            value.offset,
+            value.activation if activation is None else activation,
+            value.limit_offset if limit_offset is None else limit_offset,
+        )
+    kind, text = TrailKind.PRICE, str(value).strip().lower()
+    for suffix, k, scale in (
+        ("%", TrailKind.BPS, Decimal(100)),
+        ("bps", TrailKind.BPS, Decimal(1)),
+        ("ticks", TrailKind.TICKS, Decimal(1)),
+        ("tick", TrailKind.TICKS, Decimal(1)),
+        ("t", TrailKind.TICKS, Decimal(1)),
+    ):
+        if text.endswith(suffix):
+            kind, text, factor = k, text[: -len(suffix)].strip(), scale
+            break
+    else:
+        factor = Decimal(1)
+    offset = _decimal(text if isinstance(value, str) else value, "trail") * factor
+    return Trail(kind, offset, activation, limit_offset or Decimal(0))
+
+
+def _expire(value: int | datetime | None) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            raise ValueError("expire must be an aware datetime or integer nanoseconds")
+        return to_ns(value)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("expire must be an aware datetime or integer nanoseconds")
+    return value
+
+
+class Bracket(NamedTuple):
+    """Ids returned by :meth:`Context.bracket`; absent legs are ``None`` (``entry`` is 0 if the
+    quantity rounded to nothing and no order was placed)."""
+
+    entry: int
+    stop: int | None = None
+    target: int | None = None
+    trail: int | None = None
+    time_stop: int | None = None
+
+    @property
+    def ids(self) -> tuple[int, ...]:
+        return tuple(i for i in self if i)
 
 
 class Context:
     """Point-in-time view for one timestamp plus order entry."""
 
-    __slots__ = ("_data", "_sink", "instruments", "portfolio", "ts_ns")
+    __slots__ = ("_data", "_owner", "_sink", "instruments", "portfolio", "ts_ns")
 
     def __init__(
         self,
@@ -91,14 +223,116 @@ class Context:
         self.portfolio = portfolio
         self._data = data
         self._sink = sink
+        self._owner: object = None
 
     @property
     def symbols(self) -> tuple[str, ...]:
         return self._data.symbols
 
-    def history(self, symbol: str, n: int, field: str = "close") -> list[Decimal]:
-        """Up to ``n`` latest ``field`` values, the current bar included."""
-        return self._data.history(symbol, self.ts_ns, n, field)
+    @property
+    def data(self) -> DataView:
+        """Read-only market data up to now (nothing later is reachable through it)."""
+        return DataView(self._data, self.ts_ns)
+
+    @property
+    def sink(self) -> OrderSink:
+        """The order channel behind this context; wrappers build a guarded context with
+        :meth:`with_sink`."""
+        return self._sink
+
+    def with_sink(self, sink: OrderSink, owner: object = None) -> Context:
+        """A context at the same instant over the same data and portfolio but another order
+        channel (how protections and audits wrap a strategy).  ``owner`` is the wrapped strategy
+        the new context is handed to, so schedules and consolidators it registers run through
+        the same wrapper."""
+        out = Context(self.ts_ns, self._data, self.instruments, self.portfolio, sink)
+        out._owner = self._owner if owner is None else owner
+        return out
+
+    @property
+    def now(self) -> datetime:
+        """The current bar's close time as an aware UTC datetime."""
+        return from_ns(self.ts_ns)
+
+    def _time(self) -> TimeState | None:
+        return getattr(self._sink, "time_state", None)
+
+    @property
+    def warming_up(self) -> bool:
+        """Whether the strategy is inside its warm-up (see ``Strategy.set_warmup``); orders are
+        refused meanwhile."""
+        state = self._time()
+        return state is not None and state.warming(self._owner)
+
+    @property
+    def timeframes(self) -> tuple[str, ...]:
+        """Higher timeframes declared with ``Strategy.informative``."""
+        state = self._time()
+        return () if state is None else tuple(state.frames)
+
+    def _frame(self, timeframe: str, symbol: str):  # noqa: ANN202
+        state = self._time()
+        if state is None:
+            raise RuntimeError("this run has no time state: timeframes need the bar engine")
+        self._instrument(symbol)
+        return state.frame(timeframe).get(symbol)
+
+    def history(
+        self, symbol: str, n: int, field: str = "close", *, timeframe: str | None = None
+    ) -> list[Decimal]:
+        """Up to ``n`` latest ``field`` values, the current bar included.
+
+        With ``timeframe`` (declared via ``Strategy.informative``) the values come from the
+        latest *completed* bars of that timeframe: the bar still forming is excluded."""
+        if timeframe is None:
+            return self._data.history(symbol, self.ts_ns, n, field)
+        if n < 1:
+            raise ValueError("n must be positive")
+        if field not in FIELDS:
+            raise ValueError(f"unknown field {field!r}")
+        column = self._frame(timeframe, symbol).cols[field]
+        return column[max(0, len(column) - n) :]
+
+    def bar(
+        self, symbol: str, timeframe: str | None = None, *, partial: bool = False
+    ) -> Bar | None:
+        """The latest bar at or before now, or ``None``.
+
+        With ``timeframe`` it is the latest completed bar of that timeframe (stamped at its
+        close edge).  ``partial=True`` returns the bar still forming instead, built from the
+        base bars up to now and stamped at its nominal close."""
+        if timeframe is None:
+            if partial:
+                raise ValueError("partial bars need a timeframe")
+            return self._data.last_bar(symbol, self.ts_ns)
+        frame = self._frame(timeframe, symbol)
+        if partial:
+            return frame.tb.peek()
+        return frame.bars[-1] if frame.bars else None
+
+    def bars(self, symbol: str, n: int, timeframe: str | None = None) -> list[Bar]:
+        """Up to ``n`` latest bars (completed ones for a ``timeframe``), oldest first."""
+        if n < 1:
+            raise ValueError("n must be positive")
+        if timeframe is not None:
+            found = self._frame(timeframe, symbol).bars
+            return found[max(0, len(found) - n) :]
+        return self.data.bars(symbol, n)
+
+    def consolidate(
+        self,
+        symbol: str,
+        consolidator: Consolidator,
+        handler: Callable[[Context, Bar], object],
+    ) -> None:
+        """Feed ``symbol``'s bars to ``consolidator`` from the next step on; ``handler(ctx, bar)``
+        runs before ``on_bar`` at the step a consolidated bar completes.  The consolidator is
+        reset at the start of each run.  Register in ``on_start``."""
+        state = self._time()
+        if state is None:
+            raise RuntimeError("this run has no time state: consolidators need the bar engine")
+        self._instrument(symbol)
+        state.add_consolidator(state.owner_of(self._owner), symbol, consolidator, handler)
 
     def view(
         self, symbol: str, field: str = "close", n: int | None = None
@@ -117,6 +351,20 @@ class Context:
         column = self._data.history(symbol, self.ts_ns, 1 << 31 if n is None else n, field)
         return column, len(column)
 
+    def position(self, symbol: str) -> Position:
+        """The current position of ``symbol`` (quantity, average price, realised P&L)."""
+        self._instrument(symbol)
+        return self.portfolio.position(symbol)
+
+    def is_long(self, symbol: str) -> bool:
+        return self.position(symbol).quantity > 0
+
+    def is_short(self, symbol: str) -> bool:
+        return self.position(symbol).quantity < 0
+
+    def is_flat(self, symbol: str) -> bool:
+        return self.position(symbol).quantity == 0
+
     def price(self, symbol: str) -> Decimal | None:
         """Last close at or before now, or ``None`` if the symbol has no bar yet."""
         bar = self._data.last_bar(symbol, self.ts_ns)
@@ -128,33 +376,305 @@ class Context:
         quantity: Decimal,
         *,
         limit: Decimal | None = None,
-        tif: TimeInForce = TimeInForce.GTC,
+        tif: TimeInForce | str = TimeInForce.GTC,
         tag: str = "",
         type: OrderType | str | None = None,
+        trigger: Decimal | None = None,
+        trail: Trail | Decimal | int | str | None = None,
+        expire: int | datetime | None = None,
+        post_only: bool = False,
+        reduce_only: bool = False,
     ) -> int:
         """Submit a signed order (``quantity > 0`` buys).  Returns the order id, or 0 if the
         quantity rounds to zero lots and nothing was submitted.
 
-        ``type`` selects ``"market"``/``"limit"`` (inferred from ``limit`` when omitted) or an
-        auction order: ``"ATO"``/``"MOO"``/``"at_open"`` fills at the open of the first eligible
-        bar of a session and ``"ATC"``/``"MOC"``/``"at_close"`` at the close of the last one.
-        Auction orders carry no ``limit``."""
+        ``type`` selects ``"market"``/``"limit"`` (inferred from ``limit`` when omitted), an
+        auction order (``"ATO"``/``"MOO"``/``"at_open"`` fills at the open of the first eligible
+        bar of a session, ``"ATC"``/``"MOC"``/``"at_close"`` at the close of the last one; no
+        ``limit``), or a conditional / venue type: ``"stop"`` and ``"mit"`` need ``trigger``,
+        ``"stop_limit"`` and ``"lit"`` ``trigger`` and ``limit``, ``"trailing_stop"`` /
+        ``"trailing_stop_limit"`` a ``trail`` (a :class:`~vietquant.core.domain.Trail`, a price
+        offset, or text like ``"2%"``, ``"50bps"``, ``"3 ticks"``), ``"mtl"`` is market-to-limit
+        and ``"mok"`` / ``"mak"`` are market orders with fill-or-kill / immediate-or-cancel
+        semantics (a ruled symbol must list them).  Without ``type`` it is inferred from
+        ``limit`` / ``trigger`` / ``trail``.  ``tif="gtd"`` needs ``expire`` (an aware datetime
+        or UTC nanoseconds; giving ``expire`` alone implies GTD).  ``post_only`` refuses a limit
+        order that would take liquidity; ``reduce_only`` never lets it grow or flip a position."""
+        if self.warming_up:
+            raise RuntimeError("orders are blocked while the strategy is warming up")
         instrument = self._instrument(symbol)
-        kind = None if type is None else _order_type(type)
+        tif = _tif(tif)
+        venue_type = None
+        if isinstance(type, str) and type.lower() in _VENUE_TYPES:
+            venue_type, forced = _VENUE_TYPES[type.lower()]
+            if tif not in (TimeInForce.GTC, forced):
+                raise ValueError(f"{venue_type} orders are {forced.value} orders; tif conflicts")
+            tif, kind = forced, None
+        else:
+            kind = None if type is None else _order_type(type)
         if kind in (OrderType.AT_OPEN, OrderType.AT_CLOSE) and limit is not None:
             raise ValueError(f"{kind.value} orders must not carry a limit price")
         if kind is OrderType.LIMIT and limit is None:
             raise ValueError("limit orders require a limit price")
         if kind is OrderType.MARKET and limit is not None:
             raise ValueError("market orders must not carry a limit price")
+        expire_ns = _expire(expire)
+        if expire_ns is not None and tif is TimeInForce.GTC:
+            tif = TimeInForce.GTD
+        if tif is TimeInForce.GTD and expire_ns is None:
+            raise ValueError("tif 'gtd' needs expire")
+        trail_spec = None if trail is None else _trail(trail)
         rounded = instrument.round_quantity(quantity)
         if rounded == 0:
             return 0
         side = Side.BUY if rounded > 0 else Side.SELL
         price = None if limit is None else instrument.round_price(limit, side)
+        trig = (
+            None if trigger is None else instrument.round_price(_decimal(trigger, "trigger"), side)
+        )
         if kind is None:
-            kind = OrderType.MARKET if price is None else OrderType.LIMIT
-        return self._sink.submit(symbol, side, abs(rounded), price, tif, tag, kind)
+            if trail_spec is not None:
+                kind = (
+                    OrderType.TRAILING_STOP_LIMIT
+                    if trail_spec.limit_offset
+                    else OrderType.TRAILING_STOP
+                )
+            elif trig is not None:
+                kind = OrderType.STOP if price is None else OrderType.STOP_LIMIT
+            else:
+                kind = OrderType.MARKET if price is None else OrderType.LIMIT
+        spec = OrderSpec(
+            trigger_price=trig,
+            trail=trail_spec,
+            post_only=post_only,
+            reduce_only=reduce_only,
+            expire_ts_ns=expire_ns,
+            venue_type=venue_type,
+        )
+        Order(  # validates the combination of type, prices, trail, expiry and flags
+            0, symbol, side, abs(rounded), kind, price, tif, 0, "", trig, trail_spec,
+            post_only, reduce_only, expire_ns,
+        )  # fmt: skip
+        if spec.is_default:
+            return self._sink.submit(symbol, side, abs(rounded), price, tif, tag, kind)
+        return self._sink.submit(symbol, side, abs(rounded), price, tif, tag, kind, spec)
+
+    def stop(
+        self,
+        symbol: str,
+        quantity: Decimal,
+        trigger: Decimal,
+        *,
+        limit: Decimal | None = None,
+        tif: TimeInForce | str = TimeInForce.GTC,
+        tag: str = "",
+        expire: int | datetime | None = None,
+        reduce_only: bool = False,
+    ) -> int:
+        """A stop order: a market order once ``trigger`` is crossed against the order's side
+        (a sell stop when ``low <= trigger``), or a stop-limit with ``limit``.  A buy stop above
+        the market is a breakout entry; pass ``reduce_only=True`` for a protective exit."""
+        return self.order(
+            symbol,
+            quantity,
+            limit=limit,
+            tif=tif,
+            tag=tag,
+            type="stop" if limit is None else "stop_limit",
+            trigger=trigger,
+            expire=expire,
+            reduce_only=reduce_only,
+        )
+
+    def trailing_stop(
+        self,
+        symbol: str,
+        quantity: Decimal,
+        trail: Trail | Decimal | int | str,
+        *,
+        activation: Decimal | None = None,
+        limit_offset: Decimal | None = None,
+        tif: TimeInForce | str = TimeInForce.GTC,
+        tag: str = "",
+        expire: int | datetime | None = None,
+        reduce_only: bool = False,
+    ) -> int:
+        """A trailing stop: the level follows the best completed price by ``trail`` and the order
+        triggers when the market crosses it.  ``activation`` delays trailing until that price is
+        reached; ``limit_offset`` makes it a trailing stop-limit with the limit that far
+        beyond the level."""
+        act = None if activation is None else _decimal(activation, "activation")
+        away = None if limit_offset is None else _decimal(limit_offset, "limit_offset")
+        spec = _trail(trail, act, away)
+        return self.order(
+            symbol, quantity, tif=tif, tag=tag, trail=spec, expire=expire, reduce_only=reduce_only
+        )
+
+    def bracket(
+        self,
+        symbol: str,
+        quantity: Decimal,
+        *,
+        entry: Decimal | None = None,
+        stop: Decimal | None = None,
+        target: Decimal | None = None,
+        trail: Trail | Decimal | int | str | None = None,
+        time_stop_bars: int | None = None,
+        tif: TimeInForce | str = TimeInForce.GTC,
+        tag: str = "",
+        release: str = "on_fill",
+        exit_group: str = "ouo",
+    ) -> Bracket:
+        """An entry (market, or limit at ``entry``) with protective exits released when it fills.
+
+        ``stop`` is an absolute stop price, ``target`` an absolute take-profit limit, ``trail`` a
+        trailing stop and ``time_stop_bars`` a market exit that many bars after the entry fills.
+        The exits are reduce-only and form a group (``exit_group="ouo"`` reduces the others by
+        every partial fill, ``"oco"`` cancels them); ``release="on_partial"`` sizes them to the
+        entry's filled quantity as it fills.  They are first eligible at the bar after the entry
+        fills.  Returns a :class:`Bracket` of ids."""
+        if stop is None and target is None and trail is None and time_stop_bars is None:
+            raise ValueError("a bracket needs at least one of stop, target, trail, time_stop_bars")
+        if exit_group not in ("ouo", "oco"):
+            raise ValueError("exit_group must be 'ouo' or 'oco'")
+        if time_stop_bars is not None and (
+            isinstance(time_stop_bars, bool)
+            or not isinstance(time_stop_bars, int)
+            or time_stop_bars < 1
+        ):
+            raise ValueError("time_stop_bars must be a positive integer")
+        instrument = self._instrument(symbol)
+        rounded = instrument.round_quantity(quantity)
+        if rounded == 0:
+            return Bracket(0)
+        long = rounded > 0
+        reference = entry if entry is not None else self.price(symbol)
+        if reference is not None:
+            if stop is not None and (stop >= reference if long else stop <= reference):
+                raise ValueError(f"the stop must be {'below' if long else 'above'} the entry price")
+            if target is not None and (target <= reference if long else target >= reference):
+                raise ValueError(
+                    f"the target must be {'above' if long else 'below'} the entry price"
+                )
+        entry_id = self.order(symbol, rounded, limit=entry, tif=tif, tag=tag)
+        if not entry_id:  # a wrapper (protections) refused the entry: no exits without it
+            return Bracket(0)
+        side = Side.SELL if long else Side.BUY
+        size = abs(rounded)
+        link = Contingency(ContingencyKind(exit_group), f"B{entry_id}", entry_id, release)
+        suffix = f"{tag}:" if tag else ""
+
+        def leg(kind: OrderType, name: str, **extra: object) -> int:
+            spec = OrderSpec(reduce_only=True, contingency=link, **extra)  # type: ignore[arg-type]
+            return self._sink.submit(
+                symbol, side, size, None, TimeInForce.GTC, suffix + name, kind, spec
+            )
+
+        stop_id = target_id = trail_id = time_id = None
+        if stop is not None:
+            level = instrument.round_price(_decimal(stop, "stop"), side)
+            stop_id = leg(OrderType.STOP, "stop", trigger_price=level)
+        if target is not None:
+            limit = instrument.round_price(_decimal(target, "target"), side)
+            target_id = self._leg_limit(symbol, side, size, limit, suffix + "target", link)
+        if trail is not None:
+            t = _trail(trail)
+            kind = OrderType.TRAILING_STOP_LIMIT if t.limit_offset else OrderType.TRAILING_STOP
+            trail_id = leg(kind, "trail", trail=t)
+        if time_stop_bars is not None:
+            time_id = leg(OrderType.MARKET, "time_stop", wait_bars=time_stop_bars - 1)
+        return Bracket(entry_id, stop_id, target_id, trail_id, time_id)
+
+    def exit_after(self, symbol: str, quantity: Decimal, bars: int, *, tag: str = "") -> int:
+        """A reduce-only market order for ``quantity`` (signed like :meth:`order`) that trades at
+        the open of the ``bars``-th bar of the symbol after the current one (a time stop)."""
+        if isinstance(bars, bool) or not isinstance(bars, int) or bars < 1:
+            raise ValueError("bars must be a positive integer")
+        instrument = self._instrument(symbol)
+        rounded = instrument.round_quantity(quantity)
+        if rounded == 0:
+            return 0
+        side = Side.BUY if rounded > 0 else Side.SELL
+        spec = OrderSpec(reduce_only=True, wait_bars=bars - 1)
+        return self._sink.submit(
+            symbol, side, abs(rounded), None, TimeInForce.GTC, tag, OrderType.MARKET, spec
+        )
+
+    def _leg_limit(
+        self, symbol: str, side: Side, size: Decimal, limit: Decimal, tag: str, link: Contingency
+    ) -> int:
+        spec = OrderSpec(reduce_only=True, contingency=link)
+        return self._sink.submit(
+            symbol, side, size, limit, TimeInForce.GTC, tag, OrderType.LIMIT, spec
+        )
+
+    def oco(self, *order_ids: int) -> str:
+        """Link open orders so that a fill (even partial) of any cancels the others.  Returns the
+        group id."""
+        return self._link(ContingencyKind.OCO, order_ids)
+
+    def ouo(self, *order_ids: int) -> str:
+        """Link open orders so that a fill of any reduces the others by the filled quantity
+        (cancelling them at zero).  Returns the group id."""
+        return self._link(ContingencyKind.OUO, order_ids)
+
+    def _link(self, kind: ContingencyKind, order_ids: tuple[int, ...]) -> str:
+        link = getattr(self._sink, "link", None)
+        if link is None:
+            raise NotImplementedError("this order sink does not support contingent orders")
+        return link(kind, tuple(order_ids))
+
+    def modify(
+        self,
+        order_id: int,
+        *,
+        price: Decimal | None = None,
+        quantity: Decimal | None = None,
+        trigger: Decimal | None = None,
+    ) -> bool:
+        """Amend an open order: ``price`` (limit), ``quantity`` (the new total, a magnitude) or
+        ``trigger``.  The venue's lot and tick rules apply at once and its band check again at
+        the next bar; the order loses its queue priority and next acts at the next bar.  Returns
+        ``False`` (the reason is in the order history) if the amendment is refused."""
+        found = next((o for o in self._sink.open_orders(None) if o.id == order_id), None)
+        modify = getattr(self._sink, "modify", None)
+        if found is None or modify is None:
+            return False
+        instrument = self._instrument(found.symbol)
+        return modify(
+            order_id,
+            limit_price=None
+            if price is None
+            else instrument.round_price(_decimal(price, "price"), found.side),
+            quantity=None if quantity is None else instrument.round_quantity(abs(quantity)),
+            trigger_price=None
+            if trigger is None
+            else instrument.round_price(_decimal(trigger, "trigger"), found.side),
+        )
+
+    def order_target_risk(self, symbol: str, risk_fraction: float, stop_distance: Decimal) -> int:
+        """Size a position so that a move of ``stop_distance`` (price units per share) against it
+        loses ``risk_fraction`` of current equity; a negative fraction goes short.  Moves to that
+        target quantity (rounded to lots) and returns the order id, or 0 if nothing is needed."""
+        instrument = self._instrument(symbol)
+        distance = _decimal(stop_distance, "stop_distance")
+        if distance <= 0:
+            raise ValueError("stop_distance must be positive")
+        if not math.isfinite(risk_fraction) or risk_fraction == 0 or abs(risk_fraction) > 1:
+            raise ValueError("risk_fraction must be finite, nonzero and within [-1, 1]")
+        fraction = Decimal(str(abs(risk_fraction)))
+        quantity = self.portfolio.equity * fraction / (distance * instrument.multiplier)
+        return self.order_target_quantity(symbol, quantity if risk_fraction > 0 else -quantity)
+
+    def order_exclusive(self, symbol: str, target: Decimal, **kwargs: object) -> int:
+        """Cancel every open order of ``symbol`` and move to the ``target`` position (a signed
+        quantity) with one order, so a new signal replaces the old one (backtesting.py's
+        exclusive orders).  ``kwargs`` are those of :meth:`order` (``limit``, ``tag``, ...)."""
+        instrument = self._instrument(symbol)
+        for open_order in self._sink.open_orders(symbol):
+            self._sink.cancel(open_order.id)
+        delta = instrument.round_quantity(target) - self._held(symbol)
+        return self.order(symbol, delta, **kwargs)  # type: ignore[arg-type]
 
     def order_target_quantity(self, symbol: str, target: Decimal) -> int:
         instrument = self._instrument(symbol)
@@ -234,10 +754,49 @@ class Context:
         return self.portfolio.position(symbol).quantity
 
 
+def _warm_gate(fn: Callable[..., None]) -> Callable[..., None]:
+    """``on_bar`` that does nothing while the strategy is warming up."""
+
+    @functools.wraps(fn)
+    def on_bar(self: Strategy, ctx: Context) -> None:
+        if not self.__dict__.get("_vq_warm"):
+            fn(self, ctx)
+
+    on_bar._vq_gated = True  # type: ignore[attr-defined]
+    return on_bar
+
+
+class _Decl:
+    """What a strategy declared outside a run (kept across runs)."""
+
+    __slots__ = ("consolidators", "frames", "schedules", "warmup")
+
+    def __init__(self) -> None:
+        self.frames: list[Informative] = []
+        self.schedules: list[tuple[object, Callable[[Context], object]]] = []
+        self.consolidators: list[tuple[str, Consolidator, Callable[[Context, Bar], object]]] = []
+        self.warmup = None
+
+
 class Strategy(ABC):
-    """Base class; ``params`` reports the validated constructor arguments."""
+    """Base class; ``params`` reports the validated constructor arguments.
+
+    Time features (see ``docs/strategies.md``): :meth:`informative` declares higher timeframes
+    read with ``ctx.history(..., timeframe=)`` / ``ctx.bar(..., timeframe=)``, :meth:`schedule`
+    runs a function on calendar rules, :meth:`set_warmup` (or ``warmup_bars``) withholds
+    ``on_bar`` for the first bars, :meth:`consolidate` feeds a consolidator, and
+    ``on_open_position`` / ``on_close_position`` / ``on_increased`` / ``on_reduced`` report
+    position changes.  Declare in ``__init__`` or ``on_start``."""
 
     name: ClassVar[str] = "strategy"
+    warmup_bars: ClassVar[int] = 0
+    timeframes: ClassVar[Sequence[str]] = ()
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        super().__init_subclass__(**kwargs)
+        fn = cls.__dict__.get("on_bar")
+        if fn is not None and not getattr(fn, "_vq_gated", False):
+            cls.on_bar = _warm_gate(fn)  # type: ignore[method-assign]
 
     def __init__(self, **params: object) -> None:
         self._params = params
@@ -258,6 +817,156 @@ class Strategy(ABC):
 
     def on_end(self, ctx: Context) -> None:  # noqa: B027
         """Called once after the last bar."""
+
+    def on_warmup(self, ctx: Context) -> None:  # noqa: B027
+        """Called instead of ``on_bar`` while warming up: update indicators here (orders are
+        refused)."""
+
+    def on_open_position(self, ctx: Context, fill: Fill) -> None:  # noqa: B027
+        """A fill took ``fill.symbol`` from flat to a position (also the opening half of a flip)."""
+
+    def on_close_position(self, ctx: Context, fill: Fill) -> None:  # noqa: B027
+        """A fill took the position to flat (also the closing half of a flip)."""
+
+    def on_increased(self, ctx: Context, fill: Fill) -> None:  # noqa: B027
+        """A fill grew an open position on the same side."""
+
+    def on_reduced(self, ctx: Context, fill: Fill) -> None:  # noqa: B027
+        """A fill shrank an open position without closing it."""
+
+    # -- time features -----------------------------------------------------------------
+
+    def _vq_decl(self) -> _Decl:
+        decl = self.__dict__.get("_vq_decl_")
+        if decl is None:
+            decl = self.__dict__["_vq_decl_"] = _Decl()
+        return decl
+
+    def _vq_live(self) -> tuple[TimeState, object] | None:
+        found = self.__dict__.get("_vq_run")
+        return found
+
+    def informative(
+        self,
+        timeframe: str,
+        symbols: Sequence[str] | None = None,
+        *,
+        calendar: object = None,
+        auctions: str = "merge",
+    ) -> None:
+        """Declare a higher timeframe (``"5min"``, ``"1h"``, ``"1d"``, ``"1w"``, ``"1mo"``).
+
+        ``ctx.history(symbol, n, field, timeframe=...)`` and ``ctx.bar(symbol, timeframe=...)``
+        then see only *completed* bars of it.  ``symbols`` limits the tracked symbols (default
+        all).  ``calendar`` (a market id such as ``"vn.hose"``, ``MarketRules``, a
+        ``TradingCalendar`` or a ``{symbol: ...}`` mapping) makes buckets follow the exchange's
+        sessions (a 1h bar never spans lunch, a 1d bar closes at the last session end);
+        without it buckets sit on the UTC grid of :func:`vietquant.data.io.resample_bars`.
+        ``auctions`` (``"merge"``, ``"separate"``, ``"exclude"``) is how auction sessions are
+        treated with a calendar."""
+        spec = Informative(
+            canonical_timeframe(timeframe),
+            None if symbols is None else tuple(symbols),
+            calendar,
+            auctions,
+        )
+        make_time_bars(spec, "PROBE")  # reject a bad rule or calendar at once
+        live = self._vq_live()
+        if live is None:
+            self._vq_decl().frames.append(spec)
+        else:
+            live[0].add_frame(spec)
+
+    def schedule(
+        self,
+        date_rule: DateRule | str | None,
+        time_rule: TimeRule | str | None,
+        fn: Callable[[Context], object],
+        *,
+        calendar: object = None,
+    ) -> None:
+        """Call ``fn(ctx)`` on a calendar rule, before ``on_bar`` of the bar that reaches it.
+
+        ``date_rule`` is a :class:`~vietquant.core.schedule.DateRule` (``month_end()``,
+        ``week_start()``, ...), its text form, or ``None`` for every trading day; ``time_rule``
+        a :class:`~vietquant.core.schedule.TimeRule` (``at("14:30")``, ``before_close(15)``,
+        ``every(60)``), ``"HH:MM"`` or ``None`` (the whole day: first bar of the date).  It
+        fires on the first bar at or after the rule time (LEAN's backtest semantics); the same
+        rule fires on the same bars in a backtest and in the runtime.  ``calendar`` is a market
+        id, calendar object or ``None`` (Monday-Friday, UTC).  Fires during warm-up are
+        dropped."""
+        schedule = make_schedule(date_rule, time_rule, calendar=calendar)
+        if not callable(fn):
+            raise ValueError("fn must be callable")
+        live = self._vq_live()
+        if live is None:
+            self._vq_decl().schedules.append((schedule, fn))
+        else:
+            state = live[0]
+            state.add_schedule(state.owner_of(self), schedule, fn)
+
+    def set_warmup(self, bars: int, timeframe: str | None = None) -> None:
+        """Withhold ``on_bar`` (calling ``on_warmup`` instead) for the first ``bars`` steps, or,
+        with ``timeframe``, until every tracked symbol has ``bars`` completed bars of that
+        (declared) timeframe.  Schedules do not fire and orders are refused meanwhile; frames
+        and consolidators keep updating."""
+        self._vq_decl().warmup = check_warmup(bars, timeframe)
+
+    def consolidate(
+        self,
+        symbol: str,
+        consolidator: Consolidator,
+        handler: Callable[[Context, Bar], object],
+    ) -> None:
+        """As :meth:`Context.consolidate`, but declared up front (``__init__`` or ``on_start``);
+        the consolidator is reset at the start of every run."""
+        live = self._vq_live()
+        if live is None:
+            self._vq_decl().consolidators.append((symbol, consolidator, handler))
+        else:
+            state = live[0]
+            state.add_consolidator(state.owner_of(self), symbol, consolidator, handler)
+
+    def _vq_warmup_spec(self):  # noqa: ANN202
+        spec = self._vq_decl().warmup
+        return spec if spec is not None else check_warmup(type(self).warmup_bars, None)
+
+    def _vq_inner(self) -> Strategy | None:
+        """The strategy this one wraps (attribute ``inner`` or ``_inner``), if any."""
+        for name in ("inner", "_inner"):
+            found = self.__dict__.get(name)
+            if isinstance(found, Strategy):
+                return found
+        return None
+
+    def _vq_wrap_inner(self, ctx: Context) -> Context:
+        """The context the wrapped strategy gets when this one hands it ``ctx``; wrappers that
+        guard or tap the order channel override this (``ProtectedStrategy``)."""
+        return ctx
+
+    def _vq_collect(self, state: TimeState, wrap: Callable[[Context], Context]) -> None:
+        owner = state.add_owner(self, wrap)
+        self.__dict__["_vq_run"] = (state, owner)
+        self.__dict__["_vq_warm"] = False
+        decl = self._vq_decl()
+        for tf in self.timeframes:
+            state.add_frame(Informative(canonical_timeframe(tf)))
+        for spec in decl.frames:
+            state.add_frame(spec)
+        for schedule, fn in decl.schedules:
+            state.add_schedule(owner, schedule, fn)  # type: ignore[arg-type]
+        for symbol, consolidator, handler in decl.consolidators:
+            consolidator.reset()
+            state.add_consolidator(owner, symbol, consolidator, handler)
+        inner = self._vq_inner()
+        if inner is not None:
+            inner._vq_collect(state, lambda ctx, w=wrap: self._vq_wrap_inner(w(ctx)))
+
+    def _vq_start(self, ctx: Context) -> TimeState:
+        """Engine hook, called before ``on_start``: build this run's :class:`TimeState`."""
+        state = TimeState()
+        self._vq_collect(state, lambda c: c)
+        return state
 
 
 def _check_gross(gross: float) -> None:

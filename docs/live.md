@@ -173,6 +173,8 @@ A node config is one JSON object. Unknown keys are errors that name the field. M
 | `venue` | See [Venues](#venues) |
 | `strategies` | List of `{"name", "params", "instruments", "id"}`; `instruments` default to the replayed instruments |
 | `risk` | See [Risk engine](#risk-engine-and-kill-switch) |
+| `protections` | Trading locks after a bad run: a list of `{"method": "CooldownPeriod" \| "StoplossGuard" \| "MaxDrawdown" \| "LowProfitPairs" \| "ConsecutiveLimitDownGuard", ...}` specs, or `{"protections": [...], "bar_ns": n}`; see [Protections and notifications](#protections-and-notifications) and [operations](operations.md) |
+| `notify` | Webhook / Telegram notifications for fills, rejections, protection locks and the kill switch; see [Protections and notifications](#protections-and-notifications) |
 | `record` | `{"dir": "...", "gzip": false, "kinds": [...]}` for JSONL or `{"lake": "...", "kinds": [...]}` for Parquet; exactly one of `dir` and `lake`; `kinds` are event kinds or `"all"` (default: market data); relative paths resolve against the config's directory |
 | `run` | `duration_s` (stop a session after N seconds), `cancel_on_shutdown` (default `true`), `on_strategy_error` (`kill`, the default, arms the kill switch when a handler raises; any other value only logs), `max_events` (limit a replay) |
 | `i_understand_this_sends_real_orders` | Must be `true` for `mode: "live"` and is rejected in any other mode |
@@ -193,22 +195,26 @@ Synthetic and CSV replays derive continuous, always-open rules from each instrum
 
 Every order passes the risk engine before any venue sees it. `check` returns the reason for the first failed rule; the runtime turns it into a `REJECTED` order event plus a `LogEvent` (level `warning`). In order:
 
-1. The kill switch is armed.
+1. The kill switch is armed, or a protection lock blocks the entry (`protection: ...`).
 2. The daily loss limit is reached.
 3. The order is malformed (quantity, order type allowed by the market, time in force, limit price).
-4. Market rules: lot size, tick, order caps and the daily price band from the instrument's latest `status` event (floor and ceiling, else the reference price).
+4. Market rules: lot size, tick, order caps and the daily price band from the instrument's latest `status` event (floor and ceiling, else the reference price), then `price_collar_bps`.
 5. Trading session and instrument status (only when `check_sessions` is on; the default is on for `paper` and `live`, off for `backtest`).
 6. Selling: unsettled quantity under T+n, and short selling where the market forbids it (counting open sell orders).
 7. `max_order_notional`.
 8. `max_position` (quantity) and `max_position_notional`, projected with open orders.
 9. `max_gross_exposure`.
 10. `require_buying_power` for cash accounts.
-11. `max_orders_per_second`.
+11. `max_open_orders` and `max_open_orders_per_instrument`: orders already working, not counting the one being checked.
+12. `max_orders_per_second`.
 
 | `risk` key | Meaning |
 |---|---|
 | `max_order_notional`, `max_position`, `max_position_notional`, `max_gross_exposure` | Positive decimals; omitted means no limit. Limits that need a price use the order price, else the latest price; with no price available the order is rejected, not waved through |
 | `max_orders_per_second` | Positive integer |
+| `max_open_orders`, `max_open_orders_per_instrument` | Positive integers: caps on working orders in total and per instrument; reduce-only exits are never blocked by them |
+| `price_collar_bps` | Positive decimal: a limit or trigger price must lie within this many basis points of the latest price (else the status reference price); with no reference price the order is rejected |
+| `max_position_by_instrument` | `{"HOSE:FPT": "500"}`: overrides `max_position` for those instruments |
 | `daily_loss_limit` | Positive decimal; compares equity with equity at the first check of the `timezone` day |
 | `auto_kill_on_daily_loss` | Default `true`: a breach arms the kill switch |
 | `max_consecutive_rejects` | Arms the kill switch after N consecutive risk rejections |
@@ -235,8 +241,13 @@ Identities checked by the tests: `equity == cash + market value` for cash produc
 
 | `venue` key | Meaning |
 |---|---|
-| `latency_ns` | Delay between submission and the order reaching the market (default 0) |
-| `queue` | `back` (default): everything displayed at your limit price is ahead of you; `front`: nothing is |
+| `latency_ns` | Constant delay between submission and the order reaching the market, in nanoseconds (default 0); also applies to cancels and amendments |
+| `response_latency_ns` | Constant delay between the market answering (acknowledgement, fill, cancel) and the runtime hearing of it (default 0) |
+| `latency` | Instead of the two keys above: `{"model": "constant", "entry_ns", "response_ns"}`, `{"model": "intp", "table": "latency.csv", "offset_ns"}` (recorded order latency, interpolated) or `{"model": "cubic", "min_entry_ns", "min_response_ns", "jitter", "seed"}` (seeded heavy-tailed). A negative entry latency rejects the request after that long |
+| `queue` | `back` / `risk_averse` (default): everything displayed at your price is ahead of you and only trades move you forward; `front`: nothing is; `strict`: fills only on a trade through the price; `prob`: `{"model": "prob", "fn": "power" \| "power2" \| "power3" \| "log" \| "log2", "n": 2}` splits unexplained size drops between the front and the back of the queue (hftbacktest formulas) |
+| `queue_unit` | Size unit of the queue models, default `1` share; finer sizes round to it |
+| `consume_liquidity` | Default `false`: with `true` the venue's own taker fills reduce the displayed size until the next book update |
+| `stop_latency_ns` | Tick path: delay before an emulated stop is released to the market after it triggers (default 0) |
 | `respect_top_size` | Default `true`: a market order on quotes fills at most the displayed top size and waits for the next update for the rest |
 | `slippage_bps`, `max_participation` | Fixed-bps slippage and a volume cap for bar fills |
 | `commission_bps`, `sell_tax_bps` | Fees for rules derived from synthetic and CSV replays. With `market`/`markets` or provider rules the fee schedule comes from the market profile, and setting these keys is an error |
@@ -250,9 +261,60 @@ Identities checked by the tests: `equity == cash + market value` for cash produc
 - **Bars.** Exactly the bar engine's model: an order is first eligible on the next bar; market orders fill at the open plus slippage, limit orders when the bar's range reaches the limit, with participation caps, and day/IOC/FOK orders lapse after the bar that could have filled them. `ATO` fills at the open and `ATC` at the close (a daily-bar approximation of the auctions).
 - **Ticks** (trades, quotes, books). An order reaches the market `latency_ns` after submission and is acknowledged then. A *market* order takes liquidity at the best opposing prices: it walks levels with book depth, takes the top level with quotes, and fills at the last trade on a trade-only feed. A *limit* order that is marketable on arrival takes liquidity up to its limit; otherwise it rests with a queue position (`back` or `front`). A trade strictly through the limit fills the remainder at the limit as maker; a trade at the limit first consumes the queue ahead of you; a quote showing a smaller size at your price shrinks the queue; a crossing quote fills you. IOC cancels what is left after the arrival match, FOK needs the displayed liquidity to cover the whole order, day orders expire on a `CLOSED` status, and matching pauses while an instrument is `HALTED`.
 
+### Order types in the simulated venue
+
+`SimulatedVenue` also runs stop, stop-limit, MIT, LIT, trailing, MTL, MOK/MAK, post-only, reduce-only, GTD and OCO/OUO/OTO orders, emulating those a ruled market does not list (`venue` keys `intrabar`, `trail_update`, `stop_latency_bars`, `emulate_conditional`, `trigger_source`; `risk.emulate_conditional`). Bar-fed instruments use the bar engine's logic, tick-fed ones trigger on each trade or quote. `OrderState` adds `EMULATED`, `TRIGGERED`, `RELEASED`, `PENDING_UPDATE`. Details and limits: [orders](orders.md#runtime).
+
+### Queue, latency and liquidity models (ticks)
+
+The tick path reuses the queue and latency models of [`vietquant.hft`](hft.md): a resting limit order gets a queue position from `queue` and moves forward on trades at its price and on displayed-size changes; `latency` separates the *entry* delay (new, cancel and amend requests reaching the matching engine) from the *response* delay (reports reaching the runtime). A response keeps the exchange time in `ts_event` and the delivery time in `ts_init`, and one order's reports are never reordered. A cancel that reaches the engine after the fill finds the order done: the runtime may still see it working, and the venue logs `cancel ignored`.
+
+```python
+from decimal import Decimal
+from datetime import UTC
+from vietquant.core.domain import Side
+from vietquant.hft.latency import ConstantLatency
+from vietquant.markets.base import FeeSchedule, MarketRules, TickLadder, TradingCalendar
+from vietquant.runtime.events import QuoteTick, TradeTick
+from vietquant.runtime.node import Runtime
+from vietquant.runtime.strategy import Strategy
+from vietquant.runtime.venues.sim import SimulatedVenue
+
+rules = MarketRules(
+    id="demo.sim", name="demo", currency="USD", calendar=TradingCalendar("always", UTC, ()),
+    ticks=TickLadder.flat("0.01"), fees=FeeSchedule(),
+)
+venue = SimulatedVenue(
+    lambda _instrument: rules,
+    queue={"model": "prob", "fn": "power", "n": 1},
+    latency=ConstantLatency(entry_ns=1_000, response_ns=500),
+    consume_liquidity=True,
+)
+rt = Runtime(rules=lambda _instrument: rules, venue=venue, initial_cash=Decimal(100_000))
+rt.add_strategy(Strategy("demo", ["X:A"]))
+rt.start(0)
+book = dict(instrument="X:A", bid=Decimal(10), ask=Decimal("10.1"), bid_size=Decimal(100), ask_size=Decimal(100))
+rt.process([QuoteTick(ts_event=1, ts_init=1, **book)])
+cid = rt.submit_order("demo", "X:A", Side.BUY, Decimal(5), "limit", Decimal(10), "gtc")
+rt.process([QuoteTick(ts_event=2_000, ts_init=2_000, **book)])  # the order has reached the market
+rt.process([TradeTick(ts_event=3_000, ts_init=3_000, instrument="X:A", price=Decimal(10), size=Decimal(120))])
+rt.process([QuoteTick(ts_event=9_000, ts_init=9_000, **book)])  # lets the response arrive
+print(rt.oms.get(cid).state.value)  # filled: 100 ahead, 20 of the trade reach us
+```
+
+A zero-latency `risk_averse` queue reproduces the older `back` behaviour exactly; `front` the older `front`. Each model's fill rule is documented in [hft](hft.md).
+
+**Conditional exits on ticks.** `stop_latency_ns` delays the release of an emulated stop (the `RELEASED` report comes at release time). Under T+n a sell that is a stop, take-profit, reduce-only order or contingent child and finds only part of the position settled is trimmed to the settled quantity and stays pending until the rest settles (a `warning` log names the first deferral); a plain sell of unsettled shares is rejected by the venue as the bar engine does.
+
+### Protections and notifications
+
+`protections` feeds a [`ProtectionHook`](operations.md): every fill goes to its trade tracker (a fill of a `STOP`, `STOP_LIMIT` or trailing order closes with exit reason `stop_loss` / `trailing_stop_loss`, otherwise the order tag `exit_reason`), every bar to the bar-driven guards, and the risk engine asks it after the kill switch whether an entry is allowed; a blocked order is rejected with `protection: <guard>: <reason>`. Orders that only reduce the position always pass. Symbols are the bare symbol (`FPT` for `HOSE:FPT`); `N sessions` durations use the first named market's calendar.
+
+`notify` takes the object of `NotificationManager.from_config` (`channels`, `settings`, `templates`, `rate_limit`, `bypass_rate_limit`, `background`; secrets come from environment variables named in the channel). The node sends `fill`, `reject`, `lock` (a new protection lock) and `kill_switch` events; the manager is flushed and closed when the run ends. Example: `"notify": {"channels": [{"type": "webhook", "url_env": "VQ_HOOK"}], "settings": {"fill": "silent"}}`.
+
 ### Broker venue
 
-`BrokerVenue` forwards orders to a `Broker` from [providers](providers.md) and routes its events back through the same OMS and ledger. Strategy code is synchronous, so submits and cancels are scheduled on the asyncio loop; a failed send becomes a `REJECTED` event, never a silent drop. A broker whose event stream dies arms the kill switch and stops the node. In `paper` mode the node refuses a provider that sends real orders. The shipped adapters for Alpaca and OANDA only reach their paper and practice endpoints; the Binance testnet adapter reaches the testnet. **None of the broker adapters was exercised against a real order here:** the offline tests use payloads that mirror the documented wire formats.
+`BrokerVenue` forwards orders to a `Broker` from [providers](providers.md) and routes its events back through the same OMS and ledger. Strategy code is synchronous, so submits and cancels are scheduled on the asyncio loop; a failed send becomes a `REJECTED` event, never a silent drop. Amendments and OCO/OUO links map to optional broker capabilities, `async modify(client_order_id, *, price, quantity, trigger_price)` and `async link_orders(kind, client_order_ids, group_id)`; a broker without them makes `Runtime.modify_order` refuse (it returns `False` and logs) and `Runtime.link_orders` raise `NotImplementedError` (none of the shipped adapters has either, so cancel and resubmit). A broker whose event stream dies arms the kill switch and stops the node. In `paper` mode the node refuses a provider that sends real orders. The shipped adapters for Alpaca and OANDA only reach their paper and practice endpoints; the Binance testnet adapter reaches the testnet. **None of the broker adapters was exercised against a real order here:** the offline tests use payloads that mirror the documented wire formats.
 
 ## Replay and recording
 
@@ -319,9 +381,9 @@ The configs in `examples/live/` are ready to run: `backtest_sma.json` (the bar s
 
 ## Limits and what is not modelled
 
-- **Fills are a model.** Paper and tick backtests do not remove consumed liquidity from the book, ignore the market impact of your own orders and your queue priority among your own orders, and cannot see hidden liquidity. A paper fill is evidence the strategy's logic runs, not that the venue would have filled it.
+- **Fills are a model.** Paper and tick backtests remove liquidity consumed by your own taker fills only with `consume_liquidity` (and only until the next book update), ignore the market impact on the rest of the book and your queue priority among your own orders, and cannot see hidden liquidity. Queue models see only the displayed size at your price (no per-order feed); `queue_unit` rounds finer sizes. A paper fill is evidence the strategy's logic runs, not that the venue would have filled it.
 - **Single currency.** One account currency; every instrument must quote it. Crypto pairs quoted in USDT run under the `crypto.spot` rules, which quote USD, so the account is configured as `USD` and USDT is treated as USD.
-- **Cancels take time.** Cancel requests reach the venue after `latency_ns` like any order. A strategy that cancels and re-quotes in one step (the built-in `market_maker` does) has the old order still open when the new one is checked, and the risk engine counts both; with short selling forbidden, the replacement ask is rejected until the cancel is acknowledged.
+- **Cancels take time.** Cancel and amend requests reach the venue after the entry latency (`latency_ns` or the `latency` model) like any order, and the answer takes the response latency to come back. A strategy that cancels and re-quotes in one step (the built-in `market_maker` does) has the old order still open when the new one is checked, and the risk engine counts both; with short selling forbidden, the replacement ask is rejected until the cancel is acknowledged.
 - **Shutdown does not flatten.** A session ends with whatever position it holds; so does the kill switch.
 - **Paper time is wall time.** A recording of a paper session replays deterministically, but not to the same orders: timers and latency alarms that ran on the wall clock run on the data's clock in a replay.
 - **Fees and sessions come from market rules**, which are generic profiles, not your broker's schedule (see [markets](markets.md)).

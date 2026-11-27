@@ -17,13 +17,27 @@ subclass by overriding :meth:`OptimizedPortfolio.expected_returns`).
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from decimal import Decimal
 
 from vietquant.backtest.strategy import Context, Strategy
-from vietquant.portfolio.covariance import COVARIANCE_METHODS, estimate_covariance
+from vietquant.portfolio.discrete import discrete_allocation
+from vietquant.portfolio.estimators import COVARIANCE_METHODS_EXT, estimate_covariance_ext
+from vietquant.portfolio.meanrisk import OBJECTIVES, SCENARIO_OPTIMIZERS
 from vietquant.portfolio.optimize import OPTIMIZERS, Constraints, optimize
+from vietquant.portfolio.riskmeasures import MEASURES
 
 _SOLVER_BASED = ("min_variance", "mean_variance", "max_sharpe")
+_ALIAS_MEASURE = {
+    "min_cvar": "cvar",
+    "min_mad": "mad",
+    "min_semi_mad": "semi_mad",
+    "min_cdar": "cdar",
+    "min_worst": "worst",
+    "min_evar": "evar",
+    "min_mdd": "mdd",
+    "min_gmd": "gmd",
+}
 
 
 class OptimizedPortfolio(Strategy):
@@ -32,14 +46,26 @@ class OptimizedPortfolio(Strategy):
     Parameters (all JSON scalars / lists):
 
     * ``optimizer``: one of :data:`~vietquant.portfolio.optimize.OPTIMIZERS`.
-    * ``covariance``: ``sample``, ``ewma``, ``ledoit_wolf`` or ``ledoit_wolf_identity``;
-      ``ewma_lambda`` is the RiskMetrics decay for ``ewma``.
+    * ``covariance``: any of :data:`~vietquant.portfolio.estimators.COVARIANCE_METHODS_EXT`
+      (``ledoit_wolf`` default); ``ewma_lambda`` is the RiskMetrics decay for ``ewma``.
     * ``lookback`` returns per estimate, ``rebalance_every`` bars between estimates.
     * ``gross``: target ``Σ w`` (fraction of equity invested; the rest stays cash).
     * ``max_weight``: per-asset cap (fraction of equity).  ``long_only=False`` allows
       ``-max_weight ≤ w ≤ max_weight`` (default cap 1) and ``max_gross`` bounds ``Σ|w|``.
-    * ``risk_aversion`` for ``mean_variance``; ``turnover_penalty`` (objective units, solver-based
-      optimisers only).
+    * ``risk_aversion`` for ``mean_variance`` / ``mean_risk``; ``turnover_penalty`` (objective
+      units, solver-based and scenario optimisers only).
+    * Scenario optimisers (:data:`~vietquant.portfolio.meanrisk.SCENARIO_OPTIMIZERS`:
+      ``mean_risk``, ``min_cvar``, ``min_mad``, ``min_cdar``, ...): the last ``scenario_window``
+      (default ``lookback``) return rows are the scenario matrix; ``risk_measure`` (for
+      ``mean_risk``, default ``cvar``), ``confidence`` (CVaR/EVaR/CDaR level) and ``objective``
+      (``min_risk``, ``max_return``, ``utility``, ``ratio``; the last three use
+      :meth:`expected_returns`).
+    * ``max_assets``, ``min_weight``, ``max_turnover`` (hard, against the previous target), ``l2``
+      and ``groups`` / ``group_bounds`` (``{name: [symbols]}``, ``{name: [low, high]}``) for the
+      solver-based and scenario optimisers.
+    * ``discrete``: rebalance to whole lots (``Instrument.lot_size``) through
+      :func:`~vietquant.portfolio.discrete.discrete_allocation` with ``discrete_method``
+      (``greedy``/``lp``/``exact``) on the current equity, instead of ``Context.rebalance``.
     * ``symbols``: universe (default all).
     """
 
@@ -59,11 +85,25 @@ class OptimizedPortfolio(Strategy):
         ewma_lambda: float = 0.94,
         turnover_penalty: float = 0.0,
         symbols: Sequence[str] | None = None,
+        risk_measure: str | None = None,
+        confidence: float = 0.95,
+        scenario_window: int | None = None,
+        objective: str = "min_risk",
+        max_assets: int | None = None,
+        min_weight: float | None = None,
+        max_turnover: float | None = None,
+        l2: float = 0.0,
+        groups: Mapping[str, Sequence[str]] | None = None,
+        group_bounds: Mapping[str, Sequence[float | None]] | None = None,
+        discrete: bool = False,
+        discrete_method: str = "greedy",
     ) -> None:
-        if optimizer not in OPTIMIZERS:
-            raise ValueError(f"optimizer must be one of {list(OPTIMIZERS)}")
-        if covariance not in COVARIANCE_METHODS:
-            raise ValueError(f"covariance must be one of {list(COVARIANCE_METHODS)}")
+        if optimizer not in OPTIMIZERS and optimizer not in SCENARIO_OPTIMIZERS:
+            raise ValueError(
+                f"optimizer must be one of {list(OPTIMIZERS) + list(SCENARIO_OPTIMIZERS)}"
+            )
+        if covariance not in COVARIANCE_METHODS_EXT:
+            raise ValueError(f"covariance must be one of {list(COVARIANCE_METHODS_EXT)}")
         for label, value, floor in (
             ("lookback", lookback, 2),
             ("rebalance_every", rebalance_every, 1),
@@ -87,8 +127,60 @@ class OptimizedPortfolio(Strategy):
             raise ValueError("turnover_penalty must be nonnegative")
         if not isinstance(long_only, bool):
             raise ValueError("long_only must be a boolean")
-        if optimizer not in _SOLVER_BASED and (turnover_penalty > 0 or max_gross is not None):
+        if (
+            optimizer not in _SOLVER_BASED
+            and optimizer not in SCENARIO_OPTIMIZERS
+            and (turnover_penalty > 0 or max_gross is not None)
+        ):
             raise ValueError(f"{optimizer} does not support turnover_penalty or max_gross")
+        constrained = (
+            max_assets is not None
+            or min_weight is not None
+            or max_turnover is not None
+            or l2
+            or groups is not None
+        )
+        if constrained and optimizer not in _SOLVER_BASED and optimizer not in SCENARIO_OPTIMIZERS:
+            raise ValueError(
+                f"{optimizer} does not support max_assets, min_weight, max_turnover, l2 or groups"
+            )
+        if optimizer in _ALIAS_MEASURE and risk_measure not in (None, _ALIAS_MEASURE[optimizer]):
+            raise ValueError(f"{optimizer} fixes the risk measure; drop risk_measure")
+        if risk_measure is not None and risk_measure not in MEASURES:
+            raise ValueError(f"risk_measure must be one of {list(MEASURES)}")
+        if objective not in OBJECTIVES:
+            raise ValueError(f"objective must be one of {list(OBJECTIVES)}")
+        if objective != "min_risk" and optimizer != "mean_risk":
+            raise ValueError("objective other than min_risk needs optimizer='mean_risk'")
+        if not (isinstance(confidence, int | float) and 0.5 <= confidence < 1.0):
+            raise ValueError("confidence must satisfy 0.5 <= confidence < 1")
+        if scenario_window is not None and (
+            isinstance(scenario_window, bool)
+            or not isinstance(scenario_window, int)
+            or not 2 <= scenario_window <= lookback
+        ):
+            raise ValueError("scenario_window must be an integer in [2, lookback]")
+        for label, value in (("max_assets", max_assets),):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 1
+            ):
+                raise ValueError(f"{label} must be a positive integer")
+        for label, value in (("min_weight", min_weight), ("max_turnover", max_turnover)):
+            if value is not None and not (isinstance(value, int | float) and value >= 0):
+                raise ValueError(f"{label} must be nonnegative")
+        if not (isinstance(l2, int | float) and math.isfinite(l2) and l2 >= 0):
+            raise ValueError("l2 must be nonnegative and finite")
+        if (groups is None) != (group_bounds is None):
+            raise ValueError("groups and group_bounds must be given together")
+        if groups is not None and group_bounds is not None:
+            if set(groups) != set(group_bounds) or any(len(v) != 2 for v in group_bounds.values()):
+                raise ValueError("group_bounds must map every group to [low, high]")
+        if not isinstance(discrete, bool):
+            raise ValueError("discrete must be a boolean")
+        if discrete and not long_only:
+            raise ValueError("discrete rebalancing is long-only")
+        if discrete_method not in ("greedy", "lp", "exact"):
+            raise ValueError("discrete_method must be 'greedy', 'lp' or 'exact'")
         if optimizer == "risk_parity" and (max_weight is not None or not long_only):
             raise ValueError("risk_parity supports only long-only without max_weight")
         if symbols is not None and (isinstance(symbols, str) or len(set(symbols)) < 1):
@@ -106,12 +198,39 @@ class OptimizedPortfolio(Strategy):
             ewma_lambda=ewma_lambda,
             turnover_penalty=turnover_penalty,
             symbols=None if symbols is None else list(symbols),
+            risk_measure=risk_measure,
+            confidence=confidence,
+            scenario_window=scenario_window,
+            objective=objective,
+            max_assets=max_assets,
+            min_weight=min_weight,
+            max_turnover=max_turnover,
+            l2=l2,
+            groups=None if groups is None else {k: list(v) for k, v in groups.items()},
+            group_bounds=(
+                None if group_bounds is None else {k: list(v) for k, v in group_bounds.items()}
+            ),
+            discrete=discrete,
+            discrete_method=discrete_method,
         )
         self._optimizer, self._covariance = optimizer, covariance
         self._lookback, self._every, self._gross = lookback, rebalance_every, gross
         self._max_weight, self._long_only, self._max_gross = max_weight, long_only, max_gross
         self._gamma, self._lambda, self._tau = risk_aversion, ewma_lambda, turnover_penalty
         self._selection = None if symbols is None else tuple(symbols)
+        if optimizer in _ALIAS_MEASURE:
+            self._measure = _ALIAS_MEASURE[optimizer]
+        else:
+            self._measure = risk_measure if risk_measure is not None else "cvar"
+        self._objective, self._confidence = objective, confidence
+        self._window = scenario_window
+        self._max_assets, self._min_weight = max_assets, min_weight
+        self._max_turnover, self._l2 = max_turnover, l2
+        self._groups = None if groups is None else {k: list(v) for k, v in groups.items()}
+        self._group_bounds = (
+            None if group_bounds is None else {k: (v[0], v[1]) for k, v in group_bounds.items()}
+        )
+        self._discrete, self._discrete_method = discrete, discrete_method
         self._universe: tuple[str, ...] = ()
         self._since: int | None = None
         self._last: dict[str, float] = {}
@@ -130,6 +249,11 @@ class OptimizedPortfolio(Strategy):
             and self._max_weight * len(self._universe) < self._gross - 1e-12
         ):
             raise ValueError("max_weight times the number of symbols is below gross")
+        if self._groups is not None:
+            for gname, members in self._groups.items():
+                missing = sorted(set(members) - set(self._universe))
+                if missing:
+                    raise ValueError(f"group {gname!r} names unknown symbols: {', '.join(missing)}")
 
     def on_bar(self, ctx: Context) -> None:
         if self._since is not None:
@@ -138,7 +262,10 @@ class OptimizedPortfolio(Strategy):
                 return
         weights = self._target(ctx)
         if weights is not None:
-            ctx.rebalance(weights)
+            if self._discrete:
+                self._rebalance_discrete(ctx, weights)
+            else:
+                ctx.rebalance(weights)
             self._since = 0
             self._last = weights
 
@@ -162,9 +289,18 @@ class OptimizedPortfolio(Strategy):
         if len(names) < 2:
             return None
         rows = [[columns[s][t] for s in names] for t in range(self._lookback)]
-        cov = estimate_covariance(
-            rows, self._covariance, **({"lam": self._lambda} if self._covariance == "ewma" else {})
+        scenario = self._optimizer in SCENARIO_OPTIMIZERS
+        cov = (
+            None
+            if scenario
+            else estimate_covariance_ext(
+                rows,
+                self._covariance,
+                **({"lam": self._lambda} if self._covariance == "ewma" else {}),
+            )
         )
+        extra = self._extra_constraints(names)
+        current = [self._last.get(s, 0.0) for s in names]
         if self._long_only:
             upper = self._max_weight if self._max_weight is not None else max(1.0, self._gross)
             constraints = (
@@ -172,10 +308,11 @@ class OptimizedPortfolio(Strategy):
                     long_only=True,
                     upper=upper,
                     budget=self._gross,
-                    current=[self._last.get(s, 0.0) for s in names],
+                    current=current,
                     turnover_penalty=self._tau,
+                    **extra,
                 )
-                if self._optimizer in _SOLVER_BASED
+                if self._optimizer in _SOLVER_BASED or scenario
                 else Constraints(long_only=True, upper=upper, budget=self._gross)
             )
         else:
@@ -186,16 +323,83 @@ class OptimizedPortfolio(Strategy):
                 upper=cap,
                 budget=self._gross,
                 max_gross=self._max_gross,
-                current=[self._last.get(s, 0.0) for s in names],
+                current=current,
                 turnover_penalty=self._tau,
+                **extra,
             )
-        options: dict[str, float] = {}
+        options: dict[str, object] = {}
         mu = None
         if self._optimizer == "mean_variance":
             options["risk_aversion"] = self._gamma
+        if scenario:
+            window = rows[-self._window :] if self._window else rows
+            measure = self._measure
+            if self._optimizer == "mean_risk":
+                options["measure"] = measure
+                options["objective"] = self._objective
+                options["risk_aversion"] = self._gamma
+            options["level"] = self._confidence
+            if self._optimizer == "mean_risk" and self._objective != "min_risk":
+                mu = self.expected_returns(window)
+            alloc = optimize(
+                self._optimizer, None, mu=mu, constraints=constraints, names=names,
+                returns=window, **options,
+            )  # fmt: skip
+            return alloc.as_dict()
         if self._optimizer in ("mean_variance", "max_sharpe"):
             mu = self.expected_returns(rows)
         alloc = optimize(
             self._optimizer, cov, mu=mu, constraints=constraints, names=names, **options
         )
         return alloc.as_dict()
+
+    def _extra_constraints(self, names: Sequence[str]) -> dict[str, object]:
+        """Cardinality, minimum position, hard turnover, L2 and group constraints restricted to
+        the symbols that have enough history at this rebalance."""
+        out: dict[str, object] = {}
+        if self._max_assets is not None:
+            out["max_assets"] = self._max_assets
+        if self._min_weight is not None:
+            out["min_weight"] = self._min_weight
+        if self._max_turnover is not None and self._last:
+            out["max_turnover"] = self._max_turnover
+        if self._l2:
+            out["l2"] = self._l2
+        if self._groups is not None and self._group_bounds is not None:
+            present = set(names)
+            groups: dict[str, list[str]] = {}
+            bounds: dict[str, tuple[float | None, float | None]] = {}
+            for gname, members in self._groups.items():
+                kept = [s for s in members if s in present]
+                if kept:
+                    groups[gname] = kept
+                    lo, hi = self._group_bounds[gname]
+                    bounds[gname] = (lo, hi)
+            if groups:
+                out["groups"] = groups
+                out["group_bounds"] = bounds
+        return out
+
+    def _rebalance_discrete(self, ctx: Context, weights: dict[str, float]) -> None:
+        """Whole-lot targets: allocate current equity over ``weights`` with the instruments'
+        lot sizes and prices, then order the share targets (held symbols not targeted close)."""
+        prices: dict[str, Decimal] = {}
+        lots: dict[str, int] = {}
+        usable: dict[str, float] = {}
+        for symbol, weight in weights.items():
+            price = ctx.price(symbol)
+            if price is None or weight <= 0:
+                continue
+            instrument = ctx.instruments[symbol]
+            prices[symbol] = price * instrument.multiplier
+            lots[symbol] = max(int(instrument.lot_size), 1)
+            usable[symbol] = weight
+        total = sum(usable.values())
+        if total > 1.0:
+            usable = {s: w / total for s, w in usable.items()}
+        result = discrete_allocation(
+            usable, prices, ctx.portfolio.equity, lots, self._discrete_method
+        )
+        held = {p.symbol for p in ctx.portfolio.positions}
+        for symbol in sorted(set(result.shares) | held):
+            ctx.order_target_quantity(symbol, Decimal(result.shares.get(symbol, 0)))

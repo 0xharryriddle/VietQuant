@@ -70,26 +70,46 @@ nav:
       - Research methods from the literature: tutorials/18-research-methods.md
       - Publishable market reports with Studio: tutorials/19-studio-reports.md
       - Verifiable research end to end: tutorials/20-verifiable-research.md
+      - Stops and brackets on HOSE: tutorials/21-stops-and-brackets.md
+      - Parameter search and walk-forward optimisation: tutorials/22-parameter-search-and-walk-forward.md
+      - Labels and meta-labelling: tutorials/23-labels-and-meta-labeling.md
+      - Portfolio risk measures: tutorials/24-portfolio-risk-measures.md
+      - Tick-level backtesting: tutorials/25-tick-level-backtesting.md
+      - Factor research with expressions: tutorials/26-factor-mining-with-expressions.md
   - Verifiable research:
       - Trap Bench: trapbench.md
       - Studies and the lockbox: studies.md
       - AI agents (MCP): mcp.md
       - Methodology: methodology.md
+      - Strategy audits: strategy-audit.md
   - Guides:
       - Data engineering: data.md
       - Features and factors: features.md
-      - Alpha158 features: alpha158.md
+      - Expressions and factor mining: expressions.md
+      - Alpha158 and Alpha360: alpha158.md
+      - Bars, events and labels: labels-and-bars.md
+      - Model validation: model-validation.md
+      - Analytics and robustness: analytics.md
       - Market regimes: regimes.md
       - Reinforcement learning: rl.md
       - Synthetic markets: synth.md
       - Derivatives pricing: derivatives.md
       - Markets: markets.md
       - Live trading: live.md
+      - Orders and execution: orders.md
+      - Financing, margin and settlement: financing.md
+      - Strategy time features: strategies.md
+      - Executors: executors.md
       - Providers: providers.md
       - Data lake: lake.md
       - Portfolio construction: portfolio.md
+      - Portfolio estimators: portfolio-estimators.md
+      - Rebalancing and composition: rebalancing.md
       - Experiments and ML: experiments.md
       - Performance: performance.md
+      - Parameter search and walk-forward: optimization.md
+      - Tick-level (HFT) backtesting: hft.md
+      - Operations and protections: operations.md
       - Deployment: deployment.md
       - Visualization: visualization.md
       - Plugins: plugins.md

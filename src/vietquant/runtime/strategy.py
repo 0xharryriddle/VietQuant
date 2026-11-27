@@ -30,10 +30,23 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import Any, ClassVar, Protocol
 
+from vietquant.backtest.orders import OrderSpec
 from vietquant.backtest.portfolio import Position as BarPosition
 from vietquant.backtest.strategy import Context
 from vietquant.backtest.strategy import Strategy as BarStrategy
-from vietquant.core.domain import Fill, Instrument, Liquidity, Order, OrderType, Side, TimeInForce
+from vietquant.backtest.timeframes import TimeState
+from vietquant.core.domain import (
+    Bar,
+    Contingency,
+    ContingencyKind,
+    Fill,
+    Instrument,
+    Liquidity,
+    Order,
+    OrderType,
+    Side,
+    TimeInForce,
+)
 from vietquant.markets.base import MarketRules
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.bus import Bus
@@ -83,9 +96,28 @@ class StrategyHost(Protocol):
         time_in_force: str,
         client_order_id: str | None,
         tags: Mapping[str, str] | None,
+        spec: OrderSpec | None = None,
     ) -> str: ...
 
     def cancel_order(self, client_order_id: str, strategy_id: str) -> None: ...
+
+    def modify_order(
+        self,
+        client_order_id: str,
+        strategy_id: str,
+        *,
+        price: Decimal | None = None,
+        quantity: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+    ) -> bool: ...
+
+    def link_orders(
+        self,
+        strategy_id: str,
+        kind: ContingencyKind,
+        client_order_ids: Sequence[str],
+        group_id: str,
+    ) -> None: ...
 
     def owner_of(self, client_order_id: str) -> str | None: ...
 
@@ -213,9 +245,14 @@ class Strategy:
         *,
         client_order_id: str | None = None,
         tags: Mapping[str, str] | None = None,
+        spec: OrderSpec | None = None,
     ) -> str:
         """Send an order through the risk engine; returns its client order id.
 
+        ``order_type`` may also be a conditional type (``"STOP"``, ``"STOP_LIMIT"``, ``"MIT"``,
+        ``"LIT"``, ``"TRAILING_STOP"``, ``"TRAILING_STOP_LIMIT"``) or ``"MTL"`` / ``"MOK"`` /
+        ``"MAK"``; ``spec`` carries its trigger, trail, expiry (``tif="gtd"``), post-only /
+        reduce-only flags and contingency links (:class:`~vietquant.backtest.orders.OrderSpec`).
         A rejected order still gets an id; its REJECTED ``OrderEvent`` carries the reason.
         Passing the same ``client_order_id`` again is idempotent (nothing is re-sent)."""
         split_instrument(instrument)
@@ -230,10 +267,31 @@ class Strategy:
             tif_text,
             client_order_id,
             tags,
+            spec,
         )
 
     def cancel(self, client_order_id: str) -> None:
         self.host.cancel_order(client_order_id, self.id)
+
+    def modify(
+        self,
+        client_order_id: str,
+        *,
+        price: Decimal | int | str | None = None,
+        quantity: Decimal | int | str | None = None,
+        trigger: Decimal | int | str | None = None,
+    ) -> bool:
+        """Amend an open order (limit price, total quantity, trigger).  The risk engine checks the
+        new values first; ``False`` means it refused (the reason is logged and published).  The
+        venue then confirms with ``PENDING_UPDATE`` followed by the working state again; the order
+        loses its queue priority."""
+        return self.host.modify_order(
+            client_order_id,
+            self.id,
+            price=None if price is None else to_decimal(price, "price"),
+            quantity=None if quantity is None else to_decimal(quantity, "quantity"),
+            trigger_price=None if trigger is None else to_decimal(trigger, "trigger"),
+        )
 
     def cancel_all(self, instrument: str | None = None) -> None:
         for order in self.cache.orders(instrument, open_only=True):
@@ -340,6 +398,7 @@ class _BarHistory:
         self._symbols = tuple(sorted(symbols))
         self._limit = limit
         self._ts: dict[str, list[int]] = {s: [] for s in symbols}
+        self._bars: dict[str, list[Bar]] = {s: [] for s in symbols}
         self._cols: dict[str, dict[str, list[Decimal]]] = {
             s: {f: [] for f in self._FIELDS} for s in symbols
         }
@@ -356,16 +415,15 @@ class _BarHistory:
         cols = self._cols[symbol]
         for field in self._FIELDS:
             cols[field].append(getattr(event, field))
+        bars = self._bars[symbol]
+        bars.append(Bar(symbol, ts, event.open, event.high, event.low, event.close, event.volume))
         if len(series) > 2 * self._limit:
             del series[: -self._limit]
+            del bars[: -self._limit]
             for column in cols.values():
                 del column[: -self._limit]
 
-    def history(self, symbol: str, end_ts_ns: int, n: int, field: str = "close") -> list[Decimal]:
-        if n < 1:
-            raise ValueError("n must be positive")
-        if field not in self._FIELDS:
-            raise ValueError(f"unknown field {field!r}")
+    def _hi(self, symbol: str, end_ts_ns: int) -> int:
         try:
             ts = self._ts[symbol]
         except KeyError:
@@ -373,22 +431,27 @@ class _BarHistory:
         hi = len(ts)
         while hi and ts[hi - 1] > end_ts_ns:
             hi -= 1
+        return hi
+
+    def history(self, symbol: str, end_ts_ns: int, n: int, field: str = "close") -> list[Decimal]:
+        if n < 1:
+            raise ValueError("n must be positive")
+        if field not in self._FIELDS:
+            raise ValueError(f"unknown field {field!r}")
+        hi = self._hi(symbol, end_ts_ns)
         return self._cols[symbol][field][max(0, hi - n) : hi]
 
-    def last_close(self, symbol: str, ts_ns: int) -> Decimal | None:
-        closes = self.history(symbol, ts_ns, 1)
-        return closes[-1] if closes else None
+    def bar(self, symbol: str, ts_ns: int) -> Bar | None:
+        hi = self._hi(symbol, ts_ns)
+        return self._bars[symbol][hi - 1] if hi and self._ts[symbol][hi - 1] == ts_ns else None
 
-    def last_bar(self, symbol: str, ts_ns: int) -> Any:
-        close = self.last_close(symbol, ts_ns)
-        return None if close is None else _Close(close)
+    def last_bar(self, symbol: str, ts_ns: int) -> Bar | None:
+        hi = self._hi(symbol, ts_ns)
+        return self._bars[symbol][hi - 1] if hi else None
 
-
-class _Close:
-    __slots__ = ("close",)
-
-    def __init__(self, close: Decimal) -> None:
-        self.close = close
+    def rows(self, symbol: str, end_ts_ns: int, n: int | None = None) -> list[Bar]:
+        hi = self._hi(symbol, end_ts_ns)
+        return self._bars[symbol][0 if n is None else max(0, hi - n) : hi]
 
 
 class _PortfolioView:
@@ -477,10 +540,12 @@ class BarStrategyAdapter(Strategy):
         self._pending_ts: int | None = None
         self._pending: set[str] = set()
         self._next_id = 1
+        self._groups = 0
         self._orders: dict[int, tuple[str, Order]] = {}
         self._int_ids: dict[str, int] = {}
         self._records: dict[str, list[tuple[int, float]]] = {}
         self._started = False
+        self.time_state: TimeState | None = None
 
     @property
     def records(self) -> dict[str, tuple[tuple[int, float], ...]]:
@@ -498,26 +563,91 @@ class BarStrategyAdapter(Strategy):
         tif: TimeInForce,
         tag: str,
         order_type: OrderType = OrderType.MARKET,
+        spec: OrderSpec | None = None,
     ) -> int:
         order_id = self._next_id
         self._next_id += 1
-        if limit_price is not None:
+        if limit_price is not None and order_type in (OrderType.MARKET, OrderType.LIMIT):
             order_type = OrderType.LIMIT
+        spec = spec or OrderSpec()
         order = Order(
-            order_id, symbol, side, quantity, order_type, limit_price, tif, self.clock.now_ns, tag
-        )
-        cid = self.submit(
-            self._ids[symbol],
+            order_id,
+            symbol,
             side,
             quantity,
             order_type,
             limit_price,
             tif,
+            self.clock.now_ns,
+            tag,
+            spec.trigger_price,
+            spec.trail,
+            spec.post_only,
+            spec.reduce_only,
+            spec.expire_ts_ns,
+            spec.contingency,
+        )
+        wire_type: OrderType | str = spec.venue_type or order_type
+        wire_spec = spec
+        link = spec.contingency
+        if link is not None and isinstance(link.parent_id, int):
+            parent = self._orders.get(link.parent_id)
+            if parent is not None:  # the venue knows orders by client order id
+                wire_spec = replace(spec, contingency=replace(link, parent_id=parent[0]))
+        cid = self.submit(
+            self._ids[symbol],
+            side,
+            quantity,
+            wire_type,
+            limit_price,
+            tif,
             tags={"tag": tag} if tag else None,
+            spec=None if wire_spec.is_default else wire_spec,
         )
         self._orders[order_id] = (cid, order)
         self._int_ids[cid] = order_id
         return order_id
+
+    def _sink_link(self, kind: ContingencyKind, order_ids: tuple[int, ...]) -> str:
+        entries = []
+        for order_id in order_ids:
+            entry = self._orders.get(order_id)
+            if entry is None:
+                raise ValueError(f"order {order_id} is not open")
+            entries.append(entry)
+        self._groups += 1
+        group = f"G{self._groups}"
+        self.host.link_orders(self.id, kind, [cid for cid, _ in entries], group)
+        for order_id, (cid, order) in zip(order_ids, entries, strict=True):
+            old = order.contingency
+            link = Contingency(kind, group, None if old is None else old.parent_id)
+            self._orders[order_id] = (cid, replace(order, contingency=link))
+        return group
+
+    def _sink_modify(
+        self,
+        order_id: int,
+        limit_price: Decimal | None,
+        quantity: Decimal | None,
+        trigger_price: Decimal | None,
+    ) -> bool:
+        entry = self._orders.get(order_id)
+        if entry is None:
+            return False
+        cid, order = entry
+        accepted = self.host.modify_order(
+            cid, self.id, price=limit_price, quantity=quantity, trigger_price=trigger_price
+        )
+        if accepted:
+            changes: dict[str, Any] = {}
+            if limit_price is not None:
+                changes["limit_price"] = limit_price
+            if quantity is not None:
+                changes["quantity"] = quantity
+            if trigger_price is not None:
+                changes["trigger_price"] = trigger_price
+            self._orders[order_id] = (cid, replace(order, **changes))
+        return accepted
 
     def _sink_cancel(self, order_id: int) -> bool:
         entry = self._orders.get(order_id)
@@ -555,7 +685,9 @@ class BarStrategyAdapter(Strategy):
                     venue=venue,
                 )
             self._instrument_map[symbol] = spec
-        self.bar_strategy.on_start(self._context(self.clock.now_ns))
+        ctx = self._context(self.clock.now_ns)
+        self.time_state = self.bar_strategy._vq_start(ctx)
+        self.bar_strategy.on_start(ctx)
         self._started = True
 
     def on_bar(self, event: BarEvent) -> None:
@@ -582,13 +714,21 @@ class BarStrategyAdapter(Strategy):
         self._pending.clear()
         if self.portfolio.equity <= 0:
             return  # ruined: the bar engine stops here too
-        self.bar_strategy.on_bar(self._context(ts))
+        ctx = self._context(ts)
+        assert self.time_state is not None
+        self.time_state.before_bar(ctx)
+        self.bar_strategy.on_bar(ctx)
 
     def on_order(self, event: OrderEvent) -> None:
+        order_id = self._int_ids.get(event.client_order_id)
+        if order_id is None:
+            return
         if event.state.is_terminal:
-            order_id = self._int_ids.get(event.client_order_id)
-            if order_id is not None:
-                self._orders.pop(order_id, None)
+            self._orders.pop(order_id, None)
+            return
+        entry = self._orders.get(order_id)
+        if entry is not None and event.quantity != entry[1].quantity:  # sized by a parent / OUO
+            self._orders[order_id] = (entry[0], replace(entry[1], quantity=event.quantity))
 
     def on_fill(self, event: FillEvent) -> None:
         order_id = self._int_ids.get(event.client_order_id)
@@ -605,7 +745,10 @@ class BarStrategyAdapter(Strategy):
             event.fee,
             liquidity,
         )
-        self.bar_strategy.on_fill(self._context(event.ts_init), fill)
+        ctx = self._context(event.ts_init)
+        if self.time_state is not None:
+            self.time_state.on_fill(ctx, fill)
+        self.bar_strategy.on_fill(ctx, fill)
 
     def on_stop(self) -> None:
         if self._pending_ts is not None:
@@ -622,6 +765,10 @@ class _Sink:
     def __init__(self, adapter: BarStrategyAdapter) -> None:
         self._a = adapter
 
+    @property
+    def time_state(self) -> TimeState | None:
+        return self._a.time_state
+
     def submit(
         self,
         symbol: str,
@@ -631,14 +778,28 @@ class _Sink:
         tif: TimeInForce,
         tag: str,
         order_type: OrderType = OrderType.MARKET,
+        spec: OrderSpec | None = None,
     ) -> int:
-        return self._a._sink_submit(symbol, side, quantity, limit_price, tif, tag, order_type)
+        return self._a._sink_submit(symbol, side, quantity, limit_price, tif, tag, order_type, spec)
 
     def cancel(self, order_id: int) -> bool:
         return self._a._sink_cancel(order_id)
 
     def open_orders(self, symbol: str | None) -> tuple[Order, ...]:
         return self._a._sink_open_orders(symbol)
+
+    def link(self, kind: ContingencyKind, order_ids: tuple[int, ...]) -> str:
+        return self._a._sink_link(kind, order_ids)
+
+    def modify(
+        self,
+        order_id: int,
+        *,
+        limit_price: Decimal | None = None,
+        quantity: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+    ) -> bool:
+        return self._a._sink_modify(order_id, limit_price, quantity, trigger_price)
 
     def record(self, ts_ns: int, values: Mapping[str, float]) -> None:
         self._a._sink_record(ts_ns, values)

@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from vietquant.fast._np import np
+from vietquant.fast.factory import INDICATORS, indicator
 from vietquant.fast.panel import Panel, rolling_mean, rolling_var, zscore
 
 
@@ -54,6 +55,27 @@ def sma_windows(fast: object, slow: object) -> tuple[int, int]:
     return fast, slow
 
 
+def _sma_batch(
+    panel: Panel, fast: Any, slow: Any, symbols: Any = None, gross: Any = 0.95
+) -> dict[str, Any]:
+    """Factory batch hook: the shared-rolling-mean evaluation of many window pairs."""
+    levels = np.unique(gross)
+    if levels.size != 1:
+        raise NotImplementedError("the batched SMA grid needs one gross")
+    pairs = [sma_windows(f, s) for f, s in zip(fast.tolist(), slow.tolist(), strict=True)]
+    windows = np.array(pairs, dtype=np.int64)
+    weights = sma_crossover_batch(panel, windows[:, 0], windows[:, 1], symbols, float(levels[0]))
+    return {"weights": weights}
+
+
+@indicator(
+    "sma_crossover",
+    inputs=("panel",),
+    params={"fast": 20, "slow": 50, "symbols": None, "gross": 0.95},
+    outputs=("weights",),
+    static=("symbols",),
+    batch=_sma_batch,
+)
 def sma_crossover(
     panel: Panel,
     fast: int = 20,
@@ -115,6 +137,19 @@ def sma_crossover_batch(
     return out
 
 
+@indicator(
+    "xs_momentum",
+    inputs=("panel",),
+    params={
+        "lookback": 126,
+        "skip": 21,
+        "top": 3,
+        "bottom": 0,
+        "rebalance_every": 21,
+        "gross": 0.95,
+    },
+    outputs=("weights",),
+)
 def xs_momentum(
     panel: Panel,
     lookback: int = 126,
@@ -149,6 +184,21 @@ def xs_momentum(
     return out
 
 
+@indicator(
+    "zscore_reversion",
+    inputs=("panel",),
+    params={
+        "window": 20,
+        "entry": 2.0,
+        "exit": 0.5,
+        "symbols": None,
+        "gross": 0.95,
+        "long_only": False,
+    },
+    outputs=("weights",),
+    static=("symbols", "long_only"),
+    batch=lambda panel, **arrays: {"weights": zscore_reversion.func(panel, **arrays)},
+)
 def zscore_reversion(
     panel: Panel,
     window: Any = 20,
@@ -207,6 +257,12 @@ def zscore_reversion(
     return out if batched else out[0]
 
 
+@indicator(
+    "inverse_volatility",
+    inputs=("panel",),
+    params={"window": 60, "rebalance_every": 21, "gross": 0.95},
+    outputs=("weights",),
+)
 def inverse_volatility(
     panel: Panel, window: int = 60, rebalance_every: int = 21, gross: float = 0.95
 ) -> Any:
@@ -246,9 +302,21 @@ SIGNALS: dict[str, Callable[..., Any]] = {
 
 
 def signal(name: str, panel: Panel, **params: Any) -> Any:
-    """Weights of a built-in strategy by its event-engine name."""
-    try:
-        function = SIGNALS[name]
-    except KeyError:
-        raise ValueError(f"unknown signal {name!r}; choose from {sorted(SIGNALS)}") from None
-    return function(panel, **params)
+    """Weights of a built-in strategy by its event-engine name, or a registered indicator.
+
+    A name in :data:`SIGNALS` calls that function.  Any other name is looked up in
+    :data:`vietquant.fast.factory.INDICATORS` and evaluated with
+    :meth:`~vietquant.fast.factory.Indicator.run` (list-valued parameters form a paired grid):
+    an indicator whose only output is ``weights`` returns the ``(T, N)`` matrix for one set or
+    ``(P, T, N)`` for several, any other returns its
+    :class:`~vietquant.fast.factory.IndicatorResult`."""
+    if name in SIGNALS:
+        return SIGNALS[name](panel, **params)
+    if name not in INDICATORS:
+        known = sorted({*SIGNALS, *INDICATORS})
+        raise ValueError(f"unknown signal {name!r}; choose from {known}")
+    indicator_ = INDICATORS[name]
+    result = indicator_.run(panel, **params)
+    if indicator_.outputs == ("weights",):
+        return result.weights[0] if result.n_sets == 1 else result.weights
+    return result

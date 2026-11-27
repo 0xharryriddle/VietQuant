@@ -37,6 +37,8 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from vietquant import lab
+from vietquant.app import endpoints
+from vietquant.app.errors import ApiError
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
@@ -52,7 +54,7 @@ from vietquant.rl.registry import list_envs
 from vietquant.viz import render_dashboard, validate_payload
 from vietquant.viz.svg import tearsheet
 
-__all__ = ["AppServer"]
+__all__ = ["ApiError", "AppServer"]
 
 log = logging.getLogger("vietquant.app")
 
@@ -104,18 +106,29 @@ _SLIPPAGE_MODELS = [
     {"name": "none", "params": {}},
     {"name": "fixed_bps", "params": {"bps": "2"}},
     {"name": "sqrt_impact", "params": {"coefficient": "0.1"}},
+    {"name": "fixed_spread", "params": {"spread": "0", "spread_bps": "10"}},
+    {"name": "volume_share", "params": {"volume_limit": "0.025", "price_impact": "0.1"}},
+    {
+        "name": "almgren_chriss",
+        "params": {
+            "gamma": "0.314",
+            "eta": "0.142",
+            "alpha": "1",
+            "beta": "0.6",
+            "delta": "0.25",
+            "impact_time": "1",
+            "permanent_fraction": "0.5",
+            "noise_bps": "0",
+            "shares_out": None,
+            "sigma": None,
+            "seed": 0,
+        },
+    },
+    {"name": "transient", "params": {"kappa": "0.1", "resilience": "0"}},
 ]
 _SWEEP_METRICS = ["sharpe", "sortino", "cagr", "calmar", "total_return"]
 
 _ERR_RUN = "The run failed. Check the configuration and try again."
-
-
-class ApiError(Exception):
-    """An expected failure with a fixed, client-safe message."""
-
-    def __init__(self, status: int, code: str, message: str) -> None:
-        super().__init__(message)
-        self.status, self.code, self.message = status, code, message
 
 
 @cache
@@ -278,6 +291,7 @@ class AppServer:
         self._heavy = threading.BoundedSemaphore(MAX_HEAVY_JOBS)
         self._streams = threading.BoundedSemaphore(MAX_LIVE_STREAMS)
         self._closing = threading.Event()
+        self.studies_path = self.workspace / "vietquant-studies.db"
         self._write_lock = threading.Lock()
         self._cache_lock = threading.Lock()
         self._runs: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -514,6 +528,7 @@ class AppServer:
                     for env_id, summary in list_envs().items()
                 ],
             },
+            **endpoints.catalog_extras(),
             "flow_defaults": flow,
             "agent_defaults": _AGENT_DEFAULTS,
             "limits": {
@@ -526,6 +541,7 @@ class AppServer:
                 "rl_max_train_episodes": MAX_RL_TRAIN_EPISODES,
                 "rl_max_eval_episodes": MAX_RL_EVAL_EPISODES,
                 "rl_max_work_steps": MAX_RL_WORK,
+                **endpoints.limits(),
             },
             "workspace": str(self.workspace),
         }
@@ -595,6 +611,21 @@ class AppServer:
             }
 
         return self.cached("mm", config, lambda: self.run_heavy(build))
+
+    def optimize(self, config: object) -> dict[str, Any]:
+        return self.cached("optimize", config, lambda: endpoints.optimize_run(self, config))
+
+    def factor_eval(self, config: object) -> dict[str, Any]:
+        return self.cached("factor-eval", config, lambda: endpoints.factor_eval(self, config))
+
+    def factor_mine(self, config: object) -> dict[str, Any]:
+        return self.cached("factor-mine", config, lambda: endpoints.factor_mine(self, config))
+
+    def portfolio(self, config: object) -> dict[str, Any]:
+        return self.cached("portfolio", config, lambda: endpoints.portfolio_run(self, config))
+
+    def hft(self, config: object) -> dict[str, Any]:
+        return self.cached("hft", config, lambda: endpoints.hft_run(self, config))
 
     def live_spec(self, query: dict[str, list[str]]) -> tuple[lab.BookSpec, float]:
         def number(key: str, default: float, low: float, high: float) -> float:
@@ -694,8 +725,11 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
         def _json(self, value: Any, status: int = 200) -> None:
             self._send(status, _dumps(value), "application/json; charset=utf-8")
 
-        def _fail(self, status: int, code: str, message: str) -> None:
-            self._json({"error": {"code": code, "message": message}}, status)
+        def _fail(self, status: int, code: str, message: str, field: str | None = None) -> None:
+            error = {"code": code, "message": message}
+            if field:
+                error["field"] = field
+            self._json({"error": error}, status)
 
         # ---- request checks
         def _origin_ok(self) -> bool:
@@ -755,7 +789,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._post(unquote(url.path), query)
             except ApiError as exc:
-                self._fail(exc.status, exc.code, exc.message)
+                self._fail(exc.status, exc.code, exc.message, exc.field)
             except (BrokenPipeError, ConnectionResetError):
                 self.close_connection = True
             except Exception:
@@ -810,10 +844,41 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._json(app.book(self._json_body()))
             elif path == "/api/book/html":
                 self._html(app.book(self._json_body()), "vietquant-orderbook.html")
+            elif path == "/api/optimize":
+                self._json(app.optimize(self._json_body()))
+            elif path == "/api/optimize/html":
+                self._html(app.optimize(self._json_body()), "vietquant-optimization.html")
+            elif path == "/api/factor/validate":
+                self._json(endpoints.factor_check(self._json_body()))
+            elif path == "/api/factor/eval":
+                self._json(app.factor_eval(self._json_body()))
+            elif path == "/api/factor/eval/html":
+                self._html(app.factor_eval(self._json_body()), "vietquant-factor.html")
+            elif path == "/api/factor/mine":
+                self._json(app.factor_mine(self._json_body()))
+            elif path == "/api/factor/mine/html":
+                self._html(
+                    self._mined(app.factor_mine(self._json_body())), "vietquant-factor-mining.html"
+                )
+            elif path == "/api/portfolio":
+                self._json(app.portfolio(self._json_body()))
+            elif path == "/api/portfolio/html":
+                self._html(app.portfolio(self._json_body()), "vietquant-portfolio.html")
+            elif path == "/api/hft":
+                self._json(app.hft(self._json_body()))
+            elif path == "/api/hft/html":
+                self._html(app.hft(self._json_body()), "vietquant-hft.html")
             elif path == "/api/mm-eval":
                 self._json(app.mm_eval(self._json_body()))
             else:
                 raise ApiError(404, "not_found", "Not found.")
+
+        def _mined(self, result: dict[str, Any]) -> dict[str, Any]:
+            if result.get("payload") is None:
+                raise ApiError(
+                    409, "no_result", "No expression scored; mine again before exporting."
+                )
+            return result
 
         def _html(
             self,

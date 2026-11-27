@@ -122,6 +122,40 @@ Semantics follow `vietquant.core.identity.latest_observations`: a record is visi
 
 Limits: the store trusts the `available_at` you supply; it cannot know whether a vendor back-filled announcement dates. Calendar dates in the universe are venue-local; pass `tz=` where timestamps are UTC. Feature-panel use is in [Features](features.md#point-in-time-inputs).
 
+## Foreign room, VAS statements and fundamental ratios
+
+**Foreign room (`vietquant.data.fol`).** `ForeignRoomRecord` is one symbol-day (foreign buy/sell volume and value, remaining `room` in shares, optional `listed_shares` and `fol_pct`); `load_foreign_csv` reads `symbol,date,buy_volume,sell_volume,buy_value,sell_value,room[,listed_shares,fol_pct]`, `to_table` returns a table. Legal FOL percentages vary by company and sector and are data you supply (none hard-coded). `RoomLedger(room, cap=None)` follows the KRX rules ([VNDirect item 8](https://support.vndirect.com.vn/hc/vi/articles/46212519665689)) in exact integers: `buy_order` takes room on entry and raises `RoomRejected` when `room < quantity`; `amend_order` returns or takes the difference; `cancel_order` returns the unfilled remainder; `sell` frees room only when `settle(day)` reaches its settlement date; `negotiated_buy`/`negotiated_sell` handle domestic and foreign counterparties; `check()` asserts `room == initial − reserved − consumed + released`. Unfilled orders lapsing at the end of the day is an assumption `[unverified]`.
+
+```python
+from datetime import date
+from vietquant.data.fol import RoomLedger, RoomRejected
+
+led = RoomLedger(1_000)
+led.buy_order("a", 400)             # room 600
+led.sell(300, settle_on=date(2026, 11, 18))
+led.settle(date(2026, 11, 18))      # room 900
+```
+
+Flow features (`vietquant.features.vn_flow`, float sequences, no look-ahead, `None` warm-up): `foreign_net`, `foreign_net_ratio`, `room_pressure(room, limit)`, `room_change`, `active_buy_ratio(bu, sd, window)`, `active_net_flow`, `tick_rule_sides`, `active_volumes` (a tick-test estimate, not the vendors' aggressor flag).
+
+**VAS statements (`vietquant.data.vas`).** `items(template)`, `item`, `by_code` give stable item ids (`BS_TOTAL_ASSETS`, `IS_NET_REVENUE`, ...) for templates `DN`, `TCTD`, `CTCK`, `DNPNT`; DN income-statement codes were read in form B02-DN of Circular 200/2014/TT-BTC, other codes and the TCTD/CTCK/DNPNT line items are `[unverified]`. `check_identities(statement, template, tolerance=0)` tests the identities whose items are all present (e.g. `10 = 01 − 02`, `50 = 30 + 40`, `270 = 440`) and returns an `IdentityReport(checked, skipped, violations)`.
+
+**Ratios (`vietquant.features.fundamental_ratios`).** Records store discrete quarters under the VAS item ids; `ytd_to_quarterly` converts cumulative statements. All functions take `(store, symbol, at)` and use only records with `available_at <= at`: `ttm`, `roe`, `roa`, `gross_margin`, `operating_margin`, `net_margin`, `debt_to_equity`, `leverage`, `current_ratio`, `interest_coverage`, `nim`, `eps_ttm`, `pe`, `pb`, `fundamentals_snapshot`, `ratio_series`. Without feed announcement dates, `build_records(rows)` assumes the legal deadline of Circular 96/2020/TT-BTC art. 14 (20 days after the quarter, 30 for parent companies, 45 reviewed, 90 audited annual; `FilingLags` is configurable, compliance per issuer `[unverified]`).
+
+```python
+from datetime import date, datetime, timedelta
+from decimal import Decimal as D
+from vietquant.data.fundamentals import FundamentalStore
+from vietquant.features import fundamental_ratios as fr
+
+qs = [date(2025, 3, 31), date(2025, 6, 30), date(2025, 9, 30), date(2025, 12, 31)]
+store = FundamentalStore(fr.build_records([("AAA", "IS_NET_INCOME", q, D(10)) for q in qs]))
+at = fr.statement_available_at(qs[-1]) + timedelta(days=1)
+fr.ttm(store, "AAA", "IS_NET_INCOME", at)   # Decimal('40'); None one second before the 4th filing
+```
+
+Limits: no vendor ratios, no fiscal years that do not end on a calendar quarter, NIM defaults to a total-assets proxy.
+
 ## Export backtest results
 
 ```python

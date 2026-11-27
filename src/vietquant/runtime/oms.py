@@ -6,6 +6,11 @@ State machine (``OrderState``)::
     ACCEPTED  -> PARTIALLY_FILLED | FILLED | CANCELED | EXPIRED | REJECTED
     PARTIALLY_FILLED -> PARTIALLY_FILLED | FILLED | CANCELED | EXPIRED | REJECTED
 
+Conditional orders add the working states EMULATED (held by the venue's emulator), TRIGGERED
+(trigger met), RELEASED (sent on as a native order, or released by a parent fill) and
+PENDING_UPDATE (an amendment in flight); a working order may move between them freely and
+into any terminal state.
+
 (REJECTED after acceptance is a venue refusing to match, for example a leverage or margin
 check at fill time; the filled quantity so far stays booked.)
 
@@ -24,23 +29,24 @@ through the prefix (the live node includes a run stamp).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from vietquant.adapters.base import OrderRequest
+from vietquant.backtest.orders import OrderSpec
 from vietquant.core.domain import Side
 from vietquant.runtime.events import FillEvent, OrderEvent, OrderState
 
 _ZERO = Decimal(0)
 _S = OrderState
+_TERMINAL_MOVES = frozenset({_S.PARTIALLY_FILLED, _S.FILLED, _S.CANCELED, _S.EXPIRED, _S.REJECTED})
+_WORKING = frozenset({_S.ACCEPTED, _S.EMULATED, _S.TRIGGERED, _S.RELEASED, _S.PENDING_UPDATE})
 _ALLOWED: dict[OrderState, frozenset[OrderState]] = {
-    _S.SUBMITTED: frozenset(
-        {_S.ACCEPTED, _S.REJECTED, _S.PARTIALLY_FILLED, _S.FILLED, _S.CANCELED, _S.EXPIRED}
-    ),
-    _S.ACCEPTED: frozenset({_S.PARTIALLY_FILLED, _S.FILLED, _S.CANCELED, _S.EXPIRED, _S.REJECTED}),
-    _S.PARTIALLY_FILLED: frozenset(
-        {_S.PARTIALLY_FILLED, _S.FILLED, _S.CANCELED, _S.EXPIRED, _S.REJECTED}
-    ),
+    _S.SUBMITTED: _TERMINAL_MOVES | _WORKING,
+    # a working order may move between the working states (a parent releases a child that a
+    # trigger then fires; an amendment goes through PENDING_UPDATE and back)
+    **{w: _TERMINAL_MOVES | (_WORKING - {w}) for w in _WORKING},
+    _S.PARTIALLY_FILLED: _TERMINAL_MOVES | {_S.PENDING_UPDATE},
 }
 _FILL_STATES = frozenset({_S.PARTIALLY_FILLED, _S.FILLED})
 
@@ -51,6 +57,15 @@ class OmsError(Exception):
 
 class InvalidTransition(OmsError, ValueError):
     """An order event or fill that the state machine does not allow."""
+
+
+@dataclass(frozen=True, slots=True)
+class ExtendedOrderRequest(OrderRequest):
+    """An :class:`OrderRequest` that also carries the conditional / contingent fields of an
+    :class:`~vietquant.backtest.orders.OrderSpec` (trigger, trail, expiry, post-only, reduce-only,
+    contingency links).  Plain orders stay plain ``OrderRequest`` objects."""
+
+    spec: OrderSpec | None = None
 
 
 class UnknownOrder(OmsError, KeyError):
@@ -81,6 +96,11 @@ class ManagedOrder:
     reported_filled: Decimal = _ZERO
     external: bool = False
     trade_ids: set[str] = field(default_factory=set)
+    spec: OrderSpec | None = None
+
+    @property
+    def trigger_price(self) -> Decimal | None:
+        return None if self.spec is None else self.spec.trigger_price
 
     @property
     def remaining(self) -> Decimal:
@@ -95,6 +115,18 @@ class ManagedOrder:
         return self.notional / self.filled if self.filled else None
 
     def request(self) -> OrderRequest:
+        if self.spec is not None:
+            return ExtendedOrderRequest(
+                client_order_id=self.client_order_id,
+                instrument=self.instrument,
+                side=self.side,
+                quantity=self.quantity,
+                order_type=self.order_type,
+                price=self.price,
+                time_in_force=self.time_in_force,
+                tags=dict(self.tags),
+                spec=self.spec,
+            )
         return OrderRequest(
             client_order_id=self.client_order_id,
             instrument=self.instrument,
@@ -120,6 +152,7 @@ class ManagedOrder:
             filled=self.filled,
             venue_order_id=self.venue_order_id,
             reason=reason or self.reason,
+            trigger_price=self.trigger_price,
         )
 
     def _same_as(self, request: OrderRequest) -> bool:
@@ -130,6 +163,7 @@ class ManagedOrder:
             and self.order_type == request.order_type
             and self.price == request.price
             and self.time_in_force == request.time_in_force
+            and self.spec == getattr(request, "spec", None)
         )
 
 
@@ -182,6 +216,7 @@ class OrderManager:
         ts: int = 0,
         client_order_id: str | None = None,
         tags: Mapping[str, str] | None = None,
+        spec: OrderSpec | None = None,
     ) -> tuple[ManagedOrder, bool]:
         """Create a SUBMITTED order; returns ``(order, created)``.
 
@@ -202,6 +237,7 @@ class OrderManager:
             ts_created=ts,
             tags=dict(tags or {}),
             ts_updated=ts,
+            spec=None if spec is None or spec.is_default else spec,
         )
         existing = self._orders.get(cid)
         if existing is not None:
@@ -257,6 +293,17 @@ class OrderManager:
         order = self.get(event.client_order_id)
         if event.venue_order_id and not order.venue_order_id:
             order.venue_order_id = event.venue_order_id
+        if order.is_open and not order.external:  # amendments, parent sizing, OUO reductions
+            if event.quantity >= order.filled:
+                order.quantity = event.quantity
+            if event.price is not None and order.price is not None:
+                order.price = event.price
+            if (
+                event.trigger_price is not None
+                and order.spec is not None
+                and order.spec.trigger_price != event.trigger_price
+            ):
+                order.spec = replace(order.spec, trigger_price=event.trigger_price)
         state = event.state
         if state in _FILL_STATES:
             order.reported_filled = max(order.reported_filled, event.filled)

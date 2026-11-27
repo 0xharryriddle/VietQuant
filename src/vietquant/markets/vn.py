@@ -30,9 +30,11 @@ in brackets index :data:`SOURCES`, whose URLs are repeated in each profile's ``n
 
 Honest limits: broker commissions, margins and per-contract broker fees are *broker-specific
 defaults*, not exchange rules.  The caps on single orders for HNX and UPCoM were not stated in
-the 2025-26 sources read, so ``max_order_quantity`` is ``None`` there.  Ex-rights-day bands,
-CW price limits, restricted-stock periodic auctions (PCA) and negotiated (block) trades are not
-modelled.  HNX stocks are scheduled to move to HOSE with the first HOSE session on 2026-12-28
+the 2025-26 sources read, so ``max_order_quantity`` is ``None`` there.  Ex-rights-day bands and
+negotiated (block) trades are not modelled; restricted-stock periodic auctions live in
+:mod:`vietquant.markets.vn_status`, covered-warrant limits in :mod:`vietquant.markets.vn_cw`
+and ETFs in :func:`hose_etf`.  HNX stocks are scheduled to move to HOSE with the first HOSE
+session on 2026-12-28
 (last HNX stock session 2026-12-23); ``vn.hnx`` describes the exchange up to that date.
 
 These profiles are the *current* rules.  Dated changes read in sources (settlement, lot, odd-lot
@@ -44,7 +46,7 @@ Holidays and the lunar calendar live in :mod:`vietquant.markets.vn_calendar`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, time, timedelta
 from decimal import Decimal
 
@@ -280,12 +282,38 @@ def hose() -> MarketRules:
         notes=_equity_notes(
             f"HOSE rulebook summary (Feb 2026): {SOURCES['hose_rules']}",
             "Band +-7%; first listing day and return after a 25+ trading-day suspension +-20% "
-            "(FIRST_DAY_BAND_PCT). Reference price = previous close. ETFs/CWs use a 10 VND "
-            "tick (HOSE_ETF_TICKS); CW limits derive from the underlying and are not modelled.",
+            "(FIRST_DAY_BAND_PCT). Reference price = previous close. ETFs use hose_etf() "
+            "(10 VND tick) and covered warrants vn_cw.hose_cw() (band from the underlying).",
             "Max 500,000 shares per board-lot order. " + _ODD_LOT_NOTE,
             "No PLO on HOSE: unmatched LO/ATC orders expire at 14:45 (ACBS: "
             + SOURCES["acbs_hnx_hose_upcom"]
             + ").",
+        ),
+    )
+
+
+#: Id of the HOSE ETF profile (kept out of :data:`FIRST_DAY_BAND_PCT`, which is the set of
+#: registered per-venue profiles).
+HOSE_ETF_ID = "vn.hose.etf"
+
+
+def hose_etf() -> MarketRules:
+    """HOSE-listed ETFs: the HOSE stock rules with a 10 VND tick at every price.
+
+    Source: HOSE rulebook (Feb 2026), sections 5-6: ETFs quote in 10 VND steps, trade within
+    +-7% of the reference (+-20% on the first day or the first day back after a halt of 25+
+    trading days), board lot 100, same order types and sessions as stocks.  Creation/redemption
+    and the ETF's iNAV are not modelled.
+    """
+    return replace(
+        hose(),
+        id=HOSE_ETF_ID,
+        name="HOSE (Ho Chi Minh Stock Exchange) ETFs",
+        ticks=HOSE_ETF_TICKS,
+        notes=(
+            f"HOSE rulebook summary (Feb 2026), ETF rows: {SOURCES['hose_rules']}",
+            "Tick 10 VND at all prices; band +-7%, first day +-20%; lot 100, odd lots 1-99.",
+            "Settlement T+2, short selling not allowed, fees as for stocks (defaults).",
         ),
     )
 
@@ -384,7 +412,8 @@ def vn30f() -> MarketRules:
             "the contract month (vn30f_expiry); final settlement the next business day.",
             f"Initial margin 17% (broker-applied VSDC rate; Yuanta, effective 2025-10-10): "
             f"{SOURCES['yuanta_vn30f_margin_tax']}. VSDC revises the rate; override margin if "
-            "yours differs. Position limit 5,000 contracts (individuals), not enforced here.",
+            "yours differs. Position limit 5,000 contracts (individuals); the bar engine "
+            "enforces it when a futures config sets investor_type.",
             f"Fees: exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND per contract "
             f"(VPS, <200 contracts/day): {SOURCES['vps_derivative_fees']}. The fee schedule's "
             f"commission_bps carries the personal income tax, 0.1% x margin / 2 = 0.85 bps of "
@@ -403,7 +432,7 @@ def price_limits(
     day back after a suspension of ``rules.wide_band_after_days`` trading days; the bar engine
     applies it the same way.  Without ``first_day`` this is :meth:`MarketRules.limits`.
     """
-    if rules.id not in FIRST_DAY_BAND_PCT:
+    if rules.id not in FIRST_DAY_BAND_PCT and rules.id != HOSE_ETF_ID:
         raise ValueError(f"{rules.id!r} is not a Vietnamese profile")
     limits = rules.limits(reference, wide=first_day)
     if limits is None:

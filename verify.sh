@@ -24,7 +24,7 @@ case "${VIETQUANT_VERIFY_R:-0}" in
 esac
 case "${VIETQUANT_VERIFY_EXTRAS:-0}" in
   0) all_extra=();;
-  1) all_extra=(--extra all --extra drl);;
+  1) all_extra=(--extra all --extra drl --extra jit);;
   *) printf '%s\n' 'VIETQUANT_VERIFY_EXTRAS must be 0 or 1.' >&2; exit 1;;
 esac
 case "${VIETQUANT_VERIFY_NATIVE:-0}" in
@@ -110,6 +110,6 @@ if [[ "${VIETQUANT_VERIFY_NATIVE:-0}" == "1" ]]; then
   uv run --locked --no-sync python -m zipfile -e "${native_wheels[0]}" "$scratch/native/site"
   PYTHONPATH="$scratch/native/site" VIETQUANT_REQUIRE_NATIVE=1 \
     uv run --locked --no-sync python tools/pytest_execution_guard.py -q -p no:cacheprovider \
-    tests/test_native.py
+    tests/test_native.py tests/test_hft_native.py
 fi
 printf '%s\n' 'Local verification passed. Remote CI and release are separate gates.'

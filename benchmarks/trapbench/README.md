@@ -30,3 +30,8 @@ path is graded. `python benchmarks/trapbench/run_external.py --help` lists the o
 Adapters: `vectorbt`, `backtrader`, `backtesting`, `bt`, `nautilus`, `qlib` (binary-format dump
 plus the `Exchange` limit check), `zipline` (custom bundle and calendar), `quantconnect`
 (documented only: the MCP server's documented tool list).
+
+Realism traps (`stop_gap`, `intrabar_conflict`, `t2_stop`, `lookahead_indicator`, `margin_call`):
+run `run_external.py --only <those ids>`; the results of 2026-11-27 are in `results/2026-11-27.*`.
+Use fresh environments (`uv venv /tmp/tb-ext --python 3.12`, `uv venv /tmp/tb-zip --python 3.11`
+with `zipline-reloaded "numpy<2"`).

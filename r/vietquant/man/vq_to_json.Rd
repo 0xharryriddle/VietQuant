@@ -25,7 +25,7 @@ decide what is an object, an array and a scalar:
 \code{symbols = "AAA"} works;
 \item an empty list is \verb{[]}, except under the object-valued keys \code{params},
 \code{instruments}, \code{flow}, \code{agent}, \code{account}, \code{costs}, \code{slippage},
-\code{execution}, \code{analysis}, \code{benchmark} and \code{sweep}, where it is \code{{}};
+\code{execution}, \code{exits}, \code{analysis}, \code{benchmark} and \code{sweep}, where it is \code{{}};
 \item \code{NULL} and \code{NA} become \code{null};
 \item strings stay strings, so decimals such as \code{"0.0015"} stay exact decimals;
 \item \code{POSIXct} and \code{Date} become ISO-8601 UTC text, factors become text.

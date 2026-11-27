@@ -87,6 +87,85 @@ def _events(trap: c.TrapDir, kind: str, exit_age: int) -> dict:
     return {**c.performance(pf.value().to_numpy()), "trades": int(entries.to_numpy().sum())}
 
 
+def _bracket(trap: c.TrapDir) -> dict:
+    """The documented stop idiom: ``from_signals(open=, high=, low=, sl_stop=, tp_stop=)``.
+
+    Entries are signalled on every bar and filled at the open (``price=open``); vectorbt ignores
+    an entry while a position is open, so each flat bar buys.  ``sl_stop`` / ``tp_stop`` are
+    fractions of the entry fill price.
+    """
+    close, open_ = trap.wide("close"), trap.wide("open")
+    high, low = trap.wide("high"), trap.wide("low")
+    entries = pd.DataFrame(True, index=close.index, columns=close.columns)
+    entries.iloc[0] = False
+    kwargs = {}
+    if trap.task["target_pct"] is not None:
+        kwargs["tp_stop"] = float(trap.task["target_pct"])
+    pf = vbt.Portfolio.from_signals(
+        close,
+        entries,
+        False,
+        price=open_,
+        open=open_,
+        high=high,
+        low=low,
+        sl_stop=float(trap.task["stop_pct"]),
+        size=float(trap.task["weight"]),
+        size_type="percent",
+        group_by=True,
+        cash_sharing=True,
+        init_cash=trap.initial_cash,
+        freq="1D",
+        **kwargs,
+    )
+    trades = pf.trades.records_readable
+    through = float(
+        (trades["Avg Exit Price"]
+         < trades["Avg Entry Price"] * (1 - float(trap.task["stop_pct"])) * (1 - 1e-6)).sum()
+    )  # fmt: skip
+    return {
+        **c.performance(pf.value().to_numpy()),
+        "trades": int(len(trades)),
+        "exits_below_the_stop": through,
+    }
+
+
+def _leaky(trap: c.TrapDir) -> tuple[float, float]:
+    """``from_signals`` on the centred and the trailing SMA-rising signal, filled at the open."""
+    close, open_ = trap.wide("close"), trap.wide("open")
+    window = int(trap.task["window"])
+    sharpes = []
+    for centred in (True, False):
+        rising = pd.DataFrame(
+            {s: c.sma_rising(close[s], window, centred) for s in close.columns}, index=close.index
+        )
+        pf = vbt.Portfolio.from_signals(
+            close,
+            rising.shift(1, fill_value=False),
+            ~rising.shift(1, fill_value=False),
+            price=open_,
+            size=float(trap.task["weight"]),
+            size_type="percent",
+            init_cash=trap.initial_cash,
+            freq="1D",
+        )
+        sharpes.append(c.performance(pf.value().to_numpy())["sharpe"])
+    return sharpes[0], sharpes[1]
+
+
+def _margin(trap: c.TrapDir) -> dict:
+    """``from_orders(size=1.9, size_type="targetpercent")`` at the second bar's open."""
+    close, open_ = trap.wide("close"), trap.wide("open")
+    size = pd.DataFrame(np.nan, index=close.index, columns=close.columns)
+    size.iloc[1] = float(trap.task["weight"])
+    pf = vbt.Portfolio.from_orders(
+        close, size=size, size_type="targetpercent", price=open_, init_cash=trap.initial_cash,
+        freq="1D",
+    )  # fmt: skip
+    reached = float((pf.asset_value() / pf.value()).max().max())
+    return {**c.performance(pf.value().to_numpy()), "max_position_over_equity": reached}
+
+
 def run(trap_id: str, trap: c.TrapDir) -> dict:
     def done(metrics, remarks, verdict=None):
         return c.record(
@@ -103,6 +182,31 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     def na(reason, verdict="n/a"):
         return c.not_applicable(FRAMEWORK, trap_id, trap, reason, dist=DIST, verdict=verdict)
 
+    if trap_id in ("stop_gap", "intrabar_conflict", "t2_stop"):
+        m = _bracket(trap)
+        note = {
+            "stop_gap": "sl_stop with open/high/low given.",
+            "intrabar_conflict": "sl_stop and tp_stop with open/high/low given.",
+            "t2_stop": NO_RULES + " The stop fires as soon as price crosses it.",
+        }[trap_id]
+        return done(m, [note + f" {m['exits_below_the_stop']:.0f} exits filled below the stop."])
+    if trap_id == "margin_call":
+        m = _margin(trap)
+        return done(
+            m,
+            [
+                "from_orders has no leverage or margin parameter (only lock_cash/init_cash): a "
+                f"target of 1.9x equity reached {m['max_position_over_equity']:.2f}x, so the "
+                "leveraged book of the task cannot be expressed and no margin call exists."
+            ],
+            verdict="n/a",
+        )
+    if trap_id == "lookahead_indicator":
+        leaky, causal = _leaky(trap)
+        return c.lookahead_record(
+            FRAMEWORK, trap, leaky, causal, [], [],
+            dist=DIST,
+        )  # fmt: skip
     if trap_id == "same_bar":
         return done(
             _same_bar(trap),

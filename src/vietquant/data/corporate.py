@@ -11,8 +11,9 @@ A :class:`CorporateAction` is keyed by ``(symbol, ex_date)``.  Value conventions
 * ``RIGHTS``: ``value`` = new shares per held share, ``price`` = subscription price.  Price
   factor ``TERP / P`` with the theoretical ex-rights price
   ``TERP = (P + value * price) / (1 + value)``
-  (rights are assumed fully subscribed; a TERP above ``P`` is a deep-discount issue that raises
-  the price and is rejected).
+  (``adjust_bars`` assumes the rights are fully subscribed; the engine instead follows the
+  action's ``policy`` -- subscribe, sell or lapse -- with ``payment_date`` and ``listing_date``;
+  a TERP above ``P`` is a deep-discount issue that raises the price and is rejected).
 
 Backward adjustment (the default) leaves the latest prices untouched and multiplies every bar dated
 *before* an ex-date by that action's factor, so the series is free of ex-date gaps and its return
@@ -66,13 +67,25 @@ _ALIASES = {
 }
 
 
+RIGHTS_POLICIES = ("subscribe", "sell", "lapse")
+_OPTIONAL_COLUMNS = ("price", "listing_date", "policy", "record_date", "payment_date")
+
+
 @dataclass(frozen=True, slots=True)
 class CorporateAction:
     """One action effective at the open of ``ex_date`` (see the module docstring for ``value``).
 
-    ``listing_date`` (bonus shares and splits only, on or after ``ex_date``) is the day the new
-    shares start trading; the bar engine credits them on the ex-date but does not let them be
-    sold before ``listing_date``.  ``None`` means they are sellable at once."""
+    ``listing_date`` (bonus shares, splits and rights) is the day the new shares start trading;
+    the bar engine credits them on the ex-date (rights: on the payment date) but does not let
+    them be sold before ``listing_date``.  ``None`` means they are sellable at once.
+
+    Rights issues only: ``policy`` is what the holder does with the entitlement (``subscribe``
+    pays ``price`` per new share on ``payment_date``; ``sell`` sells the rights at their
+    theoretical value on ``payment_date``; ``lapse`` lets them expire); ``None`` takes the
+    engine's ``rights_policy``.  ``payment_date`` (default: the ex-date) is when the subscription
+    is paid or the rights are sold; ``record_date`` is informational (entitlement is fixed by the
+    holding at the close before the ex-date).  Dates must satisfy
+    ``ex_date <= payment_date <= listing_date``."""
 
     symbol: str
     ex_date: date
@@ -80,6 +93,9 @@ class CorporateAction:
     value: Decimal
     price: Decimal | None = None
     listing_date: date | None = None
+    policy: str | None = None
+    record_date: date | None = None
+    payment_date: date | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol:
@@ -91,19 +107,40 @@ class CorporateAction:
         _positive(self.value, "value")
         if self.type is ActionType.SPLIT and self.value == 1:
             raise ValueError("split value 1 changes nothing")
-        if self.type is ActionType.RIGHTS:
+        rights = self.type is ActionType.RIGHTS
+        if rights:
             if self.price is None:
                 raise ValueError("rights actions require price (the subscription price)")
             _positive(self.price, "price")
         elif self.price is not None:
             raise ValueError(f"{self.type.value} actions do not take a price")
+        if not rights:
+            for name in ("policy", "record_date", "payment_date"):
+                if getattr(self, name) is not None:
+                    raise ValueError(f"{self.type.value} actions do not take {name}")
+        if self.policy is not None and self.policy not in RIGHTS_POLICIES:
+            raise ValueError(f"policy must be one of {RIGHTS_POLICIES}")
+        for name in ("record_date", "payment_date"):
+            day = getattr(self, name)
+            if day is not None:
+                if not isinstance(day, date):
+                    raise TypeError(f"{name} must be a date")
+                if day < self.ex_date:
+                    raise ValueError(f"{name} must be on or after ex_date")
         if self.listing_date is not None:
             if not isinstance(self.listing_date, date):
                 raise TypeError("listing_date must be a date")
-            if not self.adds_shares:
+            if not (self.adds_shares or rights):
                 raise ValueError(f"{self.type.value} actions do not take a listing_date")
             if self.listing_date < self.ex_date:
                 raise ValueError("listing_date must be on or after ex_date")
+            if self.payment_date is not None and self.listing_date < self.payment_date:
+                raise ValueError("listing_date must be on or after payment_date")
+
+    @property
+    def pays_on(self) -> date:
+        """Payment date of a rights issue (the ex-date unless ``payment_date`` is set)."""
+        return self.payment_date or self.ex_date
 
     @property
     def adds_shares(self) -> bool:
@@ -155,9 +192,20 @@ def volume_factor(action: CorporateAction) -> Decimal:
     return action.share_ratio
 
 
+def _parse_date(record: Mapping[str, object], key: str, where: str) -> date | None:
+    text = record.get(key)
+    if text in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(text).strip())
+    except ValueError:
+        raise ValueError(f"{where}: {key} must be YYYY-MM-DD, got {text!r}") from None
+
+
 def parse_action(record: Mapping[str, object], *, where: str = "action") -> CorporateAction:
-    """Build an action from ``{"symbol", "ex_date", "type", "value", "price"?}`` (strings)."""
-    unknown = set(record) - {"symbol", "ex_date", "type", "value", "price", "listing_date"}
+    """Build an action from ``{"symbol", "ex_date", "type", "value", "price"?, "listing_date"?,
+    "policy"?, "record_date"?, "payment_date"?}`` (strings)."""
+    unknown = set(record) - {"symbol", "ex_date", "type", "value", *_OPTIONAL_COLUMNS}
     if unknown:
         raise ValueError(f"{where}: unknown fields {sorted(unknown)}")
     missing = {"symbol", "ex_date", "type", "value"} - set(record)
@@ -169,49 +217,50 @@ def parse_action(record: Mapping[str, object], *, where: str = "action") -> Corp
         raise ValueError(
             f"{where}: type must be one of {sorted(_ALIASES)}, got {record['type']!r}"
         ) from None
-    try:
-        ex_date = date.fromisoformat(str(record["ex_date"]).strip())
-    except ValueError:
-        raise ValueError(
-            f"{where}: ex_date must be YYYY-MM-DD, got {record['ex_date']!r}"
-        ) from None
+    ex_date = _parse_date(record, "ex_date", where)
+    assert ex_date is not None
     price_text = record.get("price")
     try:
         value = Decimal(str(record["value"]).strip())
         price = None if price_text in (None, "") else Decimal(str(price_text).strip())
     except InvalidOperation:
         raise ValueError(f"{where}: value and price must be decimal numbers") from None
-    listing_text = record.get("listing_date")
-    listing_date = None
-    if listing_text not in (None, ""):
-        try:
-            listing_date = date.fromisoformat(str(listing_text).strip())
-        except ValueError:
-            raise ValueError(
-                f"{where}: listing_date must be YYYY-MM-DD, got {listing_text!r}"
-            ) from None
+    policy_text = record.get("policy")
+    policy = None if policy_text in (None, "") else str(policy_text).strip().lower()
     try:
         return CorporateAction(
-            str(record["symbol"]).strip(), ex_date, kind, value, price, listing_date
+            str(record["symbol"]).strip(),
+            ex_date,
+            kind,
+            value,
+            price,
+            _parse_date(record, "listing_date", where),
+            policy,
+            _parse_date(record, "record_date", where),
+            _parse_date(record, "payment_date", where),
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{where}: {exc}") from None
 
 
 def load_actions_csv(source: TextIO | str | Path) -> list[CorporateAction]:
-    """Parse ``symbol,ex_date,type,value[,price][,listing_date]`` rows (header required, ISO
+    """Parse ``symbol,ex_date,type,value`` plus any of the optional columns ``price``,
+    ``listing_date``, ``policy``, ``record_date``, ``payment_date`` (header required, ISO
     dates)."""
     if isinstance(source, str | Path):
         with open(source, newline="", encoding="utf-8") as handle:
             return load_actions_csv(handle)
     reader = csv.reader(source)
     header = [h.strip() for h in next(reader, [])]
-    optional = [["price"], ["listing_date"], ["price", "listing_date"]]
-    if header[:4] != ["symbol", "ex_date", "type", "value"] or (
-        header[4:] and header[4:] not in optional
+    extra = header[4:]
+    if (
+        header[:4] != ["symbol", "ex_date", "type", "value"]
+        or len(set(extra)) != len(extra)
+        or not set(extra) <= set(_OPTIONAL_COLUMNS)
     ):
         raise ValueError(
-            "corporate action csv header must be symbol,ex_date,type,value[,price][,listing_date]"
+            "corporate action csv header must be symbol,ex_date,type,value"
+            "[,price][,listing_date][,policy][,record_date][,payment_date]"
         )
     actions = []
     for row in reader:

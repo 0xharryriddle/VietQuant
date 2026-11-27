@@ -26,6 +26,12 @@ Step-by-step lessons that run end to end on synthetic data.
 18. [Research methods from the literature](tutorials/18-research-methods.md): jump-model regimes, conformal VaR, forecast and factor tests, learned portfolios with random features, rough volatility and the CNN-transformer statistical-arbitrage allocator.
 19. [Publishable market reports with Studio](tutorials/19-studio-reports.md): a daily market report, a myth check, an index history and an independent strategy review as verified bilingual threads, TikTok carousels, articles and charts.
 20. [Verifiable research end to end](tutorials/20-verifiable-research.md): the Trap Bench, rules of the trading date, a point-in-time universe, a counted and sealed study, one lockbox look and an AI agent whose tries are counted.
+21. [Protective stops and brackets on HOSE](tutorials/21-stops-and-brackets.md): an emulated stop under T+2 and price bands, gap-through fills, the four intrabar policies and the lab `exits` block.
+22. [Parameter search and walk-forward optimisation](tutorials/22-parameter-search-and-walk-forward.md): random against TPE against grid, `vietquant optimize --wfo`, selection percentile, and every trial counted in a study with the deflated Sharpe ratio.
+23. [Labels and meta-labelling](tutorials/23-labels-and-meta-labeling.md): CUSUM events, HOSE triple-barrier labels, a meta-model on an SMA primary, sample weights and CPCV against a null.
+24. [Portfolio risk measures](tutorials/24-portfolio-risk-measures.md): minimum variance against minimum CVaR against HERC out of sample, sector caps and whole 100-share lots.
+25. [Tick-level backtesting](tutorials/25-tick-level-backtesting.md): a synthetic tape, a market maker, and how the queue model and latency move fills.
+26. [Factor research with expressions](tutorials/26-factor-mining-with-expressions.md): Qlib-style expressions, Alpha360, a pre-registered factor against mining, and the deflated verdict.
 
 ## Guides
 
@@ -36,19 +42,33 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Studies and the lockbox](studies.md) | Search accounting: every trial recorded, the best result deflated by the true trial count (DSR) and checked for overfitting (PBO), and a holdout that opens once. |
 | [AI agents (MCP)](mcp.md) | The guard-railed MCP server: agents research through VietQuant tools, every backtest is a counted trial, budgets are enforced and the lockbox stays sealed. |
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
-| [Features and factors](features.md) | Leakage-safe feature panels, factor reports and time-ordered splits. |
-| [Alpha158 features](alpha158.md) | Qlib's Alpha158 feature set in pure Python, matched against Qlib itself. |
+| [Features and factors](features.md) | Leakage-safe feature panels, 51 TA-Lib-style indicators and 38 candlestick patterns checked against TA-Lib, similarity search, seasonality, rotation graphs, streaming indicators, factor reports and time-ordered splits. |
+| [Expressions and factor mining](expressions.md) | A Qlib-compatible expression language, processors, an expression cache, point-in-time screens and factor mining whose every candidate is a counted trial. |
+| [Alpha158 and Alpha360](alpha158.md) | Qlib's Alpha158 and Alpha360 feature sets in pure Python, matched against Qlib itself. |
+| [Bars, events and labels](labels-and-bars.md) | Streaming consolidators (time, tick, volume, dollar, imbalance, run, Renko, range bars), CUSUM events, triple-barrier and meta labels with VN rules, sample uniqueness, fractional differencing, ADF and bet sizing. |
+| [Model validation](model-validation.md) | Combinatorial purged cross-validation, feature importance (MDI, MDA, SFI, clustered), structural-break tests, microstructure, entropy and turbulence features. |
+| [Analytics and robustness](analytics.md) | Risk and performance metrics, drawdown records, Monte Carlo risk of ruin, time-weighted returns, factor tearsheets, event studies, permutation tests and trade breakdowns. |
 | [Market regimes](regimes.md) | Regime detection, persistence, regime filters and their validation. |
 | [Reinforcement learning](rl.md) | Fifteen environments (trading, portfolio, execution, market making, hedging, optimal stopping, liquidation, routing, runtime, wealth, pairs, multi-asset statistical arbitrage, Vietnamese equities, strategy selection, multi-agent), 47 agents, reward shaping, evaluation, validation, tuning, offline RL and off-policy evaluation, imitation, vectorised environments, multi-agent training, deployment and Gymnasium. |
 | [Synthetic markets](synth.md) | Path generators (GBM, Heston, rough Bergomi, Merton, OU, GARCH, regimes, cointegration, factor models with mean-reverting residuals), calibration, bootstraps, stress scenarios and OHLCV construction. |
 | [Derivatives pricing](derivatives.md) | Black–Scholes, implied volatility, Merton jumps, binomial trees and Longstaff–Schwartz, the references for the derivative environments. |
-| [Markets](markets.md) | Venue rules for Vietnam, US equities, crypto, FX and futures: calendars, sessions, ticks, lots, price bands, settlement and fees. |
+| [Markets](markets.md) | Venue rules for Vietnam, US equities, crypto, FX and futures: calendars, sessions, ticks, lots, price bands, settlement and fees; VN30F settlement, continuous futures, stock status, KRX auction priority, ETFs and covered warrants, foreign room. |
+| [Orders and execution](orders.md) | Stop, stop-limit, MIT/LIT, trailing, bracket, OCO/OUO/OTO, GTD, MTL/MOK/MAK, post-only and reduce-only orders, intrabar policies, emulation on venues without native stops, T+n pending exits and lab `exits`. |
+| [Financing, margin and settlement](financing.md) | Margin-loan and cash interest, borrow fees, perpetual funding, T+n cash settlement with advances, margin calls with forced liquidation, cash flows and time-weighted returns, initial positions, VN30F variation margin, expiry, limits and rolls, rights issues, foreign room and stock status. |
+| [Strategy time features](strategies.md) | Multi-timeframe data with completed bars only, calendar schedules, warm-up, consolidators and position lifecycle hooks, identical in the bar engine and the runtime. |
+| [Executors](executors.md) | Hummingbot-style position (triple barrier with trailing), DCA, grid, TWAP, arbitrage and cross-exchange market-making executors with controllers, identical in the bar engine and the runtime. |
 | [Live trading](live.md) | The event runtime: one strategy code path for backtest, replay, paper and live trading, with order management and pre-trade risk. |
 | [Providers](providers.md) | Data feeds and brokers: what is free, what needs a key, what was verified, and the credentials each one reads. |
 | [Data lake](lake.md) | Parquet and DuckDB storage, incremental ingestion, event recording, compaction and content hashes. |
 | [Portfolio construction](portfolio.md) | Covariance estimators, optimisers and constraints, Black–Litterman, risk analytics, factor model, cost-aware learned portfolios, the double-selection factor test, PCA residuals and the `optimized_portfolio` strategy. |
+| [Portfolio estimators](portfolio-estimators.md) | Shrinkage, denoising and robust covariances, expected-return estimators, entropy pooling and Black–Litterman priors, and hierarchical allocation (HERC, NCO, Schur). |
+| [Rebalancing and composition](rebalancing.md) | Calendar date and time rules, drift triggers and weight transforms, the `pipeline` algo-stack strategy and multi-strategy composition. |
 | [Experiments and ML](experiments.md) | The run registry and reproduction, purged and walk-forward validation, model factories and the `ml_signal` strategy. |
-| [Performance](performance.md) | The fast vectorised engine, parameter sweeps, event-versus-fast parity, the native core and the benchmark suite. |
+| [Performance](performance.md) | The fast vectorised engine with signals, orders, stops and band locks, parameter sweeps, event-versus-fast parity, the native core and the benchmark suite. |
+| [Parameter search and walk-forward](optimization.md) | Grid, random, Latin hypercube, Hyperband, TPE, Gaussian-process, genetic and CMA-ES search, parallel runs identical to serial, a result cache and walk-forward optimisation, with every trial counted. |
+| [Tick-level (HFT) backtesting](hft.md) | Tick, L2 and L3 replay with two clocks, queue-position and latency models, partial-fill exchange models and accelerated fill screening. |
+| [Operations and protections](operations.md) | Trading protections, point-in-time universe filters and webhook/Telegram notifications. |
+| [Strategy audits](strategy-audit.md) | Look-ahead and recursive-indicator audits of any bar strategy. |
 | [Deployment](deployment.md) | The authenticated API server, Docker, the docs site and the release workflows. |
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |
 | [Plugins](plugins.md) | Shipping strategies, data sources, cost and slippage models, and market makers as packages. |

@@ -22,12 +22,15 @@ equity agrees with the Decimal engine to rounding error when lots are fractional
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vietquant import analytics
 from vietquant.fast._np import np
 from vietquant.fast.panel import Panel, as_panel
 from vietquant.tables import Table
+
+if TYPE_CHECKING:
+    from vietquant.fast.stops import StopSpec
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -44,7 +47,10 @@ class FastResult:
     turnover: Any
     weights: Any
     stats: dict[str, float | int | None]
+    trades: Any = None
 
+    # ``trades`` is a :class:`~vietquant.fast.portfolio.TradeRecords` for runs through the
+    # order-driven core (stops, cash flows, ``from_signals``) and ``None`` otherwise.
     def to_table(self) -> Table:
         """Equity, returns and turnover per bar (``ts`` is the bar close)."""
         from vietquant.core.domain import from_ns
@@ -243,11 +249,21 @@ def backtest(
     slippage_bps: float = 0.0,
     sell_tax_bps: float = 0.0,
     periods_per_year: int = 252,
+    stops: StopSpec | None = None,
+    cash_flows: Any = None,
+    tradable: Any = None,
 ) -> FastResult:
     """Backtest target weights ``(T, N)`` decided at each close, executed at the next open.
 
     ``prices`` is a :class:`~vietquant.fast.panel.Panel`, :class:`~vietquant.data.bars.MarketData`
     or a mapping with ``open``/``close`` arrays.  See the module docstring for the model.
+
+    ``stops`` (a :class:`~vietquant.fast.stops.StopSpec`), ``cash_flows`` (deposits credited at
+    each close, ``(T,)``; the returns and statistics are then time-weighted) and ``tradable``
+    (a boolean mask, or a ``(can_buy, can_sell)`` pair, of bars on which orders may fill) switch
+    to the order-driven core of :mod:`vietquant.fast.portfolio`, which agrees with this engine
+    to rounding error when none of them bites.  A stop-out leaves the position flat until the
+    next non-``NaN`` weight row; ``FastResult.trades`` then holds the trade records.
     """
     panel = as_panel(prices)
     _check_costs(
@@ -261,6 +277,22 @@ def backtest(
     if isinstance(periods_per_year, bool) or periods_per_year < 1:
         raise ValueError("periods_per_year must be a positive integer")
     w = check_weights(weights, panel.shape)
+    if stops is not None or cash_flows is not None or tradable is not None:
+        from vietquant.fast.portfolio import run_weights
+
+        result = run_weights(
+            panel,
+            w,
+            initial_cash=initial_cash,
+            costs_bps=costs_bps,
+            slippage_bps=slippage_bps,
+            sell_tax_bps=sell_tax_bps,
+            periods_per_year=periods_per_year,
+            stops=stops,
+            cash_flows=cash_flows,
+            tradable=tradable,
+        )
+        return result.fast(0)
     equity, turnover, kept = simulate(
         panel,
         w[None],

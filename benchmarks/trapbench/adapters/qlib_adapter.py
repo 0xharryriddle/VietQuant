@@ -115,6 +115,24 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
                 "default is no limit (limit_threshold=None) unless a region config sets one."
             ],
         )
+    if trap_id in ("stop_gap", "intrabar_conflict", "t2_stop"):
+        return na(
+            "Not run: Qlib's backtest executor is score-driven (TopkDropoutStrategy decides "
+            "target positions, Exchange.deal_price fills them); it has no stop, bracket or "
+            "conditional order, so a protective-stop strategy is not expressible."
+        )
+    if trap_id == "margin_call":
+        return na(
+            "Not run: Qlib's backtest Account holds cash and positions with no loan or margin "
+            "model that we found in its documentation, and its executor is score-driven; a "
+            "leveraged buy-and-hold with margin calls is not expressible. Not measured."
+        )
+    if trap_id == "lookahead_indicator":
+        return na(
+            "Not run: a Qlib strategy consumes model scores, not a hand-built indicator, so "
+            "the centred-indicator task is not expressible idiomatically; no look-ahead audit "
+            "was found in its documentation. Not measured."
+        )
     if trap_id == "same_bar":
         return na(
             "Qlib trades the signal of day t-1 at the deal_price of day t (default close); "

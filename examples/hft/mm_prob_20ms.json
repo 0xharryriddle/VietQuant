@@ -1,0 +1,35 @@
+{
+  "data": {
+    "source": "csv",
+    "path": "tape.csv"
+  },
+  "asset": {
+    "symbol": "HPG",
+    "tick_size": "50",
+    "lot_size": "100"
+  },
+  "latency": {
+    "model": "constant",
+    "entry_ns": 20000000,
+    "response_ns": 20000000
+  },
+  "queue": {
+    "model": "prob",
+    "fn": "power",
+    "n": 2
+  },
+  "exchange": "partial",
+  "fees": {
+    "maker_bps": "15",
+    "taker_bps": "15",
+    "sell_tax_bps": "10"
+  },
+  "record_interval_ns": 1000000000,
+  "strategy": {
+    "name": "market_maker",
+    "half_spread_ticks": 1,
+    "qty_lots": 1,
+    "max_position": 5,
+    "interval_ns": 100000000
+  }
+}

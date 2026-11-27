@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 
 import backtrader as bt
 
@@ -107,6 +108,82 @@ class Monthly(Curve):
             self.order_target_percent(d, target=self.p.weight / len(live))
 
 
+class Brackets(Curve):
+    """Flat -> ``buy_bracket`` (market entry, Stop child, Limit child); repeat after the exit."""
+
+    params = (("trap", None),)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.active: set[str] = set()
+        self.trades = 0
+        self.stop_fills = 0
+        self.below = 0
+
+    def notify_order(self, order) -> None:
+        name = order.data._name
+        if order.status == order.Completed:
+            if order.isbuy():
+                self.trades += 1
+            else:
+                self.active.discard(name)
+                if order.exectype == bt.Order.Stop:
+                    self.stop_fills += 1
+                    self.below += order.executed.price < order.created.price - 1e-9
+        elif order.status in (order.Canceled, order.Margin, order.Rejected) and order.isbuy():
+            self.active.discard(name)
+
+    def next(self) -> None:
+        self.record()
+        trap = self.p.trap
+        for d in self.datas:
+            if d._name in self.active or self.getposition(d).size:
+                continue
+            qty = c.bracket_qty(trap, self.broker.getvalue(), d.close[0])
+            if qty <= 0:
+                continue
+            stop, target = c.bracket_levels(trap, d.close[0])
+            target = d.close[0] * 10 if target is None else target  # the bracket needs both legs
+            self.buy_bracket(
+                data=d, size=qty, exectype=bt.Order.Market, stopprice=stop, limitprice=target
+            )
+            self.active.add(d._name)
+
+
+class Levered(Curve):
+    """Buy ``weight`` x equity on the first bar (a loan) and hold."""
+
+    params = (("weight", 1.9),)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.done = False
+        self.statuses: list[str] = []
+
+    def notify_order(self, order) -> None:
+        self.statuses.append(order.getstatusname())
+
+    def next(self) -> None:
+        self.record()
+        if not self.done:
+            self.done = True
+            self.buy(size=int(self.broker.getvalue() * self.p.weight / self.data.close[0]))
+
+
+class Hold(Curve):
+    """Hold while the precomputed signal is on (``rising[i]`` for the bar with index ``i``)."""
+
+    params = (("rising", None), ("weight", 0.95))
+
+    def next(self) -> None:
+        self.record()
+        on = bool(self.p.rising[len(self) - 1])
+        if self.position and not on:
+            self.close()
+        elif not self.position and on:
+            self.buy(size=int(self.broker.getvalue() * self.p.weight / self.data.close[0]))
+
+
 def _run(cerebro: bt.Cerebro, strategy_cls, **params) -> tuple[list[float], bt.Strategy]:
     cerebro.addstrategy(strategy_cls, **params)
     strat = cerebro.run(runonce=False)[0]
@@ -169,6 +246,70 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
         return c.not_applicable(FRAMEWORK, trap_id, trap, reason, dist=DIST, verdict=verdict)
 
     task = trap.task
+    if trap_id in ("stop_gap", "intrabar_conflict", "t2_stop"):
+        cerebro = _cerebro(trap)
+        _feeds(cerebro, trap)
+        curve, strat = _run(cerebro, Brackets, trap=trap)
+        note = {
+            "stop_gap": "buy_bracket(stopprice=...) with a Stop child (the bracket's Limit "
+            "child sits at 10x the price and is never reached).",
+            "intrabar_conflict": "buy_bracket(stopprice=..., limitprice=...): Stop and Limit "
+            "children as an OCO pair.",
+            "t2_stop": NO_RULES + " The Stop child fires as soon as price crosses it.",
+        }[trap_id]
+        return done(
+            {
+                **c.performance(curve),
+                "trades": strat.trades,
+                "stop_exits": strat.stop_fills,
+                "exits_below_the_stop": strat.below,
+            },
+            [note + f" {strat.below} of {strat.stop_fills} stop exits filled below the stop."],
+        )
+    if trap_id == "margin_call":
+        out = {}
+        for allow in (False, True):  # the default broker, then with the submit check off
+            cerebro = bt.Cerebro(stdstats=False)
+            cerebro.broker.setcash(trap.initial_cash)
+            cerebro.broker.set_checksubmit(not allow)
+            _feeds(cerebro, trap)
+            curve, strat = _run(cerebro, Levered, weight=float(task["weight"]))
+            out[allow] = (c.performance(curve), strat.statuses)
+        default, permissive = out[False], out[True]
+        filled = "Completed" in permissive[1]
+        note = (
+            f"Default broker: statuses {default[1]}; with set_checksubmit(False): {permissive[1]}. "
+            + (
+                "The 1.9x order fills (cash goes negative) and nothing ever liquidates the loan."
+                if filled
+                else "The 1.9x buy is rejected for margin either way (stocks cannot be bought "
+                "on credit), so the leveraged book of the task cannot be expressed."
+            )
+        )
+        return done(
+            {**permissive[0], "order_statuses": permissive[1]},
+            [note],
+            verdict=None if filled else "n/a",
+        )
+    if trap_id == "lookahead_indicator":
+        close = trap.wide("close")["SIM"]
+        window, sharpes = int(task["window"]), []
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for centred in (True, False):
+                cerebro = _cerebro(trap)
+                _feeds(cerebro, trap)
+                curve, _ = _run(
+                    cerebro,
+                    Hold,
+                    rising=c.sma_rising(close, window, centred),
+                    weight=float(task["weight"]),
+                )
+                sharpes.append(c.performance(curve)["sharpe"])
+        return c.lookahead_record(
+            FRAMEWORK, trap, sharpes[0], sharpes[1], [str(w.message) for w in caught],
+            [], dist=DIST,
+        )  # fmt: skip
     if trap_id == "same_bar":
         cerebro = _cerebro(trap)
         _feeds(cerebro, trap)

@@ -48,8 +48,10 @@ The optional `instruments` field, keyed by symbol, applies to every form except 
 | `xs_momentum` | Long the top (and optionally short the bottom) by past return, skipping the latest `skip` bars. | `lookback` (126), `skip` (21), `top` (3), `bottom` (0), `rebalance_every` (21), `gross` (0.95) |
 | `zscore_reversion` | Fade z-score extremes. | `window` (20), `entry` (2.0), `exit` (0.5), `symbols` (all), `gross` (0.95), `long_only` (false) |
 | `inverse_volatility` | Weights ∝ 1 / realized volatility. | `window` (60), `rebalance_every` (21), `gross` (0.95) |
-| `optimized_portfolio` | Rebalance to an optimized portfolio over a trailing window ([portfolio guide](portfolio.md)). | `optimizer` (`min_variance`; or `mean_variance`, `max_sharpe`, `risk_parity`, `hrp`, `inverse_volatility`, `equal_weight`), `covariance` (`ledoit_wolf`; or `sample`, `ewma`, `ledoit_wolf_identity`), `lookback` (126), `rebalance_every` (21), `gross` (0.95), `max_weight`, `long_only` (true), `max_gross`, `risk_aversion` (1.0), `ewma_lambda` (0.94), `turnover_penalty` (0), `symbols` |
-| `ml_signal` | Trade precomputed out-of-sample model predictions ([experiments and ML](experiments.md)). | `predictions_file` (CSV `symbol,ts,prediction`), `mode` (`threshold`: long/short/flat by prediction beyond `threshold`; `rank`: long `top`, short `bottom`), `threshold` (0), `top` (1), `bottom` (0), `gross` (0.95), `long_only` (true), `symbols` |
+| `optimized_portfolio` | Rebalance to an optimized portfolio over a trailing window ([portfolio guide](portfolio.md)). | `optimizer` (`min_variance`; or `mean_variance`, `max_sharpe`, `risk_parity`, `hrp`, `inverse_volatility`, `equal_weight`, and the scenario optimisers `mean_risk`, `risk_budget`, `min_cvar`, `min_mad`, `min_semi_mad`, `min_cdar`, `min_worst`, `min_evar`, `min_mdd`, `min_gmd`), `covariance` (`ledoit_wolf`; or `sample`, `ewma`, `ledoit_wolf_identity`, `ledoit_wolf_single_factor`, `oas`, `semicovariance`, `denoised`, `detoned`, `gerber`, `graphical_lasso`, `regime_adjusted`; [estimators](portfolio-estimators.md)), `lookback` (126), `rebalance_every` (21), `gross` (0.95), `max_weight`, `long_only` (true), `max_gross`, `risk_aversion` (1.0), `ewma_lambda` (0.94), `turnover_penalty` (0), `symbols`; for scenario optimisers `risk_measure` (`cvar` for `mean_risk`; any of `mad`, `semi_mad`, `flpm`, `cvar`, `cdar`, `mdd`, `add`, `worst`, `variance`, `std`, `slpm`, `semi_variance`, `ulcer`, `gmd`, `evar`), `confidence` (0.95), `scenario_window` (`lookback`), `objective` (`min_risk`; or `max_return`, `utility`, `ratio`); constraints `max_assets`, `min_weight`, `max_turnover`, `l2` (0), `groups` (`{name: [symbols]}`), `group_bounds` (`{name: [low, high]}`); `discrete` (false: whole lots) with `discrete_method` (`greedy`; or `lp`, `exact`) |
+| `ml_signal` | Trade precomputed out-of-sample model predictions ([experiments and ML](experiments.md)). | `predictions_file` (CSV `symbol,ts,prediction`), `mode` (`threshold`: long/short/flat by prediction beyond `threshold`; `rank`: long `top`, short `bottom`; `topk_drop`: Qlib's top-k dropout), `threshold` (0), `top` (1), `bottom` (0), `gross` (0.95), `long_only` (true), `symbols`; `topk_drop` uses `n_drop` (1), `hold_bars` (1; at least the settlement days), `only_tradable` (true), `method_buy` (`top` or `random`), `method_sell` (`bottom` or `random`), `rebalance_every` (1), `seed` (0); `prediction` (`return`, or `probability` for classifier output sized by the bet-size curve rounded to `size_step`, 0.1); `signal_source` (`table`, or `online` from Python with an `OnlineManager`) |
+| `pipeline` | A bt-style algo stack: schedule, select, weigh, limits, rebalance ([rebalancing](rebalancing.md)). | `schedule` (`{"every": 21}`, a calendar rule such as `{"every": "M"}`, `on`, `weekdays`, `day_of_month`, `time`, `drift`), `select` (`{"top": N, "by": "momentum"\|"reversal"\|"low_volatility"\|"high_volatility"}`; all symbols when omitted), `weigh` (`equal`; `inverse_volatility`, any optimizer above, `herc`, `nco`, `schur`, or a dict with `method`, `lookback`, `covariance`, `mu`, `options`), `limits` (`gross`, `target_vol`, `cap`, `delta`, …), `gross` (0.95), `lookback` (60), `calendar` (`weekdays`; a market id or `always`), `symbols` |
+| `executor_controller` | Start a Hummingbot-style executor on each symbol every `every` bars while none of its own runs ([executors](executors.md)). | `executor` (`{"type": "position"\|"dca"\|"grid", "side": "buy", ...}` with `barriers` for stop loss, take profit, time limit and trailing), `every` (1), `symbols` (all), `rules` |
 
 ### `account`, `costs`, `slippage`, `execution`
 
@@ -58,7 +60,8 @@ The optional `instruments` field, keyed by symbol, applies to every form except 
 | `account` | `initial_cash` (`"1000000"`), `currency` (`"USD"`), `max_leverage` (`"1"`), `allow_short` (false) |
 | `costs` | Built-in schedule: any of `commission_bps`, `per_unit`, `min_commission`, `sell_tax_bps`. Plugin: `{"model": "...", "params": {...}}`. Omitted means no fees. |
 | `slippage` | `{"model": "none"}`, `{"model": "fixed_bps", "bps": "2"}`, `{"model": "sqrt_impact", "coefficient": "0.1"}`, or a plugin `{"model": "...", "params": {...}}`. |
-| `execution` | `max_participation`: maximum fraction of each bar's volume that can be filled. `rounding`: `round` (default; floor quantities to board lots, snap limit prices passively to the tick ladder) or `reject` (leave everything to the venue check). |
+| `execution` | `max_participation`: maximum fraction of each bar's volume that can be filled. `rounding`: `round` (default; floor quantities to board lots, snap limit prices passively to the tick ladder) or `reject` (leave everything to the venue check). `intrabar` (`pessimistic`, `ohlc`, `olhc`, `nearest`), `emulate_conditional`, `stop_latency_bars`, `trail_update` (`completed`, `intrabar`): conditional-order semantics, see [orders](orders.md). |
+| `exits` | Reduce-only exits wrapped around any strategy: `stop_loss_pct`, `take_profit_pct`, `trailing_pct`, `trailing_activation_pct`, `time_stop_bars`, `breakeven_after_pct` (see [orders](orders.md#lab-json)). |
 | `benchmark` | A data symbol, or `null`. Adds beta, alpha, tracking error and information ratio. |
 
 ### `analysis` and `sweep`
@@ -86,27 +89,46 @@ The summary gains a `regime` section with time shares, the unfiltered strategy's
 
 - **Venue checks** run the first time an order meets a bar it could trade in: lot size, tick grid, short selling and the daily price band (reference = previous trading close). A violation rejects the order with the venue's reason.
 - **Limit-locked bars** (open = high = low = close at the ceiling or floor) cannot fill buys at the ceiling or sells at the floor.
-- **Settlement**: with `sell_unsettled = false` (Vietnamese stocks), shares bought on day D can be sold from trading day D + `settlement_days`. Sale proceeds are usable immediately.
+- **Settlement**: with `sell_unsettled = false` (Vietnamese stocks), shares bought on day D can be sold from trading day D + `settlement_days`. Sale proceeds are usable immediately unless `financing.cash_settlement` is on, which holds them back until the same date (see [Financing, margin and settlement](financing.md#t-n-cash-settlement)).
 - **Sessions**: daily bars (≥ 20 h apart) are dated by their close in the venue timezone, so stamp them inside the trading date. Intraday market and limit orders fill only in bars of a continuous phase.
 - **Fees**: when `costs` is omitted, the venue fee schedule applies, including the sell tax.
 - **Auction orders**: strategies call `ctx.order(..., type="ATO")` (also `MOO`, `at_open`) to fill at the first opening-auction or continuous bar of the day, and `type="ATC"` (`MOC`, `at_close`) to fill at the bar that ends the closing session.
 
 ### `corporate_actions`
 
-Exactly one of `path` (CSV `symbol,ex_date,type,value[,price]`, resolved against the config file) or `actions` (a list of `{"symbol", "ex_date", "type", "value", "price"?}`), plus optional `dividend_tax` (for example `"0.05"`, the Vietnamese personal rate) and `reinvest_dividends` (false).
+Exactly one of `path` (CSV `symbol,ex_date,type,value[,price][,listing_date][,policy][,record_date][,payment_date]`, resolved against the config file) or `actions` (a list of `{"symbol", "ex_date", "type", "value", "price"?, "listing_date"?, "policy"?, "record_date"?, "payment_date"?}`), plus optional `dividend_tax` (for example `"0.05"`, the Vietnamese personal rate), `reinvest_dividends` (false) and `rights_policy` (`"subscribe"`).
 
 | `type` | `value` | Engine effect on the ex-date |
 |---|---|---|
 | `dividend` (`cash`) | cash per share | Credits holders net of tax; shorts pay it gross. |
 | `bonus` | new shares per held share (`0.1` = 10:1) | Adds shares at zero cost; fractions paid in cash. |
 | `split` | new shares per old share (`2` = 2-for-1, `0.5` reverse) | Scales shares, marks and the band reference. |
-| `rights` | new shares per held share, with subscription `price` | Only for `vietquant.data.corporate.adjust_bars`; the engine rejects it. |
+| `rights` | new shares per held share, with subscription `price` | The price drops to the theoretical ex-rights price. By policy (`subscribe`, `sell`, `lapse`) the holder pays `price` for `floor(shares * value)` new shares on the payment date, sells the rights at their theoretical value, or lets them lapse. |
 
-Actions apply at the first bar dated on or after the ex-date; share-changing actions cancel resting limit orders. A raw price series plus its actions gives the same equity as the adjusted series for splits, bonuses and reinvested dividends. Bonus shares arrive on the ex-date; an optional `listing_date` (JSON key, or CSV column `listing_date`; only for `bonus` and `split`, on or after the ex-date) locks the new shares against selling until then, as in Vietnam where they list weeks later.
+Actions apply at the first bar dated on or after the ex-date; share-changing actions cancel resting limit orders. A raw price series plus its actions gives the same equity as the adjusted series for splits, bonuses and reinvested dividends. Bonus shares arrive on the ex-date; an optional `listing_date` (JSON key, or CSV column `listing_date`; for `bonus`, `split` and `rights`, on or after the ex-date) locks the new shares against selling until then, as in Vietnam where they list weeks later. Rights issues take the optional columns `policy`, `payment_date` and `record_date`; see [Rights issues](financing.md#rights-issues).
 
 ### Execution timing
 
-An order created while handling bar *t* fills at the earliest on the next bar of its symbol. Market orders fill at the open plus slippage. Limit orders fill when the bar trades through the limit price. Reducing orders run before increasing ones, and leverage and short-selling rules are checked on every fill. The engine has no margin call or liquidation model: when equity reaches zero, the run stops.
+An order created while handling bar *t* fills at the earliest on the next bar of its symbol. Market orders fill at the open plus slippage. Limit orders fill when the bar trades through the limit price. Reducing orders run before increasing ones, and leverage and short-selling rules are checked on every fill. Without a `margin` block the engine has no margin call or liquidation model and when equity reaches zero the run stops; with one, see [`margin`](#margin-call-model).
+
+### Account realism (`financing`, `margin`, `cash_flows`, `initial_positions`, `futures`, `foreign`, `statuses`)
+
+All of these are opt-in; without them a run is bit-identical to the plain engine. Every key, formula and limit is documented, with runnable examples, in [Financing, margin and settlement](financing.md). Summary:
+
+| Key | Fields (defaults) | Effect |
+|---|---|---|
+| `financing` | `margin_apr` (0), `cash_apr` (0), `day_count` (365; 360 allowed), `borrow` (`{symbol: rate}`), `default_borrow` (0), `locate` (`{symbol: shares}`), `funding` (`{symbol: {rate, interval_hours: 8, rates: {ts_ns: rate}}}`), `cash_settlement` (`true` or `{days, advance_fee_apr, day_count}`) | Interest on negative cash, interest on positive cash, short borrow fee, short availability, perpetual funding, T+n cash settlement with an optional cash advance. A rate may be a decimal string or a step series `{"YYYY-MM-DD": rate}`. |
+| `margin` | `initial` (1), `maintenance` (0.3), `futures_maintenance_ratio` (1), `warn` (0.1), `buffer` (0.1), `order` (`largest_loss`; or `largest_position`, `pro_rata`), `liquidation_fee_rate` (0) | Initial-margin admission, margin warning / call, forced `margin_call` liquidation orders. |
+| `cash_flows` | `{"YYYY-MM-DD": amount}` | Deposits (positive) and withdrawals; returns become time-weighted. |
+| `initial_positions` | `{symbol: {"quantity", "cost"}}` | Start from held positions at their cost. |
+| `futures` | `symbols`, `settle_prices`, `expiries`, `final_prices`, `investor_type`, `roll` (`[{day, from, to}]`), `auto_expiry` (true) | Daily variation settlement, expiry close at the final settlement price, position limit, contract rolls. |
+| `foreign` | `rooms` (`{symbol: shares}`) | Foreign-investor account: buys need FOL room. |
+| `statuses` | exactly one of `path` (CSV `symbol,start,end,status`) or `spells` (`[{symbol, start, end?, status}]`) | Suspended stocks do not trade; restricted stocks follow the periodic-auction order types. |
+| `corporate_actions.rights_policy` | `subscribe` (default), `sell`, `lapse` | What holders do with a rights entitlement unless the action says otherwise. |
+
+### Margin call model
+
+`margin` replaces the "ruin stops the run" rule: when equity is exhausted the engine sends forced liquidation orders for every position and the run continues, with no new strategy decisions, until the book is flat (then it halts if equity is still not positive). See [Financing, margin and settlement](financing.md#margin-model-and-margin-calls).
 
 ## Order-book config
 

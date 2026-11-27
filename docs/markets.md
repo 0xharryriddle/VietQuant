@@ -44,7 +44,7 @@ Every profile carries its sources in `rules.notes`. Defaults that are broker-spe
 - **Calendar.** Asia/Ho_Chi_Minh, Monday to Friday. Exchange holidays for 2023–2026 come from the announced HOSE/HNX schedules (`vn_calendar.OFFICIAL_SOURCES`). Other years fall back to a computed baseline from a Vietnamese lunar calendar (Tết, Hùng Kings day) plus the fixed solar holidays; announced bridge days are not predictable and are missing there.
 - **VN30F.** Expiry is the third Thursday of the contract month (rolled back if closed). `vn30f_contract_months`, `vn30f_symbol` and `parse_vn30f_symbol` handle both `VN30F2612` and KRX-style `41I1G2000` codes.
 
-Not modelled: ex-rights-day bands, covered-warrant limits, periodic auctions for restricted stocks, block trades. The announced migration of HNX-listed stocks to HOSE (December 2026) is available as `vn_history.hnx_to_hose` rather than in the current profiles; see below.
+Not modelled in the profiles: ex-rights-day bands and block trades. Covered warrants, ETFs, restricted-stock auctions and the VN30F lifecycle are in the sections [below](#vietnam-market-realism). The announced migration of HNX-listed stocks to HOSE (December 2026) is available as `vn_history.hnx_to_hose` rather than in the current profiles; see below.
 
 ## Rule history
 
@@ -68,7 +68,82 @@ HNX and UPCoM have a single version from 2022-08-29; VN30F has none (the 2026-07
 
 **HNX → HOSE transfer.** 299 HNX stocks move to HOSE with unified band, tick and order types: last HNX session 2026-12-23, first HOSE session 2026-12-28 ([Vietstock](https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm)). `vn_history.hnx_to_hose(symbol_id, on)` builds the symbol's rulebook; `venue_transfer(before, after, on)` is the generic form. T+0 is only under study and not encoded.
 
-**Not encoded.** Sourced but not encodable: the 2013-01-15 band change (HOSE ±5→±7%, HNX ±7→±10%) because the surrounding rule set is unverified; the 2016-01-04 T+3→T+2 legal settlement (shares stayed sellable from T+3). Unverified: the pre-2016-09-12 tick ladder and order cap and the lot before it; UPCoM ±10→±15% (date not found); HNX/UPCoM before 2022-08-29; first-day wide-band history before 2026; KRX effects beyond `MP`→`MTL` (ATO/ATC priority, odd-lot hours, restricted-stock auctions); VN30F margin history. Add your own versions with `RuleVersion` and a source.
+**Not encoded.** Sourced but not encodable: the 2013-01-15 band change (HOSE ±5→±7%, HNX ±7→±10%) because the surrounding rule set is unverified; the 2016-01-04 T+3→T+2 legal settlement (shares stayed sellable from T+3). Unverified: the pre-2016-09-12 tick ladder and order cap and the lot before it; UPCoM ±10→±15% (date not found); HNX/UPCoM before 2022-08-29; first-day wide-band history before 2026; KRX effects beyond `MP`→`MTL` in the rulebook (ATO/ATC priority lives in `market.auction`, restricted-stock auctions in `vn_status`; odd-lot hours are not encoded); VN30F margin history before 2025-10-10. Add your own versions with `RuleVersion` and a source.
+
+## Vietnam market realism
+
+These modules hold data and rules that do not need the bar engine; engine wiring comes later. Every figure carries its source in the docstring; anything not read in a source is marked `[unverified]` and is configurable.
+
+### VN30F lifecycle (`vietquant.markets.vn30f`)
+
+Sources: VSDC clearing rules, Decision 12/QĐ-HĐTV (2023) art. 22 and annex 8, Circular 58/2021/TT-BTC art. 9 ([summary](https://thuvienphapluat.vn/chinh-sach-phap-luat-moi/vn/ho-tro-phap-luat/tai-chinh/60819/quy-dinh-ve-gia-thanh-toan-cuoi-ngay-va-gia-thanh-toan-cuoi-cung-cua-hop-dong-tuong-lai-trong-giao-dich-chung-khoan-phai-sinh)) and the [VPBankS contract specification](https://hdsd.vpbanks.com.vn/phai-sinh/quy-dinh-giao-dich-phai-sinh/quy-dinh-ve-hdtl-chi-so-vn30).
+
+| Function | What it does |
+|---|---|
+| `final_settlement_price(ticks, *, day=None, trim=3, digits=2)` | Mean of the VN30 index over 14:15–14:45 of the last trading day after dropping the 3 highest and 3 lowest *continuous-session* values (14:15–14:30), rounded half-up to 2 decimals. `ticks` are `(time_or_datetime, value)`. |
+| `daily_settlement_price(trades, *, fallback=None)` | Volume-weighted price excluding ATO and negotiated trades (`SettlementTrade(price, volume, opening_auction, negotiated)`); `fallback` is VSDC's theoretical price. Only annex 8 item 1 was read: further annex rules are `[unverified]`. |
+| `variation_margin(prev_position, prev_settlement, settlement, fills, *, multiplier)` | One day's gain/loss in VND by the cash-flow identity; equals the four Circular 58 cases. Summed over a contract's life it is `qty × (FSP − entry) × multiplier`. |
+| `vn30f_contract(year, month)` / `trading_days_to_expiry(on, year, month)` | Legacy and KRX codes, last trading day (third Thursday, rolled back if closed) and final settlement day (next business day). |
+| `position_limit`, `check_position_limit(investor, position)` | Strictly below 5,000 / 10,000 / 20,000 contracts (individual / institution / professional). Net-versus-gross treatment is `[unverified]`. |
+| `initial_margin`, `maintenance_margin`, `margin_usage`, `margin_status` | `IM = multiplier × contracts × price × rate`; `MR = IM + variation loss + delivery margin`; usage thresholds 80% / 90% / 100% give `safe`, `warning`, `top_up`, `liquidate` (boundary semantics `[unverified]`). |
+| `vn30f_margin_rulebook(schedule=None, *, base=None)` | A `Rulebook` with one version per dated initial-margin entry; each version also updates the income-tax part of the fee (`10 bps × rate / 2`). Only 17% from 2025-10-10 is sourced, so earlier dates raise; supply your own `(date, rate, sources)` entries. It is not registered in `get_rulebook` because that would break earlier backtests. |
+
+```python
+from datetime import time
+from decimal import Decimal
+from vietquant.markets.vn30f import final_settlement_price, vn30f_contract, variation_margin
+
+ticks = [(time(14, 15, i), 1000 + i) for i in range(8)] + [(time(14, 30), 1020), (time(14, 45), 1022)]
+final_settlement_price(ticks)          # Decimal('1012.25'): mean of 1003, 1004, 1020, 1022
+vn30f_contract(2026, 12).last_trading_day   # datetime.date(2026, 12, 17)
+variation_margin(0, 1000, 1010, [(3, 1005)])  # Decimal('1500000'): 3 contracts × 5 points × 100,000
+```
+
+The bar engine models daily variation settlement, the expiry close at the final settlement price, the position limit and contract rolls (opt-in, see [Financing, margin and settlement](financing.md#futures-lifecycle)) and a margin-call model (`BacktestConfig.margin`). Limits: the profile's margin is a single flat 17%; broker margin on top of VSDC's and intraday margin calls are not modelled.
+
+### Continuous futures (`vietquant.data.continuous`)
+
+`continuous_series(contracts, *, roll="expiry"|"volume"|"oi", days_before=1, adjust="none"|"difference"|"ratio")` stitches `ContractSeries(symbol, expiry, bars)` (daily `ContractBar` rows; `ContractSeries.vn30f(code, bars)` fills the expiry; `load_contracts_csv` reads `symbol,expiry,date,open,high,low,close,volume[,open_interest]`). The result has `rows`, an exact `rolls` log (`RollEvent`: first session of the new contract, the session where the gap is read, both contracts, reason, both closes, `gap`, `ratio`) and `to_table()` / `roll_table()`. With `difference` the stitched price change equals the live contract's own change on every session including roll days; `ratio` does the same for percentage returns; `none` leaves the spread jump in. A roll needs both contracts to have a bar on the previous session. Volume and open interest are never adjusted.
+
+### Stock status and restricted stocks (`vietquant.markets.vn_status`)
+
+Source: [HOSE rulebook Feb 2026](https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf) sections 3 and 10, [VNDirect KRX list](https://support.vndirect.com.vn/hc/vi/articles/46212519665689) item 4.
+
+`Status` (`NORMAL`, `WARNING`, `CONTROL`, `RESTRICTED`, `CONTROL_RESTRICTED`, `SUSPENDED`, `DELISTING_PENDING`), `parse_status` (names or HOSE symbols `WID WFR WOV CTR RES C&R SUS SLS NWE NWN`), `StatusSpell`, `StatusTimeline.status_on(symbol, day)` (half-open spells), `load_status_csv` (`symbol,start,end,status[,code]`) and `StatusTimeline.rulebook(symbol, base_rules)`. `rules_for_status(rules, status)` returns `None` for suspended stocks, HOSE restricted-stock rules for `RESTRICTED`/`CONTROL_RESTRICTED` and the unchanged rules otherwise. Restricted stocks trade only whole lots by call auctions: opening 09:00–09:15 (LO, ATO), **15 periodic auctions of 15 minutes** (09:15–11:30 and 13:00–14:30, LO only), closing 14:30–14:45 (LO, ATC): 17 uncrossings a day; no edits or cancels in the opening and closing auctions or the last 5 minutes of a periodic one (`restricted_schedule()`, `can_amend(time)`).
+
+```python
+from datetime import time
+from vietquant.markets import get_market
+from vietquant.markets.vn_status import Status, restricted_schedule, rules_for_status
+
+len([w for w in restricted_schedule() if w.kind == "periodic"])   # 15
+rules_for_status(get_market("vn.hose"), Status.RESTRICTED).order_types   # ('LO', 'ATO', 'ATC')
+```
+
+Limits: the core `Phase` enum has no periodic-auction member, so the periodic windows use `Phase.OPENING_AUCTION`; odd lots of restricted stocks are refused `[unverified]`; the consequences of `DELISTING_PENDING` are `[unverified]` and no rule change is applied; `CONTROL`/`WARNING` stocks trade normally.
+
+### KRX auction priority (`vietquant.market.auction`)
+
+`uncross(..., priority="legacy"|"krx")`. Default `"legacy"` is the unchanged pre-KRX behaviour (ATO/ATC ahead of every limit order; the Rust core serves it). `"krx"` (since 2025-05-05, [VNDirect item 1](https://support.vndirect.com.vn/hc/vi/articles/46212519665689)) ranks an ATO/ATC order as a limit at the ceiling (buy) or floor (sell), so an *earlier* limit buy at the ceiling or sell at the floor is filled first; it needs `ceiling`/`floor` when market orders are present and always runs on the Python implementation (`_native.uncross(..., priority="krx")`). Price, volume and imbalance are identical in both modes. `amend_keeps_priority(old_price, old_qty, new_price, new_qty)` encodes the amend rule: only a quantity decrease keeps priority; price and quantity cannot both change. Order lapse instead of auto-cancel and odd-lot auction hours are not modelled.
+
+### ETFs and covered warrants (`vn.hose_etf`, `vietquant.markets.vn_cw`)
+
+`vn.hose_etf()` (id `vn.hose.etf`): HOSE rules with a 10 VND tick at every price and a ±20% first-day band. Covered warrants: ceiling = reference + (ceiling_u − reference_u) / N, floor = reference − (reference_u − floor_u) / N (HOSE rulebook section 7; N warrants per share), rounded inward to 10 VND. The put mirror is `[unverified]`.
+
+```python
+from decimal import Decimal as D
+from vietquant.markets.vn_cw import warrant_limits, cw_theoretical, cw_break_even
+
+warrant_limits(D(1000), D(20050), D(3))                   # (Decimal('540'), Decimal('1460'))
+cw_theoretical(24000, 22000, 0.5, 0.04, 0.3, 4, q=0.01)   # Black-Scholes / ratio
+cw_break_even(22000, 800, 4)                               # 25200
+```
+
+`hose_cw(ratio, *, kind, ...)` gives the per-warrant `MarketRules`; set the day's underlying reference with `dataclasses.replace(rules, band=rules.band.with_underlying(price))`. Helpers (floats): `cw_theoretical`, `cw_intrinsic`, `cw_break_even`, `cw_premium`, `cw_gearing`, `cw_effective_gearing`, `cw_cash_settlement`. Issuer market making and the maturity averaging window are not modelled.
+
+### What-if scenarios (`vietquant.markets.vn_history`)
+
+Short selling, securities lending and T+0 are only under study by the Ministry of Finance, so they are **not law** and never appear in `get_rulebook`. `scenario_rulebook("controlled_short" | "t0" | "controlled_short_t0", base_rulebook, effective=date, borrow_fee_apr="0.10")` returns a separate book whose last version is a `ScenarioRuleVersion` (`scenario=True`, summary starts `[SCENARIO - not law]`, `terms` hold the borrow fee and locate flag; the 10% fee is a placeholder `[unverified]`). `official_versions(book)` drops scenario versions and `borrow_fee(short_value, apr, days)` accrues `value × apr × days / 365`.
 
 ## Universe, delisting and futures margin
 

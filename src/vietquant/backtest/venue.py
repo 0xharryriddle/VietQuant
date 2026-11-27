@@ -29,6 +29,12 @@ force are resolved from the bar date each time the date rolls, so band, ticks, l
 sessions and fees all follow the version of that day; a T+n release date is computed with the rules
 of the *trade* date.  Sellability is also limited by listing locks (bonus shares that have been
 credited but are not yet listed).
+
+Status timeline: with ``statuses`` (``date -> vn_status.Status``) the clock applies the stock's
+status each time the date rolls.  A ``SUSPENDED`` day does not trade (every window is closed and
+the bar never becomes a reference close); a ``RESTRICTED`` day uses
+:func:`~vietquant.markets.vn_status.rules_for_status` (LO / ATO / ATC only, periodic auctions),
+and on intraday bars limit orders match in the call-auction phases.
 """
 
 from __future__ import annotations
@@ -41,8 +47,12 @@ from decimal import Decimal
 from vietquant.core.domain import NS_PER_SECOND, Bar, OrderType, from_ns
 from vietquant.markets.base import MarketRules, Phase
 from vietquant.markets.rulebook import Rulebook
+from vietquant.markets.vn_status import RESTRICTED_STATUSES, Status, rules_for_status
 
 DAILY_GAP_NS = 20 * 3600 * NS_PER_SECOND
+# Call-auction phases in which a restricted stock's limit orders can match (the core phase enum
+# has no dedicated periodic phase; vn_status.PERIODIC_PHASE is the opening-auction phase).
+_CALL_PHASES = frozenset({Phase.OPENING_AUCTION, Phase.CLOSING_AUCTION})
 
 
 @dataclass(slots=True)
@@ -69,7 +79,12 @@ class SymbolClock:
     book: Rulebook | None = None
     new_listing: Callable[[date], bool] | None = None
     windows: bool = True
+    statuses: Callable[[date], Status] | None = None
+    status: Status | None = None
+    suspended: bool = False
     _open_seen: bool = False
+    _base: MarketRules | None = None
+    _status_cache: dict = field(default_factory=dict)
     lots: list[tuple[date, Decimal]] = field(default_factory=list)
     listing_lots: list[tuple[date, Decimal]] = field(default_factory=list)
 
@@ -78,6 +93,7 @@ class SymbolClock:
             self.rules = self.book.latest.rules
         if self.rules is not None:
             self.tz = self.rules.calendar.tz
+        self._base = self.rules
 
     def advance(self, bar: Bar) -> None:
         """Move to ``bar``: roll the date (resolving the rules in force), then flag the day."""
@@ -88,10 +104,28 @@ class SymbolClock:
             previous = self.date
             if self.book is not None:
                 self.rules = self.book.at(today).rules
+                self._base = self.rules
+            if self.statuses is not None and self._base is not None:
+                self._apply_status(today)
             self.reference = self.last_close
             self.date = today
             self._open_seen = False
             self.wide = self._wide_band_today(previous, today)
+
+    def _apply_status(self, today: date) -> None:
+        """Stock status of ``today``: suspended stocks do not trade; restricted ones trade under
+        the periodic-auction rules (LO only) of :func:`rules_for_status`."""
+        assert self.statuses is not None and self._base is not None
+        self.status = status = self.statuses(today)
+        self.suspended = status is Status.SUSPENDED
+        if self.suspended:
+            self.rules = self._base
+            return
+        key = (id(self._base), status)
+        rules = self._status_cache.get(key)
+        if rules is None:
+            rules = self._status_cache[key] = rules_for_status(self._base, status) or self._base
+        self.rules = rules
 
     def _wide_band_today(self, previous: date | None, today: date) -> bool:
         rules = self.rules
@@ -110,6 +144,9 @@ class SymbolClock:
     def finish(self, bar: Bar) -> None:
         """Classify ``bar`` (after any ex-date reference rescale) and remember its close."""
         self.locked_up = self.locked_down = False
+        if self.suspended:  # a suspended stock does not trade, whatever the bar shows
+            self.cont_ok = self.open_ok = self.close_ok = False
+            return
         rules = self.rules
         if rules is None:
             self.last_close = bar.close
@@ -123,7 +160,9 @@ class SymbolClock:
             self.cont_ok = self.open_ok = self.close_ok = ok
         else:
             phase = calendar.phase_at(from_ns(bar.ts_ns - 1))
-            self.cont_ok = phase is Phase.CONTINUOUS
+            self.cont_ok = phase is Phase.CONTINUOUS or (
+                self.status in RESTRICTED_STATUSES and phase in _CALL_PHASES
+            )
             opening = phase in (Phase.OPENING_AUCTION, Phase.CONTINUOUS)
             self.open_ok = opening and not self._open_seen
             self._open_seen = self._open_seen or opening

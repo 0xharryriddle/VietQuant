@@ -226,6 +226,19 @@ class FeeSchedule:
         return commission + tax + abs(quantity) * self.per_contract
 
 
+BASE_ORDER_TYPES = ("market", "limit")
+# Conditional types a client can emulate (hold, trigger, then release a native order) on a venue
+# that has no exchange-resident equivalent.
+CONDITIONAL_ORDER_TYPES = (
+    "STOP",
+    "STOP_LIMIT",
+    "MIT",
+    "LIT",
+    "TRAILING_STOP",
+    "TRAILING_STOP_LIMIT",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class MarketRules:
     """Everything a venue enforces.  Construct through a profile, not by hand.
@@ -314,6 +327,22 @@ class MarketRules:
                 if not floor <= price <= ceiling:
                     return f"price {price} is outside the daily band [{floor}, {ceiling}]"
         return None
+
+    def supports_order_type(self, name: str) -> bool:
+        """Whether the venue natively accepts the order type ``name`` (``"market"`` / ``"limit"``
+        always; ``"STOP"``, ``"MTL"``, ... only if listed in :attr:`order_types`)."""
+        return name.lower() in BASE_ORDER_TYPES or name.upper() in self.order_types
+
+    def check_order_type(self, name: str, *, emulate: bool = False) -> str | None:
+        """Why ``name`` cannot be used on this venue, or ``None``.
+
+        A conditional type (``CONDITIONAL_ORDER_TYPES``) the venue lacks is acceptable when
+        ``emulate`` is true: the client holds it and releases a native order when triggered."""
+        if self.supports_order_type(name):
+            return None
+        if emulate and name.upper() in CONDITIONAL_ORDER_TYPES:
+            return None
+        return f"order type {name.upper()!r} is not supported by {self.id}"
 
     def describe(self) -> dict[str, object]:
         """JSON-ready summary for docs, CLIs and UIs."""

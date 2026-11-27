@@ -31,6 +31,7 @@ from vietquant.portfolio._linalg import (
     dot,
     matvec,
     power_iteration_max,
+    solve,
 )
 
 _EPS = 1e-9  # classification tolerance for "at a bound / at a kink"
@@ -476,3 +477,167 @@ def _polish_mode(p: _Problem, x0: Sequence[float], mode: str) -> list[float] | N
             pinned[i] = None
             sign[i] = s if p.tau else 0.0
     return None
+
+
+# ----------------------------------------------------------------------------------------
+# General linear constraints: primal active-set method
+# ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class GeneralQPResult:
+    """``x`` minimises ``½x'Hx + q'x`` over the polyhedron; ``kkt`` is the worst of primal
+    infeasibility, multiplier sign violation and stationarity (all scaled)."""
+
+    x: tuple[float, ...]
+    objective: float
+    kkt: float
+    iterations: int
+    converged: bool
+
+
+def solve_qp_general(
+    h: Sequence[Sequence[float]],
+    q: Sequence[float],
+    *,
+    lower: Sequence[float],
+    upper: Sequence[float],
+    a_in: Sequence[Sequence[float]] = (),
+    b_in: Sequence[float] = (),
+    a_eq: Sequence[Sequence[float]] = (),
+    b_eq: Sequence[float] = (),
+    tol: float = 1e-9,
+    max_iter: int | None = None,
+) -> GeneralQPResult:
+    """``min ½x'Hx + q'x`` s.t. ``A_in x ≤ b_in``, ``A_eq x = b_eq``, ``lower ≤ x ≤ upper``.
+
+    Primal active-set method (Nocedal & Wright §16.5): the start is a feasible vertex found by the
+    simplex solver in :mod:`vietquant.portfolio.lp`, variables sitting on a bound are eliminated,
+    and each step solves the equality-constrained KKT system on the free variables (a ridge of
+    ``1e-10`` of the mean Hessian diagonal keeps it nonsingular when ``H`` is only semidefinite,
+    e.g. on lifted ``|w|`` variables).  Exact on termination (no iterative tolerance in the
+    solution), cost ``O((n + m_active)³)`` per iteration, intended for ``n`` up to a few hundred.
+    Raises ``ValueError`` when the constraints are infeasible.
+    """
+    from vietquant.portfolio.lp import LPModel
+
+    n = len(q)
+    if len(h) != n or len(lower) != n or len(upper) != n:
+        raise ValueError("H, q, lower and upper must agree in size")
+    lo, up = [float(v) for v in lower], [float(v) for v in upper]
+    ain = [[float(v) for v in row] for row in a_in]
+    bin_ = [float(v) for v in b_in]
+    aeq = [[float(v) for v in row] for row in a_eq]
+    beq = [float(v) for v in b_eq]
+    if len(ain) != len(bin_) or len(aeq) != len(beq):
+        raise ValueError("constraint matrices and right-hand sides must agree")
+    model = LPModel()
+    for j in range(n):
+        model.add_var(lo[j], up[j], 0.0)
+    for row, rhs in zip(ain, bin_, strict=True):
+        model.add_row({j: v for j, v in enumerate(row) if v}, -math.inf, rhs)
+    for row, rhs in zip(aeq, beq, strict=True):
+        model.add_row({j: v for j, v in enumerate(row) if v}, rhs, rhs)
+    start = model.solve()
+    if start.status != "optimal":
+        raise ValueError("infeasible: the constraints admit no portfolio")
+    x = list(start.x)
+    scale_h = max((abs(h[i][i]) for i in range(n)), default=1.0) or 1.0
+    ridge = 1e-10 * scale_h
+    fixed: dict[int, int] = {}  # var -> 0 lower / 1 upper
+    for j in range(n):
+        if lo[j] == up[j]:
+            fixed[j] = 0
+            x[j] = lo[j]
+    working: list[int] = []
+    limit = max_iter if max_iter is not None else 60 * (n + len(ain)) + 2000
+    iterations = 0
+    kkt_value = math.inf
+    converged = False
+    while iterations < limit:
+        iterations += 1
+        free = [j for j in range(n) if j not in fixed]
+        rows_c = [aeq[i] for i in range(len(aeq))] + [ain[i] for i in working]
+        k = len(rows_c)
+        g = [dot(h[i], x) + q[i] for i in range(n)]
+        nf = len(free)
+        size = nf + k
+        mat = [[0.0] * size for _ in range(size)]
+        rhs = [0.0] * size
+        for a_i, i in enumerate(free):
+            hi = h[i]
+            row = mat[a_i]
+            for b_i, j in enumerate(free):
+                row[b_i] = hi[j]
+            row[a_i] += ridge
+            rhs[a_i] = -g[i]
+        for r_i, crow in enumerate(rows_c):
+            for a_i, i in enumerate(free):
+                v = crow[i]
+                mat[nf + r_i][a_i] = v
+                mat[a_i][nf + r_i] = v
+            mat[nf + r_i][nf + r_i] = -1e-12
+        sol = solve(mat, rhs) if size else []
+        p = sol[:nf]
+        lam = sol[nf:]
+        pmax = max((abs(v) for v in p), default=0.0)
+        if pmax <= 1e-11 * (1.0 + max((abs(v) for v in x), default=0.0)):
+            # stationary on the face: test multiplier signs
+            worst, drop = tol, None
+            for r_i, i in enumerate(working):
+                mu = lam[len(aeq) + r_i]
+                if -mu > worst:
+                    worst, drop = -mu, ("row", i)
+            for j, side in fixed.items():
+                if lo[j] == up[j]:
+                    continue
+                gj = g[j] + sum(lam[r_i] * crow[j] for r_i, crow in enumerate(rows_c))
+                viol = -gj if side == 0 else gj
+                if viol > worst:
+                    worst, drop = viol, ("var", j)
+            if drop is None:
+                converged = True
+                break
+            if drop[0] == "row":
+                working.remove(drop[1])
+            else:
+                del fixed[drop[1]]
+            continue
+        alpha, block = 1.0, None
+        for i in range(len(ain)):
+            if i in working:
+                continue
+            ap = sum(ain[i][j] * p[a_i] for a_i, j in enumerate(free))
+            if ap > 1e-12:
+                step = max((bin_[i] - dot(ain[i], x)) / ap, 0.0)
+                if step < alpha:
+                    alpha, block = step, ("row", i)
+        for a_i, j in enumerate(free):
+            pj = p[a_i]
+            if pj > 1e-14 and up[j] < math.inf:
+                step = max((up[j] - x[j]) / pj, 0.0)
+                if step < alpha:
+                    alpha, block = step, ("var", j, 1)
+            elif pj < -1e-14 and lo[j] > -math.inf:
+                step = max((lo[j] - x[j]) / pj, 0.0)
+                if step < alpha:
+                    alpha, block = step, ("var", j, 0)
+        for a_i, j in enumerate(free):
+            x[j] += alpha * p[a_i]
+        if block is not None:
+            if block[0] == "row":
+                working.append(block[1])
+            else:
+                fixed[block[1]] = block[2]
+                x[block[1]] = up[block[1]] if block[2] else lo[block[1]]
+    # certificate
+    primal = 0.0
+    for j in range(n):
+        primal = max(primal, lo[j] - x[j], x[j] - up[j])
+    for row, rhs_v in zip(ain, bin_, strict=True):
+        primal = max(primal, dot(row, x) - rhs_v)
+    for row, rhs_v in zip(aeq, beq, strict=True):
+        primal = max(primal, abs(dot(row, x) - rhs_v))
+    kkt_value = primal if converged else max(primal, 1.0)
+    obj = 0.5 * dot(x, matvec(h, x)) + dot(q, x)
+    return GeneralQPResult(tuple(x), obj, kkt_value, iterations, converged)

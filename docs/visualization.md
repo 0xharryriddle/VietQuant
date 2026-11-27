@@ -190,8 +190,249 @@ Every payload has `kind`, `title`, `metrics` (`key`, `label`, `value`, `format`)
 | `runtime` | `run`, `instruments`, `equity` (`t`, `value`), `orders` and `fills` (parallel columns), `order_states`, `order_events`, `prices` (`source`, `series`), `positions`, `events` (`kill`, `reject` or `log`), `latency` or `null` |
 | `markets` | `market`, `calendar` (`year`, `weekmask`, `source`, `exceptions`), `sessions` (`regular`, `special`), `prices` (`reference`, `steps`, `band`, `ladder`) |
 | `orderbook` | the existing fields, plus optional `stylised` |
+| `optimization` | `objective`, `sampler`, `param_kinds`, `trials` (columns `trial`, `budget`, `score`, `cached`, `params`, `metrics`) or `null`, `best`, `importance`, `marginal`, `study` or `null`, `walk_forward` (`stitched`, `folds`, `param_kinds`, `stability`, `selection_percentile`, `oos_metrics`) or `null` |
+| `factor` | `factor`, `horizons`, `quantiles`, `ic` (`t`, `horizon`, `ic`), `summary`, `quantile_returns`, `cumulative` or `null`, `turnover`, `ic_monthly`, and when present `rank_autocorr`, `ic_by_group`, `factor_returns`, `spread_ci`, `factor_alpha_beta` |
+| `hft` | `run` (`symbol`, `tick_size`, `lot_size`, `multiplier`, `currency`, `events`, `start_ms`, `end_ms`), `equity` (`t`, `value`, `position`, `mid`), `fills`, `orders` (status, size, entry latency, queue ahead, wait), `stats` |
+| `event_study` | `model`, `window`, `groups` (`name`, `offset`, `avg_ar`, `ar_t_stat`, `car`, `se`, `t_stat`, `p_value`, `ci_low`, `ci_high`, `n`), `events` (`symbol`, `t`, `group`, `car`), `skipped` |
+| `portfolio_opt` | `assets`, `allocations` (`name`, `method`, `weights`, `risk_contributions`, `volatility`, `expected_return`, `effective_n`, `converged`, `notes`), `frontiers` (`measure`, `label`, `annualised`, `risk`, `return`, `points`), `tree` (`order`, `merges`, `clusters`, `clusters_from`), `correlation`, `volatility`, `periods_per_year`, `covariance` |
 
 Times are epoch milliseconds (UTC), session times are minutes from local midnight, and prices that come from exact decimals (`markets`) stay strings.
+
+## Research dashboards
+
+Five more builders in `vietquant.viz` cover the research outputs. They follow the rules of the other kinds: each payload opens with a one-sentence run statement and a provenance line, carries at most four headline figures, and goes through `write_dashboard`, `render_dashboard`, `show` and `validate_payload`. None of them imports its engine until it is called, so `import vietquant.viz` stays light. The examples below write into the current directory.
+
+### Parameter search
+
+`optimization_payload(result=None, *, walk_forward=None, study=None, title=..., subtitle=None)` takes the result of [`optimize`](optimization.md), the result of `walk_forward_optimize`, or both, and optionally the `Study` (or its `StudyReport`) that recorded the trials. At least one of the two results is required.
+
+```python
+import random
+import tempfile
+from pathlib import Path
+
+from vietquant.research.optimize import optimize, walk_forward_optimize
+from vietquant.research.search import Categorical, Int, Space
+from vietquant.research.splitter import Splitter
+from vietquant.research.study import Study
+from vietquant.viz import optimization_payload, write_dashboard
+
+bars = 900
+worlds = {}
+for k in range(6):  # one return series per value of ``a``; only a = 4 has a drift
+    rng = random.Random(k)
+    worlds[k] = [rng.gauss(0.003 if k == 4 else 0.0, 0.01) for _ in range(bars)]
+
+def strategy(params, window=None):
+    lo, hi = window or (0, bars)
+    return {"returns": worlds[params["a"]][lo + 1 : hi]}
+
+space = Space({"a": Int(0, 5), "b": Categorical(["x", "y"])})
+study = Study.open("demo", path=Path(tempfile.mkdtemp()) / "study.db")
+result = optimize(strategy, space, n_trials=30, seed=3, study=study)
+stamps = [1_600_000_000 * 10**9 + i * 86_400 * 10**9 for i in range(bars)]
+walk = walk_forward_optimize(
+    strategy, space, Splitter.rolling(300, 100), timestamps=stamps, n_trials=10, seed=1
+)
+
+payload = optimization_payload(result, walk_forward=walk, study=study)
+write_dashboard(payload, "search.html")
+print(payload["best"]["params"], [(e["param"], round(e["importance"], 2)) for e in payload["importance"]])
+print(round(payload["study"]["deflated_sharpe"], 3), payload["study"]["verdict"])
+```
+
+```text
+{'a': 4, 'b': 'y'} [('a', 1.0), ('b', 0.2)]
+0.989 significant
+```
+
+![Objective by trial](assets/gallery/optimization-objective.webp)
+
+The dashboard shows:
+
+- the objective against the trial number with the best-so-far line, the best configuration and the full trials table;
+- parameter importance, the mean score per parameter value, a two-parameter slice with its own pickers, and parallel coordinates;
+- the deflated Sharpe ratio, the probability of backtest overfitting and the verdict of the study, next to the winner;
+- for a walk-forward result: the stitched out-of-sample equity, the selection percentile of the chosen set in every fold, the chosen parameters per fold, their stability and a table of the folds.
+
+![Parallel coordinates](assets/gallery/optimization-parallel-coordinates.webp)
+
+![Walk-forward equity](assets/gallery/optimization-walk-forward.webp)
+
+Importance is the share of the score variance that one parameter's bins explain on the trials at the highest budget (one bin per distinct value up to six values, otherwise five equal-count bins). The mean-score plot averages over the other parameters as the sampler drew them. Both describe main effects only; two parameters that matter together can both look unimportant. The study counts only the trials recorded in it, so the deflation is a floor. The selection percentile is the winner's mid-rank among the candidates of its fold on test data: about 0.5 means the choice carried no information.
+
+### Factor study
+
+`factor_payload(report, *, table=None, title=None, subtitle=None, tz=UTC)` takes the `FactorReport` of [`factor_report`](features.md). Pass `extended=True` and `groups=...` to `factor_report` for the monthly IC, rank autocorrelation, group IC, spread interval and factor-portfolio tables. Pass the panel `table` it was computed from to add cumulative quantile returns.
+
+```python
+import random
+from datetime import UTC, datetime, timedelta
+
+from vietquant.features import factor_report
+from vietquant.tables import Table
+from vietquant.viz import factor_payload, write_dashboard
+
+rng = random.Random(3)
+dates = [datetime(2023, 1, 2, tzinfo=UTC) + timedelta(days=i) for i in range(150)]
+cols = {"symbol": [], "ts": [], "momentum": [], "fwd_ret_1": [], "fwd_ret_5": []}
+level = {s: rng.gauss(0, 1) for s in range(20)}
+for ts in dates:
+    for s in range(20):
+        level[s] = 0.9 * level[s] + 0.44 * rng.gauss(0, 1)  # a persistent signal
+        cols["symbol"].append(f"S{s:02d}")
+        cols["ts"].append(ts)
+        cols["momentum"].append(level[s])
+        cols["fwd_ret_1"].append(0.0015 * level[s] + rng.gauss(0, 0.015))
+        cols["fwd_ret_5"].append(0.004 * level[s] + rng.gauss(0, 0.033))
+panel = Table(cols)
+
+groups = {f"S{s:02d}": ("Banks", "Retail", "Steel", "Tech")[s % 4] for s in range(20)}
+report = factor_report(panel, "momentum", horizons=(1, 5), groups=groups, extended=True)
+payload = factor_payload(report, table=panel)
+write_dashboard(payload, "factor.html")
+print(payload["horizons"], len(payload["cumulative"]), sorted(set(payload["ic_by_group"]["group"])))
+```
+
+```text
+[1, 5] 2 ['Banks', 'Retail', 'Steel', 'Tech']
+```
+
+![Cumulative return by quantile](assets/gallery/factor-cumulative-quantiles.webp)
+
+The dashboard shows mean return and cumulative return per quantile, the rank IC by date with a rolling mean, its distribution, a month-by-year heatmap and the IC by horizon with a 95% interval, turnover per quantile and over time, rank autocorrelation, the IC by group, and tables for the IC summary, the top-minus-bottom spread, the alpha and beta of the factor portfolio and its mean return. A horizon picker keeps the panels in step.
+
+![Rank IC by date](assets/gallery/factor-ic-series.webp)
+
+Cumulative quantile returns compound the mean return of each quantile on every `h`-th date for horizon `h`, so overlapping `h`-period returns are not counted twice. The monthly IC is rebuilt from the IC series when the report has no `ic_monthly`. Quantile and IC figures use no costs, no capacity limits and no price-band constraints.
+
+### High-frequency backtest
+
+`hft_payload(result, asset, *, title=..., subtitle=None, currency="")` takes the `HftResult` of a [`HftBacktest`](hft.md) and its `HftAsset`, which converts ticks to prices and lots to shares. The backtest must have a `record_interval_ns`, because equity, position and the mid price come from the recorded samples.
+
+```python
+from decimal import Decimal
+
+from vietquant.hft import ConstantLatency, HftAsset, HftBacktest, RiskAverseQueue, depth_event, trade_event
+from vietquant.viz import hft_payload, write_dashboard
+
+asset = HftAsset("VN30F", tick_size=Decimal("0.5"), lot_size=Decimal(100))
+ms = 1_000_000
+tape = [
+    depth_event(0, 0, 1, 100, 1),
+    depth_event(0, 0, -1, 102, 1),
+    trade_event(400 * ms, 400 * ms, -1, 99, 1),  # trades through a bid at 100
+    depth_event(2_000 * ms, 2_000 * ms, 1, 110, 1),
+    depth_event(2_000 * ms, 2_000 * ms, -1, 102, 0),
+    depth_event(2_000 * ms, 2_000 * ms, -1, 112, 1),
+    depth_event(3_000 * ms, 3_000 * ms, 1, 110, 1),
+]
+bt = HftBacktest(
+    tape, asset, latency=ConstantLatency(entry_ns=300_000, response_ns=200_000),
+    queue=RiskAverseQueue(), initial_cash=1000, record_interval_ns=1_000 * ms,
+)
+bt.elapse(1 * ms)
+bt.submit_buy_ticks(1, 100, 2)
+while bt.elapse(1_000 * ms):
+    pass
+payload = hft_payload(bt.finish(), asset, currency="VND")
+write_dashboard(payload, "hft.html")
+print(payload["fills"]["price"], payload["fills"]["qty"], payload["orders"]["entry_latency_us"])
+```
+
+```text
+[50.0] [200.0] [300.0]
+```
+
+![Fills on price](assets/gallery/hft-fills-on-price.webp)
+
+The dashboard shows equity, position and fills on the mid price on one shared time axis, orders by final state, the fill ratio over time (orders with a fill, and share of ordered size), histograms of entry latency, queue ahead on arrival and the wait from resting to the first fill, the run statistics, and the fills table. The image is the fills panel of a 240-second market-making run on the synthetic order flow of the HFT config runner.
+
+![Wait from resting to first fill](assets/gallery/hft-queue-wait.webp)
+
+Fills, queue position and latency follow the models you chose; your own orders do not move the replayed book. The page marks the run as simulated.
+
+### Event study
+
+`event_study_payload(result, *, model=None, title=..., subtitle=None)` takes the `EventStudyResult` of [`event_study`](analytics.md). `model` names the expected-return model for the provenance line, because the result does not store it.
+
+```python
+import random
+
+from vietquant.research.event_study import event_study
+from vietquant.tables import Table
+from vietquant.viz import event_study_payload, write_dashboard
+
+stamps = [1_600_000_000 * 10**9 + i * 86_400 * 10**9 for i in range(120)]
+rng = random.Random(8)
+bench_ret = [0.0] + [rng.gauss(0.0004, 0.008) for _ in range(119)]
+bench = [100.0]
+for r in bench_ret[1:]:
+    bench.append(bench[-1] * (1 + r))
+prices, symbols, times = {}, [], []
+for s in range(8):
+    bar = 40 + 7 * s  # each stock jumps 2% on its event bar
+    close = [50.0]
+    for t in range(1, 120):
+        close.append(close[-1] * (1 + bench_ret[t] + (0.02 if t == bar else 0.0)))
+    prices[f"S{s}"] = (stamps, close)
+    symbols.append(f"S{s}")
+    times.append(stamps[bar])
+events = Table({"symbol": symbols, "ts": times})
+
+result = event_study(events, prices, benchmark=(stamps, bench), model="market_adjusted", window=(-3, 6), n_boot=100, seed=1)
+payload = event_study_payload(result, model="market_adjusted")
+write_dashboard(payload, "event-study.html")
+group = payload["groups"][0]
+print(group["offset"][3], round(group["car"][3], 4), round(group["car"][-1], 4))
+```
+
+```text
+0 0.02 0.02
+```
+
+![Cumulative abnormal return](assets/gallery/event-study-car.webp)
+
+The dashboard shows the mean CAR by bar from the event with its bootstrap interval (one line per group when you pass `by_quantile` to `event_study`), the average abnormal return by bar, the distribution of event-level CARs, the CAR at the last bar, a table by bar and group, the events and the events that were skipped with their reasons. The image splits the events into three groups by a column value.
+
+Standard errors and t-statistics are cross-sectional, so events that cluster on one date overstate the evidence. HOSE and HNX price limits truncate the reaction on day 0.
+
+### Portfolio optimisation
+
+`portfolio_opt_payload(returns, allocations=None, *, covariance="ledoit_wolf", mu=None, frontier_measures=("variance", "cvar"), frontier_points=15, linkage_method="ward", constraints=None, periods_per_year=252, title=..., subtitle=None)` takes the same returns as `portfolio_payload` and a mapping of display names to `Allocation` objects (or a list of them). With `allocations=None` it runs `equal_weight`, `inverse_volatility`, `min_variance`, `risk_parity`, `hrp`, `herc` and `nco`.
+
+```python
+import random
+
+from vietquant.portfolio.covariance import as_returns
+from vietquant.portfolio.hierarchical import herc
+from vietquant.viz import portfolio_opt_payload, write_dashboard
+
+rng = random.Random(11)
+f1 = [rng.gauss(0.0004, 0.01) for _ in range(400)]
+f2 = [rng.gauss(0.0003, 0.01) for _ in range(400)]
+returns = {}
+for name, factor in (("A1", f1), ("A2", f1), ("A3", f1), ("B1", f2), ("B2", f2), ("B3", f2)):
+    returns[name] = [x + rng.gauss(0.0, 0.004) for x in factor]
+
+names, rows = as_returns(returns)
+allocations = {"herc, 2 clusters": herc(rows, names=names, n_clusters=2)}
+payload = portfolio_opt_payload(returns, allocations, frontier_measures=("variance", "cvar"))
+write_dashboard(payload, "portfolio-opt.html")
+print(payload["tree"]["clusters"], [f["measure"] for f in payload["frontiers"]])
+```
+
+```text
+[0, 0, 0, 1, 1, 1] ['variance', 'cvar']
+```
+
+![Efficient frontier](assets/gallery/portfolio-opt-frontier.webp)
+
+The dashboard shows weights and Euler risk contributions per allocation, an efficient frontier per risk measure (`variance`, `cvar`, `mad` or `semi_variance`) with the allocations marked, the asset dendrogram (coloured by the cluster cut of the HERC or NCO allocation when there is one), the correlation matrix in leaf order, the assets with their cluster and volatility, and tables of the allocations and their weights.
+
+![Asset tree](assets/gallery/portfolio-opt-tree.webp)
+
+The volatility frontier is annualised. Frontiers of the other measures use the historical scenarios of the same sample and are per-period figures; `semi_variance` uses a cutting-plane solver and is slow on long samples. The tree always uses correlation distance with `linkage_method`; if a HERC allocation was built with another distance, the colours may not match its own tree. Allocations are fitted in sample, are not forecasts, and the page says so.
 
 ## Notebooks
 

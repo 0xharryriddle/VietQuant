@@ -141,6 +141,167 @@ For the grid above, one sweep of 30 sets took about 0.011 s on the fast engine. 
 
 The `vietquant lab backtest` sweep (the `sweep` block of a [backtest config](configuration.md)) uses the event engine. The fast engine is available from Python only.
 
+## 3b. Signals, orders, stops and indicators
+
+`backtest` takes target weights. For entry/exit signals, long/short positions, stops and trade logs, `from_signals` and `from_orders` run the same timing and accounting (decide at a close, fill at the next open, `open * (1 ± slippage)` clamped into `[low, high]`) through an order-driven core. Parameter sets form a leading axis, so a grid of stop distances, costs or signal sets is one call.
+
+```python
+import numpy as np
+from vietquant.fast import (
+    Panel, StopSpec, crossed_above, crossed_below, from_signals, indicator,
+)
+
+rng = np.random.default_rng(1)
+T, N = 300, 4
+close = 50 * np.exp(np.cumsum(rng.normal(0, 0.012, (T, N)), axis=0))
+open_ = np.vstack([close[:1], close[:-1]]) * np.exp(rng.normal(0, 0.004, (T, N)))
+panel = Panel.from_arrays(
+    open_, close, high=np.maximum(open_, close) * 1.004, low=np.minimum(open_, close) * 0.996
+)
+
+@indicator(inputs=("close",), params={"window": 20}, outputs=("ma",))
+def doc_sma(close, window):
+    out = np.full(close.shape, np.nan)
+    for t in range(window - 1, len(close)):
+        out[t] = close[t - window + 1 : t + 1].mean(axis=0)
+    return out
+
+fast_ma = doc_sma.run(panel, window=[5, 10])  # two parameter sets: (2, T, N)
+slow_ma = doc_sma.run(panel, window=[30, 40])
+entries = crossed_above(fast_ma.ma, slow_ma.ma)
+exits = crossed_below(fast_ma.ma, slow_ma.ma)
+
+res = from_signals(
+    panel, entries, exits, size=0.2, stops=StopSpec(sl=0.05, tp=0.12, tsl=0.08),
+    fees=5e-4, slippage=3e-4, sell_tax=1e-3,
+)
+print(res.equity.shape, len(res.trades))
+print(res.trades.to_table().columns)
+one = res.fast(0)  # the engine's FastResult for set 0, with its trade records
+print(type(one).__name__)
+```
+
+```text
+(2, 300) 45
+('set', 'symbol', 'direction', 'entry_ts', 'exit_ts', 'size', 'entry_price', 'exit_price', 'pnl', 'return', 'fees', 'reason')
+FastResult
+```
+
+### `from_signals`
+
+`from_signals(prices, entries, exits=None, *, short_entries=None, short_exits=None, size=1.0, size_type="percent", direction="long", accumulate=False, stops=None, fees=0, slippage=0, sell_tax=0, tradable=None, cash_flows=None, init_cash=1_000_000, leverage=1.0, freq=None, keep_weights=None, max_chunk_mb=256)` returns a `PortfolioResult`.
+
+| Argument | Meaning |
+|---|---|
+| `entries`, `exits` | Boolean `(T, N)` arrays, or `(P, T, N)` for `P` signal sets. A signal at bar `t` is decided at the close and filled at the open of bar `t + 1`. `exits=None` leaves exits to the stops. |
+| `direction` | `"long"`: entries open longs, exits close them. `"short"`: entries open shorts, exits cover them. `"both"`: `entries`/`exits` drive longs and `short_entries`/`short_exits` the shorts; if those are omitted the reverse signals are used (`short_entries = exits`, `short_exits = entries`), so every signal flips the position in one trade. |
+| `accumulate` | An entry on an open position is ignored unless `True`, which adds to it (the entry price becomes the volume-weighted average). |
+| `size`, `size_type` | `"percent"`: fraction of equity at the decision close; `"value"`: notional; `"amount"`: shares; `"target_percent"`: target weight (re-sized by every entry when `accumulate`). `NaN` means no order. |
+| `fees`, `slippage`, `sell_tax` | **Fractions**, not basis points (`5e-4` is 5 bps): commission on traded notional, adverse slippage on market-type fills, tax on sales. |
+| `leverage` | Cap on gross exposure over equity for order increases, measured on notional before fees (`None` disables it). Long positions therefore cannot be bought with cash that is not there. |
+| `tradable` | See below. |
+| `cash_flows` | See below. |
+| `init_cash` | A number, a length-`P` array, or `"auto"`. |
+| `freq` | `"D"`, `"W"`, `"M"`, `"Q"`, `"Y"` or periods per year; default 252. |
+
+An entry and an exit on the same bar, or a long and a short entry, cancel (vectorbt's default). The result keeps the realised weights only for a single set unless `keep_weights=True`.
+
+### `from_orders`
+
+`from_orders(prices, size, price="open", fees=0, slippage=0, size_type="amount", *, ...)` takes explicit orders: `size` is `(T, N)` or `(P, T, N)` with `NaN` for no order. `size_type` is `"amount"`, `"value"` or `"percent"` (signed changes: shares, notional, fraction of equity) or `"target_amount"`, `"target_value"`, `"target_percent"` (the position to hold afterwards). `price="open"` fills at the next bar's open, `"close"` fills at this bar's close (a closing-auction style fill), an array `(T, N)` fills at that price within the bar (it must be known at the decision time; `NaN` means no order). The remaining arguments are those of `from_signals`.
+
+### Broadcasting
+
+Every parameter is broadcast against `(P, T, N)`: a scalar applies everywhere, a 1-D array of length `P` gives one value per parameter set, a 2-D array is `(T, N)` (use `(1, N)` for one value per symbol, `(T, 1)` per bar), and a 3-D array is `(P, T, N)` with size-1 axes allowed. A scalar fee gives exactly the result of a constant fee matrix, and `fees=[0, 1e-3, 5e-3]` equals three separate calls (the tests assert both). `max_chunk_mb` bounds the memory of the stored per-bar output; sets are processed in chunks of that size and the result does not depend on it.
+
+### Stops
+
+`StopSpec(sl=None, tp=None, tsl=None, tsl_activation=None, time_bars=None, delta="percent")` sets distances from the entry price (`delta="percent"`: fractions such as `0.05`; `"absolute"`: price units). Each field is a scalar, a length-`P` array (a grid axis: `StopSpec(sl=[0.02, 0.05, 0.1])` runs three sets), or an array broadcastable to `(P, T, N)` (read at the decision bar and frozen for the position, so an ATR-based stop works); `NaN` disables a cell. Stops need `high`/`low` in the `Panel` (a time stop alone does not). The rules are the repository's conditional-order contract, shared with the event engine:
+
+- A stop is first eligible on the bar after the entry fills.
+- A sell stop triggers when `low <= level` (cover stop: `high >= level`); a take-profit when `high >= level` (short: `low <= level`).
+- **Gap rule**: if the bar opens already beyond the level, the exit fills at the open, otherwise at the level. Stop-type exits then pay `slippage` (clamped into `[low, high]`); the take-profit is a resting limit and pays none.
+- **Trailing stop**: `level = best - offset`, where `best` is the highest high (short: lowest low) of the bars *completed* before the one being checked, starting from the entry bar and the entry price. A bar never raises its own stop. With `tsl_activation` the trail starts once a completed bar has moved that far in the position's favour. If both `sl` and `tsl` are set, the level nearer the price is the stop.
+- **Both hit in one bar**: pessimistic. The stop wins, unless the open already crossed the take-profit, then the take-profit fills at the open.
+- `time_bars=n` closes the position at the next open after `n` completed bars.
+
+Tests compare stop-loss, take-profit, both together and trailing stops, long and short, against the event engine's stop orders (equity gap below `1e-8` with fractional lots), and against a plain scalar loop on random OHLC paths, and check gap, entry-bar and both-hit bars by hand.
+
+`backtest(prices, weights, ..., stops=StopSpec(...), cash_flows=..., tradable=...)` applies the same rules to target weights: a stop-out leaves the position flat until the next non-`NaN` weight row.
+
+### Engines: NumPy and Numba
+
+`from_signals`, `from_orders` and `run_weights` take `engine="numpy"` (default), `"numba"` or `"auto"`. The NumPy engine runs one loop over bars with array operations over the parameter-set and symbol axes, and its loop skips bars with no open position, no pending order and no signal. The Numba engine compiles the same model as a scalar loop per parameter set (`vietquant.fast._kernel`) and runs the sets on threads, which removes the per-bar interpreter cost that dominates a single run or a few sets. `"auto"` picks Numba when it is importable and NumPy otherwise. Install it with the `jit` extra (`pip install "vietquant[jit]"`, or `pip install numba`); `engine="numba"` without numba raises an error naming `vietquant[jit]`. The first call compiles (several seconds) and the compiled code is cached on disk. Both engines give the same results: the parity tests (`tests/test_fast_numba.py`, run with the `jit` extra installed) compare equity, turnover, weights and every trade record to a relative `1e-12` over stops, signals in all three directions, accumulation, every size type, order price modes, tradability masks, cash flows, `init_cash="auto"` and parameter batches. Numba is an optional accelerator, not a dependency of `import vietquant`.
+
+### Trade records
+
+`result.trades` (`TradeRecords`) has one row per position episode, flat to flat: `set`, `symbol` (column index), `direction`, `entry_idx`, `exit_idx`, `size`, `entry_price`, `exit_price` (volume-weighted), `pnl` (after fees), `ret` (`pnl` over the entry notional), `fees` and `reason` (index into `vietquant.fast.stops.REASONS`: `signal`, `sl`, `tp`, `tsl`, `time`, `open`). A trade still open at the last bar is reported with reason `open`, valued at the last close. `.select(set=, symbol=)` filters and `.to_table()` gives a readable `Table`. `result.metrics()` returns per-set arrays (`total_return`, `sharpe`, `max_drawdown`, `n_trades`, `win_rate`); `result.fast(i)` and `result.stats(i)` give set `i` as a `FastResult` and its `performance_summary`.
+
+### Tradability (price-band locks)
+
+`tradable` is a boolean `(T, N)` mask (`False` blocks both sides) or a `(can_buy, can_sell)` pair. Where a side is blocked the order is not filled: it stays pending and is retried at every later bar until it fills or a new order replaces it. A stop that triggers while its exit side is blocked leaves the position open and exits at the next executable open (the trigger is not forgotten).
+
+`limit_lock_mask(panel, rules=None, *, band=None, tol=0.005, wide=None)` builds the pair from the venue's sourced price limits, with the bar engine's own computation. `rules` is a `MarketRules`, a `Rulebook` (dated versions, resolved per bar date) or a `{symbol: rules}` mapping (symbols without an entry are never locked). Bars are daily and dated at their close in the rules' calendar time zone. The reference of a trading day is the previous trading day's close; the ceiling is `reference * (1 + band)` rounded down and the floor `reference * (1 - band)` rounded up to the venue's tick ladder, using the wide band after the rules' `wide_band_after_days` missed trading days (`wide` is an optional `(T, N)` boolean mask for first listing days). A bar is locked when `open == high == low == close` sits at or beyond the ceiling (no buys) or at or beyond the floor (no sells). Closed days never lock and do not move the reference. A numeric `band` overrides the rules' band but keeps their ticks and calendar. Without `rules`, `band` alone gives a float approximation (a bar whose range lies within `tol` of the previous close times `1 ± band`, no tick grid). Corporate-action rescales of the reference price are not modelled.
+
+The tests run a two-symbol HOSE panel with a ceiling-lock bar and a floor-lock bar through both the bar engine and `from_orders(..., tradable=limit_lock_mask(panel, rules))`: the buy into the ceiling lock and the sell into the floor lock are refused by both, filled at the next open, and the fills and equity agree.
+
+```python
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+from vietquant.fast import Panel, limit_lock_mask
+from vietquant.markets import vn
+
+days = [datetime(2026, 11, 9, tzinfo=UTC) + timedelta(days=d) for d in range(3)]
+ts = np.array([int(d.timestamp()) * 10**9 for d in days], dtype=np.int64)
+close = np.array([[25000.0], [26750.0], [26000.0]])  # day 1 sits on the ceiling 25,000 * 1.07
+hose = Panel.from_arrays(close, close, ts_ns=ts)
+can_buy, can_sell = limit_lock_mask(hose, vn.hose())
+print(can_buy[:, 0].tolist(), can_sell[:, 0].tolist())
+```
+
+```text
+[True, False, True] [True, True, True]
+```
+
+The next example uses a plain `band`:
+
+```python
+from vietquant.fast import from_orders, from_signals, limit_lock_mask
+
+can_buy, can_sell = limit_lock_mask(panel, band=0.07)  # float approximation, no rules
+locked = from_signals(panel, entries[0], size=0.2, tradable=(can_buy, can_sell))
+
+deposits = np.zeros(T)
+deposits[20::21] = 5_000_000.0           # a monthly contribution, credited at the close
+size = np.zeros((T, N))
+size[20::21, 0] = 100                    # buy 100 shares of S0 each month
+dca = from_orders(panel, size, init_cash=10_000_000.0, cash_flows=deposits)
+print(round(float(dca.stats(0)["total_return"]), 4))
+
+need = from_orders(panel, size, init_cash="auto")  # the least cash that pays every order
+print(need.init_cash.shape)
+```
+
+```text
+-0.0001
+(1,)
+```
+
+### Cash flows and `init_cash="auto"`
+
+`cash_flows` are deposits (positive) or withdrawals credited at the close of each bar, `(T,)` or `(P, T)`. `equity` is the account value including them; `returns` are time-weighted, `(equity[t] - flow[t]) / equity[t-1] - 1`, and `stats` use the flow-neutral curve, so a deposit raises equity without raising the return. `init_cash="auto"` solves the smallest starting cash that makes every order payable (the largest cumulative net cash outflow, fees included); it needs `amount`/`value` sizes and disables the `leverage` cap.
+
+### Indicator factory
+
+`@indicator(name=None, *, inputs=("close",), params={...}, outputs=("out",), static=(), batch=None, cache=True)` (or `IndicatorFactory(...).from_function(func)`) lifts a function of `(T, N)` input matrices and scalar parameters. Calling the result is calling the function. `.run(panel, **params)` evaluates a grid: list-valued parameters of equal length are paired, `product=True` forms the Cartesian grid (first parameter slowest), and `static` parameters (a symbol list, a flag) are never expanded. The `IndicatorResult` holds `(P, T, N)` read-only arrays by output name (`result.ma`), the parameter dict of each set and `n_sets`. Inputs are panel fields (`"open"`, `"high"`, `"low"`, `"close"`) or keys of a mapping source; `"panel"` passes the `Panel` itself.
+
+Results are cached per parameter set, keyed by a content fingerprint of the input arrays plus the parameter values, so overlapping grids and repeated runs evaluate each distinct set once (`indicator.cache_info()`, `cache_clear()`; `cache_mb` bounds memory). A `batch(*inputs, **param_arrays)` hook may evaluate many sets at once; the built-in SMA grid uses it to share rolling means. Indicators register by name in `vietquant.fast.INDICATORS`; `signal(name, panel, **params)` returns the weights of an indicator whose only output is `weights`, or its `IndicatorResult` otherwise. The four built-in strategies are factory indicators now (`sma_crossover`, `xs_momentum`, `zscore_reversion`, `inverse_volatility`); calling them directly gives the same arrays as before, and the sweep code is unchanged. `crossed_above(a, b)` and `crossed_below(a, b)` turn two indicator outputs into signals.
+
+### Limits / not modelled
+
+Lot and tick rounding, participation caps, settlement (T+n) and short-sale restrictions, corporate actions and venue order-type restrictions (HOSE/HNX have no native stop order: a stop here is the idealised bar trigger, not the broker's client-side emulation or its latency) are not modelled; neither is the intrabar order of an unconstrained stop and target beyond the pessimistic rule, and account ruin is only flagged (`result.ruined`), not halted. `sweep` does not take stops yet. Fills are fractional, so parity with the event engine holds with fractional lots and a fine tick only.
+
 ## 4. Benchmarks
 
 `vietquant bench` and `tools/bench/run.py` run one suite. It is deterministic (fixed seeds), times only the measured call (data generation is outside the clock) and reports the best of several runs.
@@ -296,4 +457,187 @@ For the sweep, the two frameworks do not match to rounding by construction. Entr
 - Defaults are used for every framework except the changes listed above (cash, size, zero commission, logging bypassed for NautilusTrader, `trade_on_close=False` for backtesting.py). No framework was tuned beyond that; an expert could probably find some speed in each, including in VietQuant's own strategy code.
 - The built-in `SmaCrossover` and the benchmark strategy keep running sums; the previous way, recomputing both sums from `ctx.history` on every bar, took 0.0434 s and 0.3963 s here (row "ctx.history each bar" in the JSON). With a strategy that does nothing the engine alone takes about 0.017 s on 1 × 10,000 and about 0.042 s on 50 × 2,520 (separate runs on the same machine), so on one symbol roughly half of the remaining time is the engine's per-bar bookkeeping. Whether a strategy can keep exact running sums depends on the indicator: the built-in z-score and inverse-volatility strategies still sum their window at each rebalance or bar because their `fsum` results must not change.
 
+### Stops, brackets, stop grids and optimisation (2026-11-27)
+
+A second measurement set covers the conditional-order work: the fast engine's stops, a stop-loss × take-profit grid, the event engine's bracket orders and the optimiser. Source of every number below: `benchmarks/speed/results/stops-2026-11-27.json` / `.md` and `stops-optimize-2026-11-27.json` / `.md` (raw VietQuant timings in `stops-raw-2026-11-27-vietquant.json`). The method is the one above: same machine, one warm-up then five timed runs, best of the first three and median of five, identical signals for every framework (computed once by `benchmarks/speed/stops_common.py`, outside every timed region), fixed 100-share orders, zero costs, 1,000,000,000 cash, each result checked against VietQuant's.
+
+Machine: Apple M4, 10 cores, macOS 26.5.1. VietQuant (fast engine and event engine) ran on Python 3.11.15 with numpy 2.4.6. The competitors ran from a throw-away environment (`uv venv --python 3.12`, nothing added to the project): vectorbt 1.2.1, backtrader 1.9.78.123, backtesting.py 0.6.6, numba 0.68.1, pandas 3.1.1, Optuna 5.1.0, numpy 2.5.5. The optimiser comparison ran both sides in that one Python 3.12 interpreter (VietQuant from `src` on `PYTHONPATH`). Load average (1, 5, 15 minutes): 4.1, 4.4, 5.2 at the start of the VietQuant run, 5.1, 4.7, 5.3 at the end of the external run, 5.1, 4.7, 5.3 at the start and 4.7, 4.7, 5.2 at the end of the optimiser run: other jobs shared the machine, so none of this is an idle-machine measurement. Commands:
+
+```bash
+uv run --locked --no-sync python benchmarks/speed/bench_stops_vietquant.py --date 2026-11-27
+/tmp/vq-ext2/bin/python benchmarks/speed/bench_stops_external.py --date 2026-11-27
+PYTHONPATH=src /tmp/vq-ext2/bin/python benchmarks/speed/bench_stops_optimize.py --date 2026-11-27
+PYTHONPATH=src /tmp/vq-ext2/bin/python benchmarks/speed/check_stops_parity.py
+# engine re-run (same day): NumPy engine, then the compiled engine
+uv run --locked --no-sync --with numba python benchmarks/speed/bench_stops_vietquant.py --date 2026-11-27 --engine numpy
+uv run --locked --no-sync --with numba python benchmarks/speed/bench_stops_vietquant.py --date 2026-11-27 --engine numba --only fs --only sweep
+PYTHONPATH=src /tmp/vq-ext2/bin/python benchmarks/speed/check_stops_parity.py numba
+```
+
+`×` is the row's best time divided by the VietQuant row's best time of the same scenario: above 1 the framework is slower than VietQuant, below 1 it is faster. "bars/s" is symbol-bars × parameter sets per best second.
+
+#### `from_signals` with stops against vectorbt
+
+SMA(10) > SMA(50) entries and exits, long 100 shares. Stop-loss 3% and take-profit 5% from the fill price; "stops only" drops the signal exits; the trailing case is a 4% trailing stop and the 5% take-profit. VietQuant `fast.from_signals(..., size_type="amount", stops=StopSpec(...), engine="numpy" | "numba")`; vectorbt `Portfolio.from_signals(open, high, low, price=open, sl_stop, tp_stop, sl_trail, stop_entry_price="fillprice")`.
+
+The fast engine now has two engines: the NumPy engine (default, no extra dependencies) and an opt-in compiled engine, `engine="numba"` (extra `jit`, numba 0.68.1 here; the benchmark ran with `uv run --with numba`). Both were re-run on 2026-11-27 after the engine work, back to back with a fresh vectorbt run in the same session (the earlier vectorbt run of the same day, load average 4 to 6, is in `stops-2026-11-27.json`; the two vectorbt runs agree within 25%: for example 0.0016 s and 0.0015 s on 1 × 5,000 sl + tp, 0.0048 s and 0.0053 s on 50 × 2,520). Load average (1, 5, 15 minutes) of this session: 11.6, 15.7, 14.5 at the start of the NumPy run, 7.8, 14.1, 13.9 at the end of the numba run; the machine was shared with other jobs and busier than during the first set, so absolute times are noisy. Raw files: `stops-raw-2026-11-27-vietquant.json` (NumPy engine) and `stops-raw-2026-11-27-vietquant-numba.json`.
+
+| shape | case | framework | best (s) | median (s) | bars/s | × VietQuant NumPy |
+|---|---|---|---:|---:|---:|---:|
+| 1 × 5,000 | sl + tp | **VietQuant** NumPy engine | 0.0189 | 0.0213 | 264,736 | 1.00 |
+| 1 × 5,000 | sl + tp | **VietQuant** numba engine | 0.00025 | 0.00025 | 19,792,184 | 0.01 |
+| 1 × 5,000 | sl + tp | vectorbt | 0.0015 | 0.0019 | 3,333,333 | 0.08 |
+| 1 × 5,000 | sl + tp, stops only | **VietQuant** NumPy engine | 0.0191 | 0.0191 | 262,400 | 1.00 |
+| 1 × 5,000 | sl + tp, stops only | **VietQuant** numba engine | 0.00023 | 0.00024 | 22,038,561 | 0.01 |
+| 1 × 5,000 | sl + tp, stops only | vectorbt | 0.0014 | 0.0015 | 3,571,429 | 0.07 |
+| 1 × 5,000 | trailing + tp | **VietQuant** NumPy engine | 0.0192 | 0.0192 | 260,723 | 1.00 |
+| 1 × 5,000 | trailing + tp | **VietQuant** numba engine | 0.00023 | 0.00026 | 22,042,644 | 0.01 |
+| 1 × 5,000 | trailing + tp | vectorbt | 0.0014 | 0.0015 | 3,571,429 | 0.07 |
+| 50 × 2,520 | sl + tp | **VietQuant** NumPy engine | 0.1853 | 0.1928 | 679,804 | 1.00 |
+| 50 × 2,520 | sl + tp | **VietQuant** numba engine | 0.0022 | 0.0022 | 58,197,483 | 0.01 |
+| 50 × 2,520 | sl + tp | vectorbt | 0.0053 | 0.0071 | 23,773,585 | 0.03 |
+| 50 × 2,520 | sl + tp, stops only | **VietQuant** NumPy engine | 0.1643 | 0.1643 | 766,965 | 1.00 |
+| 50 × 2,520 | sl + tp, stops only | **VietQuant** numba engine | 0.0022 | 0.0022 | 58,417,850 | 0.01 |
+| 50 × 2,520 | sl + tp, stops only | vectorbt | 0.0053 | 0.0054 | 23,773,585 | 0.03 |
+| 50 × 2,520 | trailing + tp | **VietQuant** NumPy engine | 0.1764 | 0.1825 | 714,367 | 1.00 |
+| 50 × 2,520 | trailing + tp | **VietQuant** numba engine | 0.0022 | 0.0023 | 57,694,501 | 0.01 |
+| 50 × 2,520 | trailing + tp | vectorbt | 0.0048 | 0.0050 | 26,250,000 | 0.03 |
+
+**Verdict.** On a single stop run:
+
+- **NumPy engine: still a loss to vectorbt**, 12.6× to 13.7× slower on 1 × 5,000 (0.019 s against 0.0014 to 0.0015 s) and 31× to 37× on 50 × 2,520. It is faster than in the first set (0.031 s and 0.18 s before), but vectorbt compiles its simulation and the NumPy engine does not.
+- **numba engine: a win over vectorbt**, 6.0× to 6.1× faster on 1 × 5,000 (0.00023 to 0.00025 s) and 2.2× to 2.4× on 50 × 2,520 (0.0022 s against 0.0048 to 0.0053 s), and 76× to 85× faster than VietQuant's own NumPy engine.
+- **Compilation.** The first numba call in the process took 1.79 s in the first run of this session and 0.54 s in the final run (same code; the difference was not investigated). vectorbt's first call took 1.7 s. For one run on 5,000 bars the compile time exceeds the run; it is paid once per process, so it matters for short scripts and not for sweeps or repeated runs.
+- The numba engine returned the same trades (every entry/exit bar and price) and the same PnL as the NumPy engine in every case (`matches_numpy` in the JSON: `same_trades` true, PnL difference 0.0), so its parity with vectorbt is the one below. `check_stops_parity.py numba` printed the same classification as the NumPy engine: 1, 2 and 58 trades of the gap-through-target kind and no other disagreement.
+
+Parity with vectorbt (`pnl_difference_unexplained` is the PnL gap left after adding up `100 × (exit price difference)` over the trades that exited on the same bars; all values are float rounding, below 2e-6 on 1e9):
+
+| shape | case | trades (VietQuant / vectorbt) | same entry and exit bar | different exit price on the same bars | PnL difference |
+|---|---|---:|---:|---:|---|
+| 1 × 5,000 | sl + tp | 62 / 62 | 62 | 2 | 7,174.77, all explained by the 2 prices |
+| 1 × 5,000 | sl + tp, stops only | 62 / 62 | 62 | 0 | -2.4e-7 |
+| 1 × 5,000 | trailing + tp | 62 / 62 | 49 | 15 | 18,827.90 (different exit bars, not reconciled) |
+| 50 × 2,520 | sl + tp | 1,700 / 1,700 | 1,700 | 27 | -5,854.05, all explained by the 27 prices |
+| 50 × 2,520 | sl + tp, stops only | 1,656 / 1,656 | 1,656 | 0 | -1.4e-6 |
+| 50 × 2,520 | trailing + tp | 1,700 / 1,700 | 1,476 | 302 | -10,328.88 (224 trades exit on different bars) |
+
+The two engines agree exactly on stop-loss and take-profit when the signal exits are removed. The differences are semantic, not errors:
+
+- **Signal exit and stop on the same bar.** The signal exit is a market order at the open and fills there in VietQuant (reason `signal` in the trade records); vectorbt applies the stop price on that bar. These are the 2 and 27 price differences in the "sl + tp" rows.
+- **Trailing stop reference.** VietQuant's trailing stop includes the high of the entry bar (the repository's contract: the highest high of the bars completed before the checked bar, starting from the entry bar); vectorbt starts from the fill price and uses the bars after the entry bar. A NumPy replay of vectorbt's rule (trailing stop alone) reproduced all 62 of its exit bars on 1 × 5,000 (checked once while preparing this benchmark, not part of the committed scripts). The open-source vectorbt also has no stop-loss together with a trailing stop in one `from_signals` call, so the trailing case pairs the trail with the take-profit.
+- **Gap through the take-profit with the stop also in range.** If a bar opens at or beyond the take-profit and its low also reaches the stop, VietQuant fills the target at the open (the contract's pessimistic rule has this exception); vectorbt fills the stop. `check_stops_parity.py` classified every disagreeing trade of the stop grids below: 1, 2 and 58 trades (of 6,095, 58,257 and 74,056) are this case and none is anything else.
+
+#### Stop-loss × take-profit grid
+
+The same signals on a grid of (sl, tp) pairs, fixed 100 shares: 100 pairs (10 × 10) and 1,000 pairs (25 × 40) on 1 × 5,000 bars, and 48 pairs (6 × 8) on 50 symbols × 2,520 bars. VietQuant: one `from_signals` call with `StopSpec(sl=[P], tp=[P])` on each engine, and `fast.sweep("sma_crossover", {"sl": ..., "tp": ...})` with `workers=1`, 4 and 10 processes, 4 threads and `workers=4` with the default `engine="auto"`. vectorbt: one `from_signals` call with one column per pair and symbol (`sl_stop`, `tp_stop` arrays); tiling the signals into those columns is inside its timed region, tiling the price frames (3 ms, 31 ms and 87 ms for the three grids) is not. A "bar" is one bar of one set. Same session and loads as above.
+
+**`fast.sweep` cannot use the numba engine.** It has no `engine="numba"` option: its `engine` argument selects how sets are spread over workers (`auto`, `serial`, `thread`, `process`), and `src/vietquant/fast/grid.py` runs every chunk through the NumPy simulator (it never imports the compiled kernel). The numba rows below are therefore `from_signals` calls with a stop axis, not `sweep`; `sweep` also sizes entries by equity (`gross=1.0`) and computes its own signals, so its rows are timing only.
+
+| grid | row | best (s) | median (s) | bars/s | × VietQuant NumPy `from_signals` |
+|---|---|---:|---:|---:|---:|
+| 100 × 1 × 5,000 | **VietQuant** `from_signals`, NumPy engine | 0.0476 | 0.0477 | 10,501,701 | 1.00 |
+| 100 × 1 × 5,000 | **VietQuant** `from_signals`, numba engine | 0.0077 | 0.0077 | 65,204,631 | 0.16 |
+| 100 × 1 × 5,000 | vectorbt | 0.0160 | 0.0163 | 31,250,000 | 0.34 |
+| 100 × 1 × 5,000 | VietQuant `sweep`, workers=1 | 0.0507 | 0.0512 | 9,858,150 | 1.07 |
+| 100 × 1 × 5,000 | VietQuant `sweep`, workers=4 processes | 0.0879 | 0.0887 | 5,685,687 | 1.85 |
+| 100 × 1 × 5,000 | VietQuant `sweep`, workers=10 processes | 0.0881 | 0.0896 | 5,676,628 | 1.85 |
+| 100 × 1 × 5,000 | VietQuant `sweep`, workers=4 threads | 0.0878 | 0.0878 | 5,692,276 | 1.84 |
+| 100 × 1 × 5,000 | VietQuant `sweep`, workers=4 auto | 0.0513 | 0.0523 | 9,738,062 | 1.08 |
+| 1,000 × 1 × 5,000 | **VietQuant** `from_signals`, NumPy engine | 0.0972 | 0.1002 | 51,444,563 | 1.00 |
+| 1,000 × 1 × 5,000 | **VietQuant** `from_signals`, numba engine | 0.0765 | 0.0860 | 65,381,876 | 0.79 |
+| 1,000 × 1 × 5,000 | vectorbt | 0.1438 | 0.1498 | 34,770,515 | 1.48 |
+| 1,000 × 1 × 5,000 | VietQuant `sweep`, workers=1 | 0.1558 | 0.1558 | 32,095,946 | 1.60 |
+| 1,000 × 1 × 5,000 | VietQuant `sweep`, workers=4 processes | 0.1393 | 0.1703 | 35,905,859 | 1.43 |
+| 1,000 × 1 × 5,000 | VietQuant `sweep`, workers=10 processes | 0.1968 | 0.2099 | 25,404,519 | 2.03 |
+| 1,000 × 1 × 5,000 | VietQuant `sweep`, workers=4 threads | 0.2504 | 0.2853 | 19,964,453 | 2.58 |
+| 1,000 × 1 × 5,000 | VietQuant `sweep`, workers=4 auto | 0.1731 | 0.1731 | 28,881,193 | 1.78 |
+| 48 × 50 × 2,520 | **VietQuant** `from_signals`, NumPy engine | 0.5991 | 0.5991 | 10,095,826 | 1.00 |
+| 48 × 50 × 2,520 | **VietQuant** `from_signals`, numba engine | 0.0410 | 0.0424 | 147,434,130 | 0.07 |
+| 48 × 50 × 2,520 | vectorbt | 0.1773 | 0.1798 | 34,111,675 | 0.30 |
+| 48 × 50 × 2,520 | VietQuant `sweep`, workers=1 | 0.5085 | 0.5179 | 11,894,807 | 0.85 |
+| 48 × 50 × 2,520 | VietQuant `sweep`, workers=4 processes | 0.8028 | 0.8069 | 7,534,024 | 1.34 |
+| 48 × 50 × 2,520 | VietQuant `sweep`, workers=10 processes | 0.8065 | 0.8321 | 7,499,078 | 1.35 |
+| 48 × 50 × 2,520 | VietQuant `sweep`, workers=4 threads | 1.1277 | 1.1708 | 5,363,052 | 1.88 |
+| 48 × 50 × 2,520 | VietQuant `sweep`, workers=4 auto | 0.5397 | 0.5438 | 11,205,550 | 0.90 |
+
+Reading it:
+
+- **numba engine against vectorbt: faster on all three grids**, 2.1× on 100 sets (0.0077 s against 0.0160 s), 1.9× on 1,000 sets (0.0765 s against 0.1438 s) and 4.3× on 48 sets × 50 symbols (0.0410 s against 0.1773 s).
+- **NumPy engine against vectorbt: mixed.** Slower on 100 sets (3.0×) and on 48 × 50 symbols (3.4×), faster on 1,000 sets (1.48×, 0.0972 s against 0.1438 s). vectorbt's time grows almost in proportion to the number of columns (0.0160 s for 100, 0.1438 s for 1,000), the NumPy engine's has a fixed part (a single set costs 0.019 s), so it gains as the grid grows.
+- **numba against NumPy engine:** 6.2× on 100 sets, 14.6× on 48 × 50 symbols, but only 1.27× on 1,000 sets (0.0765 s against 0.0972 s). The reason was not investigated; with 1,000 sets the cost is probably no longer the per-bar loop [inference, not measured].
+- **`fast.sweep` workers.** On 100 sets and 48 × 50 symbols serial is the fastest (0.0507 s and 0.5085 s; 4 processes 0.0879 s and 0.8028 s, 10 processes 0.0881 s and 0.8065 s, 4 threads 0.0878 s and 1.1277 s). On 1,000 sets 4 processes were 0.1393 s against 0.1558 s serial (median 0.1703 s against 0.1558 s: no clear gain). `engine="auto"` with `workers=4` stayed within 1.01× to 1.11× of serial (0.0513 s, 0.1731 s, 0.5397 s). Threads on 48 × 50 symbols cost 2.2× the serial time here, against 9.8× in the first set of the day; the difference was not investigated. Grids larger than these were not measured, so a speedup from workers there is not excluded.
+
+Parity of the `from_signals` call with vectorbt, per set: trade counts equal on all sets of all three grids (100 / 100, 1,000 / 1,000, 48 / 48). With signal exits, PnL agrees within 0.01 on 15 of 100, 168 of 1,000 and 0 of 48 sets, the rest differing by the semantic differences above (largest gap 7,250.65, 8,091.57 and 14,388.14). Without signal exits ("stops only") PnL agrees within 0.01 on 99 of 100, 998 of 1,000 and 39 of 48 sets; the remaining ones are the gap-through-take-profit trades listed above (largest gap 250.43, 250.43 and 11,985.12).
+
+#### Event engine: bracket orders against backtrader and backtesting.py
+
+Long 100 shares at the open after each SMA up-cross while flat, with a stop at `round(close × 0.97, 2)` and a target at `round(close × 1.05, 2)` of the decision bar (absolute levels, the same numbers for all three), no signal exit. VietQuant `run_backtest` with `ctx.bracket(stop=, target=)` and exact `Decimal` accounting; backtrader `buy_bracket(exectype=Market, stopprice=, limitprice=)`; backtesting.py `buy(size=100, sl=, tp=)` (50 independent single-asset runs for the 50-symbol shape, PnL summed).
+
+| shape | framework | best (s) | median (s) | bars/s | × VietQuant |
+|---|---|---:|---:|---:|---:|
+| 1 × 10,000 | **VietQuant** | 0.0533 | 0.0673 | 187,641 | 1.00 |
+| 1 × 10,000 | backtesting.py | 0.0178 | 0.0179 | 562,232 | **0.33** (faster) |
+| 1 × 10,000 | backtrader | 0.2226 | 0.2263 | 44,927 | 4.18 |
+| 50 × 2,520 | **VietQuant** | 0.3374 | 0.3617 | 373,478 | 1.00 |
+| 50 × 2,520 | backtesting.py | 0.3724 | 0.4366 | 338,327 | 1.10 |
+| 50 × 2,520 | backtrader | 2.5977 | 2.7126 | 48,504 | 7.70 |
+
+VietQuant is faster than backtrader (4.2× and 7.7×), slower than backtesting.py on one symbol (3.0×; backtesting.py's engine is numpy/pandas-based and does no `Decimal` accounting, so this probably accounts for part of the gap, which no benchmark here isolates), and about level with it on 50 symbols (1.10×; backtesting.py has no multi-asset mode, so that row is 50 independent runs). The VietQuant median of the 1 × 10,000 row (0.0673 s) is 26% above its best, so the single-symbol ratio is noisier than the others.
+
+The event engine was not changed by the engine work; re-running it in the later, busier session (load 8 to 16) gave 0.0518 s (median 0.0526 s) on 1 × 10,000 and 0.3016 s (median 0.3213 s) on 50 × 2,520, within about 10% of the table. The competitor rows were not re-run.
+
+Parity (fills compared one by one as `(symbol, bar, signed quantity, price)`):
+
+| shape | framework | fills | identical | only in VietQuant / only in other | final equity difference |
+|---|---|---:|---:|---:|---:|
+| 1 × 10,000 | backtrader | 282 / 282 | 282 | 0 / 0 | 0.00 |
+| 1 × 10,000 | backtesting.py | 282 / 282 | 255 | 27 / 27 | +1,478.00 |
+| 50 × 2,520 | backtrader | 3,322 / 3,322 | 3,322 | 0 / 0 | 0.00 |
+| 50 × 2,520 | backtesting.py | 3,322 / 3,324 | 3,054 | 268 / 270 | -21,932.00 |
+
+backtrader reproduces every VietQuant fill exactly. backtesting.py does not: it checks a new trade's stop and target against the entry bar itself, VietQuant and backtrader from the next bar (the contract in `docs/orders.md`). In 25 of the 27 and 213 of the 268 differing exits the exit is in backtesting.py one bar before VietQuant's; the other 2 and 55 were not classified (in the 1 × 10,000 shape the two are exits 2 and 3 bars earlier in backtesting.py). Because the trades differ, the backtesting.py time is the time of a slightly different simulation.
+
+#### Optimiser: `research.optimize` TPE against Optuna TPE
+
+Serial, one trial at a time, no cache, `n_startup=10` random trials for both, the same search space and the same objective function in the same interpreter. Timing uses seed 0 (one warm-up, five timed runs, best of the first three); the objective's own time is measured inside a wrapper and subtracted to give the optimiser's overhead per trial. The "analytic" objective is a closed-form function of five parameters (two floats, a log-float, an int, a categorical) and costs microseconds; the "backtest" objective is `fast.from_signals` of the SMA crossover with stops on 1 × 5,000 bars (four parameters: both windows, stop-loss, take-profit), the Sharpe ratio of the result.
+
+| objective | framework | trials | best total (s) | median total (s) | ms per trial | objective time (s) | optimiser overhead (ms/trial) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| analytic | VietQuant `optimize` (tpe) | 200 | 0.248 | 0.250 | 1.24 | 0.000 | 1.24 |
+| analytic | Optuna `TPESampler` | 200 | 0.242 | 0.242 | 1.21 | 0.000 | 1.21 |
+| backtest | VietQuant `optimize` (tpe) | 100 | 2.401 | 2.447 | 24.01 | 2.333 | 0.68 |
+| backtest | Optuna `TPESampler` | 100 | 2.676 | 2.743 | 26.76 | 2.562 | 1.14 |
+
+On the closed-form objective the two are within 3% of each other (1.24 against 1.21 ms per trial, Optuna slightly ahead). On the backtest objective VietQuant's overhead is 0.68 ms per trial against Optuna's 1.14 ms. The total time per trial (24.0 against 26.8 ms) is dominated by the objective, and the objective time differs between the rows (2.333 s against 2.562 s) because the two samplers propose different parameter points [inference: the cost of one backtest depends on the sampled windows and stops, which was not measured per trial]; compare the overhead column, not the totals. The samplers are not the same algorithm: VietQuant's TPE is independent per dimension with `gamma=0.25` and 24 candidates, Optuna's default `TPESampler` also samples each dimension independently with 24 candidates, but, as documented by Optuna, with its own rule for the good/bad split and its own prior weighting; neither was tuned or aligned further. Best objective value after the same number of trials, seeds 0 to 4, recorded without a quality claim: analytic (maximum 0.5) VietQuant 0.493, 0.489, -0.008, -0.677, -0.515 and Optuna -0.521, 0.474, 0.482, 0.489, -0.023; backtest (Sharpe) VietQuant 0.729, 0.943, 0.556, 0.907, 0.739 and Optuna 0.497, 0.946, 0.712, 0.476, 0.671. Five seeds on two objectives say nothing about which sampler finds better parameters.
+
+#### Limits of this set
+
+- One machine, one day, a machine that was busy (load average 4 to 6 on 10 cores); repeat on an idle machine before quoting a ratio. The median of VietQuant's event 1 × 10,000 row is 26% above its best, so that ratio is the least stable of the set.
+- VietQuant's fast engine and event engine ran on Python 3.11, the competitors and the optimiser comparison on 3.12.
+- Fixed 100-share orders and zero costs make the results exactly comparable; they say nothing about equity-based sizing, fees, slippage or the VN rules (price bands, T+n), which are outside this comparison. One signal rule, one dataset per shape, daily bars.
+- vectorbt's numba compilation (1.7 s here) and VietQuant's numba engine compilation (0.54 to 1.79 s here) are excluded from the tables; vectorbt's open-source `from_signals` stop options differ from VietQuant's (listed above), so "same stops" means the closest equivalent setting, with the differences measured, not removed.
+- `fast.sweep` and `from_signals` batches were only measured on 1 symbol × 5,000 bars (100 and 1,000 sets) and 50 symbols × 2,520 bars (48 sets); `workers > 1` may pay off on grids or data larger than these, which were not run.
+
 To reproduce, see `benchmarks/speed/README.md`.
+
+## 6. Native core (optional)
+
+`rust/vietquant-core` is an optional Rust extension (`vietquant_core`, PyO3) that is never imported
+by `import vietquant`. Install it with `maturin develop --release -m rust/vietquant-core/Cargo.toml`
+(needs a Rust toolchain); `VIETQUANT_NATIVE=0` disables it. Every native path has a pure-Python
+equivalent that stays the reference, and tests compare the two on identical inputs.
+
+* L3 order book and call auction (`vietquant._native.make_book`, `run_ops`, `uncross`): integer
+  ticks and lots, output identical to `vietquant.market.book` and `vietquant.market.auction`
+  (`tests/test_native.py`).
+* HFT replay loop (`HftBacktest(native=None)`, see the "Optional native core" section of
+  [hft.md](hft.md)): feed processing, queue models and matching of resting orders for
+  market-by-price tapes with constant latency. `vietquant._native.hft_available()` reports whether
+  it can be used. Output is identical to the Python engine (`tests/test_hft_native.py`); on the
+  benchmark tape it ran the Python-driven market maker about 3-9x faster than the Python engine
+  and within roughly 1-2x of hftbacktest's time (measured on a loaded laptop, see hft.md for the
+  table and caveats).
+
+Without the module everything above runs in Python, only slower; the native tests skip when it is
+not built. The release gate (`VIETQUANT_VERIFY_NATIVE=1 ./verify.sh`) runs `cargo test`,
+`cargo fmt --check`, `cargo clippy` and `tests/test_native.py` against the built wheel.

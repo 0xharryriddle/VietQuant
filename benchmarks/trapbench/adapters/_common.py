@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from importlib.metadata import version as _version
 from pathlib import Path
 from typing import Any
@@ -171,3 +172,85 @@ def event_orders(signal: pd.DataFrame, exit_age: int) -> tuple[pd.DataFrame, pd.
 def month_starts(index: pd.DatetimeIndex) -> pd.Series:
     month = index.to_period("M")
     return pd.Series(month != pd.Series(month).shift(1).to_numpy(), index=index)
+
+
+# --------------------------------------------------------------------------- realism traps
+
+
+def tick_fn(trap: TrapDir):
+    """Tick size by price: the HOSE ladder for VND tasks, the fixed ``tick_size`` otherwise."""
+    if trap.task.get("currency") == "VND":
+        return vn_tick
+    fixed = float(trap.task.get("tick_size", 0.01))
+    return lambda _price: fixed
+
+
+def bracket_levels(trap: TrapDir, close: float) -> tuple[float, float | None]:
+    """``(stop, target)`` of the task's bracket for a long decided at ``close`` (decimal-exact:
+    the stop is rounded down and the target up to the tick, as the oracle does)."""
+    from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+
+    tick, px = tick_fn(trap), Decimal(repr(round(close, 6)))
+    stop_pct = Decimal(trap.task["stop_pct"])
+
+    def snap(raw: Decimal, rounding: str) -> float:
+        t = Decimal(repr(tick(float(raw))))
+        return float((raw / t).to_integral_value(rounding=rounding) * t)
+
+    stop = snap(px * (1 - stop_pct), ROUND_FLOOR)
+    if trap.task["target_pct"] is None:
+        return stop, None
+    return stop, snap(px * (1 + Decimal(trap.task["target_pct"])), ROUND_CEILING)
+
+
+def bracket_qty(trap: TrapDir, equity: float, close: float) -> int:
+    lot = int(trap.task["lot_size"])
+    return math.floor(equity * float(trap.task["weight"]) / close / lot) * lot
+
+
+def sma_rising(close: pd.Series, window: int, centred: bool) -> np.ndarray:
+    """``sma[t] > sma[t-1]``; ``centred`` is pandas' ``rolling(window, center=True)`` over the
+    whole sample (it contains the next close), otherwise the trailing average."""
+    sma = close.rolling(window, center=centred).mean()
+    return (sma > sma.shift(1)).fillna(False).to_numpy()
+
+
+def lookahead_record(
+    framework: str,
+    trap: TrapDir,
+    leaky_sharpe: float,
+    causal_sharpe: float,
+    caught_warnings: list[str],
+    remarks: list[str],
+    *,
+    dist: str,
+) -> dict[str, Any]:
+    """A leaky run through a framework: ``caught`` only if it warned about look-ahead."""
+    flagged = any(
+        re.search(r"look-?\s?ahead", w.replace("lookahead_indicator", ""), re.I)
+        for w in caught_warnings
+    )
+    metrics = {
+        "lookahead_flagged": flagged,
+        "leaky_sharpe": leaky_sharpe,
+        "causal_sharpe": causal_sharpe,
+        "warnings_raised": len(caught_warnings),
+    }
+    return record(
+        framework,
+        "lookahead_indicator",
+        trap,
+        mode="measured",
+        remarks=[_lookahead_text(leaky_sharpe, causal_sharpe, flagged), *remarks],
+        metrics=metrics,
+        verdict="caught" if flagged else "missed",
+        dist=dist,
+    )
+
+
+def _lookahead_text(leaky: float, causal: float, flagged: bool) -> str:
+    verb = "raised a look-ahead warning" if flagged else "raised no look-ahead warning"
+    return (
+        f"The centred-indicator strategy runs to a Sharpe of {leaky:.2f} (the trailing-average "
+        f"variant: {causal:.2f}); the framework {verb} and has no look-ahead audit of its own."
+    )

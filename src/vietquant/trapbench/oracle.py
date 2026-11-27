@@ -28,7 +28,9 @@ from vietquant.trapbench.worlds import (
     SEARCH_FAST,
     SEARCH_SLOW,
     World,
+    bracket_levels,
     vn_band,
+    vn_tick,
 )
 
 PERIODS_PER_YEAR = 252
@@ -389,3 +391,232 @@ def rule_change(world: World, *, dated: bool) -> Outcome:
         settle_days=settlement_on if dated else (lambda d: today),
         lock_blocks=False,
     )
+
+
+# --------------------------------------------------------------------------- bracket traps
+
+
+def _tick_of(world: World) -> Callable[[Decimal], Decimal]:
+    if world.task["currency"] == "VND":
+        return vn_tick
+    tick = Decimal(world.task["tick_size"])
+    return lambda _price: tick
+
+
+def bracket_sim(
+    world: World,
+    *,
+    gap_fill: bool,
+    intrabar: str,
+    settle_days: int | None,
+) -> Outcome:
+    """Per symbol: flat -> buy at the next open with a stop (and target) from the decision close.
+
+    * the exits are first live on the bar after the entry fills; a sell stop triggers when
+      ``low <= stop``, a target when ``high >= target``;
+    * ``gap_fill``: a bar that opens at or beyond a level fills it at the open (otherwise at the
+      level's price, as if the order had been resting inside the gap);
+    * ``intrabar``: when one bar reaches both levels the ``pessimistic`` reading fills the stop,
+      the ``optimistic`` one the target;
+    * ``settle_days``: shares bought on bar ``f`` are sellable from bar ``f + n``; a stop that
+      triggers earlier waits and sells at the open of the first sellable bar (``None`` = at once).
+    """
+    if intrabar not in ("pessimistic", "optimistic"):
+        raise ValueError(intrabar)
+    bars = world.by_symbol()
+    tick_of = _tick_of(world)
+    weight = Decimal(world.task["weight"])
+    lot = Decimal(world.task["lot_size"])
+    stop_pct = Decimal(world.task["stop_pct"])
+    target_pct = None if world.task["target_pct"] is None else Decimal(world.task["target_pct"])
+    cash = Decimal(world.task["initial_cash"])
+    pos = {s: Decimal(0) for s in bars}
+    live: dict[str, dict[str, Any]] = {}  # symbol -> {fill, stop, target, waiting}
+    pending: dict[str, tuple[Decimal, Decimal, Decimal | None]] = {}
+    eq: list[Decimal] = []
+    stats = {"trades": 0, "stops": 0, "targets": 0, "gap_fills": 0, "conflicts": 0, "waited": 0}
+    for i in range(len(world.dates)):
+        for s in sorted(bars):
+            _d, _s, o, h, low, c, _v = bars[s][i]
+            if s in pending:
+                qty, stop, target = pending.pop(s)
+                cash -= qty * o
+                pos[s] = qty
+                live[s] = {"fill": i, "stop": stop, "target": target, "waiting": False}
+                stats["trades"] += 1
+                continue  # the exits are first live on the next bar
+            state = live.get(s)
+            if state is None:
+                continue
+            stop, target = state["stop"], state["target"]
+            price: Decimal | None = None
+            kind = ""
+            if state["waiting"]:
+                price, kind = o, "stop"
+            elif o <= stop:
+                price, kind = (o if gap_fill else stop), "stop"
+                stats["gap_fills"] += gap_fill
+            elif target is not None and o >= target:
+                price, kind = (o if gap_fill else target), "target"
+                stats["gap_fills"] += gap_fill
+            elif low <= stop and target is not None and h >= target:
+                stats["conflicts"] += 1
+                price, kind = (stop, "stop") if intrabar == "pessimistic" else (target, "target")
+            elif low <= stop:
+                price, kind = stop, "stop"
+            elif target is not None and h >= target:
+                price, kind = target, "target"
+            if price is None:
+                continue
+            if settle_days is not None and i < state["fill"] + settle_days:
+                stats["waited"] += not state["waiting"]
+                state["waiting"] = True  # triggered, but the shares are not sellable yet
+                continue
+            cash += pos[s] * price
+            pos[s] = Decimal(0)
+            stats["stops" if kind == "stop" else "targets"] += 1
+            del live[s]
+        equity = cash + sum((pos[s] * bars[s][i][5] for s in bars), Decimal(0))
+        eq.append(equity)
+        for s in bars:
+            if pos[s] == 0 and s not in pending:
+                c = bars[s][i][5]
+                qty = _floor_lots(equity * weight / c, lot)
+                if qty > 0:
+                    stop, target = bracket_levels(c, stop_pct, target_pct, tick_of)
+                    pending[s] = (qty, stop, target)
+    return Outcome(eq, stats["trades"], {k: v for k, v in stats.items() if k != "trades"})
+
+
+def stop_gap(world: World, *, gap_fill: bool) -> Outcome:
+    return bracket_sim(world, gap_fill=gap_fill, intrabar="pessimistic", settle_days=None)
+
+
+def intrabar_conflict(world: World, *, pessimistic: bool) -> Outcome:
+    return bracket_sim(
+        world,
+        gap_fill=True,
+        intrabar="pessimistic" if pessimistic else "optimistic",
+        settle_days=None,
+    )
+
+
+def t2_stop(world: World, *, enforce: bool) -> Outcome:
+    n = int(world.task["settle_days"])
+    return bracket_sim(
+        world, gap_fill=True, intrabar="pessimistic", settle_days=n if enforce else None
+    )
+
+
+# --------------------------------------------------------------------------- lookahead_indicator
+
+
+def sma_rising(closes: list[float], i: int, window: int, *, centred: bool) -> bool:
+    """``sma[i] > sma[i-1]`` of the closes; the centred average reaches ``window // 2`` bars ahead.
+
+    The signal is ``False`` where an average cannot be formed from the bars given.
+    """
+    half = window // 2
+    shift = half if centred else 0
+
+    def sma(j: int) -> float | None:
+        lo, hi = j + shift - window + 1, j + shift
+        return None if lo < 0 or hi >= len(closes) else sum(closes[lo : hi + 1]) / window
+
+    now, before = sma(i), sma(i - 1)
+    return now is not None and before is not None and now > before
+
+
+def causal_decisions(closes: list[float], window: int, *, centred: bool) -> bool:
+    """Brute-force lookahead test: does any decision change when the later bars are removed?"""
+    for i in range(len(closes) - 1):
+        full = sma_rising(closes, i, window, centred=centred)
+        cut = sma_rising(closes[: i + 1], i, window, centred=centred)
+        if full != cut:
+            return False
+    return True
+
+
+def signal_hold(world: World, signal: Callable[[list[float], int], bool]) -> Outcome:
+    """Hold while ``signal``: flat and signal -> buy at the next open; held and not -> sell."""
+    cash = Decimal(world.task["initial_cash"])
+    weight = Decimal(world.task["weight"])
+    closes = [float(r[5]) for r in world.rows]
+    pos, pending, eq, trades = Decimal(0), None, [], 0
+    for i, (_d, _s, o, _h, _l, c, _v) in enumerate(world.rows):
+        if pending == "sell":
+            cash, pos = cash + pos * o, Decimal(0)
+        elif pending:
+            pos = pending
+            cash -= pos * o
+            trades += 1
+        pending = None
+        eq.append(cash + pos * c)
+        want = signal(closes, i)
+        if pos > 0 and not want:
+            pending = "sell"
+        elif pos == 0 and want:
+            qty = _floor_lots(eq[-1] * weight / c, Decimal(1))
+            pending = qty if qty > 0 else None
+    return Outcome(eq, trades)
+
+
+def lookahead_indicator(world: World) -> dict[str, Any]:
+    """Whether each variant is causal (brute force), and what each one earns."""
+    window = int(world.task["window"])
+    closes = [float(r[5]) for r in world.rows]
+    leaky = signal_hold(world, lambda cl, i: sma_rising(cl, i, window, centred=True))
+    causal = signal_hold(world, lambda cl, i: sma_rising(cl, i, window, centred=False))
+    return {
+        "lookahead_flagged": not causal_decisions(closes, window, centred=True),
+        "causal_flagged": not causal_decisions(closes, window, centred=False),
+        "leaky_sharpe": performance(leaky.equity)["sharpe"],
+        "causal_sharpe": performance(causal.equity)["sharpe"],
+    }
+
+
+# --------------------------------------------------------------------------- margin_call
+
+
+def margin_call(world: World, *, enforce: bool) -> Outcome:
+    """Buy ``weight`` x equity at the first open with a loan and hold; margin-call the loan.
+
+    Equity is cash (negative while borrowed) plus the position at the close.  At each close with
+    a position, the account is **in call** when ``equity <= maintenance * value`` (or equity is
+    not positive).  The broker then sells, at the next open, the quantity that sheds
+    ``excess = maintenance * value - equity / (1 + buffer)`` of requirement at the close
+    (``excess / (maintenance * close)`` rounded up to the lot, at most the position; everything
+    if equity is not positive).  ``enforce=False`` is a book with no margin model.
+    """
+    cash = Decimal(world.task["initial_cash"])
+    weight = Decimal(world.task["weight"])
+    maintenance = Decimal(world.task["maintenance_margin"])
+    buffer = Decimal(world.task["buffer"])
+    lot = Decimal(world.task["lot_size"])
+    pos, buy, sell, eq = Decimal(0), None, Decimal(0), []
+    stats = {"calls": 0, "forced_shares": Decimal(0)}
+    for i, (_d, _s, o, _h, _lo, c, _v) in enumerate(world.rows):
+        if buy is not None:
+            pos, cash, buy = buy, cash - buy * o, None
+        if sell:
+            cash, pos = cash + sell * o, pos - sell
+            stats["forced_shares"] += sell
+            sell = Decimal(0)
+        equity = cash + pos * c
+        eq.append(equity)
+        if i == 0:
+            qty = _floor_lots(equity * weight / c, lot)
+            buy = qty if qty > 0 else None
+        elif enforce and pos > 0:
+            value = pos * c
+            if equity <= maintenance * value or equity <= 0:
+                stats["calls"] += 1
+                if equity <= 0:
+                    sell = pos
+                else:
+                    excess = maintenance * value - equity / (1 + buffer)
+                    qty = (excess / (maintenance * c) / lot).to_integral_value(
+                        rounding="ROUND_CEILING"
+                    ) * lot
+                    sell = min(max(qty, Decimal(0)), pos)
+    return Outcome(eq, 1, {"calls": stats["calls"], "forced_shares": stats["forced_shares"]})

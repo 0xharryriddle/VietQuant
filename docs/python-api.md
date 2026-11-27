@@ -58,7 +58,9 @@ class MeanReversion(vq.Strategy):
                 ctx.order_target_quantity(symbol, Decimal(0))
 ```
 
-`Context` provides `symbols`, `history(symbol, n, field)`, `price(symbol)`, `portfolio`, and these order methods: `order`, `order_target_quantity`, `order_target_value`, `order_target_percent`, `rebalance(weights)`, `cancel`, `open_orders`. It also provides `record(**values)` for custom series. Optional hooks are `on_start`, `on_fill` and `on_end`.
+`Context` provides `symbols`, `history(symbol, n, field)`, `price(symbol)`, `portfolio`, and these order methods: `order`, `order_target_quantity`, `order_target_value`, `order_target_percent`, `rebalance(weights)`, `cancel`, `open_orders`. Conditional and contingent orders: `stop`, `trailing_stop`, `bracket`, `exit_after`, `oco`, `ouo`, `modify`, `order_target_risk`, `order_exclusive`, and `order(type="stop"|"stop_limit"|"mit"|"lit"|"mtl"|"mok"|"mak", trigger=, trail=, expire=, post_only=, reduce_only=)`; see [orders](orders.md). It also provides `record(**values)` for custom series. Optional hooks are `on_start`, `on_fill` and `on_end`.
+
+Time features, described in [strategies](strategies.md): `ctx.now`, `ctx.data` (a read-only view of the data up to now), `ctx.bar(symbol, timeframe=None, partial=False)`, `ctx.bars(symbol, n, timeframe=None)`, `ctx.history(symbol, n, field, timeframe=None)`, `ctx.position(symbol)` with `is_long`/`is_short`/`is_flat`, `ctx.consolidate(symbol, consolidator, handler)`, `ctx.warming_up`; on `Strategy`: `informative(timeframe, symbols=None, calendar=None, auctions="merge")`, `schedule(date_rule, time_rule, fn, calendar=None)`, `set_warmup(bars, timeframe=None)` / `warmup_bars`, `consolidate(...)`, and the hooks `on_warmup`, `on_open_position`, `on_close_position`, `on_increased`, `on_reduced`.
 
 To use the strategy from configs, the app and the CLI, register it or ship it as a [plugin](plugins.md):
 

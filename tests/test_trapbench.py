@@ -25,7 +25,7 @@ D = Decimal
 SLOW_SECONDS = 4.0  # the traps take 0.1-2 s each; the bound only catches a runaway
 
 
-def test_ten_traps_in_spec_order():
+def test_traps_in_spec_order():
     assert TRAP_IDS == (
         "same_bar",
         "search",
@@ -37,6 +37,11 @@ def test_ten_traps_in_spec_order():
         "parity",
         "lockbox",
         "agent_search",
+        "stop_gap",
+        "intrabar_conflict",
+        "t2_stop",
+        "lookahead_indicator",
+        "margin_call",
     )
 
 

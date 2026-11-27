@@ -148,6 +148,7 @@ def test_spec_forms_are_equivalent(data):
 def test_every_registered_feature_computes(data):
     defaults = {"momentum": "momentum:10", "sma": "sma:5", "ema": "ema:5", "wma": "wma:5"}
     defaults |= {"rolling_zscore": "rolling_zscore:5", "vwap_rolling": "vwap_rolling:5"}
+    defaults |= {"vpin": "vpin:50000:5", "rolling_entropy": "rolling_entropy:12"}
     specs = [defaults.get(name, name) for name in feature_names()]
     table = compute_features(data, specs, horizons=(1,))
     assert len(table) == 240 and len(table.columns) > len(specs)

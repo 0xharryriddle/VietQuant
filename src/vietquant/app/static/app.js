@@ -123,8 +123,24 @@ async function copyText(text) {
 const STRATEGY_NAMES = {
   sma_crossover: 'SMA crossover', xs_momentum: 'Cross-sectional momentum', zscore_reversion: 'Z-score mean reversion',
   inverse_volatility: 'Inverse volatility', buy_and_hold: 'Buy and hold', optimized_portfolio: 'Optimised portfolio', ml_signal: 'ML signal',
+  pipeline: 'Algo pipeline', executor_controller: 'Executor controller',
 };
 const stratLabel = (n) => STRATEGY_NAMES[n] || humanize(n || 'strategy');
+/** Structured strategies are started from a working example; their settings are edited as JSON. */
+const STRATEGY_STARTERS = {
+  pipeline: { schedule: { every: 21 }, select: { top: 2, by: 'momentum' }, weigh: 'risk_parity', limits: { cap: 0.6 }, gross: 0.95, lookback: 126 },
+  executor_controller: { executor: { type: 'position', side: 'buy', quantity: '100', barriers: { stop_loss: '0.03', take_profit: '0.06', time_limit: 10 } }, every: 10 },
+};
+const JSON_PARAMS = { pipeline: ['schedule', 'select', 'weigh', 'limits', 'calendar'], executor_controller: ['executor', 'rules'] };
+const JSON_HINTS = {
+  schedule: 'When to rebalance, such as {"every": 21} bars or {"every": "M"} for month ends.',
+  select: 'Which names to hold, such as {"top": 2, "by": "momentum"}. Empty means every symbol.',
+  weigh: 'equal, inverse_volatility, risk_parity, hrp, min_variance, or {"method": "risk_parity", "lookback": 126}.',
+  limits: 'Weight limits, such as {"cap": 0.6, "delta": 0.05}. Empty means none.',
+  calendar: 'A market id such as vn.hose, or weekdays or always. Empty means weekdays.',
+  executor: 'The executor to start, as JSON: position, dca or grid with its barriers and levels.',
+  rules: 'Optional rules for the executors, as JSON.',
+};
 /** key -> [label, unit, help] */
 const PARAMS = {
   fast: ['Fast window', 'bars'], slow: ['Slow window', 'bars'], window: ['Window', 'bars'], lookback: ['Lookback', 'bars'],
@@ -139,11 +155,45 @@ const PARAMS = {
   limit_rate: ['Limit order rate', '/\u00a0s'], limit_decay: ['Limit rate decay'], market_rate: ['Market order rate', '/\u00a0s'],
   hawkes_excitation: ['Hawkes excitation'], hawkes_decay: ['Hawkes decay'], cancel_rate: ['Cancel rate'], mean_order_size: ['Mean order size'],
   fair_value_vol: ['Fair-value volatility'], fair_value_reversion: ['Fair-value reversion'], fair_value_bias: ['Fair-value bias'],
+  spread: ['Spread', 'price units'], spread_bps: ['Spread', 'bps'], volume_limit: ['Volume limit', '\u00d7 bar volume'], price_impact: ['Price impact'],
+  gamma: ['Permanent impact \u03b3'], eta: ['Temporary impact \u03b7'], alpha: ['Permanent exponent \u03b1'], beta: ['Temporary exponent \u03b2'], delta: ['Turnover exponent \u03b4'],
+  impact_time: ['Impact time', 'bars'], permanent_fraction: ['Permanent impact paid', '\u00d7'], noise_bps: ['Noise', 'bps'], shares_out: ['Shares outstanding'],
+  sigma: ['Volatility per bar'], seed: ['Seed'], kappa: ['Impact \u03ba'], resilience: ['Resilience'], every: ['Every', 'bars'], executor: ['Executor'], rules: ['Rules'],
+  schedule: ['Schedule'], select: ['Selection'], weigh: ['Weighting'], limits: ['Limits'], calendar: ['Calendar'],
 };
 const paramLabel = (k) => (PARAMS[k] ? PARAMS[k][0] : humanize(k));
 const paramUnit = (k) => (PARAMS[k] ? PARAMS[k][1] : null);
 const paramHelp = (k) => (PARAMS[k] ? PARAMS[k][2] : null);
-const SLIPPAGE_NAMES = { none: 'None', fixed_bps: 'Fixed', sqrt_impact: 'Square-root impact' };
+const SLIPPAGE_NAMES = {
+  none: 'None', fixed_bps: 'Fixed', sqrt_impact: 'Square-root impact', fixed_spread: 'Fixed spread', volume_share: 'Volume share',
+  almgren_chriss: 'Almgren\u2013Chriss impact', transient: 'Transient impact',
+};
+const SLIPPAGE_HELP = {
+  none: 'Orders fill at the reference price.',
+  fixed_bps: 'Every market-type fill pays the same number of basis points.',
+  sqrt_impact: 'Cost grows with the square root of the order\u2019s share of the bar\u2019s volume.',
+  fixed_spread: 'Pays half of a fixed spread: price units plus basis points of the price.',
+  volume_share: 'Price moves with the square of the order\u2019s share of bar volume, up to the volume limit (as in Zipline).',
+  almgren_chriss: 'Temporary plus permanent impact from the Almgren et al. (2005) fit. The defaults describe US large caps: calibrate them before relying on this.',
+  transient: 'Impact that builds with each fill and decays between bars at the resilience rate. Zero resilience keeps it permanent.',
+};
+const FILL_NAMES = { touch: 'Touch', through: 'Trade through', prob: 'Probability', queue: 'Queue position' };
+const FILL_HELP = {
+  touch: 'A limit order fills when the price reaches its limit.',
+  through: 'A limit order fills only when the price trades beyond its limit by the number of ticks below.',
+  prob: 'A touch fills with the chance below, drawn from a seed so the run repeats exactly.',
+  queue: 'A limit order waits behind the volume traded at its price, as an estimate from the bar.',
+};
+const PART_NAMES = { market: 'Market orders', limit: 'Limit orders', at_open: 'Opening auction (ATO)', at_close: 'Closing auction (ATC)', mtl: 'Market-to-limit orders' };
+const INTRABAR_NAMES = {
+  pessimistic: 'Worst case first (default)', ohlc: 'Open, high, low, close', olhc: 'Open, low, high, close', nearest: 'Nearest extreme to the open first',
+};
+const INTRABAR_TEXT = {
+  pessimistic: 'the stop is assumed to fill first, unless the open already crossed the target',
+  ohlc: 'the bar is walked open, high, low, close',
+  olhc: 'the bar is walked open, low, high, close',
+  nearest: 'the extreme nearer to the open is visited first',
+};
 const BASELINE_NAMES = {
   buy_and_hold: 'buy and hold', sma_trend: 'SMA trend', twap: 'TWAP', equal_weight: 'equal weight', inverse_volatility: 'inverse volatility',
   avellaneda_stoikov: 'Avellaneda\u2013Stoikov', inventory_skew: 'inventory skew', fixed_spread: 'fixed spread', lsm: 'least-squares Monte Carlo',
@@ -246,6 +296,8 @@ function makeFields(getCfg, onChange = () => {}) {
     return null;
   }
   return {
+    /** Tell the page the configuration changed (labels and the plan follow). */
+    changed() { onChange(); },
     validate() {
       for (let i = checks.length - 1; i >= 0; i--) if (!checks[i].el.isConnected) checks.splice(i, 1);
       let first = null;
@@ -281,7 +333,8 @@ function makeFields(getCfg, onChange = () => {}) {
       };
       const check = (show) => {
         const raw = inp.value.trim();
-        const msg = numeric ? numCheck(raw, { kind, min, max, optional }) : (!optional && raw === '' && kind !== 'date' ? 'Enter a value.' : null);
+        const base = numeric ? numCheck(raw, { kind, min, max, optional }) : (!optional && raw === '' && kind !== 'date' ? 'Enter a value.' : null);
+        const msg = base || (o.valid && raw !== '' ? o.valid(raw) : null);
         if (show || inp.getAttribute('aria-invalid')) showError(inp, err, msg);
         return !msg;
       };
@@ -319,6 +372,64 @@ function makeFields(getCfg, onChange = () => {}) {
         h('div', { class: 'seg full', role: 'group', 'aria-labelledby': id },
           options.map(([text, active, on]) => h('button', { type: 'button', 'aria-pressed': String(active), onclick: on }, text))));
     },
+    /**
+     * Multi-line text bound to a config path. o: rows, hint, optional, json (parse as JSON; a bare word is kept as text),
+     * enc(raw) -> value, dec(value) -> raw, valid(raw) -> message | null, remote(raw) -> Promise<{message, note}>.
+     */
+    area(label, path, o = {}) {
+      const { rows = 3, hint, optional, json, enc, dec, valid, remote, wide = true, placeholder } = o;
+      const cur = getPath(getCfg(), path);
+      const show = (v) => (dec ? dec(v) : json ? (typeof v === 'string' ? v : JSON.stringify(v, null, 2)) : String(v));
+      const ta = h('textarea', { rows, spellcheck: 'false', autocomplete: 'off', placeholder, value: cur == null ? '' : show(cur) });
+      const err = errorBox();
+      const note = h('span', { class: 'hint', 'aria-live': 'polite' });
+      let remoteFor = null, remoteMsg = null, timer = 0;
+      const parse = (raw) => {
+        try { return JSON.parse(raw); } catch (e) { if (/^[A-Za-z_][\w.-]*$/.test(raw)) return raw; throw e; }
+      };
+      const sync = (raw) => {
+        if (raw === '') return optional ? null : 'Enter a value.';
+        if (json) { try { parse(raw); } catch { return 'Enter valid JSON, such as {"every": 21}.'; } }
+        return valid ? valid(raw) : null;
+      };
+      const write = () => {
+        const raw = ta.value.trim();
+        if (sync(raw)) return;
+        setPath(getCfg(), path, raw === '' ? undefined : json ? parse(raw) : enc ? enc(raw) : raw);
+        if (o.onSet) o.onSet(raw);
+        onChange();
+      };
+      const msg = (raw) => sync(raw) || (remoteFor === raw ? remoteMsg : null);
+      const check = (shown) => {
+        const m = msg(ta.value.trim());
+        if (shown || ta.getAttribute('aria-invalid')) showError(ta, err, m);
+        return !m;
+      };
+      ta.addEventListener('input', () => {
+        write();
+        if (ta.getAttribute('aria-invalid')) check(true);
+        if (remote) {
+          clearTimeout(timer);
+          const raw = ta.value.trim();
+          if (raw === '' || sync(raw)) { note.textContent = ''; return; }
+          timer = setTimeout(async () => {
+            try {
+              const r = await remote(raw);
+              if (ta.value.trim() !== raw) return;
+              remoteFor = raw; remoteMsg = r.message || null;
+              note.textContent = r.note || '';
+              showError(ta, err, remoteMsg);
+            } catch { /* the run reports a server problem */ }
+          }, 350);
+        }
+      });
+      ta.addEventListener('blur', () => check(true));
+      checks.push({ el: ta, check });
+      const field = wrap(label, ta, { hint, wide, optional, err });
+      field.append(note);
+      if (remote && cur) setTimeout(() => ta.dispatchEvent(new Event('input')), 0);
+      return field;
+    },
   };
 }
 const prose = (...kids) => h('p', { class: 'prose' }, ...kids);
@@ -331,14 +442,14 @@ function group(title, fields, { collapsible, open = true, summary } = {}) {
 // ---------------------------------------------------------------- results stage
 function makeStage() {
   const root = h('div', { class: 'stage' });
-  let handle = null, payload = null;
+  let handle = null, payload = null, lead = [];
   const unmount = () => { if (handle) { handle.destroy(); handle = null; } };
   return {
     root,
     destroy() { unmount(); root.replaceChildren(); },
     busy(on) { if (on) root.setAttribute('aria-busy', 'true'); else root.removeAttribute('aria-busy'); },
     hasContent: () => root.childElementCount > 0,
-    put(...nodes) { unmount(); payload = null; root.replaceChildren(...nodes); },
+    put(...nodes) { unmount(); payload = null; lead = []; root.replaceChildren(...nodes); },
     skeleton() {
       unmount(); payload = null;
       root.replaceChildren(h('div', { class: 'skeleton', 'aria-hidden': 'true' },
@@ -346,18 +457,19 @@ function makeStage() {
         h('div', { class: 'row' }, [0, 1, 2, 3].map(() => h('div', { class: 'sk sk-k' }))),
         h('div', { class: 'sk sk-chart' }), h('div', { class: 'sk sk-chart short' })));
     },
-    show(p) {
+    show(p, pre = [], post = []) {
       unmount();
       payload = p;
+      lead = [pre, post];
       const host = h('div', { class: 'dash' });
-      root.replaceChildren(host);
+      root.replaceChildren(...pre, host, ...post);
       try {
         handle = window.VietQuantDashboard.mount(host, p);
       } catch (err) {
         root.replaceChildren(h('div', { class: 'alert', role: 'alert' }, h('h2', {}, icon('alert'), 'The dashboard could not be drawn'), h('p', { text: err.message })));
       }
     },
-    retheme() { if (payload) { const p = payload; this.show(p); } },
+    retheme() { if (payload) { const p = payload, [pre, post] = lead; this.show(p, pre, post); } },
   };
 }
 
@@ -375,6 +487,10 @@ function configPage(box, intent, spec) {
     st.mode = 'form'; st.state = intent.result ? 'done' : 'idle'; st.error = null;
   }
   if (st.state === 'running') st.state = st.result ? 'done' : 'idle';
+  const raw = spec;
+  /** Labels and the endpoint may depend on the configuration (the Factor lab has two modes). */
+  spec = new Proxy(raw, { get: (t, k) => ((k === 'action' || k === 'busy' || k === 'noun' || k === 'path') && typeof t[k] === 'function' ? t[k](st.cfg) : t[k]) });
+  const bodyOf = (cfg) => (raw.body ? raw.body(cfg) : cfg);
   let ctl = null, timer = 0, undoTimer = 0;
   const stage = makeStage();
   const bar = h('div', { class: 'run-bar' });
@@ -394,6 +510,7 @@ function configPage(box, intent, spec) {
   function onEdit() {
     if (st.state === 'idle' && !st.result) renderPlan();
     renderBar();
+    if (!ctl) setRunning(false);
   }
   function readJson() {
     try {
@@ -476,22 +593,26 @@ function configPage(box, intent, spec) {
     for (const ex of spec.exports || []) {
       acts.push(h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: async (e) => {
         const b = e.currentTarget; b.disabled = true;
-        try { const res = await api(ex.path, { method: 'POST', body: st.runConfig }); download(await res.blob(), `vietquant-${spec.key}${ex.suffix}.html`); }
+        try { const res = await api(typeof ex.path === 'function' ? ex.path(st.runConfig) : ex.path, { method: 'POST', body: bodyOf(st.runConfig) }); download(await res.blob(), `vietquant-${spec.key}${ex.suffix}.html`); }
         catch (err) { toast(`${ex.label} failed: ${err.message}`); }
         finally { b.disabled = false; }
       } }, ex.label));
     }
-    if (!spec.render) acts.push(h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: () => download(new Blob([JSON.stringify(st.result.payload)], { type: 'application/json' }), `vietquant-${spec.key}-payload.json`) }, 'Download data'));
+    if (st.result.payload) acts.push(h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: () => download(new Blob([JSON.stringify(st.result.payload)], { type: 'application/json' }), `vietquant-${spec.key}-payload.json`) }, 'Download data'));
+    if (spec.actions) acts.push(...spec.actions(st.result, st.runConfig));
     const copy = h('button', { class: 'btn btn-quiet btn-small', type: 'button' }, 'Copy configuration');
     copy.onclick = async () => {
-      try { await copyText(JSON.stringify(st.runConfig, null, 2)); copy.replaceChildren(icon('check'), 'Copied'); setTimeout(() => copy.replaceChildren('Copy configuration'), 1600); }
+      try { await copyText(JSON.stringify(bodyOf(st.runConfig), null, 2)); copy.replaceChildren(icon('check'), 'Copied'); setTimeout(() => copy.replaceChildren('Copy configuration'), 1600); }
       catch (err) { toast(err.message); }
     };
     acts.push(copy);
     return h('div', { class: 'exports' }, acts);
   }
   function showResult() {
-    if (spec.render) stage.put(spec.render(st.result)); else stage.show(st.result.payload);
+    if (spec.render) { stage.put(spec.render(st.result)); return; }
+    const lead = spec.lead ? spec.lead(st.result, st.runConfig) : [];
+    const trail = spec.trail ? spec.trail(st.result, st.runConfig) : [];
+    if (st.result.payload) stage.show(st.result.payload, lead, trail); else stage.put(...lead, ...trail);
   }
   function showError(err) {
     stage.put(h('section', { class: 'alert', role: 'alert' },
@@ -524,7 +645,7 @@ function configPage(box, intent, spec) {
     renderBar();
     announce(spec.busy + '\u2026');
     try {
-      const result = await apiJson(spec.path, { method: 'POST', body: config, signal: mine.signal });
+      const result = await apiJson(spec.path, { method: 'POST', body: bodyOf(config), signal: mine.signal });
       st.result = result; st.runConfig = clone(config); st.state = 'done';
       st.took = performance.now() - st.started; st.at = Date.now();
       stage.busy(false);
@@ -582,6 +703,10 @@ const DEFAULT_BACKTEST = () => ({
   benchmark: 'IDX',
 });
 const listEnc = (raw) => raw.split(/[\s,;]+/).filter(Boolean);
+/** Percent fields: the person types 5, the configuration holds 0.05 (a number, or a string where the server wants a decimal). */
+const trimNum = (x) => Number(x.toPrecision(12));
+const pctNumber = { enc: (r) => trimNum(Number(r) / 100), dec: (v) => String(trimNum(Number(v) * 100)) };
+const pctString = { enc: (r) => String(trimNum(Number(r) / 100)), dec: (v) => String(trimNum(Number(v) * 100)) };
 const numOrText = (s) => (Number.isFinite(Number(s)) ? Number(s) : s);
 function suggestValues(def) {
   if (typeof def !== 'number') return [def];
@@ -637,11 +762,16 @@ function backtestForm(F, st, rerender) {
   }
   dataFields.push(bench);
 
+  const jsonParams = JSON_PARAMS[stratName] || [];
   const strat = [F.select('Strategy', 'strategy.name', strategies.map((s) => [s, stratLabel(s)]).concat(def ? [] : [[stratName, stratName]]), {
     wide: true, hint: def && def.description ? def.description.replace(/``?/g, '') : null,
-    onSet: (v) => { c.strategy = { name: v, params: clone(cat.strategies[v].params) }; delete c.sweep; rerender(); },
+    onSet: (v) => { c.strategy = { name: v, params: clone(STRATEGY_STARTERS[v] || cat.strategies[v].params) }; delete c.sweep; rerender(); },
   })];
   for (const [k, v] of Object.entries(params)) {
+    if (jsonParams.includes(k)) {
+      strat.push(F.area(paramLabel(k), 'strategy.params.' + k, { json: true, rows: 3, optional: true, hint: JSON_HINTS[k] }));
+      continue;
+    }
     if (typeof v === 'boolean') { strat.push(F.bool(paramLabel(k), 'strategy.params.' + k, { wide: false })); continue; }
     const kind = typeof v === 'number' ? (Number.isInteger(v) && !/gross|weight|threshold|lambda|aversion|penalty/.test(k) ? 'int' : 'num') : v == null ? 'list' : 'text';
     const cur = getPath(c, 'strategy.params.' + k);
@@ -651,15 +781,19 @@ function backtestForm(F, st, rerender) {
       wide: v == null || typeof v === 'string',
     }));
   }
+  if (jsonParams.length) strat.push(prose('This strategy\u2019s structured settings are JSON, checked by the server when you run. The full configuration is also available under Edit as JSON.'));
 
   const slipModel = getPath(c, 'slippage.model') || 'none';
   const slipDefs = Object.fromEntries(cat.slippage_models.map((m) => [m.name, m.params]));
   const slipNames = [...cat.slippage_models.map((m) => m.name), ...pl.slippage_models];
   if (!slipNames.includes(slipModel)) slipNames.push(slipModel);
-  const slippage = [F.select('Slippage', 'slippage.model', slipNames.map((n) => [n, SLIPPAGE_NAMES[n] || n]), {
-    onSet: (v) => { c.slippage = slipDefs[v] ? { model: v, ...clone(slipDefs[v]) } : { model: v, params: {} }; rerender(); },
+  const slippage = [F.select('Slippage model', 'slippage.model', slipNames.map((n) => [n, SLIPPAGE_NAMES[n] || n]), {
+    wide: true, hint: SLIPPAGE_HELP[slipModel],
+    onSet: (v) => { c.slippage = slipDefs[v] ? { model: v, ...Object.fromEntries(Object.entries(slipDefs[v]).filter(([, x]) => x != null)) } : { model: v, params: {} }; rerender(); },
   })];
-  for (const k of Object.keys(slipDefs[slipModel] || {})) slippage.push(F.input(paramLabel(k), 'slippage.' + k, { kind: 'dec', unit: paramUnit(k), min: 0 }));
+  for (const [k, dv] of Object.entries(slipDefs[slipModel] || {})) {
+    slippage.push(F.input(paramLabel(k), 'slippage.' + k, { kind: k === 'seed' ? 'int' : 'dec', unit: paramUnit(k), min: 0, optional: dv == null, def: dv, hint: dv == null ? 'Optional. Empty takes it from the data.' : undefined }));
+  }
   if (!slipDefs[slipModel]) slippage.push(prose('Plugin model parameters (slippage.params) are edited as JSON.'));
   const costPlugin = !!(c.costs && c.costs.model);
   const costFields = [];
@@ -706,6 +840,58 @@ function backtestForm(F, st, rerender) {
   analysis.push(F.input('Periods per year', 'analysis.periods_per_year', { kind: 'int', min: 1, optional: true, def: 252 }),
     F.input('Rolling window', 'analysis.rolling_window', { kind: 'int', min: 5, optional: true, def: 63, unit: 'bars' }));
 
+  const ex = c.execution || {};
+  const tidy = () => {
+    if (c.execution && c.execution.type_participation && !Object.keys(c.execution.type_participation).length) delete c.execution.type_participation;
+    if (c.execution && !Object.keys(c.execution).length) delete c.execution;
+    if (c.exits && !Object.keys(c.exits).length) delete c.exits;
+  };
+  const exitPct = (label, key, o = {}) => F.input(label, 'exits.' + key, { kind: 'num', unit: '%', min: 0.01, max: o.max, optional: true, hint: o.hint, enc: pctNumber.enc, dec: pctNumber.dec, onSet: tidy });
+  const orders = [
+    F.select('When a stop and a target trigger in one bar', 'execution.intrabar', [['', INTRABAR_NAMES.pessimistic], ...cat.intrabar_policies.filter((n) => n !== 'pessimistic').map((n) => [n, INTRABAR_NAMES[n] || n])], {
+      wide: true, hint: 'Applies to linked exits, such as a bracket\u2019s stop and target. Bars have no tick order, so this is a modelling choice.', onSet: tidy,
+    }),
+    F.checkbox('Hold stop orders in the app on venues without them', ex.emulate_conditional !== false, (on) => { setPath(c, 'execution.emulate_conditional', on ? undefined : false); tidy(); },
+      { hint: 'HOSE and HNX have no exchange stop. Off rejects such orders instead of triggering them locally.' }),
+    F.input('Stop release delay', 'execution.stop_latency_bars', { kind: 'int', min: 0, max: 1000, unit: 'bars', optional: true, def: 0, hint: 'A stop triggered on one bar fills this many bars later.', onSet: tidy }),
+    F.select('Trailing stop level', 'execution.trail_update', [['', 'After each bar (default)'], ...cat.trail_updates.filter((n) => n !== 'completed').map((n) => [n, 'Also within the bar'])], { onSet: tidy, wide: true }),
+    h('p', { class: 'prose', text: 'Protective exits for every entry the strategy makes. Percentages are of the entry fill price.' }),
+    exitPct('Stop loss', 'stop_loss_pct', { max: 99.99 }),
+    exitPct('Take profit', 'take_profit_pct'),
+    exitPct('Trailing stop', 'trailing_pct', { max: 99.99 }),
+    exitPct('Trailing starts after a gain of', 'trailing_activation_pct', { hint: 'Needs a trailing stop.' }),
+    F.input('Time stop', 'exits.time_stop_bars', { kind: 'int', min: 1, unit: 'bars', optional: true, hint: 'Exit at the market this many bars after the entry fills.', onSet: tidy }),
+    exitPct('Stop moves to break-even after a gain of', 'breakeven_after_pct', { hint: 'Needs a stop loss.' }),
+  ];
+  const fillPolicy = getPath(c, 'execution.fill.policy') || 'touch';
+  const fillDefs = Object.fromEntries(cat.fill_policies.map((m) => [m.name, m.params]));
+  const fills = [F.select('Limit order fills', 'execution.fill.policy', cat.fill_policies.map((m) => [m.name, FILL_NAMES[m.name] || m.name]), {
+    wide: true, hint: FILL_HELP[fillPolicy],
+    onSet: (v) => { if (v === 'touch') { if (c.execution) delete c.execution.fill; } else setPath(c, 'execution.fill', { policy: v, ...clone(fillDefs[v]) }); tidy(); rerender(); },
+  })];
+  if (fillPolicy === 'through') fills.push(F.input('Ticks beyond the limit', 'execution.fill.through_ticks', { kind: 'int', min: 1, unit: 'ticks' }));
+  if (fillPolicy === 'prob') fills.push(F.input('Chance of a fill on a touch', 'execution.fill.p', { kind: 'num', min: 0, max: 1, hint: '0 never fills, 1 always fills.' }), F.input('Seed', 'execution.fill.seed', { kind: 'int', min: 0 }));
+  if (fillPolicy === 'queue') fills.push(
+    F.input('Queue ahead of the order', 'execution.fill.queue_ratio', { kind: 'num', min: 0, unit: '\u00d7 volume', hint: 'Times the bar\u2019s volume at the order\u2019s price.' }),
+    F.input('Queue ahead, in shares', 'execution.fill.queue_ahead', { kind: 'dec', min: 0, optional: true, unit: 'shares', hint: 'Optional. Replaces the multiple of volume.' }),
+    F.input('Share the order may take per bar', 'execution.fill.perc', { kind: 'num', min: 0.01, max: 1, hint: 'Of the volume left at the price after the queue.' }));
+  fills.push(...slippage,
+    F.input('Auction imbalance', 'execution.auction_bps', { kind: 'dec', min: 0, optional: true, def: 0, unit: 'bps', hint: 'Extra cost on opening and closing auction fills.', onSet: tidy }),
+    F.input('Max participation', 'execution.max_participation', { kind: 'dec', min: 0, max: 1, optional: true, placeholder: 'No limit', hint: 'Share of each bar\u2019s volume an order may take, such as 0.05.', wide: true, onSet: tidy }),
+    ...cat.participation_types.map((t) => F.input(PART_NAMES[t] || t, 'execution.type_participation.' + t, { kind: 'dec', min: 0.0001, max: 1, optional: true, placeholder: 'Same as above', onSet: tidy })));
+  const ordersOn = !!(c.exits || ex.intrabar || ex.emulate_conditional === false || ex.stop_latency_bars || ex.trail_update);
+  const fillsOn = !!(ex.fill || ex.type_participation || ex.max_participation || ex.auction_bps || (c.slippage && c.slippage.model && !['none', 'fixed_bps'].includes(c.slippage.model)));
+  const pctOf = (key, label, o = {}) => F.input(label, key, { kind: 'num', unit: '% a year', min: 0, optional: true, def: 0, enc: pctString.enc, dec: pctString.dec, ...o });
+  const financing = [
+    pctOf('financing.margin_apr', 'Interest on borrowed cash'),
+    pctOf('financing.cash_apr', 'Interest on idle cash'),
+    pctOf('financing.default_borrow', 'Fee for borrowing shares to short', { hint: 'Applies to every short position.' }),
+    F.checkbox('Hold sale proceeds until they settle', !!(c.financing && c.financing.cash_settlement), (on) => { setPath(c, 'financing.cash_settlement', on || undefined); if (c.financing && !Object.keys(c.financing).length) delete c.financing; },
+      { hint: 'Cash from a sale is spendable only after the venue\u2019s settlement days, as on Vietnamese venues.' }),
+    F.input('Initial margin', 'margin.initial', { kind: 'num', unit: '%', min: 0.01, max: 100, optional: true, enc: pctString.enc, dec: pctString.dec, hint: 'Share of a position\u2019s value you must fund. Empty turns the margin rules off.', onSet: () => { if (c.margin && !Object.keys(c.margin).length) delete c.margin; } }),
+    F.input('Maintenance margin', 'margin.maintenance', { kind: 'num', unit: '%', min: 0.01, max: 100, optional: true, enc: pctString.enc, dec: pctString.dec, hint: 'Positions are liquidated below this level.', onSet: () => { if (c.margin && !Object.keys(c.margin).length) delete c.margin; } }),
+  ];
+  const financingOn = !!(c.financing || c.margin);
   const out = [
     group('Run', [F.input('Title', 'title', { wide: true })]),
     group('Data', dataFields),
@@ -714,8 +900,10 @@ function backtestForm(F, st, rerender) {
       F.input('Initial cash', 'account.initial_cash', { kind: 'dec', min: 0 }),
       F.input('Max leverage', 'account.max_leverage', { kind: 'dec', min: 0, optional: true, def: 1, unit: '\u00d7' }),
       F.bool('Allow short selling', 'account.allow_short')]),
-    group('Costs and execution', [...costFields, ...slippage,
-      F.input('Max participation', 'execution.max_participation', { kind: 'dec', min: 0, max: 1, optional: true, placeholder: 'No limit', hint: 'Share of each bar\u2019s volume an order may take, such as 0.05.', wide: true })]),
+    group('Financing and margin', financing, { collapsible: true, open: financingOn, summary: financingOn ? 'On' : 'Off' }),
+    group('Costs', costFields),
+    group('Orders and exits', orders, { collapsible: true, open: ordersOn, summary: ordersOn ? 'On' : 'Default' }),
+    group('Fills and slippage', fills, { collapsible: true, open: fillsOn, summary: fillsOn ? 'Changed' : 'Default' }),
     group('Parameter sweep', sweep, { collapsible: true, open: sweepOn, summary: sweepOn ? 'On' : 'Off' }),
     group('Analysis', analysis, { collapsible: true, open: factorOn }),
   ];
@@ -740,9 +928,30 @@ function describeBacktest(c) {
   items.push(`Starts with ${fmtNum(Number(acct.initial_cash || 0), 0)} in cash${acct.max_leverage ? `, leverage up to ${acct.max_leverage}\u00d7` : ''}, ${acct.allow_short ? 'short selling allowed' : 'long only'}.`);
   const costs = c.costs || {};
   const slip = c.slippage || { model: 'none' };
-  const slipText = slip.model === 'fixed_bps' ? `${slip.bps}\u00a0bps fixed slippage` : slip.model === 'sqrt_impact' ? `square-root impact slippage (coefficient ${slip.coefficient})` : slip.model === 'none' ? 'no slippage' : `${slip.model} slippage`;
+  const slipBits = Object.entries(slip).filter(([k]) => k !== 'model' && k !== 'params').map(([k, v]) => `${paramLabel(k).toLowerCase()} ${v}`);
+  const slipText = slip.model === 'fixed_bps' ? `${slip.bps}\u00a0bps fixed slippage` : slip.model === 'sqrt_impact' ? `square-root impact slippage (coefficient ${slip.coefficient})` : slip.model === 'none' ? 'no slippage' : `${(SLIPPAGE_NAMES[slip.model] || slip.model).toLowerCase()} slippage${slipBits.length ? ` (${slipBits.join(', ')})` : ''}`;
   items.push(costs.model ? `Costs from the ${costs.model} plugin, ${slipText}.` : `${costs.commission_bps ? `${costs.commission_bps}\u00a0bps commission` : 'No commission'}${costs.sell_tax_bps ? `, ${costs.sell_tax_bps}\u00a0bps sell tax` : ''}, ${slipText}.`);
   items.push(c.benchmark ? `Compared with ${c.benchmark} bought and held.` : 'No benchmark.');
+  const ex = c.execution || {}, xt = c.exits || {};
+  const pc = (v) => `${fmtVal(trimNum(Number(v) * 100))}%`;
+  const exitBits = [xt.stop_loss_pct && `a stop loss ${pc(xt.stop_loss_pct)} below the entry`, xt.take_profit_pct && `a take profit ${pc(xt.take_profit_pct)} above it`,
+    xt.trailing_pct && `a ${pc(xt.trailing_pct)} trailing stop${xt.trailing_activation_pct ? ` that starts after a ${pc(xt.trailing_activation_pct)} gain` : ''}`, xt.time_stop_bars && `an exit after ${plural(xt.time_stop_bars, 'bar')}`,
+    xt.breakeven_after_pct && `a stop moved to break-even after a ${pc(xt.breakeven_after_pct)} gain`].filter(Boolean);
+  if (exitBits.length) items.push(`Every entry gets ${exitBits.join(', ')}.`);
+  if (ex.intrabar && ex.intrabar !== 'pessimistic') items.push(`When a stop and a target trigger in one bar, ${INTRABAR_TEXT[ex.intrabar] || ex.intrabar}.`);
+  else if (exitBits.length) items.push(`When a stop and a target trigger in one bar, ${INTRABAR_TEXT.pessimistic}.`);
+  if (ex.emulate_conditional === false) items.push('Stop orders are rejected on venues that have no exchange stop.');
+  if (ex.stop_latency_bars) items.push(`A triggered stop fills ${plural(ex.stop_latency_bars, 'bar')} later.`);
+  if (ex.trail_update === 'intrabar') items.push('Trailing stops also move with the current bar\u2019s extreme.');
+  const fp = ex.fill;
+  if (fp && fp.policy === 'through') items.push(`Limit orders fill only when the price trades ${plural(fp.through_ticks || 1, 'tick')} beyond the limit.`);
+  if (fp && fp.policy === 'prob') items.push(`A touched limit order fills with a ${fmtVal(fp.p)} chance (seed ${fmtVal(fp.seed ?? 0)}).`);
+  if (fp && fp.policy === 'queue') items.push(`Limit orders wait behind ${fp.queue_ahead != null ? `${fp.queue_ahead} shares` : `${fmtVal(fp.queue_ratio ?? 1)}\u00d7 the bar\u2019s volume at the price`}, then take up to ${pc(fp.perc ?? 1)} of what is left per bar.`);
+  const tp = Object.entries(ex.type_participation || {}).map(([k, v]) => `${(PART_NAMES[k] || k).toLowerCase()} ${pc(v)}`);
+  if (tp.length) items.push(`Share of bar volume an order may take: ${tp.join(', ')}.`);
+  if (c.financing || c.margin) items.push(`Financing and margin rules are on${c.financing && c.financing.cash_settlement ? ', with sale proceeds held until they settle' : ''}.`);
+  if (s.name === 'pipeline') items.push('The pipeline runs schedule, selection, weighting and limits in order on every bar; its settings are the JSON fields under Strategy.');
+  if (s.name === 'executor_controller') items.push('The controller starts the configured executor on each symbol every few bars while none of its own is running; the executor is the JSON field under Strategy.');
   if (c.sweep && c.sweep.x) {
     const nx = (c.sweep.x.values || []).length, ny = c.sweep.y ? (c.sweep.y.values || []).length : 1;
     items.push(`Sweeps ${paramLabel(c.sweep.x.param).toLowerCase()}${c.sweep.y ? ` and ${paramLabel(c.sweep.y.param).toLowerCase()}` : ''}: ${plural(nx * ny, 'run')}, ranked by ${c.sweep.metric || 'sharpe'}, with the best Sharpe ratio deflated for ${fmtInt(nx * ny)} tries.`);
@@ -756,7 +965,15 @@ const backtestPage = (box, intent) => configPage(box, intent, {
   lede: 'Event-driven bars with next-bar fills, venue rules, costs and slippage.',
   path: '/api/backtest',
   exports: [{ label: 'Download report', path: '/api/backtest/html', suffix: '' }, { label: 'Download tearsheet', path: '/api/backtest/tearsheet', suffix: '-tearsheet' }],
-  defaults: DEFAULT_BACKTEST, presets: () => ({ Default: DEFAULT_BACKTEST(), ...Object.fromEntries(Object.entries(S.catalog.demos.backtests).map(([k, v]) => [humanize(k) + ' demo', v])) }),
+  defaults: DEFAULT_BACKTEST,
+  presets: () => ({
+    Default: DEFAULT_BACKTEST(),
+    ...Object.fromEntries(Object.entries(S.catalog.demos.backtests).map(([k, v]) => [humanize(k) + ' demo', v])),
+    'Pipeline demo': { ...DEFAULT_BACKTEST(), title: 'Algo pipeline: monthly top-2 momentum, risk parity', strategy: { name: 'pipeline', params: clone(STRATEGY_STARTERS.pipeline) } },
+    'Executor controller demo': { ...DEFAULT_BACKTEST(), title: 'Executor controller: position with stop, target and time limit', strategy: { name: 'executor_controller', params: clone(STRATEGY_STARTERS.executor_controller) } },
+    'Exits demo': { ...DEFAULT_BACKTEST(), title: 'SMA crossover with stop, target and trailing stop', exits: { stop_loss_pct: 0.05, take_profit_pct: 0.12, trailing_pct: 0.06 } },
+  }),
+  actions: (r, cfg) => [h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: () => go('optimize', { config: optimizeFrom(cfg) }) }, 'Optimize parameters')],
   form: backtestForm, describe: describeBacktest,
   headline: (r) => { const m = metricMap(r); return `Return ${fmtMetric(m.total_return)}, Sharpe ${fmtMetric(m.sharpe)}`; },
 });
@@ -1359,14 +1576,18 @@ function dataPage(box) {
 // ---------------------------------------------------------------- runs (home)
 const START = [
   { route: 'backtest', title: 'Backtest a strategy', text: 'Event-driven bars with next-bar fills, costs, slippage and parameter sweeps, on synthetic or workspace data.', demo: () => S.catalog.demos.backtests.trend, demoLabel: 'Run the trend demo' },
+  { route: 'optimize', title: 'Optimize parameters', text: 'Search strategy and exit parameters with grid, random, TPE, CMA-ES and more, walk-forward, with every trial counted.', demo: () => optimizeFrom(DEFAULT_BACKTEST()), demoLabel: 'Optimize the demo strategy' },
+  { route: 'factor', title: 'Test a factor', text: 'Write an expression, read its information coefficient and quantile returns, or mine expressions with the search counted.', demo: () => DEFAULT_FACTOR(), demoLabel: 'Evaluate the demo factor' },
+  { route: 'portfolio', title: 'Allocate a portfolio', text: 'Minimum variance, mean-risk, risk parity and hierarchical methods with constraints and whole-lot rounding.', demo: () => DEFAULT_PORTFOLIO(), demoLabel: 'Allocate the demo portfolio' },
   { route: 'regime', title: 'Study market regimes', text: 'Classify direction and volatility, fit HMM or jump models and validate regime filters walk-forward.', demo: () => S.catalog.demos.regime, demoLabel: 'Run the demo study' },
   { route: 'rl', title: 'Train an RL agent', text: 'Train on a simulated market and test out of sample against baselines, with bootstrap intervals.', demo: () => S.catalog.demos.rl, demoLabel: 'Train the demo agent' },
   { route: 'book', title: 'Simulate an order book', text: 'Hawkes order flow, price-time priority matching and an Avellaneda\u2013Stoikov market maker.', demo: () => S.catalog.demos.book, demoLabel: 'Simulate the demo book' },
+  { route: 'hft', title: 'Replay a tape', text: 'Tick-level market making with queue position, latency and exchange fill models.', demo: () => DEFAULT_HFT(), demoLabel: 'Run the tick-level demo' },
   { route: 'live', title: 'Stream a live book', text: 'The same simulated book streamed in real time, from half speed to 1,000\u00d7.', demoLabel: 'Start the stream' },
   { route: 'mm', title: 'Compare market makers', text: 'Reference quoting policies evaluated on identical seeds.', demoLabel: 'Run the comparison' },
   { route: 'data', title: 'Add your own bars', text: 'Upload CSV bars to the workspace, audit their quality and backtest them.' },
 ];
-const KIND_NAMES = { backtest: 'Backtest', book: 'Order book', mm: 'Market making', regime: 'Regimes', rl: 'Reinforcement learning' };
+const KIND_NAMES = { backtest: 'Backtest', optimize: 'Optimize', factor: 'Factor lab', portfolio: 'Portfolio', hft: 'Tick-level', book: 'Order book', mm: 'Market making', regime: 'Regimes', rl: 'Reinforcement learning' };
 function homePage(box) {
   const startList = h('ul', { class: 'starts' }, START.map((s) => h('li', {},
     h('a', { href: '#/' + s.route, text: s.title }), h('p', { text: s.text }),
@@ -1387,18 +1608,611 @@ function homePage(box) {
   return { destroy() {} };
 }
 
+// ---------------------------------------------------------------- shared research helpers
+const VN_SYMBOLS = ['VCB', 'BID', 'CTG', 'HPG', 'FPT', 'VNM', 'MWG', 'VIC', 'GAS', 'SSI', 'VHM', 'MSN'];
+const statement = (text) => h('p', { class: 'statement', text });
+const provenance = (text) => h('p', { class: 'mono faint', style: 'margin-bottom: var(--sp-4)', text });
+const VERDICTS = {
+  significant: 'significant even after deflating for every trial',
+  not_significant: 'not significant once every trial is counted',
+  insufficient: 'not testable yet: the study has too few trials or too short a series',
+};
+const msNs = { enc: (r) => Math.round(Number(r) * 1e6), dec: (v) => String(trimNum(Number(v) / 1e6)) };
+const numCell = (v, d = 3) => h('td', { class: 'n', text: v == null ? 'n/a' : fmtNum(v, d) });
+
+/** Synthetic VN-like names or a workspace CSV, written to `data`. */
+function universeFields(F, c, rerender, { bars = [60, 5000], defaults }) {
+  const isCsv = c.data && c.data.csv !== undefined;
+  if (isCsv && !c.data.csv) { const first = S.files.find((f) => !f.error); if (first) c.data.csv = first.name; }
+  const out = [F.seg('Universe', [
+    ['Synthetic', !isCsv, () => { if (isCsv) { c.data = clone(defaults); rerender(); F.changed(); } }],
+    ['Workspace CSV', isCsv, () => { if (!isCsv) { const f = S.files.find((x) => !x.error); c.data = { csv: f ? f.name : '' }; rerender(); F.changed(); } }],
+  ])];
+  if (isCsv) {
+    const names = S.files.filter((f) => !f.error).map((f) => f.name);
+    if (c.data.csv && !names.includes(c.data.csv)) names.push(c.data.csv);
+    const f = fileInfo(c.data.csv);
+    out.push(names.length
+      ? F.select('File', 'data.csv', names.map((n) => [n, n]), { wide: true, hint: f && !f.error ? `${plural(f.symbols.length, 'symbol')}, ${plural(f.rows, 'row')}, ${(f.start || '').slice(0, 10)} to ${(f.end || '').slice(0, 10)}.` : null, onSet: () => { rerender(); F.changed(); } })
+      : prose('The workspace has no CSV bars yet. ', h('a', { href: '#/data', text: 'Add a file on the Data page' }), '.'));
+  } else {
+    out.push(
+      F.input('Symbols', 'data.synthetic.symbols', { kind: 'list', wide: true, hint: 'Comma separated. Synthetic prices share market and sector factors, so they move together like a small VN market.' }),
+      F.input('Bars', 'data.synthetic.periods', { kind: 'int', min: bars[0], max: bars[1], unit: 'days' }),
+      F.input('Seed', 'data.synthetic.seed', { kind: 'int', min: 0 }));
+  }
+  return out;
+}
+function dataText(d) {
+  if (d && d.csv !== undefined) {
+    const f = fileInfo(d.csv);
+    return d.csv ? (f && !f.error ? `${d.csv} (${plural(f.symbols.length, 'symbol')}, ${plural(f.rows, 'row')})` : d.csv) : 'a workspace CSV file';
+  }
+  const s = (d && d.synthetic) || {};
+  return `${plural((s.symbols || []).length, 'synthetic symbol')}, ${plural(s.periods || 0, 'daily bar')}, seed ${fmtVal(s.seed ?? 0)}`;
+}
+
+// ---------------------------------------------------------------- optimize page
+const OPT_EXITS = {
+  'exits.stop_loss_pct': ['Stop loss', 'float', 0.02, 0.1],
+  'exits.take_profit_pct': ['Take profit', 'float', 0.03, 0.2],
+  'exits.trailing_pct': ['Trailing stop', 'float', 0.02, 0.1],
+  'exits.trailing_activation_pct': ['Trailing starts after a gain of', 'float', 0.01, 0.05],
+  'exits.breakeven_after_pct': ['Break-even after a gain of', 'float', 0.01, 0.05],
+  'exits.time_stop_bars': ['Time stop', 'int', 5, 60],
+};
+const OBJECTIVE_NAMES = {
+  sharpe: 'Sharpe ratio', sortino: 'Sortino ratio', calmar: 'Calmar ratio', cagr: 'CAGR', total_return: 'Total return', max_drawdown: 'Max drawdown (shallower is better)',
+  volatility: 'Volatility (lower is better)', profit_factor: 'Profit factor', win_rate: 'Win rate', expectancy: 'Expectancy per trade',
+  only_profit: 'Loss: total profit only', max_drawdown_relative: 'Loss: return over drawdown', profit_drawdown: 'Loss: profit minus drawdown',
+  multi_metric: 'Loss: Sharpe minus twice the drawdown', trade_count_normalised: 'Loss: Sharpe scaled by trade count',
+};
+const objectiveLabel = (n) => OBJECTIVE_NAMES[n] || humanize(n);
+const optLabel = (name) => (OPT_EXITS[name] ? OPT_EXITS[name][0] : paramLabel(name));
+const searchable = (cfg) => {
+  const def = S.catalog.strategies[cfg.strategy.name];
+  return def ? Object.entries(def.params).filter(([k, v]) => typeof v === 'number' && !/gross/.test(k)).map(([k]) => k) : [];
+};
+function newDim(name, cfg) {
+  if (OPT_EXITS[name]) { const [, type, low, high] = OPT_EXITS[name]; return { param: name, type, low, high }; }
+  const def = getPath(cfg, 'strategy.params.' + name) ?? S.catalog.strategies[cfg.strategy.name].params[name];
+  if (Number.isInteger(def)) return { param: name, type: 'int', low: Math.max(1, Math.round(def * 0.5)), high: Math.max(2, Math.round(def * 2)) };
+  return { param: name, type: 'float', low: def ? trimNum(def * 0.5) : 0, high: def ? trimNum(def * 2) : 1 };
+}
+function defaultSpace(cfg) {
+  const space = searchable(cfg).slice(0, 2).map((k) => newDim(k, cfg));
+  const names = space.map((d) => d.param);
+  return { space, pair: names.includes('fast') && names.includes('slow') ? { a: 'fast', b: 'slow' } : null };
+}
+/** The Optimize configuration that starts from a Backtest configuration. */
+function optimizeFrom(bt) {
+  const config = clone(bt);
+  delete config.sweep;
+  delete config.study;
+  return { title: `Optimize ${stratLabel(config.strategy.name)}`, config, ...defaultSpace(config), sampler: 'tpe', trials: 40, workers: 1, seed: 0, objective: 'sharpe', walk: null, study: '' };
+}
+function optimizeBody(c) {
+  const params = {};
+  for (const d of c.space) {
+    if (d.type === 'categorical') params[d.param] = { type: 'categorical', choices: d.choices || [] };
+    else {
+      params[d.param] = { type: d.type, low: d.low, high: d.high };
+      if (d.step) params[d.param].step = d.step;
+      if (d.log) params[d.param].log = true;
+    }
+  }
+  const pairs = c.pair && c.pair.a && c.pair.b ? [[c.pair.a, '<', c.pair.b]] : [];
+  const out = { title: c.title, config: c.config, space: pairs.length ? { params, pairs } : params, sampler: c.sampler, trials: c.trials, workers: c.workers, seed: c.seed, objective: c.objective };
+  if (c.min_trades) out.min_trades = c.min_trades;
+  if (c.walk) out.walk_forward = c.walk;
+  if (c.study) out.study = c.study;
+  return out;
+}
+function dimLevels(d) {
+  if (d.type === 'categorical') return (d.choices || []).length;
+  if (d.step) return Math.floor((d.high - d.low) / d.step + 1e-9) + 1;
+  return d.type === 'int' ? d.high - d.low + 1 : null;
+}
+function dimText(d) {
+  if (d.type === 'categorical') return `${optLabel(d.param)} from ${(d.choices || []).join(', ')}`;
+  return `${optLabel(d.param)} ${fmtVal(d.low)} to ${fmtVal(d.high)}${d.step ? ` in steps of ${fmtVal(d.step)}` : ''}${d.log ? ' on a log scale' : ''}`;
+}
+
+function optimizeForm(F, st, rerender) {
+  const c = st.cfg, cat = S.catalog, opt = cat.optimize, lim = cat.limits;
+  c.space ??= [];
+  c.walk ??= null;
+  c.config ??= DEFAULT_BACKTEST();
+  const strategies = Object.keys(cat.strategies).filter((n) => !cat.strategies[n].error);
+  const setPair = () => { const names = c.space.filter((d) => d.type !== 'categorical').map((d) => d.param); if (c.pair && !(names.includes(c.pair.a) && names.includes(c.pair.b))) c.pair = null; };
+  setPair();
+  const bt = describeBacktest(c.config).items;
+  const back = [
+    F.select('Strategy', 'config.strategy.name', strategies.map((s) => [s, stratLabel(s)]), {
+      wide: true,
+      onSet: (v) => { c.config.strategy = { name: v, params: clone(STRATEGY_STARTERS[v] || cat.strategies[v].params) }; Object.assign(c, defaultSpace(c.config)); rerender(); F.changed(); },
+    }),
+    ...bt.slice(0, 3).map((t) => prose(t)),
+    h('div', { class: 'field wide' }, h('div', {}, h('button', { class: 'btn btn-small', type: 'button', onclick: () => go('backtest', { config: clone(c.config) }) }, 'Edit in Backtest'))),
+    prose('The data, account, costs and execution settings come from the Backtest configuration. Edit the whole of it under Edit as JSON, or in Backtest.'),
+  ];
+
+  const rows = [];
+  c.space.forEach((d, i) => {
+    const base = `space.${i}`;
+    const setType = (type) => {
+      if (type === d.type) return;
+      if (type === 'categorical') { d.choices = [d.low, d.high].filter((x) => x != null); delete d.low; delete d.high; delete d.step; delete d.log; }
+      else {
+        if (d.type === 'categorical') { const nums = (d.choices || []).filter((x) => typeof x === 'number'); d.low = nums.length ? Math.min(...nums) : 1; d.high = nums.length > 1 ? Math.max(...nums) : d.low + 10; delete d.choices; }
+        if (type === 'int') { d.low = Math.round(d.low); d.high = Math.round(d.high); if (d.step) d.step = Math.max(1, Math.round(d.step)); }
+      }
+      d.type = type; rerender(); F.changed();
+    };
+    const num = d.type === 'int' ? 'int' : 'num';
+    const fields = d.type === 'categorical'
+      ? [F.input('Choices', `${base}.choices`, { kind: 'text', wide: true, hint: 'Comma separated values to try.', enc: (r) => listEnc(r).map(numOrText), dec: (v) => v.join(', ') })]
+      : [F.input('Lowest', `${base}.low`, { kind: num, unit: d.param.endsWith('_pct') ? 'fraction' : null }), F.input('Highest', `${base}.high`, { kind: num, unit: d.param.endsWith('_pct') ? 'fraction' : null }),
+        F.input('Step', `${base}.step`, { kind: num, min: d.type === 'int' ? 1 : 0, optional: true, placeholder: 'Any', hint: 'Optional. The grid sampler needs a step for decimals.' }),
+        F.bool('Spread draws evenly on a log scale', `${base}.log`, { wide: false })];
+    rows.push(h('div', { class: 'sub' },
+      h('div', { class: 'sub-head' }, h('b', { text: optLabel(d.param) }), h('span', { class: 'faint mono', text: d.param }),
+        h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: () => { c.space.splice(i, 1); setPair(); rerender(); F.changed(); } }, 'Remove')),
+      F.seg('Search as', [['Whole numbers', d.type === 'int', () => setType('int')], ['Decimals', d.type === 'float', () => setType('float')], ['Choices', d.type === 'categorical', () => setType('categorical')]]),
+      ...fields));
+  });
+  const used = new Set(c.space.map((d) => d.param));
+  const addable = [...searchable(c.config), ...Object.keys(OPT_EXITS)].filter((n) => !used.has(n));
+  const adderId = 'add-param';
+  const adder = h('select', { id: adderId }, h('option', { value: '' }, 'Choose a parameter\u2026'), addable.map((n) => h('option', { value: n }, `${optLabel(n)}${n.includes('.') ? ' (exit)' : ''}`)));
+  adder.onchange = () => { if (adder.value) { c.space.push(newDim(adder.value, c.config)); rerender(); F.changed(); } };
+  const numeric = c.space.filter((d) => d.type !== 'categorical').map((d) => [d.param, optLabel(d.param)]);
+  const space = [
+    ...rows,
+    h('div', { class: 'field wide' }, h('label', { class: 'lab', for: adderId, text: 'Add a parameter to search' }), adder,
+      h('span', { class: 'hint', text: 'Strategy parameters, and the exit rules (fractions of the entry price, so 0.05 is 5%).' })),
+  ];
+  if (!c.space.length) space.unshift(prose('Nothing to search yet. Add at least one parameter.'));
+  if (numeric.length > 1) {
+    space.push(F.checkbox('Keep one parameter below another', !!c.pair, (on) => { c.pair = on ? { a: numeric[0][0], b: numeric[1][0] } : null; rerender(); }, { hint: 'Skips combinations such as a fast window longer than the slow one.' }));
+    if (c.pair) space.push(F.select('Lower parameter', 'pair.a', numeric, { wide: false }), F.select('Higher parameter', 'pair.b', numeric, { wide: false }));
+  }
+
+  const chosen = opt.samplers.find((s) => s.name === c.sampler);
+  const objectives = [...opt.metrics, ...opt.losses];
+  if (!objectives.includes(c.objective)) objectives.push(c.objective);
+  const search = [
+    F.select('Sampler', 'sampler', opt.samplers.map((s) => [s.name, samplerLabel(s.name)]), { wide: true, hint: chosen ? chosen.summary : null, onSet: () => rerender() }),
+    F.input('Trials', 'trials', { kind: 'int', min: 1, max: lim.opt_max_trials, hint: `Backtests to run, at most ${fmtInt(lim.opt_max_trials)} in the app.` }),
+    F.input('Parallel workers', 'workers', { kind: 'int', min: 1, max: lim.opt_max_workers, hint: 'Separate processes. The result is the same with any number.' }),
+    F.select('Objective', 'objective', objectives.map((n) => [n, objectiveLabel(n)]), { wide: true, hint: 'Higher is better; metrics where lower is better are flipped for you.' }),
+    F.input('Minimum trades', 'min_trades', { kind: 'int', min: 1, optional: true, placeholder: 'No minimum', hint: 'Parameter sets with fewer trades are discarded.' }),
+    F.input('Seed', 'seed', { kind: 'int', min: 0 }),
+  ];
+
+  const walkOn = !!c.walk;
+  const walk = [F.checkbox('Walk forward', walkOn, (on) => { c.walk = on ? { train: 252, test: 63, step: 63, anchored: false, purge: 0, embargo: 0 } : null; rerender(); },
+    { hint: 'Searches each train window, then scores the chosen parameters on the test window that follows. Uses fewer trials per window.' })];
+  if (walkOn) walk.push(
+    F.input('Train window', 'walk.train', { kind: 'int', min: 2, unit: 'bars' }), F.input('Test window', 'walk.test', { kind: 'int', min: 1, unit: 'bars' }),
+    F.input('Step', 'walk.step', { kind: 'int', min: 1, unit: 'bars' }),
+    F.bool('Expanding train window', 'walk.anchored', { hint: 'The train window starts at the first bar and grows, instead of sliding.', wide: false }),
+    F.input('Purge', 'walk.purge', { kind: 'int', min: 0, unit: 'bars', optional: true, def: 0, hint: 'Bars dropped from the end of each train window.' }),
+    F.input('Embargo', 'walk.embargo', { kind: 'int', min: 0, unit: 'bars', optional: true, def: 0, hint: 'Bars left between train and test.' }));
+
+  const studyOn = !!c.study;
+  const study = [F.checkbox('Count every trial in a study', studyOn, (on) => { c.study = on ? 'app-optimize' : ''; rerender(); },
+    { hint: 'The study keeps every trial in the workspace, so the deflated Sharpe ratio and the probability of overfitting use the true number of tries.' })];
+  if (studyOn) study.push(F.input('Study name', 'study', { wide: true, hint: 'Letters, digits, spaces, dots, dashes and underscores. An existing name adds to that study.' }));
+
+  return [
+    group('Run', [F.input('Title', 'title', { wide: true })]),
+    group('Backtest to optimise', back),
+    group('Search space', space),
+    group('Search', search),
+    group('Walk-forward validation', walk, { collapsible: true, open: walkOn, summary: walkOn ? 'On' : 'Off' }),
+    group('Study', study, { collapsible: true, open: studyOn, summary: studyOn ? 'On' : 'Off' }),
+  ];
+}
+const SAMPLER_NAMES = { grid: 'Grid', random: 'Random', lhs: 'Latin hypercube', tpe: 'TPE (Parzen estimators)', gp: 'Gaussian process', hyperband: 'Hyperband', genetic: 'Genetic', cmaes: 'CMA-ES', halving: 'Successive halving' };
+const samplerLabel = (n) => SAMPLER_NAMES[n] || humanize(n);
+function describeOptimize(c) {
+  const lim = S.catalog.limits, items = [];
+  const space = c.space || [];
+  items.push(space.length ? `Searches ${space.map(dimText).join('; ')}.` : 'Nothing to search yet: add a parameter.');
+  if (c.pair) items.push(`Combinations where ${optLabel(c.pair.a).toLowerCase()} is not below ${optLabel(c.pair.b).toLowerCase()} are skipped.`);
+  const s = S.catalog.optimize.samplers.find((x) => x.name === c.sampler);
+  const sizes = space.map(dimLevels);
+  const grid = sizes.every((x) => x != null) && space.length ? sizes.reduce((a, b) => a * b, 1) : null;
+  items.push(`${samplerLabel(c.sampler)} sampler: ${s ? s.summary : ''}${c.sampler === 'grid' && grid ? ` This grid has ${fmtInt(grid)} combinations${grid > c.trials ? `, more than the ${fmtInt(c.trials)} trials, so only part of it runs` : ''}.` : ''}`);
+  items.push(`Runs up to ${plural(c.trials || 0, 'trial')} on ${plural(c.workers || 1, 'worker')}, maximising ${objectiveLabel(c.objective).toLowerCase()}${c.min_trades ? `, discarding sets with fewer than ${plural(c.min_trades, 'trade')}` : ''}, seed ${fmtVal(c.seed ?? 0)}.`);
+  if (c.walk) {
+    const span = regimeSpan(c.config);
+    const w = c.walk, folds = span ? Math.floor((span.bars - w.train - (w.embargo || 0) - w.test) / w.step) + 1 : null;
+    items.push(`Walk-forward: searches ${plural(w.train, 'bar')} of training, then tests the winner on the next ${plural(w.test, 'bar')}, stepping ${plural(w.step, 'bar')}${w.anchored ? ' with a growing train window' : ''}${w.purge ? `, purging ${w.purge}` : ''}${w.embargo ? `, with a ${w.embargo}-bar embargo` : ''}. The test windows never influence the choice.`);
+    if (folds != null && folds > 0) items.push(`That is about ${plural(folds, 'fold')} and ${fmtInt(folds * (c.trials || 0))} backtests${folds * (c.trials || 0) > lim.opt_max_work ? `, above the app\u2019s limit of ${fmtInt(lim.opt_max_work)}: lower the trials or widen the test window` : ''}.`);
+  }
+  items.push(c.study ? `Every trial is recorded in the study \u201c${c.study}\u201d, so its deflated Sharpe ratio counts them all.` : 'No study: the trials are not recorded. Turn on a study to measure how much the search itself flatters the best result.');
+  items.push(`Stops after ${fmtInt(lim.opt_max_seconds)} seconds even if trials remain.`);
+  return { title: `Optimize ${stratLabel(getPath(c, 'config.strategy.name'))} parameters`, items, after: 'The best parameters are a statement about this data. Treat them as in-sample until a walk-forward run confirms them.' };
+}
+/** The dashboard carries the run statement; this adds what only the study knows. */
+function optimizeLead(r) {
+  const s = r.summary, out = [];
+  if (s.study) {
+    const dsr = s.study.deflated_sharpe;
+    out.push(h('p', { class: 'prose', style: 'margin-bottom: var(--sp-3)', text: `Study \u201c${s.study.name}\u201d now counts ${plural(s.study.n_trials, 'trial')}${dsr != null ? `; the deflated Sharpe ratio is ${fmtNum(dsr, 2)}` : ''}. The best result is ${VERDICTS[s.study.verdict] || s.study.verdict}.` }));
+  }
+  if (s.timed_out) out.push(h('p', { class: 'prose', style: 'margin-bottom: var(--sp-3)', text: `The ${fmtInt(S.catalog.limits.opt_max_seconds)}-second limit stopped the search early, so fewer trials ran than asked.` }));
+  return out;
+}
+const optimizePage = (box, intent) => configPage(box, intent, {
+  key: 'optimize', title: 'Optimize', noun: 'optimization', action: 'Run optimization', busy: 'Running optimization',
+  lede: 'Search strategy and exit parameters with a chosen sampler, optionally validating walk-forward, and count every trial.',
+  path: '/api/optimize', body: optimizeBody, exports: [{ label: 'Download report', path: '/api/optimize/html', suffix: '' }],
+  defaults: () => optimizeFrom((S.pages.backtest && S.pages.backtest.cfg) || DEFAULT_BACKTEST()),
+  presets: () => ({
+    'Current Backtest settings': optimizeFrom((S.pages.backtest && S.pages.backtest.cfg) || DEFAULT_BACKTEST()),
+    'SMA crossover demo': optimizeFrom(DEFAULT_BACKTEST()),
+    'SMA crossover with exits': { ...optimizeFrom({ ...DEFAULT_BACKTEST(), exits: { stop_loss_pct: 0.05 } }), title: 'Optimize SMA crossover and its stop loss', space: [newDim('fast', DEFAULT_BACKTEST()), newDim('slow', DEFAULT_BACKTEST()), newDim('exits.stop_loss_pct', DEFAULT_BACKTEST())], pair: { a: 'fast', b: 'slow' } },
+    'Walk-forward demo': { ...optimizeFrom(DEFAULT_BACKTEST()), title: 'Walk-forward SMA crossover', trials: 12, walk: { train: 504, test: 126, step: 126, anchored: false, purge: 0, embargo: 0 } },
+  }),
+  form: optimizeForm, describe: describeOptimize, lead: optimizeLead,
+  actions: (r) => [
+    h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: () => go('backtest', { config: { ...clone(r.summary.best_config), title: `${r.summary.walk_forward ? 'Latest fold' : 'Best'} parameters` } }) }, r.summary.walk_forward ? 'Open latest fold in Backtest' : 'Open best in Backtest'),
+    h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: () => download(new Blob([JSON.stringify(r.summary.best_config, null, 2)], { type: 'application/json' }), 'vietquant-best-config.json') }, 'Download best configuration'),
+  ],
+  headline: (r) => (r.summary.walk_forward ? `Out-of-sample Sharpe ${fmtNum(r.summary.oos_sharpe, 2)}, ${plural(r.summary.folds, 'fold')}` : `Best ${r.summary.objective} ${fmtNum(r.summary.best_score, 2)}, ${plural(r.summary.n_trials, 'trial')}`),
+});
+
+// ---------------------------------------------------------------- factor lab page
+const DEFAULT_FACTOR = () => ({
+  title: 'Momentum-to-volatility factor', mode: 'eval',
+  expression: 'CSRank(Mean($close, 5) / Mean($close, 20) - 1)', label: '',
+  data: { synthetic: { symbols: VN_SYMBOLS.slice(), periods: 750, seed: 5 } },
+  quantiles: 5, horizons: [1, 5, 21],
+  study: 'factor-mining', proposer: 'grammar_random', seed: 0, rounds: 10, batch: 8, depth: 3, metric: 'rank_ic', horizon: 1, min_names: 5, top: 10,
+});
+const METRIC_NAMES = { rank_ic: 'Rank IC', ic_ir: 'IC information ratio', sharpe: 'Long-short Sharpe' };
+const PROPOSER_NAMES = { grammar_random: 'Random from the grammar', mutate: 'Mutate the best so far' };
+function factorBody(c) {
+  const out = { title: c.title, data: c.data };
+  if (c.groups && Object.keys(c.groups).length) out.groups = c.groups;
+  if (c.mode === 'mine') {
+    Object.assign(out, { study: c.study, proposer: c.proposer, seed: c.seed, rounds: c.rounds, batch: c.batch, depth: c.depth, metric: c.metric, horizon: c.horizon, min_names: c.min_names, top: c.top });
+    if (c.holdout) out.holdout = c.holdout;
+  } else {
+    Object.assign(out, { expression: c.expression, quantiles: c.quantiles, horizons: c.horizons });
+    if (c.label) out.label = c.label;
+  }
+  return out;
+}
+const parseGroups = (raw) => {
+  const out = {};
+  for (const part of raw.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean)) {
+    const m = part.match(/^([^:\s]+)\s*:\s*(\S.*)$/);
+    if (!m) return null;
+    out[m[1]] = m[2].trim();
+  }
+  return out;
+};
+function factorForm(F, st, rerender) {
+  const c = st.cfg, cat = S.catalog.factor, lim = S.catalog.limits;
+  const mine = c.mode === 'mine';
+  const check = (label) => async (raw) => {
+    const r = await apiJson('/api/factor/validate', { method: 'POST', body: { expression: raw, label } });
+    return r.ok ? { note: `Valid. ${r.lookahead ? `Looks ${plural(r.lookahead, 'bar')} ahead. ` : r.lookback == null ? 'Uses all earlier bars. ' : `Needs ${plural(r.lookback, 'bar')} of history. `}Reads ${r.fields.map((f) => '$' + f).join(', ') || 'no fields'}.` } : { message: r.message };
+  };
+  const modes = F.seg('Mode', [
+    ['Evaluate an expression', !mine, () => { c.mode = 'eval'; rerender(); F.changed(); }],
+    ['Mine expressions', mine, () => { c.mode = 'mine'; rerender(); F.changed(); }],
+  ]);
+  const groups = F.input('Groups', 'groups', {
+    kind: 'text', optional: true, wide: true, placeholder: 'VCB:bank, BID:bank, HPG:steel',
+    hint: 'Optional. Symbol:group pairs, for IC by sector.',
+    enc: parseGroups, dec: (g) => Object.entries(g).map(([k, v]) => `${k}:${v}`).join(', '),
+    valid: (raw) => (parseGroups(raw) ? null : 'Write pairs such as VCB:bank, separated by commas.'),
+  });
+  const universe = group('Universe', universeFields(F, c, rerender, { bars: [120, 5000], defaults: DEFAULT_FACTOR().data }));
+  if (!mine) {
+    return [
+      group('Run', [F.input('Title', 'title', { wide: true }), modes]),
+      group('Expression', [
+        F.area('Expression', 'expression', { rows: 3, remote: check(false), hint: 'Qlib-style, for example Mean($close, 5) / Mean($close, 20) - 1. Fields are $open, $high, $low, $close and $volume. The server checks it as you type.' }),
+        F.area('Label expression', 'label', { rows: 2, optional: true, remote: check(true), hint: 'What the factor should predict. Empty uses the forward return over each period below. A label may look ahead, such as Ref($close, -5) / $close - 1; then give one period, the bars it looks ahead.' }),
+      ]),
+      universe,
+      group('Evaluation', [
+        F.input('Quantiles', 'quantiles', { kind: 'int', min: 2, max: 10, hint: 'Needs at least this many symbols.' }),
+        F.input('Periods', 'horizons', { kind: 'text', unit: 'bars', hint: 'Forward return horizons, comma separated, up to 5.', enc: (r) => listEnc(r).map(Number), dec: (v) => v.join(', '), valid: (raw) => (listEnc(raw).length <= 5 && listEnc(raw).every((x) => /^\d+$/.test(x) && Number(x) >= 1 && Number(x) <= 252) ? null : 'Enter whole numbers from 1 to 252, up to five, separated by commas.') }),
+        groups,
+      ]),
+    ];
+  }
+  const prop = cat.proposers.find((p) => p.name === c.proposer), met = cat.metrics.find((m) => m.name === c.metric);
+  return [
+    group('Run', [F.input('Title', 'title', { wide: true }), modes]),
+    universe,
+    group('Search', [
+      F.input('Study', 'study', { wide: true, hint: 'Counts every expression tried, so the verdict deflates for the whole search. An existing name adds to that study.' }),
+      F.select('Proposer', 'proposer', cat.proposers.map((p) => [p.name, PROPOSER_NAMES[p.name] || humanize(p.name)]), { wide: true, hint: prop ? prop.summary : null }),
+      F.select('Score by', 'metric', cat.metrics.map((m) => [m.name, METRIC_NAMES[m.name] || humanize(m.name)]), { wide: true, hint: met ? met.summary : null }),
+      F.input('Rounds', 'rounds', { kind: 'int', min: 1, max: lim.factor_max_candidates }), F.input('Proposals per round', 'batch', { kind: 'int', min: 1, max: 16 }),
+      F.input('Expression depth', 'depth', { kind: 'int', min: 1, max: 4, hint: 'Deeper expressions combine more operators.' }),
+      F.input('Forward return', 'horizon', { kind: 'int', min: 1, max: 60, unit: 'bars' }),
+      F.input('Minimum symbols per date', 'min_names', { kind: 'int', min: 3, max: 64 }), F.input('Leaderboard size', 'top', { kind: 'int', min: 1, max: 25 }),
+      F.input('Holdout', 'holdout', { kind: 'num', min: 0.05, max: 0.5, optional: true, placeholder: 'None', hint: 'Share of the last bars kept out of the search; the top expressions are re-scored on it.' }),
+      F.input('Seed', 'seed', { kind: 'int', min: 0 }),
+    ]),
+    group('Groups', [groups], { collapsible: true, open: !!c.groups, summary: c.groups ? 'On' : 'Off' }),
+  ];
+}
+function describeFactor(c) {
+  const lim = S.catalog.limits;
+  if (c.mode === 'mine') {
+    const n = (c.rounds || 0) * (c.batch || 0);
+    const items = [
+      `Data: ${dataText(c.data)}.`,
+      `${PROPOSER_NAMES[c.proposer] || c.proposer}: proposes ${plural(c.batch || 0, 'expression')} per round for ${plural(c.rounds || 0, 'round')}, about ${fmtInt(n)} in all${n > lim.factor_max_candidates ? `, above the app\u2019s limit of ${fmtInt(lim.factor_max_candidates)}` : ''}.`,
+      `Each is scored by ${(METRIC_NAMES[c.metric] || c.metric).toLowerCase()} against the next ${plural(c.horizon || 1, 'bar')}\u2019s return, needing ${c.min_names || 5} symbols per date.${c.holdout ? ` The last ${fmtPct(c.holdout, 0)} of bars is held out and used to re-score the best.` : ''}`,
+      `Every valid new expression is recorded in the study \u201c${c.study || ''}\u201d. Its verdict, adjusted for all of them, is shown with the result.`,
+    ];
+    return { title: 'Mine factor expressions', items, after: 'The best of many random expressions looks good by chance; the study verdict says whether it still does after counting every try.' };
+  }
+  const items = [`Data: ${dataText(c.data)}.`, `Expression: ${c.expression || 'none yet'}.`,
+    c.label ? `Predicts the label ${c.label}.` : `Predicts the forward return over ${(c.horizons || []).join(', ')} ${(c.horizons || []).length === 1 && c.horizons[0] === 1 ? 'bar' : 'bars'}.`,
+    `Sorts symbols into ${plural(c.quantiles || 0, 'quantile')} each date and reports the information coefficient, quantile returns, turnover and decay.${c.groups ? ' Adds IC by group.' : ''}`];
+  return { title: 'Evaluate a factor', items };
+}
+function factorLead(r, cfg) {
+  const s = r.summary;
+  if (cfg.mode !== 'mine') return [];
+  const rows = r.leaderboard, holdout = rows.some((x) => x.holdout_ic != null);
+  const best = rows[0];
+  const dsr = s.deflated_sharpe;
+  const out = [
+    statement(best
+      ? `Scored ${plural(s.n_recorded, 'new expression')}. The best, ${best.expr}, has ${(METRIC_NAMES[s.metric] || s.metric).toLowerCase()} ${fmtNum(best.score, 3)}. Study \u201c${s.study}\u201d now counts ${plural(s.n_trials, 'trial')}: its best result is ${VERDICTS[s.verdict] || s.verdict}${dsr != null ? ` (deflated Sharpe ${fmtNum(dsr, 2)})` : ''}.`
+      : `No expression scored. ${plural(s.n_invalid, 'proposal')} could not be evaluated; try more rounds or a lower minimum symbols per date.`),
+    h('p', { class: 'fine', style: 'margin-top: 0', text: 'A leaderboard of random expressions always has a best one. The verdict says whether that best one beats what chance would pick from this many tries.' }),
+    provenance(`${s.proposer} \u00b7 seed ${fmtVal(cfg.seed ?? 0)} \u00b7 ${plural(s.rounds, 'round')} \u00b7 ${fmtInt(s.n_recorded)} recorded, ${fmtInt(s.n_duplicates)} repeats, ${fmtInt(s.n_invalid)} invalid`),
+  ];
+  for (const note of s.notes || []) out.push(h('p', { class: 'fine', style: 'margin: 0 0 var(--sp-2)', text: note }));
+  if (rows.length) {
+    out.push(h('h2', { class: 'section-title', text: 'Leaderboard' }), h('div', { class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'n', text: 'Rank' }), h('th', { text: 'Expression' }), ['Score', 'Mean IC', 'IC ratio', 'Sharpe', 'Deflated Sharpe'].map((t) => h('th', { class: 'n', text: t })), holdout ? h('th', { class: 'n', text: 'Holdout IC' }) : null, h('th', { class: 'acts', text: '' }))),
+      h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'n', text: fmtInt(x.rank) }), h('td', { class: 'wrap mono', text: x.expr }),
+        numCell(x.score), numCell(x.ic_mean), numCell(x.ic_ir, 2), numCell(x.sharpe, 2), numCell(x.dsr, 2), holdout ? numCell(x.holdout_ic) : null,
+        h('td', { class: 'acts' }, h('button', { class: 'btn btn-small', type: 'button', onclick: () => go('factor', { config: { ...clone(cfg), mode: 'eval', expression: x.expr, title: 'Factor ' + x.expr.slice(0, 40) } }) }, 'Evaluate'))))))));
+    if (r.payload) out.push(h('h2', { class: 'section-title', text: 'Best expression' }));
+  }
+  return out;
+}
+const factorPage = (box, intent) => configPage(box, intent, {
+  key: 'factor', title: 'Factor lab', lede: 'Write a factor expression and read its information coefficient and quantile returns, or mine expressions with every try counted.',
+  noun: (c) => (c.mode === 'mine' ? 'factor search' : 'factor evaluation'), action: (c) => (c.mode === 'mine' ? 'Mine expressions' : 'Evaluate factor'), busy: (c) => (c.mode === 'mine' ? 'Mining expressions' : 'Evaluating factor'),
+  path: (c) => (c.mode === 'mine' ? '/api/factor/mine' : '/api/factor/eval'), body: factorBody,
+  exports: [{ label: 'Download report', path: (c) => (c.mode === 'mine' ? '/api/factor/mine/html' : '/api/factor/eval/html'), suffix: '' }],
+  defaults: DEFAULT_FACTOR,
+  presets: () => ({
+    'Momentum factor': DEFAULT_FACTOR(),
+    'Mean reversion factor': { ...DEFAULT_FACTOR(), title: 'Short-term reversal', expression: 'CSRank(-($close / Ref($close, 5) - 1))' },
+    'Mining demo': { ...DEFAULT_FACTOR(), title: 'Mine expressions', mode: 'mine' },
+  }),
+  form: factorForm, describe: describeFactor, lead: factorLead,
+  headline: (r) => (r.leaderboard ? `${plural(r.summary.n_recorded, 'expression')} scored, ${String(r.summary.verdict).replace('_', ' ')}` : `Mean IC ${fmtNum(r.summary.mean_ic, 3)}, spread ${fmtPct(r.summary.spread)}`),
+});
+
+// ---------------------------------------------------------------- portfolio page
+const DEFAULT_PORTFOLIO = () => ({
+  title: 'Minimum variance, eight VN names', data: { synthetic: { symbols: VN_SYMBOLS.slice(0, 8), periods: 750, seed: 5 } },
+  method: 'min_variance', measure: 'cvar', objective: 'min_risk', covariance: 'ledoit_wolf', lookback: 252,
+  constraints: { max_weight: 0.3 }, allocation: { cash: '1000000000', lot_size: 100, method: 'greedy' },
+});
+const METHOD_NAMES = { min_variance: 'Minimum variance', mean_risk: 'Mean-risk', risk_parity: 'Risk parity', hrp: 'Hierarchical risk parity', herc: 'HERC', nco: 'Nested clustered optimisation' };
+const MEASURE_NAMES = {
+  cvar: 'CVaR, the average of the worst 5% of days', mad: 'Mean absolute deviation', cdar: 'CDaR, the average of the deepest drawdowns', semi_mad: 'Semi mean absolute deviation',
+  variance: 'Variance', std: 'Standard deviation', semi_variance: 'Semi-variance', worst: 'Worst day', mdd: 'Maximum drawdown', add: 'Average drawdown', ulcer: 'Ulcer index',
+  gmd: 'Gini mean difference', evar: 'Entropic value at risk', flpm: 'First lower partial moment', slpm: 'Second lower partial moment',
+};
+const parseGroupLines = (raw) => {
+  const out = {};
+  for (const line of raw.split('\n').map((x) => x.trim()).filter(Boolean)) {
+    const m = line.match(/^([^:]+):\s*([^<]+?)\s*<=?\s*(\d+(?:\.\d+)?)\s*%?$/);
+    if (!m) return null;
+    const symbols = m[2].split(/[\s,;]+/).filter(Boolean);
+    if (!symbols.length || Number(m[3]) <= 0 || Number(m[3]) > 100) return null;
+    out[m[1].trim()] = { symbols, max: trimNum(Number(m[3]) / 100) };
+  }
+  return out;
+};
+function portfolioForm(F, st, rerender) {
+  const c = st.cfg, cat = S.catalog.portfolio, lim = S.catalog.limits;
+  c.constraints ??= {};
+  const method = cat.methods.find((m) => m.name === c.method);
+  const needsCons = ['min_variance', 'mean_risk'].includes(c.method);
+  const fields = [
+    F.select('Method', 'method', cat.methods.map((m) => [m.name, METHOD_NAMES[m.name] || humanize(m.name)]), { wide: true, hint: method ? method.summary : null, onSet: () => rerender() }),
+  ];
+  if (c.method === 'mean_risk') fields.push(
+    F.select('Risk measure', 'measure', cat.measures.map((m) => [m, MEASURE_NAMES[m] || humanize(m)]), { wide: true, hint: 'Measured on the historical daily returns of the lookback below.' }),
+    F.select('Goal', 'objective', [['min_risk', 'Lowest risk'], ['ratio', 'Best return per unit of risk']], { wide: true }));
+  fields.push(
+    F.select('Covariance estimator', 'covariance', cat.covariance.map((m) => [m, humanize(m)]), { wide: true, hint: c.method === 'mean_risk' ? 'Mean-risk weights come from scenarios; the estimator still drives the risk contributions and the volatility frontier.' : 'Estimates how the assets move together.' }),
+    F.input('Lookback', 'lookback', { kind: 'int', min: 30, max: lim.portfolio_max_lookback, unit: 'days', hint: 'Most recent daily returns used.' }),
+    F.input('Periods per year', 'periods_per_year', { kind: 'int', min: 1, optional: true, def: 252 }));
+  const cons = [
+    F.input('Max weight', 'constraints.max_weight', { kind: 'num', unit: '%', min: 1, max: 100, optional: true, placeholder: 'No limit', enc: pctNumber.enc, dec: pctNumber.dec, hint: needsCons ? 'Cap on any one asset.' : 'Applies to minimum variance and mean-risk only.' }),
+    F.input('Max assets', 'constraints.max_assets', { kind: 'int', min: 1, max: lim.portfolio_max_symbols, optional: true, placeholder: 'No limit', hint: needsCons ? 'Holds at most this many names.' : 'Applies to minimum variance and mean-risk only.' }),
+    F.area('Group limits', 'constraints.groups', {
+      rows: 3, optional: true, placeholder: 'banks: VCB, BID, CTG <= 40',
+      hint: 'One group per line: name, a colon, symbols, then <= and a maximum share in percent.',
+      enc: parseGroupLines, dec: (g) => Object.entries(g).map(([k, v]) => `${k}: ${v.symbols.join(', ')} <= ${trimNum(v.max * 100)}`).join('\n'),
+      valid: (raw) => (parseGroupLines(raw) ? null : 'Write lines such as banks: VCB, BID <= 40, with a maximum from 0 to 100.'),
+    }),
+  ];
+  const lots = !!c.allocation;
+  const alloc = [F.checkbox('Round to whole lots', lots, (on) => { c.allocation = on ? { cash: '1000000000', lot_size: 100, method: 'greedy' } : undefined; rerender(); },
+    { hint: 'Turns the weights into shares you could buy, at the last close, with the cash and lot size below.' })];
+  if (lots) alloc.push(
+    F.input('Cash to invest', 'allocation.cash', { kind: 'dec', min: 0 }), F.input('Lot size', 'allocation.lot_size', { kind: 'int', min: 1, unit: 'shares' }),
+    F.select('Rounding', 'allocation.method', cat.allocation_methods.map((m) => [m, { greedy: 'Greedy: fast, close to the target', lp: 'Linear programme: rounds the whole set together', exact: 'Exact search: smallest gap, slowest' }[m] || m]), { wide: true }));
+  return [
+    group('Run', [F.input('Title', 'title', { wide: true })]),
+    group('Universe', universeFields(F, c, rerender, { bars: [120, 5000], defaults: DEFAULT_PORTFOLIO().data })),
+    group('Method', fields),
+    group('Constraints', cons),
+    group('Whole-lot allocation', alloc, { collapsible: true, open: lots, summary: lots ? 'On' : 'Off' }),
+  ];
+}
+function describePortfolio(c) {
+  const mname = METHOD_NAMES[c.method] || c.method;
+  const items = [`Data: ${dataText(c.data)}; the last ${plural(c.lookback || 0, 'daily return')}.`,
+    c.method === 'mean_risk' ? `${mname}: ${c.objective === 'ratio' ? 'the best return per unit of' : 'the lowest'} ${(MEASURE_NAMES[c.measure] || c.measure).toLowerCase()}, on historical scenarios.` : `${mname}, with the ${humanize(c.covariance).toLowerCase()} covariance estimator.`];
+  const k = c.constraints || {};
+  const bits = [k.max_weight && `no asset above ${fmtVal(trimNum(k.max_weight * 100))}%`, k.max_assets && `at most ${plural(k.max_assets, 'asset')}`, k.groups && Object.keys(k.groups).length && `${plural(Object.keys(k.groups).length, 'group limit')}`].filter(Boolean);
+  items.push(bits.length ? `Constraints: ${bits.join(', ')}. Long only, fully invested.` : 'Long only, fully invested, no other constraints.');
+  items.push('Compares the result with an equal-weight portfolio and draws the efficient frontier, risk contributions and the asset tree.');
+  if (c.allocation) items.push(`Rounds the weights to whole lots of ${fmtInt(c.allocation.lot_size)} shares with ${fmtNum(Number(c.allocation.cash), 0)} in cash, at the last close.`);
+  return { title: `Allocate with ${mname.toLowerCase()}`, items, after: 'Weights are estimated from past returns; they describe the sample, not the future.' };
+}
+function portfolioTrail(r) {
+  const a = r.allocation;
+  if (!a) return [];
+  return [h('h2', { class: 'section-title', text: 'Whole-lot allocation' }),
+    h('p', { class: 'prose', style: 'margin-bottom: var(--sp-3)', text: `${fmtNum(Number(a.spent), 0)} of ${fmtNum(Number(a.cash), 0)} is spent, ${fmtNum(Number(a.leftover), 0)} is left over, and the rounded weights differ from the target by ${fmtPct(a.tracking_gap)} of the cash in total.${a.optimal ? '' : ' The rounding is not proven the closest possible.'}` }),
+    h('div', { class: 'tbl-wrap', style: 'margin-bottom: var(--sp-5)' }, h('table', { class: 'tbl' },
+      h('thead', {}, h('tr', {}, h('th', { text: 'Symbol' }), ['Last close', 'Lots', 'Shares', 'Value', 'Target weight', 'Held weight'].map((t) => h('th', { class: 'n', text: t })))),
+      h('tbody', {}, a.rows.map((x) => h('tr', {}, h('td', { text: x.symbol }), numCell(x.price, 2), numCell(x.lots, 0), numCell(x.shares, 0), numCell(Number(x.notional), 0), h('td', { class: 'n', text: fmtPct(x.target_weight, 1) }), h('td', { class: 'n', text: fmtPct(x.weight, 1) }))))))];
+}
+const portfolioPage = (box, intent) => configPage(box, intent, {
+  key: 'portfolio', title: 'Portfolio', noun: 'optimization', action: 'Optimize portfolio', busy: 'Optimizing portfolio',
+  lede: 'Allocate across a universe with covariance-based or scenario-based methods, constraints and whole-lot rounding.',
+  path: '/api/portfolio', exports: [{ label: 'Download report', path: '/api/portfolio/html', suffix: '' }],
+  defaults: DEFAULT_PORTFOLIO,
+  presets: () => ({
+    'Minimum variance': DEFAULT_PORTFOLIO(),
+    'CVaR with a sector cap': { ...DEFAULT_PORTFOLIO(), title: 'Minimum CVaR with a bank cap', method: 'mean_risk', measure: 'cvar', constraints: { max_weight: 0.35, groups: { banks: { symbols: ['VCB', 'BID', 'CTG'], max: 0.5 } } } },
+    'Hierarchical risk parity': { ...DEFAULT_PORTFOLIO(), title: 'Hierarchical risk parity', method: 'hrp', constraints: {} },
+  }),
+  form: portfolioForm, describe: describePortfolio, trail: portfolioTrail,
+  headline: (r) => `${METHOD_NAMES[r.summary.method] || r.summary.method}, volatility ${fmtPct(r.summary.volatility)}`,
+});
+
+// ---------------------------------------------------------------- tick-level page
+const DEFAULT_HFT = () => ({
+  title: 'Market maker on a synthetic tape',
+  data: { source: 'synthetic', seed: 7, duration_s: 60, initial_price: '100.00', depth: 10, snapshot_interval_ms: 10, feed_latency_ns: 1000000 },
+  asset: { symbol: 'SIM', tick_size: '0.01', lot_size: '1' },
+  strategy: { name: 'market_maker', half_spread_ticks: 2, qty_lots: 1, max_position: 5, interval_ns: 100000000, skew_ticks_per_lot: 0.5, post_only: true },
+  latency: { model: 'constant', entry_ns: 1000000, response_ns: 1000000 },
+  queue: 'risk_averse', queueFn: 'power', queueN: 1, exchange: 'no_partial',
+  fees: { maker_bps: '-1', taker_bps: '3' }, initial_cash: '0', record_interval_ns: 1000000000,
+});
+const LATENCY_DEFAULTS = { constant: { entry_ns: 1000000, response_ns: 1000000 }, feed: { mul_entry: 4, mul_resp: 3, window_ns: 1000000000 }, cubic: { min_entry_ns: 500000, seed: 1 } };
+const LATENCY_NAMES = { constant: 'Constant', feed: 'Follows the feed', cubic: 'Cubic with jitter' };
+const QUEUE_NAMES = { risk_averse: 'Risk averse', front: 'Front', strict: 'Strict', prob: 'Probabilistic', l3: 'Level 3 FIFO' };
+const EXCHANGE_NAMES = { no_partial: 'No partial fills', partial: 'Partial fills', partial_capped: 'Partial fills, capped' };
+function hftBody(c) {
+  const out = clone(c);
+  delete out.queueFn; delete out.queueN;
+  out.queue = c.queue === 'prob' ? { model: 'prob', fn: c.queueFn || 'power', n: c.queueN || 1 } : c.queue;
+  if (c.data.source === 'csv') out.data = { source: 'csv', file: c.data.file };
+  return out;
+}
+function hftForm(F, st, rerender) {
+  const c = st.cfg, cat = S.catalog.hft, lim = S.catalog.limits;
+  const tape = c.data.source === 'csv';
+  if (tape && !c.data.file) { const first = S.files[0]; if (first) c.data.file = first.name; }
+  const info = (list, name) => (list.find((x) => x.name === name) || {}).summary;
+  const data = [F.seg('Tape', [
+    ['Synthetic', !tape, () => { if (tape) { c.data = DEFAULT_HFT().data; rerender(); F.changed(); } }],
+    ['Workspace tape', tape, () => { if (!tape) { c.data = { source: 'csv', file: S.files.length ? S.files[0].name : '' }; rerender(); F.changed(); } }],
+  ])];
+  if (tape) {
+    data.push(S.files.length
+      ? F.select('Tape file', 'data.file', S.files.map((f) => [f.name, f.name]), { wide: true, hint: 'A CSV with columns kind, exch_ts, local_ts, side, price, qty, order_id. Its tick and lot size must match the instrument below.', onSet: () => F.changed() })
+      : prose('No CSV files are in the workspace. Copy a tape file into the workspace folder, then reload this page.'));
+  } else {
+    data.push(
+      F.input('Duration', 'data.duration_s', { kind: 'num', min: 1, max: lim.hft_max_duration_s, unit: 's' }), F.input('Seed', 'data.seed', { kind: 'int', min: 0 }),
+      F.input('Initial price', 'data.initial_price', { kind: 'dec', min: 0 }), F.input('Depth', 'data.depth', { kind: 'int', min: 1, max: lim.hft_max_depth, unit: 'levels' }),
+      F.input('Snapshot every', 'data.snapshot_interval_ms', { kind: 'int', min: lim.hft_min_snapshot_ms, max: 60000, unit: 'ms' }),
+      F.input('Feed delay', 'data.feed_latency_ns', { kind: 'num', min: 0, unit: 'ms', enc: msNs.enc, dec: msNs.dec, hint: 'How late the strategy sees each event.' }));
+  }
+  const instrument = [F.input('Symbol', 'asset.symbol'), F.input('Tick size', 'asset.tick_size', { kind: 'dec', min: 0 }), F.input('Lot size', 'asset.lot_size', { kind: 'dec', min: 0 })];
+  const mm = [
+    F.input('Half spread', 'strategy.half_spread_ticks', { kind: 'num', min: 0, unit: 'ticks', hint: 'Quotes sit this far from the mid price.' }),
+    F.input('Quote size', 'strategy.qty_lots', { kind: 'int', min: 1, unit: 'lots' }),
+    F.input('Max position', 'strategy.max_position', { kind: 'int', min: 1, unit: 'lots' }),
+    F.input('Quote every', 'strategy.interval_ns', { kind: 'num', min: 1, unit: 'ms', enc: msNs.enc, dec: msNs.dec }),
+    F.input('Inventory skew', 'strategy.skew_ticks_per_lot', { kind: 'num', min: 0, unit: 'ticks per lot', hint: 'Quotes move away from the side that would add to the position.' }),
+    F.checkbox('Post only', c.strategy.post_only !== false, (on) => { c.strategy.post_only = on; }, { hint: 'A quote that would cross the book is rejected instead of taking liquidity.' }),
+  ];
+  const lat = c.latency || (c.latency = { model: 'constant' });
+  const latency = [F.select('Latency model', 'latency.model', Object.keys(LATENCY_NAMES).map((m) => [m, LATENCY_NAMES[m]]), {
+    wide: true, hint: info(cat.latencies, lat.model), onSet: (v) => { c.latency = { model: v, ...clone(LATENCY_DEFAULTS[v]) }; rerender(); },
+  })];
+  if (lat.model === 'constant') latency.push(F.input('Order entry delay', 'latency.entry_ns', { kind: 'num', min: 0, unit: 'ms', enc: msNs.enc, dec: msNs.dec }), F.input('Response delay', 'latency.response_ns', { kind: 'num', min: 0, unit: 'ms', enc: msNs.enc, dec: msNs.dec }));
+  if (lat.model === 'feed') latency.push(F.input('Entry delay', 'latency.mul_entry', { kind: 'num', min: 0, unit: '\u00d7 feed delay' }), F.input('Response delay', 'latency.mul_resp', { kind: 'num', min: 0, unit: '\u00d7 feed delay' }),
+    F.input('Window', 'latency.window_ns', { kind: 'num', min: 1, unit: 'ms', enc: msNs.enc, dec: msNs.dec, hint: 'How far back the feed delay is measured.' }));
+  if (lat.model === 'cubic') latency.push(F.input('Minimum entry delay', 'latency.min_entry_ns', { kind: 'num', min: 0, unit: 'ms', enc: msNs.enc, dec: msNs.dec }), F.input('Seed', 'latency.seed', { kind: 'int', min: 0 }));
+  const fill = [
+    F.select('Queue model', 'queue', cat.queues.map((q) => [q.name, QUEUE_NAMES[q.name] || humanize(q.name)]), { wide: true, hint: info(cat.queues, c.queue), onSet: () => rerender() }),
+    ...(c.queue === 'prob' ? [F.select('Probability rule', 'queueFn', ['power', 'power2', 'power3', 'log', 'log2'].map((x) => [x, x]), {}), F.input('Exponent n', 'queueN', { kind: 'num', min: 0.01 })] : []),
+    F.select('Exchange model', 'exchange', cat.exchanges.map((q) => [q.name, EXCHANGE_NAMES[q.name] || humanize(q.name)]), { wide: true, hint: info(cat.exchanges, c.exchange) }),
+  ];
+  const fees = [
+    F.input('Maker fee', 'fees.maker_bps', { kind: 'dec', unit: 'bps', optional: true, def: 0, hint: 'Negative is a rebate.' }), F.input('Taker fee', 'fees.taker_bps', { kind: 'dec', unit: 'bps', optional: true, def: 0 }),
+    F.input('Sell tax', 'fees.sell_tax_bps', { kind: 'dec', min: 0, unit: 'bps', optional: true, def: 0 }), F.input('Fee per lot', 'fees.per_lot', { kind: 'dec', min: 0, optional: true, def: 0 }),
+    F.input('Starting cash', 'initial_cash', { kind: 'dec', min: 0 }),
+    F.input('Record equity every', 'record_interval_ns', { kind: 'num', min: 10, unit: 'ms', enc: msNs.enc, dec: msNs.dec }),
+  ];
+  return [
+    group('Run', [F.input('Title', 'title', { wide: true })]), group('Market data', data), group('Instrument', instrument), group('Market maker', mm),
+    group('Latency', latency), group('Fills', fill), group('Fees and recording', fees, { collapsible: true, open: false, summary: 'Advanced' }),
+  ];
+}
+function describeHft(c) {
+  const cat = S.catalog.hft, s = c.strategy || {}, d = c.data || {};
+  const sum = (list, n) => ((list.find((x) => x.name === n) || {}).summary || '');
+  const ms = (ns) => `${fmtNum(ns / 1e6, ns % 1e6 ? 2 : 0)}\u00a0ms`;
+  const items = [d.source === 'csv' ? `Replays the tape ${d.file || '(choose a file)'} from the workspace.` : `Replays ${fmtVal(d.duration_s || 0)}\u00a0s of a synthetic Hawkes order-flow tape, seed ${fmtVal(d.seed ?? 0)}, with a ${ms(d.feed_latency_ns || 0)} feed delay.`,
+    `A market maker quotes ${plural(s.qty_lots || 0, 'lot')} each side at the mid price \u00b1 ${fmtVal(s.half_spread_ticks)} ticks every ${ms(s.interval_ns || 0)}, up to ${plural(s.max_position || 0, 'lot')} of inventory${s.post_only === false ? '' : ', post only'}.`,
+    `Orders take ${c.latency && c.latency.model === 'constant' ? `${ms(c.latency.entry_ns || 0)} to reach the exchange and ${ms(c.latency.response_ns || 0)} to come back` : `${(LATENCY_NAMES[(c.latency || {}).model] || 'modelled').toLowerCase()} latency`}.`,
+    `Queue: ${sum(cat.queues, c.queue)} Exchange: ${sum(cat.exchanges, c.exchange)}`];
+  return { title: 'Replay a tape with a market maker', items, after: 'Fills depend on the queue, latency and exchange models you choose. They are simulations, not a record of what an exchange would have done.' };
+}
+const hftPage = (box, intent) => configPage(box, intent, {
+  key: 'hft', title: 'Tick-level', noun: 'tick-level run', action: 'Run tick-level backtest', busy: 'Running tick-level backtest',
+  lede: 'Replay a tape with queue position, order latency and exchange fill models, quoting with a market maker.',
+  path: '/api/hft', body: hftBody, exports: [{ label: 'Download report', path: '/api/hft/html', suffix: '' }],
+  defaults: DEFAULT_HFT,
+  presets: () => ({
+    Default: DEFAULT_HFT(),
+    'Slow connection': { ...DEFAULT_HFT(), title: 'Market maker with 20 ms latency', latency: { model: 'constant', entry_ns: 20000000, response_ns: 20000000 } },
+    'Probabilistic queue': { ...DEFAULT_HFT(), title: 'Market maker with a probabilistic queue', queue: 'prob', queueFn: 'power2', queueN: 2, exchange: 'partial' },
+  }),
+  form: hftForm, describe: describeHft,
+  headline: (r) => `${plural(r.summary.fills, 'fill')}, P&L ${fmtNum(r.summary.pnl, 2)}`,
+});
+
 // ---------------------------------------------------------------- router
 const PAGES = [
   { id: 'home', title: 'Runs', mount: homePage },
   { id: 'backtest', title: 'Backtest', mount: backtestPage },
+  { id: 'optimize', title: 'Optimize', mount: optimizePage },
+  { id: 'factor', title: 'Factor lab', mount: factorPage },
+  { id: 'portfolio', title: 'Portfolio', mount: portfolioPage },
   { id: 'regime', title: 'Regimes', mount: regimePage },
   { id: 'rl', title: 'Reinforcement learning', mount: rlPage },
   { id: 'book', title: 'Order book', mount: bookPage },
+  { id: 'hft', title: 'Tick-level', mount: hftPage },
   { id: 'live', title: 'Live stream', mount: livePage },
   { id: 'mm', title: 'Market making', mount: mmPage },
   { id: 'data', title: 'Data', mount: dataPage },
 ];
-const NAV = [[null, ['home']], ['Research', ['backtest', 'regime', 'rl']], ['Market microstructure', ['book', 'live', 'mm']], ['Workspace', ['data']]];
+const NAV = [[null, ['home']], ['Research', ['backtest', 'optimize', 'factor', 'portfolio', 'regime', 'rl']], ['Market microstructure', ['book', 'hft', 'live', 'mm']], ['Workspace', ['data']]];
 let current = null;
 function route() {
   const id = (location.hash.match(/^#\/(\w+)/) || [])[1];
@@ -1443,6 +2257,10 @@ function openPalette() {
     { group: 'Run', label: 'Backtest the trend demo', run: () => go('backtest', { config: clone(S.catalog.demos.backtests.trend), run: true }) },
     { group: 'Run', label: 'Simulate the demo order book', run: () => go('book', { config: clone(S.catalog.demos.book), run: true }) },
     { group: 'Run', label: 'Train the demo RL agent', run: () => go('rl', { config: clone(S.catalog.demos.rl), run: true }) },
+    { group: 'Run', label: 'Optimize the demo strategy', run: () => go('optimize', { config: optimizeFrom(DEFAULT_BACKTEST()), run: true }) },
+    { group: 'Run', label: 'Evaluate the demo factor', run: () => go('factor', { config: DEFAULT_FACTOR(), run: true }) },
+    { group: 'Run', label: 'Allocate the demo portfolio', run: () => go('portfolio', { config: DEFAULT_PORTFOLIO(), run: true }) },
+    { group: 'Run', label: 'Run the tick-level demo', run: () => go('hft', { config: DEFAULT_HFT(), run: true }) },
     { group: 'Theme', label: 'Use the system theme', run: () => setTheme('system') },
     { group: 'Theme', label: 'Use the light theme', run: () => setTheme('light') },
     { group: 'Theme', label: 'Use the dark theme', run: () => setTheme('dark') },

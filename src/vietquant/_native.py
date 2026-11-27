@@ -321,10 +321,15 @@ def uncross(
     ceiling: int | None = None,
     market_only_shift: bool = False,
     backend: str = "auto",
+    priority: str = "legacy",
 ) -> tuple[int | None, int, list[tuple[int, int, int, int]], int, int]:
     """Call auction on ``(id, quantity, price|None)`` tuples: ``(price, volume, fills,
-    imbalance, reference)`` with fills ``(bid_id, ask_id, price, quantity)``."""
-    if resolve_backend(backend) == "native":
+    imbalance, reference)`` with fills ``(bid_id, ask_id, price, quantity)``.
+
+    ``priority="krx"`` (see :mod:`vietquant.market.auction`) always runs on the Python
+    implementation, even with ``backend="native"``; the default ``"legacy"`` keeps the Rust
+    path unchanged."""
+    if priority == "legacy" and resolve_backend(backend) == "native":
         return load().uncross(
             list(bids), list(asks), reference, tick, floor, ceiling, market_only_shift
         )
@@ -339,5 +344,54 @@ def uncross(
         floor=floor,
         ceiling=ceiling,
         market_only_shift=market_only_shift,
+        priority=priority,
     )
     return (r.price, r.volume, [tuple(f) for f in r.fills], r.imbalance, r.reference)  # type: ignore[misc]
+
+
+# ---- HFT replay core ------------------------------------------------------------------------
+
+
+def hft_available() -> bool:
+    """``True`` when the native HFT replay core (``HftCore``) can be used.
+
+    The pure-Python engine (:class:`vietquant.hft.HftBacktest` with ``native=False``) is the
+    reference and the fallback; it gives identical results, only slower.
+    """
+    return available() and hasattr(load(), "HftCore")
+
+
+def make_hft_core(
+    tape: list[Any],
+    *,
+    queue_kind: int,
+    prob_fn: int = 0,
+    prob_n: float = 1.0,
+    partial: bool = False,
+    cap: bool = False,
+    entry_ns: int = 0,
+    resp_ns: int = 0,
+    record_interval: int | None = None,
+) -> Any:
+    """Build a native replay core over ``tape`` (a list of 7-tuple ``hft.events.Event``).
+
+    ``queue_kind``: 0 risk-averse, 1 front, 2 strict, 3 probabilistic (``prob_fn``: 0 power,
+    1 power2, 2 power3, 3 log, 4 log2, with exponent ``prob_n``).  Raises ``ImportError`` when the
+    module is missing and ``ValueError`` for an event kind it does not support (market-by-order).
+    """
+    if not hft_available():
+        raise ImportError(
+            "the native HFT core is not available; "
+            f"build it with: {BUILD_COMMAND} (needs a Rust toolchain and maturin)"
+        )
+    return load().HftCore(
+        tape,
+        queue_kind,
+        prob_fn,
+        prob_n,
+        partial,
+        cap,
+        entry_ns,
+        resp_ns,
+        record_interval,
+    )

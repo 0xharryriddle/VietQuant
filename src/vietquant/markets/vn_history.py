@@ -33,11 +33,19 @@ for the list of candidates that could not be verified.
 
 :func:`hnx_to_hose` gives the symbol-level book of a stock that moves from HNX to HOSE on the
 announced date, 2026-12-28 (last HNX session 2026-12-23).
+
+**What-if scenarios are not history.**  Short selling, securities lending and intraday (T+0)
+trading are only *under study* by the Ministry of Finance (VietnamPlus 2026-10-06; VnEconomy
+2025-11-12), so no :func:`~vietquant.markets.get_rulebook` version contains them.
+:func:`scenario_rulebook` builds a separate book whose last version is a
+:class:`ScenarioRuleVersion` (``scenario=True``, summary starting ``[SCENARIO - not law]``);
+:func:`official_versions` returns only the real ones.  Every term of a scenario (borrow fee,
+locate requirement) is an assumption **[unverified]**, not a rule.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
@@ -207,8 +215,105 @@ def hnx_to_hose(symbol_id: str | None = None, on: date = HNX_TO_HOSE_DATE) -> Ru
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ScenarioRuleVersion(RuleVersion):
+    """A hypothetical rule change (``scenario=True``): a what-if study, never an official rule.
+
+    ``terms`` are the scenario's assumptions that :class:`MarketRules` cannot hold, as
+    ``(name, value)`` pairs (for example the borrow fee); read them with :meth:`term`.
+    """
+
+    scenario: bool = True
+    terms: tuple[tuple[str, str], ...] = ()
+
+    def term(self, name: str) -> str:
+        for key, value in self.terms:
+            if key == name:
+                return value
+        raise KeyError(name)
+
+
+SCENARIO_SOURCES: dict[str, str] = {
+    "vietnamplus_2026_10": (
+        "https://www.vietnamplus.vn/chuyen-doi-va-hoan-thien-co-che-giao-dich-tren-thi-truong-"
+        "chung-khoan-viet-nam-post1140412.vnp"
+    ),  # MoF briefing 2026-10-06: intraday trading under study
+    "vneconomy_short": "https://vneconomy.vn/nghien-cuu-cho-phep-ban-khong-co-kiem-soat.htm",
+}
+SCENARIOS = ("controlled_short", "t0", "controlled_short_t0")
+_PREFIX = "[SCENARIO - not law] "
+
+
+def official_versions(book: Rulebook) -> tuple[RuleVersion, ...]:
+    """The versions of ``book`` that are real history (everything that is not a scenario)."""
+    return tuple(v for v in book.versions if not getattr(v, "scenario", False))
+
+
+def scenario_rulebook(
+    name: str,
+    base: Rulebook,
+    *,
+    effective: date,
+    borrow_fee_apr: Decimal | str = Decimal("0.10"),
+    locate_required: bool = True,
+) -> Rulebook:
+    """``base`` plus one hypothetical version from ``effective`` on.
+
+    ``name`` is ``"controlled_short"`` (``allow_short=True``), ``"t0"`` (``settlement_days=0`` and
+    shares sellable on the day bought: ``sell_unsettled=True``) or ``"controlled_short_t0"``
+    (both).  The hypothetical version starts from ``base``'s rules in force on ``effective``.
+    ``borrow_fee_apr`` (default 10%, an illustrative placeholder **[unverified]**) and
+    ``locate_required`` are recorded as terms for engines that model borrowing; use
+    :func:`borrow_fee` for the accrual.  ``base`` itself is not modified and the registry's
+    ``get_rulebook`` never contains scenarios.
+    """
+    if name not in SCENARIOS:
+        raise ValueError(f"scenario must be one of {SCENARIOS}")
+    fee = Decimal(str(borrow_fee_apr))
+    if fee < 0:
+        raise ValueError("borrow_fee_apr must be nonnegative")
+    start = base.at(effective).rules
+    changes: dict[str, object] = {}
+    terms: list[tuple[str, str]] = []
+    if "short" in name:
+        changes["allow_short"] = True
+        terms += [("borrow_fee_apr", str(fee)), ("locate_required", str(locate_required).lower())]
+    if name.endswith("t0"):
+        changes.update(settlement_days=0, sell_unsettled=True)
+    note = (
+        f"{_PREFIX}scenario {name!r} from {effective}: not an official rule (MoF is only "
+        f"studying it): {SCENARIO_SOURCES['vietnamplus_2026_10']}"
+    )
+    rules = replace(start, notes=(note, *start.notes), **changes)  # type: ignore[arg-type]
+    version = ScenarioRuleVersion(
+        effective,
+        rules,
+        tuple(SCENARIO_SOURCES.values()),
+        f"{_PREFIX}{name}: " + ", ".join(f"{k}={v}" for k, v in changes.items()),
+        True,
+        tuple(terms),
+    )
+    kept = [v for v in base.versions if v.effective < effective]
+    return Rulebook(f"{base.id}+{name}", [*kept, version])
+
+
+def borrow_fee(
+    short_value: Decimal | int | str, apr: Decimal | str, days: int, basis: int = 365
+) -> Decimal:
+    """Securities-borrow fee for ``days`` calendar days: ``short_value x apr x days / basis``."""
+    if days < 0 or basis <= 0:
+        raise ValueError("days must be nonnegative and basis positive")
+    return Decimal(str(short_value)) * Decimal(str(apr)) * days / basis
+
+
 __all__ = [
     "HISTORY_SOURCES",
+    "SCENARIOS",
+    "SCENARIO_SOURCES",
+    "ScenarioRuleVersion",
+    "borrow_fee",
+    "official_versions",
+    "scenario_rulebook",
     "HNX_TO_HOSE_DATE",
     "hnx_rulebook",
     "hnx_to_hose",

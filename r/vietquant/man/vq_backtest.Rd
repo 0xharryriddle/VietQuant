@@ -32,7 +32,7 @@ Methods: \code{print}, \code{summary}, \code{as.data.frame} (equity), \code{plot
 Runs one event-driven backtest described by a config, exactly as
 \verb{vietquant lab backtest} does. The config is a named list with the same keys
 as the JSON config files (\code{data}, \code{strategy}, \code{account}, \code{costs},
-\code{slippage}, \code{execution}, \code{benchmark}, \code{analysis}, \code{sweep}, \code{title}); see
+\code{slippage}, \code{execution}, \code{exits}, \code{benchmark}, \code{analysis}, \code{sweep}, \code{title}); see
 \code{\link[=vq_to_json]{vq_to_json()}} for how R values map to JSON. Orders fill no earlier than
 the bar after the signal.
 }

@@ -1,0 +1,336 @@
+# Conditional, contingent and Vietnamese order types
+
+The bar engine, the strategy `Context`, the lab JSON configs and the runtime's simulated venue share one implementation of stop, trailing, bracket and venue-specific orders (`vietquant.backtest.orders`), so a strategy that uses them gives the same fills in a backtest and in a replay through the runtime. This page lists every type, the exact fill rules, the `Context` methods, the config keys and what is not modelled.
+
+All prices and quantities are `Decimal`. Examples use a daily series; timestamps are bar-close times.
+
+## Order types
+
+| `type=` | `OrderType` | Needs | Behaviour |
+|---|---|---|---|
+| `"market"`, `"limit"` | `MARKET`, `LIMIT` | `limit` for limit | As before. |
+| `"ato"`, `"atc"` (`moo`, `moc`) | `AT_OPEN`, `AT_CLOSE` | nothing | Auction orders, as before. |
+| `"stop"` | `STOP` | `trigger` | Market order once the market trades through `trigger` *against* the order: a sell stop when `low <= trigger`, a buy stop when `high >= trigger`. |
+| `"stop_limit"` | `STOP_LIMIT` | `trigger`, `limit` | A limit order at `limit` once triggered. |
+| `"mit"` | `MIT` | `trigger` | Market-if-touched, the mirror of a stop: a sell triggers when `high >= trigger`, a buy when `low <= trigger`. |
+| `"lit"` | `LIT` | `trigger`, `limit` | Limit-if-touched. |
+| `"trailing_stop"` | `TRAILING_STOP` | `trail` | A stop whose level follows the best completed price. |
+| `"trailing_stop_limit"` | `TRAILING_STOP_LIMIT` | `trail` with `limit_offset` | A trailing stop that becomes a limit `limit_offset` beyond the level. |
+| `"mtl"` | `MTL` | nothing | Market-to-limit: fills at the first bar's open, the remainder rests as a limit at that fill price. A ruled symbol must list `MTL` in `MarketRules.order_types` (HOSE, HNX do). |
+| `"mok"`, `"mak"` | `MARKET` + `FOK` / `IOC` | nothing | Vietnamese market-or-kill and market-and-cancel orders, mapped onto fill-or-kill and immediate-or-cancel semantics. A ruled symbol must list `MOK` / `MAK` (HNX does; HOSE and UPCoM reject them with the venue's reason). |
+
+Other order fields: `tif` accepts `"gtc"`, `"day"`, `"ioc"`, `"fok"` and `"gtd"` (good till date; `expire=` is an aware `datetime` or UTC nanoseconds, and giving `expire` alone implies GTD); `post_only=True` refuses a limit order that would take liquidity instead of filling it; `reduce_only=True` never lets an order grow or flip a position (it is capped to the position and cancelled when there is none).
+
+`Trail(kind, offset, activation=None, limit_offset=0)` with `kind` `"price"` (absolute), `"bps"` (basis points of the running extreme) or `"ticks"`. `ctx.order(trail=...)` and `ctx.trailing_stop` also take text: `"2%"` (= 200 bps), `"50bps"`, `"3 ticks"`, or a plain price offset.
+
+## Fill rules on bars
+
+An order, or a child released by a parent fill, is first eligible at the **next bar** of its symbol after the bar in which it was created or released.
+
+1. **Gap rule.** If the bar's open is already beyond the trigger (sell stop: `open <= stop`; buy stop: `open >= stop`; mirrored for MIT) the triggered market order fills at the **open**, otherwise at the trigger price. The slippage model then applies and the price is clamped to `[low, high]` and snapped adversely to the tick ladder.
+2. **Stop-limit and LIT.** On the trigger bar the order fills only if it is marketable at the *trigger point* (the open on a gap, else the trigger): a sell fills at that point when it is at or above the limit, a buy when at or below. Otherwise it rests as an ordinary limit from the next bar (a stop-limit that gaps below its limit rests).
+3. **Trailing stop.** For a sell: `level = max(previous level, highest completed high - offset)`, offset absolute, in bps of the extreme or in ticks, snapped *passively* (a sell level up, a buy level down). Only completed bars are used and the level is checked against the next bar with the gap rule, so the trigger bar's own high never lifts the level it is checked against. The extreme starts at the last close known when the stop was created (or at the parent's fill price for a bracket child, folding in the release bar's high). With `activation`, trailing starts once a completed bar's high (a buy: low) reaches it. `execution.trail_update = "intrabar"` also ratchets with the current bar's high after the first check.
+4. **Intrabar policy** (`execution.intrabar`) decides which of several linked exits (a bracket's stop and target) acts first when more than one could act in one bar:
+
+   | Policy | Rule |
+   |---|---|
+   | `pessimistic` (default) | The outcome worse for the position, the stop, unless the open already crossed the target, in which case the target fills at the open. |
+   | `ohlc` | Walk open, high, low, close. |
+   | `olhc` | Walk open, low, high, close. |
+   | `nearest` | Visit the extreme nearer to the open first (ties go to the high), then the other. |
+
+   A level the open already crossed always acts first, at the open. Unlinked orders do not interact, so the policy matters only inside OCO/OUO groups.
+5. **Contingency.** OCO cancels the siblings when any member fills, even partially. OUO reduces each sibling by the filled quantity and cancels it at zero. An OTO child (every bracket exit) is *held* until its parent is fully filled, then released sized to the parent's filled quantity; `release="on_partial"` sizes children to the filled quantity after every parent fill. A parent that ends partly filled releases its children for the filled quantity; one that ends unfilled (cancelled, rejected, expired) cancels them. Exit children are reduce-only: they never exceed the position.
+6. **Amendments.** `ctx.modify` re-checks the venue's lot and tick rules at once and its band and cap check again at the next bar. The amended order loses its queue priority (it runs after every order already working) and acts from the next bar.
+7. **GTD.** A GTD order trades in every bar that closes at or before `expire`, and ends `EXPIRED` at the first bar after it; the order history is stamped with the exact expiry timestamp.
+
+## Vietnamese realities
+
+HOSE and HNX have no exchange-resident stop, so a conditional order the venue does not list in `MarketRules.order_types` is **emulated** client-side (`execution.emulate_conditional`, default `true`): the engine holds it (`EMULATED`), triggers it locally, and **releases** (`RELEASED`) the venue's native order: a limit order at the limit price for limit-type orders, a market-to-limit order where the venue lists `MTL`, else a market order. `execution.stop_latency_bars` (default 0) delays the release: a stop triggered on bar *t* fills at the open of bar *t* + *N*. With `emulate_conditional` false such an order is rejected with `order type 'STOP' is not supported by vn.hose`. Symbols without market rules are native: nothing is emulated.
+
+- **Price band.** The trigger and the limit price are checked once, at the first bar the order could trade, against the day's band: `trigger price 27000 is outside the daily band [23250, 26750]` or `price ... is outside the daily band ...`; the order is `REJECTED` with that reason.
+- **T+n settlement.** A triggered sell of shares that are not yet settled **stays pending** (it is not rejected) until they are sellable, then fills as a market-type order at that bar's open, partly if only part is settled. The run's `warnings` report how many exit/conditional orders waited. The same holds for reduce-only orders and bracket children.
+- **Locks.** A bar locked at the floor (all four prices equal and at the floor) fills no sells, at the ceiling no buys. The trigger is still recorded; the order waits and fills when the lock lifts.
+- **Corporate actions.** A share-changing ex-date cancels resting limit and conditional orders (their prices are stale), as it already did for limit orders.
+
+## Strategy API
+
+```python
+from decimal import Decimal as D
+import vietquant as vq
+
+class Breakout(vq.Strategy):
+    name = "breakout"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.done = False
+
+    def on_bar(self, ctx: vq.Context) -> None:
+        if self.done or ctx.price("AAA") is None:
+            return
+        price = ctx.price("AAA")
+        # entry at market, protective stop 3% below, take-profit 5% above, flat after 20 bars
+        ids = ctx.bracket(
+            "AAA", D(100),
+            stop=price * D("0.97"), target=price * D("1.05"), time_stop_bars=20,
+        )
+        print(ids)  # Bracket(entry=1, stop=2, target=3, trail=None, time_stop=4)
+        self.done = True
+```
+
+| Method | Meaning |
+|---|---|
+| `ctx.order(symbol, qty, *, limit, tif, tag, type, trigger, trail, expire, post_only, reduce_only)` | The general order. `type` is inferred from `limit` / `trigger` / `trail` when omitted. Returns the id (0 if the quantity rounds to nothing). |
+| `ctx.stop(symbol, qty, trigger, *, limit=None, tif, tag, expire, reduce_only=False)` | A stop (stop-limit with `limit`). A buy stop above the market is a breakout entry; pass `reduce_only=True` for a protective exit. |
+| `ctx.trailing_stop(symbol, qty, trail, *, activation=None, limit_offset=None, tif, tag, expire, reduce_only=False)` | A trailing stop or trailing stop-limit. |
+| `ctx.bracket(symbol, qty, *, entry=None, stop=None, target=None, trail=None, time_stop_bars=None, tif, tag, release="on_fill", exit_group="ouo")` | An entry (market, or limit at `entry`) with reduce-only exits released on its fill. `stop` and `target` are absolute prices (a long needs `stop < entry < target`; `ValueError` otherwise), `trail` a trailing stop, `time_stop_bars` a market exit that many bars after the entry fills. `exit_group` is `"ouo"` (partial fills reduce the other exits) or `"oco"`. Returns `Bracket(entry, stop, target, trail, time_stop)`; absent legs are `None`; `.ids` lists the placed ones. |
+| `ctx.exit_after(symbol, qty, bars, *, tag="")` | A reduce-only market order that trades `bars` bars later (the time stop used by brackets). |
+| `ctx.oco(*ids)`, `ctx.ouo(*ids)` | Link open orders into an OCO / OUO group; returns the group id. |
+| `ctx.modify(order_id, *, price=None, quantity=None, trigger=None)` | Amend an open order (`quantity` is the new total). `False` if refused; the reason is in the order history. |
+| `ctx.order_target_risk(symbol, risk_fraction, stop_distance)` | Move to the position that loses `risk_fraction` of equity if the price moves `stop_distance` (price units per share) against it; a negative fraction goes short. |
+| `ctx.order_exclusive(symbol, target, **order_kwargs)` | Cancel every open order of the symbol and move to the signed `target` position (backtesting.py's exclusive orders). |
+
+Orders created inside `on_fill` (for example to protect a fill) follow the same eligibility rule. A tiny worked example with a trailing stop and its running level:
+
+```python
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal as D
+import vietquant as vq
+from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.core.domain import Bar, Instrument, to_ns
+
+rows = [(100, 101, 99, 100), (100, 102, 99, 101), (101, 105, 100, 104),
+        (104, 108, 103.5, 107), (107, 107.5, 105, 106)]
+t0 = datetime(2025, 1, 1, tzinfo=timezone.utc)
+bars = [Bar("A", to_ns(t0 + timedelta(days=i + 1)), *(D(str(x)) for x in row), D(10**6))
+        for i, row in enumerate(rows)]
+
+class Trail2(vq.Strategy):
+    name = "trail2"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.i = -1
+
+    def on_start(self, ctx):
+        self.i = -1
+
+    def on_bar(self, ctx):
+        self.i += 1
+        if self.i == 0:
+            ctx.order("A", D(10))
+        elif self.i == 1:
+            ctx.trailing_stop("A", D(-10), D(2), reduce_only=True)
+
+result = run_backtest(vq.MarketData.from_bars(bars), {"A": Instrument("A")}, Trail2(),
+                      BacktestConfig(initial_cash=D(100_000)))
+print([(f.side.value, f.price) for f in result.fills])  # [('buy', Decimal('100')), ('sell', Decimal('106'))]
+```
+
+The highest completed high before the last bar is 108, so the level is 108 - 2 = 106 and the open (107) is above it: the stop fills at 106.
+
+## Order records and tables
+
+`BacktestResult.orders` holds one `OrderRecord` per order: `order` (with `trigger_price`, `trail`, `post_only`, `reduce_only`, `expire_ts_ns`, `contingency`), `status`, `filled_quantity`, `avg_price`, `reason`, `history` (every state transition as an `OrderUpdate(order_id, status, ts_ns, filled_quantity, reason)`), `emulated` and `level` (the last trailing level). States beyond the classic ones: `EMULATED`, `HELD` (a child waiting for its parent), `TRIGGERED`, `RELEASED`. Every reject or cancel carries its reason (`reduce-only order cancelled: no position to reduce`, `OCO sibling 2 filled`, `parent 1 rejected before any fill`, `gtd order expired at 1735862400000000000`, the venue's band message, ...).
+
+`result.to_dict()["orders"]` keeps the historical keys exactly for plain orders; orders that use any of the new features add `trigger_price`, `trail`, `level`, `post_only`, `reduce_only`, `expire_ts_ns`, `contingency`, `emulated` and `history`. `result_tables(...)["orders"]` always has the columns `trigger_price`, `trail_kind`, `trail_offset`, `trail_activation`, `level`, `post_only`, `reduce_only`, `expire`, `group_id`, `parent_id`, `contingency`, `emulated` and `history` (`"<time> <status>: <reason> | ..."`).
+
+## Lab JSON
+
+```json
+{
+  "data": {"synthetic": {"symbols": ["AAA", "BBB"], "periods": 300, "seed": 5}},
+  "strategy": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}},
+  "execution": {"intrabar": "pessimistic", "emulate_conditional": true, "stop_latency_bars": 0},
+  "exits": {"stop_loss_pct": "0.03", "take_profit_pct": "0.05", "time_stop_bars": 20}
+}
+```
+
+`execution` adds `intrabar` (`pessimistic` | `ohlc` | `olhc` | `nearest`), `emulate_conditional` (boolean), `stop_latency_bars` (integer 0-1000) and `trail_update` (`completed` | `intrabar`). `exits` wraps **any** configured strategy: every fill that increases the position gets reduce-only exits for the added quantity, linked as an OUO group, exactly as a hand-written `ctx.stop` / `ctx.order(limit=...)` / `ctx.ouo` in `on_fill` would, and exits still open when the position returns to zero are cancelled. The keys are fractions of the entry fill price:
+
+| Key | Meaning |
+|---|---|
+| `stop_loss_pct` | Stop at `price * (1 - pct)` (a short: `1 + pct`); in (0, 1). |
+| `take_profit_pct` | Limit exit at `price * (1 + pct)`; positive. |
+| `trailing_pct` | Trailing stop of `pct` of the running extreme; in (0, 1). |
+| `trailing_activation_pct` | Trailing starts once price is `pct` in profit; needs `trailing_pct`. |
+| `time_stop_bars` | Market exit that many bars after the entry fill; positive integer. |
+| `breakeven_after_pct` | Moves the stop to the entry price once the close is `pct` in profit; needs `stop_loss_pct`. |
+
+At least one of `stop_loss_pct`, `take_profit_pct`, `trailing_pct`, `time_stop_bars` is required. Unknown keys and bad values raise `LabConfigError` (for example `exits: stop_loss_pct must be in (0, 1)`). The `exits` block also applies inside parameter sweeps and regime-gated runs. The strategy's `params` in the result report the block under `exits`.
+
+## Runtime
+
+The runtime's simulated venue (`SimulatedVenue`, and the paper venue) runs the same bar logic for instruments fed by bars, so an engine/runtime parity run of a strategy that uses stops, brackets and trailing stops gives identical fills, fees and equity (`tests/test_orders_parity.py`, including HOSE settlement waits and a floor-locked bar). A `BarStrategyAdapter` supports every `Context` order method above.
+
+Event strategies send the types by name through `Strategy.submit(instrument, side, qty, order_type, price, tif, *, spec=OrderSpec(...))` with `order_type` `"STOP"`, `"STOP_LIMIT"`, `"MIT"`, `"LIT"`, `"TRAILING_STOP"`, `"TRAILING_STOP_LIMIT"`, `"MTL"`, `"MOK"`, `"MAK"`, and `Strategy.modify(client_order_id, price=, quantity=, trigger=)`. [`OrderSpec`](#order-records-and-tables) carries `trigger_price`, `trail`, `post_only`, `reduce_only`, `expire_ts_ns` (with `tif="gtd"`) and `contingency`; `host.link_orders(...)` builds OCO / OUO groups.
+
+**Tick feeds.** Triggers are judged against a reference price on every trade, quote or book event (`venue.trigger_source`: `last`, the default, falling back to the quote mid; `bid_ask`: a sell uses the bid, a buy the ask; `mid`). A triggered stop becomes a market order, a stop-limit a limit order, an MTL order takes the best opposing level only and rests the remainder at that price. A trailing stop tracks the running extreme of the reference price. GTD orders expire on a clock alarm at their expiry; post-only orders that would cross on arrival are rejected.
+
+**OMS states.** `OrderState` adds `EMULATED`, `TRIGGERED`, `RELEASED` and `PENDING_UPDATE`. A working order may move among `ACCEPTED`, `EMULATED`, `TRIGGERED`, `RELEASED`, `PENDING_UPDATE` and into any terminal state; an amendment is reported as `PENDING_UPDATE` and then the working state again, and the OMS takes the new price, quantity and trigger from the venue's report. `OrderEvent.trigger_price` carries the trigger.
+
+**Risk checks.** The risk engine rejects a conditional order without its trigger / limit / trail, a `gtd` order without an expiry, a trigger outside the instrument's floor and ceiling or the daily band, and a conditional type the market lacks when `risk.emulate_conditional` is false (default true: accepted and emulated). Reduce-only orders and bracket children skip the settled-quantity, short-sale and position-limit checks (the venue enforces them at fill time); a modify is re-checked with the new values. Node config: `venue` accepts `intrabar`, `trail_update`, `stop_latency_bars`, `emulate_conditional` and `trigger_source`; `risk` accepts `emulate_conditional`.
+
+## Fill models
+
+A resting limit order fills according to `BacktestConfig.fill` (lab: `execution.fill`), a `TouchFill`. The default is the historical rule, `touch`, so results do not change unless you ask.
+
+| `policy` | A buy limit `L` fills when | Price |
+|---|---|---|
+| `touch` (default) | `low <= L` | `open` as a taker if `open <= L`, else `L` as a maker |
+| `through` | the bar traded `through_ticks` ticks (default 1) below `L`: `low <= L - through_ticks * tick` | `open` (taker) if the open is already that far through, else `L` (maker) |
+| `prob` | `low <= L`, then with probability `p` | same as `touch`; a marketable open always fills |
+| `queue` | volume traded at or through `L` exceeds the estimated queue ahead | `L` (maker), partial |
+
+Sells mirror. `prob` draws one number from `(seed, order id, bar timestamp)`, so a run is reproducible and the outcome does not depend on other orders or the processing order. `through` measures a tick with `instrument.tick_size`; pass `tick=rules.ladder.tick` (a function of price) to use the venue's tick ladder.
+
+`queue` is a volume-at-price estimate, not an observed queue. A `VolumeProfile` spreads each bar's volume over the tick levels of `[low, high]` (`uniform`, `triangular` around the typical price, or `path`, which walks open, low, high, close for an up bar and open, high, low, close for a down bar); the parts sum to the bar volume exactly. When a bar first reaches the order's level, the queue ahead is `queue_ratio` times the volume at that level (or the absolute `queue_ahead`). Volume at the level consumes the queue; the order fills with the volume strictly through its level plus what is left at the level after the queue, at most `perc` of it per bar. Queue progress is kept per order, so a resting order accumulates it over bars.
+
+```python
+from decimal import Decimal as D
+
+from vietquant.backtest.execution import BarExecutionModel, TouchFill
+from vietquant.core.domain import Bar, Instrument, Order, OrderType, Side
+
+inst = Instrument("A", tick_size=D(1))
+bar = Bar("A", 1, D(105), D(105), D(101), D(103), D(500))  # five levels, 100 shares each
+buy = Order(1, "A", Side.BUY, D(1000), OrderType.LIMIT, D(103))
+
+for fill in (TouchFill("touch"), TouchFill("through"), TouchFill("queue")):
+    got = BarExecutionModel(fill=fill).execute(buy, D(1000), bar, inst)
+    print(fill.policy, got.quantity, got.price)
+# touch 1000 103 / through 1000 103 / queue 200 103 (the 100 at 103 is queued ahead; 101-102 trade through)
+```
+
+`type_participation` (lab: `execution.type_participation`) caps the filled quantity per order type as a fraction of bar volume, overriding `max_participation` for that type: `{"market": "0.1", "limit": "0.25"}`. The cap is shared by all fills of a symbol in the bar.
+
+Lab JSON:
+
+```json
+"execution": {
+  "fill": {"policy": "queue", "queue_ratio": "0.5", "perc": "0.8", "profile": "path"},
+  "type_participation": {"market": "0.1", "limit": "0.25"}
+}
+```
+
+`fill` keys: `policy`, `p`, `seed`, `through_ticks`, `queue_ratio`, `queue_ahead`, `perc`, `profile` (a shape name or `{"shape": ..., "max_levels": ...}`).
+
+Limits: the queue estimate uses only bar volume, so it ignores cancellations, hidden size and order flow; auction orders (ATO/ATC) and market orders never use these policies. A policy object keeps per-order state: use a fresh one per run.
+
+## Slippage and impact
+
+Market-type orders (market, ATO, ATC, MTL and the market orders that stops release) fill at a reference price (the open, or the close for ATC) moved against the order by the slippage model, then clamped to `[low, high]` and snapped adversely to the tick grid. Limit orders never slip. `slippage.model` in the lab and `BacktestConfig.slippage` take:
+
+| Model | Parameters | Price |
+|---|---|---|
+| `none` | | reference |
+| `fixed_bps` | `bps` | `ref * (1 +/- bps/10000)` |
+| `sqrt_impact` | `coefficient` | `ref * (1 +/- c * sigma * sqrt(q/V))`, sigma the bar's Parkinson volatility |
+| `fixed_spread` | `spread`, `spread_bps` | `ref +/- half the spread` (zipline `FixedSlippage`) |
+| `volume_share` | `volume_limit` 0.025, `price_impact` 0.1 | `ref * (1 +/- price_impact * min(q/V, volume_limit)^2)` (zipline `VolumeShareSlippage`) |
+| `almgren_chriss` | `gamma`, `eta`, `alpha`, `beta`, `delta`, `shares_out`, `impact_time`, `sigma`, `permanent_fraction`, `noise_bps`, `seed` | see below (LEAN's `MarketImpactSlippageModel`) |
+| `transient` | `kappa`, `resilience`, `unit_ns` | Obizhaeva-Wang impact with exponential decay, carried across bars |
+
+`q` is the order quantity, `V` the bar volume; participation is capped at 1 (a zero-volume bar counts as 1). `volume_share` only prices; add `max_participation` to cap the size like zipline's `volume_limit` does.
+
+**Almgren-Chriss** (Almgren, Thum, Hauptmann and Li, 2005), deterministic when `noise_bps` is 0:
+
+```
+temporary = eta   * sigma * (q / (V * impact_time)) ** beta
+permanent = gamma * sigma * (q / V) ** alpha * (shares_out / V) ** delta
+price     = ref * (1 +/- (temporary + permanent_fraction * permanent + noise))
+```
+
+The defaults are the paper's US large-cap fit (gamma 0.314, eta 0.142, alpha 1, beta 0.6, delta 0.25, permanent_fraction 1/2): they are **not** calibrated to Vietnam; run `vietquant calibrate impact` on your own fills first. `sigma` defaults to the fill bar's Parkinson volatility; `shares_out=None` drops the turnover factor. The permanent part is paid on that fill only.
+
+**Transient impact.** A fill of `x` shares in a bar of volume `V` displaces the price by `kappa * x / V`; the displacement decays as `exp(-resilience * dt)` (`dt` in `unit_ns`, default one day) between the bars the symbol trades in. A fill pays `ref * (1 + D + side * kappa * share / 2)`: the displacement `D` left by earlier trades (signed, so a buy after a sell can fill better than the reference) plus the half-impact of a block of this size. `resilience = 0` is permanent impact (displacement accumulates), a very large one is purely temporary impact. The model is stateful (one instance per run, `reset()` clears it) and a fill the engine later rejects still leaves its impact.
+
+```python
+from decimal import Decimal as D
+
+from vietquant.backtest.execution import TransientImpact, VolumeShareSlippage
+from vietquant.core.domain import NS_PER_DAY, Bar, Instrument, Side
+
+inst = Instrument("A", tick_size=D("0.0001"))
+day = lambda n: Bar("A", n * NS_PER_DAY, D(100), D(200), D(50), D(100), D(10_000))
+
+model = TransientImpact(kappa=D("0.1"), resilience=D("0.6931"))  # half-life one day
+print(model.adjust(inst, Side.BUY, D(100), D(100), day(1)))  # 100.0500: half of 0.1 * 1%
+print(model.adjust(inst, Side.BUY, D(100), D(100), day(2)))  # 100.1001: 0.05% left over + 0.05% (one tick of rounding from exp)
+
+print(VolumeShareSlippage().adjust(inst, Side.BUY, D(200), D(100), day(1)))  # 100.0040
+```
+
+`BacktestConfig.slip_types` (lab: `execution.slip_types`) lists the order types the model touches, from `market`, `at_open`, `at_close`, `mtl` (default all); the others fill at the reference price. `BacktestConfig.auction_bps` (lab: `execution.auction_bps`) adds an adverse auction-imbalance term to ATO and ATC fills on top of the model: a placeholder for the real imbalance, which bars do not carry.
+
+Calibration: `vietquant calibrate impact --fills fills.csv --bars bars.csv [--model sqrt_impact|almgren_chriss] [--reference open|prev_close] [--shares-out N] [--json]` joins a run's fills (the `fills` table export, or JSON) to the bars they traded in and fits by least squares the realised slippage `side * (price / reference - 1)` against `sigma * sqrt(q/V)` (`coefficient`) or against the two Almgren-Chriss terms (`eta`, `gamma`, and `beta` over a grid). The output includes standard errors, r-squared and a `slippage` object to paste into the config. The fit is consistent when the fills follow the model plus zero-mean noise (tested on synthetic fills); real fills also carry tick rounding, band clamps and the spread, so read the standard errors. In Python: `vietquant.backtest.calibrate.calibrate_impact(fills, bars, model=...)`.
+
+Limits: all models price from the bar's own volume and range; none sees the book. Impact from your own trades is not fed back into the data the strategy sees. Defaults are not Vietnam-calibrated.
+
+## Execution algorithms
+
+`vietquant.backtest.algos.AlgoStrategy` wraps any bar-engine strategy (no change to the strategy). An order the strategy submits through `ctx.order` (a plain market or limit order) becomes a **parent**: the wrapper returns a negative parent id and works it as **child** orders over the following bars. Children are ordinary day orders, so venue rules, costs, slippage and `max_participation` still apply; the strategy's `on_fill` receives the children's fills under the parent id. Children sent while bar `t` is processed trade in bar `t + 1` or later.
+
+| Algorithm | Behaviour |
+|---|---|
+| `Twap(slices, every=1)` | `slices` equal slices in lots (the first `L mod n` carry one extra lot); a slice that did not fill is carried into the next, and what remains after the last keeps being sent. |
+| `Vwap(profile, horizon, period, lookback)` | cumulative target `Q * cumulative profile`; `profile` is a list of weights or `"historical"` (mean volume at the same phase `period` bars earlier, `lookback` times). |
+| `Pov(rate, max_slice)` | each bar sends `rate * volume of the bar that just closed`; finishes in `ceil(Q / (rate V))` bars on constant volume. |
+| `Iceberg(display, refresh, offset_ticks, reprice)` | one resting limit child of `display` shares at a time at the parent's limit (else the close shifted passively by `offset_ticks`); `refresh` bars between displays. |
+| `SpreadGated(inner, max_spread_bps, max_wait, estimator)` | runs `inner` only while the estimated spread is within the limit; default estimate is Corwin-Schultz from the last two bars. |
+
+`AlgoStrategy(inner, algo=None, by_tag=None, min_quantity=0, max_child_qty=None, rules=None, band=None)`: `algo` handles every market or limit order of at least `min_quantity`; `by_tag` maps an order tag to an algorithm; other orders pass through. Child types are `market`, `at_open`, `at_close` (`child_type`; auctions are never used unless asked) or `limit` (Iceberg). Vietnam: children are lot multiples (100 on HOSE), `max_child_qty` caps one child order (HOSE's per-order cap, check your rulebook), and `rules` (a `MarketRules`, a `Rulebook` or a mapping from symbol to either, for example `{"HPG": get_rulebook("vn.hose")}`) pauses slicing while the bar is locked against the parent's side: all four prices equal at the ceiling (buys) or floor (sells) of the day's band, computed as the engine does (`rules.limits(previous close)` of the rule version in force on the bar's venue date, tick-rounded; the wide first-day band is not applied). Symbols without rules are never locked; `band` (a fraction) is an explicit numeric override. A skipped slice is caught up by the next bar's cumulative target.
+
+```python
+from decimal import Decimal as D
+
+from vietquant.backtest.algos import AlgoStrategy, Pov
+from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.strategy import Context, Strategy
+from vietquant.core.domain import NS_PER_DAY, Bar, Instrument
+from vietquant.data.bars import MarketData
+
+
+class BuyOnce(Strategy):
+    name = "buy_once"
+
+    def on_bar(self, ctx: Context) -> None:
+        if ctx.ts_ns == NS_PER_DAY:
+            ctx.order("A", D(3500))  # 3,500 shares, worked at 10% of volume
+
+
+bars = [
+    Bar("A", (i + 1) * NS_PER_DAY, D(100 + i), D(101 + i), D(99 + i), D(100 + i), D(10_000))
+    for i in range(8)
+]
+algo = AlgoStrategy(BuyOnce(), Pov(D("0.1")))
+config = BacktestConfig(initial_cash=D(10_000_000), max_participation=D("0.1"))
+result = run_backtest(MarketData.from_bars(bars), {"A": Instrument("A", lot_size=D(100))}, algo, config)
+print([f.quantity for f in result.fills])  # [1000, 1000, 1000, 500]: ceil(3500 / 1000) = 4 bars
+report = algo.reports()[0]
+print(report.status, report.avg_price, report.shortfall)
+```
+
+`algo.reports()` returns one `ParentReport` per parent: filled quantity, average price, status (`done`, `working`, `cancelled`, `unfilled`), the **implementation shortfall** against the decision price (the last close when the parent was submitted: `side * (avg fill - decision) * filled`, in cash, and in bps), the opportunity cost of the unfilled remainder marked at the last close, the children's fees and child ids. Cancelling a parent (`ctx.cancel(parent_id)`) cancels its open children.
+
+Limits: POV's slice is a forecast (the previous bar's volume), so on varying volume a child can exceed `rate` of the bar it trades in; set `max_participation` to `rate` for a hard cap. The historical VWAP profile is fixed when the parent arrives. Spread gating on bars uses an estimate, not a quote. The wrapper has no runtime-venue counterpart yet (the runtime keeps its `twap_executor`). The wrapper hands its inner strategy a context over its own order channel (`Context.with_sink`), so it composes with schedules and other wrappers.
+
+## Intrabar detail
+
+With finer bars supplied for a symbol (`BacktestConfig.detail = IntrabarData(fine_bars)`; lab: `execution.detail`), strategies still run on the main bars but orders that are eligible in a main bar are resolved by walking that bar's finer bars in time order (freqtrade's `timeframe_detail`). Stops, take-profits and limits then fill at the sub-bar in which they are first reached, with the gap rule applied per sub-bar, so the order of events inside the bar comes from data instead of an `intrabar` policy. The result stays causal: the strategy sees only completed main bars, and a main bar's finer bars are exactly those that closed inside it. Fill timestamps are the sub-bar's close. A symbol without finer bars is resolved on its main bars.
+
+Lab JSON: `"detail": {"bars": <a data spec, as for "data", holding the finer bars>}` at the top level or inside `execution`. The lab checks the finer bars against the main bars (`IntrabarData.validate`) and refuses a run whose bars disagree.
+
+`IntrabarData(bars)` holds the finer bars; `steps(main, previous)` gives the sub-bar steps of a main bar; `validate(main_bars, tolerance=...)` lists disagreements between each main bar and the finer bars inside it (open of the first, close of the last, high, low, summed volume). With one finer bar equal to each main bar the run equals the run without detail.
+
+Limits: main and finer bars must come from the same adjusted source; the engine does not rebuild main bars from the detail. Resolution is only as good as the finer bars (a stop between two 5-minute bars' extremes is still unknown). DAY orders, the participation cap and the volume it uses are applied per sub-bar.
+
+## Limits / not modelled
+
+- Bar data cannot tell the order of events inside a bar; the intrabar policy is an assumption, and `pessimistic` is the conservative one. Use finer bars to narrow it.
+- A trailing stop created by a strategy starts from the last close it could see; a bracket child starts from the parent's fill price.
+- The runtime's tick path does not model `stop_latency_bars` (an emulated order is released at once), T+n settlement waits (the risk engine and ledger handle settlement there) or latency between trigger and release. Amendments are not supported by `BrokerVenue`.
+- Exchange-side priority rules for amended orders (KRX keeps or loses time priority depending on the change) are reduced to "an amendment loses priority".
+- `PLO` (HNX post-close limit order) is not simulated. [unverified] mappings of `MOK`/`MAK` to FOK/IOC follow the venue names, not a measured exchange behaviour.
+- Emulated orders assume the broker releases at the trigger with the configured delay; real brokers add their own latency and may reject.

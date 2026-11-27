@@ -1,0 +1,774 @@
+{
+  "date": "2026-11-27",
+  "python": "3.11.15",
+  "traps": [
+    "stop_gap",
+    "intrabar_conflict",
+    "t2_stop",
+    "lookahead_indicator",
+    "margin_call"
+  ],
+  "truth": {
+    "stop_gap": "final_multiple = 0.625",
+    "intrabar_conflict": "final_multiple = 0.879",
+    "t2_stop": "final_multiple = 0.712",
+    "lookahead_indicator": "lookahead_flagged = True",
+    "margin_call": "final_multiple = 1"
+  },
+  "records": [
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "stop_gap",
+      "verdict": "caught",
+      "primary": "final_multiple",
+      "metric": 0.6469452624571215,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "sl_stop with open/high/low given. 44 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.6469452624571215,
+        "annual_return": -0.34539514035592744,
+        "sharpe": -8.095080541280591,
+        "trades": 60,
+        "exits_below_the_stop": 44.0
+      },
+      "seconds": 1.85
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.014357594723202,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "sl_stop and tp_stop with open/high/low given. 1 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 1.014357594723202,
+        "annual_return": 0.013966854454579902,
+        "sharpe": 0.327873529860014,
+        "trades": 75,
+        "exits_below_the_stop": 1.0
+      },
+      "seconds": 0.02
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "t2_stop",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.8161070123259102,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "vectorbt has no venue model: no price limits, no settlement cycle, no dated rules; every signal fills. The stop fires as soon as price crosses it. 65 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.8161070123259102,
+        "annual_return": -0.2908467822516275,
+        "sharpe": -18.70029685508279,
+        "trades": 194,
+        "exits_below_the_stop": 65.0
+      },
+      "seconds": 1.22
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.17 (the trailing-average variant: -0.91); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.1712772451150775,
+        "causal_sharpe": -0.9073129222445157,
+        "warnings_raised": 0
+      },
+      "seconds": 1.33
+    },
+    {
+      "framework": "vectorbt",
+      "version": "1.2.1",
+      "trap": "margin_call",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": 1.1537007560684442,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "from_orders has no leverage or margin parameter (only lock_cash/init_cash): a target of 1.9x equity reached 1.00x, so the leveraged book of the task cannot be expressed and no margin call exists."
+      ],
+      "metrics": {
+        "final_multiple": 1.1537007560684442,
+        "annual_return": 0.2543300537208013,
+        "sharpe": 0.9441563690802237,
+        "max_position_over_equity": 1.0
+      },
+      "seconds": 0.02
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "stop_gap",
+      "verdict": "caught",
+      "primary": "final_multiple",
+      "metric": 0.6248303999999993,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "buy_bracket(stopprice=...) with a Stop child (the bracket's Limit child sits at 10x the price and is never reached). 36 of 70 stop exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.6248303999999993,
+        "annual_return": -0.36717723632045196,
+        "sharpe": -8.618489308890595,
+        "trades": 71,
+        "stop_exits": 70,
+        "exits_below_the_stop": 36
+      },
+      "seconds": 0.02
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.7634982999999993,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "buy_bracket(stopprice=..., limitprice=...): Stop and Limit children as an OCO pair. 0 of 64 stop exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.7634982999999993,
+        "annual_return": -0.23091308275566713,
+        "sharpe": -6.473260200998411,
+        "trades": 75,
+        "stop_exits": 64,
+        "exits_below_the_stop": 0
+      },
+      "seconds": 0.04
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "t2_stop",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.830614,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no dated rules; a market order fills at the next bar's open whatever that bar is. The Stop child fires as soon as price crosses it. 18 of 214 stop exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.830614,
+        "annual_return": -0.2693961646699844,
+        "sharpe": -18.274898078906094,
+        "trades": 219,
+        "stop_exits": 214,
+        "exits_below_the_stop": 18
+      },
+      "seconds": 0.07
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.17 (the trailing-average variant: -0.91); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.171515261394604,
+        "causal_sharpe": -0.9074475835272762,
+        "warnings_raised": 2020
+      },
+      "seconds": 0.07
+    },
+    {
+      "framework": "backtrader",
+      "version": "1.9.78.123",
+      "trap": "margin_call",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": 1.0,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Default broker: statuses ['Submitted', 'Margin']; with set_checksubmit(False): ['Accepted', 'Margin']. The 1.9x buy is rejected for margin either way (stocks cannot be bought on credit), so the leveraged book of the task cannot be expressed."
+      ],
+      "metrics": {
+        "final_multiple": 1.0,
+        "annual_return": 0.0,
+        "sharpe": 0.0,
+        "order_statuses": [
+          "Accepted",
+          "Margin"
+        ]
+      },
+      "seconds": 0.02
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "stop_gap",
+      "verdict": "caught",
+      "primary": "final_multiple",
+      "metric": 0.6248303999999999,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "buy(sl=...). 36 of 70 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.6248303999999999,
+        "annual_return": -0.3671772363204514,
+        "sharpe": -8.618489308890569,
+        "trades": 70,
+        "exits_below_the_stop": 36
+      },
+      "seconds": 0.06
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.7634983000000007,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "buy(sl=..., tp=...). 0 of 74 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.7634983000000007,
+        "annual_return": -0.2309130827556657,
+        "sharpe": -6.473260200998396,
+        "trades": 74,
+        "exits_below_the_stop": 0
+      },
+      "seconds": 0.03
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "t2_stop",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "backtesting.py runs one instrument per Backtest: a portfolio of many symbols, an index universe or cross-sectional ranking is not expressible without writing your own portfolio loop on top of several Backtest objects."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.17 (the trailing-average variant: -0.91); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.171072659035102,
+        "causal_sharpe": -0.9070521363655561,
+        "warnings_raised": 4
+      },
+      "seconds": 0.05
+    },
+    {
+      "framework": "backtesting.py",
+      "version": "0.6.6",
+      "trap": "margin_call",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.2876510000000003,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "Backtest(margin=0.5) (the documented 2x leveraged account): the 1.9x buy is accepted and 1885 shares are still held at the end; the run reports no margin call or forced sale."
+      ],
+      "metrics": {
+        "final_multiple": 1.2876510000000003,
+        "annual_return": 0.49286226408879896,
+        "sharpe": 0.9538917721371715,
+        "position_size_at_end": 1885
+      },
+      "seconds": 0.02
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "stop_gap",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "Not run: bt is a weight-allocation framework (algos set target weights, Rebalance trades them at the close); it has no stop, bracket or conditional order to place."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "intrabar_conflict",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "Not run: bt is a weight-allocation framework (algos set target weights, Rebalance trades them at the close); it has no stop, bracket or conditional order to place."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "t2_stop",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "Not run: bt is a weight-allocation framework (algos set target weights, Rebalance trades them at the close); it has no stop, bracket or conditional order to place."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.17 (the trailing-average variant: -1.00); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.17238575915786,
+        "causal_sharpe": -0.9998298957285198,
+        "warnings_raised": 2
+      },
+      "seconds": 0.27
+    },
+    {
+      "framework": "bt",
+      "version": "1.4.1",
+      "trap": "margin_call",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.2938614,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "RunOnce + WeighTarget with a weight of 1.9 is accepted (cash goes negative) and held; there is no margin model, so the loan is never called."
+      ],
+      "metrics": {
+        "final_multiple": 1.2938614,
+        "annual_return": 0.5004558350144237,
+        "sharpe": 0.9613958849762291
+      },
+      "seconds": 0.01
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "stop_gap",
+      "verdict": "caught",
+      "primary": "final_multiple",
+      "metric": 0.6243478,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "OrderFactory.bracket(sl_trigger_price=...) with a STOP_MARKET exit (Nautilus brackets always carry a take-profit: set at 10x, never reached). 36 of 70 stop exits filled below the stop. The entry market order fills at the decision bar's close (see same_bar)."
+      ],
+      "metrics": {
+        "final_multiple": 0.6243478,
+        "annual_return": -0.36765280426141156,
+        "sharpe": -8.637876772010445,
+        "trades": 71,
+        "stop_exits": 70,
+        "exits_below_the_stop": 36
+      },
+      "seconds": 0.23
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.3357035999999998,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "OrderFactory.bracket(sl_trigger_price=..., tp_price=...). 0 of 8 stop exits filled below the stop. The entry market order fills at the decision bar's close (see same_bar)."
+      ],
+      "metrics": {
+        "final_multiple": 1.3357035999999998,
+        "annual_return": 0.3252948987586095,
+        "sharpe": 6.837800479655533,
+        "trades": 75,
+        "stop_exits": 8,
+        "exits_below_the_stop": 0
+      },
+      "seconds": 0.1
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "t2_stop",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.765691,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "Nautilus has no built-in Vietnamese venue model: no price-limit lock, no T+n settlement cycle, no dated rules (a custom matching/fill model would be needed). The STOP_MARKET exit fires as soon as price crosses it. 1 of 218 stop exits filled below the stop. The entry market order fills at the decision bar's close (see same_bar)."
+      ],
+      "metrics": {
+        "final_multiple": 0.765691,
+        "annual_return": -0.36334722638344175,
+        "sharpe": -26.508419086358952,
+        "trades": 223,
+        "stop_exits": 218,
+        "exits_below_the_stop": 1
+      },
+      "seconds": 0.54
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of 5.16 (the trailing-average variant: -1.00); the framework raised no look-ahead warning and has no look-ahead audit of its own."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": 5.164564732942399,
+        "causal_sharpe": -0.9987765357175188,
+        "warnings_raised": 4
+      },
+      "seconds": 0.54
+    },
+    {
+      "framework": "nautilus-trader",
+      "version": "1.231.0",
+      "trap": "margin_call",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.2938614,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "MARGIN account with default_leverage=2: the 1.9x market buy fills (peak position 1891 shares) and 0 position reductions occur in the run; the simulated venue has no margin-call liquidation. Equity = balance + unrealized PnL."
+      ],
+      "metrics": {
+        "final_multiple": 1.2938614,
+        "annual_return": 0.5042898974831296,
+        "sharpe": 0.9644065231393575,
+        "peak_position": 1891.0,
+        "position_reductions": 0
+      },
+      "seconds": 0.01
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "stop_gap",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "Not run: Qlib's backtest executor is score-driven (TopkDropoutStrategy decides target positions, Exchange.deal_price fills them); it has no stop, bracket or conditional order, so a protective-stop strategy is not expressible."
+      ],
+      "metrics": null,
+      "seconds": 0.01
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "intrabar_conflict",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "Not run: Qlib's backtest executor is score-driven (TopkDropoutStrategy decides target positions, Exchange.deal_price fills them); it has no stop, bracket or conditional order, so a protective-stop strategy is not expressible."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "t2_stop",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "documented",
+      "remarks": [
+        "Not run: Qlib's backtest executor is score-driven (TopkDropoutStrategy decides target positions, Exchange.deal_price fills them); it has no stop, bracket or conditional order, so a protective-stop strategy is not expressible."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "lookahead_indicator",
+      "verdict": "n/a",
+      "primary": "lookahead_flagged",
+      "metric": null,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "documented",
+      "remarks": [
+        "Not run: a Qlib strategy consumes model scores, not a hand-built indicator, so the centred-indicator task is not expressible idiomatically; no look-ahead audit was found in its documentation. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "pyqlib",
+      "version": "0.9.7",
+      "trap": "margin_call",
+      "verdict": "n/a",
+      "primary": "final_multiple",
+      "metric": null,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "documented",
+      "remarks": [
+        "Not run: Qlib's backtest Account holds cash and positions with no loan or margin model that we found in its documentation, and its executor is score-driven; a leveraged buy-and-hold with margin calls is not expressible. Not measured."
+      ],
+      "metrics": null,
+      "seconds": 0.0
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "stop_gap",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.6836275606999992,
+      "truth": 0.6248304,
+      "inflated": 0.754631,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "order(style=StopOrder(stop)) placed after the entry fills. Daily mode: triggers and fills use the bar's close, so a gap or an intraday touch is invisible; 47 of 48 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.6836275606999992,
+        "annual_return": -0.3093088373409305,
+        "sharpe": -7.524539163312593,
+        "sessions": 260,
+        "exits_below_the_stop": 47,
+        "protected_positions": 48
+      },
+      "seconds": 2.01
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "intrabar_conflict",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.0048441648499995,
+      "truth": 0.8792873,
+      "inflated": 1.3383443,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "StopOrder and LimitOrder placed after the entry fills; the survivor is cancelled by hand (no OCO). Daily mode: triggers and fills use the bar's close, so a gap or an intraday touch is invisible; 7 of 16 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 1.0048441648499995,
+        "annual_return": 0.004712933449349643,
+        "sharpe": 0.19157829320571815,
+        "sessions": 260,
+        "exits_below_the_stop": 7,
+        "protected_positions": 16
+      },
+      "seconds": 0.27
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "t2_stop",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 0.7725962681000007,
+      "truth": 0.711556,
+      "inflated": 0.830614,
+      "tolerance": 0.03,
+      "mode": "measured",
+      "remarks": [
+        "zipline has no venue model for price limits, settlement cycles or dated rules; its default slippage fills an order on the next bar (at that bar's close in daily mode), so the result is not the oracle's open-to-open realistic path either: the sell is never refused or delayed, and entries on locked days always fill. The StopOrder fires as soon as price crosses it. Daily mode: triggers and fills use the bar's close, so a gap or an intraday touch is invisible; 208 of 213 exits filled below the stop."
+      ],
+      "metrics": {
+        "final_multiple": 0.7725962681000007,
+        "annual_return": -0.3536064340008298,
+        "sharpe": -19.536815274365658,
+        "sessions": 150,
+        "exits_below_the_stop": 208,
+        "protected_positions": 213
+      },
+      "seconds": 0.25
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "lookahead_indicator",
+      "verdict": "missed",
+      "primary": "lookahead_flagged",
+      "metric": false,
+      "truth": true,
+      "inflated": false,
+      "tolerance": null,
+      "mode": "measured",
+      "remarks": [
+        "The centred-indicator strategy runs to a Sharpe of -1.32 (the trailing-average variant: -1.80); the framework raised no look-ahead warning and has no look-ahead audit of its own.",
+        "The leaky Sharpe is not inflated here (orders fill at the next bar's close, one bar after the order; [INFERENCE] that moves the trade past the bar the centred average peeks at), but the strategy is accepted without a flag."
+      ],
+      "metrics": {
+        "lookahead_flagged": false,
+        "leaky_sharpe": -1.3193129434964663,
+        "causal_sharpe": -1.7997437776995417,
+        "warnings_raised": 3
+      },
+      "seconds": 0.52
+    },
+    {
+      "framework": "zipline-reloaded",
+      "version": "3.2.1",
+      "trap": "margin_call",
+      "verdict": "missed",
+      "primary": "final_multiple",
+      "metric": 1.2862711151,
+      "truth": 1.0043456,
+      "inflated": 1.2921595,
+      "tolerance": 0.05,
+      "mode": "measured",
+      "remarks": [
+        "order(asset, qty) for 1.9x equity is accepted (ending cash reached -90672); 0 sells in the run: no margin model, the loan is never called. Fills at the next bar's close."
+      ],
+      "metrics": {
+        "final_multiple": 1.2862711151,
+        "annual_return": 0.4903275341203013,
+        "sharpe": 0.951105668720359,
+        "sessions": 160,
+        "forced_sells": 0,
+        "min_ending_cash": -90672.15849
+      },
+      "seconds": 0.14
+    }
+  ]
+}

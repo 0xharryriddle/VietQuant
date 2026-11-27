@@ -1,0 +1,6 @@
+{
+  "title": "SMA crossover on synthetic equities (search target)",
+  "data": {"synthetic": {"symbols": ["AAA", "BBB", "CCC"], "periods": 756, "seed": 7}},
+  "strategy": {"name": "sma_crossover", "params": {"fast": 20, "slow": 50}},
+  "account": {"initial_cash": "1000000"}
+}

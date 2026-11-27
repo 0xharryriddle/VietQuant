@@ -13,13 +13,15 @@ import math
 import statistics
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from vietquant import analytics as va
 from vietquant import plugins
+from vietquant.backtest.account import ForeignAccount
+from vietquant.backtest.detail import IntrabarData
 from vietquant.backtest.engine import BacktestConfig, BacktestResult, run_backtest
 from vietquant.backtest.execution import (
     BpsCommission,
@@ -31,12 +33,25 @@ from vietquant.backtest.execution import (
     SellTax,
     SlippageModel,
     SquareRootImpact,
+    TouchFill,
     ZeroCost,
+    build_fill,
+    build_slippage,
 )
-from vietquant.backtest.strategy import build_strategy
-from vietquant.core.domain import AssetClass, Fill, Instrument, to_ms, to_ns
+from vietquant.backtest.exits import ExitRules, ExitStrategy
+from vietquant.backtest.financing import CashSettlement, Financing, FundingSchedule, RateSeries
+from vietquant.backtest.futures_lifecycle import FuturesConfig, RollSpec
+from vietquant.backtest.margin import MarginPolicy
+from vietquant.backtest.orders import INTRABAR_POLICIES, TRAIL_UPDATES
+from vietquant.backtest.strategy import Strategy, build_strategy
+from vietquant.core.domain import AssetClass, Fill, Instrument, OrderType, to_ms, to_ns
 from vietquant.data.bars import MarketData, load_bars_csv, synthetic_universe
-from vietquant.data.corporate import CorporateAction, load_actions_csv, parse_action
+from vietquant.data.corporate import (
+    RIGHTS_POLICIES,
+    CorporateAction,
+    load_actions_csv,
+    parse_action,
+)
 from vietquant.market import micro
 from vietquant.market.book import BookSnapshot, Trade
 from vietquant.market.flow import (
@@ -49,6 +64,7 @@ from vietquant.market.flow import (
 from vietquant.markets import get_rulebook
 from vietquant.markets.base import MarketRules
 from vietquant.markets.rulebook import Rulebook, all_rules
+from vietquant.markets.vn_status import StatusSpell, StatusTimeline, load_status_csv, parse_status
 from vietquant.tables import Table
 from vietquant.viz import insights
 
@@ -58,6 +74,7 @@ SIMULATION_WARNING = (
 )
 _MAX_SWEEP_TRIALS = 400
 _MAX_BOOK_DURATION_S = 3_600
+_EXTRA_SLIPPAGE = frozenset({"fixed_spread", "volume_share", "almgren_chriss", "transient"})
 
 
 class LabConfigError(ValueError):
@@ -303,6 +320,12 @@ def _cost_model(spec: object) -> CostModel:
 def _slippage_model(spec: object) -> SlippageModel:
     if spec is None:
         return NoSlippage()
+    if isinstance(spec, dict) and spec.get("model") in _EXTRA_SLIPPAGE:
+        name = spec["model"]
+        try:
+            return build_slippage(name, {k: v for k, v in spec.items() if k != "model"})
+        except ValueError as exc:
+            raise LabConfigError(f"slippage.{name}: {exc}") from None
     spec = _object(spec, "slippage", required={"model"}, optional={"bps", "coefficient", "params"})
     name = _text(spec["model"], "slippage.model")
     if name not in plugins.slippage_models.reserved:
@@ -352,12 +375,12 @@ def _market_rules(spec: Mapping[str, Any], symbols: Sequence[str]) -> dict[str, 
 
 def _corporate_actions(
     spec: object, base_dir: Path | None
-) -> tuple[tuple[CorporateAction, ...], Decimal, bool]:
+) -> tuple[tuple[CorporateAction, ...], Decimal, bool, str]:
     spec = _object(
         spec,
         "corporate_actions",
         required=set(),
-        optional={"path", "actions", "dividend_tax", "reinvest_dividends"},
+        optional={"path", "actions", "dividend_tax", "reinvest_dividends", "rights_policy"},
     )
     if ("path" in spec) == ("actions" in spec):
         raise LabConfigError("corporate_actions needs exactly one of path or actions")
@@ -387,7 +410,395 @@ def _corporate_actions(
     reinvest = spec.get("reinvest_dividends", False)
     if not isinstance(reinvest, bool):
         raise LabConfigError("corporate_actions.reinvest_dividends must be a boolean")
-    return tuple(actions), tax, reinvest
+    rights_policy = _text(spec.get("rights_policy"), "corporate_actions.rights_policy", "subscribe")
+    if rights_policy not in RIGHTS_POLICIES:
+        raise LabConfigError(
+            f"corporate_actions.rights_policy must be one of {list(RIGHTS_POLICIES)}"
+        )
+    return tuple(actions), tax, reinvest, rights_policy
+
+
+def _date(value: object, name: str) -> date:
+    if not isinstance(value, str):
+        raise LabConfigError(f"{name} must be an ISO date string (YYYY-MM-DD)")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise LabConfigError(f"{name} must be an ISO date string (YYYY-MM-DD)") from None
+
+
+def _flag(value: object, name: str, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise LabConfigError(f"{name} must be a boolean")
+    return value
+
+
+def _rate(value: object, name: str, *, minimum: Decimal | None = Decimal(0)) -> RateSeries:
+    """A constant rate (decimal string) or a step series ``{"YYYY-MM-DD": rate}``."""
+    if isinstance(value, dict):
+        return RateSeries(
+            {
+                _date(k, f"{name} key"): _decimal(v, f"{name}[{k}]", minimum=minimum)
+                for k, v in value.items()
+            }
+        )
+    return RateSeries(_decimal(value, name, minimum=minimum))
+
+
+def _symbols_in(names: Sequence[str], symbols: Sequence[str], where: str) -> None:
+    unknown = sorted(set(names) - set(symbols))
+    if unknown:
+        raise LabConfigError(f"{where} names symbols not in the data: {unknown}")
+
+
+def _financing(
+    spec: object, symbols: Sequence[str]
+) -> tuple[Financing | None, CashSettlement | None]:
+    """The ``financing`` block: rates, borrow, locate, funding and ``cash_settlement``."""
+    if spec is None:
+        return None, None
+    spec = _object(
+        spec,
+        "financing",
+        required=set(),
+        optional={
+            "margin_apr",
+            "cash_apr",
+            "day_count",
+            "borrow",
+            "default_borrow",
+            "locate",
+            "funding",
+            "cash_settlement",
+        },
+    )
+    settlement = None
+    raw = spec.get("cash_settlement")
+    if raw is True or isinstance(raw, dict):
+        block = _object(
+            {} if raw is True else raw,
+            "financing.cash_settlement",
+            required=set(),
+            optional={"days", "advance_fee_apr", "day_count"},
+        )
+        try:
+            settlement = CashSettlement(
+                days=None
+                if block.get("days") is None
+                else _int(block["days"], "financing.cash_settlement.days", 0, 30),
+                advance_fee_apr=None
+                if block.get("advance_fee_apr") is None
+                else _decimal(
+                    block["advance_fee_apr"], "financing.cash_settlement.advance_fee_apr"
+                ),
+                day_count=_int(
+                    block.get("day_count", 365), "financing.cash_settlement.day_count", 360, 365
+                ),
+            )
+        except ValueError as exc:
+            if isinstance(exc, LabConfigError):
+                raise
+            raise LabConfigError(f"financing.cash_settlement: {exc}") from None
+    elif raw not in (None, False):
+        raise LabConfigError("financing.cash_settlement must be true, false or an object")
+    others = {k: v for k, v in spec.items() if k != "cash_settlement"}
+    if not others:
+        return None, settlement
+    borrow = spec.get("borrow", {})
+    locate = spec.get("locate", {})
+    funding = spec.get("funding", {})
+    for key, value in (("borrow", borrow), ("locate", locate), ("funding", funding)):
+        if not isinstance(value, dict):
+            raise LabConfigError(f"financing.{key} must be an object keyed by symbol")
+        _symbols_in(list(value), symbols, f"financing.{key}")
+    schedules = {}
+    for symbol, entry in funding.items():
+        entry = _object(
+            entry,
+            f"financing.funding.{symbol}",
+            required=set(),
+            optional={"rate", "rates", "interval_hours"},
+        )
+        rates = entry.get("rates", {})
+        if not isinstance(rates, dict):
+            raise LabConfigError(f"financing.funding.{symbol}.rates must be an object")
+        try:
+            schedules[symbol] = FundingSchedule(
+                {
+                    int(k): _decimal(v, f"financing.funding.{symbol}.rates[{k}]", minimum=None)
+                    for k, v in rates.items()
+                },
+                _decimal(entry.get("rate", "0"), f"financing.funding.{symbol}.rate", minimum=None),
+                _int(
+                    entry.get("interval_hours", 8),
+                    f"financing.funding.{symbol}.interval_hours",
+                    1,
+                    24,
+                ),
+            )
+        except ValueError as exc:
+            if isinstance(exc, LabConfigError):
+                raise
+            raise LabConfigError(f"financing.funding.{symbol}: {exc}") from None
+    try:
+        financing = Financing(
+            margin_apr=_rate(spec.get("margin_apr", "0"), "financing.margin_apr"),
+            cash_apr=_rate(spec.get("cash_apr", "0"), "financing.cash_apr"),
+            day_count=_int(spec.get("day_count", 365), "financing.day_count", 360, 365),
+            borrow={s: _rate(v, f"financing.borrow.{s}") for s, v in borrow.items()},
+            default_borrow=_rate(spec.get("default_borrow", "0"), "financing.default_borrow"),
+            locate={s: _rate(v, f"financing.locate.{s}") for s, v in locate.items()},
+            funding=schedules,
+        )
+    except ValueError as exc:
+        if isinstance(exc, LabConfigError):
+            raise
+        raise LabConfigError(f"financing: {exc}") from None
+    return financing, settlement
+
+
+def _margin_policy(spec: object) -> MarginPolicy | None:
+    if spec is None:
+        return None
+    spec = _object(
+        spec,
+        "margin",
+        required=set(),
+        optional={
+            "initial",
+            "maintenance",
+            "futures_maintenance_ratio",
+            "warn",
+            "buffer",
+            "order",
+            "liquidation_fee_rate",
+        },
+    )
+    defaults = MarginPolicy()
+    kwargs: dict[str, Any] = {
+        key: _decimal(spec[key], f"margin.{key}")
+        for key in (
+            "initial",
+            "maintenance",
+            "futures_maintenance_ratio",
+            "warn",
+            "buffer",
+            "liquidation_fee_rate",
+        )
+        if key in spec
+    }
+    if "order" in spec:
+        kwargs["order"] = _text(spec["order"], "margin.order")
+    if "maintenance" not in kwargs and "initial" in kwargs:
+        kwargs["maintenance"] = min(defaults.maintenance, kwargs["initial"])
+    try:
+        return MarginPolicy(**kwargs)
+    except ValueError as exc:
+        raise LabConfigError(f"margin: {exc}") from None
+
+
+def _cash_flows(spec: object) -> dict[date, Decimal]:
+    if spec is None:
+        return {}
+    if not isinstance(spec, dict):
+        raise LabConfigError("cash_flows must be an object {date: amount}")
+    return {
+        _date(day, "cash_flows key"): _decimal(amount, f"cash_flows[{day}]", minimum=None)
+        for day, amount in spec.items()
+    }
+
+
+def _initial_positions(spec: object, symbols: Sequence[str]) -> dict[str, tuple[Decimal, Decimal]]:
+    if spec is None:
+        return {}
+    if not isinstance(spec, dict):
+        raise LabConfigError("initial_positions must be an object keyed by symbol")
+    _symbols_in(list(spec), symbols, "initial_positions")
+    out = {}
+    for symbol, entry in spec.items():
+        entry = _object(
+            entry, f"initial_positions.{symbol}", required={"quantity", "cost"}, optional=set()
+        )
+        out[symbol] = (
+            _decimal(entry["quantity"], f"initial_positions.{symbol}.quantity", minimum=None),
+            _decimal(entry["cost"], f"initial_positions.{symbol}.cost"),
+        )
+    return out
+
+
+def _futures(spec: object, symbols: Sequence[str]) -> FuturesConfig | None:
+    if spec is None:
+        return None
+    spec = _object(
+        spec,
+        "futures",
+        required=set(),
+        optional={
+            "symbols",
+            "settle_prices",
+            "expiries",
+            "final_prices",
+            "investor_type",
+            "roll",
+            "auto_expiry",
+        },
+    )
+    names = spec.get("symbols")
+    if names is not None:
+        if not isinstance(names, list) or not all(isinstance(s, str) for s in names):
+            raise LabConfigError("futures.symbols must be a list of symbols")
+        _symbols_in(names, symbols, "futures.symbols")
+    settle = spec.get("settle_prices", {})
+    expiries = spec.get("expiries", {})
+    finals = spec.get("final_prices", {})
+    for key, value in (("settle_prices", settle), ("expiries", expiries), ("final_prices", finals)):
+        if not isinstance(value, dict):
+            raise LabConfigError(f"futures.{key} must be an object keyed by symbol")
+        _symbols_in(list(value), symbols, f"futures.{key}")
+    rolls = spec.get("roll", [])
+    if not isinstance(rolls, list):
+        raise LabConfigError("futures.roll must be a list")
+    specs = []
+    for i, entry in enumerate(rolls):
+        entry = _object(entry, f"futures.roll[{i}]", required={"day", "from", "to"}, optional=set())
+        specs.append(
+            RollSpec(
+                _date(entry["day"], f"futures.roll[{i}].day"),
+                _text(entry["from"], f"futures.roll[{i}].from"),
+                _text(entry["to"], f"futures.roll[{i}].to"),
+            )
+        )
+    investor = spec.get("investor_type")
+    try:
+        return FuturesConfig(
+            symbols=None if names is None else frozenset(names),
+            settle_prices={
+                s: {
+                    _date(d, f"futures.settle_prices.{s} key"): _decimal(
+                        p, f"futures.settle_prices.{s}[{d}]"
+                    )
+                    for d, p in series.items()
+                }
+                for s, series in settle.items()
+            },
+            expiries={s: _date(d, f"futures.expiries.{s}") for s, d in expiries.items()},
+            final_prices={s: _decimal(p, f"futures.final_prices.{s}") for s, p in finals.items()},
+            investor_type=None if investor is None else _text(investor, "futures.investor_type"),
+            roll=tuple(specs),
+            auto_expiry=_flag(spec.get("auto_expiry"), "futures.auto_expiry", True),
+        )
+    except ValueError as exc:
+        if isinstance(exc, LabConfigError):
+            raise
+        raise LabConfigError(f"futures: {exc}") from None
+
+
+def _foreign(spec: object, symbols: Sequence[str]) -> ForeignAccount | None:
+    if spec is None:
+        return None
+    spec = _object(spec, "foreign", required={"rooms"}, optional=set())
+    rooms = spec["rooms"]
+    if not isinstance(rooms, dict):
+        raise LabConfigError("foreign.rooms must be an object {symbol: shares}")
+    _symbols_in(list(rooms), symbols, "foreign.rooms")
+    return ForeignAccount({s: _int(r, f"foreign.rooms.{s}", 0, 10**13) for s, r in rooms.items()})
+
+
+def _statuses(spec: object, symbols: Sequence[str], base_dir: Path | None) -> StatusTimeline | None:
+    """``statuses``: ``{"path": "status.csv"}`` or ``{"spells": [{symbol, start, status}]}``."""
+    if spec is None:
+        return None
+    spec = _object(spec, "statuses", required=set(), optional={"path", "spells"})
+    if ("path" in spec) == ("spells" in spec):
+        raise LabConfigError("statuses needs exactly one of path or spells")
+    try:
+        if "path" in spec:
+            path = Path(_text(spec["path"], "statuses.path"))
+            if base_dir is not None and not path.is_absolute():
+                path = base_dir / path
+            timeline = load_status_csv(path)
+        else:
+            rows = spec["spells"]
+            if not isinstance(rows, list):
+                raise LabConfigError("statuses.spells must be a list")
+            spells = []
+            for i, row in enumerate(rows):
+                row = _object(
+                    row,
+                    f"statuses.spells[{i}]",
+                    required={"symbol", "start", "status"},
+                    optional={"end", "code"},
+                )
+                end = row.get("end")
+                spells.append(
+                    StatusSpell(
+                        _text(row["symbol"], "statuses.symbol"),
+                        _date(row["start"], "statuses.start"),
+                        None if end is None else _date(end, "statuses.end"),
+                        parse_status(_text(row["status"], "statuses.status")),
+                        _text(row.get("code"), "statuses.code"),
+                    )
+                )
+            timeline = StatusTimeline(spells)
+    except OSError as exc:
+        raise LabConfigError(f"statuses.path: {exc.strerror or exc}") from None
+    except (ValueError, TypeError) as exc:
+        if isinstance(exc, LabConfigError):
+            raise
+        raise LabConfigError(f"statuses: {exc}") from None
+    _symbols_in(list(timeline.symbols), symbols, "statuses")
+    return timeline
+
+
+def _fill_policy(spec: object) -> TouchFill:
+    if spec is None:
+        return TouchFill()
+    if not isinstance(spec, dict):
+        raise LabConfigError("execution.fill must be an object")
+    try:
+        return build_fill(spec)
+    except ValueError as exc:
+        raise LabConfigError(f"execution.fill: {exc}") from None
+
+
+def _type_participation(spec: object) -> dict[str, Decimal]:
+    if spec is None:
+        return {}
+    if not isinstance(spec, dict):
+        raise LabConfigError("execution.type_participation must be an object")
+    kinds = {kind.value for kind in OrderType}
+    out: dict[str, Decimal] = {}
+    for kind, cap in spec.items():
+        value = _decimal(cap, f"execution.type_participation.{kind}")
+        if kind not in kinds or not Decimal(0) < value <= 1:
+            raise LabConfigError(f"execution.type_participation.{kind} must lie in (0, 1]")
+        out[str(kind)] = value
+    return out
+
+
+_SLIP_TYPES = ("market", "at_open", "at_close", "mtl")
+
+
+def _slip_types(spec: object) -> tuple[str, ...] | None:
+    if spec is None:
+        return None
+    if not isinstance(spec, list) or not all(t in _SLIP_TYPES for t in spec):
+        raise LabConfigError(f"execution.slip_types must be a list drawn from {list(_SLIP_TYPES)}")
+    return tuple(spec)
+
+
+def _detail(spec: object, base_dir: Path | None) -> IntrabarData | None:
+    """``detail``: ``{"bars": <data spec of finer bars>}`` (intrabar order resolution)."""
+    if spec is None:
+        return None
+    spec = _object(spec, "detail", required={"bars"}, optional=set())
+    finer = load_data(spec["bars"], base_dir=base_dir).data
+    try:
+        return IntrabarData([bar for symbol in finer.symbols for bar in finer.rows(symbol)])
+    except ValueError as exc:
+        raise LabConfigError(f"detail: {exc}") from None
 
 
 def with_market_instruments(
@@ -426,7 +837,19 @@ def backtest_config(
         spec.get("execution", {}),
         "execution",
         required=set(),
-        optional={"max_participation", "rounding"},
+        optional={
+            "max_participation",
+            "rounding",
+            "intrabar",
+            "emulate_conditional",
+            "stop_latency_bars",
+            "trail_update",
+            "fill",
+            "type_participation",
+            "slip_types",
+            "auction_bps",
+            "detail",
+        },
     )
     benchmark = spec.get("benchmark")
     if benchmark is not None and benchmark not in symbols:
@@ -438,13 +861,33 @@ def backtest_config(
     rounding = execution.get("rounding", "round")
     if rounding not in ("round", "reject"):
         raise LabConfigError("execution.rounding must be 'round' or 'reject'")
+    intrabar = execution.get("intrabar", "pessimistic")
+    if intrabar not in INTRABAR_POLICIES:
+        raise LabConfigError(f"execution.intrabar must be one of {list(INTRABAR_POLICIES)}")
+    trail_update = execution.get("trail_update", "completed")
+    if trail_update not in TRAIL_UPDATES:
+        raise LabConfigError(f"execution.trail_update must be one of {list(TRAIL_UPDATES)}")
+    emulate = execution.get("emulate_conditional", True)
+    if not isinstance(emulate, bool):
+        raise LabConfigError("execution.emulate_conditional must be a boolean")
+    latency = _int(execution.get("stop_latency_bars", 0), "execution.stop_latency_bars", 0, 1000)
     markets = _market_rules(spec, symbols)
     currencies = sorted({rules.currency for rules in markets.values()})
     default_currency = currencies[0] if len(currencies) == 1 else "USD"
     actions: tuple[CorporateAction, ...] = ()
-    dividend_tax, reinvest = Decimal(0), False
+    dividend_tax, reinvest, rights_policy = Decimal(0), False, "subscribe"
     if spec.get("corporate_actions") is not None:
-        actions, dividend_tax, reinvest = _corporate_actions(spec["corporate_actions"], base_dir)
+        actions, dividend_tax, reinvest, rights_policy = _corporate_actions(
+            spec["corporate_actions"], base_dir
+        )
+    fill = _fill_policy(execution.get("fill"))
+    type_participation = _type_participation(execution.get("type_participation"))
+    slip_types = _slip_types(execution.get("slip_types"))
+    auction_bps = _decimal(execution.get("auction_bps", "0"), "execution.auction_bps")
+    if execution.get("detail") is not None and spec.get("detail") is not None:
+        raise LabConfigError("give detail at the top level or in execution, not both")
+    detail = _detail(execution.get("detail", spec.get("detail")), base_dir)
+    financing, cash_settlement = _financing(spec.get("financing"), symbols)
     try:
         return BacktestConfig(
             initial_cash=_decimal(account.get("initial_cash", "1000000"), "account.initial_cash"),
@@ -459,9 +902,27 @@ def backtest_config(
             benchmark=benchmark,
             markets=markets,
             rounding=rounding,
+            intrabar=intrabar,
+            emulate_conditional=emulate,
+            stop_latency_bars=latency,
+            trail_update=trail_update,
             corporate_actions=actions,
             dividend_tax=dividend_tax,
             reinvest_dividends=reinvest,
+            rights_policy=rights_policy,
+            fill=fill,
+            type_participation=type_participation,
+            slip_types=slip_types,
+            auction_bps=auction_bps,
+            detail=detail,
+            financing=financing,
+            cash_settlement=cash_settlement,
+            margin=_margin_policy(spec.get("margin")),
+            cash_flows=_cash_flows(spec.get("cash_flows")),
+            initial_positions=_initial_positions(spec.get("initial_positions"), symbols),
+            futures=_futures(spec.get("futures"), symbols),
+            foreign=_foreign(spec.get("foreign"), symbols),
+            statuses=_statuses(spec.get("statuses"), symbols, base_dir),
         )
     except ValueError as exc:
         if isinstance(exc, LabConfigError):
@@ -479,9 +940,18 @@ _BACKTEST_KEYS = {
     "costs",
     "slippage",
     "execution",
+    "exits",
     "market",
     "instruments",
     "corporate_actions",
+    "financing",
+    "margin",
+    "cash_flows",
+    "initial_positions",
+    "futures",
+    "foreign",
+    "statuses",
+    "detail",
     "benchmark",
     "analysis",
     "sweep",
@@ -521,7 +991,7 @@ class BacktestRun:
         return tearsheet(self)
 
 
-def _strategy_spec(spec: object) -> tuple[str, dict[str, Any]]:
+def strategy_spec(spec: object) -> tuple[str, dict[str, Any]]:
     spec = _object(spec, "strategy", required={"name"}, optional={"params"})
     name = _text(spec["name"], "strategy.name")
     if name not in plugins.strategies:
@@ -529,7 +999,7 @@ def _strategy_spec(spec: object) -> tuple[str, dict[str, Any]]:
     return name, _params(spec, "strategy")
 
 
-def _resolve_file_params(params: dict[str, Any], base_dir: Path | None) -> dict[str, Any]:
+def resolve_file_params(params: dict[str, Any], base_dir: Path | None) -> dict[str, Any]:
     """Resolve relative ``*_file`` strategy parameters against the config file's directory."""
     if base_dir is None:
         return params
@@ -538,6 +1008,11 @@ def _resolve_file_params(params: dict[str, Any], base_dir: Path | None) -> dict[
         if key.endswith("_file") and isinstance(value, str) and not Path(value).is_absolute():
             resolved[key] = str(base_dir / value)
     return resolved
+
+
+# Private names kept for ``cli/audit.py``, which still imports them.
+_strategy_spec = strategy_spec
+_resolve_file_params = resolve_file_params
 
 
 def strategy_catalog() -> dict[str, Any]:
@@ -615,6 +1090,22 @@ def _open_study(value: object, base_dir: Path | None) -> Any:
     )
 
 
+def _exit_rules(value: object) -> ExitRules | None:
+    """Parse the ``exits`` block (``None`` when absent)."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise LabConfigError("exits must be an object")
+    try:
+        return ExitRules.from_mapping(value)
+    except ValueError as exc:
+        raise LabConfigError(f"exits: {exc}") from None
+
+
+def _with_exits(strategy: Strategy, exits: ExitRules | None) -> Strategy:
+    return strategy if exits is None else ExitStrategy(strategy, exits)
+
+
 def run_backtest_config(
     spec: object,
     *,
@@ -638,9 +1129,18 @@ def run_backtest_config(
     loaded = load_data(spec["data"], base_dir=base_dir)
     if study is not None and study.sealed_start_ns is not None:
         loaded = replace(loaded, data=study.research_view(loaded.data))
-    name, params = _strategy_spec(spec["strategy"])
-    params = _resolve_file_params(params, base_dir)
+    name, params = strategy_spec(spec["strategy"])
+    params = resolve_file_params(params, base_dir)
     config = backtest_config(spec, loaded.data.symbols, base_dir=base_dir)
+    if config.detail is not None:
+        problems = config.detail.validate(
+            bar for symbol in loaded.data.symbols for bar in loaded.data.rows(symbol)
+        )
+        if problems:
+            raise LabConfigError(
+                "detail bars disagree with the main bars: " + "; ".join(problems[:5])
+            )
+    exits = _exit_rules(spec.get("exits"))
     if config.markets:
         loaded = replace(
             loaded, instruments=with_market_instruments(loaded.instruments, config.markets)
@@ -652,7 +1152,7 @@ def run_backtest_config(
             raise LabConfigError("regime cannot be combined with sweep")
         regime = _regime_config(spec["regime"], loaded.data, config.benchmark)
     try:
-        strategy = build_strategy(name, params)
+        strategy = _with_exits(build_strategy(name, params), exits)
     except (TypeError, ValueError) as exc:
         raise LabConfigError(f"invalid strategy params: {exc}") from None
     result = run_backtest(loaded.data, loaded.instruments, strategy, config)
@@ -668,11 +1168,14 @@ def run_backtest_config(
             analysis,
             study=study,
             study_config={k: v for k, v in spec.items() if k not in ("study", "sweep")},
+            exits=exits,
         )
         summary["sweep"] = {k: v for k, v in sweep.items() if k != "matrix"}
     if regime is not None:
         unfiltered = result
-        result, gate = _run_regime_gated(regime, loaded, build_strategy(name, params), config)
+        result, gate = _run_regime_gated(
+            regime, loaded, _with_exits(build_strategy(name, params), exits), config
+        )
         summary = summarize(
             result, loaded.instruments, periods_per_year=analysis["periods_per_year"]
         )
@@ -872,6 +1375,18 @@ def _floats(values: Sequence[Decimal]) -> list[float]:
     return [float(value) for value in values]
 
 
+def _equity_curve(result: BacktestResult) -> list[float]:
+    """Equity as floats.  With external cash flows it is the time-weighted chain
+    ``e[i] = e[i-1] * (1 + twr_return[i])``, so deposits and withdrawals are never performance."""
+    equity = _floats(result.equity)
+    if not any(result.flows):
+        return equity
+    chained = [equity[0]]
+    for r in result.returns():
+        chained.append(chained[-1] * (1.0 + r))
+    return chained
+
+
 def summarize(
     result: BacktestResult,
     instruments: Mapping[str, Instrument],
@@ -879,7 +1394,7 @@ def summarize(
     periods_per_year: int = 252,
 ) -> dict[str, Any]:
     """Performance, statistical-significance and trading statistics for one run."""
-    equity = _floats(result.equity)
+    equity = _equity_curve(result)
     benchmark = None if result.benchmark_equity is None else _floats(result.benchmark_equity)
     performance = va.performance_summary(
         list(result.timestamps), equity, benchmark, periods_per_year=periods_per_year
@@ -954,6 +1469,7 @@ def run_sweep(
     analysis: Mapping[str, Any],
     study: Any = None,
     study_config: object = None,
+    exits: ExitRules | None = None,
 ) -> dict[str, Any]:
     """Grid search with a deflated Sharpe ratio for the selected trial.
 
@@ -978,12 +1494,12 @@ def run_sweep(
             if y_param is not None:
                 trial[y_param] = y_value
             try:
-                strategy = build_strategy(name, trial)
+                strategy = _with_exits(build_strategy(name, trial), exits)
             except (TypeError, ValueError):
                 row.append(None)
                 continue
             result = run_backtest(loaded.data, loaded.instruments, strategy, config)
-            equity = _floats(result.equity)
+            equity = _equity_curve(result)
             score = va.performance_summary(
                 list(result.timestamps), equity, periods_per_year=ppy
             ).get(metric)
@@ -1077,7 +1593,7 @@ def backtest_payload(
 ) -> dict[str, Any]:
     """Map a backtest onto the ``kind = "backtest"`` dashboard schema."""
     ts = [to_ms(t) for t in result.timestamps]
-    equity = _floats(result.equity)
+    equity = _equity_curve(result)
     returns = va.simple_returns(equity)
     window = analysis["rolling_window"]
     ppy = analysis["periods_per_year"]

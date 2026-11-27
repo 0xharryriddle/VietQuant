@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 
 from vietquant.analytics import round_trips
-from vietquant.backtest.engine import BacktestResult
+from vietquant.backtest.engine import BacktestResult, OrderRecord
 from vietquant.core.domain import Instrument, from_ns
 from vietquant.tables import Table
 
@@ -15,6 +15,26 @@ _ONE = Decimal(1)
 
 def _value(item: object) -> object:
     return getattr(item, "value", item)
+
+
+def _trail(record: OrderRecord, field: str) -> object:
+    trail = record.order.trail
+    if trail is None:
+        return None
+    return _value(getattr(trail, field))
+
+
+def _contingency(record: OrderRecord, field: str) -> object:
+    link = record.order.contingency
+    return None if link is None else _value(getattr(link, field))
+
+
+def _history(record: OrderRecord) -> str:
+    """``ts:status:reason`` transitions joined by ``|`` (UTC ISO times)."""
+    return " | ".join(
+        f"{from_ns(h.ts_ns).isoformat()} {h.status.value}" + (f": {h.reason}" if h.reason else "")
+        for h in record.history
+    )
 
 
 def result_tables(
@@ -27,7 +47,11 @@ def result_tables(
       ``drawdown`` is equity over its running peak minus 1 (<= 0); ``benchmark`` is ``None``
       when the run had no benchmark.
     - ``weights``: long format ``ts, symbol, weight`` (portfolio weights after each bar).
-    - ``orders``: every order with its final status, fill quantity and average price.
+    - ``orders``: every order with its final status, fill quantity and average price, plus the
+      conditional-order columns ``trigger_price``, ``trail_kind/offset/activation``, ``level``
+      (last trailing level), ``post_only``, ``reduce_only``, ``expire``, the contingency link
+      (``contingency``, ``group_id``, ``parent_id``), ``emulated`` and ``history`` (every state
+      transition with its reason).
     - ``fills``: executions with ``fee`` and ``notional`` (price x quantity x multiplier).
     - ``trades``: FIFO round trips (``vietquant.analytics.round_trips``) with entry/exit
       times, prices, ``fees``, ``pnl``, ``return`` and ``holding_seconds``.
@@ -93,6 +117,22 @@ def result_tables(
             "filled_quantity": [r.filled_quantity for r in result.orders],
             "avg_price": [r.avg_price for r in result.orders],
             "reason": [r.reason for r in result.orders],
+            "trigger_price": [r.order.trigger_price for r in result.orders],
+            "trail_kind": [_trail(r, "kind") for r in result.orders],
+            "trail_offset": [_trail(r, "offset") for r in result.orders],
+            "trail_activation": [_trail(r, "activation") for r in result.orders],
+            "level": [r.level for r in result.orders],
+            "post_only": [r.order.post_only for r in result.orders],
+            "reduce_only": [r.order.reduce_only for r in result.orders],
+            "expire": [
+                None if r.order.expire_ts_ns is None else from_ns(r.order.expire_ts_ns)
+                for r in result.orders
+            ],
+            "group_id": [_contingency(r, "group_id") for r in result.orders],
+            "parent_id": [_contingency(r, "parent_id") for r in result.orders],
+            "contingency": [_contingency(r, "kind") for r in result.orders],
+            "emulated": [r.emulated for r in result.orders],
+            "history": [_history(r) for r in result.orders],
         },
         name="orders",
     )

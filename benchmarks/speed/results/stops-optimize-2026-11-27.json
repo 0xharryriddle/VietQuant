@@ -1,0 +1,136 @@
+{
+  "date": "2026-11-27",
+  "command": "python benchmarks/speed/bench_stops_optimize.py --date 2026-11-27",
+  "machine": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "os": "macOS-26.5.1-arm64-arm-64bit",
+    "load_average_start": [
+      5.11279296875,
+      4.7412109375,
+      5.26220703125
+    ],
+    "load_average_end": [
+      4.7451171875,
+      4.69873046875,
+      5.20654296875
+    ]
+  },
+  "python": "3.12.13",
+  "versions": {
+    "vietquant": "0.1.0 (source tree, PYTHONPATH=src)",
+    "optuna": "5.1.0",
+    "numpy": "2.5.5"
+  },
+  "protocol": {
+    "warmups": 1,
+    "timed_runs": 5,
+    "seed_for_timing": 0,
+    "quality_seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "n_startup": 10
+  },
+  "rows": [
+    {
+      "objective": "analytic",
+      "framework": "VietQuant optimize (tpe)",
+      "n_trials": 200,
+      "total_runs_seconds": [
+        0.24827779200859368,
+        0.27787508408073336,
+        0.2504107920685783,
+        0.23673308407887816,
+        0.26289529202040285
+      ],
+      "best_of_3_total_seconds": 0.24827779200859368,
+      "median_of_5_total_seconds": 0.2504107920685783,
+      "per_trial_ms_best_of_3": 1.2413889600429684,
+      "objective_seconds_in_best_run": 0.0002604180481284857,
+      "sampler_overhead_per_trial_ms": 1.240086869802326,
+      "best_value_by_seed": {
+        "0": 0.4928679707207181,
+        "1": 0.489488641234391,
+        "2": -0.007894816045250452,
+        "3": -0.6770804010966205,
+        "4": -0.5145148366698092
+      }
+    },
+    {
+      "objective": "analytic",
+      "framework": "Optuna TPESampler",
+      "n_trials": 200,
+      "total_runs_seconds": [
+        0.2731097920332104,
+        0.28510066599119455,
+        0.24169408297166228,
+        0.22232599998824298,
+        0.22756020806264132
+      ],
+      "best_of_3_total_seconds": 0.24169408297166228,
+      "median_of_5_total_seconds": 0.24169408297166228,
+      "per_trial_ms_best_of_3": 1.2084704148583114,
+      "objective_seconds_in_best_run": 0.00034591846633702517,
+      "sampler_overhead_per_trial_ms": 1.2067408225266263,
+      "best_value_by_seed": {
+        "0": -0.5209954415214358,
+        "1": 0.47415210600250524,
+        "2": 0.4818833077270077,
+        "3": 0.4886014717249749,
+        "4": -0.02261691305096447
+      }
+    },
+    {
+      "objective": "backtest",
+      "framework": "VietQuant optimize (tpe)",
+      "n_trials": 100,
+      "total_runs_seconds": [
+        2.4356970420340076,
+        2.4009680410381407,
+        2.446530958986841,
+        2.531691791024059,
+        2.613642624928616
+      ],
+      "best_of_3_total_seconds": 2.4009680410381407,
+      "median_of_5_total_seconds": 2.446530958986841,
+      "per_trial_ms_best_of_3": 24.009680410381407,
+      "objective_seconds_in_best_run": 2.3326926678419113,
+      "sampler_overhead_per_trial_ms": 0.6827537319622934,
+      "best_value_by_seed": {
+        "0": 0.7287192529725237,
+        "1": 0.9434644326170353,
+        "2": 0.5563152565161984,
+        "3": 0.9067381187073189,
+        "4": 0.7394162422554877
+      }
+    },
+    {
+      "objective": "backtest",
+      "framework": "Optuna TPESampler",
+      "n_trials": 100,
+      "total_runs_seconds": [
+        2.7426712079904974,
+        2.6903337080730125,
+        2.6760400829371065,
+        2.7557789579732344,
+        2.916759332991205
+      ],
+      "best_of_3_total_seconds": 2.6760400829371065,
+      "median_of_5_total_seconds": 2.7426712079904974,
+      "per_trial_ms_best_of_3": 26.760400829371065,
+      "objective_seconds_in_best_run": 2.5620724582113326,
+      "sampler_overhead_per_trial_ms": 1.1396762472577393,
+      "best_value_by_seed": {
+        "0": 0.49659749733475705,
+        "1": 0.9464375427513115,
+        "2": 0.7124197038859769,
+        "3": 0.47629545976988474,
+        "4": 0.6705846519731019
+      }
+    }
+  ]
+}

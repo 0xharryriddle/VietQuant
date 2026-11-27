@@ -1,0 +1,7 @@
+{
+  "params": {
+    "fast": {"type": "int", "low": 3, "high": 40},
+    "slow": {"type": "int", "low": 20, "high": 200, "step": 5}
+  },
+  "pairs": [["fast", "<", "slow"]]
+}

@@ -271,3 +271,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
   *, *::before, *::after { animation: none !important; transition-property: color, background-color, border-color, opacity !important; }
   .btn:active:not(:disabled) { transform: none; }
 }
+
+/* Searched parameters, one block each inside a form group (a divided row, not a card). */
+.fields .sub { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3) var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.sub-head { grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--sp-2); }
+.sub-head b { font-weight: 600; font-size: var(--fs-md); }
+.sub-head .btn { margin-left: auto; align-self: center; }

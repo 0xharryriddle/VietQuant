@@ -15,10 +15,12 @@ sink callable.  The runtime owns the sink; it applies every report to the OMS an
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from decimal import Decimal
 from typing import Protocol
 
 from vietquant.adapters.base import Broker, OrderRequest
+from vietquant.core.domain import ContingencyKind
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.clock import Clock
 from vietquant.runtime.events import Event, LogEvent, OrderEvent, OrderState
@@ -102,6 +104,72 @@ class BrokerVenue:
 
     def cancel(self, client_order_id: str) -> None:
         self._spawn(self._cancel(client_order_id))
+
+    @property
+    def supports_modify(self) -> bool:
+        """Whether the bound broker offers the optional ``async modify(client_order_id, *,
+        price, quantity, trigger_price)`` amendment capability."""
+        return callable(getattr(self._broker, "modify", None))
+
+    @property
+    def supports_link(self) -> bool:
+        """Whether the bound broker offers the optional ``async link_orders(kind,
+        client_order_ids, group_id)`` (OCO / OUO) capability."""
+        return callable(getattr(self._broker, "link_orders", None))
+
+    def modify(
+        self,
+        client_order_id: str,
+        *,
+        price: Decimal | None = None,
+        quantity: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+    ) -> None:
+        """Amend an open order through the broker's ``modify``; raises ``NotImplementedError``
+        when the broker has no such capability (cancel and resubmit instead)."""
+        if not self.supports_modify:
+            raise NotImplementedError(f"broker {self.name!r} does not support amendments")
+        self._spawn(
+            self._call(
+                "modify",
+                client_order_id,
+                self.broker.modify(  # type: ignore[attr-defined]
+                    client_order_id,
+                    price=price,
+                    quantity=quantity,
+                    trigger_price=trigger_price,
+                ),
+            )
+        )
+
+    def link(self, kind: ContingencyKind, client_order_ids: Sequence[str], group_id: str) -> None:
+        """Make open orders an OCO / OUO group through the broker's ``link_orders``; raises
+        ``NotImplementedError`` when the broker has no such capability."""
+        if not self.supports_link:
+            raise NotImplementedError(f"broker {self.name!r} does not support contingent orders")
+        self._spawn(
+            self._call(
+                "link",
+                group_id,
+                self.broker.link_orders(kind, list(client_order_ids), group_id),  # type: ignore[attr-defined]
+            )
+        )
+
+    async def _call(self, what: str, ref: str, call: Awaitable[object]) -> None:
+        try:
+            await call
+        except Exception as exc:
+            now = self._now()
+            self._emit(
+                LogEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    level="error",
+                    message=f"broker {what} failed: {type(exc).__name__}: {exc}",
+                    source=self.name,
+                    data={"ref": ref},
+                )
+            )
 
     def _spawn(self, coro) -> None:  # type: ignore[no-untyped-def]
         task = asyncio.get_running_loop().create_task(coro)

@@ -29,7 +29,8 @@ cache catches up when the bus delivers the corresponding events.
      "replay": {"synthetic": {...} | "csv": {...} | "files": [...], "start": ..., "end": ...},
      "venue": {"type": "sim" | "paper" | "broker", "latency_ns": 0, ...},
      "strategies": [{"name": "bar:sma_crossover", "params": {...}, "instruments": [...]}],
-     "risk": {...}, "record": {"dir": "..." | "lake": "..."}, "run": {...},
+     "risk": {...}, "protections": [...], "notify": {...},
+     "record": {"dir": "..." | "lake": "..."}, "run": {...},
      "i_understand_this_sends_real_orders": false}
 
 ``run()`` executes backtests and replays; ``await run_live()`` paper/live sessions with
@@ -42,7 +43,7 @@ from __future__ import annotations
 import asyncio
 import signal
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
@@ -55,7 +56,16 @@ from vietquant.backtest.execution import (
     FixedBpsSlippage,
     NoSlippage,
 )
-from vietquant.core.domain import NS_PER_DAY, Instrument, Side, from_ns, to_ns
+from vietquant.backtest.orders import BarPolicy, OrderSpec
+from vietquant.core.domain import (
+    NS_PER_DAY,
+    Bar,
+    ContingencyKind,
+    Instrument,
+    Side,
+    from_ns,
+    to_ns,
+)
 from vietquant.markets.base import (
     FeeSchedule,
     MarketRules,
@@ -80,7 +90,9 @@ from vietquant.runtime.events import (
     instrument_id,
     split_instrument,
 )
+from vietquant.runtime.notify import NotificationManager, NotifyEvent
 from vietquant.runtime.oms import OmsError, OrderManager
+from vietquant.runtime.protections import ProtectionHook
 from vietquant.runtime.recorder import EventSink, JsonlSink, Recorder
 from vietquant.runtime.replay import bar_events, merge_events, window
 from vietquant.runtime.risk import RiskConfig, RiskEngine
@@ -178,6 +190,8 @@ class Runtime:
         bar_history: int = 1000,
         strict: bool = True,
         on_handler_error: Callable[[Exception, Subscription, Event], None] | None = None,
+        protections: ProtectionHook | None = None,
+        notifier: NotificationManager | None = None,
     ) -> None:
         self.rules_of = RulesRegistry(rules) if isinstance(rules, Mapping) else rules
         self.clock: Clock = clock or SimClock()
@@ -192,6 +206,7 @@ class Runtime:
             accounting=self.accounting,
             oms=self.oms,
             now_ns=lambda: self.clock.now_ns,
+            protection=protections,
         )
         self.venue = venue
         self.strict = strict
@@ -206,6 +221,10 @@ class Runtime:
         self._currency_ok: set[str] = set()
         self._started = False
         self._kill_logged = False
+        self.protections = protections
+        self.notifier = notifier
+        self._locks_seen = 0
+        self._prev_close: dict[str, Decimal] = {}
         self._stopped = False
         self._check_loss = self.risk.config.daily_loss_limit is not None
         # The cache learns order/position/account/fill state before any strategy hears of it.
@@ -281,8 +300,10 @@ class Runtime:
         time_in_force: str = "day",
         client_order_id: str | None = None,
         tags: Mapping[str, str] | None = None,
+        spec: OrderSpec | None = None,
     ) -> str:
-        """Risk-check, record and route one order; returns the client order id."""
+        """Risk-check, record and route one order; returns the client order id.  ``spec`` carries
+        the conditional / contingent fields (trigger, trail, expiry, flags, links)."""
         ts = self.clock.now_ns
         order, created = self.oms.create(
             instrument=instrument,
@@ -295,6 +316,7 @@ class Runtime:
             ts=ts,
             client_order_id=client_order_id,
             tags=tags,
+            spec=spec,
         )
         if not created:
             return order.client_order_id
@@ -306,6 +328,7 @@ class Runtime:
             self._reject(order, f"no market rules for {instrument}: {exc}", source="risk")
             return order.client_order_id
         reason = self.risk.check(request)
+        self._announce_locks()
         if reason is not None:
             self._reject(order, reason, source="risk")
             if self.risk.killed:
@@ -327,6 +350,9 @@ class Runtime:
             {"client_order_id": order.client_order_id, "instrument": order.instrument},
         )
         self.bus.publish(event)
+        self._notify(
+            "reject", symbol=order.instrument, reason=reason, order_id=order.client_order_id
+        )
 
     def cancel_order(self, client_order_id: str, strategy_id: str | None = None) -> None:
         """Ask the venue to cancel an open order (no-op for orders already finished)."""
@@ -335,6 +361,73 @@ class Runtime:
             raise ValueError(f"order {client_order_id} belongs to another strategy")
         if order.is_open:
             self.venue.cancel(client_order_id)
+
+    def modify_order(
+        self,
+        client_order_id: str,
+        strategy_id: str | None = None,
+        *,
+        price: Decimal | None = None,
+        quantity: Decimal | None = None,
+        trigger_price: Decimal | None = None,
+    ) -> bool:
+        """Amend an open order after the risk engine re-checks the new values; returns whether
+        the amendment was sent to the venue.  The venue's report updates the OMS."""
+        order = self.oms.get(client_order_id)
+        if strategy_id is not None and order.strategy_id != strategy_id:
+            raise ValueError(f"order {client_order_id} belongs to another strategy")
+        modify = getattr(self.venue, "modify", None)
+        reason = None
+        if not order.is_open:
+            reason = f"order is {order.state.value}"
+        elif modify is None or not getattr(self.venue, "supports_modify", True):
+            reason = f"venue {self.venue.name!r} does not support amendments"
+        else:
+            spec = order.spec
+            if trigger_price is not None:
+                if spec is None or spec.trigger_price is None:
+                    reason = "the order has no trigger price"
+                else:
+                    spec = replace(spec, trigger_price=trigger_price)
+            if reason is None and price is not None and order.price is None:
+                reason = "the order has no limit price"
+            if reason is None:
+                new = replace(
+                    order,
+                    price=order.price if price is None else price,
+                    quantity=order.quantity if quantity is None else quantity,
+                    spec=spec,
+                )
+                reason = self.risk.check(new.request())
+        if reason is not None:
+            self.log(
+                "warning",
+                f"modify of {client_order_id} refused: {reason}",
+                "risk",
+                {"client_order_id": client_order_id},
+            )
+            return False
+        assert modify is not None
+        modify(client_order_id, price=price, quantity=quantity, trigger_price=trigger_price)
+        return True
+
+    def link_orders(
+        self,
+        strategy_id: str,
+        kind: ContingencyKind,
+        client_order_ids: Sequence[str],
+        group_id: str,
+    ) -> None:
+        """Make open orders of one strategy an OCO / OUO group at the venue."""
+        link = getattr(self.venue, "link", None)
+        if link is None or not getattr(self.venue, "supports_link", True):
+            raise NotImplementedError(
+                f"venue {self.venue.name!r} does not support contingent orders"
+            )
+        for cid in client_order_ids:
+            if self.oms.get(cid).strategy_id != strategy_id:
+                raise ValueError(f"order {cid} belongs to another strategy")
+        link(kind, list(client_order_ids), group_id)
 
     def cancel_all(self) -> int:
         """Ask the venue to cancel every open order; returns how many requests were sent."""
@@ -350,6 +443,7 @@ class Runtime:
         self._kill_logged = True
         self.risk.kill(reason)
         self.log("error", f"KILL SWITCH: {self.risk.kill_reason}", "risk", {})
+        self._notify("kill_switch", reason=self.risk.kill_reason)
         self.cancel_all()
 
     def rearm(self) -> None:
@@ -388,6 +482,7 @@ class Runtime:
         self.bus.publish(out)
         for event in follow:
             self.bus.publish(event)
+        self.on_fill(fill)
         if self._check_loss:
             self._check_risk()
 
@@ -395,6 +490,73 @@ class Runtime:
         reason = self.risk.on_account()
         if reason is not None:
             self.kill_switch(reason)
+
+    # -- ops hooks: protections and notifications ---------------------------------------
+
+    def _notify(self, kind: str, **fields: str) -> None:
+        if self.notifier is not None:
+            self.notifier.notify(NotifyEvent(kind, self.clock.now_ns, fields))
+
+    def _announce_locks(self) -> None:
+        """Log and notify the protection locks created since the last call."""
+        hook = self.protections
+        if hook is None:
+            return
+        locks = hook.manager.locks
+        for lock in locks[self._locks_seen :]:
+            self.log(
+                "warning",
+                f"protection lock [{lock.protection}] {lock.symbol or '*'}: {lock.reason}",
+                "protections",
+                {},
+            )
+            if self.notifier is not None:
+                self.notifier.notify(NotifyEvent.from_lock(lock))
+        self._locks_seen = len(locks)
+
+    def on_fill(self, fill: FillEvent) -> None:
+        """Node hook for every applied execution: feeds the protections' trade tracker (a stop
+        or trailing-stop order closes with the exit reason ``stop_loss``, else the order tag
+        ``exit_reason``) and sends the ``fill`` notification."""
+        order = self.oms.get(fill.client_order_id)
+        reason = order.tags.get("exit_reason") or _EXIT_REASON.get(order.order_type, "")
+        hook = self.protections
+        if hook is not None:
+            hook.on_fill(
+                split_instrument(fill.instrument)[1],
+                fill.side.sign * fill.quantity,
+                fill.price,
+                self.clock.now_ns,
+                fee=fill.fee,
+                tag=reason,
+                multiplier=self.rules(fill.instrument).multiplier,
+            )
+            self._announce_locks()
+        self._notify(
+            "fill",
+            symbol=fill.instrument,
+            side=fill.side.value,
+            quantity=str(fill.quantity),
+            price=str(fill.price),
+            fee=str(fill.fee),
+            order_id=fill.client_order_id,
+            reason=reason,
+        )
+
+    def observe_bar(self, event: BarEvent) -> None:
+        """Node hook for every bar: feeds the bar-driven protections (limit-down guards)."""
+        previous = self._prev_close.get(event.instrument)
+        self._prev_close[event.instrument] = event.close
+        hook = self.protections
+        if hook is None:
+            return
+        symbol = split_instrument(event.instrument)[1]
+        bar = Bar(
+            symbol, event.ts_init, event.open, event.high, event.low, event.close, event.volume
+        )
+        tick = self.rules(event.instrument).ticks.tick(event.close)
+        hook.observe_bar(symbol, event.ts_init, bar, previous, tick)
+        self._announce_locks()
 
     # -- event processing -------------------------------------------------------------
 
@@ -433,6 +595,7 @@ class Runtime:
             elif kind is BarEvent:
                 acct.mark(event.instrument, event.close)  # type: ignore[attr-defined]
                 has_bar = True
+                self.observe_bar(event)  # type: ignore[arg-type]
             elif kind is QuoteTick:
                 instrument = event.instrument  # type: ignore[attr-defined]
                 if cache.trade(instrument) is None and cache.bar(instrument) is None:
@@ -487,6 +650,14 @@ class Runtime:
 
 # -- config -----------------------------------------------------------------------------
 
+_EXIT_REASON = {
+    "STOP": "stop_loss",
+    "STOP_LIMIT": "stop_loss",
+    "TRAILING_STOP": "trailing_stop_loss",
+    "TRAILING_STOP_LIMIT": "trailing_stop_loss",
+}
+
+
 _TOP_KEYS = {
     "description",
     "name",
@@ -500,6 +671,8 @@ _TOP_KEYS = {
     "strategies",
     "risk",
     "record",
+    "protections",
+    "notify",
     "run",
     "i_understand_this_sends_real_orders",
 }
@@ -681,6 +854,16 @@ class TradingNode:
                 "max_participation",
                 "provider",
                 "options",
+                "intrabar",
+                "trail_update",
+                "stop_latency_bars",
+                "emulate_conditional",
+                "trigger_source",
+                "latency",
+                "response_latency_ns",
+                "queue_unit",
+                "consume_liquidity",
+                "stop_latency_ns",
             },
         )
         default_type = "sim" if self.mode == "backtest" else "paper"
@@ -755,6 +938,8 @@ class TradingNode:
             else f"VQ{to_ns(datetime.now(UTC)) // 1_000_000_000:x}",
             strict=self.mode == "backtest",
             on_handler_error=on_error,
+            protections=self._make_protections(named),
+            notifier=self._make_notifier(),
         )
         self._capture()
         for spec in self._parse_strategies(cfg.get("strategies", [])):
@@ -819,6 +1004,36 @@ class TradingNode:
             raise NodeConfigError(str(exc)) from None
         return out
 
+    def _make_protections(self, named: Mapping[str, Rulebook]) -> ProtectionHook | None:
+        """``protections``: a list of ``{"method": ...}`` specs, or ``{"protections": [...],
+        "bar_ns": n}``.  ``"N sessions"`` durations use the first named market's calendar."""
+        spec = self.config.get("protections")
+        if spec is None:
+            return None
+        env: dict[str, Any] = {}
+        if isinstance(spec, Mapping):
+            spec = _obj(spec, "protections", {"protections", "bar_ns"}, {"protections"})
+            if "bar_ns" in spec:
+                env["bar_ns"] = _int(spec["bar_ns"], "protections.bar_ns", 1)
+            spec = spec["protections"]
+        if not isinstance(spec, list) or not spec:
+            raise NodeConfigError("protections must be a nonempty list of protection specs")
+        if named:
+            env["calendar"] = latest_rules(next(iter(named.values()))).calendar
+        try:
+            return ProtectionHook(spec, **env)
+        except (ValueError, TypeError) as exc:
+            raise NodeConfigError(f"protections: {exc}") from None
+
+    def _make_notifier(self) -> NotificationManager | None:
+        spec = self.config.get("notify")
+        if not spec:
+            return None
+        try:
+            return NotificationManager.from_config(spec)
+        except (ValueError, TypeError) as exc:
+            raise NodeConfigError(f"notify: {exc}") from None
+
     def _make_venue(self, cfg: dict, registry: RulesRegistry, derived: bool) -> Venue:
         if self._venue_type == "broker":
             self._broker_cfg = _obj(
@@ -859,6 +1074,24 @@ class TradingNode:
                 if leverage is None
                 else _dec(leverage, "venue.max_leverage", positive=True),
                 allow_short=_bool(cfg.get("allow_short", True), "venue.allow_short"),
+                emulate_conditional=_bool(
+                    cfg.get("emulate_conditional", True), "venue.emulate_conditional"
+                ),
+                policy=BarPolicy(
+                    cfg.get("intrabar", "pessimistic"),
+                    cfg.get("trail_update", "completed"),
+                    _int(cfg.get("stop_latency_bars", 0), "venue.stop_latency_bars"),
+                ),
+                trigger_source=cfg.get("trigger_source", "last"),
+                latency=cfg.get("latency"),
+                response_latency_ns=_int(
+                    cfg.get("response_latency_ns", 0), "venue.response_latency_ns"
+                ),
+                queue_unit=_dec(cfg.get("queue_unit", 1), "venue.queue_unit", positive=True),
+                consume_liquidity=_bool(
+                    cfg.get("consume_liquidity", False), "venue.consume_liquidity"
+                ),
+                stop_latency_ns=_int(cfg.get("stop_latency_ns", 0), "venue.stop_latency_ns"),
             )
         except ValueError as exc:
             raise NodeConfigError(f"venue: {exc}") from None
@@ -1015,6 +1248,9 @@ class TradingNode:
         result.positions = rt.accounting.position_events(rt.clock.now_ns)
         result.killed = rt.risk.killed
         result.kill_reason = rt.risk.kill_reason
+        if rt.notifier is not None:
+            rt.notifier.flush()
+            rt.notifier.close()
         return result
 
     # -- paper / live -----------------------------------------------------------------

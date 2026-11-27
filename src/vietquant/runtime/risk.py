@@ -4,14 +4,19 @@
 runtime turns a reason into an ``OrderEvent(REJECTED, reason=...)`` plus a ``LogEvent``.  Rules
 in order:
 
-1. kill switch armed; 2. daily loss limit reached; 3. order well-formed and its type allowed
+1. kill switch armed; 1b. a protection lock (``protection`` hook) blocks the entry; 2. daily loss
+limit reached; 3. order well-formed and its type allowed
 by the market; 4. market rules (lot, tick, order cap, daily price band from the instrument's
-latest ``StatusEvent`` floor/ceiling or reference); 5. trading session and instrument status
+latest ``StatusEvent`` floor/ceiling or reference); 4b. ``price_collar_bps``: a limit / trigger
+price within that many bps of the last price (else the status reference); 5. trading session and
+instrument status
 (only when ``check_sessions``; backtests on bars leave it off); 6. selling: no unsettled
 quantity under T+n, no shorting where the market forbids it; 7. ``max_order_notional``;
-8. ``max_position`` (quantity) and ``max_position_notional`` projected with open orders;
+8. ``max_position`` (quantity; ``max_position_by_instrument`` overrides it per instrument) and
+``max_position_notional`` projected with open orders;
 9. ``max_gross_exposure``; 10. ``require_buying_power`` (cash accounts); 11.
-``max_orders_per_second``.
+``max_open_orders`` / ``max_open_orders_per_instrument`` (orders already working, not counting
+the one being checked); 12. ``max_orders_per_second``.
 
 Limits that need a price (notional, exposure) use the order price, else the cache's latest
 price; with no price the order is rejected rather than waved through.  The kill switch state
@@ -37,18 +42,26 @@ from zoneinfo import ZoneInfo
 
 from vietquant.adapters.base import OrderRequest
 from vietquant.core.domain import NS_PER_SECOND, Side, from_ns, to_ns
-from vietquant.markets.base import MarketRules, Phase
+from vietquant.markets.base import CONDITIONAL_ORDER_TYPES, MarketRules, Phase
 from vietquant.markets.rulebook import Rulebook, rules_on
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.cache import Cache
-from vietquant.runtime.events import InstrumentStatus
+from vietquant.runtime.events import InstrumentStatus, split_instrument
 from vietquant.runtime.oms import ManagedOrder, OrderManager
 
 _ZERO = Decimal(0)
-_TIF = frozenset({"day", "gtc", "ioc", "fok"})
+_TIF = frozenset({"day", "gtc", "ioc", "fok", "gtd"})
+_LIMIT_TYPES = frozenset({"limit", "STOP_LIMIT", "LIT"})
+_TRIGGER_TYPES = frozenset({"STOP", "STOP_LIMIT", "MIT", "LIT"})
+_TRAIL_TYPES = frozenset({"TRAILING_STOP", "TRAILING_STOP_LIMIT"})
+_MARKETABLE = frozenset({"market", "MTL", "MOK", "MAK"})
 _AUCTION_OPEN = frozenset({Phase.PRE_OPEN, Phase.OPENING_AUCTION})
 _AUCTION_CLOSE = frozenset({Phase.CLOSING_AUCTION})
 _BASE_TYPES = frozenset({"market", "limit"})
+
+
+def _spec(request: OrderRequest) -> Any:
+    return getattr(request, "spec", None)
 
 
 def _decimal(value: Any, name: str) -> Decimal | None:
@@ -78,6 +91,11 @@ class RiskConfig:
     check_sessions: bool = False
     require_buying_power: bool = False
     timezone: str = "UTC"
+    emulate_conditional: bool = True
+    max_open_orders: int | None = None
+    max_open_orders_per_instrument: int | None = None
+    price_collar_bps: Decimal | None = None
+    max_position_by_instrument: Mapping[str, Decimal] | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any] | None) -> RiskConfig:
@@ -92,7 +110,18 @@ class RiskConfig:
                 isinstance(value, bool) or not isinstance(value, int) or value < 1
             ):
                 raise ValueError(f"risk.{key} must be a positive integer")
-        for key in ("auto_kill_on_daily_loss", "check_sessions", "require_buying_power"):
+        for key in ("max_open_orders", "max_open_orders_per_instrument"):
+            value = data.get(key)
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 1
+            ):
+                raise ValueError(f"risk.{key} must be a positive integer")
+        for key in (
+            "auto_kill_on_daily_loss",
+            "check_sessions",
+            "require_buying_power",
+            "emulate_conditional",
+        ):
             if key in data and not isinstance(data[key], bool):
                 raise ValueError(f"risk.{key} must be true or false")
         for key in (
@@ -101,9 +130,17 @@ class RiskConfig:
             "max_position_notional",
             "max_gross_exposure",
             "daily_loss_limit",
+            "price_collar_bps",
         ):
             if key in data:
                 data[key] = _decimal(data[key], key)
+        per = data.get("max_position_by_instrument")
+        if per is not None:
+            if not isinstance(per, Mapping):
+                raise ValueError("risk.max_position_by_instrument must be an object")
+            data["max_position_by_instrument"] = {
+                str(k): _decimal(v, f"max_position_by_instrument.{k}") for k, v in per.items()
+            }
         ZoneInfo(data.get("timezone", "UTC"))
         return cls(**data)
 
@@ -120,6 +157,7 @@ class RiskEngine:
         accounting: Accounting,
         oms: OrderManager,
         now_ns: Callable[[], int],
+        protection: Any = None,
     ) -> None:
         self.config = config
         self._rules_of = rules_of
@@ -127,6 +165,7 @@ class RiskEngine:
         self._accounting = accounting
         self._oms = oms
         self._now = now_ns
+        self.protection = protection  # a ProtectionHook (or anything with ``check_order``)
         self._tz = ZoneInfo(config.timezone)
         self._sent: deque[int] = deque()
         self._day: object = None
@@ -193,6 +232,16 @@ class RiskEngine:
         cfg = self.config
         if self.killed:
             return f"kill switch active: {self.kill_reason}"
+        hook = self.protection
+        if hook is not None and not self._reducing(request):
+            reason = hook.check_order(
+                split_instrument(request.instrument)[1],
+                request.side.sign * request.quantity,
+                self._accounting.quantity(request.instrument),
+                self._now(),
+            )
+            if reason:
+                return f"protection: {reason}"
         if cfg.daily_loss_limit is not None and self.daily_pnl() <= -cfg.daily_loss_limit:
             return f"daily loss limit {cfg.daily_loss_limit} reached"
         try:
@@ -205,6 +254,9 @@ class RiskEngine:
             return reason
         status = self._cache.status(request.instrument)
         reason = self._market_rules(request, rules, status)
+        if reason:
+            return reason
+        reason = self._collar(request, status)
         if reason:
             return reason
         if cfg.check_sessions:
@@ -224,22 +276,32 @@ class RiskEngine:
         tz = source.latest.rules.calendar.tz
         return rules_on(source, from_ns(self._now()).astimezone(tz).date())
 
-    @staticmethod
-    def _well_formed(request: OrderRequest, rules: MarketRules) -> str | None:
+    def _well_formed(self, request: OrderRequest, rules: MarketRules) -> str | None:
         qty = request.quantity
         if not isinstance(qty, Decimal) or not qty.is_finite() or qty <= 0:
             return "quantity must be a positive finite number"
         kind = request.order_type
         if kind not in _BASE_TYPES and kind not in rules.order_types:
-            return f"order type {kind!r} is not supported by {rules.id}"
+            emulated = kind in CONDITIONAL_ORDER_TYPES and self.config.emulate_conditional
+            if not emulated:
+                return f"order type {kind!r} is not supported by {rules.id}"
         if request.time_in_force not in _TIF:
             return f"unknown time in force {request.time_in_force!r}"
-        if kind == "limit":
+        spec = _spec(request)
+        if request.time_in_force == "gtd" and (spec is None or spec.expire_ts_ns is None):
+            return "gtd orders need an expiry"
+        if kind in _LIMIT_TYPES:
             price = request.price
             if price is None or not price.is_finite() or price <= 0:
-                return "limit order needs a positive price"
+                return f"{kind} order needs a positive price"
         elif request.price is not None:
             return f"{kind} order must not carry a price"
+        if kind in _TRIGGER_TYPES:
+            trigger = None if spec is None else spec.trigger_price
+            if trigger is None or not trigger.is_finite() or trigger <= 0:
+                return f"{kind} order needs a positive trigger price"
+        if kind in _TRAIL_TYPES and (spec is None or spec.trail is None):
+            return f"{kind} order needs a trail"
         return None
 
     def _market_rules(self, request: OrderRequest, rules: MarketRules, status: Any) -> str | None:
@@ -253,7 +315,39 @@ class RiskEngine:
                     return f"price {request.price} is above the ceiling {status.ceiling}"
             if status.floor is None and status.ceiling is None:
                 reference = status.reference
-        return rules.check_order(request.side, request.quantity, request.price, reference)
+        reason = rules.check_order(request.side, request.quantity, request.price, reference)
+        trigger = self._trigger(request)
+        if reason is None and trigger is not None:
+            if status is not None and status.floor is not None and trigger < status.floor:
+                return f"trigger price {trigger} is below the floor {status.floor}"
+            if status is not None and status.ceiling is not None and trigger > status.ceiling:
+                return f"trigger price {trigger} is above the ceiling {status.ceiling}"
+            why = rules.check_order(request.side, request.quantity, trigger, reference)
+            if why:
+                return f"trigger {why}"
+        return reason
+
+    def _collar(self, request: OrderRequest, status: Any) -> str | None:
+        """``price_collar_bps``: limit and trigger prices must be near the last price."""
+        bps = self.config.price_collar_bps
+        trigger = self._trigger(request)
+        if bps is None or (request.price is None and trigger is None):
+            return None
+        ref = self._cache.price(request.instrument)
+        if ref is None and status is not None:
+            ref = status.reference
+        if ref is None:
+            return f"no reference price for {request.instrument} to apply the price collar"
+        room = ref * bps / 10_000
+        for label, price in (("price", request.price), ("trigger price", trigger)):
+            if price is not None and abs(price - ref) > room:
+                return f"{label} {price} is more than {bps} bps from the reference {ref}"
+        return None
+
+    @staticmethod
+    def _trigger(request: OrderRequest) -> Decimal | None:
+        spec = _spec(request)
+        return None if spec is None else spec.trigger_price
 
     def _session(self, request: OrderRequest, rules: MarketRules, status: Any) -> str | None:
         if status is not None and status.status in (
@@ -269,13 +363,13 @@ class RiskEngine:
             return f"ATO orders are only accepted in the opening session (now {phase.value})"
         if kind == "ATC" and phase not in _AUCTION_CLOSE:
             return f"ATC orders are only accepted in the closing auction (now {phase.value})"
-        if kind == "market" and phase is not Phase.CONTINUOUS:
+        if kind in _MARKETABLE and phase is not Phase.CONTINUOUS:
             return f"market orders need continuous trading (now {phase.value})"
         return None
 
     def _selling(self, request: OrderRequest, rules: MarketRules) -> str | None:
-        if request.side is not Side.SELL:
-            return None
+        if request.side is not Side.SELL or self._exit_like(request):
+            return None  # exits wait at the venue (T+n) instead of being refused here
         acct = self._accounting
         position = acct.quantity(request.instrument)
         pending = sum(
@@ -319,17 +413,41 @@ class RiskEngine:
         locked = sum((lot[1] for lot in pos.lots if lot[0] > horizon), _ZERO)
         return pos.quantity - locked
 
+    @staticmethod
+    def _reducing(request: OrderRequest) -> bool:
+        """Reduce-only orders and contingent children: they can only shrink a position."""
+        spec = _spec(request)
+        return spec is not None and (
+            spec.reduce_only
+            or (spec.contingency is not None and spec.contingency.parent_id is not None)
+        )
+
+    def _exit_like(self, request: OrderRequest) -> bool:
+        return self._reducing(request) or request.order_type in CONDITIONAL_ORDER_TYPES
+
     def _others(self, request: OrderRequest) -> list[ManagedOrder]:
         """Open orders on the instrument other than the one being checked (it is already in
-        the OMS as SUBMITTED when the check runs)."""
+        the OMS as SUBMITTED when the check runs); reduce-only exits are not counted."""
         return [
             o
             for o in self._oms.open_orders(request.instrument)
             if o.client_order_id != request.client_order_id
+            and not (
+                o.spec is not None
+                and (
+                    o.spec.reduce_only
+                    or (o.spec.contingency is not None and o.spec.contingency.parent_id is not None)
+                )
+            )
         ]
 
     def _price(self, request: OrderRequest) -> Decimal | None:
-        return request.price if request.price is not None else self._cache.price(request.instrument)
+        if request.price is not None:
+            return request.price
+        trigger = self._trigger(request)
+        if trigger is not None:
+            return trigger
+        return self._cache.price(request.instrument)
 
     def _limits(self, request: OrderRequest, rules: MarketRules) -> str | None:
         cfg = self.config
@@ -347,15 +465,21 @@ class RiskEngine:
         notional = None if price is None else request.quantity * price * mult
         if cfg.max_order_notional is not None and notional > cfg.max_order_notional:  # type: ignore[operator]
             return f"order notional {notional} exceeds max_order_notional {cfg.max_order_notional}"
-        if cfg.max_position is not None or cfg.max_position_notional is not None:
+        if self._reducing(request):
+            return self._rate_limit()
+        per = cfg.max_position_by_instrument
+        max_position = cfg.max_position
+        if per is not None and request.instrument in per:
+            max_position = per[request.instrument]
+        if max_position is not None or cfg.max_position_notional is not None:
             held = self._accounting.quantity(request.instrument)
             working = sum(
                 (o.remaining * o.side.sign for o in self._others(request)),
                 _ZERO,
             )
             projected = held + working + sign * request.quantity
-            if cfg.max_position is not None and abs(projected) > cfg.max_position:
-                return f"projected position {projected} exceeds max_position {cfg.max_position}"
+            if max_position is not None and abs(projected) > max_position:
+                return f"projected position {projected} exceeds max_position {max_position}"
             if cfg.max_position_notional is not None:
                 value = abs(projected) * price * mult  # type: ignore[operator]
                 if value > cfg.max_position_notional:
@@ -376,7 +500,26 @@ class RiskEngine:
             cost = notional + rules.fees.fee(request.side, request.quantity, price, mult)  # type: ignore[operator,arg-type]
             if cost > self._accounting.buying_power:
                 return f"order cost {cost} exceeds buying power {self._accounting.buying_power}"
+        reason = self._open_orders(request)
+        if reason:
+            return reason
         return self._rate_limit()
+
+    def _open_orders(self, request: OrderRequest) -> str | None:
+        cfg = self.config
+        if cfg.max_open_orders is None and cfg.max_open_orders_per_instrument is None:
+            return None
+        working = [
+            o for o in self._oms.open_orders() if o.client_order_id != request.client_order_id
+        ]
+        if cfg.max_open_orders is not None and len(working) >= cfg.max_open_orders:
+            return f"{len(working)} open orders reach max_open_orders {cfg.max_open_orders}"
+        cap = cfg.max_open_orders_per_instrument
+        if cap is not None:
+            same = sum(1 for o in working if o.instrument == request.instrument)
+            if same >= cap:
+                return f"{same} open {request.instrument} orders reach the per-instrument cap {cap}"
+        return None
 
     def _rate_limit(self) -> str | None:
         cap = self.config.max_orders_per_second

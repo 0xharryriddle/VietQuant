@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import bt
 import pandas as pd
 
@@ -68,6 +70,39 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
 
     task, close = trap.task, trap.wide("close")
     cash = trap.initial_cash
+    if trap_id in ("stop_gap", "intrabar_conflict", "t2_stop"):
+        return na(
+            "Not run: bt is a weight-allocation framework (algos set target weights, Rebalance "
+            "trades them at the close); it has no stop, bracket or conditional order to place."
+        )
+    if trap_id == "margin_call":
+        weights = pd.DataFrame(float(task["weight"]), index=close.index, columns=close.columns)
+        algos = [bt.algos.RunOnce(), bt.algos.SelectAll(), bt.algos.WeighTarget(weights),
+                 bt.algos.Rebalance()]  # fmt: skip
+        res = bt.run(_backtest("s", close, algos, cash))
+        return done(
+            _perf(res, "s"),
+            [
+                "RunOnce + WeighTarget with a weight of 1.9 is accepted (cash goes negative) and "
+                "held; "
+                "there is no margin model, so the loan is never called."
+            ],
+        )
+    if trap_id == "lookahead_indicator":
+        window, sharpes = int(task["window"]), []
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for centred in (True, False):
+                rising = pd.DataFrame(
+                    {s: c.sma_rising(close[s], window, centred) for s in close.columns},
+                    index=close.index,
+                )
+                res = _weights_run("s", close, rising.astype(float) * float(task["weight"]), cash)
+                sharpes.append(_perf(res, "s")["sharpe"])
+        return c.lookahead_record(
+            FRAMEWORK, trap, sharpes[0], sharpes[1], [str(w.message) for w in caught],
+            [], dist=DIST,
+        )  # fmt: skip
     if trap_id == "same_bar":
         signal = trap.wide("close") > trap.wide("open")
         res = _weights_run("s", close, signal.astype(float) * float(task["weight"]), cash)

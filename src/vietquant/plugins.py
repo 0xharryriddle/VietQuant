@@ -202,6 +202,8 @@ def _target(value: object) -> str:
 
 
 def _builtin_strategies() -> dict[str, Any]:
+    from vietquant.backtest.executors import ExecutorControllerStrategy
+    from vietquant.backtest.pipeline import PipelineStrategy
     from vietquant.backtest.strategy import STRATEGIES
     from vietquant.ml.strategy import MLSignalStrategy
     from vietquant.portfolio.strategy import OptimizedPortfolio
@@ -209,6 +211,8 @@ def _builtin_strategies() -> dict[str, Any]:
     builtins = dict(STRATEGIES)
     builtins["ml_signal"] = MLSignalStrategy
     builtins["optimized_portfolio"] = OptimizedPortfolio
+    builtins["pipeline"] = PipelineStrategy
+    builtins["executor_controller"] = ExecutorControllerStrategy
     return builtins
 
 
@@ -232,7 +236,15 @@ slippage_models: Registry[Callable[..., Any]] = Registry(
     "vietquant.slippage_models",
     callable,
     "a callable",
-    reserved=("none", "fixed_bps", "sqrt_impact"),
+    reserved=(
+        "none",
+        "fixed_bps",
+        "sqrt_impact",
+        "fixed_spread",
+        "volume_share",
+        "almgren_chriss",
+        "transient",
+    ),
 )
 market_makers: Registry[Callable[..., Any]] = Registry(
     "market maker",

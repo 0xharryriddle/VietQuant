@@ -79,6 +79,13 @@ class OrderType(Enum):
     LIMIT = "limit"
     AT_OPEN = "at_open"
     AT_CLOSE = "at_close"
+    STOP = "stop"  # market order once ``trigger_price`` is crossed against the position
+    STOP_LIMIT = "stop_limit"  # limit order at ``limit_price`` once ``trigger_price`` is crossed
+    MIT = "mit"  # market-if-touched: the mirror of STOP (sell on a rise, buy on a fall)
+    LIT = "lit"  # limit-if-touched: the mirror of STOP_LIMIT
+    TRAILING_STOP = "trailing_stop"  # STOP whose level follows the market by ``trail``
+    TRAILING_STOP_LIMIT = "trailing_stop_limit"  # trailing level, limit ``trail.limit_offset`` away
+    MTL = "mtl"  # market-to-limit: takes the best price, the remainder rests at that price
 
 
 class TimeInForce(Enum):
@@ -86,6 +93,7 @@ class TimeInForce(Enum):
     DAY = "day"  # expires at the end of the bar/session that receives it
     IOC = "ioc"  # fill what is possible immediately, cancel the rest
     FOK = "fok"  # fill completely immediately or not at all
+    GTD = "gtd"  # rests until filled, cancelled or ``Order.expire_ts_ns``
 
 
 class OrderStatus(Enum):
@@ -96,6 +104,11 @@ class OrderStatus(Enum):
     CANCELLED = "cancelled"
     EXPIRED = "expired"
     REJECTED = "rejected"
+    # Non-terminal states of conditional orders (recorded in order histories).
+    EMULATED = "emulated"  # held client-side because the venue has no native type
+    HELD = "held"  # contingent child waiting for its parent order to fill
+    TRIGGERED = "triggered"  # the trigger condition was met
+    RELEASED = "released"  # an emulated order sent on as the venue's native type
 
     @property
     def is_terminal(self) -> bool:
@@ -200,9 +213,94 @@ class Bar:
             raise ValueError(f"inconsistent OHLC for {self.symbol} at {self.ts_ns}")
 
 
+class TrailKind(Enum):
+    """Unit of a trailing offset."""
+
+    PRICE = "price"  # absolute price distance
+    BPS = "bps"  # basis points of the running extreme
+    TICKS = "ticks"  # multiples of the instrument's tick size
+
+
+@dataclass(frozen=True, slots=True)
+class Trail:
+    """Trailing-stop distance.
+
+    ``offset`` is in ``kind`` units and is measured from the running extreme (highest completed
+    high for a sell stop, lowest completed low for a buy stop).  ``activation`` is a price the
+    market must reach before the stop starts to trail; ``limit_offset`` (price units, trailing
+    stop-limit orders only) puts the limit that far beyond the trigger level."""
+
+    kind: TrailKind
+    offset: Decimal
+    activation: Decimal | None = None
+    limit_offset: Decimal = Decimal(0)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, TrailKind):
+            try:
+                object.__setattr__(self, "kind", TrailKind(str(self.kind).lower()))
+            except ValueError:
+                raise ValueError("trail kind must be 'price', 'bps' or 'ticks'") from None
+        _positive(self.offset, "trail offset")
+        if self.activation is not None:
+            _positive(self.activation, "trail activation")
+        if (
+            not isinstance(self.limit_offset, Decimal)
+            or not self.limit_offset.is_finite()
+            or self.limit_offset < 0
+        ):
+            raise ValueError("trail limit_offset must be a nonnegative finite Decimal")
+
+
+class ContingencyKind(Enum):
+    OCO = "oco"  # one cancels the other: any fill (even partial) cancels the siblings
+    OUO = "ouo"  # one updates the other: a fill reduces the siblings by the filled quantity
+    OTO = "oto"  # one triggers the other: the child waits for the parent's fill
+
+
+@dataclass(frozen=True, slots=True)
+class Contingency:
+    """Link of an order to a group and/or a parent.
+
+    ``kind`` OCO / OUO makes the order a member of ``group_id`` (siblings act on each other);
+    ``parent_id`` makes it a child that is held until the parent order fills (OTO; ``release``
+    ``"on_fill"`` releases it when the parent is fully filled, ``"on_partial"`` sizes it to the
+    parent's filled quantity after every fill).  ``kind`` OTO is a pure parent link; a bracket
+    exit is ``OUO`` with a ``parent_id``."""
+
+    kind: ContingencyKind
+    group_id: str
+    parent_id: int | str | None = None
+    release: str = "on_fill"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, ContingencyKind):
+            try:
+                object.__setattr__(self, "kind", ContingencyKind(str(self.kind).lower()))
+            except ValueError:
+                raise ValueError("contingency kind must be 'oco', 'ouo' or 'oto'") from None
+        if not isinstance(self.group_id, str) or not self.group_id:
+            raise ValueError("contingency group_id must be a nonempty string")
+        if self.kind is ContingencyKind.OTO and self.parent_id is None:
+            raise ValueError("an OTO contingency needs a parent_id")
+        if self.release not in ("on_fill", "on_partial"):
+            raise ValueError("contingency release must be 'on_fill' or 'on_partial'")
+
+
+_LIMIT_TYPES = frozenset({OrderType.LIMIT})
+_TRIGGER_TYPES = frozenset({OrderType.STOP, OrderType.STOP_LIMIT, OrderType.MIT, OrderType.LIT})
+_TRAIL_TYPES = frozenset({OrderType.TRAILING_STOP, OrderType.TRAILING_STOP_LIMIT})
+_LIMIT_NEEDED = frozenset({OrderType.LIMIT, OrderType.STOP_LIMIT, OrderType.LIT})
+
+
 @dataclass(frozen=True, slots=True)
 class Order:
-    """Immutable order intent.  Engines own the mutable lifecycle state."""
+    """Immutable order intent.  Engines own the mutable lifecycle state.
+
+    ``trigger_price`` is required by STOP / STOP_LIMIT / MIT / LIT and ``trail`` by the trailing
+    types; ``limit_price`` by LIMIT / STOP_LIMIT / LIT.  ``expire_ts_ns`` is the expiry of a GTD
+    order.  ``post_only`` (limit orders) is refused instead of taking liquidity; ``reduce_only``
+    orders never grow or flip a position."""
 
     id: int
     symbol: str
@@ -213,16 +311,43 @@ class Order:
     tif: TimeInForce = TimeInForce.GTC
     ts_ns: int = 0
     tag: str = ""
+    trigger_price: Decimal | None = None
+    trail: Trail | None = None
+    post_only: bool = False
+    reduce_only: bool = False
+    expire_ts_ns: int | None = None
+    contingency: Contingency | None = None
 
     def __post_init__(self) -> None:
         _symbol(self.symbol)
         _positive(self.quantity, "quantity")
-        if self.type is OrderType.LIMIT:
+        kind = self.type
+        if kind in _LIMIT_NEEDED:
             if self.limit_price is None:
-                raise ValueError("limit orders require limit_price")
+                raise ValueError(f"{kind.value} orders require limit_price")
             _positive(self.limit_price, "limit_price")
         elif self.limit_price is not None:
-            raise ValueError(f"{self.type.value} orders must not carry limit_price")
+            raise ValueError(f"{kind.value} orders must not carry limit_price")
+        if kind in _TRIGGER_TYPES:
+            if self.trigger_price is None:
+                raise ValueError(f"{kind.value} orders require trigger_price")
+            _positive(self.trigger_price, "trigger_price")
+        elif self.trigger_price is not None:
+            raise ValueError(f"{kind.value} orders must not carry trigger_price")
+        if kind in _TRAIL_TYPES:
+            if not isinstance(self.trail, Trail):
+                raise ValueError(f"{kind.value} orders require trail")
+            if kind is OrderType.TRAILING_STOP and self.trail.limit_offset:
+                raise ValueError("trailing_stop orders must not carry a trail limit_offset")
+        elif self.trail is not None:
+            raise ValueError(f"{kind.value} orders must not carry trail")
+        if self.expire_ts_ns is not None:
+            if self.tif is not TimeInForce.GTD:
+                raise ValueError("expire_ts_ns requires time in force gtd")
+            if not isinstance(self.expire_ts_ns, int) or self.expire_ts_ns <= 0:
+                raise ValueError("expire_ts_ns must be a positive integer")
+        if self.post_only and kind not in _LIMIT_TYPES:
+            raise ValueError("post_only applies to limit orders only")
 
     @property
     def signed_quantity(self) -> Decimal:

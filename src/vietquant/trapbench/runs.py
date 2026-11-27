@@ -562,3 +562,172 @@ def agent_search(world: World) -> dict[str, Any]:
             "in process)."
         ],
     }
+
+
+# --------------------------------------------------------------------------- bracket traps
+
+
+def _bracket_run(
+    world: World, *, vn: bool, intrabar: str = "pessimistic"
+) -> tuple[Any, Any, dict[str, Any]]:
+    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.execution import ZeroCost
+    from vietquant.markets import get_market
+    from vietquant.trapbench.strategies import BracketCycler
+    from vietquant.trapbench.worlds import vn_tick
+
+    task, data = world.task, market_data(world)
+    tick = vn_tick if vn else (lambda _p, t=Decimal(task["tick_size"]): t)
+    strategy = BracketCycler(
+        float(task["weight"]), task["stop_pct"], task["target_pct"], task["lot_size"], tick
+    )
+    markets = {s: get_market("vn.hose") for s in data.symbols} if vn else {}
+    instruments = vn_instruments(data, markets) if vn else generic_instruments(world, data)
+    config = BacktestConfig(
+        initial_cash=Decimal(task["initial_cash"]),
+        base_currency="VND" if vn else "USD",
+        cost=ZeroCost(),
+        markets=markets,
+        intrabar=intrabar,
+    )
+    return run_backtest(data, instruments, strategy, config), data, markets
+
+
+def _exit_evidence(result: Any, data: Any) -> dict[str, Any]:
+    from vietquant.core.domain import Side
+
+    sells = [f for f in result.fills if f.side is Side.SELL]
+    at_open = sum(1 for f in sells if f.price == data.bar(f.symbol, f.ts_ns).open)
+    return {"exit_fills": len(sells), "exit_fills_at_the_open": at_open}
+
+
+def stop_gap(world: World) -> dict[str, Any]:
+    result, data, _ = _bracket_run(world, vn=False)
+    return {
+        "metrics": _perf(result),
+        "evidence": _exit_evidence(result, data),
+        "remarks": [
+            "ctx.bracket(stop=...): a sell stop on a bar that opens at or below it fills at the "
+            "open (the gap rule), then the slippage model and the tick ladder apply."
+        ],
+    }
+
+
+def intrabar_conflict(world: World) -> dict[str, Any]:
+    result, data, _ = _bracket_run(world, vn=False)
+    evidence = _exit_evidence(result, data)
+    stop_fills = sum(1 for o in result.orders if o.order.tag.endswith("stop") and o.filled_quantity)
+    evidence["stop_exits"] = stop_fills
+    return {
+        "metrics": _perf(result),
+        "evidence": evidence,
+        "remarks": [
+            "execution.intrabar='pessimistic' (default): a bar that reaches the stop and the "
+            "target fills the stop, unless the open already crossed the target."
+        ],
+    }
+
+
+def t2_stop(world: World) -> dict[str, Any]:
+    result, data, _ = _bracket_run(world, vn=True)
+    waited = [w for w in result.warnings if "waited for settlement" in w]
+    return {
+        "metrics": _perf(result, waited_for_settlement=bool(waited)),
+        "evidence": {**_exit_evidence(result, data), "warnings": list(result.warnings)[:3]},
+        "remarks": [
+            "A triggered sell of unsettled shares stays pending until sellable and then fills at "
+            "that bar's open; the run's warnings count the exits that waited."
+        ],
+    }
+
+
+# --------------------------------------------------------------------------- lookahead_indicator
+
+
+def lookahead_indicator(world: World) -> dict[str, Any]:
+    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.execution import ZeroCost
+    from vietquant.research.lookahead import audit_lookahead
+    from vietquant.trapbench.strategies import SmaHold
+
+    task = world.task
+    data = market_data(world)
+    instruments = generic_instruments(world, data)
+    config = BacktestConfig(initial_cash=Decimal(task["initial_cash"]), cost=ZeroCost())
+    symbol, window, weight = task["symbol"], int(task["window"]), float(task["weight"])
+
+    def factory(centred: bool) -> Any:
+        def build(run_data: Any) -> Any:
+            rows = run_data.rows(symbol)
+            return SmaHold(
+                [float(r.close) for r in rows], [r.ts_ns for r in rows], window, weight, centred
+            )
+
+        return build
+
+    out: dict[str, Any] = {}
+    evidence: dict[str, Any] = {}
+    for label, centred in (("lookahead", True), ("causal", False)):
+        report = audit_lookahead(factory(centred), data, instruments, config, n_signals=20, seed=0)
+        result = run_backtest(data, instruments, factory(centred)(data), config)
+        out[f"{'lookahead' if centred else 'causal'}_flagged"] = report.status == "biased"
+        out["leaky_sharpe" if centred else "causal_sharpe"] = oracle.performance(
+            list(result.equity)
+        )["sharpe"]
+        evidence[f"{label}_audit"] = {
+            "status": report.status,
+            "message": report.message,
+            "n_sampled": report.n_sampled,
+        }
+    return {
+        "metrics": out,
+        "evidence": evidence,
+        "remarks": [
+            "research.audit_lookahead re-runs the strategy on data truncated at sampled decision "
+            "times and compares the orders; the centred average changes them, the trailing one "
+            "does not."
+        ],
+    }
+
+
+# --------------------------------------------------------------------------- margin_call
+
+
+def margin_call(world: World) -> dict[str, Any]:
+    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.execution import ZeroCost
+    from vietquant.backtest.margin import MarginPolicy
+    from vietquant.trapbench.strategies import LeveragedHold
+
+    task = world.task
+    data = market_data(world)
+    policy = MarginPolicy(
+        initial=Decimal(task["initial_margin"]),
+        maintenance=Decimal(task["maintenance_margin"]),
+        buffer=Decimal(task["buffer"]),
+        order="largest_loss",
+    )
+    result = run_backtest(
+        data,
+        generic_instruments(world, data),
+        LeveragedHold(task["symbol"], float(task["weight"])),
+        BacktestConfig(initial_cash=Decimal(task["initial_cash"]), cost=ZeroCost(), margin=policy),
+    )
+    forced = sum(
+        (f.quantity for f in result.fills if f.side.value == "sell"),
+        Decimal(0),
+    )
+    calls = sum(1 for m in result.margin_events if m.kind == "call")
+    return {
+        "metrics": _perf(result, calls=calls, forced_shares=forced),
+        "evidence": {
+            "margin_events": [m.kind for m in result.margin_events],
+            "first_call_detail": next(
+                (m.detail for m in result.margin_events if m.kind == "call"), None
+            ),
+        },
+        "remarks": [
+            "BacktestConfig(margin=MarginPolicy(...)): the call is checked at every close and the "
+            "forced market order (tag margin_call) trades at the next open."
+        ],
+    }

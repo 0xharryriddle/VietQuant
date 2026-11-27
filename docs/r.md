@@ -33,6 +33,16 @@ To use an existing Python ≥ 3.11 that already has `vietquant`, set `Sys.setenv
 | Research methods | `vq_jump_regimes(df, symbol, n_states, jump_penalty, continuous, train_end, online)` (`print`, `plot`, `autoplot`), `vq_conformal_var(returns, level, gamma, window)`, `vq_conformal_intervals(predictions, actuals, alpha, gamma)`, `vq_forecast_compare(actual, a, b, horizon, loss)`, `vq_double_selection(test_assets, candidates, controls, ...)`, `vq_learn_portfolio(panel, signals, label, train_end, ...)`, `vq_rough_bergomi(n_steps, n_paths, hurst, ...)`, `vq_roughness(log_vol, max_lag)` ([guide](research-methods.md)) |
 | Event runtime | `vq_node_run(config, base_dir)` → `$summary`, `$fills`, `$equity` (always a backtest; [guide](deployment.md)) |
 | Experiment registry | `vq_experiments(path, kind, status, name, tag, metrics, limit)`, `vq_experiment(id, path)` ([guide](experiments.md)) |
+| Parameter search | `vq_search_optimize(config, space, sampler, n_trials, objective, seed, ..., study)` → `$best_params`, `$best_score`, `$trials`; `vq_walk_forward_optimize(config, space, train, test, step, kind, purge, embargo, ...)` → `$folds`, `$oos`, `$oos_equity`, `$oos_metrics`, `$selection_percentile`, `$stability` ([guide](optimization.md)) |
+| Event sampling, labels, bars | `vq_cusum_events(values, threshold, log)`, `vq_triple_barrier(df, symbol, events, target, pt, sl, vertical_bars, ...)`, `vq_information_bars(trades, kind, threshold, symbol, ...)`, `vq_frac_diff(x, d, thres, method)` ([guide](labels-and-bars.md)) |
+| Model validation | `vq_cpcv(panel, features, label, n_groups, n_test_groups, horizon, embargo, ...)`, `vq_feature_importance(panel, features, label, ...)` ([guide](model-validation.md)) |
+| Expressions and factor mining | `vq_expr(expr, data, ...)`, `vq_alpha360(data, window, ...)`, `vq_factor_mine(data, rounds, proposer, ...)` ([guide](expressions.md)) |
+| Indicators and patterns | `vq_ta(name, df, symbol, ...)`, `vq_patterns(df, symbol, names)` ([guide](features.md)) |
+| Allocation | `vq_mean_risk(returns, measure, objective, mu, constraints, ...)`, `vq_herc(returns, ...)`, `vq_nco(returns, ...)`, `vq_discrete_allocation(weights, prices, cash, lots, method, fees)` ([guide](portfolio-estimators.md)) |
+| Event study and Monte Carlo | `vq_event_study(events, prices, benchmark, window, model, ...)`, `vq_montecarlo(returns, sims, bust, goal, method, seed, ...)` ([guide](analytics.md)) |
+| HFT backtest | `vq_hft_run(config)` → `$stats`, `$equity`, `$fills` ([guide](hft.md)) |
+| Strategy audit | `vq_audit_lookahead(config, base_dir, data, n_signals, ...)` → `$status`, `$biased_fields` ([guide](strategy-audit.md)) |
+| VN futures | `vq_continuous_futures(contracts, roll, days_before, adjust)` → `$series`, `$rolls`; `vq_vn30f_settlement(data, kind, ...)` ([guide](derivatives.md)) |
 | Catalogs | `vq_strategies()`, `vq_plugins()` |
 
 Bars data frames use the columns `symbol`, `ts` (POSIXct UTC), `open`, `high`, `low`, `close` and `volume`.
@@ -223,6 +233,36 @@ run$config$strategy$params$fast
 ```
 
 Filters are `kind`, `status`, `name` (substring), `tag`, `metrics` (expressions such as `"sharpe>1"`) and `limit`. An explicit `path` that does not exist is an error, and the registry is never created by a read.
+
+## Search, labels, factors and analytics
+
+`vq_optimize()` is the portfolio optimiser, so the parameter search of [optimization](optimization.md) is `vq_search_optimize()`. Configs may carry the `execution` and `exits` blocks of [orders](orders.md); `vq_backtest()` passes them through, and the search can tune them with dotted names such as `"exits.stop_loss_pct"`.
+
+```r
+cfg <- list(
+  data = list(synthetic = list(symbols = c("AAA", "BBB"), periods = 300, seed = 5)),
+  strategy = list(name = "sma_crossover", params = list(fast = 5, slow = 20)),
+  exits = list(stop_loss_pct = "0.05")
+)
+space <- list(params = list(fast = list(type = "int", low = 3, high = 15),
+                            slow = list(type = "int", low = 16, high = 60)),
+              pairs = list(list("fast", "<", "slow")))
+res <- vq_search_optimize(cfg, space, sampler = "tpe", n_trials = 20, seed = 1)
+res$best_params
+wf <- vq_walk_forward_optimize(cfg, space, train = 160, test = 60, n_trials = 8, seed = 1)
+wf$oos_metrics$sharpe
+
+bars <- vq_synthetic_bars("AAA", 400, 1)
+events <- vq_cusum_events(bars$close, 0.03, log = TRUE)         # 1-based bar positions
+labels <- vq_triple_barrier(bars, "AAA", events = events, vertical_bars = 10)
+table(labels$label)
+
+f <- vq_expr(c(mom = "Mean($close, 5) / Mean($close, 20) - 1"),
+             vq_synthetic_bars(LETTERS[1:6], 200, 7))
+attr(f, "expressions")$lookback
+```
+
+Search, walk-forward and mining wrappers take seeds, so a run is repeatable. Pass `study` (and `study_path`) to record every trial so the deflated Sharpe ratio counts them. `vq_search_optimize()`, `vq_walk_forward_optimize()` and `vq_audit_lookahead()` accept `data =` (a bars data frame), like `vq_backtest()`. The model wrappers `vq_cpcv()` and `vq_feature_importance()` need the `[ml]` extra (numpy, scikit-learn) in the Python environment and say so when it is missing. `vq_hft_run()` needs a Python `vietquant` whose `vietquant.hft` imports. Indicator and pattern outputs, expression values and fractional differences use `NA` for warm-up bars.
 
 ## Errors
 

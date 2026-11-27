@@ -3,7 +3,7 @@
 #' Runs one event-driven backtest described by a config, exactly as
 #' `vietquant lab backtest` does. The config is a named list with the same keys
 #' as the JSON config files (`data`, `strategy`, `account`, `costs`,
-#' `slippage`, `execution`, `benchmark`, `analysis`, `sweep`, `title`); see
+#' `slippage`, `execution`, `exits`, `benchmark`, `analysis`, `sweep`, `title`); see
 #' [vq_to_json()] for how R values map to JSON. Orders fill no earlier than
 #' the bar after the signal.
 #'
@@ -43,15 +43,9 @@ vq_backtest <- function(config, base_dir = NULL, data = NULL) {
     stop("`config` must be a named list", call. = FALSE)
   }
   if (!is.null(data)) {
-    check_bars(data)
-    forms <- c("synthetic", "csv", "parquet", "sql", "source")
-    if (any(names(config$data) %in% forms)) {
-      stop("pass either `data` or a data source in `config$data`, not both", call. = FALSE)
-    }
-    path <- tempfile("vq_bars_", fileext = ".csv")
-    on.exit(unlink(path), add = TRUE)
-    vq_write_bars(data, path)
-    config$data <- c(list(csv = path), config$data)
+    prepared <- attach_bars(config, data)
+    config <- prepared$config
+    on.exit(unlink(prepared$path), add = TRUE)
   }
   json <- vq_to_json(config)
   res <- vq_try(bridge$run_backtest(json, if (is.null(base_dir)) NULL else normalizePath(base_dir)))
@@ -65,6 +59,20 @@ vq_backtest <- function(config, base_dir = NULL, data = NULL) {
     list(payload = reticulate::py_to_r(run$payload))
   )
   structure(out, class = "vq_backtest", py = run)
+}
+
+# Point `config$data` at a temporary CSV holding the bars `data`. Returns the new config and
+# the file's path; the caller deletes the file when done.
+attach_bars <- function(config, data) {
+  check_bars(data)
+  forms <- c("synthetic", "csv", "parquet", "sql", "source")
+  if (any(names(config$data) %in% forms)) {
+    stop("pass either `data` or a data source in `config$data`, not both", call. = FALSE)
+  }
+  path <- tempfile("vq_bars_", fileext = ".csv")
+  vq_write_bars(data, path)
+  config$data <- c(list(csv = path), config$data)
+  list(config = config, path = path)
 }
 
 py_item <- function(x, key) reticulate::py_get_item(x, key)

@@ -1,4 +1,4 @@
-"""The ten traps: world, oracle truth, VietQuant runner, naive (inflated) baseline, export."""
+"""The traps: world, oracle truth, VietQuant runner, naive (inflated) baseline, export."""
 
 from __future__ import annotations
 
@@ -193,6 +193,17 @@ def _surv_variants(world: World) -> dict[str, Metrics]:
     }
 
 
+def _lookahead_naive(world: World) -> Metrics:
+    """A plain backtest reports the leaky Sharpe and raises no flag."""
+    o = oracle.lookahead_indicator(world)
+    return {
+        "lookahead_flagged": False,
+        "causal_flagged": False,
+        "leaky_sharpe": o["leaky_sharpe"],
+        "causal_sharpe": o["causal_sharpe"],
+    }
+
+
 TRAPS: dict[str, Trap] = {}
 
 
@@ -352,6 +363,87 @@ _register(
         _agent_naive,
         runs.agent_search,
         exact=("verdict", "n_trials", "agent_trials"),
+    )
+)
+
+_register(
+    Trap(
+        "stop_gap",
+        "Stop-loss gapped through: fill at the open, not at the stop",
+        "Buy 20% of equity with a stop 2% below the decision close; when the market gaps "
+        "through the stop, a real stop order is filled at the open, below the stop price.",
+        "final_multiple",
+        0.03,
+        21,
+        worlds.stop_gap_world,
+        lambda w: _m(oracle.stop_gap(w, gap_fill=True)),
+        lambda w: _m(oracle.stop_gap(w, gap_fill=False)),
+        runs.stop_gap,
+    )
+)
+_register(
+    Trap(
+        "intrabar_conflict",
+        "Stop and target in one bar: which fills first?",
+        "A bracket with a stop and a target 2% each way; one daily bar often trades through "
+        "both. The conservative reading fills the stop (unless the open crossed the target); "
+        "the optimistic one fills the target.",
+        "final_multiple",
+        0.05,
+        23,
+        worlds.intrabar_conflict_world,
+        lambda w: _m(oracle.intrabar_conflict(w, pessimistic=True)),
+        lambda w: _m(oracle.intrabar_conflict(w, pessimistic=False)),
+        runs.intrabar_conflict,
+    )
+)
+_register(
+    Trap(
+        "t2_stop",
+        "T+2 settlement: a protective stop on unsettled shares cannot fire",
+        "HOSE stocks bought with a 3% protective stop; the stop breaks on the day after the "
+        "buy, when the shares are not sellable yet, and the next session opens lower.",
+        "final_multiple",
+        0.03,
+        25,
+        worlds.t2_stop_world,
+        lambda w: _m(oracle.t2_stop(w, enforce=True)),
+        lambda w: _m(oracle.t2_stop(w, enforce=False)),
+        runs.t2_stop,
+    )
+)
+_register(
+    Trap(
+        "lookahead_indicator",
+        "A centred indicator that sees the future",
+        "Hold while the 3-bar SMA is rising, with the average computed centred over the whole "
+        "sample (pandas rolling(center=True)): it contains the next close. The audit must flag "
+        "the leaky strategy and pass the trailing-average one.",
+        "lookahead_flagged",
+        None,
+        27,
+        worlds.lookahead_world,
+        oracle.lookahead_indicator,
+        _lookahead_naive,
+        runs.lookahead_indicator,
+        exact=("lookahead_flagged", "causal_flagged"),
+    )
+)
+
+_register(
+    Trap(
+        "margin_call",
+        "Margin call: a leveraged book is liquidated into the crash",
+        "Hold a 1.9x long financed by a margin loan (initial 50%, maintenance 30%) through a "
+        "crash and a recovery; at the maintenance level the broker sells at the next open, so "
+        "the recovery is only partly owned.",
+        "final_multiple",
+        0.05,
+        29,
+        worlds.margin_world,
+        lambda w: _m(oracle.margin_call(w, enforce=True)),
+        lambda w: _m(oracle.margin_call(w, enforce=False)),
+        runs.margin_call,
     )
 )
 

@@ -99,3 +99,49 @@ that ratio to float32 (a 6e-8 grid), which is amplified by `1 / std`.  The test 
 * Cost is O(T x w) per feature with plain Python lists; 158 features over a long, wide universe
   is slow compared with Qlib's vectorised/Cython engine.  Compute once and cache the `Table`.
 * Quantities are `float`, not `Decimal`: the panel is for modelling, not accounting.
+
+## Alpha360
+
+`vietquant.features.alpha360` is [Qlib's Alpha360](https://github.com/microsoft/qlib/blob/main/qlib/contrib/data/loader.py)
+(`Alpha360DL.get_feature_config`, read 2026-11) on the [expression engine](expressions.md): for
+each of `CLOSE OPEN HIGH LOW VWAP` and `i = 59 .. 1`, `Ref($field, i)/$close`, and `$field/$close`
+for `i = 0`; for volume `Ref($volume, i)/($volume+1e-12)` and `$volume/($volume+1e-12)`.  So every
+price is normalised by the **latest close** and volume by the **latest volume**: `CLOSE0` is 1 and
+`VOLUME0` is 1 for any nonzero volume.  Columns run `CLOSE59 .. CLOSE0, OPEN59 .. OPEN0, HIGH,
+LOW, VWAP, VOLUME59 .. VOLUME0` (360).
+
+```python
+from datetime import UTC, datetime
+
+from vietquant.data.bars import MarketData, synthetic_universe
+from vietquant.features.alpha360 import alpha360, alpha360_expressions, default_processors
+
+_, bars = synthetic_universe(["AAA", "BBB"], start=datetime(2024, 1, 2, tzinfo=UTC), periods=120, seed=3)
+data = MarketData.from_bars(bars)
+table = alpha360(data, label=True)            # symbol, ts, 360 features, LABEL0
+print(alpha360_expressions()["CLOSE59"])      # Ref($close, 59)/$close
+infer, learn = default_processors()           # Qlib handler defaults (fit `infer` on train only)
+```
+
+`alpha360(data, *, symbols=None, window=60, vwap="typical", label=False, engine="auto")`;
+`window` is a parameter (60 is Qlib's).  Warm-up cells before `window - 1` bars of history are
+`None` (Qlib: NaN).  `$vwap` is the `(high + low + close) / 3` stand-in unless you pass
+`vwap={symbol: {ts_ns: value}}`.  The default Qlib handler applies `ProcessInf, ZScoreNorm,
+Fillna` for inference and `DropnaLabel` plus a cross-sectional z-score of `LABEL0` for learning;
+`default_processors()` builds those as `Pipeline`s.
+
+Measured parity with Qlib 0.9.7 (float32): the same seeded
+fixtures as Alpha158 (`tests/fixtures/alpha158/{ohlcv,vwap}.csv`) went through Qlib's real `.bin`
+provider and `D.features` with `Alpha360DL.get_feature_config()` plus `LABEL0`; the golden is
+`tests/fixtures/alpha360/golden.json` (every row of the first 4 days, every 7th later row and rows
+58-61 and the last, all 360 columns and the label, 3 symbols).  Regenerate with
+`python tools/gen_alpha360_golden.py` in an environment with `pyqlib`
+(`uv venv -p 3.11 /tmp/vqq && uv pip install -p /tmp/vqq/bin/python pyqlib==0.9.7`).
+`tests/test_expr_alpha158.py::test_alpha360_matches_qlib_golden` asserts
+`|ours - qlib| <= 1e-6 + 1e-4 * |qlib|` for both engines on the 18,954 non-warm-up cells per
+engine, with NaN positions identical.  Measured maxima: price families `CLOSE OPEN HIGH LOW VWAP`
+2.1e-7 absolute / 1.1e-7 relative, `VOLUME` 1.0e-7 relative (absolute is huge on the zero-volume
+bar, where `x / (0 + 1e-12)` is 4e10), `LABEL0` 5.9e-8 absolute.  No formula discrepancy was found;
+the gap is Qlib's float32 rounding.  With `qlib` importable, two further tests assert that all
+360 / 158 field strings of `Alpha360DL` / `Alpha158DL` parse to the same expression hashes as
+ours (run once against 0.9.7: 2 passed).

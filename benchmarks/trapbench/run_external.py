@@ -27,6 +27,7 @@ sys.path.insert(0, str(HERE.parent))
 TRAPS = (
     "same_bar", "search", "survivorship", "announcement_lag", "limit_lock",
     "settlement", "rule_change", "parity", "lockbox", "agent_search",
+    "stop_gap", "intrabar_conflict", "t2_stop", "lookahead_indicator", "margin_call",
 )  # fmt: skip
 DEFAULT = ("vectorbt", "backtrader", "backtesting", "bt", "nautilus", "qlib", "quantconnect")
 
@@ -121,7 +122,7 @@ def main() -> int:
         prior = [r for r in json.loads(path.read_text())["records"]
                  if r["framework"] not in {x["framework"] for x in records}]  # fmt: skip
     truth = {}
-    for t in TRAPS:
+    for t in args.only or TRAPS:
         d = json.loads((args.traps / t / "truth.json").read_text())
         truth[t] = f"{d['primary']} = {d['truth'][d['primary']]}"
         if isinstance(d["truth"][d["primary"]], float):
@@ -129,7 +130,7 @@ def main() -> int:
     doc = {
         "date": today,
         "python": sys.version.split()[0],
-        "traps": list(TRAPS),
+        "traps": list(args.only or TRAPS),
         "truth": truth,
         "records": prior + records,
     }

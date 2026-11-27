@@ -1,0 +1,1433 @@
+"""Parameter optimisation and walk-forward optimisation with every trial counted.
+
+:func:`optimize` searches a :class:`~vietquant.research.search.Space` with any sampler of
+:mod:`vietquant.research.search`, evaluating each point by running a lab backtest config
+(``vietquant.lab`` public functions on the bar engine), a fast-engine signal
+(:class:`FastEvaluator`) or any callable.  Evaluations may run in threads or processes; the
+sampler only ever sees results in submission order and proposes in batches that do not depend on
+the worker count, so a parallel run returns exactly the trials of the serial run.  Finished
+evaluations are memoised in a content-addressed :class:`ResultCache` (config hash + data
+fingerprint).  Given a :class:`~vietquant.research.study.Study`, every trial (cache hits
+included) is recorded, so the deflated Sharpe and PBO use the true number of configurations
+tried.
+
+:func:`walk_forward_optimize` optimises on each train window of a
+:class:`~vietquant.research.splitter.Splitter`, runs the chosen parameters over the train+test
+window (warm start, only the test bars count), stitches the out-of-sample returns and reports
+how the chosen parameters rank among all candidates on the test window and how stable they are.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import inspect
+import json
+import math
+import pickle
+import threading
+import time
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Executor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from vietquant.experiments import canonical_json, config_hash
+from vietquant.research.search import (
+    Categorical,
+    Objective,
+    Sampler,
+    SearchTrial,
+    Space,
+    Suggestion,
+    make_objective,
+    make_sampler,
+)
+from vietquant.research.splitter import Fold, Splitter
+from vietquant.tables import Table
+
+__all__ = [
+    "CallableEvaluator",
+    "Evaluation",
+    "Evaluator",
+    "FastEvaluator",
+    "FoldResult",
+    "LabEvaluator",
+    "OptimizeError",
+    "OptimizeResult",
+    "ResultCache",
+    "WalkForwardResult",
+    "apply_params",
+    "metrics_from_returns",
+    "optimize",
+    "walk_forward_optimize",
+]
+
+ENGINES = ("auto", "serial", "thread", "process")
+_CHUNK = 32  # evaluations per round of a non-adaptive sampler (independent of workers)
+
+
+class OptimizeError(ValueError):
+    """The search could not run or produced nothing usable."""
+
+
+# ----------------------------------------------------------------------- evaluations
+
+
+@dataclass(frozen=True, slots=True)
+class Evaluation:
+    """Outcome of evaluating one parameter set.
+
+    ``metrics`` are finite floats (or ``None``); ``returns`` are the per-period simple returns
+    behind them at ``timestamps`` (ts_ns); ``error`` is set (and metrics empty) when the
+    parameters are invalid for the strategy/engine."""
+
+    metrics: dict[str, float | None]
+    returns: tuple[float, ...] | None = None
+    timestamps: tuple[int, ...] | None = None
+    periods_per_year: int = 252
+    error: str | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "metrics": self.metrics,
+            "returns": None if self.returns is None else list(self.returns),
+            "timestamps": None if self.timestamps is None else list(self.timestamps),
+            "ppy": self.periods_per_year,
+            "error": self.error,
+        }
+
+    @classmethod
+    def from_json(cls, raw: Mapping[str, Any]) -> Evaluation:
+        return cls(
+            dict(raw["metrics"]),
+            None if raw["returns"] is None else tuple(raw["returns"]),
+            None if raw["timestamps"] is None else tuple(raw["timestamps"]),
+            int(raw["ppy"]),
+            raw["error"],
+        )
+
+
+def _finite(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def metrics_from_returns(
+    returns: Sequence[float], periods_per_year: int = 252
+) -> dict[str, float | None]:
+    """Headline metrics of a per-period return series (``vietquant.analytics`` formulas):
+    ``total_return, cagr, volatility, sharpe, sortino, calmar, max_drawdown, hit_rate,
+    profit_factor`` (sum of gains over sum of losses per period), ``periods``."""
+    from vietquant import analytics as va
+
+    if len(returns) < 2:
+        raise OptimizeError("metrics need at least 2 returns")
+    equity = [1.0]
+    for r in returns:
+        equity.append(equity[-1] * (1.0 + r))
+    summary = va.performance_summary(
+        list(range(len(equity))), equity, periods_per_year=periods_per_year
+    )
+    keep = (
+        "total_return", "cagr", "volatility", "sharpe", "sortino", "calmar", "max_drawdown",
+        "hit_rate", "periods",
+    )  # fmt: skip
+    out: dict[str, float | None] = {k: _finite(summary[k]) for k in keep}
+    gains = math.fsum(r for r in returns if r > 0)
+    losses = -math.fsum(r for r in returns if r < 0)
+    out["profit_factor"] = gains / losses if losses > 0 else None
+    return out
+
+
+def apply_params(config: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, Any]:
+    """Deep copy of a lab config with ``params`` set.  A bare name sets
+    ``strategy.params.<name>``; a dotted name (``"costs.bps"``, ``"account.initial_cash"``)
+    sets that path from the config root, creating objects as needed.  ``data`` paths are
+    rejected (the data is loaded once and fingerprinted)."""
+    out = copy.deepcopy(dict(config))
+    for key, value in params.items():
+        path = key.split(".") if "." in key else ["strategy", "params", key]
+        if path[0] == "data":
+            raise OptimizeError(f"parameter {key!r}: the data section cannot be searched")
+        node: Any = out
+        for part in path[:-1]:
+            if isinstance(node, list):
+                node = node[int(part)]
+            else:
+                nxt = node.get(part)
+                if nxt is None:
+                    nxt = node[part] = {}
+                node = nxt
+        if isinstance(node, list):
+            node[int(path[-1])] = value
+        else:
+            node[path[-1]] = value
+    return out
+
+
+# ----------------------------------------------------------------------- evaluators
+
+
+class Evaluator:
+    """Base class: ``__call__(params, budget=1.0, window=None) -> Evaluation``.
+
+    ``window=(lo, hi)`` restricts the run to timeline bars ``lo..hi-1``; ``budget`` in
+    ``(0, 1]`` keeps that fraction of the window (a prefix, so no future data leaks in).
+    Returned ``returns`` are aligned with ``timestamps`` (equity changes at those bars)."""
+
+    supports_budget = True
+    supports_window = True
+    default_objective = "sharpe"
+
+    def timeline(self) -> Sequence[int] | None:
+        return None
+
+    def fingerprint(self) -> str | None:
+        return None
+
+    def cache_key(
+        self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
+    ) -> Any:
+        """JSON-able identity of one evaluation (combined with :meth:`fingerprint`)."""
+        raise NotImplementedError
+
+    def __call__(
+        self,
+        params: Mapping[str, Any],
+        budget: float = 1.0,
+        window: tuple[int, int] | None = None,
+    ) -> Evaluation:
+        raise NotImplementedError
+
+    def configure(self, objective: Objective) -> None:
+        """Hook: learn which metrics the objective needs."""
+
+    @staticmethod
+    def span(
+        n: int, budget: float, window: tuple[int, int] | None, minimum: int = 3
+    ) -> tuple[int, int]:
+        lo, hi = window if window is not None else (0, n)
+        if not 0 <= lo < hi <= n:
+            raise OptimizeError(f"window {window} is outside the timeline of {n} bars")
+        if not 0 < budget <= 1:
+            raise OptimizeError("budget must be in (0, 1]")
+        if budget < 1:
+            hi = lo + min(hi - lo, max(minimum, math.ceil(budget * (hi - lo))))
+        return lo, hi
+
+
+_LAB_DATA: dict[str, Any] = {}
+_LAB_LOCK = threading.Lock()
+
+
+class LabEvaluator(Evaluator):
+    """Runs a lab backtest config (``vietquant.lab`` bar engine) with parameters applied.
+
+    The data section is loaded once per process.  Metrics are ``lab.summarize`` performance
+    (``sharpe, sortino, calmar, cagr, total_return, max_drawdown, ...``) plus, when the
+    objective needs them, trade statistics (``trades, win_rate, profit_factor, expectancy,
+    fees, turnover``) and ``n_fills``.  Invalid parameters give ``Evaluation.error``."""
+
+    def __init__(
+        self, config: Mapping[str, Any], *, base_dir: Path | str | None = None, trading: bool = True
+    ) -> None:
+        if "data" not in config or "strategy" not in config:
+            raise OptimizeError("a lab config needs 'data' and 'strategy'")
+        self.config = dict(config)
+        self.base_dir = None if base_dir is None else Path(base_dir)
+        self.trading = trading
+        self._slices: dict[tuple[int, int], Any] = {}
+        self._print: str | None = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        state = dict(self.__dict__)
+        state["_slices"], state["_print"] = {}, None
+        return state
+
+    def configure(self, objective: Objective) -> None:
+        self.trading = objective.needs_trading
+
+    def _loaded(self) -> Any:
+        from vietquant import lab
+
+        key = config_hash({"data": self.config["data"], "base": str(self.base_dir)})
+        with _LAB_LOCK:
+            if key not in _LAB_DATA:
+                _LAB_DATA[key] = lab.load_data(self.config["data"], base_dir=self.base_dir)
+            return _LAB_DATA[key]
+
+    def timeline(self) -> Sequence[int]:
+        return self._loaded().data.timeline  # type: ignore[no-any-return]
+
+    def fingerprint(self) -> str:
+        if self._print is None:
+            digest = hashlib.sha256()
+            data = self._loaded().data
+            for symbol in data.symbols:
+                digest.update(symbol.encode())
+                for bar in data.rows(symbol):
+                    digest.update(
+                        f"{bar.ts_ns},{bar.open},{bar.high},{bar.low},{bar.close},{bar.volume};".encode()
+                    )
+            self._print = digest.hexdigest()
+        return self._print
+
+    def cache_key(
+        self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
+    ) -> Any:
+        return {"spec": apply_params(self.config, params), "budget": budget, "window": window}
+
+    def _sliced(self, lo: int, hi: int) -> Any:
+        from vietquant.data.bars import MarketData
+
+        loaded = self._loaded()
+        if (lo, hi) == (0, len(loaded.data.timeline)):
+            return loaded.data
+        with _LAB_LOCK:
+            if (lo, hi) not in self._slices:
+                timeline = loaded.data.timeline
+                first, last = timeline[lo], timeline[hi - 1]
+                self._slices[(lo, hi)] = MarketData(
+                    {
+                        s: [b for b in loaded.data.rows(s) if first <= b.ts_ns <= last]
+                        for s in loaded.data.symbols
+                    }
+                )
+            return self._slices[(lo, hi)]
+
+    def __call__(
+        self,
+        params: Mapping[str, Any],
+        budget: float = 1.0,
+        window: tuple[int, int] | None = None,
+    ) -> Evaluation:
+        from vietquant import lab
+        from vietquant.backtest.engine import run_backtest
+        from vietquant.backtest.strategy import build_strategy
+        from vietquant.research.study import equity_returns
+
+        loaded = self._loaded()
+        lo, hi = self.span(len(loaded.data.timeline), budget, window, minimum=10)
+        spec = apply_params(self.config, params)
+        data = self._sliced(lo, hi)
+        try:
+            name, strategy_params = lab.strategy_spec(spec["strategy"])
+            strategy_params = lab.resolve_file_params(strategy_params, self.base_dir)
+            config = lab.backtest_config(spec, data.symbols, base_dir=self.base_dir)
+            instruments = loaded.instruments
+            if config.markets:
+                instruments = lab.with_market_instruments(instruments, config.markets)
+            strategy = build_strategy(name, strategy_params)
+            result = run_backtest(data, instruments, strategy, config)
+        except (lab.LabConfigError, ValueError, TypeError, KeyError) as exc:
+            return Evaluation({}, error=f"{type(exc).__name__}: {exc}")
+        analysis = spec.get("analysis") or {}
+        ppy = int(analysis.get("periods_per_year", 252)) if isinstance(analysis, dict) else 252
+        if self.trading:
+            summary = lab.summarize(result, instruments, periods_per_year=ppy)
+            metrics = {**summary["performance"], **summary["trading"], "n_fills": summary["fills"]}
+        else:
+            from vietquant import analytics as va
+
+            equity = [float(x) for x in result.equity]
+            metrics = dict(
+                va.performance_summary(list(result.timestamps), equity, None, periods_per_year=ppy)
+            )
+        returns, stamps = equity_returns(result.equity, result.timestamps)
+        return Evaluation(
+            {k: _finite(v) for k, v in metrics.items()},
+            tuple(returns),
+            tuple(stamps),
+            ppy,
+        )
+
+
+class FastEvaluator(Evaluator):
+    """Runs a fast-engine signal (built-in name or ``fn(panel, **params) -> (T, N)`` weights)
+    through :func:`vietquant.fast.backtest`; needs NumPy (``[fast]`` extra).
+
+    ``fixed`` params are passed to every call; cost arguments are those of ``fast.backtest``.
+    Metrics are the fast engine's performance summary plus ``annual_turnover``."""
+
+    def __init__(
+        self,
+        prices: Any,
+        signal: str | Callable[..., Any],
+        *,
+        fixed: Mapping[str, Any] | None = None,
+        initial_cash: float = 1_000_000.0,
+        costs_bps: float = 0.0,
+        slippage_bps: float = 0.0,
+        sell_tax_bps: float = 0.0,
+        periods_per_year: int = 252,
+        stops: Any = None,
+        sim_engine: str = "numpy",
+    ) -> None:
+        from vietquant.fast.panel import as_panel
+        from vietquant.fast.signals import SIGNALS
+
+        self.panel = as_panel(prices)
+        if isinstance(signal, str) and signal not in SIGNALS:
+            raise OptimizeError(f"unknown signal {signal!r}; choose from {sorted(SIGNALS)}")
+        self.signal = signal
+        self.fixed = dict(fixed or {})
+        if sim_engine not in ("numpy", "numba", "auto"):
+            raise OptimizeError("sim_engine must be 'numpy', 'numba' or 'auto'")
+        if sim_engine != "numpy":
+            from vietquant.fast import portfolio
+
+            sim_engine = portfolio._resolve_engine(sim_engine)  # noqa: SLF001
+            if sim_engine == "numba":
+                portfolio._numba_kernel()  # noqa: SLF001 - fail early, naming the extra
+        self.sim_engine = sim_engine  # "numpy" | "numba": numba runs the compiled order core
+        self.stops = stops  # static StopSpec (scalars); sl/tp/tsl/... params override per call
+        self.sim = {
+            "initial_cash": initial_cash,
+            "costs_bps": costs_bps,
+            "slippage_bps": slippage_bps,
+            "sell_tax_bps": sell_tax_bps,
+            "periods_per_year": periods_per_year,
+        }
+        self._slices: dict[tuple[int, int], Any] = {}
+        self._print: str | None = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        state = dict(self.__dict__)
+        state["_slices"] = {}
+        return state
+
+    def timeline(self) -> Sequence[int]:
+        return [int(t) for t in self.panel.ts_ns]
+
+    def _stops_id(self) -> Any:
+        if self.stops is None:
+            return None
+        return {
+            k: getattr(self.stops, k)
+            for k in ("sl", "tp", "tsl", "tsl_activation", "time_bars", "delta")
+        }
+
+    def _name(self) -> str:
+        return (
+            self.signal
+            if isinstance(self.signal, str)
+            else getattr(self.signal, "__qualname__", "fn")
+        )
+
+    def fingerprint(self) -> str:
+        if self._print is None:
+            p = self.panel
+            digest = hashlib.sha256()
+            digest.update(
+                canonical_json(
+                    [
+                        list(p.symbols),
+                        self._name(),
+                        self.fixed,
+                        self.sim,
+                        self._stops_id(),
+                        self.sim_engine,
+                    ]
+                ).encode()
+            )
+            for arr in (p.ts_ns, p.open, p.close):
+                digest.update(arr.tobytes())
+            self._print = digest.hexdigest()
+        return self._print
+
+    def cache_key(
+        self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
+    ) -> Any:
+        return {"params": dict(params), "budget": budget, "window": window}
+
+    def _sliced(self, lo: int, hi: int) -> Any:
+        from vietquant.fast.panel import Panel
+
+        if (lo, hi) not in self._slices:
+            p = self.panel
+            part = slice(lo, hi)
+            self._slices[(lo, hi)] = Panel.from_arrays(
+                p.open[part],
+                p.close[part],
+                p.symbols,
+                p.ts_ns[part],
+                None if p.high is None else p.high[part],
+                None if p.low is None else p.low[part],
+            )
+        return self._slices[(lo, hi)]
+
+    def __call__(
+        self,
+        params: Mapping[str, Any],
+        budget: float = 1.0,
+        window: tuple[int, int] | None = None,
+    ) -> Evaluation:
+        from vietquant.fast.engine import backtest
+        from vietquant.fast.signals import SIGNALS
+
+        lo, hi = self.span(self.panel.shape[0], budget, window)
+        panel = self._sliced(lo, hi)
+        fn = SIGNALS[self.signal] if isinstance(self.signal, str) else self.signal
+        try:
+            import numpy as np
+
+            from vietquant.fast.grid import make_stop_spec, split_stop_params
+
+            signal_params, stop_params = split_stop_params(params)
+            weights = fn(panel, **self.fixed, **signal_params)
+            stops = None
+            if stop_params or self.stops is not None:
+                stops = make_stop_spec(self.stops, [stop_params])
+                stops = type(stops)(
+                    **{
+                        k: None
+                        if getattr(stops, k) is None
+                        else float(np.ravel(getattr(stops, k))[0])
+                        for k in ("sl", "tp", "tsl", "tsl_activation", "time_bars")
+                    },
+                    delta=stops.delta,
+                )
+            if self.sim_engine == "numpy":
+                result = backtest(panel, weights, stops=stops, **self.sim)
+            else:
+                from vietquant.fast.portfolio import run_weights
+
+                result = run_weights(
+                    panel, weights, stops=stops, engine=self.sim_engine, **self.sim
+                ).fast(0)
+        except ValueError as exc:
+            return Evaluation({}, error=f"{type(exc).__name__}: {exc}")
+        metrics = {k: _finite(v) for k, v in result.stats.items()}
+        return Evaluation(
+            metrics,
+            tuple(float(x) for x in result.returns),
+            tuple(int(t) for t in panel.ts_ns[1:]),
+            int(self.sim["periods_per_year"]),
+        )
+
+
+class CallableEvaluator(Evaluator):
+    """Wraps ``fn(params[, budget][, window]) -> float | Mapping | Evaluation``.
+
+    A float is the metric ``value``; a mapping holds metrics and optionally ``returns`` (and
+    ``timestamps`` / ``periods_per_year``).  ``budget``/``window`` are passed only when ``fn``
+    declares them.  For walk-forward runs ``fn`` must accept ``window`` and return the
+    per-period ``returns`` of bars ``lo+1 .. hi-1``.  ``timestamps`` (the timeline) lets
+    walk-forward align returns; ``fingerprint`` identifies the data for the result cache."""
+
+    default_objective = "value"
+
+    def __init__(
+        self,
+        fn: Callable[..., Any],
+        *,
+        timeline: Sequence[int] | None = None,
+        fingerprint: str | None = None,
+    ) -> None:
+        self.fn = fn
+        self._timeline = None if timeline is None else [int(t) for t in timeline]
+        self._print = fingerprint
+        try:
+            sig = inspect.signature(fn).parameters
+            self.supports_budget = "budget" in sig
+            self.supports_window = "window" in sig
+        except (TypeError, ValueError):
+            self.supports_budget = self.supports_window = False
+
+    def timeline(self) -> Sequence[int] | None:
+        return self._timeline
+
+    def fingerprint(self) -> str | None:
+        return self._print
+
+    def cache_key(
+        self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
+    ) -> Any:
+        module = getattr(self.fn, "__module__", "")
+        name = f"{module}.{getattr(self.fn, '__qualname__', repr(self.fn))}"
+        return {"fn": name, "params": dict(params), "budget": budget, "window": window}
+
+    def __call__(
+        self,
+        params: Mapping[str, Any],
+        budget: float = 1.0,
+        window: tuple[int, int] | None = None,
+    ) -> Evaluation:
+        kwargs: dict[str, Any] = {}
+        if self.supports_budget:
+            kwargs["budget"] = budget
+        if self.supports_window and window is not None:
+            kwargs["window"] = window
+        try:
+            raw = self.fn(dict(params), **kwargs)
+        except (ValueError, ArithmeticError) as exc:
+            return Evaluation({}, error=f"{type(exc).__name__}: {exc}")
+        return self._normalise(raw, window)
+
+    def _normalise(self, raw: Any, window: tuple[int, int] | None) -> Evaluation:
+        if isinstance(raw, Evaluation):
+            return raw
+        if isinstance(raw, Mapping):
+            body = dict(raw)
+            returns = body.pop("returns", None)
+            stamps = body.pop("timestamps", None)
+            ppy = int(body.pop("periods_per_year", 252))
+            metrics = {str(k): _finite(v) for k, v in body.items()}
+        else:
+            returns, stamps, ppy, metrics = None, None, 252, {"value": _finite(raw)}
+        if returns is not None:
+            returns = tuple(float(x) for x in returns)
+            if stamps is None and self._timeline is not None:
+                first = (window[0] if window else 0) + 1
+                stamps = self._timeline[first : first + len(returns)]
+            if "sharpe" not in metrics and len(returns) >= 2:
+                metrics = {**metrics_from_returns(returns, ppy), **metrics}
+        return Evaluation(
+            metrics, returns, None if stamps is None else tuple(int(t) for t in stamps), ppy
+        )
+
+
+def _make_evaluator(
+    config: Any, base_dir: Any, fingerprint: str | None, timestamps: Sequence[int] | int | None
+) -> Evaluator:
+    if isinstance(config, Evaluator):
+        return config
+    if isinstance(config, Mapping):
+        return LabEvaluator(config, base_dir=base_dir)
+    if callable(config):
+        timeline = list(range(timestamps)) if isinstance(timestamps, int) else timestamps
+        return CallableEvaluator(config, timeline=timeline, fingerprint=fingerprint)
+    raise OptimizeError("config must be a lab config dict, an Evaluator or a callable")
+
+
+# ----------------------------------------------------------------------- cache
+
+
+class ResultCache:
+    """Content-addressed store of :class:`Evaluation` results.
+
+    Keys are the hash of the evaluation identity (applied config, budget, window) and the data
+    fingerprint, so changed data or code-relevant config never hits.  With ``path`` the cache is
+    a JSON-lines file appended on every miss and reloaded on open."""
+
+    def __init__(self, path: str | Path | None = None) -> None:
+        self.path = None if path is None else Path(path)
+        self._items: dict[str, Evaluation] = {}
+        self._lock = threading.Lock()
+        self.hits = 0
+        if self.path is not None and self.path.exists():
+            with self.path.open(encoding="utf-8") as handle:
+                for line in handle:
+                    if line.strip():
+                        row = json.loads(line)
+                        self._items[row["key"]] = Evaluation.from_json(row["value"])
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def get(self, key: str) -> Evaluation | None:
+        value = self._items.get(key)
+        if value is not None:
+            self.hits += 1
+        return value
+
+    def put(self, key: str, value: Evaluation) -> None:
+        with self._lock:
+            if key in self._items:
+                return
+            self._items[key] = value
+            if self.path is not None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps({"key": key, "value": value.to_json()}) + "\n")
+
+
+# ----------------------------------------------------------------------- execution
+
+_EVALUATORS: dict[str, Evaluator] = {}
+
+
+def _pool_eval(
+    eid: str,
+    blob: bytes,
+    tasks: list[tuple[dict[str, Any], float, tuple[int, int] | None]],
+) -> list[Evaluation]:
+    """Process-pool task: evaluate a group of tasks (the evaluator is unpickled once per worker
+    and search, then cached, so data loaded by a ``LabEvaluator`` stays warm)."""
+    evaluator = _EVALUATORS.get(eid)
+    if evaluator is None:
+        _EVALUATORS.clear()
+        evaluator = _EVALUATORS[eid] = pickle.loads(blob)  # noqa: S301 - our own evaluator
+    return [evaluator(*task) for task in tasks]
+
+
+class _Runner:
+    """Evaluates tasks in order on the chosen engine; results are in submission order.
+
+    ``engine="auto"`` (the default with ``workers > 1``) times the first evaluation in this
+    process and only fans out to the persistent process pool when the remaining work is long
+    enough to beat the pool's start-up; ``"process"`` always uses the pool, ``"thread"`` a thread
+    pool (the GIL makes it slower than serial for pure-Python evaluators)."""
+
+    def __init__(
+        self,
+        evaluator: Evaluator,
+        engine: str,
+        workers: int,
+        deadline: float | None,
+    ) -> None:
+        self.evaluator, self.engine, self.workers, self.deadline = (
+            evaluator,
+            engine,
+            workers,
+            deadline,
+        )
+        self.pool: Executor | None = None
+        self.calls = 0  # evaluations actually executed (cache hits excluded)
+        self.per_eval: float | None = None  # seconds per evaluation measured in this process
+        self.blob: bytes | None = None
+        self.eid = uuid.uuid4().hex
+
+    def _pickled(self, required: bool) -> bytes | None:
+        if self.blob is None:
+            try:
+                self.blob = pickle.dumps(self.evaluator)
+            except Exception as exc:  # noqa: BLE001 - any pickling failure
+                if required:
+                    raise OptimizeError(
+                        "engine='process' needs a picklable evaluator (a module-level function, "
+                        f"not a lambda or closure); use engine='thread' instead: {exc}"
+                    ) from None
+                self.engine = "serial"  # auto: an unpicklable evaluator just runs serially
+        return self.blob
+
+    def __enter__(self) -> _Runner:
+        if self.engine == "process":
+            self._pickled(True)
+        elif self.engine == "thread":
+            self.pool = ThreadPoolExecutor(self.workers)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+
+    def expired(self) -> bool:
+        return self.deadline is not None and time.monotonic() >= self.deadline
+
+    def _inline(self, tasks: list[Any], out: list[Evaluation]) -> None:
+        for task in tasks:
+            if self.expired() and out:
+                break
+            started = time.perf_counter()
+            out.append(self.evaluator(*task))
+            self.calls += 1
+            elapsed = time.perf_counter() - started
+            self.per_eval = (
+                elapsed if self.per_eval is None else 0.7 * self.per_eval + 0.3 * elapsed
+            )
+
+    def run(
+        self, tasks: list[tuple[dict[str, Any], float, tuple[int, int] | None]]
+    ) -> list[Evaluation]:
+        """Evaluations of ``tasks`` in order; fewer than asked only when the deadline hits
+        (inline execution, between evaluations)."""
+        from vietquant.research import _pool
+
+        out: list[Evaluation] = []
+        if not tasks:
+            return out
+        engine = self.engine
+        if engine == "auto":
+            if self._pickled(False) is None or len(tasks) < 2:
+                self._inline(tasks, out)
+                return out
+            if self.per_eval is None:
+                self._inline(tasks[:1], out)
+                tasks = tasks[1:]
+            if not tasks or not _pool.worth_parallel(self.per_eval * len(tasks), self.workers):
+                self._inline(tasks, out)
+                return out
+            engine = "process"
+        if engine == "serial" or (len(tasks) == 1 and engine != "process"):
+            self._inline(tasks, out)
+            return out
+        self.calls += len(tasks)
+        if engine == "thread":
+            assert self.pool is not None
+            return out + list(self.pool.map(lambda t: self.evaluator(*t), tasks))
+        blob = self._pickled(True)
+        assert blob is not None
+        count = _pool.n_tasks((self.per_eval or 0.1) * len(tasks), self.workers)
+        size = max(1, math.ceil(len(tasks) / count))
+        pool = _pool.get_pool(self.workers)
+        futures = [
+            pool.submit(_pool_eval, self.eid, blob, tasks[lo : lo + size])
+            for lo in range(0, len(tasks), size)
+        ]
+        try:
+            for future in futures:
+                out.extend(future.result())
+        except BrokenProcessPool:
+            _pool.drop_pool(self.workers)
+            raise
+        finally:
+            for future in futures:
+                future.cancel()
+        return out
+
+
+def _derive_seed(seed: int, index: int) -> int:
+    return int(hashlib.sha256(f"{seed}/{index}".encode()).hexdigest()[:8], 16)
+
+
+def _label(params: Mapping[str, Any]) -> str:
+    return ", ".join(f"{k}={v}" for k, v in params.items())
+
+
+# ----------------------------------------------------------------------- result types
+
+
+@dataclass(frozen=True, slots=True)
+class OptimizeResult:
+    """Outcome of :func:`optimize`.
+
+    ``trials`` are all evaluations in order (``score`` is the maximised objective value, so
+    losses appear negated).  ``best_params`` / ``best_score`` / ``best_metrics`` belong to the
+    best trial at the highest budget evaluated.  ``n_evaluated`` counts evaluations actually run
+    (``n_trials - n_cached``); ``n_invalid`` those whose parameters the engine rejected (not
+    study trials, no returns exist).  ``n_recorded`` is how many trials were written to the
+    study."""
+
+    best_params: dict[str, Any]
+    best_score: float
+    best_metrics: dict[str, Any]
+    best_index: int
+    trials: tuple[SearchTrial, ...]
+    objective: str
+    sampler: str
+    seed: int
+    n_trials: int
+    n_evaluated: int
+    n_cached: int
+    n_invalid: int
+    n_recorded: int
+    timed_out: bool
+    elapsed: float = field(compare=False)
+
+    def table(self, metrics: Sequence[str] = ("sharpe", "total_return", "max_drawdown")) -> Table:
+        """One row per trial: index, budget, score, cached, parameters, selected metrics."""
+        names = list(dict.fromkeys(k for t in self.trials for k in t.params))
+        columns: dict[str, list[Any]] = {
+            "trial": [t.index for t in self.trials],
+            "budget": [t.budget for t in self.trials],
+            "score": [t.score for t in self.trials],
+            "cached": [t.cached for t in self.trials],
+        }
+        for name in names:
+            columns[name] = [t.params.get(name) for t in self.trials]
+        for metric in metrics:
+            if any(metric in t.metrics for t in self.trials):
+                columns[f"m_{metric}"] = [t.metrics.get(metric) for t in self.trials]
+        return Table(columns, name="optimize")
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-safe summary (no per-trial detail)."""
+        return {
+            "best_params": self.best_params,
+            "best_score": self.best_score,
+            "best_metrics": self.best_metrics,
+            "best_index": self.best_index,
+            "objective": self.objective,
+            "sampler": self.sampler,
+            "seed": self.seed,
+            "n_trials": self.n_trials,
+            "n_evaluated": self.n_evaluated,
+            "n_cached": self.n_cached,
+            "n_invalid": self.n_invalid,
+            "n_recorded": self.n_recorded,
+            "timed_out": self.timed_out,
+        }
+
+
+def _pick_best(trials: Sequence[SearchTrial], multi_fidelity: bool) -> SearchTrial | None:
+    scored = [t for t in trials if t.score is not None]
+    if not scored:
+        return None
+    if multi_fidelity:
+        top = max(t.budget for t in scored)
+        scored = [t for t in scored if t.budget == top]
+    return max(scored, key=lambda t: (t.score, -t.index))  # type: ignore[type-var,return-value]
+
+
+# ----------------------------------------------------------------------- driver
+
+
+class _Search:
+    """Shared state for one or many consecutive searches (walk-forward reuses it)."""
+
+    def __init__(
+        self,
+        evaluator: Evaluator,
+        objective: Objective,
+        runner: _Runner,
+        cache: ResultCache | None,
+        study: Any,
+    ) -> None:
+        self.evaluator, self.objective, self.runner = evaluator, objective, runner
+        self.cache, self.study = cache, study
+        self.memo: dict[str, Evaluation] = {}
+        self.fingerprint = evaluator.fingerprint()
+
+    def key(self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None) -> str:
+        return config_hash(
+            {"id": self.evaluator.cache_key(params, budget, window), "data": self.fingerprint}
+        )
+
+    def evaluate(
+        self,
+        suggestions: Sequence[Any],
+        window: tuple[int, int] | None,
+        *,
+        use_cache: bool = True,
+    ) -> list[tuple[Evaluation, bool]]:
+        """``(evaluation, cached)`` per suggestion, in order (shorter on timeout)."""
+        keys = [self.key(s.params, s.budget, window) for s in suggestions]
+        todo: dict[str, int] = {}
+        found: dict[str, Evaluation] = {}
+        for i, key in enumerate(keys):
+            if key in found or key in todo:
+                continue
+            hit = self.memo.get(key) or (self.cache.get(key) if self.cache and use_cache else None)
+            if hit is not None:
+                found[key] = hit
+            else:
+                todo[key] = i
+        fresh_keys = list(todo)
+        results = self.runner.run(
+            [
+                (dict(suggestions[todo[k]].params), suggestions[todo[k]].budget, window)
+                for k in fresh_keys
+            ]
+        )
+        fresh: dict[str, Evaluation] = {}
+        for key, evaluation in zip(fresh_keys, results, strict=False):
+            fresh[key] = evaluation
+            self.memo[key] = evaluation
+            if self.cache is not None and evaluation.error is None:
+                self.cache.put(key, evaluation)
+        out: list[tuple[Evaluation, bool]] = []
+        seen_fresh: set[str] = set()
+        for key in keys:
+            if key in found:
+                out.append((found[key], True))
+            elif key in fresh:
+                out.append((fresh[key], key in seen_fresh))
+                seen_fresh.add(key)
+            else:
+                break  # timed out before this one ran
+        return out
+
+    def record(
+        self,
+        trials: Sequence[SearchTrial],
+        evaluations: Sequence[Evaluation],
+        window: tuple[int, int] | None,
+        source: str,
+    ) -> int:
+        if self.study is None:
+            return 0
+        rows = []
+        for trial, ev in zip(trials, evaluations, strict=True):
+            if ev.error is not None:
+                continue
+            if ev.returns is None or len(ev.returns) < 2:
+                raise OptimizeError(
+                    "recording to a Study needs per-period returns; the evaluator returned none "
+                    "(return a mapping with 'returns', or use a lab/fast evaluator)"
+                )
+            rows.append(
+                {
+                    "returns": list(ev.returns),
+                    "config": self.evaluator.cache_key(trial.params, trial.budget, window),
+                    "kind": "sweep",
+                    "source": source,
+                    "label": _label(trial.params),
+                    "periods_per_year": ev.periods_per_year,
+                    "timestamps": None if ev.timestamps is None else list(ev.timestamps),
+                }
+            )
+        return int(self.study.record_batch(rows)) if rows else 0
+
+    def run(
+        self,
+        space: Space,
+        sampler: Sampler,
+        n_trials: int,
+        seed: int,
+        window: tuple[int, int] | None,
+    ) -> tuple[list[SearchTrial], dict[str, Any]]:
+        if sampler.multi_fidelity and not self.evaluator.supports_budget:
+            raise OptimizeError(
+                f"sampler {sampler.name!r} needs an evaluator that accepts a 'budget' argument"
+            )
+        sampler.setup(space, n_trials, seed)
+        trials: list[SearchTrial] = []
+        recorded = timed_out = 0
+        source = f"optimize:{sampler.name}"
+        while len(trials) < n_trials:
+            if self.runner.expired():
+                timed_out = 1
+                break
+            remaining = n_trials - len(trials)
+            limit = (
+                remaining
+                if sampler.adaptive
+                else min(remaining, max(_CHUNK, 4 * self.runner.workers))
+            )
+            suggestions = sampler.ask(limit)[:remaining]
+            if not suggestions:
+                break
+            done = self.evaluate(suggestions, window)
+            batch = []
+            for offset, (s, (ev, cached)) in enumerate(zip(suggestions, done, strict=False)):
+                score = None if ev.error else self.objective(ev.metrics)
+                batch.append(
+                    SearchTrial(
+                        len(trials) + offset,
+                        s.params,
+                        s.budget,
+                        score,
+                        ev.metrics,
+                        cached,
+                        ev.error,
+                    )
+                )
+            recorded += self.record(batch, [d[0] for d in done], window, source)
+            trials.extend(batch)
+            sampler.tell(batch)
+            if len(done) < len(suggestions):
+                timed_out = 1
+                break
+        return trials, {"recorded": recorded, "timed_out": bool(timed_out)}
+
+
+def _resolve(
+    config: Any,
+    objective: Any,
+    base_dir: Any,
+    fingerprint: str | None,
+    timestamps: Any,
+    min_trades: int | None,
+) -> tuple[Evaluator, Objective]:
+    evaluator = _make_evaluator(config, base_dir, fingerprint, timestamps)
+    if objective is None and isinstance(evaluator, CallableEvaluator):
+        # the returned scalar, else the Sharpe ratio of returned per-period returns
+        objective = Objective(
+            "value", lambda m: m.get("value", m.get("sharpe")), ("value", "sharpe")
+        )
+    obj = make_objective(
+        evaluator.default_objective if objective is None else objective, min_trades=min_trades
+    )
+    evaluator.configure(obj)
+    return evaluator, obj
+
+
+def _engine(engine: str | None, workers: int) -> str:
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise OptimizeError("workers must be a positive integer")
+    if engine is None:
+        engine = "auto" if workers > 1 else "serial"
+    if engine not in ENGINES:
+        raise OptimizeError(f"engine must be one of {ENGINES}")
+    return engine
+
+
+def _cache(
+    cache: ResultCache | str | Path | bool | None, evaluator: Evaluator
+) -> ResultCache | None:
+    if cache is None or cache is False:
+        return None
+    if evaluator.fingerprint() is None:
+        raise OptimizeError(
+            "caching needs a data fingerprint: pass fingerprint='...' with a callable evaluator"
+        )
+    if cache is True:
+        return ResultCache()
+    return cache if isinstance(cache, ResultCache) else ResultCache(cache)
+
+
+def optimize(
+    config: Mapping[str, Any] | Callable[..., Any] | Evaluator,
+    space: Space | Mapping[str, Any],
+    *,
+    sampler: str | Mapping[str, Any] | Sampler = "random",
+    n_trials: int = 50,
+    objective: Any = None,
+    workers: int = 1,
+    engine: str | None = None,
+    study: Any = None,
+    seed: int = 0,
+    cache: ResultCache | str | Path | bool | None = None,
+    timeout: float | None = None,
+    base_dir: Path | str | None = None,
+    fingerprint: str | None = None,
+    min_trades: int | None = None,
+    window: tuple[int, int] | None = None,
+) -> OptimizeResult:
+    """Search ``space`` for the parameters that maximise ``objective``.
+
+    ``config`` is a lab backtest config (parameters are applied with :func:`apply_params`), a
+    :class:`FastEvaluator`/:class:`Evaluator`, or a callable ``fn(params[, budget][, window]) ->
+    float | mapping`` (see :class:`CallableEvaluator`).  ``sampler`` is a name from
+    :data:`vietquant.research.search.SAMPLERS`, ``{"name": "tpe", "n_startup": 20}`` or an
+    instance.  ``n_trials`` is the total number of evaluations (halving/hyperband spend it over
+    budgets).  ``objective`` defaults to ``"sharpe"`` (callables: the returned ``value``); see
+    :func:`~vietquant.research.search.make_objective`.
+
+    ``workers > 1`` fans evaluations out to a persistent process pool.  The default
+    ``engine="auto"`` times the first evaluation and stays serial when the remaining work is too
+    short to repay the pool start-up; ``"process"`` always uses the pool (callables must be
+    picklable), ``"thread"`` threads (slower than serial for Python-heavy evaluators).  Results
+    equal the serial run exactly.
+    ``study`` records every trial -- cache hits included -- as a ``sweep`` trial, so the study's
+    DSR/PBO use the true count; configurations the engine rejects as invalid have no returns and
+    are not recorded.  ``cache`` (``True`` for in-memory, a path for a JSON-lines file, or a
+    :class:`ResultCache`) skips evaluations already done on identical data.  ``timeout``
+    (seconds) stops asking for new evaluations once exceeded; the result is flagged
+    ``timed_out``.  ``window=(lo, hi)`` restricts the run to timeline bars ``lo..hi-1``.
+    """
+    started = time.monotonic()
+    if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 1:
+        raise OptimizeError("n_trials must be a positive integer")
+    space = Space.from_spec(space)
+    engine = _engine(engine, workers)
+    evaluator, obj = _resolve(config, objective, base_dir, fingerprint, None, min_trades)
+    sampler_obj = make_sampler(sampler)
+    store = _cache(cache, evaluator)
+    deadline = None if timeout is None else started + float(timeout)
+    with _Runner(evaluator, engine, workers, deadline) as runner:
+        search = _Search(evaluator, obj, runner, store, study)
+        trials, info = search.run(space, sampler_obj, n_trials, seed, window)
+        evaluated = runner.calls
+    best = _pick_best(trials, sampler_obj.multi_fidelity)
+    if best is None:
+        errors = [t.error for t in trials if t.error]
+        detail = f" (first error: {errors[0]})" if errors else ""
+        raise OptimizeError(f"no trial produced a usable score{detail}")
+    return OptimizeResult(
+        best_params=best.params,
+        best_score=float(best.score),  # type: ignore[arg-type]
+        best_metrics=best.metrics,
+        best_index=best.index,
+        trials=tuple(trials),
+        objective=obj.name,
+        sampler=sampler_obj.name,
+        seed=seed,
+        n_trials=len(trials),
+        n_evaluated=evaluated,
+        n_cached=sum(t.cached for t in trials),
+        n_invalid=sum(t.error is not None for t in trials),
+        n_recorded=info["recorded"],
+        timed_out=info["timed_out"],
+        elapsed=time.monotonic() - started,
+    )
+
+
+# ----------------------------------------------------------------------- walk-forward
+
+
+@dataclass(frozen=True, slots=True)
+class FoldResult:
+    """One walk-forward fold: windows, the chosen parameters and how they did out of sample.
+
+    ``selection_percentile`` is the mid-rank of the chosen set's test score among all
+    candidates' test scores (``0.5`` = median; ``None`` without ``rank_candidates``)."""
+
+    index: int
+    train: tuple[int, int]
+    test: tuple[int, int]
+    train_ts: tuple[int, int]
+    test_ts: tuple[int, int]
+    params: dict[str, Any]
+    train_score: float
+    test_score: float | None
+    test_metrics: dict[str, float | None]
+    selection_percentile: float | None
+    n_candidates: int
+    n_trials: int
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardResult:
+    """Walk-forward optimisation outcome.
+
+    ``oos_returns``/``oos_timestamps``/``oos_equity`` are the stitched out-of-sample series
+    (``oos_equity`` starts at ``initial_equity`` and has one more point than the returns).
+    ``selection_percentile`` is the mean of the folds' percentiles; ``stability[name]`` holds
+    each searched parameter's dispersion across folds and a 0..1 ``stability`` score (1 = the
+    same value every fold).  ``n_trials`` is the number of search trials over all folds
+    (what a Study received)."""
+
+    folds: tuple[FoldResult, ...]
+    oos_returns: tuple[float, ...]
+    oos_timestamps: tuple[int, ...]
+    oos_equity: tuple[float, ...]
+    oos_metrics: dict[str, float | None]
+    selection_percentile: float | None
+    stability: dict[str, dict[str, Any]]
+    n_trials: int
+    n_recorded: int
+    objective: str
+    sampler: str
+
+    def table(self) -> Table:
+        names = list(dict.fromkeys(k for f in self.folds for k in f.params))
+        columns: dict[str, list[Any]] = {
+            "fold": [f.index for f in self.folds],
+            "train_start": [f.train_ts[0] for f in self.folds],
+            "train_end": [f.train_ts[1] for f in self.folds],
+            "test_start": [f.test_ts[0] for f in self.folds],
+            "test_end": [f.test_ts[1] for f in self.folds],
+            "train_score": [f.train_score for f in self.folds],
+            "test_score": [f.test_score for f in self.folds],
+            "percentile": [f.selection_percentile for f in self.folds],
+        }
+        for name in names:
+            columns[name] = [f.params.get(name) for f in self.folds]
+        return Table(columns, name="walk_forward")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "folds": [
+                {
+                    "index": f.index,
+                    "train": list(f.train),
+                    "test": list(f.test),
+                    "params": f.params,
+                    "train_score": f.train_score,
+                    "test_score": f.test_score,
+                    "selection_percentile": f.selection_percentile,
+                    "n_candidates": f.n_candidates,
+                }
+                for f in self.folds
+            ],
+            "oos_metrics": self.oos_metrics,
+            "selection_percentile": self.selection_percentile,
+            "stability": self.stability,
+            "n_trials": self.n_trials,
+            "n_recorded": self.n_recorded,
+            "objective": self.objective,
+            "sampler": self.sampler,
+        }
+
+
+def _slice_oos(
+    ev: Evaluation, fold: Fold, timeline: Sequence[int]
+) -> tuple[list[float], list[int]]:
+    """Returns of ``ev`` (a run over the fold's warm window) that fall on test bars."""
+    if ev.returns is None:
+        raise OptimizeError(
+            "walk-forward needs per-period returns from the evaluator "
+            "(return a mapping with 'returns')"
+        )
+    stamps = ev.timestamps
+    if stamps is None:
+        first = fold.warm[0] + 1
+        stamps = tuple(timeline[first : first + len(ev.returns)])
+    lo, hi = timeline[fold.test[0]], timeline[fold.test[1] - 1]
+    keep = [(r, t) for r, t in zip(ev.returns, stamps, strict=False) if lo <= t <= hi]
+    return [r for r, _ in keep], [t for _, t in keep]
+
+
+def _stability(space: Space, chosen: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    root12 = 1 / math.sqrt(12)
+    for name, dim in space.dims.items():
+        values = [p[name] for p in chosen]
+        changes = sum(a != b for a, b in zip(values, values[1:], strict=False))
+        entry: dict[str, Any] = {
+            "values": values,
+            "change_rate": changes / (len(values) - 1) if len(values) > 1 else 0.0,
+        }
+        if isinstance(dim, Categorical):
+            counts = {repr(v): values.count(v) for v in values}
+            mode = max(counts.values()) / len(values)
+            entry["mode_share"] = mode
+            base = 1 / dim.size
+            entry["stability"] = 1.0 if dim.size == 1 else max(0.0, (mode - base) / (1 - base))
+        else:
+            units = [dim.to_unit(v) for v in values]
+            mean = sum(units) / len(units)
+            std = math.sqrt(sum((u - mean) ** 2 for u in units) / len(units))
+            entry.update(
+                mean=sum(values) / len(values),
+                std=math.sqrt(
+                    sum((v - sum(values) / len(values)) ** 2 for v in values) / len(values)
+                ),
+                unit_std=std,
+                stability=max(0.0, 1.0 - std / root12),
+            )
+        out[name] = entry
+    return out
+
+
+def walk_forward_optimize(
+    config: Mapping[str, Any] | Callable[..., Any] | Evaluator,
+    space: Space | Mapping[str, Any],
+    splitter: Splitter,
+    *,
+    timestamps: Sequence[int] | int | None = None,
+    sampler: str | Mapping[str, Any] | Sampler = "random",
+    n_trials: int = 50,
+    objective: Any = None,
+    test_objective: Any = None,
+    workers: int = 1,
+    engine: str | None = None,
+    study: Any = None,
+    seed: int = 0,
+    cache: ResultCache | str | Path | bool | None = None,
+    timeout: float | None = None,
+    base_dir: Path | str | None = None,
+    fingerprint: str | None = None,
+    min_trades: int | None = None,
+    rank_candidates: bool = True,
+    initial_equity: float = 1.0,
+) -> WalkForwardResult:
+    """Walk-forward optimisation.
+
+    For each fold of ``splitter`` (see :class:`~vietquant.research.splitter.Splitter`; rolling
+    windows are unanchored, expanding/``anchored=True`` ones anchored) the search of
+    :func:`optimize` runs on the train window only (seed derived from ``seed`` and the fold);
+    the winner is then run over the fold's train+test window and only the returns on test bars
+    are kept, so indicators are warm yet no test bar influenced the choice.  With
+    ``rank_candidates`` every distinct candidate of the fold is also run on the test window and
+    the winner's mid-rank percentile among them is reported (about 0.5 when selection carries no
+    information; near 1 when train rank predicts test rank).
+
+    ``test_objective`` (default ``objective``) scores the out-of-sample returns; it can use any
+    return-based metric (``sharpe, sortino, calmar, cagr, total_return, max_drawdown,
+    profit_factor, ...``), not trade statistics.  Callables must accept ``window`` and return
+    ``returns`` (bars ``lo+1..hi-1``); ``timestamps`` (a timeline or a bar count) is then
+    required.  Every search trial of every fold is recorded to ``study``; the out-of-sample
+    confirmation runs are not (they re-run configurations the study already holds).
+    ``timeout`` bounds the whole run.
+    """
+    started = time.monotonic()
+    space = Space.from_spec(space)
+    engine = _engine(engine, workers)
+    evaluator, obj = _resolve(config, objective, base_dir, fingerprint, timestamps, min_trades)
+    if not evaluator.supports_window:
+        raise OptimizeError("walk-forward needs an evaluator that accepts a 'window' argument")
+    timeline = evaluator.timeline()
+    if timeline is None:
+        raise OptimizeError("pass timestamps=(timeline or bar count) for a callable evaluator")
+    timeline = list(timeline)
+    folds = splitter.split(timeline)
+    test_obj = obj if test_objective is None else make_objective(test_objective)
+    store = _cache(cache, evaluator)
+    deadline = None if timeout is None else started + float(timeout)
+    fold_results: list[FoldResult] = []
+    stitched_r: list[float] = []
+    stitched_t: list[int] = []
+    total_trials = recorded = 0
+    sampler_name = ""
+    ppy = 252
+    with _Runner(evaluator, engine, workers, deadline) as runner:
+        search = _Search(evaluator, obj, runner, store, study)
+        for fold in folds:
+            if runner.expired():
+                break
+            sampler_obj = make_sampler(
+                copy.deepcopy(sampler) if isinstance(sampler, Sampler) else sampler
+            )
+            sampler_name = sampler_obj.name
+            trials, info = search.run(
+                space, sampler_obj, n_trials, _derive_seed(seed, fold.index), fold.train
+            )
+            total_trials += len(trials)
+            recorded += info["recorded"]
+            best = _pick_best(trials, sampler_obj.multi_fidelity)
+            if best is None:
+                raise OptimizeError(f"fold {fold.index}: no trial produced a usable score")
+            candidates = [best.params]
+            if rank_candidates:
+                top = best.budget if sampler_obj.multi_fidelity else None
+                final = [
+                    t for t in trials if t.score is not None and (top is None or t.budget == top)
+                ]
+                for t in final:
+                    if t.params not in candidates:
+                        candidates.append(t.params)
+            suggestions = [Suggestion(p) for p in candidates]
+            done = search.evaluate(suggestions, fold.warm, use_cache=False)
+            if len(done) < len(suggestions):
+                break  # timeout hit while ranking; drop the incomplete fold
+            scored: list[tuple[float | None, list[float], list[int], Evaluation]] = []
+            for ev, _ in done:
+                r, t = _slice_oos(ev, fold, timeline)
+                score = None
+                if len(r) >= 2 and ev.error is None:
+                    score = test_obj(metrics_from_returns(r, ev.periods_per_year))
+                scored.append((score, r, t, ev))
+            chosen_score, oos_r, oos_t, chosen_ev = scored[0]
+            if len(oos_r) < 2:
+                raise OptimizeError(
+                    f"fold {fold.index}: the chosen parameters produced no test returns"
+                )
+            ppy = chosen_ev.periods_per_year
+            percentile = None
+            if rank_candidates and chosen_score is not None:
+                others = [s[0] for s in scored if s[0] is not None]
+                less = sum(s < chosen_score for s in others)
+                equal = sum(s == chosen_score for s in others)
+                percentile = (less + 0.5 * equal) / len(others)
+            fold_results.append(
+                FoldResult(
+                    fold.index,
+                    fold.train,
+                    fold.test,
+                    (timeline[fold.train[0]], timeline[fold.train[1] - 1]),
+                    (timeline[fold.test[0]], timeline[fold.test[1] - 1]),
+                    best.params,
+                    float(best.score),  # type: ignore[arg-type]
+                    chosen_score,
+                    metrics_from_returns(oos_r, ppy),
+                    percentile,
+                    len(candidates),
+                    len(trials),
+                )
+            )
+            last = stitched_t[-1] if stitched_t else None
+            for r, t in zip(oos_r, oos_t, strict=True):
+                if last is None or t > last:
+                    stitched_r.append(r)
+                    stitched_t.append(t)
+    if not fold_results:
+        raise OptimizeError("no fold completed (timeout too short?)")
+    equity = [float(initial_equity)]
+    for r in stitched_r:
+        equity.append(equity[-1] * (1.0 + r))
+    pcts = [f.selection_percentile for f in fold_results if f.selection_percentile is not None]
+    return WalkForwardResult(
+        folds=tuple(fold_results),
+        oos_returns=tuple(stitched_r),
+        oos_timestamps=tuple(stitched_t),
+        oos_equity=tuple(equity),
+        oos_metrics=metrics_from_returns(stitched_r, ppy),
+        selection_percentile=sum(pcts) / len(pcts) if pcts else None,
+        stability=_stability(space, [f.params for f in fold_results]),
+        n_trials=total_trials,
+        n_recorded=recorded,
+        objective=obj.name,
+        sampler=sampler_name,
+    )

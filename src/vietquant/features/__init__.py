@@ -1,7 +1,11 @@
 """Stdlib-only feature and factor toolkit for data scientists and quant researchers."""
 
 from vietquant.features.alpha158 import alpha158, alpha158_names
+from vietquant.features.alpha360 import alpha360, alpha360_names
+from vietquant.features.events import cusum_events, daily_vol
+from vietquant.features.expr import compile_expr, compile_label, evaluate_many
 from vietquant.features.factors import FactorReport, factor_report, spearman
+from vietquant.features.fracdiff import frac_diff_ffd, min_ffd
 from vietquant.features.indicators import (
     adx,
     amihud_illiquidity,
@@ -35,6 +39,7 @@ from vietquant.features.indicators import (
     vwap_rolling,
     wma,
 )
+from vietquant.features.labels import fixed_horizon, meta_labels, trend_scanning, triple_barrier
 from vietquant.features.panel import (
     FeatureSpec,
     compute_features,
@@ -49,6 +54,19 @@ __all__ = [
     "adx",
     "alpha158",
     "alpha158_names",
+    "alpha360",
+    "alpha360_names",
+    "compile_expr",
+    "compile_label",
+    "cusum_events",
+    "daily_vol",
+    "evaluate_many",
+    "fixed_horizon",
+    "frac_diff_ffd",
+    "meta_labels",
+    "min_ffd",
+    "trend_scanning",
+    "triple_barrier",
     "amihud_illiquidity",
     "atr",
     "atr_pct",

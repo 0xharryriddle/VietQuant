@@ -31,10 +31,12 @@ PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR =
 )
 
 INSTRUCTIONS = (
-    "VietQuant research harness. Every backtest is counted as a trial in one study; results "
-    "carry evidence (config hash, data fingerprint, trial id). Judge findings with "
-    "study_report, not with the best single backtest. A sealed lockbox is hidden from "
-    "backtests; open it once, with one frozen config."
+    "VietQuant research harness. Every backtest, search evaluation, factor candidate and "
+    "portfolio allocation is counted as a trial in one study; results carry evidence (config "
+    "hash, data fingerprint, trial ids). Tools that run many trials (optimize, walk_forward, "
+    "factor_eval, factor_mine) reserve their trials from the budget first and refuse when they "
+    "do not fit. Judge findings with study_report, not with the best single backtest. A sealed "
+    "lockbox is hidden from every tool; open it once, with one frozen config."
 )
 
 

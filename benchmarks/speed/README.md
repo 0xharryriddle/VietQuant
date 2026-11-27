@@ -70,3 +70,98 @@ and the end is recorded in the JSON, and results taken under load are noisy.
   third VietQuant row ("ctx.history each bar", timing only; trades identical to the main row).
 - `golden_engine.py` is not a benchmark: it digests full `BacktestResult`s of the event engine over
   840 configurations. Run it before and after an engine or strategy change and `cmp` the outputs.
+
+## Stops, brackets, stop sweeps and optimisation (second benchmark set)
+
+Four additional scenarios compare the order-driven fast engine, the event engine's conditional
+orders and `research.optimize` with vectorbt, backtrader, backtesting.py and Optuna. They reuse the
+timing protocol above (one warm-up, five timed runs, best of the first three, median of five) and
+the existing datasets.
+
+| file | role |
+|---|---|
+| `stops_common.py` | data loading, signals and stop/target levels shared by every framework (NumPy only); the signals are computed once, outside every timed region |
+| `bench_stops_vietquant.py` | times VietQuant (repo environment); writes `results/stops-raw-<date>-vietquant.json` |
+| `bench_stops_external.py` | times vectorbt, backtrader and backtesting.py, cross-checks them against the raw VietQuant output, writes `results/stops-<date>.json` and `.md` |
+| `bench_stops_optimize.py` | `research.optimize` TPE against Optuna TPE in one interpreter; writes `results/stops-optimize-<date>.json` and `.md` |
+| `check_stops_parity.py` | untimed: classifies every trade on which the fast engine and vectorbt disagree on the stop grids (stops only); exits 1 if any is not the documented gap-through-target case |
+
+Scenarios:
+
+1. **`from_signals` with stops, one run.** SMA(10) > SMA(50) crossover entries/exits, fixed 100
+   shares, zero costs, 1,000,000,000 cash. Cases: stop-loss 3% + take-profit 5%; the same with the
+   signal exits removed ("stops only"); trailing stop 4% + take-profit 5%. Shapes 1 x 5,000 and
+   50 x 2,520 bars. VietQuant `fast.from_signals(..., size_type="amount", stops=StopSpec(...),
+   engine="numpy" | "numba")` (the compiled engine needs numba: `uv run --with numba`)
+   against `vectorbt.Portfolio.from_signals(sl_stop, tp_stop, sl_trail=True)` with
+   `stop_entry_price="fillprice"`.
+2. **Stop grid.** 10 x 10 = 100 and 25 x 40 = 1,000 (sl, tp) pairs on 1 x 5,000 bars. VietQuant:
+   one `from_signals` call with `StopSpec(sl=[P], tp=[P])`, and `fast.sweep("sma_crossover",
+   {sl, tp})` with `workers=1, 4, 10` (process pool). vectorbt: entries tiled to one column per
+   pair, `sl_stop`/`tp_stop` as arrays (the tiling is inside the timed run). `fast.sweep` has no
+   compiled engine (its `engine` argument only chooses serial/thread/process/auto workers), so the
+   numba rows are `from_signals` calls with a stop axis.
+3. **Event engine bracket orders.** Long 100 shares at the next open after each SMA up-cross while
+   flat, with a stop at `round(close * 0.97, 2)` and a target at `round(close * 1.05, 2)` of the
+   decision bar, no signal exit. VietQuant `ctx.bracket(stop=, target=)`; backtrader
+   `buy_bracket(exectype=Market, stopprice=, limitprice=)`; backtesting.py `buy(size, sl=, tp=)`.
+   Shapes 1 x 10,000 and 50 x 2,520 (backtesting.py as 50 independent runs, PnL summed).
+4. **Optimiser overhead.** `research.optimize(fn, space, sampler={"name": "tpe", "n_startup": 10})`
+   against `optuna.samplers.TPESampler(n_startup_trials=10)`, same space and objective, serial.
+   Objectives: a closed-form 5-parameter function (sampler overhead dominates) and a fast-engine
+   backtest (4 parameters, milliseconds per trial). Reported: total wall time, ms per trial,
+   objective time and the remainder (sampler overhead). Best values per seed are recorded but are
+   not a quality claim.
+
+### Reproduce
+
+Run from the repository root. Install the competitors into a throwaway environment, never into the
+project:
+
+```bash
+DATE=$(date +%F)
+uv venv --python 3.12 /tmp/vq-ext2 && uv pip install --python /tmp/vq-ext2/bin/python \
+    vectorbt backtrader backtesting optuna
+EXT=/tmp/vq-ext2/bin/python
+
+uv run --locked --no-sync python benchmarks/speed/bench_stops_vietquant.py --date "$DATE"
+"$EXT" benchmarks/speed/bench_stops_external.py --date "$DATE"
+PYTHONPATH=src "$EXT" benchmarks/speed/bench_stops_optimize.py --date "$DATE"
+PYTHONPATH=src "$EXT" benchmarks/speed/check_stops_parity.py            # or: ... check_stops_parity.py numba
+
+# engines of the VietQuant side (re-runnable independently of the competitors)
+uv run --locked --no-sync --with numba python benchmarks/speed/bench_stops_vietquant.py --date "$DATE" --engine numpy
+uv run --locked --no-sync --with numba python benchmarks/speed/bench_stops_vietquant.py --date "$DATE" --engine numba --only fs --only sweep
+```
+
+`--engine numba` writes `results/stops-raw-<date>-vietquant-numba.json` (cold first-call compile time
+and `matches_numpy`, an exact trade/PnL comparison with the NumPy-engine file of the same date, are
+recorded in it); `bench_stops_external.py` merges only the NumPy-engine file.
+
+`--only fs|sweep|event` (repeatable) restricts the VietQuant script; `--only
+vbt-fs|vbt-sweep|backtrader|backtesting` the external one (`--dry` prints without writing).
+vectorbt compiles with numba on its first call; the first call in the process is timed once and
+kept as `cold_first_call_seconds` in the JSON and is not part of the table (the warm-up absorbs it).
+Run on an otherwise idle machine; the load average at start and end is in the JSON.
+
+### Parity checks and known semantic differences
+
+- **vectorbt, `from_signals`:** trade lists are compared as `(symbol, entry bar, exit bar)` sets and
+  exit prices per trade; the PnL difference is reconciled against the summed exit-price differences
+  of matching trades (`pnl_difference_unexplained` is float rounding, about 1e-6 on 1e9 cash).
+  Sizing is a fixed 100 shares on both sides so the engines' equity-based sizing rules do not
+  enter. Stop-loss + take-profit: identical entry and exit bars. Difference 1: when a signal exit
+  and a stop trigger on the same bar, VietQuant fills the signal exit at the open (market order
+  first), vectorbt fills at the stop price; "stops only" removes the overlap and agrees exactly.
+  Difference 2: a trailing stop in VietQuant starts from the entry *bar's* high, vectorbt's
+  from the entry price and later bars only (a pure-NumPy replay of the second rule reproduced all
+  62 vectorbt exit bars on 1 x 5,000); vectorbt also has no combined stop-loss + trailing stop in
+  the open-source `from_signals`, so the trailing case pairs `tsl` with `tp`. Difference 3: a bar
+  that opens at or beyond the take-profit and also reaches the stop fills the target at the open in
+  VietQuant (repository contract) and the stop in vectorbt; `check_stops_parity.py` shows these are
+  the only disagreeing trades on the stop grids.
+- **Stop grid:** per-set trade counts and PnL are compared to vectorbt's.
+  `fast.sweep` sizes entries by equity (`gross=1.0`), so its row is timing only.
+- **Event engines:** fills `(symbol, bar, signed quantity, price)` are compared one by one. backtesting.py
+  evaluates a new trade's stop and target on the entry bar itself, VietQuant and backtrader from the
+  next bar (the repository's conditional-order contract); the parity column counts those trades.

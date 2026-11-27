@@ -1,0 +1,389 @@
+"""Loaders and generators for :class:`~vietquant.hft.events.Event` tapes.
+
+* :func:`events_from_runtime` converts VietQuant runtime events (``BookSnapshot``, ``BookDelta``,
+  ``QuoteTick``, ``TradeTick``) -- the ones the recorder writes and the lake stores -- with
+  ``ts_event`` as the exchange clock and ``ts_init`` as the local clock.  :func:`load_jsonl` reads
+  recorder files and :func:`load_lake` reads a :class:`~vietquant.lake.Lake`.
+* :func:`events_from_snapshots` converts :mod:`vietquant.market.book` snapshots plus trades (the
+  output of :func:`vietquant.market.flow.simulate_market`).
+* :func:`load_csv` / :func:`save_csv` read and write the flat CSV format described there.
+* :func:`synthetic_events` builds a seeded L2 tape from the Hawkes order-flow simulator;
+  :func:`synthetic_l3_ops` / :func:`l3_events_from_ops` build a seeded market-by-order tape by
+  driving :class:`vietquant.market.book.OrderBook`.
+
+Snapshots are converted to *differences* against the previous snapshot, not to clear-and-reload
+sequences, so a periodic snapshot never looks like a mass cancellation to a queue model.
+"""
+
+from __future__ import annotations
+
+import csv
+import random
+from collections.abc import Iterable, Iterator, Sequence
+from decimal import Decimal
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from vietquant.hft import events as ev
+from vietquant.hft.asset import HftAsset
+from vietquant.hft.events import Event
+
+if TYPE_CHECKING:
+    from vietquant.lake import Lake
+    from vietquant.market.flow import FlowParams
+
+_CSV_FIELDS = ("kind", "exch_ts", "local_ts", "side", "price", "qty", "order_id")
+_SIDE_WORDS = {
+    "buy": 1,
+    "bid": 1,
+    "b": 1,
+    "1": 1,
+    "sell": -1,
+    "ask": -1,
+    "s": -1,
+    "a": -1,
+    "-1": -1,
+    "0": 0,
+}
+
+
+class _Shadow:
+    """Per-side level maps that turn snapshots into depth differences."""
+
+    def __init__(self) -> None:
+        self.levels: dict[int, dict[int, int]] = {1: {}, -1: {}}
+
+    def diff(self, side: int, new: dict[int, int], exch_ts: int, local_ts: int) -> Iterator[Event]:
+        old = self.levels[side]
+        for price in sorted(old.keys() - new.keys()):
+            yield Event(ev.DEPTH, exch_ts, local_ts, side, price, 0)
+        for price in sorted(new, reverse=side > 0):
+            if old.get(price) != new[price]:
+                yield Event(ev.DEPTH, exch_ts, local_ts, side, price, new[price])
+        self.levels[side] = dict(new)
+
+    def best(self) -> tuple[int | None, int | None]:
+        bids, asks = self.levels[1], self.levels[-1]
+        return (max(bids) if bids else None, min(asks) if asks else None)
+
+
+def events_from_snapshots(
+    snapshots: Iterable[Any],
+    trades: Iterable[Any],
+    asset: HftAsset,
+    *,
+    feed_latency_ns: int = 0,
+    feed_jitter_ns: int = 0,
+    seed: int = 0,
+) -> list[Event]:
+    """Depth differences from ``market.book.BookSnapshot`` s plus ``market.book.Trade`` s.
+
+    Exchange time is the snapshot/trade ``ts_ns``; local time adds ``feed_latency_ns`` plus a
+    seeded uniform ``[0, feed_jitter_ns]``.  Trades sort before the depth change stamped at the
+    same nanosecond (a print then the book change it caused).
+    """
+    if feed_latency_ns < 0 or feed_jitter_ns < 0:
+        raise ValueError("feed latency and jitter must not be negative")
+    rng = random.Random(seed)
+
+    def local(ts: int) -> int:
+        return ts + feed_latency_ns + (rng.randint(0, feed_jitter_ns) if feed_jitter_ns else 0)
+
+    shadow = _Shadow()
+    out: list[tuple[int, int, int, Event]] = []
+    n = 0
+    for trade in trades:
+        ts = trade.ts_ns
+        side = trade.aggressor.sign
+        out.append(
+            (
+                ts,
+                0,
+                n,
+                ev.trade_event(
+                    ts, local(ts), side, asset.to_ticks(trade.price), asset.to_lots(trade.quantity)
+                ),
+            )
+        )
+        n += 1
+    for snap in snapshots:
+        ts = snap.ts_ns
+        for side, levels in ((1, snap.bids), (-1, snap.asks)):
+            new = {asset.to_ticks(lv.price): asset.to_lots(lv.quantity) for lv in levels}
+            for e in shadow.diff(side, new, ts, local(ts)):
+                out.append((ts, 1, n, e))
+                n += 1
+    out.sort(key=lambda r: (r[0], r[1], r[2]))
+    return [r[3] for r in out]
+
+
+def events_from_runtime(
+    events: Iterable[Any], asset: HftAsset, *, instrument: str | None = None
+) -> list[Event]:
+    """Convert runtime events.  ``instrument`` (``"VENUE:SYMBOL"``) filters; ``None`` keeps all.
+
+    ``BookSnapshot`` becomes differences, ``BookDelta`` one level, ``QuoteTick`` a top-of-book
+    update (levels better than the quote are dropped), ``TradeTick`` a trade whose aggressor is
+    the event's, or -- when absent -- inferred from the shadow book (above mid buy, below mid sell,
+    at mid the previous direction).  Everything else is ignored.
+    """
+    from vietquant.core.domain import Side
+    from vietquant.runtime import events as rt
+
+    shadow = _Shadow()
+    out: list[Event] = []
+    last_dir = 1
+    for e in events:
+        if instrument is not None and getattr(e, "instrument", instrument) != instrument:
+            continue
+        x, loc = e.ts_event, e.ts_init
+        try:
+            if isinstance(e, rt.BookSnapshot):
+                for side, levels in ((1, e.bids), (-1, e.asks)):
+                    new = {
+                        asset.to_ticks(lv.price): asset.to_lots(lv.size)
+                        for lv in levels
+                        if lv.size > 0
+                    }
+                    out.extend(shadow.diff(side, new, x, loc))
+            elif isinstance(e, rt.BookDelta):
+                side = 1 if e.side is Side.BUY else -1
+                price, qty = asset.to_ticks(e.price), asset.to_lots(e.size)
+                book = shadow.levels[side]
+                if qty:
+                    book[price] = qty
+                else:
+                    book.pop(price, None)
+                out.append(Event(ev.DEPTH, x, loc, side, price, qty))
+            elif isinstance(e, rt.QuoteTick):
+                for side, price, size in ((1, e.bid, e.bid_size), (-1, e.ask, e.ask_size)):
+                    if price is None:
+                        continue
+                    p = asset.to_ticks(price)
+                    new = {
+                        k: v
+                        for k, v in shadow.levels[side].items()
+                        if (k <= p if side > 0 else k >= p)
+                    }
+                    new[p] = asset.to_lots(size)
+                    out.extend(shadow.diff(side, new, x, loc))
+            elif isinstance(e, rt.TradeTick):
+                price = asset.to_ticks(e.price)
+                if e.aggressor is not None:
+                    side = 1 if e.aggressor is Side.BUY else -1
+                else:
+                    bid, ask = shadow.best()
+                    if bid is not None and ask is not None and 2 * price != bid + ask:
+                        side = 1 if 2 * price > bid + ask else -1
+                    else:
+                        side = last_dir
+                last_dir = side
+                out.append(ev.trade_event(x, loc, side, price, asset.to_lots(e.size)))
+        except ValueError as exc:
+            raise ValueError(
+                f"cannot convert {getattr(e, 'kind', type(e).__name__)} event: {exc}"
+            ) from None
+    return out
+
+
+def load_jsonl(path: str | Path, asset: HftAsset, *, instrument: str | None = None) -> list[Event]:
+    """Events from recorder JSONL(.gz) file(s) (see :mod:`vietquant.runtime.recorder`)."""
+    from vietquant.runtime.replay import read_jsonl
+
+    return events_from_runtime(read_jsonl(path), asset, instrument=instrument)
+
+
+def load_lake(
+    lake: Lake,
+    instrument: str,
+    asset: HftAsset,
+    *,
+    start: Any = None,
+    end: Any = None,
+) -> list[Event]:
+    """Book, quote and trade events of one instrument from a VietQuant lake."""
+    stream = lake.events(
+        instruments=[instrument],
+        kinds=["book", "book_delta", "quote", "trade"],
+        start=start,
+        end=end,
+    )
+    return events_from_runtime(stream, asset, instrument=instrument)
+
+
+def _side(text: str) -> int:
+    try:
+        return _SIDE_WORDS[text.strip().lower()]
+    except KeyError:
+        raise ValueError(f"unknown side {text!r}") from None
+
+
+def load_csv(path: str | Path, asset: HftAsset) -> list[Event]:
+    """Read ``kind,exch_ts,local_ts,side,price,qty,order_id`` rows.
+
+    ``kind`` is one of depth, snapshot, clear, trade, add, cancel, modify, fill; ``side`` is
+    buy/bid/1 or sell/ask/-1 (for ``trade`` the aggressor, for ``fill`` the resting side);
+    ``price`` and ``qty`` are decimals converted to ticks/lots (off-grid values raise); a
+    timestamp of ``-1`` or blank marks an event seen by only one clock.  ``order_id`` may be blank.
+    """
+    out: list[Event] = []
+    with Path(path).open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        missing = {"kind", "exch_ts", "local_ts"} - set(reader.fieldnames or ())
+        if missing:
+            raise ValueError(f"CSV is missing columns {sorted(missing)}")
+        for number, row in enumerate(reader, 2):
+            try:
+                kind = ev.KIND_BY_NAME[row["kind"].strip().lower()]
+                x = int(row["exch_ts"] or -1)
+                loc = int(row["local_ts"] or -1)
+                side = _side(row.get("side") or "0")
+                price = asset.to_ticks(row["price"]) if row.get("price") else 0
+                qty = asset.to_lots(row["qty"]) if row.get("qty") else 0
+                oid = int(row.get("order_id") or 0)
+            except (KeyError, ValueError) as exc:
+                raise ValueError(f"{path}:{number}: {exc}") from None
+            out.append(Event(kind, x, loc, side, price, qty, oid))
+    return out
+
+
+def save_csv(events: Iterable[Event], path: str | Path, asset: HftAsset) -> None:
+    """Write events in the :func:`load_csv` format."""
+    with Path(path).open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(_CSV_FIELDS)
+        for e in events:
+            writer.writerow(
+                [
+                    ev.KIND_NAMES[e.kind],
+                    e.exch_ts,
+                    e.local_ts,
+                    e.side,
+                    asset.price(e.price),
+                    asset.quantity(e.qty),
+                    e.order_id,
+                ]
+            )
+
+
+# ---- synthetic data ---------------------------------------------------------------------
+
+
+def synthetic_events(
+    *,
+    asset: HftAsset | None = None,
+    seed: int = 0,
+    duration_s: float = 60.0,
+    initial_price: Decimal | str = "100.00",
+    depth: int = 10,
+    snapshot_interval_ms: int = 10,
+    feed_latency_ns: int = 1_000_000,
+    feed_jitter_ns: int = 0,
+    params: FlowParams | None = None,
+) -> tuple[HftAsset, list[Event]]:
+    """Seeded L2 tape from the Hawkes order-flow simulator :mod:`vietquant.market.flow`.
+
+    Returns ``(asset, events)``.  The book is sampled every ``snapshot_interval_ms`` ms and
+    converted to depth differences, trades keep their own timestamps.  Same arguments, same tape.
+    """
+    from vietquant.core.domain import Instrument
+    from vietquant.market.flow import FlowParams, simulate_market
+
+    asset = asset or HftAsset()
+    flow = params or FlowParams(initial_price=Decimal(str(initial_price)))
+    inst = Instrument(asset.symbol, tick_size=asset.tick_size, lot_size=asset.lot_size)
+    sim = simulate_market(
+        inst,
+        flow,
+        duration_s=duration_s,
+        seed=seed,
+        snapshot_interval_ms=snapshot_interval_ms,
+        depth=depth,
+    )
+    events = events_from_snapshots(
+        sim.snapshots,
+        sim.trades,
+        asset,
+        feed_latency_ns=feed_latency_ns,
+        feed_jitter_ns=feed_jitter_ns,
+        seed=seed + 1,
+    )
+    return asset, events
+
+
+L3Op = tuple[str, int, int, int, int]  # (op, order_id, side, price_ticks, lots)
+
+
+def synthetic_l3_ops(
+    seed: int,
+    n_ops: int,
+    *,
+    center: int = 1000,
+    spread_levels: int = 6,
+    max_qty: int = 8,
+    cancel_prob: float = 0.25,
+    market_prob: float = 0.12,
+    first_id: int = 1,
+) -> list[L3Op]:
+    """A seeded order-flow script for a market-by-order book.
+
+    Operations are ``("limit", id, side, price, lots)``, ``("market", id, side, 0, lots)`` and
+    ``("cancel", id, 0, 0, 0)``.  Limit prices are drawn around a *fixed* ``center`` (bids at
+    ``center - 1 - k``, asks at ``center + 1 + k``, ``0 <= k < spread_levels``), so the flow never
+    depends on the state of the book and two replays of one script differ only by what you inject.
+    """
+    rng = random.Random(seed)
+    ops: list[L3Op] = []
+    live: list[int] = []
+    next_id = first_id
+    for _ in range(n_ops):
+        r = rng.random()
+        if r < cancel_prob and live:
+            victim = live.pop(rng.randrange(len(live)))
+            ops.append(("cancel", victim, 0, 0, 0))
+        elif r < cancel_prob + market_prob:
+            ops.append(("market", next_id, rng.choice((1, -1)), 0, rng.randint(1, max_qty)))
+            next_id += 1
+        else:
+            side = rng.choice((1, -1))
+            k = rng.randrange(spread_levels)
+            price = center - 1 - k if side > 0 else center + 1 + k
+            ops.append(("limit", next_id, side, price, rng.randint(1, max_qty)))
+            live.append(next_id)
+            next_id += 1
+    return ops
+
+
+def l3_events_from_ops(
+    ops: Sequence[L3Op],
+    asset: HftAsset,
+    *,
+    step_ns: int = 1_000_000,
+    start_ns: int = 1_000_000_000,
+    feed_latency_ns: int = 0,
+) -> list[Event]:
+    """Replay an op script through :class:`vietquant.market.book.OrderBook` and emit the
+    market-by-order feed it would publish: ``ADD`` for what rests, ``FILL`` (resting side) per
+    maker execution, ``CANCEL`` for successful cancels.  Operation ``i`` happens at
+    ``start_ns + (i + 1) * step_ns``."""
+    from vietquant.core.domain import Instrument
+    from vietquant.market.book import OrderBook
+
+    book = OrderBook(Instrument(asset.symbol, tick_size=asset.tick_size, lot_size=asset.lot_size))
+    sides: dict[int, int] = {}
+    out: list[Event] = []
+    for i, (op, oid, side, price, lots) in enumerate(ops):
+        ts = start_ns + (i + 1) * step_ns
+        loc = ts + feed_latency_ns
+        if op == "cancel":
+            if book.cancel_ticks(oid):
+                out.append(Event(ev.CANCEL, ts, loc, sides.get(oid, 0), 0, 0, oid))
+            continue
+        outcome = book.submit_ticks(oid, side > 0, None if op == "market" else price, lots)
+        for fill in outcome.fills:
+            out.append(Event(ev.FILL, ts, loc, -side, fill.price, fill.lots, fill.maker_id))
+        resting = outcome.status.name in ("ACCEPTED", "PARTIALLY_FILLED")
+        if resting:
+            sides[oid] = side
+            out.append(Event(ev.ADD, ts, loc, side, price, lots - outcome.filled, oid))
+    return out

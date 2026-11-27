@@ -106,6 +106,9 @@ class ServerConfig:
     ws_ping_s: float = 30.0
     ws_max_message: int = 64 * 1024
     read_timeout_s: float = 30.0
+    max_trials: int = 200  # search trials, mining candidates and audit reruns per research job
+    max_workers: int = 2  # parallel evaluations inside one /optimize or /walk-forward job
+    research_timeout_s: float = 120.0  # soft wall-clock budget of one search (no new trials after)
 
     def validate(self) -> None:
         if self.host not in LOOPBACK_HOSTS and not len(self.tokens):
@@ -123,11 +126,15 @@ class ServerConfig:
             ("max_connections", 1),
             ("max_ws", 0),
             ("ws_max_message", 125),
+            ("max_trials", 1),
+            ("max_workers", 1),
         ):
             if getattr(self, name) < low:
                 raise ServerConfigError(f"{name} must be at least {low}")
         if self.rate_per_minute <= 0 or self.ws_ping_s <= 0 or self.read_timeout_s <= 0:
             raise ServerConfigError("rate_per_minute, ws_ping_s and read_timeout_s must be > 0")
+        if self.research_timeout_s <= 0:
+            raise ServerConfigError("research_timeout_s must be > 0")
         for origin in self.cors_origins:
             if origin != "*" and not re.fullmatch(r"https?://[^/\s]+", origin):
                 raise ServerConfigError(

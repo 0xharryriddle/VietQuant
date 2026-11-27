@@ -1102,7 +1102,7 @@ class ScatterChart extends Chart {
     this.opts = opts;
     this.pts = null;
   }
-  set(pts) { this.pts = pts; this.invalidate(); }
+  set(pts, lines) { this.pts = pts; this.lines = lines || []; this.invalidate(); }
   draw(ctx, p) {
     const q = this.pts;
     if (!q || !q.x.length) return;
@@ -1139,6 +1139,20 @@ class ScatterChart extends Chart {
       if (horizontal) { const y = Math.round(sy.px(v)) + 0.5; ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); }
       else { const x = Math.round(sx.px(v)) + 0.5; ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); }
       ctx.stroke();
+    }
+    for (const L of this.lines || []) {
+      ctx.strokeStyle = L.color || C.ink;
+      ctx.lineWidth = L.width || 1.4;
+      ctx.beginPath();
+      let open = false, prev = 0;
+      L.x.forEach((x, i) => {
+        if (!Number.isFinite(x) || !Number.isFinite(L.y[i])) return;
+        if (!open) ctx.moveTo(sx.px(x), sy.px(L.y[i]));
+        else { if (L.step) ctx.lineTo(sx.px(x), sy.px(prev)); ctx.lineTo(sx.px(x), sy.px(L.y[i])); }
+        open = true; prev = L.y[i];
+      });
+      ctx.stroke();
+      ctx.lineWidth = 1;
     }
     if (this.opts.diag) {
       const lo = Math.max(x0, y0), hi = Math.min(x1, y1);
@@ -3271,7 +3285,8 @@ class XYChart extends Chart {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const takeX = (x) => { if (Number.isFinite(x)) { if (x < x0) x0 = x; if (x > x1) x1 = x; } };
     const takeY = (y) => { if (Number.isFinite(y)) { if (y < y0) y0 = y; if (y > y1) y1 = y; } };
-    for (const s of this.series) s.x.forEach((x, i) => { takeX(x); takeY(s.y[i]); });
+    for (const s of this.series) s.x.forEach((x, i) => { takeX(x); takeY(s.y[i]); if (s.lo) { takeY(s.lo[i]); takeY(s.hi[i]); } });
+    for (const vl of this.opts.vlines || []) takeX(vl.x);
     for (const m of this.marks) { takeX(m.x); takeY(m.y); takeY(m.lo); takeY(m.hi); }
     for (const hl of this.opts.hlines || []) takeY(hl.y);
     if (!(x0 <= x1)) return;
@@ -3309,6 +3324,39 @@ class XYChart extends Chart {
       ctx.beginPath(); ctx.moveTo(p.x, y); ctx.lineTo(p.x + p.w, y); ctx.stroke();
     }
     ctx.setLineDash([]);
+    for (const vl of this.opts.vlines || []) {
+      const x = Math.round(sx.px(vl.x)) + 0.5;
+      ctx.strokeStyle = vl.color || C.bench;
+      ctx.setLineDash(vl.dash || [4, 3]);
+      ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
+      if (vl.label) {
+        ctx.setLineDash([]);
+        ctx.font = font(11);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = C.text2;
+        ctx.fillText(vl.label, x + 5, p.y + 4);
+      }
+    }
+    ctx.setLineDash([]);
+    for (const s of this.series) {
+      if (s.lo) {
+        // confidence band: one filled strip per run of finite bounds
+        ctx.fillStyle = alpha(s.color, 0.12);
+        let run = [];
+        const flush = () => {
+          if (run.length > 1) {
+            ctx.beginPath();
+            run.forEach((i, k) => ctx[k ? 'lineTo' : 'moveTo'](sx.px(s.x[i]), sy.px(s.hi[i])));
+            for (let k = run.length - 1; k >= 0; k--) ctx.lineTo(sx.px(s.x[run[k]]), sy.px(s.lo[run[k]]));
+            ctx.closePath(); ctx.fill();
+          }
+          run = [];
+        };
+        s.x.forEach((x, i) => { if (Number.isFinite(x) && Number.isFinite(s.lo[i]) && Number.isFinite(s.hi[i])) run.push(i); else flush(); });
+        flush();
+      }
+    }
     for (const s of this.series) {
       ctx.strokeStyle = s.color;
       ctx.lineWidth = s.width || 1.4;
@@ -3379,7 +3427,7 @@ class XYChart extends Chart {
         if (!s.x.length || s.noTip) continue;
         const i = nearest(s.x, xv);
         if (head == null) head = (this.opts.xName || 'x') + ' ' + xfmt(s.x[i]);
-        rows.push({ c: s.color, l: s.label, v: Number.isFinite(s.y[i]) ? yfmt(s.y[i]) : NA });
+        rows.push({ c: s.color, l: s.label, v: Number.isFinite(s.y[i]) ? yfmt(s.y[i]) + (s.lo && Number.isFinite(s.lo[i]) ? ` [${yfmt(s.lo[i])}, ${yfmt(s.hi[i])}]` : '') : NA });
       }
       let best = null;
       for (const m of this.marks) if (Math.abs(sx.px(m.x) - mouse.x) < 9 && (!best || Math.abs(m.x - xv) < Math.abs(best.x - xv))) best = m;
@@ -4547,6 +4595,824 @@ function buildOffline(root, d) {
   root.append(el('p', { class: 'vq-note', text: `Off-policy estimators (IS, WIS, PDIS, DR, FQE) re-weight or model logged behaviour data to value other policies; their variance grows with the mismatch between behaviour and target policy, which the effective sample size exposes. The online truth is measured on fresh simulated episodes and is only available because this is a simulator. ${verdict}`.trim() }));
 }
 
+// ======================================================================================
+// research dashboards (kinds "optimization", "factor", "hft", "event_study", "portfolio_opt")
+// ======================================================================================
+const ordinal = (n) => { const v = Math.round(n), m = v % 100, s = ['th', 'st', 'nd', 'rd']; return v + (s[(m - 20) % 10] || s[m] || s[0]); };
+const pctRank = (v) => (isNum(v) ? `${ordinal(v * 100)} percentile` : NA);
+const paramVal = (v) => (v == null ? NA : typeof v === 'number' ? fmtNum(v) : String(v));
+const paramText = (params) => Object.entries(params).map(([k, v]) => `${k} = ${paramVal(v)}`).join(', ');
+const fmt2 = (v) => (isNum(v) ? fmtNum(v, 2) : NA);
+const fmt3 = (v) => (isNum(v) ? fmtNum(v, 3) : NA);
+const pct0 = (v) => fmtPct(v, 0);
+const pct1 = (v) => fmtPct(v, 1);
+const countFmt = (v) => (Number.isInteger(v) ? fmtNum(v, 0) : '');
+const mean = (a) => a.reduce((s, v) => s + v, 0) / (a.length || 1);
+const sd = (a) => { const m = mean(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, a.length - 1)); };
+
+/** Evenly spaced category bars: items [{label, y, color, lo, hi, rows}] -> bars plus the tick labels. */
+function catBars(items) {
+  return {
+    bars: items.map((it, i) => ({ x0: i + 0.14, x1: i + 0.86, y: it.y, color: it.color, label: it.label, lo: it.lo, hi: it.hi, rows: it.rows })),
+    ticks: items.map((it, i) => [i + 0.5, it.label]),
+  };
+}
+
+/** Parallel coordinates: axes [{name, norm[], lo, hi, cats}] (norm 0..1 or NaN, one value per line); score[] shades the lines. */
+class ParallelChart extends Chart {
+  constructor(host, opts = {}) {
+    super(host, Object.assign({ margin: { l: 44, r: 44, t: 40, b: 24 } }, opts));
+    this.opts = opts;
+    this.axes = [];
+    this.score = [];
+    this.best = -1;
+  }
+  set(axes, score, best) { this.axes = axes; this.score = score; this.best = best; this.invalidate(); }
+  xOf(p, k) { return p.x + (this.axes.length > 1 ? (p.w * k) / (this.axes.length - 1) : p.w / 2); }
+  draw(ctx, p) {
+    const A = this.axes, n = A.length, m = this.score.length;
+    if (n < 2 || !m) return;
+    const yOf = (v) => p.y + p.h * (1 - v);
+    const finite = this.score.filter(isNum);
+    const lo = Math.min(...finite), hi = Math.max(...finite);
+    const shade = (s) => (isNum(s) ? lerpColor(hex(C.bench), hex(C.c1), hi > lo ? (s - lo) / (hi - lo) : 0.5) : C.bench);
+    ctx.font = font(11);
+    ctx.textBaseline = 'middle';
+    A.forEach((a, k) => {
+      const x = Math.round(this.xOf(p, k)) + 0.5;
+      ctx.strokeStyle = C.lineStrong;
+      ctx.beginPath(); ctx.moveTo(x, p.y); ctx.lineTo(x, p.y + p.h); ctx.stroke();
+      ctx.fillStyle = C.text;
+      ctx.textAlign = 'center';
+      ctx.fillText(a.name, x, p.y - 26);
+      ctx.fillStyle = C.axis;
+      if (a.cats) {
+        ctx.textAlign = k === n - 1 ? 'right' : 'left';
+        a.cats.forEach((c, j) => ctx.fillText(c, x + (k === n - 1 ? -6 : 6), yOf(a.cats.length > 1 ? j / (a.cats.length - 1) : 0.5)));
+      } else {
+        ctx.textAlign = 'center';
+        ctx.fillText(a.fmt(a.hi), x, p.y - 11);
+        ctx.fillText(a.fmt(a.lo), x, p.y + p.h + 12);
+      }
+    });
+    // the pointer picks the line nearest to it on the segment it is over
+    let hit = -1;
+    const mouse = this.mouse;
+    if (mouse && mouse.x >= p.x && mouse.x <= p.x + p.w) {
+      const seg = clamp(Math.floor(((mouse.x - p.x) / p.w) * (n - 1)), 0, n - 2);
+      const f = ((mouse.x - this.xOf(p, seg)) / (this.xOf(p, seg + 1) - this.xOf(p, seg))) || 0;
+      let best = 9;
+      for (let i = 0; i < m; i++) {
+        const a = A[seg].norm[i], c = A[seg + 1].norm[i];
+        if (!isNum(a) || !isNum(c)) continue;
+        const dy = Math.abs(yOf(a + (c - a) * f) - mouse.y);
+        if (dy < best) { best = dy; hit = i; }
+      }
+    }
+    const order = Array.from({ length: m }, (_, i) => i).sort((a, b) => (isNum(this.score[a]) ? this.score[a] : -Infinity) - (isNum(this.score[b]) ? this.score[b] : -Infinity));
+    const trace = (i) => {
+      ctx.beginPath();
+      let open = false;
+      A.forEach((a, k) => {
+        const v = a.norm[i];
+        if (!isNum(v)) { open = false; return; }
+        const x = this.xOf(p, k), y = yOf(v);
+        if (!open) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        open = true;
+      });
+      ctx.stroke();
+    };
+    ctx.lineJoin = 'round';
+    for (const i of order) {
+      if (i === this.best || i === hit) continue;
+      ctx.strokeStyle = alpha(shade(this.score[i]), isNum(this.score[i]) ? 0.5 : 0.2);
+      ctx.lineWidth = 1;
+      trace(i);
+    }
+    for (const [i, color, w] of [[this.best, C.ink, 2.2], [hit, C.accent, 2.4]]) {
+      if (i < 0) continue;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      trace(i);
+    }
+    ctx.lineWidth = 1;
+    if (hit >= 0 && this.opts.tip) { const t = this.opts.tip(hit); this.showTip(mouse.x, mouse.y, t.h, t.rows); } else this.hideTip();
+  }
+}
+
+/** Cluster tree: tree {order, merges[{left, right, height, size}], clusters}; leaves in tree.order along x. */
+class DendrogramChart extends Chart {
+  constructor(host, opts = {}) {
+    super(host, Object.assign({ margin: { l: 48, r: 12, t: 12, b: 62 } }, opts));
+    this.opts = opts;
+    this.names = [];
+    this.tree = null;
+  }
+  set(names, tree) {
+    this.names = names;
+    this.m.b = clamp(Math.max(...names.map((s) => s.length)) * 6.4 + 16, 40, 130);
+    this.tree = tree;
+    const n = names.length;
+    this.leafAt = new Array(2 * n - 1);
+    this.ht = new Array(2 * n - 1).fill(0);
+    this.leaves = new Array(2 * n - 1);
+    tree.order.forEach((leaf, i) => { this.leafAt[leaf] = i; this.leaves[leaf] = [leaf]; });
+    tree.merges.forEach((m, i) => {
+      const id = n + i;
+      this.leafAt[id] = (this.leafAt[m.left] + this.leafAt[m.right]) / 2;
+      this.ht[id] = m.height;
+      this.leaves[id] = this.leaves[m.left].concat(this.leaves[m.right]);
+    });
+    this.invalidate();
+  }
+  tone(id) {
+    const cl = this.tree.clusters;
+    if (!cl) return C.text2;
+    const first = cl[this.leaves[id][0]];
+    return this.leaves[id].every((l) => cl[l] === first) ? PALETTE[first % PALETTE.length] : C.text3;
+  }
+  draw(ctx, p) {
+    if (!this.tree) return;
+    const n = this.names.length, M = this.tree.merges;
+    const top = Math.max(1e-9, ...M.map((m) => m.height)) * 1.06;
+    const sy = new Scale().domain(0, top).range(p.y + p.h, p.y);
+    const slot = p.w / n;
+    const px = (pos) => p.x + (pos + 0.5) * slot;
+    const yt = linearTicks(0, top, Math.max(2, p.h / 38));
+    drawYAxis(ctx, p, sy, yt.ticks, yt.step, (v) => fmtNum(v, 2));
+    const mouse = this.mouse;
+    let hit = -1;
+    ctx.lineWidth = 1.5;
+    M.forEach((m, i) => {
+      const id = n + i, y = sy.px(m.height);
+      const xl = px(this.leafAt[m.left]), xr = px(this.leafAt[m.right]);
+      if (mouse && Math.abs(mouse.y - y) < 6 && mouse.x >= Math.min(xl, xr) - 4 && mouse.x <= Math.max(xl, xr) + 4) hit = i;
+      for (const [c, x] of [[m.left, xl], [m.right, xr]]) {
+        ctx.strokeStyle = this.tone(c);
+        ctx.beginPath(); ctx.moveTo(x, sy.px(this.ht[c])); ctx.lineTo(x, y); ctx.stroke();
+      }
+      ctx.strokeStyle = this.tone(id);
+      ctx.beginPath(); ctx.moveTo(xl, y); ctx.lineTo(xr, y); ctx.stroke();
+    });
+    ctx.lineWidth = 1;
+    ctx.font = font(11);
+    ctx.fillStyle = C.axis;
+    ctx.textBaseline = 'middle';
+    this.tree.order.forEach((leaf, i) => {
+      ctx.save();
+      ctx.translate(px(i), p.y + p.h + 8);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = 'right';
+      ctx.fillText(this.names[leaf], 0, 0);
+      ctx.restore();
+    });
+    drawFrame(ctx, p);
+    if (hit >= 0) {
+      const m = M[hit], ids = this.leaves[n + hit].map((l) => this.names[l]);
+      this.showTip(mouse.x, mouse.y, `Merge at distance ${fmtNum(m.height, 3)}`, [{ l: 'assets', v: String(m.size) }, { l: 'members', v: ids.length > 6 ? `${ids.slice(0, 6).join(', ')}, \u2026` : ids.join(', ') }]);
+    } else this.hideTip();
+  }
+}
+
+/** Bin one parameter column: [{label, idx[]}] per category, per distinct value or equal-width bins. */
+function binColumn(col, kind, maxBins = 8) {
+  const rows = col.map((v, i) => [v, i]).filter(([v]) => v != null);
+  if (kind === 'cat') {
+    const cats = [...new Set(rows.map(([v]) => v))].sort();
+    return cats.map((c) => ({ label: String(c), idx: rows.filter(([v]) => v === c).map(([, i]) => i) }));
+  }
+  const vals = [...new Set(rows.map(([v]) => v))].sort((a, c) => a - c);
+  if (vals.length <= maxBins) return vals.map((v) => ({ label: fmtNum(v), idx: rows.filter(([x]) => x === v).map(([, i]) => i) }));
+  const lo = vals[0], hi = vals[vals.length - 1], w = (hi - lo) / maxBins;
+  const bins = Array.from({ length: maxBins }, (_, k) => ({ label: fmtNum(lo + (k + 0.5) * w), idx: [] }));
+  for (const [v, i] of rows) bins[Math.min(maxBins - 1, Math.floor((v - lo) / w))].idx.push(i);
+  return bins.filter((bn) => bn.idx.length);
+}
+
+/** y against one parameter: a line for numbers, diamonds for categories (the x axis shows the labels). */
+function paramPlot(host, yFmt) {
+  const chart = new XYChart(host, { yFmt, xPad: 0.05 });
+  const set = (kind, name, x, y, label) => {
+    const cats = kind === 'cat' ? x : null;
+    chart.opts.xLabel = name;
+    chart.opts.xFmt = cats ? (v) => (Number.isInteger(v) && cats[v] !== undefined ? cats[v] : '') : null;
+    const xs = cats ? x.map((_, i) => i) : x;
+    chart.set(cats ? [] : [{ label, color: C.c1, x: xs, y, width: 1.6 }], xs.map((v, i) => ({ x: v, y: y[i], color: C.c1, size: 4, label })));
+  };
+  return { chart, set };
+}
+
+function buildOptimization(root, d) {
+  const T = d.trials, W = d.walk_forward, S = d.study, B = d.best;
+  const st = [];
+  if (T) {
+    st.push('The best of ', b(fmtNum(mv(d, 'n_trials'), 0)), ' trials scored ', b(fmtNum(B.score)), ` on ${d.objective} with ${paramText(B.params)}.`);
+    if (S && isNum(S.deflated_sharpe)) {
+      st.push(' Its deflated Sharpe is ', b(S.deflated_sharpe.toFixed(2)), S.deflated_sharpe < 0.95 ? ', below the 0.95 that separates skill from luck' : ', above the 0.95 that separates skill from luck',
+        isNum(S.pbo) ? `; the probability of backtest overfitting is ${S.pbo.toFixed(2)}.` : '.');
+    }
+  }
+  if (W) {
+    const om = W.oos_metrics;
+    st.push(T ? ' ' : '', 'Walk-forward over ', b(fmtNum(mv(d, 'folds'), 0)), ' folds returned ', b(signedPct(om.total_return)), ' out of sample',
+      isNum(om.sharpe) ? ` (Sharpe ${fmtNum(om.sharpe)})` : '', isNum(W.selection_percentile) ? `; the chosen set ranked at the ${pctRank(W.selection_percentile)} of its fold\u2019s candidates on average.` : '.');
+  }
+  const grid = rlHead(root, d, {
+    statement: st,
+    heads: [
+      { key: 'best_score', ctx: (m, by) => `${d.objective}, ${fmtMetric(by.n_evaluated && by.n_evaluated.value, 'int')} evaluated` },
+      { key: 'dsr', ctx: () => 'deflated Sharpe; below 0.95 looks like luck' },
+      { key: 'oos_return', signed: true, ctx: () => 'stitched out of sample' },
+      { key: 'oos_sharpe', ctx: () => 'out of sample, annualised' },
+      { key: 'pbo', ctx: () => 'probability of backtest overfitting' },
+    ],
+  });
+
+  if (T) {
+    const names = Object.keys(T.params);
+    const budgets = [...new Set(T.budget)].sort((a, c) => a - c), top = budgets[budgets.length - 1];
+    const paramAt = (i) => Object.fromEntries(names.map((k) => [k, T.params[k][i]]));
+    const use = T.trial.map((_, i) => i).filter((i) => isNum(T.score[i]) && T.budget[i] === top);
+
+    const bp = addPanel(grid, 'Best configuration', 's4', 'h-md', { hint: `trial ${B.trial}, higher is better` });
+    bp.host.classList.add('vq-pad');
+    const facts = [['Score', fmtNum(B.score)], ['Objective', d.objective], ['Sampler', d.sampler], ...Object.entries(B.params).map(([k, v]) => [optTitle(k), paramVal(v)])];
+    for (const [k, v] of Object.entries(B.metrics)) if (isNum(v) && k !== 'periods') facts.push([optTitle(k), fmtNum(v)]);
+    dlBox(bp.host, facts);
+
+    const op = addPanel(grid, 'Objective by trial', 's8', 'h-md', { hint: `one dot per trial \u00b7 line = best so far${budgets.length > 1 ? ' at the top budget' : ''} \u00b7 highlighted = chosen` });
+    const scatter = new ScatterChart(op.host, {
+      xLabel: 'trial',
+      tip: (i) => ({ h: `trial ${T.trial[i]}${T.cached[i] ? ' (cached)' : ''}`, rows: [{ l: 'score', v: fmtNum(T.score[i]) }, ...(budgets.length > 1 ? [{ l: 'budget', v: fmtNum(T.budget[i]) }] : []), ...Object.entries(paramAt(i)).map(([k, v]) => ({ l: optTitle(k), v: paramVal(v) }))] }),
+    });
+    let run = -Infinity;
+    const bestSoFar = T.trial.map((_, i) => { if (isNum(T.score[i]) && T.budget[i] === top) run = Math.max(run, T.score[i]); return run === -Infinity ? NaN : run; });
+    scatter.set(
+      { x: T.trial, y: T.score.map(num), color: T.trial.map((t, i) => (t === B.trial ? C.ink : budgets.length > 1 ? PALETTE[budgets.indexOf(T.budget[i]) % PALETTE.length] : C.c1)) },
+      [{ x: T.trial, y: bestSoFar, color: C.ink, step: true, width: 1.2 }],
+    );
+
+    grid.append(section('What drives the score'));
+    if (d.importance.length) {
+      const ip = addPanel(grid, 'Parameter importance', 's4', 'h-md', { hint: 'share of score variance one parameter explains alone' });
+      const { bars, ticks } = catBars(d.importance.map((e) => ({ label: e.param, y: e.importance, color: C.c1, rows: [{ l: 'importance', v: fmtPct(e.importance, 1) }, { l: 'trials', v: fmtNum(e.n, 0) }] })));
+      new BarChart(ip.host, { xTicks: ticks, yFmt: pct0, valueLabel: 'Importance' }).set(bars);
+    }
+    const mnames = Object.keys(d.marginal);
+    if (mnames.length) {
+      const mp = addPanel(grid, 'Mean score by parameter', 's4', 'h-md', { hint: 'other parameters vary at random' });
+      let mk = mnames[0];
+      const plot = paramPlot(mp.host, null);
+      const redraw = () => { const M = d.marginal[mk]; plot.set(M.kind, mk, M.x, M.y, 'mean score'); };
+      if (mnames.length > 1) mp.header.append(selectEl('Parameter', mnames.map((k) => [k, k]), mk, (v) => { mk = v; redraw(); }));
+      redraw();
+    }
+    const sliceNames = names.filter((k) => use.some((i) => T.params[k][i] != null));
+    if (sliceNames.length >= 2) {
+      const ranked = d.importance.map((e) => e.param).filter((k) => sliceNames.includes(k));
+      let xk = ranked[0] || sliceNames[0], yk = ranked[1] || sliceNames.find((k) => k !== xk);
+      const sp = addPanel(grid, 'Two-parameter slice', 's4', 'h-md', { hint: 'mean score per cell, trials at the top budget' });
+      const mc = new MatrixChart(sp.host, { mode: 'seq', fmt: (v) => fmtNum(v), valueLabel: 'Mean score', margin: { l: 64, t: 22, b: 30 } });
+      const drawSlice = () => {
+        const xb = binColumn(use.map((i) => T.params[xk][i]), d.param_kinds[xk]), yb = binColumn(use.map((i) => T.params[yk][i]), d.param_kinds[yk]);
+        const cell = yb.map((yy) => xb.map((xx) => { const hit = yy.idx.filter((j) => xx.idx.includes(j)); return hit.length ? mean(hit.map((j) => T.score[use[j]])) : NaN; }));
+        mc.opts.tipRows = (r, c) => [{ l: 'trials', v: String(yb[r].idx.filter((j) => xb[c].idx.includes(j)).length) }];
+        mc.set(yb.map((v) => v.label), xb.map((v) => v.label), cell);
+      };
+      sp.header.append(selectEl('Columns', sliceNames.map((k) => [k, `x: ${k}`]), xk, (v) => { xk = v; drawSlice(); }), selectEl('Rows', sliceNames.map((k) => [k, `y: ${k}`]), yk, (v) => { yk = v; drawSlice(); }));
+      drawSlice();
+    }
+
+    const pp = addPanel(grid, 'Parallel coordinates', 's8', 'h-lg', { hint: 'one line per trial at the top budget \u00b7 blue = higher score \u00b7 bold = chosen \u00b7 last axis = score' });
+    const scores = use.map((i) => T.score[i]);
+    const slo = Math.min(...scores), shi = Math.max(...scores);
+    const axes = names.map((k) => {
+      const col = use.map((i) => T.params[k][i]);
+      if (d.param_kinds[k] === 'cat') {
+        const cats = [...new Set(col.filter((v) => v != null))].sort();
+        return { name: k, cats, norm: col.map((v) => (v == null ? NaN : cats.length > 1 ? cats.indexOf(v) / (cats.length - 1) : 0.5)) };
+      }
+      const f = col.filter(isNum), lo = Math.min(...f), hi = Math.max(...f);
+      return { name: k, lo, hi, fmt: (v) => fmtNum(v), norm: col.map((v) => (isNum(v) ? (v - lo) / (hi - lo || 1) : NaN)) };
+    });
+    axes.push({ name: 'score', lo: slo, hi: shi, fmt: (v) => fmtNum(v), norm: scores.map((v) => (v - slo) / (shi - slo || 1)) });
+    new ParallelChart(pp.host, { tip: (j) => { const i = use[j]; return { h: `trial ${T.trial[i]}`, rows: [{ l: 'score', v: fmtNum(T.score[i]) }, ...Object.entries(paramAt(i)).map(([k, v]) => ({ l: optTitle(k), v: paramVal(v) }))] }; } })
+      .set(axes, scores, use.findIndex((i) => T.trial[i] === B.trial));
+
+    const hp = addPanel(grid, 'Score distribution', 's4', 'h-lg', { hint: `${use.length} scored trials \u00b7 line = chosen` });
+    if (use.length > 1 && shi > slo) new BarChart(hp.host, { xFmt: (v) => fmtNum(v), yFmt: countFmt, valueLabel: 'Trials', vlines: [{ x: B.score, label: `chosen ${fmtNum(B.score)}`, color: C.ink }] }).set(binBars(scores, clamp(Math.ceil(Math.sqrt(use.length)) + 2, 6, 24), () => C.c1, (a, c) => `${fmtNum(a)} \u2026 ${fmtNum(c)}`));
+    else hp.host.append(el('p', { class: 'vq-note', text: 'Too few distinct scores to draw a distribution.' }));
+  }
+
+  if (S) {
+    grid.append(section('Selection bias: how much of the winning score is luck?'));
+    const rows = [
+      ['Deflated Sharpe', fmt3(S.deflated_sharpe), `Probability that the best trial\u2019s true Sharpe beats the best of ${S.n_trials} unskilled trials; below about 0.95 it is not distinguishable from luck.`],
+      ['Best trial Sharpe', fmt2(S.best_sharpe), 'Annualised Sharpe ratio of the best trial in the study.'],
+      ['Expected best by luck', isNum(S.expected_max_sharpe) ? fmtNum(S.expected_max_sharpe, 4) : NA, 'Per-period Sharpe the best of that many unskilled trials would reach.'],
+      ['Probability of overfitting', isNum(S.pbo) ? fmt3(S.pbo) : NA, isNum(S.pbo) ? 'Share of train/test splits where the in-sample winner lands below the median out of sample (CSCV).' : `Not computed${S.pbo_reason ? `: ${S.pbo_reason}` : ''}.`],
+      ['Trials counted', fmtNum(S.n_trials, 0), `${fmtNum(S.n_unique_configs, 0)} distinct configurations recorded in study \u201c${S.name}\u201d.`],
+      ['Verdict', optTitle(S.verdict), 'Significant needs a deflated Sharpe of at least 0.95.'],
+      ...S.notes.map((n) => ['Note', '', n]),
+    ].map(([label, value, why]) => ({ label, value, why }));
+    tablePanel(grid, 'Study report', 's12', [
+      { k: 'label', l: 'Diagnostic', f: (v) => v }, { k: 'value', l: 'Value', f: (v) => v }, { k: 'why', l: 'Reading', f: (v) => v, cls: () => 'wide' },
+    ], rows, { maxHeight: 280 }, { hint: 'counts only trials recorded in the study, so the deflation is a floor' });
+  }
+
+  if (W) {
+    grid.append(section('Walk-forward: parameters chosen on the past, scored on the next window'));
+    const F = W.folds, ST = W.stitched, nf = F.fold.length;
+    const ep = addPanel(grid, 'Stitched out-of-sample equity', 's7', 'h-md', { hint: `test windows compounded in order, start = ${fmtNum(ST.initial)} \u00b7 ticks = fold starts` });
+    new TimeChart(ep.host, { yFmt: (v) => fmtNum(v, 3) }).setLayers([
+      { type: 'hline', y: ST.initial, color: C.bench },
+      { type: 'line', x: ST.t, y: ST.equity, color: C.ink, label: 'out-of-sample equity', width: 1.6, fmt: (v) => fmtNum(v, 3) },
+      { type: 'vmarks', x: F.test_start, color: alpha(C.text3, 0.7), noscale: true, noTip: true },
+    ]);
+    const pcp = addPanel(grid, 'Selection percentile by fold', 's5', 'h-md', { hint: 'rank of the chosen set among the fold\u2019s candidates on test data \u00b7 dashed = median' });
+    const { bars, ticks } = catBars(F.fold.map((f, i) => ({ label: `#${f}`, y: isNum(F.percentile[i]) ? F.percentile[i] : 0, color: isNum(F.percentile[i]) ? C.c1 : C.bench, rows: [{ l: 'percentile', v: pctRank(F.percentile[i]) }, { l: 'candidates', v: fmtNum(F.n_candidates[i], 0) }] })));
+    new BarChart(pcp.host, { xTicks: ticks, yFmt: pct0, hlines: [{ y: 0.5, color: C.bench }], valueLabel: 'Percentile' }).set(bars);
+
+    const pnames = Object.keys(F.params);
+    if (pnames.length) {
+      const fp = addPanel(grid, 'Chosen parameter by fold', 's6', 'h-md', { hint: 'a stable choice stays flat; a wandering one is fitting noise' });
+      let pk = pnames[0];
+      const chart = new XYChart(fp.host, { xLabel: 'fold', yFmt: (v) => fmtNum(v), xFmt: (v) => (Number.isInteger(v) ? String(v) : ''), xPad: 0.06 });
+      const redraw = () => {
+        const cats = W.param_kinds[pk] === 'cat' ? [...new Set(F.params[pk].filter((v) => v != null))].sort() : null;
+        const y = F.params[pk].map((v) => (v == null ? NaN : cats ? cats.indexOf(v) : v));
+        chart.opts.yFmt = cats ? (v) => (Number.isInteger(v) && cats[v] !== undefined ? cats[v] : '') : (v) => fmtNum(v);
+        chart.set([{ label: pk, color: C.c1, x: F.fold, y, width: 1.6, step: true, points: true }], []);
+      };
+      if (pnames.length > 1) fp.header.append(selectEl('Parameter', pnames.map((k) => [k, k]), pk, (v) => { pk = v; redraw(); }));
+      redraw();
+    }
+    const stRows = Object.entries(W.stability).map(([name, s]) => ({ name, kind: s.kind === 'cat' ? 'category' : 'number', stability: s.stability, change_rate: s.change_rate }));
+    tablePanel(grid, 'Parameter stability', 's6', [
+      { k: 'name', l: 'Parameter', f: (v) => v }, { k: 'kind', l: 'Type', f: (v) => v },
+      { k: 'stability', l: 'Stability (1 = same every fold)', f: fmt2 }, { k: 'change_rate', l: 'Folds where it changed', f: (v) => (isNum(v) ? fmtPct(v, 0) : NA) },
+    ], stRows, { maxHeight: 220 }, { hint: `${nf} folds` });
+    const foldRows = F.fold.map((f, i) => ({
+      fold: f, train: `${fmtDate(F.train_start[i])} to ${fmtDate(F.train_end[i])}`, test: `${fmtDate(F.test_start[i])} to ${fmtDate(F.test_end[i])}`,
+      train_score: F.train_score[i], test_score: F.test_score[i], test_return: F.test_return[i], percentile: F.percentile[i], n_candidates: F.n_candidates[i],
+      params: paramText(Object.fromEntries(pnames.map((k) => [k, F.params[k][i]]))),
+    }));
+    tablePanel(grid, 'Folds', 's12', [
+      { k: 'fold', l: 'Fold', f: (v) => String(v) }, { k: 'train', l: 'Train window', f: (v) => v }, { k: 'test', l: 'Test window', f: (v) => v },
+      { k: 'train_score', l: 'Train score', f: numOrDash }, { k: 'test_score', l: 'Test score', f: numOrDash, cls: (r) => sgn(r.test_score) },
+      { k: 'test_return', l: 'Test return', f: pctOrDash, cls: (r) => sgn(r.test_return) }, { k: 'percentile', l: 'Percentile', f: (v) => (isNum(v) ? fmtPct(v, 0) : NA) },
+      { k: 'n_candidates', l: 'Candidates', f: (v) => fmtNum(v, 0) }, { k: 'params', l: 'Chosen parameters', f: (v) => v, cls: () => 'wide' },
+    ], foldRows, { sortKey: 'fold', maxHeight: 300 }, { hint: 'train score is the search objective; test score is the same objective out of sample' });
+  }
+
+  if (T) {
+    grid.append(section('All trials'));
+    const names = Object.keys(T.params), mnames = ['sharpe', 'total_return', 'max_drawdown'].filter((k) => T.metrics[k]);
+    const rows = T.trial.map((t, i) => ({ trial: t, budget: T.budget[i], score: T.score[i], cached: T.cached[i] ? 'yes' : 'no', ...Object.fromEntries(names.map((k) => [`p_${k}`, T.params[k][i]])), ...Object.fromEntries(mnames.map((k) => [`m_${k}`, T.metrics[k][i]])) }));
+    tablePanel(grid, 'Trials', 's12', [
+      { k: 'trial', l: 'Trial', f: (v) => String(v) }, { k: 'budget', l: 'Budget', f: (v) => fmtNum(v) },
+      { k: 'score', l: 'Score', f: numOrDash, cls: (r) => (r.trial === B.trial ? 'pos' : '') },
+      ...names.map((k) => ({ k: `p_${k}`, l: k, f: paramVal, align: d.param_kinds[k] === 'cat' ? 'l' : 'r' })),
+      ...mnames.map((k) => ({ k: `m_${k}`, l: optTitle(k), f: numOrDash })), { k: 'cached', l: 'Cached', f: (v) => v },
+    ], rows, { sortKey: 'score', asc: false, maxHeight: 380 }, { hint: 'click a header to sort \u00b7 trials the engine rejected carry no score' });
+  }
+  root.append(el('p', { class: 'vq-note', text: 'Picking the best of many noisy scores is optimistic by construction. Parameter importance counts one-parameter effects only: two parameters that matter together can both look unimportant. The deflated Sharpe compares the winner with the best of as many unskilled trials as the study recorded; walk-forward scores are the honest ones, because no test bar influenced the choice.' }));
+}
+
+/** Quantile colour: lowest = loss colour, middle = reference grey, highest = gain colour. */
+function quantileColor(q, Q) {
+  const t = Q > 1 ? (q - 1) / (Q - 1) : 0.5;
+  return t < 0.5 ? lerpColor(hex(C.down), hex(C.bench), t * 2) : lerpColor(hex(C.bench), hex(C.up), (t - 0.5) * 2);
+}
+const hintOf = (p) => {
+  let h = p.root.querySelector('.hint');
+  if (!h) { h = el('span', { class: 'hint' }); p.header.querySelector('.grow').after(h); }
+  return h;
+};
+const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function buildFactor(root, d) {
+  const H = d.horizons, Q = d.quantiles;
+  let hor = H[0];
+  const sumRows = colRows(d.summary), first = sumRows.find((r) => r.horizon === H[0]);
+  const spread = mv(d, 'spread');
+  const nDates = mv(d, 'n_dates');
+  const grid = rlHead(root, d, {
+    statement: ['Rank IC averaged ', b(isNum(mv(d, 'mean_ic')) ? fmtNum(mv(d, 'mean_ic'), 3) : NA), ` over ${fmtNum(nDates, 0)} dates at the ${H[0]}-period horizon (t = `, b(fmt2(first.t_stat)), '); the top quantile ',
+      isNum(spread) ? (spread >= 0 ? 'beat' : 'lagged') : 'compared with', ' the bottom by ', b(isNum(spread) ? fmtPct(Math.abs(spread)) : NA), ' per period, with ', b(isNum(mv(d, 'turnover')) ? fmtPct(mv(d, 'turnover'), 0) : NA), ' mean turnover.'],
+    heads: [
+      { key: 'mean_ic', ctx: () => `rank correlation with forward return, ${H[0]}-period` },
+      { key: 'ic_ir', ctx: () => 'mean IC over its standard deviation' },
+      { key: 'spread', signed: true, ctx: () => `Q${Q} minus Q1, per ${H[0]}-period return` },
+      { key: 'turnover', ctx: () => 'share of a quantile that changes each date' },
+    ],
+  });
+  const subs = [], sels = [];
+  const horizonSel = () => {
+    const s = selectEl('Horizon', H.map((h) => [String(h), `${h}-period`]), String(hor), (v) => { hor = Number(v); sels.forEach((o) => { o.value = v; }); subs.forEach((f) => f()); });
+    sels.push(s);
+    return s;
+  };
+  const multi = H.length > 1;
+  const withSel = (p) => { if (multi) p.header.append(horizonSel()); return p; };
+
+  // ---- quantile returns and their cumulative path
+  const qRows = (h) => colRows(d.quantile_returns).filter((r) => r.horizon === h).sort((a, c) => a.quantile - c.quantile);
+  const qp = withSel(addPanel(grid, 'Mean return by factor quantile', d.cumulative ? 's5' : 's12', 'h-md', { hint: '' }));
+  const qc = new BarChart(qp.host, { yFmt: (v) => fmtPct(v, 2), valueLabel: 'Mean return' });
+  const drawQ = () => {
+    const rows = qRows(hor);
+    const { bars, ticks } = catBars(rows.map((r) => ({ label: `Q${r.quantile}`, y: isNum(r.mean_return) ? r.mean_return : 0, color: isNum(r.mean_return) && r.mean_return < 0 ? C.down : C.up, rows: [{ l: 'mean return', v: isNum(r.mean_return) ? fmtPct(r.mean_return, 3) : NA }, { l: 'observations', v: fmtNum(r.count, 0) }] })));
+    qc.opts.xTicks = ticks;
+    qc.set(bars);
+    const top = rows.find((r) => r.quantile === Q), low = rows.find((r) => r.quantile === 1);
+    hintOf(qp).textContent = `${hor}-period forward return \u00b7 Q1 = lowest factor values${top && low && isNum(top.mean_return) && isNum(low.mean_return) ? ` \u00b7 Q${Q} minus Q1 ${signedPct(top.mean_return - low.mean_return)}` : ''}`;
+  };
+  subs.push(drawQ);
+  drawQ();
+  if (d.cumulative) {
+    const cp = withSel(addPanel(grid, 'Cumulative return by quantile', 's7', 'h-md', { hint: '' }));
+    const chart = new TimeChart(cp.host, { yFmt: (v) => fmtPct(v, 1) });
+    const drawC = () => {
+      const c = d.cumulative.find((e) => e.horizon === hor);
+      if (!c || !c.t.length) { chart.setLayers([]); hintOf(cp).textContent = 'no dates with every quantile filled'; return; }
+      chart.setLayers([
+        { type: 'hline', y: 0 },
+        ...c.quantiles.map((s) => ({ type: 'line', x: c.t, y: s.values, color: quantileColor(s.quantile, Q), label: `Q${s.quantile}`, width: s.quantile === 1 || s.quantile === Q ? 1.8 : 1.2, fmt: (v) => fmtPct(v, 2) })),
+      ]);
+      hintOf(cp).textContent = `compounded on every ${hor === 1 ? '' : `${ordinal(hor)} `}date so overlapping returns count once \u00b7 ${c.t.length} periods`;
+    };
+    subs.push(drawC);
+    drawC();
+  }
+
+  // ---- information coefficient
+  grid.append(section('Information coefficient'));
+  const icBy = {};
+  d.ic.t.forEach((t, i) => {
+    const slot = icBy[d.ic.horizon[i]] || (icBy[d.ic.horizon[i]] = { t: [], v: [] });
+    slot.t.push(t); slot.v.push(num(d.ic.ic[i]));
+  });
+  const ip = withSel(addPanel(grid, 'Rank IC by date', 's8', 'h-md', { hint: '' }));
+  const ic = new TimeChart(ip.host, { yFmt: (v) => fmtNum(v, 2) });
+  const drawIc = () => {
+    const s = icBy[hor] || { t: [], v: [] };
+    const w = clamp(Math.round(s.t.length / 8), 3, 21);
+    const roll = s.v.map((_, i) => { const win = s.v.slice(Math.max(0, i - w + 1), i + 1).filter(isNum); return i + 1 >= w && win.length ? mean(win) : NaN; });
+    ic.setLayers([
+      { type: 'hline', y: 0, color: C.bench },
+      { type: 'bars', x: s.t, y: s.v, color: C.bench, pos: alpha(C.up, 0.55), neg: alpha(C.down, 0.55), label: 'IC', fmt: (v) => fmtNum(v, 3) },
+      { type: 'line', x: s.t, y: roll, color: C.ink, label: `${w}-date mean`, width: 1.6, fmt: (v) => fmtNum(v, 3) },
+    ]);
+    hintOf(ip).textContent = `${hor}-period forward return \u00b7 ${s.t.length} dates \u00b7 line = ${w}-date rolling mean`;
+  };
+  subs.push(drawIc);
+  drawIc();
+  const hp = withSel(addPanel(grid, 'IC distribution', 's4', 'h-md', { hint: '' }));
+  const hc = new BarChart(hp.host, { xFmt: (v) => fmtNum(v, 2), yFmt: countFmt, valueLabel: 'Dates' });
+  const drawHist = () => {
+    const v = (icBy[hor] ? icBy[hor].v : []).filter(isNum);
+    if (v.length < 2) { hc.set([]); hintOf(hp).textContent = 'too few dates'; return; }
+    const m = mean(v);
+    hc.opts.vlines = [{ x: m, color: C.ink }, { x: 0, color: C.bench, dash: [4, 3], width: 1 }];
+    hc.set(binBars(v, clamp(Math.ceil(Math.sqrt(v.length)) + 2, 8, 30), (x) => (x >= 0 ? C.up : C.down), (a, c) => `${fmtNum(a, 3)} \u2026 ${fmtNum(c, 3)}`));
+    hintOf(hp).textContent = `${hor}-period \u00b7 mean ${fmtNum(m, 3)} (line) \u00b7 standard deviation ${fmtNum(sd(v), 3)}`;
+  };
+  subs.push(drawHist);
+  drawHist();
+
+  const mp = withSel(addPanel(grid, 'Monthly mean IC', 's7', new Set(d.ic_monthly.month.map((m) => m.slice(0, 4))).size > 3 ? 'h-md' : 'h-sm', { hint: '' }));
+  const mc = new MatrixChart(mp.host, { mode: 'div', fmt: (v) => fmtNum(v, 2), valueLabel: 'Mean IC', margin: { l: 48, t: 22, b: 6 } });
+  const drawMonthly = () => {
+    const M = d.ic_monthly, idx = M.month.map((_, i) => i).filter((i) => M.horizon[i] === hor);
+    const years = [...new Set(idx.map((i) => M.month[i].slice(0, 4)))].sort();
+    const cells = years.map(() => new Array(12).fill(NaN)), count = years.map(() => new Array(12).fill(0));
+    for (const i of idx) { const y = years.indexOf(M.month[i].slice(0, 4)), m = Number(M.month[i].slice(5, 7)) - 1; cells[y][m] = num(M.mean_ic[i]); count[y][m] = M.n_dates[i]; }
+    mc.opts.tipRows = (r, c) => [{ l: 'dates', v: String(count[r][c]) }];
+    mc.set(years, monthNames, cells);
+    hintOf(mp).textContent = `${hor}-period \u00b7 average of the daily ICs in each month`;
+  };
+  subs.push(drawMonthly);
+  drawMonthly();
+  const dp = addPanel(grid, 'IC by horizon', 's5', new Set(d.ic_monthly.month.map((m) => m.slice(0, 4))).size > 3 ? 'h-md' : 'h-sm', { hint: 'mean IC \u00b7 bar = 95% interval' });
+  const { bars: dbars, ticks: dticks } = catBars(sumRows.map((r) => {
+    const se = isNum(r.std_ic) && r.n_dates > 0 ? r.std_ic / Math.sqrt(r.n_dates) : NaN;
+    return { label: `${r.horizon}`, y: isNum(r.mean_ic) ? r.mean_ic : 0, color: isNum(r.mean_ic) && r.mean_ic < 0 ? C.down : C.c1, lo: isNum(se) ? r.mean_ic - 1.96 * se : undefined, hi: isNum(se) ? r.mean_ic + 1.96 * se : undefined, rows: [{ l: 'mean IC', v: fmtNum(r.mean_ic, 4) }, { l: 't-statistic', v: fmt2(r.t_stat) }, { l: 'IC > 0', v: isNum(r.hit_rate) ? fmtPct(r.hit_rate, 0) : NA }] };
+  }));
+  new BarChart(dp.host, { xTicks: dticks, yFmt: (v) => fmtNum(v, 2), valueLabel: 'Mean IC' }).set(dbars);
+
+  // ---- turnover, rank persistence, groups
+  grid.append(section('Turnover and persistence'));
+  const T = d.turnover;
+  const byQ = {};
+  T.t.forEach((t, i) => { (byQ[T.quantile[i]] || (byQ[T.quantile[i]] = { t: [], v: [] })).t.push(t); byQ[T.quantile[i]].v.push(num(T.turnover[i])); });
+  const qs = Object.keys(byQ).map(Number).sort((a, c) => a - c);
+  const tb = addPanel(grid, 'Mean turnover by quantile', 's4', 'h-md', { hint: 'share of a quantile\u2019s names that were not in it on the previous date' });
+  const tcat = catBars(qs.map((q) => ({ label: `Q${q}`, y: mean(byQ[q].v.filter(isNum)), color: C.c1, rows: [{ l: 'mean turnover', v: fmtPct(mean(byQ[q].v.filter(isNum)), 1) }] })));
+  new BarChart(tb.host, { xTicks: tcat.ticks, yFmt: pct0, valueLabel: 'Turnover' }).set(tcat.bars);
+  const tp = addPanel(grid, 'Turnover over time', 's8', 'h-md', { hint: 'a factor that flips its extremes every date is expensive to trade' });
+  new TimeChart(tp.host, { yFmt: pct0 }).setLayers(qs.filter((q) => q === 1 || q === Q).map((q) => ({ type: 'line', x: byQ[q].t, y: byQ[q].v, color: quantileColor(q, Q), label: `Q${q}`, width: 1.4, fmt: (v) => fmtPct(v, 1) })));
+  if (d.rank_autocorr) {
+    const R = d.rank_autocorr, periods = [...new Set(R.period)].sort((a, c) => a - c);
+    const rp = addPanel(grid, 'Rank autocorrelation', 's6', 'h-md', { hint: 'correlation of today\u2019s cross-sectional ranks with those p dates ago \u00b7 near 1 = slow factor' });
+    new TimeChart(rp.host, { yFmt: (v) => fmtNum(v, 2) }).setLayers([
+      { type: 'hline', y: 0 },
+      ...periods.map((p, k) => { const idx = R.ts.map((_, i) => i).filter((i) => R.period[i] === p); return { type: 'line', x: idx.map((i) => R.ts[i]), y: idx.map((i) => num(R.autocorr[i])), color: PALETTE[k % PALETTE.length], label: `lag ${p}`, width: 1.4, fmt: (v) => fmtNum(v, 3) }; }),
+    ]);
+  }
+  if (d.ic_by_group) {
+    const G = d.ic_by_group, groups = [...new Set(G.group)];
+    const gp = withSel(addPanel(grid, 'IC by group', 's6', 'h-md', { hint: '' }));
+    const gc = new BarChart(gp.host, { yFmt: (v) => fmtNum(v, 2), valueLabel: 'Mean IC' });
+    const drawG = () => {
+      const items = groups.map((g) => G.group.findIndex((x, i) => x === g && G.horizon[i] === hor)).filter((i) => i >= 0).map((i) => {
+        const se = isNum(G.std_ic[i]) && G.n_dates[i] > 0 ? G.std_ic[i] / Math.sqrt(G.n_dates[i]) : NaN;
+        return { label: G.group[i], y: isNum(G.mean_ic[i]) ? G.mean_ic[i] : 0, color: isNum(G.mean_ic[i]) && G.mean_ic[i] < 0 ? C.down : C.c1, lo: isNum(se) ? G.mean_ic[i] - 1.96 * se : undefined, hi: isNum(se) ? G.mean_ic[i] + 1.96 * se : undefined, rows: [{ l: 'mean IC', v: fmtNum(G.mean_ic[i], 4) }, { l: 't-statistic', v: fmt2(G.t_stat[i]) }, { l: 'dates', v: fmtNum(G.n_dates[i], 0) }] };
+      });
+      const cat = catBars(items);
+      gc.opts.xTicks = cat.ticks;
+      gc.set(cat.bars);
+      hintOf(gp).textContent = `${hor}-period \u00b7 mean IC within each group, with a 95% interval`;
+    };
+    subs.push(drawG);
+    drawG();
+  }
+
+  // ---- tables
+  grid.append(section('Statistics'));
+  tablePanel(grid, 'IC summary', 's12', [
+    { k: 'horizon', l: 'Horizon', f: (v) => `${v}-period` }, { k: 'mean_ic', l: 'Mean IC', f: (v) => (isNum(v) ? fmtNum(v, 4) : NA), cls: (r) => sgn(r.mean_ic) },
+    { k: 'std_ic', l: 'Std', f: (v) => (isNum(v) ? fmtNum(v, 4) : NA) }, { k: 'ic_ir', l: 'IC information ratio', f: fmt2 }, { k: 't_stat', l: 't-statistic', f: fmt2 },
+    { k: 'p_value', l: 'p', f: fmtP }, { k: 'hit_rate', l: 'IC > 0', f: (v) => (isNum(v) ? fmtPct(v, 0) : NA) }, { k: 'skew', l: 'Skew', f: fmt2 }, { k: 'kurtosis', l: 'Excess kurtosis', f: fmt2 },
+    { k: 'n_dates', l: 'Dates', f: (v) => fmtNum(v, 0) },
+  ], sumRows, { sortKey: 'horizon', maxHeight: 220 }, { hint: 't-test of mean IC = 0 across dates; forward returns of long horizons overlap, so read t with care' });
+  if (d.spread_ci) {
+    tablePanel(grid, 'Top-minus-bottom spread', 's6', [
+      { k: 'horizon', l: 'Horizon', f: (v) => `${v}-period` }, { k: 'mean_spread', l: 'Mean spread', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA), cls: (r) => sgn(r.mean_spread) },
+      { k: 'ci_low', l: 'CI low', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA) }, { k: 'ci_high', l: 'CI high', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA) },
+      { k: 't_stat', l: 't', f: fmt2 }, { k: 'p_value', l: 'p', f: fmtP }, { k: 'n_dates', l: 'Dates', f: (v) => fmtNum(v, 0) },
+    ], colRows(d.spread_ci), { sortKey: 'horizon', maxHeight: 220 }, { hint: `Q${Q} minus Q1 \u00b7 Newey-West standard error with horizon \u2212 1 lags` });
+  }
+  if (d.factor_alpha_beta) {
+    tablePanel(grid, 'Alpha and beta of the factor portfolio', 's6', [
+      { k: 'horizon', l: 'Horizon', f: (v) => `${v}-period` }, { k: 'alpha', l: 'Alpha', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA), cls: (r) => sgn(r.alpha) },
+      { k: 'alpha_t', l: 'Alpha t', f: fmt2 }, { k: 'alpha_p', l: 'Alpha p', f: fmtP }, { k: 'beta', l: 'Beta', f: fmt2 }, { k: 'beta_t', l: 'Beta t', f: fmt2 },
+      { k: 'r2', l: 'R\u00b2', f: fmt2 }, { k: 'n', l: 'Dates', f: (v) => fmtNum(v, 0) },
+    ], colRows(d.factor_alpha_beta), { sortKey: 'horizon', maxHeight: 220 }, { hint: 'dollar-neutral portfolio weighted by the demeaned factor, against the market return supplied' });
+  }
+  if (d.factor_returns) {
+    const FR = d.factor_returns, rows = H.map((h) => {
+      const v = FR.factor_return.filter((x, i) => FR.horizon[i] === h && isNum(x));
+      return { horizon: h, mean: mean(v), std: sd(v), hit: v.filter((x) => x > 0).length / (v.length || 1), n: v.length };
+    });
+    tablePanel(grid, 'Dollar-neutral factor portfolio', 's6', [
+      { k: 'horizon', l: 'Horizon', f: (v) => `${v}-period` }, { k: 'mean', l: 'Mean return per date', f: (v) => fmtPct(v, 3), cls: (r) => sgn(r.mean) },
+      { k: 'std', l: 'Std', f: (v) => fmtPct(v, 3) }, { k: 'hit', l: 'Dates > 0', f: (v) => fmtPct(v, 0) }, { k: 'n', l: 'Dates', f: (v) => fmtNum(v, 0) },
+    ], rows, { sortKey: 'horizon', maxHeight: 220 }, { hint: 'gross exposure 1, no costs' });
+  }
+  root.append(el('p', { class: 'vq-note', text: 'Information coefficients are rank correlations between the factor and the forward return across names, computed per date. Quantile returns average the per-date bucket means; they ignore costs, capacity and VN price limits, and the forward returns of horizon h overlap, so neighbouring dates are not independent.' }));
+}
+
+// ---- event study ------------------------------------------------------------------------
+const offsetText = (k) => (k < 0 ? `\u2212${-k}` : String(k));
+
+function buildEventStudy(root, d) {
+  const G = d.groups, g0 = G[0], last = g0.offset.length - 1, [lo, hi] = d.window;
+  const multi = G.length > 1;
+  const nEv = mv(d, 'events');
+  const grid = rlHead(root, d, {
+    statement: [`Over bars ${offsetText(lo)} to ${offsetText(hi)} around `, b(fmtNum(nEv, 0)), ' events', multi ? ` (${g0.name} group)` : '', ', the average cumulative abnormal return was ', b(signedPct(g0.car[last])),
+      ` (t = ${fmt2(g0.t_stat[last])}, p = ${fmtP(g0.p_value[last])})${multi ? `; ${G.length - 1} more group${G.length > 2 ? 's' : ''} below.` : '.'}`],
+    heads: [
+      { key: 'car_end', signed: true, ctx: () => `average cumulative abnormal return, ${multi ? g0.name : 'all events'}` },
+      { key: 't_end', ctx: () => 'cross-sectional t-statistic' },
+      { key: 'p_end', ctx: () => 'two-sided p-value' },
+      { key: 'events', ctx: (m, by) => `${fmtMetric(by.skipped && by.skipped.value, 'int')} skipped`, also: ['skipped'] },
+    ],
+  });
+  const colorOf = (i) => (multi ? (G[i].name === 'all' ? C.ink : PALETTE[(i - 1) % PALETTE.length]) : C.ink);
+
+  const cp = addPanel(grid, 'Cumulative abnormal return', 's8', 'h-lg', { hint: 'mean CAR by bar from the event \u00b7 band = bootstrap interval over events \u00b7 dashed = event bar' });
+  new XYChart(cp.host, {
+    xName: 'bar', xLabel: 'bars from the event (0 = first bar at or after it)', xFmt: (v) => (Number.isInteger(v) ? offsetText(v) : ''), yFmt: (v) => fmtPct(v, 1),
+    vlines: [{ x: 0, label: 'event' }], legend: multi ? G.map((g, i) => [colorOf(i), g.name]) : null,
+  }).set(G.map((g, i) => ({ label: multi ? g.name : 'CAR', color: colorOf(i), x: g.offset, y: g.car.map(num), lo: g.ci_low.map(num), hi: g.ci_high.map(num), width: 2 })));
+
+  let gi = 0;
+  const ap = addPanel(grid, 'Average abnormal return by bar', 's4', 'h-lg', { hint: '' });
+  const ac = new BarChart(ap.host, { xFmt: (v) => (Number.isInteger(v) ? offsetText(v) : ''), yFmt: (v) => fmtPct(v, 2), valueLabel: 'Average abnormal return' });
+  const drawAr = () => {
+    const g = G[gi];
+    ac.set(g.offset.map((k, i) => ({ x0: k - 0.42, x1: k + 0.42, y: isNum(g.avg_ar[i]) ? g.avg_ar[i] : 0, color: isNum(g.avg_ar[i]) && g.avg_ar[i] < 0 ? C.down : C.up, label: `bar ${offsetText(k)}`, rows: [{ l: 'average AR', v: isNum(g.avg_ar[i]) ? fmtPct(g.avg_ar[i], 3) : NA }, { l: 't-statistic', v: fmt2(g.ar_t_stat[i]) }, { l: 'events', v: fmtNum(g.n[i], 0) }] })));
+    hintOf(ap).textContent = `${multi ? `${g.name} \u00b7 ` : ''}one bar per offset \u00b7 t-statistics in the tooltip`;
+  };
+  if (multi) ap.header.append(selectEl('Group', G.map((g, i) => [String(i), g.name]), '0', (v) => { gi = Number(v); drawAr(); drawHist(); }));
+  drawAr();
+
+  grid.append(section('Spread across events'));
+  const E = d.events;
+  const hp = addPanel(grid, 'Event CAR distribution', 's5', 'h-md', { hint: '' });
+  const hc = new BarChart(hp.host, { xFmt: (v) => fmtPct(v, 1), yFmt: countFmt, valueLabel: 'Events' });
+  const drawHist = () => {
+    const name = G[gi].name, v = E.car.filter((x, i) => (name === 'all' || E.group[i] === name) && isNum(x));
+    if (v.length < 2) { hc.set([]); hintOf(hp).textContent = 'too few events'; return; }
+    const m = mean(v);
+    hc.opts.vlines = [{ x: m, color: C.ink }, { x: 0, color: C.bench, dash: [4, 3], width: 1 }];
+    hc.set(binBars(v, clamp(Math.ceil(Math.sqrt(v.length)) + 2, 8, 30), (x) => (x >= 0 ? C.up : C.down), (a, c) => `${fmtPct(a, 2)} \u2026 ${fmtPct(c, 2)}`));
+    hintOf(hp).textContent = `${multi ? `${name} \u00b7 ` : ''}${v.length} events \u00b7 mean ${signedPct(m)} (line) \u00b7 ${v.filter((x) => x > 0).length} positive`;
+  };
+  drawHist();
+  const endRows = G.map((g) => { const k = g.offset.length - 1; return { group: g.name, car: g.car[k], ci_low: g.ci_low[k], ci_high: g.ci_high[k], t: g.t_stat[k], p: g.p_value[k], n: g.n[k] }; });
+  const endTitle = `CAR at bar ${offsetText(g0.offset[last])}`, endHint = `${d.model ? `${optTitle(d.model)} \u00b7 ` : ''}interval = percentile bootstrap over events`;
+  if (multi) {
+    tablePanel(grid, endTitle, 's7', [
+      { k: 'group', l: 'Group', f: (v) => v }, { k: 'car', l: 'Mean CAR', f: pctOrDash, cls: (r) => sgn(r.car) }, { k: 'ci_low', l: 'CI low', f: pctOrDash }, { k: 'ci_high', l: 'CI high', f: pctOrDash },
+      { k: 't', l: 't', f: fmt2 }, { k: 'p', l: 'p', f: fmtP }, { k: 'n', l: 'Events', f: (v) => fmtNum(v, 0) },
+    ], endRows, { maxHeight: 220 }, { hint: endHint });
+  } else {
+    const er = endRows[0];
+    const ep = addPanel(grid, endTitle, 's7', 'h-md', { hint: endHint });
+    ep.host.classList.add('vq-pad');
+    dlBox(ep.host, [['Mean CAR', signedPct(er.car), sgn(er.car)], ['Interval, low', pctOrDash(er.ci_low)], ['Interval, high', pctOrDash(er.ci_high)], ['t-statistic', fmt2(er.t)], ['p-value', fmtP(er.p)], ['Events', fmtNum(er.n, 0)]]);
+  }
+
+  grid.append(section('Detail'));
+  const allRows = G.flatMap((g) => g.offset.map((k, i) => ({ group: g.name, offset: k, avg_ar: g.avg_ar[i], ar_t: g.ar_t_stat[i], car: g.car[i], se: g.se[i], t: g.t_stat[i], p: g.p_value[i], ci_low: g.ci_low[i], ci_high: g.ci_high[i], n: g.n[i] })));
+  tablePanel(grid, 'By bar', 's12', [
+    { k: 'group', l: 'Group', f: (v) => v }, { k: 'offset', l: 'Bar', f: (v) => offsetText(v) }, { k: 'avg_ar', l: 'Average AR', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA), cls: (r) => sgn(r.avg_ar) },
+    { k: 'ar_t', l: 'AR t', f: fmt2 }, { k: 'car', l: 'CAR', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA), cls: (r) => sgn(r.car) }, { k: 'se', l: 'Std error', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA) },
+    { k: 't', l: 'CAR t', f: fmt2 }, { k: 'p', l: 'p', f: fmtP }, { k: 'ci_low', l: 'CI low', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA) }, { k: 'ci_high', l: 'CI high', f: (v) => (isNum(v) ? fmtPct(v, 3) : NA) },
+    { k: 'n', l: 'Events', f: (v) => fmtNum(v, 0) },
+  ], allRows, { sortKey: multi ? 'group' : 'offset', maxHeight: 360 }, { hint: 'click a header to sort' });
+  const evRows = E.car.map((car, i) => ({ symbol: E.symbol[i], t: E.t[i], group: E.group[i], car }));
+  tablePanel(grid, 'Events', 's7', [
+    { k: 't', l: 'Event time (UTC)', f: (v) => (isNum(v) ? fmtDateTime(v) : NA) }, { k: 'symbol', l: 'Symbol', f: (v) => v },
+    ...(multi ? [{ k: 'group', l: 'Group', f: (v) => v }] : []), { k: 'car', l: 'CAR over the window', f: pctOrDash, cls: (r) => sgn(r.car) },
+  ], evRows, { sortKey: 'car', asc: false, maxHeight: 320 }, { hint: `${evRows.length} events used` });
+  if (d.skipped.length) {
+    tablePanel(grid, 'Skipped events', 's5', [
+      { k: 'symbol', l: 'Symbol', f: (v) => v }, { k: 'time', l: 'Time', f: (v) => v }, { k: 'reason', l: 'Reason', f: (v) => v, cls: () => 'wide' },
+    ], d.skipped.map(([symbol, time, reason]) => ({ symbol, time, reason })), { maxHeight: 320 }, { hint: 'could not be measured' });
+  }
+  root.append(el('p', { class: 'vq-note', text: 'The abnormal return is the stock\u2019s return minus an expected return from the chosen model; the CAR adds those up from the first window bar. Standard errors and t-statistics are cross-sectional, so clustered events (many on one date) overstate the evidence. Daily price limits on HOSE and HNX truncate the reaction on day 0.' }));
+}
+
+// ---- high-frequency backtest ------------------------------------------------------------
+const hftStatusColor = (s) => ORDER_COLORS[s] || ({ new: C.c1, none: C.c6 })[s] || C.bench;
+const fmtMicros = (v) => (v < 1000 ? `${fmtNum(v, v < 10 ? 1 : 0)} \u00b5s` : v < 1e6 ? `${fmtNum(v / 1000, 1)} ms` : `${fmtNum(v / 1e6, 2)} s`);
+const fmtMillis = (v) => (v < 1 ? `${fmtNum(v * 1000, 0)} \u00b5s` : v < 1000 ? `${fmtNum(v, v < 10 ? 1 : 0)} ms` : `${fmtNum(v / 1000, 2)} s`);
+
+/** Histogram panel of a sample: one bar when every value is equal, nothing when it is empty. */
+function histPanel(grid, title, span, values, fmtV, valueLabel) {
+  const v = values.filter(isNum).sort((a, c) => a - c);
+  const p = addPanel(grid, title, span, 'h-sm', { hint: v.length ? `${v.length} orders \u00b7 median ${fmtV(quantile(v, 0.5))} \u00b7 p95 ${fmtV(quantile(v, 0.95))}` : 'no orders reached this stage' });
+  if (!v.length) return p;
+  const flat = v[v.length - 1] - v[0] < 1e-12;
+  new BarChart(p.host, flat ? { xLabels: [fmtV(v[0])], yFmt: countFmt, valueLabel } : { xFmt: fmtV, yFmt: countFmt, valueLabel })
+    .set(flat ? [{ x0: 0.2, x1: 0.8, y: v.length, color: C.c1, label: fmtV(v[0]) }] : binBars(v, clamp(Math.ceil(Math.sqrt(v.length)) + 2, 8, 24), () => C.c1, (a, c) => `${fmtV(a)} \u2026 ${fmtV(c)}`));
+  return p;
+}
+
+function buildHft(root, d) {
+  const R = d.run, EQ = d.equity, F = d.fills, O = d.orders, S = d.stats;
+  const pnl = mv(d, 'pnl'), cur = R.currency ? ` ${R.currency}` : '';
+  const seconds = (R.end_ms - R.start_ms) / 1000;
+  const makerShare = F.t.length ? F.maker.filter(Boolean).length / F.t.length : NaN;
+  const grid = rlHead(root, d, {
+    statement: ['The strategy ended ', pnl < 0 ? 'down ' : 'up ', b(fmtMetric(Math.abs(pnl), 'money')), cur, ' after ', b(fmtNum(F.t.length, 0)), ' fills', isNum(makerShare) ? ` (${fmtPct(makerShare, 0)} as maker)` : '', ' over ', b(`${fmtNum(seconds, seconds < 100 ? 1 : 0)} s`),
+      ' of market time; ', b(isNum(mv(d, 'fill_ratio')) ? fmtPct(mv(d, 'fill_ratio'), 0) : NA), ' of its orders executed at least in part.'],
+    heads: [
+      { key: 'pnl', signed: true, ctx: () => `${R.currency ? `${R.currency} \u00b7 ` : ''}equity at the end minus initial cash` },
+      ...(isNum(mv(d, 'return')) ? [{ key: 'return', signed: true, ctx: () => 'on initial cash' }] : [{ key: 'sharpe', ctx: () => 'increments of equity, annualised' }]),
+      { key: 'fill_ratio', ctx: (m, by) => `${isNum(by.qty_fill_ratio && by.qty_fill_ratio.value) ? fmtPct(by.qty_fill_ratio.value, 0) : NA} of ordered size`, also: ['qty_fill_ratio'] },
+      { key: 'max_drawdown', ctx: () => `${R.currency ? `${R.currency}, ` : ''}peak to trough on the samples` },
+    ],
+  });
+  const sync = new Sync();
+  const timePanel = (title, span, height, layers, opts, hint) => {
+    const p = panel(title, span, height, { hint });
+    const chart = new TimeChart(p.host, Object.assign({ sync }, opts));
+    chart.setLayers(layers);
+    grid.append(p.root);
+    return { p, chart };
+  };
+  timePanel('Equity', 's12', 'h-md', [
+    { type: 'hline', y: EQ.value[0], color: C.bench },
+    { type: 'line', x: EQ.t, y: EQ.value, color: C.ink, label: 'equity', width: 1.5, fmt: (v) => fmtNum(v, 4) },
+  ], { yFmt: (v) => fmtNum(v, 3) }, `cash + position \u00d7 mid at ${EQ.t.length} samples${R.currency ? ` \u00b7 ${R.currency}` : ''}`);
+  timePanel('Position', 's12', 'h-sm', [
+    { type: 'hline', y: 0 },
+    { type: 'step', x: EQ.t, y: EQ.position, color: C.c1, label: 'position', width: 1.5, fmt: (v) => fmtNum(v) },
+  ], { yFmt: (v) => fmtNum(v), yPad: 0.13 }, 'signed size in shares, sampled with the equity');
+  timePanel('Fills on price', 's12', 'h-lg', [
+    { type: 'line', x: EQ.t, y: EQ.mid.map(num), color: C.ink, label: 'mid price', width: 1.3, fmt: (v) => fmtNum(v, 4) },
+    { type: 'markers', x: F.t, y: F.price, side: F.side },
+  ], { yFmt: (v) => fmtNum(v, 3) }, `\u25b2 buy \u00b7 \u25bc sell \u00b7 line = mid price at the samples \u00b7 ${F.t.length} fills`);
+
+  grid.append(section('Orders, latency and queue'));
+  const states = [...new Set(O.status)];
+  const counts = states.map((s) => O.status.filter((x) => x === s).length);
+  const sp = addPanel(grid, 'Orders by final state', 's4', 'h-sm', { hint: `${O.status.length} orders logged` });
+  new BarChart(sp.host, { xLabels: states.map(optTitle), yFmt: countFmt, valueLabel: 'Orders' }).set(states.map((s, i) => ({ x0: i + 0.12, x1: i + 0.88, y: counts[i], color: hftStatusColor(s), label: optTitle(s) })));
+  if (O.sent_ms.length) {
+    const t0 = Math.min(...O.sent_ms), t1 = Math.max(...O.sent_ms), nb = clamp(Math.ceil(Math.sqrt(O.sent_ms.length)), 4, 24), w = (t1 - t0) / nb || 1;
+    const sent = new Array(nb).fill(0), hit = new Array(nb).fill(0), qty = new Array(nb).fill(0), ex = new Array(nb).fill(0);
+    O.sent_ms.forEach((t, i) => { const k = Math.min(nb - 1, Math.floor((t - t0) / w)); sent[k]++; if (O.executed[i] > 0) hit[k]++; qty[k] += O.qty[i]; ex[k] += O.executed[i]; });
+    const x = sent.map((_, k) => Math.round(t0 + (k + 0.5) * w));
+    const keep = sent.map((n, k) => (n > 0 ? k : -1)).filter((k) => k >= 0);
+    timePanel('Fill ratio over time', 's8', 'h-sm', [
+      { type: 'line', x: keep.map((k) => x[k]), y: keep.map((k) => hit[k] / sent[k]), color: C.c1, label: 'orders with a fill', width: 1.5, fmt: (v) => fmtPct(v, 0) },
+      { type: 'line', x: keep.map((k) => x[k]), y: keep.map((k) => (qty[k] ? ex[k] / qty[k] : NaN)), color: C.c2, dash: [5, 4], label: 'size filled', width: 1.5, fmt: (v) => fmtPct(v, 0) },
+    ], { yFmt: pct0, yMin: 0, yMax: 1 }, `${nb} buckets of order send time \u00b7 share of orders that executed anything, and of ordered size`);
+  }
+  histPanel(grid, 'Entry latency', 's4', O.entry_latency_us, fmtMicros, 'Orders');
+  histPanel(grid, 'Queue ahead on arrival', 's4', O.queue_ahead, (v) => `${fmtNum(v, v < 10 ? 1 : 0)} lots`, 'Orders');
+  histPanel(grid, 'Wait from resting to first fill', 's4', O.wait_ms, fmtMillis, 'Orders');
+
+  grid.append(section('Statistics and fills'));
+  const sp2 = addPanel(grid, 'Run statistics', 's4', 'h-xl', { hint: 'from the backtester' });
+  sp2.host.classList.add('vq-pad');
+  const ns = (v) => (isNum(v) ? fmtMicros(v / 1000) : NA);
+  const intOr = (v) => (isNum(v) ? fmtNum(v, 0) : NA);
+  dlBox(sp2.host, [
+    ['Events processed', intOr(S.events_processed)], ['Orders submitted', intOr(S.orders_submitted)], ['Maker fills', intOr(S.maker_fills)], ['Taker fills', intOr(S.taker_fills)],
+    ['Traded size (lots)', intOr(S.traded_lots)], ['Fees', isNum(S.fees) ? fmtNum(S.fees, 4) : NA], ['Cancel rejects', intOr(S.cancel_rejects)], ['Cancel races lost', intOr(S.cancel_races_lost)],
+    ['Resting orders', intOr(S.resting_orders)], ['Resting orders that filled', isNum(S.queue_fill_ratio) ? fmtPct(S.queue_fill_ratio, 0) : NA],
+    ['Mean queue ahead (lots)', isNum(S.mean_queue_ahead_lots) ? fmtNum(S.mean_queue_ahead_lots, 1) : NA], ['Median wait to fill', isNum(S.median_wait_to_fill_ns) ? fmtMillis(S.median_wait_to_fill_ns / 1e6) : NA],
+    ['Mean entry latency', ns(S.mean_entry_latency_ns)], ['Mean response latency', ns(S.mean_response_latency_ns)],
+  ]);
+  const fp = addPanel(grid, 'Fills', 's8', 'h-xl', { hint: 'click a column to sort' });
+  new DataTable(fp.host, [
+    { k: 't', l: 'Time (UTC)', f: (v) => fmtDateTime(v, true) }, { k: 'side', l: 'Side', f: cap, cls: (r) => r.side }, { k: 'qty', l: 'Quantity', f: (v) => fmtNum(v) },
+    { k: 'price', l: 'Price', f: (v) => fmtNum(v, 4) }, { k: 'liq', l: 'Liquidity', f: (v) => v }, { k: 'fee', l: 'Fee', f: (v) => fmtNum(v, 4) }, { k: 'order_id', l: 'Order', f: (v) => String(v) },
+  ], F.t.map((t, i) => ({ t, side: F.side[i], qty: F.qty[i], price: F.price[i], liq: F.maker[i] ? 'maker' : 'taker', fee: F.fee[i], order_id: F.order_id[i] })), { sortKey: 't' });
+  root.append(el('p', { class: 'vq-note', text: 'Simulated fills: queue position, latency and the exchange\u2019s partial-fill behaviour come from the chosen models, and your own orders do not move the replayed book. Equity is marked at the mid price; sizes and prices are floats for plotting, the backtester accounts in integer ticks and lots.' }));
+}
+
+// ---- portfolio optimisation -------------------------------------------------------------
+function buildPortfolioOpt(root, d) {
+  const A = d.allocations, assets = d.assets, n = assets.length;
+  const color = (name) => PALETTE[Math.max(0, A.findIndex((a) => a.name === name)) % PALETTE.length];
+  const calm = A.reduce((a, q) => (q.volatility < a.volatility ? q : a), A[0]);
+  const even = A.reduce((a, q) => ((q.effective_n || 0) > (a.effective_n || 0) ? q : a), A[0]);
+  const grid = rlHead(root, d, {
+    statement: [`Across ${n} assets, `, b(optTitle(calm.name)), ' has the lowest in-sample volatility (', b(fmtPct(calm.volatility)), ') and ', b(optTitle(even.name)), ' the most even weights (effective N ', b(isNum(even.effective_n) ? even.effective_n.toFixed(1) : NA), ').'],
+    heads: [
+      { key: 'min_volatility', ctx: () => `${optTitle(calm.name)}, annualised` },
+      { key: 'max_weight', ctx: () => 'largest single weight in any allocation' },
+      { key: 'allocations', ctx: (m, by) => `${fmtMetric(by.assets && by.assets.value, 'int')} assets, ${fmtMetric(by.observations && by.observations.value, 'int')} periods`, also: ['assets', 'observations'] },
+      ...(d.tree.clusters ? [{ key: 'clusters', ctx: () => `cut used by ${optTitle(d.tree.clusters_from)}` }] : []),
+    ],
+  });
+  const series = (key) => A.map((q) => ({ name: q.name, color: color(q.name), values: q[key] }));
+  const legend = A.map((q) => [color(q.name), optTitle(q.name)]);
+  const wp = addPanel(grid, 'Weights by allocation', 's7', 'h-md', { hint: 'share of capital' });
+  new BarChart(wp.host, { xTicks: assets.map((a, i) => [i + 0.5, a]), yFmt: pct0, legend, valueLabel: 'Weight' }).set(groupedBars(assets, series('weights'), pct1));
+  const rp = addPanel(grid, 'Risk contributions', 's5', 'h-md', { hint: `share of portfolio volatility \u00b7 dashed = equal risk (${pct1(1 / n)})` });
+  new BarChart(rp.host, { xTicks: assets.map((a, i) => [i + 0.5, a]), yFmt: pct0, hlines: [{ y: 1 / n, color: C.bench }], valueLabel: 'Risk share' }).set(groupedBars(assets, series('risk_contributions'), pct1));
+
+  grid.append(section('Risk and return'));
+  if (d.frontiers.length) {
+    let fm = d.frontiers[0];
+    const fp = addPanel(grid, 'Efficient frontier', 's6', 'h-lg', { hint: '' });
+    const fx = new XYChart(fp.host, { xName: 'risk', xPad: 0.07, yFmt: pct1, legend });
+    const drawF = () => {
+      const fmtR = fm.annualised ? pct1 : (v) => fmtPct(v, 2);
+      fx.opts.xLabel = fm.annualised ? 'annualised volatility' : `${fm.label} of the per-period portfolio return`;
+      fx.opts.xFmt = fmtR;
+      fx.set([{ label: 'frontier', color: C.bench, dash: [5, 4], x: fm.risk, y: fm.return, width: 2, noTip: true }],
+        fm.points.map((q) => ({ x: q.risk, y: q.return, color: color(q.name), size: 4, text: optTitle(q.name), label: `${optTitle(q.name)} \u00b7 ${fmtR(q.risk)}` })));
+      hintOf(fp).textContent = `annualised return against ${fm.label} \u00b7 dashed = minimum-risk portfolios for each return target \u00b7 \u25c6 = allocations`;
+    };
+    if (d.frontiers.length > 1) fp.header.append(selectEl('Risk measure', d.frontiers.map((f, i) => [String(i), f.label]), '0', (v) => { fm = d.frontiers[Number(v)]; drawF(); }));
+    drawF();
+  }
+  const tp = addPanel(grid, 'Asset tree', 's6', 'h-lg', { hint: `${d.tree.linkage} linkage on correlation distance${d.tree.clusters ? ` \u00b7 colours = ${optTitle(d.tree.clusters_from)} clusters` : ''}` });
+  new DendrogramChart(tp.host).set(assets, d.tree);
+  const C0 = d.correlation;
+  const cp = addPanel(grid, 'Correlation', 's6', 'h-md', { hint: 'assets in dendrogram leaf order' });
+  new MatrixChart(cp.host, { mode: 'div', vmax: 1, pos: hex(C.c1), neg: hex(C.c2), fmt: (v) => v.toFixed(2), valueLabel: 'Correlation', margin: { l: 72, t: 22, b: 6 } }).set(C0.assets, C0.assets, C0.matrix);
+  const cl = d.tree.clusters;
+  tablePanel(grid, 'Assets', 's6', [
+    { k: 'asset', l: 'Asset', f: (v) => v }, ...(cl ? [{ k: 'cluster', l: `Cluster (${optTitle(d.tree.clusters_from)})`, f: (v) => String(v) }] : []),
+    { k: 'vol', l: 'Volatility', f: (v) => fmtPct(v, 2) }, { k: 'leaf', l: 'Tree position', f: (v) => String(v) },
+  ], assets.map((a, i) => ({ asset: a, cluster: cl ? cl[i] + 1 : null, vol: d.volatility[i], leaf: d.tree.order.indexOf(i) + 1 })), { sortKey: 'leaf', maxHeight: 288 }, { hint: 'annualised volatility from the same covariance' });
+
+  grid.append(section('Allocations'));
+  const rows = A.map((q) => { const top = q.weights.reduce((best, w, i) => (w > q.weights[best] ? i : best), 0); return { ...q, top: `${assets[top]} ${pct1(q.weights[top])}`, converged: q.converged ? 'yes' : 'no', notes: q.notes.join(' ') }; });
+  tablePanel(grid, 'Summary', 's12', [
+    { k: 'name', l: 'Allocation', f: optTitle }, ...(A.some((q) => q.name !== q.method) ? [{ k: 'method', l: 'Method', f: optTitle }] : []),
+    { k: 'expected_return', l: 'Expected return', f: (v) => fmtPct(v, 2), cls: (r) => sgn(r.expected_return) }, { k: 'volatility', l: 'Volatility', f: (v) => fmtPct(v, 2) },
+    { k: 'effective_n', l: 'Effective N', f: (v) => (isNum(v) ? v.toFixed(1) : NA) }, { k: 'top', l: 'Largest weight', f: (v) => v }, { k: 'converged', l: 'Converged', f: (v) => v },
+    ...(rows.some((r) => r.notes) ? [{ k: 'notes', l: 'Notes', f: (v) => v, cls: () => 'wide' }] : []),
+  ], rows, { maxHeight: 320 }, { hint: `annualised with ${d.periods_per_year} periods \u00b7 ${d.covariance.replace(/_/g, ' ')} covariance` });
+  const wrows = A.map((q) => ({ name: q.name, ...Object.fromEntries(assets.map((a, i) => [`w_${i}`, q.weights[i]])) }));
+  tablePanel(grid, 'Weights', 's12', [
+    { k: 'name', l: 'Allocation', f: optTitle }, ...assets.map((a, i) => ({ k: `w_${i}`, l: a, f: (v) => fmtPct(v, 2) })),
+  ], wrows, { maxHeight: 320 }, { hint: 'share of capital per asset' });
+  root.append(el('p', { class: 'vq-note', text: 'Allocations are fitted in sample on the supplied returns: they are not forecasts. Risk contributions are Euler contributions to portfolio volatility. A frontier of CVaR or another scenario measure uses the historical scenarios of the same sample, in per-period units; the volatility frontier is annualised.' }));
+}
+
 function mount(root, d) {
   patchListeners();
   applyTheme();
@@ -4567,6 +5433,11 @@ function mount(root, d) {
       else if (d.kind === 'rl_tune') buildTune(app, d);
       else if (d.kind === 'marl') buildMarl(app, d);
       else if (d.kind === 'rl_offline') buildOffline(app, d);
+      else if (d.kind === 'optimization') buildOptimization(app, d);
+      else if (d.kind === 'factor') buildFactor(app, d);
+      else if (d.kind === 'hft') buildHft(app, d);
+      else if (d.kind === 'event_study') buildEventStudy(app, d);
+      else if (d.kind === 'portfolio_opt') buildPortfolioOpt(app, d);
       else if (d.kind === 'live') buildLive(app, d);
       else throw new Error('unknown payload kind: ' + d.kind);
     });

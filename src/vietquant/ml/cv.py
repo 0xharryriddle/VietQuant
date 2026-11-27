@@ -1,4 +1,4 @@
-"""Leakage-safe cross-validation for feature panels: purged K-fold and walk-forward.
+"""Leakage-safe cross-validation for feature panels: purged K-fold, walk-forward and CPCV.
 
 Both operate on the long panel of :func:`vietquant.features.compute_features` (``symbol, ts,
 features..., fwd_ret_<h>``) and split on *time*, never on rows: all symbols at one timestamp
@@ -13,6 +13,11 @@ window* is ``[t, t + horizon]`` (timeline ordinals of the panel's distinct times
   interval (serial correlation leaks backwards through overlapping labels), and, for
   walk-forward, requires training labels to end ``embargo`` timestamps before the test starts.
 
+* **Combinatorial purged CV** (:func:`combinatorial_purged`) cuts the timeline into ``N`` groups,
+  tests every choice of ``k`` groups (``C(N, k)`` splits), and :func:`cpcv_paths` stitches the
+  out-of-sample predictions into ``phi = C(N-1, k-1)`` complete backtest paths, so a strategy
+  gets a *distribution* of out-of-sample results instead of one (:func:`cpcv_evaluate`).
+
 Limits: ordinals come from the panel's own distinct timestamps, so a timestamp missing for
 *every* symbol shortens real label windows; pass ``label_end`` (a column holding the time each
 label becomes known) to override the ``horizon`` rule exactly.  Cross-symbol label overlap is
@@ -21,10 +26,13 @@ purged because splits are by time.  Stdlib only.
 
 from __future__ import annotations
 
+import itertools
+import math
+import statistics
 from bisect import bisect_left
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from vietquant.tables import Table
 
@@ -196,3 +204,299 @@ def walk_forward_splits(
         yield Split(fold, tuple(train), tuple(test), a, b, purged, 0)
         fold += 1
         a = b + 1
+
+
+# --------------------------------------------------------------------------- combinatorial CV
+
+
+@dataclass(frozen=True, slots=True)
+class CombinatorialSplit(Split):
+    """A :class:`Split` whose test set is a union of ``groups`` (indices of the timeline groups).
+
+    ``fold`` is the index of the combination in lexicographic order of ``groups``;
+    ``test_start`` / ``test_end`` span the first to the last test group (the groups themselves
+    need not be adjacent).
+    """
+
+    groups: tuple[int, ...] = ()
+
+
+def group_bounds(n_timestamps: int, n_groups: int) -> list[tuple[int, int]]:
+    """Inclusive ordinal bounds of ``n_groups`` contiguous, near-equal timeline groups.
+
+    The first ``n_timestamps % n_groups`` groups hold one extra timestamp (as in
+    :func:`purged_kfold`).
+    """
+    _count(n_groups, "n_groups", 2)
+    _count(n_timestamps, "n_timestamps", n_groups)
+    size, extra = divmod(n_timestamps, n_groups)
+    bounds, a = [], 0
+    for g in range(n_groups):
+        b = a + size + (1 if g < extra else 0) - 1
+        bounds.append((a, b))
+        a = b + 1
+    return bounds
+
+
+def _windows_from(
+    source: Table | SampleWindows | int,
+    horizon: int | None,
+    label_end: str | None,
+    ts_col: str,
+) -> SampleWindows:
+    if isinstance(source, SampleWindows):
+        return source
+    if isinstance(source, Table):
+        return sample_windows(source, horizon=horizon, label_end=label_end, ts_col=ts_col)
+    if isinstance(source, int) and not isinstance(source, bool):
+        _count(source, "n_samples", 1)
+        if horizon is None:
+            raise ValueError("horizon is required when the source is a sample count")
+        _count(horizon, "horizon", 0)
+        epoch = datetime(1970, 1, 1)
+        stamps = tuple(epoch + timedelta(days=i) for i in range(source))
+        start = tuple(range(source))
+        return SampleWindows(stamps, start, tuple(s + horizon for s in start))
+    raise TypeError("source must be a Table, SampleWindows or a sample count (int)")
+
+
+def _check_groups(n_groups: int, n_test_groups: int) -> None:
+    _count(n_groups, "n_groups", 2)
+    _count(n_test_groups, "n_test_groups", 1)
+    if n_test_groups >= n_groups:
+        raise ValueError(f"n_test_groups={n_test_groups} must be below n_groups={n_groups}")
+
+
+def combinatorial_purged(
+    source: Table | SampleWindows | int,
+    n_groups: int,
+    n_test_groups: int,
+    *,
+    horizon: int | None = None,
+    embargo: int = 0,
+    label_end: str | None = None,
+    ts_col: str = "ts",
+) -> Iterator[CombinatorialSplit]:
+    """Combinatorial purged cross-validation (López de Prado, AFML ch. 12).
+
+    ``source`` is the panel (a :class:`Table`), precomputed :class:`SampleWindows`, or a plain
+    sample count (one sample per timestamp; ``horizon`` required).  The timeline is cut into
+    ``n_groups`` contiguous groups (:func:`group_bounds`) and one split is yielded for every
+    choice of ``n_test_groups`` groups as the test set: ``C(n_groups, n_test_groups)`` splits in
+    lexicographic order.  A training row is dropped when its label window touches any test group
+    (*purged*) or when it starts within ``embargo`` timestamps after the end of a test group
+    (*embargoed*); nothing else is dropped.  Each group is tested in
+    ``C(n_groups-1, n_test_groups-1)`` splits.
+    """
+    _check_groups(n_groups, n_test_groups)
+    _count(embargo, "embargo", 0)
+    windows = _windows_from(source, horizon, label_end, ts_col)
+    n = len(windows.stamps)
+    if n < n_groups:
+        raise ValueError(f"{n} timestamps cannot form n_groups={n_groups} groups")
+    bounds = group_bounds(n, n_groups)
+    group_of = [0] * n
+    for g, (a, b) in enumerate(bounds):
+        for o in range(a, b + 1):
+            group_of[o] = g
+    start, end = windows.start, windows.end
+    for fold, combo in enumerate(itertools.combinations(range(n_groups), n_test_groups)):
+        chosen = set(combo)
+        spans = [bounds[g] for g in combo]
+        train, test, purged, embargoed = [], [], 0, 0
+        for i, s in enumerate(start):
+            if group_of[s] in chosen:
+                test.append(i)
+            elif any(b < s <= b + embargo for _, b in spans):
+                embargoed += 1
+            elif any(s <= b and end[i] >= a for a, b in spans):
+                purged += 1
+            else:
+                train.append(i)
+        yield CombinatorialSplit(
+            fold,
+            tuple(train),
+            tuple(test),
+            spans[0][0],
+            spans[-1][1],
+            purged,
+            embargoed,
+            combo,
+        )
+
+
+def cpcv_paths(n_groups: int, n_test_groups: int) -> list[list[tuple[int, int]]]:
+    """The ``phi = C(n_groups-1, n_test_groups-1)`` backtest paths of CPCV.
+
+    Splits are indexed as :func:`combinatorial_purged` yields them.  Path ``p`` is a list of
+    ``n_groups`` pairs ``(split_index, group)``, one per group in timeline order: group ``g`` is
+    taken from the ``p``-th split (in index order) that tests ``g``.  Every (split, group) test
+    pair is used by exactly one path, so each path covers the whole timeline once with
+    out-of-sample predictions.
+    """
+    _check_groups(n_groups, n_test_groups)
+    holders: list[list[int]] = [[] for _ in range(n_groups)]
+    for index, combo in enumerate(itertools.combinations(range(n_groups), n_test_groups)):
+        for g in combo:
+            holders[g].append(index)
+    phi = math.comb(n_groups - 1, n_test_groups - 1)
+    return [[(holders[g][p], g) for g in range(n_groups)] for p in range(phi)]
+
+
+FitPredict = Callable[[Sequence[int], Sequence[int]], Sequence[float | None]]
+PathMetric = Callable[[Sequence[int], Sequence[float | None]], float]
+
+
+@dataclass(frozen=True, slots=True)
+class CPCVPath:
+    """One stitched out-of-sample path: panel ``rows`` in time order and their predictions."""
+
+    index: int
+    assignment: tuple[tuple[int, int], ...]
+    rows: tuple[int, ...]
+    predictions: tuple[float | None, ...]
+    metric: float
+
+
+@dataclass(frozen=True, slots=True)
+class CPCVResult:
+    """Distribution of out-of-sample metrics over the CPCV paths.
+
+    ``metrics`` has one value per path (feed it to the deflated Sharpe ratio, or stack the
+    per-path metrics of several candidates into a matrix for PBO).
+    """
+
+    n_groups: int
+    n_test_groups: int
+    n_splits: int
+    paths: tuple[CPCVPath, ...]
+    metrics: tuple[float, ...]
+    mean: float
+    std: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_groups": self.n_groups,
+            "n_test_groups": self.n_test_groups,
+            "n_splits": self.n_splits,
+            "n_paths": len(self.paths),
+            "metrics": list(self.metrics),
+            "mean": self.mean,
+            "std": self.std,
+        }
+
+
+def cpcv_evaluate(
+    source: Table | SampleWindows | int,
+    fit_predict: FitPredict,
+    metric: PathMetric,
+    *,
+    n_groups: int,
+    n_test_groups: int,
+    horizon: int | None = None,
+    embargo: int = 0,
+    label_end: str | None = None,
+    ts_col: str = "ts",
+) -> CPCVResult:
+    """Run every CPCV split once and score each of the ``phi`` stitched paths.
+
+    ``fit_predict(train_rows, test_rows)`` fits on the training rows and returns one prediction
+    per test row (``None`` where no prediction is possible); see :func:`model_fit_predict`.
+    ``metric(rows, predictions)`` scores a complete path (rows in time order) and returns a
+    float, for example the Sharpe ratio of a strategy trading the predictions.
+    """
+    windows = _windows_from(source, horizon, label_end, ts_col)
+    splits = list(
+        combinatorial_purged(
+            windows, n_groups, n_test_groups, embargo=embargo, label_end=None, ts_col=ts_col
+        )
+    )
+    bounds = group_bounds(len(windows.stamps), n_groups)
+    predictions: list[dict[int, float | None]] = []
+    for sp in splits:
+        out = fit_predict(sp.train, sp.test)
+        if len(out) != len(sp.test):
+            raise ValueError(
+                f"fit_predict returned {len(out)} predictions for {len(sp.test)} test rows"
+            )
+        predictions.append(dict(zip(sp.test, out, strict=True)))
+    rows_of_group: list[dict[int, list[int]]] = []
+    for sp in splits:
+        by_group: dict[int, list[int]] = {g: [] for g in sp.groups}
+        for i in sp.test:
+            for g in sp.groups:
+                if bounds[g][0] <= windows.start[i] <= bounds[g][1]:
+                    by_group[g].append(i)
+                    break
+        rows_of_group.append(by_group)
+    paths = []
+    for p, assignment in enumerate(cpcv_paths(n_groups, n_test_groups)):
+        rows: list[int] = []
+        preds: list[float | None] = []
+        for split_index, g in assignment:
+            for i in sorted(rows_of_group[split_index][g], key=lambda r: (windows.start[r], r)):
+                rows.append(i)
+                preds.append(predictions[split_index][i])
+        value = float(metric(rows, preds))
+        paths.append(CPCVPath(p, tuple(assignment), tuple(rows), tuple(preds), value))
+    metrics = tuple(path.metric for path in paths)
+    std = statistics.stdev(metrics) if len(metrics) > 1 else 0.0
+    return CPCVResult(
+        n_groups, n_test_groups, len(splits), tuple(paths), metrics, statistics.fmean(metrics), std
+    )
+
+
+def _numpy() -> object:
+    from importlib import import_module
+
+    try:
+        return import_module("numpy")
+    except ModuleNotFoundError as exc:
+        if exc.name != "numpy":
+            raise
+        raise ModuleNotFoundError(
+            "numpy is required for model_fit_predict; install vietquant[ml]", name="numpy"
+        ) from None
+
+
+def _finite_number(v: object) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def model_fit_predict(
+    panel: Table, features: Sequence[str], label: str, factory: Callable[[], object]
+) -> FitPredict:
+    """Build a :class:`FitPredict` that fits ``factory()`` on panel rows (needs ``[ml]``).
+
+    Training rows with a missing or non-finite feature or label are skipped; test rows with a
+    missing feature get ``None``.  A fresh model is built for every call.
+    """
+    np = _numpy()
+    for name in (*features, label):
+        if name not in panel:
+            raise ValueError(f"panel is missing column {name!r}")
+    cols = [panel[f] for f in features]
+    y = panel[label]
+
+    def usable_x(i: int) -> bool:
+        return all(_finite_number(c[i]) for c in cols)
+
+    def run(train: Sequence[int], test: Sequence[int]) -> list[float | None]:
+        rows = [i for i in train if usable_x(i) and _finite_number(y[i])]
+        if not rows:
+            raise ValueError("no usable training rows")
+        model = factory()
+        model.fit(  # type: ignore[attr-defined]
+            np.array([[c[i] for c in cols] for i in rows], dtype=float),  # type: ignore[attr-defined]
+            np.array([y[i] for i in rows], dtype=float),  # type: ignore[attr-defined]
+        )
+        ok = [i for i in test if usable_x(i)]
+        pred = {}
+        if ok:
+            out = model.predict(  # type: ignore[attr-defined]
+                np.array([[c[i] for c in cols] for i in ok], dtype=float)  # type: ignore[attr-defined]
+            )
+            pred = dict(zip(ok, (float(v) for v in out), strict=True))
+        return [pred.get(i) for i in test]
+
+    return run

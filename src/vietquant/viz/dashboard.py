@@ -32,6 +32,7 @@ METRIC_FORMATS = frozenset({"pct", "ratio", "num", "int", "money", "bps", "perio
 _KINDS = (
     "backtest", "orderbook", "dataset", "regime", "rl", "portfolio", "runtime", "markets",
     "rl_walk_forward", "rl_tune", "rl_offline", "marl",
+    "optimization", "factor", "hft", "event_study", "portfolio_opt",
 )  # fmt: skip
 _SIDES = frozenset({"buy", "sell"})
 _SEVERITIES = ("info", "warning", "error")
@@ -1139,6 +1140,8 @@ def _check_markets(p: Mapping[str, Any]) -> None:
 
 def validate_payload(payload: Mapping[str, Any]) -> None:
     """Raises ``ValueError`` unless ``payload`` satisfies the documented viz schema."""
+    from vietquant.viz.checks_research import CHECKS
+
     data = _mapping(payload, "payload")
     kind = data.get("kind")
     if kind not in _KINDS:
@@ -1162,6 +1165,7 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
         "rl_tune": _check_rl_tune,
         "rl_offline": _check_rl_offline,
         "marl": _check_marl,
+        **CHECKS,
     }[kind](data)
 
 

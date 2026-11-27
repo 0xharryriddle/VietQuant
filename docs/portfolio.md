@@ -1,6 +1,6 @@
 # Portfolio construction and risk
 
-`vietquant.portfolio` turns a matrix of returns into portfolio weights and measures the risk of those weights. It has covariance estimators, seven optimisers with weight constraints, Black–Litterman, volatility and risk contributions, VaR and CVaR, and a time-series factor model. The `optimized_portfolio` strategy re-runs the same pipeline inside a backtest.
+`vietquant.portfolio` turns a matrix of returns into portfolio weights and measures the risk of those weights. It has covariance estimators, seven variance-based optimisers with weight constraints, scenario optimisers for CVaR, MAD, drawdown and other risk measures with risk budgeting, group, cardinality, tracking-error and turnover constraints, whole-lot allocation, enhanced indexing, Black–Litterman, volatility and risk contributions, VaR and CVaR, and a time-series factor model. The `optimized_portfolio` strategy re-runs the same pipeline inside a backtest.
 
 The package uses only the standard library, so it needs no extra. Inputs are plain row matrices: `rows[t][i]` is the return of asset `i` in period `t`. Every estimate is per period; scale by the number of periods per year yourself.
 
@@ -271,6 +271,187 @@ hrp                     0.39   0.169   -0.235      6.68
 
 On this synthetic universe the optimisers differ by a few hundredths of a Sharpe ratio, which is within noise for four years of daily data. The clearest difference is turnover: the minimum-variance portfolio trades about twice as much as the others and pays more costs. Do not read the ranking as evidence that one optimiser works better. Use `turnover_penalty` (solver-based optimisers only) and `max_weight` to control trading and concentration, and test any choice with the validation methods in [methodology](methodology.md).
 
+## 8. Risk-measure optimisation (`mean_risk`)
+
+`vietquant.portfolio.riskmeasures` evaluates fifteen risk measures on a return series or a scenario matrix, and `vietquant.portfolio.meanrisk` optimises them. A *scenario matrix* has one row per period (or simulated period) and one column per asset, like `rows` above. The measures are `mad`, `semi_mad`, `flpm`, `slpm`, `semi_variance`, `variance`, `std`, `cvar`, `evar`, `cdar`, `mdd` (maximum drawdown), `add` (average drawdown), `ulcer`, `worst` and `gmd` (Gini mean difference). All are risks (bigger is worse).
+
+| Function | Result |
+|---|---|
+| `measure_value(name, series, level=0.95, target=None)` | The measure of a return series. `level` is used by `cvar`, `evar`, `cdar`; `target` by `flpm`, `slpm`, `semi_variance` (default: the mean). |
+| `portfolio_risk(name, weights, scenarios, ...)` | The measure of the series `R·w`. |
+| `risk_gradient(name, weights, scenarios, ...)` | A subgradient with respect to the weights. |
+| `euler_contributions(name, weights, scenarios, ...)` | Contributions `w_i ∂risk/∂w_i / degree`; they sum to the measure. Raises for a fixed non-zero `target`, where the measure is not homogeneous. |
+| `mad`, `semi_mad`, `flpm`, `slpm`, `semi_variance`, `semi_deviation`, `lower_partial_moment`, `cvar`, `evar`, `worst_realization`, `gini_mean_difference`, `drawdown_path`, `max_drawdown`, `average_drawdown`, `cdar`, `ulcer_index`, `omega_ratio`, `sortino_ratio` | Series functions. `evar_with_z` also returns the optimal entropic scale. |
+| `mean_risk(scenarios, measure="cvar", objective="min_risk", mu=None, level=0.95, target=None, risk_free=0.0, risk_aversion=1.0, risk_limit=None, min_return=None, constraints=None, names=None, tol=1e-9, kelley_tol=1e-7, max_cuts=400, backend="auto")` | The allocation. `objective` is `min_risk` (optionally with `min_return`), `max_return` (under `risk_limit`), `utility` (`μ'w − risk_aversion·risk`) or `ratio` (`(μ'w − risk_free)/risk`, Omega-type with `flpm`). `mu` defaults to the scenario means. |
+| `risk_budgeting(scenarios, measure="cvar", budgets=None, level=0.95, budget=1.0, names=None, tol=1e-9)` | Long-only weights whose Euler risk contributions are proportional to `budgets`. |
+| `optimize("min_cvar", returns=scenarios, ...)` | The registry. `SCENARIO_OPTIMIZERS` lists `mean_risk`, `risk_budget` and the shortcuts `min_cvar`, `min_mad`, `min_semi_mad`, `min_cdar`, `min_worst`, `min_evar`, `min_mdd`, `min_gmd`. `OPTIMIZERS` itself is unchanged. |
+
+The LP measures (`cvar`, `mad`, `semi_mad`, `flpm`, `worst`, `mdd`, `add`, `cdar`) are solved exactly with Rockafellar–Uryasev style linear programmes by the bounded simplex in `vietquant.portfolio.lp`; `Allocation.kkt` is the certificate computed from the original data. The `ratio` objective is one Charnes–Cooper LP for these measures and Dinkelbach iterations otherwise. The other measures are minimised by cutting planes on the same LP and are labelled `approximate` in `Allocation.notes` with their gap in `info["kelley_gap"]`.
+
+```python
+import random
+from vietquant.portfolio import optimize
+from vietquant.portfolio.meanrisk import mean_risk, risk_budgeting
+from vietquant.portfolio.riskmeasures import euler_contributions, portfolio_risk
+
+rng = random.Random(7)
+vols = [0.010, 0.015, 0.020, 0.030]
+scen = []
+for _ in range(120):                                   # 120 scenarios: one common factor plus noise
+    f = rng.gauss(0, 1)
+    scen.append([0.0004 + v * (0.6 * f + 0.8 * rng.gauss(0, 1)) for v in vols])
+names = ["AAA", "BBB", "CCC", "DDD"]
+
+a = mean_risk(scen, "cvar", "min_risk", level=0.95, names=names)
+print({k: round(v, 3) for k, v in a.as_dict().items()}, "cvar", round(a.info["risk"], 4), "kkt", f"{a.kkt:.0e}")
+b = mean_risk(scen, "cdar", "ratio", names=names)
+print({k: round(v, 3) for k, v in b.as_dict().items()}, "ratio", round(b.info["ratio"], 3), b.notes)
+c = mean_risk(scen, "evar", "min_risk", level=0.95, names=names)
+print({k: round(v, 3) for k, v in c.as_dict().items()}, c.notes[0])
+rb = risk_budgeting(scen, "std", [0.4, 0.3, 0.2, 0.1], names=names)
+print({k: round(v, 3) for k, v in rb.as_dict().items()}, f"rc_error {rb.info['rc_error']:.0e}")
+parts = euler_contributions("cvar", a.weights, scen)
+print([round(x, 4) for x in parts], round(sum(parts), 4), round(portfolio_risk("cvar", a.weights, scen), 4))
+d = optimize("min_cvar", returns=scen, names=names, level=0.9)
+print(d.method, round(d.info["risk"], 4))
+```
+
+```text
+{'AAA': 0.91, 'BBB': 0.0, 'CCC': 0.09, 'DDD': 0.0} cvar 0.0198 kkt 1e-08
+{'AAA': 0.0, 'BBB': 0.043, 'CCC': 0.504, 'DDD': 0.454} ratio 0.018 ('ratio solved by Charnes-Cooper LP',)
+{'AAA': 0.781, 'BBB': 0.106, 'CCC': 0.113, 'DDD': 0.0} approximate: outer approximation of evar (cutting planes) with 31 cuts, relative gap 5.86e-08
+{'AAA': 0.524, 'BBB': 0.267, 'CCC': 0.15, 'DDD': 0.058} rc_error 6e-10
+[0.018, 0.0, 0.0018, 0.0] 0.0198 0.0198
+mean_risk:cvar:min_risk 0.0166
+```
+
+The kkt of `1e-08` is the size of the anti-degeneracy perturbation (`LPModel.solve(perturb=1e-8)`, applied only to the measure's auxiliary variables). The Euler contributions of CVaR add up to the CVaR itself; only the two assets that appear in the tail carry any.
+
+The LP solver is public: `LPModel` (variables with bounds and cost, sparse two-sided rows) and `solve_lp(c, a_ub, b_ub, a_eq, b_eq, lower, upper, maximize, tol, max_iter, backend, perturb)` return an `LPResult` with the primal point, duals `y`, reduced costs, `status` (`optimal`, `infeasible`, `unbounded`, `iteration_limit`), the residuals and `kkt`. It is a dense two-phase bounded simplex; it uses NumPy automatically for large tableaus (`backend="numpy"`) and runs in pure Python otherwise. Without `perturb`, highly degenerate programmes can take many pivots.
+
+## 9. Realistic constraints
+
+`Constraints` has these additions. All default to `None` or 0, so existing code is unchanged. They are honoured by `minimum_variance`, `mean_variance`, `max_sharpe` and `mean_risk`; `equal_weight`, `inverse_volatility`, `risk_parity` and `hrp` raise on them.
+
+| Field | Meaning |
+|---|---|
+| `groups`, `group_bounds` | `{name: [asset names or positions]}` and `{name: (low, high)}` on the group weight sum; `None` leaves a side open. Satisfied to about 1e-12. |
+| `net_bounds=(low, high)` | Bounds on `Σw`, replacing the `budget` equality (long/short books). `max_long`, `max_short` cap `Σ max(w,0)` and `Σ max(−w,0)`; `max_gross` caps `Σ|w|`. |
+| `max_turnover` | Hard cap on `Σ|w − current|`, besides the `turnover_penalty` in the objective. Needs `current`. |
+| `max_assets`, `min_weight` | At most `max_assets` non-zero weights, each with `|w| ≥ min_weight`. Exact branch-and-bound for up to `cardinality_exact_max` (16) assets, otherwise a heuristic (top-k support plus swap search). `cardinality="exact"` or `"heuristic"` overrides; `cardinality_nodes` caps the search. `Allocation.notes` says which one ran and whether the result is proven optimal. |
+| `benchmark`, `tracking_error` | `sqrt((w−b)'Σ(w−b)) ≤ tracking_error` per period (the scenario covariance for `mean_risk`). A limit of 0 pins the weights to the benchmark. |
+| `l2` | Adds `l2·Σw²` to the objective (exact for the QP optimisers). |
+
+```python
+import random
+from vietquant.portfolio import Constraints, minimum_variance, mean_variance, sample_covariance
+from vietquant.portfolio.meanrisk import mean_risk
+
+rng = random.Random(3)
+names = ["VCB", "BID", "CTG", "FPT", "VNM", "HPG"]
+rows = []
+for _ in range(250):
+    f = rng.gauss(0, 0.01)
+    rows.append([f * (1 + 0.1 * i) + rng.gauss(0, 0.012) + 0.0004 * i / 5 for i in range(6)])
+cov = sample_covariance(rows)
+mu = [0.0004 * (i + 1) for i in range(6)]
+
+banks = Constraints(groups={"banks": ["VCB", "BID", "CTG"]}, group_bounds={"banks": (None, 0.5)}, upper=0.4)
+w = minimum_variance(cov, banks, names).as_dict()
+print("banks", round(sum(w[s] for s in ("VCB", "BID", "CTG")), 3), "<= 0.5")
+
+top3 = minimum_variance(cov, Constraints(max_assets=3), names)
+print({k: round(v, 3) for k, v in top3.as_dict().items() if v}, top3.notes[0])
+
+held = mean_variance(cov, mu, risk_aversion=3.0, constraints=Constraints(max_assets=4, min_weight=0.1), names=names)
+print({k: round(v, 3) for k, v in held.as_dict().items() if v})
+
+cur = [1 / 6] * 6
+slow = mean_risk(rows, "cvar", "utility", constraints=Constraints(current=cur, max_turnover=0.1), names=names)
+print("turnover", round(sum(abs(a - b) for a, b in zip(slow.weights, cur)), 3))
+
+bench = [0.3, 0.2, 0.2, 0.1, 0.1, 0.1]
+te = mean_variance(cov, mu, risk_aversion=2.0, constraints=Constraints(benchmark=bench, tracking_error=0.002), names=names)
+print(te.notes[0])
+ls = Constraints(long_only=False, lower=-0.3, upper=0.6, net_bounds=(0.0, 0.2), max_gross=1.5)
+w = mean_variance(cov, mu, risk_aversion=4.0, constraints=ls, names=names).weights
+print("net", round(sum(w), 3), "gross", round(sum(map(abs, w)), 3))
+```
+
+```text
+banks 0.5 <= 0.5
+{'VCB': 0.463, 'BID': 0.318, 'VNM': 0.219} cardinality: exact branch-and-bound, proven optimal (50 relaxations)
+{'VNM': 0.149, 'HPG': 0.851}
+turnover 0.1
+tracking_error limit enforced by Lagrangian search (te=2.000000e-03, lambda=64.42)
+net 0.2 gross 1.5
+```
+
+Group, net, gross, turnover and long/short constraints use a primal active-set solver (`solve_qp_general`, exact on termination, started from a simplex vertex); the tracking-error limit is found by bisection on its multiplier. `max_sharpe` and the target-return form of `mean_variance` re-solve the QP many times and so are slower with them. In the strategy, the same constraints are `max_assets`, `min_weight`, `max_turnover`, `l2`, `groups` and `group_bounds` (`{name: [low, high]}`).
+
+## 10. Whole lots and enhanced indexing
+
+`discrete_allocation(weights, prices, cash, lots=100, method="greedy", fees=None)` in `vietquant.portfolio.discrete` turns target weights into whole lots. Money is exact `Decimal`: `spent + leftover == cash` always, where `spent` includes fees. `lots` is one board-lot size or a per-symbol mapping (use `Instrument.lot_size`); `fees` is `None`, a proportional rate or a callable `fees(symbol, notional) -> Decimal`. The quality measure is the tracking gap `Σ|weight_i·cash − notional_i|`, ties broken by the smaller leftover. `method="greedy"` buys the floor of each target and then the best-gap lots while affordable; `"lp"` rounds an LP relaxation and repairs it greedily (heuristic); `"exact"` is a depth-first branch-and-bound that is globally optimal unless `node_limit` is hit (then `optimal=False`). The result is a `DiscreteResult` with `lots`, `shares`, `notional`, `fees`, `spent`, `leftover`, `gap`, `tracking_gap`, `weights` and `notes`.
+
+`enhanced_index(signal, benchmark_weights, cov, te_budget, max_active=None, turnover_penalty=0.0, current=None, long_only=True, names=None)` in `vietquant.portfolio.enhanced` maximises the signal's active return `s'(w − b)` subject to the tracking-error budget, `|w_i − b_i| ≤ max_active`, `Σw = Σb` and an optional turnover penalty against `current`. A budget of 0 returns the benchmark exactly. `info` holds `tracking_error`, `active_return`, `active_share` and `lambda`.
+
+```python
+from decimal import Decimal
+from vietquant.portfolio.discrete import discrete_allocation
+from vietquant.portfolio.enhanced import enhanced_index
+
+weights = {"VCB": 0.4, "FPT": 0.35, "HPG": 0.25}
+prices = {"VCB": "92500", "FPT": "118000", "HPG": "27300"}
+res = discrete_allocation(weights, prices, "100000000", lots=100, method="exact",
+                          fees=lambda symbol, notional: max(notional * Decimal("0.0015"), Decimal(10000)))
+print(res.shares, "leftover", res.leftover, "gap", round(res.tracking_gap, 4))
+print(res.spent + res.leftover == res.cash, res.notes[0])
+print({k: round(v, 3) for k, v in res.weights.items()})
+
+cov = [[0.04, 0.012, 0.006], [0.012, 0.09, 0.02], [0.006, 0.02, 0.16]]
+bench = [0.5, 0.3, 0.2]
+for budget in (0.0, 0.03, 0.08):
+    out = enhanced_index([0.01, 0.03, -0.02], bench, cov, budget, max_active=0.3)
+    print(budget, [round(w, 3) for w in out.weights], round(out.info["tracking_error"], 4), out.notes[0])
+```
+
+```text
+{'FPT': 300, 'HPG': 900, 'VCB': 400} leftover 2884545.0000 gap 0.0383
+True exact: branch-and-bound, proven optimal (22 nodes)
+{'FPT': 0.354, 'HPG': 0.246, 'VCB': 0.37}
+0.0 [0.5, 0.3, 0.2] 0.0 te_budget=0: benchmark returned
+0.03 [0.485, 0.375, 0.14] 0.03 tracking-error budget binding (Lagrangian bisection)
+0.08 [0.46, 0.5, 0.039] 0.08 tracking-error budget binding (Lagrangian bisection)
+```
+
+The prices are illustrative, not quotes. The 0.15% commission and 10,000 VND minimum in the example are placeholders, not a broker's schedule `[unverified]`: pass your own. HOSE and HNX board lots are 100 shares; use `lots=1` for odd lots.
+
+## 11. Strategy options
+
+`optimized_portfolio` accepts the scenario optimisers (`mean_risk`, `min_cvar`, `min_mad`, `min_semi_mad`, `min_cdar`, `min_worst`, `min_evar`, `min_mdd`, `min_gmd`) and these extra parameters: `risk_measure` (for `mean_risk`; the `min_*` shortcuts fix it), `confidence` (CVaR/EVaR/CDaR level), `scenario_window` (the most recent returns used as scenarios, default `lookback`), `objective` (`min_risk`, `max_return`, `utility`, `ratio`; the last three use `expected_returns`), `max_assets`, `min_weight`, `max_turnover`, `l2`, `groups`, `group_bounds`, `discrete` and `discrete_method`. With `discrete=true` the rebalance allocates the current equity over the target weights in whole `Instrument.lot_size` lots and orders those share targets instead of calling `Context.rebalance`; it needs `long_only` and assumes fees are covered by `gross < 1`.
+
+```python
+import vietquant as vq
+
+cfg = {
+    "data": {"synthetic": {"symbols": ["EQ01", "EQ02", "EQ03", "EQ04", "EQ05", "EQ06"], "periods": 400, "seed": 21, "start": "2020-01-02T00:00:00Z"}},
+    "strategy": {"name": "optimized_portfolio", "params": {
+        "optimizer": "min_cvar", "confidence": 0.9, "lookback": 120, "scenario_window": 100,
+        "rebalance_every": 21, "gross": 0.95, "max_assets": 4, "max_weight": 0.4,
+        "groups": {"first_half": ["EQ01", "EQ02", "EQ03"]}, "group_bounds": {"first_half": [0.2, 0.6]},
+        "discrete": True, "discrete_method": "greedy"}},
+    "account": {"initial_cash": "1000000"},
+}
+s = vq.run_backtest_config(cfg).summary
+print(round(s["performance"]["sharpe"], 2), round(s["trading"]["turnover"], 2))
+```
+
+```text
+-0.26 5.46
+```
+
+That run only shows that the options work together on a synthetic universe; the negative Sharpe ratio says nothing about CVaR optimisation.
+
 ## Limits
 
 - Estimation error dominates. Expected returns are plain sample means, which are noisy; prefer `min_variance`, `risk_parity` or `hrp` unless you supply a better forecast by overriding `OptimizedPortfolio.expected_returns` in a subclass.
@@ -279,6 +460,10 @@ On this synthetic universe the optimisers differ by a few hundredths of a Sharpe
 - Everything is pure Python. In one run on a shared laptop with random 200-asset data and a Ledoit–Wolf covariance, `min_variance` took 0.08 s, `hrp` 0.5 s and `risk_parity` 3.2 s. At 20 and 50 assets every solve took under 0.02 s. Measure your own sizes before putting an optimiser in a loop.
 - The factor model is a plain OLS regression per asset, with no shrinkage and no cross-sectional estimation. It assumes factor and specific returns are uncorrelated.
 - Parametric VaR assumes normal returns.
-- Not modelled: transaction-cost-aware sizing beyond the L1 turnover penalty, sector or factor-exposure constraints, integer lots in the optimiser (the engine rounds to lots afterwards) and non-convex constraints such as a cardinality limit.
+- Not modelled: transaction-cost-aware sizing beyond the L1 turnover penalty and the hard turnover limit, factor-exposure constraints, foreign-ownership room, and T+n cash rules in `discrete_allocation` (it allocates one cash amount; the engine still decides what settles). Cardinality and minimum position are non-convex and solved by branch-and-bound or a heuristic, always labelled in `Allocation.notes`.
+- `mean_risk`: the LP measures are exact, but the dense simplex scales with the number of scenarios squared. Measured here (random one-factor data, NumPy installed): CVaR with 250 scenarios and 10 assets 0.07 s, 30 assets 0.3 s; CDaR 0.8 s; MAD 0.4 s. With `backend="python"` the 120-scenario, 10-asset CVaR took 0.12 s; expect minutes for thousands of scenarios and use fewer, more recent scenarios (`scenario_window`).
+- `evar`, `gmd`, `ulcer`, `slpm`, `semi_variance`, `variance`, `std` in `mean_risk`, and `l2` / `tracking_error` combined with a scenario measure, use cutting planes: the result is approximate (reported gap, usually below 1e-6 relative) and labelled so. Use `minimum_variance` for exact variance.
+- Scenario CVaR, MAD and drawdown optimisers fit the sample, so they inherit its noise: CVaR at 95% from 250 daily scenarios is decided by about twelve days. Risk budgeting on piecewise-linear measures may stall at a risk-contribution error around 1e-3 (reported in `info["rc_error"]`).
+- Drawdowns are on the uncompounded cumulative-return path, which is what makes them linear; `drawdown_path(r, compounded=True)` measures the compounded one but the optimisers do not.
 
 References: Ledoit and Wolf (2003, 2004), *Honey, I Shrunk the Sample Covariance Matrix*; Spinu (2013), *An Algorithm for Computing Risk Parity Weights*; López de Prado (2016), *Building Diversification Portfolios that Outperform Out of Sample*; He and Litterman (1999), *The Intuition Behind Black–Litterman Model Portfolios*.

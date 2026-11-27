@@ -4,7 +4,7 @@
 array_keys <- c("symbols", "values")
 # Names whose value is always a JSON object, so an empty list becomes {} rather than [].
 object_keys <- c("params", "instruments", "instrument", "flow", "agent", "account", "costs",
-                 "slippage", "execution", "analysis", "benchmark", "sweep")
+                 "slippage", "execution", "exits", "analysis", "benchmark", "sweep")
 
 unbox_config <- function(x, key = NULL) {
   if (is.null(x)) {
@@ -43,7 +43,7 @@ unbox_config <- function(x, key = NULL) {
 #'   `symbols = "AAA"` works;
 #' * an empty list is `[]`, except under the object-valued keys `params`,
 #'   `instruments`, `flow`, `agent`, `account`, `costs`, `slippage`,
-#'   `execution`, `analysis`, `benchmark` and `sweep`, where it is `{}`;
+#'   `execution`, `exits`, `analysis`, `benchmark` and `sweep`, where it is `{}`;
 #' * `NULL` and `NA` become `null`;
 #' * strings stay strings, so decimals such as `"0.0015"` stay exact decimals;
 #' * `POSIXct` and `Date` become ISO-8601 UTC text, factors become text.

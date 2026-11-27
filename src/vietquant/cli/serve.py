@@ -33,6 +33,19 @@ def add_serve_parser(commands: argparse._SubParsersAction) -> None:
     serve.add_argument("--max-jobs", type=int, default=2, help="concurrently running jobs")
     serve.add_argument("--max-queue", type=int, default=8, help="jobs allowed to wait")
     serve.add_argument(
+        "--max-trials", type=int, default=200, help="trials or candidates per research job"
+    )
+    serve.add_argument(
+        "--max-workers", type=int, default=2, help="parallel evaluations per search job"
+    )
+    serve.add_argument(
+        "--research-timeout",
+        type=float,
+        default=120.0,
+        metavar="S",
+        help="soft wall-clock budget of one search, seconds",
+    )
+    serve.add_argument(
         "--cors-origin",
         action="append",
         default=[],
@@ -103,6 +116,9 @@ def run_serve(args: argparse.Namespace) -> int:
             rate_per_minute=args.rate_limit,
             max_jobs=args.max_jobs,
             max_queue=args.max_queue,
+            max_trials=args.max_trials,
+            max_workers=args.max_workers,
+            research_timeout_s=args.research_timeout,
             cors_origins=tuple(args.cors_origin),
         )
         config.validate()

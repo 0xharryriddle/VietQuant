@@ -144,6 +144,12 @@ class OrderState(Enum):
     FILLED = "filled"
     CANCELED = "canceled"
     EXPIRED = "expired"
+    # Conditional orders: held by the venue's emulator, trigger met, sent on as a native order,
+    # amendment in flight.
+    EMULATED = "emulated"
+    TRIGGERED = "triggered"
+    RELEASED = "released"
+    PENDING_UPDATE = "pending_update"
 
     @property
     def is_terminal(self) -> bool:
@@ -170,6 +176,7 @@ class OrderEvent(Event):
     filled: Decimal = Decimal(0)
     venue_order_id: str = ""
     reason: str = ""
+    trigger_price: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -259,6 +266,7 @@ def _encode(value: Any) -> Any:
 _DECIMAL_FIELDS = frozenset(
     {
         "price",
+        "trigger_price",
         "size",
         "bid",
         "bid_size",

@@ -2,29 +2,37 @@
 
 A *model factory* is a zero-argument callable returning a fresh estimator with scikit-learn's
 ``fit(X, y)`` / ``predict(X)`` API; a new one is built for every fold so no state leaks between
-folds.  Factories here need the ``ml`` extra (numpy, scikit-learn, LightGBM), imported lazily;
-the error names the missing package.  Stochastic models get ``random_state=0`` by default, so a
-rerun with the same panel gives identical predictions.
+folds.  Factories here need the ``ml`` extra (numpy, scikit-learn, LightGBM; XGBoost and
+CatBoost optionally), imported lazily; the error names the missing package.  Stochastic models
+get a fixed seed by default, so a rerun with the same panel gives identical predictions.
 
 :func:`fit_predict_walk_forward` is the leakage contract of this package: the prediction for a
 test timestamp comes from a model fitted only on rows whose label was fully known (and embargoed)
-before the test block started, applied to that row's own features.  Perturbing any data after
-timestamp ``T`` leaves all predictions at or before ``T`` unchanged (tested).
+before the test block started, applied to that row's own features.  Feature scalers are fitted on
+the training rows of each fold only.  Perturbing any data after timestamp ``T`` leaves all
+predictions at or before ``T`` unchanged (tested).
 
-Limits: regression targets only (to classify, pass a derived label column); no feature scaling
-or hyper-parameter search (wrap them in the factory, e.g. an sklearn ``Pipeline``).
+Regression and classification both work: a model with ``predict_proba`` is scored by
+``P(label = 1)`` (build the 0/1 label with :func:`binary_label`).  Deep models live in
+:mod:`vietquant.ml.torch_models`, ensembles in :mod:`vietquant.ml.ensemble`; both are reachable
+through :func:`model_factory`.
+
+Limits: no hyper-parameter search (wrap one in the factory); quantile models predict one
+quantile each.
 """
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from vietquant.features.factors import FactorReport, factor_report, spearman
-from vietquant.ml.cv import walk_forward_splits
+from vietquant.ml.cv import Split, sample_windows, walk_forward_splits
 from vietquant.tables import Table
 
 ModelFactory = Callable[[], Any]
@@ -44,6 +52,17 @@ _SKLEARN: dict[str, tuple[str, str, dict[str, Any]]] = {
         "GradientBoostingRegressor",
         {"n_estimators": 100, "max_depth": 3, "random_state": 0},
     ),
+    "logistic": ("sklearn.linear_model", "LogisticRegression", {"C": 1.0, "max_iter": 1000}),
+    "random_forest_clf": (
+        "sklearn.ensemble",
+        "RandomForestClassifier",
+        {"n_estimators": 100, "min_samples_leaf": 20, "random_state": 0, "n_jobs": 1},
+    ),
+    "gbc": (
+        "sklearn.ensemble",
+        "GradientBoostingClassifier",
+        {"n_estimators": 100, "max_depth": 3, "random_state": 0},
+    ),
 }
 _LIGHTGBM_DEFAULTS: dict[str, Any] = {
     "n_estimators": 100,
@@ -56,11 +75,38 @@ _LIGHTGBM_DEFAULTS: dict[str, Any] = {
     "n_jobs": 1,
     "verbose": -1,
 }
+_XGBOOST_DEFAULTS: dict[str, Any] = {
+    "n_estimators": 100,
+    "learning_rate": 0.05,
+    "max_depth": 3,
+    "random_state": 0,
+    "n_jobs": 1,
+    "tree_method": "hist",
+    "verbosity": 0,
+}
+_CATBOOST_DEFAULTS: dict[str, Any] = {
+    "iterations": 100,
+    "learning_rate": 0.05,
+    "depth": 4,
+    "random_seed": 0,
+    "thread_count": 1,
+    "verbose": False,
+    "allow_writing_files": False,
+}
+_BOOSTED = ("lightgbm", "lightgbm_clf", "xgboost", "xgboost_clf", "catboost", "catboost_clf")
+_QUANTILE = ("quantile_gbr", "quantile_linear", "quantile_lightgbm")
+_ENSEMBLES = ("double_ensemble", "average_ensemble", "stacking_ensemble")
+
+
+def _torch_names() -> tuple[str, ...]:
+    from vietquant.ml.torch_models import TORCH_MODELS
+
+    return TORCH_MODELS
 
 
 def available_models() -> tuple[str, ...]:
-    """Names accepted by :func:`model_factory`."""
-    return (*_SKLEARN, "lightgbm")
+    """Names accepted by :func:`model_factory` (optional packages are checked on use)."""
+    return (*_SKLEARN, *_BOOSTED, *_QUANTILE, *_ENSEMBLES, *_torch_names())
 
 
 def _import(module: str, pip_name: str) -> Any:
@@ -71,22 +117,14 @@ def _import(module: str, pip_name: str) -> Any:
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] != module.split(".")[0]:
             raise
+        hint = {"torch": "vietquant[drl]", "xgboost": "xgboost", "catboost": "catboost"}
         raise ModuleNotFoundError(
-            f"{pip_name} is required for this model; install vietquant[ml]", name=exc.name
+            f"{pip_name} is required for this model; install {hint.get(pip_name, 'vietquant[ml]')}",
+            name=exc.name,
         ) from None
 
 
-def sklearn_factory(name: str, **params: Any) -> ModelFactory:
-    """Factory for a scikit-learn regressor from :func:`available_models` (not ``lightgbm``).
-
-    ``params`` override the defaults (``ridge``: ``alpha=1.0``; the forests: seed 0, one job).
-    The package import is checked eagerly so a missing extra fails here, not mid-run.
-    """
-    if name not in _SKLEARN:
-        raise ValueError(f"unknown sklearn model {name!r}; choose from {', '.join(_SKLEARN)}")
-    module, cls_name, defaults = _SKLEARN[name]
-    cls = getattr(_import(module, "scikit-learn"), cls_name)
-    merged = {**defaults, **params}
+def _checked(cls: Any, merged: dict[str, Any], name: str) -> ModelFactory:
     try:
         cls(**merged)
     except TypeError as exc:
@@ -94,21 +132,101 @@ def sklearn_factory(name: str, **params: Any) -> ModelFactory:
     return lambda: cls(**merged)
 
 
-def lightgbm_factory(**params: Any) -> ModelFactory:
-    """Factory for ``lightgbm.LGBMRegressor`` (single-threaded, seeded, deterministic)."""
-    cls = _import("lightgbm", "lightgbm").LGBMRegressor
-    merged = {**_LIGHTGBM_DEFAULTS, **params}
-    try:
-        cls(**merged)
-    except TypeError as exc:
-        raise ValueError(f"invalid parameters for lightgbm: {exc}") from None
-    return lambda: cls(**merged)
+def sklearn_factory(name: str, **params: Any) -> ModelFactory:
+    """Factory for a scikit-learn model from :func:`available_models` (the plain sklearn names).
+
+    ``params`` override the defaults (``ridge``: ``alpha=1.0``; the forests: seed 0, one job).
+    ``logistic``, ``random_forest_clf`` and ``gbc`` are classifiers.  The package import is
+    checked eagerly so a missing extra fails here, not mid-run.
+    """
+    if name not in _SKLEARN:
+        raise ValueError(f"unknown sklearn model {name!r}; choose from {', '.join(_SKLEARN)}")
+    module, cls_name, defaults = _SKLEARN[name]
+    cls = getattr(_import(module, "scikit-learn"), cls_name)
+    return _checked(cls, {**defaults, **params}, name)
+
+
+def lightgbm_factory(*, classifier: bool = False, **params: Any) -> ModelFactory:
+    """Factory for ``lightgbm.LGBMRegressor`` (``LGBMClassifier`` with ``classifier=True``)."""
+    module = _import("lightgbm", "lightgbm")
+    cls = module.LGBMClassifier if classifier else module.LGBMRegressor
+    return _checked(cls, {**_LIGHTGBM_DEFAULTS, **params}, "lightgbm")
+
+
+def xgboost_factory(*, classifier: bool = False, **params: Any) -> ModelFactory:
+    """Factory for ``xgboost.XGBRegressor`` / ``XGBClassifier`` (one thread, seeded)."""
+    module = _import("xgboost", "xgboost")
+    cls = module.XGBClassifier if classifier else module.XGBRegressor
+    return _checked(cls, {**_XGBOOST_DEFAULTS, **params}, "xgboost")
+
+
+def catboost_factory(*, classifier: bool = False, **params: Any) -> ModelFactory:
+    """Factory for ``catboost.CatBoostRegressor`` / ``CatBoostClassifier`` (one thread, seeded)."""
+    module = _import("catboost", "catboost")
+    cls = module.CatBoostClassifier if classifier else module.CatBoostRegressor
+    return _checked(cls, {**_CATBOOST_DEFAULTS, **params}, "catboost")
+
+
+def quantile_factory(quantile: float = 0.5, *, base: str = "gbr", **params: Any) -> ModelFactory:
+    """Quantile-regression factory: predicts the ``quantile`` of the label given the features.
+
+    ``base``: ``gbr`` (scikit-learn gradient boosting with quantile loss), ``linear``
+    (``QuantileRegressor``, linear programme, slow beyond a few thousand rows) or ``lightgbm``
+    (quantile objective).  ``quantile = 0.5`` is the median regressor.
+    """
+    if not (isinstance(quantile, int | float) and 0.0 < quantile < 1.0):
+        raise ValueError("quantile must lie strictly between 0 and 1")
+    if base == "gbr":
+        cls = _import("sklearn.ensemble", "scikit-learn").GradientBoostingRegressor
+        merged = {
+            "n_estimators": 100,
+            "max_depth": 3,
+            "random_state": 0,
+            **params,
+            "loss": "quantile",
+            "alpha": quantile,
+        }
+    elif base == "linear":
+        cls = _import("sklearn.linear_model", "scikit-learn").QuantileRegressor
+        merged = {"alpha": 0.0, "solver": "highs", **params, "quantile": quantile}
+    elif base == "lightgbm":
+        cls = _import("lightgbm", "lightgbm").LGBMRegressor
+        merged = {**_LIGHTGBM_DEFAULTS, **params, "objective": "quantile", "alpha": quantile}
+    else:
+        raise ValueError("base must be one of gbr, linear, lightgbm")
+    return _checked(cls, merged, f"quantile_{base}")
 
 
 def model_factory(name: str, **params: Any) -> ModelFactory:
-    """Factory by name: any of :func:`available_models`."""
+    """Factory by name: any of :func:`available_models`.
+
+    Besides the sklearn, boosted and quantile names this resolves the deep models
+    (``mlp, gru, lstm, alstm, tcn, transformer`` and ``*_clf``; :mod:`vietquant.ml.torch_models`)
+    and the ensembles ``double_ensemble``, ``average_ensemble`` and ``stacking_ensemble``
+    (:mod:`vietquant.ml.ensemble`).
+    """
     if name == "lightgbm":
         return lightgbm_factory(**params)
+    if name == "lightgbm_clf":
+        return lightgbm_factory(classifier=True, **params)
+    if name == "xgboost":
+        return xgboost_factory(**params)
+    if name == "xgboost_clf":
+        return xgboost_factory(classifier=True, **params)
+    if name == "catboost":
+        return catboost_factory(**params)
+    if name == "catboost_clf":
+        return catboost_factory(classifier=True, **params)
+    if name in _QUANTILE:
+        return quantile_factory(base=name.removeprefix("quantile_"), **params)
+    if name in _ENSEMBLES:
+        from vietquant.ml import ensemble
+
+        return getattr(ensemble, f"{name}_factory")(**params)
+    if name in _torch_names():
+        from vietquant.ml.torch_models import torch_factory
+
+        return torch_factory(name, **params)
     return sklearn_factory(name, **params)
 
 
@@ -135,6 +253,149 @@ def feature_importance(model: Any, features: Sequence[str]) -> Table:
     return Table({"feature": [p[0] for p in pairs], "importance": [p[1] for p in pairs]})
 
 
+# --------------------------------------------------------------------------- preprocessing
+
+_SCALERS = ("standard", "robust", "minmax", "quantile")
+
+
+class FeatureScaler:
+    """Column-wise feature scaling fitted on training rows only.
+
+    ``kind``: ``standard`` (zero mean, unit std), ``robust`` (median and inter-quartile range),
+    ``minmax`` (train min/max to ``[-1, 1]``, the FreqAI default) or ``quantile`` (empirical CDF
+    of the train column, in ``[0, 1]``).  A constant column maps to 0.  ``clip`` bounds the
+    scaled values to ``[-clip, clip]`` (applied after scaling; not for ``quantile``).  The
+    statistics come from :meth:`fit` alone, so test rows can never influence them.
+    """
+
+    def __init__(self, kind: str = "standard", clip: float | None = None) -> None:
+        if kind not in _SCALERS:
+            raise ValueError(f"unknown scaler {kind!r}; choose from {', '.join(_SCALERS)}")
+        if clip is not None and not (math.isfinite(clip) and clip > 0):
+            raise ValueError("clip must be positive and finite")
+        self.kind, self.clip = kind, clip
+        self.center_: Any = None
+        self.scale_: Any = None
+        self.sorted_: Any = None
+
+    def fit(self, X: Any) -> FeatureScaler:
+        np = _import("numpy", "numpy")
+        X = np.asarray(X, dtype=float)
+        if X.ndim != 2 or len(X) == 0:
+            raise ValueError("X must be a non-empty 2-D array")
+        if self.kind == "standard":
+            center, scale = X.mean(axis=0), X.std(axis=0)
+        elif self.kind == "robust":
+            q1, center, q3 = np.percentile(X, [25, 50, 75], axis=0)
+            scale = q3 - q1
+        elif self.kind == "minmax":
+            lo, hi = X.min(axis=0), X.max(axis=0)
+            center, scale = (hi + lo) / 2.0, (hi - lo) / 2.0
+        else:
+            self.sorted_ = np.sort(X, axis=0)
+            return self
+        self.center_ = center
+        self.scale_ = np.where(scale > 0, scale, 1.0)
+        return self
+
+    def transform(self, X: Any) -> Any:
+        np = _import("numpy", "numpy")
+        X = np.asarray(X, dtype=float)
+        if self.kind == "quantile":
+            if self.sorted_ is None:
+                raise ValueError("scaler is not fitted")
+            n = len(self.sorted_)
+            return np.column_stack(
+                [
+                    np.searchsorted(self.sorted_[:, j], X[:, j], side="right") / n
+                    for j in range(X.shape[1])
+                ]
+            )
+        if self.center_ is None:
+            raise ValueError("scaler is not fitted")
+        out = (X - self.center_) / self.scale_
+        return out if self.clip is None else np.clip(out, -self.clip, self.clip)
+
+    def __repr__(self) -> str:
+        return f"FeatureScaler(kind={self.kind!r}, clip={self.clip!r})"
+
+
+def _make_scaler(spec: Any) -> Any:
+    if spec is None:
+        return None
+    if isinstance(spec, str):
+        return FeatureScaler(spec)
+    if isinstance(spec, FeatureScaler):
+        return FeatureScaler(spec.kind, spec.clip)
+    if callable(spec):
+        made = spec()
+        if hasattr(made, "fit") and hasattr(made, "transform"):
+            return made
+    raise ValueError(
+        "scaler must be None, a name from "
+        f"{', '.join(_SCALERS)}, a FeatureScaler or a factory of fit/transform objects"
+    )
+
+
+def binary_label(
+    panel: Table, label: str, *, threshold: float = 0.0, name: str | None = None
+) -> Table:
+    """Copy of ``panel`` with a 0/1 classification column: ``1`` where ``label > threshold``.
+
+    Missing or non-finite labels stay ``None`` (unknown, not "down").  The new column is called
+    ``name`` (default ``<label>_up``); use it as the label for a classifier.
+    """
+    if label not in panel:
+        raise ValueError(f"panel is missing column {label!r}")
+    if not _finite(threshold):
+        raise ValueError("threshold must be finite")
+    new = name or f"{label}_up"
+    if new in panel:
+        raise ValueError(f"panel already has a column {new!r}")
+    values: list[object] = [
+        (1 if v > threshold else 0) if _finite(v) else None  # type: ignore[operator]
+        for v in panel[label]
+    ]
+    return Table({**panel.to_dict(), new: values}, name=panel.name)
+
+
+def _score(model: Any, X: Any) -> Any:
+    """Prediction used by the walk-forward: P(class 1) for classifiers, else ``predict``."""
+    np = _import("numpy", "numpy")
+    proba = getattr(model, "predict_proba", None)
+    classes = getattr(model, "classes_", None)
+    if proba is not None and classes is not None:
+        labels = [float(c) for c in np.asarray(classes).ravel()]
+        if 1.0 not in labels:
+            return np.zeros(len(X))
+        return np.asarray(proba(X), dtype=float)[:, labels.index(1.0)]
+    return np.asarray(model.predict(X), dtype=float).ravel()
+
+
+class _Fitted:
+    """A scaler plus the model fitted on the scaled training rows."""
+
+    __slots__ = ("model", "scaler")
+
+    def __init__(self, model: Any, scaler: Any) -> None:
+        self.model, self.scaler = model, scaler
+
+    def score(self, X: Any) -> Any:
+        return _score(self.model, X if self.scaler is None else self.scaler.transform(X))
+
+
+def _fit_model(model: Any, X: Any, y: Any, w: Any) -> None:
+    if w is None:
+        model.fit(X, y)
+        return
+    try:
+        model.fit(X, y, sample_weight=w)
+    except TypeError as exc:
+        if "sample_weight" in str(exc):
+            raise ValueError(f"{type(model).__name__}.fit does not accept sample_weight") from None
+        raise
+
+
 # --------------------------------------------------------------------------- walk-forward
 
 
@@ -143,9 +404,10 @@ class WalkForwardResult:
     """Out-of-sample output of :func:`fit_predict_walk_forward`.
 
     ``predictions``: ``symbol, ts, fold, prediction, <label>`` (the realised label, ``None`` where
-    not yet known).  ``folds``: per fold the train/test windows and row counts.  ``importance``:
-    mean and std over folds of each feature's importance, each fold normalised to sum 1
-    (``None`` when the model exposes none).
+    not yet known).  ``folds``: per fold the train/test windows and row counts (``abstained``
+    counts test rows whose model returned a non-finite value, e.g. an outlier gate).
+    ``importance``: mean and std over folds of each feature's importance, each fold normalised
+    to sum 1 (``None`` when the model exposes none).
     """
 
     predictions: Table
@@ -166,124 +428,277 @@ def label_horizon(label: str) -> int | None:
     return int(match[1]) if match else None
 
 
-def fit_predict_walk_forward(
+# A fit cache maps (key, metadata, builder) to a fitted pipeline (see vietquant.ml.online).
+FitCache = Callable[[str, dict[str, Any], Callable[[], Any]], Any]
+
+
+class _Trained:
+    """Fitted pipelines of one split: one pooled model (key ``None``) or one per symbol."""
+
+    __slots__ = ("models", "train_rows")
+
+    def __init__(self, models: dict[object, _Fitted], train_rows: int) -> None:
+        self.models, self.train_rows = models, train_rows
+
+
+class _Run:
+    """Validated panel columns plus the fit/predict steps shared by every walk-forward driver."""
+
+    def __init__(
+        self,
+        panel: Table,
+        features: Sequence[str],
+        label: str,
+        factory: ModelFactory,
+        *,
+        horizon: int | None,
+        label_end: str | None,
+        min_rows: int,
+        pooled: bool,
+        scaler: Any,
+        sample_weight: str | Sequence[float] | None,
+        recency_half_life: float | None,
+        available_at: str | None,
+    ) -> None:
+        if not isinstance(pooled, bool):
+            raise ValueError("pooled must be a bool")
+        if not features:
+            raise ValueError("features must not be empty")
+        if len(set(features)) != len(features):
+            raise ValueError("features must be unique")
+        extra = [c for c in (sample_weight, available_at) if isinstance(c, str)]
+        missing = [c for c in ("symbol", "ts", label, *features, *extra) if c not in panel]
+        if missing:
+            raise ValueError(f"panel is missing column(s): {', '.join(missing)}")
+        if label in features:
+            raise ValueError("the label cannot also be a feature")
+        if horizon is None and label_end is None:
+            horizon = label_horizon(label)
+            if horizon is None:
+                raise ValueError(f"horizon is required: cannot infer it from label {label!r}")
+        if recency_half_life is not None and not (
+            _finite(recency_half_life) and recency_half_life > 0
+        ):
+            raise ValueError("recency_half_life must be positive and finite")
+        _make_scaler(scaler)  # validate eagerly
+        self.np = _import("numpy", "numpy")
+        self.features, self.label, self.factory = list(features), label, factory
+        self.horizon, self.label_end = horizon, label_end
+        self.min_rows, self.pooled, self.scaler = min_rows, pooled, scaler
+        self.half_life = recency_half_life
+        self.windows = sample_windows(panel, horizon=horizon, label_end=label_end)
+        self.x_cols = [panel[f] for f in features]
+        self.y, self.symbols, self.stamps = panel[label], panel["symbol"], panel["ts"]
+        self.weights: list[float] | None = None
+        if sample_weight is not None:
+            raw = panel[sample_weight] if isinstance(sample_weight, str) else list(sample_weight)
+            if len(raw) != len(panel):
+                raise ValueError("sample_weight must have one value per panel row")
+            if any(_finite(v) and v < 0 for v in raw):  # type: ignore[operator]
+                raise ValueError("sample_weight must be >= 0")
+            self.weights = [float(v) if _finite(v) else math.nan for v in raw]  # type: ignore[arg-type]
+        self.avail: list[datetime] | None = None
+        if available_at is not None:
+            col = panel[available_at]
+            if any(not isinstance(v, datetime) for v in col):
+                raise ValueError(f"{available_at!r} must hold datetimes without gaps (None)")
+            self.avail = list(col)  # type: ignore[arg-type]
+        template = factory()
+        self.classifier = hasattr(template, "predict_proba")
+        self.identity = f"{type(template).__module__}.{type(template).__qualname__}:{template!r}"
+        self.scaler_identity = repr(_make_scaler(scaler))
+        self.features_ok = [all(_finite(col[i]) for col in self.x_cols) for i in range(len(panel))]
+
+    def usable(self, i: int) -> bool:
+        return self.features_ok[i]
+
+    def select(self, split: Split) -> tuple[list[int], list[int]]:
+        """Usable training and test rows of a split (train sees only data known at test start)."""
+        opens = self.windows.stamps[split.test_start]
+        train = []
+        for i in split.train:
+            if not (self.usable(i) and _finite(self.y[i])):
+                continue
+            if self.weights is not None and not math.isfinite(self.weights[i]):
+                continue
+            if self.avail is not None and self.avail[i] > opens:
+                continue
+            train.append(i)
+        return train, [i for i in split.test if self.usable(i)]
+
+    def fit(
+        self,
+        split: Split,
+        train: list[int],
+        test: Sequence[int],
+        *,
+        require_test: bool,
+        cache: FitCache | None = None,
+    ) -> _Trained:
+        if self.pooled:
+            ok = len(train) >= self.min_rows and (bool(test) or not require_test)
+            groups: dict[object, list[int]] = {None: train} if ok else {}
+        else:
+            by_symbol: dict[object, list[int]] = {}
+            for i in train:
+                by_symbol.setdefault(self.symbols[i], []).append(i)
+            tested = {self.symbols[i] for i in test}
+            groups = {
+                s: rows
+                for s, rows in by_symbol.items()
+                if len(rows) >= self.min_rows and (s in tested or not require_test)
+            }
+        models = {key: self._fit_group(split, rows, cache) for key, rows in groups.items()}
+        return _Trained(models, len(train))
+
+    def _fit_group(self, split: Split, rows: list[int], cache: FitCache | None) -> _Fitted:
+        np = self.np
+        X = np.asarray([[col[i] for col in self.x_cols] for i in rows], dtype=float)
+        y = np.asarray([self.y[i] for i in rows], dtype=float)
+        w = None
+        if self.weights is not None or self.half_life is not None:
+            base = [1.0 if self.weights is None else self.weights[i] for i in rows]
+            if self.half_life is not None:
+                base = [
+                    b * 0.5 ** ((split.test_start - self.windows.start[i] - 1) / self.half_life)
+                    for b, i in zip(base, rows, strict=True)
+                ]
+            w = np.asarray(base, dtype=float)
+        if self.classifier and not np.isin(y, (0.0, 1.0)).all():
+            raise ValueError(
+                "a classifier needs a 0/1 label for every training row; see binary_label()"
+            )
+
+        def build() -> _Fitted:
+            model = self.factory()
+            scaler = _make_scaler(self.scaler)
+            Xs = X
+            if scaler is not None:
+                scaler.fit(X)
+                Xs = scaler.transform(X)
+            _fit_model(model, Xs, y, w)
+            return _Fitted(model, scaler)
+
+        if cache is None:
+            return build()
+        digest = hashlib.sha256()
+        for part in (self.identity, self.scaler_identity, ",".join(self.features), self.label):
+            digest.update(part.encode() + b"\0")
+        for arr in (X, y) if w is None else (X, y, w):
+            digest.update(np.ascontiguousarray(arr).tobytes())
+        meta = {
+            "features": self.features,
+            "label": self.label,
+            "model": self.identity,
+            "scaler": self.scaler_identity,
+            "train_rows": len(rows),
+            "train_start": min(self.stamps[i] for i in rows).isoformat(),
+            "train_end": max(self.stamps[i] for i in rows).isoformat(),
+            "pooled": self.pooled,
+        }
+        return cache(digest.hexdigest(), meta, build)
+
+    def predict(self, trained: _Trained, test: Sequence[int]) -> dict[int, float]:
+        """Predictions per row, scored one timestamp (and model) at a time.
+
+        Scoring chunk by chunk makes a row's prediction independent of which other rows were
+        scored with it, so a live run that sees one bar at a time reproduces a batch run bit for
+        bit.
+        """
+        np = self.np
+        out: dict[int, float] = {}
+        j = 0
+        while j < len(test):
+            k, stamp = j, self.stamps[test[j]]
+            while k < len(test) and self.stamps[test[k]] == stamp:
+                k += 1
+            by_model: dict[object, list[int]] = {}
+            for i in test[j:k]:
+                key = None if self.pooled else self.symbols[i]
+                if key in trained.models:
+                    by_model.setdefault(key, []).append(i)
+            for key, rows in by_model.items():
+                X = np.asarray([[col[i] for col in self.x_cols] for i in rows], dtype=float)
+                out.update(zip(rows, (float(v) for v in trained.models[key].score(X)), strict=True))
+            j = k
+        return out
+
+    def importances(self, trained: _Trained) -> list[list[float]]:
+        found = []
+        for fitted in trained.models.values():
+            try:
+                raw = feature_importance(fitted.model, self.features)
+            except ValueError:
+                continue
+            weights = dict(zip(raw["feature"], raw["importance"], strict=True))
+            total = math.fsum(weights.values())  # type: ignore[arg-type]
+            found.append([weights[f] / total if total > 0 else 0.0 for f in self.features])  # type: ignore[operator]
+        return found
+
+
+def _walk_forward(
     panel: Table,
-    features: Sequence[str],
-    label: str,
-    model_factory: ModelFactory,
+    run: _Run,
     *,
     min_train: int,
     test_size: int,
-    horizon: int | None = None,
-    embargo: int = 0,
-    train_size: int | None = None,
-    min_rows: int = 30,
-    label_end: str | None = None,
-    pooled: bool = True,
+    embargo: int,
+    train_size: int | None,
+    skip: Callable[[Split], bool] | None = None,
+    cache: FitCache | None = None,
 ) -> WalkForwardResult:
-    """Refit on an expanding (or rolling) window and predict each following block out of sample.
-
-    ``horizon`` (label length in bars, default parsed from a ``fwd_ret_<h>`` label name) drives
-    purging; see :func:`vietquant.ml.cv.walk_forward_splits` for the split rule.  Training rows
-    with a missing/non-finite feature or label are dropped; test rows with a missing feature get
-    no prediction.  Folds with fewer than ``min_rows`` usable training rows are skipped and
-    reported with ``trained = False``.
-
-    ``pooled=True`` (default) fits one model on the rows of every symbol, the "universal" model
-    that Sirignano and Cont (*Quantitative Finance* 2019) found to beat asset-specific ones;
-    ``pooled=False`` fits one model per symbol (each needs ``min_rows`` training rows), so the
-    two can be compared with :func:`vietquant.ml.compare_predictions`.
-    """
-    if not isinstance(pooled, bool):
-        raise ValueError("pooled must be a bool")
-    if not features:
-        raise ValueError("features must not be empty")
-    if len(set(features)) != len(features):
-        raise ValueError("features must be unique")
-    missing = [c for c in ("symbol", "ts", label, *features) if c not in panel]
-    if missing:
-        raise ValueError(f"panel is missing column(s): {', '.join(missing)}")
-    if label in features:
-        raise ValueError("the label cannot also be a feature")
-    if horizon is None:
-        horizon = label_horizon(label)
-        if horizon is None and label_end is None:
-            raise ValueError(f"horizon is required: cannot infer it from label {label!r}")
-    np = _import("numpy", "numpy")
-
-    x_cols = [panel[f] for f in features]
-    y_col, symbols, stamps = panel[label], panel["symbol"], panel["ts"]
-
-    def usable(i: int) -> bool:
-        return all(_finite(col[i]) for col in x_cols)
-
-    out: dict[str, list[object]] = {"symbol": [], "ts": [], "fold": [], "prediction": [], label: []}
+    out: dict[str, list[object]] = {
+        "symbol": [],
+        "ts": [],
+        "fold": [],
+        "prediction": [],
+        run.label: [],
+    }
     fold_rows: list[dict[str, Any]] = []
     importances: list[list[float]] = []
     for split in walk_forward_splits(
         panel,
         min_train=min_train,
         test_size=test_size,
-        horizon=horizon,
+        horizon=run.horizon,
         embargo=embargo,
         train_size=train_size,
-        label_end=label_end,
+        label_end=run.label_end,
     ):
-        train = [i for i in split.train if usable(i) and _finite(y_col[i])]
-        test = [i for i in split.test if usable(i)]
-        if pooled:
-            groups = [(train, test)] if len(train) >= min_rows and test else []
-        else:
-            by_symbol: dict[object, tuple[list[int], list[int]]] = {}
-            for i in train:
-                by_symbol.setdefault(symbols[i], ([], []))[0].append(i)
-            for i in test:
-                by_symbol.setdefault(symbols[i], ([], []))[1].append(i)
-            groups = [(tr, te) for tr, te in by_symbol.values() if len(tr) >= min_rows and te]
-        trained = bool(groups)
-        row = {
-            "fold": split.fold,
-            "test_start": min(stamps[i] for i in split.test) if split.test else None,
-            "test_end": max(stamps[i] for i in split.test) if split.test else None,
-            "train_rows": len(train),
-            "train_end": max((stamps[i] for i in train), default=None),
-            "test_rows": len(test),
-            "purged": split.purged,
-            "trained": trained,
-        }
-        fold_rows.append(row)
-        predicted: dict[int, float] = {}
-        for group_train, group_test in groups:
-            model = model_factory()
-            model.fit(
-                np.asarray([[col[i] for col in x_cols] for i in group_train], dtype=float),
-                np.asarray([y_col[i] for i in group_train], dtype=float),
-            )
-            values = model.predict(
-                np.asarray([[col[i] for col in x_cols] for i in group_test], dtype=float)
-            )
-            predicted.update(zip(group_test, (float(v) for v in values), strict=True))
-            try:
-                raw = feature_importance(model, features)
-            except ValueError:
-                continue
-            weights = dict(zip(raw["feature"], raw["importance"], strict=True))
-            total = math.fsum(weights.values())  # type: ignore[arg-type]
-            importances.append([weights[f] / total if total > 0 else 0.0 for f in features])  # type: ignore[operator]
+        if skip is not None and skip(split):
+            continue
+        train, test = run.select(split)
+        trained = run.fit(split, train, test, require_test=True, cache=cache)
+        predicted = run.predict(trained, test)
+        importances.extend(run.importances(trained))
+        abstained = 0
         for i in test:
             if i not in predicted:
                 continue
-            out["symbol"].append(symbols[i])
-            out["ts"].append(stamps[i])
+            if not math.isfinite(predicted[i]):
+                abstained += 1
+                continue
+            out["symbol"].append(run.symbols[i])
+            out["ts"].append(run.stamps[i])
             out["fold"].append(split.fold)
             out["prediction"].append(predicted[i])
-            out[label].append(y_col[i] if _finite(y_col[i]) else None)
-    if not out["prediction"]:
-        raise ValueError(
-            "no fold had enough usable training rows; lower min_rows/min_train or check the panel"
+            out[run.label].append(run.y[i] if _finite(run.y[i]) else None)
+        fold_rows.append(
+            {
+                "fold": split.fold,
+                "test_start": min(run.stamps[i] for i in split.test) if split.test else None,
+                "test_end": max(run.stamps[i] for i in split.test) if split.test else None,
+                "train_rows": len(train),
+                "train_end": max((run.stamps[i] for i in train), default=None),
+                "test_rows": len(test),
+                "purged": split.purged,
+                "trained": bool(trained.models),
+                "abstained": abstained,
+            }
         )
     importance = None
     if importances:
+        features = run.features
         means = [math.fsum(col) / len(col) for col in zip(*importances, strict=True)]
         stds = [
             math.sqrt(math.fsum((v - m) ** 2 for v in col) / len(col))
@@ -309,10 +724,82 @@ def fit_predict_walk_forward(
             "test_rows",
             "purged",
             "trained",
+            "abstained",
         ],
         name="folds",
     )
     return WalkForwardResult(Table(out, name="predictions"), folds, importance)
+
+
+def fit_predict_walk_forward(
+    panel: Table,
+    features: Sequence[str],
+    label: str,
+    model_factory: ModelFactory,
+    *,
+    min_train: int,
+    test_size: int,
+    horizon: int | None = None,
+    embargo: int = 0,
+    train_size: int | None = None,
+    min_rows: int = 30,
+    label_end: str | None = None,
+    pooled: bool = True,
+    scaler: Any = None,
+    sample_weight: str | Sequence[float] | None = None,
+    recency_half_life: float | None = None,
+) -> WalkForwardResult:
+    """Refit on an expanding (or rolling) window and predict each following block out of sample.
+
+    ``horizon`` (label length in bars, default parsed from a ``fwd_ret_<h>`` label name) drives
+    purging; see :func:`vietquant.ml.cv.walk_forward_splits` for the split rule.  Training rows
+    with a missing/non-finite feature, label or weight are dropped; test rows with a missing
+    feature get no prediction.  Folds with fewer than ``min_rows`` usable training rows are
+    skipped and reported with ``trained = False``.
+
+    ``pooled=True`` (default) fits one model on the rows of every symbol, the "universal" model
+    that Sirignano and Cont (*Quantitative Finance* 2019) found to beat asset-specific ones;
+    ``pooled=False`` fits one model per symbol (each needs ``min_rows`` training rows), so the
+    two can be compared with :func:`vietquant.ml.compare_predictions`.
+
+    ``scaler`` (a name from ``standard, robust, minmax, quantile``, a :class:`FeatureScaler`, or
+    a factory of objects with ``fit``/``transform``) is fitted on each fold's training rows only
+    and applied to the train and test features.  ``sample_weight`` (a panel column name or one
+    weight per row) is passed to ``model.fit(X, y, sample_weight=w)``;
+    ``recency_half_life`` multiplies each training weight by ``0.5 ** (age / half_life)`` where
+    ``age`` counts timeline bars before the test block (FreqAI's ``weight_factor`` idea, with a
+    half-life parametrisation).  A classifier (any model with ``predict_proba``) needs a 0/1
+    label (:func:`binary_label`) and its prediction is ``P(label = 1)``.  A non-finite
+    prediction (a model abstaining, see :mod:`vietquant.ml.outliers`) is dropped and counted in
+    ``folds.abstained``.
+    """
+    run = _Run(
+        panel,
+        features,
+        label,
+        model_factory,
+        horizon=horizon,
+        label_end=label_end,
+        min_rows=min_rows,
+        pooled=pooled,
+        scaler=scaler,
+        sample_weight=sample_weight,
+        recency_half_life=recency_half_life,
+        available_at=None,
+    )
+    result = _walk_forward(
+        panel,
+        run,
+        min_train=min_train,
+        test_size=test_size,
+        embargo=embargo,
+        train_size=train_size,
+    )
+    if not result.predictions["prediction"]:
+        raise ValueError(
+            "no fold had enough usable training rows; lower min_rows/min_train or check the panel"
+        )
+    return result
 
 
 # --------------------------------------------------------------------------- evaluation
@@ -386,14 +873,19 @@ def evaluate_predictions(
 
 __all__ = [
     "Evaluation",
+    "FeatureScaler",
     "ModelFactory",
     "WalkForwardResult",
     "available_models",
+    "binary_label",
+    "catboost_factory",
     "evaluate_predictions",
     "feature_importance",
     "fit_predict_walk_forward",
     "label_horizon",
     "lightgbm_factory",
     "model_factory",
+    "quantile_factory",
     "sklearn_factory",
+    "xgboost_factory",
 ]

@@ -39,10 +39,14 @@ Every run page works the same way:
 | Section | What you do there |
 |---|---|
 | **Runs** | Start a run, or reopen or repeat one from this device. |
-| **Backtest** | Pick data (synthetic, a workspace CSV or a plugin source), a strategy and its parameters, costs and slippage, and an optional parameter sweep. |
+| **Backtest** | Pick data (synthetic, a workspace CSV or a plugin source), a strategy and its parameters, costs and slippage, and an optional parameter sweep. "Orders and exits" sets stop, take-profit, trailing and time exits and how stops trigger within a bar. "Fills and slippage" sets the limit-fill policy, any of the seven slippage models and participation caps. "Financing and margin" sets interest, borrow fees and margin. The structured strategies `pipeline` and `executor_controller` take their parameters as JSON, with presets to start from. |
+| **Optimize** | Search a backtest's parameters with a chosen sampler and objective, optionally validated walk-forward, with a deflated-Sharpe verdict. Name a study to count trials across runs; studies are kept in `vietquant-studies.db` in the workspace. "Open best in Backtest" carries the winning parameters back. |
+| **Factor lab** | Evaluate a factor expression (information coefficient, quantile returns, turnover, decay) or mine expressions into a leaderboard under a named study. A parser error appears at the field as you type. |
+| **Portfolio** | Optimise weights (mean-risk, risk parity, HRP, HERC, NCO and others) with constraints, a risk measure and a covariance estimator, then read the frontier, risk contributions and a lots table. |
 | **Regimes** | Classify market regimes, fit an HMM or a jump model, test strategies by regime, and validate the filter walk-forward against random filters. |
 | **Reinforcement learning** | Pick an environment and an agent, train it, and compare it with baselines on out-of-sample episodes. |
 | **Order book** | Simulate a limit order book with Hawkes order flow and an optional market maker, then explore depth, trades and the maker's P&L. |
+| **Tick-level** | Replay a synthetic or workspace tape through the tick-level engine with queue position, latency and an exchange fill model. Upload only accepts bar CSVs, so copy a tape CSV into the workspace folder yourself. |
 | **Live stream** | Stream a simulated book in real time, with speed control. |
 | **Market making** | Compare the reference quoting policies on identical seeds. |
 | **Data** | List, preview, upload and inspect CSV files in the workspace. |

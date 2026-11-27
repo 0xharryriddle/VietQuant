@@ -172,7 +172,7 @@ Each split is a `Split` with row indices into the panel (`train`, `test`), the t
 
 ### Walk-forward prediction
 
-`fit_predict_walk_forward` builds a fresh model for each fold, fits it on the purged training rows and predicts the following test block. Only the features of each test row enter its prediction. `model_factory(name, **params)` returns a zero-argument callable for any name in `available_models()`: `ridge`, `lasso`, `elasticnet`, `linear`, `random_forest`, `gbr` and `lightgbm`. They are seeded and single-threaded, so a rerun gives identical predictions. Any callable that returns an object with `fit(X, y)` and `predict(X)` also works, for example a scikit-learn `Pipeline` with scaling.
+`fit_predict_walk_forward` builds a fresh model for each fold, fits it on the purged training rows and predicts the following test block. Only the features of each test row enter its prediction. `model_factory(name, **params)` returns a zero-argument callable for any name in `available_models()`: `ridge`, `lasso`, `elasticnet`, `linear`, `random_forest`, `gbr`, `lightgbm` and the families below. They are seeded and single-threaded, so a rerun gives identical predictions. Any callable that returns an object with `fit(X, y)` and `predict(X)` also works, for example a scikit-learn `Pipeline`.
 
 ```python
 result = fit_predict_walk_forward(panel, features, "fwd_ret_5", model_factory("ridge", alpha=10.0),
@@ -196,6 +196,102 @@ realized_volatility_20            0.464           0.270
 ```
 
 `train_rows` is lower than the number of rows in the split because rows with a missing feature during warm-up are dropped. `importance` is the mean and standard deviation over folds of each feature's importance, with each fold normalised to sum to 1. For linear models it is `|coef|`, which is comparable only when the features share a scale. A large standard deviation, as here, means the ranking is unstable. The last 5 bars of the panel have no realised label yet; their predictions carry `None` as `fwd_ret_5` and `evaluate_predictions` skips them (2,370 of 2,400 rows are scored).
+
+### Scaling, weights and classifiers
+
+`fit_predict_walk_forward` also takes `scaler`, `sample_weight` and `recency_half_life`. A scaler (`"standard"`, `"robust"`, `"minmax"` for FreqAI's `[-1, 1]`, `"quantile"`, a `FeatureScaler(kind, clip=...)`, or a factory of objects with `fit`/`transform`) is fitted on the training rows of each fold only and applied to the train and test features. `sample_weight` is a panel column name or one weight per row, passed to `model.fit(X, y, sample_weight=w)`; `recency_half_life=h` multiplies each training weight by `0.5 ** (age / h)`, where `age` counts timeline bars before the test block.
+
+A model with `predict_proba` is a classifier: its prediction is `P(label = 1)`. `binary_label(panel, "fwd_ret_5")` adds the 0/1 column `fwd_ret_5_up` (missing labels stay missing). Classifier names: `logistic`, `random_forest_clf`, `gbc`, `lightgbm_clf`, `xgboost_clf`, `catboost_clf`. Regressor names also include `xgboost`, `catboost` (optional packages, imported on use) and `quantile_gbr`, `quantile_linear`, `quantile_lightgbm`, which predict one quantile (`model_factory("quantile_gbr", quantile=0.9)`). A model that returns a non-finite value abstains: the row gets no prediction and `folds.abstained` counts it.
+
+```python
+from vietquant.ml import binary_label
+
+labelled = binary_label(panel, "fwd_ret_5")
+clf = fit_predict_walk_forward(labelled, features, "fwd_ret_5_up", model_factory("logistic"),
+                               min_train=300, test_size=100, horizon=5, scaler="standard",
+                               recency_half_life=200.0)
+print(min(clf.predictions["prediction"]) > 0, max(clf.predictions["prediction"]) < 1)
+```
+
+```text
+True True
+```
+
+### Sequence windows and deep models
+
+`TSDataset(panel, features, label, step_len)` builds `(N, step_len, n_features)` windows: the `step_len` consecutive bars of one symbol ending at each sample. A window never crosses a symbol, never bridges a missing bar and, by default, holds only finite features. `ds.restrict(rows)` keeps the windows made entirely of allowed rows, and `ds.to_flat_panel()` returns a normal panel (columns `<feature>@<lag>`, lag 0 = the sample's own bar) that the walk-forward, purging and embargo handle unchanged.
+
+`vietquant.ml.torch_models` (needs PyTorch, `vietquant[drl]`) provides `mlp`, `gru`, `lstm`, `alstm`, `tcn`, `transformer` and the `_clf` classifiers through `model_factory`. They are seeded, standardise inputs on the fitted rows, and stop early on a validation split taken from the end of the training rows (`val_fraction`, `val_gap`); the best-validation weights are restored.
+
+```python
+from vietquant.ml import TSDataset
+
+ds = TSDataset(panel, features, "fwd_ret_5", step_len=10)
+flat = ds.to_flat_panel()
+deep = fit_predict_walk_forward(flat, ds.flat_features, "fwd_ret_5",
+                                model_factory("gru", step_len=10, n_features=3, hidden=16,
+                                              layers=1, epochs=10, batch_size=64),
+                                min_train=300, test_size=100)
+print(ds.X.shape[1:], len(deep.predictions) > 0)
+```
+
+```text
+(10, 3) True
+```
+
+### Ensembles
+
+`model_factory("average_ensemble", models=["ridge", "lightgbm"], weights=None)` averages member scores. `"stacking_ensemble"` fits a `meta` model (default ridge) on forward out-of-fold member scores: block `k` of the training rows is scored by members fitted on earlier blocks only. `"double_ensemble"` is a simplified DoubleEnsemble (Zhang et al., ICDM 2020, as in Qlib): `n_sub` sub-models, each trained with sample weights from the running ensemble's per-sample loss and on a feature subset chosen by shuffle importance (`base`, `n_sub`, `bins`, `decay`, `sample_ratio`, `enable_fs`). With `n_sub=1` it equals the base model exactly. It is a re-derivation, not a port, so its numbers differ from Qlib's.
+
+```python
+ens = fit_predict_walk_forward(panel, features, "fwd_ret_5",
+                               model_factory("double_ensemble", base="ridge", n_sub=3),
+                               min_train=300, test_size=100)
+print(len(ens.predictions))
+```
+
+```text
+2400
+```
+
+### Outlier gating
+
+`dissimilarity_index(train, x)` is FreqAI's DI: the distance from each probe row to its nearest training row, divided by the mean pairwise training distance (the zero diagonal included). `DIGate`, `IsolationForestGate` and `OneClassSVMGate` flag rows far from the training data; `gated_factory(base, gate)` wraps any model so it returns no prediction on flagged rows and drops detected outliers from training (unless that would drop more than `outlier_protection_pct`, default 30). Use a `scaler` so the features are comparable.
+
+```python
+from vietquant.ml import dissimilarity_index, gated_factory
+
+print(dissimilarity_index([[-1.0], [1.0]], [[0.0], [1.0], [3.0]]).tolist())
+gated = fit_predict_walk_forward(panel, features, "fwd_ret_5", gated_factory("ridge", "di", sigma=3.0),
+                                 min_train=300, test_size=100, scaler="standard")
+print(sum(gated.folds["abstained"]) >= 0)
+```
+
+```text
+[1.0, 0.0, 2.0]
+True
+```
+
+### Online retraining and the model registry
+
+`RollingPlan(train_window, step, horizon, embargo)` fixes a rolling schedule. `OnlineManager(plan, panel, features, label, model_factory, registry=..., scaler=..., available_at=...)` runs it twice over: `simulate(start, end)` returns the same predictions as `fit_predict_walk_forward(min_train=train_window, test_size=step, train_size=train_window, ...)`, bit for bit; `routine(now)` is the live call and returns the predictions for rows that became visible since the last call, training a block's model once, from rows with `available_at <= now` only. `panel` may be a callable `now -> panel`. A `ModelRegistry(path)` stores each fitted pipeline under a SHA-256 of its training data and recipe, so fitting the same thing twice is a cache hit; models are pickles checked against their recorded hash, so use directories you trust.
+
+```python
+from vietquant.ml import ModelRegistry, OnlineManager, RollingPlan
+
+plan = RollingPlan(train_window=300, step=100, horizon=5, embargo=1)
+registry = ModelRegistry()
+manager = OnlineManager(plan, panel, features, "fwd_ret_5", model_factory("ridge"), registry=registry)
+history = manager.simulate()
+live = manager.routine(max(panel["ts"]))
+print(len(history.predictions), len(live) > 0, registry.fits)
+```
+
+```text
+2400 True 4
+```
+
+The anchor of the block grid is the first timestamp of the data, so a live provider must return the history from the same origin. Publishing signals on the runtime bus is left to the caller.
 
 ### Evaluate before you trade
 
@@ -237,6 +333,29 @@ print({k: round(perf[k], 3) for k in ("sharpe", "total_return", "max_drawdown")}
 
 The strategy has no way to tell whether the predictions are honest. Feed it walk-forward output, not in-sample fits. A negative Sharpe ratio, as here, is what a noise model costs after fees. A rank portfolio that rebalances daily on noisy predictions trades a lot (766 trades in 700 bars), so costs matter more than the signal.
 
+### Low-turnover and online signals
+
+`mode="topk_drop"` is Qlib's `TopkDropoutStrategy`: hold `top` names at weight `gross / top` and, each scoring bar, replace at most `n_drop` of the held names that rank worst among the held names and the best new candidates. Turnover is capped at `2 * n_drop / top` of the book per bar and is zero while the ranking is static. `hold_bars` is the minimum number of bars between a buy's fill and the sell decision; set it to at least the market's settlement days (VN equities T+2: `hold_bars=2` `[unverified]`, keep it configurable). With `only_tradable` (default) a buy is skipped when the current bar is locked up (open = high = low = close above the previous close) and a sell when it is locked down; the engine still applies the real venue state at execution. Other keys: `method_buy="random"`, `method_sell="random"` with `seed`, and `rebalance_every`.
+
+`signal_source="online"` with `online=OnlineManager(...)` (Python API) retrains on schedule inside the backtest and trades the rows stamped at each bar. `prediction="probability"` reads predictions as `P(up)`: `threshold` mode sizes positions by the López de Prado bet size `erf(z / sqrt(2))`, `z = (p - 0.5) / sqrt(p (1 - p))`, rounded to `size_step`; `topk_drop` buys only names with `p > 0.5` and sizes buys by the same formula.
+
+```python
+from decimal import Decimal
+
+from vietquant.ml import MLSignalStrategy
+from vietquant.backtest.engine import BacktestConfig, run_backtest
+
+preds = history.predictions
+topk = MLSignalStrategy(preds, mode="topk_drop", top=3, n_drop=1, hold_bars=2)
+instruments, _ = vq.synthetic_universe(symbols, start=datetime(2020, 1, 2, tzinfo=UTC), periods=700, seed=5)
+res = run_backtest(data, instruments, topk, BacktestConfig(initial_cash=Decimal(1_000_000)))
+print(len(res.fills) > 0)
+```
+
+```text
+True
+```
+
 ### Record the experiment
 
 Log the model evaluation and the backtest as two runs and compare them later:
@@ -266,7 +385,7 @@ The backtest run stores the SHA-256 of the predictions in `params` (`strategy.pr
 - Artifacts are referenced by path and hash. If you move or delete the file, the record keeps the hash but not the file.
 - The data fingerprint covers only the inputs that you name. A backtest logged with `log_backtest` fingerprints the bars; an `ml` run fingerprints whatever you pass in `data=`.
 - `reproduce` covers backtest, RL and regime runs. For the ML kit, rerun the notebook or script and compare the metrics yourself.
-- The ML kit fits regression targets only. To classify, pass a derived label column. It has no feature scaling or hyper-parameter search; put them in the factory, and keep any search inside the training window of each fold.
+- The ML kit has no hyper-parameter search; put one in the factory and keep it inside the training window of each fold. Quantile models predict one quantile each. The xgboost and catboost factories are untested here when those packages are not installed. Deep models are CPU-only and rarely beat gradient boosting on universes as small as Vietnam's `[inference, not benchmarked]`; there are no graph or cross-sectional models. `OnlineManager` treats `available_at` as the time a row's features became known and purges labels by `horizon` bars; late rows for a timestamp that no other row has can shift its timeline.
 - Cross-symbol label overlap is purged because splits are by time, but the timeline comes from the panel's own timestamps: a timestamp missing for every symbol shortens real label windows. Use `label_end` when that matters.
 - A walk-forward score from one synthetic or real sample is one draw. Repeating it over many model and feature choices selects noise, so count your trials and apply the corrections in [methodology](methodology.md).
 

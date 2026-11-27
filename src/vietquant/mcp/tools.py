@@ -516,7 +516,7 @@ class ResearchSession:
             },
             ["dataset", "symbols", "period", "research_view", "data_fingerprint"],
         )
-        return [
+        core = [
             Tool(
                 "markets",
                 "Venue profiles",
@@ -646,6 +646,9 @@ class ResearchSession:
                 self._budget,
             ),
         ]
+        from vietquant.mcp.research_tools import build_research_tools
+
+        return [*core, *build_research_tools(self)]
 
 
 def fingerprint_config(config: object) -> str:

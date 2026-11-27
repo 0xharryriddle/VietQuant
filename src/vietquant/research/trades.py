@@ -21,6 +21,7 @@ import math
 import random
 from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from vietquant.core.domain import to_ns
@@ -33,9 +34,14 @@ from vietquant.tables import Table
 __all__ = [
     "binned_analysis",
     "correlation_report",
+    "edge_scan",
+    "expectancy",
     "heatmap_analysis",
+    "rule_significance",
+    "shuffle_trades",
     "snooping_experiment",
     "trade_analysis",
+    "trade_breakdown",
 ]
 
 _NAN = float("nan")
@@ -516,3 +522,341 @@ def snooping_experiment(
         "raw_mean_discoveries": raw_hits / n_trials,
         "bh_mean_discoveries": bh_hits / n_trials,
     }
+
+
+# --------------------------------------------------------------------------- breakdowns
+
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_DERIVED = ("weekday", "month", "month_of_year", "year", "holding")
+_ALIASES = {"side": "direction", "direction": "side"}
+
+
+def _entry_time(row: Mapping[str, object], tz: tzinfo) -> datetime:
+    value = row.get("entry_ts")
+    if not isinstance(value, datetime):
+        raise ValueError("this breakdown needs an 'entry_ts' column of datetimes")
+    return value.astimezone(tz)
+
+
+def _holding_column(trades: Table, holding: str | None) -> str | None:
+    if holding is not None:
+        if holding not in trades:
+            raise ValueError(f"unknown holding column {holding!r}")
+        return holding
+    for name in ("holding_bars", "holding_seconds"):
+        if name in trades:
+            return name
+    return None
+
+
+def trade_breakdown(
+    trades: Table,
+    by: str | Sequence[str] = "symbol",
+    *,
+    holding: str | None = None,
+    holding_bins: int | Sequence[float] = 4,
+    tz: tzinfo = UTC,
+) -> Table:
+    """Group trades and summarise each group (freqtrade-style breakdown tables).
+
+    ``trades`` is a round-trip table with at least ``pnl`` (the ``trades`` table of a run or
+    :func:`trade_analysis` output).  ``by`` is one column name or a sequence of them; any column
+    works (``tag``, ``exit_reason``, ``symbol``, ``side``/``direction``...), plus the derived
+    keys ``weekday`` and ``month`` (``YYYY-MM``), ``month_of_year`` and ``year`` of the entry time
+    (in ``tz``) and ``holding``: the holding period bucketed by ``holding_bins`` (a count of
+    quantile buckets, or explicit edges) over ``holding`` (default ``holding_bars`` or
+    ``holding_seconds``).  Missing values group as ``"none"``.
+
+    Output: the group columns, then ``trades, wins, draws, losses, win_rate, total_pnl, avg_pnl,
+    profit_factor`` (gross wins over gross losses; ``None`` without losses), ``avg_return``
+    (from a ``return`` column if present) and ``avg_holding``.  Rows are ordered by group; the
+    ``trades`` and ``total_pnl`` columns always sum to the table's totals.
+    """
+    keys = [by] if isinstance(by, str) else list(by)
+    if not keys:
+        raise ValueError("by must name at least one column")
+    if "pnl" not in trades:
+        raise ValueError("trades needs a 'pnl' column")
+    hold_col = _holding_column(trades, holding)
+    edges: list[float] | None = None
+    if "holding" in keys and "holding" not in trades:
+        if hold_col is None:
+            raise ValueError("no holding column; pass holding=")
+        values = [float(v) for v in trades[hold_col] if _finite(v)]  # type: ignore[arg-type]
+        if isinstance(holding_bins, int):
+            _check_bins(holding_bins, "quantile")
+            edges = _edges(values, holding_bins, "quantile") if values else [0.0, 0.0]
+        else:
+            edges = sorted(float(e) for e in holding_bins)
+            if len(edges) < 2:
+                raise ValueError("holding_bins needs at least two edges")
+    rows = list(trades.rows())
+
+    def key_of(row: Mapping[str, object], key: str) -> tuple[Any, str]:
+        if key in row:
+            value = row[key]
+            return (0, "none") if value is None else (value, str(value))
+        alias = _ALIASES.get(key)
+        if alias is not None and alias in row:
+            return row[alias], str(row[alias])
+        if key == "weekday":
+            w = _entry_time(row, tz).weekday()
+            return w, _WEEKDAYS[w]
+        if key == "month":
+            m = _entry_time(row, tz).strftime("%Y-%m")
+            return m, m
+        if key == "month_of_year":
+            m = _entry_time(row, tz).month
+            return m, f"{m:02d}"
+        if key == "year":
+            y = _entry_time(row, tz).year
+            return y, str(y)
+        if key == "holding":
+            assert edges is not None and hold_col is not None
+            v = row[hold_col]
+            if not _finite(v):
+                return -1, "none"
+            k = max(0, min(bisect_right(edges, float(v)) - 1, len(edges) - 2))  # type: ignore[arg-type]
+            return k, f"[{edges[k]:g}, {edges[k + 1]:g})"
+        raise ValueError(f"unknown column {key!r}; columns: {', '.join(trades.columns)}")
+
+    groups: dict[tuple[Any, ...], tuple[tuple[str, ...], list[Mapping[str, object]]]] = {}
+    for row in rows:
+        parts = [key_of(row, k) for k in keys]
+        sort_key = tuple((type(p[0]).__name__, p[0]) for p in parts)
+        entry = groups.setdefault(sort_key, (tuple(p[1] for p in parts), []))
+        entry[1].append(row)
+    out: dict[str, list[object]] = {
+        **{k: [] for k in keys},
+        **{
+            c: []
+            for c in (
+                "trades wins draws losses win_rate total_pnl avg_pnl profit_factor "
+                "avg_return avg_holding"
+            ).split()
+        },
+    }
+    for sort_key in sorted(groups):
+        labels, members = groups[sort_key]
+        pnls = [float(r["pnl"]) for r in members if _finite(r["pnl"])]  # type: ignore[arg-type]
+        wins = [p for p in pnls if p > 0.0]
+        losses = [p for p in pnls if p < 0.0]
+        rets = [float(r["return"]) for r in members if _finite(r.get("return"))]  # type: ignore[arg-type]
+        holds = [float(r[hold_col]) for r in members if hold_col and _finite(r[hold_col])]  # type: ignore[arg-type]
+        for k, label in zip(keys, labels, strict=True):
+            out[k].append(label)
+        n = len(members)
+        out["trades"].append(n)
+        out["wins"].append(len(wins))
+        out["draws"].append(len(pnls) - len(wins) - len(losses))
+        out["losses"].append(len(losses))
+        out["win_rate"].append(len(wins) / len(pnls) if pnls else None)
+        out["total_pnl"].append(math.fsum(pnls))
+        out["avg_pnl"].append(math.fsum(pnls) / len(pnls) if pnls else None)
+        out["profit_factor"].append(math.fsum(wins) / -math.fsum(losses) if losses else None)
+        out["avg_return"].append(math.fsum(rets) / len(rets) if rets else None)
+        out["avg_holding"].append(math.fsum(holds) / len(holds) if holds else None)
+    return Table(out, name="trade_breakdown")
+
+
+# --------------------------------------------------------------------------- expectancy by stop
+
+
+def expectancy(win_rate: float, risk_reward: float) -> float:
+    """Freqtrade Edge expectancy ``E = R * W - (1 - W)`` (``R`` = average win / average loss)."""
+    if not 0.0 <= win_rate <= 1.0:
+        raise ValueError("win_rate must be in [0, 1]")
+    return risk_reward * win_rate - (1.0 - win_rate)
+
+
+def edge_scan(
+    trades: Table,
+    stops: Sequence[float],
+    *,
+    mae: str = "mae",
+    ret: str = "return",
+) -> Table:
+    """Expectancy of the same trades if each had been given a fixed stop (freqtrade Edge).
+
+    ``trades`` is a :func:`trade_analysis` table (needs ``mae`` and ``return``, both fractions of
+    the entry price).  A stop of ``s`` (a fraction, ``0.02`` = 2% below entry for a long) is
+    assumed to have fired when the trade's maximum adverse excursion reached ``s``; the trade
+    then returns exactly ``-s`` (no gap beyond the stop, no stop fee).  Otherwise it keeps its
+    actual return.  Columns: ``stop, trades, stopped, win_rate, avg_win, avg_loss,
+    risk_reward, expectancy, mean_return``; ``risk_reward = avg_win / avg_loss`` and
+    ``expectancy = R * W - (1 - W)`` (in units of the average loss; ``None`` without wins or
+    losses).  The scan only reads the trades you took, so entries that a tighter stop would have
+    changed are not re-simulated; treat it as a screen, not as a result.
+    """
+    for column in (mae, ret):
+        if column not in trades:
+            raise ValueError(f"trades needs a {column!r} column")
+    if not stops or any(not 0.0 < s < 1.0 for s in stops):
+        raise ValueError("stops must be fractions in (0, 1)")
+    pairs = [
+        (float(a), float(b))  # type: ignore[arg-type]
+        for a, b in zip(trades[mae], trades[ret], strict=True)
+        if _finite(a) and _finite(b)
+    ]
+    if not pairs:
+        raise ValueError("no trade has both an excursion and a return")
+    rows = []
+    for s in stops:
+        outcomes = [(-s if a >= s else r, a >= s) for a, r in pairs]
+        wins = [o for o, _ in outcomes if o > 0.0]
+        losses = [-o for o, _ in outcomes if o < 0.0]
+        n = len(outcomes)
+        w = len(wins) / n
+        rr = (
+            (math.fsum(wins) / len(wins)) / (math.fsum(losses) / len(losses))
+            if wins and losses
+            else None
+        )
+        rows.append(
+            {
+                "stop": s,
+                "trades": n,
+                "stopped": sum(1 for _, hit in outcomes if hit),
+                "win_rate": w,
+                "avg_win": math.fsum(wins) / len(wins) if wins else None,
+                "avg_loss": math.fsum(losses) / len(losses) if losses else None,
+                "risk_reward": rr,
+                "expectancy": None if rr is None else expectancy(w, rr),
+                "mean_return": math.fsum(o for o, _ in outcomes) / n,
+            }
+        )
+    return Table.from_rows(
+        rows,
+        [
+            "stop", "trades", "stopped", "win_rate", "avg_win", "avg_loss", "risk_reward",
+            "expectancy", "mean_return",
+        ],
+        name="edge_scan",
+    )  # fmt: skip
+
+
+# --------------------------------------------------------------------------- Monte Carlo
+
+
+def _trade_returns(trades: Table | Sequence[float], column: str) -> list[float]:
+    if isinstance(trades, Table):
+        if column not in trades:
+            raise ValueError(f"trades needs a {column!r} column")
+        values = list(trades[column])
+    else:
+        values = list(trades)
+    out = [float(v) for v in values if _finite(v)]  # type: ignore[arg-type]
+    if len(out) < 2:
+        raise ValueError("need at least 2 trades")
+    return out
+
+
+def _max_drawdown(returns: Sequence[float]) -> float:
+    level = peak = 1.0
+    worst = 0.0
+    for r in returns:
+        level *= 1.0 + r
+        peak = max(peak, level)
+        worst = min(worst, level / peak - 1.0)
+    return worst
+
+
+def shuffle_trades(
+    trades: Table | Sequence[float], n: int = 1000, seed: int = 0, *, column: str = "return"
+) -> dict[str, Any]:
+    """Re-order the trades ``n`` times: how lucky was the sequence behind the drawdown?
+
+    ``trades`` is a list of per-trade returns (fractions of equity at risk, compounded) or a
+    table with a ``return`` column.  Shuffling changes the path and the drawdown but never the
+    compounded total (``final_return`` is identical in every shuffle).  Returns
+    ``final_return``, ``observed_max_drawdown``, ``max_drawdown`` as ``{mean, p05, p50, p95,
+    worst}`` over the shuffles, and ``drawdown_percentile``: the share of shuffles whose
+    drawdown was *milder* than the observed one (near 1 = your sequence was unlucky).
+    """
+    if n < 1:
+        raise ValueError("n must be positive")
+    returns = _trade_returns(trades, column)
+    rng = random.Random(seed)
+    depths = []
+    for _ in range(n):
+        order = returns[:]
+        rng.shuffle(order)
+        depths.append(_max_drawdown(order))
+    observed = _max_drawdown(returns)
+    ordered = sorted(depths)
+    return {
+        "n": n,
+        "final_return": math.prod(1.0 + r for r in returns) - 1.0,
+        "observed_max_drawdown": observed,
+        "max_drawdown": {
+            "mean": math.fsum(depths) / n,
+            "p05": _quantile(ordered, 0.05),
+            "p50": _quantile(ordered, 0.50),
+            "p95": _quantile(ordered, 0.95),
+            "worst": ordered[0],
+        },
+        "drawdown_percentile": sum(1 for d in depths if d > observed) / n,
+    }
+
+
+def rule_significance(
+    signals: Sequence[float],
+    returns: Sequence[float],
+    n: int = 1000,
+    seed: int = 0,
+    *,
+    block: float = 1.0,
+    detrend: bool = True,
+) -> dict[str, float | int]:
+    """Monte Carlo significance of a trading rule (Jesse-style): is its mean P&L beyond luck?
+
+    ``signals[i]`` is the position (``+1``/``-1``/``0`` or any size) decided at bar ``i`` and
+    ``returns[i]`` the return it earns (a *forward* return, so no look-ahead).  The statistic is
+    the mean of ``signals[i] * returns[i]``.  The null keeps the signals and replaces the
+    returns by a stationary bootstrap (mean block length ``block``; 1 = iid) of the zero-centred
+    returns, so no rule can win through the asset's drift or through ordering.  With
+    ``detrend=True`` the observed statistic also uses zero-centred returns (it tests timing
+    skill only); with ``False`` it uses raw returns (it tests profitability including drift).
+    ``p_value = (1 + #{null >= observed}) / (n + 1)``, one-sided.  Block bootstraps keep
+    volatility clustering; do not let blocks straddle holidays when bars are sessions.
+    """
+    if len(signals) != len(returns):
+        raise ValueError("signals and returns must have equal length")
+    size = len(returns)
+    if size < 10:
+        raise ValueError("need at least 10 observations")
+    if n < 1:
+        raise ValueError("n must be positive")
+    if block < 1.0:
+        raise ValueError("block must be >= 1")
+    mean = math.fsum(returns) / size
+    centred = [r - mean for r in returns]
+    base = centred if detrend else list(returns)
+    observed = math.fsum(s * r for s, r in zip(signals, base, strict=True)) / size
+    rng = random.Random(seed)
+    restart = 1.0 / block
+    nulls = []
+    for _ in range(n):
+        j = rng.randrange(size)
+        total = 0.0
+        for i in range(size):
+            total += signals[i] * centred[j]
+            j = rng.randrange(size) if rng.random() < restart else (j + 1) % size
+        nulls.append(total / size)
+    null_mean = math.fsum(nulls) / n
+    null_std = math.sqrt(math.fsum((v - null_mean) ** 2 for v in nulls) / (n - 1)) if n > 1 else 0.0
+    return {
+        "observed_mean": observed,
+        "null_mean": null_mean,
+        "null_std": null_std,
+        "p_value": (1 + sum(1 for v in nulls if v >= observed)) / (n + 1),
+        "n": n,
+        "observations": size,
+    }
+
+
+def _quantile(ordered: Sequence[float], q: float) -> float:
+    pos = q * (len(ordered) - 1)
+    lo = math.floor(pos)
+    hi = min(lo + 1, len(ordered) - 1)
+    return ordered[lo] + (pos - lo) * (ordered[hi] - ordered[lo])

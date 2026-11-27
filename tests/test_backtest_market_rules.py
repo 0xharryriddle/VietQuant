@@ -373,7 +373,7 @@ def test_auction_order_argument_errors() -> None:
     with pytest.raises(ValueError, match="at_open orders must not carry a limit"):
         run(data, {0: lambda ctx: ctx.order(SYMBOL, D(100), type="ATO", limit=D(25_000))})
     with pytest.raises(ValueError, match="unknown order type"):
-        run(data, {0: lambda ctx: ctx.order(SYMBOL, D(100), type="stop")})
+        run(data, {0: lambda ctx: ctx.order(SYMBOL, D(100), type="iceberg")})
     with pytest.raises(ValueError, match="limit orders require"):
         run(data, {0: lambda ctx: ctx.order(SYMBOL, D(100), type="limit")})
     with pytest.raises(ValueError, match="must not carry limit_price"):

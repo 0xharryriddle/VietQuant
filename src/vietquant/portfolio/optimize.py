@@ -20,9 +20,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from vietquant.portfolio._cardinality import clean_zero, solve_cardinality
 from vietquant.portfolio._linalg import (
     Matrix,
     check_covariance,
@@ -36,7 +37,7 @@ from vietquant.portfolio._linalg import (
     quad,
     transpose,
 )
-from vietquant.portfolio._qp import QPResult, solve_qp
+from vietquant.portfolio._qp import QPResult, solve_qp, solve_qp_general
 from vietquant.portfolio.covariance import cov_to_corr
 
 __all__ = [
@@ -63,6 +64,26 @@ class Constraints:
     ``lower`` / ``upper``: scalar or per-asset sequence.  Defaults: ``[0, max(1, budget)]`` when
     ``long_only`` else ``[-1, 1]`` per asset.  ``max_gross`` bounds ``Σ|w|``.  ``current`` and
     ``turnover_penalty`` add the L1 turnover cost described in the module docstring.
+
+    Realistic-portfolio extensions (solver-based optimisers and :func:`mean_risk` only; the
+    closed-form heuristics raise on them):
+
+    * ``groups`` / ``group_bounds``: ``groups`` maps a group name to its members (asset names or
+      integer positions); ``group_bounds`` maps the name to ``(low, high)`` bounds on
+      ``Σ_{i∈g} w_i`` (``None`` for an open side).  Satisfied to ~1e-12.
+    * ``net_bounds``: ``(low, high)`` on ``Σ w``; *replaces* the ``budget`` equality (use it for
+      long/short books); ``max_long`` / ``max_short`` cap ``Σ max(w, 0)`` and ``Σ max(−w, 0)``.
+    * ``max_turnover``: hard bound on ``Σ|w − current|`` (needs ``current``), in addition to the
+      objective penalty ``turnover_penalty``.
+    * ``max_assets`` (cardinality) and ``min_weight`` (every held weight has ``|w| ≥ min_weight``):
+      exact branch-and-bound for small universes, a drop-and-resolve heuristic with swap
+      improvement otherwise, labelled in ``Allocation.notes``.  ``cardinality`` is ``"auto"``
+      (exact up to ``cardinality_exact_max`` assets, else heuristic), ``"exact"`` or
+      ``"heuristic"``; ``cardinality_nodes`` caps the number of B&B nodes.  Without ``min_weight``
+      a weight below ``1e-6`` counts as not held.
+    * ``benchmark`` + ``tracking_error``: ``sqrt((w − b)'Σ(w − b)) ≤ tracking_error`` (per-period
+      units of the covariance; ``0`` pins the weights to the benchmark).
+    * ``l2``: adds ``l2 · Σ w²`` to the objective (objective units, like ``turnover_penalty``).
     """
 
     long_only: bool = True
@@ -73,6 +94,20 @@ class Constraints:
     max_gross: float | None = None
     current: Sequence[float] | None = None
     turnover_penalty: float = 0.0
+    groups: Mapping[str, Sequence[str | int]] | None = None
+    group_bounds: Mapping[str, tuple[float | None, float | None]] | None = None
+    net_bounds: tuple[float, float] | None = None
+    max_long: float | None = None
+    max_short: float | None = None
+    max_turnover: float | None = None
+    max_assets: int | None = None
+    min_weight: float | None = None
+    cardinality: str = "auto"
+    cardinality_exact_max: int = 16
+    cardinality_nodes: int = 4000
+    benchmark: Sequence[float] | None = None
+    tracking_error: float | None = None
+    l2: float = 0.0
 
     def __post_init__(self) -> None:
         if not (isinstance(self.budget, int | float) and math.isfinite(self.budget)):
@@ -87,6 +122,46 @@ class Constraints:
             raise ValueError("max_gross must be positive and finite")
         if self.long_only and self.lower is not None and _min(self.lower) < 0:
             raise ValueError("long_only conflicts with a negative lower bound")
+        for label, value in (
+            ("max_long", self.max_long),
+            ("max_short", self.max_short),
+            ("max_turnover", self.max_turnover),
+            ("min_weight", self.min_weight),
+        ):
+            if value is not None and not (math.isfinite(value) and value >= 0):
+                raise ValueError(f"{label} must be finite and nonnegative")
+        if self.max_turnover is not None and self.current is None:
+            raise ValueError("max_turnover needs current weights")
+        if self.max_assets is not None and not (
+            isinstance(self.max_assets, int)
+            and not isinstance(self.max_assets, bool)
+            and self.max_assets >= 1
+        ):
+            raise ValueError("max_assets must be a positive integer")
+        if self.cardinality not in ("auto", "exact", "heuristic"):
+            raise ValueError("cardinality must be 'auto', 'exact' or 'heuristic'")
+        if self.cardinality_nodes < 1 or self.cardinality_exact_max < 1:
+            raise ValueError("cardinality_nodes and cardinality_exact_max must be positive")
+        if not (math.isfinite(self.l2) and self.l2 >= 0):
+            raise ValueError("l2 must be finite and nonnegative")
+        if self.net_bounds is not None:
+            lo, hi = self.net_bounds
+            if not (math.isfinite(lo) and math.isfinite(hi) and lo <= hi):
+                raise ValueError("net_bounds must be finite (low, high) with low <= high")
+        if (self.groups is None) != (self.group_bounds is None):
+            raise ValueError("groups and group_bounds must be given together")
+        if self.groups is not None and self.group_bounds is not None:
+            if set(self.groups) != set(self.group_bounds):
+                raise ValueError("groups and group_bounds must name the same groups")
+            for name, (low, high) in self.group_bounds.items():
+                if low is not None and high is not None and low > high:
+                    raise ValueError(f"group {name!r}: low bound exceeds high bound")
+        if (self.benchmark is None) != (self.tracking_error is None):
+            raise ValueError("benchmark and tracking_error must be given together")
+        if self.tracking_error is not None and not (
+            math.isfinite(self.tracking_error) and self.tracking_error >= 0
+        ):
+            raise ValueError("tracking_error must be finite and nonnegative")
 
     def bounds(self, n: int) -> tuple[list[float], list[float]]:
         lo_default = 0.0 if self.long_only else -1.0
@@ -106,9 +181,65 @@ class Constraints:
             raise ValueError("current must hold one finite weight per asset")
         return cur
 
+    def benchmark_weights(self, n: int) -> list[float] | None:
+        if self.benchmark is None:
+            return None
+        bench = [float(v) for v in self.benchmark]
+        if len(bench) != n or not all(math.isfinite(v) for v in bench):
+            raise ValueError("benchmark must hold one finite weight per asset")
+        return bench
+
+    def group_rows(self, names: Sequence[str]) -> list[tuple[list[int], float, float]]:
+        """``(member positions, low, high)`` per group (open sides are ±inf)."""
+        if self.groups is None or self.group_bounds is None:
+            return []
+        index = {name: i for i, name in enumerate(names)}
+        rows: list[tuple[list[int], float, float]] = []
+        for gname, members in self.groups.items():
+            pos: list[int] = []
+            for member in members:
+                if isinstance(member, int) and not isinstance(member, bool):
+                    if not 0 <= member < len(names):
+                        raise ValueError(f"group {gname!r}: position {member} is out of range")
+                    pos.append(member)
+                elif member in index:
+                    pos.append(index[member])
+                else:
+                    raise ValueError(f"group {gname!r}: unknown asset {member!r}")
+            if not pos or len(set(pos)) != len(pos):
+                raise ValueError(f"group {gname!r} must hold distinct assets")
+            low, high = self.group_bounds[gname]
+            rows.append(
+                (pos, -math.inf if low is None else float(low),
+                 math.inf if high is None else float(high))
+            )  # fmt: skip
+        return rows
+
+    @property
+    def needs_general(self) -> bool:
+        """Whether the box+budget fast solver cannot express the constraints."""
+        return (
+            self.groups is not None
+            or self.net_bounds is not None
+            or self.max_long is not None
+            or self.max_short is not None
+            or self.max_turnover is not None
+        )
+
+    @property
+    def has_cardinality(self) -> bool:
+        return self.max_assets is not None or bool(self.min_weight)
+
     @property
     def trivial_for_heuristics(self) -> bool:
-        return self.max_gross is None and self.turnover_penalty == 0.0
+        return (
+            self.max_gross is None
+            and self.turnover_penalty == 0.0
+            and not self.needs_general
+            and not self.has_cardinality
+            and self.tracking_error is None
+            and self.l2 == 0.0
+        )
 
 
 def _min(v: float | Sequence[float]) -> float:
@@ -142,6 +273,7 @@ class Allocation:
     kkt: float | None = None
     iterations: int = 0
     info: Mapping[str, float] = field(default_factory=dict)
+    notes: tuple[str, ...] = ()
 
     @property
     def cash(self) -> float:
@@ -180,7 +312,10 @@ def _bounded(raw: Sequence[float], c: Constraints, method: str) -> list[float]:
     """Scale ``raw`` (nonnegative, any sum) to ``Σ = budget`` honouring per-asset bounds."""
     n = len(raw)
     if not c.trivial_for_heuristics:
-        raise ValueError(f"{method} does not support max_gross or turnover penalty")
+        raise ValueError(
+            f"{method} supports only budget and per-asset bounds (no max_gross, turnover, "
+            "group, cardinality, tracking-error or L2 constraints)"
+        )
     lo, up = c.bounds(n)
     b = c.budget
     if sum(lo) > b + 1e-12 or sum(up) < b - 1e-12:
@@ -233,17 +368,114 @@ def inverse_volatility(
 # ----------------------------------------------------------------------------------------
 
 
-def _qp(
+def _objective(
+    h: Matrix, lin: Sequence[float], c: Constraints, n: int, w: Sequence[float]
+) -> float:
+    value = 0.5 * quad(h, w) - dot(lin, w)
+    cur = c.current_weights(n)
+    if c.turnover_penalty and cur is not None:
+        value += c.turnover_penalty * sum(abs(a - b) for a, b in zip(w, cur, strict=True))
+    return value
+
+
+def _general_qp(
     h: Matrix,
     lin: Sequence[float],
     c: Constraints,
     n: int,
-    method: str,
     names: Sequence[str] | None,
     tol: float,
-) -> tuple[Allocation, QPResult]:
+) -> QPResult:
+    """Active-set solve of ``½w'Hw − lin'w (+ τ Σ|w − cur|)`` under every linear constraint."""
     lo, up = c.bounds(n)
-    res = solve_qp(
+    nm = _names(names, n)
+    lower, upper = list(lo), list(up)
+    q = [-float(v) for v in lin]
+    rows_in: list[tuple[dict[int, float], float]] = []
+    rows_eq: list[tuple[dict[int, float], float]] = []
+
+    def add_vars(count: int, cost: float = 0.0) -> list[int]:
+        first = len(q)
+        for _ in range(count):
+            q.append(cost)
+            lower.append(0.0)
+            upper.append(math.inf)
+        return list(range(first, first + count))
+
+    ones = {i: 1.0 for i in range(n)}
+    if c.net_bounds is not None:
+        net_lo, net_hi = c.net_bounds
+        rows_in.append((dict(ones), net_hi))
+        rows_in.append(({i: -1.0 for i in range(n)}, -net_lo))
+    elif c.cash:
+        rows_in.append((dict(ones), c.budget))
+    else:
+        rows_eq.append((dict(ones), c.budget))
+    for pos, g_lo, g_hi in c.group_rows(nm):
+        if g_lo == g_hi:
+            rows_eq.append(({i: 1.0 for i in pos}, g_lo))
+            continue
+        if g_hi < math.inf:
+            rows_in.append(({i: 1.0 for i in pos}, g_hi))
+        if g_lo > -math.inf:
+            rows_in.append(({i: -1.0 for i in pos}, -g_lo))
+    cur = c.current_weights(n)
+    if cur is not None and (c.max_turnover is not None or c.turnover_penalty > 0):
+        plus = add_vars(n, c.turnover_penalty)
+        minus = add_vars(n, c.turnover_penalty)
+        for i in range(n):
+            rows_eq.append(({i: 1.0, plus[i]: -1.0, minus[i]: 1.0}, cur[i]))
+        if c.max_turnover is not None:
+            rows_in.append(({j: 1.0 for j in plus + minus}, c.max_turnover))
+    if c.max_gross is not None:
+        if all(v >= 0.0 for v in lo):
+            rows_in.append((dict(ones), c.max_gross))
+        else:
+            gross = add_vars(n)
+            for i in range(n):
+                rows_in.append(({i: 1.0, gross[i]: -1.0}, 0.0))
+                rows_in.append(({i: -1.0, gross[i]: -1.0}, 0.0))
+            rows_in.append(({j: 1.0 for j in gross}, c.max_gross))
+    if c.max_long is not None or c.max_short is not None:
+        longs, shorts = add_vars(n), add_vars(n)
+        for i in range(n):
+            rows_eq.append(({i: 1.0, longs[i]: -1.0, shorts[i]: 1.0}, 0.0))
+        if c.max_long is not None:
+            rows_in.append(({j: 1.0 for j in longs}, c.max_long))
+        if c.max_short is not None:
+            rows_in.append(({j: 1.0 for j in shorts}, c.max_short))
+    total = len(q)
+    extra = total - n
+    hh = [list(h[i]) + [0.0] * extra for i in range(n)] + [[0.0] * total for _ in range(extra)]
+
+    def dense(sparse: dict[int, float]) -> list[float]:
+        row = [0.0] * total
+        for j, v in sparse.items():
+            row[j] = v
+        return row
+
+    res = solve_qp_general(
+        hh, q, lower=lower, upper=upper,
+        a_in=[dense(r) for r, _ in rows_in], b_in=[b for _, b in rows_in],
+        a_eq=[dense(r) for r, _ in rows_eq], b_eq=[b for _, b in rows_eq],
+        tol=tol,
+    )  # fmt: skip
+    x = res.x[:n]
+    return QPResult(x, res.objective, res.kkt, res.iterations, True, res.converged)
+
+
+def _qp_core(
+    h: Matrix,
+    lin: Sequence[float],
+    c: Constraints,
+    n: int,
+    names: Sequence[str] | None,
+    tol: float,
+) -> QPResult:
+    if c.needs_general:
+        return _general_qp(h, lin, c, n, names, tol)
+    lo, up = c.bounds(n)
+    return solve_qp(
         h,
         lin,
         lo,
@@ -255,11 +487,129 @@ def _qp(
         max_gross=c.max_gross,
         tol=tol,
     )
+
+
+def _qp(
+    h: Matrix,
+    lin: Sequence[float],
+    c: Constraints,
+    n: int,
+    method: str,
+    names: Sequence[str] | None,
+    tol: float,
+    cov: Sequence[Sequence[float]] | None = None,
+) -> tuple[Allocation, QPResult]:
+    """Solve ``min ½w'Hw − lin'w`` (+ turnover) under ``c``: L2 is folded into ``H``, the
+    tracking-error limit is enforced by a Lagrangian search (``cov`` is then the risk matrix),
+    everything else by the fast box+budget solver or the general active-set solver."""
+    notes: list[str] = []
+    if c.l2:
+        h = [
+            [v + (2.0 * c.l2 if i == j else 0.0) for j, v in enumerate(r)] for i, r in enumerate(h)
+        ]
+    if c.tracking_error is None:
+        res = _qp_core(h, lin, c, n, names, tol)
+    else:
+        if cov is None:
+            raise ValueError("tracking_error needs a covariance matrix")
+        res, note = _qp_tracking(h, lin, c, n, names, tol, cov)
+        res = QPResult(res.x, _objective(h, lin, c, n, res.x), res.kkt, res.iterations,
+                       res.polished, res.converged)  # fmt: skip
+        notes.append(note)
     alloc = Allocation(
         res.x, _names(names, n), method, c.budget, res.objective, res.converged, res.kkt,
-        res.iterations,
+        res.iterations, notes=tuple(notes),
     )  # fmt: skip
     return alloc, res
+
+
+def _qp_tracking(
+    h: Matrix,
+    lin: Sequence[float],
+    c: Constraints,
+    n: int,
+    names: Sequence[str] | None,
+    tol: float,
+    cov: Sequence[Sequence[float]],
+) -> tuple[QPResult, str]:
+    """``sqrt((w−b)'Σ(w−b)) ≤ limit`` by bisection on the multiplier ``λ`` of the equivalent
+    penalty ``½λ(w−b)'Σ(w−b)`` (tracking error falls monotonically with ``λ``)."""
+    bench = c.benchmark_weights(n)
+    limit = c.tracking_error
+    assert bench is not None and limit is not None
+    sigma = [list(r) for r in cov]
+    base = replace(c, benchmark=None, tracking_error=None)
+
+    def te(w: Sequence[float]) -> float:
+        d = [a - b for a, b in zip(w, bench, strict=True)]
+        return math.sqrt(max(quad(sigma, d), 0.0))
+
+    sb = matvec(sigma, bench)
+
+    def at(lam: float) -> QPResult:
+        hh = [
+            [a + lam * b for a, b in zip(r, s, strict=True)] for r, s in zip(h, sigma, strict=True)
+        ]
+        ll = [a + lam * b for a, b in zip(lin, sb, strict=True)]
+        return _qp_core(hh, ll, base, n, names, tol)
+
+    if limit == 0.0:
+        pinned = replace(base, lower=bench, upper=bench, long_only=False)
+        res = _qp_core(h, lin, pinned, n, names, tol)
+        return res, "tracking_error=0: weights pinned to the benchmark"
+    res = at(0.0)
+    if te(res.x) <= limit:
+        return res, f"tracking_error limit not binding (te={te(res.x):.3e})"
+    scale = (sum(h[i][i] for i in range(n)) or 1.0) / (sum(sigma[i][i] for i in range(n)) or 1.0)
+    lo_lam, hi_lam = 0.0, scale
+    best = at(hi_lam)
+    for _ in range(80):
+        if te(best.x) <= limit:
+            break
+        lo_lam, hi_lam = hi_lam, hi_lam * 4.0
+        best = at(hi_lam)
+    else:
+        raise ValueError("tracking_error limit is not attainable under the constraints")
+    for _ in range(100):
+        t = te(best.x)
+        if limit - t <= 1e-9 * limit:
+            break
+        mid = 0.5 * (lo_lam + hi_lam)
+        cand = at(mid)
+        if te(cand.x) <= limit:
+            hi_lam, best = mid, cand
+        else:
+            lo_lam = mid
+    return (
+        best,
+        f"tracking_error limit enforced by Lagrangian search "
+        f"(te={te(best.x):.6e}, lambda={hi_lam:.4g})",
+    )
+
+
+def _cardinal(
+    c: Constraints,
+    n: int,
+    run: Any,
+    value: Any,
+) -> Allocation:
+    """Run ``run(constraints) -> Allocation`` under cardinality / minimum-position constraints
+    by branch-and-bound (see :mod:`vietquant.portfolio._cardinality`); ``value`` maps an
+    allocation to the number being minimised."""
+    lo, up = c.bounds(n)
+    base = replace(c, max_assets=None, min_weight=None)
+
+    def solve(lower: list[float], upper: list[float]) -> tuple[float, Any, Allocation]:
+        a = run(replace(base, lower=lower, upper=upper))
+        return value(a), a.weights, a
+
+    out = solve_cardinality(
+        solve, lo, up, max_assets=c.max_assets, min_weight=c.min_weight,
+        method=c.cardinality, exact_max=c.cardinality_exact_max,
+        node_limit=c.cardinality_nodes,
+    )  # fmt: skip
+    alloc: Allocation = out.payload
+    return replace(alloc, weights=clean_zero(out.weights), notes=alloc.notes + out.notes)
 
 
 def minimum_variance(
@@ -270,8 +620,11 @@ def minimum_variance(
 ) -> Allocation:
     """``min ½ w'Σw`` (+ turnover) subject to the constraints."""
     n = check_covariance(cov)
-    return _qp([list(r) for r in cov], [0.0] * n, _constraints(constraints), n,
-               "min_variance", names, tol)[0]  # fmt: skip
+    c = _constraints(constraints)
+    if c.has_cardinality:
+        return _cardinal(c, n, lambda cc: minimum_variance(cov, cc, names, tol),
+                         lambda a: a.objective)  # fmt: skip
+    return _qp([list(r) for r in cov], [0.0] * n, c, n, "min_variance", names, tol, cov)[0]
 
 
 def mean_variance(
@@ -295,17 +648,27 @@ def mean_variance(
     c = _constraints(constraints)
     if risk_aversion is not None and target_return is not None:
         raise ValueError("give risk_aversion or target_return, not both")
+    if c.has_cardinality:
+        return _cardinal(
+            c, n,
+            lambda cc: mean_variance(cov, mu, risk_aversion=risk_aversion,
+                                     target_return=target_return, constraints=cc,
+                                     names=names, tol=tol),
+            (lambda a: a.objective) if target_return is None
+            else (lambda a: 0.5 * quad(cov, a.weights)),
+        )  # fmt: skip
     h = [list(r) for r in cov]
     if target_return is None:
         gamma = 1.0 if risk_aversion is None else float(risk_aversion)
         if not (math.isfinite(gamma) and gamma > 0):
             raise ValueError("risk_aversion must be positive and finite")
-        return _qp([[gamma * v for v in r] for r in h], m, c, n, "mean_variance", names, tol)[0]
+        return _qp([[gamma * v for v in r] for r in h], m, c, n, "mean_variance", names, tol,
+                   cov)[0]  # fmt: skip
     if not math.isfinite(target_return):
         raise ValueError("target_return must be finite")
 
     def at(theta: float) -> tuple[Allocation, float]:
-        a, _ = _qp(h, [theta * v for v in m], c, n, "mean_variance", names, tol)
+        a, _ = _qp(h, [theta * v for v in m], c, n, "mean_variance", names, tol, cov)
         return a, dot(a.weights, m)
 
     base, r0 = at(0.0)
@@ -374,6 +737,13 @@ def max_sharpe(
     n = check_covariance(cov)
     m = [v - risk_free for v in _check_mu(mu, n)]
     c = _constraints(constraints)
+    if c.has_cardinality:
+        return _cardinal(
+            c, n,
+            lambda cc: max_sharpe(cov, mu, risk_free=risk_free, constraints=cc, names=names,
+                                  tol=tol),
+            lambda a: -a.info["sharpe"],
+        )  # fmt: skip
     h = [list(r) for r in cov]
     lo, up = c.bounds(n)
     cone = (
@@ -397,7 +767,7 @@ def max_sharpe(
                           res.kkt, res.iterations, {"sharpe": _sharpe(w, m, h)})  # fmt: skip
 
     def at(theta: float) -> tuple[Allocation, float]:
-        a, _ = _qp(h, [theta * v for v in m], c, n, "max_sharpe", names, tol)
+        a, _ = _qp(h, [theta * v for v in m], c, n, "max_sharpe", names, tol, h)
         return a, _sharpe(a.weights, m, h)
 
     scale = (sum(h[i][i] for i in range(n)) / n) / (max(abs(v) for v in m) or 1.0)
@@ -742,18 +1112,46 @@ OPTIMIZERS = (
 
 def optimize(
     method: str,
-    cov: Sequence[Sequence[float]],
+    cov: Sequence[Sequence[float]] | None = None,
     *,
     mu: Sequence[float] | None = None,
     constraints: Constraints | None = None,
     names: Sequence[str] | None = None,
+    returns: Sequence[Sequence[float]] | None = None,
     **options: Any,
 ) -> Allocation:
     """Run a named optimiser (see :data:`OPTIMIZERS`); ``options`` are forwarded to it
     (``risk_aversion``/``target_return``, ``risk_free``, ``linkage``, ``budgets``, ``tol``).
-    Expected returns ``mu`` are required by ``mean_variance`` and ``max_sharpe`` only."""
+    Expected returns ``mu`` are required by ``mean_variance`` and ``max_sharpe`` only.
+
+    The scenario optimisers of :data:`vietquant.portfolio.meanrisk.SCENARIO_OPTIMIZERS`
+    (``mean_risk``, ``min_cvar``, ``min_mad``, ``min_semi_mad``, ``min_cdar``, ``min_worst``,
+    ``min_evar``, ``min_mdd``, ``min_gmd``, ``risk_budget``) take the scenario matrix as
+    ``returns`` (``cov`` is not used); ``mean_risk`` and ``risk_budget`` read ``measure`` (and
+    ``objective``, ``level``, ...) from ``options``."""
+    from vietquant.portfolio import meanrisk
+
+    if method in meanrisk.SCENARIO_OPTIMIZERS:
+        if returns is None:
+            raise ValueError(f"{method} needs the scenario matrix (returns=)")
+        if method == "risk_budget":
+            if constraints is not None and not constraints.trivial_for_heuristics:
+                raise ValueError("risk_budget supports only budget (no other constraints)")
+            extra = {"budget": constraints.budget} if constraints is not None else {}
+            return meanrisk.risk_budgeting(returns, names=names, **extra, **options)
+        if method == "mean_risk":
+            return meanrisk.mean_risk(
+                returns, mu=mu, constraints=constraints, names=names, **options
+            )
+        options.setdefault("objective", "min_risk")
+        return meanrisk.mean_risk(
+            returns, method, mu=mu, constraints=constraints, names=names, **options
+        )
+    if cov is None:
+        raise ValueError(f"{method} needs a covariance matrix")
     if method not in OPTIMIZERS:
-        raise ValueError(f"unknown optimizer {method!r}; choose from {list(OPTIMIZERS)}")
+        known = list(OPTIMIZERS) + list(meanrisk.SCENARIO_OPTIMIZERS)
+        raise ValueError(f"unknown optimizer {method!r}; choose from {known}")
     if method in ("mean_variance", "max_sharpe"):
         if mu is None:
             raise ValueError(f"{method} needs expected returns (mu)")

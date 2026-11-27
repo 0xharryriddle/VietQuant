@@ -18,19 +18,30 @@ instrument's rules must quote the account currency):
   unsettled proceeds.  A sell consumes settled quantity first.
 
 Identities (checked by the tests): ``equity == cash + market value`` for cash products and
-``equity == initial_cash + realized_pnl + unrealized_pnl - fees_paid`` for every product.
+``equity == initial_cash + realized_pnl + unrealized_pnl - fees_paid + financing_net`` for every
+product (``financing_net``: interest, borrow fees, funding and advance fees booked through
+:meth:`Accounting.accrue_financing`, :meth:`~Accounting.settle_funding` and
+:meth:`~Accounting.advance_cash`, which follow :mod:`vietquant.backtest.financing`; margin state
+comes from :meth:`~Accounting.margin_status` and :meth:`~Accounting.liquidation_requests`).
 Marks are the last trade/bar/fill price pushed through :meth:`mark`.
 """
 
 from __future__ import annotations
 
-import heapq
-import itertools
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 
+from vietquant.backtest.financing import Financing, SettlementLedger, accrual
+from vietquant.backtest.margin import (
+    MarginItem,
+    MarginPolicy,
+    MarginRequest,
+    MarginStatus,
+    assess,
+    plan_liquidation,
+)
 from vietquant.core.domain import Side, from_ns, to_ns
 from vietquant.markets.base import MarketRules
 from vietquant.markets.rulebook import Rulebook, latest_rules, rules_on
@@ -99,10 +110,10 @@ class Accounting:
         self._rules_of = lambda instrument: latest_rules(rules_of(instrument))
         self._positions: dict[str, _Position] = {}
         self._marks: dict[str, Decimal] = {}
-        self._cash_due: list[tuple[int, int, Decimal]] = []  # heap of (due_ns, seq, amount)
-        self._unsettled_cash = _ZERO
+        self._ledger = SettlementLedger()  # unsettled sale proceeds by due timestamp (ns)
         self._next_due: int | None = None
-        self._seq = itertools.count()
+        self.financing_net = _ZERO  # interest, borrow fees, funding and advance fees (credits +)
+        self.advance_fees = _ZERO
 
     # -- fills and marks --------------------------------------------------------------
 
@@ -166,8 +177,7 @@ class Accounting:
                 self._arm(due)
         else:
             proceeds = fill.quantity * fill.price * rules.multiplier - fill.fee
-            heapq.heappush(self._cash_due, (due, next(self._seq), proceeds))
-            self._unsettled_cash += proceeds
+            self._ledger.add(due, proceeds)
             self._arm(due)
             keep = max(new, _ZERO)
             excess = sum((lot[1] for lot in pos.lots), _ZERO) - keep
@@ -221,11 +231,8 @@ class Accounting:
             if len(kept) != len(pos.lots):
                 pos.lots = kept
                 touched.append(instrument)
-        while self._cash_due and self._cash_due[0][0] <= now_ns:
-            self._unsettled_cash -= heapq.heappop(self._cash_due)[2]
-        dues = [lot[0] for pos in self._positions.values() for lot in pos.lots]
-        dues += [d for d, _, _ in self._cash_due]
-        self._next_due = min(dues) if dues else None
+        self._ledger.release(now_ns)
+        self._next_due = self._recompute_due()
         events: list[Event] = [self._position_event(i, now_ns) for i in touched]
         events.append(self.account_event(now_ns))
         return events
@@ -250,6 +257,109 @@ class Accounting:
         if events:
             events.append(self.account_event(ts_ns))
         return events
+
+    # -- financing, cash advance and margin (same rules as the bar engine) ----------------
+
+    def accrue_financing(
+        self, financing: Financing, last_day: date, today: date, ts_ns: int
+    ) -> list[Event]:
+        """Interest, cash interest and borrow fees for the calendar days ``last_day`` ->
+        ``today`` on the balances now held (call it when the date rolls, before the new day's
+        fills): ``-cash * margin_apr`` on negative cash, ``cash * cash_apr`` on positive cash and
+        ``|market value| * borrow rate`` on shorts, each ``* days / day_count``.  The flows are
+        booked to cash and :attr:`financing_net`."""
+        days = (today - last_day).days
+        if days <= 0:
+            return []
+        flows = _ZERO
+        if self.cash < 0:
+            flows -= accrual(
+                -self.cash, financing.margin_apr.at(last_day), days, financing.day_count
+            )
+        elif self.cash > 0:
+            flows += accrual(self.cash, financing.cash_apr.at(last_day), days, financing.day_count)
+        for instrument, pos in sorted(self._live()):
+            if pos.quantity >= 0:
+                continue
+            rate = financing.borrow_rate(instrument, last_day)
+            flows -= accrual(abs(self._value(instrument, pos)), rate, days, financing.day_count)
+        return self._book_financing(flows, ts_ns)
+
+    def settle_funding(self, instrument: str, rate: Decimal, ts_ns: int) -> list[Event]:
+        """Perpetual funding at ``rate``: ``-quantity * mark * multiplier * rate`` (longs pay a
+        positive rate)."""
+        pos = self._positions.get(instrument)
+        if pos is None or pos.quantity == 0:
+            return []
+        return self._book_financing(-self._value(instrument, pos) * rate, ts_ns)
+
+    def _book_financing(self, amount: Decimal, ts_ns: int) -> list[Event]:
+        if amount == 0:
+            return []
+        self.cash += amount
+        self.financing_net += amount
+        return [self.account_event(ts_ns)]
+
+    def advance_cash(
+        self, instrument: str, need: Decimal, apr: Decimal, now_ns: int, day_count: int = 365
+    ) -> tuple[Decimal, Decimal]:
+        """Draw usable cash from unsettled sale proceeds for a fee: advancing ``d`` that settles
+        in ``k`` calendar days costs ``d * apr * k / day_count`` and yields ``d`` less that fee.
+        Lots are used earliest-due first until ``need`` is covered.  Returns ``(advanced, fee)``
+        and books the fee to cash; the part of ``need`` no lot can cover stays unfunded (check
+        ``advanced`` against it)."""
+        calendar = self.rules(instrument).calendar
+        today = from_ns(now_ns).astimezone(calendar.tz).date()
+
+        def factor(due_ns: int) -> Decimal:
+            due_day = from_ns(due_ns).astimezone(calendar.tz).date()
+            return apr * (due_day - today).days / day_count
+
+        draws, _ = self._ledger.plan(need, factor)
+        self._ledger.apply(draws)
+        advanced = sum((d for _, d, _ in draws), _ZERO)
+        fee = sum((f for _, _, f in draws), _ZERO)
+        if fee:
+            self._book_financing(-fee, now_ns)
+            self.advance_fees += fee
+        self._next_due = self._recompute_due()
+        return advanced, fee
+
+    def _recompute_due(self) -> int | None:
+        dues = [lot[0] for pos in self._positions.values() for lot in pos.lots]
+        nd = self._ledger.next_due
+        if nd is not None:
+            dues.append(nd)
+        return min(dues) if dues else None
+
+    def margin_items(self, policy: MarginPolicy) -> list[MarginItem]:
+        """Open positions as :class:`~vietquant.backtest.margin.MarginItem` (maintenance
+        fractions from ``policy``)."""
+        items = []
+        for instrument, pos in sorted(self._live()):
+            rules = self._rules_of(instrument)
+            mark = self._marks[instrument]
+            _, maintenance = policy.rates(rules.margin)
+            items.append(
+                MarginItem(
+                    instrument,
+                    pos.quantity,
+                    mark,
+                    rules.multiplier,
+                    pos.quantity * (mark - pos.average_price) * rules.multiplier,
+                    maintenance,
+                    rules.lot_size,
+                )
+            )
+        return items
+
+    def margin_status(self, policy: MarginPolicy) -> MarginStatus:
+        """``ok`` / ``warning`` / ``call`` of the book at the current marks."""
+        return assess(policy, self.equity, self.margin_items(policy))
+
+    def liquidation_requests(self, policy: MarginPolicy) -> list[MarginRequest]:
+        """Forced orders that restore ``equity >= (1 + buffer) * maintenance requirement``."""
+        return plan_liquidation(policy, self.equity, self.margin_items(policy))
 
     # -- queries ----------------------------------------------------------------------
 
@@ -349,7 +459,7 @@ class Accounting:
 
     @property
     def unsettled_cash(self) -> Decimal:
-        return self._unsettled_cash
+        return self._ledger.unsettled
 
     @property
     def buying_power(self) -> Decimal:
@@ -361,7 +471,7 @@ class Accounting:
                 unrealized_margined += (
                     p.quantity * (self._marks[i] - p.average_price) * rules.multiplier
                 )
-        return self.cash - self._unsettled_cash + unrealized_margined - self.margin_used
+        return self.cash - self._ledger.unsettled + unrealized_margined - self.margin_used
 
     def trial_fill(
         self, instrument: str, side: Side, quantity: Decimal, price: Decimal, fee: Decimal

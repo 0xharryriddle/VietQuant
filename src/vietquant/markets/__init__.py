@@ -24,6 +24,7 @@ from vietquant.markets.rulebook import Rulebook, RuleVersion, venue_transfer
 #: id -> "module:attribute" of a zero-argument factory returning MarketRules.
 _BUILTIN: dict[str, str] = {
     "vn.hose": "vietquant.markets.vn:hose",
+    "vn.hose.etf": "vietquant.markets.vn:hose_etf",
     "vn.hnx": "vietquant.markets.vn:hnx",
     "vn.upcom": "vietquant.markets.vn:upcom",
     "vn.vn30f": "vietquant.markets.vn:vn30f",

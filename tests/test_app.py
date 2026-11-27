@@ -96,7 +96,9 @@ def test_catalog_lists_builtin_strategies(server):
     assert status == 200
     assert {"sma_crossover", "buy_and_hold", "inverse_volatility"} <= set(catalog["strategies"])
     assert catalog["strategies"]["sma_crossover"]["params"]["fast"]
-    assert {m["name"] for m in catalog["slippage_models"]} == {"none", "fixed_bps", "sqrt_impact"}
+    from vietquant.backtest.execution import SLIPPAGE_MODELS
+
+    assert {m["name"] for m in catalog["slippage_models"]} == set(SLIPPAGE_MODELS)
     assert "trend" in catalog["demos"]["backtests"] and "instrument" in catalog["demos"]["book"]
     assert catalog["flow_defaults"]["levels"] == 10
 

@@ -2,11 +2,22 @@
 
 Invariants (``m`` = instrument multiplier, sums over positions):
 
-* ``equity == cash + sum(quantity * mark * m)``
-* ``equity == initial_cash + realized_pnl + unrealized_pnl - fees_paid + dividends``
+* ``equity == cash + sum(quantity * mark * m) + receivable``
+* ``equity == initial_equity + realized_pnl + unrealized_pnl - fees_paid + dividends
+  + rights_income + financing + flows``
 
 ``dividends`` is the net cash received from cash dividends (negative for short positions, which
-pay them; zero unless the engine runs with corporate actions).
+pay them; zero unless the engine runs with corporate actions).  ``initial_equity`` is
+``initial_cash`` plus the cost of any seeded position (:meth:`seed_position`).  ``financing`` is
+the net of interest, borrow fees, funding and advance fees booked with :meth:`charge` (credits
+positive), ``flows`` the net external deposits (:meth:`deposit`) and ``rights_income`` the
+proceeds of sold rights.  ``receivable`` is the value of subscription rights not yet paid
+(:meth:`add_right`), zero without rights issues.
+
+*Margined* symbols (``margined=``; the engine uses it for futures with a lifecycle config) do
+not pay their notional: a fill moves only realized P&L and fees through cash, and such a position
+contributes ``quantity * (mark - average) * m`` to equity instead of its notional (the notional
+still counts in the exposures).  :meth:`settle_variation` books the daily mark-to-market.
 
 Realized P&L is gross of fees; fees reduce cash and accumulate in ``fees_paid``.
 Realized P&L is booked when a fill reduces or flips a position; a flip resets the
@@ -18,10 +29,11 @@ exactly representable are rounded at the 28th digit.
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
 
+from vietquant.backtest.financing import SettlementLedger
 from vietquant.core.domain import Fill, Instrument
 
 _ZERO = Decimal(0)
@@ -77,6 +89,7 @@ class Portfolio:
         initial_cash: Decimal,
         instruments: Mapping[str, Instrument],
         base_currency: str = "USD",
+        margined: Collection[str] = (),
     ) -> None:
         if (
             not isinstance(initial_cash, Decimal)
@@ -87,11 +100,21 @@ class Portfolio:
         foreign = sorted(s for s, i in instruments.items() if i.currency != base_currency)
         if foreign:
             raise ValueError(f"instruments not quoted in {base_currency}: {', '.join(foreign)}")
+        unknown = sorted(set(margined) - set(instruments))
+        if unknown:
+            raise ValueError(f"margined symbols without an instrument: {', '.join(unknown)}")
         self.initial_cash = initial_cash
         self.base_currency = base_currency
         self.cash = initial_cash
         self.fees_paid = _ZERO
         self.dividends = _ZERO
+        self.rights_income = _ZERO
+        self.financing = _ZERO
+        self.flows = _ZERO
+        self.seeded_cost = _ZERO
+        self.settlement: SettlementLedger | None = None  # unsettled sale proceeds (opt-in)
+        self._margined = frozenset(margined)
+        self._rights: list[tuple[str, Decimal, Decimal]] = []  # (symbol, shares, price)
         self._instruments = dict(instruments)
         self._positions: dict[str, Position] = {}
         self._marks: dict[str, Decimal] = {}
@@ -102,18 +125,98 @@ class Portfolio:
         twin = copy.copy(self)
         twin._positions = dict(self._positions)
         twin._marks = dict(self._marks)
+        twin._rights = list(self._rights)
         return twin
+
+    @property
+    def initial_equity(self) -> Decimal:
+        """Starting cash plus the cost of seeded positions."""
+        return self.initial_cash + self.seeded_cost
 
     def apply(self, fill: Fill) -> None:
         instrument = self._instrument(fill.symbol)
         delta = fill.signed_quantity
-        self._positions[fill.symbol] = _reduce(
-            self.position(fill.symbol), delta, fill.price, instrument.multiplier
-        )
+        old = self.position(fill.symbol)
+        new = _reduce(old, delta, fill.price, instrument.multiplier)
+        self._positions[fill.symbol] = new
         self._open = None
         self._marks[fill.symbol] = fill.price
-        self.cash -= delta * fill.price * instrument.multiplier + fill.fee
+        if fill.symbol in self._margined:
+            self.cash += new.realized_pnl - old.realized_pnl - fill.fee
+        else:
+            self.cash -= delta * fill.price * instrument.multiplier + fill.fee
         self.fees_paid += fill.fee
+
+    def seed_position(self, symbol: str, quantity: Decimal, avg_price: Decimal) -> None:
+        """Start with ``quantity`` held at cost ``avg_price`` (cash is unchanged; the position
+        is marked at its cost until the first bar)."""
+        instrument = self._instrument(symbol)
+        if quantity == 0:
+            return
+        if not avg_price > 0:
+            raise ValueError("initial position cost must be positive")
+        self._positions[symbol] = Position(symbol, quantity, avg_price)
+        self._marks[symbol] = avg_price
+        self._open = None
+        if symbol not in self._margined:
+            self.seeded_cost += quantity * avg_price * instrument.multiplier
+
+    def deposit(self, amount: Decimal) -> None:
+        """External cash flow (negative: withdrawal); neutral to time-weighted returns."""
+        self.cash += amount
+        self.flows += amount
+
+    def charge(self, amount: Decimal) -> None:
+        """Book a financing cash flow (interest, borrow fee, funding, advance fee); credits are
+        positive."""
+        self.cash += amount
+        self.financing += amount
+
+    def settle_variation(self, symbol: str, price: Decimal) -> Decimal:
+        """Daily mark-to-market of a margined position at ``price``: the variation is credited
+        to cash and realized P&L and the average price resets to ``price``."""
+        instrument = self._instrument(symbol)
+        position = self.position(symbol)
+        if position.quantity == 0:
+            return _ZERO
+        variation = position.quantity * (price - position.avg_price) * instrument.multiplier
+        self._positions[symbol] = Position(
+            symbol, position.quantity, price, position.realized_pnl + variation
+        )
+        self._open = None
+        self.cash += variation
+        return variation
+
+    def add_right(self, symbol: str, shares: Decimal, price: Decimal) -> None:
+        """Register ``shares`` of unpaid subscription rights at ``price`` (valued at
+        ``shares * max(mark - price, 0)`` in equity until paid or dropped)."""
+        self._instrument(symbol)
+        self._rights.append((symbol, shares, price))
+
+    def drop_right(self, symbol: str, shares: Decimal, price: Decimal) -> None:
+        self._rights.remove((symbol, shares, price))
+
+    @property
+    def receivable(self) -> Decimal:
+        total = _ZERO
+        for symbol, shares, price in self._rights:
+            mark = self._marks.get(symbol)
+            if mark is not None and mark > price:
+                total += shares * (mark - price) * self._instruments[symbol].multiplier
+        return total
+
+    def credit_rights_sale(self, amount: Decimal) -> None:
+        self.cash += amount
+        self.rights_income += amount
+
+    def _basis(self) -> Decimal:
+        """Cost basis of margined positions (their notional is not part of equity)."""
+        total = _ZERO
+        for symbol in self._margined:
+            p = self._positions.get(symbol)
+            if p is not None and p.quantity != 0:
+                total += p.quantity * p.avg_price * self._instruments[symbol].multiplier
+        return total
 
     def credit_dividend(self, amount: Decimal) -> None:
         """Book net dividend cash (negative for a short position paying the dividend)."""
@@ -169,6 +272,10 @@ class Portfolio:
         Decimals, so the checks of :meth:`mark` are skipped (the engine's per-bar hot path)."""
         self._marks.update(prices)
 
+    def mark_of(self, symbol: str) -> Decimal | None:
+        """Latest mark of ``symbol`` (``None`` before its first price)."""
+        return self._marks.get(symbol)
+
     def position(self, symbol: str) -> Position:
         self._instrument(symbol)
         return self._positions.get(symbol) or Position(symbol)
@@ -191,7 +298,15 @@ class Portfolio:
 
     @property
     def equity(self) -> Decimal:
-        return self.cash + self.net_exposure
+        return self._equity(self.net_exposure)
+
+    def _equity(self, net: Decimal) -> Decimal:
+        total = self.cash + net
+        if self._margined:
+            total -= self._basis()
+        if self._rights:
+            total += self.receivable
+        return total
 
     @property
     def net_exposure(self) -> Decimal:
@@ -208,7 +323,7 @@ class Portfolio:
         net = sum(values, _ZERO)
         gross = sum((abs(v) for v in values), _ZERO)
         shown = [(p.symbol, v) for p, v in zip(held, values, strict=True)]
-        return self.cash + net, gross, net, shown
+        return self._equity(net), gross, net, shown
 
     def _values(self, held: tuple[Position, ...] | None = None) -> list[Decimal]:
         """Market value of each nonzero position, in symbol order."""

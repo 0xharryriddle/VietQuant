@@ -39,12 +39,33 @@ from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData
 from vietquant.data.fundamentals import FundamentalStore
 from vietquant.data.universe import Universe
+from vietquant.features import entropy as _entropy
 from vietquant.features import indicators as ind
+from vietquant.features import microstructure as _micro
+from vietquant.features import patterns as _patterns
+from vietquant.features import ta
 from vietquant.stats.rolling import rolling_percentile_rank
 from vietquant.tables import Table
 
+
+def _return_entropy(
+    close: Sequence[float],
+    window: int,
+    encoder: str = "binary",
+    kind: str = "plugin",
+    word: int = 1,
+    n_symbols: int = 10,
+) -> list[float | None]:
+    """:func:`vietquant.features.entropy.rolling_entropy` of the 1-bar log returns of ``close``."""
+    returns = ind.log_returns(close)[1:]
+    out = _entropy.rolling_entropy(
+        returns, window, encoder=encoder, kind=kind, word=word, n_symbols=n_symbols
+    )
+    return [None, *out]
+
+
 # name -> (function, input series, output suffixes; "" = single output)
-_SOURCES = ("open", "high", "low", "close", "volume", "ret", "dollar_volume")
+_SOURCES = ("open", "high", "low", "close", "volume", "ret", "dollar_volume", "signed_volume")
 PERCENTILE_RANK = "percentile_rank"
 _REGISTRY: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]] = {
     "returns": (ind.returns, ("close",), ()),
@@ -76,6 +97,83 @@ _REGISTRY: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]
     "regression_r2": (ind.regression_r2, ("close",), ()),
     "garch_vol": (ind.garch_vol, ("close",), ()),
 }
+_HLC = ("high", "low", "close")
+_HLCV = ("high", "low", "close", "volume")
+_REGISTRY.update(
+    {
+        "roc": (ta.roc, ("close",), ()),
+        "rocp": (ta.rocp, ("close",), ()),
+        "williams_r": (ta.williams_r, _HLC, ()),
+        "cci": (ta.cci, _HLC, ()),
+        "aroon": (ta.aroon, ("high", "low"), ("up", "down")),
+        "aroon_osc": (ta.aroon_osc, ("high", "low"), ()),
+        "stoch_rsi": (ta.stoch_rsi, ("close",), ("k", "d")),
+        "ultimate_oscillator": (ta.ultimate_oscillator, _HLC, ()),
+        "trix": (ta.trix, ("close",), ()),
+        "kst": (ta.kst, ("close",), ("line", "signal")),
+        "coppock": (ta.coppock, ("close",), ()),
+        "fisher": (ta.fisher, ("high", "low"), ("fisher", "trigger")),
+        "dpo": (ta.dpo, ("close",), ()),
+        "dema": (ta.dema, ("close",), ()),
+        "tema": (ta.tema, ("close",), ()),
+        "t3": (ta.t3, ("close",), ()),
+        "kama": (ta.kama, ("close",), ()),
+        "hma": (ta.hma, ("close",), ()),
+        "zlema": (ta.zlema, ("close",), ()),
+        "vwma": (ta.vwma, ("close", "volume"), ()),
+        "alma": (ta.alma, ("close",), ()),
+        "linreg": (ta.linreg, ("close",), ()),
+        "linreg_slope": (ta.linreg_slope, ("close",), ()),
+        "linreg_intercept": (ta.linreg_intercept, ("close",), ()),
+        "linreg_angle": (ta.linreg_angle, ("close",), ()),
+        "standard_error_bands": (
+            ta.standard_error_bands,
+            ("close",),
+            ("mid", "upper", "lower"),
+        ),
+        "ad_line": (ta.ad_line, _HLCV, ()),
+        "chaikin_osc": (ta.chaikin_osc, _HLCV, ()),
+        "cmf": (ta.cmf, _HLCV, ()),
+        "mfi": (ta.mfi, _HLCV, ()),
+        "pvt": (ta.pvt, ("close", "volume"), ()),
+        "force_index": (ta.force_index, ("close", "volume"), ()),
+        "ease_of_movement": (ta.ease_of_movement, ("high", "low", "volume"), ()),
+        "vortex": (ta.vortex, _HLC, ("plus", "minus")),
+        "mass_index": (ta.mass_index, ("high", "low"), ()),
+        "donchian": (ta.donchian, ("high", "low"), ("upper", "middle", "lower")),
+        "keltner": (ta.keltner, _HLC, ("mid", "upper", "lower")),
+        "choppiness": (ta.choppiness, _HLC, ()),
+        "elder_ray": (ta.elder_ray, _HLC, ("bull", "bear")),
+        "supertrend": (ta.supertrend, _HLC, ("line", "direction")),
+        "psar": (ta.psar, ("high", "low"), ("sar", "direction")),
+        "ichimoku": (ta.ichimoku, _HLC, ("tenkan", "kijun", "senkou_a", "senkou_b")),
+        "pivot_points": (
+            ta.pivot_points,
+            _HLC,
+            ("pp", "r1", "r2", "r3", "s1", "s2", "s3"),
+        ),
+        "ht_dcperiod": (ta.ht_dcperiod, ("close",), ()),
+        "ht_trendline": (ta.ht_trendline, ("close",), ()),
+    }
+)
+_REGISTRY.update(
+    {
+        "roll_spread": (_micro.roll_spread, ("close",), ()),
+        "corwin_schultz": (_micro.corwin_schultz, ("high", "low"), ()),
+        "becker_parkinson_vol": (_micro.becker_parkinson_vol, ("high", "low"), ()),
+        "kyle_lambda_bars": (_micro.kyle_lambda_bars, ("close", "signed_volume"), ()),
+        "amihud_lambda": (_micro.amihud_lambda, ("close", "dollar_volume"), ()),
+        "hasbrouck_lambda": (_micro.hasbrouck_lambda, ("close", "dollar_volume"), ()),
+        "vpin": (_micro.vpin, ("close", "volume"), ()),
+        "rolling_entropy": (_return_entropy, ("close",), ()),
+    }
+)
+_REGISTRY.update(
+    {
+        f"cdl_{name}": (getattr(_patterns, f"cdl_{name}"), ("open", "high", "low", "close"), ())
+        for name in _patterns.PATTERNS
+    }
+)
 
 
 def feature_names() -> tuple[str, ...]:
@@ -191,7 +289,9 @@ class FeatureSpec:
         return tuple(f"{self.name}_{s}" for s in suffixes) if suffixes else (self.name,)
 
 
-def _label(value: float) -> str:
+def _label(value: float | str) -> str:
+    if isinstance(value, str):
+        return value
     return str(int(value)) if float(value).is_integer() else str(value).replace(".", "p")
 
 
@@ -330,6 +430,8 @@ def compute_features(
             if name not in src:
                 if name == "ret":
                     src[name] = ind.returns(src["close"])  # type: ignore[assignment]
+                elif name == "signed_volume":
+                    src[name] = _micro.signed_volume(src["close"], source("volume"))
                 elif name == "dollar_volume":
                     vol = source("volume")
                     src[name] = [c * v for c, v in zip(src["close"], vol, strict=True)]

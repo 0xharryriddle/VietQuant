@@ -1,0 +1,21 @@
+{
+  "title": "SMA crossover without exits, same HOSE stocks",
+  "data": {
+    "csv": "../lab/vn_hose_bars.csv"
+  },
+  "market": "vn.hose",
+  "strategy": {
+    "name": "sma_crossover",
+    "params": {
+      "fast": 10,
+      "slow": 30
+    }
+  },
+  "account": {
+    "initial_cash": "1000000000"
+  },
+  "execution": {
+    "intrabar": "pessimistic",
+    "emulate_conditional": true
+  }
+}

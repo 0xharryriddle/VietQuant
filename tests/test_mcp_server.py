@@ -130,6 +130,14 @@ def test_initialize_and_tools_list(spawn) -> None:
         "study_report",
         "lockbox_open",
         "budget",
+        "optimize",
+        "walk_forward",
+        "factor_eval",
+        "factor_mine",
+        "audit_lookahead",
+        "labels",
+        "portfolio_optimize",
+        "analytics",
     }
     for tool in tools:
         assert tool["description"]

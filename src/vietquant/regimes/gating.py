@@ -24,6 +24,7 @@ import math
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
+from typing import Any
 
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Fill, TimeInForce
@@ -35,11 +36,18 @@ _Intent = tuple[str, Decimal | float]
 class _GatedContext(Context):
     """A :class:`Context` whose target orders are recorded as intent instead of sent."""
 
-    __slots__ = ("_gate",)
+    __slots__ = ("_gate", "_pre")
 
-    def __init__(self, ctx: Context, gate: RegimeGatedStrategy) -> None:
+    def __init__(self, ctx: Context, gate: RegimeGatedStrategy, pre: bool = False) -> None:
         super().__init__(ctx.ts_ns, ctx._data, ctx.instruments, ctx.portfolio, ctx._sink)
+        self._owner = ctx._owner
         self._gate = gate
+        self._pre = pre  # a callback that runs before ``on_bar`` (schedules, consolidators)
+
+    def _touch(self, symbol: str) -> None:
+        self._gate.touched.add(symbol)
+        if self._pre:
+            self._gate.pre_touched.add(symbol)
 
     def order(
         self,
@@ -49,7 +57,10 @@ class _GatedContext(Context):
         limit: Decimal | None = None,
         tif: TimeInForce = TimeInForce.GTC,
         tag: str = "",
+        **kwargs: Any,
     ) -> int:
+        if kwargs.get("reduce_only"):  # protective exits are never gated
+            return super().order(symbol, quantity, limit=limit, tif=tif, tag=tag, **kwargs)
         scale = self._gate.scale
         held = self._held(symbol)
         if self._gate.mode == "filter":
@@ -60,12 +71,12 @@ class _GatedContext(Context):
                 quantity = max(quantity, -held) if held > 0 else min(quantity, -held)
         else:
             quantity = quantity * Decimal(str(scale))
-        return super().order(symbol, quantity, limit=limit, tif=tif, tag=tag)
+        return super().order(symbol, quantity, limit=limit, tif=tif, tag=tag, **kwargs)
 
     def order_target_quantity(self, symbol: str, target: Decimal) -> int:
         self._instrument(symbol)
         self._gate.intent[symbol] = ("qty", Decimal(target))
-        self._gate.touched.add(symbol)
+        self._touch(symbol)
         return 0
 
     def order_target_value(self, symbol: str, value: Decimal) -> int:
@@ -78,7 +89,7 @@ class _GatedContext(Context):
         if not math.isfinite(percent):
             raise ValueError("weights must be finite")
         self._gate.intent[symbol] = ("pct", float(percent))
-        self._gate.touched.add(symbol)
+        self._touch(symbol)
         return 0
 
     def rebalance(self, weights: Mapping[str, float]) -> list[int]:
@@ -90,7 +101,7 @@ class _GatedContext(Context):
         closed |= {p.symbol: ("pct", 0.0) for p in self.portfolio.positions}
         for symbol, intent in (closed | {s: ("pct", float(w)) for s, w in weights.items()}).items():
             self._gate.intent[symbol] = intent  # type: ignore[assignment]
-            self._gate.touched.add(symbol)
+            self._touch(symbol)
         return []
 
 
@@ -152,6 +163,7 @@ class RegimeGatedStrategy(Strategy):
         self.regime: str | None = None
         self.intent: dict[str, _Intent] = {}
         self.touched: set[str] = set()
+        self.pre_touched: set[str] = set()
         self._sent: dict[str, Decimal | float] = {}
         self._last_scale: float | None = None
 
@@ -170,6 +182,7 @@ class RegimeGatedStrategy(Strategy):
     def on_start(self, ctx: Context) -> None:
         self.intent.clear()
         self.touched.clear()
+        self.pre_touched.clear()
         self._sent.clear()
         self._last_scale = None
         self._set_regime(ctx)
@@ -180,6 +193,8 @@ class RegimeGatedStrategy(Strategy):
         self._set_regime(ctx)
         gated = _GatedContext(ctx, self)
         self.touched.clear()
+        self.touched |= self.pre_touched  # targets set by schedules / consolidators this bar
+        self.pre_touched.clear()
         self.inner.on_bar(gated)
         changed = self._last_scale is None or self.scale != self._last_scale
         self._last_scale = self.scale
@@ -195,6 +210,10 @@ class RegimeGatedStrategy(Strategy):
 
     def on_end(self, ctx: Context) -> None:
         self.inner.on_end(_GatedContext(ctx, self))
+
+    def _vq_wrap_inner(self, ctx: Context) -> Context:
+        self._set_regime(ctx)
+        return _GatedContext(ctx, self, pre=True)
 
     def _set_regime(self, ctx: Context) -> None:
         self.regime = self.regime_at(ctx.ts_ns)

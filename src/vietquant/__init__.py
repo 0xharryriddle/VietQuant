@@ -28,6 +28,7 @@ _SUBPACKAGES = frozenset(
         "experiments",
         "fast",
         "features",
+        "hft",
         "lab",
         "lake",
         "live",
@@ -288,6 +289,55 @@ _EXPORTS: dict[str, str] = {
     "invoke_local_tool": "vietquant.tools.dispatch",
     "environment_info": "vietquant.cli.main",
     "main": "vietquant.cli.main",
+    # orders and exits
+    "Bracket": "vietquant.backtest.strategy",
+    "Contingency": "vietquant.core.domain",
+    "ExitRules": "vietquant.backtest.exits",
+    "ExitStrategy": "vietquant.backtest.exits",
+    "OrderSpec": "vietquant.backtest.orders",
+    "Trail": "vietquant.core.domain",
+    # protections and audits
+    "ProtectedStrategy": "vietquant.backtest.protect",
+    "ProtectionManager": "vietquant.runtime.protections",
+    "UniverseFilterChain": "vietquant.data.universe_filters",
+    "audit_recursive": "vietquant.research.lookahead",
+    # search and walk-forward optimisation
+    "Space": "vietquant.research.search",
+    "Splitter": "vietquant.research.splitter",
+    "walk_forward_optimize": "vietquant.research.optimize",
+    # labels, bars and model validation
+    "combinatorial_purged": "vietquant.ml.cv",
+    "cusum_events": "vietquant.features.events",
+    "frac_diff_ffd": "vietquant.features.fracdiff",
+    "information_bars": "vietquant.data.consolidate",
+    "triple_barrier": "vietquant.features.labels",
+    # expressions and factor mining
+    "alpha360": "vietquant.features.alpha360",
+    "compile_expr": "vietquant.features.expr",
+    "mine": "vietquant.research.mining",
+    # analytics
+    "event_study": "vietquant.research.event_study",
+    "montecarlo": "vietquant.analytics",
+    # portfolio construction
+    "discrete_allocation": "vietquant.portfolio.discrete",
+    "herc": "vietquant.portfolio.hierarchical",
+    "mean_risk": "vietquant.portfolio.meanrisk",
+    "nco": "vietquant.portfolio.hierarchical",
+    # tick-level backtesting
+    "HftBacktest": "vietquant.hft",
+    "HftAsset": "vietquant.hft",
+    # account realism
+    "CashSettlement": "vietquant.backtest.financing",
+    "Financing": "vietquant.backtest.financing",
+    "FuturesConfig": "vietquant.backtest.futures_lifecycle",
+    "MarginPolicy": "vietquant.backtest.margin",
+    # execution algos and executors
+    "AlgoStrategy": "vietquant.backtest.algos",
+    "DcaExecutor": "vietquant.backtest.executors",
+    "ExecutorStrategy": "vietquant.backtest.executors",
+    "GridExecutor": "vietquant.backtest.executors",
+    "PositionExecutor": "vietquant.backtest.executors",
+    "executor_report": "vietquant.backtest.executors",
 }
 
 __all__ = sorted([*_EXPORTS, "__version__"])
