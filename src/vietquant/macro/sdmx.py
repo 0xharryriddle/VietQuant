@@ -67,9 +67,9 @@ __all__ = [
 ]
 
 MB = 1024 * 1024
-_MISSING = {"", "NAN", "NA", "N/A", "NULL", "NONE"}
+_MISSING = {"", ".", "NAN", "NA", "N/A", "NULL", "NONE"}
 _NOT_IDENTITY = {"DATAFLOW", "KEY", "ACTION", "LAST UPDATE", "LAST_UPDATE"}
-_FREQ_COLUMNS = ("FREQ", "FREQUENCY")
+_FREQ_COLUMNS = ("FREQ", "FREQUENCY", "BBK_STD_FREQ")
 _AREA_COLUMNS = ("REF_AREA", "COUNTRY", "GEO", "JURISDICTION")
 _SA = {"SA", "SCA", "S", "Y", "SWDA"}
 _NSA = {"NSA", "N"}
@@ -154,6 +154,9 @@ class SdmxService:
     flows_path: str = "dataflow/all"
     flows_params: Mapping[str, str] = field(default_factory=dict)
     default_agency: str = ""
+    #: ``False`` for services (Bundesbank) whose data URL takes the bare flow id and whose
+    #: structure URL has no version segment; the agency and version of a code are then ignored.
+    versioned: bool = True
     default_version: str = "latest"
     wildcard: str = "all"
     per_second: float = 1.0
@@ -216,7 +219,10 @@ def _decode(raw: bytes) -> str:
 
 
 def _parse_csv(raw: bytes) -> list[_Series]:
-    rows = csv.reader(io.StringIO(_decode(raw)))
+    text = _decode(raw)
+    first_line = text.split("\n", 1)[0]
+    delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
+    rows = csv.reader(io.StringIO(text), delimiter=delimiter)
     try:
         header = [h.strip().upper() for h in next(rows)]
     except StopIteration:
@@ -353,7 +359,7 @@ def _build_result(
     frequency = "W" if declared == "W" and derived == "D" else derived
     if declared in FREQUENCIES and declared == derived:
         frequency = declared
-    scale_text = _first(attrs, ("UNIT_MULT", "SCALE"))
+    scale_text = _first(attrs, ("UNIT_MULT", "SCALE", "BBK_UNIT_MULT"))
     scale = 0
     if scale_text:
         if re.fullmatch(r"-?\d{1,2}", scale_text):
@@ -363,13 +369,15 @@ def _build_result(
     area = _first(attrs, _AREA_COLUMNS)
     seasonal_code = _first(attrs, _SEASONAL_COLUMNS).upper()
     seasonal = "SA" if seasonal_code in _SA else "NSA" if seasonal_code in _NSA else ""
-    title = _first(attrs, ("TITLE_EN", "TITLE", "TITLE_COMPL", "TITLE_FR")) or flow_label
+    title = (
+        _first(attrs, ("TITLE_EN", "TITLE", "TITLE_COMPL", "TITLE_FR", "BBK_TITLE")) or flow_label
+    )
     meta = SeriesMeta(
         provider=provider,
         code=code,
         title=title,
         frequency=frequency,
-        unit=_first(attrs, ("UNIT_MEASURE", "UNIT")),
+        unit=_first(attrs, ("UNIT_MEASURE", "UNIT", "BBK_UNIT")),
         area=area if re.fullmatch(r"[A-Z]{3}", area) else "",
         seasonal=seasonal,
         scale=scale,
@@ -633,9 +641,14 @@ class SdmxProvider:
         ref = f"{agency},{flow_id},{version}"
         if ref not in self._structures:
             svc = self.service
+            tail = (
+                ""
+                if not svc.versioned
+                else f"/{urllib.parse.quote(_version_for(svc, version), safe='')}"
+            )
             url = (
-                f"{svc.base}/{svc.structure_prefix}dataflow/{_quote(agency)}/{_quote(flow_id)}/"
-                f"{urllib.parse.quote(_version_for(svc, version), safe='')}"
+                f"{svc.base}/{svc.structure_prefix}dataflow/{_quote(agency)}/{_quote(flow_id)}"
+                f"{tail}"
             )
             raw = self._get(
                 url,
@@ -741,6 +754,8 @@ class SdmxProvider:
                 f"{urllib.parse.quote(_version_for(svc, version), safe='')}/{_quote(wire_key)}"
             )
         wire_key = "all" if key == "*" else key
+        if not svc.versioned:
+            return f"{svc.base}/data/{_quote(flow)}/{_quote(wire_key)}"
         ref = f"{agency},{flow},{version}" if version != "latest" else f"{agency},{flow}"
         return f"{svc.base}/data/{_quote(ref)}/{_quote(wire_key)}"
 

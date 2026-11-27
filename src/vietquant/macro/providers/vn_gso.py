@@ -53,11 +53,8 @@ Terms: the site footer asks to cite "Cục Thống kê (www.gso.gov.vn)" when in
 
 from __future__ import annotations
 
-import io
 import re
 import unicodedata
-import xml.etree.ElementTree as ET
-import zipfile
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -74,14 +71,10 @@ __all__ = ["VnGso"]
 _NAME = "vn_gso"
 _API = "https://www.nso.gov.vn/wp-json/wp/v2"
 _LICENSE = "Cục Thống kê (NSO/GSO) publications; cite 'Cục Thống kê (www.gso.gov.vn)'"
-_MAX_XLSX = 20 * 1024 * 1024
-_MAX_PART = 32 * 1024 * 1024
 _MAX_JSON = 8 * 1024 * 1024
 _DEFAULT_RELEASES = 12
 _MAX_RELEASES = 36
 _PLAUSIBLE_DAYS = 60
-_NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 # GSO publishes monthly data on the 3rd-6th of the following month and quarterly data with the
 # package of the quarter's last month (calendar decisions 1367/QĐ-CTK, 03/QĐ-CTK, 802/QĐ-CTK:
@@ -247,109 +240,6 @@ def _norm(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
-def _column(ref: str) -> str:
-    return re.match(r"[A-Z]+", ref).group(0)  # type: ignore[union-attr]
-
-
-def _row(ref: str) -> int:
-    return int(re.search(r"\d+", ref).group(0))  # type: ignore[union-attr]
-
-
-def _col_index(letters: str) -> int:
-    n = 0
-    for ch in letters:
-        n = n * 26 + ord(ch) - 64
-    return n
-
-
-class _Workbook:
-    """Sheets of an xlsx as ``{cell reference: text}``; only what the parsers need."""
-
-    def __init__(self, body: bytes, label: str) -> None:
-        self.label = label
-        if len(body) > _MAX_XLSX:
-            raise AdapterError(f"{_NAME}: {label}: workbook larger than {_MAX_XLSX} bytes")
-        try:
-            self._zip = zipfile.ZipFile(io.BytesIO(body))
-        except zipfile.BadZipFile:
-            raise AdapterError(f"{_NAME}: {label}: attachment is not an xlsx workbook") from None
-        self._strings: list[str] | None = None
-        self.sheets: list[tuple[str, str, str]] = []  # (name, state, part path)
-        self._index_sheets()
-
-    def _part(self, name: str) -> ET.Element:
-        try:
-            info = self._zip.getinfo(name)
-        except KeyError:
-            raise AdapterError(f"{_NAME}: {self.label}: workbook part {name} missing") from None
-        if info.file_size > _MAX_PART:
-            raise AdapterError(f"{_NAME}: {self.label}: workbook part {name} too large")
-        try:
-            return ET.fromstring(self._zip.read(info))
-        except ET.ParseError as exc:
-            raise AdapterError(f"{_NAME}: {self.label}: {name} is not valid XML: {exc}") from None
-
-    def _index_sheets(self) -> None:
-        book = self._part("xl/workbook.xml")
-        rels = {
-            rel.get("Id"): rel.get("Target", "") for rel in self._part("xl/_rels/workbook.xml.rels")
-        }
-        for sheet in book.iter(f"{{{_NS['m']}}}sheet"):
-            target = rels.get(sheet.get(_REL), "")
-            path = target.lstrip("/") if target.startswith("/") else f"xl/{target}"
-            self.sheets.append((_norm(sheet.get("name", "")), sheet.get("state", "visible"), path))
-
-    def _shared(self) -> list[str]:
-        if self._strings is None:
-            try:
-                root = self._part("xl/sharedStrings.xml")
-            except AdapterError:
-                self._strings = []
-            else:
-                self._strings = [
-                    "".join(t.text or "" for t in si.iter(f"{{{_NS['m']}}}t"))
-                    for si in root.findall("m:si", _NS)
-                ]
-        return self._strings
-
-    def cells(self, path: str) -> dict[str, str]:
-        out: dict[str, str] = {}
-        strings = self._shared()
-        root = self._part(path)
-        data = root.find("m:sheetData", _NS)
-        if data is None:
-            raise AdapterError(f"{_NAME}: {self.label}: sheet {path} has no data")
-        for cell in data.iter(f"{{{_NS['m']}}}c"):
-            ref = cell.get("r")
-            kind = cell.get("t", "n")
-            if ref is None:
-                continue
-            if kind == "inlineStr":
-                text = "".join(t.text or "" for t in cell.iter(f"{{{_NS['m']}}}t"))
-            else:
-                value = cell.find("m:v", _NS)
-                if value is None or value.text is None:
-                    continue
-                if kind == "s":
-                    index = int(value.text)
-                    if index >= len(strings):
-                        raise AdapterError(f"{_NAME}: {self.label}: bad shared string index")
-                    text = strings[index]
-                elif kind in ("n", "str"):
-                    text = value.text
-                else:
-                    continue
-            out[ref] = text
-        return out
-
-    def sheet(self, name: str | None = None) -> dict[str, str]:
-        """Cells of the sheet called ``name`` or, without a name, of the first visible one."""
-        for sheet_name, state, path in self.sheets:
-            if (name is None and state == "visible") or sheet_name == name:
-                return self.cells(path)
-        raise AdapterError(f"{_NAME}: {self.label}: sheet {name or '(first visible)'} not found")
-
-
 def _num(cells: dict[str, str], ref: str, label: str) -> Decimal:
     text = cells.get(ref)
     value = common.finite_decimal(text) if text is not None else None
@@ -425,10 +315,10 @@ def _columns(
     averages: list[tuple[str, str]] = []
     base: int | None = None
     for ref, text in cells.items():
-        column = _column(ref)
+        column = common.col_letters(ref)
         if column == "A":
             continue
-        if _row(ref) == header + 1:
+        if common.row_number(ref) == header + 1:
             heading = _label(text)
             matched = _BASE_TEXT.match(heading)
             if matched:
@@ -438,7 +328,7 @@ def _columns(
                 if heading == wanted:
                     _check(found.get(measure, column) == column, label, f"two {measure} columns")
                     found[measure] = column
-        elif _row(ref) == header:
+        elif common.row_number(ref) == header:
             heading = _label(text)
             if heading.startswith("Bình quân") and "so với" in heading and str(year) in heading:
                 averages.append((column, heading))
@@ -459,7 +349,7 @@ def parse_cpi_workbook(
     body: bytes, label: str = "CPI workbook"
 ) -> tuple[str, int, dict[str, Decimal]]:
     """``(period, base year, {code: value})`` for the CPI, gold and USD price index series."""
-    cells = _Workbook(body, label).sheet("Cả nước")
+    cells = common.Workbook(body, f"{_NAME}: {label}").sheet("Cả nước")
     year, month = _title_period(cells, range(1, 9), label)
     _check(
         "CHỈ SỐ GIÁ TIÊU DÙNG" in _norm(" ".join(cells.get(f"A{r}", "") for r in range(1, 5))),
@@ -486,7 +376,7 @@ def parse_cpi_workbook(
 
 def parse_core_workbook(body: bytes, label: str = "CPI workbook") -> tuple[str, dict[str, Decimal]]:
     """``(period, {code: value})`` for core inflation from sheet ``Lạm phát cơ bản``."""
-    cells = _Workbook(body, label).sheet("Lạm phát cơ bản")
+    cells = common.Workbook(body, f"{_NAME}: {label}").sheet("Lạm phát cơ bản")
     year, month = _title_period(cells, range(1, 8), label)
     _check(
         any(_norm(cells.get(f"A{r}", "")).upper() == "LẠM PHÁT CƠ BẢN" for r in range(1, 6)),
@@ -516,7 +406,7 @@ def parse_iip_workbook(
     body: bytes, label: str = "IIP workbook"
 ) -> tuple[str, dict[str, dict[str, Decimal]]]:
     """``(release period, {code: {period: value}})``: every month of the year to date."""
-    cells = _Workbook(body, label).sheet()
+    cells = common.Workbook(body, f"{_NAME}: {label}").sheet()
     title = _norm(cells.get("A1", ""))
     match = re.search(r"Chỉ số sản xuất công nghiệp Tháng (\d{1,2}) năm (\d{4})", title)
     _check(match is not None, label, f"A1 is {title!r}, expected the IIP title with month")
@@ -525,9 +415,9 @@ def parse_iip_workbook(
     py, pm = _previous(year, month)
     row3 = sorted(
         (
-            (_col_index(_column(ref)), _column(ref), _norm(text))
+            (common.col_index(common.col_letters(ref)), common.col_letters(ref), _norm(text))
             for ref, text in cells.items()
-            if _row(ref) == 3 and _col_index(_column(ref)) >= 3
+            if common.row_number(ref) == 3 and common.col_index(common.col_letters(ref)) >= 3
         )
     )
     _check(
@@ -559,10 +449,10 @@ def parse_iip_workbook(
         )
     month_columns: list[tuple[int, str]] = []
     for ref, text in cells.items():
-        if _row(ref) == 4:
+        if common.row_number(ref) == 4:
             found = re.match(r"^Tháng (\d{1,2})(?:/\d{4})?$", _norm(text))
             if found:
-                month_columns.append((int(found.group(1)), _column(ref)))
+                month_columns.append((int(found.group(1)), common.col_letters(ref)))
     month_columns.sort()
     _check(
         [n for n, _ in month_columns] == list(range(1, month + 1)),

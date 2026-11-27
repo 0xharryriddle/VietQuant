@@ -48,7 +48,14 @@ _BASKETS = (
     Basket(
         "vietnam",
         "Vietnam: every concept with a Vietnamese or global source",
-        _CORE + _MARKETS + _EXTERNAL + _REAL + _MONEY + _FISCAL + _SIZE + ("cpi_index",),
+        _CORE
+        + _MARKETS
+        + _EXTERNAL
+        + _REAL
+        + _MONEY
+        + _FISCAL
+        + _SIZE
+        + ("cpi_index", "fx_usd_market"),
         ("VNM",),
     ),
     Basket(
@@ -66,7 +73,13 @@ _BASKETS = (
     Basket(
         "us",
         "United States: wide set, national sources first",
-        _CORE + _MARKETS + _EXTERNAL + _REAL + _MONEY + _FISCAL + ("core_cpi_index", "cpi_index"),
+        _CORE
+        + _MARKETS
+        + _EXTERNAL
+        + _REAL
+        + _MONEY
+        + _FISCAL
+        + ("core_cpi_index", "cpi_index", "vix"),
         ("USA",),
     ),
     Basket(
@@ -104,6 +117,12 @@ _BASKETS = (
         "G20 plus ASEAN, core concepts",
         _CORE,
         ("G20", "ASEAN"),
+    ),
+    Basket(
+        "commodities",
+        "World Bank Pink Sheet gold and Brent, monthly (area WLD)",
+        ("gold_usd", "brent_usd"),
+        ("WLD",),
     ),
 )
 _BY_NAME = {b.name: b for b in _BASKETS}

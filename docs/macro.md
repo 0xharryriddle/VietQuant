@@ -1,6 +1,6 @@
 # World macro and micro data
 
-`vietquant.macro` connects to official statistical sources around the world. It keeps what it fetches in a local point-in-time store and joins that store to research and backtests without look-ahead. Coverage spans Vietnam, the United States, China, Japan, Korea, Hong Kong, Malaysia, ASEAN, the euro area and EU, the United Kingdom, Switzerland, Australia, Brazil and Mexico, plus every country covered by the IMF, the World Bank, the OECD, the BIS, the ILO and DBnomics. Company-level (micro) data comes from filings: SEC EDGAR, EDINET and ESEF.
+`vietquant.macro` connects to official statistical sources around the world. It keeps what it fetches in a local point-in-time store and joins that store to research and backtests without look-ahead. Coverage spans Vietnam, the United States, China, Japan, Korea, Hong Kong, Malaysia, ASEAN, the euro area and EU, Germany, the United Kingdom, Switzerland, Norway, Sweden, Canada, Australia, Brazil and Mexico, plus every country covered by the IMF, the World Bank, the OECD, the BIS, the ILO and DBnomics, and World Bank commodity prices. Company-level (micro) data comes from filings: SEC EDGAR, EDINET and ESEF. Most sources need no API key.
 
 VietQuant ships connectors, not data. Values are downloaded to your machine under each provider's terms (see [Terms and licences](#terms-and-licences)). Nothing is bundled, and nothing is redistributed.
 
@@ -15,7 +15,8 @@ vietquant macro fetch worldbank:VNM.FP.CPI.TOTL.ZG imf:CPI/VNM.CPI._T.IX.M --sta
 vietquant macro show imf:CPI/VNM.CPI._T.IX.M --as-of 2025-06-01   # what was public on that day
 vietquant macro sync-concepts --basket asean --concepts cpi_yoy,policy_rate
 vietquant macro world cpi_yoy --areas ASEAN,G20 --as-of 2025-06-01
-vietquant filings sec-facts AAPL --concept revenue
+vietquant macro watch vcb:USD/sell vn_sbv:central_rate_usd --once  # poll latest-only sources (cron)
+vietquant filings sec-facts AAPL --concept revenue          # needs SEC_USER_AGENT="Name email@domain"
 ```
 
 The store is `--store`, else `$VIETQUANT_MACRO`, else `~/.vietquant/macro.sqlite`. The app's **World data** page reads the same file when `$VIETQUANT_MACRO` is set.
@@ -58,6 +59,8 @@ Queries: `asof(series, at, start=, end=, strict=)` returns the latest revision o
 
 ## Providers
 
+40 providers are registered and 33 of them need no key. The keyed ones are FRED, BEA, Banxico, BOK ECOS, e-Stat and EDINET, plus SEC, which needs only a contact User-Agent. Most concepts have keyless substitutes for them, and the concept chains try keyless sources first.
+
 Every provider implements `search(query, limit=50)` and `fetch(code, start=None, end=None, vintage=None)` and is registered by name (`get_macro_provider(name)`, `list_macro_providers()`, `register_macro_provider(name, cls)` for your own). A series id is `"<provider>:<code>"`. Keys are read from environment variables only and never appear in errors, citations or stored rows. "Verified live" states what was run against the real service; a provider without it is tested on fixtures that copy the documented response shape.
 
 | Group | Provider | Source | Key | Vintages | Verified live |
@@ -74,13 +77,22 @@ Every provider implements `search(query, limit=50)` and `fetch(code, start=None,
 | Global aggregators | `dbnomics` | DBnomics | none | yes | keyless search and fetch (NBS monthly, BOJ CGPI, IMF WEO vintages), 2026-11-27 |
 | Global aggregators | `fred` | FRED / ALFRED (St. Louis Fed) | `FRED_API_KEY` | yes | no (fixture-tested only) |
 | Global aggregators | `comtrade` | UN Comtrade | optional `COMTRADE_API_KEY` | no | keyless preview fetch, getDA releases, search, 2026-11-27; full API unverified |
-| Americas and Europe | `bls` | US Bureau of Labor Statistics | optional `BLS_API_KEY` | no | keyless (v1) search and fetch, 2026-11-27 |
-| Americas and Europe | `bea` | US Bureau of Economic Analysis (NIPA) | `BEA_API_KEY` | no | no (fixture-tested only) |
-| Americas and Europe | `treasury` | US Treasury FiscalData | none | no | keyless search and fetch, 2026-11-27 |
-| Americas and Europe | `boe` | Bank of England Statistical Interactive Database | none | no | keyless search and fetch, 2026-11-27 |
-| Americas and Europe | `snb` | Swiss National Bank data portal | none | no | keyless search and fetch, 2026-11-27 |
-| Americas and Europe | `bcb` | Banco Central do Brasil, SGS time series | none | no | keyless search and fetch, 2026-11-27 |
-| Americas and Europe | `banxico` | Banco de México, SIE | `BANXICO_TOKEN` | no | no (fixture-tested only) |
+| Global aggregators | `wb_commodities` | World Bank Commodity Price Data (Pink Sheet), monthly | none | no | keyless search and fetch, 2026-11-27 (71 columns; GOLD, CRUDE_BRENT) |
+| United States | `bls` | US Bureau of Labor Statistics | optional `BLS_API_KEY` | no | keyless (v1) search and fetch, 2026-11-27 |
+| United States | `bea` | US Bureau of Economic Analysis (NIPA) | `BEA_API_KEY` | no | no (fixture-tested only) |
+| United States | `treasury` | US Treasury FiscalData | none | no | keyless search and fetch, 2026-11-27; daily par yield curve (10 Yr Nov 2026, 1.5 Month Feb-Mar 2025) fetched live |
+| United States | `nyfed` | New York Fed reference rates | none | yes | keyless fetch, 2026-11-27 (SOFR 2160 daily points since 2018-04-02, EFFR:p25, SOFRAI:index; a same-day revision was not seen live, that path is fixture-tested) |
+| United States | `fed` | Federal Reserve Board Data Download Program | none | no | keyless fetch and search, 2026-11-27 (H15 RIFSPFF_N.D and RIFLGFCY10_N.B, H10 RXI_N.B.JA, G17 CAPUTL.B50001.S, H8 B1001NCBAM, Z1 FL154090005.Q; search 'g17 durable' read the live G.17 packages; the DDP refuses some requests with an empty body, which the client retries once) |
+| United States | `philfed` | Philadelphia Fed Real-Time Data Set for Macroeconomists | none | yes | keyless fetch, 2026-11-27 (all ten variables from the live workbooks; ROUTPUT full history of 2020-Q1..Q2 and as-of vintage 2020-06-30) |
+| United States | `cboe` | Cboe index history (VIX family, SKEW) | none | no | keyless fetch, 2026-11-27 (VIX, VIX9D high, VIX3M, VVIX, SKEW; 18 points in November 2026) |
+| Europe and the Americas | `boe` | Bank of England Statistical Interactive Database | none | no | keyless search and fetch, 2026-11-27 |
+| Europe and the Americas | `snb` | Swiss National Bank data portal | none | no | keyless search and fetch, 2026-11-27 |
+| Europe and the Americas | `bundesbank` | Deutsche Bundesbank time series database (SDMX) | none | no | keyless search, dimensions and fetch, 2026-11-27 (BBEX3/D.USD.EUR.BB.AC.000) |
+| Europe and the Americas | `norges` | Norges Bank open data (SDMX) | none | no | keyless search, dimensions and fetch, 2026-11-27 (EXR spot, IR policy rate) |
+| Europe and the Americas | `riksbank` | Sveriges Riksbank interest rates and exchange rates (SWEA) | none | no | keyless search and fetch, 2026-11-27 (SEKUSDPMI, SECBREPOEFF, SEGVB10YC) |
+| Europe and the Americas | `boc` | Bank of Canada Valet API | none | no | keyless search, fetch and group, 2026-11-27 (FXUSDCAD, V39079, 10-year yield) |
+| Europe and the Americas | `bcb` | Banco Central do Brasil, SGS time series | none | no | keyless search and fetch, 2026-11-27 |
+| Europe and the Americas | `banxico` | Banco de México, SIE | `BANXICO_TOKEN` | no | no (fixture-tested only) |
 | Asia | `boj` | Bank of Japan Time-Series Data Search | none | no | keyless search and fetch (daily, monthly, quarterly series), 2026-11-27 |
 | Asia | `estat_jp` | e-Stat, portal site of official statistics of Japan | `ESTAT_APP_ID` | no | no (fixture-tested only) |
 | Asia | `bok` | Bank of Korea ECOS Open API | `BOK_ECOS_KEY` | no | item search and monthly, quarterly and daily fetch with the public 'sample' key (10-row cap), 2026-11-27; a full key was not available |
@@ -89,6 +101,7 @@ Every provider implements `search(query, limit=50)` and `fetch(code, start=None,
 | Vietnam | `vn_sbv` | State Bank of Vietnam (NHNN) rates | none | yes | keyless fetch of central/reference/cross rates, policy and interbank rates and OMO results, 2026-11-27 (HTML pages; the firewall refuses some clients) |
 | Vietnam | `vn_gso` | Vietnam National Statistics Office (NSO/GSO) | none | yes | keyless search and fetch of CPI, core CPI and IIP workbooks, 2026-11-27 (CPI releases 2024-02 to 2026-10, IIP 2025-09 to 2026-10 parse; some are refused) |
 | Vietnam | `vn_hnx` | HNX government bond yield curve | none | no | keyless fetch of the curve, 2026-11-27, with the embedded GlobalSign intermediate certificate (hnx.vn omits it from its TLS chain); no environment setup |
+| Vietnam | `vcb` | Vietcombank exchange rates (commercial bank quotes) | none | yes | keyless XML fetch and parse, 2026-11-27 |
 | Company filings | `sec` | SEC EDGAR XBRL company facts | `SEC_USER_AGENT` | yes | keyless search, fetch, frames and acceptance instants, 2026-11-27 (before SEC_USER_AGENT became mandatory; the block-page mapping is fixture-tested only) |
 | Company filings | `edinet` | Japan FSA EDINET (annual securities reports) | `EDINET_API_KEY` | yes | no (fixture-tested only) |
 | Company filings | `esef` | ESEF annual reports (filings.xbrl.org) | none | yes | keyless search and fetch of one EU company, 2026-11-27 |
@@ -323,6 +336,103 @@ HTTP 200 with an HTML page, reported as an error.
 `/series/<id>/datos[/<start>/<end>]` with the `Bmx-Token` header; `N/E` is dropped.  The frequency
 is inferred from the dates unless the code is curated.  No token was available to verify the
 curated ids or the live response; the fixtures follow the documented shape.
+
+### Keyless US sources: NY Fed, Federal Reserve Board, Philadelphia Fed, Cboe, Treasury yield curve
+
+No key is needed for any of these. Each provider sets `min_interval_s` (minimum seconds between two fetches of the same series, read by the watch loop) and `publication_lag`; every number is sourced in the module or marked `[unverified]`.
+
+#### `nyfed`
+
+Code `<TYPE>[:<field>]`: `SOFR`, `TGCR`, `BGCR`, `EFFR`, `OBFR`, `SOFRAI`; field `rate` (default), `p1`, `p25`, `p75`, `p99`, `volume` (USD billions); `EFFR` also `target_low`, `target_high`; `SOFRAI` has `avg30`, `avg90`, `avg180`, `index`.
+
+```python
+from vietquant.macro.providers.nyfed import NyFedProvider
+r = NyFedProvider().fetch("SOFR", start="2026-11-01")      # daily, pit="release"
+NyFedProvider().fetch("EFFR:p25")
+NyFedProvider().fetch("SOFR", vintage=t)                    # points public at or before t
+```
+
+Point in time: the NY Fed states SOFR, TGCR and BGCR are published at about 8:00 a.m. ET and EFFR and OBFR at about 9:00 a.m. ET on the next business day, with same-day revisions at about 2:30 p.m. ET; the SOFR averages and index appear on their value date. Because the times are approximate, `available_at` adds one hour (09:00 / 10:00 ET, revised 15:30 ET). The next business day skips weekends, US federal holidays (a Saturday holiday also closes the Friday) and Good Friday; it can be later than the true day, never earlier. Source: https://www.newyorkfed.org/markets/reference-rates/additional-information-about-reference-rates.
+
+Terms (https://www.newyorkfed.org/privacy/termsofuse): use, copying and distribution are licensed, but anyone using or distributing reference-rate data must include the New York Fed notice ("The [NAME OF DATA] is subject to the Terms of Use posted at newyorkfed.org. The New York Fed is not responsible for publication of the [DATA NAME] by [NAME OF PUBLISHER], does not sanction or endorse any particular republication, and has no liability for your use."). SOFR and BGCR use DTCC Solutions LLC data.
+
+#### `fed`
+
+Code `<REL>/<NAME>` or `<REL>/<DATASET>/<NAME>` (the DDP unique identifier), `REL` in `H15`, `H10`, `G17`, `H8`, `Z1`. Examples: `H15/RIFSPFF_N.D` (federal funds effective, daily), `H15/RIFLGFCY10_N.B` (10-year constant maturity), `H10/RXI_N.B.JA` (yen per dollar), `G17/CAPUTL/CAPUTL.B50001.S`, `H8/B1001NCBAM`, `Z1/FL154090005.Q`. Units, scale and seasonal adjustment come from the file header. `search("g17 durable")` ranks a curated list and, when the query names a release, reads that release's preformatted DDP packages to list further series.
+
+How it works: the `series` parameter is the MD5 digest of the unique identifier (it reproduces the hash of the "Treasury Constant Maturities" package). The DDP replies with an empty 200 body to requests it does not like, so one retry is made after 10 s; a single series must not carry `type=package`; the whole series is downloaded and the window applied locally. The Board retired its "Build Your Package" page on 2026-07-16; the `Output.aspx` links still worked on 2026-11-27 but may change.
+
+Terms (https://www.federalreserve.gov/disclaimer.htm): public domain unless otherwise indicated; cite the Board as the source. Latest values only (no vintages): the G.17 annual revision of 2026-11-24 superseded earlier values.
+
+#### `philfed`
+
+Code: `ROUTPUT`, `NOUTPUT`, `RCON`, `P`, `PCONX` (core PCE price index), `CPI`, `RUC` (unemployment rate), `M1`, `M2`, `EMPLOY`. Every non-missing (period, vintage) cell is a point with `pit="vintage"`, `revision` = the vintage label (`"2026Q4"`, `"2026M10"`) and `available_at` = the vintage date: the 15th of the vintage month (quarterly vintages: February, May, August, November; documented as "as close as possible to the 15th of the middle month of each quarter"), end of day New York time. `fetch(code, vintage=t)` returns, for each period, the latest vintage dated at or before `t`.
+
+```python
+PhilFedProvider().fetch("ROUTPUT", start="2019-Q4", end="2020-Q2",
+                        vintage=datetime(2020, 6, 30, tzinfo=UTC))
+```
+
+`EMPLOY` (744 monthly vintages) gives about 390,000 points for the full history; narrow `start`/`end` or pass `vintage=`. The data set was assembled after the fact: `available_at` is when the agencies' data were public. The workbooks are parsed with the shared `Workbook` reader in `macro/providers/_common.py` (stdlib `zipfile` + `xml.etree`; DOCTYPE and entity declarations are refused; the workbook and each decompressed part are size capped). Sources: https://www.philadelphiafed.org/surveys-and-data/real-time-data-research/real-time-data-set-for-macroeconomists and the general notes PDFs linked there. No licence is stated on the data pages; cite Croushore and Stark (2001) [unverified].
+
+#### `cboe`
+
+Code `<INDEX>[:<field>]`: `VIX`, `VIX9D`, `VIX1D`, `VIX3M`, `VIX6M`, `VVIX`, `SKEW`, `VXN`, `RVX`, `VXEEM`, `OVX`, `GVZ`; field `close` (default), `open`, `high`, `low` where the file has them.
+
+**Redistribution restriction.** Cboe states that "In order to use any Cboe logo, data, photo/image or other content contained in Cboe websites (collectively "Cboe Content"), you must receive approval in advance from Cboe" (https://www.cboe.com/use-of-content/) and that its content is owned by Cboe (https://www.cboe.com/copyright/). Use the series for internal research and do not republish them. cboe.com did not answer from the development network, so these two statements were read from search excerpts and the full terms are `[unverified]`. VietQuant ships no Cboe data.
+
+#### `treasury` daily par yield curve
+
+Code `yield_curve/<tenor>` with tenor `1 Mo`, `1.5 Month`, `2 Mo`, `3 Mo`, `4 Mo`, `6 Mo`, `1 Yr`, `2 Yr`, `3 Yr`, `5 Yr`, `7 Yr`, `10 Yr`, `20 Yr`, `30 Yr` (for example `yield_curve/10 Yr`, concept `gov_bond_10y`). One CSV per year from 1990 (`daily-treasury-rates.csv/<year>/all?type=daily_treasury_yield_curve`); without `start` every year since 1990 is read, so pass `start` for a quick call. Treasury states the par yields derive from quotes "obtained by the Federal Reserve Bank of New York at approximately 3:30 PM each business day" (https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics); the posting time is not stated, so points carry no `available_at` and the provider's `publication_lag` D (2 days) applies.
+
+### Keyless central banks and commodity prices (Canada, Germany, Norway, Sweden, World Bank Pink Sheet)
+
+| Provider | Source | Coverage | Key | Licence / terms |
+|---|---|---|---|---|
+| `boc` | Bank of Canada Valet API | policy rate, CORRA, Government of Canada yields, daily FX, BCPI, CPI measures | none | Bank of Canada terms: free use with attribution and a note of changes; do not evade request limits ([terms](https://www.bankofcanada.ca/terms/)) |
+| `bundesbank` | Deutsche Bundesbank SDMX web service | euro reference and other exchange rates, rates, money, banking, balance of payments | none | ESCB statistics reuse policy: free reuse, source quoted ([terms](https://www.bundesbank.de/en/homepage/user-information/terms-of-use-regarding-the-reuse-of-escb-statistics-621188)) |
+| `norges` | Norges Bank open data (SDMX) | NOK exchange rates, policy rate, Nowa, government securities, liquidity | none | NLOD 2.0 (listed on [data.norge.no](https://data.norge.no/nb/datasets/23076ce8-b442-407c-817f-0d4ec3cbe744/api-for-apne-data)); attribute Norges Bank |
+| `riksbank` | Sveriges Riksbank SWEA | policy rate, treasury bills, government bond yields, SEK exchange rates | none | free to use and adapt; "Source: Sveriges Riksbank" for unprocessed data; FX is indicative ([FAQ](https://www.riksbank.se/en-gb/statistics/interest-rates-and-exchange-rates/retrieving-interest-rates-and-exchange-rates-via-api/faq--the-api-for-interest-rates-and-exchange-rates)) |
+| `wb_commodities` | World Bank Pink Sheet, monthly | energy, metals, agriculture, fertilizers, gold prices since 1960 | none | CC BY 4.0 ([World Bank dataset terms](https://www.worldbank.org/en/about/legal/terms-of-use-for-datasets)) |
+
+Verified keyless on 2026-11-27 (search and fetch for each).
+
+#### Codes and usage
+
+```bash
+vietquant macro search boc "overnight rate"        # V39079 (target for the overnight rate)
+vietquant macro fetch boc:FXUSDCAD                 # USD in CAD, daily
+vietquant macro fetch boc:BD.CDN.10YR.DQ.YLD       # 10-year Government of Canada yield
+vietquant macro fetch bundesbank:BBEX3/D.USD.EUR.BB.AC.000
+vietquant macro fetch norges:EXR/B.USD.NOK.SP
+vietquant macro fetch norges:IR/B.KPRA.SD.R        # policy rate
+vietquant macro fetch riksbank:SEKUSDPMI
+vietquant macro fetch riksbank:SECBREPOEFF         # policy rate
+vietquant macro fetch wb_commodities:GOLD
+vietquant macro fetch wb_commodities:CRUDE_BRENT
+```
+
+- **`boc`**: the code is the Valet series name. `search` reads `/lists/series/json` (3.7 MB, once per instance) and guesses the frequency from the code prefix (`A.`, `M.`); `fetch` reads the real frequency and unit from the series detail. `BocProvider().group("FX_RATES_DAILY")` lists the series of a group.
+- **`bundesbank`**: the code is `<flow>/<key>`; the Bundesbank site's id `BBEX3.D.USD.EUR.BB.AC.000` becomes `BBEX3/D.USD.EUR.BB.AC.000`. The service wants the bare flow in the URL and a full key (no `*` outside one flow). The SDMX client reads its `;`-delimited SDMX-CSV; `.` values are missing.
+- **`norges`**: `<flow>/<key>`, agency `NB`. Currencies quoted per 100 units (`UNIT_MULT` 2) get a unit such as `NOK per 100 HUF` and scale 0.
+- **`riksbank`**: the code is the series id. Anonymous callers get 5 calls per minute and 1,000 per day per IP; the client waits 12.5 s between calls and the first fetch costs two calls (series list, then data). Units are inferred from the series group. Earlier values of some currencies were quoted per 100 units before 27 November 2023, so older FX values may not be comparable.
+- **`wb_commodities`**: the code is the commodity column (`GOLD`, `CRUDE_BRENT`, `COPPER`, `WHEAT_US_HRW`, `PALM_OIL`; `search` lists all 71). The workbook link carries a release hash, so it is read from the [Commodity Markets page](https://www.worldbank.org/en/research/commodity-markets); the old link in circulation serves stale data. Units come from the sheet's unit row, `…` is dropped, and values are rounded to 12 significant digits (Excel stores binary doubles). Nominal USD only; the sheet's "Updated on" date is in the series notes.
+
+None of these provide vintages: values are dated by the store from first capture or from the provider's `publication_lag`.
+
+#### Polling (`min_interval_s`)
+
+| Provider | `min_interval_s` | Basis |
+|---|---|---|
+| `boc` | 30 | `Cache-Control: max-age=30` on Valet replies |
+| `bundesbank` | 180 | `cache-control: max-age=180` |
+| `norges` | 60 | polite floor, no limit stated `[unverified]` |
+| `riksbank` | 120 | 1,000 calls/day anonymous limit (720/day at 120 s) |
+| `wb_commodities` | 21600 | file changes monthly `[unverified]` |
+
+#### Publication lags
+
+All are conservative; see each module for sources. Daily rates and FX: 1 day (BoC posts FX by 16:30 ET, Riksbank fixes at 16:15, ECB-based rates at 14:15 CET); Pink Sheet monthly: 7 days (the November 2026 file, dated 3 November, ends with October).
 
 ### National sources: Asia
 
@@ -596,6 +706,79 @@ vietquant filings to-fundamentals sec AAPL MSFT --field revenue net_income --out
 
 `vietquant macro import data.csv --series user-sbv:DEPOSIT --title "Deposit rate" --frequency M --unit percent` ingests a CSV for sources with no API (SBV history, customs releases, bank deposit rates, exports you are licensed to hold). Required columns are `period` (canonical; a day only for D/W series) and `value` (a plain decimal). Optional columns are `available_at` (ISO 8601 with a timezone; those rows are stored as `release`, dated by you, which VietQuant cannot verify) and `revision`. Rows without `available_at` are dated by the store (`estimated` or `captured`). `--calendar cpi|gdp|…` fills `available_at` from the sourced Vietnam statistics release calendar. The provider part of `--series` must not be a registered provider (use a `user-` prefix). Files are capped at 50 MB and 1,000,000 rows. The citation records only the file's base name and its SHA-256. In Python: `vietquant.macro.importer.read_csv(...)` returns a `FetchResult` for `MacroStore.ingest`.
 
+## Near-real-time polling: `macro watch` and Vietcombank quotes
+
+Latest-only sources keep no history: the SBV pages (`vn_sbv`) show today's central rate, reference rates and policy rates, and the Vietcombank feed (`vcb`) shows the current quote. Polling them into the point-in-time store builds the history yourself: every first-seen value is stored with its instant.
+
+### `vcb`: Vietcombank exchange rates
+
+Keyless XML feed `https://portal.vietcombank.com.vn/Usercontrols/TVPortal.TyGia/pXML.aspx`. Series `<CCY>/buy_cash`, `<CCY>/buy_transfer`, `<CCY>/sell` (VND per unit of currency), for example `vcb:USD/sell`, `vcb:EUR/buy_transfer`. Daily frequency, period is the quote's local (ICT) date.
+
+- **Commercial bank quotes, not the SBV central rate.** For the central rate use `vn_sbv:central_rate_usd`.
+- **Dating.** The feed's `<DateTime>` is the bank's own quote time (it stayed constant across fetches minutes apart), so each point is `pit="vintage"` with `available_at` = that instant (ICT converted to UTC) and `revision` = the instant as ISO text. A fetch of an unchanged quote is a no-op (same instant, same value). A newer quote instant adds a row even when the value is unchanged, so the store holds each re-publication.
+- **Rate limit.** The feed states "Only one request every 5 minutes". The provider sets `min_interval_s = 300`, and a process-wide throttle serves any call within 300 s from the previous response, so many currencies or several provider objects cost one request.
+- **Licence.** None stated; the body says "For reference only". Do not redistribute the data.
+- Verified against the live feed 2026-11-27 (20 currencies; `Buy="-"` means banknotes are not bought and the series has no point).
+
+### `macro watch`
+
+```
+vietquant macro watch SERIES_ID... | --basket FILE [--every 5m] [--iterations N] [--once] [--seed N] [--store DB]
+```
+
+- Each series is fetched no more often than `max(--every, provider.min_interval_s)`; with neither, every 5 minutes. `--every` takes `30s`, `5m`, `1h`.
+- After each fetch the next one is due one interval later plus seeded jitter (up to 10 % of the interval, never shortening it).
+- A provider error prints to stderr and backs off exponentially (interval × 2^failures, capped at 1 h), resetting on the next success.
+- One line per fetch (points, new periods, revisions, unchanged, rows inserted by kind), then a summary per series on exit. Ctrl-C stops gracefully and prints the summary.
+- `--iterations N` fetches each series N times, `--once` fetches each once with no sleep and no retry (for cron). Exit status 1 when a series never succeeded.
+- A basket is a JSON list of series ids (as for `sync`); `start`/`end` objects are refused because a watch takes the latest publication.
+- It writes nothing but the store (`--store`, `$VIETQUANT_MACRO`, or `~/.vietquant/macro.sqlite`).
+
+```
+vietquant macro watch vcb:USD/sell vn_sbv:central_rate_usd --once --store ~/.vietquant/macro.sqlite
+```
+
+Python: `vietquant.macro.watch.watch(store, ids, every=300, iterations=None, once=False, clock=..., sleep=..., now=..., on_event=..., stop=threading.Event(), seed=...)` is deterministic with a fake clock and sleep.
+
+### Running it on a schedule
+
+`--once` suits cron or launchd, which also survive reboots. Quote times are 24 h UTC in the log lines.
+
+crontab (every 5 minutes; use the absolute path of your `vietquant`):
+
+```
+*/5 * * * * /Users/you/.venv/bin/vietquant macro watch vcb:USD/sell vcb:USD/buy_cash vcb:USD/buy_transfer --once >> $HOME/.vietquant/watch.log 2>&1
+7 * * * * /Users/you/.venv/bin/vietquant macro watch vn_sbv:central_rate_usd vn_sbv:policy_refinancing_rate vn_sbv:interbank_rate_on --once >> $HOME/.vietquant/watch.log 2>&1
+```
+
+SBV rates change once a day, so hourly is plenty there; `vn_sbv` is polite-limited to 5 s between requests by the provider itself.
+
+launchd, `~/Library/LaunchAgents/com.vietquant.watch.plist` (`launchctl load ~/Library/LaunchAgents/com.vietquant.watch.plist`):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.vietquant.watch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/.venv/bin/vietquant</string>
+    <string>macro</string><string>watch</string>
+    <string>vcb:USD/sell</string><string>vn_sbv:central_rate_usd</string>
+    <string>--once</string>
+  </array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>StandardOutPath</key><string>/Users/you/.vietquant/watch.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/.vietquant/watch.log</string>
+</dict>
+</plist>
+```
+
+Or run it in the foreground (a terminal, tmux, or launchd with `KeepAlive`) without `--once`; the loop sleeps between fetches and keeps the throttles. Do not run two watchers against one store with the same series at once.
+
+The history is real only from the first run onward: rows are `captured` (SBV pages without a stated instant) or `vintage` (`vcb`, dated by the bank), so a backtest with `--strict` sees exactly what a watcher running then would have seen.
+
 ## Concepts, source chains, world panels and baskets
 
 A **concept** is a country-level quantity with one unit convention (`cpi_yoy` is percent, `fx_usd` is
@@ -604,7 +787,7 @@ maps each concept to an ordered **chain** of series per country, fetches the fir
 (`sync`) and reads one row per country back (`world_panel`).
 
 ```
-vietquant macro concepts                       # 30 concepts and the named baskets
+vietquant macro concepts                       # 34 concepts and the named baskets
 vietquant macro concepts --area VNM            # the candidate chain for one country
 vietquant macro sync-concepts --basket asean --concepts cpi_yoy,policy_rate,fx_usd,gdp_real_growth --store m.sqlite
 vietquant macro world cpi_yoy --areas ASEAN,G20 --as-of 2026-06-01 --strict --csv world.csv
@@ -682,6 +865,32 @@ exist). Provider errors are caught per pair; a series fetched earlier in the run
 `world_panel(store, concept, areas, *, as_of=None, strict=False, on=None)` returns a table with columns
 `area, name, series_id, period, period_end, value, unit, frequency, available_at, pit` and `table.missing`; keyword `prefer="fresh"|"chain"`; `areas`
 mixes ISO3 codes and group names resolved on `on`. `as_of=None` is the look-ahead latest view.
+
+### Keyless first (wave F)
+
+No chain needs a key before a keyless candidate: key-needing sources (FRED, BEA, Banxico, BOK) are
+always the **last** candidates and a test enforces it (first candidate keyless whenever any keyless one
+exists, every keyed candidate after every keyless one). Added keyless sources:
+
+| area | concept | source |
+|---|---|---|
+| USA | `policy_rate` | `nyfed:EFFR:target_high`: the **upper bound** of the FOMC target range (the target is a range; the BIS series is the next fallback) |
+| USA | `overnight_rate` | `nyfed:EFFR` |
+| USA | `gov_bond_10y` | `fed:H15/RIFLGFCY10_N.B`, then `treasury:yield_curve/10 Yr`, then Riksbank `USGVB10Y` |
+| USA | `vix` | `cboe:VIX` (Cboe content is for internal research only; do not republish) |
+| USA | `gdp_real_growth` | IMF `QNEA` level with `\|yoy`; BEA A191RL (annualised quarter on quarter) is **not** used |
+| CAN | policy, overnight, 10y, `fx_usd` | `boc` V39079, AVG.INTWO, BD.CDN.10YR.DQ.YLD, FXUSDCAD |
+| NOR | policy, 10y, `fx_usd` | `norges` |
+| SWE | policy, 10y, `fx_usd` | `riksbank` SECBREPOEFF, SEGVB10YC, SEKUSDPMI |
+| DEU | `gov_bond_10y` | `bundesbank` listed federal securities 10y, then Riksbank DEGVB10Y; FRA, NLD, FIN, DNK, GBR, JPN, NOR also fall back to Riksbank `<CC>GVB10Y` |
+| JPN | `cpi_index`, `cpi_yoy` | `dbnomics:STATJP/CPIm/001` (one month fresher than the IMF) |
+| JPN, CAN, KOR, CHN, IND, MEX, BRA, THA, SGP, TWN, CHE, MYS, ZAF | `fx_usd` | `fed:H10/RXI_N.B.<code>` daily noon rates (about a week behind) |
+| VNM | `fx_usd_market` | `vcb:USD/sell`, a commercial bank quote (the SBV central rate stays `fx_usd`) |
+| WLD | `gold_usd`, `brent_usd` | `wb_commodities` GOLD, CRUDE_BRENT (area `WLD`; basket `commodities`) |
+
+Mexico uses the BIS policy rate and IMF CPI; Korea uses BIS, OECD and IMF (the BOK key is optional).
+INEGI is not wired: the DBnomics provider raises on its series. With no keys in the environment the
+`world-core` sync gave `cpi_yoy` 29 of 29 areas, `policy_rate` 23 of 29 and `gov_bond_10y` 16 of 29.
 
 ## Regions
 
@@ -827,7 +1036,8 @@ Stored rows keep their citation (source, endpoint, parameters, fetch time and co
   - SBV shows only its latest publication, so its history builds up from repeated fetches.
 - **Blocked or keyed sources:**
   - BNM refused Python's TLS client behind Cloudflare on 2026-11-27.
-  - BEA, Banxico, FRED, e-Stat, EDINET and full-key ECOS were not verified live, because no key was available.
+  - BEA, Banxico, FRED, e-Stat, EDINET and full-key ECOS were not verified live, because no key was available. Keyless substitutes cover most of their concepts: BEA NIPA through DBnomics, ALFRED vintages through the Philadelphia Fed Real-Time Data Set, Fed rates through `fed` and `nyfed`, Japanese CPI through DBnomics STATJP, and Mexico and Korea through BIS, IMF and OECD. EDINET has none.
+  - The keyless FRED download page timed out from the development network on 2026-11-27, and Stooq, SJC gold, RBA and EIA refuse keyless automated clients.
 - **Not covered:**
   - MAS Singapore, Bank of Thailand, Bangko Sentral ng Pilipinas, Bank Indonesia's own API, ASEANstats, ADB, Vietnam Customs and VBMA (evidence in the provider sections). Use DBnomics, the IMF or World Bank, or the CSV import for these.
   - Licensed data such as PMIs, Bloomberg and CEIC.

@@ -1,0 +1,1 @@
+{ "refRates": [ { "effectiveDate": "2026-11-25", "type": "SOFRAI" ,"average30day": 3.92601 ,"average90day": 3.85639 ,"average180day": 3.76743 ,"index": 1.26853619 ,"revisionIndicator": "" }, { "effectiveDate": "2026-11-24", "type": "SOFRAI" ,"average30day": 3.92211 ,"average90day": 3.85301 ,"average180day": 3.76412 ,"index": 1.26839737 ,"revisionIndicator": "" } ] }

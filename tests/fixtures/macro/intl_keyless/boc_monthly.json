@@ -1,0 +1,1 @@
+{"terms": {"url": "https://www.bankofcanada.ca/terms/"}, "seriesDetail": {"M.BCPI": {"label": "Monthly BCPI Total", "description": "Monthly commodity price index", "dimension": {"key": "d", "name": "Date"}, "dateFormat": "monthly", "metadata": {}}}, "observations": [{"d": "2026-10-01", "M.BCPI": {"v": "730.98"}}, {"d": "2026-09-01", "M.BCPI": {"v": "746.57"}}]}

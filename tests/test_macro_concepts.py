@@ -29,6 +29,22 @@ daily quota); ``boe`` Bank rate, SONIA, 10y gilt; ``snb`` policy rate, SARON, 10
 (China: data stops in 2026-02 on DBnomics).  ``bnm:kl-usd-reference-rate`` was refused by
 Cloudflare (HTTP 403).  Key-only overrides (fred, bea, banxico, bok) were not run: no keys;
 the ECOS catalogue lists the three bok codes (sample key, search only).
+
+Wave F (keyless-first), 2026-11-27, fetched once each: ``boc`` V39079 (target overnight rate),
+AVG.INTWO (CORRA), BD.CDN.10YR.DQ.YLD, FXUSDCAD; ``norges`` IR/B.KPRA.SD.R, EXR/B.USD.NOK.SP,
+GOVT_GENERIC_RATES/B.10Y.GBON; ``riksbank`` SECBREPOEFF, SEKUSDPMI, SEGVB10YC, DEGVB10Y,
+GBGVB10Y, USGVB10Y (NOGVB10Y, JPGVB10Y, FRGVB10Y, NLGVB10Y, FIGVB10Y, DKGVB10Y are listed by
+``search`` but not fetched); ``bundesbank`` BBSIS 10y listed federal securities and BBEX3 USD;
+``dbnomics:STATJP/CPIm/001`` (fresh to 2026-10); ``vcb:USD/sell``; ``wb_commodities`` GOLD and
+CRUDE_BRENT.  ``dbnomics:INEGI/DF_STEI/...`` raised ``'list' object has no attribute 'get'`` in
+the DBnomics provider, so no INEGI series is in the chains.  US: ``nyfed:EFFR`` and
+``EFFR:target_high``, ``SOFR``; ``fed:H15/RIFLGFCY10_N.B``, ``fed:H15/RIFSPFF_N.D``;
+``treasury:yield_curve/10 Yr``; ``fed:H10/RXI_N.B.`` JA, CA, KO, CH, IN, MX, BZ, TH, SI, TA,
+SZ, MA, SF
+(MA and SF report unit "MYR"/"ZAR" with a name as title; values are per USD; the euro code
+RXI_US_N.B.EU errored, so it is not in the chains);
+``cboe:VIX``.  World-core sync without keys: cpi_yoy 29/29 areas, policy_rate 23/29,
+gov_bond_10y 16/29 (missing: ARG RUS SAU TUR and the ASEAN members without a source).
 """
 
 from __future__ import annotations
@@ -89,7 +105,7 @@ def store() -> MacroStore:
 def test_vocabulary_is_consistent() -> None:
     items = concepts.list_concepts()
     ids = [c.id for c in items]
-    assert 28 <= len(ids) <= 40 and len(set(ids)) == len(ids)
+    assert 28 <= len(ids) <= 45 and len(set(ids)) == len(ids)
     assert "pmi_manufacturing" not in ids  # S&P Global licensed; see the module docstring
     for c in items:
         assert c.unit and c.title and c.description and set(c.frequencies) <= set("DWMQSA")
@@ -102,6 +118,7 @@ def test_vocabulary_is_consistent() -> None:
             "external",
             "fiscal",
             "population",
+            "markets",
         }
     assert concepts.concept("cpi_yoy").unit == "percent"
     with pytest.raises(MacroError, match="unknown concept"):
@@ -185,9 +202,8 @@ def test_vietnamese_catalogues_use_canonical_concepts_and_chain() -> None:
 def test_chain_order_national_regional_global() -> None:
     usa = concepts.candidates("cpi_yoy", "USA")
     assert usa[0] == "bls:CUSR0000SA0|yoy"
-    assert usa.index("fred:CPIAUCSL|yoy") > 0  # key-needing national after the keyless one
-    assert usa.index("fred:CPIAUCSL|yoy") < usa.index("imf:CPI/USA.CPI._T.YOY_PCH_PA_PT.M")
-    assert usa[-1] == "worldbank:USA.FP.CPI.TOTL.ZG"
+    assert usa[-2:] == ("worldbank:USA.FP.CPI.TOTL.ZG", "fred:CPIAUCSL|yoy")  # keyed: last
+    assert usa.index("imf:CPI/USA.CPI._T.YOY_PCH_PA_PT.M") < usa.index("fred:CPIAUCSL|yoy")
 
     deu = concepts.candidates("cpi_yoy", "DEU")
     assert deu[0] == "eurostat:prc_hicp_minr/M.RCH_A.TOTAL.DE"
@@ -385,7 +401,7 @@ def test_sync_falls_back_skips_keys_and_stops_at_first_success(
     monkeypatch.delenv("FRED_API_KEY", raising=False)
     chain = concepts.candidates("cpi_yoy", "USA")
     ok_id = "imf:CPI/USA.CPI._T.YOY_PCH_PA_PT.M"
-    assert chain.index(ok_id) >= 2
+    assert chain.index(ok_id) == 1
     plan = {
         "bls:CUSR0000SA0": AdapterError("bls: daily threshold reached"),
         ok_id.replace("|yoy", ""): ("M", [pt("2026-09", "3.7")]),
@@ -401,7 +417,7 @@ def test_sync_falls_back_skips_keys_and_stops_at_first_success(
     (row,) = report.rows
     assert row[:4] == ("cpi_yoy", "USA", ok_id, "ok")
     assert "bls:CUSR0000SA0: bls: daily threshold reached" in row[4]
-    assert "FRED_API_KEY" in row[4]  # the keyed candidate was skipped, naming the variable
+    assert "fred" not in row[4]  # the keyed candidates come last and are never reached
     assert [c[0] for c in Fake.calls] == [
         "bls",
         "imf",
@@ -486,10 +502,11 @@ def test_baskets_reference_known_concepts_and_areas() -> None:
         "americas",
         "g20",
         "world-core",
+        "commodities",
     }
     for b in baskets.list_baskets():
         assert set(b.concepts) <= known and len(set(b.concepts)) == len(b.concepts)
-        assert regions.resolve(b.areas, date(2026, 11, 27))
+        assert b.areas == ("WLD",) or regions.resolve(b.areas, date(2026, 11, 27))
     assert baskets.basket("ASEAN").areas == ("ASEAN",)
     assert set(baskets.basket("world-core").areas) == {"G20", "ASEAN"}
     assert {"CHN", "JPN", "KOR", "HKG", "MNG"} <= set(baskets.basket("east-asia").areas)
@@ -582,3 +599,67 @@ def test_prefer_fresh_respects_as_of(store: MacroStore) -> None:
     assert list(before["series_id"]) == [first]  # the annual value is not yet known
     after = concepts.world_panel(store, "cpi_yoy", ["THA"], as_of=at("2026-04-01T00:00:00"))
     assert list(after["series_id"]) == [last]
+
+
+def test_no_chain_needs_a_key_before_a_keyless_candidate() -> None:
+    from vietquant.macro.provider import macro_provider_info
+
+    areas = {"WLD"}
+    for b in baskets.list_baskets():
+        areas.update(concepts._resolve(b.areas, date(2026, 11, 27)))
+    checked = 0
+    for cid in (c.id for c in concepts.list_concepts()):
+        for area in sorted(areas):
+            chain = concepts.candidates(cid, area)
+            keyed = [
+                macro_provider_info(concepts.parse_candidate(t)[0].split(":")[0]).requires_key
+                for t in chain
+            ]
+            if False not in keyed:
+                continue
+            assert keyed[0] is False, (cid, area, chain)
+            assert keyed == sorted(keyed), (cid, area, chain)  # every keyed candidate last
+            checked += 1
+    assert checked > 500
+
+
+def test_keyless_national_chains() -> None:
+    assert concepts.candidates("policy_rate", "CAN")[0] == "boc:V39079"
+    assert concepts.candidates("fx_usd", "CAN")[0] == "boc:FXUSDCAD"
+    assert concepts.candidates("policy_rate", "NOR")[0] == "norges:IR/B.KPRA.SD.R"
+    assert concepts.candidates("policy_rate", "SWE")[0] == "riksbank:SECBREPOEFF"
+    assert concepts.candidates("gov_bond_10y", "DEU")[0].startswith("bundesbank:BBSIS/")
+    assert concepts.candidates("cpi_yoy", "JPN")[0] == "dbnomics:STATJP/CPIm/001|yoy"
+    assert concepts.candidates("fx_usd_market", "VNM") == ("vcb:USD/sell",)
+    assert concepts.candidates("fx_usd_market", "THA") == ()
+    # keyed sources only as last fallbacks
+    assert concepts.candidates("policy_rate", "KOR")[-1] == "bok:722Y001/D/0101000"
+    assert concepts.candidates("policy_rate", "MEX")[0].startswith("bis:")
+    assert concepts.candidates("policy_rate", "USA")[0] == "nyfed:EFFR:target_high"
+    assert concepts.candidates("overnight_rate", "USA") == ("nyfed:EFFR",)
+    assert concepts.candidates("gov_bond_10y", "USA")[:2] == (
+        "fed:H15/RIFLGFCY10_N.B",
+        "treasury:yield_curve/10 Yr",
+    )
+    assert concepts.candidates("vix", "USA") == ("cboe:VIX",)
+    assert concepts.candidates("vix", "JPN") == ()
+    assert concepts.candidates("fx_usd", "CHN")[0] == "fed:H10/RXI_N.B.CH"
+    # no real-GDP growth from BEA A191RL (annualised quarter on quarter, not year on year)
+    assert not any("A191RL" in c for c in concepts.candidates("gdp_real_growth", "USA"))
+    assert concepts.candidates("gdp_real_growth", "USA")[0].startswith("imf:QNEA/USA")
+
+
+def test_world_commodity_concepts(store: MacroStore) -> None:
+    assert concepts.candidates("gold_usd", "WLD") == ("wb_commodities:GOLD",)
+    assert concepts.candidates("gold_usd", "VNM") == ()
+    store.ingest(result("wb_commodities:GOLD", "M", [pt("2026-10", "4105", "2026-11-07T00:00:00")]))
+    table = concepts.world_panel(store, "gold_usd", "WLD")
+    assert list(table["area"]) == ["WLD"] and list(table["name"]) == ["World"]
+    assert table["value"][0] == 4105 and table["unit"][0] == "USD per troy ounce"
+    rep = concepts.sync(
+        store,
+        ["gold_usd", "brent_usd"],
+        ["WLD"],
+        provider_factory=factory({"wb_commodities:GOLD": ("M", [pt("2026-10", "4105")])}),
+    )
+    assert [r[3] for r in rep.rows] == ["ok", "failed"]

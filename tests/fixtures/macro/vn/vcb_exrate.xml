@@ -1,0 +1,9 @@
+<!--For reference only. Only one request every 5 minutes!-->
+<ExrateList>
+  <DateTime>11/27/2026 4:10:39 PM</DateTime>
+  <Exrate CurrencyCode="EUR" CurrencyName="EURO                " Buy="27,000.10" Transfer="27,300.20" Sell="28,400.30" />
+  <Exrate CurrencyCode="JPY" CurrencyName="YEN                 " Buy="150.25" Transfer="152.50" Sell="160.75" />
+  <Exrate CurrencyCode="KWD" CurrencyName="KUWAITI DINAR       " Buy="-" Transfer="80,000.00" Sell="84,000.00" />
+  <Exrate CurrencyCode="USD" CurrencyName="US DOLLAR           " Buy="25,000.00" Transfer="25,030.00" Sell="25,400.00" />
+  <Source>Joint Stock Commercial Bank for Foreign Trade of Vietnam - Vietcombank</Source>
+</ExrateList>

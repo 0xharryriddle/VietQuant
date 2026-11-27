@@ -145,6 +145,23 @@ def add_macro_parser(commands: argparse._SubParsersAction) -> None:
     p.add_argument("--json", action="store_true")
     _store_option(p)
 
+    p = actions.add_parser(
+        "watch",
+        help="poll series on a schedule and ingest each fetch (history for latest-only sources)",
+    )
+    p.add_argument("series", nargs="*", metavar="SERIES_ID", help="provider:code")
+    p.add_argument("--basket", type=Path, help="JSON list of series ids (as for `sync`)")
+    p.add_argument(
+        "--every",
+        metavar="DURATION",
+        help="minimum time between fetches of a series: 30s, 5m, 1h (never below the "
+        "provider's own limit; default the provider's, else 5m)",
+    )
+    p.add_argument("--iterations", type=int, metavar="N", help="fetches per series, then stop")
+    p.add_argument("--once", action="store_true", help="fetch each series once and exit (cron)")
+    p.add_argument("--seed", type=int, help="seed for the polling jitter (default random)")
+    _store_option(p)
+
 
 def make_provider(name: str) -> Any:
     """The provider object for ``name``; keys are read from the environment on request."""
@@ -524,6 +541,58 @@ def _sync_concepts(args: argparse.Namespace) -> int:
     return 1 if report.failed and not report.ok else 0
 
 
+def _watch(args: argparse.Namespace) -> int:
+    from vietquant.macro.watch import WatchEvent, parse_duration, watch
+
+    series = list(args.series)
+    if args.basket is not None:
+        for entry, start, end in _basket(args.basket):
+            if start is not None or end is not None:
+                raise ValueError("watch takes the latest publication: no basket start/end")
+            series.append(entry)
+    if not series:
+        raise ValueError("watch needs SERIES_ID arguments or --basket")
+    every = parse_duration(args.every) if args.every else None
+
+    def show(event: WatchEvent) -> None:
+        stamp = event.at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        again = "" if event.next_in is None else f"; next in {event.next_in:.0f}s"
+        if event.report is not None:
+            r = event.report
+            kinds = ", ".join(f"{k} {v}" for k, v in r.by_pit.items() if v) or "nothing inserted"
+            print(
+                f"{stamp} {event.series_id}: {r.points} points, {r.new_periods} new periods, "
+                f"{r.revisions} revisions, {r.unchanged} unchanged ({kinds}){again}",
+                flush=True,
+            )
+        else:
+            print(
+                f"{stamp} {event.series_id}: ERROR {event.error} (failure {event.failures}{again})",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    with _store(args) as store:
+        summary = watch(
+            store,
+            series,
+            every=every,
+            iterations=args.iterations,
+            once=args.once,
+            on_event=show,
+            seed=args.seed,
+            make_provider=make_provider,
+        )
+    print(f"watch {summary.ended}: {summary.fetches} fetches, {summary.errors} errors")
+    for sid, s in summary.stats.items():
+        tail = f"; last error: {s.last_error}" if s.last_error else ""
+        print(
+            f"  {sid}: {s.fetches} fetches, {s.errors} errors, {s.new_periods} new periods, "
+            f"{s.revisions} revisions, {s.captured} captured{tail}"
+        )
+    return 1 if any(s.errors and not s.fetches for s in summary.stats.values()) else 0
+
+
 _HANDLERS = {
     "providers": _providers,
     "search": _search,
@@ -535,6 +604,7 @@ _HANDLERS = {
     "panel": _panel,
     "regions": _regions,
     "concepts": _concepts,
+    "watch": _watch,
     "world": _world,
     "sync-concepts": _sync_concepts,
 }

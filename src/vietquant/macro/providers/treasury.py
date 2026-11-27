@@ -24,6 +24,8 @@ Frequency follows the dates (month ends: monthly, quarter ends: quarterly, else 
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 from collections.abc import Mapping
 from datetime import date, datetime
@@ -36,6 +38,7 @@ from vietquant.macro.model import FetchResult, MacroPoint, SeriesMeta
 from vietquant.macro.provider import MacroProviderInfo
 from vietquant.macro.providers._common import (
     bounds,
+    check_size,
     check_vintage,
     citation,
     infer_frequency,
@@ -44,6 +47,7 @@ from vietquant.macro.providers._common import (
     parse_decimal,
     period_of,
     points_in_bounds,
+    utcnow,
 )
 
 __all__ = ["TreasuryProvider"]
@@ -62,6 +66,16 @@ _DEBT = "https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/debt-to-the-
 _RATES = "https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/average-interest-rates-on-u-s-treasury-securities"
 _FX = "https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/treasury-reporting-rates-of-exchange"
 _DTS = "https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/operating-cash-balance"
+_YC_PREFIX = "yield_curve/"
+_YC_ENDPOINT = "/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv"
+_YC_URL = f"https://home.treasury.gov{_YC_ENDPOINT}/{{year}}/all"
+_YC_PAGE = (
+    "https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics"
+)
+_YC_FIRST_YEAR = 1990
+_YC_MAX_YEARS = 60
+_YC_MAX_BYTES = 5_000_000
+_TENOR = re.compile(r"^\d+(?:\.\d+)? (?:Mo|Month|Yr)$")
 
 
 def _meta(
@@ -100,6 +114,44 @@ def _fx(desc: str, area: str, name: str) -> SeriesMeta:
         "fx_usd",
         _FX,
     )
+
+
+def _yield_curve_meta(tenor: str) -> SeriesMeta:
+    return _meta(
+        f"{_YC_PREFIX}{tenor}",
+        f"Daily Treasury par yield curve rate, {tenor} (constant maturity)",
+        "D",
+        "percent",
+        "USA",
+        "gov_bond_10y" if tenor == "10 Yr" else "",
+        _YC_PAGE,
+        notes=(
+            "Par yields from indicative bid-side quotes obtained by the New York Fed at "
+            "approximately 3:30 PM ET each business day.",
+            f"Source: {_YC_PAGE}",
+        ),
+    )
+
+
+_YIELD_CURVE = tuple(
+    _yield_curve_meta(t)
+    for t in (
+        "1 Mo",
+        "1.5 Month",
+        "2 Mo",
+        "3 Mo",
+        "4 Mo",
+        "6 Mo",
+        "1 Yr",
+        "2 Yr",
+        "3 Yr",
+        "5 Yr",
+        "7 Yr",
+        "10 Yr",
+        "20 Yr",
+        "30 Yr",
+    )
+)
 
 
 #: Curated; every endpoint and field is documented on the FiscalData dataset page in ``source_url``.
@@ -165,6 +217,7 @@ _CURATED: tuple[SeriesMeta, ...] = (
         scale=6,
         notes=("The DTS reports millions of dollars; the closing balance sits in open_today_bal.",),
     ),
+    *_YIELD_CURVE,
 )
 
 
@@ -207,19 +260,30 @@ class TreasuryProvider:
         license=_LICENSE,
         env=(),
         vintages=False,
-        verified="keyless search and fetch, 2026-11-27",
+        verified=(
+            "keyless search and fetch, 2026-11-27; daily par yield curve (10 Yr Nov 2026, "
+            "1.5 Month Feb-Mar 2025) fetched live"
+        ),
         notes=(
             "Code: '<endpoint>[?field=value&...]#<value field>[@<date field>]'.",
             "The filters must leave one row per date; duplicate dates raise an error.",
             "The reporting rates of exchange are quarterly (record_date = effective_date).",
+            "Daily par yield curve: code 'yield_curve/<tenor>' ('1 Mo' ... '30 Yr'), one CSV per "
+            "year from 1990, percent; no start reads every year since 1990.",
         ),
     )
 
     #: Days after period end; [unverified] conservative: debt to the penny and the DTS appear
     #: on the next business day, monthly average rates in the first weeks of the next month
     #: (Monthly Statement of Public Debt), reporting rates within a month of quarter end
-    #: (https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/).
+    #: (https://fiscaldata.treasury.gov/datasets/treasury-reporting-rates-exchange/).  The daily
+    #: par yield curve is derived from quotes "obtained by the Federal Reserve Bank of New York at
+    #: approximately 3:30 PM each business day" and posted that evening
+    #: (https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics,
+    #: read 2026-11-27; the posting time itself is not stated, [unverified]), so D = 2 covers it.
     publication_lag: ClassVar[Mapping[str, int]] = {"D": 2, "M": 20, "Q": 45}
+    #: [unverified] polite: every series is updated at most daily, Treasury states no limit.
+    min_interval_s: ClassVar[float] = 300.0
 
     def search(self, query: str, *, limit: int = 50) -> list[SeriesMeta]:
         return match_curated(query, _CURATED, limit)
@@ -233,6 +297,8 @@ class TreasuryProvider:
         vintage: datetime | None = None,
     ) -> FetchResult:
         check_vintage("treasury", vintage)
+        if code.startswith(_YC_PREFIX):
+            return self._fetch_yield_curve(code, start, end)
         path, filters, value_field, date_field = _parse_code(code)
         lo, hi = bounds(start, end)
         clauses = [f"{k}:eq:{v}" for k, v in filters]
@@ -314,3 +380,76 @@ class TreasuryProvider:
             bodies,
         )
         return FetchResult(meta_out, points, series_citation, tuple(warnings))
+
+    def _fetch_yield_curve(self, code: str, start: str | None, end: str | None) -> FetchResult:
+        tenor = code[len(_YC_PREFIX) :].strip()
+        if not _TENOR.match(tenor):
+            raise AdapterError(
+                f"treasury: bad yield curve tenor {tenor!r}; code is 'yield_curve/<tenor>' "
+                "such as 'yield_curve/10 Yr' or 'yield_curve/3 Mo'"
+            )
+        lo, hi = bounds(start, end)
+        first = lo.year if lo else _YC_FIRST_YEAR
+        last = hi.year if hi else utcnow().year
+        first = max(first, _YC_FIRST_YEAR)
+        if last - first + 1 > _YC_MAX_YEARS:
+            raise AdapterError(f"treasury: yield curve window over {_YC_MAX_YEARS} years")
+        bodies: list[bytes] = []
+        days: dict[date, Decimal] = {}
+        found = False
+        for year in range(first, last + 1):
+            raw = request(
+                "GET",
+                _YC_URL.format(year=year),
+                params={"type": "daily_treasury_yield_curve", "field_tdr_date_value": year},
+                headers={"Accept": "text/csv"},
+                timeout=60.0,
+                limiter=_LIMITER,
+            )
+            bodies.append(raw)
+            found |= _read_yield_curve(raw, tenor, year, days)
+        if not found:
+            raise AdapterError(f"treasury: tenor {tenor!r} is not a column of the yield curve file")
+        points = points_in_bounds((MacroPoint(d.isoformat(), v) for d, v in days.items()), lo, hi)
+        curated = next((m for m in _CURATED if m.code == code), None)
+        meta_out = curated or _yield_curve_meta(tenor)
+        warnings = () if points else ("no observations in the requested window",)
+        return FetchResult(
+            meta_out,
+            points,
+            citation(
+                "treasury",
+                _YC_ENDPOINT,
+                {"type": "daily_treasury_yield_curve", "years": f"{first}-{last}"},
+                bodies,
+            ),
+            warnings,
+        )
+
+
+def _read_yield_curve(raw: bytes, tenor: str, year: int, days: dict[date, Decimal]) -> bool:
+    """Add the ``tenor`` column of one year's CSV to ``days``; True when the column exists."""
+    check_size(raw, f"treasury yield curve {year}", _YC_MAX_BYTES)
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise AdapterError(f"treasury yield curve {year}: response is not UTF-8 text") from None
+    reader = csv.reader(io.StringIO(text))
+    header = [h.strip() for h in next(reader, [])]
+    if not header or header[0] != "Date":
+        raise AdapterError(f"treasury yield curve {year}: unexpected CSV header {header[:3]!r}")
+    if tenor not in header:
+        return False
+    at = header.index(tenor)
+    for row in reader:
+        if len(row) <= at:
+            continue
+        try:
+            month, day, yr = row[0].strip().split("/")
+            when = date(int(yr), int(month), int(day))
+        except ValueError:
+            continue
+        value = parse_decimal(row[at].strip())
+        if value is not None:
+            days[when] = value
+    return True

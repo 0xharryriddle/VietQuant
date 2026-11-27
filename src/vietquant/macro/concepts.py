@@ -334,6 +334,40 @@ _CONCEPTS: tuple[Concept, ...] = (
         "A",
         "Annual population growth.",
     ),
+    _c(
+        "vix",
+        "CBOE volatility index",
+        "index points",
+        "markets",
+        "D",
+        "CBOE Volatility Index (VIX) close, USA.  Cboe content is for internal research only.",
+    ),
+    # markets (commodities use the area ``WLD``)
+    _c(
+        "gold_usd",
+        "Gold price",
+        "USD per troy ounce",
+        "markets",
+        "M",
+        "World Bank Pink Sheet monthly average, nominal US dollars; area WLD.",
+    ),
+    _c(
+        "brent_usd",
+        "Brent crude oil price",
+        "USD per barrel",
+        "markets",
+        "M",
+        "World Bank Pink Sheet monthly average, nominal US dollars; area WLD.",
+    ),
+    _c(
+        "fx_usd_market",
+        "Exchange rate, commercial bank quote",
+        "local currency per USD",
+        "external",
+        "D",
+        "Retail or interbank commercial bank sell quote of local currency per US dollar (for "
+        "Vietnam: Vietcombank), unlike the central bank rate of fx_usd.",
+    ),
 )
 _BY_ID = {c.id: c for c in _CONCEPTS}
 
@@ -377,6 +411,9 @@ VGB=VG VIR=VI VNM=VN VUT=VU WSM=WS YEM=YE ZAF=ZA ZMB=ZM ZWE=ZW
 #: Eurostat geo codes differ from ISO 3166 for Greece.
 _EUROSTAT_GEO = {"GRC": "EL"}
 _EUROSTAT_EXTRA = ("ISL", "NOR", "CHE")  # EFTA members that report to Eurostat
+
+#: Area code of the world as a whole, used by commodity concepts.
+WORLD = "WLD"
 
 _KEI = "oecd:OECD.SDD.STES,DSD_KEI@DF_KEI,4.0/"
 _PRICES = "oecd:OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/"
@@ -499,17 +536,56 @@ _NATIONAL: dict[str, dict[str, tuple[str, ...]]] = {
         "ppi_index": ("bls:WPSFD4", "fred:PPIFIS"),
         "unemployment_rate": ("bls:LNS14000000", "fred:UNRATE"),
         "gdp_real_growth": ("bea:T10106/A191RX/Q|yoy", "fred:GDPC1|yoy"),
-        "policy_rate": ("fred:DFEDTARU",),
-        "gov_bond_10y": ("fred:DGS10",),
+        # upper bound of the FOMC target range (the Fed funds target is a range, not a number);
+        # BIS reports the midpoint, FRED the upper bound (key)
+        "policy_rate": ("nyfed:EFFR:target_high", "fred:DFEDTARU"),
+        "overnight_rate": ("nyfed:EFFR",),
+        "gov_bond_10y": (
+            "fed:H15/RIFLGFCY10_N.B",
+            "treasury:yield_curve/10 Yr",
+            "riksbank:USGVB10Y",
+            "fred:DGS10",
+        ),
+        "vix": ("cboe:VIX",),
         "industrial_production_yoy": ("fred:INDPRO|yoy",),
         "retail_sales_yoy": ("fred:RSAFS|yoy",),
         "m2_growth": ("fred:M2SL|yoy",),
     },
     "JPN": {
+        # DBnomics' STATJP mirror was fresher than the IMF CPI (2026-10 against 2026-09)
+        "cpi_index": ("dbnomics:STATJP/CPIm/001",),
+        "cpi_yoy": ("dbnomics:STATJP/CPIm/001|yoy",),
         "overnight_rate": ("boj:FM01/STRDCLUCON",),
         "fx_usd": ("boj:FM08/FXERD04",),
         "m2_growth": ("boj:MD02/MAM1YAM2M2MO",),
+        "gov_bond_10y": ("riksbank:JPGVB10Y",),
     },
+    "CAN": {
+        "policy_rate": ("boc:V39079",),
+        "overnight_rate": ("boc:AVG.INTWO",),
+        "gov_bond_10y": ("boc:BD.CDN.10YR.DQ.YLD",),
+        "fx_usd": ("boc:FXUSDCAD",),
+    },
+    "NOR": {
+        "policy_rate": ("norges:IR/B.KPRA.SD.R",),
+        "gov_bond_10y": ("norges:GOVT_GENERIC_RATES/B.10Y.GBON", "riksbank:NOGVB10Y"),
+        "fx_usd": ("norges:EXR/B.USD.NOK.SP",),
+    },
+    "SWE": {
+        "policy_rate": ("riksbank:SECBREPOEFF",),
+        "gov_bond_10y": ("riksbank:SEGVB10YC",),
+        "fx_usd": ("riksbank:SEKUSDPMI",),
+    },
+    "DEU": {
+        "gov_bond_10y": (
+            "bundesbank:BBSIS/D.I.ZST.ZI.EUR.S1311.B.A604.R10XX.R.A.A._Z._Z.A",
+            "riksbank:DEGVB10Y",
+        ),
+    },
+    "FRA": {"gov_bond_10y": ("riksbank:FRGVB10Y",)},
+    "NLD": {"gov_bond_10y": ("riksbank:NLGVB10Y",)},
+    "FIN": {"gov_bond_10y": ("riksbank:FIGVB10Y",)},
+    "DNK": {"gov_bond_10y": ("riksbank:DKGVB10Y",)},
     "KOR": {
         "policy_rate": ("bok:722Y001/D/0101000",),
         "cpi_index": ("bok:901Y009/M/0",),
@@ -519,7 +595,7 @@ _NATIONAL: dict[str, dict[str, tuple[str, ...]]] = {
     "GBR": {
         "policy_rate": ("boe:IUDBEDR",),
         "overnight_rate": ("boe:IUDSOIA",),
-        "gov_bond_10y": ("boe:IUDMNPY",),
+        "gov_bond_10y": ("boe:IUDMNPY", "riksbank:GBGVB10Y"),
         "fx_usd": ("boe:XUDLUSS|inv",),
     },
     "CHE": {
@@ -564,9 +640,36 @@ _NATIONAL: dict[str, dict[str, tuple[str, ...]]] = {
         "overnight_rate": ("vn_sbv:interbank_rate_on",),
         "interbank_3m": ("vn_sbv:interbank_rate_3m",),
         "fx_usd": ("vn_sbv:central_rate_usd",),
+        "fx_usd_market": ("vcb:USD/sell",),
         "gov_bond_10y": ("vn_hnx:yield_par_10y",),
     },
+    # World aggregates: World Bank Pink Sheet commodity prices (monthly, nominal USD).
+    WORLD: {
+        "gold_usd": ("wb_commodities:GOLD",),
+        "brent_usd": ("wb_commodities:CRUDE_BRENT",),
+    },
 }
+
+#: Federal Reserve H.10 daily noon buying rates (local currency per USD) by Fed country code,
+#: a fresher fx_usd source than the IMF monthly average (H.10 trails by about a week).
+_H10 = {
+    "JPN": "JA",
+    "CAN": "CA",
+    "KOR": "KO",
+    "CHN": "CH",
+    "IND": "IN",
+    "MEX": "MX",
+    "BRA": "BZ",
+    "THA": "TH",
+    "SGP": "SI",
+    "TWN": "TA",
+    "CHE": "SZ",
+    "MYS": "MA",
+    "ZAF": "SF",
+}
+for _iso3, _fed in _H10.items():
+    _entry = _NATIONAL.setdefault(_iso3, {})
+    _entry["fx_usd"] = (*_entry.get("fx_usd", ()), f"fed:H10/RXI_N.B.{_fed}")
 
 
 def parse_candidate(text: str) -> tuple[str, str]:
@@ -602,6 +705,8 @@ def candidates(concept_id: str, area: str) -> tuple[str, ...]:
     then the global templates.  Areas without a country record raise ``MacroError``.
     """
     concept(concept_id)
+    if area == WORLD:
+        return tuple(dict.fromkeys(_NATIONAL[WORLD].get(concept_id, ())))
     code = regions.country(area).code if area not in _ISO2 else area
     national = list(_NATIONAL.get(code, {}).get(concept_id, ()))
     keyed = [n for n in national if _needs_key(n)]
@@ -609,9 +714,22 @@ def candidates(concept_id: str, area: str) -> tuple[str, ...]:
     if code in regions.members("EA"):
         chain += _EURO_AREA.get(concept_id, ())
     chain += _expand(_EUROSTAT.get(concept_id, ()), code)
-    chain += keyed
     chain += _expand(_GLOBAL.get(concept_id, ()), code)
+    chain += keyed  # keys cannot be assumed: keyed sources only after every keyless one
     return tuple(dict.fromkeys(chain))
+
+
+def _resolve(areas: str | Iterable[str], on: date | None) -> tuple[str, ...]:
+    """:func:`regions.resolve`, keeping the literal ``WLD`` (the world, for commodities)."""
+    items = [areas] if isinstance(areas, str) else list(areas)
+    out: dict[str, None] = {}
+    for item in items:
+        if isinstance(item, str) and item.strip().upper() == WORLD:
+            out[WORLD] = None
+        else:
+            for code in regions.resolve(item, on):
+                out[code] = None
+    return tuple(out)
 
 
 def _needs_key(candidate: str) -> bool:
@@ -707,7 +825,7 @@ def world_panel(
     if prefer not in ("fresh", "chain"):
         raise MacroError(f"prefer must be 'fresh' or 'chain', not {prefer!r}")
     spec = concept(concept_id)
-    codes = regions.resolve(areas, on)
+    codes = _resolve(areas, on)
     cols: dict[str, list[object]] = {name: [] for name in _COLUMNS}
     missing: list[str] = []
     for code in codes:
@@ -720,7 +838,7 @@ def world_panel(
             _COLUMNS,
             (
                 code,
-                regions.country(code).name,
+                "World" if code == WORLD else regions.country(code).name,
                 text,
                 row.period,
                 row.period_end,
@@ -845,7 +963,7 @@ def sync(
     is called after each pair.  ``provider_factory(name)`` replaces ``get_macro_provider``.
     """
     ids = [concept(c).id for c in ([concept_ids] if isinstance(concept_ids, str) else concept_ids)]
-    codes = regions.resolve(areas, on)
+    codes = _resolve(areas, on)
     make = provider_factory or get_macro_provider
     total = len(ids) * len(codes)
     done = 0

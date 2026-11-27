@@ -19,11 +19,15 @@ functions exist side by side.  The reason is stated on each one:
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import re
+import unicodedata
+import xml.etree.ElementTree as ET
+import zipfile
 import zlib
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, date, datetime, time, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -329,3 +333,157 @@ def citation(
         content_hash=digest.hexdigest(),
         notes=tuple(notes),
     )
+
+
+# -- xlsx reading -------------------------------------------------------------------------
+
+#: Cap (bytes) of an xlsx workbook and of one decompressed part of it.
+MAX_XLSX = 20 * 1024 * 1024
+MAX_XLSX_PART = 32 * 1024 * 1024
+_SS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+_PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
+
+
+def col_letters(ref: str) -> str:
+    """``"B"`` for the cell reference ``"B7"``."""
+    match = re.match(r"[A-Z]+", ref)
+    if match is None:
+        raise AdapterError(f"bad cell reference {ref!r}")
+    return match.group(0)
+
+
+def row_number(ref: str) -> int:
+    """``7`` for the cell reference ``"B7"``."""
+    match = re.search(r"\d+", ref)
+    if match is None:
+        raise AdapterError(f"bad cell reference {ref!r}")
+    return int(match.group(0))
+
+
+def col_index(letters: str) -> int:
+    """1-based column number of ``"A"``, ``"AB"``..."""
+    n = 0
+    for ch in letters:
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def excel_date(serial: str) -> date | None:
+    """The date of an Excel serial-number cell text (1900 date system), else ``None``."""
+    number = finite_decimal(serial)
+    if number is None or not 1 <= number < 3_000_000:
+        return None
+    return date(1899, 12, 30) + timedelta(days=int(number))
+
+
+class Workbook:
+    """Sheets of an xlsx as ``{cell reference: text}`` (stdlib ``zipfile`` + ``xml.etree``).
+
+    Numeric cells keep their raw ``<v>`` text (exact; parse with ``finite_decimal``), shared and
+    inline strings are resolved, boolean/error cells are skipped.  Parts holding a DOCTYPE or
+    an entity declaration are refused; the workbook and every decompressed part are size capped.
+    ``what`` prefixes every error.
+    """
+
+    def __init__(
+        self,
+        body: bytes,
+        what: str,
+        *,
+        max_bytes: int = MAX_XLSX,
+        max_part: int = MAX_XLSX_PART,
+    ) -> None:
+        self.what = what
+        self._max_part = max_part
+        if len(body) > max_bytes:
+            raise AdapterError(f"{what}: workbook larger than {max_bytes} bytes")
+        try:
+            self._zip = zipfile.ZipFile(io.BytesIO(body))
+        except zipfile.BadZipFile:
+            raise AdapterError(f"{what}: not an xlsx workbook") from None
+        self._strings: list[str] | None = None
+        self.sheets: list[tuple[str, str, str]] = []  # (name, state, part path)
+        self._index_sheets()
+
+    def _part(self, name: str) -> ET.Element:
+        try:
+            info = self._zip.getinfo(name)
+        except KeyError:
+            raise AdapterError(f"{self.what}: workbook part {name} missing") from None
+        if info.file_size > self._max_part:
+            raise AdapterError(f"{self.what}: workbook part {name} too large")
+        try:
+            with self._zip.open(info) as handle:
+                data = handle.read(self._max_part + 1)
+        except (zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError) as exc:
+            raise AdapterError(f"{self.what}: cannot read {name}: {exc}") from None
+        if len(data) > self._max_part:
+            raise AdapterError(f"{self.what}: workbook part {name} too large")
+        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+            raise AdapterError(f"{self.what}: {name} holds a DOCTYPE or entity; refused")
+        try:
+            return ET.fromstring(data)
+        except ET.ParseError as exc:
+            raise AdapterError(f"{self.what}: {name} is not valid XML: {exc}") from None
+
+    def _index_sheets(self) -> None:
+        book = self._part("xl/workbook.xml")
+        rels = {
+            rel.get("Id"): rel.get("Target", "")
+            for rel in self._part("xl/_rels/workbook.xml.rels").iter(_PKG_REL)
+        }
+        for sheet in book.iter(f"{_SS}sheet"):
+            target = rels.get(sheet.get(_REL_ID), "")
+            path = target.lstrip("/") if target.startswith("/") else f"xl/{target}"
+            name = unicodedata.normalize("NFC", " ".join(sheet.get("name", "").split()))
+            self.sheets.append((name, sheet.get("state", "visible"), path))
+
+    def _shared(self) -> list[str]:
+        if self._strings is None:
+            if "xl/sharedStrings.xml" not in self._zip.namelist():
+                self._strings = []  # a workbook with inline strings only
+            else:
+                root = self._part("xl/sharedStrings.xml")
+                self._strings = [
+                    "".join(t.text or "" for t in si.iter(f"{_SS}t"))
+                    for si in root.findall(f"{_SS}si")
+                ]
+        return self._strings
+
+    def cells(self, path: str) -> dict[str, str]:
+        """Cells of the worksheet part ``path`` as ``{reference: text}``."""
+        out: dict[str, str] = {}
+        strings = self._shared()
+        data = self._part(path).find(f"{_SS}sheetData")
+        if data is None:
+            raise AdapterError(f"{self.what}: sheet {path} has no data")
+        for cell in data.iter(f"{_SS}c"):
+            ref = cell.get("r")
+            kind = cell.get("t", "n")
+            if ref is None:
+                continue
+            if kind == "inlineStr":
+                text = "".join(t.text or "" for t in cell.iter(f"{_SS}t"))
+            else:
+                value = cell.find(f"{_SS}v")
+                if value is None or value.text is None:
+                    continue
+                if kind == "s":
+                    index = int(value.text)
+                    if index >= len(strings):
+                        raise AdapterError(f"{self.what}: bad shared string index")
+                    text = strings[index]
+                elif kind in ("n", "str"):
+                    text = value.text
+                else:
+                    continue
+            out[ref] = text
+        return out
+
+    def sheet(self, name: str | None = None) -> dict[str, str]:
+        """Cells of the sheet called ``name`` or, without a name, of the first visible one."""
+        for sheet_name, state, path in self.sheets:
+            if (name is None and state == "visible") or sheet_name == name:
+                return self.cells(path)
+        raise AdapterError(f"{self.what}: sheet {name or '(first visible)'} not found")

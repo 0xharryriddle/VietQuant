@@ -581,6 +581,9 @@ class VnSbv:
             "robots.txt allows all agents; the site's firewall refuses some clients and bursts",
         ),
     )
+    #: The pages change at most a few times per business day (the central rate once each
+    #: morning), so the watch loop polls a series at most hourly.
+    min_interval_s = 3600.0
 
     def __init__(self) -> None:
         self._limiter = RateLimiter(0.2)
