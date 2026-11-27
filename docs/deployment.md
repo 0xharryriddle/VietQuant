@@ -22,7 +22,7 @@ $ VIETQUANT_SERVER_TOKENS="alice:trader:85d35da9…" vietquant serve &
 $ curl -s -o /dev/null -w "%{http_code}\n" localhost:8800/version
 401
 $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
-{"version":"0.1.0","python":"3.11.15","api":1}
+{"version":"0.2.0","python":"3.11.15","api":1}
 ```
 
 - `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
@@ -204,4 +204,4 @@ Releases are cut locally until then. For version `X.Y.Z`:
 4. **Build and check the artifacts.** `uv build --out-dir dist` and `uv run --locked --no-sync python tools/check_artifacts.py dist`.
 5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach the wheel and sdist to a GitHub release (`gh release create vX.Y.Z dist/*`).
 
-0.1.0 was released this way, on GitHub only, not on PyPI.
+0.1.0 and 0.2.0 were released this way, on GitHub only, not on PyPI.

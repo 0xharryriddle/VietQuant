@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-VietQuant is pre-1.0. Fixes land on `main` and ship in the next release; only the latest release (currently 0.1.0) and the latest commit on `main` are supported.
+VietQuant is pre-1.0. Fixes land on `main` and ship in the next release; only the latest release (currently 0.2.0) and the latest commit on `main` are supported.
 
 ## Reporting a vulnerability
 

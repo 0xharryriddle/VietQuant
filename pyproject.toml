@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vietquant"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local research kit: multi-asset backtesting, order-book simulation, analytics and dashboards"
 readme = "README.md"
 requires-python = ">=3.11"

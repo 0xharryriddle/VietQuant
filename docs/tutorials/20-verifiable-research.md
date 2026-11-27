@@ -17,7 +17,7 @@ vietquant trapbench run
 ```
 
 ```text
-Trap Bench: vietquant 0.1.0 (2026-11-26)
+Trap Bench: vietquant 0.2.0 (2026-11-27)
 
 | trap | verdict | graded metric | VietQuant | oracle truth | naive (inflated) | naive verdict |
 |---|---|---|---:|---:|---:|---|
@@ -31,15 +31,20 @@ Trap Bench: vietquant 0.1.0 (2026-11-26)
 | `parity` | **caught** | mismatched_fills | 0 | 0 | 130 | missed |
 | `lockbox` | **caught** | second_open_blocked | yes | yes | no | missed |
 | `agent_search` | **caught** | verdict | not_significant | not_significant | unreported | missed |
+| `stop_gap` | **caught** | final_multiple | 0.625 | 0.625 | 0.755 | missed |
+| `intrabar_conflict` | **caught** | final_multiple | 0.879 | 0.879 | 1.338 | missed |
+| `t2_stop` | **caught** | final_multiple | 0.712 | 0.712 | 0.831 | missed |
+| `lookahead_indicator` | **caught** | lookahead_flagged | yes | yes | no | missed |
+| `margin_call` | **caught** | final_multiple | 1.004 | 1.004 | 1.292 | missed |
 
-VietQuant caught 10/10; the naive path missed 10/10.
+VietQuant caught 15/15; the naive path missed 15/15.
 ```
 
 Each row is a synthetic world with a known answer:
 - **Oracle truth** is the realistic result. A small independent simulator computes it, and that simulator shares no code with the engine.
 - **Naive** is what a backtest reports when it walks into the trap. For example, `same_bar` fills at the close that produced the signal, which turns a strategy with no edge into a Sharpe of 7.6.
 
-`vietquant trapbench robustness --seeds 1-20` repeats all ten traps over 20 seeds. The [Trap Bench guide](../trapbench.md) has that table and grades the same traps against vectorbt, backtrader, backtesting.py, bt, NautilusTrader, zipline and Qlib (measured where the framework could run the trap, from its documentation otherwise).
+`vietquant trapbench robustness --seeds 1-20` repeats all fifteen traps over 20 seeds. The [Trap Bench guide](../trapbench.md) has that table and grades the same traps against vectorbt, backtrader, backtesting.py, bt, NautilusTrader, zipline and Qlib (measured where the framework could run the trap, from its documentation otherwise).
 
 ## 2. Trade under the rules of the date
 

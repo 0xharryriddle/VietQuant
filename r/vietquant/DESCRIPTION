@@ -1,7 +1,7 @@
 Package: vietquant
 Type: Package
 Title: Local Quant Research Kit for R via 'reticulate'
-Version: 0.1.0
+Version: 0.2.0
 Authors@R: person("Nguyen Thai Cong", role = c("aut", "cre"),
     email = "ntconguit@gmail.com", comment = "Harry Riddle")
 Description: Native R bindings to 'VietQuant', an open-source local research kit

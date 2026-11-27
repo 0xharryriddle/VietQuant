@@ -2,7 +2,7 @@
 
 You produce a bar file, audit it for quality problems, convert it to Parquet, resample it, backtest it with realistic instrument settings, export the result tables and read the same bars through DuckDB SQL.
 
-**Prerequisites:** `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.1.0"` (the `data` extra adds pandas, polars, pyarrow and duckdb; CSV-only work needs none of them). You should have finished [Tutorial 1](01-first-backtest.md). About 20 minutes. The "your own" file is generated synthetic data, so you can follow along without a data vendor; the repository's `examples/data/` folder supplies a deliberately broken file.
+**Prerequisites:** `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.2.0"` (the `data` extra adds pandas, polars, pyarrow and duckdb; CSV-only work needs none of them). You should have finished [Tutorial 1](01-first-backtest.md). About 20 minutes. The "your own" file is generated synthetic data, so you can follow along without a data vendor; the repository's `examples/data/` folder supplies a deliberately broken file.
 
 ```bash
 mkdir vq-data && cd vq-data

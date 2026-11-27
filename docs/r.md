@@ -5,9 +5,9 @@ The R package in [`r/vietquant`](../r/vietquant) wraps the Python kit through [r
 ## Install
 
 ```r
-remotes::install_github("0xharryriddle/VietQuant@v0.1.0", subdir = "r/vietquant")
+remotes::install_github("0xharryriddle/VietQuant@v0.2.0", subdir = "r/vietquant")
 library(vietquant)
-vq_install("r-vietquant", extras = "data")   # one-time: virtualenv with vietquant[data] 0.1.0
+vq_install("r-vietquant", extras = "data")   # one-time: virtualenv with vietquant[data] 0.2.0
 vq_available()                               # TRUE
 ```
 

@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-27
+
+Published on [GitHub](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.2.0) (wheel and sdist attached; not on PyPI).
+
 ### Added
 
 - **AI agents read data and see charts** ([guide](docs/mcp.md)).
@@ -222,5 +226,6 @@ First public release, published on [GitHub](https://github.com/0xharryriddle/Vie
 - `cscv` and `CSCVResult` moved from `vietquant.rl.validation` to `vietquant.stats.overfitting`; `vietquant.rl.validation` imports them from there.
 - Lab configs and the runtime resolve venue rules from dated rulebooks. A backtest dated before a rulebook's first sourced version (for example `vn.hose` before 2016-09-12) is now an error instead of silently using today's rules.
 
-[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/0xharryriddle/VietQuant/releases/tag/v0.1.0
