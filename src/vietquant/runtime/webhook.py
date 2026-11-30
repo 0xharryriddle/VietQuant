@@ -74,6 +74,7 @@ _FIELDS = frozenset(
 )
 _NS = 1_000_000_000
 _MIN_SECRET = 16
+_MAX_EXPONENT = 24  # alert numbers lie within 1e-24 .. 1e25
 
 
 class WebhookError(Exception):
@@ -394,6 +395,9 @@ def _number(value: Any, name: str) -> Decimal:
         raise WebhookError(422, f"bad_{name}", f"{name} must be a number") from None
     if not out.is_finite():
         raise WebhookError(422, f"bad_{name}", f"{name} must be finite")
+    if out and not -_MAX_EXPONENT <= out.adjusted() <= _MAX_EXPONENT:
+        # a 1e999999 quantity would overflow Decimal arithmetic inside the node's risk checks
+        raise WebhookError(422, f"bad_{name}", f"{name} is out of range")
     return out
 
 
@@ -413,6 +417,8 @@ def _to_ns(value: Any) -> int:
     if number is not None:
         if not number.is_finite() or number < 0:
             raise WebhookError(422, "bad_timestamp", "ts must be a nonnegative epoch number")
+        if number.adjusted() > 19:  # beyond any epoch in ns; int(1e1000000) would take minutes
+            raise WebhookError(422, "bad_timestamp", "ts is out of range")
         for limit, scale in ((10**11, _NS), (10**14, 10**6), (10**17, 10**3)):
             if number < limit:
                 return int(number * scale)

@@ -70,7 +70,7 @@ def _dec(value: Any, label: str) -> Decimal:
         out = (
             value
             if isinstance(value, Decimal)
-            else Decimal(repr(value) if isinstance(value, float) else str(value))
+            else Decimal(repr(float(value)) if isinstance(value, float) else str(value))
         )
     except Exception as exc:
         raise ValueError(f"{label} is not a number: {value!r}") from exc

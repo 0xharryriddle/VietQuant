@@ -274,12 +274,24 @@ def load_actions_csv(source: TextIO | str | Path) -> list[CorporateAction]:
     return actions
 
 
+def action_order(action: CorporateAction) -> tuple[date, bool]:
+    """Sort key for applying actions: by ex-date, and on one ex-date cash dividends first.
+
+    A cash dividend is paid per share held *before* the ex-date, so it must act on the pre-ex
+    price and share count.  Applying a bonus/split/rights action first would measure the cash
+    against the already diluted price (or, in an engine, pay it on the enlarged position).
+    Cash first gives the exchange reference price ``(P - D) / (1 + r)`` whatever the input order;
+    other same-day actions keep their input order (stable sort).
+    """
+    return action.ex_date, action.type is not ActionType.CASH_DIVIDEND
+
+
 def _by_symbol(actions: Iterable[CorporateAction]) -> dict[str, list[CorporateAction]]:
     grouped: dict[str, list[CorporateAction]] = defaultdict(list)
     for action in actions:
         grouped[action.symbol].append(action)
     for series in grouped.values():
-        series.sort(key=lambda a: a.ex_date)  # stable: same-day actions keep input order
+        series.sort(key=action_order)
     return grouped
 
 

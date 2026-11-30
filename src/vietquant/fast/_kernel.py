@@ -385,10 +385,11 @@ def _decide(t, s, mode, kind, accumulate, eq, base, st, gf, gb, fl, c, new, pric
             lout = fl[F_LOUT] != 0 and _g(gb[B_LOUT], s, t, j)
             sin = fl[F_SIN] != 0 and _g(gb[B_SIN], s, t, j)
             sout = fl[F_SOUT] != 0 and _g(gb[B_SOUT], s, t, j)
-            li = lin and not lout and not sin
-            lo = lout and not lin
-            si = sin and not sout and not lin
-            so = sout and not sin
+            # same-direction entry/exit ties cancel first, then a long and a short entry cancel
+            lin1, lo = lin and not lout, lout and not lin
+            sin1, so = sin and not sout, sout and not sin
+            li = lin1 and not sin1
+            si = sin1 and not lin1
             target = np.nan
             if lo and held > 0:
                 target = 0.0

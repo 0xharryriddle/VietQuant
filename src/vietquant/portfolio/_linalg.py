@@ -198,3 +198,17 @@ def check_covariance(a: Sequence[Sequence[float]], name: str = "cov") -> int:
             if abs(a[i][j] - a[j][i]) > 1e-8 * scale:
                 raise ValueError(f"{name} is not symmetric at ({i}, {j})")
     return n
+
+
+def check_psd(a: Sequence[Sequence[float]], name: str = "cov") -> int:
+    """:func:`check_covariance` plus positive semi-definiteness (eigenvalues above
+    ``-1e-8 · max diag``: a Cholesky of the matrix shifted by that amount must succeed)."""
+    n = check_covariance(a, name)
+    scale = max(abs(a[i][i]) for i in range(n)) or 1.0
+    shift = 1e-8 * scale
+    try:
+        cholesky([[0.5 * (a[i][j] + a[j][i]) + (shift if i == j else 0.0) for j in range(n)]
+                  for i in range(n)])  # fmt: skip
+    except LinAlgError:
+        raise ValueError(f"{name} is not positive semi-definite") from None
+    return n

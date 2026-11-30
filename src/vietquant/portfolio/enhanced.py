@@ -23,6 +23,7 @@ from collections.abc import Sequence
 
 from vietquant.portfolio._linalg import check_covariance, dot, matvec, quad
 from vietquant.portfolio._qp import solve_qp
+from vietquant.portfolio.lp import LPModel
 from vietquant.portfolio.optimize import Allocation, _names
 
 __all__ = ["enhanced_index"]
@@ -101,6 +102,13 @@ def enhanced_index(
         lin = [si + lam * sbi for si, sbi in zip(s, sb, strict=True)]
         return solve_qp(h, lin, lo, up, budget=budget, tau=turnover_penalty, w0=w0, tol=tol)
 
+    # Budget slack first: the linear programme (λ = 0) is exact where the λ → 0 limit of the QP
+    # (a vanishing Hessian) is numerically hopeless.
+    free_lp = _signal_lp(s, lo, up, budget, turnover_penalty, w0)
+    if free_lp is not None and te(free_lp) <= te_budget * (1.0 + 1e-9):
+        note = "tracking-error budget not binding (box constraints limit the active risk)"
+        return stats(free_lp, 0.0, note, True, 0.0)
+
     mean_var = sum(sigma[i][i] for i in range(n)) / n
     scale = max(abs(v) for v in s) or 1.0
     lam0 = scale / (te_budget * math.sqrt(max(mean_var, 1e-300)) * math.sqrt(n))
@@ -109,14 +117,18 @@ def enhanced_index(
     best = res
     if te(res.x) <= te_budget:
         hi_lam = lam0
-        for _ in range(60):
+        for _ in range(30):
             lam = hi_lam / 4.0
             cand = at(lam)
+            if not cand.converged:
+                break
             if te(cand.x) > te_budget:
                 lo_lam = lam
                 break
             hi_lam, best = lam, cand
         else:
+            lo_lam = None
+        if lo_lam is None:
             note = "tracking-error budget not binding (box constraints limit the active risk)"
             return stats(best.x, hi_lam, note, best.converged, best.kkt)
     else:
@@ -142,3 +154,26 @@ def enhanced_index(
             lo_lam = mid
     return stats(best.x, hi_lam, "tracking-error budget binding (Lagrangian bisection)",
                  best.converged, best.kkt)  # fmt: skip
+
+
+def _signal_lp(
+    signal: Sequence[float],
+    lo: Sequence[float],
+    up: Sequence[float],
+    budget: float,
+    tau: float,
+    w0: Sequence[float],
+) -> list[float] | None:
+    """``max s'w − τ Σ|w − w0|`` over the box and ``Σ w = budget`` (no risk term); ``None`` if the
+    solver does not report an optimal point."""
+    n = len(signal)
+    model = LPModel()
+    w = [model.add_var(lo[i], up[i], -signal[i]) for i in range(n)]
+    if tau > 0.0:
+        plus = model.add_vars(n, cost=tau)
+        minus = model.add_vars(n, cost=tau)
+        for i in range(n):
+            model.add_row({w[i]: 1.0, plus[i]: -1.0, minus[i]: 1.0}, w0[i], w0[i])
+    model.add_row(dict.fromkeys(w, 1.0), budget, budget)
+    res = model.solve()
+    return [res.x[j] for j in w] if res.status == "optimal" and res.kkt <= 1e-7 else None

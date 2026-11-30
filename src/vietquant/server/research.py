@@ -34,6 +34,7 @@ from vietquant.server.routes import (
     _config_object,
     _json_ready,
     _run,
+    lab_guard,
     restrict_data,
     restrict_lab_files,
     workspace_file,
@@ -60,9 +61,6 @@ MAX_HFT_SNAPSHOTS = 50_000
 MAX_HFT_TAPE_BYTES = 32 << 20
 MAX_HFT_ROWS = 1_000
 MIN_HFT_RECORD_NS = 100_000_000
-_FORBIDDEN_PARAM_ROOTS = frozenset(
-    {"data", "study", "sweep", "corporate_actions", "statuses", "detail"}
-)
 _LAB_FORBIDDEN = ("study", "sweep")
 _NOTE = " Pass ?async=1 to get 202 and a job id instead of waiting."
 
@@ -171,19 +169,34 @@ def _lab_config(value: object, req: Request, where: str = "config") -> dict[str,
     for key in _LAB_FORBIDDEN:
         if key in config:
             raise _bad(f"{where}.{key} is not accepted here: the server keeps its own study.")
-    restrict_lab_files(config, _workspace(req))
+    config = restrict_lab_files(config, _workspace(req))
     _data_spec(config.get("data"), req, f"{where}.data")
     return config
 
 
+def _evaluator(config: dict[str, Any], req: Request) -> Any:
+    """The lab evaluator of a search: every trial's spec is re-checked against the workspace
+    after the search parameters were applied (they rewrite the config past the first check)."""
+    from vietquant.research.optimize import LabEvaluator
+
+    return LabEvaluator(config, base_dir=_base_dir(req), guard=lab_guard(_workspace(req)))
+
+
 def _space(value: object) -> dict[str, Any]:
+    """A search space whose parameter and derived names pass the shared allowlist."""
+    from vietquant import lab
+
     space = _object(value, "space")
     params = space.get("params") if isinstance(space.get("params"), dict) else space
     if not 1 <= len(params) <= MAX_SPACE_PARAMS:
         raise _bad(f"space needs 1 to {MAX_SPACE_PARAMS} parameters.")
-    for name in params:
-        if not isinstance(name, str) or name.split(".")[0] in _FORBIDDEN_PARAM_ROOTS:
-            raise _bad(f"space parameter {name!r} cannot be searched.")
+    derived = space.get("derived") if isinstance(space.get("params"), dict) else None
+    names = [*params, *(derived if isinstance(derived, dict) else ())]
+    try:
+        for name in names:
+            lab.check_search_name(name)
+    except lab.LabConfigError as exc:
+        raise _bad(str(exc)) from None
     return space
 
 
@@ -292,7 +305,7 @@ async def _optimize(req: Request) -> dict | Response:
         with _invalid():
             loaded = _load(config["data"], req)
             with _study("optimize", "POST /optimize") as study:
-                result = optimize(config, space, study=study, **options)
+                result = optimize(_evaluator(config, req), space, study=study, **options)
                 report = study.report().to_dict()
             payload = result.to_dict()
             payload["trials"] = result.table().to_dict()
@@ -349,7 +362,7 @@ async def _walk_forward(req: Request) -> dict | Response:
                 raise _bad(f"the splitter makes {n_folds} folds; the limit is {MAX_FOLDS}.")
             with _study("walk-forward", "POST /walk-forward") as study:
                 result = walk_forward_optimize(
-                    config,
+                    _evaluator(config, req),
                     space,
                     splitter,
                     test_objective=test_objective,

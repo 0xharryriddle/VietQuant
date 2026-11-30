@@ -4,6 +4,65 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Data-snooping tests** ([studies](docs/studies.md)):
+  - `stats.overfitting` adds White's Reality Check, Hansen's SPA and Romano–Wolf StepM over a stationary bootstrap.
+  - `analytics` adds haircut Sharpe (Bonferroni, Holm, BHY), minimum track record length and minimum backtest length.
+  - `Study.report()` shows all of them next to the deflated Sharpe and PBO.
+  - CSCV now samples combinations in complementary pairs.
+- **Backtest diagnostics** ([strategy audits](docs/strategy-audit.md)): `research.diagnostics.diagnose` returns ranked, structured findings with evidence and a fix.
+  - Checks: few trades, concentrated profit, a lucky equity curve (block bootstrap), band-locked, T+2-blocked and lot rejections, leverage rejects, margin calls, cost drag, idle capital, a benchmark beating the strategy, warm-up trades, many parameters, and named stress windows.
+  - They appear in the lab summary (`diagnostics`) and in the MCP `backtest` result.
+- **MCP toolsets**: `vietquant mcp --toolsets core,research,data,macro,charts` and `--read-only` (or `VIETQUANT_MCP_TOOLSETS`) expose only part of the tools ([guide](docs/mcp.md#toolsets)).
+
+### Fixed
+
+An audit of every module against independent references found these. The references were statsmodels, arch, quantstats, empyrical, cvxpy, PyPortfolioOpt, riskfolio-lib, scikit-learn, vectorbt, backtrader, hftbacktest, exchange_calendars, the papers and official schedules. Each fix has a regression test.
+
+- **Security:**
+  - Search spaces sent to `/optimize`, `/walk-forward`, the app and the MCP `optimize`/`walk_forward` tools could reach file, SQL and URL readers (`execution.detail.bars`, `corporate_actions.path`, `study`, `macro`, nested `*_file`). Search spaces are now allowlists, and every trial's config is re-checked after the search parameters are applied.
+  - Untrusted SQL runs in DuckDB with external access off, and error text never echoes file contents.
+  - The API server without tokens now requires a loopback Host and a matching Origin, which blocks cross-site requests and DNS rebinding.
+  - Search expressions bound `**` and `*`.
+  - `vietquant tool lab_backtest` accepts only an explicit key set.
+  - MCP HTTP has a 30 s timeout, a connection cap and strict `Content-Length` parsing.
+  - Adapter HTTP drops credential headers on cross-host redirects and refuses https→http.
+  - `live` caps concurrent streams.
+- **Bar engine:**
+  - Slippage, trailing levels and the `through` fill policy now snap to the venue's tick ladder, not the flat instrument tick (HOSE above 10,000 VND).
+  - A cash dividend on the same ex-date as a bonus issue is paid on the pre-bonus shares, whatever the input order. The same holds for price adjustment in `data.corporate`.
+  - `order_target_*` and `rebalance` net the strategy's own resting orders, so a target re-issued while bars are missing no longer doubles the position. The runtime matches.
+  - A NaN order size raises `ValueError`.
+- **Model validation:** `purged_kfold` and `combinatorial_purged` now purge training rows that start after a test block but inside its last label's span. The embargo is counted from the last test label end (AFML 7.1). This changes the purged and embargoed counts.
+- **Analytics:**
+  - Non-finite inputs raise instead of returning plausible numbers.
+  - ADF `autolag="t-stat"` compares all lags on one sample, as statsmodels does.
+  - Ljung–Box accepts an integer `lags` with `model_df`.
+  - `random_signal_baseline` places trades uniformly.
+  - Study annualisation of intraday bars uses observed bars per year, not 24-hour days.
+  - The lockbox report counts trials recorded without timestamps.
+- **Portfolio:**
+  - `max_sharpe` no longer stalls on a flat stretch of the Sharpe curve.
+  - `graphical_lasso` no longer penalises the diagonal.
+  - Mean-risk LPs are optimal at small return scales and respect `risk_limit`.
+  - `enhanced_index` is exact when the tracking budget is slack.
+  - An indefinite covariance matrix is rejected.
+  - A zero tracking error can no longer bypass weight bounds.
+  - `discrete_allocation` accepts NumPy floats.
+- **Fast engine:**
+  - With `direction="both"`, a long entry/exit tie no longer cancels a short entry.
+  - `sma_crossover` signals ignore floating-point ties.
+- **Runtime:**
+  - The daily-loss baseline includes overnight gaps.
+  - Orders that reduce a position pass a lowered position limit.
+  - Webhook numbers are range-checked.
+- **Calendars and point-in-time data:**
+  - NYSE closures of 2004-06-11 and 2007-01-02 and the pre-2004 early closes are corrected.
+  - The 2027 Vietnamese National Day closures are corrected.
+  - NSO release instants roll over holidays, so macro values are not available a day early.
+  - Ambiguous or nonexistent local times in DataFrame bars raise.
+
 ## [0.2.0] - 2026-11-27
 
 Published on [GitHub](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.2.0) (wheel and sdist attached; not on PyPI).

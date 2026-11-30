@@ -763,7 +763,8 @@ class SimulatedVenue:
         if target != o.total:
             self._resize(o, target)
         now = self._now()
-        o.ready = o.trail_since = now
+        o.ready = now
+        o.trail_since = now
         self._report(o, OrderState.RELEASED, f"{action.reason}: sized to {target}")
         if o.kind in _TRAIL_KINDS and o.bo is not None:
             self._start_trail(o, reference)

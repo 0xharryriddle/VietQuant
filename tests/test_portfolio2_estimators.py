@@ -258,7 +258,7 @@ def test_graphical_lasso_kkt_and_limits() -> None:
     w, theta = graphical_lasso(s, alpha, tol=1e-12, max_iter=500)
     inv_w = inverse(w)
     for i in range(5):
-        assert w[i][i] == pytest.approx(s[i][i] + alpha, abs=1e-8)
+        assert w[i][i] == pytest.approx(s[i][i], abs=1e-8)
         for j in range(5):
             assert theta[i][j] == pytest.approx(inv_w[i][j], abs=1e-6)
             if i != j:

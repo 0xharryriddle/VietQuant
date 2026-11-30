@@ -287,10 +287,10 @@ def test_size_cap_refuses_large_bodies(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_http_errors_do_not_leak_query_strings(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(req: Any, timeout: float, context: Any = None) -> Any:
+    def refuse(self: Any, req: Any, data: Any = None, timeout: float | None = None) -> Any:
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr("vietquant.adapters._http.urllib.request.urlopen", refuse)
+    monkeypatch.setattr("vietquant.adapters._http.urllib.request.OpenerDirector.open", refuse)
     provider = EcbProvider()
     with pytest.raises(AdapterError) as info:
         provider.fetch("EXR/D.USD.EUR.SP00.A", start="2025-01-01")

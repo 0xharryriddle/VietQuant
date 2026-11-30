@@ -66,17 +66,18 @@ def test_purged_kfold_never_trains_on_overlapping_labels() -> None:
         covered += sp.test
         assert sp.train and sp.test
         assert not set(sp.train) & set(sp.test)
+        last = sp.test_end + H  # last label end of the test block (horizon rule)
         for i in sp.train:
-            # label window [start, end] must not touch the test interval ...
-            assert windows.end[i] < sp.test_start or windows.start[i] > sp.test_end
-            # ... and rows right after the test block are embargoed
-            assert not (sp.test_end < windows.start[i] <= sp.test_end + 3)
+            # label window [start, end] must not touch the test interval or any test label ...
+            assert windows.end[i] < sp.test_start or windows.start[i] > last
+            # ... and rows right after the last test label are embargoed
+            assert not (sp.test_end < windows.start[i] <= last + 3)
         # every excluded row really is overlapping or embargoed (nothing purged needlessly)
         excluded = set(range(len(panel))) - set(sp.train) - set(sp.test)
         assert len(excluded) == sp.purged + sp.embargoed
         for i in excluded:
-            overlaps = windows.start[i] <= sp.test_end and windows.end[i] >= sp.test_start
-            embargoed = sp.test_end < windows.start[i] <= sp.test_end + 3
+            overlaps = windows.start[i] <= last and windows.end[i] >= sp.test_start
+            embargoed = last < windows.start[i] <= last + 3
             assert overlaps or embargoed
     assert sorted(covered) == list(range(len(panel)))  # each row tested exactly once
     # naive (no purge) would leak: the block right before each test block has overlap

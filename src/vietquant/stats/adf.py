@@ -242,7 +242,7 @@ def adf_test(
     if lags is None and autolag is not None and maxlag > 0:
         if autolag == "t-stat":
             for lag in range(maxlag, 0, -1):
-                rows, target = _design(values, dy, lag, lag, regression)
+                rows, target = _design(values, dy, lag, maxlag, regression)
                 beta, inverse, ssr = _ols(rows, target)
                 dof = len(target) - len(beta)
                 last = 1 + lag - 1  # index of the highest lagged difference

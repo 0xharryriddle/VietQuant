@@ -70,7 +70,8 @@ NEW_YORK = ZoneInfo("America/New_York")
 
 #: Closures no rule predicts (sources: NYSE announcements).  September 11 attacks (2001-09-11
 #: to 09-14), Hurricane Sandy (2012-10-29/30), national day of mourning for President George
-#: H. W. Bush (2018-12-05) and for President Carter (2025-01-09).
+#: H. W. Bush (2018-12-05) and for President Carter (2025-01-09), and the national days of mourning
+#: for President Reagan (2004-06-11) and President Ford (2007-01-02).
 UNSCHEDULED_CLOSURES = frozenset(
     {
         date(2001, 9, 11),
@@ -79,10 +80,20 @@ UNSCHEDULED_CLOSURES = frozenset(
         date(2001, 9, 14),
         date(2012, 10, 29),
         date(2012, 10, 30),
+        date(2004, 6, 11),
+        date(2007, 1, 2),
         date(2018, 12, 5),
         date(2025, 1, 9),
     }
 )
+
+#: Early closes the rules above do not predict (NYSE announcements): the Friday after July 4th
+#: 2002 and the day after Christmas 2003 closed at 13:00; Wednesday 2002-07-03 was a full day.
+_IRREGULAR_EARLY = {
+    date(2002, 7, 5): "Day after Independence Day",
+    date(2003, 12, 26): "Day after Christmas",
+}
+_NOT_EARLY = frozenset({date(2002, 7, 3)})
 
 #: First year Juneteenth is an NYSE holiday (announced 2021-06; first closure 2022-06-20).
 JUNETEENTH_FIRST_YEAR = 2022
@@ -139,9 +150,13 @@ def nyse_early_closes(year: int) -> dict[date, str]:
         date(year, 12, 24): "Christmas Eve",
         date(year, 7, 3): "Day before Independence Day",
     }
-    return {
+    out = {
         d: why for d, why in candidates.items() if d.weekday() <= FRIDAY and not is_nyse_holiday(d)
     }
+    for gone in _NOT_EARLY.intersection(out):
+        del out[gone]
+    out.update(d_why for d_why in _IRREGULAR_EARLY.items() if d_why[0].year == year)
+    return out
 
 
 def calendar() -> TradingCalendar:

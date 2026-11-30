@@ -28,7 +28,7 @@ from vietquant.mcp.registry import (
     ToolOutput,
 )
 from vietquant.mcp.schema import validate
-from vietquant.mcp.tools import ResearchSession, Tool, ToolError, sanitize
+from vietquant.mcp.tools import ResearchSession, Tool, ToolError, parse_toolsets, sanitize
 
 LATEST_PROTOCOL = "2025-11-25"
 SUPPORTED_PROTOCOLS = (LATEST_PROTOCOL, "2025-06-18", "2025-03-26", "2024-11-05")
@@ -490,6 +490,17 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--max-runs", type=int, default=32, metavar="N", help="backtest runs kept in memory"
     )
+    parser.add_argument(
+        "--toolsets",
+        metavar="A,B",
+        help="expose only these tool groups: core, research, data, macro, charts "
+        "(default: all; env VIETQUANT_MCP_TOOLSETS)",
+    )
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="expose only tools annotated readOnlyHint=true",
+    )
 
 
 def run(
@@ -504,6 +515,16 @@ def run(
     if args.max_runs < 1:
         _log("error: --max-runs must be at least 1")
         return 2
+    toolsets_text = args.toolsets
+    if toolsets_text is None:
+        toolsets_text = os.environ.get("VIETQUANT_MCP_TOOLSETS") or None
+    toolsets = None
+    if toolsets_text is not None:
+        try:
+            toolsets = parse_toolsets(toolsets_text)
+        except ToolError as exc:
+            _log(f"error: {exc}")
+            return 2
     http_target = None
     if args.http is not None:
         from vietquant.mcp.http import HttpConfigError, parse_http_target, resolve_token
@@ -535,6 +556,7 @@ def run(
         macro_store=macro_store, allow_network=args.allow_network, max_runs=args.max_runs
     )
     session = ResearchSession(study, roots=args.root, max_trials=args.max_trials, options=options)
+    session.restrict(toolsets, read_only=args.read_only)
     if http_target is not None:
         from vietquant.mcp.http import serve_http
 

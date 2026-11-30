@@ -25,6 +25,9 @@ BIND_HOSTS = frozenset({"127.0.0.1", "localhost"})
 LOOPBACK_HOSTS = frozenset({*BIND_HOSTS, "::1"})
 
 
+MAX_STREAMS = 4  # concurrent /stream connections; each runs one simulation thread
+
+
 class LiveServer:
     """Serve ``spec`` as a paced live stream; ``speed`` > 1 replays faster than real time."""
 
@@ -46,6 +49,7 @@ class LiveServer:
         self.max_frames = max_frames
         self._httpd = ThreadingHTTPServer((host, port), _handler_for(self))
         self._httpd.daemon_threads = True
+        self._streams = threading.BoundedSemaphore(MAX_STREAMS)
         self._thread: threading.Thread | None = None
 
     @property
@@ -127,6 +131,15 @@ def _handler_for(server: LiveServer) -> type[BaseHTTPRequestHandler]:
             self.wfile.flush()
 
         def _stream(self) -> None:
+            if not server._streams.acquire(blocking=False):  # noqa: SLF001
+                self._send(HTTPStatus.TOO_MANY_REQUESTS, b"too many streams\n", "text/plain")
+                return
+            try:
+                self._serve_stream()
+            finally:
+                server._streams.release()  # noqa: SLF001
+
+        def _serve_stream(self) -> None:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")

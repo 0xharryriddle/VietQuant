@@ -30,7 +30,9 @@ _WORKFLOW = """\
 4. `backtest` (one trial) or a search tool (`optimize`, `walk_forward`, `factor_eval`,
    `factor_mine`; they reserve their trials up front and refuse when the budget is short).
 5. Read the evidence: `study_report` (deflated Sharpe, PBO, trial count), not the best run.
-6. Look at the run: read `vietquant://runs/{trial_id}/summary.json` and ask for charts.
+6. Read `diagnostics` in the `backtest` result: ranked findings (`high` first), each with
+   evidence and a concrete fix. Fix or explain every `high` one before you trust the numbers.
+   Then look at the run: read `vietquant://runs/{trial_id}/summary.json` and ask for charts.
 7. Only when the config is frozen, call `lockbox_open` once. It cannot be repeated.
 
 Reading and charting never record trials. Backtests, search evaluations, factor candidates and

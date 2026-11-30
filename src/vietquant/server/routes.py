@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import json
 import math
 import platform
@@ -289,26 +290,35 @@ def workspace_file(name: object, workspace: str | None, where: str) -> Path:
     return target
 
 
-def restrict_lab_files(config: dict[str, Any], workspace: str | None) -> None:
-    """Every file a lab config can read must be a workspace file: ``data`` (and the finer
-    ``execution.detail.bars``), ``corporate_actions.path``, ``statuses.path`` and ``*_file``
-    strategy parameters."""
-    restrict_data(config.get("data"), workspace, "data")
-    execution = config.get("execution")
-    for holder, key in ((execution, "detail"), (config, "detail")):
-        detail = holder.get(key) if isinstance(holder, dict) else None
-        if isinstance(detail, dict):
-            restrict_data(detail.get("bars"), workspace, f"{key}.bars")
-    for key in ("corporate_actions", "statuses"):
-        section = config.get(key)
-        if isinstance(section, dict) and "path" in section:
-            workspace_file(section["path"], workspace, f"{key}.path")
-    strategy = config.get("strategy")
-    params = strategy.get("params") if isinstance(strategy, dict) else None
-    if isinstance(params, dict):
-        for name, value in params.items():
-            if isinstance(name, str) and name.endswith("_file") and isinstance(value, str):
-                workspace_file(value, workspace, f"strategy.params.{name}")
+def lab_contain(workspace: str | None, *, allow_absolute: bool = False) -> Callable[..., str]:
+    """The containment rule of the API server: every file is a workspace file."""
+    from vietquant import lab
+
+    return functools.partial(
+        lab.contain_workspace_file, workspace=workspace, allow_absolute=allow_absolute
+    )
+
+
+def lab_guard(workspace: str | None) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """The post-parameter guard of a search over an untrusted config (picklable); re-checks the
+    spec of every trial, since search parameters rewrite the config after the first check."""
+    from vietquant import lab
+
+    return functools.partial(
+        lab.guard_untrusted_config, contain=lab_contain(workspace, allow_absolute=True)
+    )
+
+
+def restrict_lab_files(config: dict[str, Any], workspace: str | None) -> dict[str, Any]:
+    """Sanitised copy of a lab-like config for the API: ``study``, ``macro`` and stores are
+    refused; every file (``data``, ``execution.detail.bars``, ``*_file`` and path keys anywhere,
+    nested strategies included) must be a workspace file and is rewritten to its resolved path."""
+    from vietquant import lab
+
+    try:
+        return lab.guard_untrusted_config(config, lab_contain(workspace))  # type: ignore[no-any-return]
+    except lab.LabConfigError as exc:
+        raise ApiError(400, "invalid_config", str(exc)) from None
 
 
 def _config_object(req: Request) -> dict[str, Any]:
@@ -320,7 +330,13 @@ def _config_object(req: Request) -> dict[str, Any]:
 
 async def _run(req: Request, kind: str, fn: Callable[[], dict[str, Any]]) -> dict | Response:
     """Run blocking ``fn`` on the job pool; wait for it unless ``?async=1``."""
-    job = req.server.jobs.submit(kind, fn, req.principal.name)
+    from vietquant.data.io import untrusted_sql
+
+    def confined() -> dict[str, Any]:
+        with untrusted_sql():
+            return fn()
+
+    job = req.server.jobs.submit(kind, confined, req.principal.name)
     if req.flag("async"):
         return Response(202, dumps({"job": job.public()}), headers={"Location": f"/jobs/{job.id}"})
     await job.finished.wait()
@@ -405,7 +421,7 @@ def _workspace(req: Request) -> str | None:
 async def _backtest(req: Request) -> dict | Response:
     config = _config_object(req)
     workspace = _workspace(req)
-    restrict_lab_files(config, workspace)
+    config = restrict_lab_files(config, workspace)
     html = req.flag("html")
 
     def job() -> dict[str, Any]:
@@ -426,7 +442,7 @@ async def _backtest(req: Request) -> dict | Response:
 async def _regime_study(req: Request) -> dict | Response:
     config = _config_object(req)
     workspace = _workspace(req)
-    restrict_data(config.get("data"), workspace, "data")
+    config = restrict_lab_files(config, workspace)
     html = req.flag("html")
 
     def job() -> dict[str, Any]:
@@ -447,10 +463,7 @@ async def _regime_study(req: Request) -> dict | Response:
 async def _rl_experiment(req: Request) -> dict | Response:
     config = _config_object(req)
     workspace = _workspace(req)
-    env = config.get("env")
-    env_config = env.get("config") if isinstance(env, dict) else None
-    if isinstance(env_config, dict):
-        restrict_data(env_config.get("data"), workspace, "env.config.data")
+    config = restrict_lab_files(config, workspace)
     from vietquant.app import server as app_server
 
     try:

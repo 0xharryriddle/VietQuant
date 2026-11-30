@@ -411,14 +411,34 @@ def _chart_render(params: dict[str, Any]) -> dict[str, Any]:
 _LAB_TOOL_MAX_BOOK_SECONDS = 600
 
 
+_LAB_BACKTEST_KEYS = frozenset(
+    {
+        "title", "data", "strategy", "account", "costs", "slippage", "execution", "exits",
+        "market", "instruments", "financing", "margin", "cash_flows", "initial_positions",
+        "futures", "foreign", "benchmark", "analysis", "sweep",
+    }
+)  # fmt: skip
+
+
 def _lab_backtest(params: dict[str, Any]) -> dict[str, Any]:
-    """Run a lab backtest on synthetic data only; the tool never opens caller paths."""
+    """Run a lab backtest on synthetic data only; the tool never opens caller paths.
+
+    Only the documented config keys are accepted (never ``study`` or ``macro``) and any
+    file-bearing key anywhere in the config (``*_file``, ``path``, ``csv``, ``sql``, a nested
+    strategy's, ``execution.detail.bars``...) is refused."""
     from vietquant import lab
 
     data = params.get("data")
     if not isinstance(data, dict) or set(data) != {"synthetic"}:
         raise ValueError("lab_backtest accepts synthetic data only")
-    return lab.run_backtest_config(params).summary
+    extra = sorted(set(params) - _LAB_BACKTEST_KEYS)
+    if extra:
+        raise ValueError(f"lab_backtest does not accept the keys {extra}")
+    try:
+        clean = lab.guard_untrusted_config(params, lab.refuse_files)
+        return lab.run_backtest_config(clean).summary
+    except lab.LabConfigError as exc:
+        raise ValueError(str(exc)) from None
 
 
 def _lab_orderbook(params: dict[str, Any]) -> dict[str, Any]:

@@ -3,7 +3,9 @@
 Every backtest goes through :func:`vietquant.lab.backtest_config` and
 :func:`vietquant.backtest.engine.run_backtest` (the lab path) and is recorded in the
 :class:`~vietquant.research.study.Study` before its result is returned.  Nothing here reads
-files outside the allowed roots, touches the network or starts a process.
+files outside the allowed ``--root`` directories (no root: no files at all), touches the
+network or starts a process.  Run configs and search spaces are checked with
+:func:`vietquant.lab.guard_untrusted_config`, and SQL data forms are not accepted.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +197,53 @@ _HINTS: dict[str, dict[str, bool]] = {
     "lockbox_open": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
 }
 
+# Named tool groups; patterns are fnmatch globs.  Every registered tool must match exactly one.
+TOOLSETS: dict[str, tuple[str, ...]] = {
+    "core": (
+        "markets",
+        "strategies",
+        "dataset_synthetic",
+        "dataset_load_csv",
+        "backtest",
+        "study_report",
+        "lockbox_open",
+        "budget",
+    ),
+    "research": (
+        "optimize",
+        "walk_forward",
+        "factor_eval",
+        "factor_mine",
+        "audit_lookahead",
+        "labels",
+        "portfolio_optimize",
+        "analytics",
+    ),
+    "data": ("runs", "run_table", "dataset_bars", "dataset_stats"),
+    "macro": ("macro_*",),
+    "charts": ("chart", "dashboard"),
+}
+
+
+def toolset_of(name: str) -> str | None:
+    """The toolset a tool belongs to, or None when the table does not cover it."""
+    for toolset, patterns in TOOLSETS.items():
+        if any(fnmatchcase(name, pattern) for pattern in patterns):
+            return toolset
+    return None
+
+
+def parse_toolsets(text: str) -> list[str]:
+    """``"core,macro"`` to validated names; ``ToolError`` lists the valid ones."""
+    names = [part.strip() for part in text.split(",") if part.strip()]
+    unknown = [name for name in names if name not in TOOLSETS]
+    if unknown or not names:
+        raise ToolError(
+            f"unknown toolset {', '.join(map(repr, unknown)) or repr(text)}; "
+            f"valid toolsets: {', '.join(TOOLSETS)}"
+        )
+    return names
+
 
 def _hinted(tool: Tool) -> Tool:
     hints = _HINTS.get(tool.name)
@@ -258,6 +308,17 @@ class ResearchSession:
         if tool.name in self.tools:
             raise ValueError(f"duplicate MCP tool {tool.name!r}")
         self.tools[tool.name] = tool
+
+    def restrict(self, toolsets: Sequence[str] | None = None, *, read_only: bool = False) -> None:
+        """Hide tools outside ``toolsets`` (None: all) and, if ``read_only``, any without
+        ``readOnlyHint``.  Hidden tools vanish from tools/list and tools/call."""
+        keep = None if toolsets is None else set(toolsets)
+        self.tools = {
+            name: tool
+            for name, tool in self.tools.items()
+            if (keep is None or toolset_of(name) in keep)
+            and (not read_only or (tool.annotations or {}).get("readOnlyHint") is True)
+        }
 
     # ------------------------------------------------------------------ datasets
     def _register(self, source: str, data: MarketData, instruments: dict[str, Instrument]) -> dict:
@@ -389,6 +450,17 @@ class ResearchSession:
                 return resolved
         raise ToolError("path is not a readable file under an allowed root")
 
+    def contain_file(self, name: object, where: str) -> str:
+        """Containment rule for files named inside a run config: ``--root`` files only."""
+        if not isinstance(name, str):
+            raise lab.LabConfigError(f"{where} must be a path string")
+        try:
+            return str(self._resolve_csv(name))
+        except ToolError:
+            raise lab.LabConfigError(
+                f"{where}: file access is not available here (a file under --root is required)"
+            ) from None
+
     def _dataset_load_csv(self, args: dict[str, Any]) -> dict[str, Any]:
         path = self._resolve_csv(args["path"])
         try:
@@ -414,6 +486,7 @@ class ResearchSession:
         if markets:
             spec["instruments"] = {symbol: {"market": m} for symbol, m in markets.items()}
         try:
+            spec = lab.guard_untrusted_config(spec, self.contain_file)
             config = lab.backtest_config(spec, dataset.data.symbols)
             build_strategy(name, params)
         except (lab.LabConfigError, TypeError, ValueError) as exc:
@@ -502,6 +575,7 @@ class ResearchSession:
                     for key in ("performance", "significance", "trading", "fills", "orders")
                 },
                 "warnings": summary["warnings"],
+                "diagnostics": summary["diagnostics"],
                 "evidence": {
                     "config_hash": trial.config_hash,
                     "data_fingerprint": self._view_fingerprint(dataset, view),
@@ -657,9 +731,10 @@ class ResearchSession:
                         "period": _OBJ,
                         "metrics": _OBJ,
                         "warnings": {"type": "array", "items": _STR},
+                        "diagnostics": _OBJ,
                         "evidence": _EVIDENCE_SCHEMA,
                     },
-                    ["period", "metrics", "evidence"],
+                    ["period", "metrics", "diagnostics", "evidence"],
                 ),
                 self._backtest,
             ),

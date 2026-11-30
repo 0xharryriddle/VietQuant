@@ -74,21 +74,21 @@ def test_cpcv_no_train_label_window_overlaps_test() -> None:
         assert {windows.start[i] for i in sp.test} == test_ordinals
         train, test = set(sp.train), set(sp.test)
         assert not train & test
+        test_labels = {o for j in sp.test for o in range(windows.start[j], windows.end[j] + 1)}
         for i in sp.train:
             window = set(range(windows.start[i], windows.end[i] + 1))
             assert not window & test_ordinals  # brute-force: label window never touches test
-            assert not any(
-                bounds[g][1] < windows.start[i] <= bounds[g][1] + embargo for g in sp.groups
-            )
-        # nothing is dropped needlessly: every excluded row is overlapping or embargoed
+            assert not window & test_labels  # ... nor any test sample's label window
+        # nothing is dropped needlessly: every excluded row overlaps a test label or is embargoed
         excluded = set(range(n)) - train - test
         assert len(excluded) == sp.purged + sp.embargoed
         for i in excluded:
             window = set(range(windows.start[i], windows.end[i] + 1))
             embargoed = any(
-                bounds[g][1] < windows.start[i] <= bounds[g][1] + embargo for g in sp.groups
+                bounds[g][1] < windows.start[i] <= bounds[g][1] + horizon + embargo
+                for g in sp.groups
             )
-            assert embargoed or window & test_ordinals
+            assert embargoed or window & test_labels
 
 
 def test_cpcv_matches_purged_kfold_when_one_group_is_tested() -> None:

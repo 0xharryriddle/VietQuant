@@ -507,6 +507,9 @@ class _PortfolioView:
         return self._acct.position(self._ids[symbol]).market_value
 
 
+_PLAIN_TYPES = frozenset({OrderType.MARKET, OrderType.LIMIT, OrderType.AT_OPEN, OrderType.AT_CLOSE})
+
+
 class BarStrategyAdapter(Strategy):
     """Run a ``vietquant.backtest.strategy.Strategy`` on ``BarEvent`` s.
 
@@ -659,6 +662,26 @@ class BarStrategyAdapter(Strategy):
     def _sink_open_orders(self, symbol: str | None) -> tuple[Order, ...]:
         return tuple(o for _, o in self._orders.values() if symbol is None or o.symbol == symbol)
 
+    def _sink_working(self, symbol: str) -> Decimal:
+        """Signed remaining quantity of this strategy's plain resting entry orders in ``symbol``
+        (market, limit and auction orders that are neither reduce-only nor contingent); the
+        bar engine's ``working_quantity``."""
+        oms = getattr(self.host, "oms", None)
+        total = Decimal(0)
+        for cid, order in self._orders.values():
+            if (
+                order.symbol != symbol
+                or order.type not in _PLAIN_TYPES
+                or order.reduce_only
+                or order.contingency is not None
+                or order.tag in ("margin_call", "roll")
+            ):
+                continue
+            managed = None if oms is None else oms.find(cid)
+            remaining = order.quantity if managed is None else managed.remaining
+            total += order.side.sign * remaining
+        return total
+
     def _sink_record(self, ts_ns: int, values: Mapping[str, float]) -> None:
         for name, value in values.items():
             self._records.setdefault(name, []).append((ts_ns, value))
@@ -802,6 +825,9 @@ class _Sink:
 
     def open_orders(self, symbol: str | None) -> tuple[Order, ...]:
         return self._a._sink_open_orders(symbol)
+
+    def working_quantity(self, symbol: str) -> Decimal:
+        return self._a._sink_working(symbol)
 
     def link(self, kind: ContingencyKind, order_ids: tuple[int, ...]) -> str:
         return self._a._sink_link(kind, order_ids)

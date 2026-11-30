@@ -24,11 +24,12 @@ Time of day: the documents give a date only.  :func:`release_instant` returns th
 release day in Indochina Time (UTC+7, 23:59:59), which cannot be earlier than the real release
 (the NSO site published the October 2026 CPI at 09:01 ICT on the scheduled day, see
 ``posts/62845`` of its REST API).  The footnote ``(*)`` of every calendar says a date that
-falls on a state holiday may move to the next working day; Saturdays and Sundays are therefore
-rolled forward to Monday here, and public holidays are *not* modelled (an unmodelled holiday
-shift makes the instant too early by a few days at most).  The real release can also precede the
-calendar (the December 2025 CPI was posted on 05/01/2026 for a scheduled 06/01/2026); an end-of-day
-bound is never earlier than the truth in that case.
+falls on a state holiday may move to the next working day; weekends and the exchange holidays of
+:mod:`vietquant.markets.vn_calendar` (which include the statutory ones and any bridging days) are
+therefore rolled forward here.  That matters: the 2027 calendar schedules 3 May and 3 September,
+both closed days, and an instant on the scheduled day itself would precede the real release.
+The real release can also precede the calendar (the December 2025 CPI was posted on 05/01/2026
+for a scheduled 06/01/2026); an end-of-day bound is never earlier than the truth in that case.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta, timezone
 
 from vietquant.macro.model import MacroError, period_frequency
+from vietquant.markets.vn_calendar import vn_is_holiday
 
 __all__ = [
     "INDICATORS",
@@ -145,12 +147,12 @@ def release_decision(indicator: str, period: str) -> str | None:
 def release_instant(indicator: str, period: str) -> datetime | None:
     """Conservative instant (UTC) at which ``indicator`` for ``period`` is public, or ``None``.
 
-    End of the release day, 23:59:59 ICT; Saturday or Sunday rolls to the next Monday (see the
-    module docstring).  ``None`` for years without a sourced calendar or unknown indicators.
+    End of the release day, 23:59:59 ICT; a weekend or holiday rolls to the next working day (see
+    the module docstring).  ``None`` for years without a sourced calendar or unknown indicators.
     """
     day = release_date(indicator, period)
     if day is None:
         return None
-    while day.weekday() >= 5:
+    while day.weekday() >= 5 or vn_is_holiday(day):
         day += timedelta(days=1)
     return datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=_ICT).astimezone(UTC)

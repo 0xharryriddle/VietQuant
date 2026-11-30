@@ -326,10 +326,17 @@ def _observed(fixed: Iterable[date]) -> set[date]:
     return taken
 
 
+#: Years in which the government announced the second National Day holiday as the day *after*
+#: 2 September instead of the day before (the baseline default).  2027: leave 2-5 September
+#: (https://xaydungchinhsach.chinhphu.vn/lich-nghi-tet-nghi-le-2027-119261115134738791.htm).
+_NATIONAL_DAY_AFTER = frozenset({2027})
+
+
 def computed_holidays(year: int) -> frozenset[date]:
     """Baseline closures for ``year`` from the Labour Code and the lunar calendar.
 
-    * 1 Jan; 30 Apr and 1 May; 2 Sep and the day before; the Hung Kings day (lunar 10/3);
+    * 1 Jan; 30 Apr and 1 May; 2 Sep and the day before (the day after in
+      ``_NATIONAL_DAY_AFTER`` years); the Hung Kings day (lunar 10/3);
       from 2026 also 24 Nov (Vietnam Culture Day).  Weekend dates move to the next free weekday.
     * Tet: five weekdays starting at the first weekday on or after ``Tet - 2 days``.  This
       reproduces the announced closures of 2023, 2024, 2025 and 2026.
@@ -338,7 +345,7 @@ def computed_holidays(year: int) -> frozenset[date]:
         date(year, 1, 1),
         date(year, 4, 30),
         date(year, 5, 1),
-        date(year, 9, 1),
+        date(year, 9, 3 if year in _NATIONAL_DAY_AFTER else 1),
         date(year, 9, 2),
         hung_kings_day(year),
     ]

@@ -27,6 +27,8 @@ Semantics (bar data; ``O H L C`` are the bar's prices)
   also ratchets with the current bar's high after the first check.  An optional activation price
   starts trailing once a completed bar's high reaches it.  The extreme starts at the reference
   price known when the stop was created or released (the last close, or the parent's fill price).
+  A released child also folds in the rest of its release bar: a fill at the bar's open precedes
+  the bar's range, so that high (low) is available to the live stop.
 * **Intrabar policy** decides which of several linked exits (an OCO/OUO group: a bracket's stop
   and target) acts first when more than one could act in the same bar.  ``pessimistic`` (default)
   picks the outcome worse for the position, the stop, unless the open already crossed the other

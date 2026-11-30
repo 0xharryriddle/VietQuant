@@ -148,7 +148,7 @@ print(panel.columns, len(panel))
 
 ### Purged and walk-forward splits
 
-Splits are by time, never by row: every symbol at one timestamp falls on the same side. `purged_kfold` cuts the timeline into contiguous blocks. For each block, it removes the training samples whose label window `[t, t + horizon]` overlaps the block (**purging**) and the `embargo` timestamps after the block, where serial correlation leaks backwards. `walk_forward_splits` starts the first test block at ordinal `min_train`, then moves forward `test_size` timestamps at a time with an expanding training set (or a rolling one with `train_size`).
+Splits are by time, never by row: every symbol at one timestamp falls on the same side. `purged_kfold` cuts the timeline into contiguous blocks. For each block, it removes the training samples whose label window `[t, t + horizon]` overlaps a test sample's label window (**purging**: before the block, and after it up to the block's last label end) and the `embargo` timestamps after that last label end, where serial correlation leaks backwards. `walk_forward_splits` starts the first test block at ordinal `min_train`, then moves forward `test_size` timestamps at a time with an expanding training set (or a rolling one with `train_size`).
 
 ```python
 for s in purged_kfold(panel, 4, horizon=5, embargo=2):
@@ -158,9 +158,9 @@ for s in walk_forward_splits(panel, min_train=300, test_size=100, horizon=5):
 ```
 
 ```text
-fold 0: train 3138 test 1050 purged 0 embargoed 12
-fold 1: train 3108 test 1050 purged 30 embargoed 12
-fold 2: train 3108 test 1050 purged 30 embargoed 12
+fold 0: train 3108 test 1050 purged 30 embargoed 12
+fold 1: train 3078 test 1050 purged 60 embargoed 12
+fold 2: train 3078 test 1050 purged 60 embargoed 12
 fold 3: train 3120 test 1050 purged 30 embargoed 0
 walk-forward 0: train 1770 test 600 purged 30
 walk-forward 1: train 2370 test 600 purged 30
@@ -168,7 +168,7 @@ walk-forward 2: train 2970 test 600 purged 30
 walk-forward 3: train 3570 test 600 purged 30
 ```
 
-Each split is a `Split` with row indices into the panel (`train`, `test`), the test interval and the counts of purged and embargoed rows. Here 30 rows are purged per fold: 5 label bars times 6 symbols. Pass `label_end=` (a column with the time each label becomes known) instead of `horizon` when labels do not end exactly `horizon` bars later.
+Each split is a `Split` with row indices into the panel (`train`, `test`), the test interval and the counts of purged and embargoed rows. Here 30 rows are purged on each side of a test block that has a neighbour: 5 label bars times 6 symbols (the first and last folds have one side). Pass `label_end=` (a column with the time each label becomes known) instead of `horizon` when labels do not end exactly `horizon` bars later.
 
 ### Walk-forward prediction
 

@@ -129,6 +129,7 @@ from vietquant.backtest.execution import (
     SyntheticFill,
     TouchFill,
     ZeroCost,
+    on_ladder,
 )
 from vietquant.backtest.financing import CashSettlement, Financing, LedgerEntry
 from vietquant.backtest.futures_lifecycle import FuturesConfig, RollSpec, futures_symbols
@@ -174,6 +175,7 @@ from vietquant.data.corporate import (
     RIGHTS_POLICIES,
     ActionType,
     CorporateAction,
+    action_order,
     check_symbols,
     price_factor,
 )
@@ -665,6 +667,7 @@ class _Simulation:
         self._ts = 0
         self._next_id = 1
         self._tickets: dict[int, _Ticket] = {}
+        self._ladders: dict[tuple[str, Any], Instrument] = {}
         self._pending: dict[int, _Ticket] = {}
         self._policy = BarPolicy(config.intrabar, config.trail_update, config.stop_latency_bars)
         self._contingency: ContingencyManager[int] = ContingencyManager()
@@ -681,7 +684,7 @@ class _Simulation:
         self._delist_warnings: list[str] = []
         self._plan_delistings()
         self._actions: dict[str, list[CorporateAction]] = {}
-        for action in sorted(config.corporate_actions, key=lambda a: a.ex_date):
+        for action in sorted(config.corporate_actions, key=action_order):
             self._actions.setdefault(action.symbol, []).append(action)
         self._acct: BarAccount | None = None
         self._rights_possible = any(a.type is ActionType.RIGHTS for a in config.corporate_actions)
@@ -775,6 +778,18 @@ class _Simulation:
         """Rules in force for ``symbol`` now (``None`` for an unruled symbol)."""
         clock = self._clocks.get(symbol)
         return None if clock is None else clock.rules
+
+    def _priced(self, instrument: Instrument, clock: SymbolClock | None) -> Instrument:
+        """``instrument`` as the fill models see it: for a ruled symbol, prices snap to the tick
+        ladder in force (not to the flat ``Instrument.tick_size`` that sizes orders)."""
+        rules = None if clock is None else clock.rules
+        if rules is None:
+            return instrument
+        key = (instrument.symbol, rules.ticks)
+        found = self._ladders.get(key)
+        if found is None:
+            found = self._ladders[key] = on_ladder(instrument, rules.ticks)
+        return found
 
     def _plan_rolls(self) -> None:
         """Trigger timestamp of each roll: the last timeline bar before the roll date."""
@@ -922,7 +937,7 @@ class _Simulation:
                 ord_.init_trail(
                     order,
                     ticket.bo.cond,
-                    self._instruments[symbol],
+                    self._priced(self._instruments[symbol], clock),
                     None if last is None else last.close,
                 )
         return order.id
@@ -1127,6 +1142,22 @@ class _Simulation:
             t.order for t in self._pending.values() if symbol is None or t.order.symbol == symbol
         )
 
+    def working_quantity(self, symbol: str) -> Decimal:
+        """Signed remaining quantity of resting plain entry orders (market, limit and auction
+        orders that are neither reduce-only, contingent nor engine-generated)."""
+        total = _ZERO
+        for t in self._pending.values():
+            o = t.order
+            if (
+                o.symbol == symbol
+                and o.type in _PLAIN_TYPES
+                and not o.reduce_only
+                and o.contingency is None
+                and o.tag not in ("margin_call", "roll")
+            ):
+                total += o.side.sign * t.remaining
+        return total
+
     # -- order bookkeeping ---------------------------------------------------------
 
     def _set_order(self, ticket: _Ticket, order: Order) -> None:
@@ -1202,7 +1233,13 @@ class _Simulation:
             if reference is None:
                 last = self._data.last_bar(ticket.order.symbol, self._ts)
                 reference = None if last is None else last.close
-            ord_.init_trail(bo.order, bo.cond, self._instruments[ticket.order.symbol], reference)
+            instrument = self._instruments[ticket.order.symbol]
+            ord_.init_trail(
+                bo.order,
+                bo.cond,
+                self._priced(instrument, self._clocks.get(ticket.order.symbol)),
+                reference,
+            )
 
     def record(self, ts_ns: int, values: Mapping[str, float]) -> None:
         for name, value in values.items():
@@ -1570,6 +1607,7 @@ class _Simulation:
         """Quote a plain order on the main board, or on its own board (PLO, negotiated, odd lot)."""
         boards = self._boards
         rules = None if clock is None else clock.rules
+        instrument = self._priced(instrument, clock)
         if order.type in SPECIAL_TYPES or (
             boards.active and reference is None and fixed is None and boards.is_odd(order, rules)
         ):
@@ -1710,7 +1748,9 @@ class _Simulation:
             bar = self._bars.get(ticket.order.symbol)
             if bar is None or ticket.held or self._ts < ticket.trail_since:
                 continue
-            ord_.update_trail(bo.order, bo.cond, bar, self._instruments[ticket.order.symbol])
+            instrument = self._instruments[ticket.order.symbol]
+            clock = self._clocks.get(ticket.order.symbol)
+            ord_.update_trail(bo.order, bo.cond, bar, self._priced(instrument, clock))
 
     def _attempt(self, ticket: _Ticket, bar: Bar, volume_used: dict[str, Decimal]) -> None:
         order = ticket.order
@@ -1823,7 +1863,7 @@ class _Simulation:
         plan = ord_.plan_bar(
             bo,
             bar,
-            instrument,
+            self._priced(instrument, clock),
             ticket.remaining,
             self._policy,
             position=held,

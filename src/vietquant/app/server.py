@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import csv
+import functools
 import hashlib
 import io
 import json
@@ -43,6 +44,7 @@ from vietquant.app.worlddata import CsvFile, WorldData
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
+from vietquant.data.io import untrusted_sql
 from vietquant.regimes.study import DEMO_REGIME_STUDY, run_regime_study
 from vietquant.rl.agents import AGENTS, EXTRA_AGENTS
 from vietquant.rl.experiment import (
@@ -358,7 +360,8 @@ class AppServer:
         if not self._heavy.acquire(blocking=False):
             raise ApiError(429, "busy", "Too many simulations are running; try again shortly.")
         try:
-            return job()
+            with untrusted_sql():
+                return job()
         except lab.LabConfigError as exc:
             raise ApiError(400, "invalid_config", str(exc)) from None
         except ApiError:
@@ -408,6 +411,27 @@ class AppServer:
             raise lab.LabConfigError("data.csv must be a relative path inside the workspace")
         if not target.is_file():
             raise lab.LabConfigError("data.csv was not found in the workspace")
+
+    def contain(self, value: object, where: str, *, allow_absolute: bool = False) -> str:
+        """Resolve a config path inside the workspace (``LabConfigError`` otherwise)."""
+        return lab.contain_workspace_file(
+            value, where, workspace=self.workspace, allow_absolute=allow_absolute
+        )
+
+    def guard_config(self, config: Any) -> Any:
+        """Sanitised copy of a client config: ``study``, ``macro`` and stores are refused and
+        every file (``data``, ``execution.detail.bars``, ``*_file`` and path keys anywhere,
+        nested strategies included) must be a workspace file, rewritten to its resolved path."""
+        return lab.guard_untrusted_config(config, self.contain)
+
+    def search_guard(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """The per-trial spec guard of a search (picklable for process engines)."""
+        return functools.partial(
+            lab.guard_untrusted_config,
+            contain=functools.partial(
+                lab.contain_workspace_file, workspace=self.workspace, allow_absolute=True
+            ),
+        )
 
     # ------------------------------------------------------------------ data files
 
@@ -572,16 +596,15 @@ class AppServer:
 
     def backtest(self, config: object) -> dict[str, Any]:
         def build() -> dict[str, Any]:
-            self.resolve_csv(config)
-            run = lab.run_backtest_config(config, base_dir=self.workspace)
+            run = lab.run_backtest_config(self.guard_config(config), base_dir=self.workspace)
             return {"summary": run.summary, "payload": run.payload}
 
         return self.cached("backtest", config, lambda: self.run_heavy(build))
 
     def regime_study(self, config: object) -> dict[str, Any]:
         def build() -> dict[str, Any]:
-            self.resolve_csv(config)
-            study = run_regime_study(config, base_dir=self.workspace)  # type: ignore[arg-type]
+            safe = self.guard_config(config)
+            study = run_regime_study(safe, base_dir=self.workspace)
             return {"summary": study.summary, "payload": study.payload}
 
         return self.cached("regime-study", config, lambda: self.run_heavy(build))
@@ -590,9 +613,8 @@ class AppServer:
         _check_rl_limits(config)
 
         def build() -> dict[str, Any]:
-            env = config.get("env") if isinstance(config, dict) else None
-            self.resolve_csv(env.get("config") if isinstance(env, dict) else None)
-            experiment = run_rl_experiment(config, base_dir=self.workspace)  # type: ignore[arg-type]
+            safe = self.guard_config(config)
+            experiment = run_rl_experiment(safe, base_dir=self.workspace)
             return {"summary": experiment.summary, "payload": experiment.payload}
 
         return self.cached("rl-experiment", config, lambda: self.run_heavy(build))

@@ -162,6 +162,16 @@ class ServerConfig:
         return out
 
 
+def _loopback_host(header: str) -> bool:
+    """Whether a ``Host`` header names a loopback interface (any port)."""
+    header = header.strip()
+    if header.startswith("["):
+        name = header[1 : header.find("]")] if "]" in header else ""
+    else:
+        name = header.rsplit(":", 1)[0] if header.count(":") == 1 else header
+    return name in LOOPBACK_HOSTS
+
+
 # --------------------------------------------------------------------------------- hub and jobs
 
 
@@ -594,6 +604,25 @@ class ApiServer:
             {"WWW-Authenticate": 'Bearer realm="vietquant"'},
         )  # fmt: skip
 
+    def check_browser_request(self, headers: dict[str, str]) -> None:
+        """Refuse DNS rebinding and cross-site requests while the server has no tokens.
+
+        Without tokens every local client is ``trader``, so a web page the operator visits could
+        otherwise drive the API (a body-less ``POST`` needs no CORS preflight; a rebound host
+        name is same-origin).  ``Host`` must name the loopback interface; a browser ``Origin``
+        must be the server itself or one of ``cors_origins``.  With tokens configured the bearer
+        token authenticates, so no check applies."""
+        if len(self.config.tokens):
+            return
+        host = headers.get("host")
+        if host is not None and not _loopback_host(host):
+            raise ApiError(403, "forbidden_host", "Forbidden host.")
+        origin = headers.get("origin")
+        if origin is None or origin in self.config.cors_origins or "*" in self.config.cors_origins:
+            return
+        if host is None or origin != f"http://{host}":
+            raise ApiError(403, "forbidden_origin", "Cross-origin request refused.")
+
     def _authorize(self, principal: Principal, role: str) -> None:
         if not role_allows(principal.role, role):
             raise ApiError(403, "forbidden", f"This endpoint needs the {role!r} role.")
@@ -613,6 +642,7 @@ class ApiServer:
         ip: str,
     ) -> Response:
         try:
+            self.check_browser_request(headers)
             if method == "OPTIONS":
                 return self._preflight(headers)
             route, params, allowed = self.routes.match(method, path)
@@ -683,6 +713,7 @@ class ApiServer:
         ip: str,
     ) -> None:
         try:
+            self.check_browser_request(headers)
             if "upgrade" not in headers.get("connection", "").lower():
                 raise ApiError(400, "bad_upgrade", "Connection: Upgrade is required.")
             if headers.get("sec-websocket-version") != "13":

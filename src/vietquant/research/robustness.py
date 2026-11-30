@@ -376,11 +376,12 @@ def random_signal_baseline(
     """Distribution of a statistic for random, non-overlapping trades of matched size.
 
     ``returns`` are the per-bar returns of the traded asset.  Each simulation places
-    ``n_trades`` trades uniformly at random without overlap, with the given ``holding`` periods
-    (one int for all, or one per trade), earning ``side * returns`` while held (``side`` is
-    ``1``, ``-1`` or ``"random"`` for a fair coin per trade) and paying ``cost`` (fraction) on
-    entry and on exit.  The per-bar strategy return series (zero when flat) is summarised by
-    ``statistic``.  Compare your strategy's value as ``observed``.
+    ``n_trades`` trades uniformly at random (every non-overlapping placement equally likely),
+    with the given ``holding`` periods (one int for all, or one per trade), earning
+    ``side * returns`` while held (``side`` is ``1``, ``-1`` or ``"random"`` for a fair coin
+    per trade) and paying ``cost`` (fraction) on entry and on exit.  The per-bar strategy
+    return series (zero when flat) is summarised by ``statistic``.  Compare your strategy's
+    value as ``observed``.
     """
     if n < 1 or n_trades < 1:
         raise ValueError("n and n_trades must be positive")
@@ -401,7 +402,10 @@ def random_signal_baseline(
     for _ in range(n):
         order = holds[:]
         rng.shuffle(order)
-        cuts = sorted(rng.randint(0, free) for _ in range(n_trades))
+        # n distinct slots out of free + n, minus their rank = a uniform non-decreasing gap
+        # sequence in [0, free], i.e. every non-overlapping placement is equally likely (sorted
+        # i.i.d. draws would under-weight adjacent trades).
+        cuts = [p - k for k, p in enumerate(sorted(rng.sample(range(free + n_trades), n_trades)))]
         series = [0.0] * total
         used = 0
         for cut, length in zip(cuts, order, strict=True):

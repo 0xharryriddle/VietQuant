@@ -116,6 +116,45 @@ _ALLOWED = (
 )
 
 
+_MAX_INT_BITS = 4096
+_MAX_EXPONENT = 64
+
+
+def _checked_pow(a: Any, b: Any) -> Any:
+    """``a ** b`` with the cost of the integer result bounded (a space is untrusted input)."""
+    if isinstance(a, int) and isinstance(b, int) and not isinstance(a, bool):
+        if b > _MAX_EXPONENT or abs(a).bit_length() * max(b, 0) > _MAX_INT_BITS:
+            raise SearchError("expression power is too large")
+    elif isinstance(a, str | bytes | list | tuple) or isinstance(b, str | bytes | list | tuple):
+        raise SearchError("expression power needs numbers")
+    return a**b
+
+
+def _checked_mul(a: Any, b: Any) -> Any:
+    """``a * b`` for numbers only (no string or list repetition), integer size bounded."""
+    if isinstance(a, str | bytes | list | tuple) or isinstance(b, str | bytes | list | tuple):
+        raise SearchError("expression multiplication needs numbers")
+    if isinstance(a, int) and isinstance(b, int):
+        if a.bit_length() + b.bit_length() > _MAX_INT_BITS:
+            raise SearchError("expression product is too large")
+    return a * b
+
+
+class _Bound(ast.NodeTransformer):
+    """Route ``*`` and ``**`` through the checked helpers."""
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        helper = {ast.Pow: "__vq_pow", ast.Mult: "__vq_mul"}.get(type(node.op))
+        if helper is None:
+            return node
+        call = ast.Call(ast.Name(helper, ast.Load()), [node.left, node.right], [])
+        return ast.copy_location(call, node)
+
+
+_HELPERS: dict[str, Callable[..., Any]] = {"__vq_pow": _checked_pow, "__vq_mul": _checked_mul}
+
+
 def compile_expression(text: str, names: Sequence[str] | None = None) -> Callable[[Mapping], Any]:
     """Compile a small arithmetic/boolean expression over parameter names.
 
@@ -139,10 +178,11 @@ def compile_expression(text: str, names: Sequence[str] | None = None) -> Callabl
             used.add(node.id)
     if names is not None and used - set(names):
         raise SearchError(f"expression {text!r} uses unknown names {sorted(used - set(names))}")
+    tree = ast.fix_missing_locations(_Bound().visit(tree))
     code = compile(tree, "<expression>", "eval")
 
     def evaluate(params: Mapping[str, Any]) -> Any:
-        return eval(code, {"__builtins__": {}, **_FUNCS}, dict(params))  # noqa: S307 - whitelisted AST
+        return eval(code, {"__builtins__": {}, **_FUNCS, **_HELPERS}, dict(params))  # noqa: S307 - whitelisted AST
 
     return evaluate
 

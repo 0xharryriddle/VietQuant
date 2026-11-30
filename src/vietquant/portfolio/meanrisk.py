@@ -85,6 +85,13 @@ class _Spec:
     target: float | None
     names: tuple[str, ...]
 
+    def perturb(self) -> float:
+        """Size of the LP anti-degeneracy perturbation: ``1e-8`` of the typical absolute scenario
+        return (floored at ``1e-12``, capped at ``1e-8``), so the objective error it causes is
+        about ``1e-8`` relative to the returns, whatever their units."""
+        mean_abs = math.fsum(abs(v) for r in self.rows for v in r) / (self.t * self.n)
+        return min(1e-8, max(1e-12, 1e-8 * mean_abs))
+
     def risk(self, w: Sequence[float]) -> float:
         return portfolio_risk(self.measure, w, self.rows, level=self.level, target=self.target)
 
@@ -267,8 +274,8 @@ class _Builder:
                 self.risk = {alpha: 1.0, **{j: 1.0 / (t * (1.0 - s.level)) for j in u}}
 
 
-def _solve_lp(model: LPModel, backend: str, tol: float) -> Any:
-    res = model.solve(tol=tol, backend=backend, perturb=1e-8)
+def _solve_lp(model: LPModel, backend: str, tol: float, perturb: float) -> Any:
+    res = model.solve(tol=tol, backend=backend, perturb=perturb)
     if res.status == "infeasible":
         raise ValueError("infeasible: the constraints admit no portfolio")
     if res.status == "unbounded":
@@ -358,7 +365,7 @@ def _optimise(
                 cuts += 1
 
     if not nonlinear:
-        res = _solve_lp(m, backend, tol)
+        res = _solve_lp(m, backend, tol, spec.perturb())
         x = [res.x[j] for j in w]
         return _Out(x, res.iterations, 0, 0.0, res.kkt, True, tuple(notes))
     add_cuts(start)
@@ -367,7 +374,7 @@ def _optimise(
     kkt = 0.0
     converged = False
     for _ in range(max_cuts):
-        res = _solve_lp(m, backend, tol)
+        res = _solve_lp(m, backend, tol, spec.perturb())
         iterations += res.iterations
         kkt = max(kkt, res.kkt)
         x = [res.x[j] for j in w]
@@ -427,7 +434,7 @@ def _charnes_cooper(spec: _Spec, c: Constraints, rf: float, *, backend: str, tol
     scale = max((abs(m - rf) for m in spec.mu), default=1.0) or 1.0
     b.m.add_row({**{b.w[i]: spec.mu[i] for i in range(n)}, b.kappa: -rf}, scale, scale)
     try:
-        res = _solve_lp(b.m, backend, tol)
+        res = _solve_lp(b.m, backend, tol, spec.perturb())
     except ValueError as exc:
         if "infeasible" in str(exc) or "unbounded" in str(exc):
             raise ValueError("ratio: no feasible portfolio has a positive excess return") from exc
@@ -582,6 +589,23 @@ def mean_risk(
         out_r = _optimise(spec, c, "min_risk", min_return=min_return, **common)
     elif objective == "max_return":
         out_r = _optimise(spec, c, "max_return", limit=risk_limit, **common)
+        if risk_limit is not None:
+            # the LP's anti-degeneracy perturbation (1e-8 absolute) and the Kelley gap can leave the
+            # risk a little above the limit; tighten the limit by the excess until it holds
+            lo_, up_ = c.bounds(n)
+            tight = risk_limit
+            for _ in range(4):
+                wv = [min(max(v, lo_[i]), up_[i]) for i, v in enumerate(out_r.w)]
+                excess = spec.risk(wv) - risk_limit
+                if excess <= 1e-12 * risk_limit:
+                    break
+                tight -= excess * 1.05
+                if tight <= 0:
+                    break
+                try:
+                    out_r = _optimise(spec, c, "max_return", limit=tight, **common)
+                except ValueError:  # the limit sits at the minimum attainable risk
+                    break
     else:
         out_r = _optimise(spec, c, "utility", lam=risk_aversion, **common)
     lo, up = c.bounds(n)

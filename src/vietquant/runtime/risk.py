@@ -170,6 +170,7 @@ class RiskEngine:
         self._sent: deque[int] = deque()
         self._day: object = None
         self._day_start_equity = _ZERO
+        self._last_equity: Decimal | None = None
         self._consecutive_rejects = 0
         self.killed = False
         self.kill_reason = ""
@@ -195,10 +196,15 @@ class RiskEngine:
         return self._accounting.equity - self._day_start_equity
 
     def _roll_day(self) -> None:
+        """Start a new daily-loss window on the first call of a new (``timezone``) day.  Its
+        baseline is the equity seen at the last call of the previous day, so a gap between the
+        sessions counts as that day's loss instead of being absorbed by the first mark."""
         day = from_ns(self._now()).astimezone(self._tz).date()
+        equity = self._accounting.equity
         if day != self._day:
             self._day = day
-            self._day_start_equity = self._accounting.equity
+            self._day_start_equity = equity if self._last_equity is None else self._last_equity
+        self._last_equity = equity
 
     def on_account(self) -> str | None:
         """Re-evaluate account-level limits after marks or fills; arms the kill switch and
@@ -497,15 +503,18 @@ class RiskEngine:
                     _ZERO,
                 )
                 projected = held + working + sign * request.quantity
-            if max_position is not None and abs(projected) > max_position:
-                return f"projected position {projected} exceeds max_position {max_position}"
-            if cfg.max_position_notional is not None:
-                value = abs(projected) * price * mult  # type: ignore[operator]
-                if value > cfg.max_position_notional:
-                    return (
-                        f"projected position notional {value} exceeds "
-                        f"max_position_notional {cfg.max_position_notional}"
-                    )
+            # an order that does not grow the projected position only reduces risk: it stays
+            # allowed while the book is already above a (lowered) limit
+            if abs(projected) > abs(held + working):
+                if max_position is not None and abs(projected) > max_position:
+                    return f"projected position {projected} exceeds max_position {max_position}"
+                if cfg.max_position_notional is not None:
+                    value = abs(projected) * price * mult  # type: ignore[operator]
+                    if value > cfg.max_position_notional:
+                        return (
+                            f"projected position notional {value} exceeds "
+                            f"max_position_notional {cfg.max_position_notional}"
+                        )
         if cfg.max_gross_exposure is not None:
             if self._oms.hedging:  # an order that is not reduce-only always adds gross exposure
                 growth = request.quantity * price * mult  # type: ignore[operator]

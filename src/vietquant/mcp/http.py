@@ -33,6 +33,8 @@ from vietquant.mcp.tools import ResearchSession
 ENDPOINT = "/mcp"
 MAX_BODY_BYTES = 4 << 20
 MAX_SESSIONS = 256
+MAX_CONNECTIONS = 64  # concurrent connections (one thread each); the rest are closed unanswered
+REQUEST_TIMEOUT_S = 30.0  # a client may not hold a connection while sending nothing
 _DRAIN_LIMIT = 32 << 20
 _JSON = "application/json"
 
@@ -98,6 +100,7 @@ class McpHttpServer(ThreadingHTTPServer):
         self.research = session
         self.token = token
         self.lock = threading.Lock()
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.sessions: dict[str, McpServer] = {}
         bound = self.server_address[1]
         allowed = {_origin_key(o) for o in allow_origins}
@@ -105,6 +108,22 @@ class McpHttpServer(ThreadingHTTPServer):
             allowed.add(f"http://{name}")
             allowed.add(f"http://{name}:{bound}")
         self.allowed_origins = allowed
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
     @property
     def url(self) -> str:
@@ -117,6 +136,7 @@ class _Handler(BaseHTTPRequestHandler):
     server: McpHttpServer
     protocol_version = "HTTP/1.1"
     server_version = "vietquant-mcp"
+    timeout = REQUEST_TIMEOUT_S
 
     def log_message(self, format: str, *args: Any) -> None:
         print(
@@ -223,7 +243,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _read_body(self) -> bytes | None:
         length_text = self.headers.get("Content-Length")
-        if length_text is None or not length_text.isdigit():
+        if length_text is None or not (length_text.isascii() and length_text.isdigit()):
             self.close_connection = True
             self._fail(411, INVALID_REQUEST, "Content-Length is required")
             return None

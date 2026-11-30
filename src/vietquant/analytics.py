@@ -34,6 +34,14 @@ _BUY = "buy"
 # --------------------------------------------------------------------------- basics
 
 
+def _finite(values: Sequence[float], name: str = "values") -> Sequence[float]:
+    """Reject NaN/inf: sorting, ``max`` and comparisons would otherwise turn them into a wrong
+    but plausible number instead of an error."""
+    if not all(map(math.isfinite, values)):
+        raise ValueError(f"{name} must be finite (no NaN or inf)")
+    return values
+
+
 def _mean(values: Sequence[float]) -> float:
     return math.fsum(values) / len(values)
 
@@ -43,6 +51,7 @@ def _std(values: Sequence[float]) -> float | None:
     n = len(values)
     if n < 2:
         return None
+    _finite(values)
     mean = _mean(values)
     std = math.sqrt(math.fsum((v - mean) ** 2 for v in values) / (n - 1))
     return None if std <= _FLAT * max(abs(mean), _FLAT) else std
@@ -77,6 +86,7 @@ def _quantile(sorted_values: Sequence[float], q: float) -> float:
 
 def simple_returns(values: Sequence[float]) -> list[float]:
     """Simple period returns ``v[i]/v[i-1] - 1``; previous values must be positive."""
+    _finite(values)
     out: list[float] = []
     for previous, current in zip(values, values[1:], strict=False):
         if previous <= 0.0:
@@ -87,6 +97,7 @@ def simple_returns(values: Sequence[float]) -> list[float]:
 
 def log_returns(values: Sequence[float]) -> list[float]:
     """Log returns ``ln(v[i]/v[i-1])``; all values must be positive."""
+    _finite(values)
     if any(v <= 0.0 for v in values):
         raise ValueError("values must be positive")
     return [math.log(b / a) for a, b in zip(values, values[1:], strict=False)]
@@ -101,6 +112,7 @@ def drawdown_series(values: Sequence[float]) -> list[float]:
     Only the first value must be positive; a ruined account (value ``<= 0``) shows a
     drawdown of ``-100%`` or worse rather than being rejected.
     """
+    _finite(values)
     if values and values[0] <= 0.0:
         raise ValueError("first value must be positive")
     out: list[float] = []
@@ -149,6 +161,7 @@ def annualized_return(returns: Sequence[float], periods_per_year: int = 252) -> 
     """Geometric annualized return; ``None`` if empty or wealth reaches zero."""
     if not returns:
         return None
+    _finite(returns, "returns")
     growth = math.prod(1.0 + r for r in returns)
     if growth <= 0.0:
         return None
@@ -168,6 +181,7 @@ def _sharpe_of(excess: Sequence[float], periods_per_year: int) -> float | None:
 def _sortino_of(excess: Sequence[float], periods_per_year: int) -> float | None:
     if not excess:
         return None
+    _finite(excess, "returns")
     downside = math.sqrt(math.fsum(min(e, 0.0) ** 2 for e in excess) / len(excess))
     if downside <= _FLAT * _FLAT:
         return None
@@ -227,7 +241,7 @@ def value_at_risk(returns: Sequence[float], level: float = 0.95) -> float | None
     _check_open_unit(level, "level")
     if not returns:
         return None
-    return -_quantile(sorted(returns), 1.0 - level)
+    return -_quantile(sorted(_finite(returns, "returns")), 1.0 - level)
 
 
 def conditional_value_at_risk(returns: Sequence[float], level: float = 0.95) -> float | None:
@@ -235,7 +249,7 @@ def conditional_value_at_risk(returns: Sequence[float], level: float = 0.95) -> 
     _check_open_unit(level, "level")
     if not returns:
         return None
-    ordered = sorted(returns)
+    ordered = sorted(_finite(returns, "returns"))
     threshold = _quantile(ordered, 1.0 - level)
     return -_mean([r for r in ordered if r <= threshold])
 
@@ -273,6 +287,7 @@ def beta_alpha(
     _check_paired(returns, benchmark_returns)
     if len(returns) < 2 or _std(benchmark_returns) is None:
         return None
+    _finite(returns, "returns")
     mb, mr = _mean(benchmark_returns), _mean(returns)
     cov = math.fsum((b - mb) * (r - mr) for b, r in zip(benchmark_returns, returns, strict=True))
     var = math.fsum((b - mb) ** 2 for b in benchmark_returns)
@@ -367,6 +382,7 @@ def histogram(values: Sequence[float], bins: int) -> tuple[list[float], list[int
         raise ValueError("bins must be positive")
     if not values:
         raise ValueError("values must not be empty")
+    _finite(values)
     low, high = min(values), max(values)
     if low == high:
         low, high = low - 0.5, high + 0.5
@@ -431,6 +447,102 @@ def deflated_sharpe_ratio(
     """PSR against the expected maximum Sharpe of ``n_trials`` independent trials."""
     benchmark = expected_max_sharpe(n_trials, sr_variance)
     return probabilistic_sharpe_ratio(sr, benchmark, n_obs, skew, kurtosis)
+
+
+def min_track_record_length(
+    sr: float,
+    sr_benchmark: float = 0.0,
+    skew: float = 0.0,
+    kurtosis: float = 3.0,
+    confidence: float = 0.95,
+) -> int | None:
+    """Minimum track record length (Bailey & López de Prado 2012, eq. 13), in observations.
+
+    ``1 + [1 - skew*sr + (kurtosis - 1)/4 * sr^2] * (z / (sr - sr_benchmark))^2`` with ``z`` the
+    ``confidence`` quantile of the standard normal, rounded up: the number of return periods
+    needed for the PSR of ``sr`` against ``sr_benchmark`` to reach ``confidence``.  ``sr`` and
+    ``sr_benchmark`` are non-annualised (per observation); ``kurtosis`` is non-excess.  ``None``
+    when ``sr <= sr_benchmark`` (no length suffices) or the variance term is not positive.
+    """
+    _check_open_unit(confidence, "confidence")
+    variance = 1.0 - skew * sr + (kurtosis - 1.0) / 4.0 * sr * sr
+    if sr <= sr_benchmark or variance <= 0.0:
+        return None
+    z = _NORMAL.inv_cdf(confidence)
+    return math.ceil(1.0 + variance * (z / (sr - sr_benchmark)) ** 2)
+
+
+def min_backtest_length(n_trials: int, target_sharpe: float) -> float | None:
+    """Minimum backtest length in years (Bailey, Borwein, López de Prado & Zhu 2014).
+
+    ``n_trials`` unskilled strategies tested on ``Y`` years of data have annualised Sharpe
+    estimates with standard deviation ``1 / sqrt(Y)``, so the best of them is expected to reach
+    ``E[max_N] / sqrt(Y)`` (``E[max_N]`` = expected maximum of ``N`` standard normals, see
+    :func:`expected_max_sharpe`).  The length is the smallest ``Y`` for which that expected
+    maximum stays below ``target_sharpe`` (annualised): ``(E[max_N] / target_sharpe)^2``.  The
+    paper's bound ``2 ln N / target_sharpe^2`` is slightly larger.  ``0.0`` for one trial;
+    ``None`` when ``target_sharpe <= 0``.
+    """
+    if n_trials < 1:
+        raise ValueError("n_trials must be positive")
+    if target_sharpe <= 0.0:
+        return None
+    return (expected_max_sharpe(n_trials, 1.0) / target_sharpe) ** 2
+
+
+HAIRCUT_METHODS = ("bonferroni", "holm", "bhy")
+
+
+def haircut_sharpe(
+    sr: float, n_obs: int, n_tests: int, *, method: str = "bhy", rank: int = 1
+) -> dict[str, float | str | None]:
+    """Haircut Sharpe ratio (Harvey & Liu 2015, "Backtesting", *J. Portfolio Management* 42(1)).
+
+    The Sharpe ratio ``sr`` (non-annualised, per observation) has t-statistic ``sr * sqrt(n_obs)``
+    and single-test p-value ``2 * (1 - Phi(|t|))``.  The p-value is adjusted for ``n_tests``
+    tried strategies (``M``) where this one has the ``rank``-th smallest p-value (1 = best, the
+    usual case for a selected strategy): Bonferroni ``M p``, Holm ``(M - rank + 1) p`` and
+    Benjamini-Hochberg-Yekutieli ``M c(M) p / rank`` with ``c(M) = sum 1/j``, each capped at 1.
+    The adjusted p-value maps back to a t-statistic and the adjusted Sharpe ``t_adj / sqrt(n_obs)``;
+    ``haircut = 1 - adjusted / sr``.  Normal returns are assumed (no skew/kurtosis correction),
+    and the adjusted Sharpe is ``0`` when the adjusted p-value reaches 1.  Returns ``sharpe``,
+    ``t_stat``, ``p_value``, ``adjusted_p_value``, ``adjusted_sharpe``, ``haircut``, ``method``;
+    the Sharpe fields are ``None`` for ``sr <= 0``.
+    """
+    if method not in HAIRCUT_METHODS:
+        raise ValueError(f"method must be one of {', '.join(HAIRCUT_METHODS)}")
+    if n_obs < 2 or n_tests < 1 or not 1 <= rank <= n_tests:
+        raise ValueError("need n_obs >= 2 and 1 <= rank <= n_tests")
+    t = sr * math.sqrt(n_obs)
+    p = 2.0 * _NORMAL.cdf(-abs(t))
+    if method == "bonferroni":
+        factor = float(n_tests)
+    elif method == "holm":
+        factor = float(n_tests - rank + 1)
+    else:
+        factor = n_tests * math.fsum(1.0 / j for j in range(1, n_tests + 1)) / rank
+    adjusted_p = min(1.0, p * factor)
+    out: dict[str, float | str | None] = {
+        "sharpe": sr,
+        "t_stat": t,
+        "p_value": p,
+        "adjusted_p_value": adjusted_p,
+        "adjusted_sharpe": None,
+        "haircut": None,
+        "method": method,
+    }
+    if sr > 0.0:
+        # An underflowed p-value (|t| > ~38) cannot be inverted; the multiplier is then
+        # immaterial next to the evidence, so no haircut is applied.
+        if adjusted_p >= 1.0:
+            t_adj = 0.0
+        elif adjusted_p <= 0.0:
+            t_adj = t
+        else:
+            t_adj = -_NORMAL.inv_cdf(adjusted_p / 2.0)
+        out["adjusted_sharpe"] = t_adj / math.sqrt(n_obs)
+        out["haircut"] = 1.0 - t_adj / t
+    return out
 
 
 def bootstrap_sharpe_interval(
@@ -792,19 +904,21 @@ def tail_ratio(returns: Sequence[float], level: float = 0.95) -> float | None:
     _check_open_unit(level, "level")
     if not returns:
         return None
-    ordered = sorted(returns)
+    ordered = sorted(_finite(returns, "returns"))
     lower = abs(_quantile(ordered, 1.0 - level))
     return None if lower <= _FLAT * _FLAT else abs(_quantile(ordered, level)) / lower
 
 
 def gain_to_pain(returns: Sequence[float]) -> float | None:
     """Schwager's gain-to-pain: ``sum(returns) / |sum of negative returns|``."""
+    _finite(returns, "returns")
     pain = -math.fsum(r for r in returns if r < 0.0)
     return None if pain <= 0.0 else math.fsum(returns) / pain
 
 
 def payoff_ratio(returns: Sequence[float]) -> float | None:
     """Average win divided by the absolute average loss (zeros are neither)."""
+    _finite(returns, "returns")
     wins = [r for r in returns if r > 0.0]
     losses = [r for r in returns if r < 0.0]
     if not wins or not losses:
@@ -814,6 +928,7 @@ def payoff_ratio(returns: Sequence[float]) -> float | None:
 
 def win_loss_ratio(returns: Sequence[float]) -> float | None:
     """Number of winning periods divided by the number of losing periods."""
+    _finite(returns, "returns")
     losses = sum(1 for r in returns if r < 0.0)
     return None if losses == 0 else sum(1 for r in returns if r > 0.0) / losses
 
@@ -984,6 +1099,7 @@ def edge_ratio(
 
 def omega_ratio(returns: Sequence[float], threshold: float = 0.0) -> float | None:
     """Keating-Shadwick omega: ``sum(max(r - t, 0)) / sum(max(t - r, 0))`` (per-period ``t``)."""
+    _finite(returns, "returns")
     gains = math.fsum(max(r - threshold, 0.0) for r in returns)
     losses = math.fsum(max(threshold - r, 0.0) for r in returns)
     return None if losses <= 0.0 else gains / losses
@@ -991,7 +1107,10 @@ def omega_ratio(returns: Sequence[float], threshold: float = 0.0) -> float | Non
 
 def stability_of_timeseries(returns: Sequence[float]) -> float | None:
     """R-squared of cumulative log wealth against time (1 = perfectly steady compounding)."""
-    if len(returns) < 3 or any(r <= -1.0 for r in returns):
+    if len(returns) < 3:
+        return None
+    _finite(returns, "returns")
+    if any(r <= -1.0 for r in returns):
         return None
     cumulative = list(itertools.accumulate(math.log1p(r) for r in returns))
     corr = _pearson(list(range(len(cumulative))), cumulative)
@@ -1007,6 +1126,8 @@ def _geometric_mean_return(returns: Sequence[float]) -> float:
 
 def _capture(returns: Sequence[float], benchmark: Sequence[float], up: bool) -> float | None:
     _check_paired(returns, benchmark)
+    _finite(returns, "returns")
+    _finite(benchmark, "benchmark")
     pairs = [
         (r, b) for r, b in zip(returns, benchmark, strict=True) if (b > 0.0 if up else b < 0.0)
     ]
@@ -1017,12 +1138,17 @@ def _capture(returns: Sequence[float], benchmark: Sequence[float], up: bool) -> 
 
 
 def up_capture(returns: Sequence[float], benchmark_returns: Sequence[float]) -> float | None:
-    """Geometric mean return in benchmark-up periods over the benchmark's own (empyrical)."""
+    """Per-period geometric mean return in benchmark-up periods over the benchmark's own.
+
+    Morningstar's definition.  empyrical divides *annualised* returns of the same periods instead,
+    which for ~252 selected periods is close to a ratio of cumulative returns and differs a lot.
+    """
     return _capture(returns, benchmark_returns, True)
 
 
 def down_capture(returns: Sequence[float], benchmark_returns: Sequence[float]) -> float | None:
-    """Geometric mean return in benchmark-down periods over the benchmark's own (empyrical)."""
+    """Per-period geometric mean return in benchmark-down periods over the benchmark's own
+    (see :func:`up_capture` for how this differs from empyrical)."""
     return _capture(returns, benchmark_returns, False)
 
 

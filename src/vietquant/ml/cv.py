@@ -8,9 +8,12 @@ Model (López de Prado, *Advances in Financial Machine Learning*, ch. 7): a samp
 timestamp ``t`` has a label that is only known after ``t + horizon`` bars, so its *label
 window* is ``[t, t + horizon]`` (timeline ordinals of the panel's distinct timestamps).
 
-* **Purging** removes every training sample whose label window overlaps the test interval.
-* **Embargo** additionally removes the ``embargo`` timestamps right after a K-fold test
-  interval (serial correlation leaks backwards through overlapping labels), and, for
+* **Purging** removes every training sample whose label window overlaps a test sample's label
+  window: samples before the test interval whose label reaches into it, and samples starting
+  after it but no later than the last label end of the test interval (AFML snippet 7.1: a
+  train label that starts inside a test label's span shares its returns).
+* **Embargo** additionally removes the ``embargo`` timestamps after that last test label end
+  (serial correlation leaks backwards through overlapping labels), and, for
   walk-forward, requires training labels to end ``embargo`` timestamps before the test starts.
 
 * **Combinatorial purged CV** (:func:`combinatorial_purged`) cuts the timeline into ``N`` groups,
@@ -109,6 +112,31 @@ def _rows_by_ordinal(windows: SampleWindows) -> dict[int, list[int]]:
     return rows
 
 
+def _test_span(windows: SampleWindows, a: int, b: int, test: Sequence[int]) -> tuple[int, int, int]:
+    """``(a, b, last label end)`` of a test interval ``[a, b]`` holding the rows ``test``."""
+    return a, b, max([b, *(windows.end[i] for i in test)])
+
+
+def _exclusion(s: int, e: int, spans: Sequence[tuple[int, int, int]], embargo: int) -> int:
+    """``0`` keep, ``1`` purged, ``2`` embargoed for a non-test row with window ``[s, e]``.
+
+    Per test interval ``(a, b, end)``: purged when the label reaches into it from before
+    (``s < a <= e``) or the row starts after it no later than the interval's last label end
+    (``b < s <= end``); embargoed when it starts within ``embargo`` timestamps after that end.
+    """
+    embargoed = False
+    for a, b, end in spans:
+        if s < a:
+            if e >= a:
+                return 1
+        elif s > b:
+            if s <= end:
+                return 1
+            if s <= end + embargo:
+                embargoed = True
+    return 2 if embargoed else 0
+
+
 def purged_kfold(
     panel: Table,
     n_splits: int = 5,
@@ -122,9 +150,9 @@ def purged_kfold(
 
     The distinct timestamps are cut into ``n_splits`` contiguous blocks; each block in turn is
     the test set.  Training rows are all rows outside the block whose label window does not
-    touch the block and that do not start within ``embargo`` timestamps after it (rows *before*
-    the block are purged only when their label reaches into it; rows after it only need the
-    embargo, as their labels lie even further in the future).
+    overlap the label window of any test row (rows before the block whose label reaches into it;
+    rows after it that start no later than the last label end of the block) and that do not
+    start within ``embargo`` timestamps after that last label end.
     """
     _count(n_splits, "n_splits", 2)
     _count(embargo, "embargo", 0)
@@ -138,19 +166,20 @@ def purged_kfold(
     for fold in range(n_splits):
         b = a + size + (1 if fold < extra else 0) - 1
         train, test, purged, embargoed = [], [], 0, 0
+        for ordinal in range(a, b + 1):
+            test.extend(by_start.get(ordinal, ()))
+        spans = [_test_span(windows, a, b, test)]
         for ordinal in sorted(by_start):
+            if a <= ordinal <= b:
+                continue
             for i in by_start[ordinal]:
-                if a <= ordinal <= b:
-                    test.append(i)
-                elif ordinal < a:
-                    if windows.end[i] >= a:
-                        purged += 1
-                    else:
-                        train.append(i)
-                elif ordinal <= b + embargo:
-                    embargoed += 1
-                else:
+                reason = _exclusion(ordinal, windows.end[i], spans, embargo)
+                if reason == 0:
                     train.append(i)
+                elif reason == 1:
+                    purged += 1
+                else:
+                    embargoed += 1
         splits.append(Split(fold, tuple(train), tuple(test), a, b, purged, embargoed))
         a = b + 1
     return splits
@@ -283,10 +312,11 @@ def combinatorial_purged(
     sample count (one sample per timestamp; ``horizon`` required).  The timeline is cut into
     ``n_groups`` contiguous groups (:func:`group_bounds`) and one split is yielded for every
     choice of ``n_test_groups`` groups as the test set: ``C(n_groups, n_test_groups)`` splits in
-    lexicographic order.  A training row is dropped when its label window touches any test group
-    (*purged*) or when it starts within ``embargo`` timestamps after the end of a test group
-    (*embargoed*); nothing else is dropped.  Each group is tested in
-    ``C(n_groups-1, n_test_groups-1)`` splits.
+    lexicographic order.  A training row is dropped when its label window overlaps the label
+    window of a test row (*purged*: it reaches into a test group from before, or starts after a
+    test group no later than that group's last label end) or when it starts within ``embargo``
+    timestamps after that last label end (*embargoed*); nothing else is dropped.  Each group is
+    tested in ``C(n_groups-1, n_test_groups-1)`` splits.
     """
     _check_groups(n_groups, n_test_groups)
     _count(embargo, "embargo", 0)
@@ -300,19 +330,25 @@ def combinatorial_purged(
         for o in range(a, b + 1):
             group_of[o] = g
     start, end = windows.start, windows.end
+    last_end = [b for _, b in bounds]  # per group: last label end among its samples
+    for i, s in enumerate(start):
+        g = group_of[s]
+        last_end[g] = max(last_end[g], end[i])
     for fold, combo in enumerate(itertools.combinations(range(n_groups), n_test_groups)):
         chosen = set(combo)
-        spans = [bounds[g] for g in combo]
+        spans = [(*bounds[g], last_end[g]) for g in combo]
         train, test, purged, embargoed = [], [], 0, 0
         for i, s in enumerate(start):
             if group_of[s] in chosen:
                 test.append(i)
-            elif any(b < s <= b + embargo for _, b in spans):
-                embargoed += 1
-            elif any(s <= b and end[i] >= a for a, b in spans):
+                continue
+            reason = _exclusion(s, end[i], spans, embargo)
+            if reason == 0:
+                train.append(i)
+            elif reason == 1:
                 purged += 1
             else:
-                train.append(i)
+                embargoed += 1
         yield CombinatorialSplit(
             fold,
             tuple(train),

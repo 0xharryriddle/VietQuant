@@ -25,11 +25,12 @@ from vietquant.core.domain import (
     Side,
     TimeInForce,
 )
-from vietquant.markets.base import MarketRules
+from vietquant.markets.base import MarketRules, TickLadder
 
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
 _VOLUME_QUANTUM = Decimal("1e-9")
+_LADDER_EPS = Decimal("1e-12")
 _BPS = Decimal(10_000)
 # Parkinson range-volatility constant: sigma = ln(H/L) / (2 sqrt(ln 2)).
 _PARKINSON = 2 * Decimal(2).ln().sqrt()
@@ -156,6 +157,34 @@ class SlippageModel(Protocol):
     ) -> Decimal:
         """Adverse execution price on the tick grid and inside ``[bar.low, bar.high]``."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class LadderInstrument(Instrument):
+    """``instrument`` priced on a venue's tick ladder: ``round_price`` snaps to the ladder step in
+    force at the price (HOSE: 10 / 50 / 100 VND by price band), not to the flat ``tick_size``
+    that sizes orders.  The engine hands it to the fill models of symbols with market rules, so
+    slippage, trailing levels and ``TouchFill`` never produce an off-ladder price."""
+
+    ladder: TickLadder | None = None
+
+    def round_price(self, price: Decimal, side: Side | None = None) -> Decimal:
+        assert self.ladder is not None
+        return self.ladder.round(price, side)
+
+
+def on_ladder(instrument: Instrument, ladder: TickLadder) -> LadderInstrument:
+    """``instrument`` with prices snapped to ``ladder`` (see :class:`LadderInstrument`)."""
+    return LadderInstrument(
+        instrument.symbol,
+        instrument.asset_class,
+        instrument.currency,
+        instrument.tick_size,
+        instrument.lot_size,
+        instrument.multiplier,
+        instrument.venue,
+        ladder,
+    )
 
 
 def _adverse(instrument: Instrument, side: Side, raw: Decimal, bar: Bar) -> Decimal:
@@ -570,11 +599,25 @@ class TouchFill:
     def reset(self) -> None:
         self._queue.clear()
 
+    def _through_level(self, limit: Decimal, buy: bool, instrument: Instrument) -> Decimal:
+        """The price ``through_ticks`` ticks beyond ``limit``; every step uses the tick in force
+        where it starts (a buy steps down, so from a ladder bound it takes the lower tick)."""
+        ladder = getattr(instrument, "ladder", None)
+        level = limit
+        for _ in range(self.through_ticks):
+            if self.tick is not None:
+                tick = self.tick(level)
+            elif ladder is not None:
+                tick = ladder.tick(level - _LADDER_EPS if buy else level)
+            else:
+                tick = instrument.tick_size
+            level = level - tick if buy else level + tick
+        return level
+
     def quote(
         self, order: Order, limit: Decimal, bar: Bar, instrument: Instrument
     ) -> tuple[Decimal, Liquidity, Decimal | None] | None:
         buy = order.side is Side.BUY
-        sign = 1 if buy else -1
         marketable = bar.open <= limit if buy else bar.open >= limit
         reached = bar.low <= limit if buy else bar.high >= limit
         if self.policy == "touch":
@@ -584,8 +627,7 @@ class TouchFill:
                 (bar.open, Liquidity.TAKER, None) if marketable else (limit, Liquidity.MAKER, None)
             )
         if self.policy == "through":
-            tick = (self.tick(limit) if self.tick else instrument.tick_size) * self.through_ticks
-            level = limit - sign * tick
+            level = self._through_level(limit, buy, instrument)
             if (bar.low > level) if buy else (bar.high < level):
                 return None
             through_open = bar.open <= level if buy else bar.open >= level

@@ -69,6 +69,7 @@ Lower-level helpers: `record_decisions(factory, data, instruments, config) -> De
 ### What it cannot see
 
 - Leakage that does not change when the later data is removed. A signal file written offline by a model trained on the future (for example the `signals_file` of an ML strategy) is identical in the truncated run. Audit such files with a purged walk-forward evaluation instead.
+- A peek through state the audit does not control, such as a module-level global holding the full series (`UP = {...}` computed once, read as `ctx.ts_ns in UP`). The factory receives truncated data, but the global is the same object in every run, so the decision at `t` is identical and the status is `pass`. Replacing the future bars with shuffled or reversed prices does not help either, because the strategy never reads the replaced data. No black-box re-run can detect this; build every precomputed signal inside the factory from its `data` argument (as `PeekNextClose` does), and review globals by hand.
 - Differences that only appear in order *fills* (for example limit orders resting beyond `t`): the audit compares decisions at `t`, not later fills.
 - Backward-adjusted prices: an adjustment pipeline that rescales history on every ex-date makes older prices depend on later corporate actions. The audit is only right if your factory applies the adjustment to the data it is given, as of that data's last date.
 - The engine's end-of-data close of a delisted position fires after the last bar; the audit ignores orders a strategy places in response to it.
@@ -123,3 +124,26 @@ vietquant audit recursive CONFIG [--warmup N] [--startups 50,100,200] [--n-point
 `audit recursive` audits, in order of precedence: each `--indicator` (`sma`, `ema`, `wma` or `rsi` on the close, for example `ema:20`), the `--feature` callable (it imports your module), or, with neither, the values the strategy records with `ctx.record`. The built-in strategies record nothing, so give `--indicator` or `--feature` for them. `--warmup` defaults to the largest of the strategy's `warmup`, `slow`, `lookback`, `window`, `period`, `span` or `long` parameters.
 
 **Limits / not modelled.** A pass is evidence on the sampled timestamps, not a proof: raise `--n-signals` for more confidence. The audit finds dependence on data after the decision time, not other kinds of bias (survivorship, selection, overfitting): see [Methodology](methodology.md) for those.
+
+## 4. Backtest diagnostics
+
+`vietquant.research.diagnostics.diagnose(result, instruments, *, limit=10, seed=0)` reads one `BacktestResult` and returns `{"findings": [...], "truncated": n}`. `lab.summarize` puts it under `summary["diagnostics"]` and the MCP `backtest` tool returns it as `diagnostics`. A finding is `{id, severity, title, evidence: {count, samples}, fix}`; `severity` is `high`, `warn` or `info`, `samples` holds at most five strings. Findings are sorted by severity, capped at `limit`, and `truncated` counts those dropped. The checks use only what the result records and are deterministic (the bootstrap is seeded); a check whose input is missing is skipped.
+
+| id | fires when | severity |
+| --- | --- | --- |
+| `few_trades` | fewer than 30 round trips (adds the minimum track record length when the Sharpe is positive) | `warn`; `high` below 10 |
+| `concentration` | the top 3 trades make more than 50% of a positive total P&L (5+ trades) | `warn`; `high` if the top 1 does |
+| `lucky_curve` | more than 20% of 400 block-bootstrapped (block 5) return paths have Sharpe at most 0, for a run with a positive Sharpe | `warn`; `high` above 40% |
+| `limit_locked_attempts` | orders rejected outside the daily price band | `warn` |
+| `t2_blocked` | sells rejected because the shares were not settled (T+n) | `warn` |
+| `lot_rejections` | orders rejected on lot or odd-lot rules | `warn` |
+| `leverage_rejects` | orders rejected by `max_leverage` | `warn` |
+| `margin_calls` | margin call, unmet call or deficit events | `high` |
+| `high_turnover` | fees plus tax exceed 50% of the gross profit | `warn`; `high` at 100% or more |
+| `idle_capital` | mean gross exposure below 20% of equity | `warn` |
+| `benchmark_beats_strategy` | a benchmark exists, returned more, with lower volatility | `warn` |
+| `warmup_trades` | fills within the first N bars, N the largest of the `warmup`, `slow`, `lookback`, `window`, `period`, `span`, `long` params | `warn` |
+| `param_count` | more than 10 strategy parameters | `warn` |
+| `crisis_periods` | the run covers 2008 GFC, 2020-02-20..2020-04-30, 2022 or VN 2022-04..2022-11 (at least 5 bars): return and drawdown per window | `info` |
+
+**Limits / not modelled.** Orders held back by a price lock stay pending and are not recorded as rejections, so `limit_locked_attempts` counts only band rejections. A clean list is not a proof of a sound strategy; it only means none of these known traps was found.

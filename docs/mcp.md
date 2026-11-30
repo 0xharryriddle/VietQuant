@@ -40,6 +40,8 @@ vietquant mcp --study demo [--db PATH] [--root DIR]... [--max-trials N] [--seal 
 | `--macro-store PATH` | [macro](macro.md) store the macro tools read, opened read-only (default `$VIETQUANT_MACRO`; otherwise none) |
 | `--allow-network` | let `macro_fetch` download series from providers into the macro store (off by default) |
 | `--max-runs N` | backtest runs kept in memory for tables and charts (default 32, oldest evicted) |
+| `--toolsets A,B` | expose only these [toolsets](#toolsets) (default all; fallback `$VIETQUANT_MCP_TOOLSETS`; unknown name exits 2 listing the valid ones) |
+| `--read-only` | expose only tools annotated `readOnlyHint: true` |
 | `--http HOST:PORT` | serve [Streamable HTTP](#streamable-http) at `/mcp` instead of stdio |
 | `--allow-origin URL` | extra browser Origin accepted over HTTP; repeatable |
 | `--token-env NAME` | environment variable holding the bearer token HTTP clients must send; required off loopback |
@@ -130,6 +132,21 @@ resource. From protocol `2025-06-18` on, results also carry `structuredContent` 
 each tool's `outputSchema`, and every tool declares `annotations` (`readOnlyHint`,
 `openWorldHint`, ...) so a client can auto-approve the read-only ones.
 
+
+### Toolsets
+
+Fewer tools means fewer mis-selections, and lets an operator expose a narrow profile. Hidden tools are absent from `tools/list`, and `tools/call` on one returns the usual unknown-tool error. Resources and prompts are unchanged (prompts may still mention a hidden tool).
+
+| Toolset | Tools |
+| --- | --- |
+| `core` | `markets`, `strategies`, `dataset_synthetic`, `dataset_load_csv`, `backtest`, `study_report`, `lockbox_open`, `budget` |
+| `research` | `optimize`, `walk_forward`, `factor_eval`, `factor_mine`, `audit_lookahead`, `labels`, `portfolio_optimize`, `analytics` |
+| `data` | `runs`, `run_table`, `dataset_bars`, `dataset_stats` |
+| `macro` | every `macro_*` tool |
+| `charts` | `chart`, `dashboard` |
+
+`--read-only` keeps strictly the tools with `readOnlyHint: true`, and combines with `--toolsets` (both must allow a tool). It removes everything that registers a dataset, records a trial or fetches: `dataset_synthetic`, `dataset_load_csv`, `backtest`, `lockbox_open`, `optimize`, `walk_forward`, `factor_eval`, `factor_mine`, `portfolio_optimize`, `macro_fetch`. What remains: `markets`, `strategies`, `study_report`, `budget`, `audit_lookahead`, `labels`, `analytics`, `runs`, `run_table`, `dataset_bars`, `dataset_stats`, `chart`, `dashboard` and the six macro readers (`macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`). Since no remaining tool creates a dataset or run, `audit_lookahead`, `labels`, `chart` and the data tools can only work with what already exists (earlier trials in the study, the macro store, inline data where the tool accepts it). Tools added by plugins belong to no toolset and are hidden once `--toolsets` is given.
+
 ## Reading data
 
 Besides tools, the server exposes MCP resources (`resources/list`, `resources/templates/list`,
@@ -147,6 +164,8 @@ trial or touches the budget.
 | `vietquant://runs/{trial_id}/summary.json` | metrics, warnings, strategy, period, evidence |
 | `vietquant://runs/{trial_id}/equity.csv`, `trades.csv`, `orders.csv`, `positions.csv` | run tables |
 | `vietquant://runs/{trial_id}/dashboard.json` | the `kind="backtest"` [dashboard](visualization.md) payload |
+
+A `backtest` result also carries `diagnostics`: up to 10 findings ranked `high`, `warn`, `info`, each with `id`, `title`, `evidence` (`count`, up to 5 `samples`) and a `fix`, plus `truncated` (see [Backtest diagnostics](strategy-audit.md#4-backtest-diagnostics)).
 
 A `backtest` result lists these URIs in `resources` and as `resource_link` content blocks. Runs
 live in memory for the server process (`--max-runs`, oldest evicted); an evicted run answers
@@ -353,14 +372,19 @@ is the gap the harness exists to expose.
 - **Not a sandbox.** The server runs in your process with your permissions. The guard rails
   constrain the tool surface, not a hostile client:
   - no shell and no arbitrary paths;
-  - CSVs only under `--root`;
+  - CSVs only under `--root` (also inside run configs such as `execution.detail.bars`); SQL,
+    `study`, `macro`, store and `*_file` keys are refused;
+  - `optimize` and `walk_forward` accept only bare strategy parameters or dotted paths under the
+    cost, execution, account and market sections, and re-check every trial's config;
   - no network and a read-only macro store, unless `--allow-network` lets `macro_fetch`
     download into the store;
   - strategy `*_file` parameters are refused.
 
   Installed plugins are loaded as usual. Use it for trusted local work.
 - Over HTTP, the token is the only authentication, and the server speaks plain HTTP. Off
-  loopback, put it behind TLS.
+  loopback, put it behind TLS. A connection that sends nothing for 30 seconds is closed, at most
+  64 connections are served at once (the rest are closed unanswered), and `Content-Length` must
+  be ASCII digits.
 - Runs, their tables and chart files live in memory and are lost when the server stops. The
   trials themselves stay in the study database.
 - The budget and the seal live in the study database; whoever can edit that file or restart the

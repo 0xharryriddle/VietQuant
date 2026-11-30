@@ -26,6 +26,8 @@ from typing import Any
 from vietquant.adapters.base import AdapterError
 
 USER_AGENT = "vietquant (+https://github.com/0xharryriddle/VietQuant)"
+MAX_RESPONSE_BYTES = 256 << 20  # larger bodies are refused, not buffered
+_DEFAULT_HEADERS = frozenset({"user-agent", "accept"})
 
 
 @cache
@@ -57,6 +59,33 @@ class RateLimiter:
             time.sleep(self._next - now)
             now = self._next
         self._next = now + self._interval
+
+
+class _SafeRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow redirects without leaking credentials: custom headers (API keys, tokens) are
+    dropped when the redirect leaves the original host, and https never falls back to http."""
+
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> urllib.request.Request | None:
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None:
+            return None
+        old_parts = urllib.parse.urlsplit(req.full_url)
+        new_parts = urllib.parse.urlsplit(newurl)
+        if old_parts.scheme == "https" and new_parts.scheme != "https":
+            raise urllib.error.HTTPError(
+                req.full_url, code, "redirect from https to http refused", headers, fp
+            )
+        if (old_parts.scheme, old_parts.netloc.lower()) != (
+            new_parts.scheme,
+            new_parts.netloc.lower(),
+        ):
+            for store in (new.headers, new.unredirected_hdrs):
+                for name in list(store):
+                    if name.lower() not in _DEFAULT_HEADERS:
+                        del store[name]
+        return new
 
 
 def _redacted(url: str) -> str:
@@ -99,8 +128,16 @@ def request(
         limiter.wait()
     try:
         context = _tls_context(extra_ca_pem)
-        with urllib.request.urlopen(req, timeout=timeout, context=context) as response:  # noqa: S310
-            return response.read()
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=context), _SafeRedirects()
+        )
+        with opener.open(req, timeout=timeout) as response:
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise AdapterError(
+                f"{method} {_redacted(url)} failed: response exceeds {MAX_RESPONSE_BYTES} bytes"
+            )
+        return body
     except urllib.error.HTTPError as exc:
         detail = exc.read(500).decode("utf-8", "replace") if exc.fp else ""
         raise AdapterError(

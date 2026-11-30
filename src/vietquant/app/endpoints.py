@@ -312,9 +312,14 @@ def _space_names(space: object) -> list[str]:
     dims = space.get("params") if isinstance(space.get("params"), dict) else space
     if not 1 <= len(dims) <= MAX_OPT_DIMS:
         raise _invalid(f"Search 1 to {MAX_OPT_DIMS} parameters at a time.", "space")
-    for name in dims:
-        if not isinstance(name, str) or not name or name.split(".")[0] == "data":
-            raise _invalid(f"{name!r} cannot be searched; the data section is fixed.", "space")
+    derived = space.get("derived") if isinstance(space.get("params"), dict) else None
+    for name in [*dims, *(derived if isinstance(derived, dict) else ())]:
+        try:
+            lab.check_search_name(name)
+        except lab.LabConfigError:
+            raise _invalid(
+                f"{name!r} cannot be searched; data, files and studies are fixed.", "space"
+            ) from None
     return list(dims)
 
 
@@ -344,6 +349,10 @@ def optimize_run(app: AppServer, config: object) -> dict[str, Any]:
         raise _invalid("config must be a backtest configuration with data and strategy.", "config")
     base = {k: v for k, v in base.items() if k not in ("sweep", "study")}
     _check_data(app, base["data"], max_periods=MAX_OPT_PERIODS, max_symbols=MAX_OPT_SYMBOLS)
+    try:
+        safe_base = app.guard_config(base)
+    except lab.LabConfigError as exc:
+        raise _invalid(str(exc), "config") from None
     names = _space_names(body["space"])
     sampler = _choice(body, "sampler", "random", [n for n in SAMPLER_ORDER if n in SAMPLERS])
     trials = _number(body, "trials", 40, 1, MAX_OPT_TRIALS, integer=True)
@@ -362,7 +371,7 @@ def optimize_run(app: AppServer, config: object) -> dict[str, Any]:
         try:
             Space.from_spec(body["space"])
             make_objective(objective, min_trades=min_trades)
-            evaluator = LabEvaluator(base, base_dir=app.workspace)
+            evaluator = LabEvaluator(safe_base, base_dir=app.workspace, guard=app.search_guard())
             common: dict[str, Any] = {
                 "sampler": sampler,
                 "n_trials": trials,

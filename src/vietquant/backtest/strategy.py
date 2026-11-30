@@ -460,7 +460,7 @@ class Context:
         if tif is TimeInForce.GTD and expire_ns is None:
             raise ValueError("tif 'gtd' needs expire")
         trail_spec = None if trail is None else _trail(trail)
-        rounded = instrument.round_quantity(quantity)
+        rounded = instrument.round_quantity(_decimal(quantity, "quantity"))
         if rounded == 0:
             return 0
         side = Side.BUY if rounded > 0 else Side.SELL
@@ -768,7 +768,9 @@ class Context:
 
     def order_target_quantity(self, symbol: str, target: Decimal) -> int:
         instrument = self._instrument(symbol)
-        return self._net_order(symbol, instrument.round_quantity(target) - self._held(symbol))
+        target = _decimal(target, "target")
+        planned = self._held(symbol) + self._working(symbol)
+        return self._net_order(symbol, instrument.round_quantity(target) - planned)
 
     def _net_order(self, symbol: str, delta: Decimal, **kwargs: object) -> int:
         """Order ``delta`` (a change of the *net* position).  Under ``oms="hedging"`` the opposite
@@ -800,6 +802,8 @@ class Context:
 
     def order_target_percent(self, symbol: str, percent: float) -> int:
         """Target signed fraction of current equity."""
+        if isinstance(percent, bool) or not math.isfinite(percent):
+            raise ValueError("percent must be a finite number")
         return self.order_target_value(symbol, self.portfolio.equity * Decimal(str(percent)))
 
     def rebalance(self, weights: Mapping[str, float]) -> list[int]:
@@ -880,6 +884,13 @@ class Context:
 
     def _held(self, symbol: str) -> Decimal:
         return self.portfolio.position(symbol).quantity
+
+    def _working(self, symbol: str) -> Decimal:
+        """Signed quantity still to fill on the strategy's plain resting entry orders of
+        ``symbol`` (zero for an order channel that does not report it): ``order_target_*`` aims at
+        position plus these, so re-issuing a target while an order is working adds nothing."""
+        working = getattr(self._sink, "working_quantity", None)
+        return Decimal(0) if working is None else working(symbol)
 
 
 def _warm_gate(fn: Callable[..., None]) -> Callable[..., None]:

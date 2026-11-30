@@ -27,6 +27,7 @@ from vietquant.portfolio._cardinality import clean_zero, solve_cardinality
 from vietquant.portfolio._linalg import (
     Matrix,
     check_covariance,
+    check_psd,
     check_square,
     chol_solve,
     cholesky,
@@ -554,6 +555,9 @@ def _qp_tracking(
         return _qp_core(hh, ll, base, n, names, tol)
 
     if limit == 0.0:
+        lo_b, up_b = base.bounds(n)
+        if any(not lo_b[i] - 1e-12 <= bench[i] <= up_b[i] + 1e-12 for i in range(n)):
+            raise ValueError("tracking_error=0: the benchmark violates the weight bounds")
         pinned = replace(base, lower=bench, upper=bench, long_only=False)
         res = _qp_core(h, lin, pinned, n, names, tol)
         return res, "tracking_error=0: weights pinned to the benchmark"
@@ -619,7 +623,7 @@ def minimum_variance(
     tol: float = 1e-9,
 ) -> Allocation:
     """``min ½ w'Σw`` (+ turnover) subject to the constraints."""
-    n = check_covariance(cov)
+    n = check_psd(cov)
     c = _constraints(constraints)
     if c.has_cardinality:
         return _cardinal(c, n, lambda cc: minimum_variance(cov, cc, names, tol),
@@ -643,7 +647,7 @@ def mean_variance(
     Target form: ``min ½ w'Σw`` s.t. ``μ'w = target_return`` (found by a root search on the
     Lagrange multiplier of the return constraint; ``ValueError`` if unattainable).
     """
-    n = check_covariance(cov)
+    n = check_psd(cov)
     m = _check_mu(mu, n)
     c = _constraints(constraints)
     if risk_aversion is not None and target_return is not None:
@@ -734,7 +738,7 @@ def max_sharpe(
     ``log θ`` (accuracy ~1e-6 in θ; each evaluation is one QP) and the reported ratio ignores any
     turnover cost.  ``ValueError`` if no allocation can have a positive excess return.
     """
-    n = check_covariance(cov)
+    n = check_psd(cov)
     m = [v - risk_free for v in _check_mu(mu, n)]
     c = _constraints(constraints)
     if c.has_cardinality:
@@ -772,7 +776,8 @@ def max_sharpe(
 
     scale = (sum(h[i][i] for i in range(n)) / n) / (max(abs(v) for v in m) or 1.0)
     grid = [(scale * 10.0**j,) + at(scale * 10.0**j) for j in range(-4, 9)]
-    k = max(range(len(grid)), key=lambda i: grid[i][2])
+    top = max(g[2] for g in grid)
+    k = next(i for i, g in enumerate(grid) if g[2] >= top - 1e-9 * abs(top))  # first of a plateau
     if grid[k][2] <= 0:
         raise ValueError("max_sharpe: no feasible allocation has a positive excess return")
     a_idx, b_idx = max(k - 1, 0), min(k + 1, len(grid) - 1)
@@ -785,7 +790,14 @@ def max_sharpe(
         for alloc, s in (f1, f2):
             if s > best_s:
                 best_alloc, best_s = alloc, s
-        if f1[1] < f2[1]:
+        tied = abs(f1[1] - f2[1]) <= 1e-9 * max(abs(f1[1]), abs(f2[1]), 1e-300)
+        if tied and abs(f1[1] - grid[b_idx][2]) <= 1e-9 * abs(grid[b_idx][2]):
+            go_right = False  # flat max-return plateau on the right: the peak is to the left
+        elif tied and abs(f1[1] - grid[a_idx][2]) <= 1e-9 * abs(grid[a_idx][2]):
+            go_right = True  # flat min-variance plateau on the left
+        else:
+            go_right = f1[1] < f2[1]
+        if go_right:
             la, x1, f1 = x1, x2, f2
             x2 = la + phi * (lb - la)
             f2 = at(math.exp(x2))
@@ -828,7 +840,7 @@ def risk_parity(
     ``tol`` bounds the max relative deviation of risk contributions from ``b``.  Bounds other than
     the long-only default, cash, turnover and gross constraints are rejected.
     """
-    n = check_covariance(cov)
+    n = check_psd(cov)
     c = _constraints(constraints)
     lo, up = c.bounds(n)
     if (

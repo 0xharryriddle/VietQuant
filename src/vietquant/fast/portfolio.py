@@ -875,9 +875,10 @@ class _Sim:
         lout = _at(self.long_out, t) if self.long_out is not None else _FALSE
         sin = _at(self.short_in, t) if self.short_in is not None else _FALSE
         sout = _at(self.short_out, t) if self.short_out is not None else _FALSE
-        # ties (entry with exit, long entry with short entry) are ignored, as in vectorbt
-        li, lo = lin & ~lout & ~sin, lout & ~lin
-        si, so = sin & ~sout & ~lin, sout & ~sin
+        # same-direction entry/exit ties cancel first, then a long and a short entry cancel
+        lin1, lo = lin & ~lout, lout & ~lin
+        sin1, so = sin & ~sout, sout & ~sin
+        li, si = lin1 & ~sin1, sin1 & ~lin1
         target = np.full(held.shape, np.nan)
         target = np.where(lo & (held > 0), 0.0, target)
         target = np.where(so & (held < 0), 0.0, target)

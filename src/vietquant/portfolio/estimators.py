@@ -490,12 +490,13 @@ def graphical_lasso(
 ) -> tuple[Matrix, Matrix]:
     """Sparse inverse covariance by the graphical lasso (Friedman, Hastie, Tibshirani 2008).
 
-    Maximises ``log det Θ - tr(S Θ) - α ‖Θ‖₁,offdiag`` by block coordinate descent over columns of
-    the working covariance ``W`` with a coordinate-descent lasso inside; ``W = S + α I`` on the
-    diagonal.  Returns ``(W, Θ)``: at the optimum ``W = Θ⁻¹``, ``|W_ij - S_ij| ≤ α`` and equality
-    with sign ``Θ_ij`` where ``Θ_ij ≠ 0``.  ``alpha = 0`` gives ``(S, S⁻¹)``; a large ``alpha``
-    gives a diagonal ``Θ``.  Cost is ``O(max_iter · N⁴)``: intended for small ``N`` (tens).
-    Converges when the largest entry change of ``W`` in a sweep is at most ``tol``.
+    Maximises ``log det Θ - tr(S Θ) - α ‖Θ‖₁,offdiag`` (the diagonal is not penalised, as in
+    scikit-learn's ``graphical_lasso``) by block coordinate descent over columns of the working
+    covariance ``W`` with a coordinate-descent lasso inside; ``W`` keeps the diagonal of ``S``.
+    Returns ``(W, Θ)``: at the optimum ``W = Θ⁻¹``, ``|W_ij - S_ij| ≤ α`` off the diagonal and
+    equality with sign ``Θ_ij`` where ``Θ_ij ≠ 0``.  ``alpha = 0`` gives ``(S, S⁻¹)``; a large
+    ``alpha`` gives a diagonal ``Θ``.  Cost is ``O(max_iter · N⁴)``: intended for small ``N``
+    (tens).  Converges when the largest entry change of ``W`` in a sweep is at most ``tol``.
     """
     n = check_square(cov, "cov")
     if not (math.isfinite(alpha) and alpha >= 0):
@@ -504,9 +505,8 @@ def graphical_lasso(
     if any(s[i][i] <= 0 for i in range(n)):
         raise ValueError("cov needs a positive diagonal")
     if n == 1:
-        w = [[s[0][0] + alpha]]
-        return w, [[1.0 / w[0][0]]]
-    w = [[s[i][j] + (alpha if i == j else 0.0) for j in range(n)] for i in range(n)]
+        return [[s[0][0]]], [[1.0 / s[0][0]]]
+    w = [row[:] for row in s]
     betas = [[0.0] * (n - 1) for _ in range(n)]
     for _ in range(max_iter):
         change = 0.0

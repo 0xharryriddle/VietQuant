@@ -66,6 +66,7 @@ from vietquant.analytics import (
     drawdown_series,
     excess_kurtosis,
     max_drawdown,
+    min_track_record_length,
     probabilistic_sharpe_ratio,
     sharpe_ratio,
     skewness,
@@ -469,9 +470,8 @@ def _inference(
     variance = 1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr * sr
     if variance > 0 and n > 1:
         out["dsr"] = deflated_sharpe_ratio(sr, n, skew, kurt, n_trials, variance / (n - 1))
-        if sr > 0:
-            z = statistics.NormalDist().inv_cdf(CONFIDENCE)
-            needed = math.ceil(1.0 + variance * (z / sr) ** 2)
+        needed = min_track_record_length(sr, 0.0, skew, kurt, CONFIDENCE)
+        if needed is not None:
             out["min_trl_obs"] = needed
             out["min_trl_years"] = needed / ppy
     return out

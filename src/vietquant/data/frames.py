@@ -157,8 +157,31 @@ def _moment(value: object, row: int, column: str, zone: tzinfo | None) -> dateti
             raise DataError(
                 f"row {row}: column {column!r} has a naive timestamp; pass tz= to localize it"
             )
-        value = value.replace(tzinfo=zone)
+        value = _localize(value, zone, row, column)
     return value.astimezone(UTC)
+
+
+def _localize(naive: datetime, zone: tzinfo, row: int, column: str) -> datetime:
+    """Attach ``zone`` to a naive wall-clock time, refusing times a DST change makes unusable.
+
+    ``replace(tzinfo=...)`` silently picks the first of two repeated wall-clock times (clocks
+    going back) and accepts a time that never existed (clocks going forward), shifting the bar by
+    an hour.  Either way the timestamp would be a guess, so the row is rejected.
+    """
+    early = naive.replace(tzinfo=zone, fold=0)
+    late = naive.replace(tzinfo=zone, fold=1)
+    if early.utcoffset() != late.utcoffset():
+        # ambiguous (fall back) or nonexistent (spring forward): the two folds disagree
+        kind = (
+            "ambiguous (repeated by a clock change)"
+            if early.utcoffset() > late.utcoffset()  # type: ignore[operator]
+            else "nonexistent (skipped by a clock change)"
+        )
+        raise DataError(
+            f"row {row}: column {column!r} {naive.isoformat()} is {kind} in {zone}; "
+            "supply an explicit UTC offset"
+        )
+    return early
 
 
 def _decimal(value: object, row: int, column: str) -> Decimal:

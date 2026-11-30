@@ -26,6 +26,16 @@ Every function takes a sequence of period returns unless noted. Add `extended=Tr
 | `edge_ratio(mae, mfe, norm=None)` | Mean favourable over mean adverse excursion; `norm` (for example entry ATR) scales each trade first. Feed it the `mae`/`mfe` columns of `trade_analysis`. |
 | `equity_from_returns(returns, start=1.0)` | Compounded wealth path (one element longer than `returns`). |
 
+### Search-adjusted Sharpe
+
+| Function | Result |
+|---|---|
+| `min_track_record_length(sr, sr_benchmark=0.0, skew=0.0, kurtosis=3.0, confidence=0.95)` | Minimum number of observations for the PSR of `sr` against `sr_benchmark` to reach `confidence` (Bailey & López de Prado, 2012, eq. 13), rounded up. `sr` is per observation and `kurtosis` is non-excess. `None` when `sr <= sr_benchmark`. |
+| `min_backtest_length(n_trials, target_sharpe)` | Years after which the best of `n_trials` unskilled strategies is expected to stay below the annualised `target_sharpe`: `(E[max_N] / target)^2` (Bailey et al., 2014). The paper's bound `2 ln N / target^2` is a little larger. |
+| `haircut_sharpe(sr, n_obs, n_tests, method="bhy", rank=1)` | Harvey & Liu (2015) haircut: the single-test p-value of `sr * sqrt(n_obs)` multiplied by the Bonferroni, Holm or BHY factor for `n_tests` tries, mapped back to an adjusted Sharpe and a `haircut` fraction. Normal returns; `adjusted_sharpe` is 0 when the adjusted p-value reaches 1. Checked against the paper's six-strategy example and its 20-year monthly example (annual Sharpe 0.75, 200 tests, adjusted about 0.32). |
+
+`Study.report()` computes all three for the best trial, and `vietquant.stats.overfitting` adds White's Reality Check, Hansen's SPA and Romano-Wolf StepM (`reality_check`, `spa_test`, `stepm_test`, `snooping_tests`); see [Studies](studies.md).
+
 Drawdown functions take an **equity curve**. `drawdown_records(equity)` returns a list of frozen `Drawdown(start, valley, end, depth, bars_down, bars_recovery)` records, one per episode: `start` is the peak, `end` the first index back at or above it (`None` while open), `length` is `end - start`. `average_drawdown(equity)` is the mean episode depth.
 
 ```python

@@ -235,14 +235,25 @@ class LabEvaluator(Evaluator):
     The data section is loaded once per process.  Metrics are ``lab.summarize`` performance
     (``sharpe, sortino, calmar, cagr, total_return, max_drawdown, ...``) plus, when the
     objective needs them, trade statistics (``trades, win_rate, profit_factor, expectancy,
-    fees, turnover``) and ``n_fills``.  Invalid parameters give ``Evaluation.error``."""
+    fees, turnover``) and ``n_fills``.  Invalid parameters give ``Evaluation.error``.
+
+    ``guard`` is for configs from untrusted callers: it runs on the spec of every evaluation
+    right after the search parameters were applied (they can write any dotted path, past a check
+    made on the base config) and either raises ``LabConfigError`` (the trial is an error) or
+    returns the spec to run (``None`` keeps it).  It must be picklable for process engines."""
 
     def __init__(
-        self, config: Mapping[str, Any], *, base_dir: Path | str | None = None, trading: bool = True
+        self,
+        config: Mapping[str, Any],
+        *,
+        base_dir: Path | str | None = None,
+        trading: bool = True,
+        guard: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
     ) -> None:
         if "data" not in config or "strategy" not in config:
             raise OptimizeError("a lab config needs 'data' and 'strategy'")
         self.config = dict(config)
+        self.guard = guard
         self.base_dir = None if base_dir is None else Path(base_dir)
         self.trading = trading
         self._slices: dict[tuple[int, int], Any] = {}
@@ -310,6 +321,16 @@ class LabEvaluator(Evaluator):
         budget: float = 1.0,
         window: tuple[int, int] | None = None,
     ) -> Evaluation:
+        if self.guard is not None:
+            from vietquant.data.io import untrusted_sql
+
+            with untrusted_sql():
+                return self._evaluate(params, budget, window)
+        return self._evaluate(params, budget, window)
+
+    def _evaluate(
+        self, params: Mapping[str, Any], budget: float, window: tuple[int, int] | None
+    ) -> Evaluation:
         from vietquant import lab
         from vietquant.backtest.engine import run_backtest
         from vietquant.backtest.strategy import build_strategy
@@ -320,6 +341,8 @@ class LabEvaluator(Evaluator):
         spec = apply_params(self.config, params)
         data = self._sliced(lo, hi)
         try:
+            if self.guard is not None:
+                spec = self.guard(spec) or spec
             name, strategy_params = lab.strategy_spec(spec["strategy"])
             strategy_params = lab.resolve_file_params(strategy_params, self.base_dir)
             config = lab.backtest_config(spec, data.symbols, base_dir=self.base_dir)

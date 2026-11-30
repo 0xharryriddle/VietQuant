@@ -13,6 +13,8 @@ The server is stdlib-only asyncio: HTTP/1.1 REST and a WebSocket endpoint on one
 
 ### Authentication
 
+Without tokens (loopback only) every request must carry a loopback `Host` header and no browser `Origin` other than the server itself or `--cors-origin`; this blocks cross-site requests and DNS rebinding against the open server. With tokens, the bearer token authenticates from any origin.
+
 Tokens are configured as sha256 digests, never in clear text, through `VIETQUANT_SERVER_TOKENS` or `--tokens` (comma-separated entries or a file path). An entry is `name:sha256` (role `read`) or `name:role:sha256` with role `read` or `trader`.
 
 ```console
@@ -52,7 +54,7 @@ $ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" 
 {"job": …, "summary": {… "performance": {… "max_drawdown": -0.15582411920935957, … "sharpe": -0.5306845631488274, … "total_return": -0.08221680000000009, …}}}
 ```
 
-Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace` (the same holds for every file a config reads); `parquet`, `sql` and plugin sources are rejected. Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
+Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace` (the same holds for every file a config reads, in nested strategies too); `parquet`, `sql` and plugin sources are rejected, `study`, `macro` and store keys are refused, and any SQL that does run for a request executes with DuckDB external access disabled and without engine error text in the reply. Search spaces may only name bare strategy parameters or paths under the cost, execution, account and market sections, and every trial's config is re-checked after the search parameters are applied. Search expressions (`conditions`, `derived`) bound `*` and `**` (no string or list repetition, integer results of at most 4096 bits, exponent at most 64). Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
 
 ### Research endpoints
 

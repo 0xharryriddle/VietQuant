@@ -32,6 +32,17 @@ def _gross(gross: float) -> float:
     return float(gross)
 
 
+#: relative margin by which the fast mean must exceed the slow one.  ``rolling_mean`` is a running
+#: sum, whose rounding noise (about 1e-12 of the price) would turn exact ties of flat or
+#: tick-quantised prices into random crossovers; the event engine compares exact decimal sums.
+_TIE = 1e-9
+
+
+def _above(fast: Any, slow: Any) -> Any:
+    """``fast > slow`` with exact ties (up to the running-sum noise) counted as not above."""
+    return (fast - slow) > _TIE * np.abs(slow)
+
+
 def _schedule(computable: Any, every: int) -> Any:
     """Rebalance flags: first once computable, then every ``every`` bars (like ``_Periodic``)."""
     due = np.zeros(len(computable), dtype=bool)
@@ -90,7 +101,7 @@ def sma_crossover(
     mean_fast = panel.cached(("sma", fast), lambda: rolling_mean(panel.close, fast))
     mean_slow = panel.cached(("sma", slow), lambda: rolling_mean(panel.close, slow))
     valid = np.arange(panel.shape[0]) >= slow - 1
-    state = (mean_fast > mean_slow) & valid[:, None] & mask
+    state = _above(mean_fast, mean_slow) & valid[:, None] & mask
     previous = np.vstack([np.zeros((1, state.shape[1]), dtype=bool), state[:-1]])
     changed = (state != previous) & valid[:, None] & mask
     return np.where(changed, np.where(state, gross / int(mask.sum()), 0.0), np.nan)
@@ -128,8 +139,9 @@ def sma_crossover_batch(
         f, s = fast[lo : lo + block], slow[lo : lo + block]
         valid = (bars[None, :] >= (s - 1)[:, None])[:, :, None] & mask  # (b, T, N)
         state = (
-            np.stack([means[int(w)] for w in f]) > np.stack([means[int(w)] for w in s])
-        ) & valid
+            _above(np.stack([means[int(w)] for w in f]), np.stack([means[int(w)] for w in s]))
+            & valid
+        )
         previous = np.zeros_like(state)
         previous[:, 1:] = state[:, :-1]
         changed = (state != previous) & valid

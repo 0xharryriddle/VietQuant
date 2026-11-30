@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from vietquant import lab
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData
@@ -144,8 +145,12 @@ _FACTOR_COMMON: dict[str, Any] = {
 }
 
 
-def _view_evaluator(config: dict[str, Any], view: MarketData, instruments: dict, print_: str):
-    """A LabEvaluator that runs on ``view`` (the research view) instead of loading ``data``."""
+def _view_evaluator(
+    config: dict[str, Any], view: MarketData, instruments: dict, print_: str, guard: Any = None
+):
+    """A LabEvaluator that runs on ``view`` (the research view) instead of loading ``data``.
+
+    ``guard`` re-checks the spec of every trial after the search parameters were applied."""
     from vietquant.research.optimize import LabEvaluator
 
     class Evaluator(LabEvaluator):
@@ -155,7 +160,22 @@ def _view_evaluator(config: dict[str, Any], view: MarketData, instruments: dict,
         def fingerprint(self) -> str:
             return print_
 
-    return Evaluator(config)
+    return Evaluator(config, guard=guard)
+
+
+def _guard_spec(spec: dict[str, Any], contain: Any) -> dict[str, Any]:
+    """The trial spec with every file-bearing key refused or contained (``data`` is the
+    session's own dataset handle and is not an input here)."""
+    body = {k: v for k, v in spec.items() if k != "data"}
+    clean = lab.guard_untrusted_config(body, contain)
+    return {**clean, "data": spec["data"]} if "data" in spec else clean  # type: ignore[no-any-return]
+
+
+def session_guard(session: ResearchSession) -> Any:
+    """The picklable per-trial guard of an MCP search: no file outside ``--root``, no SQL."""
+    from functools import partial
+
+    return partial(_guard_spec, contain=session.contain_file)
 
 
 def _timeout(args: Mapping[str, Any]) -> float:
@@ -199,11 +219,16 @@ def _clean_space(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise ToolError(f"space has more than {MAX_DIMENSIONS} dimensions")
     dims: dict[str, Any] = {}
     for name, spec in raw.items():
-        if not _NAME.match(name) or name.split(".")[0] == "data" or name.endswith("_file"):
+        try:
+            if not isinstance(name, str) or not _NAME.match(name):
+                raise lab.LabConfigError("invalid name")
+            lab.check_search_name(name)
+        except lab.LabConfigError:
             raise ToolError(
                 f"space dimension {name!r} is not allowed (names: letters, digits, '_' and '.'; "
-                "no 'data' paths and no '*_file' parameters)"
-            )
+                "a bare strategy parameter, or a dotted path under "
+                f"{', '.join(sorted(lab.SEARCH_ROOTS))}; nothing that names data, files or SQL)"
+            ) from None
         if isinstance(spec, list):
             dims[name] = _choices(name, spec)
         elif isinstance(spec, dict):
@@ -326,7 +351,9 @@ class ResearchTools:
             **{k: v for k, v in record.items() if k not in ("dataset", "strategy")},
             "analysis": {"periods_per_year": ppy},
         }
-        evaluator = _view_evaluator(lab_config, view, dict(dataset.instruments), view_print)
+        evaluator = _view_evaluator(
+            lab_config, view, dict(dataset.instruments), view_print, session_guard(self.s)
+        )
         return dataset, evaluator, space, lab_config, view_print, record
 
     # ------------------------------------------------------------------ optimize

@@ -6,9 +6,11 @@ CSV and resampling are standard-library only.  Parquet needs ``pyarrow`` and SQL
 
 from __future__ import annotations
 
+import contextvars
 import csv
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -103,6 +105,27 @@ def _iter_bars(data: MarketData) -> Iterator[Bar]:
 
 
 # ------------------------------------------------------------------------------ SQL
+_UNTRUSTED_SQL: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "vietquant_untrusted_sql", default=False
+)
+
+
+@contextmanager
+def untrusted_sql() -> Iterator[None]:
+    """Run SQL for a caller that does not own the machine (a server request, an app client).
+
+    Inside this context DuckDB gets ``enable_external_access=false`` and a locked configuration:
+    no ``read_text``/``read_csv``/``read_parquet`` of files or URLs, no ``ATTACH``, no database
+    file, and the errors carry no engine text (DuckDB echoes the data it tried to cast or read).
+    Trusted callers (the CLI and library use) keep the unrestricted default, because reading
+    ``read_parquet('bars.parquet')`` is the point of the SQL form there."""
+    token = _UNTRUSTED_SQL.set(True)
+    try:
+        yield
+    finally:
+        _UNTRUSTED_SQL.reset(token)
+
+
 def _query_arrow(
     query: str, database: str | Path | None, params: Sequence[object] | Mapping[str, object] | None
 ) -> Any:
@@ -114,21 +137,28 @@ def _query_arrow(
         raise DataError("params must be a list or a dict")
     duckdb = require("duckdb")
     require("pyarrow")
+    locked = _UNTRUSTED_SQL.get()
+    if locked and database is not None:
+        raise DataError("SQL database files are not available here")
     connection = duckdb.connect(
-        ":memory:" if database is None else str(database), read_only=database is not None
+        ":memory:" if database is None else str(database),
+        read_only=database is not None,
+        config={"enable_external_access": False} if locked else {},
     )
     try:
+        if locked:
+            connection.execute("SET lock_configuration = true")
         try:
             statements = connection.extract_statements(query)
         except duckdb.Error as exc:
-            raise DataError(f"invalid SQL: {exc}") from None
+            raise DataError("invalid SQL" if locked else f"invalid SQL: {exc}") from None
         if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
             raise DataError("query must be a single SELECT statement")
         try:
             result = connection.execute(query, params)
             return (getattr(result, "to_arrow_table", None) or result.fetch_arrow_table)()
         except duckdb.Error as exc:
-            raise DataError(f"SQL failed: {exc}") from None
+            raise DataError("SQL failed" if locked else f"SQL failed: {exc}") from None
     finally:
         connection.close()
 

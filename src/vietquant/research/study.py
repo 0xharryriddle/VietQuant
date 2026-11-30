@@ -49,7 +49,7 @@ from vietquant.experiments.registry import (
     config_hash,
     fingerprint,
 )
-from vietquant.stats.overfitting import cscv
+from vietquant.stats.overfitting import cscv, snooping_tests
 
 __all__ = [
     "KINDS",
@@ -68,6 +68,8 @@ MIN_OBS = 20  # shorter series cannot support any verdict
 _MIN_BLOCK = 5  # observations per CSCV block
 _MAX_SPLITS = 16
 _PBO_COMBINATIONS = 500  # seeded subset of combinations; keeps hundreds of trials tractable
+_SNOOP_BOOT = 500  # stationary-bootstrap draws of the Reality Check / SPA / StepM
+_SNOOP_CELLS = 400_000  # trials x observations above which the snooping tests are skipped
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 _SCHEMA = """
@@ -314,6 +316,14 @@ class StudyReport:
     its true Sharpe exceeds ``expected_max_sharpe``, the best of ``n_trials`` unskilled trials
     (per-period units, variance ``sr_variance`` measured across all trials).  ``pbo`` is
     ``None`` with ``pbo_reason`` when it cannot be computed.
+
+    Added to the verdict (they never change it): ``track_record`` (minimum track record length of
+    the best trial against zero and against the expected maximum, Bailey & López de Prado 2012),
+    ``min_backtest_length`` (years needed so that ``n_trials`` unskilled strategies cannot reach
+    the best annualised Sharpe, Bailey et al. 2014), ``haircut_sharpe`` (Bonferroni / Holm / BHY
+    adjusted Sharpe of the best trial, Harvey & Liu 2015) and ``snooping`` (White's Reality
+    Check, Hansen's SPA and Romano-Wolf StepM of the aligned trials against zero, or ``None``
+    with ``snooping_reason``).
     """
 
     name: str
@@ -332,6 +342,11 @@ class StudyReport:
     verdict: str
     lockbox: dict[str, Any]
     notes: list[str] = field(default_factory=list)
+    track_record: dict[str, Any] | None = None
+    min_backtest_length: dict[str, Any] | None = None
+    haircut_sharpe: dict[str, Any] | None = None
+    snooping: dict[str, Any] | None = None
+    snooping_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return _clean(  # type: ignore[no-any-return]
@@ -352,6 +367,11 @@ class StudyReport:
                 "verdict": self.verdict,
                 "lockbox": self.lockbox,
                 "notes": self.notes,
+                "track_record": self.track_record,
+                "min_backtest_length": self.min_backtest_length,
+                "haircut_sharpe": self.haircut_sharpe,
+                "snooping": self.snooping,
+                "snooping_reason": self.snooping_reason,
             }
         )
 
@@ -379,6 +399,19 @@ class StudyReport:
         lines.append(
             f"  PBO: {self.pbo:.3f}" if self.pbo is not None else f"  PBO: n/a ({self.pbo_reason})"
         )
+        if self.snooping:
+            spa = self.snooping["spa_pvalues"]["consistent"]
+            lines.append(
+                f"  SPA p {spa:.3f}, Reality Check p {self.snooping['rc_pvalue']:.3f},"
+                f" StepM superior {len(self.snooping['superior'])} of {self.snooping['n_models']}"
+            )
+        if self.haircut_sharpe:
+            bhy, ann = self.haircut_sharpe["bhy"], self.haircut_sharpe["annualization"]
+            if bhy["haircut"] is not None:
+                lines.append(
+                    f"  haircut Sharpe (BHY): {bhy['adjusted_sharpe'] * ann:.3f} annualised"
+                    f" ({bhy['haircut']:.0%} haircut)"
+                )
         box = self.lockbox
         if box["sealed"]:
             state = (
@@ -825,8 +858,12 @@ class Study:
                 "SELECT * FROM study_lockbox_events WHERE study = ? ORDER BY id", (self.name,)
             ).fetchall()
             start = study["sealed_start_ns"]
-            touching = after_open = 0
+            touching = after_open = unstamped = 0
             if start is not None:
+                unstamped = conn.execute(
+                    "SELECT COUNT(*) FROM study_trials WHERE study = ? AND last_ts_ns IS NULL",
+                    (self.name,),
+                ).fetchone()[0]
                 touching = conn.execute(
                     "SELECT COUNT(*) FROM study_trials WHERE study = ? AND last_ts_ns >= ?",
                     (self.name, start),
@@ -849,6 +886,7 @@ class Study:
             "data_hash_at_open": hashes[0] if hashes else None,
             "data_changed": changed,
             "trials_touching_lockbox": touching,
+            "trials_without_timestamps": unstamped,
             "trials_after_open": after_open,
             "events": [
                 {
@@ -902,6 +940,10 @@ class Study:
                 variance or 0.0,
             )  # fmt: skip
         pbo, reason, detail = self._pbo(trials, seed)
+        track = backtest_length = haircut = None
+        if best_trial is not None:
+            track, backtest_length, haircut = self._search_adjusted(best_trial, n, emax)
+        snooping, snooping_reason = self._snooping(self._aligned(trials), seed)
         too_short = best_trial is None or best_trial.n_obs < MIN_OBS
         if n < 2 or too_short:
             verdict = "insufficient"
@@ -932,6 +974,7 @@ class Study:
             )
         if pbo is None and reason:
             notes.append(f"PBO unavailable: {reason}.")
+        notes.extend(_adjustment_notes(track, backtest_length, haircut, snooping))
         notes.extend(_lockbox_notes(lockbox))
         return StudyReport(
             name=self.name,
@@ -950,19 +993,85 @@ class Study:
             verdict=verdict,
             lockbox=lockbox,
             notes=notes,
+            track_record=track,
+            min_backtest_length=backtest_length,
+            haircut_sharpe=haircut,
+            snooping=snooping,
+            snooping_reason=snooping_reason,
         )
+
+    @staticmethod
+    def _search_adjusted(
+        best: Trial, n_trials: int, emax: float | None
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
+        """MinTRL, MinBTL and haircut Sharpe of the best trial for a search of ``n_trials``."""
+        ppy = best.periods_per_year
+        track = {
+            "n_obs": best.n_obs,
+            "min_trl_obs": analytics.min_track_record_length(
+                best.sharpe, 0.0, best.skew, best.kurtosis, SIGNIFICANCE
+            ),
+            "min_trl_obs_deflated": None
+            if emax is None
+            else analytics.min_track_record_length(
+                best.sharpe, emax, best.skew, best.kurtosis, SIGNIFICANCE
+            ),
+            "confidence": SIGNIFICANCE,
+        }
+        annualized = best.annualized_sharpe
+        required = analytics.min_backtest_length(n_trials, annualized)
+        backtest_length = {
+            "n_trials": n_trials,
+            "target_sharpe": annualized,
+            "years_required": required,
+            "years_available": best.n_obs / ppy,
+        }
+        haircut: dict[str, Any] = {
+            "n_tests": n_trials,
+            "periods_per_year": ppy,
+            "annualization": math.sqrt(ppy),
+        }
+        for method in analytics.HAIRCUT_METHODS:
+            haircut[method] = analytics.haircut_sharpe(
+                best.sharpe, best.n_obs, n_trials, method=method
+            )
+        return track, backtest_length, haircut
+
+    @staticmethod
+    def _aligned(trials: Sequence[Trial]) -> list[Trial]:
+        """The largest group of trials sharing one timestamp grid (equal length without)."""
+        groups: dict[str, list[Trial]] = {}
+        for t in trials:
+            groups.setdefault(_grid_key(t.timestamps, t.n_obs), []).append(t)
+        return max(groups.values(), key=len, default=[])
+
+    @staticmethod
+    def _snooping(aligned: Sequence[Trial], seed: int) -> tuple[dict[str, Any] | None, str | None]:
+        if len(aligned) < 2:
+            return None, "fewer than 2 trials share a timestamp grid (or length)"
+        length = aligned[0].n_obs
+        if length < MIN_OBS:
+            return None, f"{length} aligned observations are too few (need {MIN_OBS})"
+        if len(aligned) * length > _SNOOP_CELLS:
+            return None, (
+                f"{len(aligned)} trials x {length} observations is too large for the report;"
+                " call vietquant.stats.snooping_tests directly"
+            )
+        result = snooping_tests(
+            [t.returns for t in aligned], n_boot=_SNOOP_BOOT, seed=seed, size=1.0 - SIGNIFICANCE
+        )
+        detail = result.to_dict()
+        detail["best_trial_seq"] = aligned[result.best_index].seq
+        detail["n_aligned_trials"] = len(aligned)
+        return detail, None
 
     @staticmethod
     def _pbo(
         trials: Sequence[Trial], seed: int
     ) -> tuple[float | None, str | None, dict[str, Any] | None]:
-        groups: dict[str, list[Trial]] = {}
-        for t in trials:
-            key = _grid_key(t.timestamps, t.n_obs)
-            groups.setdefault(key, []).append(t)
-        if not groups:
+        aligned = Study._aligned(trials)
+        if not trials:
             return None, "no trials", None
-        aligned = max(groups.values(), key=len)
         if len(aligned) < 2:
             return None, "fewer than 2 trials share a timestamp grid (or length)", None
         length = aligned[0].n_obs
@@ -990,7 +1099,8 @@ class Study:
 
 
 def _infer_periods_per_year(timestamps: Sequence[int]) -> int:
-    """Bars per year from the median spacing (ns); 252 when it cannot be told."""
+    """Bars per year: 12/52/252 from the median spacing of daily-or-slower bars, the observed
+    bars per calendar year for intraday bars; 252 when it cannot be told."""
     gaps = sorted(b - a for a, b in zip(timestamps, timestamps[1:], strict=False) if b > a)
     if not gaps:
         return 252
@@ -1002,6 +1112,12 @@ def _infer_periods_per_year(timestamps: Sequence[int]) -> int:
         return 52
     if median >= day - 1:
         return 252
+    span = timestamps[-1] - timestamps[0]
+    if span >= 2 * day:
+        # Intraday bars: count what the data really holds per calendar year.  Scaling a day of
+        # 252 by 24 h / spacing would assume a round-the-clock market and overstate a session
+        # market (e.g. 5 h of trading) several times, inflating every annualised Sharpe.
+        return max(1, round((len(timestamps) - 1) * 365.25 * day / span))
     return max(1, round(252 * day / median))
 
 
@@ -1026,6 +1142,56 @@ def _lockbox_returns(
     return kept
 
 
+def _adjustment_notes(
+    track: Mapping[str, Any] | None,
+    length: Mapping[str, Any] | None,
+    haircut: Mapping[str, Any] | None,
+    snooping: Mapping[str, Any] | None,
+) -> list[str]:
+    notes: list[str] = []
+    confidence = f"{SIGNIFICANCE:.0%}"
+    if track is not None:
+        needed = track["min_trl_obs"]
+        if needed is None:
+            notes.append("MinTRL: the best Sharpe is not positive; no track record is long enough.")
+        elif track["n_obs"] < needed:
+            notes.append(
+                f"MinTRL: the best trial has {track['n_obs']} observations but needs {needed} for"
+                f" {confidence} confidence that its Sharpe is above zero (before deflating)."
+            )
+    if length is not None and length["years_required"] is not None:
+        if length["years_available"] < length["years_required"]:
+            trials, years = length["n_trials"], length["years_required"]
+            notes.append(
+                f"MinBTL: {trials} trials need {years:.1f} years of data before an annualised"
+                f" Sharpe of {length['target_sharpe']:.2f} stops being expected from noise; the"
+                f" best trial has {length['years_available']:.1f}."
+            )
+    if haircut is not None:
+        bhy, ann = haircut["bhy"], haircut["annualization"]
+        if bhy["haircut"] is not None and bhy["haircut"] > 0.0:
+            notes.append(
+                f"Haircut Sharpe (Harvey-Liu, BHY, {haircut['n_tests']} tests): annualised"
+                f" {bhy['sharpe'] * ann:.3f} becomes {bhy['adjusted_sharpe'] * ann:.3f}"
+                f" ({bhy['haircut']:.0%} haircut)."
+            )
+    if snooping is not None:
+        p, k = snooping["spa_pvalues"]["consistent"], snooping["n_models"]
+        if p >= 1.0 - SIGNIFICANCE:
+            notes.append(
+                f"SPA (Hansen) p = {p:.3f}: the best of {k} aligned trials is not significantly"
+                f" better than zero after the search"
+                f" (Reality Check p = {snooping['rc_pvalue']:.3f})."
+            )
+        else:
+            notes.append(
+                f"SPA (Hansen) p = {p:.3f}; Romano-Wolf StepM finds {len(snooping['superior'])} of"
+                f" {k} aligned trials superior to zero at the family-wise level"
+                f" {1.0 - SIGNIFICANCE:.2f}."
+            )
+    return notes
+
+
 def _lockbox_notes(box: Mapping[str, Any]) -> list[str]:
     notes: list[str] = []
     if not box["sealed"]:
@@ -1042,6 +1208,11 @@ def _lockbox_notes(box: Mapping[str, Any]) -> list[str]:
         notes.append(
             f"{box['trials_touching_lockbox']} trial(s) include returns at or after the lockbox"
             " start, so the lockbox was not unseen for them."
+        )
+    if box["trials_without_timestamps"]:
+        notes.append(
+            f"{box['trials_without_timestamps']} trial(s) carry no timestamps, so whether they"
+            " touched the lockbox period cannot be verified."
         )
     if box["trials_after_open"]:
         notes.append(

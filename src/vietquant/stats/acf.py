@@ -61,17 +61,23 @@ def ljung_box(x: Sequence[float], lags: int | Sequence[int], *, model_df: int = 
 
     ``lags`` is either an int ``h`` (tests ``h = 1..h`` cumulatively) or a sequence of lags.
     ``Q(h) = n (n + 2) sum_{k<=h} r_k^2 / (n - k)`` is chi-square with ``h - model_df``
-    degrees of freedom under the null of no autocorrelation up to lag ``h``.  Apply it to
-    raw returns (little autocorrelation) and to ``|returns|`` (strong: volatility clustering).
+    degrees of freedom under the null of no autocorrelation up to lag ``h``.  With an int
+    ``lags`` and ``model_df > 0`` the lags ``h <= model_df`` have no test (``p_value`` is
+    ``nan``, as in statsmodels); an explicit sequence must only hold lags above ``model_df``.
+    Apply it to raw returns (little autocorrelation) and to ``|returns|`` (strong: volatility
+    clustering).
     """
-    if isinstance(lags, int) and not isinstance(lags, bool):
+    int_at_least(model_df, "model_df", 0)
+    from_int = isinstance(lags, int) and not isinstance(lags, bool)
+    if from_int:
         int_at_least(lags, "lags")
+        if lags <= model_df:
+            raise ValueError("lags must exceed model_df")
         wanted = list(range(1, lags + 1))
     else:
         wanted = [int_at_least(h, "lag") for h in lags]
         if not wanted:
             raise ValueError("lags must not be empty")
-    int_at_least(model_df, "model_df", 0)
     r = acf(x, max(wanted))
     n = len(x)
     cumulative: list[float] = [0.0]
@@ -79,9 +85,12 @@ def ljung_box(x: Sequence[float], lags: int | Sequence[int], *, model_df: int = 
         cumulative.append(cumulative[-1] + r[k] * r[k] / (n - k))
     rows = []
     for h in wanted:
-        if h <= model_df:
-            raise ValueError("every lag must exceed model_df")
         q = n * (n + 2.0) * cumulative[h]
+        if h <= model_df:
+            if not from_int:
+                raise ValueError("every lag must exceed model_df")
+            rows.append((h, q, math.nan))
+            continue
         rows.append((h, q, chi2_sf(q, h - model_df)))
     return table_from_tuples(rows, ("lag", "q_stat", "p_value"), "ljung_box")
 
