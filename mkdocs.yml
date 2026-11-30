@@ -78,6 +78,7 @@ nav:
       - Factor research with expressions: tutorials/26-factor-mining-with-expressions.md
       - World macro data: tutorials/27-world-macro-data.md
       - AI agents, data and charts: tutorials/28-ai-agents-data-and-charts.md
+      - Quant mathematics on a VN30F day: tutorials/29-quant-mathematics.md
   - Verifiable research:
       - Trap Bench: trapbench.md
       - Studies and the lockbox: studies.md
@@ -119,6 +120,13 @@ nav:
       - Plugins: plugins.md
       - Research methods: research-methods.md
       - Studio: studio.md
+  - Quant mathematics:
+      - Overview: quant-math.md
+      - Volatility models and option pricing: volatility-models.md
+      - High-frequency econometrics and order flow: high-frequency-econometrics.md
+      - Optimal market making and execution: market-making-and-execution.md
+      - Statistical arbitrage, dependence and tail risk: statistical-arbitrage.md
+      - Numerical core: numerics.md
   - Reference:
       - Configuration: configuration.md
       - CLI: cli.md

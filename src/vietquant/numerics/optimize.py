@@ -1,0 +1,164 @@
+"""Nonlinear least squares by Levenberg–Marquardt (standard library only).
+
+Marquardt's diagonal scaling with Nielsen's damping update (Nielsen 1999, IMM-REP-1999-05;
+Madsen–Nielsen–Tingleff, *Methods for Non-Linear Least Squares Problems*, 2004).  Box bounds
+are enforced by projection.  The Jacobian is analytic when given, otherwise forward
+differences.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from vietquant.numerics.linalg import LinAlgError, solve
+
+__all__ = ["LeastSquaresResult", "levenberg_marquardt"]
+
+Residuals = Callable[[list[float]], Sequence[float]]
+Jacobian = Callable[[list[float]], Sequence[Sequence[float]]]
+
+
+@dataclass(frozen=True)
+class LeastSquaresResult:
+    """Outcome of :func:`levenberg_marquardt`; ``cost = 0.5 * sum(residuals ** 2)``."""
+
+    x: tuple[float, ...]
+    cost: float
+    residuals: tuple[float, ...]
+    iterations: int
+    evaluations: int
+    converged: bool
+    message: str
+
+
+def _numeric_jacobian(
+    fun: Residuals, x: list[float], r: Sequence[float], lower: list[float], upper: list[float]
+) -> list[list[float]]:
+    m, n = len(r), len(x)
+    jac = [[0.0] * n for _ in range(m)]
+    for j in range(n):
+        h = 1.4901161193847656e-08 * max(1.0, abs(x[j]))
+        step = h if x[j] + h <= upper[j] else -h
+        xp = list(x)
+        xp[j] += step
+        rp = fun(xp)
+        for i in range(m):
+            jac[i][j] = (rp[i] - r[i]) / step
+    return jac
+
+
+def levenberg_marquardt(
+    fun: Residuals,
+    x0: Sequence[float],
+    *,
+    jac: Jacobian | None = None,
+    lower: Sequence[float] | None = None,
+    upper: Sequence[float] | None = None,
+    ftol: float = 1e-12,
+    xtol: float = 1e-12,
+    gtol: float = 1e-12,
+    max_iter: int = 200,
+) -> LeastSquaresResult:
+    """Minimise ``0.5 * ||fun(x)||^2`` subject to ``lower <= x <= upper``."""
+    n = len(x0)
+    lo = list(lower) if lower is not None else [-math.inf] * n
+    hi = list(upper) if upper is not None else [math.inf] * n
+    if len(lo) != n or len(hi) != n or any(a > b for a, b in zip(lo, hi, strict=True)):
+        raise ValueError("levenberg_marquardt: bounds must match x0 and satisfy lower <= upper")
+    x = [min(max(float(v), a), b) for v, a, b in zip(x0, lo, hi, strict=True)]
+    r = list(fun(x))
+    evals = 1
+    if not all(math.isfinite(v) for v in r):
+        raise ValueError("levenberg_marquardt: residuals are not finite at x0")
+    cost = 0.5 * math.fsum(v * v for v in r)
+    mu = -1.0
+    nu = 2.0
+    message = "maximum iterations reached"
+    converged = False
+    it = 0
+    for it in range(1, max_iter + 1):
+        jm = (
+            [list(row) for row in jac(x)]
+            if jac is not None
+            else _numeric_jacobian(fun, x, r, lo, hi)
+        )
+        if jac is None:
+            evals += n
+        m = len(r)
+        jtj = [
+            [math.fsum(jm[k][i] * jm[k][j] for k in range(m)) for j in range(n)] for i in range(n)
+        ]
+        g = [math.fsum(jm[k][i] * r[k] for k in range(m)) for i in range(n)]
+        # A variable at a bound whose descent direction points outside stays fixed this step;
+        # convergence is judged on the projected gradient of the free variables.
+        free = [
+            i
+            for i in range(n)
+            if not ((x[i] >= hi[i] and g[i] < 0.0) or (x[i] <= lo[i] and g[i] > 0.0))
+        ]
+        if max((abs(g[i]) for i in free), default=0.0) <= gtol:
+            converged, message = True, "projected gradient below gtol"
+            break
+        diag = [max(jtj[i][i], 1e-300) for i in range(n)]
+        if mu < 0.0:
+            # Marquardt scaling (damping mu * diag(J'J)) makes mu dimensionless
+            mu = 1e-3
+        while True:
+            a = [[jtj[i][j] + (mu * diag[i] if i == j else 0.0) for j in free] for i in free]
+            try:
+                reduced = solve(a, [-g[i] for i in free])
+            except LinAlgError:
+                mu *= nu
+                nu *= 2.0
+                if mu > 1e300:
+                    return LeastSquaresResult(
+                        tuple(x), cost, tuple(r), it, evals, False, "damping overflow"
+                    )
+                continue
+            step = [0.0] * n
+            for i, s in zip(free, reduced, strict=True):
+                step[i] = s
+            x_new = [min(max(x[i] + step[i], lo[i]), hi[i]) for i in range(n)]
+            dx = [x_new[i] - x[i] for i in range(n)]
+            r_new = list(fun(x_new))
+            evals += 1
+            cost_new = (
+                0.5 * math.fsum(v * v for v in r_new)
+                if all(math.isfinite(v) for v in r_new)
+                else math.inf
+            )
+            predicted = -math.fsum(g[i] * dx[i] for i in range(n)) - 0.5 * math.fsum(
+                dx[i] * math.fsum(jtj[i][j] * dx[j] for j in range(n)) for i in range(n)
+            )
+            rho = (cost - cost_new) / predicted if predicted > 0.0 else -1.0
+            small_step = math.sqrt(math.fsum(d * d for d in dx)) <= xtol * (
+                xtol + math.sqrt(math.fsum(v * v for v in x))
+            )
+            if rho > 0.0:
+                small_drop = cost - cost_new <= ftol * max(cost, 1e-300)
+                x, r, cost = x_new, r_new, cost_new
+                mu *= max(1.0 / 3.0, 1.0 - (2.0 * rho - 1.0) ** 3)
+                nu = 2.0
+                if small_step or small_drop or cost == 0.0:
+                    converged = True
+                    message = "step below xtol" if small_step else "cost change below ftol"
+                    if cost == 0.0:
+                        message = "zero residual"
+                break
+            if small_step:
+                # the (projected) damped step can no longer move x: a stationary point of the
+                # bounded problem up to xtol, as in MINPACK's xtol test on the trial step
+                return LeastSquaresResult(
+                    tuple(x), cost, tuple(r), it, evals, True, "step below xtol"
+                )
+            mu *= nu
+            nu *= 2.0
+            if mu > 1e300:
+                return LeastSquaresResult(
+                    tuple(x), cost, tuple(r), it, evals, False, "no further progress"
+                )
+        if converged:
+            break
+    return LeastSquaresResult(tuple(x), cost, tuple(r), it, evals, converged, message)

@@ -129,7 +129,17 @@ See the [reinforcement learning guide](rl.md) and tutorials [8](tutorials/08-rei
 Both are standard-library only and are imported from their subpackages; the names are not attributes of `vq`.
 
 - `vietquant.synth`: path generators (`gbm_paths`, `heston_paths`, `rough_bergomi_paths`, `merton_paths`, `ou_paths`, `garch_returns`, `regime_switching_returns`, `cointegrated_pair`, `factor_residual_returns`), `roughness_exponent`, block and stationary bootstraps, calibration (`fit_gbm`, `fit_ou`, `fit_garch`, `fit_merton`), stress scenarios (`preset`, `sample_scenario`, `PRESETS`) and `to_market_data` to build OHLCV bars from a path. See [Synthetic markets](synth.md).
-- `vietquant.derivatives`: `bs_price`, `bs_delta`, `bs_gamma`, `bs_vega`, `implied_vol`, `merton_price`, `crr_tree`, `crr_price`, `lsm_fit` and `lsm_price`. See [Derivatives pricing](derivatives.md).
+- `vietquant.derivatives`: `bs_price`, `bs_delta`, `bs_gamma`, `bs_vega`, `implied_vol`, `merton_price`, `crr_tree`, `crr_price`, `lsm_fit` and `lsm_price` ([Derivatives pricing](derivatives.md)); characteristic-function models (`Heston`, `Bates`, `Kou`, `VarianceGamma`, `NIG`, `CGMY`) with `cos_price`, `carr_madan_price` and `lewis_price`, `HestonModel`, `calibrate_heston`, `heston_qe_paths`, SVI/SSVI (`svi_fit`, `ssvi_fit`, `svi_arbitrage_report`), SABR (`sabr_lognormal_vol`, `sabr_calibrate`), `dupire_local_vol`, Monte Carlo (`mc_european`, `mc_asian`, `mc_barrier`, `mc_greeks`, `mlmc_gbm`) and `rough_heston_price` ([Volatility models](volatility-models.md)).
+
+## Quant mathematics
+
+Standard-library only, imported from their subpackages; see the [overview](quant-math.md).
+
+- `vietquant.numerics`: `brentq`, `solve`, `cholesky`, `eigh`, `lstsq`, `fft`, `quad`, `gauss_legendre`, `levenberg_marquardt`, `dawson`, `erfi`, `pde_price`, `Sobol`, `brownian_bridge` and the `aad` module ([Numerical core](numerics.md)).
+- `vietquant.stats`: realized measures (`tsrv`, `msrv`, `realized_kernel`, `preaveraging_variance`, `hayashi_yoshida`, `session_segments`), jump tests (`bns_ratio_test`, `lee_mykland_test`), cointegration (`engle_granger`, `johansen`), state space (`kalman_filter`, `kalman_smoother`, `em_state_space`, `dynamic_hedge`), mean reversion (`fit_ou_mle`, `bertram_optimal_return`, `leung_li_thresholds`, `ou_sscore`), copulas (`Copula`, `fit_copula`, `select_copula`) and EVT (`fit_gpd`, `fit_pot`, `pot_var`, `pot_es`, `fit_gev`) ([HF econometrics](high-frequency-econometrics.md), [statistical arbitrage](statistical-arbitrage.md)).
+- `vietquant.pointprocess`: `ExpHawkes`, `fit_exp_mle`, `fit_exp_em`, `MultiHawkes`, `fit_multivariate_em`, `simulate_exact` and `goodness_of_fit` ([HF econometrics](high-frequency-econometrics.md)).
+- `vietquant.optimal`: `glft_asymptotic`, `glft_exact_depths`, `cjp_depths`, `fit_intensity`, `fit_microprice`, `cont_larrard_prob_up`, `almgren_chriss`, `ow_optimal_schedule`, `gss_optimal_strategy`, `CarteaJaimungalLiquidation`, `fit_propagator` and `solve_inventory_hjb` ([Market making and execution](market-making-and-execution.md)).
+- `vietquant.synth.fbm_paths` / `fgn_paths` / `hurst_whittle` and `vietquant.features.signature` / `log_signature` / `signature_features`.
 
 ## Markets
 

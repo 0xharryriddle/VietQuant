@@ -21,6 +21,15 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [Deployment](https://0xharryriddle.github.io/VietQuant/deployment/): the REST API server, including the macro and chart routes
 - [Python API](https://0xharryriddle.github.io/VietQuant/python-api/)
 
+## Quant mathematics
+
+- [Overview](https://0xharryriddle.github.io/VietQuant/quant-math/): modules, validation evidence and limits
+- [Volatility models and option pricing](https://0xharryriddle.github.io/VietQuant/volatility-models/): COS/Carr–Madan/Lewis, Heston, SVI/SSVI, SABR, local vol, PDE, Monte Carlo, rough Heston
+- [High-frequency econometrics and order flow](https://0xharryriddle.github.io/VietQuant/high-frequency-econometrics/): realized measures, jump tests, Hawkes, fBm
+- [Optimal market making and execution](https://0xharryriddle.github.io/VietQuant/market-making-and-execution/): GLFT, micro-price, queues, Almgren–Chriss, Obizhaeva–Wang, Cartea–Jaimungal
+- [Statistical arbitrage, dependence and tail risk](https://0xharryriddle.github.io/VietQuant/statistical-arbitrage/): cointegration, Kalman, OU bands, copulas, EVT, signatures
+- [Numerical core](https://0xharryriddle.github.io/VietQuant/numerics/)
+
 ## Optional
 
 - [Architecture](https://0xharryriddle.github.io/VietQuant/architecture/)

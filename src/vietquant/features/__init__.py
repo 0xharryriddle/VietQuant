@@ -49,6 +49,15 @@ from vietquant.features.panel import (
     train_test_split_time,
     winsorize,
 )
+from vietquant.features.signature import (
+    Signature,
+    expected_signature,
+    lead_lag,
+    log_signature,
+    signature,
+    signature_feature_names,
+    signature_features,
+)
 
 __all__ = [
     "adx",
@@ -107,4 +116,11 @@ __all__ = [
     "wma",
     "FactorReport",
     "FeatureSpec",
+    "Signature",
+    "expected_signature",
+    "lead_lag",
+    "log_signature",
+    "signature",
+    "signature_feature_names",
+    "signature_features",
 ]

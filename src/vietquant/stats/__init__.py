@@ -1,11 +1,14 @@
-"""Stdlib-only statistics for regime and forecast research.
+"""Stdlib-only statistics for regime, forecast, high-frequency and statistical-arbitrage research.
 
 Autocorrelation diagnostics, causal percentile ranks, directionality indicators (efficiency
 ratio, ADX, variance ratio, Hurst, rolling regression), GARCH(1,1), a Gaussian HMM, statistical
 jump models, adaptive conformal inference, forecast comparison (``R²_oos``, Diebold–Mariano),
-the LASSO, bootstrap inference and probability distributions.  Rolling/``filter``/online
-functions are causal; whole-sample estimators and ``smooth``/``viterbi``/``online=False`` are
-labelled as look-ahead in their docstrings.
+the LASSO, bootstrap inference and probability distributions; realized measures and
+noise-robust estimators (TSRV, MSRV, realized kernel, pre-averaging, Hayashi–Yoshida), jump
+tests, cointegration (Engle–Granger, Johansen), linear-Gaussian state space models, OU mean
+reversion (Bertram, Leung–Li, s-scores), copulas and extreme value theory.  Rolling/``filter``/
+online functions are causal; whole-sample estimators and ``smooth``/``viterbi``/``online=False``
+are labelled as look-ahead in their docstrings.
 """
 
 from vietquant.stats.acf import acf, acf_table, ljung_box, pacf
@@ -19,12 +22,39 @@ from vietquant.stats.breaks import (
     sadf,
     simulate_critical_values,
 )
+from vietquant.stats.cointegration import (
+    EngleGrangerResult,
+    JohansenResult,
+    VECMEstimate,
+    engle_granger,
+    johansen,
+    johansen_vecm,
+    mackinnon_coint_pvalue,
+)
 from vietquant.stats.conformal import (
     ConformalResult,
     VaRBacktest,
     adaptive_conformal_intervals,
     adaptive_conformal_var,
     kupiec_test,
+)
+from vietquant.stats.copulas import (
+    Copula,
+    CopulaFit,
+    CopulaPairsSignals,
+    EllipticalCopula,
+    bvn_cdf,
+    bvt_cdf,
+    copula_pairs_signals,
+    fit_copula,
+    fit_gaussian_copula,
+    fit_t_copula,
+    kendall_tau,
+    mispricing_index,
+    pseudo_observations,
+    select_copula,
+    t_cdf,
+    t_ppf,
 )
 from vietquant.stats.directional import (
     adx,
@@ -36,6 +66,23 @@ from vietquant.stats.directional import (
     variance_ratio_test,
 )
 from vietquant.stats.distributions import chi2_sf, normal_cdf, normal_ppf, normal_sf, t_sf
+from vietquant.stats.evt import (
+    ConditionalEVT,
+    GEVFit,
+    GPDFit,
+    POTFit,
+    block_maxima,
+    conditional_evt,
+    fit_gev,
+    fit_gpd,
+    fit_pot,
+    gev_return_level,
+    hill_estimator,
+    hill_plot,
+    mean_excess,
+    pot_es,
+    pot_var,
+)
 from vietquant.stats.forecast import (
     DieboldMariano,
     diebold_mariano,
@@ -45,7 +92,63 @@ from vietquant.stats.forecast import (
 )
 from vietquant.stats.hmm import GaussianHMM
 from vietquant.stats.jump_model import JumpModel
+from vietquant.stats.jumps import (
+    JumpTestResult,
+    abd_intraday_test,
+    aj_power_variation_test,
+    bns_ratio_test,
+    lee_mykland_test,
+)
+from vietquant.stats.kalman import (
+    DynamicHedgeResult,
+    EMResult,
+    FilterResult,
+    SmootherResult,
+    StateSpaceModel,
+    dynamic_hedge,
+    em_state_space,
+    kalman_filter,
+    kalman_loglik,
+    kalman_smoother,
+)
 from vietquant.stats.lasso import LassoFit, lambda_grid, lasso, lasso_cv, lasso_path
+from vietquant.stats.meanreversion import (
+    BertramThresholds,
+    LeungLiThresholds,
+    OUFit,
+    SScoreRules,
+    bertram_optimal_return,
+    bertram_optimal_sharpe,
+    fit_ou_mle,
+    leung_li_thresholds,
+    ou_sscore,
+    sscore_positions,
+)
+from vietquant.stats.realized import (
+    Segment,
+    Semivariances,
+    SignaturePlot,
+    bipower_variation,
+    hayashi_yoshida,
+    hayashi_yoshida_correlation,
+    med_rv,
+    min_rv,
+    msrv,
+    noise_variance,
+    preaveraging_variance,
+    previous_tick_covariance,
+    quad_power_quarticity,
+    realized_correlation,
+    realized_covariance,
+    realized_kernel,
+    realized_quarticity,
+    realized_semivariances,
+    realized_variance,
+    session_segments,
+    signature_plot,
+    tripower_quarticity,
+    tsrv,
+)
 from vietquant.stats.rolling import expanding_percentile_rank, rolling_percentile_rank
 from vietquant.stats.volatility import GarchModel, fit_garch
 
@@ -98,4 +201,97 @@ __all__ = [
     "t_sf",
     "variance_ratio",
     "variance_ratio_test",
+    # cointegration
+    "EngleGrangerResult",
+    "JohansenResult",
+    "VECMEstimate",
+    "engle_granger",
+    "johansen",
+    "johansen_vecm",
+    "mackinnon_coint_pvalue",
+    # copulas
+    "Copula",
+    "CopulaFit",
+    "CopulaPairsSignals",
+    "EllipticalCopula",
+    "bvn_cdf",
+    "bvt_cdf",
+    "copula_pairs_signals",
+    "fit_copula",
+    "fit_gaussian_copula",
+    "fit_t_copula",
+    "kendall_tau",
+    "mispricing_index",
+    "pseudo_observations",
+    "select_copula",
+    "t_cdf",
+    "t_ppf",
+    # extreme value theory
+    "ConditionalEVT",
+    "GEVFit",
+    "GPDFit",
+    "POTFit",
+    "block_maxima",
+    "conditional_evt",
+    "fit_gev",
+    "fit_gpd",
+    "fit_pot",
+    "gev_return_level",
+    "hill_estimator",
+    "hill_plot",
+    "mean_excess",
+    "pot_es",
+    "pot_var",
+    # jump tests
+    "JumpTestResult",
+    "abd_intraday_test",
+    "aj_power_variation_test",
+    "bns_ratio_test",
+    "lee_mykland_test",
+    # state space
+    "DynamicHedgeResult",
+    "EMResult",
+    "FilterResult",
+    "SmootherResult",
+    "StateSpaceModel",
+    "dynamic_hedge",
+    "em_state_space",
+    "kalman_filter",
+    "kalman_loglik",
+    "kalman_smoother",
+    # mean reversion
+    "BertramThresholds",
+    "LeungLiThresholds",
+    "OUFit",
+    "SScoreRules",
+    "bertram_optimal_return",
+    "bertram_optimal_sharpe",
+    "fit_ou_mle",
+    "leung_li_thresholds",
+    "ou_sscore",
+    "sscore_positions",
+    # realized measures
+    "Segment",
+    "Semivariances",
+    "SignaturePlot",
+    "bipower_variation",
+    "hayashi_yoshida",
+    "hayashi_yoshida_correlation",
+    "med_rv",
+    "min_rv",
+    "msrv",
+    "noise_variance",
+    "preaveraging_variance",
+    "previous_tick_covariance",
+    "quad_power_quarticity",
+    "realized_correlation",
+    "realized_covariance",
+    "realized_kernel",
+    "realized_quarticity",
+    "realized_semivariances",
+    "realized_variance",
+    "session_segments",
+    "signature_plot",
+    "tripower_quarticity",
+    "tsrv",
 ]

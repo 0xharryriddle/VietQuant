@@ -3,6 +3,8 @@
 * :mod:`~vietquant.synth.models` – GBM, Heston, Merton, OU, GARCH, regime switching,
   cointegrated pairs, factor models with mean-reverting residuals.
 * :mod:`~vietquant.synth.rough` – rough Bergomi paths and a roughness (Hurst) estimator.
+* :mod:`~vietquant.synth.fbm` – exact fractional Gaussian noise and Brownian motion
+  (Davies–Harte, Cholesky, Hosking) and Whittle / aggregated-variance Hurst estimators.
 * :mod:`~vietquant.synth.bootstrap` – circular / moving / stationary block bootstrap.
 * :mod:`~vietquant.synth.calibrate` – fit GBM, OU, GARCH(1,1), Merton to a series.
 * :mod:`~vietquant.synth.scenarios` – domain-randomisation specs, stress presets and
@@ -19,6 +21,15 @@ from vietquant.synth.calibrate import (
     fit_gbm,
     fit_merton,
     fit_ou,
+)
+from vietquant.synth.fbm import (
+    CirculantEmbeddingError,
+    WhittleFit,
+    fbm_paths,
+    fgn_autocovariance,
+    fgn_paths,
+    hurst_aggregated_variance,
+    hurst_whittle,
 )
 from vietquant.synth.models import (
     cointegrated_pair,
@@ -44,14 +55,19 @@ from vietquant.synth.scenarios import (
 
 __all__ = [
     "PRESETS",
+    "CirculantEmbeddingError",
     "GARCHParams",
     "GBMParams",
     "MertonParams",
     "OUParams",
     "Roughness",
     "Scenario",
+    "WhittleFit",
     "block_bootstrap",
     "cointegrated_pair",
+    "fbm_paths",
+    "fgn_autocovariance",
+    "fgn_paths",
     "factor_residual_returns",
     "fit_garch",
     "fit_gbm",
@@ -60,6 +76,8 @@ __all__ = [
     "garch_returns",
     "gbm_paths",
     "heston_paths",
+    "hurst_aggregated_variance",
+    "hurst_whittle",
     "merton_paths",
     "ou_paths",
     "preset",
