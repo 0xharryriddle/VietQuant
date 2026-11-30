@@ -1,0 +1,393 @@
+"""Position sizing for a fund: Kelly, drawdown control, fundamental law and capacity.
+
+Equations (``mu`` is an *excess* mean return per unit time, ``sigma`` the volatility per the same
+unit, ``r`` the risk-free rate in the same unit; all functions are pure and use only their inputs):
+
+* Kelly (continuous, GBM): ``f* = mu / sigma^2``; growth ``g(f) = r + f mu - f^2 sigma^2 / 2``;
+  a fraction ``c`` of Kelly grows at ``(c - c^2/2) mu^2/sigma^2`` over ``r``, i.e. a share
+  ``c (2 - c)`` of the full-Kelly excess growth.  Multi-asset ``f* = Sigma^-1 mu``.
+* Probability that wealth ever falls to a fraction ``x`` of its start under GBM with log drift
+  ``m`` and volatility ``v``: ``x^(2 m / v^2)`` for ``m > 0`` (else 1); with ``r = 0`` and a Kelly
+  multiple ``c`` this is ``x^(2/c - 1)`` (MacLean, Thorp and Ziemba, *The Kelly Capital Growth
+  Investment Criterion*, World Scientific 2011; follows from the hitting probability of
+  Brownian motion with drift).
+* Grossman and Zhou, "Optimal investment strategies for controlling drawdowns", *Mathematical
+  Finance* 3(3), 241-276, 1993: with the constraint ``W_t >= alpha M_t`` (``M`` the running
+  maximum of wealth) the risky holding is proportional to the cushion ``W - alpha M``; for log
+  utility the proportionality constant is ``mu / sigma^2``.  The floor is guaranteed only under
+  continuous rebalancing and continuous paths: a one-period risky return below ``-1/multiplier``
+  (a gap) breaches it.
+* Fundamental law (Grinold, *J. Portfolio Management* 15(3), 30-37, 1989): ``IR = IC sqrt(BR)``;
+  with a transfer coefficient (Clarke, de Silva and Thorley, *FAJ* 58(5), 48-66, 2002)
+  ``IR = TC IC sqrt(BR)``.  Here ``TC = alpha'w / (sqrt(w'Sigma w) sqrt(alpha' Sigma^-1 alpha))``,
+  the ratio of the realised to the unconstrained-optimal information ratio.
+* Capacity: net profit per trade ``Q (a - k sqrt(Q))`` with ``k = Y sigma / sqrt(V)`` (square-root
+  impact, Torre 1997; Toth et al. 2011) is maximal at ``Q* = (2a / (3k))^2`` where the impact cost
+  is ``2a/3`` and the net profit is ``Q* a / 3``.
+
+Causality: :func:`kelly_fraction_series` uses data through ``t`` for element ``t``.  Everything
+else is a function of the arguments only.  Estimated means are noisy: shrink them and use a
+fraction of Kelly.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from vietquant.optimal.impact import sqrt_impact
+from vietquant.portfolio._linalg import LinAlgError, check_covariance, dot, quad, solve
+
+__all__ = [
+    "CapacityEstimate",
+    "capacity_estimate",
+    "fundamental_law_ir",
+    "gz_floor",
+    "gz_risky_allocation",
+    "kelly_drawdown_probability",
+    "kelly_fraction",
+    "kelly_fraction_for_drawdown_probability",
+    "kelly_fraction_series",
+    "kelly_growth_rate",
+    "kelly_growth_ratio",
+    "kelly_multi",
+    "kelly_multi_growth",
+    "required_breadth",
+    "required_ic",
+    "transfer_coefficient",
+    "wealth_drawdown_probability",
+]
+
+
+def _finite(name: str, v: float) -> float:
+    if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+        raise ValueError(f"{name} must be a finite number")
+    return float(v)
+
+
+def _positive(name: str, v: float) -> float:
+    v = _finite(name, v)
+    if v <= 0.0:
+        raise ValueError(f"{name} must be positive")
+    return v
+
+
+def _nonneg(name: str, v: float) -> float:
+    v = _finite(name, v)
+    if v < 0.0:
+        raise ValueError(f"{name} must be non-negative")
+    return v
+
+
+# ----------------------------------------------------------------------------------------
+# Kelly
+# ----------------------------------------------------------------------------------------
+
+
+def kelly_fraction(excess_mean: float, sigma: float, *, fraction: float = 1.0) -> float:
+    """Continuous Kelly leverage ``fraction * mu / sigma^2`` (units: multiples of wealth).
+
+    ``excess_mean`` and ``sigma`` are per the same period (annual or daily, consistently);
+    ``fraction`` in ``(0, 1]`` is the Kelly multiple ``c`` (0.5 = half Kelly).  Negative excess
+    mean gives a negative (short) leverage.
+    """
+    mu = _finite("excess_mean", excess_mean)
+    s = _positive("sigma", sigma)
+    c = _positive("fraction", fraction)
+    if c > 1.0:
+        raise ValueError("fraction must be in (0, 1]")
+    return c * mu / (s * s)
+
+
+def kelly_growth_rate(leverage: float, excess_mean: float, sigma: float, rf: float = 0.0) -> float:
+    """Expected log growth rate ``r + f mu - f^2 sigma^2 / 2`` per period of the GBM strategy."""
+    f = _finite("leverage", leverage)
+    mu = _finite("excess_mean", excess_mean)
+    s = _positive("sigma", sigma)
+    return _finite("rf", rf) + f * mu - 0.5 * f * f * s * s
+
+
+def kelly_growth_ratio(fraction: float) -> float:
+    """Share of full-Kelly excess growth earned at Kelly multiple ``c``: ``c (2 - c)``.
+
+    Valid for ``0 <= c <= 2``; ``c = 0.5`` gives 0.75, ``c = 2`` gives 0 (zero growth).
+    """
+    c = _finite("fraction", fraction)
+    if not 0.0 <= c <= 2.0:
+        raise ValueError("fraction must be in [0, 2]")
+    return c * (2.0 - c)
+
+
+def kelly_multi(
+    excess_means: Sequence[float],
+    cov: Sequence[Sequence[float]],
+    *,
+    fraction: float = 1.0,
+    gross_cap: float | None = None,
+) -> list[float]:
+    """Multi-asset continuous Kelly ``f = fraction * Sigma^-1 mu`` (multiples of wealth).
+
+    ``cov`` must be positive definite per period matching ``excess_means``.  If ``gross_cap`` is
+    given and ``sum |f_i|`` exceeds it, the vector is scaled down proportionally (this is no
+    longer the Kelly optimum; it is a leverage-capped fractional Kelly).
+    """
+    n = check_covariance(cov)
+    mu = [_finite("excess_means", v) for v in excess_means]
+    if len(mu) != n:
+        raise ValueError(f"excess_means must have {n} entries to match cov")
+    c = _positive("fraction", fraction)
+    if c > 1.0:
+        raise ValueError("fraction must be in (0, 1]")
+    try:
+        f = solve(cov, mu)
+    except LinAlgError:
+        raise ValueError("cov is singular: Kelly weights are undefined") from None
+    f = [c * v for v in f]
+    if gross_cap is not None:
+        cap = _positive("gross_cap", gross_cap)
+        gross = math.fsum(abs(v) for v in f)
+        if gross > cap:
+            f = [v * cap / gross for v in f]
+    return f
+
+
+def kelly_multi_growth(
+    weights: Sequence[float],
+    excess_means: Sequence[float],
+    cov: Sequence[Sequence[float]],
+    rf: float = 0.0,
+) -> float:
+    """Expected log growth ``r + f'mu - f'Sigma f / 2`` of a continuously rebalanced book."""
+    n = check_covariance(cov)
+    f = [_finite("weights", v) for v in weights]
+    mu = [_finite("excess_means", v) for v in excess_means]
+    if len(f) != n or len(mu) != n:
+        raise ValueError(f"weights and excess_means must have {n} entries to match cov")
+    return _finite("rf", rf) + dot(f, mu) - 0.5 * quad(cov, f)
+
+
+def wealth_drawdown_probability(
+    x: float, leverage: float, excess_mean: float, sigma: float, rf: float = 0.0
+) -> float:
+    """P(wealth ever touches ``x * W0``), GBM with leverage ``f`` on a risky asset.
+
+    Log drift ``m = r + f mu - f^2 sigma^2 / 2``, volatility ``v = |f| sigma``:
+    ``P = x^(2 m / v^2)`` if ``m > 0`` else 1.  ``x`` in ``(0, 1)``; infinite horizon,
+    continuous monitoring (an upper bound for discretely monitored paths).
+    """
+    x = _finite("x", x)
+    if not 0.0 < x < 1.0:
+        raise ValueError("x must be in (0, 1)")
+    f = _finite("leverage", leverage)
+    s = _positive("sigma", sigma)
+    m = kelly_growth_rate(f, excess_mean, s, rf)
+    if f == 0.0:
+        return 0.0 if m >= 0 else 1.0
+    if m <= 0.0:
+        return 1.0
+    return x ** (2.0 * m / (f * f * s * s))
+
+
+def kelly_drawdown_probability(x: float, kelly_multiple: float) -> float:
+    """``x^(2/c - 1)``: P(wealth ever falls to ``x`` of start) at Kelly multiple ``c``, ``r = 0``.
+
+    Full Kelly (``c = 1``) gives ``x``; half Kelly gives ``x^3``; ``c >= 2`` gives 1.
+    """
+    x = _finite("x", x)
+    if not 0.0 < x < 1.0:
+        raise ValueError("x must be in (0, 1)")
+    c = _positive("kelly_multiple", kelly_multiple)
+    if c >= 2.0:
+        return 1.0
+    return x ** (2.0 / c - 1.0)
+
+
+def kelly_fraction_for_drawdown_probability(x: float, probability: float) -> float:
+    """Kelly multiple ``c`` with ``x^(2/c - 1) = p``: ``c = 2 / (1 + ln p / ln x)``.
+
+    Inverse of :func:`kelly_drawdown_probability`; ``probability`` in ``(0, 1)``.  Results above
+    1 mean even full Kelly meets the target (``p >= x``); they are returned unclipped.
+    """
+    x = _finite("x", x)
+    p = _finite("probability", probability)
+    if not (0.0 < x < 1.0 and 0.0 < p < 1.0):
+        raise ValueError("x and probability must be in (0, 1)")
+    return 2.0 / (1.0 + math.log(p) / math.log(x))
+
+
+def kelly_fraction_series(
+    returns: Sequence[float],
+    window: int,
+    *,
+    rf_per_period: float = 0.0,
+    fraction: float = 0.5,
+    max_leverage: float | None = None,
+) -> list[float | None]:
+    """Rolling fractional Kelly leverage from a trailing window of simple returns.
+
+    Element ``t`` uses ``returns[t-window+1 : t+1]`` only (causal; ``None`` until ``window``
+    observations exist).  ``mu`` is the window mean return minus ``rf_per_period``, ``sigma^2``
+    the unbiased window variance, ``f = fraction * mu / sigma^2`` (per-period units cancel),
+    clipped to ``[-max_leverage, max_leverage]`` if given.  A zero-variance window gives 0.
+    """
+    if not isinstance(window, int) or window < 3:
+        raise ValueError("window must be an integer >= 3")
+    c = _positive("fraction", fraction)
+    rf = _finite("rf_per_period", rf_per_period)
+    cap = None if max_leverage is None else _positive("max_leverage", max_leverage)
+    r = [_finite("returns", v) for v in returns]
+    out: list[float | None] = []
+    for t in range(len(r)):
+        if t + 1 < window:
+            out.append(None)
+            continue
+        w = r[t + 1 - window : t + 1]
+        mean = math.fsum(w) / window
+        var = math.fsum((v - mean) ** 2 for v in w) / (window - 1)
+        f = 0.0 if var <= 0.0 else c * (mean - rf) / var
+        if cap is not None:
+            f = max(-cap, min(cap, f))
+        out.append(f)
+    return out
+
+
+# ----------------------------------------------------------------------------------------
+# Grossman-Zhou drawdown control
+# ----------------------------------------------------------------------------------------
+
+
+def gz_floor(running_max: float, alpha: float) -> float:
+    """Wealth floor ``alpha * M`` (``alpha`` in ``[0, 1)``)."""
+    m = _positive("running_max", running_max)
+    a = _finite("alpha", alpha)
+    if not 0.0 <= a < 1.0:
+        raise ValueError("alpha must be in [0, 1)")
+    return a * m
+
+
+def gz_risky_allocation(
+    wealth: float,
+    running_max: float,
+    alpha: float,
+    excess_mean: float,
+    sigma: float,
+    *,
+    multiplier_scale: float = 1.0,
+    max_leverage: float | None = None,
+) -> float:
+    """Risky dollars ``k (W - alpha M)^+`` with ``k = multiplier_scale * mu / sigma^2``.
+
+    ``multiplier_scale = 1`` is the log-utility rule (Grossman and Zhou 1993).  Pass a fraction
+    to size more conservatively.  Zero when ``W <= alpha M`` (floor reached).  ``max_leverage``
+    caps the dollars at ``max_leverage * W``; the cap weakens the floor guarantee only if it
+    binds.  ``wealth`` must not exceed ``running_max`` (by definition ``M >= W``).
+    """
+    w = _nonneg("wealth", wealth)
+    m = _positive("running_max", running_max)
+    if w > m * (1.0 + 1e-12):
+        raise ValueError("wealth must not exceed running_max")
+    floor = gz_floor(m, alpha)
+    k = _nonneg("multiplier_scale", multiplier_scale) * _finite("excess_mean", excess_mean)
+    k /= _positive("sigma", sigma) ** 2
+    dollars = k * max(0.0, w - floor)
+    if max_leverage is not None:
+        dollars = min(dollars, _positive("max_leverage", max_leverage) * w)
+    return dollars
+
+
+# ----------------------------------------------------------------------------------------
+# Fundamental law
+# ----------------------------------------------------------------------------------------
+
+
+def fundamental_law_ir(ic: float, breadth: float, transfer_coefficient: float = 1.0) -> float:
+    """``IR = TC * IC * sqrt(BR)``: ``ic`` the forecast/return correlation, ``breadth`` the number
+    of independent bets per year (IR is then annual); ``transfer_coefficient`` in ``[0, 1]``."""
+    ic_ = _finite("ic", ic)
+    br = _nonneg("breadth", breadth)
+    tc = _finite("transfer_coefficient", transfer_coefficient)
+    if not 0.0 <= tc <= 1.0:
+        raise ValueError("transfer_coefficient must be in [0, 1]")
+    return tc * ic_ * math.sqrt(br)
+
+
+def required_breadth(ir: float, ic: float, transfer_coefficient: float = 1.0) -> float:
+    """Independent bets needed for a target IR: ``(IR / (TC IC))^2``."""
+    ir_ = _finite("ir", ir)
+    ic_ = _positive("ic", ic)
+    tc = _positive("transfer_coefficient", transfer_coefficient)
+    return (ir_ / (tc * ic_)) ** 2
+
+
+def required_ic(ir: float, breadth: float, transfer_coefficient: float = 1.0) -> float:
+    """Skill needed for a target IR: ``IR / (TC sqrt(BR))``."""
+    ir_ = _finite("ir", ir)
+    br = _positive("breadth", breadth)
+    tc = _positive("transfer_coefficient", transfer_coefficient)
+    return ir_ / (tc * math.sqrt(br))
+
+
+def transfer_coefficient(
+    alpha: Sequence[float], weights: Sequence[float], cov: Sequence[Sequence[float]]
+) -> float:
+    """``alpha'w / (sqrt(w'Sigma w) sqrt(alpha'Sigma^-1 alpha))``: realised over optimal IR.
+
+    Equals 1 for ``w`` proportional to ``Sigma^-1 alpha`` and falls with constraints.  May be
+    negative (a book that bets against the forecasts).  ``cov`` must be positive definite.
+    """
+    n = check_covariance(cov)
+    a = [_finite("alpha", v) for v in alpha]
+    w = [_finite("weights", v) for v in weights]
+    if len(a) != n or len(w) != n:
+        raise ValueError(f"alpha and weights must have {n} entries to match cov")
+    try:
+        x = solve(cov, a)
+    except LinAlgError:
+        raise ValueError("cov is singular") from None
+    ir_max_sq = dot(a, x)
+    var_w = quad(cov, w)
+    if ir_max_sq <= 0.0:
+        raise ValueError("alpha must be nonzero")
+    if var_w <= 0.0:
+        raise ValueError("weights must have positive variance")
+    return dot(a, w) / math.sqrt(var_w * ir_max_sq)
+
+
+# ----------------------------------------------------------------------------------------
+# Capacity
+# ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CapacityEstimate:
+    """Optimal trade size under square-root impact.
+
+    ``q_star`` is in the currency/units of ``adv`` (trade value if ``adv`` is a value);
+    ``impact_cost`` is the fractional impact at ``q_star`` (equals ``2 alpha / 3``);
+    ``net_profit`` is ``q_star * alpha / 3`` per trade; ``net_alpha`` the net edge per unit.
+    """
+
+    q_star: float
+    k: float
+    impact_cost: float
+    net_alpha: float
+    net_profit: float
+
+
+def capacity_estimate(alpha: float, sigma: float, adv: float, y: float = 1.0) -> CapacityEstimate:
+    """``Q* = (2a / (3k))^2`` with ``k = Y sigma / sqrt(V)`` maximising ``Q (a - k sqrt(Q))``.
+
+    ``alpha`` is the gross edge per trade as a fraction, ``sigma`` the daily volatility fraction,
+    ``adv`` the average daily volume (value, same units as the answer), ``y`` the impact
+    constant (about 1).  This is per-trade capacity for one instrument; scale by the number of
+    independent instruments and the trading frequency for a strategy-level figure.
+    """
+    a = _positive("alpha", alpha)
+    s = _positive("sigma", sigma)
+    v = _positive("adv", adv)
+    yy = _positive("y", y)
+    k = yy * s / math.sqrt(v)
+    q = (2.0 * a / (3.0 * k)) ** 2
+    cost = sqrt_impact(q, v, s, yy)
+    return CapacityEstimate(q, k, cost, a - cost, q * (a - cost))

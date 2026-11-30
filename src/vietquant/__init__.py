@@ -28,6 +28,7 @@ _SUBPACKAGES = frozenset(
         "experiments",
         "fast",
         "features",
+        "fund",
         "hft",
         "lab",
         "lake",

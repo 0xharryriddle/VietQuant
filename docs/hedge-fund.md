@@ -1,0 +1,217 @@
+# Hedge fund simulation
+
+`vietquant.fund` runs a hedge fund end to end on **global markets**: US equities and ETFs, CME futures, G10 foreign exchange and crypto perpetuals, with Vietnam as one supported market among them. From one JSON spec it builds a synthetic universe, backtests a set of strategy pods, runs them on a multi-manager platform (allocation, drawdown ladder, volatility target, manager payouts), keeps the books of a fund with investors, fees and gates, and reports risk and return quality.
+
+**Everything is a simulation.** The built-in universe is a seeded generator, not market data; the strategies are textbook rules; the fund terms are parameters. A result says whether the machinery behaves as documented, not what a real fund would earn. Nothing here is investment advice.
+
+The standard-library-only runtime applies: `vietquant.fund` imports no third-party package, and `import vietquant.fund` is light (names resolve lazily on first access).
+
+## Why global first
+
+Vietnam's market is largely driven by policy, retail flows and daily price limits, and its instruments are hard to model quantitatively: short selling cash equities is practically unavailable and there are no listed index options. The fund layer therefore starts from liquid, deep markets where the research literature on trend, carry, value and factor premia was written, and treats Vietnam (VN30F, HOSE equities) as one more member of the universe (`vietquant.fund.universe.vietnam_member`). A VND instrument needs a VND account, because the engine has one account currency (see [global markets](global-markets.md#fx-translation)).
+
+## The layers
+
+| Layer | Modules | What it does | Page |
+|---|---|---|---|
+| Markets | `universe`, `data` | CME, FX, perp and ETF catalogue; FX translation, calendars, continuous futures, a synthetic global universe, a Kenneth French parser | [Global markets](global-markets.md) |
+| Strategies | `signals`, `strategies`, `factors`, `relative_value` | Time-series momentum, trend, carry, value, risk parity, cross-sectional factors, variance swaps, merger arbitrage, crypto basis | [Systematic strategies](systematic-strategies.md) |
+| Platform | `platform` | Pods, allocation, drawdown ladder, volatility target, payouts, netting, factor monitor | [Fund platform](fund-platform.md) |
+| Accounting | `terms`, `accounting`, `equalization`, `administrator` | Gates, lock-ups, fees, equalisation, the `Decimal` administrator and its invariants | [Fund accounting](fund-accounting.md) |
+| Analytics and risk | `performance`, `attribution`, `risk`, `sizing` | Smoothing-adjusted Sharpe, HAC alpha, style and Brinson attribution, VaR, stress, liquidity, limits, Kelly | [Fund risk](fund-risk.md) |
+| Orchestration | `runner`, `report` | One JSON spec to a `FundSimulation`; a `FundReport` in Markdown, HTML and JSON | this page |
+
+[Tutorial 30](tutorials/30-global-hedge-fund.md) walks through one fund from universe to report.
+
+## Quick start: Python
+
+`demo_spec()` returns the example fund of [`examples/fund/global_multistrat.json`](../examples/fund/global_multistrat.json): four pods on twelve synthetic symbols, a Millennium-style ladder, 2 % management and 20 % performance fees with a high-water mark, three investors and one gated redemption.
+
+```python
+from vietquant.fund.runner import demo_spec, run_fund
+
+sim = run_fund(demo_spec())
+print(sim.title, "| seed", sim.seed)
+print(len(sim.dates), "valuation dates,", sim.dates[0], "to", sim.dates[-1])
+print("pods:", [p.name for p in sim.pods])
+net = sim.analytics["net"]
+print(f"net return {net['total_return']:+.2%}, volatility {net['volatility']:.2%}, max drawdown {net['max_drawdown']:.2%}")
+print("fees by kind:", {k: f"{v:,.0f}" for k, v in sim.admin.fees_by_kind().items()})
+print("accounting invariants hold:", max(sim.admin.invariants().values()) < 1e-12)
+```
+
+```text
+Global multi-strategy fund (simulation) | seed 7
+715 valuation dates, 2022-01-03 to 2024-09-27
+pods: ['tsmom_futures', 'carry_fx_futures', 'trend_following', 'crypto_risk_parity']
+net return -2.00%, volatility 5.95%, max drawdown -10.82%
+fees by kind: {'management': '81,026,388', 'expenses': '3,369,863', 'performance_accrual': '8,845,736', 'performance_crystallised': '2,724,182', 'performance_redemption': '222,199'}
+accounting invariants hold: True
+```
+
+`run_fund` is deterministic per seed: the universe and every pod are seeded and nothing reads the clock. `sim.report()` returns a `FundReport`:
+
+```python
+report = sim.report()
+print(sorted(report.to_dict()))
+print([line[3:] for line in report.to_markdown().splitlines() if line.startswith("## ")])
+```
+
+```text
+['disclaimer', 'fees', 'invariants', 'investors', 'meta', 'monthly', 'nav', 'nav_path', 'performance', 'pods', 'research', 'risk', 'title', 'transactions', 'warnings']
+['Letter to investors', 'NAV path', 'Monthly net returns', 'Fees', 'Investors', 'Dealing', 'Pods', 'Risk report', 'Return quality', 'Research integrity', 'Reproducibility and checks']
+```
+
+## Quick start: CLI
+
+```console
+$ vietquant fund demo --markdown /tmp/vq-fund-demo.md && head -n 11 /tmp/vq-fund-demo.md
+```
+
+```text
+wrote /tmp/vq-fund-demo.md
+# Global multi-strategy fund (simulation)
+
+> SIMULATION. Every number in this report comes from a simulation on synthetic (or user-supplied) data with simplified fills, costs and fund terms. Simulated results do not predict future results and are not investment advice, an offer or a solicitation.
+
+## Letter to investors
+
+From launch on 2022-06-30 to 2024-09-27 the fund returned **−2.00%** net of all fees (−0.86% a year) with annualised volatility 5.95%, a Sharpe ratio of −0.62 and a maximum drawdown of −10.82%.
+ Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.05.
+
+Net asset value at 2024-09-27: **1,877,243,350.08**; subscriptions 2,250,000,000.00, redemptions 396,295,197.49. Fees charged: management 81,026,387.60, expenses 3,369,863.01, performance 11,792,116.51.
+
+```
+
+`vietquant fund run SPEC` reads a spec file, `vietquant fund demo` runs the built-in one; both take `--seed N` to override the seed and one or more of `--json OUT`, `--html OUT` and `--markdown OUT`. Without an output flag the Markdown report goes to stdout. A bad spec exits with code 2 and a message that names the offending field (see [CLI](cli.md#vietquant-fund)).
+
+```console
+$ vietquant fund run examples/fund/global_multistrat.json --html /tmp/vq-fund.html --json /tmp/vq-fund.json
+```
+
+```text
+wrote /tmp/vq-fund.json
+wrote /tmp/vq-fund.html
+```
+
+## Quick start: MCP
+
+The `fund` toolset of the [MCP server](mcp.md#fund-simulation) exposes one tool, `fund_run`. It takes the same spec, runs it as counted trials of the session study (one trial per pod) and returns the report as structured JSON plus the Markdown report as an embedded resource. It is bounded: at most 8 pods, 2,000 calendar days of history and 50 investors, and a spec may not read files, a study or the macro store.
+
+```python
+import json
+import tempfile
+from pathlib import Path
+
+from vietquant.mcp.server import McpServer
+from vietquant.mcp.tools import ResearchSession
+from vietquant.research.study import Study
+
+study = Study.open("fund-docs", path=Path(tempfile.mkdtemp()) / "study.db")
+server = McpServer(ResearchSession(study))
+spec = demo_spec()
+spec["universe"]["synthetic_global"]["periods"] = 400
+spec["fund"]["investors"] = [
+    {"name": "Alpha Pension", "orders": [{"date": "2022-03-31", "kind": "subscribe", "amount": 10_000_000}]}
+]
+message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+           "params": {"name": "fund_run", "arguments": {"spec": spec}}}
+reply = server.handle_line(json.dumps(message).encode())
+result = reply["result"]
+payload = result["structuredContent"]
+print("isError:", result["isError"], "| content items:", [c["type"] for c in result["content"]])
+print("trials recorded:", payload["evidence"]["n_trials"], "| seed:", payload["evidence"]["seed"])
+print("nav keys:", sorted(payload["nav"])[:6])
+```
+
+```text
+isError: False | content items: ['text', 'resource']
+trials recorded: 4 | seed: 7
+nav keys: ['accrued_performance_fee', 'assets', 'capital_total', 'carried_redemptions', 'initial_price', 'launch']
+```
+
+## The fund spec
+
+A spec is strict JSON: unknown keys, wrong types and out-of-range values raise `FundConfigError` (a `ValueError`) with the path of the first offending field, for example `pods[1].strategy.name must be one of [...]`. `parse_fund_spec(spec)` validates without running.
+
+Top level: `universe`, `pods` and `fund` are required; `title`, `seed` (default 0), `platform`, `risk`, `analysis` and `study` are optional.
+
+### `universe`
+
+Exactly one registered source. The only built-in source is `synthetic_global`; `register_universe_source` adds others (for example one built from vendor bars you are licensed to use).
+
+| Field | Meaning |
+|---|---|
+| `start` (required), `periods` (required) | First calendar day (`YYYY-MM-DD`) and number of calendar days (3 to 20,000) |
+| `symbols` | Roots and symbols to generate: CME roots (`ES`, `ZN`, `6E`, ...), FX pairs, perps (`BTCUSDT`), ETFs; default `DEFAULT_SYMBOLS` |
+| `etfs`, `annual_vol`, `start_prices`, `base_volume` | ETF proxies, per-symbol volatility and price overrides, base daily volume |
+| `regime` | `null` to disable the stress regime, or `p_stay_calm`, `p_stay_stress`, `vol_mult`, `eq_drift_z` |
+
+### `pods[]`
+
+| Field | Meaning |
+|---|---|
+| `name`, `symbols`, `capital` (required) | Distinct pod name, symbols from the universe, capital in the account currency |
+| `strategy` (required) | `{"name": ..., "params": {...}}`; a registered strategy (below) |
+| `costs` | `commission_bps`, `min_commission`, `per_unit`, `sell_tax_bps` (decimal strings or numbers) |
+| `max_leverage`, `risk_budget` | Engine leverage cap (default 5); weight for the `risk_budget` allocation rule |
+
+Registered fund strategies and their parameters (defaults in the guide for each):
+
+| `name` | Parameters |
+|---|---|
+| `tsmom` | `lookback`, `vol_target`, `center_of_mass`, `annualisation`, `max_leverage`, `rebalance_every` |
+| `trend_following` | `lookbacks`, `vol_target`, `center_of_mass`, `annualisation`, `max_leverage`, `target` (`portfolio` or `instrument`), `rebalance_every` |
+| `xs_momentum_ls` | `lookback`, `skip`, `gross`, `rebalance_every` |
+| `carry` | `carry` (`"universe"` takes the generator's carry panel, or a symbol mapping) or `carry_macro`, `mode` (`rank` or `sign`), `gross`, `rebalance_every` |
+| `risk_parity_vol_target` | `window`, `method` (`inverse_vol` or `erc`), `target_vol`, `max_leverage`, `periods_per_year`, `rebalance_every` |
+
+Any other registered strategy name also works, including your own plugins. See [systematic strategies](systematic-strategies.md).
+
+### `platform`
+
+| Block | Fields |
+|---|---|
+| `allocation` | `kind` (`fixed`, `equal`, `inverse_vol`, `risk_budget`, `performance`), `window`, `min_obs`, `max_weight`, `perf_floor`, `periods_per_year` |
+| `ladder` | `"millennium"` (default: cut to 0.5 at a 5 % loss, terminate at 7.5 %), `null` for no ladder, or `cut_loss`, `terminate_loss`, `cut_factor`, `basis`, `peak`, `window`, `capital_base`, `reinstate_gain`, `restart_after`, `restart_multiplier` |
+| `vol_target` | `target` (required), `window`, `min_obs`, `max_leverage`, `min_leverage`, `initial_leverage` |
+| `costs` | `payout_rate`, `payout_period`, `payout_carry_losses`, `pass_through_bps`, `ladder_net_of_costs` |
+
+See [fund platform](fund-platform.md).
+
+### `fund`
+
+`investors` is required: a list of `{"name": ..., "orders": [...]}`, where an order is `{"date", "kind": "subscribe" | "redeem", "amount"}` or `{"date", "kind": "redeem", "fraction"}`. At least one subscription is needed.
+
+| Field | Meaning |
+|---|---|
+| `terms` | Fee terms: `management_rate`, `management_base` (`GAV`/`NAV`), `day_count` (`ACT/365`, `ACT/360`, `BUS/252`, `monthly`), `accrual_frequency`, `performance_rate`, `hurdle_kind` (`none`, `hard`, `soft`, `catch_up`), `hurdle_rate`, `hurdle_compounding`, `catch_up`, `crystallisation` (`monthly`, `quarterly`, `annual`), `crystallise_on_redemption`, `high_water_mark` |
+| `method` | `series` (default) or an equalisation method of the administrator |
+| `convention` | Equalisation convention, `trinity` (default) or `crowe` |
+| `initial_price` | Price per share at launch (default 100) |
+| `dealing` | `daily`, `monthly`, `quarterly` or an explicit list of dates |
+| `fund_gate`, `investor_gate` | Fraction of NAV per dealing day, fraction of one holding |
+| `lockup` | `hard_months`, `soft_months`, `soft_fee`, `rolling` |
+| `notice_days`, `expenses`, `crystallise_at_end` | Notice period, named pass-through expenses, force a final crystallisation |
+
+Money amounts are decimal strings or numbers and become `Decimal`. See [fund accounting](fund-accounting.md).
+
+### `risk` and `analysis`
+
+`risk`: `level`, `horizon`, `method` (`historical`, `parametric`, `ewma`, `fhs`), `window`, `ewma_lambda`, `participation`, `impact_y`, `stress` (your own asset-shock scenarios) and `limits[]` (`name`, `kind`, `bound`, optional `scope`, `direction`, `basis`, `horizon_days`, `warn_fraction`). `analysis`: `benchmark` (a universe symbol), `risk_free`, `periods_per_year`, `lags` (HAC lags; default Newey–West rule) and `unsmooth_order`. See [fund risk](fund-risk.md).
+
+`study` (`name`, optional `path`, `hypothesis`) records every pod backtest as a counted trial in a [study](studies.md); `run_fund(..., study=...)` does the same from Python.
+
+## What the run returns
+
+`run_fund` returns a frozen `FundSimulation`: `pods` (each with its `BacktestResult`, returns on the fund timeline and summary), `platform` (a `PlatformResult`), `admin` (a `FundRun` with the NAV points, transactions, fee ledger and statements), `risk` (the final book's `RiskSnapshot`), `analytics` (a JSON-safe dict), `warnings` and the seeds and trial ids. `sim.report()` renders it.
+
+The timeline is the set of weekdays any pod trades (all days if the pods hold only perpetuals); pods' returns are compounded onto it. The administrator starts at the first dealing date with a subscription; before that the fund has no NAV.
+
+## Limits
+
+- Synthetic data only in the built-in source; the generator is uncalibrated. Vendor data requires your own licence (see [global markets](global-markets.md#licensing)).
+- One account currency: pods trade USD-quoted instruments. JPY, CAD and similar exposure comes through futures (`6J`, `6C`).
+- Fills follow the bar engine: orders decided at a close fill at the next open. Orders still pending at the end of the data are reported as warnings.
+- The platform deals in returns per unit of pod capital. Position-level netting is a measurement (`PlatformResult.netting`), not a change to the pods' own trades.
+- Fund fees, gates and equalisation follow the documented conventions; offering documents vary, so confirm each choice against the document you are modelling.

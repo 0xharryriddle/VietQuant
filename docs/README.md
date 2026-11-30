@@ -35,6 +35,7 @@ Step-by-step lessons that run end to end on synthetic data.
 27. [World macro data, point in time](tutorials/27-world-macro-data.md): a point-in-time store, live sources, a macro gate in a backtest, risk-free and USD reporting, growth/inflation quadrants.
 28. [AI agents, data and charts](tutorials/28-ai-agents-data-and-charts.md): connect an agent over MCP, read run tables as resources, get charts as PNG images, chart macro series as of a date from the shell.
 29. [Quant mathematics on a VN30F day](tutorials/29-quant-mathematics.md): realized variance under bounce noise and jump tests, Hawkes order flow, GLFT quotes and execution schedules on the tick grid, a Heston-priced covered warrant and its SVI smile, and a cointegrated pair.
+30. [A global multi-strategy hedge fund](tutorials/30-global-hedge-fund.md): a synthetic global universe, four strategy pods, a platform with a drawdown ladder, an administrator with fees, equalisation and a gate, a risk report, smoothing-adjusted Sharpe and HAC alpha, and an HTML report.
 
 ## Guides
 
@@ -61,6 +62,12 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Optimal market making and execution](market-making-and-execution.md) | GLFT and Cartea–Jaimungal–Penalva quotes, micro-price, queue models, Almgren–Chriss, Obizhaeva–Wang, transient-impact and Cartea–Jaimungal execution, impact calibration and an HJB solver. |
 | [Statistical arbitrage, dependence and tail risk](statistical-arbitrage.md) | Engle–Granger and Johansen cointegration, Kalman smoothing and EM, OU bands (Bertram, Leung–Li, s-scores), copulas, extreme value theory and path signatures. |
 | [Numerical core](numerics.md) | The pure-Python numerical layer: roots, linear algebra, FFT, quadrature, least squares, special functions, PDE, Sobol QMC and AAD. |
+| [Hedge fund simulation](hedge-fund.md) | `vietquant.fund`: a fund run from one JSON spec (`run_fund`, `vietquant fund`, the MCP `fund_run` tool): universe, pods, platform, accounting, risk and report. Global first (US equities and ETFs, CME futures, G10 FX, crypto perpetuals), Vietnam as one market. |
+| [Global markets and data](global-markets.md) | The futures, FX, perpetual and ETF catalogue with its verification status, FX translation, calendar alignment, continuous futures, the synthetic global universe, the Kenneth French parser and data licensing. |
+| [Systematic strategies](systematic-strategies.md) | Time-series momentum, trend, carry, value, risk parity and volatility management; Fama–French, momentum, quality and betting-against-beta factors; variance swaps, merger arbitrage and crypto basis. |
+| [Fund platform](fund-platform.md) | Multi-manager pods: allocation, drawdown ladders, volatility targets, manager payouts, netting and factor monitoring. |
+| [Fund accounting](fund-accounting.md) | Gates, lock-ups, management and performance fees with hurdles and high-water marks, equalisation, the `Decimal` administrator and its invariants. |
+| [Fund risk, performance and attribution](fund-risk.md) | Smoothing-adjusted and Lo Sharpe ratios, HAC alpha, style and Brinson attribution, VaR and ES, stress tests, liquidity, limits and Kelly sizing. |
 | [Markets](markets.md) | Venue rules for Vietnam, US equities, crypto, FX and futures: calendars, sessions, ticks, lots, price bands, settlement and fees; VN30F settlement, continuous futures, stock status, KRX auction priority, ETFs and covered warrants, foreign room. |
 | [Orders and execution](orders.md) | Stop, stop-limit, MIT/LIT, trailing, bracket, OCO/OUO/OTO, GTD, MTL/MOK/MAK, post-only and reduce-only orders, intrabar policies, emulation on venues without native stops, T+n pending exits and lab `exits`. |
 | [Financing, margin and settlement](financing.md) | Margin-loan and cash interest, borrow fees, perpetual funding, T+n cash settlement with advances, margin calls with forced liquidation, cash flows and time-weighted returns, initial positions, VN30F variation margin, expiry, limits and rolls, rights issues, foreign room and stock status. |

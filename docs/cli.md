@@ -37,6 +37,7 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant rl tune CONFIG [--html F] [--json] [--export DIR]` | Grid, random, successive-halving or Hyperband search with a selection-bias report. |
 | `vietquant rl offline CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Offline RL study: log or load data, fit offline agents, estimate their value off-policy and online ([tutorial 14](tutorials/14-offline-rl-and-ope.md)). |
 | `vietquant rl marl CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Train learners together in the agent-based market: independent, fictitious play, league or centralised critic ([tutorial 16](tutorials/16-multi-agent-markets.md)). |
+| `vietquant fund run SPEC [--seed N] [--json OUT] [--html OUT] [--markdown OUT]`, `fund demo [--seed N] [...]` | Simulate a hedge fund from one JSON spec on a synthetic global universe: pods, platform, fees, investors, risk and report; `demo` runs the built-in example ([guide](hedge-fund.md), [reference](#vietquant-fund)). |
 | `vietquant studio data demo\|fetch\|import … --out DIR` | Build a hashed market dataset: synthetic demo, SSI or DNSE with your keys (`--source ssi\|dnse --start --end --index\|--symbols`), or your CSV export ([guide](studio.md)). |
 | `vietquant studio market DATA --out DIR [--date ISO] [--lang vi,en] [--brand B] [--llm]` | Daily market report bundle: X threads, articles, charts, a TikTok carousel, facts and a hash manifest ([tutorial 19](tutorials/19-studio-reports.md)). |
 | `vietquant studio myth DATA NAME --out DIR [--hold N] [--start ISO] [--end ISO] [--n-random N] [--seed N]`, `studio myths` | Test a popular trading belief under VN rules and costs against same-day random entries; list the built-in beliefs. |
@@ -110,6 +111,28 @@ A private SQLite store of content-addressed snapshots. Research results can then
 | `stream-episode` | `examples/synthetic_stream_episode.json` |
 | `stream-journal-init/append/show/get` | Durable, retry-safe processing of stream chunks. |
 | `train-q FILE [--seeds 1,2,3]` | `examples/synthetic_training.json` (requires `[rl]`) |
+
+## `vietquant fund`
+
+Runs a simulated multi-strategy fund end to end and writes its report. The spec is strict JSON ([reference](hedge-fund.md#the-fund-spec)); [`examples/fund/global_multistrat.json`](../examples/fund/global_multistrat.json) is the example and `vietquant fund demo` runs the same fund without a file. Every result is a simulation on synthetic data.
+
+```console
+$ vietquant fund run SPEC [--seed N] [--json OUT] [--html OUT] [--markdown OUT]
+$ vietquant fund demo [--seed N] [--json OUT] [--html OUT] [--markdown OUT]
+```
+
+| Option | Effect |
+|---|---|
+| `--seed N` | override the seed in the spec (`demo`: the example seed, 7) |
+| `--json OUT` | write the report as JSON (the same object the MCP `fund_run` tool returns) |
+| `--html OUT` | write a self-contained HTML investor report with inline charts |
+| `--markdown OUT` | write the letter and risk report as Markdown |
+
+With none of the three outputs the Markdown report is printed to stdout; with any of them the command prints one `wrote PATH` line per file. Relative `*_file` strategy parameters resolve against the spec's directory. A bad spec, an unknown symbol or an unreadable file exits with `2` and a one-line message that names the offending field:
+
+```text
+vietquant: error: pods[0].strategy.name must be one of ['buy_and_hold', 'carry', 'executor_controller', 'framework', 'inverse_volatility', 'macro_filter', 'ml_signal', 'nested', 'optimized_portfolio', 'pipeline', 'risk_parity_vol_target', 'sma_crossover', 'trend_following', 'tsmom', 'xs_momentum', 'xs_momentum_ls', 'zscore_reversion']
+```
 
 ## `vietquant lake`
 

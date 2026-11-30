@@ -193,6 +193,7 @@ _HINTS: dict[str, dict[str, bool]] = {
     "factor_eval": _RECORDS,
     "factor_mine": _RECORDS,
     "portfolio_optimize": _RECORDS,
+    "fund_run": _RECORDS,
     # opening the lockbox spends it for good
     "lockbox_open": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
 }
@@ -222,6 +223,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
     "data": ("runs", "run_table", "dataset_bars", "dataset_stats"),
     "macro": ("macro_*",),
     "charts": ("chart", "dashboard"),
+    "fund": ("fund_*",),
 }
 
 
@@ -841,6 +843,12 @@ def run_links(trial_id: str) -> dict[str, dict[str, Any]]:
 
 def _installers() -> list[Callable[[ResearchSession], None]]:
     """Modules that add tools, resources and prompts to a session, in registration order."""
-    from vietquant.mcp import data_tools, guide, macro_tools, viz_tools
+    from vietquant.mcp import data_tools, fund_tools, guide, macro_tools, viz_tools
 
-    return [data_tools.install, macro_tools.install, viz_tools.install, guide.install]
+    return [
+        data_tools.install,
+        macro_tools.install,
+        viz_tools.install,
+        fund_tools.install,
+        guide.install,
+    ]

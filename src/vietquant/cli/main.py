@@ -259,6 +259,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_regime(args)
 
+    if args.command == "fund":
+        from vietquant.cli.fund import run_fund_command
+
+        return run_fund_command(args)
+
     if args.command == "methods":
         from vietquant.cli.methods import run_methods
 

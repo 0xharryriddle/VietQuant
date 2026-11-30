@@ -121,6 +121,7 @@ VS Code uses `"servers"` instead of `"mcpServers"` and takes `"type": "stdio"`, 
 | `dataset_bars`, `dataset_stats` | page a dataset's bars; per-symbol statistics and return correlations |
 | `macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`, `macro_fetch` | [point-in-time macro data](#macro-data) |
 | `chart` | a [chart](#charts-and-images) of a run, a dataset, a macro series or inline data, as PNG image content |
+| `fund_run` | run a simulated hedge fund from a [fund spec](hedge-fund.md#the-fund-spec); one counted trial per pod; returns the report and a Markdown letter |
 | `dashboard` | the interactive run [dashboard](#dashboard-view-mcp-apps) for MCP Apps hosts, with a PNG fallback |
 
 `backtest` takes `dataset`, `strategy`, `params`, `market` (every symbol) or `markets`
@@ -144,8 +145,9 @@ Fewer tools means fewer mis-selections, and lets an operator expose a narrow pro
 | `data` | `runs`, `run_table`, `dataset_bars`, `dataset_stats` |
 | `macro` | every `macro_*` tool |
 | `charts` | `chart`, `dashboard` |
+| `fund` | `fund_run` |
 
-`--read-only` keeps strictly the tools with `readOnlyHint: true`, and combines with `--toolsets` (both must allow a tool). It removes everything that registers a dataset, records a trial or fetches: `dataset_synthetic`, `dataset_load_csv`, `backtest`, `lockbox_open`, `optimize`, `walk_forward`, `factor_eval`, `factor_mine`, `portfolio_optimize`, `macro_fetch`. What remains: `markets`, `strategies`, `study_report`, `budget`, `audit_lookahead`, `labels`, `analytics`, `runs`, `run_table`, `dataset_bars`, `dataset_stats`, `chart`, `dashboard` and the six macro readers (`macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`). Since no remaining tool creates a dataset or run, `audit_lookahead`, `labels`, `chart` and the data tools can only work with what already exists (earlier trials in the study, the macro store, inline data where the tool accepts it). Tools added by plugins belong to no toolset and are hidden once `--toolsets` is given.
+`--read-only` keeps strictly the tools with `readOnlyHint: true`, and combines with `--toolsets` (both must allow a tool). It removes everything that registers a dataset, records a trial or fetches: `dataset_synthetic`, `dataset_load_csv`, `backtest`, `lockbox_open`, `optimize`, `walk_forward`, `factor_eval`, `factor_mine`, `portfolio_optimize`, `fund_run`, `macro_fetch`. What remains: `markets`, `strategies`, `study_report`, `budget`, `audit_lookahead`, `labels`, `analytics`, `runs`, `run_table`, `dataset_bars`, `dataset_stats`, `chart`, `dashboard` and the six macro readers (`macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`). Since no remaining tool creates a dataset or run, `audit_lookahead`, `labels`, `chart` and the data tools can only work with what already exists (earlier trials in the study, the macro store, inline data where the tool accepts it). Tools added by plugins belong to no toolset and are hidden once `--toolsets` is given.
 
 ## Reading data
 
@@ -292,7 +294,7 @@ Real session (`--seal 2021-01-01 --macro-store ... --allow-network`, driven with
 
 ```text
 initialize           -> 2025-11-25, capabilities completions logging prompts resources tools
-tools/list           -> 29 tools
+tools/list           -> 30 tools
 dataset_synthetic    -> ds_3601101225, period end 2020-12-31 (research view)
 backtest             -> trial 1; content: text + 4 resource_link
 resources/read vietquant://runs/1/equity.csv -> text/csv, 580 rows
@@ -303,6 +305,18 @@ macro_series nyfed:EFFR as_of 2025-06-30 -> last point 2025-06-26 = 4.33, availa
 dashboard            -> text + image + 2 resource_link; structuredContent.payload
 resources/read ui://vietquant/dashboard.html -> text/html;profile=mcp-app, 338951 bytes
 ```
+
+## Fund simulation
+
+The `fund` toolset has one tool, `fund_run`, which runs the simulated multi-strategy fund of [`vietquant.fund`](hedge-fund.md) from a spec. It does not read market data: the universe is the seeded `synthetic_global` source, and every number is a simulation.
+
+| Argument | Meaning |
+|---|---|
+| `spec` | the fund spec, an object ([reference](hedge-fund.md#the-fund-spec), example [`examples/fund/global_multistrat.json`](../examples/fund/global_multistrat.json)): `universe`, `pods`, `fund`, optional `platform`, `risk`, `analysis`, `title`, `seed` |
+
+Each pod backtest is recorded as one counted trial of the session study, so a fund assembled from many tries is priced into `study_report`; the call is refused if the remaining trial budget is smaller than the number of pods. The result has `structuredContent` with `title`, `disclaimer`, `meta`, `nav` (with a thinned `nav_path`), `fees`, `investors`, `pods`, `performance`, `risk`, `invariants`, `research` and an `evidence` block (config hash, code version, study, trial ids, seed), plus the Markdown letter and risk report as an embedded `vietquant://funds/<hash>/report.md` resource. The tool is not read-only (it records trials), so `--read-only` removes it.
+
+Bounds, because an agent owns no machine: at most 8 pods, 2,000 calendar days of history and 50 investors; a spec may not contain `study`, `macro`, `store` or any `*_file` path key.
 
 ## Research tools
 

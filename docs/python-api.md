@@ -141,6 +141,31 @@ Standard-library only, imported from their subpackages; see the [overview](quant
 - `vietquant.optimal`: `glft_asymptotic`, `glft_exact_depths`, `cjp_depths`, `fit_intensity`, `fit_microprice`, `cont_larrard_prob_up`, `almgren_chriss`, `ow_optimal_schedule`, `gss_optimal_strategy`, `CarteaJaimungalLiquidation`, `fit_propagator` and `solve_inventory_hjb` ([Market making and execution](market-making-and-execution.md)).
 - `vietquant.synth.fbm_paths` / `fgn_paths` / `hurst_whittle` and `vietquant.features.signature` / `log_signature` / `signature_features`.
 
+## Hedge fund simulation
+
+`vietquant.fund` runs a hedge fund end to end on global markets (US equities and ETFs, CME futures, G10 FX, crypto perpetuals, Vietnam as one market) from one JSON spec. Its 309 public names resolve lazily from the package, so `import vietquant.fund` stays light. Every result is a simulation on synthetic data.
+
+```python
+from vietquant.fund import demo_spec, run_fund
+
+sim = run_fund(demo_spec())                    # FundSimulation: deterministic per seed
+print(sim.title, [p.name for p in sim.pods])
+print(sorted(sim.report().to_dict())[:7])
+```
+
+```text
+Global multi-strategy fund (simulation) ['tsmom_futures', 'carry_fx_futures', 'trend_following', 'crypto_risk_parity']
+['disclaimer', 'fees', 'invariants', 'investors', 'meta', 'monthly', 'nav']
+```
+
+- `run_fund(spec, base_dir=None, *, study=None, seed=None)` runs a spec; `parse_fund_spec(spec)` validates it (`FundConfigError`, a `ValueError`, names the field); `demo_spec()` is the example fund; `register_universe_source` adds a data source. `FundSimulation.report()` returns a `FundReport` with `to_markdown()`, `to_html()` and `to_dict()`. See [hedge fund simulation](hedge-fund.md).
+- Markets and data: `FUTURES`, `future_spec`, `member`, `synthetic_global_universe`, `to_base_returns`, `align_series`, `continuous_front`, `parse_french_csv` ([global markets](global-markets.md)).
+- Strategies: `tsmom_weights`, `trend_weights`, `carry_weights`, `risk_parity_weights`, `backtest_weights`; the registered strategies `tsmom`, `trend_following`, `xs_momentum_ls`, `carry` and `risk_parity_vol_target`; `fama_french_factors`, `bab_factor`, `variance_swap_fair_strike`, `funding_rate` ([systematic strategies](systematic-strategies.md)).
+- Platform: `Pod`, `AllocationRule`, `LadderRule`, `VolTarget`, `PlatformCosts`, `simulate_platform`, `compare_stops`, `net_positions` ([fund platform](fund-platform.md)).
+- Accounting: `FeeTerms`, `management_fee`, `performance_fee`, `apply_fund_gate`, `lockup_redemption`, `FundAdministrator`, `Order` ([fund accounting](fund-accounting.md)). Money is `Decimal`.
+- Analytics and risk: `fit_glo`, `lo_sharpe`, `drawdown_report`, `ols_hac`, `alpha_beta_hac`, `style_analysis`, `brinson_fachler`, `PositionBook`, `value_at_risk`, `stress_test`, `liquidity_profile`, `evaluate_limits`, `kelly_fraction` ([fund risk](fund-risk.md)).
+- Command line: `vietquant fund run|demo` ([CLI](cli.md#vietquant-fund)); MCP: the `fund_run` tool of the `fund` toolset ([MCP](mcp.md#fund-simulation)). Walk-through: [tutorial 30](tutorials/30-global-hedge-fund.md).
+
 ## Markets
 
 `vietquant.markets` holds the venue rules that the bar engine, the runtime and the risk checks share. Import from the subpackage; the names are not attributes of `vq`.

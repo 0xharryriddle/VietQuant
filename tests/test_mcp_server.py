@@ -151,6 +151,7 @@ def test_initialize_and_tools_list(spawn) -> None:
         "macro_fetch",
         "chart",
         "dashboard",
+        "fund_run",
     }
     for tool in tools:
         assert tool["description"]

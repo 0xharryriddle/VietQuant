@@ -30,6 +30,12 @@ flowchart LR
   backtest --> macro
   macro --> lab
   macro --> app
+  backtest --> fund[fund<br/>universe · platform · accounting · risk · runner]
+  portfolio --> fund
+  analytics --> fund
+  markets --> fund
+  fund --> mcp
+  fund --> cli
   backtest --> lab[lab<br/>config → run → payload]
   regimes --> lab
   rl --> lab
@@ -92,6 +98,7 @@ flowchart LR
 | `regimes` | Market regimes: rule-based, HMM and jump-model classification, persistence and indicator lag, per-regime performance, `RegimeGatedStrategy`, and the end-to-end regime study (which runs backtests through `lab`). |
 | `research` / `sim` | Point-in-time decision research, purged walk-forward folds, trade-level analysis (`trades`), regime-filter validation (`validation`), and quote-tape and temporal simulators. |
 | `rl` | Reinforcement learning on the standard library: the `Env` contract and spaces, five environments (trading, portfolio, execution, market making, multi-agent market), wrappers, reference agents, baseline policies, paired evaluation, and the experiment runner (which loads data through `lab`). `rl.gym` holds the Gymnasium adapters (`[rl]` extra), `rl.sb3` the Stable-Baselines3 agents and `rl.deep_statarb` the CNN-transformer statistical-arbitrage allocator (both `[drl]`). |
+| `fund` | The hedge-fund layer: a catalogue of CME futures, G10 FX, crypto perpetuals, US ETFs and Vietnam members (`universe`) with a data layer (`data`: FX translation, calendar alignment, continuous futures, a seeded synthetic global universe, a Kenneth French parser); pure signals and five registered engine strategies (`signals`, `strategies`), cross-sectional factors and relative-value trades (`factors`, `relative_value`); a multi-manager pod platform (`platform`); investor terms, fees, equalisation and a `Decimal` administrator (`terms`, `accounting`, `equalization`, `administrator`); smoothing-adjusted performance, attribution, risk and sizing (`performance`, `attribution`, `risk`, `sizing`); and the JSON-spec `runner` and `report`. It sits above `backtest`, `portfolio`, `analytics` and `markets`, is imported by `cli` and `mcp`, and imports `lab` only to open a study and `viz` only to draw report charts. Every module is stdlib-only and its names resolve lazily. |
 | `plugins` | Registries that merge built-ins, in-process registrations and entry points. |
 | `lab` | Strict config parsing and orchestration: data → strategy → engine → analytics → dashboard payload, and book spec → simulation → frames. |
 | `viz` | Self-contained HTML dashboards (backtest, order book, dataset), payload computations (`insights`), static SVG charts and tearsheets (`svg`), a stdlib SVG-to-PNG rasteriser with embedded public-domain bitmap fonts (`raster`), chart builders for agents with text descriptions (`agent_charts`), and notebook display (`notebook`). |
@@ -106,6 +113,8 @@ flowchart LR
 - **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`), NumPy and Gymnasium (`[rl]`, `[fast]`), scikit-learn and LightGBM (`[ml]`), websockets and msgpack (`[live]`), ccxt and yfinance (`[providers]`), matplotlib (`[studio]`), and PyTorch with Stable-Baselines3 (`[drl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it. The Rust core is optional; every native path has a pure-Python equivalent.
 - **Light import.** `import vietquant` loads only `vietquant/__init__.py`. Public names resolve on first access.
 - **Exact money.** Backtest and runtime prices, quantities, cash and fees, order-book prices and sizes, and lake price columns are `Decimal` (or `decimal128` in Parquet). Floats are used in analytics, optimisation, the vectorised engine and the stochastic models of the simulators.
+- **One account currency, FX translation at the data layer.** The bar engine requires every instrument's currency to equal its rules' currency and the account's. The fund layer does not widen that: `fund.universe` catalogues only USD-quoted instruments, and `fund.data` translates local-currency series with `(1 + r_base) = (1 + r_local)(1 + r_fx)` before they reach the engine. A VND or EUR account is a separate run.
+- **Fund accounting is exact, fund analytics is float.** `fund.terms`, `accounting`, `equalization` and `administrator` use `Decimal` with documented rounding and check four reconciliation identities; `platform`, `performance`, `attribution`, `risk` and `sizing` use floats. `fund` imports no third-party package.
 - **Determinism.** Every stochastic component takes an explicit seed, and equal inputs give equal results. Replays merge events by `ts_init` with stable tie-breaking.
 - **Causality.** Orders fill no earlier than the bar after the decision. Point-in-time research only sees observations whose `available_at` is at or before the decision time; feature panels and the engine see only the symbols listed (or index members) on each date when given a `Universe`.
 - **One rule set.** `MarketRules` (or a dated `Rulebook`) are enforced by the bar engine, the runtime's risk engine and the simulated venue alike.

@@ -1,0 +1,240 @@
+{
+  "title": "Global multi-strategy fund (simulation)",
+  "seed": 7,
+  "universe": {
+    "synthetic_global": {
+      "start": "2022-01-03",
+      "periods": 1000,
+      "symbols": [
+        "ES",
+        "NQ",
+        "ZN",
+        "ZB",
+        "CL",
+        "GC",
+        "6E",
+        "6J",
+        "6B",
+        "6A",
+        "BTCUSDT",
+        "ETHUSDT"
+      ],
+      "base_volume": 8000
+    }
+  },
+  "pods": [
+    {
+      "name": "tsmom_futures",
+      "strategy": {
+        "name": "tsmom",
+        "params": {
+          "lookback": 126,
+          "vol_target": 0.1,
+          "max_leverage": 4,
+          "rebalance_every": 21
+        }
+      },
+      "symbols": [
+        "ES",
+        "NQ",
+        "ZN",
+        "ZB",
+        "CL",
+        "GC",
+        "6E"
+      ],
+      "capital": 25000000,
+      "costs": {
+        "commission_bps": "0.5"
+      }
+    },
+    {
+      "name": "carry_fx_futures",
+      "strategy": {
+        "name": "carry",
+        "params": {
+          "carry": "universe",
+          "mode": "rank",
+          "gross": 1.5,
+          "rebalance_every": 21
+        }
+      },
+      "symbols": [
+        "6E",
+        "6J",
+        "6B",
+        "6A",
+        "CL",
+        "ZN",
+        "GC"
+      ],
+      "capital": 25000000,
+      "costs": {
+        "commission_bps": "0.5"
+      }
+    },
+    {
+      "name": "trend_following",
+      "strategy": {
+        "name": "trend_following",
+        "params": {
+          "lookbacks": [
+            21,
+            63,
+            126
+          ],
+          "vol_target": 0.1,
+          "max_leverage": 4
+        }
+      },
+      "symbols": [
+        "ES",
+        "NQ",
+        "ZN",
+        "ZB",
+        "CL",
+        "GC"
+      ],
+      "capital": 25000000,
+      "costs": {
+        "commission_bps": "0.5"
+      }
+    },
+    {
+      "name": "crypto_risk_parity",
+      "strategy": {
+        "name": "risk_parity_vol_target",
+        "params": {
+          "window": 63,
+          "method": "inverse_vol",
+          "target_vol": 0.15,
+          "max_leverage": 2,
+          "periods_per_year": 365,
+          "rebalance_every": 7
+        }
+      },
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT"
+      ],
+      "capital": 25000000,
+      "costs": {
+        "commission_bps": "4"
+      }
+    }
+  ],
+  "platform": {
+    "allocation": {
+      "kind": "inverse_vol",
+      "window": 60,
+      "min_obs": 20,
+      "max_weight": 0.4
+    },
+    "ladder": "millennium",
+    "vol_target": {
+      "target": 0.1,
+      "window": 60,
+      "min_obs": 20,
+      "max_leverage": 3
+    },
+    "costs": {
+      "payout_rate": 0.15,
+      "payout_period": 252,
+      "pass_through_bps": 100
+    }
+  },
+  "fund": {
+    "terms": {
+      "management_rate": "0.02",
+      "performance_rate": "0.20",
+      "high_water_mark": true,
+      "crystallisation": "annual",
+      "day_count": "ACT/365"
+    },
+    "method": "series",
+    "initial_price": 100,
+    "dealing": "quarterly",
+    "fund_gate": "0.15",
+    "notice_days": 45,
+    "expenses": {
+      "administration": 1000000,
+      "audit_and_legal": 500000
+    },
+    "investors": [
+      {
+        "name": "Alpha Pension",
+        "orders": [
+          {
+            "date": "2022-06-30",
+            "kind": "subscribe",
+            "amount": 1000000000
+          }
+        ]
+      },
+      {
+        "name": "Beta Endowment",
+        "orders": [
+          {
+            "date": "2022-09-30",
+            "kind": "subscribe",
+            "amount": 500000000
+          },
+          {
+            "date": "2023-11-15",
+            "kind": "redeem",
+            "fraction": 0.8
+          }
+        ]
+      },
+      {
+        "name": "Gamma Family Office",
+        "orders": [
+          {
+            "date": "2023-03-31",
+            "kind": "subscribe",
+            "amount": 750000000
+          }
+        ]
+      }
+    ]
+  },
+  "risk": {
+    "level": 0.99,
+    "method": "historical",
+    "window": 250,
+    "participation": 0.2,
+    "limits": [
+      {
+        "name": "gross leverage",
+        "kind": "gross",
+        "bound": 12
+      },
+      {
+        "name": "net leverage",
+        "kind": "net",
+        "bound": 4
+      },
+      {
+        "name": "99% one-day VaR",
+        "kind": "var",
+        "bound": 0.08
+      },
+      {
+        "name": "liquidity in 5 days",
+        "kind": "liquidity",
+        "bound": 0.9,
+        "direction": "min",
+        "horizon_days": 5
+      },
+      {
+        "name": "fund drawdown",
+        "kind": "drawdown",
+        "bound": 0.2
+      }
+    ]
+  },
+  "analysis": {
+    "benchmark": "ES",
+    "risk_free": 0.03
+  }
+}

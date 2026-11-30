@@ -15,6 +15,7 @@ from vietquant.cli.data import add_data_parser
 from vietquant.cli.exp import add_exp_parser
 from vietquant.cli.factor import add_factor_parser
 from vietquant.cli.filings import add_filings_parser
+from vietquant.cli.fund import add_fund_parser
 from vietquant.cli.hft import add_hft_parser
 from vietquant.cli.kit import add_kit_parsers
 from vietquant.cli.lab import add_lab_parser
@@ -335,6 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_kit_parsers(commands)
     add_data_parser(commands)
     add_regime_parser(commands)
+    add_fund_parser(commands)
     add_methods_parser(commands)
     add_rl_parser(commands)
     add_studio_parser(commands)

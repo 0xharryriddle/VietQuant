@@ -79,6 +79,7 @@ nav:
       - World macro data: tutorials/27-world-macro-data.md
       - AI agents, data and charts: tutorials/28-ai-agents-data-and-charts.md
       - Quant mathematics on a VN30F day: tutorials/29-quant-mathematics.md
+      - A global multi-strategy hedge fund: tutorials/30-global-hedge-fund.md
   - Verifiable research:
       - Trap Bench: trapbench.md
       - Studies and the lockbox: studies.md
@@ -127,6 +128,13 @@ nav:
       - Optimal market making and execution: market-making-and-execution.md
       - Statistical arbitrage, dependence and tail risk: statistical-arbitrage.md
       - Numerical core: numerics.md
+  - Hedge fund:
+      - Overview and quick start: hedge-fund.md
+      - Global markets and data: global-markets.md
+      - Systematic strategies: systematic-strategies.md
+      - Fund platform: fund-platform.md
+      - Fund accounting: fund-accounting.md
+      - Risk, performance and attribution: fund-risk.md
   - Reference:
       - Configuration: configuration.md
       - CLI: cli.md

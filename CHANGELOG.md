@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- **`vietquant.fund`**, a simulated hedge-fund layer over global markets ([overview](docs/hedge-fund.md), [tutorial 30](docs/tutorials/30-global-hedge-fund.md)); every number comes from a seeded run on synthetic or user-supplied data:
+  - Universe, data and global markets (US equities and ETFs, CME futures, G10 FX, crypto perpetuals; [guide](docs/global-markets.md)).
+  - Registered systematic strategies `tsmom`, `trend_following`, `xs_momentum_ls`, `carry` and `risk_parity_vol_target` ([guide](docs/systematic-strategies.md)), a factor library and relative-value tools.
+  - The pod platform with drawdown ladders ([guide](docs/fund-platform.md)).
+  - Investor terms, fund accounting, equalisation and an administrator ([guide](docs/fund-accounting.md)): high-water marks, hurdles, gates and side pockets.
+  - Performance, attribution, risk and sizing ([guide](docs/fund-risk.md)).
+  - `run_fund`, `demo_spec` and `FundSimulation`, and the `FundReport` investor report in Markdown, HTML and JSON.
+- **Fund CLI and MCP**: `vietquant fund run SPEC [--json|--html|--markdown]`, `vietquant fund demo [--seed]` and the `fund_run` MCP tool in the `fund` toolset. Example spec: `examples/fund/global_multistrat.json`.
+- **Tutorial 30**, [A global multi-strategy hedge fund](docs/tutorials/30-global-hedge-fund.md).
 - **Quant mathematics** ([overview](docs/quant-math.md), [tutorial 29](docs/tutorials/29-quant-mathematics.md)), all standard-library only and checked against published values and reference libraries:
   - `vietquant.numerics`: Brent and safeguarded Newton roots, LU/Cholesky/QR/Jacobi linear algebra, radix-2 and Bluestein FFT, Gauss–Legendre and adaptive Gauss–Kronrod quadrature, bounded Levenberg–Marquardt, Dawson and `erfi`, a Crank–Nicolson PDE solver with American exercise and barriers, Sobol (Joe–Kuo, 256 dimensions, scrambled) and Halton points with a Brownian bridge, and reverse-mode AD. The normal-distribution helpers moved here; `stats.distributions` re-exports them.
   - `derivatives`: characteristic functions for Black–Scholes, Merton, Kou, Heston, Bates, variance gamma, NIG and CGMY priced by COS, Carr–Madan FFT and Lewis; Heston Greeks, calibration and Andersen QE paths; raw/natural/jump-wings SVI, SSVI and their no-arbitrage checks; Hagan SABR (lognormal, normal, Obłój, shifted) and its calibration; Dupire local volatility; Monte Carlo with antithetic, control-variate and QMC sampling, pathwise, likelihood-ratio and AAD Greeks, barrier closed forms and multilevel Monte Carlo; the rough Heston characteristic function.
@@ -22,6 +31,12 @@ All notable changes to this project are documented here. The format follows [Kee
   - Checks: few trades, concentrated profit, a lucky equity curve (block bootstrap), band-locked, T+2-blocked and lot rejections, leverage rejects, margin calls, cost drag, idle capital, a benchmark beating the strategy, warm-up trades, many parameters, and named stress windows.
   - They appear in the lab summary (`diagnostics`) and in the MCP `backtest` result.
 - **MCP toolsets**: `vietquant mcp --toolsets core,research,data,macro,charts` and `--read-only` (or `VIETQUANT_MCP_TOOLSETS`) expose only part of the tools ([guide](docs/mcp.md#toolsets)).
+
+### Changed
+
+- **Global-first positioning.** The README presents VietQuant as a research-to-fund platform for US equities and ETFs, CME futures, G10 FX and crypto perpetuals, with Vietnam (HOSE, HNX, UPCoM, VN30F) as one fully supported market. Nothing in Vietnam support was removed.
+- **Data licensing (fund layer).** Binance Vision data (CC BY-NC-SA, whose terms forbid hedge-fund tools) is not used. The Kenneth French Data Library parser ships, but you download the data yourself under the library's terms. Fung–Hsieh factors are user-supplied. Fund examples use synthetic data only.
+- **CME contract specifications are partly unverified.** 11 of the 24 contract roots were confirmed from CME search snippets (the `verified` flag); the other specifications are standard published figures not individually confirmed. Margins and crypto perpetual filters are placeholders, not exchange values.
 
 ### Fixed
 

@@ -1,6 +1,6 @@
 # VietQuant
 
-> Quant research, backtesting and trading for Vietnam (HOSE, HNX, UPCoM, VN30F) and global markets. VietQuant applies dated venue rules and point-in-time data, and counts every trial. Its standard-library Python core comes with a CLI, a local app, a REST API, an R package, and an MCP server through which AI agents can run counted backtests, read the data behind them and see charts as PNG images.
+> Quant research, backtesting and fund simulation for global markets (US equities and ETFs, CME futures, G10 FX, crypto perpetuals) and Vietnam (HOSE, HNX, UPCoM, VN30F). VietQuant applies dated venue rules and point-in-time data, and counts every trial. Its standard-library Python core comes with a CLI, a local app, a REST API, an R package, and an MCP server through which AI agents can run counted backtests, read the data behind them and see charts as PNG images.
 
 For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or add `--http 127.0.0.1:8765` (Streamable HTTP at `/mcp`), then read the resource `vietquant://guide`. Every backtest is a trial counted under a budget, a sealed lockbox is never served, and reading data or drawing charts is free.
 
@@ -29,6 +29,16 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [Optimal market making and execution](https://0xharryriddle.github.io/VietQuant/market-making-and-execution/): GLFT, micro-price, queues, Almgren–Chriss, Obizhaeva–Wang, Cartea–Jaimungal
 - [Statistical arbitrage, dependence and tail risk](https://0xharryriddle.github.io/VietQuant/statistical-arbitrage/): cointegration, Kalman, OU bands, copulas, EVT, signatures
 - [Numerical core](https://0xharryriddle.github.io/VietQuant/numerics/)
+
+## Hedge fund simulation
+
+- [Hedge fund simulation](https://0xharryriddle.github.io/VietQuant/hedge-fund/): `vietquant.fund`, a fund run from one JSON spec through `run_fund`, `vietquant fund run|demo` or the MCP `fund_run` tool; spec reference; global first (US equities and ETFs, CME futures, G10 FX, crypto perpetuals), Vietnam as one market
+- [Tutorial 30: A global multi-strategy hedge fund](https://0xharryriddle.github.io/VietQuant/tutorials/30-global-hedge-fund/): pods, platform, fees and equalisation, risk, Sharpe and alpha, HTML report
+- [Global markets and data](https://0xharryriddle.github.io/VietQuant/global-markets/): CME specifications and their verification status, FX translation, continuous futures, the synthetic universe, data licensing
+- [Systematic strategies](https://0xharryriddle.github.io/VietQuant/systematic-strategies/): trend, momentum, carry, value, risk parity, factors, variance swaps, merger arbitrage, crypto basis
+- [Fund platform](https://0xharryriddle.github.io/VietQuant/fund-platform/): pods, allocation, drawdown ladders, volatility targets, netting
+- [Fund accounting](https://0xharryriddle.github.io/VietQuant/fund-accounting/): terms, fees, equalisation, the administrator and its invariants
+- [Fund risk, performance and attribution](https://0xharryriddle.github.io/VietQuant/fund-risk/): smoothing-adjusted Sharpe, HAC alpha, VaR, stress, liquidity, limits, Kelly
 
 ## Optional
 
