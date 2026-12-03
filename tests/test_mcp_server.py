@@ -152,6 +152,12 @@ def test_initialize_and_tools_list(spawn) -> None:
         "chart",
         "dashboard",
         "fund_run",
+        "video_brief_schema",
+        "video_guide",
+        "video_analyze",
+        "video_plan",
+        "video_check",
+        "video_frame",
     }
     for tool in tools:
         assert tool["description"]

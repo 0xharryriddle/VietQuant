@@ -65,6 +65,14 @@ flowchart LR
   markets --> studio
   adapters --> studio
   studio --> cli
+  studio --> video[video<br/>brief · analysis · storyboard · scenes · animation]
+  viz --> video
+  video --> mcp
+  video --> cli
+  mcp --> training[training<br/>exercises · grader · preferences · trajectories · corpus]
+  markets --> training
+  analytics --> training
+  training --> cli
 ```
 
 ## Packages
@@ -105,7 +113,9 @@ flowchart LR
 | `app`, `live` | Loopback-only HTTP servers: the interactive app and a live order-book stream (server-sent events). |
 | `server` | The authenticated API server: REST and WebSocket on asyncio, bearer tokens with roles, rate limits, a bounded job pool, and extension routes for trading nodes. |
 | `tools` | Allow-listed JSON request/response methods for scripts and AI agents (`vietquant tool`, `vietquant tool-session`). |
-| `studio` | Publishable research: a hashed VN market dataset (`panel`, `sources`), typed bilingual facts (`facts`), templates and checks for numbers, X length and advisory wording (`writer`, `textcheck`, `llm`), images (`charts`, `formats`, `[studio]`), TikTok carousels (`carousel`), the market, myth, index-history and strategy-review reports (`market`, `myth`, `history`, `audit`) and hashed bundles (`bundle`). The top layer: it may import any package below it and nothing imports it except `cli`. |
+| `studio` | Publishable research: a hashed VN market dataset (`panel`, `sources`), typed bilingual facts (`facts`), templates and checks for numbers, X length and advisory wording (`writer`, `textcheck`, `llm`), images (`charts`, `formats`, `[studio]`), TikTok carousels (`carousel`), the market, myth, index-history and strategy-review reports (`market`, `myth`, `history`, `audit`) and hashed bundles (`bundle`). It may import any package below it; only `cli` and `video` (for `facts` and `textcheck`) import it. |
+| `video` | Material for finance and quant explainer videos made by an agent's own video tool: the strict brief (`brief`), its analysis into facts and ranked insights (`analyze`), template storyboards (`plan`, `storyboard`), narration for TTS, captions and retiming (`narration`), the wording, number and pacing audit (`checks`), design tokens, text fitting and layout audit (`design`, `layout`), SVG frames per build (`scenes`), animated SVG and HTML components and an animation spec (`animation`), and the export bundle, preview player and JSON Schemas (`render`, `player`, `schema`, `guide`). It encodes no video. It sits above `studio` and `viz`; `mcp` (the `video` toolset, imported in handlers) and `cli` use it. |
+| `training` | LLM training data: the exercise bank whose answer keys VietQuant functions compute (`tasks`), the grader and TRL reward functions (`verify`), preference pairs with named defects (`preference`), tool-use conversations over in-process MCP tools (`trajectories`), the pre-training pipeline and glossary (`corpus`, `glossary`, `decontam`), and the recipe build with formats and dataset card (`records`, `export`, `build`). A top layer: it may import any package; only `cli` imports it. |
 | `cli` | The `vietquant` command. |
 
 ## Invariants

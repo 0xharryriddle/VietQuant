@@ -40,6 +40,12 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [Fund accounting](https://0xharryriddle.github.io/VietQuant/fund-accounting/): terms, fees, equalisation, the administrator and its invariants
 - [Fund risk, performance and attribution](https://0xharryriddle.github.io/VietQuant/fund-risk/): smoothing-adjusted Sharpe, HAC alpha, VaR, stress, liquidity, limits, Kelly
 
+## Training data and video material
+
+- [LLM training data](https://0xharryriddle.github.io/VietQuant/training-data/): `vietquant training`, an exercise bank with computed answer keys, a grader and TRL reward functions, preference pairs with named defects, tool-use conversations over the MCP tools, and a pre-training corpus pipeline
+- [Video material for agents](https://0xharryriddle.github.io/VietQuant/video/): `vietquant video` and the MCP `video` toolset: brief, analysis, storyboard, narration, captions, frames, animation components
+- [Video design contract](https://0xharryriddle.github.io/VietQuant/video-design/): tokens, type scale, grid, safe zones, chart and motion rules for video frames
+
 ## Optional
 
 - [Architecture](https://0xharryriddle.github.io/VietQuant/architecture/)

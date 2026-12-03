@@ -121,6 +121,10 @@ nav:
       - Plugins: plugins.md
       - Research methods: research-methods.md
       - Studio: studio.md
+  - AI training and media:
+      - LLM training data: training-data.md
+      - Video material for agents: video.md
+      - Video design contract: video-design.md
   - Quant mathematics:
       - Overview: quant-math.md
       - Volatility models and option pricing: volatility-models.md

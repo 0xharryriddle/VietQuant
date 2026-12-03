@@ -279,6 +279,16 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_studio(args)
 
+    if args.command == "training":
+        from vietquant.cli.training import run_training_command
+
+        return run_training_command(args)
+
+    if args.command == "video":
+        from vietquant.cli.video import run_video_command
+
+        return run_video_command(args)
+
     if args.command == "lake":
         from vietquant.cli.lake import run_lake
 

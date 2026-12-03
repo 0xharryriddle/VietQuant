@@ -30,7 +30,9 @@ from vietquant.cli.rl import add_rl_parser
 from vietquant.cli.serve import add_serve_parser
 from vietquant.cli.studio import add_studio_parser
 from vietquant.cli.study import add_study_parser
+from vietquant.cli.training import add_training_parser
 from vietquant.cli.trapbench import add_trapbench_parser
+from vietquant.cli.video import add_video_parser
 from vietquant.cli.vndata import add_vndata_parser
 
 
@@ -340,6 +342,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_methods_parser(commands)
     add_rl_parser(commands)
     add_studio_parser(commands)
+    add_training_parser(commands)
+    add_video_parser(commands)
     add_lake_parser(commands)
     add_exp_parser(commands)
     add_study_parser(commands)

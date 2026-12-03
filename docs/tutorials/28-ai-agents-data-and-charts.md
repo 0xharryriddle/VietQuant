@@ -32,7 +32,7 @@ python examples/agents/mcp_session.py /tmp/vq28
 ```
 
 ```text
-protocol 2025-11-25, 30 tools
+protocol 2025-11-25, 36 tools
 dataset ds_3601101225: ['AAA', 'BBB', 'CCC', 'DDD'], research view ends 2020-12-31 (580 bars)
 backtest trial 1: total return 36.35%, Sharpe 1.09, max drawdown -18.87%
 resource links: vietquant://runs/1/summary.json, vietquant://runs/1/equity.csv, vietquant://runs/1/trades.csv, vietquant://runs/1/charts/equity.png

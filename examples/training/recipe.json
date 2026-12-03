@@ -1,0 +1,42 @@
+{
+  "name": "vietquant-quant-starter",
+  "seed": 7,
+  "langs": [
+    "vi",
+    "en"
+  ],
+  "splits": {
+    "validation": 0.1,
+    "test": 0.1
+  },
+  "sft": {
+    "n": 200,
+    "reasoning": true,
+    "formats": [
+      "chat",
+      "sharegpt"
+    ]
+  },
+  "rlvr": {
+    "n": 100
+  },
+  "preference": {
+    "n": 60,
+    "per_example": 2,
+    "formats": [
+      "dpo",
+      "kto"
+    ]
+  },
+  "agentic": {
+    "n": 12,
+    "formats": [
+      "openai",
+      "sharegpt_tools"
+    ]
+  },
+  "pretrain": {
+    "builtin": true,
+    "dedup": "near"
+  }
+}

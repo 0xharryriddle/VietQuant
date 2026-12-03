@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- **`vietquant.training`**, LLM training data for quantitative finance and the Vietnamese market ([guide](docs/training-data.md)); inputs are seeded simulations and every answer is computed by VietQuant code:
+  - An exercise bank of 49 generators across 12 domains (returns, risk, portfolio, sizing, VN market rules, VN30 futures, derivatives, research methods, fund fees, microstructure, execution, statistics) with worked steps in Vietnamese and English.
+  - A grader for final answers in either language's number format, and `trl_reward`/`format_reward` with TRL's reward-function signature.
+  - Preference pairs with eight named defects (`wrong_arithmetic`, `wrong_units`, `advice`, `overclaim`, `lookahead`, `ignores_costs`, `no_steps`, `wrong_rule`).
+  - Tool-use conversations whose MCP tool calls run in process, with every number in the final answer traced to a tool result.
+  - A pre-training pipeline: a 164-term bilingual glossary, rulebooks rendered from `vietquant.markets`, method notes and simulated commentary; ingestion of Markdown, text, HTML and JSONL with a required licence, PII scrubbing, quality filters, MinHash near-duplicate removal and hashed shards; n-gram decontamination.
+  - `vietquant training list|sample|recipe|build|verify|score|corpus`: recipes build byte-identical dataset directories (chat, ShareGPT, Alpaca, RLVR, DPO, KTO, OpenAI tool calls) with group-wise splits, a dataset card and a manifest. Example: `examples/training/recipe.json`.
+- **`vietquant.video`**, material for finance and quant explainer videos made with an agent's own video tool ([guide](docs/video.md), [design contract](docs/video-design.md)); VietQuant does not encode video:
+  - A strict brief (series, news, sources) with a JSON Schema; an analysis into facts and ranked insights that reports news moves as coincidences, never causes.
+  - Templates (`market_wrap`, `news_brief`, `explainer`, `deep_dive`) that plan a storyboard of typed scenes; narration converted for TTS in Vietnamese and English, SRT and WebVTT captions, and retiming to measured voice-over.
+  - Designed SVG frames per build for landscape, portrait, square and feed canvases with platform safe zones; animated SVG and HTML components and an animation spec; a preview player.
+  - An audit of advisory wording, number provenance, sources, disclaimer, reading and caption speed, text fit, contrast and safe zones.
+  - `vietquant video schema|example|analyze|plan|check|frame|export|retime|guide` and the read-only MCP `video` toolset (`video_brief_schema`, `video_guide`, `video_analyze`, `video_plan`, `video_check`, `video_frame`). Example: `examples/video/brief.json`.
 - **`vietquant.fund`**, a simulated hedge-fund layer over global markets ([overview](docs/hedge-fund.md), [tutorial 30](docs/tutorials/30-global-hedge-fund.md)); every number comes from a seeded run on synthetic or user-supplied data:
   - Universe, data and global markets (US equities and ETFs, CME futures, G10 FX, crypto perpetuals; [guide](docs/global-markets.md)).
   - Registered systematic strategies `tsmom`, `trend_following`, `xs_momentum_ls`, `carry` and `risk_parity_vol_target` ([guide](docs/systematic-strategies.md)), a factor library and relative-value tools.

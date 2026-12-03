@@ -50,6 +50,8 @@ _SUBPACKAGES = frozenset(
         "stats",
         "synth",
         "tables",
+        "training",
+        "video",
         "viz",
     }
 )

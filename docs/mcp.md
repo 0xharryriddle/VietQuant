@@ -146,6 +146,7 @@ Fewer tools means fewer mis-selections, and lets an operator expose a narrow pro
 | `macro` | every `macro_*` tool |
 | `charts` | `chart`, `dashboard` |
 | `fund` | `fund_run` |
+| `video` | `video_brief_schema`, `video_guide`, `video_analyze`, `video_plan`, `video_check`, `video_frame` |
 
 `--read-only` keeps strictly the tools with `readOnlyHint: true`, and combines with `--toolsets` (both must allow a tool). It removes everything that registers a dataset, records a trial or fetches: `dataset_synthetic`, `dataset_load_csv`, `backtest`, `lockbox_open`, `optimize`, `walk_forward`, `factor_eval`, `factor_mine`, `portfolio_optimize`, `fund_run`, `macro_fetch`. What remains: `markets`, `strategies`, `study_report`, `budget`, `audit_lookahead`, `labels`, `analytics`, `runs`, `run_table`, `dataset_bars`, `dataset_stats`, `chart`, `dashboard` and the six macro readers (`macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`). Since no remaining tool creates a dataset or run, `audit_lookahead`, `labels`, `chart` and the data tools can only work with what already exists (earlier trials in the study, the macro store, inline data where the tool accepts it). Tools added by plugins belong to no toolset and are hidden once `--toolsets` is given.
 
@@ -294,7 +295,7 @@ Real session (`--seal 2021-01-01 --macro-store ... --allow-network`, driven with
 
 ```text
 initialize           -> 2025-11-25, capabilities completions logging prompts resources tools
-tools/list           -> 30 tools
+tools/list           -> 36 tools
 dataset_synthetic    -> ds_3601101225, period end 2020-12-31 (research view)
 backtest             -> trial 1; content: text + 4 resource_link
 resources/read vietquant://runs/1/equity.csv -> text/csv, 580 rows
@@ -317,6 +318,10 @@ The `fund` toolset has one tool, `fund_run`, which runs the simulated multi-stra
 Each pod backtest is recorded as one counted trial of the session study, so a fund assembled from many tries is priced into `study_report`; the call is refused if the remaining trial budget is smaller than the number of pods. The result has `structuredContent` with `title`, `disclaimer`, `meta`, `nav` (with a thinned `nav_path`), `fees`, `investors`, `pods`, `performance`, `risk`, `invariants`, `research` and an `evidence` block (config hash, code version, study, trial ids, seed), plus the Markdown letter and risk report as an embedded `vietquant://funds/<hash>/report.md` resource. The tool is not read-only (it records trials), so `--read-only` removes it.
 
 Bounds, because an agent owns no machine: at most 8 pods, 2,000 calendar days of history and 50 investors; a spec may not contain `study`, `macro`, `store` or any `*_file` path key.
+
+## Video material
+
+The `video` toolset turns a brief (series, news items and sources an agent collected) into material for a finance or quant explainer video. `video_brief_schema` and `video_guide` return the brief's JSON Schema and the workflow guide; `video_analyze` returns facts and ranked insights; `video_plan` returns a storyboard for a template (`market_wrap`, `news_brief`, `explainer`, `deep_dive`); `video_check` audits a storyboard (advisory wording, numbers that trace to no fact, missing sources or disclaimer, pacing, fit, contrast, safe zones); `video_frame` draws one scene as a PNG image with its SVG and alt text. All six are read-only and write no file; the export bundle is `vietquant video export` ([guide](video.md)).
 
 ## Research tools
 
