@@ -95,6 +95,7 @@ _STATIC: dict[str, tuple[str, str, str]] = {
     "index.html": ("vietquant.app", "static", "text/html; charset=utf-8"),
     "app.js": ("vietquant.app", "static", "text/javascript; charset=utf-8"),
     "app.css": ("vietquant.app", "static", "text/css; charset=utf-8"),
+    "i18n.js": ("vietquant.app", "static", "text/javascript; charset=utf-8"),
     "dashboard.js": ("vietquant.viz", "assets", "text/javascript; charset=utf-8"),
     "dashboard.css": ("vietquant.viz", "assets", "text/css; charset=utf-8"),
 }
@@ -769,10 +770,19 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
         def _json(self, value: Any, status: int = 200) -> None:
             self._send(status, _dumps(value), "application/json; charset=utf-8")
 
-        def _fail(self, status: int, code: str, message: str, field: str | None = None) -> None:
-            error = {"code": code, "message": message}
+        def _fail(
+            self,
+            status: int,
+            code: str,
+            message: str,
+            field: str | None = None,
+            details: dict[str, Any] | None = None,
+        ) -> None:
+            error: dict[str, Any] = {"code": code, "message": message}
             if field:
                 error["field"] = field
+            if details:
+                error["details"] = details
             self._json({"error": error}, status)
 
         # ---- request checks
@@ -833,7 +843,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._post(unquote(url.path), query)
             except ApiError as exc:
-                self._fail(exc.status, exc.code, exc.message, exc.field)
+                self._fail(exc.status, exc.code, exc.message, exc.field, exc.details)
             except (BrokenPipeError, ConnectionResetError):
                 self.close_connection = True
             except Exception:
@@ -863,6 +873,8 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                     self._json(result)
             elif path == "/api/catalog":
                 self._json(app.catalog())
+            elif path == "/api/recipes":
+                self._json(endpoints.recipe_list(query))
             elif path == "/api/data":
                 self._json({"workspace": str(app.workspace), "files": app.list_data()})
             elif path.startswith("/api/data/"):
@@ -925,6 +937,10 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._html(app.hft(self._json_body()), "vietquant-hft.html")
             elif path == "/api/mm-eval":
                 self._json(app.mm_eval(self._json_body()))
+            elif path == "/api/ask/plan":
+                self._json(endpoints.ask_plan(self._json_body()))
+            elif path == "/api/ask/run":
+                self._json(endpoints.ask_run(app, self._json_body()))
             elif path in ("/api/world/search", "/api/world/fetch", "/api/world/sync"):
                 self._json(
                     app.world.post(path, self._json_body()),

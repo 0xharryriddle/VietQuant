@@ -13,7 +13,7 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant data query SQL [--database DB] [--out F]` | Run one DuckDB `SELECT`; print CSV or write CSV/Parquet. |
 | `vietquant data export-backtest CONFIG --out DIR [--format csv\|parquet]` | Run a backtest and write every result table. |
 | `vietquant doctor [--json]` | Report runtime information for bug reports. |
-| `vietquant lab backtest CONFIG [--html F] [--payload F]` | Run a backtest config ([reference](configuration.md#backtest-config)). |
+| `vietquant lab backtest CONFIG [--html F] [--payload F] [--card OUT] [--lang vi\|en]` | Run a backtest config ([reference](configuration.md#backtest-config)). |
 | `vietquant lab book [CONFIG] [--seed N] [--duration S] [--html F] [--payload F]` | Simulate an order book ([reference](configuration.md#order-book-config)). |
 | `vietquant lab live [CONFIG] [--port 8765] [--speed X] [--open]` | Stream a simulated book live in the browser. |
 | `vietquant lab demo --out DIR [--open]` | Write the demo dashboards and an index page. |
@@ -37,7 +37,7 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant rl tune CONFIG [--html F] [--json] [--export DIR]` | Grid, random, successive-halving or Hyperband search with a selection-bias report. |
 | `vietquant rl offline CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Offline RL study: log or load data, fit offline agents, estimate their value off-policy and online ([tutorial 14](tutorials/14-offline-rl-and-ope.md)). |
 | `vietquant rl marl CONFIG [--html F] [--json] [--export DIR --format csv\|parquet]` | Train learners together in the agent-based market: independent, fictitious play, league or centralised critic ([tutorial 16](tutorials/16-multi-agent-markets.md)). |
-| `vietquant fund run SPEC [--seed N] [--json OUT] [--html OUT] [--markdown OUT]`, `fund demo [--seed N] [...]` | Simulate a hedge fund from one JSON spec on a synthetic global universe: pods, platform, fees, investors, risk and report; `demo` runs the built-in example ([guide](hedge-fund.md), [reference](#vietquant-fund)). |
+| `vietquant fund run SPEC [--seed N] [--json OUT] [--html OUT] [--markdown OUT] [--card OUT] [--lang vi\|en]`, `fund demo [--seed N] [...]` | Simulate a hedge fund from one JSON spec on a synthetic global universe: pods, platform, fees, investors, risk and report; `demo` runs the built-in example ([guide](hedge-fund.md), [reference](#vietquant-fund)). |
 | `vietquant training list\|sample\|recipe\|build\|verify\|score\|corpus …` | LLM training data: list the exercise generators, defects and scenarios; print a sample; build a dataset directory from a recipe; re-hash it; grade completions; clean and shard your own texts ([guide](training-data.md)). |
 | `vietquant video schema\|example\|analyze\|plan\|check\|frame\|export\|retime\|guide …` | Material for finance videos from an agent's brief: analysis, storyboard, audit, SVG/PNG frames, the export bundle (captions, voice-over script, animation components and spec, preview player) and retiming to measured voice-over ([guide](video.md)). |
 | `vietquant studio data demo\|fetch\|import … --out DIR` | Build a hashed market dataset: synthetic demo, SSI or DNSE with your keys (`--source ssi\|dnse --start --end --index\|--symbols`), or your CSV export ([guide](studio.md)). |
@@ -67,6 +67,19 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant live replay CONFIG [--json] [--html F]` | Run the config's replay section as a deterministic backtest. |
 | `vietquant feed tail PROVIDER --symbols S [--channels C] [--limit N] [--duration S]` | Print a provider's normalised live events as JSON lines. |
 | `vietquant feed record PROVIDER --symbols S --out DIR [--channels C] [--duration S] [--gzip] [--kinds K]` | Record a live feed to JSONL files that `live replay` can read. |
+| `vietquant ask QUESTION`, `quickstart`, `research-auto QUESTION --out DIR` | Ask a question and get a Research Card ([reference](#research-cards-ask-and-recipes), [guide](ask.md)). |
+| `vietquant card show\|verify\|render\|reproduce` | Read, re-hash, convert and rerun Research Cards ([reference](#research-cards-ask-and-recipes), [guide](research-cards.md)). |
+| `vietquant recipes list\|show\|run` | 76 ready-made research questions ([guide](recipes.md)). |
+| `vietquant data catalog`, `data pack build\|verify\|show\|export` | Data sources with their licences; content-hashed data packs ([catalog](data-catalog.md), [packs](data-packs.md)). |
+| `vietquant news ingest\|fetch\|query\|stats\|event-study\|brief` | Point-in-time news and event studies ([guide](news-events.md)). |
+| `vietquant feed init\|publish\|close\|sign\|verify\|track\|show` | A hash-chained signal log and its track record ([guide](signal-feed.md)). |
+| `vietquant product make CARD --as thread\|article\|video-brief\|paper\|pitch` | Products from a card ([guide](products.md)). |
+| `vietquant registry add\|verify\|list\|site\|reproduce` | A directory of sealed cards and its static site ([guide](registry.md)). |
+| `vietquant agent skills\|show\|install\|mcp-config` | Agent skills and MCP configuration ([guide](agent-skills.md)). |
+| `vietquant evalbench info\|export\|run\|score\|leaderboard` | The evaluation benchmark ([guide](evalbench.md)). |
+| `vietquant publish hf-dataset\|hf-model` | Hugging Face publishing, a dry run unless `--yes` ([guide](publishing.md)). |
+| `vietquant marketplace index\|verify\|list\|show\|install-plan` | A plugin index with hash and signature checks ([guide](marketplace.md)). |
+| `vietquant learn list\|lesson\|exercise\|submit\|progress` | The Vietnamese and English course ([guide](learn.md)). |
 | `vietquant serve [--host H] [--port 8800] [--tokens SPEC] [--workspace DIR] [--experiments-dir DIR] [--macro-store PATH] [--node CONFIG]… [--allow-live] [--max-trials 200] [--max-workers 2] [--research-timeout 120]` | The authenticated API server with backtest, research and read-only macro and chart endpoints; `--new-token` and `--hash-token` manage tokens ([guide](deployment.md)). |
 
 ## Point-in-time research
@@ -135,6 +148,93 @@ With none of the three outputs the Markdown report is printed to stdout; with an
 ```text
 vietquant: error: pods[0].strategy.name must be one of ['buy_and_hold', 'carry', 'executor_controller', 'framework', 'inverse_volatility', 'macro_filter', 'ml_signal', 'nested', 'optimized_portfolio', 'pipeline', 'risk_parity_vol_target', 'sma_crossover', 'trend_following', 'tsmom', 'xs_momentum', 'xs_momentum_ls', 'zscore_reversion']
 ```
+
+## Research Cards, ask and recipes
+
+Every command here writes or reads a [Research Card](research-cards.md). A card path ending in `.json`, `.md` or `.html` picks the format. Results are statistics and simulations, never investment advice.
+
+```console
+$ vietquant ask QUESTION [--lang vi|en] [--seed N] [--days N] [--market ID] [--csv FILE | --pack DIR] [--root DIR] [--max-trials N] [--llm] [--plan] [--card OUT] [--json]
+$ vietquant quickstart [--lang vi|en] [--out DIR] [--open]
+$ vietquant research-auto QUESTION --out DIR [--budget 40] [--max-hypotheses N] [--min-trials 8] [--dsr-threshold P] [--pack DIR --root DIR] [--lang vi|en] [--seed N] [--days N] [--market ID]
+```
+
+| Command | Effect |
+|---|---|
+| `ask` | Plan a falsifiable hypothesis with its rejection rule, run it on seeded synthetic data (or a CSV or pack under `--root`) and print the card. `--plan` prints the plan and runs nothing; `--llm` lets a model propose the plan and needs the `VIETQUANT_LLM_*` variables ([guide](ask.md)). |
+| `quickstart` | Run the SMA 20/50 recipe, write `card.json`, `card.md` and `card.html` into `--out` and print the next commands. |
+| `research-auto` | Vary the question's family, count every trial in one study, stop at the budget or when the evidence stays insufficient, and write one card per hypothesis plus a summary card. |
+| `card show CARD` | Print a terminal summary. |
+| `card verify CARD …` | Re-hash cards; exits 1 when a card was edited. |
+| `card render CARD --format md\|html\|json --out OUT` | Write a card in another format. |
+| `card reproduce CARD [--root DIR]` | Rerun the card's command and compare hashes. |
+| `recipes list [--category C] [--lang vi\|en] [--json]`, `recipes show ID [--lang L]` | List the 76 recipes or print one with the plan it runs. |
+| `recipes run ID [--lang L] [--seed N] [--days N] [--market ID] [--pack DIR --root DIR] [--max-trials N] [--card OUT] [--json]` | Run one recipe and print its card. |
+
+`--card OUT` also exists on `lab backtest`, `fund run`, `fund demo`, `video export`, `training build`, `evalbench run|score`. `news event-study` and `feed track` take `--out` for the card. Badges are described in [badges](badges.md).
+
+## Data catalog and data packs
+
+```console
+$ vietquant data catalog [--json] [--kind KIND] [--source NAME]
+$ vietquant data pack build NAME INPUT … [--out PATH] [--root DIR] [--description T] [--source NAME] [--licence T] [--redistribution allowed|"not allowed"|"check terms"] [--file-redistribution PATH=VALUE] [--note T]
+$ vietquant data pack verify PACK [--root DIR] [--allow-missing] [--json]
+$ vietquant data pack show PACK [--json]
+$ vietquant data pack export PACK --out DIR [--root DIR] [--skip-restricted]
+```
+
+`data catalog` lists each source with its authentication, licence, redistribution terms, point-in-time dating and what was verified ([guide](data-catalog.md)). `data pack verify` re-hashes a local copy and exits 1 on a mismatch or a missing file; `data pack export` copies only files whose licence allows redistribution ([guide](data-packs.md)).
+
+## `vietquant news`
+
+A point-in-time news store: a query as of a time sees only what had been captured by then. Only `news fetch` uses the network ([guide](news-events.md)).
+
+| Command | Purpose |
+|---|---|
+| `news ingest FILE … --db DB [--format jsonl\|csv\|feed] [--source S] [--lang L] [--tickers T] [--match-tickers T] [--captured-at ISO] [--tz ZONE] [--dedupe-hours N] [--skip-invalid] [--json]` | Read JSONL, CSV or RSS/Atom files into the store. |
+| `news fetch URL --db DB [--timeout S] [--max-bytes N] …` | Download one RSS/Atom feed and ingest it. |
+| `news query --db DB [--as-of D] [--since D] [--tickers T] [--source S] [--lang L] [--limit N] [--tz ZONE] [--json]` | Items known at a time, oldest first. |
+| `news stats --db DB [--as-of D]` | Counts and ranges of what is known at a time. |
+| `news event-study (--db DB --as-of D \| --events F) (--data F \| --pack P) [--model market\|mean] [--windows A:B,…] [--primary W] [--alpha A] [--min-events N] [--lang L] [--label T] [--out CARD] [--detail-json F] [--json]` | Abnormal returns around events (CAR, t-test, sign test); writes a card. |
+| `news brief --db DB --series F --as-of D --out brief.json [--symbol S] [--benchmark S] [--lang L] [--tickers T] [--platform P] [--template T] …` | A [video](video.md) brief from stored news and a bars file. |
+
+## `vietquant feed` (signal log)
+
+`feed record` and `feed tail` stream provider events (above). The other subcommands keep a pre-registered, hash-chained log of target exposures in [-1, 1] and turn it into a track record ([guide](signal-feed.md)).
+
+| Command | Purpose |
+|---|---|
+| `feed init LOG --name N [--at ISO] [--lang L] [--description T]` | Create a log. |
+| `feed publish LOG --id ID --instrument I --exposure X --horizon-days N --rationale T --card CARD [--at ISO]` | Append a signal tied to a card. |
+| `feed close LOG --id ID --price P [--at ISO]` | Append the close of an open signal. |
+| `feed sign LOG --key KEY` | Sign the chain head with `ssh-keygen -Y sign`. |
+| `feed verify LOG [--expect-head HASH] [--allowed-signers F --principal P] [--json]` | Check the chain and the open and close rules. |
+| `feed track LOG --prices CSV [--out CARD]` | The realised track record as a card. |
+| `feed show LOG [--json]` | Print the signals and the state. |
+
+## Products, registry and publishing
+
+| Command | Purpose |
+|---|---|
+| `product make CARD --as thread\|article\|video-brief\|paper\|pitch [--out F] [--lang L] [--as-of D] [--template T] [--platform P] [--theme T] [--target-seconds N] [--provider P] [--symbols S] [--instruments I] [--duration S]` | One product from one card, built from the card's numbers and checked for advisory wording ([guide](products.md)). |
+| `registry add CARD --registry DIR [--by WHO] [--at WHEN]` | Verify a card and admit it ([guide](registry.md)). |
+| `registry verify --registry DIR`, `registry list --registry DIR [--kind K] [--verdict V] [--badge B] [--json]`, `registry site --registry DIR --out DIR [--lang en\|vi]` | Re-hash everything, list (and filter) the cards, build the static site. |
+| `registry reproduce [ID] --registry DIR --by WHO --at WHEN` | Rerun a card's command and record whether the result hash matches. |
+| `publish hf-dataset FOLDER --repo USER/NAME [--private] [--token-env VAR] [--revision B] [--endpoint URL] [--message T] [--dry-run] [--yes] [--json]`, `publish hf-model …` | Push to the Hugging Face Hub. It prints the plan unless `--yes` is given; the token comes from an environment variable ([guide](publishing.md)). |
+
+## Agents, evalbench, marketplace and course
+
+| Command | Purpose |
+|---|---|
+| `agent skills [--json]`, `agent show NAME [--file PATH]` | List the skills; print one as installed ([guide](agent-skills.md)). |
+| `agent install --target claude\|codex\|cursor\|generic [--dir D] [--skills A,B] [--force] [--full] [--study S] [--max-trials N] [--seal YYYY-MM-DD]` | Write skills for a coding assistant; it refuses to overwrite files you edited unless `--force`. |
+| `agent mcp-config --target T [--study S] [--max-trials N] [--seal D]` | Print the MCP server configuration. |
+| `evalbench info [--json]`, `evalbench export --out F [--set v1] [--lang L] [--category C] [--limit N] [--prompts-only]` | Describe the task set; write the items as JSONL ([guide](evalbench.md)). |
+| `evalbench run [--model M] [--base-url URL] [--concurrency N] [--cache F] [--out F] [--card F] …` | Run an OpenAI-compatible endpoint or the baseline. |
+| `evalbench score RESPONSES --model M [--out F] [--card F] …`, `evalbench leaderboard RESULT.json … [--json F] [--markdown F] [--html F]` | Grade a JSONL of `{id, response}` rows; merge results into a leaderboard. |
+| `marketplace index ARTIFACT --index F --url URL --source URL [--author A] [--license L] [--signature S] [--principal P]` | Add a built wheel or sdist to an index ([guide](marketplace.md)). |
+| `marketplace verify NAME --index F --artifact FILE [--version V] [--allowed-signers F] [--require-signature] [--json]`, `marketplace list --index F [--json]`, `marketplace show NAME --index F [--version V]`, `marketplace install-plan NAME --index F [--version V] [--installer uv\|pip\|both]` | Check a download against its entry; list and show entries; print the hash-pinned install commands. Nothing is downloaded or installed. |
+| `learn list`, `learn lesson LESSON`, `learn exercise LESSON [N] [--solution] [--student ID]`, `learn submit LESSON N --answer A`, `learn progress` | The ten-lesson course; the language defaults to Vietnamese (`--lang en`) and progress is a local JSON file ([guide](learn.md)). |
 
 ## `vietquant lake`
 

@@ -663,7 +663,7 @@ def test_world_page_is_wired_into_the_app_shell():
     style = (ROOT / "src/vietquant/app/static/app.css").read_text(encoding="utf-8")
     for needle in (
         "id: 'world'",
-        "World data",
+        "world_data",
         "/api/world/providers",
         "/api/world/search",
         "/api/world/series/view",
@@ -680,5 +680,7 @@ def test_world_page_is_wired_into_the_app_shell():
 
 def test_world_page_assets_are_served_with_the_page(server):
     status, response, raw = call(server, "GET", "/static/app.js")
-    assert status == 200 and b"World data" in raw
+    assert status == 200 and b"world_data" in raw
+    status, _, raw = call(server, "GET", "/static/i18n.js")
+    assert status == 200 and b'"world_data": "World data"' in raw
     assert "default-src 'self'" in response.getheader("Content-Security-Policy")

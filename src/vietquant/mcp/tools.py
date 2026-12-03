@@ -225,6 +225,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
     "charts": ("chart", "dashboard"),
     "fund": ("fund_*",),
     "video": ("video_*",),
+    "ask": ("ask_plan", "ask_run", "recipes_list", "recipe_run", "card_verify"),
 }
 
 
@@ -844,7 +845,15 @@ def run_links(trial_id: str) -> dict[str, dict[str, Any]]:
 
 def _installers() -> list[Callable[[ResearchSession], None]]:
     """Modules that add tools, resources and prompts to a session, in registration order."""
-    from vietquant.mcp import data_tools, fund_tools, guide, macro_tools, video_tools, viz_tools
+    from vietquant.mcp import (
+        ask_tools,
+        data_tools,
+        fund_tools,
+        guide,
+        macro_tools,
+        video_tools,
+        viz_tools,
+    )
 
     return [
         data_tools.install,
@@ -852,5 +861,6 @@ def _installers() -> list[Callable[[ResearchSession], None]]:
         viz_tools.install,
         fund_tools.install,
         video_tools.install,
+        ask_tools.install,
         guide.install,
     ]

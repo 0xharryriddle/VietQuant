@@ -2,7 +2,7 @@
 
 You run a bar strategy through the event runtime and check that it reproduces the bar engine, write a tick-based event strategy and backtest it on synthetic ticks, paper-trade a market maker on a real public Binance feed for a minute, record that session and replay it deterministically, trip the risk limits and the kill switch on purpose, and see what changes before a strategy could trade for real.
 
-**Prerequisites:** `pip install "vietquant[live] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.2.0"` (the `live` extra provides the WebSocket client; see [Getting started](../getting-started.md)), plus `jq` for reading JSON. Section 3 needs internet access; the rest runs offline. About 30 minutes. Sections 1, 2 and 4 use synthetic data. Section 3 uses a real, keyless market-data feed, and the outputs shown there are **a sample from 2026-11-20 (about 03:45 UTC)**: prices, fills and counts will differ in your run. The guide to the runtime is [Live trading](../live.md).
+**Prerequisites:** `pip install "vietquant[live] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"` (the `live` extra provides the WebSocket client; see [Getting started](../getting-started.md)), plus `jq` for reading JSON. Section 3 needs internet access; the rest runs offline. About 30 minutes. Sections 1, 2 and 4 use synthetic data. Section 3 uses a real, keyless market-data feed, and the outputs shown there are **a sample from 2026-11-20 (about 03:45 UTC)**: prices, fills and counts will differ in your run. The guide to the runtime is [Live trading](../live.md).
 
 Simulation and paper trading are not live trading. Nothing in this tutorial sends an order to an exchange or broker.
 

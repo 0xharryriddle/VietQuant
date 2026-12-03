@@ -51,6 +51,9 @@ def add_training_parser(commands: argparse._SubParsersAction) -> None:
     build.add_argument("recipe", type=Path)
     build.add_argument("--out", type=Path, required=True)
     build.add_argument("--force", action="store_true", help="replace a non-empty output directory")
+    build.add_argument(
+        "--card", type=Path, metavar="OUT", help="write a Research Card (.json, .md or .html)"
+    )
 
     verify = actions.add_parser("verify", help="re-hash a built directory against its manifest")
     verify.add_argument("dir", type=Path)
@@ -154,6 +157,15 @@ def _build(args: argparse.Namespace) -> int:
     if dropped:
         print("  decontaminated: " + ", ".join(f"{k} −{v:,}" for k, v in dropped.items()))
     print(f"  files {len(result.manifest['files'])}, card README.md, manifest.json")
+    if args.card is not None:
+        from vietquant.card.adapters import card_from_training_build
+
+        card_command = (
+            f"vietquant training build {shlex.quote(str(args.recipe))} "
+            f"--out {shlex.quote(str(args.out))}"
+        )
+        card_from_training_build(result.manifest, command=card_command).write(args.card)
+        print(f"wrote {args.card}")
     return 0
 
 

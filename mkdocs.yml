@@ -86,6 +86,26 @@ nav:
       - AI agents (MCP): mcp.md
       - Methodology: methodology.md
       - Strategy audits: strategy-audit.md
+  - Research Cards and asking:
+      - Research Cards: research-cards.md
+      - Badges: badges.md
+      - Ask a question: ask.md
+      - Recipes: recipes.md
+      - Products from a card: products.md
+      - Signal feed and track record: signal-feed.md
+      - Research registry: registry.md
+      - News and event studies: news-events.md
+      - Data catalog: data-catalog.md
+      - Data packs: data-packs.md
+  - Learn and benchmark:
+      - Course (Vietnamese and English): learn.md
+      - Evalbench: evalbench.md
+      - Agent skills: agent-skills.md
+  - One-person business playbooks:
+      - Weekly newsletter: playbooks/newsletter.md
+      - Finance video channel: playbooks/video-channel.md
+      - Simulated fund and pitch: playbooks/simulated-fund.md
+      - Paid research service: playbooks/research-service.md
   - Guides:
       - Data engineering: data.md
       - Features and factors: features.md
@@ -119,12 +139,16 @@ nav:
       - Deployment: deployment.md
       - Visualization: visualization.md
       - Plugins: plugins.md
+      - Plugin marketplace: marketplace.md
       - Research methods: research-methods.md
       - Studio: studio.md
+      - Vietnamese and English app: app-vietnamese.md
   - AI training and media:
       - LLM training data: training-data.md
       - Video material for agents: video.md
       - Video design contract: video-design.md
+      - Publishing to Hugging Face: publishing.md
+      - Fine-tuning on the exercise bank: finetune.md
   - Quant mathematics:
       - Overview: quant-math.md
       - Volatility models and option pricing: volatility-models.md

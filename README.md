@@ -64,6 +64,12 @@ The verdicts do not depend on a lucky seed: `vietquant trapbench robustness --se
 | **Hedge fund** | A simulated multi-strategy fund ([overview](docs/hedge-fund.md)): investor terms with equalisation, high-water marks, hurdles, gates and side pockets and the fund [accounting](docs/fund-accounting.md) behind them; a pod [platform](docs/fund-platform.md) with drawdown ladders and capital allocation; [systematic strategies](docs/systematic-strategies.md) (time-series momentum, trend following, cross-sectional long/short, carry, risk-parity volatility targeting); a factor library and relative-value tools; [risk and attribution](docs/fund-risk.md); and an investor report in Markdown, HTML or JSON. Run it with `vietquant fund run` or the MCP `fund_run` tool. |
 | **LLM training data** | `vietquant training` builds datasets for training models on quantitative finance and the Vietnamese market ([guide](docs/training-data.md)): 49 exercise generators whose answer keys VietQuant functions compute, with worked steps in Vietnamese and English (SFT); prompts with a grader and TRL-compatible reward functions (RLVR); preference pairs with eight named defects such as look-ahead, advice and wrong units (DPO/KTO); tool-use conversations over the real MCP tools; and a pre-training pipeline with a bilingual glossary, rulebooks, PII scrubbing, quality filters and near-duplicate removal. Recipes give byte-identical datasets with a dataset card and manifest. |
 | **Video material for agents** | `vietquant video` turns the data and news an agent collected into what its own video tool needs ([guide](docs/video.md), [design contract](docs/video-design.md)): an analysis of facts and ranked insights that reports news moves as coincidences, never causes; template storyboards for market wraps, news briefs and explainers; narration ready for TTS, SRT and WebVTT captions and retiming to measured voice-over; designed SVG frames per build, animated SVG and HTML components and an animation spec; and an audit of wording, number provenance, pacing, fit, contrast and safe zones. Also as the MCP `video` toolset. VietQuant does not encode the video. |
+| **Research Cards and Ask** | The unit of output is a [Research Card](docs/research-cards.md): one claim built only from computed numbers, a verdict, the rejection rule stated before the run, evidence, limits, cost and two hashes that `vietquant card verify` re-checks. `vietquant ask` turns a Vietnamese or English question into a pre-registered plan and runs it with no network, model or key ([guide](docs/ask.md)); `research-auto` counts every hypothesis in one study. 76 [recipes](docs/recipes.md) are classic questions as data. [Badges](docs/badges.md) record what was checked mechanically. |
+| **Data catalog and packs** | `vietquant data catalog` lists every data source with its authentication, licence, redistribution terms and point-in-time dating ([catalog](docs/data-catalog.md)); a [data pack](docs/data-packs.md) describes a dataset by content hash, with a licence per file, and cards cite it without redistributing licensed data. |
+| **News and events** | A point-in-time news store (`published_at` against `captured_at`), ingest from JSONL, CSV and RSS/Atom, an event study that writes a card, and a video brief ([guide](docs/news-events.md)). |
+| **Track record, registry and products** | A hash-chained [signal feed](docs/signal-feed.md) of pre-registered exposures with optional SSH signatures and a realised track record; a git-hostable [registry](docs/registry.md) of sealed cards with a static site; [products](docs/products.md) (thread, article, video brief, paper-trading config, pitch) made from one card. Four [playbooks](docs/playbooks/newsletter.md) show one-person businesses built on cards. |
+| **Agents, benchmark and course** | [Agent skills](docs/agent-skills.md) for Claude Code, Codex and Cursor with the MCP configuration; [Evalbench](docs/evalbench.md), 316 computed questions that score an assistant on quant methods, traps and Vietnamese rules; a ten-lesson [course](docs/learn.md) in Vietnamese and English with graded exercises. |
+| **Publishing and plugins** | [Hugging Face publishing](docs/publishing.md) as a dry run unless `--yes`; a [plugin marketplace](docs/marketplace.md) index with hash and SSH-signature checks and hash-pinned install plans. Plugins are not sandboxed. An optional [LoRA fine-tune](docs/finetune.md) on the exercise bank runs with MLX in its own environment. |
 | **Backtesting** | Event-driven multi-asset bar engine with exact `Decimal` accounting, dated venue rules, a point-in-time universe, corporate actions with listing dates and simulated rights issues, commissions and taxes, slippage and market-impact models, participation caps, leverage and short limits. Opt-in account realism: margin interest and margin calls with forced liquidation, borrow fees, funding, T+n cash settlement with advances, deposits and withdrawals, VN30F variation margin, expiry and rolls, and foreign room ([financing](docs/financing.md)). A NumPy vectorised engine with the same timing for large sweeps, and an optional Numba-compiled one. |
 | **Orders and execution** | Market, limit, stop, stop-limit, MIT, LIT, trailing, MTL/MOK/MAK, GTD, post-only and reduce-only orders; brackets, OCO/OUO/OTO groups and all-or-none baskets; HNX PLO, negotiated put-through orders and the odd-lot board; netting or hedging position modes; stops emulated where the venue has none, pending until T+2 shares settle; intrabar conflict policies; touch, through, probabilistic and queue-aware limit fills; seeded venue rejections; square-root, Almgren–Chriss and transient impact calibrated from your own fills; TWAP, VWAP, POV and iceberg algos; Hummingbot-style position, DCA, grid, arbitrage and market-making executors. |
 | **Parameter search** | Grid, random, Latin hypercube, successive halving, Hyperband, TPE, Gaussian-process, genetic and CMA-ES samplers with constraints, caching and parallel workers; walk-forward optimisation with purge and embargo; every trial counted for the deflated Sharpe ratio; stop grids on the vectorised engine. |
@@ -81,24 +87,24 @@ The verdicts do not depend on a lucky seed: `vietquant trapbench robustness --se
 | **Quant mathematics** | Pure-Python, cross-checked against QuantLib, statsmodels, R `highfrequency`, hawkeslib, pyvinecopulib and iisignature: Heston, Bates, Kou, variance gamma, NIG and CGMY priced by COS, Carr–Madan FFT and Lewis; Heston calibration and QE paths; SVI/SSVI with arbitrage checks, SABR, Dupire local volatility and a Crank–Nicolson PDE; Sobol QMC, variance reduction, AAD Greeks and multilevel Monte Carlo; rough Heston and exact fractional Brownian motion; realized kernels, TSRV, pre-averaging, Hayashi–Yoshida and jump tests; Hawkes MLE, EM and goodness of fit; GLFT market making, micro-price, queue models, Obizhaeva–Wang and Cartea–Jaimungal execution; Johansen, Kalman EM, Bertram and Leung–Li bands, copulas, EVT and path signatures ([overview](docs/quant-math.md)). |
 | **Data engineering** | CSV, Parquet and DuckDB SQL sources, resampling and streaming bar consolidators, a data-quality audit usable as a pipeline gate, continuous futures, a Qlib-compatible expression language with Alpha158 and Alpha360, factor mining with every candidate counted, 51 TA-Lib-style indicators and 38 candlestick patterns, and tidy result tables for pandas, polars and Arrow. |
 | **Visualization** | Self-contained HTML dashboards for backtests, parameter searches, factors, tick-level runs, event studies, order books, datasets, regimes, RL experiments, RL walk-forward, tuning, offline RL and multi-agent training, portfolios and efficient frontiers, trading sessions and market calendars; tearsheets; SVG charts; notebook display. |
-| **Interfaces** | A local web app, the `vietquant` CLI, an MCP server for AI agents, an authenticated REST and WebSocket API server with research endpoints, Docker images, a lazily loaded Python API, and an R package. |
+| **Interfaces** | A local web app in Vietnamese and English with an Ask page ([guide](docs/app-vietnamese.md)), the `vietquant` CLI, an MCP server for AI agents (41 tools, including an `ask` toolset), an authenticated REST and WebSocket API server with research endpoints, Docker images, a lazily loaded Python API, and an R package. |
 | **Extensibility** | Strategies, data sources, cost and slippage models, market makers, market profiles and providers ship as ordinary plugins; operations add freqtrade-style protections and webhook or Telegram notifications. |
 
 ## Installation
 
-VietQuant requires Python 3.11 or later. The current release is [0.2.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.2.0). It is not on PyPI yet, so install it from GitHub:
+VietQuant requires Python 3.11 or later. The current release is [0.3.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.0). It is not on PyPI yet, so install it from GitHub:
 
 ```bash
-pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.2.0"
+pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"
 # or the wheel attached to the release
-pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.2.0/vietquant-0.2.0-py3-none-any.whl"
+pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.0/vietquant-0.3.0-py3-none-any.whl"
 ```
 
-Drop `@v0.2.0` from the first command to install the latest `main` instead.
+Drop `@v0.3.0` from the first command to install the latest `main` instead.
 
 | Extra | Adds | Install |
 |---|---|---|
-| `data` | pandas, polars, pyarrow, duckdb (file sources, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.2.0"` |
+| `data` | pandas, polars, pyarrow, duckdb (file sources, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"` |
 | `live` | websockets, msgpack (streaming feeds and brokers) | `pip install "vietquant[live] @ git+…"` |
 | `providers` | ccxt, yfinance | `pip install "vietquant[providers] @ git+…"` |
 | `fast` | numpy (vectorised engine) | `pip install "vietquant[fast] @ git+…"` |
@@ -111,11 +117,47 @@ Drop `@v0.2.0` from the first command to install the latest `main` instead.
 
 The optional Rust core builds with `maturin develop --release -m rust/vietquant-core/Cargo.toml`; a Docker image runs the API server (see [deployment](docs/deployment.md)).
 
-For R, run `remotes::install_github("0xharryriddle/VietQuant@v0.2.0", subdir = "r/vietquant")` and then `vietquant::vq_install()`. See [R](docs/r.md).
+For R, run `remotes::install_github("0xharryriddle/VietQuant@v0.3.0", subdir = "r/vietquant")` and then `vietquant::vq_install()`. See [R](docs/r.md).
 
 ## Quick start
 
-Every dashboard below comes from one command on the bundled synthetic examples:
+Ask a question and get one self-checking [Research Card](docs/research-cards.md). `vietquant quickstart` runs the 20/50 SMA crossover recipe on seeded synthetic data, with no network, key or data file, and writes `card.json`, `card.md` and `card.html`:
+
+```console
+$ vietquant quickstart --lang en --out card-demo
+SMA 20/50 crossover
+===================
+
+Verdict: Not supported
+Question: Does the 20/50 SMA crossover work?
+Hypothesis: The SMA crossover 20/50 strategy earns a positive Sharpe ratio that remains statistically significant after costs and after counting every configuration tried.
+  → Reject if the deflated Sharpe probability of the best of the 3 configurations tried is below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. Inconclusive if the sample is shorter than the minimum track record length.
+
+On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 86%, so the hypothesis is not supported.
+…
+Trials counted: 3 · Deflated Sharpe probability: 0.86 · Probability of backtest overfitting: 0.88 · Look-ahead audit: pass
+…
+result_sha256 5e4b1fa4888c06fc  card_sha256 1face66a10a84a89
+hashes OK
+Reproduce: vietquant recipes run sma-20-50 --lang en --seed 7
+Statistics on historical or simulated data, not investment advice.
+```
+
+Then ask your own question in Vietnamese or English, check the card and rerun it:
+
+```bash
+vietquant ask "Is there a January effect?" --card january.html     # plan, run, card
+vietquant ask "Hiệu ứng tháng 1 có tồn tại không?" --lang vi --plan   # only the pre-registered plan
+vietquant card verify card-demo/card.json                          # re-hash: exit 1 if edited
+vietquant card reproduce card-demo/card.json                       # rerun and compare hashes
+vietquant recipes list                                             # 76 ready-made research questions
+```
+
+A card says what was tested, how many trials it took, and what the result does not show; it is a statistic or a simulation, never advice. See [ask](docs/ask.md), [recipes](docs/recipes.md) and [badges](docs/badges.md).
+
+### More commands
+
+Every dashboard below comes from one command on the bundled synthetic examples. Add `--card OUT` to `lab backtest`, `fund run|demo`, `video export` or `training build` to also write a Research Card:
 
 ```bash
 vietquant trapbench run                                                          # fifteen research traps, each against an independent oracle
@@ -338,6 +380,13 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 | [Live trading](docs/live.md) · [Providers](docs/providers.md) | The event runtime, risk and venues; data feeds and brokers |
 | [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Tables, file and SQL sources, quality audits; Parquet and DuckDB storage and ingestion |
 | [Features and factors](docs/features.md) · [Alpha158](docs/alpha158.md) · [Market regimes](docs/regimes.md) | Feature panels, point-in-time inputs and factor reports; Qlib's Alpha158 checked against Qlib; regime detection and validation |
+| [Research Cards](docs/research-cards.md) · [Badges](docs/badges.md) · [Ask](docs/ask.md) · [Recipes](docs/recipes.md) | The unit of output and its hashes; what the badges check; asking a question; 76 questions as data |
+| [Products](docs/products.md) · [Signal feed](docs/signal-feed.md) · [Registry](docs/registry.md) · [News and events](docs/news-events.md) | Thread, article, video brief, paper config and pitch from a card; a hash-chained track record; sealed cards and a static site; a point-in-time news store and event studies |
+| [Data catalog](docs/data-catalog.md) · [Data packs](docs/data-packs.md) | Sources with their licences; content-hashed datasets with a licence per file |
+| [Playbooks](docs/playbooks/newsletter.md) | [Newsletter](docs/playbooks/newsletter.md), [video channel](docs/playbooks/video-channel.md), [simulated fund](docs/playbooks/simulated-fund.md) and [research service](docs/playbooks/research-service.md), with Vietnam compliance notes |
+| [Course](docs/learn.md) · [Evalbench](docs/evalbench.md) · [Agent skills](docs/agent-skills.md) | A Vietnamese and English course; a benchmark for AI assistants; skills for coding assistants |
+| [Publishing](docs/publishing.md) · [Marketplace](docs/marketplace.md) · [Fine-tuning](docs/finetune.md) | Hugging Face publishing; a signed plugin index; an optional MLX LoRA fine-tune |
+| [Vietnamese and English app](docs/app-vietnamese.md) | The local app in two languages |
 | [Studio](docs/studio.md) | Publishable, verifiable Vietnamese market reports: X threads, articles and charts in Vietnamese and English, with number and compliance checks |
 | [LLM training data](docs/training-data.md) | Exercise bank, grader and reward functions, preference pairs, tool-use conversations, pre-training corpus and recipes |
 | [Video material](docs/video.md) · [Video design](docs/video-design.md) | Briefs, analysis, storyboards, narration, captions, frames, animation components and the design contract |
@@ -352,7 +401,7 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 
 ## Project status
 
-VietQuant is pre-1.0; the current release is `0.2.0` ([release notes](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.2.0)). The public API is the set of names in `vietquant.__all__`; it may still change between minor versions, and every change is recorded in the [changelog](CHANGELOG.md).
+VietQuant is pre-1.0; the current release is `0.3.0` ([release notes](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.0)). The public API is the set of names in `vietquant.__all__`; it may still change between minor versions, and every change is recorded in the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > Results from backtests, simulators and paper trading are not evidence of tradable performance, and nothing here is investment advice. Broker adapters (SSI, DNSE, Alpaca, OANDA, Binance testnet) follow the providers' documentation but **have not been exercised against real accounts**; public crypto feeds and yfinance were checked live, as recorded in `vietquant providers`. Orders reach a real broker only in `live` mode with both `--live` and an acknowledgement in the config. Read the [methodology](docs/methodology.md) and [live trading](docs/live.md) limits before relying on any of it.

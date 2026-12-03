@@ -6,7 +6,7 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 
 ## Agents
 
-- [MCP server for AI agents](https://0xharryriddle.github.io/VietQuant/mcp/): tools, resources (`vietquant://...`), prompts, PNG charts, the MCP Apps dashboard, Streamable HTTP, and client configs for Claude Code, Claude Desktop, Codex, Cursor and VS Code
+- [MCP server for AI agents](https://0xharryriddle.github.io/VietQuant/mcp/): 41 tools including the `ask` toolset (`ask_plan`, `ask_run`, `recipes_list`, `recipe_run`, `card_verify`), resources (`vietquant://...`), prompts, PNG charts, the MCP Apps dashboard, Streamable HTTP, and client configs for Claude Code, Claude Desktop, Codex, Cursor and VS Code
 - [Tutorial 28: AI agents, data and charts](https://0xharryriddle.github.io/VietQuant/tutorials/28-ai-agents-data-and-charts/): a scripted MCP session with outputs
 - [Studies and the lockbox](https://0xharryriddle.github.io/VietQuant/studies/): why every trial is counted and how the deflated Sharpe and PBO judge a search
 - [CLI](https://0xharryriddle.github.io/VietQuant/cli/): `vietquant chart` (PNG/SVG from CSV, macro series, runs, JSON) and `vietquant tool` (`chart_render`, `lab_backtest`)
@@ -29,6 +29,33 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [Optimal market making and execution](https://0xharryriddle.github.io/VietQuant/market-making-and-execution/): GLFT, micro-price, queues, Almgren–Chriss, Obizhaeva–Wang, Cartea–Jaimungal
 - [Statistical arbitrage, dependence and tail risk](https://0xharryriddle.github.io/VietQuant/statistical-arbitrage/): cointegration, Kalman, OU bands, copulas, EVT, signatures
 - [Numerical core](https://0xharryriddle.github.io/VietQuant/numerics/)
+
+## Research Cards and asking
+
+- [Research Cards](https://0xharryriddle.github.io/VietQuant/research-cards/): the unit of output: claim, verdict, pre-registered rejection rule, evidence, limits, cost and two hashes; `vietquant card show|verify|render|reproduce`
+- [Ask a question](https://0xharryriddle.github.io/VietQuant/ask/): `vietquant ask`, `quickstart` and `research-auto`: a Vietnamese or English question becomes a plan, runs on seeded synthetic data or your CSV, and writes a card; no network or key
+- [Recipes](https://0xharryriddle.github.io/VietQuant/recipes/): `vietquant recipes list|show|run`: 76 research questions as data, each producing a sealed card
+- [Badges](https://0xharryriddle.github.io/VietQuant/badges/): the `verified`, `reproduced` and `lockbox` rules, generated from code
+- [Products from a card](https://0xharryriddle.github.io/VietQuant/products/): thread, article, video brief, paper-trading config and pitch from one card
+- [Signal feed](https://0xharryriddle.github.io/VietQuant/signal-feed/): pre-registered exposures in a hash-chained log, SSH signatures and a track record card
+- [Research registry](https://0xharryriddle.github.io/VietQuant/registry/): a git-hostable directory of sealed cards, recorded reproductions and a static site
+- [News and events](https://0xharryriddle.github.io/VietQuant/news-events/): a point-in-time news store, event studies that write a card, and a video brief
+- [Data catalog](https://0xharryriddle.github.io/VietQuant/data-catalog/): every data source with its licence, redistribution terms and point-in-time dating
+- [Data packs](https://0xharryriddle.github.io/VietQuant/data-packs/): content-hashed dataset descriptions with a licence per file
+- [Playbooks: newsletter](https://0xharryriddle.github.io/VietQuant/playbooks/newsletter/): a weekly research newsletter built on cards
+- [Playbooks: video channel](https://0xharryriddle.github.io/VietQuant/playbooks/video-channel/): a finance explainer channel from card to bundle
+- [Playbooks: simulated fund](https://0xharryriddle.github.io/VietQuant/playbooks/simulated-fund/): a simulated fund and its pitch, with the Vietnam compliance boundary
+- [Playbooks: research service](https://0xharryriddle.github.io/VietQuant/playbooks/research-service/): a paid backtest and research service that returns cards
+
+## Learn, benchmark and extend
+
+- [Course](https://0xharryriddle.github.io/VietQuant/learn/): `vietquant learn`: ten lessons in Vietnamese and English with seeded, graded exercises
+- [Evalbench](https://0xharryriddle.github.io/VietQuant/evalbench/): `vietquant evalbench`: a benchmark of computed answers on quant methods, traps and Vietnamese rules
+- [Agent skills](https://0xharryriddle.github.io/VietQuant/agent-skills/): `vietquant agent skills|show|install|mcp-config` for Claude Code, Codex and Cursor
+- [Plugin marketplace](https://0xharryriddle.github.io/VietQuant/marketplace/): a JSON index of plugins with hash and SSH-signature checks; no sandbox
+- [Publishing](https://0xharryriddle.github.io/VietQuant/publishing/): `vietquant publish` to the Hugging Face Hub, a dry run by default
+- [Fine-tuning](https://0xharryriddle.github.io/VietQuant/finetune/): an optional MLX LoRA fine-tune on the exercise bank, in a separate environment
+- [Vietnamese and English app](https://0xharryriddle.github.io/VietQuant/app-vietnamese/): the local app in two languages, with an Ask page
 
 ## Hedge fund simulation
 

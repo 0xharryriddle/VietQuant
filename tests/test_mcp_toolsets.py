@@ -76,7 +76,7 @@ def test_hidden_tool_is_unknown_over_protocol(tmp_path: Path) -> None:
 
 def test_parse_unknown_lists_valid_names() -> None:
     with pytest.raises(
-        Exception, match="valid toolsets: core, research, data, macro, charts, fund, video"
+        Exception, match="valid toolsets: core, research, data, macro, charts, fund, video, ask"
     ):
         parse_toolsets("core,bogus")
     assert parse_toolsets("core, macro") == ["core", "macro"]

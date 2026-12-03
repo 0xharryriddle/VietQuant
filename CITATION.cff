@@ -7,8 +7,8 @@ authors:
     given-names: Thai Cong
     alias: Harry Riddle
     email: ntconguit@gmail.com
-version: 0.2.0
-date-released: 2026-11-27
+version: 0.3.0
+date-released: 2026-12-03
 license: Apache-2.0
 repository-code: "https://github.com/0xharryriddle/VietQuant"
 url: "https://github.com/0xharryriddle/VietQuant"

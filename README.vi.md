@@ -64,6 +64,12 @@ Kết quả không phụ thuộc vào một seed may mắn: `vietquant trapbench
 | **Quỹ phòng hộ** | Một quỹ đa chiến lược mô phỏng ([tổng quan](docs/hedge-fund.md)): điều khoản nhà đầu tư với equalisation, high-water mark, hurdle, gate và side pocket cùng [kế toán](docs/fund-accounting.md) quỹ phía sau; [nền tảng](docs/fund-platform.md) pod với bậc thang drawdown và phân bổ vốn; [chiến lược hệ thống](docs/systematic-strategies.md) (time-series momentum, theo xu hướng, long/short cắt ngang, carry, risk-parity có mục tiêu biến động); thư viện factor và công cụ relative-value; [rủi ro và phân bổ hiệu suất](docs/fund-risk.md); và báo cáo nhà đầu tư dạng Markdown, HTML hoặc JSON. Chạy bằng `vietquant fund run` hoặc công cụ MCP `fund_run`. |
 | **Dữ liệu huấn luyện LLM** | `vietquant training` tạo bộ dữ liệu để huấn luyện mô hình về tài chính định lượng và thị trường Việt Nam ([hướng dẫn](docs/training-data.md)): 49 bộ sinh bài tập có đáp án do các hàm của VietQuant tính, kèm lời giải từng bước bằng tiếng Việt và tiếng Anh (SFT); đề có bộ chấm và hàm thưởng tương thích TRL (RLVR); cặp ưu tiên với tám lỗi được đặt tên như nhìn trước, khuyến nghị đầu tư và sai đơn vị (DPO/KTO); hội thoại dùng công cụ MCP thật; và quy trình dữ liệu tiền huấn luyện với bảng thuật ngữ song ngữ, luật sàn, lọc thông tin cá nhân, lọc chất lượng và loại bản gần trùng. Công thức (recipe) cho bộ dữ liệu giống hệt từng byte, kèm dataset card và manifest. |
 | **Tư liệu video cho agent** | `vietquant video` biến dữ liệu và tin tức mà agent thu thập thành những gì công cụ dựng video của agent cần ([hướng dẫn](docs/video.md), [quy chuẩn thiết kế](docs/video-design.md)): phân tích thành dữ kiện và nhận định xếp hạng, coi biến động quanh tin tức là trùng thời điểm chứ không phải nguyên nhân; storyboard theo mẫu cho bản tin thị trường, tin nhanh và video giải thích; lời dẫn sẵn cho TTS, phụ đề SRT và WebVTT, căn lại thời lượng theo giọng đọc thật; khung hình SVG theo từng bước hiện, thành phần SVG và HTML có chuyển động cùng đặc tả chuyển động; và bước kiểm tra câu chữ, nguồn gốc con số, nhịp đọc, độ vừa khung, độ tương phản và vùng an toàn. Có cả bộ công cụ MCP `video`. VietQuant không tự xuất file video. |
+| **Research Card và Ask** | Đơn vị đầu ra là một [Research Card](docs/research-cards.md): một kết luận chỉ gồm các con số đã tính, một phán quyết, quy tắc bác bỏ được nêu trước khi chạy, bằng chứng, giới hạn, chi phí và hai mã băm mà `vietquant card verify` kiểm lại. `vietquant ask` biến một câu hỏi tiếng Việt hoặc tiếng Anh thành kế hoạch đăng ký trước rồi chạy, không cần mạng, mô hình hay khóa API ([hướng dẫn](docs/ask.md)); `research-auto` đếm mọi giả thuyết trong một study. 76 [recipe](docs/recipes.md) là các câu hỏi kinh điển dưới dạng dữ liệu. [Badge](docs/badges.md) ghi lại những gì đã được kiểm tra bằng máy. |
+| **Danh mục dữ liệu và data pack** | `vietquant data catalog` liệt kê mọi nguồn dữ liệu cùng cách xác thực, giấy phép, điều khoản phân phối lại và cách gắn ngày point-in-time ([danh mục](docs/data-catalog.md)); một [data pack](docs/data-packs.md) mô tả bộ dữ liệu bằng mã băm nội dung, kèm giấy phép cho từng file, và thẻ trích dẫn nó mà không phân phối lại dữ liệu có bản quyền. |
+| **Tin tức và sự kiện** | Kho tin tức point-in-time (`published_at` so với `captured_at`), nạp từ JSONL, CSV và RSS/Atom, event study ghi ra một thẻ, và brief video ([hướng dẫn](docs/news-events.md)). |
+| **Track record, registry và sản phẩm** | [Signal feed](docs/signal-feed.md) nối chuỗi mã băm gồm các mức phơi nhiễm đăng ký trước, có chữ ký SSH tùy chọn và track record thực tế; [registry](docs/registry.md) lưu thẻ đã niêm phong, đặt được trên git, kèm website tĩnh; [sản phẩm](docs/products.md) (thread, bài viết, brief video, config paper trading, pitch) làm từ một thẻ. Bốn [playbook](docs/playbooks/newsletter.md) minh họa các mô hình kinh doanh một người dựa trên thẻ. |
+| **Agent, benchmark và khóa học** | [Agent skill](docs/agent-skills.md) cho Claude Code, Codex và Cursor cùng cấu hình MCP; [Evalbench](docs/evalbench.md), 316 câu hỏi có đáp án được tính sẵn để chấm một trợ lý AI về phương pháp định lượng, các cái bẫy và luật thị trường Việt Nam; [khóa học](docs/learn.md) mười bài song ngữ Việt–Anh có bài tập được chấm tự động. |
+| **Xuất bản và plugin** | [Xuất bản lên Hugging Face](docs/publishing.md), chỉ chạy thử trừ khi có `--yes`; chỉ mục [marketplace plugin](docs/marketplace.md) có kiểm tra mã băm và chữ ký SSH cùng lệnh cài ghim mã băm. Plugin không chạy trong sandbox. Một bản [fine-tune LoRA](docs/finetune.md) tùy chọn trên ngân hàng bài tập chạy bằng MLX trong môi trường riêng. |
 | **Backtest** | Engine event-driven trên bar cho nhiều tài sản, kế toán `Decimal` chính xác, luật sàn theo ngày hiệu lực, universe point-in-time, sự kiện doanh nghiệp có ngày niêm yết bổ sung và mô phỏng phát hành quyền mua, phí và thuế, mô hình slippage và market impact, giới hạn tỷ lệ tham gia khối lượng, đòn bẩy và bán khống. Tùy chọn mô phỏng tài khoản sát thực tế: lãi vay ký quỹ và gọi ký quỹ kèm bán giải chấp, phí vay chứng khoán, funding, thanh toán tiền T+n kèm ứng trước tiền bán, nạp và rút tiền, ký quỹ biến động VN30F, đáo hạn và chuyển hợp đồng, và room ngoại ([financing](docs/financing.md)). Engine vector hóa bằng NumPy cùng quy ước thời điểm khớp cho các lần quét lớn, và một engine tùy chọn biên dịch bằng Numba. |
 | **Lệnh và khớp lệnh** | Lệnh thị trường, giới hạn, stop, stop-limit, MIT, LIT, trailing, MTL/MOK/MAK, GTD, post-only và reduce-only; bracket, nhóm OCO/OUO/OTO và lệnh rổ khớp tất cả hoặc không; lệnh PLO của HNX, giao dịch thỏa thuận và sàn lô lẻ; chế độ vị thế ròng hoặc hedging; giả lập lệnh stop trên sàn không hỗ trợ, chờ đến khi cổ phiếu T+2 về tài khoản; chính sách xử lý khi stop và chốt lời cùng chạm trong một nến; khớp lệnh giới hạn theo chạm giá, xuyên giá, xác suất hoặc vị trí hàng đợi; sàn từ chối lệnh ngẫu nhiên có seed; tác động giá căn bậc hai, Almgren–Chriss và tác động tạm thời, hiệu chỉnh từ chính lệnh khớp của bạn; thuật toán TWAP, VWAP, POV và iceberg; executor kiểu Hummingbot cho vị thế, DCA, lưới, chênh lệch giá và tạo lập thị trường. |
 | **Tìm tham số** | Bộ lấy mẫu lưới, ngẫu nhiên, Latin hypercube, successive halving, Hyperband, TPE, Gaussian process, di truyền và CMA-ES có ràng buộc, bộ nhớ đệm và chạy song song; tối ưu walk-forward có purge và embargo; mọi lần thử được đếm cho deflated Sharpe ratio; lưới stop trên engine vector hóa. |
@@ -81,24 +87,24 @@ Kết quả không phụ thuộc vào một seed may mắn: `vietquant trapbench
 | **Toán định lượng** | Thuần Python, đối chiếu với QuantLib, statsmodels, `highfrequency` của R, hawkeslib, pyvinecopulib và iisignature: Heston, Bates, Kou, variance gamma, NIG và CGMY định giá bằng COS, FFT Carr–Madan và Lewis; hiệu chỉnh Heston và đường đi QE; SVI/SSVI kèm kiểm tra arbitrage, SABR, biến động cục bộ Dupire và PDE Crank–Nicolson; QMC Sobol, giảm phương sai, Greeks bằng AAD và Monte Carlo đa mức; rough Heston và chuyển động Brown phân thứ chính xác; realized kernel, TSRV, pre-averaging, Hayashi–Yoshida và kiểm định bước nhảy; Hawkes ước lượng MLE, EM và kiểm định độ phù hợp; tạo lập thị trường GLFT, micro-price, mô hình hàng đợi, thực thi Obizhaeva–Wang và Cartea–Jaimungal; Johansen, Kalman EM, ngưỡng Bertram và Leung–Li, copula, EVT và path signature ([tổng quan](docs/quant-math.md)). |
 | **Data engineering** | Nguồn CSV, Parquet và DuckDB SQL, resample và gộp bar theo luồng, kiểm tra chất lượng dữ liệu dùng được làm cổng trong pipeline, hợp đồng tương lai liên tục, ngôn ngữ biểu thức tương thích Qlib cùng Alpha158 và Alpha360, khai phá factor với mọi ứng viên đều được đếm, 51 chỉ báo kiểu TA-Lib và 38 mẫu nến, và bảng kết quả dạng tidy cho pandas, polars và Arrow. |
 | **Trực quan hóa** | Dashboard HTML độc lập cho backtest, tìm tham số, factor, backtest cấp tick, nghiên cứu sự kiện, order book, tập dữ liệu, regime, thí nghiệm RL, walk-forward RL, tìm siêu tham số, RL offline và huấn luyện nhiều agent, danh mục và đường biên hiệu quả, phiên giao dịch và lịch sàn; tearsheet; biểu đồ SVG; hiển thị trong notebook. |
-| **Giao diện** | App web cục bộ, CLI `vietquant`, MCP server cho AI agent, API server REST và WebSocket có xác thực kèm các endpoint nghiên cứu, image Docker, API Python nạp lười (lazy), và package R. |
+| **Giao diện** | App web cục bộ song ngữ Việt–Anh có trang Ask ([hướng dẫn](docs/app-vietnamese.md)), CLI `vietquant`, MCP server cho AI agent (41 công cụ, gồm bộ công cụ `ask`), API server REST và WebSocket có xác thực kèm các endpoint nghiên cứu, image Docker, API Python nạp lười (lazy), và package R. |
 | **Mở rộng** | Chiến lược, nguồn dữ liệu, mô hình phí/slippage, market maker, hồ sơ sàn và nhà cung cấp dữ liệu phát hành được dưới dạng plugin thông thường; phần vận hành có cơ chế bảo vệ kiểu freqtrade và thông báo qua webhook hoặc Telegram. |
 
 ## Cài đặt
 
-VietQuant cần Python 3.11 trở lên. Bản phát hành hiện tại là [0.2.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.2.0). Gói chưa có trên PyPI; hãy cài từ GitHub:
+VietQuant cần Python 3.11 trở lên. Bản phát hành hiện tại là [0.3.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.0). Gói chưa có trên PyPI; hãy cài từ GitHub:
 
 ```bash
-pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.2.0"
+pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"
 # hoặc wheel đính kèm bản phát hành
-pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.2.0/vietquant-0.2.0-py3-none-any.whl"
+pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.0/vietquant-0.3.0-py3-none-any.whl"
 ```
 
-Bỏ `@v0.2.0` ở lệnh đầu để cài bản mới nhất trên `main`.
+Bỏ `@v0.3.0` ở lệnh đầu để cài bản mới nhất trên `main`.
 
 | Extra | Bổ sung | Lệnh cài |
 |---|---|---|
-| `data` | pandas, polars, pyarrow, duckdb (nguồn file, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.2.0"` |
+| `data` | pandas, polars, pyarrow, duckdb (nguồn file, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"` |
 | `live` | websockets, msgpack (luồng dữ liệu và broker) | `pip install "vietquant[live] @ git+…"` |
 | `providers` | ccxt, yfinance | `pip install "vietquant[providers] @ git+…"` |
 | `fast` | numpy (engine vector hóa) | `pip install "vietquant[fast] @ git+…"` |
@@ -111,11 +117,47 @@ Bỏ `@v0.2.0` ở lệnh đầu để cài bản mới nhất trên `main`.
 
 Lõi Rust tùy chọn được build bằng `maturin develop --release -m rust/vietquant-core/Cargo.toml`; image Docker chạy API server (xem [deployment](docs/deployment.md)).
 
-Với R: chạy `remotes::install_github("0xharryriddle/VietQuant@v0.2.0", subdir = "r/vietquant")`, sau đó `vietquant::vq_install()`. Xem [R](docs/r.md).
+Với R: chạy `remotes::install_github("0xharryriddle/VietQuant@v0.3.0", subdir = "r/vietquant")`, sau đó `vietquant::vq_install()`. Xem [R](docs/r.md).
 
 ## Bắt đầu nhanh
 
-Mỗi dashboard bên dưới đến từ một lệnh trên các ví dụ dữ liệu tổng hợp đi kèm:
+Đặt một câu hỏi và nhận về một [Research Card](docs/research-cards.md) tự kiểm tra được. `vietquant quickstart` chạy công thức giao cắt SMA 20/50 trên dữ liệu tổng hợp có seed, không cần mạng, khóa API hay file dữ liệu, rồi ghi `card.json`, `card.md` và `card.html`:
+
+```console
+$ vietquant quickstart --lang vi --out card-demo
+Giao cắt SMA 20/50
+==================
+
+Kết luận: Không được ủng hộ
+Câu hỏi: Chiến lược giao cắt SMA 20/50 có hiệu quả không?
+Giả thuyết: Giao cắt SMA 20/50 mang lại tỷ lệ Sharpe dương có ý nghĩa thống kê sau khi trừ phí và đếm mọi cấu hình đã thử.
+  → Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong 3 cấu hình đã thử dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu.
+
+Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,72 và sụt giảm tối đa −15,0%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 86%, nên giả thuyết không được ủng hộ.
+…
+Số lần thử được đếm: 3 · Xác suất Sharpe giảm phát: 0.86 · Xác suất backtest quá khớp: 0.88 · Kiểm tra nhìn trước: pass
+…
+result_sha256 e436aa9b300fa54b  card_sha256 06f6a6a24d5de27a
+hashes OK
+Tái lập: vietquant recipes run sma-20-50 --lang vi --seed 7
+Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư.
+```
+
+Sau đó hãy tự hỏi bằng tiếng Việt hoặc tiếng Anh, kiểm tra thẻ và chạy lại:
+
+```bash
+vietquant ask "Hiệu ứng tháng 1 có tồn tại không?" --card january.html   # kế hoạch, chạy, thẻ
+vietquant ask "Is there a January effect?" --lang en --plan               # chỉ in kế hoạch đã đăng ký trước
+vietquant card verify card-demo/card.json                                 # băm lại: thoát với mã 1 nếu bị sửa
+vietquant card reproduce card-demo/card.json                              # chạy lại và so mã băm
+vietquant recipes list                                                    # 76 câu hỏi nghiên cứu có sẵn
+```
+
+Một thẻ cho biết đã kiểm định điều gì, mất bao nhiêu lần thử và kết quả không chứng minh điều gì; đó là thống kê hoặc mô phỏng, không bao giờ là lời khuyên. Xem [ask](docs/ask.md), [recipes](docs/recipes.md) và [badges](docs/badges.md).
+
+### Thêm lệnh
+
+Mỗi dashboard bên dưới đến từ một lệnh trên các ví dụ dữ liệu tổng hợp đi kèm. Thêm `--card OUT` vào `lab backtest`, `fund run|demo`, `video export` hoặc `training build` để ghi thêm một Research Card:
 
 ```bash
 vietquant trapbench run                                                          # mười lăm cái bẫy nghiên cứu, mỗi bẫy đối chiếu với một oracle độc lập
@@ -340,6 +382,13 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 | [Live trading](docs/live.md) · [Providers](docs/providers.md) | Runtime sự kiện, rủi ro và sàn; nguồn dữ liệu và broker |
 | [Data engineering](docs/data.md) · [Data lake](docs/lake.md) | Bảng, nguồn file và SQL, kiểm tra chất lượng; lưu trữ Parquet/DuckDB và nạp dữ liệu |
 | [Features and factors](docs/features.md) · [Alpha158](docs/alpha158.md) · [Market regimes](docs/regimes.md) | Feature panel, đầu vào point-in-time và báo cáo factor; Alpha158 của Qlib đối chiếu với chính Qlib; nhận diện và kiểm định regime |
+| [Research Card](docs/research-cards.md) · [Badges](docs/badges.md) · [Ask](docs/ask.md) · [Recipes](docs/recipes.md) | Đơn vị đầu ra và mã băm của nó; badge kiểm tra điều gì; đặt câu hỏi; 76 câu hỏi dưới dạng dữ liệu |
+| [Products](docs/products.md) · [Signal feed](docs/signal-feed.md) · [Registry](docs/registry.md) · [News and events](docs/news-events.md) | Thread, bài viết, brief video, config paper và pitch từ một thẻ; track record nối chuỗi mã băm; thẻ đã niêm phong và website tĩnh; kho tin tức point-in-time và event study |
+| [Data catalog](docs/data-catalog.md) · [Data packs](docs/data-packs.md) | Các nguồn kèm giấy phép; bộ dữ liệu băm nội dung với giấy phép cho từng file |
+| [Playbooks](docs/playbooks/newsletter.md) | [Bản tin](docs/playbooks/newsletter.md), [kênh video](docs/playbooks/video-channel.md), [quỹ mô phỏng](docs/playbooks/simulated-fund.md) và [dịch vụ nghiên cứu](docs/playbooks/research-service.md), kèm ghi chú tuân thủ tại Việt Nam |
+| [Course](docs/learn.md) · [Evalbench](docs/evalbench.md) · [Agent skills](docs/agent-skills.md) | Khóa học song ngữ; benchmark cho trợ lý AI; skill cho trợ lý lập trình |
+| [Publishing](docs/publishing.md) · [Marketplace](docs/marketplace.md) · [Fine-tuning](docs/finetune.md) | Xuất bản lên Hugging Face; chỉ mục plugin có chữ ký; fine-tune LoRA bằng MLX tùy chọn |
+| [App song ngữ](docs/app-vietnamese.md) | App cục bộ bằng tiếng Việt và tiếng Anh |
 | [Studio](docs/studio.md) | Báo cáo thị trường Việt Nam có thể xuất bản và kiểm chứng: thread X, bài viết và biểu đồ tiếng Việt và tiếng Anh, có kiểm tra số liệu và ngôn từ |
 | [Dữ liệu huấn luyện LLM](docs/training-data.md) | Ngân hàng bài tập, bộ chấm và hàm thưởng, cặp ưu tiên, hội thoại dùng công cụ, kho văn bản tiền huấn luyện và recipe |
 | [Tư liệu video](docs/video.md) · [Thiết kế video](docs/video-design.md) | Brief, phân tích, storyboard, lời dẫn, phụ đề, khung hình, thành phần chuyển động và quy chuẩn thiết kế |
@@ -354,7 +403,7 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 
 ## Trạng thái dự án
 
-VietQuant đang ở giai đoạn trước 1.0; bản phát hành hiện tại là `0.2.0` ([ghi chú phát hành](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.2.0)). API công khai là tập tên trong `vietquant.__all__`; API vẫn có thể thay đổi giữa các phiên bản minor, và mọi thay đổi đều được ghi trong [changelog](CHANGELOG.md).
+VietQuant đang ở giai đoạn trước 1.0; bản phát hành hiện tại là `0.3.0` ([ghi chú phát hành](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.0)). API công khai là tập tên trong `vietquant.__all__`; API vẫn có thể thay đổi giữa các phiên bản minor, và mọi thay đổi đều được ghi trong [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > Kết quả từ backtest, bộ mô phỏng và paper trading không phải bằng chứng về hiệu quả giao dịch thực tế, và không có nội dung nào là khuyến nghị đầu tư. Các adapter broker (SSI, DNSE, Alpaca, OANDA, Binance testnet) được viết theo tài liệu của nhà cung cấp nhưng **chưa được chạy thử với tài khoản thật**; các luồng crypto công khai và yfinance đã được kiểm tra trực tiếp, như ghi trong `vietquant providers`. Lệnh chỉ tới broker thật ở chế độ `live` khi có cả cờ `--live` và xác nhận trong config. Hãy đọc giới hạn trong [methodology](docs/methodology.md) và [live trading](docs/live.md) trước khi dựa vào bất kỳ kết quả nào.

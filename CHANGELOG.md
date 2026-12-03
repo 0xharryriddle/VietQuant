@@ -4,8 +4,29 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 ### Added
 
+- **Research Cards**, the unit of output ([guide](docs/research-cards.md), [badges](docs/badges.md)): `vietquant.card`, a self-checking record with a one-sentence claim built from computed numbers, a verdict (`supported`, `not_supported`, `inconclusive`, `descriptive`, `refused`), the rejection rule stated before the run, evidence, limits, provenance, cost metering (`Meter`: wall and CPU time, trials, model tokens) and two hashes.
+  - `vietquant card show|verify|render|reproduce`; cards render as terminal text, Markdown, HTML and JSON.
+  - Mechanical badges `verified`, `reproduced` and `lockbox` from a rule table in code, which the badges page embeds.
+  - `--card OUT` on `lab backtest`, `fund run|demo`, `video export` and `training build`.
+- **Ask and recipes** ([ask](docs/ask.md), [recipes](docs/recipes.md)): `vietquant ask "question"` plans a falsifiable hypothesis from a Vietnamese or English question, runs it on seeded synthetic data, a CSV or a data pack, and writes a card; no network, model or key is needed. `vietquant quickstart` writes a first card, `vietquant research-auto` varies a question's family and counts every trial in one study, and `vietquant recipes list|show|run` offers 76 classic research questions as data.
+- **Data catalog and data packs** ([catalog](docs/data-catalog.md), [packs](docs/data-packs.md)): `vietquant data catalog` lists every data source with its authentication, licence, redistribution terms, point-in-time dating and what was verified. `vietquant data pack build|verify|show|export` describes a dataset by content hash with a licence per file, cards record the pack hash, and only files whose licence allows it are exported.
+- **News and events** ([guide](docs/news-events.md)): `vietquant.news`, a point-in-time news store, ingest from JSONL, CSV and RSS/Atom, `news query|stats` as of a time, `news event-study` (abnormal returns, CAR, t-test and sign test) that writes a card, `news brief` for a video brief, and `news fetch` as the only command that uses the network.
+- **Signal feed with a track record** ([guide](docs/signal-feed.md)): `vietquant feed init|publish|close|sign|verify|track|show` keeps a hash-chained log of pre-registered exposures with optional `ssh-keygen` signatures and turns it with a price file into a `feed` card. Advisory wording in a rationale is refused. `feed record|tail` are unchanged.
+- **Products from a card** ([guide](docs/products.md)): `vietquant product make CARD --as thread|article|video-brief|paper|pitch`, each deterministic, built from the card's numbers and checked for advisory wording.
+- **Research registry** ([guide](docs/registry.md)): `vietquant registry add|verify|list|site|reproduce`, a git-hostable directory of sealed cards with an index, an append-only record of reproductions and a static website.
+- **Evalbench** ([guide](docs/evalbench.md)): `vietquant evalbench info|export|run|score|leaderboard`, a versioned set of 316 items (quant exercises, research-method questions, trap diagnoses, Vietnamese market rules computed from `vietquant.markets`) with a grader, bootstrap intervals, a leaderboard and a card per run.
+- **Agent skills** ([guide](docs/agent-skills.md)): playbooks in the open Agent Skills format for research, data, video, training data, cards and Vietnamese market rules; `vietquant agent skills|show|install|mcp-config` writes them for Claude Code, Codex, Cursor or `AGENTS.md` and refuses to overwrite files you edited.
+- **MCP `ask` toolset** ([guide](docs/mcp.md)): `ask_plan`, `ask_run`, `recipes_list`, `recipe_run` and `card_verify`, bringing the server to 41 tools.
+- **Hugging Face publishing** ([guide](docs/publishing.md)): `vietquant publish hf-dataset|hf-model` with the standard library only; it prints the plan unless `--yes` is given and reads the token from an environment variable.
+- **Plugin marketplace** ([guide](docs/marketplace.md)): `vietquant marketplace index|verify|list|show|install-plan`, a JSON index of plugin packages with hash and SSH-signature checks and hash-pinned install commands. It downloads and installs nothing, and plugins are not sandboxed.
+- **Course** ([guide](docs/learn.md)): `vietquant learn list|lesson|exercise|submit|progress`, ten lessons in Vietnamese and English with exercises seeded from a student id and graded by VietQuant.
+- **One-person business playbooks**: a [weekly newsletter](docs/playbooks/newsletter.md), a [video channel](docs/playbooks/video-channel.md), a [simulated fund](docs/playbooks/simulated-fund.md) and a [research service](docs/playbooks/research-service.md), each with Vietnam compliance notes.
+- **Web app in Vietnamese and English** with an Ask page ([guide](docs/app-vietnamese.md)).
+- **Optional fine-tune example**: `examples/training/finetune_mlx.py`, a LoRA fine-tune of Qwen2.5-0.5B-Instruct on the training exercise bank with MLX on Apple silicon, in a separate environment, that grades the base and tuned model on held-out exercises. One measured run: every tuned answer follows the required format, and held-out accuracy rose from 0% to 5.9% (95% interval 2.4% to 9.4%); the guide explains why a 0.5B model stays weak at arithmetic ([guide](docs/finetune.md)).
 - **`vietquant.training`**, LLM training data for quantitative finance and the Vietnamese market ([guide](docs/training-data.md)); inputs are seeded simulations and every answer is computed by VietQuant code:
   - An exercise bank of 49 generators across 12 domains (returns, risk, portfolio, sizing, VN market rules, VN30 futures, derivatives, research methods, fund fees, microstructure, execution, statistics) with worked steps in Vietnamese and English.
   - A grader for final answers in either language's number format, and `trl_reward`/`format_reward` with TRL's reward-function signature.
@@ -320,6 +341,7 @@ First public release, published on [GitHub](https://github.com/0xharryriddle/Vie
 - `cscv` and `CSCVResult` moved from `vietquant.rl.validation` to `vietquant.stats.overfitting`; `vietquant.rl.validation` imports them from there.
 - Lab configs and the runtime resolve venue rules from dated rulebooks. A backtest dated before a rulebook's first sourced version (for example `vn.hose` before 2016-09-12) is now an error instead of silently using today's rules.
 
-[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/0xharryriddle/VietQuant/releases/tag/v0.1.0

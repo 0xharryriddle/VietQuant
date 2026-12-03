@@ -80,6 +80,7 @@ def test_restrict_keeps_only_windows_inside_the_allowed_rows_of_a_purged_split()
 
 
 def test_flat_panel_reshapes_to_windows_and_feeds_the_walk_forward() -> None:
+    pytest.importorskip("sklearn")  # the ridge model below
     panel = make_panel(n=90, symbols=2)
     ds = TSDataset(panel, ["x1", "x2"], LABEL, step_len=3)
     flat = ds.to_flat_panel()

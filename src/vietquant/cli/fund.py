@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,12 @@ def _outputs(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--markdown", type=Path, metavar="OUT", help="write the letter and risk report as Markdown"
+    )
+    parser.add_argument(
+        "--card", type=Path, metavar="OUT", help="write a Research Card (.json, .md or .html)"
+    )
+    parser.add_argument(
+        "--lang", choices=("vi", "en"), default="en", help="language of the card (default en)"
     )
 
 
@@ -62,7 +69,27 @@ def run_fund_command(args: argparse.Namespace) -> int:
         return _fail(str(exc) or "invalid fund input")
 
 
-def _execute(args: argparse.Namespace) -> int:
+def _command(args: argparse.Namespace) -> str:
+    parts = ["vietquant", "fund", args.fund_command]
+    if args.fund_command == "run":
+        parts.append(str(args.spec))
+    if args.seed is not None:
+        parts += ["--seed", str(args.seed)]
+    if getattr(args, "lang", "en") != "en":
+        parts += ["--lang", args.lang]
+    return " ".join(shlex.quote(p) for p in parts)
+
+
+def fund_card(spec_path: Path | None, *, seed: int | None = None, lang: str = "en") -> Any:
+    """Run ``fund run SPEC`` (or the demo when ``spec_path`` is None) and return its card."""
+    args = argparse.Namespace(fund_command="demo" if spec_path is None else "run",
+                              spec=spec_path, seed=seed, lang=lang)  # fmt: skip
+    return _run(args)[1]
+
+
+def _run(args: argparse.Namespace) -> tuple[Any, Any]:
+    from vietquant.card import Meter
+    from vietquant.card.adapters import card_from_fund_report
     from vietquant.cli.lab import _read_config
     from vietquant.fund.runner import demo_spec, run_fund
 
@@ -71,18 +98,33 @@ def _execute(args: argparse.Namespace) -> int:
         base_dir: Path | None = args.spec.parent
     else:
         spec, base_dir = demo_spec(), None
-    run = run_fund(spec, base_dir=base_dir, seed=args.seed)
-    report = run.report()
+    with Meter() as meter:
+        run = run_fund(spec, base_dir=base_dir, seed=args.seed)
+        report = run.report()
+    card = card_from_fund_report(
+        report.to_dict(), command=_command(args), spec=spec if isinstance(spec, dict) else None,
+        lang=getattr(args, "lang", "en"), meter=meter,
+    )  # fmt: skip
+    return report, card
+
+
+def _execute(args: argparse.Namespace) -> int:
+    report, card = _run(args)
     written: list[Path] = []
     for target, render in (
         (args.json, lambda: json.dumps(report.to_dict(), indent=2, allow_nan=False) + "\n"),
         (args.html, report.to_html),
         (args.markdown, report.to_markdown),
+        (args.card, lambda: None),
     ):
-        if target is not None:
+        if target is None:
+            continue
+        if target is args.card:
+            card.write(target)
+        else:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(render(), encoding="utf-8")
-            written.append(target)
+        written.append(target)
     if written:
         for target in written:
             print(f"wrote {target}")

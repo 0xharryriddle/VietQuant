@@ -6,26 +6,37 @@ import argparse
 from importlib.metadata import version
 from pathlib import Path
 
+from vietquant.cli.agent import add_agent_parser
+from vietquant.cli.ask import add_ask_parsers
 from vietquant.cli.audit import add_audit_parser
 from vietquant.cli.bench import add_bench_parser
 from vietquant.cli.calibrate import add_calibrate_parser
+from vietquant.cli.card import add_card_parser
 from vietquant.cli.catalog import add_catalog_parsers
 from vietquant.cli.chart import add_chart_parser
 from vietquant.cli.data import add_data_parser
+from vietquant.cli.evalbench import add_evalbench_parser
 from vietquant.cli.exp import add_exp_parser
 from vietquant.cli.factor import add_factor_parser
+from vietquant.cli.feed import add_feed_parser as add_signal_feed_parser
 from vietquant.cli.filings import add_filings_parser
 from vietquant.cli.fund import add_fund_parser
 from vietquant.cli.hft import add_hft_parser
 from vietquant.cli.kit import add_kit_parsers
 from vietquant.cli.lab import add_lab_parser
 from vietquant.cli.lake import add_lake_parser
+from vietquant.cli.learn import add_learn_parser
 from vietquant.cli.live import add_feed_parser, add_live_parser
 from vietquant.cli.macro import add_macro_parser
+from vietquant.cli.marketplace import add_marketplace_parser
 from vietquant.cli.mcp import add_mcp_parser
 from vietquant.cli.methods import add_methods_parser
+from vietquant.cli.news import add_news_parser
 from vietquant.cli.optimize import add_optimize_parser
+from vietquant.cli.product import add_product_parser
+from vietquant.cli.publish import add_publish_parser
 from vietquant.cli.regime import add_regime_parser
+from vietquant.cli.registry import add_registry_parser
 from vietquant.cli.rl import add_rl_parser
 from vietquant.cli.serve import add_serve_parser
 from vietquant.cli.studio import add_studio_parser
@@ -353,6 +364,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_serve_parser(commands)
     add_live_parser(commands)
     add_feed_parser(commands)
+    add_signal_feed_parser(commands)
     add_catalog_parsers(commands)
     add_optimize_parser(commands)
     add_factor_parser(commands)
@@ -363,4 +375,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_macro_parser(commands)
     add_chart_parser(commands)
     add_filings_parser(commands)
+    add_ask_parsers(commands)
+    add_card_parser(commands)
+    add_news_parser(commands)
+    add_agent_parser(commands)
+    add_evalbench_parser(commands)
+    add_product_parser(commands)
+    add_publish_parser(commands)
+    add_registry_parser(commands)
+    add_marketplace_parser(commands)
+    add_learn_parser(commands)
     return parser

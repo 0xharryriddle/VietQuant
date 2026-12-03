@@ -73,6 +73,39 @@ flowchart LR
   markets --> training
   analytics --> training
   training --> cli
+  lab --> card[card<br/>Research Card · hashes · badges · meter]
+  studio --> card
+  experiments --> card
+  card --> ask[ask<br/>planner · engine · research-auto]
+  ask <--> recipes[recipes<br/>76 questions as data]
+  ask --> mcp
+  ask --> cli
+  recipes --> cli
+  card --> cli
+  card --> products[products<br/>thread · article · video brief · paper · pitch]
+  video --> products
+  products --> cli
+  card --> feed[feed<br/>hash-chained signal log · track record]
+  feed --> cli
+  card --> registry[registry<br/>sealed cards · reproductions · static site]
+  registry --> cli
+  card --> news[news<br/>PIT store · event study · brief]
+  video --> news
+  data --> news
+  news --> cli
+  card --> bench[bench<br/>evalbench items · grader · leaderboard]
+  training --> bench
+  trapbench --> bench
+  bench --> cli
+  card --> learn[learn<br/>lessons · seeded exercises · progress]
+  analytics --> learn
+  training --> learn
+  learn --> cli
+  markets --> agents[agents<br/>skills · MCP config]
+  agents --> cli
+  training --> publish[publish<br/>Hugging Face Hub, dry run]
+  publish --> cli
+  marketplace[marketplace<br/>plugin index · hash and ssh checks] --> cli
 ```
 
 ## Packages
@@ -107,6 +140,19 @@ flowchart LR
 | `research` / `sim` | Point-in-time decision research, purged walk-forward folds, trade-level analysis (`trades`), regime-filter validation (`validation`), and quote-tape and temporal simulators. |
 | `rl` | Reinforcement learning on the standard library: the `Env` contract and spaces, five environments (trading, portfolio, execution, market making, multi-agent market), wrappers, reference agents, baseline policies, paired evaluation, and the experiment runner (which loads data through `lab`). `rl.gym` holds the Gymnasium adapters (`[rl]` extra), `rl.sb3` the Stable-Baselines3 agents and `rl.deep_statarb` the CNN-transformer statistical-arbitrage allocator (both `[drl]`). |
 | `fund` | The hedge-fund layer: a catalogue of CME futures, G10 FX, crypto perpetuals, US ETFs and Vietnam members (`universe`) with a data layer (`data`: FX translation, calendar alignment, continuous futures, a seeded synthetic global universe, a Kenneth French parser); pure signals and five registered engine strategies (`signals`, `strategies`), cross-sectional factors and relative-value trades (`factors`, `relative_value`); a multi-manager pod platform (`platform`); investor terms, fees, equalisation and a `Decimal` administrator (`terms`, `accounting`, `equalization`, `administrator`); smoothing-adjusted performance, attribution, risk and sizing (`performance`, `attribution`, `risk`, `sizing`); and the JSON-spec `runner` and `report`. It sits above `backtest`, `portfolio`, `analytics` and `markets`, is imported by `cli` and `mcp`, and imports `lab` only to open a study and `viz` only to draw report charts. Every module is stdlib-only and its names resolve lazily. |
+| `data.catalog`, `data.pack` | Inside `data`. The catalog (`vietquant data catalog`) is derived by walking the adapter registry, the macro and filings providers, the studio Vietnam loaders and the file formats the readers accept, and records each source's authentication, licence, redistribution and point-in-time dating. A data pack is a content-hashed description of a dataset (SHA-256 per file, a licence per file) that a card cites in `provenance.pack`; it never copies a file whose licence does not allow it ([catalog](data-catalog.md), [packs](data-packs.md)). |
+| `card` | The Research Card, the unit of output: a self-checking record (`model`, `vietquant.card/1`) with two hashes, built from lab, fund, study, video, training, news, feed and evalbench results (`adapters`), rendered as terminal text, Markdown, HTML and JSON (`render`), with mechanical badges (`badge`) and cost metering (`meter`). It sits above `studio` and `experiments` ([cards](research-cards.md), [badges](badges.md)). |
+| `ask` | `vietquant ask`: a rule-based planner turns a Vietnamese or English question into a pre-registered plan (`intents`, `plan`), `run` executes it on seeded synthetic data, a CSV or a data pack and builds a card, `auto` is `research-auto` (hypothesis families counted in one study), and `llm` is an optional model planner. It needs no network or key by default ([ask](ask.md)). |
+| `recipes` | 76 classic research questions as data, each with a bilingual title and a plan that runs through `ask` ([recipes](recipes.md)). |
+| `news` | A point-in-time news store (`published_at` and `captured_at`), ingest from JSONL, CSV and RSS/Atom, an event study that writes a card, and a bridge to a `video` brief. Only `news fetch` touches the network ([news and events](news-events.md)). |
+| `agents` | Agent skills in the open Agent Skills format and the install and MCP-config writers for Claude Code, Codex, Cursor and `AGENTS.md` ([agent skills](agent-skills.md)). |
+| `bench` | The evaluation benchmark `vietquant evalbench`: versioned items with computed answer keys, a grader, bootstrap intervals, a leaderboard and a card per run. It is not the performance benchmark of `fast` ([evalbench](evalbench.md)). |
+| `products` | Thread, article, video brief, paper-trading config and pitch, each made from one card with the compliance lint ([products](products.md)). |
+| `feed` | The signal feed: a hash-chained JSONL log of pre-registered exposures, optional SSH signatures and a realised track record as a card. The live-event `feed record|tail` commands stay in `adapters` ([signal feed](signal-feed.md)). |
+| `publish` | Hugging Face Hub publishing over `urllib`, a dry run unless `--yes` ([publishing](publishing.md)). |
+| `registry` | A directory of sealed cards with an index, an append-only reproduction record and a static site generator ([registry](registry.md)). |
+| `marketplace` | A JSON index of plugin packages with hash and SSH-signature checks and hash-pinned install plans. It never downloads or installs ([marketplace](marketplace.md)). |
+| `learn` | A ten-lesson course in Vietnamese and English with exercises seeded from a student id and graded by the training verifier ([learn](learn.md)). |
 | `plugins` | Registries that merge built-ins, in-process registrations and entry points. |
 | `lab` | Strict config parsing and orchestration: data → strategy → engine → analytics → dashboard payload, and book spec → simulation → frames. |
 | `viz` | Self-contained HTML dashboards (backtest, order book, dataset), payload computations (`insights`), static SVG charts and tearsheets (`svg`), a stdlib SVG-to-PNG rasteriser with embedded public-domain bitmap fonts (`raster`), chart builders for agents with text descriptions (`agent_charts`), and notebook display (`notebook`). |
@@ -121,6 +167,7 @@ flowchart LR
 ## Invariants
 
 - **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`), NumPy and Gymnasium (`[rl]`, `[fast]`), scikit-learn and LightGBM (`[ml]`), websockets and msgpack (`[live]`), ccxt and yfinance (`[providers]`), matplotlib (`[studio]`), and PyTorch with Stable-Baselines3 (`[drl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it. The Rust core is optional; every native path has a pure-Python equivalent.
+- **Top layers.** `card`, `ask`, `recipes`, `news`, `agents`, `bench`, `products`, `feed`, `publish`, `registry`, `marketplace` and `learn` sit above `lab`, `studio`, `video` and `training`. `cli` imports them, and `mcp` loads `ask`, `recipes` and `card` inside its handlers; no lower package imports them. The packages use only the standard library: `feed sign` and `marketplace verify` call the system `ssh-keygen` only when you ask for a signature, and the optional fine-tune example `examples/training/finetune_mlx.py` ([finetune](finetune.md)) runs in its own virtual environment outside the package.
 - **Light import.** `import vietquant` loads only `vietquant/__init__.py`. Public names resolve on first access.
 - **Exact money.** Backtest and runtime prices, quantities, cash and fees, order-book prices and sizes, and lake price columns are `Decimal` (or `decimal128` in Parquet). Floats are used in analytics, optimisation, the vectorised engine and the stochastic models of the simulators.
 - **One account currency, FX translation at the data layer.** The bar engine requires every instrument's currency to equal its rules' currency and the account's. The fund layer does not widen that: `fund.universe` catalogues only USD-quoted instruments, and `fund.data` translates local-currency series with `(1 + r_base) = (1 + r_local)(1 + r_fx)` before they reach the engine. A VND or EUR account is a separate run.

@@ -324,6 +324,12 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_serve(args)
 
+    if args.command == "feed":
+        from vietquant.cli.feed import SIGNAL_COMMANDS, run_feed_command
+
+        if getattr(args, "feed_command", None) in SIGNAL_COMMANDS:
+            return run_feed_command(args)
+
     if args.command in {"live", "feed"}:
         from vietquant.cli.live import run_live
 
@@ -378,6 +384,28 @@ def main(argv: list[str] | None = None) -> int:
         from vietquant.cli.filings import run_filings
 
         return run_filings(args)
+
+    if args.command in {"ask", "recipes", "quickstart", "research-auto"}:
+        from vietquant.cli.ask import run_ask_command
+
+        return run_ask_command(args)
+
+    _extensions = {
+        "card": ("card", "run_card_command"),
+        "news": ("news", "run_news_command"),
+        "agent": ("agent", "run_agent_command"),
+        "evalbench": ("evalbench", "run_evalbench_command"),
+        "product": ("product", "run_product_command"),
+        "publish": ("publish", "run_publish_command"),
+        "registry": ("registry", "run_registry_command"),
+        "marketplace": ("marketplace", "run_marketplace_command"),
+        "learn": ("learn", "run_learn_command"),
+    }
+    if args.command in _extensions:
+        from importlib import import_module
+
+        module, func = _extensions[args.command]
+        return getattr(import_module(f"vietquant.cli.{module}"), func)(args)
 
     if args.command in {"asof", "describe", "split", "replay", "research", "quality"}:
         return run_csv_research(args)

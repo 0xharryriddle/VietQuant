@@ -84,6 +84,9 @@ def add_video_parser(commands: argparse._SubParsersAction) -> None:
     export.add_argument(
         "--no-strict", action="store_true", help="export even when the audit finds errors"
     )
+    export.add_argument(
+        "--card", type=Path, metavar="OUT", help="write a Research Card (.json, .md or .html)"
+    )
 
     retime = actions.add_parser("retime", help="set scene durations from measured voice-over")
     retime.add_argument("storyboard", type=Path)
@@ -280,6 +283,17 @@ def _export(args: argparse.Namespace) -> int:
     for warning in bundle.manifest["warnings"]:
         print(f"warning: {warning}")
     print(f"open {bundle.out_dir / 'preview.html'}")
+    if args.card is not None:
+        import shlex
+
+        from vietquant.card.adapters import card_from_video_bundle
+
+        command = (
+            f"vietquant video export {shlex.quote(str(args.input))} "
+            f"--out {shlex.quote(str(args.out))}"
+        )
+        card_from_video_bundle(bundle.manifest, command=command).write(args.card)
+        print(f"wrote {args.card}")
     return 0
 
 

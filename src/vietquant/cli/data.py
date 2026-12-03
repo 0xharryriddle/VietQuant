@@ -45,6 +45,82 @@ def add_data_parser(commands: argparse._SubParsersAction) -> None:
     export.add_argument("--out", type=Path, required=True, help="output directory")
     export.add_argument("--format", choices=("csv", "parquet"), default="csv")
 
+    catalog = actions.add_parser(
+        "catalog",
+        help="list every data source VietQuant can read: auth, terms, redistribution, dating",
+        description=(
+            "One entry per data source: kind, markets, auth, licence and terms URL, whether it "
+            "may be redistributed ('check terms' unless the official terms were read), how "
+            "values are dated point-in-time, and what VietQuant tests verify."
+        ),
+    )
+    catalog.add_argument("--json", action="store_true", help="print the catalog as JSON")
+    catalog.add_argument(
+        "--source", metavar="NAME", help="one entry in detail: a name or registry:name"
+    )
+    catalog.add_argument("--kind", help="only this kind (prices, macro, filings, news, ...)")
+
+    _add_pack_parser(actions)
+
+
+def _add_pack_parser(actions: argparse._SubParsersAction) -> None:
+    pack = actions.add_parser(
+        "pack",
+        help="describe a dataset by content hash (pack.json): build, verify, show, export",
+        description=(
+            "A data pack lists files with SHA-256, rows, period, symbols and a licence per "
+            "file. It describes data; it never redistributes files whose licence is not "
+            "'allowed'."
+        ),
+    )
+    ops = pack.add_subparsers(dest="pack_command", required=True)
+
+    build = ops.add_parser("build", help="describe local bar files, a panel dir or a lake")
+    build.add_argument("name", help="pack name")
+    build.add_argument("inputs", nargs="+", type=Path, help="files or directories to describe")
+    build.add_argument("--out", type=Path, default=Path("pack.json"), help="pack.json (or a dir)")
+    build.add_argument("--root", type=Path, help="paths in the pack are relative to this dir")
+    build.add_argument("--description", default="")
+    build.add_argument("--source", metavar="NAME", help="catalog source: licence defaults from it")
+    build.add_argument("--licence", help="licence text for every file")
+    build.add_argument(
+        "--redistribution",
+        choices=("allowed", "not allowed", "check terms"),
+        help="default for every file (default: check terms)",
+    )
+    build.add_argument(
+        "--file-redistribution",
+        action="append",
+        default=[],
+        metavar="PATH=VALUE",
+        help="override one file (pack path), e.g. prices/vnm.csv='not allowed'",
+    )
+    build.add_argument(
+        "--note", action="append", default=[], help="point-in-time note (repeatable)"
+    )
+
+    verify = ops.add_parser("verify", help="re-hash a local copy; exit 1 on mismatch or missing")
+    verify.add_argument("pack", type=Path, help="pack.json or its directory")
+    verify.add_argument("--root", type=Path, help="where the files live (default: pack dir)")
+    verify.add_argument(
+        "--allow-missing", action="store_true", help="files that are absent do not fail"
+    )
+    verify.add_argument("--json", action="store_true")
+
+    show = ops.add_parser("show", help="print a pack's files, hashes, licences and notes")
+    show.add_argument("pack", type=Path)
+    show.add_argument("--json", action="store_true")
+
+    export = ops.add_parser("export", help="copy only files whose licence allows redistribution")
+    export.add_argument("pack", type=Path)
+    export.add_argument("--out", type=Path, required=True, help="destination directory")
+    export.add_argument("--root", type=Path, help="where the files live (default: pack dir)")
+    export.add_argument(
+        "--skip-restricted",
+        action="store_true",
+        help="leave out files that are not 'allowed' instead of refusing",
+    )
+
 
 def _fail(message: str) -> int:
     print(f"vietquant: error: {message}", file=sys.stderr)
@@ -54,7 +130,9 @@ def _fail(message: str) -> int:
 def run_data(args: argparse.Namespace) -> int:
     """Dispatch a data subcommand; invalid input exits 2 with a short message."""
     from vietquant import lab
+    from vietquant.data.catalog import CatalogError
     from vietquant.data.frames import DataError
+    from vietquant.data.pack import PackError
 
     try:
         handler = _HANDLERS[args.data_command]
@@ -65,7 +143,7 @@ def run_data(args: argparse.Namespace) -> int:
         raise
     except OSError:
         return _fail("unable to read or write a local file")
-    except (DataError, lab.LabConfigError) as exc:
+    except (DataError, PackError, CatalogError, lab.LabConfigError) as exc:
         return _fail(str(exc))
     except (ValueError, TypeError, RecursionError, UnicodeError):
         return _fail("invalid data input")
@@ -160,7 +238,94 @@ def _export_backtest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _catalog(args: argparse.Namespace) -> int:
+    from vietquant.data import catalog
+
+    entries = catalog.find_entries(catalog.build_catalog(), source=args.source, kind=args.kind)
+    if args.json:
+        sys.stdout.write(catalog.catalog_json(entries))
+    elif args.source is not None and len(entries) == 1:
+        sys.stdout.write(catalog.render_detail(entries[0]))
+    else:
+        sys.stdout.write(catalog.render_table(entries))
+    return 0
+
+
+def _pack_command_line(args: argparse.Namespace) -> str:
+    import shlex
+
+    parts = ["vietquant", "data", "pack", "build", args.name, *map(str, args.inputs)]
+    for flag, value in (
+        ("--root", args.root),
+        ("--description", args.description or None),
+        ("--source", args.source),
+        ("--licence", args.licence),
+        ("--redistribution", args.redistribution),
+    ):
+        if value is not None:
+            parts += [flag, str(value)]
+    for item in args.file_redistribution:
+        parts += ["--file-redistribution", item]
+    for note in args.note:
+        parts += ["--note", note]
+    return shlex.join(parts)
+
+
+def _pack(args: argparse.Namespace) -> int:
+    from vietquant.data import pack
+
+    op = args.pack_command
+    if op == "build":
+        overrides: dict[str, dict[str, str]] = {}
+        for item in args.file_redistribution:
+            path, sep, value = item.rpartition("=")
+            if not sep or not path:
+                raise pack.PackError(f"--file-redistribution {item!r}: expected PATH=VALUE")
+            overrides[path] = {"redistribution": value}
+        built = pack.build_pack(
+            args.name,
+            args.inputs,
+            root=args.root,
+            description=args.description,
+            licence=args.licence,
+            redistribution=args.redistribution,
+            source=args.source,
+            overrides=overrides,
+            point_in_time=args.note,
+            command=_pack_command_line(args),
+        )
+        target = pack.write_pack(built, args.out)
+        print(f"wrote {target}")
+        print(f"pack_sha256 {built.sha256}")
+        return 0
+    if op == "show":
+        loaded = pack.read_pack(args.pack)
+        sys.stdout.write(loaded.to_json() if args.json else pack.render_pack(loaded))
+        return 0
+    if op == "verify":
+        report = pack.verify_pack(args.pack, root=args.root, allow_missing=args.allow_missing)
+        if args.json:
+            print(json.dumps(report.to_dict(), ensure_ascii=False, sort_keys=True))
+        elif report.ok:
+            ok = sum(1 for c in report.checks if c.status == "ok")
+            absent = len(report.checks) - ok
+            tail = f", {absent} absent (allowed)" if absent else ""
+            print(f"ok: {ok} file(s) match pack {report.pack_sha256[:12]}{tail}")
+        else:
+            for line in report.describe():
+                print(line, file=sys.stderr)
+            print(f"verify failed for pack {report.name!r}", file=sys.stderr)
+        return 0 if report.ok else 1
+    copied = pack.export_pack(
+        args.pack, args.out, root=args.root, skip_restricted=args.skip_restricted
+    )
+    print(f"exported {len(copied)} file(s) and pack.json to {args.out}")
+    return 0
+
+
 _HANDLERS = {
+    "catalog": _catalog,
+    "pack": _pack,
     "inspect": _inspect,
     "convert": _convert,
     "resample": _resample,

@@ -1,0 +1,319 @@
+"""Optional language-model planner: an OpenAI-compatible ``/chat/completions`` call over ``urllib``.
+
+The model is asked for a small JSON proposal (``intent``, ``params``, ``data``).  It is never
+trusted: the proposal is validated strictly (known intent, known parameter names, types and
+ranges), and the hypothesis, rejection rule and tool steps are then rebuilt by the same engine
+that serves the rule-based planner, so a model cannot weaken the rejection rule or add a tool
+that the schema does not allow.  Advice questions are refused locally and never reach the model.
+
+Configuration comes from the environment only: ``VIETQUANT_LLM_BASE_URL`` (for example
+``https://api.openai.com/v1``), ``VIETQUANT_LLM_API_KEY`` and ``VIETQUANT_LLM_MODEL``.  The key
+is sent as a bearer token and never logged, stored or put in an error message.  Token usage is
+recorded into the card's cost.  Tests pass a ``transport`` instead of touching the network.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from vietquant.ask.intents import ALIASES, INTENTS, detect_lang, parse_question
+from vietquant.ask.plan import AskError, ResearchPlan, finish_plan
+from vietquant.card import Meter
+
+__all__ = ["Transport", "llm_settings", "plan_with_llm", "validate_proposal"]
+
+Transport = Callable[[str, dict[str, str], bytes, float], bytes]
+MAX_RESPONSE_BYTES = 1_000_000
+TIMEOUT_S = 60.0
+ENV = ("VIETQUANT_LLM_BASE_URL", "VIETQUANT_LLM_API_KEY", "VIETQUANT_LLM_MODEL")
+
+_INT = (int,)
+_METRICS = ("sharpe", "volatility", "max_drawdown", "total_return")
+_EFFECTS = ("day_of_week", "month", "turn_of_month", "half_year", "quarter_end")
+_ALIAS = tuple(ALIASES)
+_STRAT = {
+    "alias": ("choice", _ALIAS),
+    "fast": ("int", (2, 400)), "slow": ("int", (3, 400)), "lookback": ("int", (2, 400)),
+    "skip": ("int", (0, 100)), "window": ("int", (2, 400)), "top": ("int", (1, 8)),
+    "entry": ("float", (0.1, 5.0)),
+}  # fmt: skip
+# intent -> allowed parameter names with a (kind, bound) check each
+PARAMS: dict[str, dict[str, tuple[str, Any]]] = {
+    "trend": _STRAT,
+    "momentum": _STRAT,
+    "reversal": _STRAT,
+    "lookahead": _STRAT,
+    "cost": {
+        **_STRAT,
+        "cost_bps": ("float", (0.0, 500.0)),
+        "sell_tax_bps": ("float", (0.0, 200.0)),
+    },
+    "compare": {
+        "treat": ("choice", _ALIAS),
+        "base": ("choice", _ALIAS),
+        "metric": ("choice", _METRICS),
+    },  # fmt: skip
+    "portfolio": {
+        "treat": ("choice", _ALIAS),
+        "base": ("choice", _ALIAS),
+        "metric": ("choice", _METRICS),
+        "rebalance": ("bool", None),
+        "treat_every": ("int", (1, 252)),
+        "base_every": ("int", (1, 252)),
+    },  # fmt: skip
+    "seasonality": {
+        "effect": ("choice", _EFFECTS),
+        "value": ("int", (0, 12)),
+        "named": ("bool", None),
+    },  # fmt: skip
+    "regime": {
+        "subject": ("choice", ("market", "trend", "momentum")),
+        "alias": ("choice", _ALIAS),
+        "better": ("choice", ("low", "high")),
+        "fast": ("int", (2, 400)),
+        "slow": ("int", (3, 400)),
+    },  # fmt: skip
+    "autocorr": {"transform": ("choice", ("level", "abs", "square")), "lag": ("int", (1, 20))},
+    "volatility": {"mode": ("choice", ("target", "low_vol", "drawdown"))},
+    "factor": {
+        "expressions": ("exprs", None),
+        "presets": ("presets", None),
+        "horizon": ("int", (1, 60)),
+    },
+    "market_rules": {"market": ("market", None), "topic": ("choice", ("rules",))},
+    "price_band": {"side": ("choice", ("up", "down")), "horizon": ("int", (1, 20))},
+    "sizing": {},
+    "portfolio_risk": {},
+    "advice": {},
+}
+_DATA_KEYS = ("days", "market", "symbols")
+
+
+def llm_settings(env: Mapping[str, str] | None = None) -> tuple[str, str, str]:
+    """``(base_url, api_key, model)`` from the environment; names the missing variable."""
+    env = os.environ if env is None else env
+    missing = [name for name in ENV if not env.get(name)]
+    if missing:
+        raise AskError(f"--llm needs environment variable(s) {', '.join(missing)}")
+    base = env[ENV[0]].rstrip("/")
+    if not re.match(r"^https?://", base):
+        raise AskError(f"{ENV[0]} must start with http:// or https://")
+    return base, env[ENV[1]], env[ENV[2]]
+
+
+def _urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: float) -> bytes:
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            return response.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        raise AskError(f"language-model service answered HTTP {exc.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise AskError(f"language-model service unreachable: {type(reason).__name__}") from None
+
+
+def _prompt(question: str, lang: str) -> list[dict[str, str]]:
+    catalogue = {i: sorted(spec) for i, spec in PARAMS.items()}
+    system = (
+        "You plan quantitative research for VietQuant. Reply with ONE JSON object and nothing "
+        'else: {"intent": <one of the intents>, "params": {<only the listed names>}, '
+        '"data": {"days": int, "market": "vn.hose"}}. Intents and their parameter names: '
+        f"{json.dumps(catalogue)}. Strategy aliases: {json.dumps(sorted(ALIASES))}. Seasonality "
+        f'effects: {json.dumps(_EFFECTS)}. Use intent "advice" for any request to buy, sell, '
+        "hold or predict prices. Never invent other keys."
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"Language: {lang}\nQuestion: {question}"},
+    ]
+
+
+def _extract_json(text: str) -> Any:
+    text = text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
+    if fence:
+        text = fence.group(1)
+    elif not text.startswith("{"):
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end < start:
+            raise AskError("language-model reply holds no JSON object")
+        text = text[start : end + 1]
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise AskError(f"language-model reply is not valid JSON ({exc.msg})") from None
+
+
+def _check(intent: str, name: str, value: Any, kind: str, bound: Any) -> Any:
+    where = f"proposal.params.{name}"
+    if kind == "choice":
+        if value not in bound:
+            raise AskError(f"{where}: one of {', '.join(map(str, bound))}")
+        return value
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise AskError(f"{where}: true or false")
+        return value
+    if kind in ("int", "float"):
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise AskError(f"{where}: a number")
+        if kind == "int" and (isinstance(value, float) and not value.is_integer()):
+            raise AskError(f"{where}: a whole number")
+        low, high = bound
+        if not low <= value <= high:
+            raise AskError(f"{where}: from {low} to {high}")
+        return int(value) if kind == "int" else float(value)
+    if kind == "exprs":
+        if not isinstance(value, list) or not 1 <= len(value) <= 6:
+            raise AskError(f"{where}: 1 to 6 expressions")
+        for item in value:
+            if not isinstance(item, str) or not 1 <= len(item) <= 200:
+                raise AskError(f"{where}: expressions are text up to 200 characters")
+        return list(value)
+    if kind == "presets":
+        from vietquant.ask.intents import _FACTOR_PRESETS
+
+        if not isinstance(value, list) or not 1 <= len(value) <= 3:
+            raise AskError(f"{where}: 1 to 3 preset names")
+        for item in value:
+            if item not in _FACTOR_PRESETS:
+                raise AskError(f"{where}: one of {', '.join(_FACTOR_PRESETS)}")
+        return list(value)
+    if kind == "market":
+        from vietquant import markets
+
+        if value not in markets.list_markets():
+            raise AskError(f"{where}: one of {', '.join(markets.list_markets())}")
+        return value
+    raise AssertionError(kind)  # pragma: no cover
+
+
+def validate_proposal(raw: Any) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Strictly validated ``(intent, params, data hints)`` of a model proposal."""
+    if not isinstance(raw, Mapping):
+        raise AskError("proposal: expected a JSON object")
+    unknown = set(raw) - {"intent", "params", "data"}
+    if unknown:
+        raise AskError(f"proposal: unknown key(s) {', '.join(sorted(unknown))}")
+    intent = raw.get("intent")
+    if intent not in INTENTS:
+        raise AskError(f"proposal.intent: one of {', '.join(INTENTS)}")
+    params_raw, data_raw = raw.get("params", {}), raw.get("data", {})
+    if not isinstance(params_raw, Mapping) or not isinstance(data_raw, Mapping):
+        raise AskError("proposal.params and proposal.data: objects")
+    spec = PARAMS[intent]
+    params: dict[str, Any] = {}
+    for name, value in params_raw.items():
+        if name not in spec:
+            raise AskError(f"proposal.params: {name!r} is not a parameter of {intent}")
+        kind, bound = spec[name]
+        params[name] = _check(intent, name, value, kind, bound)
+    unknown_data = set(data_raw) - set(_DATA_KEYS)
+    if unknown_data:
+        raise AskError(f"proposal.data: unknown key(s) {', '.join(sorted(unknown_data))}")
+    data: dict[str, Any] = {}
+    if "days" in data_raw:
+        data["days"] = _check(intent, "days", data_raw["days"], "int", (30, 3000))
+    if "market" in data_raw:
+        data["market"] = _check(intent, "market", data_raw["market"], "market", None)
+    if "symbols" in data_raw:
+        raise AskError("proposal.data: symbols come from the question or a CSV, not the model")
+    if intent in ("trend", "momentum", "reversal", "lookahead", "cost") and "alias" not in params:
+        params["alias"] = {"momentum": "xs_mom", "reversal": "reversal"}.get(intent, "sma")
+    if intent in ("compare", "portfolio"):
+        for need in ("treat", "base"):
+            if need not in params:
+                raise AskError(f"proposal.params.{need}: required for {intent}")
+        params.setdefault("metric", "sharpe")
+    if intent == "seasonality":
+        params.setdefault("effect", "month")
+        params.setdefault("value", None)
+        params.setdefault("named", params["value"] is not None)
+    if intent == "regime":
+        params.setdefault("subject", "market")
+        params.setdefault("better", "low")
+        if params["subject"] != "market":
+            params.setdefault("alias", "sma" if params["subject"] == "trend" else "xs_mom")
+    if intent == "autocorr":
+        params.setdefault("transform", "level")
+        params.setdefault("lag", 1)
+    if intent == "volatility":
+        params.setdefault("mode", "target")
+    if intent == "factor" and not params.get("expressions") and not params.get("presets"):
+        params["presets"] = ["momentum"]
+    if intent == "market_rules":
+        params.setdefault("market", data.pop("market", "vn.hose"))
+        params.setdefault("topic", "rules")
+    if intent == "price_band":
+        params.setdefault("side", "up")
+        params.setdefault("horizon", 1)
+        data.setdefault("market", "vn.hose")
+    return intent, params, data
+
+
+def plan_with_llm(
+    question: str,
+    *,
+    lang: str | None = None,
+    seed: int | None = None,
+    days: int | None = None,
+    market: str | None = None,
+    csv: str | None = None,
+    pack: str | None = None,
+    max_trials: int | None = None,
+    meter: Meter | None = None,
+    transport: Transport | None = None,
+    env: Mapping[str, str] | None = None,
+) -> ResearchPlan:
+    """A validated plan proposed by the language model (advice is refused without a call)."""
+    if not isinstance(question, str) or not question.strip():
+        raise AskError("question: required text")
+    question = " ".join(question.split())
+    if len(question) > 500:
+        raise AskError("question: longer than 500 characters")
+    lang = lang or detect_lang(question)
+    options: dict[str, Any] = {"llm": True}
+    hints: dict[str, Any] = {}
+    for key, value in (("days", days), ("market", market), ("csv", csv), ("pack", pack)):
+        if value is not None:
+            options[key] = value
+            hints[key] = value
+    local = parse_question(question, lang)
+    plan_seed = 7 if seed is None else seed
+    if local is not None and local.intent == "advice":
+        return finish_plan(
+            question=question, lang=lang, intent="advice", params={}, hints={}, seed=plan_seed,
+            options=options, max_trials=max_trials,
+        )  # fmt: skip
+    base, key, model = llm_settings(env)
+    body = json.dumps(
+        {"model": model, "messages": _prompt(question, lang), "temperature": 0}
+    ).encode("utf-8")
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+    raw = (transport or _urllib_transport)(f"{base}/chat/completions", headers, body, TIMEOUT_S)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise AskError("language-model reply is larger than 1 MB")
+    try:
+        reply = json.loads(raw)
+        content = reply["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise AskError("language-model reply is not an OpenAI-style chat completion") from None
+    if not isinstance(content, str):
+        raise AskError("language-model reply has no text content")
+    usage = reply.get("usage") if isinstance(reply, dict) else None
+    tokens = usage.get("total_tokens", 0) if isinstance(usage, dict) else 0
+    if meter is not None:
+        meter.add_llm(1, tokens if isinstance(tokens, int) and tokens >= 0 else 0)
+    intent, params, data = validate_proposal(_extract_json(content))
+    hints = {**data, **hints}
+    return finish_plan(
+        question=question, lang=lang, intent=intent, params=params, hints=hints,
+        seed=plan_seed, options=options, max_trials=max_trials,
+    )  # fmt: skip

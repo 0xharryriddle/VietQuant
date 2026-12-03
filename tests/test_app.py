@@ -75,6 +75,7 @@ def test_index_and_static_assets_carry_security_headers(server):
         ("/static/app.css", "text/css"),
         ("/static/dashboard.js", "text/javascript"),
         ("/static/dashboard.css", "text/css"),
+        ("/static/i18n.js", "text/javascript"),
         ("/healthz", "text/plain"),
     ]:
         status, response, body = call(server, "GET", path)
@@ -342,7 +343,12 @@ def test_unknown_routes_and_methods(server):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 @pytest.mark.parametrize(
-    "path", ["src/vietquant/app/static/app.js", "src/vietquant/viz/assets/dashboard.js"]
+    "path",
+    [
+        "src/vietquant/app/static/app.js",
+        "src/vietquant/app/static/i18n.js",
+        "src/vietquant/viz/assets/dashboard.js",
+    ],
 )
 def test_javascript_parses(path):
     result = subprocess.run(
@@ -698,5 +704,5 @@ def test_rl_experiment_failure_hides_details(server, monkeypatch):
 
 def test_rl_page_is_wired_into_the_app_shell():
     script = (ROOT / "src/vietquant/app/static/app.js").read_text(encoding="utf-8")
-    for needle in ("id: 'rl'", "/api/rl-experiment/html", "route: 'rl'", "Train an RL agent"):
+    for needle in ("id: 'rl'", "/api/rl-experiment/html", "route: 'rl'", "t('train_an_rl_agent')"):
         assert needle in script, needle

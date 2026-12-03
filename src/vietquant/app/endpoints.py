@@ -175,6 +175,8 @@ def limits() -> dict[str, Any]:
         "hft_max_duration_s": MAX_HFT_DURATION_S,
         "hft_max_depth": MAX_HFT_DEPTH,
         "hft_min_snapshot_ms": MIN_HFT_SNAPSHOT_MS,
+        "ask_max_chars": MAX_ASK_CHARS,
+        "ask_max_trials": MAX_ASK_TRIALS,
     }
 
 
@@ -1087,3 +1089,116 @@ def hft_run(app: AppServer, config: object) -> dict[str, Any]:
         }
 
     return app.run_heavy(build)
+
+
+# ---------------------------------------------------------------------------- ask a question
+
+MAX_ASK_CHARS = 2_000
+MAX_ASK_TRIALS = 200
+ASK_LANGS = ("vi", "en")
+_CATEGORY_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,39}")
+
+
+def _ask_engine() -> Any:
+    """The ask engine module; a build without it answers 501 instead of crashing."""
+    try:
+        from vietquant import ask
+    except ImportError:
+        raise ApiError(501, "unavailable", "The ask engine is not part of this build.") from None
+    return ask
+
+
+def _ask_request(body: object) -> tuple[str, str | None, dict]:
+    obj = _object(body, "ask", {"question", "lang", "seed", "max_trials"}, {"question"})
+    question = obj["question"]
+    if not isinstance(question, str) or not question.strip():
+        raise _invalid("question must be a non-empty text.", "question")
+    if len(question) > MAX_ASK_CHARS:
+        raise _invalid(f"question must be at most {MAX_ASK_CHARS} characters.", "question")
+    lang = obj.get("lang")
+    if lang is not None and lang not in ASK_LANGS:
+        raise _invalid(f"lang must be one of {list(ASK_LANGS)}.", "lang")
+    return question.strip(), lang, obj
+
+
+def _not_understood(exc: Exception) -> ApiError:
+    suggestions = [str(s) for s in getattr(exc, "suggestions", ()) or ()][:8]
+    return ApiError(400, "not_understood", str(exc), "question", {"suggestions": suggestions})
+
+
+def _plan(ask: Any, question: str, lang: str | None) -> Any:
+    try:
+        return ask.plan_question(question, lang=lang)
+    except ask.AskError as exc:
+        raise _not_understood(exc) from None
+
+
+def ask_plan(body: object) -> dict[str, Any]:
+    """What a question would run, shown before anything runs."""
+    question, lang, _ = _ask_request(body)
+    return {"plan": _plan(_ask_engine(), question, lang).to_dict()}
+
+
+def ask_run(app: AppServer, body: object) -> dict[str, Any]:
+    """Run a question end to end.  The plan is rebuilt here from the question text, never taken
+    from the client, so a request cannot ask for steps the planner would not produce."""
+    from vietquant.card.render import to_html, to_markdown
+
+    ask = _ask_engine()
+    question, lang, obj = _ask_request(body)
+    seed = _number(obj, "seed", None, 0, 2**32 - 1, integer=True)
+    trials = _number(obj, "max_trials", MAX_ASK_TRIALS, 1, MAX_ASK_TRIALS, integer=True)
+    plan = _plan(ask, question, lang)
+
+    def build() -> Any:
+        # A fresh study per run (study_dir=None): the card is self-contained and its command
+        # repeats it, so nothing is kept in the workspace.
+        try:
+            return ask.run_plan(plan, roots=(app.workspace,), max_trials=trials, seed=seed)
+        except ask.AskError as exc:
+            raise _invalid(str(exc)) from None
+
+    result = app.run_heavy(build)
+    card = result.card if result.card.card_sha256 else result.card.sealed()
+    return {
+        "plan": result.plan.to_dict(),
+        "card": card.to_dict(),
+        "transcript": list(result.transcript),
+        "outputs": list(result.outputs),
+        "exports": {"json": card.to_json(), "html": to_html(card), "md": to_markdown(card)},
+    }
+
+
+def _pair(value: object) -> dict[str, str]:
+    """A recipe's text in both languages (``{"vi": ..., "en": ...}``)."""
+    if not isinstance(value, Mapping) or not all(k in value for k in ASK_LANGS):
+        raise TypeError("recipe text must carry both 'vi' and 'en'")
+    return {k: str(value[k]) for k in ASK_LANGS}
+
+
+def recipe_list(query: Mapping[str, list[str]]) -> dict[str, Any]:
+    """Example questions (the recipe library), optionally for one category."""
+    try:
+        from vietquant import recipes
+    except ImportError:
+        raise ApiError(
+            501, "unavailable", "The recipe library is not part of this build."
+        ) from None
+    category = query.get("category", [""])[0] or None
+    if category is not None and not _CATEGORY_RE.fullmatch(category):
+        raise _invalid("category must be a short lowercase name.", "category")
+    try:
+        found = recipes.list_recipes(category)
+    except (KeyError, ValueError) as exc:
+        raise _invalid(str(exc), "category") from None
+    return {
+        "recipes": [
+            {
+                "id": r.id,
+                "category": r.category,
+                "title": _pair(r.title),
+                "question": _pair(r.question),
+            }
+            for r in found
+        ]
+    }

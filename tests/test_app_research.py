@@ -541,14 +541,14 @@ def test_unexpected_research_failure_hides_details(server, monkeypatch):
 def test_new_pages_are_wired_into_the_app_shell():
     script = (ROOT / "src/vietquant/app/static/app.js").read_text(encoding="utf-8")
     for needle in (
-        "id: 'rl'", "/api/rl-experiment/html", "route: 'rl'", "Train an RL agent",
+        "id: 'rl'", "/api/rl-experiment/html", "route: 'rl'", "t('train_an_rl_agent')",
         "id: 'optimize'", "id: 'factor'", "id: 'portfolio'", "id: 'hft'",
         "/api/optimize/html", "/api/factor/mine/html", "/api/portfolio/html", "/api/hft/html",
-        "Orders and exits", "Fills and slippage", "Open best in Backtest",
+        "t('orders_and_exits')", "t('fills_and_slippage')", "t('open_best_in_backtest')",
     ):  # fmt: skip
         assert needle in script, needle
-    nav = "['Research', ['backtest', 'optimize', 'factor', 'portfolio', 'regime', 'rl']]"
-    assert nav in script and "['Market microstructure', ['book', 'hft', 'live', 'mm']]" in script
+    nav = "[t('research'), ['ask', 'backtest', 'optimize', 'factor', 'portfolio', 'regime', 'rl']]"
+    assert nav in script and "[t('market_microstructure'), ['book', 'hft', 'live', 'mm']]" in script
 
 
 # ---------------------------------------------------------------------------- CLI --html
@@ -727,11 +727,11 @@ def test_backtest_board_errors_name_the_setting(server, patch, needle):
 def test_app_js_exposes_boards_and_composed_strategies():
     js = (Path(__file__).parents[1] / "src/vietquant/app/static/app.js").read_text(encoding="utf-8")
     for text in (
-        "Boards and venue",
+        "t('boards_and_venue')",
         "execution.reject_prob",
         "account.oms",
-        "'Alpha framework demo'",
-        "'Nested execution demo'",
-        "load an intraday CSV",
+        "t('alpha_framework_demo')",
+        "t('nested_execution_demo')",
+        "t('the_outer_strategy_decides_on_daily_bars')",
     ):
         assert text in js

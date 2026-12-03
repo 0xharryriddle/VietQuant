@@ -4,7 +4,7 @@ The names listed in ``__all__`` are the curated public API.  They resolve lazily
 first access, so ``import vietquant`` stays cheap and never pulls in the simulators,
 the dashboard renderer or optional extras (``numpy``/``gymnasium`` for ``[rl]``).
 
-Stability: the project is pre-1.0 (``0.2.0``).  Top-level names are the
+Stability: the project is pre-1.0 (``0.3.0``).  Top-level names are the
 *provisional* public API — changes are recorded in ``CHANGELOG.md``.  Subpackage
 modules (``vietquant.backtest.engine`` …) are importable for extension work but may
 move; anything prefixed with ``_`` is private.
@@ -18,9 +18,13 @@ from typing import Any
 _SUBPACKAGES = frozenset(
     {
         "adapters",
+        "agents",
         "analytics",
         "app",
+        "ask",
         "backtest",
+        "bench",
+        "card",
         "cli",
         "core",
         "data",
@@ -28,20 +32,28 @@ _SUBPACKAGES = frozenset(
         "experiments",
         "fast",
         "features",
+        "feed",
         "fund",
         "hft",
         "lab",
         "lake",
+        "learn",
         "live",
         "market",
+        "marketplace",
         "markets",
         "ml",
+        "news",
         "numerics",
         "optimal",
         "plugins",
         "portfolio",
         "pointprocess",
+        "products",
+        "publish",
+        "recipes",
         "regimes",
+        "registry",
         "research",
         "rl",
         "runtime",

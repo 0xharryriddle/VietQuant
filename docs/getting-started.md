@@ -2,17 +2,17 @@
 
 ## Install
 
-VietQuant needs Python ≥ 3.11 and has no runtime dependencies. The current release is [0.2.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.2.0). It is not on PyPI yet, so install it from GitHub:
+VietQuant needs Python ≥ 3.11 and has no runtime dependencies. The current release is [0.3.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.0). It is not on PyPI yet, so install it from GitHub:
 
 ```bash
-pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.2.0"
+pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"
 # optional extras: [data] = pandas, polars, pyarrow, duckdb; [rl] = gymnasium; [all] = every extra except drl
-pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.2.0"
+pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"
 # or the wheel attached to the release
-pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.2.0/vietquant-0.2.0-py3-none-any.whl"
+pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.0/vietquant-0.3.0-py3-none-any.whl"
 ```
 
-Drop `@v0.2.0` to install the latest `main`.
+Drop `@v0.3.0` to install the latest `main`.
 
 For R, see [R](r.md). To work from source, run `uv sync --group dev --extra all` instead (see [CONTRIBUTING](../CONTRIBUTING.md)). Check the install:
 
@@ -39,6 +39,7 @@ Every run page works the same way:
 | Section | What you do there |
 |---|---|
 | **Runs** | Start a run, or reopen or repeat one from this device. |
+| **Ask a research question** | Write a question in Vietnamese or English, read the plan (hypothesis, rejection rule, data, trial budget, steps) before anything runs, then run it and get a Research Card you can export as JSON, HTML or Markdown. Example questions come from the recipe library. See [Vietnamese and English in the app](app-vietnamese.md). |
 | **Backtest** | Pick data (synthetic, a workspace CSV or a plugin source), a strategy and its parameters, costs and slippage, and an optional parameter sweep. "Orders and exits" sets stop, take-profit, trailing and time exits and how stops trigger within a bar. "Fills and slippage" sets the limit-fill policy, any of the seven slippage models and participation caps. "Financing and margin" sets interest, borrow fees and margin. The structured strategies `pipeline` and `executor_controller` take their parameters as JSON, with presets to start from. |
 | **Optimize** | Search a backtest's parameters with a chosen sampler and objective, optionally validated walk-forward, with a deflated-Sharpe verdict. Name a study to count trials across runs; studies are kept in `vietquant-studies.db` in the workspace. "Open best in Backtest" carries the winning parameters back. |
 | **Factor lab** | Evaluate a factor expression (information coefficient, quantile returns, turnover, decay) or mine expressions into a leaderboard under a named study. A parser error appears at the field as you type. |
@@ -52,7 +53,7 @@ Every run page works the same way:
 | **Data** | List, preview, upload and inspect CSV files in the workspace. |
 | **World data** | Search macro and company-filing providers, fetch series into the point-in-time macro store, chart a series as it was known on a date (with first-release against latest values and how each date was set), and rank the countries of a region for a concept. See [World macro and micro data](macro.md#world-data-in-the-app). |
 
-Press ⌘/Ctrl + K for the command palette. "Edit as JSON" switches any form to the same configuration the CLI accepts (see [configuration](configuration.md)). The theme follows the system unless you choose light or dark in the sidebar. The design rules behind the app and the dashboards are in [Interface design](design.md).
+Press ⌘/Ctrl + K for the command palette. "Edit as JSON" switches any form to the same configuration the CLI accepts (see [configuration](configuration.md)). The theme follows the system unless you choose light or dark in the sidebar, and the language switch next to it changes the whole app between Vietnamese and English (see [Vietnamese and English in the app](app-vietnamese.md)). The design rules behind the app and the dashboards are in [Interface design](design.md).
 
 ## 2. Use the CLI
 

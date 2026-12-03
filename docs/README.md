@@ -95,7 +95,33 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Plugins](plugins.md) | Shipping strategies, data sources, cost and slippage models, and market makers as packages. |
 | [Research methods](research-methods.md) | Seven methods from peer-reviewed papers: statistical jump models, adaptive conformal inference, forecast evaluation, testing new factors, cost-aware learned portfolios, residual statistical arbitrage and rough volatility. |
 | [Studio](studio.md) | Publishable Vietnamese market reports: data sources, bundles, the number and compliance checks, myth checks, strategy reviews and the optional LLM rewrite. |
+| [Research Cards](research-cards.md) | The unit of output: one self-checking record per question with a claim built from computed numbers, a verdict, the rejection rule stated before the run, evidence, limits, cost and two hashes; `vietquant card show\|verify\|render\|reproduce`. |
+| [Badges](badges.md) | What the `verified`, `reproduced` and `lockbox` badges check mechanically, from the rule table in code, and what they do not mean. |
+| [Ask a question](ask.md) | `vietquant ask`, `quickstart` and `research-auto`: a question in Vietnamese or English becomes a pre-registered plan, runs on seeded synthetic data or your CSV, and writes a card; no network or key needed. |
+| [Recipes](recipes.md) | `vietquant recipes`: 76 classic research questions as data (calendar effects, trend, momentum, costs, factors, regimes, look-ahead audits, Vietnam rules), each producing a sealed card. |
+| [Products from a card](products.md) | `vietquant product`: an X thread, an article, a video brief, a paper-trading config or a research pitch, built from one card with the compliance lint. |
+| [Signal feed](signal-feed.md) | `vietquant feed init\|publish\|close\|sign\|verify\|track\|show`: pre-registered exposures in a hash-chained log with optional SSH signatures, and a realised track record as a card. |
+| [Research registry](registry.md) | `vietquant registry`: a git-hostable directory of sealed cards with an index, recorded reproductions and a static website. |
+| [News and events](news-events.md) | `vietquant news`: a point-in-time news store, ingest from files and RSS, an event study that writes a card, and a video brief. |
+| [Data catalog](data-catalog.md) | `vietquant data catalog`: every data source with its authentication, licence, redistribution terms, point-in-time dating and what was verified. |
+| [Data packs](data-packs.md) | `vietquant data pack`: a content-hashed description of a dataset with a licence per file, cited by cards, that never redistributes licensed data. |
+| [Plugin marketplace](marketplace.md) | `vietquant marketplace`: a JSON index of plugin packages with hash and SSH-signature checks and hash-pinned install plans; nothing is downloaded or installed for you. |
+| [Publishing](publishing.md) | `vietquant publish`: push a training dataset or a model folder to the Hugging Face Hub with the standard library, as a dry run unless you pass `--yes`. |
+| [Course](learn.md) | `vietquant learn`: ten lessons in Vietnamese and English with exercises seeded from your student id and graded by VietQuant. |
+| [Evalbench](evalbench.md) | `vietquant evalbench`: a versioned benchmark of quant, research-method, trap and Vietnamese-rule questions whose keys VietQuant computes, with bootstrap intervals and a leaderboard. |
+| [Agent skills](agent-skills.md) | `vietquant agent`: playbooks in the open Agent Skills format for Claude Code, Codex, Cursor and `AGENTS.md`, and the MCP configuration. |
+| [Fine-tuning on the exercise bank](finetune.md) | An optional LoRA fine-tune of a small model on the training exercise bank with MLX on Apple silicon, in a separate environment. |
+| [Vietnamese and English app](app-vietnamese.md) | The local web app in Vietnamese and English, and its Ask page. |
 | [Methodology](methodology.md) | What the simulators model, the biases to avoid, and how to report results. |
+
+## Playbooks
+
+One-person businesses built on Research Cards. Each is about statistics and simulations, never investment advice, and each has a compliance section for Vietnam.
+
+- [A weekly market research newsletter](playbooks/newsletter.md)
+- [A finance explainer video channel](playbooks/video-channel.md)
+- [A simulated fund and its pitch](playbooks/simulated-fund.md)
+- [A paid backtest and research service](playbooks/research-service.md)
 
 ## Reference
 

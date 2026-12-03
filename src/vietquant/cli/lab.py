@@ -20,6 +20,10 @@ def add_lab_parser(commands: argparse._SubParsersAction) -> None:
 
     backtest = actions.add_parser("backtest", help="run a JSON backtest config")
     backtest.add_argument("config", type=Path)
+    backtest.add_argument(
+        "--card", type=Path, metavar="OUT", help="write a Research Card (.json, .md or .html)"
+    )
+    backtest.add_argument("--lang", choices=("vi", "en"), default="en", help="card language")
     _add_outputs(backtest)
 
     book = actions.add_parser("book", help="simulate a limit order book with optional maker")
@@ -88,7 +92,17 @@ def run_lab(args: argparse.Namespace) -> int:
     try:
         if args.lab_command == "backtest":
             config = _read_config(args.config)
-            run = lab.run_backtest_config(config, base_dir=args.config.parent)
+            if args.card is not None:
+                from vietquant.card import Meter
+                from vietquant.cli.card import lab_card_from_run
+
+                with Meter() as meter:
+                    run = lab.run_backtest_config(config, base_dir=args.config.parent)
+                lab_card_from_run(run, config, args.config, lang=args.lang, meter=meter).write(
+                    args.card
+                )
+            else:
+                run = lab.run_backtest_config(config, base_dir=args.config.parent)
             _emit(run.payload, args)
             _print(run.summary)
         elif args.lab_command == "book":
