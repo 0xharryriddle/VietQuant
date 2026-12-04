@@ -35,6 +35,8 @@ Other options: `--tickers VNM,FPT` tags every item; `--match-tickers VNM,FPT` ta
 
 **Network.** Nothing reads the network except `vietquant news fetch URL`, which sends one `GET` to an `http://` or `https://` address with a timeout (`--timeout`, default 15 s), a size cap (`--max-bytes`, default 2 MiB; larger responses are refused, not truncated) and a `VietQuant-news/<version>` user agent, then ingests the feed. Error messages leave out the query string because it may hold a key. VietQuant does not crawl, schedule or log in; the publisher's terms govern what you may keep or share.
 
+Feeds fetched with `news fetch` on 2026-12-04, all ingested with no rejected row: VnExpress Kinh doanh (`https://vnexpress.net/rss/kinh-doanh.rss`, 60 items), CafeF Thị trường chứng khoán (`https://cafef.vn/thi-truong-chung-khoan.rss`, 50), Vietstock Cổ phiếu (`https://vietstock.vn/830/chung-khoan/co-phieu.rss`, 20), MarketWatch Top Stories (10) and Federal Reserve press releases (`https://www.federalreserve.gov/feeds/press_all.xml`, 20). Publishers change their feeds without notice, so this is a record of one day, not a guarantee.
+
 ## Event study
 
 `news event-study` asks whether events (news items) come with abnormal returns. For each event it fits an expected return on an estimation window, measures abnormal returns `AR = R - E[R]` in windows around day 0, sums them into cumulative abnormal returns (CAR) and tests whether the average CAR differs from zero.

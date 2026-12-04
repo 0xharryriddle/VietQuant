@@ -2,6 +2,8 @@
 
 A registry is a directory of verified Research Cards (`vietquant.card`) that you can host with git. It answers one question for a reader: *can I trust that this card is what its author sealed, and has anyone else rerun it?* There is no server, no database and no network access: everything is plain JSON, and `vietquant registry site` turns it into a static website.
 
+The project keeps its own registry in `public/registry` (154 cards: every recipe in both languages and the published Evalbench runs) and serves it at [0xharryriddle.github.io/VietQuant/research/](https://0xharryriddle.github.io/VietQuant/research/). Read its verdicts as a lesson in multiple testing; `public/README.md` explains why.
+
 ```text
 registry/
   index.json            one entry per card, sorted by id, with the badges each earned

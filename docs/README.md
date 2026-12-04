@@ -2,6 +2,8 @@
 
 New to VietQuant? Install it with [getting started](getting-started.md), then work through the tutorials in order. The guides explain each subsystem in depth, and the reference pages list every option.
 
+Also on this website: the public [research registry](https://0xharryriddle.github.io/VietQuant/research/) ([tiếng Việt](https://0xharryriddle.github.io/VietQuant/research/vi/)) of sealed Research Cards, and the [Evalbench leaderboard](https://0xharryriddle.github.io/VietQuant/leaderboard/) ([tiếng Việt](https://0xharryriddle.github.io/VietQuant/leaderboard/vi.html)).
+
 ## Tutorials
 
 Step-by-step lessons that run end to end on synthetic data.

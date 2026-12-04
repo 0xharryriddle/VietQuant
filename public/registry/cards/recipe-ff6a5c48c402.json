@@ -1,0 +1,93 @@
+{
+  "artifacts": [],
+  "card_sha256": "bac2222ecd44e876f3ff558a300c38970f74af1cb9149b2eda4fa0fee55eb48f",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), kiểm tra nhìn trước của giao cắt EMA 12/26 cắt dữ liệu tại 12 thời điểm mẫu và cho kết quả «pass» (0 tín hiệu vào và 0 tín hiệu ra bị lệch), nên giả thuyết được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.521,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.542
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ nếu kiểm tra cắt cụt dữ liệu tại các thời điểm mẫu cho thấy bất kỳ quyết định nào thay đổi khi dữ liệu tương lai bị bỏ đi.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Quyết định của giao cắt EMA 12/26 chỉ dùng dữ liệu đã biết tại thời điểm đó (không nhìn trước).",
+  "id": "recipe-ff6a5c48c402",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Kiểm tra lấy mẫu một số thời điểm; qua kiểm tra không chứng minh không có nhìn trước ở mọi thời điểm."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "audit",
+      "label": "Kết quả kiểm tra",
+      "unit": "text",
+      "value": "pass"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_sampled",
+      "label": "Thời điểm được kiểm",
+      "unit": "int",
+      "value": 12
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_entry",
+      "label": "Tín hiệu vào bị lệch",
+      "unit": "int",
+      "value": 0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_exit",
+      "label": "Tín hiệu ra bị lệch",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run lookahead-ema --lang vi --seed 7",
+    "config_hash": "ad79b549caa6bf0555f233319e0080cd4ee156b193dbe680fc57334dfb61c69a",
+    "data": {
+      "fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_a16e5a8b9c",
+    "seed": 7
+  },
+  "question": "Chiến lược giao cắt EMA 12/26 có nhìn trước dữ liệu tương lai (look-ahead) không?",
+  "result_sha256": "ff6a5c48c402ced723b5a6ea11dbfad05874b9bc4452f59fc4ce5ceaa4918de8",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "lookahead",
+    "recipe:lookahead-ema"
+  ],
+  "title": "Kiểm tra nhìn trước: EMA 12/26",
+  "verdict": "supported"
+}

@@ -1,0 +1,102 @@
+{
+  "artifacts": [],
+  "card_sha256": "d9139f961699a33493460e5599bcbf9088a486048d7eede986b8dbffa95d9c98",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the estimated Kelly fraction of an equal-weight portfolio was 3.16; annual log growth was 16.3% at half Kelly, 21.7% at full Kelly and −0.8% at double Kelly.",
+  "cost": {
+    "cpu_s": 0.051,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.067
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "No test: an in-sample Kelly fraction is very sensitive to estimation error.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "A description of the Kelly fraction of an equal-weight portfolio; there is no hypothesis to test.",
+  "id": "recipe-5e2e1690937a",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "An in-sample Kelly fraction is very sensitive to the error in the mean return; this statistic is not a sizing recommendation."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "f_star",
+      "label": "Kelly fraction",
+      "unit": "number",
+      "value": 3.1558009257312314
+    },
+    {
+      "context": "",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_half",
+      "label": "Log growth, half Kelly",
+      "unit": "pct",
+      "value": 0.16336803598874008
+    },
+    {
+      "context": "",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_full",
+      "label": "Log growth, full Kelly",
+      "unit": "pct",
+      "value": 0.21748644245347573
+    },
+    {
+      "context": "",
+      "decimals": 1,
+      "headline": true,
+      "key": "growth_double",
+      "label": "Log growth, double Kelly",
+      "unit": "pct",
+      "value": -0.007805289988330634
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run kelly-fraction --lang en --seed 7",
+    "config_hash": "1dbeeceed8bc04920d6b3bdcd9980c43ea515f02f2092c204166d1a647a0641d",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "What is the Kelly fraction of an equal-weight portfolio?",
+  "result_sha256": "5e2e1690937ad71bfe52b765ef9135c2ae921530ea5acf615509cf2a4568c9e3",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "sizing",
+    "recipe:kelly-fraction"
+  ],
+  "title": "Kelly fraction",
+  "verdict": "descriptive"
+}

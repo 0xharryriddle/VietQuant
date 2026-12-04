@@ -1,0 +1,93 @@
+{
+  "artifacts": [],
+  "card_sha256": "9208f26b93cd80f1cd9b9df1eae59e97252ec1e439b8e445d7bcdbfbb5067272",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of SMA crossover 20/50 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
+  "cost": {
+    "cpu_s": 0.154,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.172
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Reject if truncating the data at sampled decision times changes any decision, which means the strategy used later data.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Every decision of SMA crossover 20/50 uses only data known at that time (no look-ahead).",
+  "id": "recipe-283272505263",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "The audit samples decision times; passing does not prove there is no look-ahead anywhere."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "audit",
+      "label": "Audit result",
+      "unit": "text",
+      "value": "pass"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_sampled",
+      "label": "Sampled times",
+      "unit": "int",
+      "value": 12
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_entry",
+      "label": "Biased entry signals",
+      "unit": "int",
+      "value": 0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_exit",
+      "label": "Biased exit signals",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run lookahead-sma --lang en --seed 7",
+    "config_hash": "8a5f4998b1e875412a4714b57783103c88142197bfa63e684ab124cf41a5d3a0",
+    "data": {
+      "fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_a16e5a8b9c",
+    "seed": 7
+  },
+  "question": "Does the 20/50 SMA crossover look ahead?",
+  "result_sha256": "2832725052638fac02f492630bd47ad5cd127f8b8b95cfb1bc86f7881a027480",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "lookahead",
+    "recipe:lookahead-sma"
+  ],
+  "title": "Look-ahead audit: SMA 20/50",
+  "verdict": "supported"
+}

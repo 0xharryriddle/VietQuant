@@ -1,0 +1,94 @@
+{
+  "artifacts": [],
+  "card_sha256": "2889a8775f7e6ddc70b086f6dda410e6871ac5d48a7d5ae69b89a662b9a8af8a",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «động lượng» có IC hạng trung bình 0,050 (IC/độ lệch 0,14); sau khi đếm 3 ứng viên, xác suất giảm phát là 88%, nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.209,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.226
+  },
+  "evidence": {
+    "deflated_sharpe": 0.876786589563,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.717741935484,
+    "rejection_rule": "Bác bỏ nếu xác suất Sharpe giảm phát của yếu tố tốt nhất trong 3 ứng viên dưới 0,95 hoặc IC trung bình không dương.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "Yếu tố «động lượng» có hệ số tương quan hạng (rank IC) dương với lợi suất 5 phiên kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
+  "id": "recipe-2fe53d5f1ac6",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "IC đo trên toàn bộ mẫu nghiên cứu, không có lockbox riêng.",
+    "Biểu thức đã chuẩn hóa: Sub(Div($close,Ref($close,126)),1)"
+  ],
+  "metrics": [
+    {
+      "context": "động lượng",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "IC hạng trung bình",
+      "unit": "number",
+      "value": 0.049522424242424236
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC / độ lệch chuẩn",
+      "unit": "number",
+      "value": 0.1410183013355028
+    },
+    {
+      "context": "3 ứng viên; ngưỡng 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Xác suất giảm phát",
+      "unit": "pct",
+      "value": 0.8767865895626452
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Số ứng viên",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run factor-momentum --lang vi --seed 7",
+    "config_hash": "fc4616cb3c6fea7ab54cba8e2e5d5226d9cd7283193766290f69897e4df76aaf",
+    "data": {
+      "fingerprint": "5e94fc5ccfa41c53bdde5f7ac33140826290e52271244034aa28d6c56e95787f",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5e94fc5ccf",
+    "seed": 7
+  },
+  "question": "Yếu tố động lượng 6 tháng có dự báo lợi suất tuần sau trên các mã không?",
+  "result_sha256": "2fe53d5f1ac6271b5d242749ad089184bd1d8dba05bfd82e86b50897796f4286",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-momentum"
+  ],
+  "title": "Yếu tố động lượng",
+  "verdict": "not_supported"
+}

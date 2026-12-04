@@ -1,0 +1,91 @@
+{
+  "artifacts": [],
+  "card_sha256": "c8118b494b710efb9fd700812f8d75e0ef083da76eeeda5a2c5b649f39d4d042",
+  "claim": "According to the rulebook of US equities (NYSE / Nasdaq) (us.equity): lot size 1, settlement T+1, no daily price band, short selling allowed.",
+  "cost": {
+    "cpu_s": 0.025,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.043
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 0,
+    "pbo": null,
+    "rejection_rule": "No test: the answer is read from the venue's rulebook as it is.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "A question about the rules of us.equity; there is no hypothesis to test.",
+  "id": "recipe-f558666964fe",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The answer is read from the built-in, dated rulebook; check it with the venue before relying on it."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "lot_size",
+      "label": "Lot size",
+      "unit": "int",
+      "value": 1
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "settlement_days",
+      "label": "Settlement",
+      "unit": "text",
+      "value": "T+1"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "band",
+      "label": "Price band",
+      "unit": "pct",
+      "value": null
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "allow_short",
+      "label": "Short selling",
+      "unit": "text",
+      "value": "yes"
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run us-settlement-rule --lang en --seed 7",
+    "config_hash": "0000eb9bd407a32b893aa56beb875162ac3884e3ce7fdad1ece6eed8236e6bd8",
+    "seed": 7
+  },
+  "question": "What is the settlement cycle for US equities?",
+  "result_sha256": "f558666964fe64aadf52c256bcf9e9b534aa75f690f2bbd8c74c6f7965784b7a",
+  "schema": "vietquant.card/1",
+  "sources": [
+    {
+      "title": "Source",
+      "url": "https://www.nyse.com/trade/hours-calendars"
+    }
+  ],
+  "tags": [
+    "market_rules",
+    "recipe:us-settlement-rule"
+  ],
+  "title": "US equity settlement",
+  "verdict": "descriptive"
+}

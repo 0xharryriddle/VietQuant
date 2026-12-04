@@ -3,9 +3,9 @@
 `vietquant.rl` is a toolkit for reinforcement learning in quantitative finance. It has fifteen environments that cover signal-to-execution problems (trading, portfolio choice, execution, market making, hedging, optimal stopping, liquidation, routing, wealth management, pairs trading, multi-asset statistical arbitrage, Vietnamese equities, strategy selection, a runtime bridge and multi-agent markets), 47 agents from tabular learners to offline and deep methods, reward shaping, honest evaluation, validation and tuning tools, off-policy evaluation, imitation learning, vectorised environments, multi-agent training and a path to deploy a trained policy in the event runtime. The environments, wrappers, reference agents and evaluation tools run on the standard library; extras add Gymnasium, NumPy, and PyTorch and Stable-Baselines3.
 
 ```bash
-pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"    # Gymnasium adapters
-pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"  # NumPy: batched Trading-v0
-pip install "vietquant[drl] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"   # PyTorch, Stable-Baselines3, sb3-contrib
+pip install "vietquant[rl] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"    # Gymnasium adapters
+pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"  # NumPy: batched Trading-v0
+pip install "vietquant[drl] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"   # PyTorch, Stable-Baselines3, sb3-contrib
 ```
 
 Walkthroughs: [tutorial 8](tutorials/08-reinforcement-learning.md) (the basics), [13](tutorials/13-deep-hedging-and-derivatives.md) (hedging and derivatives), [14](tutorials/14-offline-rl-and-ope.md) (offline RL), [15](tutorials/15-validating-rl-strategies.md) (validation), [16](tutorials/16-multi-agent-markets.md) (multi-agent markets) and [17](tutorials/17-rl-execution-and-deployment.md) (execution and deployment), and [`examples/notebooks/04_reinforcement_learning.ipynb`](../examples/notebooks/04_reinforcement_learning.ipynb). Related guides: [Derivatives pricing](derivatives.md) and [Synthetic markets](synth.md).

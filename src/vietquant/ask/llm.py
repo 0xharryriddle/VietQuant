@@ -311,7 +311,13 @@ def plan_with_llm(
     tokens = usage.get("total_tokens", 0) if isinstance(usage, dict) else 0
     if meter is not None:
         meter.add_llm(1, tokens if isinstance(tokens, int) and tokens >= 0 else 0)
-    intent, params, data = validate_proposal(_extract_json(content))
+    try:
+        intent, params, data = validate_proposal(_extract_json(content))
+    except AskError as exc:
+        raise AskError(
+            f"the language model's plan was rejected ({exc}); nothing was run. "
+            "Ask again without --llm to use the built-in planner"
+        ) from None
     hints = {**data, **hints}
     return finish_plan(
         question=question, lang=lang, intent=intent, params=params, hints=hints,

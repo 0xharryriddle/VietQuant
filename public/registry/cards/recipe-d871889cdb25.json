@@ -1,0 +1,93 @@
+{
+  "artifacts": [],
+  "card_sha256": "878733ab521787d6097f588f78b5462e8d58ce0c9f0ef7b2bc4f70899ebbdae3",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of z-score reversal 5 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
+  "cost": {
+    "cpu_s": 0.452,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.471
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Reject if truncating the data at sampled decision times changes any decision, which means the strategy used later data.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Every decision of z-score reversal 5 uses only data known at that time (no look-ahead).",
+  "id": "recipe-d871889cdb25",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "The audit samples decision times; passing does not prove there is no look-ahead anywhere."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "audit",
+      "label": "Audit result",
+      "unit": "text",
+      "value": "pass"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_sampled",
+      "label": "Sampled times",
+      "unit": "int",
+      "value": 12
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_entry",
+      "label": "Biased entry signals",
+      "unit": "int",
+      "value": 0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_exit",
+      "label": "Biased exit signals",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run lookahead-reversal --lang en --seed 7",
+    "config_hash": "647be9b38fc4f26ca29102eee58cf0954a21c42c6428021d0b373a221bebc24d",
+    "data": {
+      "fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_a16e5a8b9c",
+    "seed": 7
+  },
+  "question": "Does short-term reversal look ahead?",
+  "result_sha256": "d871889cdb254634d8d6beddf2b3096b2a80d809f969264b57e07263f79bac30",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "lookahead",
+    "recipe:lookahead-reversal"
+  ],
+  "title": "Look-ahead audit: reversal",
+  "verdict": "supported"
+}

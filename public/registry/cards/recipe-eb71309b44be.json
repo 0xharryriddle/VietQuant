@@ -1,0 +1,112 @@
+{
+  "artifacts": [],
+  "card_sha256": "59e2e2ace5e23668fdcd2fd716b1273b6132e5677cf1bacaf3df1a22a052f7e0",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «thứ Hai» là −0,045% so với 0,071% ở các phiên còn lại (p = 0,884 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.055,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.072
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ trừ khi p-value một phía của kiểm định Welch (lợi suất trong nhóm so với phần còn lại) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ bằng chứng.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Lợi suất trung bình mỗi phiên trong thứ Hai cao hơn các phiên còn lại.",
+  "id": "recipe-eb71309b44be",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "p-value dùng xấp xỉ chuẩn cho kiểm định Welch.",
+    "Lợi suất là trung bình các mã cùng trọng số; dữ liệu mô phỏng có một thanh mỗi ngày dương lịch nên thứ trong tuần chỉ là nhãn, không phải phiên giao dịch."
+  ],
+  "metrics": [
+    {
+      "context": "thứ Hai",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Lợi suất TB trong nhóm",
+      "unit": "pct",
+      "value": -0.000447644867069951
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Lợi suất TB phần còn lại",
+      "unit": "pct",
+      "value": 0.0007140755213909825
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "p-value đã hiệu chỉnh",
+      "unit": "number",
+      "value": 0.8838744120772466
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": -1.1945799778130015
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Quan sát trong nhóm",
+      "unit": "int",
+      "value": 180
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Tổng quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run monday-effect --lang vi --seed 7",
+    "config_hash": "4369d40ca3f5c6d1678dabe923efd4d8795aa8fbc5246c48b77b0615a1b1e4da",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Lợi suất thứ Hai có cao hơn các ngày còn lại không?",
+  "result_sha256": "eb71309b44be86561d42b99d61c30d0a7cb78cc808d82540718d18040c8d2d41",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:monday-effect"
+  ],
+  "title": "Hiệu ứng thứ Hai",
+  "verdict": "not_supported"
+}

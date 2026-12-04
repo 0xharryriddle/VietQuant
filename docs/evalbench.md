@@ -72,6 +72,7 @@ vietquant evalbench run first-option --out first-option.json
 
 **`run openai`** sends `/chat/completions` requests with the standard library (`urllib`), the item's system and user text, `--temperature` (default 0) and `--max-tokens` (default 1024). The endpoint comes from `--base-url` or `VIETQUANT_LLM_BASE_URL` (up to, not including, `/chat/completions`) and the key from `VIETQUANT_LLM_API_KEY`; the key goes into the `Authorization` header only and appears in no error, cache row, result or card. The endpoint is not recorded either.
 
+- `--label NAME` is the name recorded in the result and on the leaderboard; the request still sends `--model`. Use it when the server's model name says nothing (a local `mlx_lm server` answers to `default_model`). The cache key uses `--model`, not the label, so give each server its own cache file.
 - `--concurrency N` (1 to 64) bounds parallel requests.
 - `--cache FILE` appends one JSON row per answer as it arrives. Rows are keyed by a hash of the model, sampling settings and the item's prompt, so changing the model, temperature or max tokens never reuses an old answer. A rerun asks only for the items that are not cached; a torn last line from a crash is ignored.
 - A request that fails (HTTP 429 or 5xx, timeout, network) is retried `--retries` times (default 2) with doubling back-off. An item that still fails is listed under `errors`, scores 0, is not cached and makes the command exit 1 after it writes the result; rerun with the same cache to retry only those items.
@@ -119,6 +120,36 @@ The board merges result files. Rows are runs, ranked by overall score (equal sco
 ```
 
 The HTML page is self-contained and follows [the design contract](design.md): the shared tokens in light and dark, a run statement, a mono provenance line, right-aligned tabular numbers, sortable headers with a visible direction (the only script), the interval drawn as a bar with the mean marked, and a horizontally scrolling table with a sticky model column on narrow screens. It was checked at 1440 and 390 px in both themes. Vietnamese (`--lang vi`) and English are supported.
+
+## Published results
+
+The project publishes its own runs in `public/evalbench/` and on the website's leaderboard page. On 2026-12-04 two
+models were run through a local OpenAI-compatible server (`mlx_lm server` on Apple silicon; greedy decoding,
+`--max-tokens 512`, the server's default model named with `--label`):
+
+```bash
+vietquant evalbench run openai --model default_model --label "Qwen2.5-0.5B-Instruct" \
+    --base-url http://127.0.0.1:8801/v1 --concurrency 1 --max-tokens 512 --out base.json
+```
+
+| Rank | Model | Overall | 95% CI | Quant exercises | Research methods | Backtest traps | VN market rules |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Qwen2.5-0.5B-Instruct + VietQuant LoRA | 22.8% | 17.4% – 28.8% | 5.9% | 57.4% | 33.3% | 19.7% |
+| 2 | baseline-first-option | 9.5% | 5.1% – 13.9% | 0.0% | 25.9% | 20.0% | 6.1% |
+| 3 | Qwen2.5-0.5B-Instruct | 0.9% | 0.0% – 2.2% | 0.0% | 0.0% | 5.0% | 0.0% |
+
+Read it with three facts in mind:
+
+- **The tuned model is not independent of the benchmark.** The LoRA adapter ([fine-tuning](finetune.md)) was trained
+  on VietQuant's training exercise bank. The quant category uses the same generators with other seeds, and the other
+  categories share topics with the bank. The gain shows the tuning worked on VietQuant's own material; it does not
+  show general skill.
+- **Most of the base model's zero is format.** Only 101 of its 316 answers end with the required final-answer line
+  (all 316 of the tuned model's do); an answer without that line scores 0, as the task instructions say.
+- **Quant exercises need arithmetic.** Both 0.5B models stay near zero there: the tuned model writes the right steps
+  with wrong numbers.
+
+The two run cards are in the public registry (`public/registry`).
 
 ## Research Card
 

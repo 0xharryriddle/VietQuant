@@ -192,6 +192,17 @@ def test_openai_run_uses_env_resumes_from_cache_and_never_leaks_the_key(
         assert SECRET not in path.read_text(encoding="utf-8")
 
 
+def test_openai_label_names_the_run_but_the_server_still_gets_the_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], fake_endpoint: FakeEndpoint
+) -> None:
+    out = tmp_path / "r.json"
+    argv = ("run", "openai", "--model", "default_model", "--label", "Tuned 0.5B", "--limit", "2")
+    code, text, _ = run(capsys, *argv, "--out", str(out))
+    assert code == 0 and text.startswith("Tuned 0.5B (openai)")
+    assert {c["payload"]["model"] for c in fake_endpoint.calls} == {"default_model"}
+    assert json.loads(out.read_text(encoding="utf-8"))["model"] == "Tuned 0.5B"
+
+
 def test_openai_run_with_failures_writes_the_result_and_exits_one(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], fake_endpoint: FakeEndpoint
 ) -> None:

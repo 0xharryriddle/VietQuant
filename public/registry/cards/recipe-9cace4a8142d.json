@@ -1,0 +1,112 @@
+{
+  "artifacts": [],
+  "card_sha256": "793e66d4b618d8f77b2b86055b5019fef2db93f23f110b73ff2b9b4f5344113f",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “Monday” was −0.045% against 0.071% on all other days (p = 0.884 after adjusting for 1 bucket(s)), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.055,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.072
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Reject unless the one-sided Welch p-value (returns inside the bucket versus all other days) is below 0.05. Fewer than 10 observations in the bucket is inconclusive.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Mean daily return in Monday is higher than on all other days.",
+  "id": "recipe-9cace4a8142d",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "p-values use the normal approximation to Welch's t.",
+    "Returns are the equal-weight average of the symbols; synthetic bars are calendar days, so weekdays are labels, not exchange sessions."
+  ],
+  "metrics": [
+    {
+      "context": "Monday",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Mean return in bucket",
+      "unit": "pct",
+      "value": -0.000447644867069951
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Mean return elsewhere",
+      "unit": "pct",
+      "value": 0.0007140755213909825
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "Adjusted p-value",
+      "unit": "number",
+      "value": 0.8838744120772466
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": -1.1945799778130015
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Observations in bucket",
+      "unit": "int",
+      "value": 180
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Total observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run monday-effect --lang en --seed 7",
+    "config_hash": "b76c8bc6ff729065c0302dfd31b3ee15df5c8cb7e9a0f20e0770d2b62f89c7c0",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Are Monday returns higher than on other days?",
+  "result_sha256": "9cace4a8142d0b7e82644e3bec92c78211837d7c0f4a2924f6a8cffa650991e9",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:monday-effect"
+  ],
+  "title": "Monday effect",
+  "verdict": "not_supported"
+}

@@ -92,19 +92,19 @@ The verdicts do not depend on a lucky seed: `vietquant trapbench robustness --se
 
 ## Installation
 
-VietQuant requires Python 3.11 or later. The current release is [0.3.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.0). It is not on PyPI yet, so install it from GitHub:
+VietQuant requires Python 3.11 or later. The current release is [0.3.1](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.1). It is not on PyPI yet, so install it from GitHub:
 
 ```bash
-pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"
+pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
 # or the wheel attached to the release
-pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.0/vietquant-0.3.0-py3-none-any.whl"
+pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.1/vietquant-0.3.1-py3-none-any.whl"
 ```
 
-Drop `@v0.3.0` from the first command to install the latest `main` instead.
+Drop `@v0.3.1` from the first command to install the latest `main` instead.
 
 | Extra | Adds | Install |
 |---|---|---|
-| `data` | pandas, polars, pyarrow, duckdb (file sources, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"` |
+| `data` | pandas, polars, pyarrow, duckdb (file sources, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` |
 | `live` | websockets, msgpack (streaming feeds and brokers) | `pip install "vietquant[live] @ git+…"` |
 | `providers` | ccxt, yfinance | `pip install "vietquant[providers] @ git+…"` |
 | `fast` | numpy (vectorised engine) | `pip install "vietquant[fast] @ git+…"` |
@@ -117,7 +117,7 @@ Drop `@v0.3.0` from the first command to install the latest `main` instead.
 
 The optional Rust core builds with `maturin develop --release -m rust/vietquant-core/Cargo.toml`; a Docker image runs the API server (see [deployment](docs/deployment.md)).
 
-For R, run `remotes::install_github("0xharryriddle/VietQuant@v0.3.0", subdir = "r/vietquant")` and then `vietquant::vq_install()`. See [R](docs/r.md).
+For R, run `remotes::install_github("0xharryriddle/VietQuant@v0.3.1", subdir = "r/vietquant")` and then `vietquant::vq_install()`. See [R](docs/r.md).
 
 ## Quick start
 
@@ -369,6 +369,8 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 
 ## Documentation
 
+The documentation is also published as a website: [https://0xharryriddle.github.io/VietQuant/](https://0xharryriddle.github.io/VietQuant/), with the public [research registry](https://0xharryriddle.github.io/VietQuant/research/) of sealed cards and the [Evalbench leaderboard](https://0xharryriddle.github.io/VietQuant/leaderboard/).
+
 | Guide | Covers |
 |---|---|
 | [Getting started](docs/getting-started.md) | Installation, the app, the CLI and your own data |
@@ -401,7 +403,7 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 
 ## Project status
 
-VietQuant is pre-1.0; the current release is `0.3.0` ([release notes](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.0)). The public API is the set of names in `vietquant.__all__`; it may still change between minor versions, and every change is recorded in the [changelog](CHANGELOG.md).
+VietQuant is pre-1.0; the current release is `0.3.1` ([release notes](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.1)). The public API is the set of names in `vietquant.__all__`; it may still change between minor versions, and every change is recorded in the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > Results from backtests, simulators and paper trading are not evidence of tradable performance, and nothing here is investment advice. Broker adapters (SSI, DNSE, Alpaca, OANDA, Binance testnet) follow the providers' documentation but **have not been exercised against real accounts**; public crypto feeds and yfinance were checked live, as recorded in `vietquant providers`. Orders reach a real broker only in `live` mode with both `--live` and an acknowledgement in the config. Read the [methodology](docs/methodology.md) and [live trading](docs/live.md) limits before relying on any of it.

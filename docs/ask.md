@@ -260,6 +260,11 @@ are rebuilt by the same engine as the rule-based planner, so a model cannot weak
 questions are refused locally and never leave the machine. Tokens used are recorded in the card's `cost`
 (`llm_calls`, `llm_tokens`). There is no fallback: if the call or the proposal fails, the command fails.
 
+A local server works too: `mlx_lm server` or any other OpenAI-compatible server, with `VIETQUANT_LLM_API_KEY` set to any
+placeholder. Tested on 2026-12-04 against `mlx_lm server` running Qwen2.5-0.5B-Instruct: the call worked and the
+validator rejected the model's proposal (`unknown key(s) day, month, year`), so nothing ran. A model that small does
+not follow the proposal schema; use a larger one, or the built-in planner.
+
 ## `research-auto`: several hypotheses, one budget
 
 ```bash

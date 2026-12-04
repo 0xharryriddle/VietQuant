@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-04
+
+### Added
+
+- **Public website**: the documentation, the project's research registry (`research/`, `research/vi/`) and the Evalbench leaderboard (`leaderboard/`) at https://0xharryriddle.github.io/VietQuant/, built by `tools/build_site.sh` from `public/` and published from the `gh-pages` branch without Actions ([deployment](docs/deployment.md#docs-site)).
+- **Seed research registry** in `public/registry`: 154 sealed cards, every recipe in Vietnamese and English plus the published Evalbench runs ([public data](public/README.md)).
+- **Published Evalbench results** in `public/evalbench`: Qwen2.5-0.5B-Instruct 0.9%, the same model with the VietQuant LoRA 22.8%, and the first-option baseline 9.5%, run through a local OpenAI-compatible server; the guide states why the tuned model is not independent of the benchmark ([Evalbench](docs/evalbench.md#published-results)).
+- `vietquant evalbench run --label NAME` records a readable model name when the server's model name says nothing.
+
+### Changed
+
+- `vietquant ask --llm`: a rejected model proposal now says that nothing ran and points to the built-in planner. Tested live against a local `mlx_lm server`; a 0.5B model does not follow the proposal schema ([ask](docs/ask.md)).
+- `vietquant registry reproduce` reruns cards through `vietquant card reproduce` only; the separate fallback for `ask` and `recipes run` is gone.
+- `news fetch` was run against five real feeds (VnExpress, CafeF, Vietstock, MarketWatch, Federal Reserve) with no rejected row ([news](docs/news-events.md)).
+
 ## [0.3.0] - 2026-12-03
 
 ### Added
@@ -341,7 +356,8 @@ First public release, published on [GitHub](https://github.com/0xharryriddle/Vie
 - `cscv` and `CSCVResult` moved from `vietquant.rl.validation` to `vietquant.stats.overfitting`; `vietquant.rl.validation` imports them from there.
 - Lab configs and the runtime resolve venue rules from dated rulebooks. A backtest dated before a rulebook's first sourced version (for example `vn.hose` before 2016-09-12) is now an error instead of silently using today's rules.
 
-[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/0xharryriddle/VietQuant/releases/tag/v0.1.0

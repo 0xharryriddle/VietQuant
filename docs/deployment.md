@@ -24,7 +24,7 @@ $ VIETQUANT_SERVER_TOKENS="alice:trader:85d35da9…" vietquant serve &
 $ curl -s -o /dev/null -w "%{http_code}\n" localhost:8800/version
 401
 $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
-{"version":"0.3.0","python":"3.11.15","api":1}
+{"version":"0.3.1","python":"3.11.15","api":1}
 ```
 
 - `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
@@ -194,6 +194,15 @@ uv run --locked --no-sync mkdocs build --strict -d site
 
 Links from the docs to files outside `docs/` (examples, license, changelog) resolve on GitHub but not in the built site; they are reported at info level.
 
+The public website at [0xharryriddle.github.io/VietQuant](https://0xharryriddle.github.io/VietQuant/) is the documentation plus two generated sections from `public/` (see `public/README.md`): the research registry at `research/` (`research/vi/` in Vietnamese) and the Evalbench leaderboard at `leaderboard/`. `tools/build_site.sh OUT` builds all of it; it verifies the registry first and stops if a card fails. GitHub Pages serves the `gh-pages` branch, which holds only the built files and is published by hand, without Actions:
+
+```bash
+tools/build_site.sh /tmp/site
+git -C /tmp/site init -b gh-pages && git -C /tmp/site add -A
+git -C /tmp/site commit -m "site: $(git rev-parse --short HEAD)"
+git -C /tmp/site push --force https://github.com/0xharryriddle/VietQuant.git gh-pages
+```
+
 ## Continuous integration and releases
 
 Workflow definitions live in `.github/workflows-disabled/`: `ci.yml` (lint, tests and the verification gate on Linux and macOS, Python 3.11–3.13), `release.yml` (build the sdist and wheel on a tag, publish through PyPI trusted publishing) and `docs.yml` (deploy the site). They are disabled on purpose and have not been run; enabling them and publishing to PyPI are the owner's decisions. The local gate is `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)).
@@ -206,4 +215,4 @@ Releases are cut locally until then. For version `X.Y.Z`:
 4. **Build and check the artifacts.** `uv build --out-dir dist` and `uv run --locked --no-sync python tools/check_artifacts.py dist`.
 5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach the wheel and sdist to a GitHub release (`gh release create vX.Y.Z dist/*`).
 
-0.1.0, 0.2.0 and 0.3.0 were released this way, on GitHub only, not on PyPI.
+0.1.0, 0.2.0, 0.3.0 and 0.3.1 were released this way, on GitHub only, not on PyPI.

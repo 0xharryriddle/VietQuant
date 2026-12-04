@@ -2,17 +2,17 @@
 
 ## Install
 
-VietQuant needs Python ≥ 3.11 and has no runtime dependencies. The current release is [0.3.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.0). It is not on PyPI yet, so install it from GitHub:
+VietQuant needs Python ≥ 3.11 and has no runtime dependencies. The current release is [0.3.1](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.1). It is not on PyPI yet, so install it from GitHub:
 
 ```bash
-pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"
+pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
 # optional extras: [data] = pandas, polars, pyarrow, duckdb; [rl] = gymnasium; [all] = every extra except drl
-pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.0"
+pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
 # or the wheel attached to the release
-pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.0/vietquant-0.3.0-py3-none-any.whl"
+pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.1/vietquant-0.3.1-py3-none-any.whl"
 ```
 
-Drop `@v0.3.0` to install the latest `main`.
+Drop `@v0.3.1` to install the latest `main`.
 
 For R, see [R](r.md). To work from source, run `uv sync --group dev --extra all` instead (see [CONTRIBUTING](../CONTRIBUTING.md)). Check the install:
 

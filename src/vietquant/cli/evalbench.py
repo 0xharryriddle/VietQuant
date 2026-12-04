@@ -77,6 +77,11 @@ def add_evalbench_parser(commands: argparse._SubParsersAction) -> None:
     _filters(run)
     run.add_argument("--model", help="model name (required for openai; default: the baseline)")
     run.add_argument(
+        "--label",
+        help="name recorded on the leaderboard (default: --model); for servers whose model "
+        "name says nothing, such as a local server's default model",
+    )
+    run.add_argument(
         "--base-url", help="endpoint up to /chat/completions (or $VIETQUANT_LLM_BASE_URL)"
     )
     run.add_argument("--concurrency", type=int, default=4, help="parallel requests (1-64)")
@@ -181,6 +186,7 @@ def _command(args: argparse.Namespace) -> str:
             parts += [
                 "--model",
                 args.model,
+                *(["--label", args.label] if args.label else []),
                 "--temperature",
                 str(args.temperature),
                 "--max-tokens",
@@ -234,10 +240,10 @@ def _evaluate(args: argparse.Namespace) -> int:
                 on_progress=progress,
             )
             print(file=sys.stderr)
-            runner, model = "openai", args.model
+            runner, model = "openai", args.label or args.model
         else:
             output = runners.run_baseline(args.runner, items)
-            runner, model = args.runner, args.model or f"baseline-{args.runner}"
+            runner, model = args.runner, args.label or args.model or f"baseline-{args.runner}"
         meter.add_llm(output.usage["calls"], output.usage["tokens"])
     graded = score.grade(items, output.responses)
     run_date = args.date or _today()

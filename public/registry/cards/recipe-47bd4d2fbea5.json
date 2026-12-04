@@ -1,0 +1,99 @@
+{
+  "artifacts": [],
+  "card_sha256": "3747a25ba329401d9cec77357239a879bf17d91b57f2778354ed8a8f1b67eee4",
+  "claim": "Theo hồ sơ quy định của VN30 index futures (HNX derivatives market) (vn.vn30f): lô giao dịch 1 cổ phiếu, thanh toán T+1, biên độ giá ±7%, cho phép bán khống.",
+  "cost": {
+    "cpu_s": 0.024,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.041
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 0,
+    "pbo": null,
+    "rejection_rule": "Không kiểm định: câu trả lời lấy nguyên từ hồ sơ quy định của thị trường.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Câu hỏi về quy định của vn.vn30f; không có giả thuyết để kiểm định.",
+  "id": "recipe-47bd4d2fbea5",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Câu trả lời lấy từ hồ sơ quy định tích hợp sẵn và có ngày hiệu lực; kiểm tra lại với sàn trước khi dựa vào."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "lot_size",
+      "label": "Lô giao dịch",
+      "unit": "int",
+      "value": 1
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "settlement_days",
+      "label": "Thanh toán",
+      "unit": "text",
+      "value": "T+1"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "band",
+      "label": "Biên độ giá",
+      "unit": "pct",
+      "value": 0.07
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "allow_short",
+      "label": "Bán khống",
+      "unit": "text",
+      "value": "yes"
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run vn30f-rules --lang vi --seed 7",
+    "config_hash": "40f9a3bc01b011141d960768adffb554cca8b128fb9aa79f1b0f7f6f620de935",
+    "seed": 7
+  },
+  "question": "Lô giao dịch của phái sinh VN30F là bao nhiêu?",
+  "result_sha256": "47bd4d2fbea50069055cd11f5e730c8745435185e6a945b7566fd6521f161361",
+  "schema": "vietquant.card/1",
+  "sources": [
+    {
+      "title": "Contract spec (MBS, 2025)",
+      "url": "https://www.mbs.com.vn/files/uploads/2025/05/1.-Quy-dinh-giao-dich-hdtl-csvn30.pdf;"
+    },
+    {
+      "title": "Initial margin 17% (broker-applied VSDC rate; Yuanta, effective 2025-10-10)",
+      "url": "https://support.yuanta.com.vn/support/hop-dong-tuong-lai/dieu-kien-dieu-khoan-giao-dich-chung-khoan-phai-sinh-25."
+    },
+    {
+      "title": "Fees",
+      "url": "https://images.vps.com.vn/2025/files/bieu-phi-giao-dich-chung-khoan-phai-sinh-05052025-cd8e.pdf."
+    }
+  ],
+  "tags": [
+    "market_rules",
+    "recipe:vn30f-rules"
+  ],
+  "title": "Quy định phái sinh VN30F",
+  "verdict": "descriptive"
+}

@@ -1409,6 +1409,7 @@ TESTS_FILES = (
 TOOLS_FILES = (
     "tools/bench/native_bench.py",
     "tools/bench/run.py",
+    "tools/build_site.sh",
     "tools/check_artifacts.py",
     "tools/gen_alpha158_golden.py",
     "tools/gen_alpha360_golden.py",

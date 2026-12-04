@@ -1,0 +1,103 @@
+{
+  "artifacts": [],
+  "card_sha256": "95af92645886022b4552858e9a3e19d942fbcab00dc260685f5bf6e8a9712a35",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of the market (equal-weight average) was 0.062% on low-volatility days and 0.061% on high-volatility days (one-sided p = 0.496), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.086,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.103
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Days are split by the trailing 20-day volatility against the sample median. Reject unless the one-sided Welch p-value is below 0.05; fewer than 10 observations in a group is inconclusive.",
+    "trials": {
+      "budget": 0,
+      "n": 1
+    }
+  },
+  "hypothesis": "The mean daily return of the market (equal-weight average) is higher on low-volatility days than on high-volatility days.",
+  "id": "recipe-4df16bee04f2",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Days are split at the sample median: descriptive, not a tradable rule.",
+    "p-values use the normal approximation."
+  ],
+  "metrics": [
+    {
+      "context": "n = 620",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_low",
+      "label": "Mean, low-vol days",
+      "unit": "pct",
+      "value": 0.0006217157667415892
+    },
+    {
+      "context": "n = 619",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_high",
+      "label": "Mean, high-vol days",
+      "unit": "pct",
+      "value": 0.0006136766536861813
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "One-sided p-value",
+      "unit": "number",
+      "value": 0.4957219043819415
+    },
+    {
+      "context": "low",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": 0.010723800973607986
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run market-vol-regime --lang en --seed 7",
+    "config_hash": "86b80fa6aa6b593f9e4e114652db5bd05e892c59f3d889c51bdd5150e102615c",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Are market returns higher on low-volatility days (volatility regime)?",
+  "result_sha256": "4df16bee04f23409b2dfb6e0c2276a99daa0c757c454689643319253e973c1c2",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "regime",
+    "recipe:market-vol-regime"
+  ],
+  "title": "Returns by volatility regime",
+  "verdict": "not_supported"
+}

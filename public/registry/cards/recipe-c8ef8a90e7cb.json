@@ -1,0 +1,99 @@
+{
+  "artifacts": [],
+  "card_sha256": "844609afbcc805fbc7e5d64abd93d242c7901a04939c73bfdb32a22926aae306",
+  "claim": "According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.",
+  "cost": {
+    "cpu_s": 0.024,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.041
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 0,
+    "pbo": null,
+    "rejection_rule": "No test: the answer is read from the venue's rulebook as it is.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "A question about the rules of vn.hose; there is no hypothesis to test.",
+  "id": "recipe-c8ef8a90e7cb",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The answer is read from the built-in, dated rulebook; check it with the venue before relying on it."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "lot_size",
+      "label": "Lot size",
+      "unit": "int",
+      "value": 100
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "settlement_days",
+      "label": "Settlement",
+      "unit": "text",
+      "value": "T+2"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "band",
+      "label": "Price band",
+      "unit": "pct",
+      "value": 0.07
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "allow_short",
+      "label": "Short selling",
+      "unit": "text",
+      "value": "no"
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run vn-price-band-rule --lang en --seed 7",
+    "config_hash": "7ae53b774ca290e37936db3f67f6ec36c040a5f75a0e715b76fe6bfc0399e48a",
+    "seed": 7
+  },
+  "question": "What is the daily price band on HOSE?",
+  "result_sha256": "c8ef8a90e7cbe7d2b81a9ed523bf51b2a20c544df421e9c76cd15eafa331cfb5",
+  "schema": "vietquant.card/1",
+  "sources": [
+    {
+      "title": "HOSE rulebook summary (Feb 2026)",
+      "url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf"
+    },
+    {
+      "title": "No PLO on HOSE",
+      "url": "https://acbs.com.vn/acbsmedia/2026/09/Giao-dich-chung-khoanco-phieu-Trai-phieu.pdf"
+    },
+    {
+      "title": "Settlement T+2; shares bought are usable only after settlement (before 13",
+      "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
+    }
+  ],
+  "tags": [
+    "market_rules",
+    "recipe:vn-price-band-rule"
+  ],
+  "title": "HOSE price band",
+  "verdict": "descriptive"
+}

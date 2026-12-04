@@ -1,0 +1,94 @@
+{
+  "artifacts": [],
+  "card_sha256": "c43f7c20afe287f5b1be3a4db8ca42064853c025cb24075c947292ea8d62fcfc",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the factor “distance from the 20-day average” had a mean rank IC of 0.007 (IC information ratio 0.02); after counting 3 candidate(s), its deflated probability is 54%, so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.216,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.233
+  },
+  "evidence": {
+    "deflated_sharpe": 0.539057574384,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.766129032258,
+    "rejection_rule": "Reject if the deflated Sharpe probability of the best of the 3 candidate(s) is below 0.95 or its mean IC is not positive.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "The factor “distance from the 20-day average” has a positive rank IC with the next 5-day return that stays significant after counting every candidate tried.",
+  "id": "recipe-46cf20e4050b",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "IC is measured on the whole research sample; no separate lockbox.",
+    "Canonical expression: Sub(Div($close,Mean($close,50)),1)"
+  ],
+  "metrics": [
+    {
+      "context": "distance from the 20-day average",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "Mean rank IC",
+      "unit": "number",
+      "value": 0.007111111111111111
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC information ratio",
+      "unit": "number",
+      "value": 0.021489945701953707
+    },
+    {
+      "context": "3 candidate(s); bar 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Deflated probability",
+      "unit": "pct",
+      "value": 0.5390575743836995
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Candidates",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run factor-ma-gap --lang en --seed 7",
+    "config_hash": "56aba4fbb782a67c797df20bf14bc34ef443c2231d30e03695286a2fb6300713",
+    "data": {
+      "fingerprint": "5e94fc5ccfa41c53bdde5f7ac33140826290e52271244034aa28d6c56e95787f",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5e94fc5ccf",
+    "seed": 7
+  },
+  "question": "Does the price distance from the 20-day average predict next-week returns as a factor?",
+  "result_sha256": "46cf20e4050bae2ff2442ea5391aeac9c76f49206213954a3f587f4b7fc078fe",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-ma-gap"
+  ],
+  "title": "Distance-from-average factor",
+  "verdict": "not_supported"
+}

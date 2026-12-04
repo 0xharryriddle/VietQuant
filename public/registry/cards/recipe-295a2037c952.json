@@ -1,0 +1,91 @@
+{
+  "artifacts": [],
+  "card_sha256": "57bf36d177c09da6c0702c8a62f629f2fddb41daf8ea440f0f1dbcf181c9dbd6",
+  "claim": "Theo hồ sơ quy định của US equities (NYSE / Nasdaq) (us.equity): lô giao dịch 1 cổ phiếu, thanh toán T+1, không có biên độ giá, cho phép bán khống.",
+  "cost": {
+    "cpu_s": 0.024,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.041
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 0,
+    "pbo": null,
+    "rejection_rule": "Không kiểm định: câu trả lời lấy nguyên từ hồ sơ quy định của thị trường.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Câu hỏi về quy định của us.equity; không có giả thuyết để kiểm định.",
+  "id": "recipe-295a2037c952",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Câu trả lời lấy từ hồ sơ quy định tích hợp sẵn và có ngày hiệu lực; kiểm tra lại với sàn trước khi dựa vào."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "lot_size",
+      "label": "Lô giao dịch",
+      "unit": "int",
+      "value": 1
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "settlement_days",
+      "label": "Thanh toán",
+      "unit": "text",
+      "value": "T+1"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "band",
+      "label": "Biên độ giá",
+      "unit": "pct",
+      "value": null
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "allow_short",
+      "label": "Bán khống",
+      "unit": "text",
+      "value": "yes"
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run us-settlement-rule --lang vi --seed 7",
+    "config_hash": "baaace6f08d3c336dad3f69aa2441b754388bcb714523071bc2552e9d830f55d",
+    "seed": 7
+  },
+  "question": "Chu kỳ thanh toán của cổ phiếu Mỹ là gì?",
+  "result_sha256": "295a2037c95267c77d3066db5700794dc59f81422726fefb84ec54dbff17bc05",
+  "schema": "vietquant.card/1",
+  "sources": [
+    {
+      "title": "Source",
+      "url": "https://www.nyse.com/trade/hours-calendars"
+    }
+  ],
+  "tags": [
+    "market_rules",
+    "recipe:us-settlement-rule"
+  ],
+  "title": "Thanh toán cổ phiếu Mỹ",
+  "verdict": "descriptive"
+}

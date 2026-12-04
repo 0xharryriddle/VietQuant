@@ -1,0 +1,150 @@
+{
+  "artifacts": [],
+  "card_sha256": "18a13346e68f3b38fe22609b18dbd61645839f6d94f10877d7ffbd9042245b22",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), lợi suất trung bình mỗi phiên của giao cắt SMA 20/50 là 0,051% ở ngày ít biến động và 0,023% ở ngày nhiều biến động (p một phía = 0,682), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.235,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.252
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [
+      {
+        "fix": "The edge rests on a few outliers. Re-run without the best trades; if the result disappears, widen the sample or find what makes those trades special.",
+        "id": "concentration",
+        "severity": "high",
+        "title": "The top 3 trades make 179% of the total profit"
+      },
+      {
+        "fix": "Size positions to the account's max_leverage, or raise it only if the broker really lends that much.",
+        "id": "leverage_rejects",
+        "severity": "medium",
+        "title": "2 order(s) were rejected by the leverage limit"
+      },
+      {
+        "fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.",
+        "id": "crisis_periods",
+        "severity": "low",
+        "title": "The run covers 1 named stress window(s)"
+      }
+    ],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Phiên được chia theo biến động 20 phiên trước đó so với trung vị mẫu. Bác bỏ trừ khi p-value một phía của kiểm định Welch nhỏ hơn 0,05; dưới 10 quan sát mỗi nhóm là chưa đủ bằng chứng.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Lợi suất trung bình mỗi phiên của giao cắt SMA 20/50 trong các ngày nhiều biến động cao hơn các ngày ít biến động.",
+  "id": "recipe-2f38147477ab",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Ngày được chia theo trung vị của cả mẫu: mô tả, không phải quy tắc giao dịch được.",
+    "p-value dùng xấp xỉ chuẩn."
+  ],
+  "metrics": [
+    {
+      "context": "n = 368",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_low",
+      "label": "TB ngày ít biến động",
+      "unit": "pct",
+      "value": 0.0005059970405875061
+    },
+    {
+      "context": "n = 367",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_high",
+      "label": "TB ngày nhiều biến động",
+      "unit": "pct",
+      "value": 0.0002269742647519985
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value một phía",
+      "unit": "number",
+      "value": 0.6820141520104485
+    },
+    {
+      "context": "high",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": -0.4733385039732388
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Số quan sát",
+      "unit": "int",
+      "value": 755
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run trend-high-vol-regime --lang vi --seed 7",
+    "config": {
+      "account": {
+        "initial_cash": "1000000"
+      },
+      "costs": {
+        "commission_bps": 10
+      },
+      "data": {
+        "synthetic": {
+          "periods": 756,
+          "seed": 7,
+          "start": "2019-01-01T00:00:00Z",
+          "symbols": [
+            "AAA",
+            "BBB",
+            "CCC",
+            "DDD"
+          ]
+        }
+      },
+      "strategy": {
+        "name": "sma_crossover",
+        "params": {
+          "fast": 20,
+          "slow": 50
+        }
+      }
+    },
+    "config_hash": "43fa29b54a30adc8fa6e108aab56a488ec018da7cc5a2e1c6d42ae2c9ba80907",
+    "data": {
+      "fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_a16e5a8b9c",
+    "seed": 7
+  },
+  "question": "Chiến lược theo xu hướng SMA có sinh lời hơn khi biến động cao không?",
+  "result_sha256": "2f38147477ab336615d13bcdbb3123ab6e62adf34eb8119cc0fd220ce01a604b",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "regime",
+    "recipe:trend-high-vol-regime"
+  ],
+  "title": "Xu hướng trong chế độ nhiều biến động",
+  "verdict": "not_supported"
+}

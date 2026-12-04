@@ -1,0 +1,94 @@
+{
+  "artifacts": [],
+  "card_sha256": "3ea930652a7b8a7ee3c6e48638ab48afc870c2d92f11bad1d013f601d306d5a1",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «khoảng cách tới MA20» có IC hạng trung bình 0,007 (IC/độ lệch 0,02); sau khi đếm 3 ứng viên, xác suất giảm phát là 54%, nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.216,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.233
+  },
+  "evidence": {
+    "deflated_sharpe": 0.539057574384,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.766129032258,
+    "rejection_rule": "Bác bỏ nếu xác suất Sharpe giảm phát của yếu tố tốt nhất trong 3 ứng viên dưới 0,95 hoặc IC trung bình không dương.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "Yếu tố «khoảng cách tới MA20» có hệ số tương quan hạng (rank IC) dương với lợi suất 5 phiên kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
+  "id": "recipe-0ba0da473f37",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "IC đo trên toàn bộ mẫu nghiên cứu, không có lockbox riêng.",
+    "Biểu thức đã chuẩn hóa: Sub(Div($close,Mean($close,50)),1)"
+  ],
+  "metrics": [
+    {
+      "context": "khoảng cách tới MA20",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "IC hạng trung bình",
+      "unit": "number",
+      "value": 0.007111111111111111
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC / độ lệch chuẩn",
+      "unit": "number",
+      "value": 0.021489945701953707
+    },
+    {
+      "context": "3 ứng viên; ngưỡng 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Xác suất giảm phát",
+      "unit": "pct",
+      "value": 0.5390575743836995
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Số ứng viên",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run factor-ma-gap --lang vi --seed 7",
+    "config_hash": "c6d8f2fc9392a0f561e2ece0d2c70425e1d5f816379019a3748222c232da6f72",
+    "data": {
+      "fingerprint": "5e94fc5ccfa41c53bdde5f7ac33140826290e52271244034aa28d6c56e95787f",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5e94fc5ccf",
+    "seed": 7
+  },
+  "question": "Yếu tố khoảng cách giá tới MA20 có dự báo lợi suất tuần sau không?",
+  "result_sha256": "0ba0da473f37453f0c284ea8270efe27921ba152fecf381ad343f46f599e6367",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-ma-gap"
+  ],
+  "title": "Yếu tố khoảng cách tới MA20",
+  "verdict": "not_supported"
+}

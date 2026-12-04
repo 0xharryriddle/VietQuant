@@ -1,0 +1,94 @@
+{
+  "artifacts": [],
+  "card_sha256": "51760fa750ad2aeb05ab7c90983ce924c31ce339e39abe5a200f38f8013b8544",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «dòng tiền theo khối lượng (kiểu khối ngoại)» có IC hạng trung bình 0,007 (IC/độ lệch 0,02); sau khi đếm 3 ứng viên, xác suất giảm phát là 52%, nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.215,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.232
+  },
+  "evidence": {
+    "deflated_sharpe": 0.524000673198,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.967741935484,
+    "rejection_rule": "Bác bỏ nếu xác suất Sharpe giảm phát của yếu tố tốt nhất trong 3 ứng viên dưới 0,95 hoặc IC trung bình không dương.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "Yếu tố «dòng tiền theo khối lượng (kiểu khối ngoại)» có hệ số tương quan hạng (rank IC) dương với lợi suất 5 phiên kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
+  "id": "recipe-30d963beabe2",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "IC đo trên toàn bộ mẫu nghiên cứu, không có lockbox riêng.",
+    "Biểu thức đã chuẩn hóa: Div(Sum(Mul(Sign(Sub($close,Ref($close,1))),$volume),5),Sum($volume,5))"
+  ],
+  "metrics": [
+    {
+      "context": "dòng tiền theo khối lượng (kiểu khối ngoại)",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "IC hạng trung bình",
+      "unit": "number",
+      "value": 0.007001639932287676
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC / độ lệch chuẩn",
+      "unit": "number",
+      "value": 0.020673302235332206
+    },
+    {
+      "context": "3 ứng viên; ngưỡng 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Xác suất giảm phát",
+      "unit": "pct",
+      "value": 0.5240006731977942
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Số ứng viên",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run factor-flow --lang vi --seed 7",
+    "config_hash": "a3ddd0ee816fc8c38005b4ede0d089262062d560dc35832c3fd6d295699eeee8",
+    "data": {
+      "fingerprint": "5e94fc5ccfa41c53bdde5f7ac33140826290e52271244034aa28d6c56e95787f",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5e94fc5ccf",
+    "seed": 7
+  },
+  "question": "Yếu tố dòng tiền kiểu khối ngoại (khối lượng có dấu) có dự báo lợi suất không?",
+  "result_sha256": "30d963beabe2a1ef9d435e9b6706c2794a48ad707125b438ff956f93d6552122",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-flow"
+  ],
+  "title": "Yếu tố dòng tiền kiểu khối ngoại",
+  "verdict": "not_supported"
+}

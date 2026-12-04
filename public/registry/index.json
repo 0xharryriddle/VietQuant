@@ -1,0 +1,3649 @@
+{
+  "cards": [
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "7e43b56722d01baeb6b1667f4fe50bceda05c6f4af33008ef754b28257df51a0",
+      "claim": "Qwen2.5-0.5B-Instruct + VietQuant LoRA scored 22.8% (95% CI 17.4% to 28.8%) on 316 items; strongest category research methods at 57.4%, weakest quantitative exercises at 5.9%.",
+      "file_sha256": "6de4e228ffb38b13522439ca164404aa24cc99dd736738cabb3b98a035399269",
+      "id": "bench-9121e108ec36",
+      "kind": "bench",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "9121e108ec3640ff31ae63cb4959871d03268105aba036b876e2b248ec62ff4a",
+      "tags": [
+        "evalbench",
+        "openai"
+      ],
+      "title": "Evalbench v1: Qwen2.5-0.5B-Instruct + VietQuant LoRA",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "98737f66aa954c95ccfb33e8a58607efaa6d3289688b16c6707851248339c1cc",
+      "claim": "Qwen2.5-0.5B-Instruct scored 0.9% (95% CI 0.0% to 2.2%) on 316 items; strongest category backtest traps at 5.0%, weakest research methods at 0.0%.",
+      "file_sha256": "3b26d4b9ed90543094ace897c9a5d8a0df69db96cd53f05dc1640df57dfaa229",
+      "id": "bench-f0fccdcda19b",
+      "kind": "bench",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "f0fccdcda19b29aa518d5069a4ec2ab4c72a826e739217e488639a452c1aee9f",
+      "tags": [
+        "evalbench",
+        "openai"
+      ],
+      "title": "Evalbench v1: Qwen2.5-0.5B-Instruct",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "366538aa8273d3320090e5f5a09fdfa860abf3005850117a00a8921d3b2c8563",
+      "claim": "On seeded synthetic data (seed 7, 756 days), z-score reversal 20 had a Sharpe ratio of −0.82 and a maximum drawdown of −43.2%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 9%, so the hypothesis is not supported.",
+      "file_sha256": "e9490ed5ac0421727233adf539c06b001085f3cbe24978d52db3411c7807ecd5",
+      "id": "recipe-03ee02abf759",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "03ee02abf759991a96c6cf77b5f1228905286a18b0af1d87096700b238e05d4e",
+      "tags": [
+        "reversal",
+        "recipe:mean-reversion-20"
+      ],
+      "title": "20-day mean reversion",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "dc6f2d8ff2d8b6ed01fd28741d1caf2d568f9ec76b5925b1ea57a5385c3cafd5",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1008 ngày), động lượng chéo (mua-bán khống) 252 đạt tỷ lệ Sharpe 1,01 và sụt giảm tối đa −8,5%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 96%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "74b44f14bbf99e4cab09b0eb86b901b67820645b8ca09c06785d6d1468d98298",
+      "id": "recipe-08400d570c4c",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "08400d570c4c678c2ddc09149829c013d7c2b7f4137699755823d4337032b47a",
+      "tags": [
+        "momentum",
+        "recipe:momentum-12-1"
+      ],
+      "title": "Động lượng 12-1",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "42692883dd8a558c420f1537954695a7d545e4339a8e5cc4779742b36d0f0b7e",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của giao cắt SMA 20/50 là 0,72 so với 1,13 của tỷ trọng bằng nhau; xác suất giao cắt SMA 20/50 tốt hơn theo bootstrap theo khối là 15%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "333e40ea401b6deb19f66f3b4703cc54561a0bda3e0459dbf84a786fee494aa3",
+      "id": "recipe-08c68196d99a",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "08c68196d99a9b864383588978d974cde0f6ac9c47015c37e8e6ee889518e0f8",
+      "tags": [
+        "compare",
+        "recipe:trend-vs-buy-hold"
+      ],
+      "title": "Xu hướng so với mua và giữ",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "8faee7f6b6553f2dfd81441de2c08bd2c749c42a529e7ab6a488e22301bd0805",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,66 và sụt giảm tối đa −16,3%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 86%, nên giả thuyết chưa đủ bằng chứng.",
+      "file_sha256": "254b10614acce4e90264b2169ef39500e07e16aea29038d12a9710df3b682957",
+      "id": "recipe-0b88d9c83d97",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "0b88d9c83d97d0b22fb215ca542786e74023ebcaba32f96aa0f96d2fda4ed751",
+      "tags": [
+        "cost",
+        "recipe:sma-cost-25bps"
+      ],
+      "title": "SMA 20/50 sau phí 25 bps",
+      "verdict": "inconclusive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "3ea930652a7b8a7ee3c6e48638ab48afc870c2d92f11bad1d013f601d306d5a1",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «khoảng cách tới MA20» có IC hạng trung bình 0,007 (IC/độ lệch 0,02); sau khi đếm 3 ứng viên, xác suất giảm phát là 54%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "d39edf62f7c7d5c2d854ee4e619b953c38a24d3e2f294f2c2c98eab2ddc1c8ba",
+      "id": "recipe-0ba0da473f37",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "0ba0da473f37453f0c284ea8270efe27921ba152fecf381ad343f46f599e6367",
+      "tags": [
+        "factor",
+        "recipe:factor-ma-gap"
+      ],
+      "title": "Yếu tố khoảng cách tới MA20",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "032054094c2dbdb8236a1078942ea8760238d559d522396ea120df3f9b17baf3",
+      "claim": "On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.14 and a maximum drawdown of −25.9%; after counting 2 trials, the deflated Sharpe probability of the best configuration is 59%, so the hypothesis is inconclusive.",
+      "file_sha256": "1834b8af17705ab5586f985d8ba0c99abdc0b89daa404bffffe9ed62d775e981",
+      "id": "recipe-0c43fea9ea2a",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "0c43fea9ea2a79bdaedca6b7f268ae89adfdf5fb88ac7bf40eb8043b1373a063",
+      "tags": [
+        "cost",
+        "recipe:vn-sell-tax"
+      ],
+      "title": "SMA after the HOSE sell tax",
+      "verdict": "inconclusive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "8baebd6583c2c79f7928c1c76a0110bdd116a3a4c295ae015bd7937debbec8a8",
+      "claim": "According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.",
+      "file_sha256": "9170e1e29214cde909e3f0a681fc9a36c620c3059f37b9e8833167512415b72b",
+      "id": "recipe-0cc2e309c5cc",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "0cc2e309c5cc03d1f814e23d8bca959ba21982b036c173aeb78d633c11c74fd3",
+      "tags": [
+        "market_rules",
+        "recipe:vn-fee-rules"
+      ],
+      "title": "HOSE fees and taxes",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "adb1767ab01696a4e27983d0f545985175d8e81292c382ed93d28cf8d3caf9c9",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của lợi suất là −0,019 (p hai phía = 0,511), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "732e871a1485d343ca2af793aceca6783f1268547fa4ea50378b8ee8d8c3b5a6",
+      "id": "recipe-0e47a3ed2156",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "0e47a3ed2156e113a1c4e6bf79c82170d635c0401baf3a903091f5ed8c40fa05",
+      "tags": [
+        "autocorr",
+        "recipe:return-autocorrelation"
+      ],
+      "title": "Tự tương quan của lợi suất",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "fc3dc292ae9d666bc30163f5a097f45462ef2285f1bb00f6d893c8d4c403928e",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “the turn of the month (last bar of a month and first three of the next)” was −0.013% against 0.065% on all other days (p = 0.766 after adjusting for 1 bucket(s)), so the hypothesis is not supported.",
+      "file_sha256": "0bbbaf5a04dd75fba7f6ebccdaa60d45e8ec4c19a53f7bdb59e70ad94f012ef5",
+      "id": "recipe-0e79acc6312f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "0e79acc6312f20e8bf19ec54e04ac080e3962269d6ae292fc4f544ae963404c4",
+      "tags": [
+        "seasonality",
+        "recipe:turn-of-month"
+      ],
+      "title": "Turn-of-the-month effect",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "c45dae942d42ccb77d2d8b3cff352bcbb668883771ea742c5711120d870ce058",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của nghịch đảo biến động là 0,56 so với 0,78 của tỷ trọng bằng nhau; xác suất nghịch đảo biến động tốt hơn theo bootstrap theo khối là 18%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "62661e44eb60fa22beb6ad3999617c9cd72c8f941acb61470ba27de1015a5df5",
+      "id": "recipe-0f90543ef37c",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "0f90543ef37c4012e157db0ccc4bf1caae9eab8360510da5507206bd8d1f9cd3",
+      "tags": [
+        "volatility",
+        "recipe:low-vol-anomaly"
+      ],
+      "title": "Dị biệt biến động thấp",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "35b6b8dcae5d83e3e91968c60b4482eeeffa1878b6a61f70468314012a399471",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the annualised volatility of minimum variance was 15.1% against 18.7% for equal weight; the paired block-bootstrap probability that minimum variance is better is 100%, so the hypothesis is supported.",
+      "file_sha256": "e85f0df765743d225003f85f3482c6574015958e50541b513f9e5de47f5633d0",
+      "id": "recipe-12c65056803f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "12c65056803f8310626b711128fdaaa4b0f0b511fc0278cc6dad00cfaef53f52",
+      "tags": [
+        "portfolio",
+        "recipe:min-variance-vs-ew"
+      ],
+      "title": "Minimum variance vs equal weight",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "5d291b5c4841427b853943499a884c1a259fd1d0ed46af12c9146effdd98aff5",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “quarter-end months (Mar, Jun, Sep, Dec)” was 0.055% against 0.055% on all other days (p = 0.499 after adjusting for 1 bucket(s)), so the hypothesis is not supported.",
+      "file_sha256": "2ed74f31ba0c51bee6c67742266cc77851d57b7b98e8dc8f0ad434060a1ae6c2",
+      "id": "recipe-136793597c75",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "136793597c753be7b9f0163d87a275866f716b7e1272057e54c650db9410f0e7",
+      "tags": [
+        "seasonality",
+        "recipe:quarter-end"
+      ],
+      "title": "Quarter-end effect",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "b0fda908407766e4f028d3d2e14f52dc193d28572a46371b25197d33edaccc46",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), kiểm tra nhìn trước của động lượng chéo (mua-bán khống) 126 cắt dữ liệu tại 12 thời điểm mẫu và cho kết quả «pass» (0 tín hiệu vào và 0 tín hiệu ra bị lệch), nên giả thuyết được ủng hộ.",
+      "file_sha256": "791392b9c20d36f3fa194eb59fcdfea50879b9bff9bcdfd3c1955b92c184cb94",
+      "id": "recipe-13be815e507d",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "13be815e507d33ecc86f94e8e19802c1d23e1fd1fbee901431b41a6c98028b3a",
+      "tags": [
+        "lookahead",
+        "recipe:lookahead-momentum"
+      ],
+      "title": "Kiểm tra nhìn trước: động lượng",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "9be36b88f183637b24009552e0451bd8da6a0515c79be7d88403201994ede7b4",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of cross-sectional momentum (long-short) 126 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
+      "file_sha256": "32595f298235545e7542cc1140dac9ed1b3adbefe24fb3b46728eb41eb250119",
+      "id": "recipe-1410e6860743",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "1410e6860743c780efd55362c196afa12309c2dc7b969fcce22e94baf5b6679f",
+      "tags": [
+        "lookahead",
+        "recipe:lookahead-momentum"
+      ],
+      "title": "Look-ahead audit: momentum",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "bc5245490611eaf7f2b62ba198a44f756be1ac50c5f220075ab0259c544a2dc7",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của phương sai tối thiểu là −0,09 so với 0,36 của cân bằng rủi ro; xác suất phương sai tối thiểu tốt hơn theo bootstrap theo khối là 5%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "244c9716ea50dc14e0be22952ff4b42de083575945d15de15ffa0053e9ec4dcc",
+      "id": "recipe-1488687fb786",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "1488687fb7866f27fed16bb4d25553fb32f52e7b7dae9c5b69f0df65019ceba0",
+      "tags": [
+        "portfolio",
+        "recipe:min-variance-vs-risk-parity"
+      ],
+      "title": "Phương sai tối thiểu so với cân bằng rủi ro",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "74c2de14f5a0e46e11adb307f349ad74b977d5584e750fcf861786e1f17e897a",
+      "claim": "On seeded synthetic data (seed 7, 756 days), z-score reversal 5 had a Sharpe ratio of −2.65 and a maximum drawdown of −77.2%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 0%, so the hypothesis is not supported.",
+      "file_sha256": "3a01919a1cf8179c5028980168a9338226b71aa4d6c03e6e134d33760c637f4a",
+      "id": "recipe-17acc396e935",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "17acc396e93533513a6f57043c90fe8c5788c766b4bf634b199ff2bf302ef4d0",
+      "tags": [
+        "reversal",
+        "recipe:vn-t2-reversal"
+      ],
+      "title": "Reversal under HOSE T+2",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "6abadb0a0635799c7dd109cd26daed49071fca15614023fea5a9f815222f50fe",
+      "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±10% band, there were 98 limit-up closes; the next 1-day return averaged 0.15% against 0.04% on other days (one-sided p = 0.425), so the hypothesis is not supported.",
+      "file_sha256": "090531f478eb6d018f3b15b7b8cb4ecf31e8a0266a757b1deee8364766482779",
+      "id": "recipe-1b84af0e3f7b",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "1b84af0e3f7b12d9a79b6ade48f085830a506289cd863f73a4bc4e4c2e5ef2d1",
+      "tags": [
+        "price_band",
+        "recipe:vn-hnx-limit-up"
+      ],
+      "title": "HNX limit-up continuation",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "612dc9b5083764a55d0e2cd241aab7d0b1496aabd85af0ba74ae107a1a5b5782",
+      "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±7% band, there were 261 limit-down closes; the next 1-day return averaged 0.13% against 0.04% on other days (one-sided p = 0.607), so the hypothesis is not supported.",
+      "file_sha256": "9c4cff5fdd1ba88c22c46800d20679df5840f40775509f01e01a64402f17b899",
+      "id": "recipe-2231eaf06d92",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "2231eaf06d929323215846f33b3af2595c522f5e541982dd5760702b4f164f97",
+      "tags": [
+        "price_band",
+        "recipe:vn-limit-down-continuation"
+      ],
+      "title": "HOSE limit-down continuation",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "45fe7e3a7bf04e5212ffd4287a51dcb8372929df60620e6374aa45aa8ca2b90d",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «khối lượng đột biến» có IC hạng trung bình 0,003 (IC/độ lệch 0,01); sau khi đếm 3 ứng viên, xác suất giảm phát là 4%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "5a6b21672660861f2003a0a94d29a15e052fa24554aeee965297e358ca06424e",
+      "id": "recipe-2303c873ff13",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "2303c873ff1319375fb68ae31c7cf8d60510d8ec343ff554bc65b8bfd50c3cbc",
+      "tags": [
+        "factor",
+        "recipe:factor-volume-surge"
+      ],
+      "title": "Yếu tố khối lượng đột biến",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "acb27ef9beeedb3a963ee276e94772f6a80ccc648d666775454fde04018fc16f",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of SMA crossover 20/50 was 0.98 against 1.52 for cross-sectional momentum (long-short) 126; the paired block-bootstrap probability that SMA crossover 20/50 is better is 20%, so the hypothesis is not supported.",
+      "file_sha256": "9b0e5d40944a9a38f6e1d89d32585719d7bf20183599a826850c1e8e10daa560",
+      "id": "recipe-24d30c4c272f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "24d30c4c272f78c915698f567ff1cb0ea1c167b00a685ec3885a387ecb053620",
+      "tags": [
+        "compare",
+        "recipe:trend-vs-momentum"
+      ],
+      "title": "Trend vs cross-sectional momentum",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "150685fc56e226ecfd450278e0c99d631ebe0f2a8f866cbab8f07d6ae5a90a5f",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của cân bằng rủi ro là 0,36 so với 0,78 của tỷ trọng bằng nhau; xác suất cân bằng rủi ro tốt hơn theo bootstrap theo khối là 5%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "e23fa4254c551a97ed84f94b50a6ecd14442260973c943bcfbc073fd50de73ab",
+      "id": "recipe-26b2038ed07e",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "26b2038ed07ee35b9f11fc2fcaba76180e904b9431f34fd8657a099f2bc4980f",
+      "tags": [
+        "portfolio",
+        "recipe:risk-parity-vs-ew"
+      ],
+      "title": "Cân bằng rủi ro so với tỷ trọng bằng nhau",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "08da9b9102e7731d1a360029bdbc77f8d1201c9370e9659c6617914d8f8717ab",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày) với biên độ ±7%, có 324 lần kịch trần; lợi suất 5 phiên sau đó trung bình 0,71% so với 0,18% ở các phiên khác (p một phía = 0,186), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "8dba2da9223ae2c502a1ca391581246e031bd06efa28733ae8c78d3f5f80377d",
+      "id": "recipe-273677c9bba9",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "273677c9bba9305716dfa44b9ed94fce8d2325feb0d60d8a9b6074895b277057",
+      "tags": [
+        "price_band",
+        "recipe:vn-trend-after-limit-up"
+      ],
+      "title": "Xu hướng một tuần sau trần",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "9208f26b93cd80f1cd9b9df1eae59e97252ec1e439b8e445d7bcdbfbb5067272",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of SMA crossover 20/50 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
+      "file_sha256": "cef7903895ed2186b94baae446dfd3a6791c08a5f59f8c6b8d45a7dc882b418b",
+      "id": "recipe-283272505263",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "2832725052638fac02f492630bd47ad5cd127f8b8b95cfb1bc86f7881a027480",
+      "tags": [
+        "lookahead",
+        "recipe:lookahead-sma"
+      ],
+      "title": "Look-ahead audit: SMA 20/50",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "57bf36d177c09da6c0702c8a62f629f2fddb41daf8ea440f0f1dbcf181c9dbd6",
+      "claim": "Theo hồ sơ quy định của US equities (NYSE / Nasdaq) (us.equity): lô giao dịch 1 cổ phiếu, thanh toán T+1, không có biên độ giá, cho phép bán khống.",
+      "file_sha256": "d91ad519a51ae1492be8e90f325bb9b854795f51459c3f2e96ff114bef1ee4c4",
+      "id": "recipe-295a2037c952",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "295a2037c95267c77d3066db5700794dc59f81422726fefb84ec54dbff17bc05",
+      "tags": [
+        "market_rules",
+        "recipe:us-settlement-rule"
+      ],
+      "title": "Thanh toán cổ phiếu Mỹ",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "2979b1c9272d5f3e11bc44505ec6763292711b1f7139694aebfab35e04b5fad4",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), đảo chiều z-score 5 đạt tỷ lệ Sharpe −2,65 và sụt giảm tối đa −77,2%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 0%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "cb59bc69d2a8dbbde252e9a6da06bfb7e48757515def08c7b1a6cac78aa5361b",
+      "id": "recipe-2986d6d16ff4",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "2986d6d16ff49a652f8c5b0315fc2696baa0755ccc26fc6a5fd1636547b090fe",
+      "tags": [
+        "reversal",
+        "recipe:vn-t2-reversal"
+      ],
+      "title": "Đảo chiều dưới quy tắc T+2 của HOSE",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "639eb41818d2da05ad4c728f2678e23bbd760dc0fe7a87e0740cffd205445df3",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của nghịch đảo biến động (tái cân bằng mỗi 21 phiên) là 0,56 so với 0,66 của nghịch đảo biến động (tái cân bằng mỗi 63 phiên); xác suất nghịch đảo biến động (tái cân bằng mỗi 21 phiên) tốt hơn theo bootstrap theo khối là 1%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "150400be3834a1dec4414defcccba8e4ec28d855b7151f06b60461feb0541912",
+      "id": "recipe-29b904771c2a",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "29b904771c2a6cde54f32598eebb175ecbe45bd810007921b59d9947880ac5de",
+      "tags": [
+        "portfolio",
+        "recipe:rebalance-monthly-vs-quarterly"
+      ],
+      "title": "Tái cân bằng hằng tháng hay hằng quý",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "45928e64c254193aed8e92f3291886c0780155f85b8692965b8b1cd0d98812c1",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của HRP (phân cấp rủi ro) là 0,29 so với 0,78 của tỷ trọng bằng nhau; xác suất HRP (phân cấp rủi ro) tốt hơn theo bootstrap theo khối là 6%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "35b793035bfd63e06dd39214ecea1cc4944c53662fd4f2409d2a850a07ca923a",
+      "id": "recipe-2e1baf753200",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "2e1baf7532001150ad34c63d2f1a284c59c3f2171afdf700968e4d401febc57b",
+      "tags": [
+        "portfolio",
+        "recipe:hrp-vs-ew"
+      ],
+      "title": "HRP so với tỷ trọng bằng nhau",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "18a13346e68f3b38fe22609b18dbd61645839f6d94f10877d7ffbd9042245b22",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), lợi suất trung bình mỗi phiên của giao cắt SMA 20/50 là 0,051% ở ngày ít biến động và 0,023% ở ngày nhiều biến động (p một phía = 0,682), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "471039027413a1fa6e625b54424b174676fd356cb30394dfba2dbaead0baaffd",
+      "id": "recipe-2f38147477ab",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "2f38147477ab336615d13bcdbb3123ab6e62adf34eb8119cc0fd220ce01a604b",
+      "tags": [
+        "regime",
+        "recipe:trend-high-vol-regime"
+      ],
+      "title": "Xu hướng trong chế độ nhiều biến động",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "2889a8775f7e6ddc70b086f6dda410e6871ac5d48a7d5ae69b89a662b9a8af8a",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «động lượng» có IC hạng trung bình 0,050 (IC/độ lệch 0,14); sau khi đếm 3 ứng viên, xác suất giảm phát là 88%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "bad43d248e367f2932326092a3baf0077faf36d5baf3cf3c31e201ea2673d489",
+      "id": "recipe-2fe53d5f1ac6",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "2fe53d5f1ac6271b5d242749ad089184bd1d8dba05bfd82e86b50897796f4286",
+      "tags": [
+        "factor",
+        "recipe:factor-momentum"
+      ],
+      "title": "Yếu tố động lượng",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "51760fa750ad2aeb05ab7c90983ce924c31ce339e39abe5a200f38f8013b8544",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «dòng tiền theo khối lượng (kiểu khối ngoại)» có IC hạng trung bình 0,007 (IC/độ lệch 0,02); sau khi đếm 3 ứng viên, xác suất giảm phát là 52%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "3482ac81e0dbf62f070b20926881c2a7e00c1a6d3cae93b85b7ac00f2ee5e8cd",
+      "id": "recipe-30d963beabe2",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "30d963beabe2a1ef9d435e9b6706c2794a48ad707125b438ff956f93d6552122",
+      "tags": [
+        "factor",
+        "recipe:factor-flow"
+      ],
+      "title": "Yếu tố dòng tiền kiểu khối ngoại",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "5115258886939770020ae07a1a9f623d214ed465ead9af7ee138ce7b51637957",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «đảo chiều ngắn hạn» có IC hạng trung bình 0,006 (IC/độ lệch 0,02); sau khi đếm 3 ứng viên, xác suất giảm phát là 10%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "c2950e16edee289ec529dfe4ab444b7c339fdb2bbe7cac303c53adc149a19a24",
+      "id": "recipe-3159e03318f5",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "3159e03318f53d2b226e700436a9977c5226638f483674adc8668742786be81c",
+      "tags": [
+        "factor",
+        "recipe:factor-reversal"
+      ],
+      "title": "Yếu tố đảo chiều 5 ngày",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "bb0ee2fb9bf0bf757487e6d8f04d83f249935384e7b5ca67471028fa06856252",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of inverse volatility was 0.56 against 0.78 for equal weight; the paired block-bootstrap probability that inverse volatility is better is 18%, so the hypothesis is not supported.",
+      "file_sha256": "087b3c030c793ad94a75df2453f66b9fac52203ae5a7d9e808df207b0c1e9599",
+      "id": "recipe-31fbd52ecaf9",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "31fbd52ecaf9baa8bf4710635bb3cba2c761b72e58ea1d9638c88ab703a9e8fe",
+      "tags": [
+        "volatility",
+        "recipe:low-vol-anomaly"
+      ],
+      "title": "Low-volatility anomaly",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "528cd20c374d519e666b8baade5a20783f58378f1917ca9aa55602cc9a634168",
+      "claim": "On seeded synthetic data (seed 7, 756 days), cross-sectional momentum (long only) 126 had a Sharpe ratio of 1.22 and a maximum drawdown of −19.2%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 98%, so the hypothesis is not supported.",
+      "file_sha256": "a5d7f2925c760277d4c8ed50bf17ebe0d9db0c5bc804a29631a17033e7e139c0",
+      "id": "recipe-32bbe836fbc6",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "32bbe836fbc6b62a73326b98702a1db354bce11d43c2a8f6647598964e607ab7",
+      "tags": [
+        "momentum",
+        "recipe:momentum-long-only"
+      ],
+      "title": "Long-only momentum",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "9aa7caf4c4f267d234cbc6ccfae85956ae8c5acfbcad2ba685f7dc06e0841bab",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «thứ Sáu» là 0,252% so với 0,022% ở các phiên còn lại (p = 0,015 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết được ủng hộ.",
+      "file_sha256": "434b147ea6f0ba9692e136e4e2df384fec96070f9d4f3f37cb4e2b5ed32b5263",
+      "id": "recipe-352628245a7b",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "352628245a7b47ca1447c72deaf999706e09649f90c5e42eaee33949468c1d75",
+      "tags": [
+        "seasonality",
+        "recipe:friday-effect"
+      ],
+      "title": "Hiệu ứng thứ Sáu",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "d9c4af322ed816e82dd1d09b238d610ae8610f2b74d81b30c8c652c668d7bc3b",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the factor “low volatility” had a mean rank IC of 0.055 (IC information ratio 0.15); after counting 3 candidate(s), its deflated probability is 87%, so the hypothesis is not supported.",
+      "file_sha256": "cdbec70fd4f6ecf4985ec389a4861120cc44d8f1a3c1a1b4cbb4a84e50690a4e",
+      "id": "recipe-3680403301d5",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "3680403301d50e7f34cdc19e610e86be7b51b33ed2e094b8c0b38b027c171d20",
+      "tags": [
+        "factor",
+        "recipe:factor-low-vol"
+      ],
+      "title": "Low-volatility factor",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "eb5c0157bf29a395bcc14b3dadf955c338d5c5fc01d9a87499adf5745462cb20",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của nghịch đảo biến động là 0,56 so với 0,78 của tỷ trọng bằng nhau; xác suất nghịch đảo biến động tốt hơn theo bootstrap theo khối là 18%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "cfe5452d4c04f78d9e0561ffcd6a7888aeed21edb418b10a02f5c2fff53d3242",
+      "id": "recipe-377ddeb70d3b",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "377ddeb70d3bc959caf00efb92a722bd9ce44fc21b368716428cbc79d0c21343",
+      "tags": [
+        "portfolio",
+        "recipe:inverse-vol-vs-ew"
+      ],
+      "title": "Nghịch đảo biến động so với tỷ trọng bằng nhau",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "ba18f26da7395808546ca353addf7edc54e8179494d9ede817c3116e1e3b7304",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), động lượng chéo (mua-bán khống) 126 đạt tỷ lệ Sharpe 1,52 và sụt giảm tối đa −12,1%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 99%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "a089a92da9be759f38e4e3c58b1946f4d460df9da70d26cd077853c502a6d6a1",
+      "id": "recipe-38a88e78a277",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "38a88e78a27732a1a629f98a00961ad202e90592e14b082c511577640ffd9527",
+      "tags": [
+        "momentum",
+        "recipe:momentum-6-1"
+      ],
+      "title": "Động lượng 6-1",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "f4e753aa2f07cd8aa4cf76e45590b9e56135fff56529e98a1db1d86fd575bcfb",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the factor “momentum” had a mean rank IC of 0.050 (IC information ratio 0.14); after counting 3 candidate(s), its deflated probability is 88%, so the hypothesis is not supported.",
+      "file_sha256": "689cf6a2f8d0bb04a16cdfd41e21f36077cfed99306608a84bdf4b25124f7644",
+      "id": "recipe-39ea978bfffd",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "39ea978bfffd0a0f797e17d291a24ab65b1a7a2683be74a3b714cae58f2a6185",
+      "tags": [
+        "factor",
+        "recipe:factor-momentum"
+      ],
+      "title": "Momentum factor",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "08734cdb2be8771f38f41484243d80b6c36434cff7c55f25cf32bde5ee8eb4df",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «đầu và cuối tháng (phiên cuối tháng và 3 phiên đầu tháng sau)» là −0,013% so với 0,065% ở các phiên còn lại (p = 0,766 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "ff086a5004812c70bd71a5e9867b399b198ce0f1a39c2de5eb6b87cff9aa3e13",
+      "id": "recipe-3a175c5f347d",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "3a175c5f347da692573a8275868ee2fd36c665db4feb8ce5ce75e4a91f94ee27",
+      "tags": [
+        "seasonality",
+        "recipe:turn-of-month"
+      ],
+      "title": "Hiệu ứng đầu và cuối tháng",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "98ef6d418c746dae63241c6d7ac0f9884b7440771e3c4cad2ecb1023cc3fcb7c",
+      "claim": "Theo hồ sơ quy định của HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lô giao dịch 100 cổ phiếu, thanh toán T+2, biên độ giá ±7%, không cho phép bán khống.",
+      "file_sha256": "f027835375057ea8e8fe225235178bc03f537c06e5c92001e54bcff43537faa7",
+      "id": "recipe-3d1c8a2a78bc",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "3d1c8a2a78bc91f8d80041ab26b0a37ca8d0725207728734cf3ec703aa8ce9cc",
+      "tags": [
+        "market_rules",
+        "recipe:vn-fee-rules"
+      ],
+      "title": "Phí và thuế giao dịch HOSE",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "f432c681aec20b54dbcb9f041963c5ec525ee5021bbf32471d04727b28d8a4d0",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), danh mục tỷ trọng bằng nhau gồm 6 mã có biến động 30,8% mỗi năm, VaR 95% một ngày 2,97%, CVaR 3,77% và sụt giảm tối đa −34,1%.",
+      "file_sha256": "2436f02d78479eb5b87f8b78ab5ee02735187bd8bea6e36f1694a79bc8229c45",
+      "id": "recipe-41c27c031efa",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "41c27c031efae89edf64c81e807019ec00dbb6997fd914be3987df23204ed29f",
+      "tags": [
+        "portfolio_risk",
+        "recipe:portfolio-risk-stress"
+      ],
+      "title": "Rủi ro danh mục khi biến động cao",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "7dc2872da3b29dc3f1d29e8d3ed1a26dd828ddaa9ea8a02e71d05deae55c38ee",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của độ lớn của lợi suất (biến động) là 0,109 (p hai phía = 0,000), nên giả thuyết được ủng hộ.",
+      "file_sha256": "45806c0284f29e259cc1b2f905d9870fd2e5b0a3effd741027d56a29ff73f212",
+      "id": "recipe-430046fbc305",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "430046fbc305f43372ac71a18fb5a2161560e837da90426241ac0290c26be293",
+      "tags": [
+        "autocorr",
+        "recipe:volatility-clustering"
+      ],
+      "title": "Biến động có xu hướng tụ lại",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "8ccc7ebd837cfd8c99e3155724854623ce06c398daacdbd59fac95dc17c20757",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “December” was −0.116% against 0.068% on all other days (p = 0.913 after adjusting for 1 bucket(s)), so the hypothesis is not supported.",
+      "file_sha256": "62fd078a253a0649e1a37ba6deaee4c5610866ca2e0699e152857e284b3ff2a1",
+      "id": "recipe-45652dab891f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "45652dab891f187cf4625ad2edc8d5f511b4680b2ec9a93483b1ebdaebfb5c60",
+      "tags": [
+        "seasonality",
+        "recipe:december-effect"
+      ],
+      "title": "December effect",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "c43f7c20afe287f5b1be3a4db8ca42064853c025cb24075c947292ea8d62fcfc",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the factor “distance from the 20-day average” had a mean rank IC of 0.007 (IC information ratio 0.02); after counting 3 candidate(s), its deflated probability is 54%, so the hypothesis is not supported.",
+      "file_sha256": "2b047db4a745a69c488d9fb24b9cc304c31c410ae52fadd666c8ae001c0a1089",
+      "id": "recipe-46cf20e4050b",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "46cf20e4050bae2ff2442ea5391aeac9c76f49206213954a3f587f4b7fc078fe",
+      "tags": [
+        "factor",
+        "recipe:factor-ma-gap"
+      ],
+      "title": "Distance-from-average factor",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "3747a25ba329401d9cec77357239a879bf17d91b57f2778354ed8a8f1b67eee4",
+      "claim": "Theo hồ sơ quy định của VN30 index futures (HNX derivatives market) (vn.vn30f): lô giao dịch 1 cổ phiếu, thanh toán T+1, biên độ giá ±7%, cho phép bán khống.",
+      "file_sha256": "46dc34e2d1cb1ebd6a54560deef4ab0abe9462d9001c5889be688c89a45956a9",
+      "id": "recipe-47bd4d2fbea5",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "47bd4d2fbea50069055cd11f5e730c8745435185e6a945b7566fd6521f161361",
+      "tags": [
+        "market_rules",
+        "recipe:vn30f-rules"
+      ],
+      "title": "Quy định phái sinh VN30F",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "98e5c00b986173e873c07453bd4ef14014cf1f56a86fe0e4d9719defefeb5be0",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), động lượng chéo (chỉ mua) 126 đạt tỷ lệ Sharpe 1,22 và sụt giảm tối đa −19,2%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 98%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "2e9217d7f0903d4d815ea953334ae1322fdf03285686b4119068199a0e7270dc",
+      "id": "recipe-4997745880c7",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "4997745880c77776454badd2c99e107a91fc93f020cdbe43960a55f76c59292c",
+      "tags": [
+        "momentum",
+        "recipe:momentum-long-only"
+      ],
+      "title": "Động lượng chỉ mua",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "cfc0b10671dff3ec2d2933ddae0b2b5b8b5661a25bd0d7f0fd6ba471cd1d1252",
+      "claim": "On seeded synthetic data (seed 7, 756 days), an equal-weight portfolio of 6 symbols had annualised volatility of 18.7%, a one-day 95% VaR of 1.88%, CVaR of 2.27% and a maximum drawdown of −20.9%.",
+      "file_sha256": "8f2c260a2005fc4d7116754735c20e9cc3844d1c48ffc1981af63609dec0a308",
+      "id": "recipe-4c399944e9d7",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "4c399944e9d7966c152312b61071817bd6b6274020e3f220bf17269bddf2eff7",
+      "tags": [
+        "portfolio_risk",
+        "recipe:equal-weight-risk"
+      ],
+      "title": "Risk of an equal-weight portfolio",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "64c251e319be7d6f992240320cf7bdbe689b44ac49602400186f836de9124a00",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt EMA 12/26 đạt tỷ lệ Sharpe 0,79 và sụt giảm tối đa −28,8%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 92%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "b9ffa2ad594a96f84df7182d7ddde0ea3a1394280ec1d543eef3ae45436591d5",
+      "id": "recipe-4c7cfd788dfd",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "4c7cfd788dfd9b1b169044d04833999283182054d95ae5b9eebe9387ab9ff0cb",
+      "tags": [
+        "trend",
+        "recipe:ema-12-26"
+      ],
+      "title": "Giao cắt EMA 12/26",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "aa6addfa5a7162d949d11da03e6c7c90ea2cf04d04db91a8c30f628c500863ec",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of SMA crossover 20/50 was 0.72 against 1.13 for equal weight; the paired block-bootstrap probability that SMA crossover 20/50 is better is 15%, so the hypothesis is not supported.",
+      "file_sha256": "f4129e332d936bd3b6a2ff972471b6b3375bc2b3486ac045b1b448ec95612f69",
+      "id": "recipe-4d25e1420e30",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "4d25e1420e30561b99c9673dad723d120d3f47f25f0bb9e185ec3feb79442a74",
+      "tags": [
+        "compare",
+        "recipe:trend-vs-buy-hold"
+      ],
+      "title": "Trend vs buy and hold",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "5f50686836dfa1779e8c8e031cafaf0f353d561589ce1637a6a038aad04f35a0",
+      "claim": "On seeded synthetic data (seed 7, 756 days), an equal-weight portfolio of 6 symbols had annualised volatility of 30.8%, a one-day 95% VaR of 2.97%, CVaR of 3.77% and a maximum drawdown of −34.1%.",
+      "file_sha256": "18a5840d3245a8cb6c73115c215b032153c59a905206d38a17e0299c2b819ca6",
+      "id": "recipe-4d91f689841f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "4d91f689841f56f57f2e5767e0a858bfd6073e60c84c228f2dfb8d6ea4062df9",
+      "tags": [
+        "portfolio_risk",
+        "recipe:portfolio-risk-stress"
+      ],
+      "title": "Portfolio risk in a volatile market",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "1acec9df99d06fb588d58f58293fcf0747d35a510098e6de569fd007adda7599",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1008 ngày), giao cắt SMA 50/200 đạt tỷ lệ Sharpe 0,17 và sụt giảm tối đa −20,9%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 71%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "ef95c682c299be4d48934ee5ea2711ce2cf90c86782e7fdb45973e9b5aeecb09",
+      "id": "recipe-4dabee170586",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "4dabee170586c0b7d7b8261041de3466e8d07bfe02beffda01c762ebfa981df0",
+      "tags": [
+        "trend",
+        "recipe:sma-50-200"
+      ],
+      "title": "Giao cắt SMA 50/200",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "95af92645886022b4552858e9a3e19d942fbcab00dc260685f5bf6e8a9712a35",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of the market (equal-weight average) was 0.062% on low-volatility days and 0.061% on high-volatility days (one-sided p = 0.496), so the hypothesis is not supported.",
+      "file_sha256": "e9d6f63a4932c59e19d854eb11a5039de8618e353bb5c4ad6bee81f735663477",
+      "id": "recipe-4df16bee04f2",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "4df16bee04f23409b2dfb6e0c2276a99daa0c757c454689643319253e973c1c2",
+      "tags": [
+        "regime",
+        "recipe:market-vol-regime"
+      ],
+      "title": "Returns by volatility regime",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "4dd770c81c51912eff0db5cff0eccd6a796364198d99570da0b59e7b47278a79",
+      "claim": "According to the rulebook of HNX (Hanoi Stock Exchange) stocks (vn.hnx): lot size 100, settlement T+2, daily price band ±10%, no short selling.",
+      "file_sha256": "362cf6bc196c63d3d85450de9bcaf61a28ccb066aacfbcb1fae5c69f4e76005b",
+      "id": "recipe-50c56ad2fef3",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "50c56ad2fef3bf1f9ecfe74aebc1b76ddbcbe6041bfb1005ff654dfe449d9225",
+      "tags": [
+        "market_rules",
+        "recipe:vn-hnx-lot-size"
+      ],
+      "title": "HNX lot size",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "ecbe072ba6a25acbdc436c14652a7d3168b55f525588d7e27150ba190aa71819",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), đảo chiều z-score 5 đạt tỷ lệ Sharpe −1,28 và sụt giảm tối đa −48,2%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 2%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "b7f51c7b069e2700521db1526ec06e13e20168995f12d6952205d76be3923be4",
+      "id": "recipe-533978cb9a86",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "533978cb9a86e4df1a21fb23a3ca8c79864e61e7fd72e99ca3fe222f5c2870a7",
+      "tags": [
+        "reversal",
+        "recipe:reversal-1w"
+      ],
+      "title": "Đảo chiều ngắn hạn 1 tuần",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "5ddfd89ac683812bd30633ae554bde9f2cbbc73a14e2c6a75479b956afda0623",
+      "claim": "According to the rulebook of VN30 index futures (HNX derivatives market) (vn.vn30f): lot size 1, settlement T+1, daily price band ±7%, short selling allowed.",
+      "file_sha256": "d1447d4ae4800f926440f7d785b2f6db4453d781d1bc1ffcf3501496cb9b3937",
+      "id": "recipe-53704414706a",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "53704414706a1e896e3ad33262989dcca44680a3ba75e5b68a466a580f0debe0",
+      "tags": [
+        "market_rules",
+        "recipe:vn30f-rules"
+      ],
+      "title": "VN30F contract rules",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "bc1a460480ad66506127e4b3870caf5053680153cf32438353b216fab1ae7539",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the estimated Kelly fraction of an equal-weight portfolio was 1.90; annual log growth was 15.0% at half Kelly, 20.0% at full Kelly and −0.4% at double Kelly.",
+      "file_sha256": "4970b058f8640eeffd81f47ce026032b0e8ebf8a63e4d049775fe3b9f92fa66c",
+      "id": "recipe-5426cf6953a4",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "5426cf6953a45abde7ac38846e065e6009a4beded849de6d4289f64b849d7bcc",
+      "tags": [
+        "sizing",
+        "recipe:kelly-volatile"
+      ],
+      "title": "Kelly sizing in a volatile market",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "408ae11f01dfdc12dcc33e0fc3c5d352a2d17bbb60093f325d34e9a3c1b6717c",
+      "claim": "On seeded synthetic data (seed 7, 756 days), z-score reversal 5 had a Sharpe ratio of −1.98 and a maximum drawdown of −60.4%; after counting 2 trials, the deflated Sharpe probability of the best configuration is 0%, so the hypothesis is not supported.",
+      "file_sha256": "1d1ba0ded30b3b7ef11d5bfcf64e383c3de38bcf0093f1367352ae702db8c06a",
+      "id": "recipe-54d21df89500",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "54d21df895008d800b75953f8c6b9fb6a3b2546fb20b59f2a41760611d7623b5",
+      "tags": [
+        "cost",
+        "recipe:reversal-cost-20bps"
+      ],
+      "title": "Reversal after 20 bps costs",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "50878272807bb34ee6a23153d43f64bbff9692a9a983b2dde2cee57d041de0ce",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of risk parity was 0.36 against 0.78 for equal weight; the paired block-bootstrap probability that risk parity is better is 5%, so the hypothesis is not supported.",
+      "file_sha256": "5df91193cc1be8cb0f5f9a73d9390c05056dae155006d50c6fdcafde75f72666",
+      "id": "recipe-5581db9687fb",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "5581db9687fbe8420fd872b4764a171bfaa5680663729030ab686a3d838b3eb8",
+      "tags": [
+        "portfolio",
+        "recipe:risk-parity-vs-ew"
+      ],
+      "title": "Risk parity vs equal weight",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "b84bf3a9ae72181651b1252cd5e152172f888c452392b4f10d93a452a59cf568",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «tháng 1» là 0,141% so với 0,045% ở các phiên còn lại (p = 0,236 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "fab15164ddb4194366e0e8f55ec766b91bebbf2286ae46a75ccf985ca7f4f8fe",
+      "id": "recipe-572a8e05ecbf",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "572a8e05ecbf9638b23559ab4c720525bab76e7c73de8919a63e17f0197f9228",
+      "tags": [
+        "seasonality",
+        "recipe:january-effect"
+      ],
+      "title": "Hiệu ứng tháng 1",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "25d876bfbbda4a32c9f1999af413cf6090faae3b752c1897be89165633ca010b",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of inverse volatility (rebalanced every 5 bars) was 0.57 against 0.56 for inverse volatility (rebalanced every 21 bars); the paired block-bootstrap probability that inverse volatility (rebalanced every 5 bars) is better is 53%, so the hypothesis is not supported.",
+      "file_sha256": "9221e4969161f4e96381f6652d6ea3d4131bc2dd46860958112e7b667a808a9d",
+      "id": "recipe-585dae1cc9ac",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "585dae1cc9ac49c679414cdfb78b9debd52da339602baa0fac8e5bf7cfb51f37",
+      "tags": [
+        "portfolio",
+        "recipe:rebalance-weekly-vs-monthly"
+      ],
+      "title": "Weekly vs monthly rebalancing",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "d2bbacb076deac33e0b20312b59fdea5486d5afb000e9f58beb016bfd75945de",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the lag-1 autocorrelation of returns was −0.019 (two-sided p = 0.511), so the hypothesis is not supported.",
+      "file_sha256": "f83dd4a1afee71ba2f56063722033a6abf8389285e4714bed193677fbd8505b7",
+      "id": "recipe-5c35c4f5887c",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "5c35c4f5887c6706a624b3de1c440704cbdb676b91f36b8a0d98d830b6205552",
+      "tags": [
+        "autocorr",
+        "recipe:return-autocorrelation"
+      ],
+      "title": "Return autocorrelation",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "4cf9d7c5036135a1e612f60b830fd7c574253901df999831d6da6307ccd6c811",
+      "claim": "On seeded synthetic data (seed 7, 756 days), SMA crossover 10/30 had a Sharpe ratio of 0.61 and a maximum drawdown of −16.5%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 96%, so the hypothesis is supported.",
+      "file_sha256": "ed1549df2431b06e3396ad754a74db2f274da9786fe05cd1c0338b33edf117e5",
+      "id": "recipe-5dee2ab0ee8a",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "5dee2ab0ee8ae643585436d54ae0af74ac4c63548eaeb5570e62527cd305e863",
+      "tags": [
+        "trend",
+        "recipe:sma-10-30"
+      ],
+      "title": "SMA 10/30 crossover",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "d9139f961699a33493460e5599bcbf9088a486048d7eede986b8dbffa95d9c98",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the estimated Kelly fraction of an equal-weight portfolio was 3.16; annual log growth was 16.3% at half Kelly, 21.7% at full Kelly and −0.8% at double Kelly.",
+      "file_sha256": "e4d8fad91ceae2a8f47368dfbc9da6665773e3ff4078d00ffcb49f3785cfb60a",
+      "id": "recipe-5e2e1690937a",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "5e2e1690937ad71bfe52b765ef9135c2ae921530ea5acf615509cf2a4568c9e3",
+      "tags": [
+        "sizing",
+        "recipe:kelly-fraction"
+      ],
+      "title": "Kelly fraction",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "dab2b8fbc7d050d2053613da9f2561f1098910e4ccb7bc0527ce6fed8e2370fe",
+      "claim": "On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 86%, so the hypothesis is not supported.",
+      "file_sha256": "aaf2eee99c775931b4d9469e0a8c29611594c1614958b55e0d94712abf29b5bc",
+      "id": "recipe-5e4b1fa4888c",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "5e4b1fa4888c06fced3a07d0e35967a909ec056a5bd86bf2ddb49340dadc40ed",
+      "tags": [
+        "trend",
+        "recipe:sma-20-50"
+      ],
+      "title": "SMA 20/50 crossover",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "d2cd0a61669fae55685169e963cda3711ebf8f61bb6edfbbeb2949d468d7501a",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), đảo chiều z-score 20 đạt tỷ lệ Sharpe −0,82 và sụt giảm tối đa −43,2%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 9%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "5e492823cde5cd93456aed706bfcc6ab12b07e4f1acb4de6d8d2c591d23c579c",
+      "id": "recipe-6142009398e1",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "6142009398e1eed3fb6df7979eb6d2ebbc5067046ed28048cd7e028aa592a6e3",
+      "tags": [
+        "reversal",
+        "recipe:mean-reversion-20"
+      ],
+      "title": "Hồi quy về trung bình 20 ngày",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "a68d3424c2f684bbbaf7bfa1b35229d216ab0e327f6a7211dface84605c0d650",
+      "claim": "On seeded synthetic data (seed 7, 756 days), N-day momentum breakout 20 had a Sharpe ratio of 0.28 and a maximum drawdown of −30.2%; after counting 2 trials, the deflated Sharpe probability of the best configuration is 64%, so the hypothesis is inconclusive.",
+      "file_sha256": "678b99054b6410b58bea9118c7d214f4274ca1242b54ca375c4e4ba96955d055",
+      "id": "recipe-629f48d0fe9f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "629f48d0fe9f50f9dc03a0318ad896592e2b61839212b5e968bd57a7d986a247",
+      "tags": [
+        "cost",
+        "recipe:breakout-cost-15bps"
+      ],
+      "title": "Breakout after 15 bps costs",
+      "verdict": "inconclusive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "53c84cbd85fa1a593a54a0448d01aec014dafe9f1fbdcfa018ecae9cb5c4683e",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), kiểm tra nhìn trước của đảo chiều z-score 5 cắt dữ liệu tại 12 thời điểm mẫu và cho kết quả «pass» (0 tín hiệu vào và 0 tín hiệu ra bị lệch), nên giả thuyết được ủng hộ.",
+      "file_sha256": "38f165e2a769caba2fdc9f5fb7306e5a55d2583df67f771f3bd72e7748a58b4d",
+      "id": "recipe-63ce2f471fa9",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "63ce2f471fa9694472fae4415c1ee7fbf2fd08a8a1d7a5624fcc0b63f80096da",
+      "tags": [
+        "lookahead",
+        "recipe:lookahead-reversal"
+      ],
+      "title": "Kiểm tra nhìn trước: đảo chiều",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "cc33b9a60fa287b92c4f847ec0335d823f92761b44aeb188c398a90be2ace83d",
+      "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±7% band, there were 326 limit-up closes; the next 1-day return averaged 0.14% against 0.04% on other days (one-sided p = 0.346), so the hypothesis is not supported.",
+      "file_sha256": "cd10fff713100646f7bca6143a79e589410ee71e915ee91288eb41f8dc398c17",
+      "id": "recipe-66b314405251",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "66b314405251cedda7aa0a4a4703d121c99baf298276cb6ce1b534d51a87c2fb",
+      "tags": [
+        "price_band",
+        "recipe:vn-limit-up-continuation"
+      ],
+      "title": "HOSE limit-up continuation",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "ef616e8307957033c90e8e2422a9d9c9450d9ff480dc1ae6c5c01a2a02c409cd",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of cross-sectional momentum (long-short) 126 was 1.52 against −0.59 for z-score reversal 5; the paired block-bootstrap probability that cross-sectional momentum (long-short) 126 is better is 100%, so the hypothesis is supported.",
+      "file_sha256": "0d5497339d5a28dae877b1c6d76a183438e20fd04f880093bb5be84b21c3b003",
+      "id": "recipe-66ceda189a22",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "66ceda189a2257a6b5f7b558c2e00b0f2dd7b9698bf1531f58ee9d5e9d089d62",
+      "tags": [
+        "compare",
+        "recipe:momentum-vs-reversal"
+      ],
+      "title": "Momentum vs reversal",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "4568b3e87551d7844a75c365d1483ea7d57d3a25e899f733dc42cf9687549e19",
+      "claim": "According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.",
+      "file_sha256": "4eb10e93b7527d54873e08733863daa2e1eaf6f2a4a7b4fc36e063ddfcd0eafd",
+      "id": "recipe-66db0a503cfd",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "66db0a503cfd68645ee17bf7c23f2f40f589bfaff1c4eeee700fd86f404ddc83",
+      "tags": [
+        "market_rules",
+        "recipe:vn-settlement-rule"
+      ],
+      "title": "HOSE settlement cycle",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "9cd9ed937574f931901531d000668a98114b5fd329ded3954d94ba2dd834aa25",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «nửa năm tháng 11 đến tháng 4» là 0,049% so với 0,061% ở các phiên còn lại (p = 0,563 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "ad8c02db2e53c5accdc6361901ca3c195a038b1935760efdf1d4ead6c40adbe3",
+      "id": "recipe-67612622180d",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "67612622180d70483cb95cf7d4557fa2eb884c0df4c8adc9bb87a5024127a961",
+      "tags": [
+        "seasonality",
+        "recipe:sell-in-may"
+      ],
+      "title": "Bán tháng 5 rồi đi",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "1f81f878435c15ef907d891401211756e53ff78de14f4c944875c8d67cfbd79e",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt EMA 20/50 đạt tỷ lệ Sharpe 0,43 và sụt giảm tối đa −36,4%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 85%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "e908656643ba4cf500eadbc1eec186f2b1969fda7b048efddf93392503baab21",
+      "id": "recipe-6fe4e9ef9047",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "6fe4e9ef904784ee56286b35a4749ea149942b31d72679d69536a42fda68d1b6",
+      "tags": [
+        "trend",
+        "recipe:ema-20-50"
+      ],
+      "title": "Giao cắt EMA 20/50",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "c10317d944304fe80528007c5b138f0aae87c24aeca014dcd6724dc385f317c7",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of hierarchical risk parity was 0.29 against 0.78 for equal weight; the paired block-bootstrap probability that hierarchical risk parity is better is 6%, so the hypothesis is not supported.",
+      "file_sha256": "f75ad598c0b75664527453560b1da7faf06862a902a2a8b55ea3ed295cf4b9fa",
+      "id": "recipe-71fd6cd5bfda",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "71fd6cd5bfda1812bbad3696a90a4ef3bc76aaaaaa27b3b06f82545d793ae359",
+      "tags": [
+        "portfolio",
+        "recipe:hrp-vs-ew"
+      ],
+      "title": "HRP vs equal weight",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "99721ad6e70e5dd190d6a83800d89a0d3dc0244ae66c249d2bc23ac9da632751",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “Friday” was 0.252% against 0.022% on all other days (p = 0.015 after adjusting for 1 bucket(s)), so the hypothesis is supported.",
+      "file_sha256": "d7c404cfbc26571d5323308ea594f68189c05c524543979714d5913dc01b0bb1",
+      "id": "recipe-7392267dcf9f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "7392267dcf9fadf8462fcc7adbc990218807ecb2529e6683656ce29200f3baa7",
+      "tags": [
+        "seasonality",
+        "recipe:friday-effect"
+      ],
+      "title": "Friday effect",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "7b080e627ba9be7f5eb843193cfdc9faea08b877ea0ed39a2ca83cc9c7294684",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,14 và sụt giảm tối đa −25,9%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 59%, nên giả thuyết chưa đủ bằng chứng.",
+      "file_sha256": "0f2c0c7a718c67d168904826d756bd1441a17ba4429b23cbafaff12f78af8ca8",
+      "id": "recipe-79c8391c81de",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "79c8391c81de85a01563542dee62b15de4c78d94fb4049b692fe0b1f188ad18e",
+      "tags": [
+        "cost",
+        "recipe:vn-sell-tax"
+      ],
+      "title": "SMA sau thuế bán của HOSE",
+      "verdict": "inconclusive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "ea0ca1792bc7ba67343442bde2bb08cbd0a1bac697905f43a3db8f9e540c988e",
+      "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±7% band, there were 324 limit-up closes; the next 5-day return averaged 0.71% against 0.18% on other days (one-sided p = 0.186), so the hypothesis is not supported.",
+      "file_sha256": "2391db56e69d01859ba5a7d740572f06ab99ee92a9a715d875c506f88f0c6672",
+      "id": "recipe-7a3d2682a012",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "7a3d2682a01245824471e03d155480e1daf320b0bd1d5a9989c97cd863ddf782",
+      "tags": [
+        "price_band",
+        "recipe:vn-trend-after-limit-up"
+      ],
+      "title": "Trend after a limit-up",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "6774685993e6ec87b65c6f40bdbd7821705e0e71c818fe076c12580d5f561fd7",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), phá vỡ động lượng N ngày 55 đạt tỷ lệ Sharpe 1,01 và sụt giảm tối đa −21,1%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 96%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "b007a2d7f4f1259d24d8665bc31a7440282ad8aa7360afdae7723463640b06bd",
+      "id": "recipe-7a9d8cfc6a39",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "7a9d8cfc6a39c9d58fc09104adabe7913ca15ea18496e80157e1cb8f300a851c",
+      "tags": [
+        "trend",
+        "recipe:breakout-55"
+      ],
+      "title": "Phá vỡ động lượng 55 ngày",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "65965dfe9c34a6aac0ee0cd7a59e4a936b12554f6ab1e113a2ff5820c57342e9",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the factor “short-term reversal” had a mean rank IC of 0.006 (IC information ratio 0.02); after counting 3 candidate(s), its deflated probability is 10%, so the hypothesis is not supported.",
+      "file_sha256": "e6daa022ac715ba6c6d33187d1f99d3844685a8fa7c9c6763cdf44c76f58bd59",
+      "id": "recipe-7b0871929503",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "7b087192950307e1819b8924088e50b70c44f85807ef046335b73dc9c5f4658c",
+      "tags": [
+        "factor",
+        "recipe:factor-reversal"
+      ],
+      "title": "5-day reversal factor",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "e9b9aa84c6c313ccc3131732e5bd48802fc6d59a26833b1439e8857efd9b4aa5",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the mean daily return of cross-sectional momentum (long-short) 126 was 0.059% on low-volatility days and 0.090% on high-volatility days (one-sided p = 0.709), so the hypothesis is not supported.",
+      "file_sha256": "948ce6014f56a4910ddbf4920d194585f18f5fa3bb894277c90de6be1327af21",
+      "id": "recipe-7cfc1c3e18f3",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "7cfc1c3e18f3e806b5786263f8ae0eaaf3e5a50c38d2aaff092f986f611fd19a",
+      "tags": [
+        "regime",
+        "recipe:momentum-crash"
+      ],
+      "title": "Momentum crash risk",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "9d42d770101542214216f838a0d6d1da529e6bded07210e95bda359fc0c8772e",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), phân số Kelly ước lượng của danh mục tỷ trọng bằng nhau là 3,16; tăng trưởng log hằng năm là 16,3% ở nửa Kelly, 21,7% ở Kelly đầy đủ và −0,8% ở gấp đôi Kelly.",
+      "file_sha256": "825d13c2c927fac624936c8255b3f2c1c96736fd3db89eb2a37e98c94420be97",
+      "id": "recipe-7d09a77131dd",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "7d09a77131dd789b7a933556ca29365e89b5b42918da271e01cb51ddf9dd901a",
+      "tags": [
+        "sizing",
+        "recipe:kelly-fraction"
+      ],
+      "title": "Phân số Kelly",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "c1e4bcbcc607cec9ec82e26b80c19d468f570ad4368541c7668c228bcbcec8a3",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the lag-1 autocorrelation of the size of returns (volatility) was 0.109 (two-sided p = 0.000), so the hypothesis is supported.",
+      "file_sha256": "8cd062488650b05c62b66917d764785a80f5d5080f8db33bed8aad8300a575fd",
+      "id": "recipe-82dcfb8c4b23",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "82dcfb8c4b23ce2c622311f61aca3a65bd90ce9fb86e46314e549ac86a030b91",
+      "tags": [
+        "autocorr",
+        "recipe:volatility-clustering"
+      ],
+      "title": "Volatility clustering",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "9d9ae126b8107b5f53627c888f72994003931660de23f6a9821e7ecb0c6a0923",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), lợi suất trung bình mỗi phiên của giao cắt SMA 20/50 là 0,051% ở ngày ít biến động và 0,023% ở ngày nhiều biến động (p một phía = 0,318), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "c2461ec5a03ef7f4d7f14b29ce9c7ea70bdb8ab275d7179710b831feac5abe55",
+      "id": "recipe-84073e79956d",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "84073e79956d7d697955ce7f7815fb0d739639e6f0d9e79963135ed5d660dde4",
+      "tags": [
+        "regime",
+        "recipe:trend-low-vol-regime"
+      ],
+      "title": "Xu hướng trong chế độ ít biến động",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "02f0f753157aa1b64d82ec21d74a94b353aa2acc0a84a728f54c29bfbbda11a9",
+      "claim": "On seeded synthetic data (seed 7, 756 days), cross-sectional momentum (long-short) 126 had a Sharpe ratio of 1.41 and a maximum drawdown of −12.6%; after counting 2 trials, the deflated Sharpe probability of the best configuration is 99%, so the hypothesis is supported.",
+      "file_sha256": "cfbb272117b6d9e4a9947d6b8b17d45a246cdd5d8d5c58691b48e2f5e96a51cf",
+      "id": "recipe-841a081d5630",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "841a081d56309fb789189bbbcabb9b22589a74d7ed2336ed392cb26745eb954e",
+      "tags": [
+        "cost",
+        "recipe:momentum-cost-30bps"
+      ],
+      "title": "Momentum after 30 bps costs",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "28b072c1bab9949d37542fbc1147d5ab1df670e3962180a02d959cd0f365782e",
+      "claim": "On seeded synthetic data (seed 7, 756 days), EMA crossover 12/26 had a Sharpe ratio of 0.79 and a maximum drawdown of −28.8%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 92%, so the hypothesis is not supported.",
+      "file_sha256": "83b0ce2fde46c67cc84b09dbc7b6a949202e1cd8fc4db8424ee34b461a177e88",
+      "id": "recipe-854b979a47dc",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "854b979a47dc857a80bd2e3173639e04f4c19ca6040abaa495cc2a8e89904e28",
+      "tags": [
+        "trend",
+        "recipe:ema-12-26"
+      ],
+      "title": "EMA 12/26 crossover",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "20f7ecfa98915a8edb769f6461742fcfa4a23797d879d4476db6df24894b23a2",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), biến động hằng năm của phương sai tối thiểu là 15,1% so với 18,7% của tỷ trọng bằng nhau; xác suất phương sai tối thiểu tốt hơn theo bootstrap theo khối là 100%, nên giả thuyết được ủng hộ.",
+      "file_sha256": "1eaa0df79cda7763699b678fddd0f0ac998879069fe554b7199fae579f01b788",
+      "id": "recipe-8ec47fdf3f31",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "8ec47fdf3f317743d99236fc0fb0c1db881fb22469f85887264bd500140ad817",
+      "tags": [
+        "portfolio",
+        "recipe:min-variance-vs-ew"
+      ],
+      "title": "Phương sai tối thiểu so với tỷ trọng bằng nhau",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "086fb2bbbf3561e59b800040b0981629843e188abaa9b49afbf4dda10f805075",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1008 ngày), theo xu hướng nhiều chu kỳ đạt tỷ lệ Sharpe 1,08 và sụt giảm tối đa −8,8%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 96%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "2d6b3d4355e2669d35bf8c0d3f104ccb15dc9f5921136d9248a000ec3ecd02ba",
+      "id": "recipe-911c0a8b20f5",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "911c0a8b20f5034e7aa81de94fb0f8e7d056c36c46f7d7504dca3b9aec6dc3a2",
+      "tags": [
+        "trend",
+        "recipe:trend-multi"
+      ],
+      "title": "Theo xu hướng nhiều chu kỳ",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "351143638ee43d918b83039c056be6964d035d51ec6ba8902c2e63252fee785d",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of EMA crossover 12/26 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
+      "file_sha256": "9efd8075cbe9a29701e4b47bf63ed5413d088437446a69653fd023a77f41ee62",
+      "id": "recipe-924026483d53",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "924026483d53c6cd815c2f7c7a4edb6d77d7aaad95a6f654c63d5bdf90ac3ec7",
+      "tags": [
+        "lookahead",
+        "recipe:lookahead-ema"
+      ],
+      "title": "Look-ahead audit: EMA 12/26",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "38eb63491bec4891f36749c00221503f7ad811ec63f9f6cf32447d9bc8342b4b",
+      "claim": "On seeded synthetic data (seed 7, 756 days), N-day momentum breakout 20 had a Sharpe ratio of 0.42 and a maximum drawdown of −29.3%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 88%, so the hypothesis is not supported.",
+      "file_sha256": "c858989a721561ffe470eeeda4372400df8648cd6bd5d01e60b79896dab286e4",
+      "id": "recipe-958957a31c35",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "958957a31c354ffed76080e18322bc4e73bbe8e53a871ef3fb9f4f6b3bd9b591",
+      "tags": [
+        "trend",
+        "recipe:breakout-20"
+      ],
+      "title": "20-day momentum breakout",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "014579fd1e81f0add43bb8cdce3bf6cf85e6aeb2a76c8573af079fdb9dae5160",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của nghịch đảo biến động (tái cân bằng mỗi 5 phiên) là 0,57 so với 0,56 của nghịch đảo biến động (tái cân bằng mỗi 21 phiên); xác suất nghịch đảo biến động (tái cân bằng mỗi 5 phiên) tốt hơn theo bootstrap theo khối là 53%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "5efe8bd25e3c8383d6d78bf11111e484ecbc9a8aea743a53ea2b308e32905fc4",
+      "id": "recipe-9c3600859414",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "9c360085941402e28f077fdda2ebcae9331efa412c6721672bec81c512e8ca03",
+      "tags": [
+        "portfolio",
+        "recipe:rebalance-weekly-vs-monthly"
+      ],
+      "title": "Tái cân bằng hằng tuần hay hằng tháng",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "793e66d4b618d8f77b2b86055b5019fef2db93f23f110b73ff2b9b4f5344113f",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “Monday” was −0.045% against 0.071% on all other days (p = 0.884 after adjusting for 1 bucket(s)), so the hypothesis is not supported.",
+      "file_sha256": "77c57e4eaf964c091e3be52af3fa66122467776d132be212d8b8c4b8e97b5e86",
+      "id": "recipe-9cace4a8142d",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "9cace4a8142d0b7e82644e3bec92c78211837d7c0f4a2924f6a8cffa650991e9",
+      "tags": [
+        "seasonality",
+        "recipe:monday-effect"
+      ],
+      "title": "Monday effect",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "9c87c596c4fc61ab51d5fc52dfd9cff8f4958f0495e3ca6ba74d1c42c4bf4cdd",
+      "claim": "Theo hồ sơ quy định của HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lô giao dịch 100 cổ phiếu, thanh toán T+2, biên độ giá ±7%, không cho phép bán khống.",
+      "file_sha256": "22f8ecb0c5c58acaab95fd8ad6cd93129d01fdbf7304113bbab828578157c648",
+      "id": "recipe-a279f50bba1c",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "a279f50bba1c7d9e3b2eb83d0f7bd880a7aeeb397605455463d4a5a06cccea2f",
+      "tags": [
+        "market_rules",
+        "recipe:vn-price-band-rule"
+      ],
+      "title": "Biên độ giá HOSE",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "25fab7489902bd1fc75811c9ec5ff8778ea91f32df64a4ccaaaed8437b9ebe68",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the maximum drawdown of SMA crossover 20/50 was −15.0% against −17.4% for equal weight; the paired block-bootstrap probability that SMA crossover 20/50 is better is 75%, so the hypothesis is not supported.",
+      "file_sha256": "5add2c89d28fd3d4dfac8c0eb5213927f94aa04d4120c1b91b1651c444bbaffd",
+      "id": "recipe-a336fe3b2c42",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "a336fe3b2c42d6fb67b2f884b43ef61d4acd59c1695d10b263f7ca68b95e898b",
+      "tags": [
+        "compare",
+        "recipe:trend-drawdown-vs-buy-hold"
+      ],
+      "title": "Trend drawdown vs buy and hold",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "5bf6bab3d0bc68f838f229cf1b8db6f4ed4aabc18dfc2a8b74da9c1b157b2796",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «Friday» là 0,252% so với 0,022% ở các phiên còn lại (p = 0,150 sau hiệu chỉnh cho 5 nhóm), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "7c1c9e391534092337d9990cff6f727015052838e3b6a45dad807753a57c21d2",
+      "id": "recipe-a3636956f057",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "a3636956f0571f287174f11078248f8121b278a3cbe38e10d623a8e088e5e943",
+      "tags": [
+        "seasonality",
+        "recipe:day-of-week"
+      ],
+      "title": "Hiệu ứng ngày trong tuần",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "83f840f1c331f30ee1eb846ec6ef2fdd15131dd17bf088c582f9f7c3c0f5edd9",
+      "claim": "On seeded synthetic data (seed 7, 756 days), cross-sectional momentum (long-short) 126 had a Sharpe ratio of 1.52 and a maximum drawdown of −12.1%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 99%, so the hypothesis is not supported.",
+      "file_sha256": "a90353f467d4d1201aab678accd05c73bcb038f4f9deb527e806082246b9fcfb",
+      "id": "recipe-a5ca427b6686",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "a5ca427b66867c19f294e47a832b1c93b29c5cee3ee3524a9ab9f5260b8842a8",
+      "tags": [
+        "momentum",
+        "recipe:momentum-6-1"
+      ],
+      "title": "6-1 momentum",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "0fbbefd4f8cd6afc4b343f02fee3ebe30efe82c7e3b824bd717c1f447f80460b",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), lợi suất trung bình mỗi phiên của động lượng chéo (mua-bán khống) 126 là 0,059% ở ngày ít biến động và 0,090% ở ngày nhiều biến động (p một phía = 0,709), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "e6bacc15bbe78a30194727f07108ba14638a72d9b5b05193f892f615b8421f48",
+      "id": "recipe-a68e50c4053c",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "a68e50c4053c747be911c178ce6dcfaab4d104a88ada679d20c9c5c93646df32",
+      "tags": [
+        "regime",
+        "recipe:momentum-crash"
+      ],
+      "title": "Rủi ro sụp đổ của động lượng",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "b2f19e08424a127c8b0a55ab37c62798fe4d50fc8bf88d8da76ca1f630e81ebc",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày) với biên độ ±7%, có 326 lần kịch trần; lợi suất 1 phiên sau đó trung bình 0,14% so với 0,04% ở các phiên khác (p một phía = 0,346), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "5794155e694e09fcb1cf9aa92f72b77c30e39eccd3ce910e54e42ee630a2037f",
+      "id": "recipe-a87b1da698b3",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "a87b1da698b3ee7bfd2953d0f5397a911c8b634cbc87bd69a3d5b4cabf4ee20c",
+      "tags": [
+        "price_band",
+        "recipe:vn-limit-up-continuation"
+      ],
+      "title": "Kịch trần HOSE có tiếp diễn",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "f185997cd95b6bd420a138385d5ddf8bd3591d5d146382030a62e498ee573a39",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “the November-April half of the year” was 0.049% against 0.061% on all other days (p = 0.563 after adjusting for 1 bucket(s)), so the hypothesis is not supported.",
+      "file_sha256": "1ffd9f8ec7d51bc2c39d6df34991a92940f5f9fa909d23d4f503243f61c0c1f6",
+      "id": "recipe-aa592a3fe993",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "aa592a3fe99364763ba705ae42ff1efab779ae8dd6fd963f37027dac08a72c10",
+      "tags": [
+        "seasonality",
+        "recipe:sell-in-may"
+      ],
+      "title": "Sell in May",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "242d187d98141728b34c89e913f36b17fde607c5e14eef3607b9a80706a3f52b",
+      "claim": "On seeded synthetic data (seed 7, 756 days), z-score reversal 20 had a Sharpe ratio of 0.49 and a maximum drawdown of −16.3%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 89%, so the hypothesis is inconclusive.",
+      "file_sha256": "829a9bf5ed5462256f42c102307be92806631c0ad9911feaa8f66390f3006e00",
+      "id": "recipe-aa87586a1b7f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "aa87586a1b7ff8b7e394991e3dada33e7440d25d7f73415cdf4a98dce140af31",
+      "tags": [
+        "reversal",
+        "recipe:pairs-mean-reversion"
+      ],
+      "title": "Pairs mean reversion",
+      "verdict": "inconclusive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "275447575eef989fd380358900c18b99241b1414f99f40a51cca72035067a71d",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), đảo chiều z-score 20 đạt tỷ lệ Sharpe 0,49 và sụt giảm tối đa −16,3%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 89%, nên giả thuyết chưa đủ bằng chứng.",
+      "file_sha256": "6a1bcfefacec47aaf01768efb21b5aae9cb32c467afc7bdb7c1ba05c40559496",
+      "id": "recipe-aacf07dc639e",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "aacf07dc639eeaa531911eeaf9488683ea77a10c8df4e72ae800ad65b62b32fd",
+      "tags": [
+        "reversal",
+        "recipe:pairs-mean-reversion"
+      ],
+      "title": "Hồi quy về trung bình trên hai mã",
+      "verdict": "inconclusive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "1874605c52690ebf54f0438a1091d206363abb6e43c0d01402d498e99187bcca",
+      "claim": "On seeded synthetic data (seed 7, 756 days), SMA crossover 5/20 had a Sharpe ratio of 0.84 and a maximum drawdown of −13.6%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 97%, so the hypothesis is supported.",
+      "file_sha256": "375c5410e8721e1bd438cb340c6c398f830c2fe5eaba2f0049121463361a003a",
+      "id": "recipe-ac19c75559b2",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ac19c75559b22b1a1555f2b412971673ccfbf401ff0b6fb6ba7ecadf313cfe57",
+      "tags": [
+        "trend",
+        "recipe:sma-5-20"
+      ],
+      "title": "SMA 5/20 crossover",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "3db1260a122646220e68efc53a8e49ba46513657ebd45bc5c4525ac79ea63a5e",
+      "claim": "Theo hồ sơ quy định của HNX (Hanoi Stock Exchange) stocks (vn.hnx): lô giao dịch 100 cổ phiếu, thanh toán T+2, biên độ giá ±10%, không cho phép bán khống.",
+      "file_sha256": "e7bfaf3c4305a90076a39897b9432ccf0cd55e8d66aeb7c6206ba4b392012e18",
+      "id": "recipe-acc5d1721574",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "acc5d1721574e7a77102ac8217b14407e424d5ca2101cc7a3550dbc8a685be7e",
+      "tags": [
+        "market_rules",
+        "recipe:vn-hnx-lot-size"
+      ],
+      "title": "Lô giao dịch HNX",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "a6b9e504005d0bf06d9cc5ed1560006e5e5d472b079763d413eb471fc8b28183",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), đảo chiều z-score 5 đạt tỷ lệ Sharpe −1,98 và sụt giảm tối đa −60,4%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 0%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "b12caac8d393c1e23fa9b4b3af9a07904e919a3be76ff58c042117e1275165be",
+      "id": "recipe-ad56b900a38d",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ad56b900a38d69195457052be9469c3701585dcf54cb2513fab8fdee28a1411b",
+      "tags": [
+        "cost",
+        "recipe:reversal-cost-20bps"
+      ],
+      "title": "Đảo chiều sau phí 20 bps",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "e2cdf053bc6c65c11c2211c26edf2a9ea54764324d2f5d51b8294ab2a7a0eb30",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the factor “signed-volume flow (foreign-flow style)” had a mean rank IC of 0.007 (IC information ratio 0.02); after counting 3 candidate(s), its deflated probability is 52%, so the hypothesis is not supported.",
+      "file_sha256": "d37ef18eda1d92f5be2de95c9b5d4a2ff248f6c632530fe88a2b2e0adb0b4c86",
+      "id": "recipe-ad5b31f9ed74",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ad5b31f9ed74713f57a63e970b92b522d6b8430345a49f47a09bad97382a0a04",
+      "tags": [
+        "factor",
+        "recipe:factor-flow"
+      ],
+      "title": "Foreign-flow style factor",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "41fcc15ae77210608fd4a2ccf6bd235e3b3015a373a0dfc36edb287d3a1211eb",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của động lượng chéo (mua-bán khống) 126 là 1,52 so với −0,59 của đảo chiều z-score 5; xác suất động lượng chéo (mua-bán khống) 126 tốt hơn theo bootstrap theo khối là 100%, nên giả thuyết được ủng hộ.",
+      "file_sha256": "7c26720a706600704cef9a6bc190b97596a9ba591c0425cbf9499c3eb0066ec7",
+      "id": "recipe-b1e2e6abddc3",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "b1e2e6abddc3f96fb21989b63e9bed44e51162a5b4e3e59785738263f5bd55f5",
+      "tags": [
+        "compare",
+        "recipe:momentum-vs-reversal"
+      ],
+      "title": "Động lượng so với đảo chiều",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "93800358c2a587aebd914847ed90209d38511ee3b76128651bee08b30c3ebe46",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), phá vỡ động lượng N ngày 20 đạt tỷ lệ Sharpe 0,42 và sụt giảm tối đa −29,3%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 88%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "369b09489399f1fab2a57dbc6e607a8750ab6925c23961106ca94c0fcd6c3ab0",
+      "id": "recipe-b2a41a37b601",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "b2a41a37b6010d9f5974ad65fc63321bcd1feb0a12eadad6aac39b78f579e51c",
+      "tags": [
+        "trend",
+        "recipe:breakout-20"
+      ],
+      "title": "Phá vỡ động lượng 20 ngày",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "1aff0787573e3e5277ad71802f965351f8953637180765027cc6e2568fb7e312",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the maximum drawdown of volatility targeting was −13.8% against −20.9% for equal weight; the paired block-bootstrap probability that volatility targeting is better is 99%, so the hypothesis is supported.",
+      "file_sha256": "0fd5d151f38fb434d98bc77c3f66a927b32d3e9a222dad3a363dcaa934376f5b",
+      "id": "recipe-b34f5b5acd7a",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "b34f5b5acd7a461847a5b8042dc20294a9da0d19666566361d7c51ddb6b4f668",
+      "tags": [
+        "volatility",
+        "recipe:drawdown-control"
+      ],
+      "title": "Drawdown control",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "4963938e485ac29b716b77b005a34170f2acacd5329b5c99112fa378169fc43a",
+      "claim": "On seeded synthetic data (seed 7, 756 days), z-score reversal 21 had a Sharpe ratio of −0.93 and a maximum drawdown of −45.6%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 7%, so the hypothesis is not supported.",
+      "file_sha256": "a9c123802a37a63b05acb6b5713457001bd3099005327a8308ce452c734c0818",
+      "id": "recipe-b4102b009e52",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "b4102b009e52d3cdabf00b39335dc71ab071b879df13e2e4bc1a3d451e45a91a",
+      "tags": [
+        "reversal",
+        "recipe:reversal-1m"
+      ],
+      "title": "One-month reversal",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "bba14251669876319bf781b7f804b7ca8461719e061a6e214cde1173240f2dbc",
+      "claim": "On seeded synthetic data (seed 7, 1008 days), SMA crossover 50/200 had a Sharpe ratio of 0.17 and a maximum drawdown of −20.9%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 71%, so the hypothesis is not supported.",
+      "file_sha256": "f37ac7a803be7823aea4199fec32c7f2929f9d2de5eb380b413e125b1f7a4d1d",
+      "id": "recipe-b615d86cb9b7",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "b615d86cb9b76b3ee91a509199d93076893db56c3d20693b05c5e45446ef1454",
+      "tags": [
+        "trend",
+        "recipe:sma-50-200"
+      ],
+      "title": "SMA 50/200 golden cross",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "2a0e2486a4d7bef11d36dffb79319bec7fac00c68059756b80a062fd6ab14c4f",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), tỷ lệ Sharpe của giao cắt SMA 20/50 là 0,98 so với 1,52 của động lượng chéo (mua-bán khống) 126; xác suất giao cắt SMA 20/50 tốt hơn theo bootstrap theo khối là 20%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "cf53ed7395283edabc3c0315ff93ff1938d021a2d845b290db1f1b4c37c4a616",
+      "id": "recipe-b6f9447fdb52",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "b6f9447fdb525d3e8c28ee7b2097ad883a9fd4139c106de8f2cd7460b2ce2fac",
+      "tags": [
+        "compare",
+        "recipe:trend-vs-momentum"
+      ],
+      "title": "Xu hướng so với động lượng chéo",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "66118a75185c7a2782129bb4b41e27acfaebf97c611abff268c894854235e70e",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 10/30 đạt tỷ lệ Sharpe 0,61 và sụt giảm tối đa −16,5%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 96%, nên giả thuyết được ủng hộ.",
+      "file_sha256": "b792ddccd93dca00096b3a8e6666c7907a9f5f74b52f945065bb0d18e290bf8a",
+      "id": "recipe-b704d9055a23",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "b704d9055a23b3e592b6902d6e39c4de64484230ad17fff0882bbd4e7927b3a7",
+      "tags": [
+        "trend",
+        "recipe:sma-10-30"
+      ],
+      "title": "Giao cắt SMA 10/30",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "6f647a6d8480daa8b562326fb828f2ee0744cceb84851cd80019ab268048fdf6",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of inverse volatility was 0.56 against 0.78 for equal weight; the paired block-bootstrap probability that inverse volatility is better is 18%, so the hypothesis is not supported.",
+      "file_sha256": "6ff1df795ab23cefd0bcbe4baffaed1cacb61ed13e9e7b92b2b07528840b6683",
+      "id": "recipe-b945da3ca635",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "b945da3ca635b0e6218be0c65257389929b9a9335830551f5e4724fc4f7bf4ce",
+      "tags": [
+        "portfolio",
+        "recipe:inverse-vol-vs-ew"
+      ],
+      "title": "Inverse volatility vs equal weight",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "9fae7e799be5e77f69ff5dce827fcd278a73b0582c012e84a15e09234d37b3d1",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “January” was 0.141% against 0.045% on all other days (p = 0.236 after adjusting for 1 bucket(s)), so the hypothesis is not supported.",
+      "file_sha256": "651540ea9082de6dc60db31a2e8a6c59edaefcb629f7c3f6b2a576109d612397",
+      "id": "recipe-bb0f56a1098d",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "bb0f56a1098d0578ee6a54526b74b6fcbe25942df2c43002e6ab2bdd4bb4b47c",
+      "tags": [
+        "seasonality",
+        "recipe:january-effect"
+      ],
+      "title": "January effect",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "bca994a8713ed0adfbf5e909d986ae6395b6d50e2ee58e1079107deca34dd24e",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the annualised volatility of volatility targeting was 9.9% against 18.7% for equal weight; the paired block-bootstrap probability that volatility targeting is better is 100%, so the hypothesis is supported.",
+      "file_sha256": "07707285eab8b0388e037437e3382f33c4c8372f391fa263b84d1476caae9263",
+      "id": "recipe-c18f65229248",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "c18f65229248c6850d11a24a2dfc3c2e444d3f56a708564ce5143f14e352de64",
+      "tags": [
+        "volatility",
+        "recipe:vol-targeting"
+      ],
+      "title": "Volatility targeting",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "ea98b8da8e3690b215dd7af1fa0bb815d2ee625cde2df4bbf5253e96f723276a",
+      "claim": "On seeded synthetic data (seed 7, 756 days), EMA crossover 20/50 had a Sharpe ratio of 0.43 and a maximum drawdown of −36.4%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 85%, so the hypothesis is not supported.",
+      "file_sha256": "c55023d2e56d024fe5948e5d4fbaa2d9526631ec25b7d405dd31d31c758f7827",
+      "id": "recipe-c1b56aac2b75",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "c1b56aac2b7514add0518dd82c96cebe845f751232a81a655fc7f73829277922",
+      "tags": [
+        "trend",
+        "recipe:ema-20-50"
+      ],
+      "title": "EMA 20/50 crossover",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "d91424482c91068871a47b3a637fb5dc43a374d3f1ea58f44ec8c5009f2705ea",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 5/20 đạt tỷ lệ Sharpe 0,84 và sụt giảm tối đa −13,6%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 97%, nên giả thuyết được ủng hộ.",
+      "file_sha256": "58002b47ee9cc8215318ca35160560344463583adbe8603c097560bc62e2ee47",
+      "id": "recipe-c5c682aa2eac",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "c5c682aa2eacfb226158d77f91b87540bdd2c404932751be3293d7a09d1e4c6e",
+      "tags": [
+        "trend",
+        "recipe:sma-5-20"
+      ],
+      "title": "Giao cắt SMA 5/20",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "844609afbcc805fbc7e5d64abd93d242c7901a04939c73bfdb32a22926aae306",
+      "claim": "According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.",
+      "file_sha256": "abc45acb9fdf0653f425162341a29528f2cb455994a0a00eac456e1ff862cf07",
+      "id": "recipe-c8ef8a90e7cb",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "c8ef8a90e7cbe7d2b81a9ed523bf51b2a20c544df421e9c76cd15eafa331cfb5",
+      "tags": [
+        "market_rules",
+        "recipe:vn-price-band-rule"
+      ],
+      "title": "HOSE price band",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "8ded1e1e01bac8f15f2157beb54e6615b197c52f745e0ee67ebdb5cfc0dbe187",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của thị trường (trung bình các mã) là 0,062% ở ngày ít biến động và 0,061% ở ngày nhiều biến động (p một phía = 0,496), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "c80d59b0cf523b2b5e8672a151e140c37799e965f6c579c7336b96dff98f1ffc",
+      "id": "recipe-ca16d9abb945",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ca16d9abb94503a39eae6e6989eeff6f536d4559f8ccafcc52b120ca1a635e25",
+      "tags": [
+        "regime",
+        "recipe:market-vol-regime"
+      ],
+      "title": "Lợi suất theo chế độ biến động",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "24555105ea5723e6e654ba22cb7a8b35574702a08336d05f3585be564fba298a",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày) với biên độ ±7%, có 261 lần kịch sàn; lợi suất 1 phiên sau đó trung bình 0,13% so với 0,04% ở các phiên khác (p một phía = 0,607), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "8c1e92a744e88ee8fe520bb45976487543bbc7c52cc46b4f4847b3812c7a4b32",
+      "id": "recipe-cb650a8fa030",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "cb650a8fa0303860aa88d56bacabc373ee1e4ff0420551fb7ee77262cdd35828",
+      "tags": [
+        "price_band",
+        "recipe:vn-limit-down-continuation"
+      ],
+      "title": "Kịch sàn HOSE có tiếp diễn",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "d8084b21ed54667bf6ce0b6bdad5734c9a8cc6ffbcd1e247bd5b44edd73727ec",
+      "claim": "On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.66 and a maximum drawdown of −16.3%; after counting 2 trials, the deflated Sharpe probability of the best configuration is 86%, so the hypothesis is inconclusive.",
+      "file_sha256": "ead87bcedff32a890458f89c0fd8e57c8d05f591c980f2ee78a9ba97239bb426",
+      "id": "recipe-cba851e00612",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "cba851e006120c4a0bcbffa4091118952774037cc8dd793a1fcd28d15cdd2797",
+      "tags": [
+        "cost",
+        "recipe:sma-cost-25bps"
+      ],
+      "title": "SMA 20/50 after 25 bps costs",
+      "verdict": "inconclusive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "fea430d9bf2202ed41f376bb950233b86c9f52301a24c79e0141d67b06950635",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «tháng 12» là −0,116% so với 0,068% ở các phiên còn lại (p = 0,913 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "6eef252086e419fb279c39a74ac95965323f464a50d90907d6061baa867b1b47",
+      "id": "recipe-cbfdef778933",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "cbfdef7789337ca5321aa69aed747fdcfaef960d90d0a79158585383633ebbbb",
+      "tags": [
+        "seasonality",
+        "recipe:december-effect"
+      ],
+      "title": "Hiệu ứng tháng 12",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "3ed5f0535909bd35d906da063ee04b5bd5ad1a30b6cf37013c666c767494d1fd",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the factor “volume surge” had a mean rank IC of 0.003 (IC information ratio 0.01); after counting 3 candidate(s), its deflated probability is 4%, so the hypothesis is not supported.",
+      "file_sha256": "c5befe134509d45953ca83c87f679c32d88314e365847ae2102efaa184c8faa4",
+      "id": "recipe-cfedfc66f765",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "cfedfc66f765ab661cd732aaa3adb67e8a9829c29187230a9dd5ac32d5fdf036",
+      "tags": [
+        "factor",
+        "recipe:factor-volume-surge"
+      ],
+      "title": "Volume-surge factor",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "22132160f8e4169b37f1f81c050991cdfc0c78bfff4e3fba7782dc03e72aea66",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), sụt giảm tối đa của giao cắt SMA 20/50 là −15,0% so với −17,4% của tỷ trọng bằng nhau; xác suất giao cắt SMA 20/50 tốt hơn theo bootstrap theo khối là 75%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "dbe39b57a1a13c8e1a9685fb274726a80fc9a8a6b5481817566767cd8d1dd961",
+      "id": "recipe-d012039345d5",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "d012039345d5f8975e7f488934e7adad59b26157e379cb714cb228457574cf01",
+      "tags": [
+        "compare",
+        "recipe:trend-drawdown-vs-buy-hold"
+      ],
+      "title": "Xu hướng cắt giảm sụt giảm",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "6fb6e4402da2e56006198fa64dd7372690e14e4d14be7841427f3940400a30b5",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố «biến động thấp» có IC hạng trung bình 0,055 (IC/độ lệch 0,15); sau khi đếm 3 ứng viên, xác suất giảm phát là 87%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "0aa55f11a73c5d17776be57427c8a225b566249f9b11d407e1100cab454f1e2d",
+      "id": "recipe-d33c173433a7",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "d33c173433a750138464846239f93c3caffbb441927cecd1b79d86faf085bdf7",
+      "tags": [
+        "factor",
+        "recipe:factor-low-vol"
+      ],
+      "title": "Yếu tố biến động thấp",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "9713942639f8c327436cfdc41976b2f66875cb6094ca75a3bfa3d7da10d2cff8",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), sụt giảm tối đa của mục tiêu biến động là −13,8% so với −20,9% của tỷ trọng bằng nhau; xác suất mục tiêu biến động tốt hơn theo bootstrap theo khối là 99%, nên giả thuyết được ủng hộ.",
+      "file_sha256": "113d99607da3f35bbea06b54ecb8925b2e6c076e3da741d8bd986690492ecd91",
+      "id": "recipe-d380b7f77955",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "d380b7f779559ecc13d935eac5da630c7b68822af7222e4216d1221a1aff9dea",
+      "tags": [
+        "volatility",
+        "recipe:drawdown-control"
+      ],
+      "title": "Kiểm soát sụt giảm",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "52640535f5e0f4319cf3b825cacc0f0763f02522a8b205d536b5b9987f326d9b",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «month 12» là −0,116% so với 0,068% ở các phiên còn lại (p = 1,000 sau hiệu chỉnh cho 12 nhóm), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "a28053e2383373ec14e8f7fed4497da53569331064114f509cee074827f2129b",
+      "id": "recipe-d577cc6a5b6b",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "d577cc6a5b6bb46f9cc7a62dace186b2e8f77f3e56b1e0144ee6fb20b4884889",
+      "tags": [
+        "seasonality",
+        "recipe:month-of-year"
+      ],
+      "title": "Hiệu ứng tháng trong năm",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "878733ab521787d6097f588f78b5462e8d58ce0c9f0ef7b2bc4f70899ebbdae3",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of z-score reversal 5 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
+      "file_sha256": "b1b6ae6ff5a9d1a95028db87dee6ebdbc2dde6d4413dcfd33b243cbcf98d14eb",
+      "id": "recipe-d871889cdb25",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "d871889cdb254634d8d6beddf2b3096b2a80d809f969264b57e07263f79bac30",
+      "tags": [
+        "lookahead",
+        "recipe:lookahead-reversal"
+      ],
+      "title": "Look-ahead audit: reversal",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "b21f05f7777e0cdfa6b56b65f6021def8691976a7a0f721bbfc177ed974e2301",
+      "claim": "On seeded synthetic data (seed 7, 756 days), z-score reversal 5 had a Sharpe ratio of −1.28 and a maximum drawdown of −48.2%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 2%, so the hypothesis is not supported.",
+      "file_sha256": "f0739e68bf4af4e0ed67208a310875b48bb95741f7b6293dff514014e3483b20",
+      "id": "recipe-d895dfd8979f",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "d895dfd8979f4f144c785f44ce53604098640c566643ee8067078d9e55e7bbf5",
+      "tags": [
+        "reversal",
+        "recipe:reversal-1w"
+      ],
+      "title": "One-week reversal",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "e7c14c02286350fb5323422a4f6061a32aa8a49519f3ce1bc6b4e712f17e0a01",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of minimum variance was −0.09 against 0.36 for risk parity; the paired block-bootstrap probability that minimum variance is better is 5%, so the hypothesis is not supported.",
+      "file_sha256": "25a5f4a0bde7b86485a3fdde469a6a90871299bec052d95d9c53d9c8eeae73ac",
+      "id": "recipe-dafbef944e32",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "dafbef944e3230fe47552c2a2da374dd8bc1b2359e8412d908e9d361322812f7",
+      "tags": [
+        "portfolio",
+        "recipe:min-variance-vs-risk-parity"
+      ],
+      "title": "Minimum variance vs risk parity",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "260a9353ec5961ea2cb5c3f4c15a4d2ff1f9b633437fb5b8c7d24a20119e6ab5",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), danh mục tỷ trọng bằng nhau gồm 6 mã có biến động 18,7% mỗi năm, VaR 95% một ngày 1,88%, CVaR 2,27% và sụt giảm tối đa −20,9%.",
+      "file_sha256": "0bae17b37c19c0a083a0b565e42fe55c4121bf08acf65a44f52198ebf43791b3",
+      "id": "recipe-e05f90284de9",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "e05f90284de9eed15dfce48d84e004a8f427e2eb19a115ecec7005a4c2c20e81",
+      "tags": [
+        "portfolio_risk",
+        "recipe:equal-weight-risk"
+      ],
+      "title": "Rủi ro danh mục tỷ trọng bằng nhau",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "6c63e098ff8aecab0b946a8a274641785a5de4e8fab2b44abf6f7d59d58397e4",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the Sharpe ratio of inverse volatility (rebalanced every 21 bars) was 0.56 against 0.66 for inverse volatility (rebalanced every 63 bars); the paired block-bootstrap probability that inverse volatility (rebalanced every 21 bars) is better is 1%, so the hypothesis is not supported.",
+      "file_sha256": "f8c22c258ff753c28db55b876a88ade7cc9f90659195a9062f7ce1b9941f4f24",
+      "id": "recipe-e1561e54fc56",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "e1561e54fc562b686f2118eb5f446ed37c462d21cba21e94652b89bd295cfc6b",
+      "tags": [
+        "portfolio",
+        "recipe:rebalance-monthly-vs-quarterly"
+      ],
+      "title": "Monthly vs quarterly rebalancing",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "a103c411550d3eda1766865fa2fd3ccd528014438f9b5c1eb2036d9c2ae25f78",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,72 và sụt giảm tối đa −15,0%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 86%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "fbb8007531f063dd5f1cdf1c910c496fdfa162c78d1920b0c5bd7251c934df2b",
+      "id": "recipe-e436aa9b300f",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "e436aa9b300fa54b8c8d67e89ae0f4ff48701f9f7835d3679061ac3566d0858f",
+      "tags": [
+        "trend",
+        "recipe:sma-20-50"
+      ],
+      "title": "Giao cắt SMA 20/50",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "28aa37eaec26fdf0f8dedff518b7bd7304726e7745b1b726157baab3b4f93af7",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «các tháng cuối quý (3, 6, 9, 12)» là 0,055% so với 0,055% ở các phiên còn lại (p = 0,499 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "dcd4570b47f74429b6819f6bdfc28a279f78927a5dc1889dc29c6685a0f6952c",
+      "id": "recipe-e44e441b999f",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "e44e441b999f7935218af5c3c912cb9067e9ad977609bac08a74f4c604d212f0",
+      "tags": [
+        "seasonality",
+        "recipe:quarter-end"
+      ],
+      "title": "Hiệu ứng cuối quý",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "3390728f55852a55af7e5ccb26346577983916ba6bb48659ef05123933e69af7",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), đảo chiều z-score 21 đạt tỷ lệ Sharpe −0,93 và sụt giảm tối đa −45,6%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 7%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "f7c7b333ee499966aded6907e97e435fffa4266ed09663297e8eb0e1f40f5159",
+      "id": "recipe-e64b5b532880",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "e64b5b5328807ffb865c3849ecbca23fe727a8a3773b2da52ef571daa9438bde",
+      "tags": [
+        "reversal",
+        "recipe:reversal-1m"
+      ],
+      "title": "Đảo chiều 1 tháng",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "2d741456d90ab0e936863f2e479d9115735bc9306df0016927dee3a66d98f541",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), biến động hằng năm của mục tiêu biến động là 9,9% so với 18,7% của tỷ trọng bằng nhau; xác suất mục tiêu biến động tốt hơn theo bootstrap theo khối là 100%, nên giả thuyết được ủng hộ.",
+      "file_sha256": "26decef33e4bce23895a02906ba1c2516495834b723f0e5474340ecf6557b3ad",
+      "id": "recipe-e6d557ba5574",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "e6d557ba557457077aba23a963e996b5732b9dd5520271b917034ef8af9cb944",
+      "tags": [
+        "volatility",
+        "recipe:vol-targeting"
+      ],
+      "title": "Mục tiêu biến động",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "aba210c3a717a810ba401c612ac8d19b24fe3a1fd0154c996df0ab90550cdf95",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the mean daily return of SMA crossover 20/50 was 0.051% on low-volatility days and 0.023% on high-volatility days (one-sided p = 0.318), so the hypothesis is not supported.",
+      "file_sha256": "b50ff9697d5a58c840b2f28e7143e182164e7de1400b9ae10a345e58b998472c",
+      "id": "recipe-e84dae38d308",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "e84dae38d308472bc5c55b7b0df1699e23194a8585b70645c79f62190eaf6a90",
+      "tags": [
+        "regime",
+        "recipe:trend-low-vol-regime"
+      ],
+      "title": "Trend in calm regimes",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "762a9a20af762a8ce2770794a0092b3fec335bcb43e4e4eef78d0dee94941d26",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), phá vỡ động lượng N ngày 20 đạt tỷ lệ Sharpe 0,28 và sụt giảm tối đa −30,2%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 64%, nên giả thuyết chưa đủ bằng chứng.",
+      "file_sha256": "af7bb6bee041c7a45596a10b41350cf80b8f39c8706fbe0b415a7fcbf5df0433",
+      "id": "recipe-eb2649a946e5",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "eb2649a946e57734dd785bbd4b396ddceb26200b0d2f2f3a8243a41877c6609d",
+      "tags": [
+        "cost",
+        "recipe:breakout-cost-15bps"
+      ],
+      "title": "Phá vỡ sau phí 15 bps",
+      "verdict": "inconclusive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "59e2e2ace5e23668fdcd2fd716b1273b6132e5677cf1bacaf3df1a22a052f7e0",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «thứ Hai» là −0,045% so với 0,071% ở các phiên còn lại (p = 0,884 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "fac00f51066c8c47eb07e911d10d4a91f14e6ed80d691db1c07654bc879a7b85",
+      "id": "recipe-eb71309b44be",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "eb71309b44be86561d42b99d61c30d0a7cb78cc808d82540718d18040c8d2d41",
+      "tags": [
+        "seasonality",
+        "recipe:monday-effect"
+      ],
+      "title": "Hiệu ứng thứ Hai",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "5ff19e82722f44db647e0139b1b15d88bd075d920f8f7d6c47231dabda36d0fc",
+      "claim": "Theo hồ sơ quy định của HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lô giao dịch 100 cổ phiếu, thanh toán T+2, biên độ giá ±7%, không cho phép bán khống.",
+      "file_sha256": "99e63dc74e8d4e59c50c99562e2b6720ef25333fee6aeecb4412ff7aa690b637",
+      "id": "recipe-ec80a9521bb3",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ec80a9521bb351df65a8fcf52ee99b6485954725b7a8d0973aa5b23621b74cf4",
+      "tags": [
+        "market_rules",
+        "recipe:vn-settlement-rule"
+      ],
+      "title": "Chu kỳ thanh toán HOSE",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "eedd3d8d75fb2527eecfc9e723ead0552a6a74966e27358fd69bd249993c2979",
+      "claim": "On seeded synthetic data (seed 7, 756 days), N-day momentum breakout 55 had a Sharpe ratio of 1.01 and a maximum drawdown of −21.1%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 96%, so the hypothesis is not supported.",
+      "file_sha256": "121cd60a304224420a23d039db6876cab47f726b3410ad9699240116ea37ea06",
+      "id": "recipe-ee5ce888ba5b",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ee5ce888ba5bafcc24f334fb269e18f3bc9bc5c401a5cd54977b3110837e7a70",
+      "tags": [
+        "trend",
+        "recipe:breakout-55"
+      ],
+      "title": "55-day momentum breakout",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "7f9c288c56ba4880475fb8b4915f0a4f21b9786d11b8f727ff7a9c09762378ee",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “month 12” was −0.116% against 0.068% on all other days (p = 1.000 after adjusting for 12 bucket(s)), so the hypothesis is not supported.",
+      "file_sha256": "33bfc71eb3a5f44f81217b52d9fa817734d68d9af8a6b1a89316453a9e3f68d4",
+      "id": "recipe-ef11cd5a6009",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ef11cd5a60095d08221af062683116ba966f11a61236f528e23226acdb1ca6e0",
+      "tags": [
+        "seasonality",
+        "recipe:month-of-year"
+      ],
+      "title": "Month-of-year effect",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "3bc46883e5db3a5b5d5dec9443431c9784abf428668d0346355cc700cf21a15d",
+      "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “Friday” was 0.252% against 0.022% on all other days (p = 0.150 after adjusting for 5 bucket(s)), so the hypothesis is not supported.",
+      "file_sha256": "c7aba49be6523c445d0f5f2f08823438b4e8b115e4c72786f6ebb0c4ac225cb3",
+      "id": "recipe-f0795188a493",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "f0795188a493f4c35d3db80583e173f72ed439f19f9d2cfddf61b5f3da481f25",
+      "tags": [
+        "seasonality",
+        "recipe:day-of-week"
+      ],
+      "title": "Day-of-week effect",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "3ace1dc1d23ff93e3e13685b3eea2a3a552d83dd02c2d91d96b28995df502637",
+      "claim": "On seeded synthetic data (seed 7, 756 days), the mean daily return of SMA crossover 20/50 was 0.051% on low-volatility days and 0.023% on high-volatility days (one-sided p = 0.682), so the hypothesis is not supported.",
+      "file_sha256": "433933076f196cb6fa41f8132af13df44bc601834a375cda4e9df4439be3cc36",
+      "id": "recipe-f1d3a3fa0a7c",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "f1d3a3fa0a7c5e7c689a6f796259c34250fa54bc1f46a869c415d9166e6b5f6e",
+      "tags": [
+        "regime",
+        "recipe:trend-high-vol-regime"
+      ],
+      "title": "Trend in stressed regimes",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "52e6c1f486af5010acf36d5521cb6601b25e13feaab77ffddb67425e2508f16d",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), kiểm tra nhìn trước của giao cắt SMA 20/50 cắt dữ liệu tại 12 thời điểm mẫu và cho kết quả «pass» (0 tín hiệu vào và 0 tín hiệu ra bị lệch), nên giả thuyết được ủng hộ.",
+      "file_sha256": "8d1fde9f44c8a06e994354a2be14f85f390162d761d92e11e405748cfcfb6fe5",
+      "id": "recipe-f4749b4625fa",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "f4749b4625fae71294a69a2f0613cf8d4f8abbe551d12d5d544194e7eac9d5c6",
+      "tags": [
+        "lookahead",
+        "recipe:lookahead-sma"
+      ],
+      "title": "Kiểm tra nhìn trước: SMA 20/50",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "c8118b494b710efb9fd700812f8d75e0ef083da76eeeda5a2c5b649f39d4d042",
+      "claim": "According to the rulebook of US equities (NYSE / Nasdaq) (us.equity): lot size 1, settlement T+1, no daily price band, short selling allowed.",
+      "file_sha256": "31d384bbf7a9ec8cf5934c2014f73b8dd717c60d09eab048ea991d11b77cb567",
+      "id": "recipe-f558666964fe",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "f558666964fe64aadf52c256bcf9e9b534aa75f690f2bbd8c74c6f7965784b7a",
+      "tags": [
+        "market_rules",
+        "recipe:us-settlement-rule"
+      ],
+      "title": "US equity settlement",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "da5727d1a1907c610ed9d371314e2735c7bc76a299c7152601e18e34e360aca9",
+      "claim": "On seeded synthetic data (seed 7, 1008 days), time-series momentum 252 had a Sharpe ratio of 1.04 and a maximum drawdown of −9.4%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 95%, so the hypothesis is not supported.",
+      "file_sha256": "105ea6aa86099039058430927c301dcc0edf27ebc488aad8d94c150f36df3248",
+      "id": "recipe-f6f9331a7d2d",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "f6f9331a7d2d4d3826f80fb2a3f00950e2a4e8c57bbc00a092c83f8f9f947f4d",
+      "tags": [
+        "trend",
+        "recipe:tsmom-12m"
+      ],
+      "title": "12-month time-series momentum",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "a67bbaf84ace078868474f58e7f84e79725d3dcdbcc9faedec1b42e9faae4e47",
+      "claim": "On seeded synthetic data (seed 7, 1008 days), multi-lookback trend following had a Sharpe ratio of 1.08 and a maximum drawdown of −8.8%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 96%, so the hypothesis is not supported.",
+      "file_sha256": "e51d4a81c74991b065c3284324c1226c61f88f2f28cb1ac0e45b7b9097d0a107",
+      "id": "recipe-f8a2ff31fabb",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "f8a2ff31fabbaae23bbc989dca4d3a310808a46566f3b552f3c1b85e75638663",
+      "tags": [
+        "trend",
+        "recipe:trend-multi"
+      ],
+      "title": "Multi-lookback trend following",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "dd7775a1c5bb9878eedf300b352036f7e48a022da6376215f93aabd8c7c39555",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày) với biên độ ±10%, có 98 lần kịch trần; lợi suất 1 phiên sau đó trung bình 0,15% so với 0,04% ở các phiên khác (p một phía = 0,425), nên giả thuyết không được ủng hộ.",
+      "file_sha256": "ce22f8343a7463ffd30ca16e4c70f90c2f2492fc89ba3127bfc99e538a2b04fe",
+      "id": "recipe-f90dc16812ef",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "f90dc16812ef24a4646624a58e254491ee0bbdc7f88139ceee3ce24b00ea1173",
+      "tags": [
+        "price_band",
+        "recipe:vn-hnx-limit-up"
+      ],
+      "title": "Kịch trần HNX có tiếp diễn",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "e648d96a4ba8211a61988d0a60986e0810d6e98c4cc45a6e53f77e3fc7fb2e17",
+      "claim": "On seeded synthetic data (seed 7, 1008 days), cross-sectional momentum (long-short) 252 had a Sharpe ratio of 1.01 and a maximum drawdown of −8.5%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 96%, so the hypothesis is not supported.",
+      "file_sha256": "f0ef9acce69695ae84105f26c07205a27cb3a1dbec238d3ec40f7646e19a6896",
+      "id": "recipe-fa91c0ca95cd",
+      "kind": "recipe",
+      "lang": "en",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "fa91c0ca95cdae5392b9eea470665a87ed4d9cea8318f66eaf1b3edaa7458e87",
+      "tags": [
+        "momentum",
+        "recipe:momentum-12-1"
+      ],
+      "title": "12-1 momentum",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "85bfb5173b12f9c64795976df58322dd6f8ca49fc033b72f7e6d6e952d75f54f",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1008 ngày), động lượng chuỗi thời gian 252 đạt tỷ lệ Sharpe 1,04 và sụt giảm tối đa −9,4%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 95%, nên giả thuyết không được ủng hộ.",
+      "file_sha256": "13d69e5f006d293b248eb902b0a2531a3263c66116dcb2448a17aebdf10b27d5",
+      "id": "recipe-fc916a3274e9",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "fc916a3274e97d4b33f534c2014f5c2dffbf42c7423ee3355fabc08fd4949405",
+      "tags": [
+        "trend",
+        "recipe:tsmom-12m"
+      ],
+      "title": "Động lượng chuỗi thời gian 12 tháng",
+      "verdict": "not_supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [
+        "verified"
+      ],
+      "card_sha256": "6e759f85c3989f3f5a52cedb2c5cbd3ce53202f8bb0f799612c38555bbea262b",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), động lượng chéo (mua-bán khống) 126 đạt tỷ lệ Sharpe 1,41 và sụt giảm tối đa −12,6%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 99%, nên giả thuyết được ủng hộ.",
+      "file_sha256": "0e7c765e4549e66b1cf5825209fa73b13e71c69316eeb111783e5cd16b7fc3fc",
+      "id": "recipe-ff0dcee8ca01",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ff0dcee8ca01f2cc4922bd3e8854d96cdf4a5a029a6d771009930d4e310da8bb",
+      "tags": [
+        "cost",
+        "recipe:momentum-cost-30bps"
+      ],
+      "title": "Động lượng sau phí 30 bps",
+      "verdict": "supported"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "d850976367cf0e0161107870c33e5a1689c1bc11a0d2bcc3d51e76d638321982",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), phân số Kelly ước lượng của danh mục tỷ trọng bằng nhau là 1,90; tăng trưởng log hằng năm là 15,0% ở nửa Kelly, 20,0% ở Kelly đầy đủ và −0,4% ở gấp đôi Kelly.",
+      "file_sha256": "053ee6a73afc80d12c516e30f10f32e29ebbb229af0021a8f27504614aa8b0d8",
+      "id": "recipe-ff1812b57f93",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ff1812b57f933927df6cf4d9f96844f4cf1779834964d9fc2d3904ffde84365e",
+      "tags": [
+        "sizing",
+        "recipe:kelly-volatile"
+      ],
+      "title": "Kelly khi biến động cao",
+      "verdict": "descriptive"
+    },
+    {
+      "added_at": "2026-12-04",
+      "added_by": "VietQuant maintainers",
+      "badges": [],
+      "card_sha256": "bac2222ecd44e876f3ff558a300c38970f74af1cb9149b2eda4fa0fee55eb48f",
+      "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), kiểm tra nhìn trước của giao cắt EMA 12/26 cắt dữ liệu tại 12 thời điểm mẫu và cho kết quả «pass» (0 tín hiệu vào và 0 tín hiệu ra bị lệch), nên giả thuyết được ủng hộ.",
+      "file_sha256": "c8f027ad57c4c67e7c2ea2612eb2c28d0b7d3f57944a1dbdaee4599c894062c8",
+      "id": "recipe-ff6a5c48c402",
+      "kind": "recipe",
+      "lang": "vi",
+      "reproductions": {
+        "match": 0,
+        "mismatch": 0
+      },
+      "result_sha256": "ff6a5c48c402ced723b5a6ea11dbfad05874b9bc4452f59fc4ce5ceaa4918de8",
+      "tags": [
+        "lookahead",
+        "recipe:lookahead-ema"
+      ],
+      "title": "Kiểm tra nhìn trước: EMA 12/26",
+      "verdict": "supported"
+    }
+  ],
+  "schema": "vietquant.registry/1"
+}

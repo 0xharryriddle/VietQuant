@@ -1,0 +1,103 @@
+{
+  "artifacts": [],
+  "card_sha256": "612dc9b5083764a55d0e2cd241aab7d0b1496aabd85af0ba74ae107a1a5b5782",
+  "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±7% band, there were 261 limit-down closes; the next 1-day return averaged 0.13% against 0.04% on other days (one-sided p = 0.607), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.081,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.098
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 261,
+    "pbo": null,
+    "rejection_rule": "A hit is a close-to-close move of at least 98% of the venue's price band. Reject unless the one-sided Welch p-value (after-event versus other days) is below 0.05; fewer than 10 events is inconclusive.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "After a stock closes limit-down (vn.hose), its next 1-day return is lower than on other days (continuation).",
+  "id": "recipe-2231eaf06d92",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Synthetic prices are not clamped by the band: a hit is a close-to-close move of at least 98% of the band.",
+    "Events of several symbols on the same day are pooled, so they are not independent."
+  ],
+  "metrics": [
+    {
+      "context": "limit-down",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_events",
+      "label": "Limit hits",
+      "unit": "int",
+      "value": 261
+    },
+    {
+      "context": "1d",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_after",
+      "label": "Mean after event",
+      "unit": "pct",
+      "value": 0.001269100118469482
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_other",
+      "label": "Mean other days",
+      "unit": "pct",
+      "value": 0.0003751760608234032
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "One-sided p-value",
+      "unit": "number",
+      "value": 0.6067235933882594
+    },
+    {
+      "context": "vn.hose",
+      "decimals": 0,
+      "headline": false,
+      "key": "band",
+      "label": "Price band",
+      "unit": "pct",
+      "value": 0.07
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "command": "vietquant recipes run vn-limit-down-continuation --lang en --seed 7",
+    "config_hash": "e202f996bf9be4a067c6a3e1a7272a3fc4ebca4f635e69afd862eaebdae18860",
+    "data": {
+      "fingerprint": "0d0b72189c58cf871f869002fe22f1e9b48bbd4893cc3178c6ddec852e311c52",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_0d0b72189c",
+    "seed": 7
+  },
+  "question": "Does the selling continue the next day after a HOSE limit-down close?",
+  "result_sha256": "2231eaf06d929323215846f33b3af2595c522f5e541982dd5760702b4f164f97",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "price_band",
+    "recipe:vn-limit-down-continuation"
+  ],
+  "title": "HOSE limit-down continuation",
+  "verdict": "not_supported"
+}
