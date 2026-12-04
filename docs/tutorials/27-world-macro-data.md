@@ -1,3 +1,7 @@
+---
+description: "Use a point-in-time macro store in a backtest: a macro gate, risk-free and USD reporting, and growth-inflation quadrants."
+---
+
 # Tutorial 27: World macro data, point in time, in a backtest
 
 A macro series is only useful for research if you know **when each value became public**. Vietnam's CPI for March is not known in March, and a figure that was revised in June must not appear in a May backtest. VietQuant keeps one SQLite store in which every observation carries its `available_at` instant and a `pit` kind that says how that instant was established, and it joins the store to a backtest so a strategy only ever sees what was public at the bar's close.

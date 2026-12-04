@@ -199,7 +199,7 @@ def _recipes(args: argparse.Namespace) -> int:
 
 def _quickstart(args: argparse.Namespace) -> int:
     from vietquant.cli.card import QUICKSTART_RECIPE, card_text
-    from vietquant.recipes import run_recipe
+    from vietquant.recipes import RECIPES, run_recipe
 
     out: Path = args.out
     result = run_recipe(QUICKSTART_RECIPE, lang=args.lang)
@@ -221,7 +221,11 @@ def _quickstart(args: argparse.Namespace) -> int:
             "chạy lại và so kết quả",
             "rerun it and compare results",
         ),
-        ("vietquant recipes list", "xem hơn 50 câu hỏi mẫu", "browse the 50+ ready-made questions"),
+        (
+            "vietquant recipes list",
+            f"xem {len(RECIPES)} câu hỏi mẫu",
+            f"browse the {len(RECIPES)} ready-made questions",
+        ),
         (
             'vietquant ask "Is there a January effect?"',
             "tự hỏi câu của bạn",

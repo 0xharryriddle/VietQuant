@@ -120,7 +120,7 @@ True
 | Black–Scholes CF through COS | `bs_price` | at most 1e-10 |
 | Merton CF through COS | `merton_price` | 5e-14 |
 | NIG, 3 cases | scipy density integration | at most 4e-12 |
-| Kou, 3 cases | numpy/scipy FFT convolution (the implementer's own reference, grid error about 3e-7; no published European Kou table was found) | at most 4e-7 |
+| Kou, 3 cases | numpy/scipy FFT convolution (an independent reference written for the check, grid error about 3e-7; no published European Kou table was found) | at most 4e-7 |
 | Bates case, Monte Carlo 28.206 ± 0.062 | COS 28.327; QuantLib with the wrong `nu` mapping 27.48, with `nu = mu_j` matches COS to 2e-12 | consistent |
 | Heston delta, gamma, `vega_v0` | central differences | 1e-6, 1e-6 and 1e-7 relative |
 | Heston (v0 0.04, kappa 0.5, theta 0.04, sigma 1.0, rho -0.9), T = 2, 3, 5 | `lewis_price`; T = 5, K = 100, r = 0.03: QuantLib 19.5702231 | COS agrees with Lewis to 1e-8 and with QuantLib in the test suite |

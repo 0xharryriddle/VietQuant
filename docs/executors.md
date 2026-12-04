@@ -270,4 +270,4 @@ print(executor.close_type.value, executor.realized, executor.fees)  # completed 
 - `stop_price` of a grid and the max-loss of a DCA are evaluated on completed bars (stop at close) or as a stop order; nothing models intrabar monitoring of a client-side barrier.
 - `time_limit` in bars counts the executor's own symbol's bars; on tick feeds use a `timedelta`. A TWAP's status refreshes on market events and at the end of the run.
 - Arbitrage and XEMM trade against the simulated quote at the instant of the event; queue position, latency and the exchange's own cross-venue transfer constraints are not modelled. Real cross-venue execution is not available (single venue per runtime node).
-- Executors are not a sandbox and simulation results are not live execution. `[unverified]` VN rule details (settlement days, price bands) come from the rules in `vietquant.markets` and stay configurable there.
+- Executors are not a sandbox and simulation results are not live execution. Vietnamese rule details (settlement days, price bands) come from the rules in `vietquant.markets` and stay configurable there; they are not verified against the source.

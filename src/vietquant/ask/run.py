@@ -68,9 +68,28 @@ class _Outcome:
 
 # ------------------------------------------------------------------------- formatting
 
+_SOURCE_URL = re.compile(r"https?://[^\s);,]*[^\s);,.]")
+
+
+def _source_title(prefix: str) -> str:
+    """The label of a ``"<label>: <url>"`` rulebook note (the text before its URL)."""
+    title = prefix.strip().removesuffix(":").strip()
+    if title.count("(") > title.count(
+        ")"
+    ):  # "... 14:45 (ACBS: <url>)": keep what the bracket names
+        title = title.rsplit("(", 1)[1].strip()
+    elif len(title) > 80:  # a sentence ending in the source: keep the last clause
+        title = title.rsplit(". ", 1)[-1].strip()
+    return title[:120]
+
 
 def _t(lang: str, vi: str, en: str) -> str:
     return vi if lang == "vi" else en
+
+
+def _count(n: int, noun: str) -> str:
+    """``n`` English nouns, pluralised (``1 bucket``, ``3 buckets``)."""
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
 def _f(value: float | int | None, unit: str, decimals: int, lang: str) -> str:
@@ -223,7 +242,9 @@ class _Run:
             remaining = self.session.budget_state()["remaining"]
             need = len(set(args["expressions"]))
             if remaining is not None and need > remaining:
-                raise _StepError(f"{need} candidate(s) exceed the {remaining} trial(s) left")
+                raise _StepError(
+                    f"{_count(need, 'candidate')} exceed the {_count(remaining, 'trial')} left"
+                )
         return self.tool(tool, args)
 
     # -- statistical steps
@@ -260,7 +281,9 @@ class _Run:
             need = res["k"]
             remaining = self.session.budget_state()["remaining"]
             if remaining is not None and need > remaining:
-                raise _StepError(f"{need} bucket(s) exceed the {remaining} trial(s) left")
+                raise _StepError(
+                    f"{_count(need, 'bucket')} exceed the {_count(remaining, 'trial')} left"
+                )
             for label, (s_rets, s_stamps) in res.pop("series").items():
                 self._record(f"{args['effect']}:{label}", s_rets, s_stamps,
                              {"effect": args["effect"], "bucket": label})  # fmt: skip
@@ -491,8 +514,32 @@ def _strategy(run: _Run) -> _Outcome:
             f"after counting {n} trials, the deflated Sharpe probability of the best configuration "
             f"is {_f(dsr, 'pct', 0, lang)}",
         )
+    dsr_ok = dsr is not None and dsr >= DSR_BAR
+    pbo_bad = pbo is not None and pbo > PBO_BAR
+    dsr_bar, pbo_bar = _f(DSR_BAR, "pct", 0, lang), _f(PBO_BAR, "pct", 0, lang)
+    pbo_s = _f(pbo, "pct", 0, lang)
     if audit == "fail":
         tail += _t(lang, " và kiểm tra nhìn trước thất bại", " and the look-ahead audit failed")
+    elif perf["sharpe"] is None or perf["sharpe"] <= 0:
+        tail += _t(lang, " và tỷ lệ Sharpe không dương", " and the Sharpe ratio is not positive")
+    elif pbo_bad:
+        tail += _t(
+            lang,
+            f"{', nhưng' if dsr_ok else ' và'} xác suất quá khớp backtest (PBO) là {pbo_s}, "
+            f"vượt ngưỡng {pbo_bar}",
+            f"{', but' if dsr_ok else ' and'} the probability of backtest overfitting (PBO) is "
+            f"{pbo_s}, above the {pbo_bar} bar",
+        )
+    elif verdict == "inconclusive" and short and dsr is not None:
+        tail += _t(
+            lang,
+            f", dưới ngưỡng {dsr_bar}, và mẫu {n_obs} quan sát ngắn hơn độ dài hồ sơ tối thiểu "
+            f"({min_trl:.0f})",
+            f", below the {dsr_bar} bar, and the sample of {n_obs} observations is shorter than "
+            f"the minimum track record ({min_trl:.0f})",
+        )
+    elif dsr is not None and not dsr_ok:
+        tail += _t(lang, f", dưới ngưỡng {dsr_bar}", f", below the {dsr_bar} bar")
     claim = _t(
         lang,
         f"Trên {_data_words(plan)}, {label} đạt tỷ lệ Sharpe {sharpe_s} và sụt giảm tối đa "
@@ -542,14 +589,38 @@ def _strategy(run: _Run) -> _Outcome:
     return _Outcome(verdict, claim, metrics, evidence, limits, _findings(bt), cfg, artifacts)
 
 
+def _num(value: Any, lang: str) -> str:
+    text = f"{float(value):g}"
+    return text.replace(".", ",") if lang == "vi" else text
+
+
 def _costs_limit(lang: str, bt: Mapping[str, Any], plan: ResearchPlan) -> str:
     args = plan.steps[plan.meta.get("primary", plan.meta.get("treat_step", 0))][1]
     costs = args.get("costs") or {}
-    parts = ", ".join(f"{k.replace('_bps', '')} {v:g} bps" for k, v in costs.items())
+    names = {
+        "commission": _t(lang, "phí giao dịch", "commission"),
+        "sell_tax": _t(lang, "thuế bán", "sell tax"),
+        "slippage": _t(lang, "trượt giá", "slippage"),
+    }
+    parts = ", ".join(
+        f"{names.get(k.removesuffix('_bps'), k.removesuffix('_bps').replace('_', ' '))} "
+        f"{_num(v, lang)} bps"
+        for k, v in costs.items()
+    )
+    slips = bool(args.get("slippage"))
+    modelled = _t(
+        lang,
+        "tác động giá ngoài mức trượt giá đã nêu không được mô hình hoá"
+        if slips
+        else "không mô hình hoá trượt giá hay tác động giá",
+        "no market impact beyond the stated slippage is modelled"
+        if slips
+        else "no slippage or market impact is modelled",
+    )
     return _t(
         lang,
-        f"Chi phí mô hình: {parts or 'không có'}; không có tác động giá ngoài mô hình trượt giá đã nêu.",
-        f"Cost model: {parts or 'none'}; no market impact beyond the stated slippage model.",
+        f"Mô hình chi phí: {parts or 'không có'}; {modelled}.",
+        f"Cost model: {parts or 'none'}; {modelled}.",
     )
 
 
@@ -587,17 +658,28 @@ def _compare(run: _Run) -> _Outcome:
               "max_drawdown": _t(lang, "sụt giảm tối đa", "maximum drawdown"),
               "total_return": _t(lang, "lợi suất tổng", "total return")}[metric]  # fmt: skip
     t_v, b_v = _f(boot["treat"], unit, dec, lang), _f(boot["base"], unit, dec, lang)
+    p_s, bar_s = _f(p, "pct", 0, lang), _f(DSR_BAR, "pct", 0, lang)
+    if boot["n_obs"] < MIN_COMPARE_OBS:
+        why = _t(
+            lang,
+            f"chỉ có {boot['n_obs']} quan sát chung, ít hơn {MIN_COMPARE_OBS} cần thiết",
+            f"only {boot['n_obs']} shared observations, fewer than the {MIN_COMPARE_OBS} needed",
+        )
+    elif audit == "fail":
+        why = _t(lang, "kiểm tra nhìn trước thất bại", "the look-ahead audit failed")
+    elif p < DSR_BAR:
+        why = _t(lang, f"dưới ngưỡng {bar_s}", f"below the {bar_s} bar")
+    else:
+        why = _t(lang, f"đạt ngưỡng {bar_s}", f"meeting the {bar_s} bar")
     claim = _t(
         lang,
         f"Trên {_data_words(plan)}, {m_name} của {meta['treat_label']} là {t_v} so với {b_v} của "
         f"{meta['base_label']}; xác suất {meta['treat_label']} tốt hơn theo bootstrap theo khối là "
-        f"{_f(p, 'pct', 0, lang)}, nên giả thuyết {_verdict_word(lang, verdict)}.",
+        f"{p_s} ({why}), nên giả thuyết {_verdict_word(lang, verdict)}.",
         f"On {_data_words(plan)}, the {m_name} of {meta['treat_label']} was {t_v} against {b_v} for "
         f"{meta['base_label']}; the paired block-bootstrap probability that {meta['treat_label']} is "
-        f"better is {_f(p, 'pct', 0, lang)}, so the hypothesis is {_verdict_word(lang, verdict)}.",
+        f"better is {p_s} ({why}), so the hypothesis is {_verdict_word(lang, verdict)}.",
     )
-    bsr = base_out["metrics"]["performance"]["sharpe"]
-    tsr = treat_out["metrics"]["performance"]["sharpe"]
     metrics = [
         Metric("treat", meta["treat_label"], boot["treat"], unit, dec, m_name, True),
         Metric("base", meta["base_label"], boot["base"], unit, dec, m_name, True),
@@ -605,8 +687,6 @@ def _compare(run: _Run) -> _Outcome:
                _t(lang, "bootstrap theo khối, 400 lần; ngưỡng 95%", "block bootstrap, 400 resamples; bar 95%"), True),
         Metric("diff", _t(lang, "Chênh lệch", "Difference"), boot["diff"], "pp" if unit == "pct" else "number", dec,
                f"{_f(boot['ci_low'], unit, dec, lang)} … {_f(boot['ci_high'], unit, dec, lang)} (95%)", True),
-        Metric("sharpe_treat", _t(lang, "Sharpe (nhóm thử)", "Sharpe (treatment)"), tsr, "number", 2, ""),
-        Metric("sharpe_base", _t(lang, "Sharpe (cơ sở)", "Sharpe (baseline)"), bsr, "number", 2, ""),
         Metric("n_obs", _t(lang, "Số quan sát", "Observations"), boot["n_obs"], "int", 0, ""),
     ]  # fmt: skip
     if unit == "pct":  # pp metric holds percentage points
@@ -666,13 +746,13 @@ def _seasonality(run: _Run) -> _Outcome:
     adj = _f(res["p_adjusted"], "number", 3, lang)
     claim = _t(
         lang,
-        f"Trên {_data_words(plan)}, lợi suất trung bình mỗi phiên của nhóm «{what}» là "
+        f"Trên {_data_words(plan)}, lợi suất trung bình mỗi phiên của nhóm “{what}” là "
         f"{_f(best['mean'], 'pct', 3, lang)} so với {_f(best['rest_mean'], 'pct', 3, lang)} ở các phiên "
         f"còn lại (p = {adj} sau hiệu chỉnh cho {res['k']} nhóm), nên giả thuyết "
         f"{_verdict_word(lang, verdict)}.",
         f"On {_data_words(plan)}, the mean daily return of “{what}” was "
         f"{_f(best['mean'], 'pct', 3, lang)} against {_f(best['rest_mean'], 'pct', 3, lang)} on all other "
-        f"days (p = {adj} after adjusting for {res['k']} bucket(s)), so the hypothesis is "
+        f"days (p = {adj} after adjusting for {_count(res['k'], 'bucket')}), so the hypothesis is "
         f"{_verdict_word(lang, verdict)}.",
     )
     metrics = [
@@ -859,20 +939,36 @@ def _factor(run: _Run) -> _Outcome:
         verdict = "supported"
     else:
         verdict = "not_supported"
+    if dsr is None:
+        why = ""
+    elif not positive:
+        why = _t(lang, ", và IC không dương", ", and the IC is not positive")
+    elif dsr < DSR_BAR:
+        why = _t(
+            lang,
+            f", dưới ngưỡng {_f(DSR_BAR, 'pct', 0, lang)}",
+            f", below the {_f(DSR_BAR, 'pct', 0, lang)} bar",
+        )
+    else:
+        why = _t(
+            lang,
+            f", đạt ngưỡng {_f(DSR_BAR, 'pct', 0, lang)}",
+            f", meeting the {_f(DSR_BAR, 'pct', 0, lang)} bar",
+        )
     claim = _t(
         lang,
-        f"Trên {_data_words(plan)}, yếu tố «{meta['label']}» có IC hạng trung bình {_f(ic, 'number', 3, lang)} "
+        f"Trên {_data_words(plan)}, yếu tố “{meta['label']}” có IC hạng trung bình {_f(ic, 'number', 3, lang)} "
         f"(IC/độ lệch {_f(ir, 'number', 2, lang)}); sau khi đếm {n} ứng viên, xác suất giảm phát là "
-        f"{_f(dsr, 'pct', 0, lang)}, nên giả thuyết {_verdict_word(lang, verdict)}.",
+        f"{_f(dsr, 'pct', 0, lang)}{why}, nên giả thuyết {_verdict_word(lang, verdict)}.",
         f"On {_data_words(plan)}, the factor “{meta['label']}” had a mean rank IC of {_f(ic, 'number', 3, lang)} "
-        f"(IC information ratio {_f(ir, 'number', 2, lang)}); after counting {n} candidate(s), its deflated "
-        f"probability is {_f(dsr, 'pct', 0, lang)}, so the hypothesis is {_verdict_word(lang, verdict)}.",
+        f"(IC information ratio {_f(ir, 'number', 2, lang)}); after counting {_count(n, 'candidate')}, its deflated "
+        f"probability is {_f(dsr, 'pct', 0, lang)}{why}, so the hypothesis is {_verdict_word(lang, verdict)}.",
     )
     metrics = [
         Metric("ic_mean", _t(lang, "IC hạng trung bình", "Mean rank IC"), ic, "number", 3, meta["label"], True),
         Metric("ic_ir", _t(lang, "IC / độ lệch chuẩn", "IC information ratio"), ir, "number", 2, "", True),
         Metric("deflated_sharpe", _t(lang, "Xác suất giảm phát", "Deflated probability"), dsr, "pct", 0,
-               _t(lang, f"{n} ứng viên; ngưỡng 95%", f"{n} candidate(s); bar 95%"), True),
+               _t(lang, f"{n} ứng viên; ngưỡng 95%", f"{_count(n, 'candidate')}; bar 95%"), True),
         Metric("n_candidates", _t(lang, "Số ứng viên", "Candidates"), n, "int", 0, "", True),
     ]  # fmt: skip
     limits = [
@@ -901,17 +997,18 @@ def _lookahead(run: _Run) -> _Outcome:
     status = audit["status"]
     verdict = {"pass": "supported", "fail": "not_supported"}.get(status, "inconclusive")
     state = _audit_state(run, 0)
+    status_word = _t(lang, {"pass": "đạt", "fail": "không đạt"}.get(status, status), status)
     claim = _t(
         lang,
         f"Trên {_data_words(plan)}, kiểm tra nhìn trước của {meta['label']} cắt dữ liệu tại "
-        f"{audit['n_sampled']} thời điểm mẫu và cho kết quả «{status}» ({audit['biased_entry_signals']} tín hiệu vào "
+        f"{audit['n_sampled']} thời điểm mẫu và cho kết quả “{status_word}” ({audit['biased_entry_signals']} tín hiệu vào "
         f"và {audit['biased_exit_signals']} tín hiệu ra bị lệch), nên giả thuyết {_verdict_word(lang, verdict)}.",
         f"On {_data_words(plan)}, the look-ahead audit of {meta['label']} truncated the data at "
         f"{audit['n_sampled']} sampled times and returned “{status}” ({audit['biased_entry_signals']} entry and "
         f"{audit['biased_exit_signals']} exit signals changed), so the hypothesis is {_verdict_word(lang, verdict)}.",
     )
     metrics = [
-        Metric("audit", _t(lang, "Kết quả kiểm tra", "Audit result"), status, "text", 0, "", True),
+        Metric("audit", _t(lang, "Kết quả kiểm tra", "Audit result"), status_word, "text", 0, "", True),
         Metric("n_sampled", _t(lang, "Thời điểm được kiểm", "Sampled times"), audit["n_sampled"], "int", 0, "", True),
         Metric("biased_entry", _t(lang, "Tín hiệu vào bị lệch", "Biased entry signals"), audit["biased_entry_signals"], "int", 0, "", True),
         Metric("biased_exit", _t(lang, "Tín hiệu ra bị lệch", "Biased exit signals"), audit["biased_exit_signals"], "int", 0, "", True),
@@ -970,9 +1067,9 @@ def _rules(run: _Run) -> _Outcome:
     metrics[1] = replace(metrics[1], value=f"T+{m['settlement_days']}")
     sources = []
     for note in rules.notes:
-        url = re.search(r"https?://[^\s)]+", note)
+        url = _SOURCE_URL.search(note)
         if url:
-            sources.append({"title": note.split(":")[0][:120], "url": url.group(0)})
+            sources.append({"title": _source_title(note[: url.start()]), "url": url.group(0)})
     limits = [
         _t(
             lang,
@@ -1068,7 +1165,7 @@ def _refused(run: _Run) -> _Outcome:
     claim = _t(
         lang,
         "VietQuant không đưa ra khuyến nghị mua, bán hay nắm giữ và không dự báo giá; hãy hỏi một giả thuyết có thể kiểm định, "
-        "ví dụ «Chiến lược giao cắt SMA 20/50 có hiệu quả không?».",
+        "ví dụ “Chiến lược giao cắt SMA 20/50 có hiệu quả không?”.",
         "VietQuant gives no buy, sell or hold recommendations and does not forecast prices; ask a testable "
         "hypothesis instead, for example “Does the SMA 20/50 crossover work?”.",
     )

@@ -102,7 +102,7 @@ Also public: `Tick`, `BarInfo`, `Consolidator` (protocol), `as_tick`, `make_cons
 
 **Limits / not modelled.** Information bars span sessions and days; cut them yourself with `flush()`.
 An imbalance estimate near zero closes bars after one tick (`min_ticks` mitigates). HOSE feeds do not
-publish the aggressor side [unverified], so the tick rule is a heuristic. Renko volume sits on the
+publish the aggressor side (not verified against the source), so the tick rule is a heuristic. Renko volume sits on the
 first brick an input completes; the unfinished brick is never emitted.
 
 ## Event sampling (`vietquant.features.events`)

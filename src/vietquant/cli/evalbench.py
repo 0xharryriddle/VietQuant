@@ -106,6 +106,21 @@ def add_evalbench_parser(commands: argparse._SubParsersAction) -> None:
     board.add_argument("--html", type=Path, metavar="OUT")
     board.add_argument("--lang", choices=("vi", "en"), default="en")
     board.add_argument(
+        "--base-url",
+        metavar="URL",
+        help="absolute URL of the directory the English page (index.html) is published in: adds "
+        "canonical, hreflang and og:url links to --html and points the VietQuant link at the "
+        "docs (the Vietnamese page is vi.html beside it)",
+    )
+    board.add_argument(
+        "--docs-url", metavar="URL", help="where the VietQuant documentation lives (a base URL)"
+    )
+    board.add_argument(
+        "--registry-url",
+        metavar="URL",
+        help="add a link to the research registry on the --html page (absolute or relative)",
+    )
+    board.add_argument(
         "--allow-mixed", action="store_true", help="merge results of different task sets"
     )
 
@@ -326,7 +341,16 @@ def _leaderboard(args: argparse.Namespace) -> int:
     for path, render in (
         (args.json, lambda: leaderboard.to_json(board)),
         (args.markdown, lambda: leaderboard.to_markdown(board, lang=args.lang)),
-        (args.html, lambda: leaderboard.to_html(board, lang=args.lang)),
+        (
+            args.html,
+            lambda: leaderboard.to_html(
+                board,
+                lang=args.lang,
+                base_url=args.base_url,
+                docs_url=args.docs_url,
+                registry_url=args.registry_url,
+            ),
+        ),
     ):
         if path:
             path.parent.mkdir(parents=True, exist_ok=True)

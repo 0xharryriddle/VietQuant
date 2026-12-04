@@ -283,8 +283,7 @@ fills, no response latency: screen here, confirm with `HftBacktest`.
 ## CLI
 
 `vietquant hft run CONFIG [--json] [--out FILE]`, `vietquant hft synth OUT.csv`,
-`vietquant hft validate TAPE.csv` (integration wiring is the owner's step; the module is
-`vietquant.cli.hft`). Config keys: `data` (`source` synthetic/csv/jsonl), `asset` (grid or `market` +
+`vietquant hft validate TAPE.csv` (the module is `vietquant.cli.hft`). Config keys: `data` (`source` synthetic/csv/jsonl), `asset` (grid or `market` +
 `reference_price`), `latency` (`constant`, `intp`, `feed`, `cubic`), `queue`, `exchange`, `fees`
 (object or `"market"`), `initial_cash`, `record_interval_ns`, `strategy` (`{"name": "market_maker", ...}`
 or `{"callable": "pkg.mod:fn", "params": {...}}`; see `vietquant.hft.strategies.MarketMaker`). The
@@ -431,7 +430,7 @@ Where the two intentionally differ (the cross-check works around each):
   "backtest vs live discrepancy" checklist: latency first, then queue model, then size).
 * `L3FifoQueue` assumes the feed's executions are the counterfactual's; after our fill the feed's
   later fills are not reduced by our size. HOSE/HNX do not publish public market-by-order data
-  [unverified]; L3 is for futures/crypto vendor feeds.
+  (not verified against the source); L3 is for futures/crypto vendor feeds.
 * Order requests may overtake each other under variable latency (a cancel can arrive before its
   order and then be rejected). That is intentional.
 * One lot grid per run (the tick grid may be a band ladder); session phases (ATO/ATC auctions,

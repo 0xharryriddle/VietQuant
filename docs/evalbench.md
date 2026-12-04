@@ -111,6 +111,8 @@ vietquant evalbench leaderboard *.json --lang vi --html bang-xep-hang.html
 
 The board merges result files. Rows are runs, ranked by overall score (equal scores share a rank), with the model, overall score, 95% interval, the four categories, both languages, the number of items, the recorded run date and the first twelve characters of the config hash. Runs with missing or failed items are flagged. Results for different task-set hashes or subsets are refused (`--allow-mixed` merges them anyway). The output holds no wall-clock value, so equal inputs give byte-identical files.
 
+With `--html`, `--base-url URL` (the directory that holds the English `index.html`; the Vietnamese page is `vi.html` beside it) adds canonical, `hreflang` and Open Graph links, `--docs-url URL` sets the docs link, and `--registry-url URL` links each page to a research registry.
+
 ```text
 | Rank | Model | Overall | 95% CI | Quant exercises | Research methods | Backtest traps | VN market rules | Vietnamese | English | Items | Run date | Config |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|

@@ -132,7 +132,7 @@ Lower-level pieces are reusable for your own report kinds: `facts.FactSheet` hol
 The text, facts and checks are standard library only. Charts need matplotlib:
 
 ```bash
-pip install 'vietquant[studio]'
+pip install "vietquant[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
 ```
 
 Without it, reports are written without images and the bundle notes that charts were skipped.

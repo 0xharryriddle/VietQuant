@@ -1,8 +1,12 @@
+---
+description: "Test a trained policy like any backtest: walk-forward, PBO, the deflated Sharpe ratio, stress scenarios and a selection-bias report."
+---
+
 # Tutorial 15: Validating RL strategies
 
 You test a trained policy the way you would test any backtested strategy, with more care, because a learning algorithm is very good at finding luck. You walk it forward through time with the CLI and from Python, measure how likely your best configuration is to be an overfit with CSCV, the probability of backtest overfitting (PBO) and the deflated Sharpe ratio, stress it across scenarios and cost and latency perturbations, split its returns by market regime, and tune its hyperparameters with a report on how optimistic the winner's score is. The reference for the functions used here is [Reinforcement learning](../rl.md#validation).
 
-**Prerequisites:** `pip install vietquant` (or an editable install of the repo). Everything runs on the standard library and synthetic data. Run the commands from the repository root, because the example configs are read from `examples/rl/`. About 40 minutes. The data are simulations, so the results test the validation tools and show how a weak policy looks under them; they are not evidence about any market.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` (or an editable install of the repo). Everything runs on the standard library and synthetic data. Run the commands from the repository root, because the example configs are read from `examples/rl/`. About 40 minutes. The data are simulations, so the results test the validation tools and show how a weak policy looks under them; they are not evidence about any market.
 
 ## 1. Walk-forward: retrain and test on successive folds
 

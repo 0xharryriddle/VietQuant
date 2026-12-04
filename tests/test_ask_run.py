@@ -188,3 +188,28 @@ def test_run_plan_overrides_seed_and_validates_the_plan():
     assert a.result_sha256 == b.result_sha256
     with pytest.raises(AskError):
         run_plan(plan.__class__(**{**plan.__dict__, "budget": 9999}))
+
+
+def test_card_decided_by_pbo_says_so_in_its_claim_in_both_languages():
+    en = ask("Does the 20/50 SMA crossover work?", seed=7).card
+    vi = ask("Chiến lược giao cắt SMA 20/50 có hiệu quả không?", seed=7).card
+    assert en.evidence["pbo"] > 0.5 and en.verdict == "not_supported"
+    pbo = f"{en.evidence['pbo']:.0%}"
+    assert f"the probability of backtest overfitting (PBO) is {pbo}, above the 50% bar" in en.claim
+    assert f"xác suất quá khớp backtest (PBO) là {pbo}, vượt ngưỡng 50%" in vi.claim
+    assert "Chi phí mô hình" not in " ".join(vi.limits)
+    assert any("Mô hình chi phí: phí giao dịch 10 bps" in x for x in vi.limits)
+    assert any("no slippage or market impact is modelled" in x for x in en.limits)
+
+
+def test_source_urls_drop_trailing_punctuation_and_titles_survive_times():
+    from vietquant.ask.run import _SOURCE_URL, _source_title
+
+    for text in ("(see https://a.vn/x.pdf).", "https://a.vn/x, then", "https://a.vn/x;"):
+        assert _SOURCE_URL.search(text).group(0) in ("https://a.vn/x.pdf", "https://a.vn/x")
+    note = "No PLO on HOSE: unmatched orders expire at 14:45 (ACBS: https://a.vn/x)."
+    match = _SOURCE_URL.search(note)
+    assert match.group(0) == "https://a.vn/x"
+    assert _source_title(note[: match.start()]) == "ACBS"
+    assert _source_title("HOSE rulebook summary (Feb 2026): ") == "HOSE rulebook summary (Feb 2026)"
+    assert _source_title("Venue notice at 14:30: ") == "Venue notice at 14:30"

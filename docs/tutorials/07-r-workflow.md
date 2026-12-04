@@ -1,3 +1,7 @@
+---
+description: "Run a backtest from an R list, plot and export it, audit it and repeat the research with the VietQuant R package."
+---
+
 # Tutorial 7: A research workflow in R
 
 You run a backtest from an R list, plot and export it, audit and analyse your own bars, and carry out the regime workflow from [Tutorial 5](05-market-regimes.md) without leaving R. The computation happens in the Python package; R receives data frames and S3 objects.

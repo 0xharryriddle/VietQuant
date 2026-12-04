@@ -21,6 +21,7 @@ from typing import Any
 
 from vietquant.bench.score import validate_result
 from vietquant.bench.tasks import CATEGORIES, BenchError
+from vietquant.card.page import NAV_CSS, cut, docs_links, head_tags, runner_label, top_nav
 from vietquant.training.records import LANGS
 
 __all__ = ["BOARD_SCHEMA", "build_board", "to_html", "to_json", "to_markdown"]
@@ -30,10 +31,20 @@ BOARD_SCHEMA = "vietquant.evalbench.leaderboard/1"
 _WORDS = {
     "en": {
         "title": "Evalbench {version} leaderboard",
-        "statement": "{model} leads with {mean} (95% CI {lo} to {hi}) on {n} items; {runs} "
-        "run(s) compared.",
-        "statement_tie": "{model} and {others} other run(s) share the top score of {mean} on "
-        "{n} items; {runs} run(s) compared.",
+        "brand_title": "Evalbench {version} leaderboard · VietQuant",
+        "statement": "{model} leads with {mean} (95% CI {lo} to {hi}) on {n}; {runs}.",
+        "statement_tie": "{model} and {others} share the top score of {mean} on {n}; {runs}.",
+        "run_one": "1 run compared",
+        "run_many": "{n} runs compared",
+        "other_one": "1 other run",
+        "other_many": "{n} other runs",
+        "item_one": "1 item",
+        "item_many": "{n} items",
+        "registry": "Research registry",
+        "other_lang": "Tiếng Việt",
+        "about": "Evalbench scores AI assistants on synthetic, templated quantitative-research "
+        "items in Vietnamese and English; one piece of code graded every run below.",
+        "docs_link": "How Evalbench works",
         "rank": "Rank",
         "model": "Model",
         "overall": "Overall",
@@ -50,7 +61,6 @@ _WORDS = {
         "errors": "{n} failed",
         "sort": "Sort by {name}",
         "taskset": "task set {version}",
-        "items_n": "{n} items",
         "limits": (
             "Scores measure answers to synthetic, templated items graded by VietQuant code; they "
             "do not measure trading skill, and nothing here is investment advice.",
@@ -71,10 +81,21 @@ _WORDS = {
     },
     "vi": {
         "title": "Bảng xếp hạng Evalbench {version}",
-        "statement": "{model} dẫn đầu với {mean} (khoảng tin cậy 95% từ {lo} đến {hi}) trên {n} "
-        "câu; đã so sánh {runs} lượt chạy.",
-        "statement_tie": "{model} và {others} lượt chạy khác cùng đạt điểm cao nhất {mean} trên "
-        "{n} câu; đã so sánh {runs} lượt chạy.",
+        "brand_title": "Bảng xếp hạng Evalbench {version} · VietQuant",
+        "statement": "{model} dẫn đầu với {mean} (khoảng tin cậy 95% từ {lo} đến {hi}) trên {n}; "
+        "{runs}.",
+        "statement_tie": "{model} và {others} cùng đạt điểm cao nhất {mean} trên {n}; {runs}.",
+        "run_one": "đã so sánh 1 lượt chạy",
+        "run_many": "đã so sánh {n} lượt chạy",
+        "other_one": "1 lượt chạy khác",
+        "other_many": "{n} lượt chạy khác",
+        "item_one": "1 câu",
+        "item_many": "{n} câu",
+        "registry": "Kho nghiên cứu",
+        "other_lang": "English",
+        "about": "Evalbench chấm điểm các trợ lý AI trên các câu hỏi định lượng mô phỏng theo "
+        "mẫu, bằng tiếng Việt và tiếng Anh; cùng một đoạn mã chấm mọi lượt chạy bên dưới.",
+        "docs_link": "Cách Evalbench hoạt động",
         "rank": "Hạng",
         "model": "Mô hình",
         "overall": "Tổng",
@@ -91,7 +112,6 @@ _WORDS = {
         "errors": "lỗi {n}",
         "sort": "Sắp xếp theo {name}",
         "taskset": "bộ câu hỏi {version}",
-        "items_n": "{n} câu",
         "limits": (
             "Điểm đo câu trả lời cho các câu hỏi mô phỏng theo mẫu, được chấm bằng mã VietQuant; "
             "không đo kỹ năng giao dịch và không phải khuyến nghị đầu tư.",
@@ -202,6 +222,12 @@ def _flags(row: Mapping[str, Any], lang: str) -> str:
     return ", ".join(parts)
 
 
+def _count(lang: str, kind: str, n: int) -> str:
+    """``n`` runs, other runs or items with the singular where it is 1."""
+    w = _WORDS[lang]
+    return w[f"{kind}_one"] if n == 1 else w[f"{kind}_many"].format(n=n)
+
+
 def _statement(board: Mapping[str, Any], lang: str) -> str:
     rows = board["rows"]
     top = rows[0]
@@ -214,15 +240,15 @@ def _statement(board: Mapping[str, Any], lang: str) -> str:
             mean=_pct_lang(overall["mean"], lang),
             lo=_pct_lang(overall["ci_low"], lang),
             hi=_pct_lang(overall["ci_high"], lang),
-            n=top["n"],
-            runs=len(rows),
+            n=_count(lang, "item", top["n"]),
+            runs=_count(lang, "run", len(rows)),
         )
     return w["statement_tie"].format(
         model=top["model"],
-        others=len(tied) - 1,
+        others=_count(lang, "other", len(tied) - 1),
         mean=_pct_lang(overall["mean"], lang),
-        n=top["n"],
-        runs=len(rows),
+        n=_count(lang, "item", top["n"]),
+        runs=_count(lang, "run", len(rows)),
     )
 
 
@@ -303,6 +329,11 @@ h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 60
 .prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
   gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
   color: var(--text-3); }
+.about { margin: var(--sp-3) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-hover); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .table-wrap { margin-top: var(--sp-5); overflow-x: auto; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--r-2); }
 .table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -398,8 +429,23 @@ def _interval(o: Mapping[str, Any], lang: str) -> str:
     )
 
 
-def to_html(board: Mapping[str, Any], *, lang: str = "en") -> str:
-    """One self-contained page following ``docs/design.md``; the only script sorts the table."""
+def to_html(
+    board: Mapping[str, Any],
+    *,
+    lang: str = "en",
+    base_url: str | None = None,
+    docs_url: str | None = None,
+    registry_url: str | None = None,
+) -> str:
+    """One self-contained page following ``docs/design.md``; the only script sorts the table.
+
+    The page carries the VietQuant top navigation, a meta description and a favicon.
+    ``base_url`` is the absolute URL of the directory the English page (``index.html``) is
+    published in; it adds canonical, ``hreflang`` and ``og:url`` links (the Vietnamese page is
+    ``vi.html`` beside it) and points the brand link and the favicon at the VietQuant docs.
+    ``docs_url`` overrides the docs location, and ``registry_url`` adds a link to the research
+    registry (absolute, or relative to this page).
+    """
     if lang not in _WORDS:
         raise BenchError(f"lang must be one of {', '.join(_WORDS)}, got {lang!r}")
     w = _WORDS[lang]
@@ -408,6 +454,8 @@ def to_html(board: Mapping[str, Any], *, lang: str = "en") -> str:
     rows = board["rows"]
     ts = board["task_set"]
     title = w["title"].format(version=_version(board))
+    docs = docs_links(base_url, docs_url)
+    base = None if base_url is None else base_url.rstrip("/") + "/"
     # (header text, kind, numeric?) per column
     columns: list[tuple[str, str]] = [(w["rank"], "num"), (w["model"], "text")]
     columns += [(w["overall_ci"], "num")]
@@ -460,7 +508,7 @@ def to_html(board: Mapping[str, Any], *, lang: str = "en") -> str:
         flag = _flags(r, lang)
         model = (
             f'<td class="model sticky" data-v="{e(r["model"])}">{e(r["model"])}'
-            f'<span class="runner">{e(r["runner"])}</span>'
+            f'<span class="runner">{e(runner_label(r["runner"], lang))}</span>'
             + (f'<span class="flag">{e(flag)}</span>' if flag else "")
             + "</td>"
         )
@@ -486,20 +534,41 @@ def to_html(board: Mapping[str, Any], *, lang: str = "en") -> str:
     prov = [
         w["taskset"].format(version=ts["version"]),
         f"sha256 {_short(str(ts['sha256']))}",
-        w["items_n"].format(n=rows[0]["n"]),
-        f"{len(rows)} run(s)",
+        _count(lang, "item", rows[0]["n"]),
+        _count(lang, "run", len(rows)),
     ]
     limits = "".join(f"<li>{e(text)}</li>" for text in w["limits"])
+    statement = _statement(board, lang)
+    alternates = () if base is None else (("en", base), ("vi", base + "vi.html"))
+    head = head_tags(
+        lang=lang,
+        title=w["brand_title"].format(version=_version(board)),
+        description=cut(statement),
+        docs=docs,
+        canonical=None if base is None else base + ("vi.html" if lang == "vi" else ""),
+        alternates=alternates,
+    )
+    links = []
+    if registry_url:
+        links.append((w["registry"], registry_url, None))
+    other = "en" if lang == "vi" else "vi"
+    links.append((w["other_lang"], "./" if lang == "vi" else "vi.html", other))
+    nav = top_nav(docs=docs, trail=((title, None),), links=tuple(links))
+    about = (
+        f'{e(w["about"])} <a href="{e(docs.page("evalbench"), quote=True)}">{e(w["docs_link"])}</a>'
+    )
+    if registry_url:
+        about += f' · <a href="{e(registry_url, quote=True)}">{e(w["registry"])}</a>'
     return "\n".join(
         [
             "<!doctype html>",
-            f'<html lang="{lang}"><head><meta charset="utf-8">',
-            '<meta name="viewport" content="width=device-width, initial-scale=1">',
-            f"<title>{e(title)}</title>",
-            f"<style>{_tokens_css()}{_CSS}</style></head><body><main>",
+            f'<html lang="{lang}"><head>{head}',
+            f"<style>{_tokens_css()}{_CSS}{NAV_CSS}</style></head><body><main>",
+            nav,
             f"<h1>{e(title)}</h1>",
-            f'<p class="statement">{e(_statement(board, lang))}</p>',
+            f'<p class="statement">{e(statement)}</p>',
             '<ul class="prov">' + "".join(f"<li>{e(p)}</li>" for p in prov) + "</ul>",
+            f'<p class="about">{about}</p>',
             f'<div class="table-wrap" role="region" aria-label="{e(w["table"])}" tabindex="0">',
             "<table><thead><tr>" + "".join(head_cells) + "</tr></thead>",
             "<tbody>" + "".join(body) + "</tbody></table></div>",

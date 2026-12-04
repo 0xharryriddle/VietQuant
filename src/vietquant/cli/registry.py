@@ -45,7 +45,27 @@ def add_registry_parser(commands: argparse._SubParsersAction) -> None:
     site = actions.add_parser("site", help="build the static website")
     where(site)
     site.add_argument("--out", type=Path, required=True, metavar="DIR", help="output directory")
-    site.add_argument("--lang", choices=("en", "vi"), default="en", help="language of index pages")
+    site.add_argument(
+        "--lang",
+        choices=("en", "vi"),
+        default="en",
+        help="language of this tree: its own cards plus the benchmark cards. Build en into DIR "
+        "and vi into DIR/vi so the language links resolve",
+    )
+    site.add_argument(
+        "--base-url",
+        metavar="URL",
+        help="absolute URL where the English tree is hosted (https://host/registry/): adds "
+        "canonical, hreflang and og:url links and points the VietQuant link at the docs",
+    )
+    site.add_argument(
+        "--docs-url", metavar="URL", help="where the VietQuant documentation lives (a base URL)"
+    )
+    site.add_argument(
+        "--leaderboard-url",
+        metavar="URL",
+        help="add a Leaderboard link to every page (absolute, or relative to index.html)",
+    )
 
     rep = actions.add_parser(
         "reproduce", help="rerun a card's command and record whether the result hash matches"
@@ -118,7 +138,14 @@ def _list(args: argparse.Namespace) -> int:
 def _site(args: argparse.Namespace) -> int:
     from vietquant.registry.site import build_site
 
-    written = build_site(args.registry, args.out, lang=args.lang)
+    written = build_site(
+        args.registry,
+        args.out,
+        lang=args.lang,
+        base_url=args.base_url,
+        docs_url=args.docs_url,
+        leaderboard_url=args.leaderboard_url,
+    )
     print(f"wrote {len(written)} files to {args.out} (open {args.out / 'index.html'})")
     return 0
 

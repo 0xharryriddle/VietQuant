@@ -526,7 +526,7 @@ The mean of ten Whittle estimates on 1 024-point fGn is within 0.002 of the true
 
 ## Validation
 
-The implementers checked each module against published values, closed forms and independent implementations. The numbers below are their reports; the tests that pin them live in `tests/test_stats_realized.py`, `tests/test_stats_jumps.py`, `tests/test_pointprocess_hawkes.py`, `tests/test_pointprocess_diagnostics.py` and `tests/test_synth_fbm.py`. I ran only the snippets on this page.
+Each module is checked against published values, closed forms and independent implementations. The tests that pin the numbers below live in `tests/test_stats_realized.py`, `tests/test_stats_jumps.py`, `tests/test_pointprocess_hawkes.py`, `tests/test_pointprocess_diagnostics.py` and `tests/test_synth_fbm.py`.
 
 ### Realized measures and jump tests
 

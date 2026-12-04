@@ -76,6 +76,15 @@ def test_trials_rule():
     assert failed(make_card(evidence=evidence(trials={"n": 1, "budget": None}))) == []
 
 
+def test_trials_are_required_of_a_strategy_card_only():
+    descriptive = make_card(kind="recipe", evidence=evidence(trials="__drop__"))
+    assert not is_strategy_card(descriptive)
+    assert failed(descriptive) == []
+    assert evaluate(descriptive)["verified"].earned
+    flagged = make_card(kind="recipe", evidence=evidence(trials="__drop__", strategy=True))
+    assert failed(flagged) == ["trials"]
+
+
 @pytest.mark.parametrize(
     "over",
     [
@@ -160,6 +169,16 @@ def test_lockbox_rule():
         evidence=evidence(lockbox="opened"), provenance={"command": "vietquant ask x"}
     )
     assert failed(no_hash, "lockbox") == ["lockbox_opened"]
+
+
+def test_lockbox_reason_never_prints_a_python_none():
+    for state in (None, "not_used"):
+        reason = evaluate(make_card(evidence=evidence(lockbox=state)))["lockbox"].reasons[0]
+        assert reason == "lockbox_opened: No lockbox was used for this card."
+    sealed = evaluate(make_card(evidence=evidence(lockbox="sealed")))["lockbox"].reasons[0]
+    assert "lockbox is sealed;" in sealed and "'" not in sealed.split(";")[0]
+    audit = evaluate(make_card(evidence=evidence(lookahead_audit=None)))["verified"].reasons[0]
+    assert "None" not in audit and "missing" in audit
 
 
 def test_levels_are_independent_of_each_other():

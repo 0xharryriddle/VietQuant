@@ -1,8 +1,12 @@
+---
+description: "Train independent learners and self-play agents in an agent-based market and measure exploitability and market quality."
+---
+
 # Tutorial 16: Multi-agent markets
 
 You train two market makers at the same time against a population of simulated traders, read what they learned against rule baselines and what they did to market quality, measure exploitability with a game whose answer you know, and then run the other training methods: fictitious self-play, a league with Elo and TrueSkill ratings, and a centralised critic. The reference for the functions used here is [Reinforcement learning](../rl.md#multi-agent-reinforcement-learning).
 
-**Prerequisites:** `pip install vietquant` (or an editable install of the repo). The multi-agent tools run on the standard library. Run the commands from the repository root, because the example config is read from `examples/rl/`. About 30 minutes. The market is an agent-based simulation with a hand-tuned population ([the multi-agent market](../rl.md#multi-agent-reinforcement-learning)); the results describe that simulator. With 20 to 120 short episodes per learner the agents barely train, and the tutorial says so where it matters.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` (or an editable install of the repo). The multi-agent tools run on the standard library. Run the commands from the repository root, because the example config is read from `examples/rl/`. About 30 minutes. The market is an agent-based simulation with a hand-tuned population ([the multi-agent market](../rl.md#multi-agent-reinforcement-learning)); the results describe that simulator. With 20 to 120 short episodes per learner the agents barely train, and the tutorial says so where it matters.
 
 ## 1. Independent learners from one config
 

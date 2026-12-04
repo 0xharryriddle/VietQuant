@@ -1,8 +1,12 @@
+---
+description: "Compare a learned liquidation schedule with Almgren-Chriss, route orders and deploy a trained agent as a strategy."
+---
+
 # Tutorial 17: Execution, routing and deployment
 
 You compare a learned liquidation schedule with the closed-form Almgren–Chriss optimum, route child orders across venues with hidden, drifting quality and measure regret against an oracle, then train an agent on the environment that runs through the event runtime (risk engine, order management, simulated venue) and deploy it as the `rl_policy` strategy of a `TradingNode`. You check that the environment and the node produce identical fills and equity, and log the node's decisions as a dataset for offline RL. The references are [Reinforcement learning](../rl.md#deployment) and [Live trading](../live.md).
 
-**Prerequisites:** `pip install vietquant` (or an editable install of the repo). Everything runs on the standard library and synthetic data. Run the commands from the repository root for sections 1 and 2, because the example configs are read from `examples/rl/`; for sections 3 to 5 make a scratch directory (`mkdir vq-rl-deploy && cd vq-rl-deploy`) and refer to the example config by its path. About 40 minutes. This is simulation and a backtest replay: nothing here sends an order anywhere, and the tutorial does not run a paper session with a trained agent.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` (or an editable install of the repo). Everything runs on the standard library and synthetic data. Run the commands from the repository root for sections 1 and 2, because the example configs are read from `examples/rl/`; for sections 3 to 5 make a scratch directory (`mkdir vq-rl-deploy && cd vq-rl-deploy`) and refer to the example config by its path. About 40 minutes. This is simulation and a backtest replay: nothing here sends an order anywhere, and the tutorial does not run a paper session with a trained agent.
 
 ## 1. Liquidation against the Almgren–Chriss optimum
 

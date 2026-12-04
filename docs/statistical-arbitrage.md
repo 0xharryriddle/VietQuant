@@ -469,7 +469,7 @@ The oracles are two seeded synthetic samples built inside `tests/test_stats_evt.
 
 The VaR and ES gaps to evir come from evir's looser optimiser; the maximum-likelihood fit matches the tight R optimisation, and the tests pin evir's numbers with a relative tolerance of 1e-3 (99 %) and 2e-3 (99.9 %). The GEV return-level standard error is only checked to be positive and increasing, since ismev gives none here.
 
-Outside the repository the implementer also reproduced the published Danish fire losses (VaR99 27.29 and ES99 58.24 against evir 27.3 and 58.2) and the Port Pirie sea levels (100-year level 4.688 against Coles 4.69); that real data is not shipped.
+Outside the repository the code also reproduced the published Danish fire losses (VaR99 27.29 and ES99 58.24 against evir 27.3 and 58.2) and the Port Pirie sea levels (100-year level 4.688 against Coles 4.69); that real data is not shipped.
 
 ## Path signatures (`features.signature`)
 

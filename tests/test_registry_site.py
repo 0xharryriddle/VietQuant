@@ -15,28 +15,83 @@ from vietquant.registry import site as site_module
 from vietquant.registry.site import build_site
 
 
+def recipe(lang: str, seed: int):
+    """One language of a recipe card, paired with the other by its ``recipe:`` tag."""
+    en = lang == "en"
+    return make_card(
+        seed=seed,
+        kind="recipe",
+        verdict="descriptive",
+        lang=lang,
+        title="Zebra moving average" if en else "Đường trung bình vằn",
+        claim="Sharpe 0.42 over 1,260 bars." if en else "Sharpe 0,42 trên 1.260 phiên.",
+        limits=("Synthetic data.",) if en else ("Dữ liệu tổng hợp.",),
+        tags=("recipe:zebra-ma",),
+        evidence={
+            "trials": {"n": 1, "budget": None},
+            "lockbox": "not_used",
+            "findings": [
+                {
+                    "id": "param_count",
+                    "severity": "warn",
+                    "title": "The strategy has 24 parameters: a high risk of overfitting",
+                    "fix": "Cut it to at most 10 parameters, fix the weak ones by theory, and "
+                    "count the search when you tuned them.",
+                }
+            ],
+        },
+        artifacts=(
+            {
+                "id": "equity",
+                "kind": "series",
+                "role": "equity",
+                "name": "zebra",
+                "points": [["2020-01-01", 100.0], ["2020-01-02", 101.5], ["2020-01-03", 99.0]],
+            },
+        ),
+    )
+
+
+CARDS = {
+    "backtest": make_card(seed=3, kind="backtest", verdict="supported"),
+    "study": make_card(seed=4, kind="study", verdict="inconclusive", limits=()),  # not verified
+    "fund_vi": make_card(
+        seed=5,
+        kind="fund",
+        verdict="descriptive",
+        lang="vi",
+        title="Báo cáo quỹ mô phỏng",
+        claim="Quỹ mô phỏng lãi 4,2% trong năm.",
+        limits=("Dữ liệu tổng hợp.",),
+        evidence={"trials": {"n": 1, "budget": None}},
+    ),
+    "evil": make_card(seed=6, title="<b onmouseover=alert(1)>crossover</b>"),
+    "recipe_en": recipe("en", 7),
+    "recipe_vi": recipe("vi", 8),
+    "bench": make_card(
+        seed=9,
+        kind="bench",
+        verdict="descriptive",
+        title="Evalbench v1: some model",
+        claim="Some model scored 10.0% on 316 items.",
+        tags=("evalbench",),
+        evidence={"runner": "openai", "task_set_sha256": "ab" * 32, "lockbox": None},
+    ),
+}
+EN_TREE = ("backtest", "evil", "study", "recipe_en", "bench")  # cards of the English tree
+VI_TREE = ("fund_vi", "recipe_vi", "bench")
+BASE = "https://example.org/VietQuant/research/"
+
+
 @pytest.fixture
 def reg(tmp_path: Path) -> Path:
     root = tmp_path / "registry"
-    cards = [
-        make_card(seed=3, kind="backtest", verdict="supported"),
-        make_card(seed=4, kind="study", verdict="inconclusive", limits=()),  # not verified
-        make_card(
-            seed=5,
-            kind="fund",
-            verdict="descriptive",
-            lang="vi",
-            title="Báo cáo quỹ mô phỏng",
-            claim="Quỹ mô phỏng lãi 4,2% trong năm.",
-            limits=("Dữ liệu tổng hợp.",),
-            evidence={"trials": {"n": 1, "budget": None}},
-        ),
-        make_card(seed=6, title="<b onmouseover=alert(1)>crossover</b>"),
-    ]
-    for card in cards:
+    for card in CARDS.values():
         add_card(root, card, by="alice", at="2026-12-01")
-    record_reproduction(root, cards[0].id, by="bob", at="2026-12-02", rerun=lambda c: c)
-    record_reproduction(root, cards[0].id, by="carol", at="2026-12-03", rerun=lambda c: "0" * 64)
+    record_reproduction(root, CARDS["backtest"].id, by="bob", at="2026-12-02", rerun=lambda c: c)
+    record_reproduction(
+        root, CARDS["backtest"].id, by="carol", at="2026-12-03", rerun=lambda c: "0" * 64
+    )
     return root
 
 
@@ -44,32 +99,199 @@ def read(out: Path, rel: str) -> str:
     return (out / rel).read_text(encoding="utf-8")
 
 
-def test_every_card_gets_a_page_and_a_json_copy_that_still_verifies(reg, tmp_path):
+def listed(page: str) -> list[str]:
+    """Card ids in the order a list page shows them."""
+    return re.findall(r'<td class="title"[^>]*><a href="(?:\.\./)?cards/([^"]+)\.html"', page)
+
+
+def ids(*names: str) -> list[str]:
+    return [CARDS[n].id for n in names]
+
+
+def build_both(reg: Path, tmp_path: Path, **kw) -> Path:
     out = tmp_path / "site"
-    written = build_site(reg, out)
-    ids = [p.stem for p in sorted((reg / "cards").glob("*.json"))]
-    assert len(ids) == 4
-    for card_id in ids:
-        assert f"cards/{card_id}.html" in written and f"cards/{card_id}.json" in written
-        page = read(out, f"cards/{card_id}.html")
-        assert '<nav class="vq-crumb"><a href="../index.html">' in page
-        assert page.count("<main>") == 1
-        # the embedded card JSON is the registered card: hashes still verify
-        assert load_card(out / f"cards/{card_id}.html") == load_card(reg / f"cards/{card_id}.json")
-    assert written == sorted(written)
+    build_site(reg, out, lang="en", **kw)
+    build_site(reg, out / "vi", lang="vi", **kw)
+    return out
 
 
-def test_index_lists_all_cards_with_badges_and_reproduction_counts(reg, tmp_path):
+def test_every_card_of_a_language_gets_a_page_and_a_json_copy_that_still_verifies(reg, tmp_path):
+    out = tmp_path / "site"
+    for lang, names, sub in (("en", EN_TREE, ""), ("vi", VI_TREE, "vi/")):
+        written = build_site(reg, out / sub, lang=lang)
+        assert written == sorted(written)
+        assert sorted(p for p in written if p.startswith("cards/")) == sorted(
+            f"cards/{i}.{ext}" for i in ids(*names) for ext in ("html", "json")
+        )
+        for card_id in ids(*names):
+            page = read(out, f"{sub}cards/{card_id}.html")
+            assert page.count("<main>") == 1 and page.count('<header class="vq-top">') == 1
+            # the embedded card JSON is the registered card: hashes still verify
+            assert load_card(out / f"{sub}cards/{card_id}.html") == load_card(
+                reg / f"cards/{card_id}.json"
+            )
+
+
+def test_each_tree_lists_only_its_own_cards_plus_the_benchmarks_sorted_by_kind_then_title(
+    reg, tmp_path
+):
+    out = build_both(reg, tmp_path)
+    en, vi = read(out, "index.html"), read(out, "vi/index.html")
+    # kind (backtest, bench, recipe, study), then title
+    assert listed(en) == ids("evil", "backtest", "bench", "recipe_en", "study")
+    assert listed(vi) == ids("bench", "fund_vi", "recipe_vi")
+    assert ">5 cards<" in en and ">3 thẻ<" in vi
+    assert CARDS["recipe_vi"].id not in en and CARDS["recipe_en"].id not in vi
+    assert not (out / "vi" / "cards" / f"{CARDS['backtest'].id}.html").exists()
+    assert not (out / "cards" / f"{CARDS['recipe_vi'].id}.html").exists()
+    # the benchmark page exists once per tree
+    for sub in ("", "vi/"):
+        assert (out / f"{sub}cards/{CARDS['bench'].id}.html").is_file()
+
+
+def test_the_two_languages_of_a_recipe_link_to_each_other(reg, tmp_path):
+    out = build_both(reg, tmp_path)
+    en_id, vi_id = CARDS["recipe_en"].id, CARDS["recipe_vi"].id
+    en = read(out, f"cards/{en_id}.html")
+    vi = read(out, f"vi/cards/{vi_id}.html")
+    assert f'<a href="../vi/cards/{vi_id}.html" hreflang="vi" lang="vi">Tiếng Việt</a>' in en
+    assert f'<a href="../../cards/{en_id}.html" hreflang="en" lang="en">English</a>' in vi
+    # the link resolves to a real page in the other tree
+    assert (out / "cards" / ".." / "vi" / "cards" / f"{vi_id}.html").is_file()
+    assert (out / "vi" / "cards" / ".." / ".." / "cards" / f"{en_id}.html").is_file()
+    # a card with no twin links to the other tree's index
+    assert 'href="../vi/index.html" hreflang="vi"' in read(
+        out, f"cards/{CARDS['backtest'].id}.html"
+    )
+    assert 'href="../../index.html" hreflang="en"' in read(
+        out, f"vi/cards/{CARDS['fund_vi'].id}.html"
+    )
+
+
+def test_every_page_has_the_top_navigation_with_the_brand_and_the_other_language(reg, tmp_path):
+    out = build_both(reg, tmp_path, leaderboard_url="../leaderboard/")
+    index = read(out, "index.html")
+    assert '<ol class="vq-trail"><li><a href="https://github.com/0xharryriddle/VietQuant">' in index
+    assert 'href="vi/index.html" hreflang="vi" lang="vi">Tiếng Việt</a>' in index
+    assert '<a href="../leaderboard/">Leaderboard</a>' in index
+    card = read(out, f"cards/{CARDS['backtest'].id}.html")
+    assert '<a href="../index.html">Research registry</a>' in card
+    assert 'aria-current="page"' in card and "../leaderboard/" in card
+    vi_filter = read(out, "vi/by/kind-recipe.html")
+    assert 'href="../index.html">Kho nghiên cứu</a>' in vi_filter
+    assert 'href="../../index.html" hreflang="en" lang="en">English</a>' in vi_filter
+    assert "../../leaderboard/" in vi_filter  # relative links are rebased on the page depth
+    for path in out.rglob("*.html"):
+        assert read(out, path.relative_to(out).as_posix()).count('class="vq-top"') == 1, path
+
+
+def test_base_url_adds_canonical_hreflang_and_og_url_and_points_at_the_docs(reg, tmp_path):
+    out = build_both(reg, tmp_path, base_url=BASE)
+    en_id, vi_id = CARDS["recipe_en"].id, CARDS["recipe_vi"].id
+    en = read(out, f"cards/{en_id}.html")
+    vi = read(out, f"vi/cards/{vi_id}.html")
+    own = f'<link rel="canonical" href="{BASE}cards/{en_id}.html">'
+    assert own in en and f'<meta property="og:url" content="{BASE}cards/{en_id}.html">' in en
+    assert f'<link rel="canonical" href="{BASE}vi/cards/{vi_id}.html">' in vi
+    for page in (en, vi):
+        assert f'<link rel="alternate" hreflang="en" href="{BASE}cards/{en_id}.html">' in page
+        assert f'<link rel="alternate" hreflang="vi" href="{BASE}vi/cards/{vi_id}.html">' in page
+        assert '<a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a>' in page
+        assert 'rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg"' in page
+    # one canonical per benchmark card: the English tree, from both trees
+    bench = CARDS["bench"].id
+    for sub in ("", "vi/"):
+        page = read(out, f"{sub}cards/{bench}.html")
+        assert f'<link rel="canonical" href="{BASE}cards/{bench}.html">' in page
+        assert 'rel="alternate"' not in page
+    assert f'<link rel="canonical" href="{BASE}vi/">' in read(out, "vi/index.html")
+    index = read(out, "index.html")
+    assert f'<link rel="canonical" href="{BASE}">' in index
+    assert f'hreflang="vi" href="{BASE}vi/">' in index
+    # docs links in the legend follow the docs URL; a custom one wins
+    assert 'href="https://0xharryriddle.github.io/VietQuant/research-cards/"' in index
+    custom = tmp_path / "custom"
+    build_site(reg, custom, base_url=BASE, docs_url="https://docs.example.org/vq")
+    page = read(custom, "index.html")
+    assert 'href="https://docs.example.org/vq/badges/"' in page
+    assert 'rel="icon" href="https://docs.example.org/vq/assets/logo.svg"' in page
+
+
+def test_without_base_url_no_page_names_an_absolute_site_url(reg, tmp_path):
+    out = build_both(reg, tmp_path)
+    for path in out.rglob("*.html"):
+        text = read(out, path.relative_to(out).as_posix())
+        assert 'rel="canonical"' not in text and 'rel="alternate"' not in text, path
+        assert 'property="og:url"' not in text, path
+        assert 'rel="icon" href="data:image/svg+xml,' in text, path
+        assert "github.io" not in text, path
+
+
+def test_every_page_has_a_branded_title_a_description_and_the_claim_is_cut(reg, tmp_path):
+    out = build_both(reg, tmp_path)
+    long_claim = "word " * 80
+    long = make_card(seed=11, kind="study", claim=long_claim.strip())
+    add_card(reg, long, by="alice", at="2026-12-01")
+    build_site(reg, out / "again")
+    index = read(out, "index.html")
+    assert "<title>Research registry · VietQuant</title>" in index
+    assert '<meta name="description" content="5 sealed, reproducible research cards' in index
+    vi_index = read(out, "vi/index.html")
+    assert "<title>Kho nghiên cứu · VietQuant</title>" in vi_index
+    card = read(out, f"cards/{CARDS['backtest'].id}.html")
+    assert "<title>Moving-average crossover on synthetic bars · VietQuant research registry" in card
+    assert f'<meta name="description" content="{CARDS["backtest"].claim}">' in card
+    vi_card = read(out, f"vi/cards/{CARDS['fund_vi'].id}.html")
+    assert "· Kho nghiên cứu VietQuant</title>" in vi_card
+    page = read(out / "again", f"cards/{long.id}.html")
+    desc = re.search(r'<meta name="description" content="([^"]*)"', page).group(1)
+    assert len(desc) <= 155 and desc.endswith("…")
+
+
+def test_the_index_explains_the_verdicts_and_links_the_docs(reg, tmp_path):
+    out = build_both(reg, tmp_path)
+    en, vi = read(out, "index.html"), read(out, "vi/index.html")
+    assert "the test was run and failed its own rule" in en
+    assert "đã kiểm định và không đạt quy tắc của chính nó" in vi
+    for page in (en, vi):
+        assert "research-cards" in page and "badges.md" in page  # GitHub docs pages by default
+    assert 'class="legend"' not in read(
+        out, "by/kind-recipe.html"
+    )  # the legend is on the index only
+
+
+def test_index_lists_all_cards_of_the_tree_with_badges_and_reproduction_counts(reg, tmp_path):
     out = tmp_path / "site"
     build_site(reg, out)
     page = read(out, "index.html")
-    for card in (reg / "cards").glob("*.json"):
-        assert f'href="cards/{card.stem}.html"' in page
-    assert page.count("<tr>") == 5  # header + four cards
-    assert "1 matched, 1 mismatched" in page and "none" in page
+    for card_id in ids(*EN_TREE):
+        assert f'href="cards/{card_id}.html"' in page
+    assert page.count("<tr>") == 6  # header + five cards
+    assert "1 matched, 1 mismatched" in page and "Not yet reproduced" in page
     assert 'aria-label="VietQuant: reproduced"' in page
     assert 'aria-label="VietQuant: verified"' in page
-    assert "Báo cáo quỹ mô phỏng" in page and 'lang="vi"' in page
+    assert "Báo cáo quỹ mô phỏng" not in page
+    vi = tmp_path / "vi"
+    build_site(reg, vi, lang="vi")
+    assert "Báo cáo quỹ mô phỏng" in read(vi, "index.html") and 'lang="vi"' in read(
+        vi, "index.html"
+    )
+
+
+def test_a_card_without_a_badge_shows_a_dash_with_the_reason_not_the_word_none(reg, tmp_path):
+    out = tmp_path / "site"
+    build_site(reg, out)
+    page = read(out, "index.html")
+    assert 'title="No badge yet">—</span><span class="sr">No badge yet</span>' in page
+    assert ">none<" not in page
+
+
+def test_kinds_are_translated_in_the_filter_and_the_column(reg, tmp_path):
+    out = tmp_path / "site"
+    build_site(reg, out, lang="vi")
+    page = read(out, "index.html")
+    assert ">Công thức<" in page and ">Đánh giá mô hình<" in page
+    assert ">recipe<" not in page and ">bench<" not in page
 
 
 def test_filters_by_kind_verdict_and_badge_are_static_pages(reg, tmp_path):
@@ -78,12 +300,14 @@ def test_filters_by_kind_verdict_and_badge_are_static_pages(reg, tmp_path):
     assert {
         "by/kind-backtest.html",
         "by/kind-study.html",
-        "by/kind-fund.html",
+        "by/kind-recipe.html",
+        "by/kind-bench.html",
         "by/verdict-supported.html",
         "by/verdict-descriptive.html",
         "by/badge-verified.html",
         "by/badge-reproduced.html",
     } <= set(written)
+    assert "by/kind-fund.html" not in written  # a Vietnamese card: not in this tree
     assert "by/badge-lockbox.html" not in written  # nobody earned it: no empty page
     study = read(out, "by/kind-study.html")
     assert study.count("<tr>") == 2 and 'aria-current="page"' in study
@@ -92,21 +316,22 @@ def test_filters_by_kind_verdict_and_badge_are_static_pages(reg, tmp_path):
     assert reproduced.count("<tr>") == 2 and ">1 card<" in reproduced
     supported = read(out, "by/verdict-supported.html")
     assert supported.count("<tr>") == 2
+    assert "<title>Research registry: Supported · VietQuant</title>" in supported
 
 
 def test_card_page_shows_unmet_rules_reproductions_and_who_added_it(reg, tmp_path):
     out = tmp_path / "site"
     build_site(reg, out)
-    reproduced = next(
-        p for p in (out / "cards").glob("*.html") if "Match" in p.read_text(encoding="utf-8")
-    )
-    page = reproduced.read_text(encoding="utf-8")
+    page = read(out, f"cards/{CARDS['backtest'].id}.html")
     assert "bob" in page and "carol" in page and "Mismatch" in page
     assert "Added by alice on 2026-12-01" in page
-    assert "Lockbox: Not met" in page and "lockbox_opened" in page
-    unverified = read(out, f"cards/{next(iter(sorted(reg.glob('cards/study-*.json')))).stem}.html")
-    assert "Verified: Not met" in unverified and "limits" in unverified
+    assert "Lockbox: Not met" in page and "No lockbox was used for this card." in page
+    assert "lockbox_opened" not in page and "None" not in page  # no rule id, no Python None
+    unverified = read(out, f"cards/{CARDS['study'].id}.html")
+    assert "Verified: Not met" in unverified and "limits are empty" in unverified
     assert 'aria-label="VietQuant: not verified"' in unverified
+    bench = read(out, f"cards/{CARDS['bench'].id}.html")
+    assert "Lockbox: Not met" in bench and "None" not in bench
 
 
 def test_vietnamese_card_pages_and_index_use_vietnamese_words(reg, tmp_path):
@@ -114,18 +339,20 @@ def test_vietnamese_card_pages_and_index_use_vietnamese_words(reg, tmp_path):
     build_site(reg, out, lang="vi")
     index = read(out, "index.html")
     assert "Kho nghiên cứu" in index and "Tất cả" in index and "Tái lập" in index
-    vi_card = next(p for p in (out / "cards").glob("fund-*.html"))
-    page = vi_card.read_text(encoding="utf-8")
-    assert "Chưa đạt" in page and "Tất cả thẻ" in page
-    assert "Lockbox: Chưa đạt" in page
-    assert "a strategy card needs" not in page  # reasons are not shown in English here
+    page = read(out, f"cards/{CARDS['fund_vi'].id}.html")
+    assert "Chưa đạt" in page and "Hộp khóa (lockbox): Chưa đạt" in page
+    assert "Tất cả thẻ" not in page and "a strategy card needs" not in page
     assert "Thẻ đã niêm phong" not in page  # the verified rules are met for this card
+    recipe = read(out, f"cards/{CARDS['recipe_vi'].id}.html")
+    visible = re.sub(r"<script.*?</script>", "", recipe, flags=re.DOTALL)
+    assert "Chiến lược có 24 tham số: nguy cơ quá khớp cao" in visible
+    assert "Cut it to at most" not in visible and "Hãy giảm xuống tối đa 10 tham số" in visible
 
 
 def test_untrusted_card_text_is_escaped(reg, tmp_path):
     out = tmp_path / "site"
     build_site(reg, out)
-    for rel in ("index.html", *[f"cards/{p.stem}.html" for p in (reg / "cards").glob("*.json")]):
+    for rel in ("index.html", *[f"cards/{i}.html" for i in ids(*EN_TREE)]):
         html = re.sub(r"<script.*?</script>", "", read(out, rel), flags=re.DOTALL)
         assert "<b onmouseover" not in html, rel
     assert "&lt;b onmouseover=alert(1)&gt;crossover&lt;/b&gt;" in read(out, "index.html")
@@ -145,7 +372,12 @@ def test_site_needs_no_scripts_and_fetches_nothing(reg, tmp_path):
 
 
 def test_site_css_uses_tokens_only():
-    for css in (site_module._CSS, site_module._CARD_CSS, site_module._CARD_TABLE_CSS):
+    for css in (
+        site_module._CSS,
+        site_module._LIST_CSS,
+        site_module._CARD_CSS,
+        site_module._CARD_TABLE_CSS,
+    ):
         assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css)
         assert "transition" not in css and "animation" not in css
         assert "gradient" not in css

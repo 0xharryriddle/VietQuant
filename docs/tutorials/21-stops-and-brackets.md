@@ -1,3 +1,7 @@
+---
+description: "Emulate protective stops and brackets on HOSE under T+2 and price bands: gap-through fills, intrabar policies and the lab exits block."
+---
+
 # Tutorial 21: Protective stops and brackets on HOSE
 
 HOSE has no exchange-resident stop order, shares you buy cannot be sold until T+2, and every price must sit inside a ±7% daily band. A stop that ignores these facts reports exits that no broker could give you. This tutorial builds a bracket (entry, stop, target) in the bar engine and reads what the engine does with it under those rules. Then it wraps a whole lab strategy in an `exits` block.
@@ -152,7 +156,7 @@ On this series the exits cut winners short and add trades (and fees) without red
 
 Modelled: emulated stops released as native orders, T+2 sell waits, the ±7% band on trigger and limit prices, floor and ceiling locks, the gap rule, the four intrabar policies, OUO exit groups, and `stop_latency_bars` (delay between trigger and release; 0 here).
 
-Not modelled: real broker latency or rejects between trigger and release, partial fills of an exit against bar volume beyond `max_participation`, and the order of events inside a daily bar (an assumption, see §4). The runtime's tick path does not model `stop_latency_bars` or T+n waits. Details: [orders guide](../orders.md#limits--not-modelled).
+Not modelled: real broker latency or rejects between trigger and release, partial fills of an exit against bar volume beyond `max_participation`, and the order of events inside a daily bar (an assumption, see §4). The runtime's tick path does not model `stop_latency_bars` or T+n waits. Details: [orders guide](../orders.md#limits-not-modelled).
 
 ## Next
 

@@ -1,3 +1,7 @@
+---
+description: "Write Qlib-style factor expressions, compute Alpha360, and compare a pre-registered factor with mining whose every try is counted."
+---
+
 # Tutorial 26: Factor research with expressions, and mining that counts its tries
 
 Qlib-style expression strings (`Mean($close, 5) / $close`) make a factor a piece of text: easy to write, hash, cache and check for look-ahead. They also make it cheap to generate thousands of candidates, which is exactly how you find a factor that only works by luck. This tutorial writes and evaluates expressions, shows what the compiler refuses, then mines two synthetic markets, one with a planted effect and one with none, and reads the verdict.

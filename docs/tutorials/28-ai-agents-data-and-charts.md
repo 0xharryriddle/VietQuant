@@ -1,3 +1,7 @@
+---
+description: "Connect an AI agent over MCP, let it read run tables as resources, see charts as PNG images and chart macro series as of a date."
+---
+
 # Tutorial 28: AI agents that read the data and see the charts
 
 An agent that only gets a Sharpe ratio back cannot check it. This tutorial connects an AI agent to VietQuant over the Model Context Protocol (MCP) so that it can do three things. It can run counted backtests, as before. It can read the tables behind each result. And it can look at charts of them as images. Then it draws the same charts from the shell, for agents that read image files rather than speak MCP.

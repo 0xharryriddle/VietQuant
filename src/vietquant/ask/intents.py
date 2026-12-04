@@ -1153,7 +1153,7 @@ def _factor_draft(lang: str, p: dict[str, Any]) -> Draft:
     horizon = int(p.get("horizon", 5))
     hypothesis = _t(
         lang,
-        f"Yếu tố «{label}» có hệ số tương quan hạng (rank IC) dương với lợi suất {horizon} phiên "
+        f"Yếu tố “{label}” có hệ số tương quan hạng (rank IC) dương với lợi suất {horizon} phiên "
         "kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
         f"The factor “{label}” has a positive rank IC with the next {horizon}-day return that "
         "stays significant after counting every candidate tried.",

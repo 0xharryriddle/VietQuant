@@ -1,41 +1,22 @@
+---
+description: "VietQuant's package layout in seven bands, the import rules between them and the data flow from data to cards, agents and the CLI."
+---
+
 # Architecture
 
 VietQuant is a pure-Python package with an optional Rust core. Lower layers never import higher ones; `vietquant.lab` orchestrates research runs and `vietquant.runtime` orchestrates event-driven trading.
 
-```mermaid
-flowchart TB
-  subgraph L1["Foundation"]
-    direction LR
-    L1_core["core"] ~~~ L1_tables["tables"] ~~~ L1_stats["stats"] ~~~ L1_analytics["analytics"] ~~~ L1_native["_native (optional Rust)"]
-  end
-  subgraph L2["Data and markets"]
-    direction LR
-    L2_data["data"] ~~~ L2_markets["markets"] ~~~ L2_adapters["adapters"]
-  end
-  subgraph L3["Models and research methods"]
-    direction LR
-    L3_features["features"] ~~~ L3_regimes["regimes"] ~~~ L3_ml["ml"] ~~~ L3_portfolio["portfolio"] ~~~ L3_research["research"]
-  end
-  subgraph L4["Engines"]
-    direction LR
-    L4_backtest["backtest"] ~~~ L4_fast["fast"] ~~~ L4_market["market"] ~~~ L4_rl["rl"] ~~~ L4_runtime["runtime"] ~~~ L4_macro["macro"] ~~~ L4_fund["fund"]
-  end
-  subgraph L5["Runs, stores and reports"]
-    direction LR
-    L5_lab["lab"] ~~~ L5_experiments["experiments"] ~~~ L5_trapbench["trapbench"] ~~~ L5_lake["lake"] ~~~ L5_studio["studio"] ~~~ L5_viz["viz"] ~~~ L5_app["app"] ~~~ L5_server["server"]
-  end
-  subgraph L6["Cards and products"]
-    direction LR
-    L6_card["card"] ~~~ L6_ask["ask"] ~~~ L6_recipes["recipes"] ~~~ L6_news["news"] ~~~ L6_products["products"] ~~~ L6_feed["feed"] ~~~ L6_registry["registry"] ~~~ L6_marketplace["marketplace"] ~~~ L6_video["video"]
-  end
-  subgraph L7["Agents, training and the CLI"]
-    direction LR
-    L7_agents["agents"] ~~~ L7_mcp["mcp"] ~~~ L7_training["training"] ~~~ L7_bench["bench"] ~~~ L7_learn["learn"] ~~~ L7_publish["publish"] ~~~ L7_cli["cli"]
-  end
-  L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7
-```
+| Band | Packages | Role |
+|---|---|---|
+| 1. Foundation | `core`, `tables`, `stats`, `analytics`, `_native` (optional Rust) | Identity and domain types, table interchange, statistics and metrics |
+| 2. Data and markets | `data`, `markets`, `adapters` | Bars, universes, fundamentals, calendars, tick sizes, price bands and rulebooks |
+| 3. Models and research methods | `features`, `regimes`, `ml`, `portfolio`, `research` | Indicators and factors, regimes, validated models, optimisers, studies and the lockbox |
+| 4. Engines | `backtest`, `fast`, `market`, `rl`, `runtime`, `macro`, `fund` | Event and vectorised backtests, order books, reinforcement learning, the live runtime, macro data and fund simulation |
+| 5. Runs, stores and reports | `lab`, `experiments`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server` | Research runs, the experiment registry, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
+| 6. Cards and products | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video` | Research Cards, questions and recipes, products made from a card, the signal feed, the registry |
+| 7. Agents, training and the CLI | `agents`, `mcp`, `training`, `bench`, `learn`, `publish`, `cli` | The MCP server, agent skills, training data, Evalbench, the course, publishing and the command line |
 
-Each band uses only itself and the bands above it; arrows point from a dependency to its users. The package-level graph below has every import edge; the [Packages](#packages) table says what each package does.
+Each band uses only itself and the bands above it, in the order listed. The package-level graph below has every import edge, with arrows from a dependency to its users; the [Packages](#packages) table says what each package does.
 
 <details markdown>
 <summary>Full package dependency graph</summary>
@@ -166,7 +147,7 @@ flowchart LR
 | `experiments` / `ml` | A SQLite run registry with config hashes, code versions, data fingerprints and reproduction; purged and walk-forward cross-validation, model factories (`[ml]`), forecast comparison and conformal intervals (`ml.forecast`, pure Python) and the `ml_signal` strategy. |
 | `research.study` | Search accounting: a `Study` records every trial (backtests, sweep points, models, agent runs) in the experiment database, deflates the best Sharpe by the true trial count, estimates PBO with CSCV (`stats.overfitting`) and keeps a sealed lockbox that opens once. |
 | `mcp` | A Model Context Protocol server for AI agents over stdio or Streamable HTTP (`http`). Markets, datasets, strategies, backtests, research searches, study reports and the lockbox are tools. Every backtest is a recorded trial under a budget, and every result carries its evidence. The same session serves the data an agent may read: research-view datasets, in-memory runs and macro series, as resources and paging tools (`data_tools`, `macro_tools`). It also serves PNG/SVG charts as image content (`viz_tools`), an MCP Apps dashboard view (`app_view`), and the agent guide and prompts (`guide`). `registry` holds the shared content, resource and prompt types; `server` only speaks the protocol. |
-| `trapbench` | The Trap Bench: seeded synthetic worlds for ten research traps, independent oracles, the VietQuant runners, the naive baselines and the report. A top layer like `studio`. |
+| `trapbench` | The Trap Bench: seeded synthetic worlds for fifteen research traps, independent oracles, the VietQuant runners, the naive baselines and the report. A top layer like `studio`. |
 | `fast` | A NumPy vectorised backtester and parameter sweeps with the event engine's timing (`[fast]`), and the benchmark suite. |
 | `_native` | Loader for the optional Rust core (`rust/vietquant-core`): order book and call auction with output identical to the Python implementation. |
 | `analytics` | Performance, risk, significance (probabilistic and deflated Sharpe) and factor statistics as pure functions. |

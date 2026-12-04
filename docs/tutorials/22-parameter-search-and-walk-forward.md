@@ -1,3 +1,7 @@
+---
+description: "Compare random, TPE and grid search, run walk-forward optimisation and count every trial in a study with the deflated Sharpe ratio."
+---
+
 # Tutorial 22: Parameter search and walk-forward optimisation
 
 Searching parameters is easy; searching them honestly is the hard part. This tutorial runs `vietquant optimize` with a random and a TPE sampler, compares them against an exhaustive grid, then re-runs the search as walk-forward optimisation to see how much of the in-sample Sharpe survives. Every trial goes into a `Study`, so the deflated Sharpe ratio (DSR) counts all of them.

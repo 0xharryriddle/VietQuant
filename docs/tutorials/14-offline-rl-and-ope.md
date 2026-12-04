@@ -1,8 +1,12 @@
+---
+description: "Log decision data, fit offline reinforcement-learning agents and check whether off-policy estimates match the online truth."
+---
+
 # Tutorial 14: Offline RL and off-policy evaluation
 
 In finance you usually have a history of decisions and outcomes and no right to experiment. You log a dataset with a behaviour policy whose action probabilities you know, fit offline agents on it without touching the environment, and estimate how good each fitted policy is *from the logged data alone* with importance sampling, doubly robust and fitted-Q estimators. Because the environment here is a simulator, you can also measure each policy's true value online and see whether the offline estimates were right. They often are not, and this tutorial is about reading the evidence. The reference for the functions used here is [Reinforcement learning](../rl.md#offline-rl-and-off-policy-evaluation).
 
-**Prerequisites:** `pip install vietquant` (or an editable install of the repo). Everything runs on the standard library. Create a scratch directory (`mkdir vq-offline && cd vq-offline`) and run everything there. About 30 minutes. The problem is smart order routing (`vietquant/OrderRouting-v0`, shortened to 8 child orders per episode) on a synthetic simulator, so every value describes the simulator, not a market.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` (or an editable install of the repo). Everything runs on the standard library. Create a scratch directory (`mkdir vq-offline && cd vq-offline`) and run everything there. About 30 minutes. The problem is smart order routing (`vietquant/OrderRouting-v0`, shortened to 8 child orders per episode) on a synthetic simulator, so every value describes the simulator, not a market.
 
 ## 1. One config, one study
 

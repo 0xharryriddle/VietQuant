@@ -2,7 +2,7 @@
 
 Research produces many runs: each one a config, some code and some data. This guide covers two tools that keep that work honest. The **experiment registry** records every run with enough identity to re-run it and to tell when the result changed. The **ML kit** builds leakage-safe models on a feature panel and trades their out-of-sample predictions in the bar engine.
 
-Everything below runs on synthetic data. The ML section needs the `ml` extra (`pip install "vietquant[ml]"`: numpy, scikit-learn, LightGBM). The registry uses only the standard library.
+Everything below runs on synthetic data. The ML section needs the `ml` extra (`pip install "vietquant[ml] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"`: numpy, scikit-learn, LightGBM). The registry uses only the standard library.
 
 ## 1. The experiment registry
 
@@ -335,7 +335,7 @@ The strategy has no way to tell whether the predictions are honest. Feed it walk
 
 ### Low-turnover and online signals
 
-`mode="topk_drop"` is Qlib's `TopkDropoutStrategy`: hold `top` names at weight `gross / top` and, each scoring bar, replace at most `n_drop` of the held names that rank worst among the held names and the best new candidates. Turnover is capped at `2 * n_drop / top` of the book per bar and is zero while the ranking is static. `hold_bars` is the minimum number of bars between a buy's fill and the sell decision; set it to at least the market's settlement days (VN equities T+2: `hold_bars=2` `[unverified]`, keep it configurable). With `only_tradable` (default) a buy is skipped when the current bar is locked up (open = high = low = close above the previous close) and a sell when it is locked down; the engine still applies the real venue state at execution. Other keys: `method_buy="random"`, `method_sell="random"` with `seed`, and `rebalance_every`.
+`mode="topk_drop"` is Qlib's `TopkDropoutStrategy`: hold `top` names at weight `gross / top` and, each scoring bar, replace at most `n_drop` of the held names that rank worst among the held names and the best new candidates. Turnover is capped at `2 * n_drop / top` of the book per bar and is zero while the ranking is static. `hold_bars` is the minimum number of bars between a buy's fill and the sell decision; set it to at least the market's settlement days (VN equities T+2: `hold_bars=2`, which is not verified against the source; keep it configurable). With `only_tradable` (default) a buy is skipped when the current bar is locked up (open = high = low = close above the previous close) and a sell when it is locked down; the engine still applies the real venue state at execution. Other keys: `method_buy="random"`, `method_sell="random"` with `seed`, and `rebalance_every`.
 
 `signal_source="online"` with `online=OnlineManager(...)` (Python API) retrains on schedule inside the backtest and trades the rows stamped at each bar. `prediction="probability"` reads predictions as `P(up)`: `threshold` mode sizes positions by the López de Prado bet size `erf(z / sqrt(2))`, `z = (p - 0.5) / sqrt(p (1 - p))`, rounded to `size_step`; `topk_drop` buys only names with `p > 0.5` and sizes buys by the same formula.
 
@@ -385,7 +385,7 @@ The backtest run stores the SHA-256 of the predictions in `params` (`strategy.pr
 - Artifacts are referenced by path and hash. If you move or delete the file, the record keeps the hash but not the file.
 - The data fingerprint covers only the inputs that you name. A backtest logged with `log_backtest` fingerprints the bars; an `ml` run fingerprints whatever you pass in `data=`.
 - `reproduce` covers backtest, RL and regime runs. For the ML kit, rerun the notebook or script and compare the metrics yourself.
-- The ML kit has no hyper-parameter search; put one in the factory and keep it inside the training window of each fold. Quantile models predict one quantile each. The xgboost and catboost factories are untested here when those packages are not installed. Deep models are CPU-only and rarely beat gradient boosting on universes as small as Vietnam's `[inference, not benchmarked]`; there are no graph or cross-sectional models. `OnlineManager` treats `available_at` as the time a row's features became known and purges labels by `horizon` bars; late rows for a timestamp that no other row has can shift its timeline.
+- The ML kit has no hyper-parameter search; put one in the factory and keep it inside the training window of each fold. Quantile models predict one quantile each. The xgboost and catboost factories are untested here when those packages are not installed. Deep models are CPU-only and rarely beat gradient boosting on universes as small as Vietnam's (an inference, not benchmarked); there are no graph or cross-sectional models. `OnlineManager` treats `available_at` as the time a row's features became known and purges labels by `horizon` bars; late rows for a timestamp that no other row has can shift its timeline.
 - Cross-symbol label overlap is purged because splits are by time, but the timeline comes from the panel's own timestamps: a timestamp missing for every symbol shortens real label windows. Use `label_end` when that matters.
 - A walk-forward score from one synthetic or real sample is one draw. Repeating it over many model and feature choices selects noise, so count your trials and apply the corrections in [methodology](methodology.md).
 

@@ -117,7 +117,15 @@ def test_html_page_is_self_contained_and_follows_the_design_tokens() -> None:
         assert token in page
     assert "<table" in page and page.count("<tr>") == 1 + len(board["rows"])
     assert 'aria-sort="descending"' in page and '<meta name="viewport"' in page
-    assert not re.search(r"(?:src|href)=|@import|url\(|https?://", page)  # no network, no assets
+    assert not re.search(r"src=|@import|url\(", page)  # no assets are fetched
+    hrefs = re.findall(r'href="([^"]*)"', page)
+    # without base_url the only absolute links are to the project on GitHub; the favicon is inline
+    assert hrefs and all(
+        h.startswith(
+            ("data:image/svg+xml,", "https://github.com/0xharryriddle/VietQuant", "vi.html")
+        )
+        for h in hrefs
+    )
     assert "<script>" in page and page.count("<script") == 1  # one script: the table sort
     names = re.findall(r'<td class="model sticky" data-v="([^"]+)"', page)
     assert names == ["alpha", "beta", "gamma"]
@@ -165,6 +173,63 @@ def test_statement_names_a_tie() -> None:
     assert "share the top score" in leaderboard.to_html(board)
     single = leaderboard.to_html(board_of(make("a", 20), make("c", 5)))
     assert "a leads with" in single
+
+
+def test_runs_are_counted_with_real_plurals() -> None:
+    one = leaderboard.to_html(board_of(make("a", 20)))
+    two = leaderboard.to_html(board_of(make("a", 20), make("c", 5)))
+    assert "1 run compared" in one and "2 runs compared" in two
+    assert "(s)" not in one + two and "1 items" not in one
+    tie = leaderboard.to_markdown(board_of(make("a", 20), make("b", 20), make("c", 5)))
+    assert "a and 1 other run share the top score" in tie and "3 runs compared" in tie
+    vi = leaderboard.to_html(board_of(make("a", 20), make("c", 5)), lang="vi")
+    assert "đã so sánh 2 lượt chạy" in vi and "(s)" not in vi
+
+
+def test_the_runner_is_named_in_words_not_by_its_code() -> None:
+    results = [make("alpha", 30), make("beta", 10), make("gamma", 2)]
+    for result, runner in zip(results, ("openai", "first-option", "custom-x"), strict=True):
+        result["runner"] = runner
+    page = leaderboard.to_html(board_of(*results))
+    assert "OpenAI-compatible endpoint" in page
+    assert "Baseline: always picks the first option" in page
+    assert ">custom-x<" in page  # an unknown runner is shown as written
+    vi = leaderboard.to_html(board_of(*results), lang="vi")
+    assert "Endpoint tương thích OpenAI" in vi and "Mốc so sánh: luôn chọn phương án đầu" in vi
+
+
+def test_page_has_navigation_a_description_a_branded_title_and_a_note() -> None:
+    board = board_of(make("alpha", 30), make("beta", 10))
+    page = leaderboard.to_html(board, registry_url="../research/")
+    assert "<title>Evalbench v1 leaderboard · VietQuant</title>" in page
+    assert re.search(r'<meta name="description" content="alpha leads with [^"]{20,}', page)
+    assert '<header class="vq-top">' in page and ">VietQuant</a>" in page
+    assert '<a href="../research/">Research registry</a>' in page  # in the nav and in the note
+    assert page.count('href="../research/"') == 2
+    assert 'href="vi.html" hreflang="vi" lang="vi">Tiếng Việt</a>' in page
+    assert "evalbench.md" in page  # the docs link falls back to GitHub without a docs URL
+    assert 'rel="canonical"' not in page
+    vi = leaderboard.to_html(board, lang="vi", registry_url="../research/vi/")
+    assert 'href="./" hreflang="en" lang="en">English</a>' in vi
+    assert "<title>Bảng xếp hạng Evalbench v1 · VietQuant</title>" in vi
+
+
+def test_base_url_adds_canonical_alternates_and_the_docs_links() -> None:
+    base = "https://example.org/VietQuant/leaderboard/"
+    board = board_of(make("alpha", 30))
+    en = leaderboard.to_html(board, base_url=base)
+    vi = leaderboard.to_html(board, lang="vi", base_url=base)
+    assert f'<link rel="canonical" href="{base}">' in en
+    assert f'<link rel="canonical" href="{base}vi.html">' in vi
+    for page in (en, vi):
+        assert f'<link rel="alternate" hreflang="en" href="{base}">' in page
+        assert f'<link rel="alternate" hreflang="vi" href="{base}vi.html">' in page
+        assert '<a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a>' in page
+        assert 'href="https://0xharryriddle.github.io/VietQuant/evalbench/"' in page
+        assert 'rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg"' in page
+    assert f'<meta property="og:url" content="{base}">' in en
+    custom = leaderboard.to_html(board, base_url=base, docs_url="https://docs.example.org/x")
+    assert 'href="https://docs.example.org/x/evalbench/"' in custom
 
 
 def test_outputs_are_byte_identical_for_equal_inputs() -> None:

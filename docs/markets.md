@@ -72,7 +72,7 @@ HNX and UPCoM have a single version from 2022-08-29; VN30F has none (the 2026-07
 
 ## Vietnam market realism
 
-These modules hold data and rules that do not need the bar engine; engine wiring comes later. Every figure carries its source in the docstring; anything not read in a source is marked `[unverified]` and is configurable.
+These modules hold data and rules that do not need the bar engine; engine wiring comes later. Every figure carries its source in the docstring; anything not read in a source is marked as not verified and is configurable.
 
 ### VN30F lifecycle (`vietquant.markets.vn30f`)
 
@@ -81,7 +81,7 @@ Sources: VSDC clearing rules, Decision 26/QĐ-HĐTV (2025-04-16, effective at th
 | Function | What it does |
 |---|---|
 | `final_settlement_price(ticks, *, day=None, trim=3, digits=2)` | Mean of the VN30 index over 14:15–14:45 of the last trading day after dropping the 3 highest and 3 lowest *continuous-session* values (14:15–14:30), rounded half-up to 2 decimals. `ticks` are `(time_or_datetime, value)`. |
-| `daily_settlement_price(trades, *, fallback=None)` | Volume-weighted price excluding ATO and negotiated trades (`SettlementTrade(price, volume, opening_auction, negotiated)`); `fallback` is VSDC's theoretical price (Decision 26 art. 23(2)). The method annex is not public and the exclusion comes from a secondary summary: `[unverified]`. |
+| `daily_settlement_price(trades, *, fallback=None)` | Volume-weighted price excluding ATO and negotiated trades (`SettlementTrade(price, volume, opening_auction, negotiated)`); `fallback` is VSDC's theoretical price (Decision 26 art. 23(2)). The method annex is not public and the exclusion comes from a secondary summary, so it is not verified against the source. |
 | `variation_margin(prev_position, prev_settlement, settlement, fills, *, multiplier)` | One day's gain/loss in VND by the cash-flow identity; equals the four Circular 58 cases. Summed over a contract's life it is `qty × (FSP − entry) × multiplier`. |
 | `vn30f_contract(year, month)` / `trading_days_to_expiry(on, year, month)` | Legacy and KRX codes, last trading day (third Thursday, rolled back if closed) and final settlement day (next business day). |
 | `position_limit`, `check_position_limit(investor, count)`, `position_count(positions, *, omnibus=False)`, `position_limit_status(investor, count)` | Strictly below 5,000 / 10,000 / 20,000 contracts (individual / institution / professional). `positions` is `{expiry_month: (long, short)}`: an ordinary account counts `|long − short|` per month, an omnibus account `max(long, short)`, summed over months (Decision 26 art. 27). Status: `ok`, `warning1` from 80%, `warning2` from 90%, `breach` from 100% (art. 29). |
@@ -121,7 +121,7 @@ len([w for w in restricted_schedule() if w.kind == "periodic"])   # 15
 rules_for_status(get_market("vn.hose"), Status.RESTRICTED).order_types   # ('LO', 'ATO', 'ATC')
 ```
 
-Limits: the core `Phase` enum has no periodic-auction member, so the periodic windows use `Phase.OPENING_AUCTION`; odd lots of restricted stocks are refused (Decision 22 annex III 1(a): round lots by periodic auction only; negotiated trades of restricted stocks are `[unverified]`); `DELISTING_PENDING` has no exchange symbol, a delisted stock keeps trading up to 30 days (art. 45(5)) and no rule change is applied (the last-day computation is `[unverified]`); `CONTROL`/`WARNING` stocks trade normally.
+Limits: the core `Phase` enum has no periodic-auction member, so the periodic windows use `Phase.OPENING_AUCTION`; odd lots of restricted stocks are refused (Decision 22 annex III 1(a): round lots by periodic auction only; negotiated trades of restricted stocks are not verified against the source); `DELISTING_PENDING` has no exchange symbol, a delisted stock keeps trading up to 30 days (art. 45(5)) and no rule change is applied (the last-day computation is not verified against the source); `CONTROL`/`WARNING` stocks trade normally.
 
 ### KRX auction priority (`vietquant.market.auction`)
 
@@ -129,7 +129,7 @@ Limits: the core `Phase` enum has no periodic-auction member, so the periodic wi
 
 ### ETFs and covered warrants (`vn.hose_etf`, `vietquant.markets.vn_cw`)
 
-`vn.hose_etf()` (id `vn.hose.etf`): HOSE rules with a 10 VND tick at every price and a ±20% first-day band. Covered warrants: ceiling = reference + (ceiling_u − reference_u) / N, floor = reference − (reference_u − floor_u) / N (Decision 22/QĐ-HĐTV art. 30(2)(b), HOSE rulebook section 7; N warrants per share; a floor at or below zero becomes one tick), rounded inward to 10 VND (the rounding rule is written for stocks, not warrants: `[unverified]`). The rules allow call warrants only (Circular 122/2025/TT-BTC art. 3(1)), so the put mirror is an assumption, `[unverified]`.
+`vn.hose_etf()` (id `vn.hose.etf`): HOSE rules with a 10 VND tick at every price and a ±20% first-day band. Covered warrants: ceiling = reference + (ceiling_u − reference_u) / N, floor = reference − (reference_u − floor_u) / N (Decision 22/QĐ-HĐTV art. 30(2)(b), HOSE rulebook section 7; N warrants per share; a floor at or below zero becomes one tick), rounded inward to 10 VND (the rounding rule is written for stocks, not warrants; not verified against the source). The rules allow call warrants only (Circular 122/2025/TT-BTC art. 3(1)), so the put mirror is an assumption, not verified against the source.
 
 ```python
 from decimal import Decimal as D
@@ -144,7 +144,7 @@ cw_break_even(22000, 800, 4)                               # 25200
 
 ### Sourced rules and dated versions (wave D)
 
-Every `[unverified]` rule in the Vietnam modules was searched for in primary texts (SSC, MoF, Vietnam Exchange, HOSE, HNX, VSDC, 2026-11-27). What was found, and where:
+Every rule in the Vietnam modules that is not verified against the source was searched for in primary texts (SSC, MoF, Vietnam Exchange, HOSE, HNX, VSDC, 2026-11-27). What was found, and where:
 
 | Rule | Finding | Source |
 |---|---|---|
@@ -161,11 +161,11 @@ Every `[unverified]` rule in the Vietnam modules was searched for in primary tex
 | Accounting regime | `DN` forms: Circular 200/2014/TT-BTC (fiscal years from 2015), replaced by Circular 99/2025/TT-BTC for fiscal years starting 2026-01-01 (`vas.dn_regime`); all `DN` codes in `vas.py` read in the forms | [congbao](https://congbao.chinhphu.vn/van-ban/thong-tu-so-200-2014-tt-btc-6697.htm), [congbao](https://congbao.chinhphu.vn/van-ban/thong-tu-so-99-2025-tt-btc-46529.htm) |
 | Foreign ownership limit | Decree 155/2020/NĐ-CP art. 139(1): treaty, else sector law, else conditional-access list (50% if it sets none), else unrestricted; Decree 245/2025/NĐ-CP (2025-09-11) repealed point (e). The old 49% default is not current | [art. 139](https://lawplayer.com/vn/article/vn-vbpl-146467/e0139) |
 
-Still `[unverified]` after the search, with what was tried: the daily-settlement-price annex (annex 6 of Decision 26 / annex 8 of Decision 12 are not reproduced on thuvienphapluat.vn, caselaw.vn, vbma.org.vn or vsd.vn); the VN30F margin-rate history before 2025-10-10 (VSDC notices of 2022-12-13, 2025-05-16 and 2025-07-18 publish the figure as an image) and the parallel/minimum margin components (annex 2, not public); broker margin on top of VSDC's; whether an expired (not cancelled) buy order returns foreign room; the rounding of covered-warrant limits and settlement price; HNX and UPCoM rules before 2022-08-29; the UPCoM ±10% → ±15% date (searched again, not found); the pre-2016-09-12 HOSE tick and lot; borrow fees and locate rules for short selling (no text exists); the bank FOL cap of 30% and the pre-2021 FOL default (Decree 60/2015 not read).
+Still not verified after the search, with what was tried: the daily-settlement-price annex (annex 6 of Decision 26 / annex 8 of Decision 12 are not reproduced on thuvienphapluat.vn, caselaw.vn, vbma.org.vn or vsd.vn); the VN30F margin-rate history before 2025-10-10 (VSDC notices of 2022-12-13, 2025-05-16 and 2025-07-18 publish the figure as an image) and the parallel/minimum margin components (annex 2, not public); broker margin on top of VSDC's; whether an expired (not cancelled) buy order returns foreign room; the rounding of covered-warrant limits and settlement price; HNX and UPCoM rules before 2022-08-29; the UPCoM ±10% → ±15% date (searched again, not found); the pre-2016-09-12 HOSE tick and lot; borrow fees and locate rules for short selling (no text exists); the bank FOL cap of 30% and the pre-2021 FOL default (Decree 60/2015 not read).
 
 ### What-if scenarios (`vietquant.markets.vn_history`)
 
-Short selling, securities lending and T+0 are only under study by the Ministry of Finance, so they are **not law** and never appear in `get_rulebook`. `scenario_rulebook("controlled_short" | "t0" | "controlled_short_t0", base_rulebook, effective=date, borrow_fee_apr="0.10")` returns a separate book whose last version is a `ScenarioRuleVersion` (`scenario=True`, summary starts `[SCENARIO - not law]`, `terms` hold the borrow fee and locate flag; the 10% fee is a placeholder `[unverified]`). `official_versions(book)` drops scenario versions and `borrow_fee(short_value, apr, days)` accrues `value × apr × days / 365`.
+Short selling, securities lending and T+0 are only under study by the Ministry of Finance, so they are **not law** and never appear in `get_rulebook`. `scenario_rulebook("controlled_short" | "t0" | "controlled_short_t0", base_rulebook, effective=date, borrow_fee_apr="0.10")` returns a separate book whose last version is a `ScenarioRuleVersion` (`scenario=True`, summary starts `[SCENARIO - not law]`, `terms` hold the borrow fee and locate flag; the 10% fee is a placeholder, not verified against the source). `official_versions(book)` drops scenario versions and `borrow_fee(short_value, apr, days)` accrues `value × apr × days / 365`.
 
 ## Universe, delisting and futures margin
 

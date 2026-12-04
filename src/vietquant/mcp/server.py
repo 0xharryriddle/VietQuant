@@ -28,7 +28,14 @@ from vietquant.mcp.registry import (
     ToolOutput,
 )
 from vietquant.mcp.schema import validate
-from vietquant.mcp.tools import ResearchSession, Tool, ToolError, parse_toolsets, sanitize
+from vietquant.mcp.tools import (
+    TOOLSETS,
+    ResearchSession,
+    Tool,
+    ToolError,
+    parse_toolsets,
+    sanitize,
+)
 
 LATEST_PROTOCOL = "2025-11-25"
 SUPPORTED_PROTOCOLS = (LATEST_PROTOCOL, "2025-06-18", "2025-03-26", "2024-11-05")
@@ -493,7 +500,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--toolsets",
         metavar="A,B",
-        help="expose only these tool groups: core, research, data, macro, charts "
+        help=f"expose only these tool groups: {', '.join(TOOLSETS)} "
         "(default: all; env VIETQUANT_MCP_TOOLSETS)",
     )
     parser.add_argument(

@@ -1,6 +1,6 @@
 ---
-title: VietQuant
-description: Quantitative research you can check. Every question ends in a sealed Research Card.
+title: "Quantitative research you can check"
+description: "VietQuant is a Python toolkit for quantitative research that others can check. Each question ends in a sealed Research Card with its evidence, limits and two hashes."
 hide:
   - navigation
 ---
@@ -15,14 +15,6 @@ it tried, and seals the answer in a <strong>Research Card</strong> with its evid
 and two hashes. Vietnamese market rules are built in, global markets are supported, and the
 runtime uses the Python standard library only.</p>
 
-<p class="vq-statement">On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe
-ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe
-probability of the best configuration is 86%, so the hypothesis is not supported.</p>
-<p class="vq-verdict"><span class="vq-dot"></span>Verdict: not supported · rule fixed before the run: reject
-below 95%</p>
-<p class="vq-provenance">vietquant quickstart · recipe sma-20-50 · seed 7 · 755 observations · 3 trials ·
-result_sha256 5e4b1fa4888c… · <a href="research/cards/recipe-5e4b1fa4888c.html">open this card</a></p>
-
 <div class="vq-actions" markdown>
 [Get started](getting-started.md){ .md-button .md-button--primary }
 [Ask a question](ask.md){ .md-button }
@@ -33,10 +25,32 @@ result_sha256 5e4b1fa4888c… · <a href="research/cards/recipe-5e4b1fa4888c.htm
 
 </div>
 
-The sentence above is the claim of a real card: the first thing `vietquant quickstart` prints. It
-says *not supported* because the rule written before the run asked for a deflated Sharpe
-probability of 95% after counting all three configurations, and the best one reached 86%. A
-plain backtest report would have shown a Sharpe ratio of 0.72 and stopped there.
+## What an answer looks like
+
+<div class="vq-example" markdown>
+<p class="vq-example-label">Example verdict on one trading idea, not a status of VietQuant: the card printed by <code>vietquant quickstart</code></p>
+<p class="vq-question">Question: Does the 20/50 SMA crossover work?</p>
+<p class="vq-statement">On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe
+ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe
+probability of the best configuration is 86%, so the hypothesis is not supported.</p>
+<p class="vq-verdict"><span class="vq-dot" aria-hidden="true"></span><strong>Verdict: the evidence does not
+support this trading idea.</strong> Two bars were fixed before the run: a deflated Sharpe
+probability of at least 95% after counting all 3 configurations, and a probability of backtest
+overfitting (PBO) of at most 50%. This run reached 86% and 88%, so it fails both.</p>
+<p class="vq-provenance">vietquant quickstart · recipe sma-20-50 · seed 7 · 756 days (755 daily returns) · 3 trials ·
+result_sha256 5e4b1fa4888c… · <a href="research/cards/recipe-5e4b1fa4888c.html">open the full card</a></p>
+</div>
+
+The verdict is about the trading idea, not about VietQuant. A Sharpe ratio of 0.72 looks good
+on its own, and a plain backtest report would stop there; once the three configurations tried
+are counted, the evidence fails both bars written down in advance, so the card says so.
+Every card ends in one of five verdicts: **supported** (the evidence meets the bars),
+**not supported** (it fails them), **inconclusive** (the evidence cannot decide: the sample is
+shorter than the minimum track record and only the deflated Sharpe bar is missed, there are too
+few observations or events, or a required step did not run), **descriptive** (a measurement, no
+hypothesis tested) or **refused** (a request for a buy, sell or hold recommendation or a price
+forecast). Negative results are reported as plainly as positive ones; that is what makes the
+positive ones worth reading.
 
 ## From a question to a card
 
@@ -50,6 +64,10 @@ flowchart LR
   C --> D["products, signal feed"]
 ```
 
+In text: a question becomes a plan, the plan runs on seeded data, your CSV or a data pack, and
+the run ends in a Research Card that can be verified, reproduced, added to a registry or turned
+into a product.
+
 1. **Plan.** `vietquant ask` turns a question into a falsifiable hypothesis, the data it needs and
    a rejection rule, before anything runs. A rule-based planner does this offline; a language
    model can propose plans too, and VietQuant validates them strictly.
@@ -61,7 +79,8 @@ flowchart LR
    limits and the cost. `result_sha256` covers what must reproduce exactly; `card_sha256` covers
    the whole card.
 4. **Check and use.** Anyone can verify the hashes, rerun the command, add the card to a
-   registry, or turn it into a thread, an article, a video brief or a paper-trading config.
+   registry, or turn it into a thread, an article, a video brief or, for a backtest card, a
+   paper-trading config.
 
 <figure markdown>
 ![The Research Card from the quick start](assets/site/card-light.webp#only-light){ loading=lazy }
@@ -78,8 +97,8 @@ VietQuant needs Python 3.11 or later. It is not on PyPI yet; install a release f
 
     ```bash
     pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
-    vietquant quickstart --lang en          # writes card.json, card.md, card.html
-    vietquant card verify card.json         # recomputes both hashes
+    vietquant quickstart --lang en --out quickstart   # writes quickstart/card.json, card.md, card.html
+    vietquant card verify quickstart/card.json        # recomputes both hashes
     ```
 
 === "uv"
@@ -103,7 +122,7 @@ VietQuant needs Python 3.11 or later. It is not on PyPI yet; install a release f
 === "AI agent (MCP)"
 
     ```bash
-    vietquant mcp --toolsets core,research,ask   # stdio MCP server for Claude, Codex, Cursor
+    vietquant mcp --study research --max-trials 200 --toolsets core,research,ask   # stdio MCP server for Claude, Codex, Cursor
     vietquant agent install --target claude      # playbooks that teach the agent the rules
     ```
 
@@ -120,7 +139,7 @@ Next: [Getting started](getting-started.md) installs the app and walks through t
 | Research Cards | Claim, verdict, pre-registered rule, evidence, limits, cost and two hashes; render to text, Markdown, HTML, JSON; verify and reproduce | [Research Cards](research-cards.md) |
 | Ask and recipes | Questions in Vietnamese or English to a checked plan and a card; 76 classic questions as data; `research-auto` keeps one budget across many hypotheses | [Ask](ask.md), [Recipes](recipes.md) |
 | Honest backtesting | Bar and tick engines with HOSE, HNX, UPCoM and VN30F rules, global venues, costs, financing and settlement; diagnostics that rank what is wrong with a result | [Tutorial 9](tutorials/09-vietnamese-market.md), [Orders](orders.md), [Strategy audits](strategy-audit.md) |
-| Search accounting | Studies that count every trial, deflated Sharpe, PBO, Reality Check, SPA, a lockbox that opens once; the Trap Bench of ten known backtest traps | [Studies](studies.md), [Trap Bench](trapbench.md) |
+| Search accounting | Studies that count every trial, deflated Sharpe, PBO, Reality Check, SPA, a lockbox that opens once; the Trap Bench of fifteen known backtest traps | [Studies](studies.md), [Trap Bench](trapbench.md) |
 | Data | Sources with licence and point-in-time notes, content-hashed data packs, a Parquet lake, macro series as of a date, a point-in-time news store and event studies | [Data catalog](data-catalog.md), [Data packs](data-packs.md), [News](news-events.md) |
 | Models and features | Leakage-safe features, Alpha158 and Alpha360, labels, purged cross-validation, regimes, portfolio optimisers, reinforcement learning with 15 environments | [Features](features.md), [Model validation](model-validation.md), [RL](rl.md) |
 | Quant mathematics | Option pricing by characteristic functions, SVI and SABR, realized volatility and jump tests, Hawkes processes, optimal market making and execution, copulas and tail risk | [Quant mathematics](quant-math.md) |

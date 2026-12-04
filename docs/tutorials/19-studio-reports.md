@@ -1,3 +1,7 @@
+---
+description: "Build verified bilingual market reports with Studio: a daily report, a myth check, an index history and an independent strategy review."
+---
+
 # 19. Publishable market reports with Studio
 
 This tutorial builds the Studio reports (a daily market report, a myth check, an index history and an independent strategy review) on the synthetic demo dataset, then verifies them. Every output below is real output from these commands, and every number in it describes synthetic data, not the Vietnamese market. With your own SSI, DNSE or CSV data the same commands produce real reports; see [Studio](../studio.md) for the data sources, the legal design and the research behind the image formats.
@@ -5,7 +9,7 @@ This tutorial builds the Studio reports (a daily market report, a myth check, an
 Install the charts extra first (the text and checks work without it):
 
 ```bash
-pip install 'vietquant[studio]'
+pip install "vietquant[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
 ```
 
 ## 1. A dataset

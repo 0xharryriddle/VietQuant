@@ -25,6 +25,16 @@ from vietquant import analytics as va
 from vietquant.backtest.engine import BacktestResult
 from vietquant.core.domain import Instrument, OrderStatus
 
+
+def _n(count: int, noun: str) -> str:
+    """``count`` with ``noun`` pluralised (``1 order``, ``2 orders``)."""
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _were(count: int) -> str:
+    return "was" if count == 1 else "were"
+
+
 __all__ = ["diagnose"]
 
 MAX_FINDINGS = 10
@@ -207,7 +217,7 @@ def _band_lock(ctx: _Ctx) -> list[dict]:
         _finding(
             "limit_locked_attempts",
             "warn",
-            f"{len(hits)} order(s) were rejected outside the daily price band",
+            f"{_n(len(hits), 'order')} {_were(len(hits))} rejected outside the daily price band",
             len(hits),
             hits,
             "Price orders inside the floor/ceiling of the day, or use market-to-limit; a "
@@ -224,7 +234,8 @@ def _t2_blocked(ctx: _Ctx) -> list[dict]:
         _finding(
             "t2_blocked",
             "warn",
-            f"{len(hits)} sell(s) were blocked because the shares were not settled",
+            f"{_n(len(hits), 'sell')} {_were(len(hits))} blocked "
+            "because the shares were not settled",
             len(hits),
             hits,
             "Hold positions at least the settlement period (T+n) before the exit, or size "
@@ -241,7 +252,7 @@ def _lot_rejections(ctx: _Ctx) -> list[dict]:
         _finding(
             "lot_rejections",
             "warn",
-            f"{len(hits)} order(s) were rejected on lot or odd-lot rules",
+            f"{_n(len(hits), 'order')} {_were(len(hits))} rejected on lot or odd-lot rules",
             len(hits),
             hits,
             "Round order quantities down to a multiple of the lot size (100 on HOSE/HNX) "
@@ -258,7 +269,7 @@ def _leverage(ctx: _Ctx) -> list[dict]:
             _finding(
                 "leverage_rejects",
                 "warn",
-                f"{len(hits)} order(s) were rejected by the leverage limit",
+                f"{_n(len(hits), 'order')} {_were(len(hits))} rejected by the leverage limit",
                 len(hits),
                 hits,
                 "Size positions to the account's max_leverage, or raise it only if the "
@@ -272,7 +283,7 @@ def _leverage(ctx: _Ctx) -> list[dict]:
             _finding(
                 "margin_calls",
                 "high",
-                f"{calls} margin call(s) hit the account",
+                f"{_n(calls, 'margin call')} hit the account",
                 len(events),
                 [
                     f"{_day(e.ts_ns)} {e.kind}: equity {e.equity}, requirement {e.requirement}"
@@ -380,7 +391,7 @@ def _warmup(ctx: _Ctx) -> list[dict]:
         _finding(
             "warmup_trades",
             "warn",
-            f"{len(early)} fill(s) happened inside the first {n} bars, "
+            f"{_n(len(early), 'fill')} happened inside the first {n} bars, "
             "before the indicators warm up",
             len(early),
             [f"{f.symbol} {f.side.value} {f.quantity} on {_day(f.ts_ns)}" for f in early],
@@ -413,7 +424,7 @@ def _crises(ctx: _Ctx) -> list[dict]:
         _finding(
             "crisis_periods",
             "info",
-            f"The run covers {len(rows)} named stress window(s)",
+            f"The run covers {_n(len(rows), 'named stress window')}",
             len(rows),
             rows,
             "Compare these returns with the full-period numbers; a strategy that only works "

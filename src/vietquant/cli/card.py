@@ -63,6 +63,11 @@ def write_card(card: ResearchCard, target: Path | str) -> Path:
     return card.write(target)
 
 
+def _ratio(value: float, lang: str) -> str:
+    text = f"{value:.2f}"
+    return text.replace(".", ",") if lang == "vi" else text
+
+
 def card_text(card: ResearchCard) -> str:
     """A terminal summary of ``card`` in its own language."""
     w = _WORDS[card.lang]
@@ -85,11 +90,14 @@ def card_text(card: ResearchCard) -> str:
     if trials.get("n"):
         parts.append(f"{w['trials']}: {trials['n']}")
     if ev.get("deflated_sharpe") is not None:
-        parts.append(f"{w['dsr']}: {ev['deflated_sharpe']:.2f}")
+        parts.append(f"{w['dsr']}: {_ratio(ev['deflated_sharpe'], card.lang)}")
     if ev.get("pbo") is not None:
-        parts.append(f"{w['pbo']}: {ev['pbo']:.2f}")
+        parts.append(f"{w['pbo']}: {_ratio(ev['pbo'], card.lang)}")
     if ev.get("lookahead_audit") not in (None, "not_run"):
-        parts.append(f"{w['audit']}: {ev['lookahead_audit']}")
+        audit = ev["lookahead_audit"]
+        if card.lang == "vi":
+            audit = {"pass": "đạt", "fail": "không đạt"}.get(audit, audit)
+        parts.append(f"{w['audit']}: {audit}")
     if parts:
         lines += ["", " · ".join(parts)]
     if card.limits:

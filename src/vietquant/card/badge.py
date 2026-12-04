@@ -4,8 +4,8 @@ Three levels, each a conjunction of named rules (:data:`RULES`).  ``docs/badges.
 generated from the same table (:func:`rules_markdown`) and a test keeps them equal, so the
 documentation cannot drift from the code.
 
-* ``verified``: the card is sealed and both hashes verify, its trials were counted, a card that
-  tests a strategy carries a deflated Sharpe and a PBO and a passed look-ahead audit, it states
+* ``verified``: the card is sealed and both hashes verify, a card that tests a strategy counts
+  its trials and carries a deflated Sharpe and a PBO and a passed look-ahead audit, it states
   its limits, contains no advisory wording and records the command that reproduces it.
 * ``reproduced``: at least one *independent* reproduction with a matching result hash is on
   record (:func:`independent_reproductions`).
@@ -84,6 +84,8 @@ def _sealed(card: ResearchCard, ctx: Context) -> str | None:
 
 
 def _trials(card: ResearchCard, ctx: Context) -> str | None:
+    if not is_strategy_card(card):
+        return None
     trials = card.evidence.get("trials")
     n = trials.get("n") if isinstance(trials, Mapping) else None
     if isinstance(n, bool) or not isinstance(n, int) or n < 1:
@@ -109,7 +111,8 @@ def _lookahead(card: ResearchCard, ctx: Context) -> str | None:
         return None
     state = card.evidence.get("lookahead_audit")
     if state != "pass":
-        return f"look-ahead audit is {state!r}; a strategy card needs 'pass'"
+        shown = "missing" if state is None else state
+        return f"look-ahead audit is {shown}; a strategy card needs 'pass'"
     return None
 
 
@@ -164,8 +167,10 @@ def _reproduced(card: ResearchCard, ctx: Context) -> str | None:
 
 def _lockbox(card: ResearchCard, ctx: Context) -> str | None:
     state = card.evidence.get("lockbox")
+    if state in (None, "not_used"):
+        return "No lockbox was used for this card."
     if state != "opened":
-        return f"lockbox is {state!r}; the badge needs 'opened' (once, on a frozen configuration)"
+        return f"lockbox is {state}; the badge needs 'opened' (once, on a frozen configuration)"
     if not str(card.provenance.get("config_hash", "")).strip():
         return "provenance.config_hash is missing: the opened configuration is not frozen"
     return None
@@ -186,9 +191,11 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "trials",
         "verified",
-        "Trials are counted: `evidence.trials.n` is at least 1.",
+        "A card that tests a strategy counts its trials: `evidence.trials.n` is at least 1.",
         _trials,
-        text_vi="Số lần thử được đếm: `evidence.trials.n` từ 1 trở lên.",
+        text_vi=(
+            "Thẻ kiểm định một chiến lược phải đếm số lần thử: `evidence.trials.n` từ 1 trở lên."
+        ),
     ),
     Rule(
         "dsr_pbo",
@@ -220,7 +227,7 @@ RULES: tuple[Rule, ...] = (
         "verified",
         "Title, claim and limits contain no advisory or promise wording.",
         _advice,
-        text_vi="Tiêu đề, kết luận và giới hạn không chứa lời khuyên hay lời hứa lợi nhuận.",
+        text_vi="Tiêu đề, phát biểu chính và giới hạn không chứa lời khuyên hay lời hứa lợi nhuận.",
     ),
     Rule(
         "command",

@@ -1,3 +1,7 @@
+---
+description: "Build CUSUM events and HOSE triple-barrier labels, train a meta-model on an SMA primary and test it with CPCV against a null."
+---
+
 # Tutorial 23: Labels and meta-labelling on a HOSE stock
 
 A model that predicts "up or down" is fed labels, and the label is where most backtests quietly cheat. This tutorial follows the AFML recipe on a synthetic HOSE stock: sample events with a CUSUM filter, label them with triple barriers that respect the HOSE tick ladder, price band and T+2, then train a **meta-model** that decides whether to act on a primary SMA-crossover signal. It weights the samples by label overlap and evaluates the result with combinatorial purged cross-validation (CPCV), against a no-information null.

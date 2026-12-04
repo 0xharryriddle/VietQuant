@@ -1,3 +1,7 @@
+---
+description: "Audit a bar file for quality problems, convert it, resample it, backtest it and export the results with VietQuant."
+---
+
 # Tutorial 2: Your own data
 
 You produce a bar file, audit it for quality problems, convert it to Parquet, resample it, backtest it with realistic instrument settings, export the result tables and read the same bars through DuckDB SQL.

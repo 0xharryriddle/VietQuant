@@ -620,7 +620,7 @@ The reference price 25,000 gives the band 23,250–26,750. The first price (27,0
 
 ## Validation
 
-These are the cross-checks the implementers ran; "tests" means the committed tests in `tests/test_optimal_*.py`. The library cross-checks were ad hoc runs (scipy 1.17.1, numpy 2.4.6); neither is a runtime dependency.
+These are the cross-checks; "tests" means the committed tests in `tests/test_optimal_*.py`. The library cross-checks were ad hoc runs (scipy 1.17.1, numpy 2.4.6); neither is a runtime dependency.
 
 **Market making, micro-price and queues**
 

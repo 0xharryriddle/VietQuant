@@ -1,3 +1,7 @@
+---
+description: "Move a bar strategy to the event runtime, check parity, record and replay a paper session, and test risk limits and the kill switch."
+---
+
 # Tutorial 12: From backtest to paper trading
 
 You run a bar strategy through the event runtime and check that it reproduces the bar engine, write a tick-based event strategy and backtest it on synthetic ticks, paper-trade a market maker on a real public Binance feed for a minute, record that session and replay it deterministically, trip the risk limits and the kill switch on purpose, and see what changes before a strategy could trade for real.

@@ -17,13 +17,13 @@ This is a research newsletter about **statistics and simulations**, not a list o
 Write the question before you look at the data. The card records it as the hypothesis, counts every variant you try, and gives the verdict a fixed vocabulary (`supported`, `not_supported`, `inconclusive`, `descriptive`, `refused`).
 
 ```python
-from vietquant.ask import ask          # the ask engine, see the research-card roadmap
+from vietquant.ask import ask          # the ask engine, see Ask a question
 
 result = ask("Does a 20/100 moving-average crossover beat buy and hold on VN30 stocks?")
 result.card.write("issues/2026-12-03/card.json")
 ```
 
-If your install has no `vietquant.ask` yet, run the backtest and build the card from its summary as shown in [Making a card by hand](../products.md#making-a-card-by-hand):
+To make a card from a backtest of your own config instead, build it from the summary as shown in [Making a card by hand](../products.md#making-a-card-by-hand):
 
 ```console
 $ vietquant lab backtest lab.json > summary.json

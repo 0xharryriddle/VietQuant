@@ -221,7 +221,7 @@ def card_from_fund_report(
     title = str(report.get("title", "Simulated fund"))
     claim = _t(
         lang,
-        f"Quỹ mô phỏng «{title}» với {len(pods)} pod có lợi suất ròng {_f(net['total_return'], 'pct', 1, lang)}, "
+        f"Quỹ mô phỏng “{title}” với {len(pods)} pod có lợi suất ròng {_f(net['total_return'], 'pct', 1, lang)}, "
         f"tỷ lệ Sharpe ròng {_f(net['sharpe'], 'number', 2, lang)} và sụt giảm tối đa {_f(net['max_drawdown'], 'pct', 1, lang)} "
         f"trong giai đoạn {period}.",
         f"The simulated fund “{title}” with {len(pods)} pods returned {_f(net['total_return'], 'pct', 1, lang)} net, "
@@ -305,7 +305,7 @@ def card_from_video_bundle(
     title = str(manifest.get("title", "Video bundle"))
     claim = _t(
         lang,
-        f"Gói video «{title}» có {video['scenes']} cảnh, dài {_f(video['duration'], 'number', 1, lang)} giây; "
+        f"Gói video “{title}” có {video['scenes']} cảnh, dài {_f(video['duration'], 'number', 1, lang)} giây; "
         f"kiểm tra tự động thấy {checks['errors']} lỗi và {checks['warnings']} cảnh báo.",
         f"The video bundle “{title}” has {video['scenes']} scenes and runs {_f(video['duration'], 'number', 1, lang)} s; "
         f"the automatic audit found {checks['errors']} error(s) and {checks['warnings']} warning(s).",
@@ -370,7 +370,7 @@ def card_from_training_build(
     name = str(manifest.get("name", "dataset"))
     claim = _t(
         lang,
-        f"Bộ dữ liệu «{name}» gồm {_f(rows, 'int', 0, lang)} bản ghi trong {len(totals)} nhóm và {len(manifest.get('files', []))} tệp, "
+        f"Bộ dữ liệu “{name}” gồm {_f(rows, 'int', 0, lang)} bản ghi trong {len(totals)} nhóm và {len(manifest.get('files', []))} tệp, "
         "được tạo xác định từ công thức đã ghi.",
         f"The dataset “{name}” holds {_f(rows, 'int', 0, lang)} records in {len(totals)} families across "
         f"{len(manifest.get('files', []))} files, generated deterministically from the recorded recipe.",

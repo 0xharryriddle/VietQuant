@@ -12,7 +12,7 @@ test keeps the two equal.
 | Level | Rule | Requirement |
 |---|---|---|
 | `verified` | `sealed` | The card is sealed and both of its hashes verify. |
-| `verified` | `trials` | Trials are counted: `evidence.trials.n` is at least 1. |
+| `verified` | `trials` | A card that tests a strategy counts its trials: `evidence.trials.n` is at least 1. |
 | `verified` | `dsr_pbo` | A card that tests a strategy carries `deflated_sharpe` and `pbo`, both probabilities in [0, 1]. |
 | `verified` | `lookahead` | A card that tests a strategy has `lookahead_audit` equal to `pass`. |
 | `verified` | `limits` | `limits` has at least one non-empty statement. |

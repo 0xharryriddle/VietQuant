@@ -1,8 +1,12 @@
+---
+description: "Build a feature panel, train models with purged walk-forward validation, backtest a model-driven strategy and record the runs."
+---
+
 # Tutorial 11: A machine-learning pipeline
 
 You build a feature panel, train models with purged walk-forward validation, evaluate the out-of-sample predictions with information coefficients (IC) and quantile returns, trade the predictions with the `ml_signal` strategy, record the runs in the experiment registry and reproduce one of them. At the end you run a parameter sweep on random prices to see how much a "best" Sharpe ratio is worth after you have tried many settings. The reference for the functions is `vietquant.ml`; the feature specs are in [Features and factors](../features.md).
 
-**Prerequisites:** `pip install "vietquant[data,ml,fast]"` (pandas, scikit-learn, LightGBM, numpy) or an editable install of the repo with those extras. Run the commands from the repository root, because the helper module `examples/tutorials/ml_data.py` is imported from there. The tutorial writes its files to a folder named `ml-demo/`, which you can delete at the end. About 40 minutes. All data is synthetic.
+**Prerequisites:** `pip install "vietquant[data,ml,fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` (pandas, scikit-learn, LightGBM, numpy) or an editable install of the repo with those extras. Run the commands from the repository root, because the helper module `examples/tutorials/ml_data.py` is imported from there. The tutorial writes its files to a folder named `ml-demo/`, which you can delete at the end. About 40 minutes. All data is synthetic.
 
 Run the numbered blocks in order, in one script or one session. Later blocks reuse names defined earlier.
 

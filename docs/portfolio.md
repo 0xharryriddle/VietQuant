@@ -424,7 +424,7 @@ True exact: branch-and-bound, proven optimal (22 nodes)
 0.08 [0.46, 0.5, 0.039] 0.08 tracking-error budget binding (Lagrangian bisection)
 ```
 
-The prices are illustrative, not quotes. The 0.15% commission and 10,000 VND minimum in the example are placeholders, not a broker's schedule `[unverified]`: pass your own. HOSE and HNX board lots are 100 shares; use `lots=1` for odd lots.
+The prices are illustrative, not quotes. The 0.15% commission and 10,000 VND minimum in the example are placeholders, not a broker's schedule (not verified against the source): pass your own. HOSE and HNX board lots are 100 shares; use `lots=1` for odd lots.
 
 ## 11. Strategy options
 

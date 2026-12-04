@@ -1,3 +1,7 @@
+---
+description: "Work through one simulated VN30F day: realized variance and jump tests, Hawkes order flow, optimal quotes, a Heston-priced warrant and a cointegrated pair."
+---
+
 # Tutorial 29: Quant mathematics on a VN30F day
 
 You walk through one simulated trading day of the VN30F index future and apply the quantitative-mathematics modules of VietQuant to it, one per section: realized volatility and a jump test, a Hawkes model of trade arrivals, market-making quotes on the 0.1-point tick, a liquidation schedule, a covered-warrant-style option under Heston with an SVI smile, and a cointegrated pair with a Kalman hedge ratio and optimal trading bands.

@@ -30,7 +30,7 @@ Each is built from a config object with a `method` key, for example `{"method": 
 | `LowProfitPairs` (alias `LowProfitSymbols`) | `lookback`, `trade_limit`, `stop_duration`, `required_profit=0.0`, `only_per_side=false` | the symbol has at least `trade_limit` trades in the lookback and their summed `profit_ratio` is below `required_profit`. |
 | `ConsecutiveLimitDownGuard` (Vietnam) | `days`, `stop_duration`, `band=None`, `require_locked=true` | a symbol closed at its price floor `days` sessions in a row. |
 
-`MaxDrawdown` measures the largest peak-to-trough fall of the running sum of trade profits. In `"ratios"` mode it sums `profit_ratio` starting from 0; in `"equity"` mode it adds `profit_abs` to `starting_equity` and measures the relative fall. Freqtrade measures the drawdown of the cumulative `close_profit`, and its normalisation differs between versions [unverified], so this formulation is VietQuant's own.
+`MaxDrawdown` measures the largest peak-to-trough fall of the running sum of trade profits. In `"ratios"` mode it sums `profit_ratio` starting from 0; in `"equity"` mode it adds `profit_abs` to `starting_equity` and measures the relative fall. Freqtrade measures the drawdown of the cumulative `close_profit`, and its normalisation differs between versions (not verified against the source), so this formulation is VietQuant's own.
 
 `ConsecutiveLimitDownGuard` takes its floor from the symbol's market rules, the same source and definition the bar engine uses: `rules.limits(previous_close)` of the `Rulebook` version in force on the bar's venue date (dated price band, floor rounded up to the tick). A session counts when the bar is *locked* at the floor (`open == high == low == close <= floor`, the engine's `locked_down`), so nobody could sell. Give the manager the rules per symbol: `ProtectionManager(..., rules={"HPG": get_rulebook("vn.hose")})`, or `ProtectedStrategy(..., rules=config.markets)`. `require_locked=false` accepts any close at or below the floor. A symbol without rules is never limit-down. `band` (a fraction such as `0.07`) is an explicit override used instead of the rules, with the floor rounded up to the instrument tick; the wide first-day band is not applied. The guard is a risk heuristic, not an exchange or broker rule.
 
@@ -232,7 +232,7 @@ print(manager.enabled, manager.render(NotifyEvent.from_fill(fill)))
 
 ### Channels
 
-- `WebhookNotifier(url_env, *, secret_env=None, name="webhook", timeout=5.0, environ=None)`: POSTs `{"event", "text", "time", "silent", "data"}` as JSON. With `secret_env` the body is signed: header `X-VQ-Signature: sha256=<hex HMAC-SHA256 of the exact body>`. Slack-style and local chat gateways (Zalo and others [unverified]) that accept a JSON webhook can reuse it.
+- `WebhookNotifier(url_env, *, secret_env=None, name="webhook", timeout=5.0, environ=None)`: POSTs `{"event", "text", "time", "silent", "data"}` as JSON. With `secret_env` the body is signed: header `X-VQ-Signature: sha256=<hex HMAC-SHA256 of the exact body>`. Slack-style and local chat gateways (Zalo and others have not been verified against the source) that accept a JSON webhook can reuse it.
 - `TelegramNotifier(token_env="VQ_TELEGRAM_TOKEN", chat_id_env="VQ_TELEGRAM_CHAT_ID", *, api_base="https://api.telegram.org", name="telegram", timeout=5.0, environ=None)`: Bot API `sendMessage`; `silent` becomes `disable_notification`. Outbound only: there is no command listener.
 - A channel whose environment variables are missing reports `enabled=False` and is skipped.
 

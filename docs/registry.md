@@ -23,6 +23,8 @@ vietquant registry site --registry registry --out public --lang en
 
 `add` reads a card written as `.json`, or as `.md` or `.html` (both embed the JSON). `list` filters by `--kind`, `--verdict` and `--badge`, and prints JSON with `--json`. All commands exit 0 on success, 1 when a check fails (`verify` found problems, a reproduction did not match) and 2 on invalid input or a refusal, with `vietquant: error: …` on standard error.
 
+`site` writes one language tree: the cards in that language plus the benchmark cards, with a verdict legend on the index and a link between the two language versions of a card. Build the English tree at the root and the Vietnamese one in `vi/`. `--base-url URL` (where the English tree is hosted) adds canonical, `hreflang` and Open Graph links; `--docs-url URL` sets the docs link and favicon (the VietQuant docs when only `--base-url` is given, the GitHub project otherwise); `--leaderboard-url URL` adds a Leaderboard link to every page, absolute or relative to the tree's `index.html`.
+
 ## What `add` refuses
 
 - A card that is **unsealed** or whose `result_sha256` or `card_sha256` does not verify, so an edited card cannot enter.

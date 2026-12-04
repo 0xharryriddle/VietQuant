@@ -62,7 +62,7 @@ Verdict: Not supported · Trials counted: 1
 
 A pitch that leads with a rejected hypothesis is unusual, and a careful reader trusts it more for that. When a card does not record how many variants were tried, the pitch says `Trials counted: not recorded` and that the figures are unadjusted for multiple testing; fix the card rather than the sentence.
 
-Cards from a fund report (`card_from_fund_report`, part of the Research Card roadmap) give the same page for the whole fund; until your install has it, attach the fund report's HTML (`fund.html`) next to the strategy pitch.
+`vietquant.card.adapters.card_from_fund_report` makes a card from a fund report, which gives the same page for the whole fund; attach the fund report's HTML (`fund.html`) next to the strategy pitch.
 
 ## 3. A forward record that cannot be edited
 

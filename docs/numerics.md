@@ -285,7 +285,7 @@ The oracles are in the test files and can be read there; this is what each one i
 | Sobol structure | Every coordinate is a (0,1)-sequence and the first two dimensions form a (0,2)-net, also after scrambling; the scrambled estimate of a smooth integral is unbiased | same |
 | Brownian bridge | Covariance equals `min(t_i, t_j)` to 1e-12; the first normal fixes the terminal value | same |
 | AAD | Gradient of closed-form functions to 2e-16; Black–Scholes delta and vega equal the closed forms to 1e-12; `relu` hard and smoothed | same |
-| QMC in use | Randomised Sobol with the Brownian bridge on a European call, RMSE over 8 seeds: 0.054, 0.0072, 0.0020 at 1024, 4096, 16384 paths, against 0.41, 0.145, 0.074 for plain Monte Carlo (MonteCarlo implementer's run, not a test) | see [Volatility models](volatility-models.md) |
+| QMC in use | Randomised Sobol with the Brownian bridge on a European call, RMSE over 8 seeds: 0.054, 0.0072, 0.0020 at 1024, 4096, 16384 paths, against 0.41, 0.145, 0.074 for plain Monte Carlo (an ad hoc run, not a test) | see [Volatility models](volatility-models.md) |
 
 Beyond the numerics tests, the modules built on this core carry their own oracles against QuantLib, SciPy, statsmodels and R packages; they are tabulated in [Quantitative mathematics](quant-math.md#how-it-is-validated).
 

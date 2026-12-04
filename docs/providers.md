@@ -74,13 +74,13 @@ Broker adapters for Alpaca and OANDA refuse any endpoint that is not the paper o
 
 | Method | SSI endpoint | DNSE endpoint |
 |---|---|---|
-| `listing(exchange, kind)` | `data/securitiesByBoard?board=` (kind inferred from `cwUnderlyingSymbol`/`iNav` [unverified]; no future or bond list) | `market/instruments` (`securityGroupId`; `HNXDS` for futures) |
+| `listing(exchange, kind)` | `data/securitiesByBoard?board=` (kind inferred from `cwUnderlyingSymbol`/`iNav`, which is not verified against the source; no future or bond list) | `market/instruments` (`securityGroupId`; `HNXDS` for futures) |
 | `index_members(index, on)` | `data/securitiesByBoard?index=` | `market/instruments?indexName=` |
 | `industries()` | ICB code and name from `securitiesByBoard` | not documented |
 | `corporate_events(start, end)` | `data/corporateActions`, five-day windows | not documented (account-level only) |
 | `price_limits(on, symbols)` | `data/masterdata` | `price/{symbol}/secdef` (today only) |
 | `status(symbols)` | not documented (WebSocket market flag only) | `price/{symbol}/secdef` |
-| `trading_days(start, end)` | days with a VNINDEX row in `securitiesSummary` [unverified] | `market/working-dates` (the window it lists) |
+| `trading_days(start, end)` | days with a VNINDEX row in `securitiesSummary` (not verified against the source) | `market/working-dates` (the window it lists) |
 | `foreign_flow(symbol, start, end)` | `securitiesSummary` | `price/{symbol}/foreign-trading`, last row per day |
 | `foreign_room(symbol, start, end)` | `securitiesSummary` | `price/{symbol}/foreign-trading` |
 | `proprietary_flow(index, start, end)` | `indexSummary` (market level) | not documented |
@@ -100,7 +100,7 @@ ReferenceStore("lake").write("index_members", members, key="VN30")
 flow = ssi.foreign_flow("HOSE:HPG", date(2026, 10, 1), date(2026, 10, 9))
 ```
 
-Limits / not modelled: units that the pages do not state are `[unverified]` and configurable (`SsiVnData(value_scale=...)`; SSI summary values are taken as VND, REST prices as thousands of VND, DNSE foreign amounts as VND); DNSE paging of trades sends the token back as `nextPageToken`, which the spec lists only on the response; `proprietary_flow` and `index_foreign_flow` make one request per weekday; DNSE `foreign_flow` makes one request per weekday and uses the cumulative fields of the day's last row; neither provider documents when daily figures become final, so `publication_lag` defaults to zero.
+Limits / not modelled: units that the pages do not state are not verified against the source and configurable (`SsiVnData(value_scale=...)`; SSI summary values are taken as VND, REST prices as thousands of VND, DNSE foreign amounts as VND); DNSE paging of trades sends the token back as `nextPageToken`, which the spec lists only on the response; `proprietary_flow` and `index_foreign_flow` make one request per weekday; DNSE `foreign_flow` makes one request per weekday and uses the cumulative fields of the day's last row; neither provider documents when daily figures become final, so `publication_lag` defaults to zero.
 
 ## Global markets
 

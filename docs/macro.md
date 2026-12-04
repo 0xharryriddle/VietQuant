@@ -55,7 +55,7 @@ Queries: `asof(series, at, start=, end=, strict=)` returns the latest revision o
 
 ## Publication lags
 
-`vietquant.macro.lags.default_lag(frequency)`: D 1, W 7, M 45, Q 100, S 120, A 365 days. They are deliberately conservative; each has its source (IMF SDDS, Eurostat and BLS/BEA release calendars) or an `[unverified] conservative` mark in the module. A provider class may set `publication_lag = {"M": 30, ...}`, which `lag_for()` and the CLI prefer.
+`vietquant.macro.lags.default_lag(frequency)`: D 1, W 7, M 45, Q 100, S 120, A 365 days. They are deliberately conservative; each has its source (IMF SDDS, Eurostat and BLS/BEA release calendars) or a mark in the module saying the lag is a conservative bound, not verified against the source. A provider class may set `publication_lag = {"M": 30, ...}`, which `lag_for()` and the CLI prefer.
 
 ## Providers
 
@@ -166,7 +166,7 @@ dates their points from the first fetch or from `publication_lag`.
 
 Each provider class carries `publication_lag` (days after the period end). Only the ECB daily lag
 (reference rates published about 16:00 CET each working day) is sourced; all others are marked
-`[unverified] conservative` in the source.
+as conservative bounds, not verified against the source.
 
 #### Notes
 
@@ -246,7 +246,7 @@ Vietnam (704) total goods exports to the World, annual, HS: `C/A/HS/704/0/X/TOTA
 
 #### Publication lags (days after period end; used only for points without `available_at`)
 
-All are `[unverified] conservative` bounds, with the sources noted in each module: World Bank `A` 548, `S` 270,
+All are conservative bounds, not verified against the source, with the sources noted in each module: World Bank `A` 548, `S` 270,
 `Q` 150, `M` 90; DBnomics `A` 400, `S` 270, `Q` 120, `M` 60, `W` 21, `D` 7; FRED `D` 7, `W` 14, `M` 60, `Q` 120,
 `S` 240, `A` 400; Comtrade `A` 365, `M` 120.
 
@@ -267,7 +267,7 @@ Provider rows (module `vietquant.macro.providers.<name>`):
 None of these providers publishes vintages: `fetch(..., vintage=...)` raises `AdapterError`, and
 no point carries `available_at`.  Each provider defines `publication_lag` (days after period
 end), so `macro.store` dates points as `pit="estimated"` unless our own fetch first saw them
-(`captured`).  Every lag is marked `[unverified] conservative` in the source with the page that
+(`captured`).  Every lag is marked in the source as a conservative bound, not verified against the source, with the page that
 describes the release rhythm.  Release calendars were not usable: the BLS schedule pages and
 `bls.ics` answer automated clients with HTTP 403, the BEA schedule is a web page only.
 
@@ -339,7 +339,7 @@ curated ids or the live response; the fixtures follow the documented shape.
 
 ### Keyless US sources: NY Fed, Federal Reserve Board, Philadelphia Fed, Cboe, Treasury yield curve
 
-No key is needed for any of these. Each provider sets `min_interval_s` (minimum seconds between two fetches of the same series, read by the watch loop) and `publication_lag`; every number is sourced in the module or marked `[unverified]`.
+No key is needed for any of these. Each provider sets `min_interval_s` (minimum seconds between two fetches of the same series, read by the watch loop) and `publication_lag`; every number is sourced in the module or marked as not verified.
 
 #### `nyfed`
 
@@ -373,13 +373,13 @@ PhilFedProvider().fetch("ROUTPUT", start="2019-Q4", end="2020-Q2",
                         vintage=datetime(2020, 6, 30, tzinfo=UTC))
 ```
 
-`EMPLOY` (744 monthly vintages) gives about 390,000 points for the full history; narrow `start`/`end` or pass `vintage=`. The data set was assembled after the fact: `available_at` is when the agencies' data were public. The workbooks are parsed with the shared `Workbook` reader in `macro/providers/_common.py` (stdlib `zipfile` + `xml.etree`; DOCTYPE and entity declarations are refused; the workbook and each decompressed part are size capped). Sources: https://www.philadelphiafed.org/surveys-and-data/real-time-data-research/real-time-data-set-for-macroeconomists and the general notes PDFs linked there. No licence is stated on the data pages; cite Croushore and Stark (2001) [unverified].
+`EMPLOY` (744 monthly vintages) gives about 390,000 points for the full history; narrow `start`/`end` or pass `vintage=`. The data set was assembled after the fact: `available_at` is when the agencies' data were public. The workbooks are parsed with the shared `Workbook` reader in `macro/providers/_common.py` (stdlib `zipfile` + `xml.etree`; DOCTYPE and entity declarations are refused; the workbook and each decompressed part are size capped). Sources: https://www.philadelphiafed.org/surveys-and-data/real-time-data-research/real-time-data-set-for-macroeconomists and the general notes PDFs linked there. No licence is stated on the data pages; cite Croushore and Stark (2001) (not verified against the source).
 
 #### `cboe`
 
 Code `<INDEX>[:<field>]`: `VIX`, `VIX9D`, `VIX1D`, `VIX3M`, `VIX6M`, `VVIX`, `SKEW`, `VXN`, `RVX`, `VXEEM`, `OVX`, `GVZ`; field `close` (default), `open`, `high`, `low` where the file has them.
 
-**Redistribution restriction.** Cboe states that "In order to use any Cboe logo, data, photo/image or other content contained in Cboe websites (collectively "Cboe Content"), you must receive approval in advance from Cboe" (https://www.cboe.com/use-of-content/) and that its content is owned by Cboe (https://www.cboe.com/copyright/). Use the series for internal research and do not republish them. cboe.com did not answer from the development network, so these two statements were read from search excerpts and the full terms are `[unverified]`. VietQuant ships no Cboe data.
+**Redistribution restriction.** Cboe states that "In order to use any Cboe logo, data, photo/image or other content contained in Cboe websites (collectively "Cboe Content"), you must receive approval in advance from Cboe" (https://www.cboe.com/use-of-content/) and that its content is owned by Cboe (https://www.cboe.com/copyright/). Use the series for internal research and do not republish them. cboe.com did not answer from the development network, so these two statements were read from search excerpts and the full terms are not verified against the source. VietQuant ships no Cboe data.
 
 #### `treasury` daily par yield curve
 
@@ -426,9 +426,9 @@ None of these provide vintages: values are dated by the store from first capture
 |---|---|---|
 | `boc` | 30 | `Cache-Control: max-age=30` on Valet replies |
 | `bundesbank` | 180 | `cache-control: max-age=180` |
-| `norges` | 60 | polite floor, no limit stated `[unverified]` |
+| `norges` | 60 | polite floor, no limit stated (not verified against the source) |
 | `riksbank` | 120 | 1,000 calls/day anonymous limit (720/day at 120 s) |
-| `wb_commodities` | 21600 | file changes monthly `[unverified]` |
+| `wb_commodities` | 21600 | file changes monthly (not verified against the source) |
 
 #### Publication lags
 
@@ -501,10 +501,10 @@ period overlaps the range.
 
 | Provider | D | M | Q | S | A | Basis |
 | --- | --- | --- | --- | --- | --- | --- |
-| `boj` | 3 | 45 | 100 | 150 | 200 | D observed (FM01 ended 2026-11-25, updated 2026-11-27); others [unverified] conservative |
-| `estat_jp` | 3 | 60 | 100 | 150 | 240 | [unverified] conservative; each survey has its own calendar |
-| `bok` | 1 | 45 | 100 | 150 | 210 | D observed (722Y001 daily ended 2026-11-26); others [unverified] conservative |
-| `hkma` | 35 | 60 | 100 | - | 200 | D, M observed 2026-11-27 (bulletin endpoints lag weeks); Q, A [unverified]. Too long for `daily-monetary-statistics`, which is next-day |
+| `boj` | 3 | 45 | 100 | 150 | 200 | D observed (FM01 ended 2026-11-25, updated 2026-11-27); others conservative, not verified against the source |
+| `estat_jp` | 3 | 60 | 100 | 150 | 240 | conservative, not verified against the source; each survey has its own calendar |
+| `bok` | 1 | 45 | 100 | 150 | 210 | D observed (722Y001 daily ended 2026-11-26); others conservative, not verified against the source |
+| `hkma` | 35 | 60 | 100 | - | 200 | D, M observed 2026-11-27 (bulletin endpoints lag weeks); Q, A not verified against the source. Too long for `daily-monetary-statistics`, which is next-day |
 | `bnm` | 1 | - | - | - | - | observed `meta.last_updated` stamps on 2026-11-26/27 |
 
 #### Sources checked and not implemented
@@ -567,7 +567,7 @@ hnx.fetch("yield_spot_10y", start="2026-11-01", end="2026-11-27")
   2024 keeps the rate set in 2023.  Interbank, OMO and cross rates carry no publication time; the
   store stamps them.
 * **HNX**: no publication time is stated; the store stamps the points (`publication_lag = {"D": 1}`,
-  [unverified] conservative).
+  conservative, not verified against the source).
 
 #### Units
 
@@ -634,7 +634,7 @@ hnx.fetch("yield_spot_10y", start="2026-11-01", end="2026-11-27")
 * NSO: `robots.txt` blocks only named bulk downloaders and `/wp-admin/`; the site footer asks to cite
   "Cục Thống kê (www.gso.gov.vn)".  The provider makes about two requests per second at most.
 * HNX: `https://hnx.vn/robots.txt` answers 404 (no rules published); no terms of use were read
-  [unverified].
+  (not verified against the source).
 
 ## Company filings (micro data), point in time
 
@@ -894,7 +894,7 @@ INEGI is not wired: the DBnomics provider raises on its series. With no keys in 
 
 ## Regions
 
-`vietquant.macro.regions`: the World Bank country list (fetched 2026-11-27; 217 economies plus Taiwan, 79 aggregates) with region and income group. Those labels are today's classification, so they are look-ahead for past dates. `members(group, on)` gives dated membership for `ASEAN` (Timor-Leste from 2025-10-26), `ASEAN+3`, `EU` (UK out after 2020-01-31), `EA` (Bulgaria from 2026-01-01; `EA20` is the 20-member euro area), `G7`, `G20` (`include_blocs=True` adds EU and the African Union from 2023-09-09), `BRICS` (Saudi Arabia is flagged as disputed, see `disputed()`), `OECD`, `APEC`, `CPTPP`, `RCEP`, and the World Bank regions and income groups. Days that could not be verified are marked `[unverified]` in the source. `resolve(codes_or_groups, on)` expands groups to ISO3 codes.
+`vietquant.macro.regions`: the World Bank country list (fetched 2026-11-27; 217 economies plus Taiwan, 79 aggregates) with region and income group. Those labels are today's classification, so they are look-ahead for past dates. `members(group, on)` gives dated membership for `ASEAN` (Timor-Leste from 2025-10-26), `ASEAN+3`, `EU` (UK out after 2020-01-31), `EA` (Bulgaria from 2026-01-01; `EA20` is the 20-member euro area), `G7`, `G20` (`include_blocs=True` adds EU and the African Union from 2023-09-09), `BRICS` (Saudi Arabia is flagged as disputed, see `disputed()`), `OECD`, `APEC`, `CPTPP`, `RCEP`, and the World Bank regions and income groups. Days that could not be verified are marked as such in the source. `resolve(codes_or_groups, on)` expands groups to ISO3 codes.
 
 ## Panels and alignment
 
@@ -1020,9 +1020,9 @@ VietQuant downloads data on your behalf; each source's terms apply to what you f
 - **BOJ:** copying allowed with credit, **not for commercial purposes**.
 - **Eurostat:** reuse allowed with acknowledgement, but data on non-EU/EFTA countries are for non-commercial use only.
 - **SEC EDGAR:** fair access, at most 10 requests per second and a declared User-Agent with contact (`SEC_USER_AGENT`).
-- **World Bank, ILO (from 2023-05-03), ABS and OECD (from 2024-07-01, `[unverified]`):** CC BY 4.0. Cite the source.
+- **World Bank, ILO (from 2023-05-03), ABS and OECD (from 2024-07-01, not verified against the source):** CC BY 4.0. Cite the source.
 - **DBnomics:** republishes other providers; their licence applies, given in each series' metadata.
-- **Vietnam:** cite "Ngân hàng Nhà nước Việt Nam" and "Cục Thống kê (www.gso.gov.vn)". HNX publishes no terms (`[unverified]`).
+- **Vietnam:** cite "Ngân hàng Nhà nước Việt Nam" and "Cục Thống kê (www.gso.gov.vn)". HNX publishes no terms (not verified against the source).
 
 Stored rows keep their citation (source, endpoint, parameters, fetch time and content hash), so a published chart can name its source.
 

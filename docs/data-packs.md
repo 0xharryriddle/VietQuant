@@ -22,7 +22,7 @@ vietquant data pack export pack.json --out share/                # only files ma
 | a lake directory (`kind=bars/...`) | one `lake` file per Parquet file, with its partition (dataset, interval, venue, symbol, bucket) |
 | any other directory | every CSV and Parquet file below it, sorted |
 
-CSV needs only the standard library. Parquet and lake files need `pip install "vietquant[data]"` and fail with that message when it is missing.
+CSV needs only the standard library. Parquet and lake files need `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` and fail with that message when it is missing.
 
 Paths in the pack are relative to `--root` (default: the common parent of the inputs) and use `/`. `rows`, `columns`, `period` (first and last timestamp as written, compared as instants) and `symbols` are measured from the file. Timestamps that are not ISO-8601, or that mix values with and without an offset, make the build fail naming the line.
 

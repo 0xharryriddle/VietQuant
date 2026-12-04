@@ -1,3 +1,7 @@
+---
+description: "The Research Card: one self-checking record per question with a claim built from computed numbers, a verdict, the rule written before the run, evidence, limits and two hashes."
+---
+
 # Research Cards
 
 A **Research Card** is the unit of output of VietQuant research: one self-checking record that answers one question
@@ -19,13 +23,13 @@ A card has:
 ```json
 {
   "schema": "vietquant.card/1",
-  "id": "ask-39ecebc85b49",
+  "id": "ask-c194f78d7870",
   "kind": "ask",
   "title": "Is there a January effect?",
   "lang": "en",
   "question": "Is there a January effect?",
   "hypothesis": "Mean daily return in January is higher than on all other days.",
-  "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “January” was 0.141% against 0.045% on all other days (p = 0.236 after adjusting for 1 bucket(s)), so the hypothesis is not supported.",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “January” was 0.141% against 0.045% on all other days (p = 0.236 after adjusting for 1 bucket), so the hypothesis is not supported.",
   "verdict": "not_supported",
   "metrics": [
     {
@@ -61,11 +65,11 @@ A card has:
     "dataset": "ds_1fb1c4e413",
     "seed": 7,
     "config_hash": "cd12a3f9928ac258298525ea4e767c02bf6ed2d17488b735fb1c7a2f78e8f33a",
-    "code_version": "0.2.0+g0be37e4a4854.dirty",
+    "code_version": "0.3.1",
     "command": "vietquant ask 'Is there a January effect?' --lang en --seed 7 --days 1260"
   },
-  "result_sha256": "39ecebc85b49638a14f3de0f9ac51d4a0668ee8d9ba1c062d43aa22ba18ef0eb",
-  "card_sha256": "e25cab00debcbbd4bd7ef2fbf6ec05812d2901656ddd74c109f9048f4853c05d"
+  "result_sha256": "c194f78d78701c81a18eb600a13fbf465e6f0701e9f6f9103c6364cce9ecd4de",
+  "card_sha256": "c6251283d3f00cf212633b14d222097cb2d09e6387172b1307304324beaadc24"
 }
 ```
 
@@ -141,8 +145,8 @@ and compares `result_sha256` with the card's. Exit status: 0 same, 1 different o
 $ vietquant card reproduce jan.json
 {
   "ok": true,
-  "result_sha256": "39ecebc85b49638a14f3de0f9ac51d4a0668ee8d9ba1c062d43aa22ba18ef0eb",
-  "expected": "39ecebc85b49638a14f3de0f9ac51d4a0668ee8d9ba1c062d43aa22ba18ef0eb",
+  "result_sha256": "c194f78d78701c81a18eb600a13fbf465e6f0701e9f6f9103c6364cce9ecd4de",
+  "expected": "c194f78d78701c81a18eb600a13fbf465e6f0701e9f6f9103c6364cce9ecd4de",
   "command": "vietquant ask 'Is there a January effect?' --lang en --seed 7 --days 1260",
   "problems": []
 }

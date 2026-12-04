@@ -214,7 +214,7 @@ Check by eye as well, in both themes and in portrait and landscape, on a phone-s
 ## Sources
 
 - [Interface design](design.md) in this repository: tokens, type rules, charts and the list of things to avoid.
-- Netflix, [Timed Text Style Guide: General requirements](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-Timed-Text-Style-Guide-General) (42 characters per line, two lines, reading speed); BBC, [Subtitle guidelines](https://bbc.github.io/subtitle-guidelines/) (line length, words per minute, line breaks).
+- Netflix, [Timed Text Style Guide: General requirements](https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-Timed-Text-Style-Guide-General) (42 characters per line, two lines, reading speed); BBC, [Subtitle guidelines](https://www.bbc.co.uk/accessibility/forproducts/guides/subtitles/) (line length, words per minute, line breaks).
 - W3C, [Web Content Accessibility Guidelines 2.2: contrast (minimum)](https://www.w3.org/TR/WCAG22/#contrast-minimum), for the 4.5:1 and 3:1 thresholds and the relative-luminance formula.
 - Meta, [safe zones for Reels and Stories](https://www.facebook.com/business/help/980593475366490); Google, [universal safe zones for video ads on YouTube](https://support.google.com/google-ads/answer/13547298); TikTok, [In-Feed ads safe-zone file](https://ads.tiktok.com/resources/help/article/tiktok-auction-in-feed-ads); EBU, [R 95: safe areas for 16:9 television production](https://tech.ebu.ch/docs/r/r095.pdf).
 - Financial Times, [Visual Vocabulary](https://github.com/Financial-Times/chart-doctor/tree/main/visual-vocabulary) and Alan Smith's Chart Doctor; Datawrapper, [Academy](https://academy.datawrapper.de/) on direct labels, annotations, zero baselines and colour.

@@ -9,6 +9,9 @@ page and before rendering:
 * a link to ``docs/README.md`` (not built: the home page includes it) into ``index.md``;
 * a raw-HTML ``src``/``href`` to a file inside ``docs/`` into the URL the site serves it at.
 
+It also declares the Vietnamese home page (``vi.md``) as ``<html lang="vi">``: the theme language
+is one setting for the whole site, so the page-level language is set after rendering.
+
 Links that resolve to nothing are left alone, so ``mkdocs build --strict`` still reports them.
 Registered in ``mkdocs.yml`` under ``hooks``; it runs only when the site is built.
 """
@@ -99,3 +102,9 @@ def on_page_markdown(markdown, page, config, files):  # noqa: ARG001 - MkDocs ho
 
     markdown = _MD_LINK.sub(markdown_link, markdown)
     return _HTML_ATTR.sub(html_attr, markdown)
+
+
+def on_post_page(output, page, config):  # noqa: ARG001 - MkDocs hook signature
+    if page.file.src_uri == "vi.md":
+        return output.replace('<html lang="en"', '<html lang="vi"', 1)
+    return output

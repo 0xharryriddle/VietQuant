@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -134,6 +135,158 @@ def test_rendered_pages_have_claim_verdict_and_disclaimer():
     assert "Trên dữ liệu mô phỏng, Sharpe là 0,72." in html
     assert "không phải khuyến nghị đầu tư" in html
     assert "<script src" not in html and "http://" not in html.split("<body", 1)[1]
+
+
+FINDINGS = [
+    {
+        "id": "concentration",
+        "severity": "high",
+        "title": "The top 3 trades make 179% of the total profit",
+        "fix": "The edge rests on a few outliers. Re-run without the best trades; if the result "
+        "disappears, widen the sample or find what makes those trades special.",
+    },
+    {
+        "id": "leverage_rejects",
+        "severity": "low",
+        "title": "2 order(s) were rejected by the leverage limit",
+        "fix": "Size positions to the account's max_leverage, or raise it only if the broker "
+        "really lends that much.",
+    },
+    {"id": "new", "severity": "info", "title": "A finding no table knows", "fix": ""},
+]
+
+
+def visible(html: str) -> str:
+    return re.sub(r"<(script|style).*?</\1>", "", html, flags=re.DOTALL)
+
+
+def test_diagnostics_are_translated_on_vietnamese_cards_and_severity_is_a_word():
+    ev = {"trials": {"n": 1, "budget": None}, "findings": FINDINGS}
+    vi = visible(to_html(make_card(lang="vi", evidence=ev)))
+    assert "3 giao dịch lớn nhất tạo ra 179% tổng lợi nhuận" in vi
+    assert "2 lệnh bị từ chối bởi giới hạn đòn bẩy" in vi
+    assert "Lợi thế dựa vào vài giao dịch ngoại lệ" in vi
+    assert ">Cao<" in vi and ">Thấp<" in vi and "[high]" not in vi
+    assert "A finding no table knows" in vi  # no pattern: shown as stored
+    assert "Re-run without" not in vi and "order(s)" not in vi
+    en = visible(to_html(make_card(evidence=ev)))
+    assert "The top 3 trades make 179% of the total profit" in en
+    assert ">High<" in en and ">Low<" in en and ">Info<" in en
+    assert "Cao" not in en
+    md = to_markdown(make_card(lang="vi", evidence=ev))
+    assert "Cao: 3 giao dịch lớn nhất" in md and "[high]" not in md
+
+
+@pytest.mark.parametrize("plural", ["order(s) were", "orders were", "order was"])
+def test_diagnostic_plural_forms_are_all_recognised(plural):
+    finding = {
+        "id": "x",
+        "severity": "warn",
+        "title": f"3 {plural} rejected by the leverage limit",
+        "fix": "",
+    }
+    vi = to_html(make_card(lang="vi", evidence={"findings": [finding]}))
+    assert "3 lệnh bị từ chối bởi giới hạn đòn bẩy" in vi
+
+
+def test_evidence_uses_words_never_repeats_the_figures_and_shows_the_rule_under_the_verdict():
+    ev = {
+        "trials": {"n": 3, "budget": 3},
+        "deflated_sharpe": 0.086,
+        "pbo": 0.98,
+        "psr": 0.4,
+        "lookahead_audit": "not_run",
+        "lockbox": "not_used",
+        "n_obs": 1007,
+        "task_set_sha256": "ab" * 32,
+        "rejection_rule": "Reject if the deflated Sharpe probability is below 0.95.",
+        "mystery_key": "x",
+    }
+    metrics = (
+        Metric("deflated_sharpe", "Deflated Sharpe probability", 0.086, "pct", 0, "", True),
+        Metric("n_obs", "Observations", 1007, "int", 0),
+    )
+    page = visible(to_html(make_card(evidence=ev, metrics=metrics)))
+    assert "Decision rule:" in page and page.index("Decision rule:") > page.index("Verdict:")
+    assert page.count("Deflated Sharpe probability") == 1  # in the headline only
+    assert page.count("Observations") == 1
+    assert "98%" in page and "0.980" not in page  # pbo is not a metric: shown once, as a percent
+    assert "Not run" in page and "Not used" in page and "not_run" not in page
+    assert "abababababab<" in page and "ab" * 32 not in page
+    assert "mystery" not in page and "n obs" not in page and "rejection rule" not in page.lower()
+    vi = visible(to_html(make_card(lang="vi", evidence=ev, metrics=metrics)))
+    assert "Quy tắc kết luận:" in vi and "Chưa chạy" in vi and "Chưa dùng" in vi
+    assert "Hộp khóa (lockbox)" in vi and "Mã băm bộ câu hỏi" in vi
+
+
+def test_provenance_is_a_short_human_line_with_hashes_cut_to_12_characters():
+    prov = {
+        "data": {
+            "source": "synthetic(seed=7)",
+            "period": "2019-01-01 to 2021-01-25",
+            "fingerprint": "1fb1c4e4" * 8,
+        },
+        "seed": 7,
+        "config_hash": "14752d5c3887" + "0" * 52,
+        "code_version": "0.3.1",
+        "command": "vietquant ask 'q' --seed 7",
+    }
+    card = make_card(provenance=prov)
+    en = re.search(r'<ul class="prov">(.*?)</ul>', to_html(card), re.S).group(1)
+    items = re.findall(r"<li>(.*?)</li>", en)
+    assert items == [
+        "Data: synthetic, seed 7",
+        "data hash 1fb1c4e41fb1",
+        "2019-01-01 to 2021-01-25",
+        "VietQuant 0.3.1",
+        "config 14752d5c3887",
+        f"result {card.result_sha256[:12]}",
+    ]
+    vi = make_card(lang="vi", provenance=prov)
+    items = re.findall(
+        r"<li>(.*?)</li>", re.search(r'<ul class="prov">(.*?)</ul>', to_html(vi), re.S).group(1)
+    )
+    assert items[:5] == [
+        "Dữ liệu: mô phỏng, seed 7",
+        "mã băm dữ liệu 1fb1c4e41fb1",
+        "2019-01-01 đến 2021-01-25",
+        "VietQuant 0.3.1",
+        "cấu hình 14752d5c3887",
+    ]
+    assert "overflow-wrap: anywhere" in to_html(card)  # long values wrap on a phone
+
+
+def test_equity_series_is_drawn_as_a_labelled_inline_svg():
+    series = {
+        "id": "equity",
+        "kind": "series",
+        "role": "equity",
+        "name": "sma 20",
+        "points": [["2020-01-01", 100.0], ["2020-01-02", 90.5], ["2020-01-03", 120.0]],
+    }
+    en = to_html(make_card(artifacts=(series,)))
+    svg = re.search(r"<svg.*?</svg>", en, re.S).group(0)
+    assert 'role="img"' in svg and "Equity curve: sma 20. 2020-01-01 100.0, 2020-01-03 120.0" in svg
+    assert "low 90.5, high 120.0" in svg
+    assert re.search(r'<path class="line" d="M0.0 \d+\.\d L300.0 \d+\.\d L600.0 4.0"/>', svg)
+    assert "<span>120.0</span><span>90.5</span>" in en and "<span>2020-01-03</span>" in en
+    assert "#" not in svg  # drawn with the page tokens, so it follows the dark theme
+    vi = to_html(make_card(lang="vi", artifacts=(series,)))
+    assert "Đường vốn: sma 20." in vi and "thấp nhất 90,5, cao nhất 120,0" in vi
+
+
+@pytest.mark.parametrize(
+    "artifacts",
+    [
+        (),
+        ({"id": "equity", "kind": "series", "points": [["2020-01-01", 100.0]]},),
+        ({"id": "equity", "kind": "series", "points": [["d", "x"], ["e", "y"]]},),
+        ({"id": "equity", "kind": "series", "points": [["d", 1.0], ["e", float("inf")]]},),
+        ({"id": "other", "kind": "table", "role": "x", "points": [["d", 1.0], ["e", 2.0]]},),
+    ],
+)
+def test_no_chart_without_a_usable_equity_series(artifacts):
+    assert "<svg" not in to_html(make_card(artifacts=artifacts))
 
 
 @pytest.mark.parametrize(

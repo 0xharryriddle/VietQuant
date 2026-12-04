@@ -2,7 +2,7 @@
 
 This page is the design contract for the local app (`vietquant app`) and the HTML dashboards (`--html`, `render_dashboard`). Every visual decision in `src/vietquant/app/static/` and `src/vietquant/viz/assets/` traces to a token or a rule here. Change the contract first, then the code.
 
-The rules come from published guidance on "AI slop" and on product interfaces, listed under [Sources](#sources). The rules agree on one thing: generic interfaces are a pile of defaults that nobody chose. The fix is a small set of decisions, written down and applied everywhere.
+The rules come from published guidance on generic, default-driven interfaces and on product interfaces, listed under [Sources](#sources). The rules agree on one thing: generic interfaces are a pile of defaults that nobody chose. The fix is a small set of decisions, written down and applied everywhere.
 
 ## Register and signature
 
@@ -154,7 +154,7 @@ Check a page in its default, loading, empty, error and finished states, in light
 ## Sources
 
 - Anthropic, [frontend-design skill](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) and [prompting for frontend aesthetics](https://platform.claude.com/cookbook/coding-prompting-for-frontend-aesthetics).
-- Paul Bakaus, [Impeccable: slop](https://impeccable.style/slop) and [anti-patterns](https://impeccable.style/anti-patterns); [repository](https://github.com/pbakaus/impeccable).
+- Paul Bakaus, Impeccable, on [generic-interface patterns](https://impeccable.style/slop) and [anti-patterns](https://impeccable.style/anti-patterns); [repository](https://github.com/pbakaus/impeccable).
 - Vercel, [Web Interface Guidelines](https://vercel.com/design/guidelines) ([agent rules](https://github.com/vercel-labs/web-interface-guidelines/blob/main/AGENTS.md)); Rauno Freiberg, [Web Interface Guidelines](https://interfaces.rauno.me/).
 - Anti Web Slop, [what gives away an AI-made website (500+ sites)](https://antiwebslop.com/en/guides/what-gives-away-ai-generated-websites); Carlo D'Agnolo, [30 AI design slop indicators](https://carlodagnolo.com/resources/posts/ai-design-tells); Mowgli, [why every AI-built app looks the same](https://mowgli.ai/blog/why-ai-built-apps-look-the-same); [frontend-slop-guard](https://github.com/airtaxi/frontend-slop-guard); Open Design, [anti-AI-slop](https://github.com/nexu-io/open-design/blob/main/craft/anti-ai-slop.md).
 - Emil Kowalski, [animations on the web](https://emilkowal.ski/ui/great-animations).

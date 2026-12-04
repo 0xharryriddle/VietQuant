@@ -1,3 +1,7 @@
+---
+description: "Write a JSON config for a synthetic three-stock universe, run a backtest, read the summary and dashboard, add costs and a parameter sweep."
+---
+
 # Tutorial 1: Your first backtest
 
 You write a JSON config for a synthetic three-stock universe, run an SMA crossover strategy, read the summary, open the dashboard, add trading costs, sweep parameters and reproduce the run from Python.

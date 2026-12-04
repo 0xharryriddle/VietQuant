@@ -7,6 +7,17 @@ linked from every list, which keeps them working without JavaScript.  Each card 
 rule not met, and the reproductions on record).  Styles reuse the tokens of
 ``viz/assets/dashboard.css`` (``docs/design.md``): both themes, 390 px wide and up.
 
+One tree is built per language: it lists and writes the cards of its own language, plus the
+benchmark cards, which exist once (in English) and appear in both.  The two versions of a recipe
+are paired by their ``recipe:<slug>`` tag and link to each other.  The convention is the English
+tree at the site root and the Vietnamese tree in its ``vi/`` subdirectory, so the language links
+are relative: build ``--lang en`` into ``DIR`` and ``--lang vi`` into ``DIR/vi``.
+
+Every page carries a top navigation (the VietQuant brand, the registry, the other language),
+a branded title, a meta description and a favicon.  With ``base_url`` (the absolute URL of the
+English tree) the pages also carry canonical and ``hreflang`` links and ``og:url``; without it no
+absolute URL is written except the brand link to the project on GitHub.
+
 The site is built only from a registry that passes :func:`verify_registry`, and the same
 registry always produces the same bytes.
 """
@@ -14,12 +25,14 @@ registry always produces the same bytes.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 from typing import Any
 
 from vietquant.card.badge import LEVELS, RULES, badge_svg
-from vietquant.card.model import ResearchCard
+from vietquant.card.model import VERDICTS, ResearchCard
+from vietquant.card.page import NAV_CSS, Docs, cut, docs_links, head_tags, top_nav
 from vietquant.card.render import _WORDS, _tokens_css, to_html
 from vietquant.registry.store import (
     RegistryError,
@@ -35,8 +48,14 @@ __all__ = ["build_site"]
 _SITE_WORDS = {
     "en": {
         "title": "Research registry",
+        "brand_title": "Research registry · VietQuant",
+        "card_suffix": "VietQuant research registry",
         "lead": "Sealed Research Cards. Each was re-hashed when this site was built. "
         "A badge reports what was checked, not whether the method is right.",
+        "description": "{n} sealed, reproducible research cards with verdicts and verification "
+        "badges.",
+        "description_one": "1 sealed, reproducible research card with a verdict and "
+        "verification badges.",
         "count": "{n} cards",
         "count_one": "1 card",
         "all": "All",
@@ -48,12 +67,15 @@ _SITE_WORDS = {
         "badges": "Badges",
         "repro": "Reproductions",
         "result": "Result hash",
-        "none": "none",
+        "none": "No badge yet",
+        "not_reproduced": "Not yet reproduced",
         "empty": "No card matches this filter.",
         "match": "{n} matched",
         "mismatch": "{n} mismatched",
         "registry": "Registry",
-        "back": "All cards",
+        "leaderboard": "Leaderboard",
+        "other_lang": "Tiếng Việt",
+        "nav": "VietQuant",
         "who": "Reproduced by",
         "when": "When",
         "method": "Method",
@@ -69,12 +91,43 @@ _SITE_WORDS = {
             "reproduced": "Reproduced",
             "lockbox": "Lockbox",
         },
+        "kinds": {
+            "ask": "Questions",
+            "backtest": "Backtests",
+            "study": "Studies",
+            "search": "Parameter searches",
+            "factor": "Factors",
+            "portfolio": "Portfolios",
+            "event_study": "Event studies",
+            "fund": "Funds",
+            "video": "Videos",
+            "training": "Training data",
+            "bench": "Benchmarks",
+            "recipe": "Recipes",
+            "feed": "Feeds",
+        },
+        "legend_title": "How to read the verdicts",
+        "legend": {
+            "supported": "the pre-stated test passed.",
+            "not_supported": "the test was run and failed its own rule.",
+            "inconclusive": "too little data to decide.",
+            "descriptive": "reports facts, no hypothesis tested.",
+            "refused": "the question was declined and no test was run.",
+        },
+        "legend_rule": "How a verdict is decided",
+        "legend_badges": "What the badges check",
         "disclaimer": "Statistics on historical or simulated data, not investment advice.",
     },
     "vi": {
         "title": "Kho nghiên cứu",
+        "brand_title": "Kho nghiên cứu · VietQuant",
+        "card_suffix": "Kho nghiên cứu VietQuant",
         "lead": "Các Thẻ nghiên cứu đã niêm phong. Mỗi thẻ được băm lại khi dựng trang này. "
         "Huy hiệu cho biết điều gì đã được kiểm tra, không cho biết phương pháp có đúng hay không.",
+        "description": "{n} thẻ nghiên cứu đã niêm phong, tái lập được, kèm kết luận và huy hiệu "
+        "xác minh.",
+        "description_one": "1 thẻ nghiên cứu đã niêm phong, tái lập được, kèm kết luận và huy "
+        "hiệu xác minh.",
         "count": "{n} thẻ",
         "count_one": "1 thẻ",
         "all": "Tất cả",
@@ -86,12 +139,15 @@ _SITE_WORDS = {
         "badges": "Huy hiệu",
         "repro": "Tái lập",
         "result": "Mã băm kết quả",
-        "none": "không có",
+        "none": "Chưa có huy hiệu",
+        "not_reproduced": "Chưa tái lập",
         "empty": "Không có thẻ nào khớp bộ lọc này.",
         "match": "{n} khớp",
         "mismatch": "{n} lệch",
         "registry": "Kho nghiên cứu",
-        "back": "Tất cả thẻ",
+        "leaderboard": "Bảng xếp hạng",
+        "other_lang": "English",
+        "nav": "VietQuant",
         "who": "Người tái lập",
         "when": "Thời điểm",
         "method": "Cách chạy",
@@ -105,8 +161,33 @@ _SITE_WORDS = {
         "rule_level": {
             "verified": "Đã xác minh",
             "reproduced": "Đã tái lập",
-            "lockbox": "Lockbox",
+            "lockbox": "Hộp khóa (lockbox)",
         },
+        "kinds": {
+            "ask": "Câu hỏi",
+            "backtest": "Backtest",
+            "study": "Nghiên cứu",
+            "search": "Tìm kiếm tham số",
+            "factor": "Yếu tố",
+            "portfolio": "Danh mục",
+            "event_study": "Nghiên cứu sự kiện",
+            "fund": "Quỹ",
+            "video": "Video",
+            "training": "Dữ liệu huấn luyện",
+            "bench": "Đánh giá mô hình",
+            "recipe": "Công thức",
+            "feed": "Nguồn tin",
+        },
+        "legend_title": "Cách đọc kết luận",
+        "legend": {
+            "supported": "kiểm định nêu trước đã đạt.",
+            "not_supported": "đã kiểm định và không đạt quy tắc của chính nó.",
+            "inconclusive": "dữ liệu quá ít để kết luận.",
+            "descriptive": "chỉ báo cáo số liệu, không kiểm định giả thuyết.",
+            "refused": "câu hỏi bị từ chối và không có kiểm định nào được chạy.",
+        },
+        "legend_rule": "Kết luận được quyết định thế nào",
+        "legend_badges": "Huy hiệu kiểm tra điều gì",
         "disclaimer": "Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư.",
     },
 }
@@ -164,6 +245,23 @@ td.hash, .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: 
 }
 """
 
+_LIST_CSS = """
+.legend { margin: var(--sp-5) 0 0; padding: var(--sp-4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-2); }
+.legend h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-md); font-weight: 600; }
+.legend dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-2) var(--sp-4);
+  margin: 0; font-size: var(--fs-sm); }
+.legend dt { margin: 0; }
+.legend dd { margin: 0; color: var(--text-2); }
+.legend .verdict { gap: var(--sp-2); }
+.legend p { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--text-2); }
+.legend p a + a { margin-left: var(--sp-4); }
+td.hash { overflow-wrap: anywhere; }
+td .nobadge { color: var(--text-3); }
+@media (max-width: 640px) { .legend dl { grid-template-columns: 1fr; gap: var(--sp-1); }
+  .legend dd { margin-bottom: var(--sp-2); } }
+"""
+
 _CARD_CSS = """
 .vq-reg { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
 .vq-reg h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; }
@@ -177,6 +275,43 @@ _CARD_CSS = """
 """
 
 
+@dataclass(frozen=True)
+class _Tree:
+    """What one language tree needs to render any of its pages."""
+
+    lang: str
+    docs: Docs
+    base_url: str | None  # absolute URL of the English tree, with a trailing slash
+    leaderboard_url: str | None
+    entries: tuple[dict[str, Any], ...]  # the cards of this tree
+    pairs: dict[str, dict[str, str]]  # recipe slug -> {lang: card id}
+
+    @property
+    def w(self) -> dict[str, Any]:
+        return _w(self.lang)
+
+    @property
+    def other(self) -> str:
+        return "vi" if self.lang == "en" else "en"
+
+    def root_url(self, lang: str) -> str | None:
+        """Absolute URL of the tree of ``lang`` (English at ``base_url``, Vietnamese in vi/)."""
+        if self.base_url is None:
+            return None
+        return self.base_url + ("vi/" if lang == "vi" else "")
+
+    def other_href(self, up: str, rel: str) -> str:
+        """Relative link from a page ``up`` levels deep into the other tree at ``rel``."""
+        return f"{up}{'vi/' if self.lang == 'en' else '../'}{rel}"
+
+    def outside(self, up: str) -> str | None:
+        """The leaderboard link as seen from a page ``up`` levels deep."""
+        url = self.leaderboard_url
+        if not url:
+            return None
+        return url if "://" in url or url.startswith(("/", "#")) else up + url
+
+
 def _w(lang: str) -> dict[str, Any]:
     if lang not in _SITE_WORDS:
         raise RegistryError("lang: vi or en")
@@ -187,34 +322,84 @@ def _svg(level: str, earned: bool, lang: str) -> str:
     return badge_svg(level, earned=earned, lang=lang).strip()
 
 
+def _slug(entry: dict[str, Any]) -> str | None:
+    return next((t[7:] for t in entry.get("tags", ()) if t.startswith("recipe:")), None)
+
+
 def _repro_text(entry: dict[str, Any], w: dict[str, Any]) -> str:
     counts = entry.get("reproductions") or {}
     match, mismatch = counts.get("match", 0), counts.get("mismatch", 0)
     if not match and not mismatch:
-        return escape(w["none"])
+        return escape(w["not_reproduced"])
     parts = [w["match"].format(n=match)]
     if mismatch:
         parts.append(w["mismatch"].format(n=mismatch))
     return escape(", ".join(parts))
 
 
-def _page(lang: str, title: str, body: str, *, extra_css: str = "") -> str:
+def _page(tree: _Tree, head: str, nav: str, body: str, *, extra_css: str = "") -> str:
     return (
         "<!doctype html>\n"
-        f'<html lang="{lang}"><head><meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{escape(title)}</title>\n"
-        f"<style>{_tokens_css()}{_CSS}{extra_css}</style></head>\n"
-        f"<body><main>\n{body}\n</main></body></html>\n"
+        f'<html lang="{tree.lang}"><head>{head}\n'
+        f"<style>{_tokens_css()}{_CSS}{_LIST_CSS}{NAV_CSS}{extra_css}</style></head>\n"
+        f"<body><main>\n{nav}\n{body}\n</main></body></html>\n"
     )
 
 
+def _head(
+    tree: _Tree,
+    *,
+    title: str,
+    description: str,
+    rel: str,
+    canonical_lang: str | None = None,
+    alternates: dict[str, str] | None = None,
+) -> str:
+    """Head tags of the page at ``rel`` in this tree.  ``canonical_lang`` names the tree that
+    holds the canonical copy (default: this one); ``alternates`` maps a language to the
+    relative path of the same page in that language's tree."""
+    canonical = None
+    links: tuple[tuple[str, str], ...] = ()
+    if tree.base_url is not None:
+        canonical = f"{tree.root_url(canonical_lang or tree.lang)}{rel}"
+        links = tuple(
+            (lang, f"{tree.root_url(lang)}{path}") for lang, path in (alternates or {}).items()
+        )
+    return head_tags(
+        lang=tree.lang,
+        title=title,
+        description=description,
+        docs=tree.docs,
+        canonical=canonical,
+        alternates=links,
+    )
+
+
+def _nav(
+    tree: _Tree, *, up: str, here: str | None, switch: str, registry_href: str | None = None
+) -> str:
+    """Top navigation: VietQuant › Registry [› ``here``], then Leaderboard and the language
+    switch (``switch`` is the relative link to the other tree)."""
+    w = tree.w
+    registry_href = registry_href if registry_href is not None else f"{up}index.html"
+    trail: tuple[tuple[str, str | None], ...] = (
+        ((w["title"], registry_href), (here, None)) if here else ((w["title"], None),)
+    )
+    links: list[tuple[str, str, str | None]] = []
+    board = tree.outside(up)
+    if board:
+        links.append((w["leaderboard"], board, None))
+    links.append((w["other_lang"], switch, tree.other))
+    return top_nav(docs=tree.docs, trail=trail, links=tuple(links), label=w["nav"])
+
+
 def _value_label(group: str, value: str, lang: str) -> str:
+    w = _w(lang)
     if group == "verdict":
         return _WORDS[lang][value]
     if group == "badge":
-        return _w(lang)["rule_level"][value]
-    return value
+        return w["rule_level"][value]
+    return w["kinds"].get(value, value)
 
 
 def _filter_groups(entries: Sequence[dict[str, Any]]) -> list[tuple[str, list[str]]]:
@@ -250,35 +435,57 @@ def _filter_nav(
     return f'<nav class="filters" aria-label="{escape(w["filters"])}">{head}{"".join(rows)}</nav>'
 
 
+def _legend(tree: _Tree) -> str:
+    """What each verdict means, with links to the pages that explain how it is decided."""
+    w = tree.w
+    present = {e["verdict"] for e in tree.entries}
+    rows = "".join(
+        f'<dt><span class="verdict v-{v}"><span class="dot" aria-hidden="true"></span>'
+        f"{escape(_WORDS[tree.lang][v])}</span></dt><dd>{escape(w['legend'][v])}</dd>"
+        for v in VERDICTS
+        if v in present or v != "refused"
+    )
+    return (
+        f'<section class="legend" aria-labelledby="legend-title">'
+        f'<h2 id="legend-title">{escape(w["legend_title"])}</h2><dl>{rows}</dl>'
+        f'<p><a href="{escape(tree.docs.page("research-cards"), quote=True)}">'
+        f"{escape(w['legend_rule'])}</a>"
+        f'<a href="{escape(tree.docs.page("badges"), quote=True)}">{escape(w["legend_badges"])}</a>'
+        "</p></section>"
+    )
+
+
 def _list_page(
-    entries: Sequence[dict[str, Any]],
+    tree: _Tree,
     shown: Sequence[dict[str, Any]],
-    lang: str,
     *,
     up: str,
     current: tuple[str, str] | None,
 ) -> str:
-    w = _w(lang)
+    lang, w = tree.lang, tree.w
     words = _WORDS[lang]
     count = w["count_one"] if len(shown) == 1 else w["count"].format(n=len(shown))
-    head = (
-        f'<h1>{escape(w["title"])}</h1><p class="lead">{escape(w["lead"])}</p>'
-        + _filter_nav(entries, lang, up, current)
-        + f'<p class="count">{escape(count)}</p>'
-    )
+    head = f'<h1>{escape(w["title"])}</h1><p class="lead">{escape(w["lead"])}</p>'
+    if current is None:
+        head += _legend(tree)
+    head += _filter_nav(tree.entries, lang, up, current) + f'<p class="count">{escape(count)}</p>'
     if not shown:
         return head + f'<p class="empty">{escape(w["empty"])}</p>'
     rows = []
     for e in shown:
         badges = "".join(_svg(lv, True, lang) for lv in LEVELS if lv in e["badges"])
-        badges = badges or escape(w["none"])
+        badges = badges or (
+            f'<span class="nobadge" aria-hidden="true" title="{escape(w["none"], quote=True)}">'
+            f'—</span><span class="sr">{escape(w["none"])}</span>'
+        )
         rows.append(
             "<tr>"
             f'<td class="title" data-label="{escape(w["card"])}">'
             f'<a href="{up}cards/{escape(e["id"])}.html" lang="{escape(e["lang"])}">'
             f"{escape(e['title'])}</a>"
             f'<span class="claim" lang="{escape(e["lang"])}">{escape(e["claim"])}</span></td>'
-            f'<td data-label="{escape(w["kind"])}">{escape(e["kind"])}</td>'
+            f'<td data-label="{escape(w["kind"])}">{escape(_value_label("kind", e["kind"], lang))}'
+            "</td>"
             f'<td data-label="{escape(w["verdict"])}"><span class="verdict v-{e["verdict"]}">'
             f'<span class="dot" aria-hidden="true"></span>{escape(words[e["verdict"]])}'
             "</span></td>"
@@ -316,7 +523,7 @@ def _card_panel(root: Path, entry: dict[str, Any], card: ResearchCard) -> str:
             if card.lang == "vi":
                 text = rule_vi[rid]
             text = text.replace("`", "")
-            parts.append(f'<li><span class="mono">{escape(rid)}</span> {escape(text)}</li>')
+            parts.append(f"<li>{escape(text)}</li>")
         parts.append("</ul></div>")
     repros = read_reproductions(root, card.id)
     parts.append(f"<h3>{escape(w['repro'])}</h3>")
@@ -350,17 +557,34 @@ def _card_panel(root: Path, entry: dict[str, Any], card: ResearchCard) -> str:
     return "".join(parts)
 
 
-def _card_page(root: Path, entry: dict[str, Any], card: ResearchCard) -> str:
-    w = _w(card.lang)
-    html = to_html(card)
-    for marker in ("<main>", "</style>", '<p class="note">'):
-        if html.count(marker) != 1:
-            raise RegistryError(f"card page: render layout changed, {marker!r} not found once")
-    crumb = f'<nav class="vq-crumb"><a href="../index.html">{escape(w["back"])}</a></nav>'
-    html = html.replace("<main>", f"<main>{crumb}", 1)
-    html = html.replace("</style>", f"{_CARD_CSS}{_CARD_TABLE_CSS}</style>", 1)
-    html = html.replace('<p class="note">', _card_panel(root, entry, card) + '<p class="note">', 1)
-    return html
+def _card_page(tree: _Tree, root: Path, entry: dict[str, Any], card: ResearchCard) -> str:
+    w = tree.w
+    own = entry["kind"] != "bench"
+    slug = _slug(entry) if own else None
+    twin = tree.pairs.get(slug, {}).get(tree.other) if slug else None
+    if not own:  # a benchmark card has one copy per tree, canonical in the English tree
+        twin = card.id
+    switch = tree.other_href("../", f"cards/{twin}.html" if twin else "index.html")
+    alternates = None
+    if twin and own:
+        by_lang = {tree.lang: card.id, tree.other: twin}
+        alternates = {lang: f"cards/{cid}.html" for lang, cid in by_lang.items()}
+    head = _head(
+        tree,
+        title=f"{card.title} · {w['card_suffix']}",
+        description=cut(card.claim),
+        rel=f"cards/{card.id}.html",
+        canonical_lang=None if own else "en",
+        alternates=alternates,
+    )
+    nav = _nav(tree, up="../", here=card.title, switch=switch)
+    return to_html(
+        card,
+        head=head,
+        nav=nav,
+        panel=_card_panel(root, entry, card),
+        extra_css=_CARD_CSS + _CARD_TABLE_CSS,
+    )
 
 
 _CARD_TABLE_CSS = """
@@ -380,38 +604,96 @@ _CARD_TABLE_CSS = """
 """
 
 
-def build_site(root: Path | str, out: Path | str, *, lang: str = "en") -> list[str]:
-    """Write the site into ``out`` and return the relative paths written (sorted).
+def _trees(
+    entries: Sequence[dict[str, Any]],
+    lang: str,
+    docs: Docs,
+    base_url: str | None,
+    board: str | None,
+) -> _Tree:
+    pairs: dict[str, dict[str, str]] = {}
+    for e in entries:
+        slug = _slug(e)
+        if slug and e["kind"] != "bench":
+            pairs.setdefault(slug, {})[e["lang"]] = e["id"]
+    own = [e for e in entries if e["lang"] == lang or e["kind"] == "bench"]
+    own.sort(key=lambda e: (e["kind"], e["title"].casefold(), e["id"]))
+    return _Tree(lang, docs, base_url, board, tuple(own), pairs)
 
-    ``lang`` sets the language of the index and filter pages; each card page uses the card's own
-    language.  Raises :class:`RegistryError` when the registry does not verify.
+
+def build_site(
+    root: Path | str,
+    out: Path | str,
+    *,
+    lang: str = "en",
+    base_url: str | None = None,
+    docs_url: str | None = None,
+    leaderboard_url: str | None = None,
+) -> list[str]:
+    """Write the ``lang`` tree of the site into ``out`` and return the relative paths written
+    (sorted).
+
+    The tree holds the cards in ``lang`` and the benchmark cards; see the module docstring for
+    the layout of the two trees.  ``base_url`` is the absolute URL where the *English* tree is
+    hosted (``https://host/registry/``); it adds canonical, ``hreflang`` and ``og:url`` links and
+    points the brand link and the favicon at the VietQuant docs.  ``docs_url`` overrides the docs
+    location.  ``leaderboard_url`` adds a Leaderboard link to every page (absolute, or relative to
+    the tree's ``index.html``).  Raises :class:`RegistryError` when the registry does not verify.
     """
     root, out = Path(root), Path(out)
     _w(lang)
     problems = verify_registry(root)
     if problems:
         raise RegistryError("registry fails verification: " + "; ".join(problems[:5]))
-    entries = list_cards(root)
-    title = _w(lang)["title"]
-    files: dict[str, str] = {
-        "index.html": _page(lang, title, _list_page(entries, entries, lang, up="", current=None))
-    }
-    for group, values in _filter_groups(entries):
+    base = None if base_url is None else base_url.rstrip("/") + "/"
+    tree = _trees(list_cards(root), lang, docs_links(base, docs_url), base, leaderboard_url)
+    w = tree.w
+    n = len(tree.entries)
+    describe = w["description_one"] if n == 1 else w["description"].format(n=n)
+    index_alt = {"en": "", "vi": ""}
+    files: dict[str, str] = {}
+
+    def listing(
+        rel: str, shown: Sequence[dict[str, Any]], up: str, current, title: str, *, alt
+    ) -> None:
+        files[rel] = _page(
+            tree,
+            _head(
+                tree,
+                title=title,
+                description=describe,
+                rel="" if rel == "index.html" else rel,
+                alternates=alt,
+            ),
+            _nav(
+                tree,
+                up=up,
+                here=None if current is None else _value_label(*current, lang),
+                switch=tree.other_href(up, "index.html"),
+            ),
+            _list_page(tree, shown, up=up, current=current),
+        )
+
+    listing("index.html", tree.entries, "", None, w["brand_title"], alt=index_alt)
+    for group, values in _filter_groups(tree.entries):
         for value in values:
             shown = [
                 e
-                for e in entries
+                for e in tree.entries
                 if (e[group] == value if group != "badge" else value in e["badges"])
             ]
             label = _value_label(group, value, lang)
-            files[f"by/{group}-{value}.html"] = _page(
-                lang,
-                f"{_w(lang)['title']}: {label}",
-                _list_page(entries, shown, lang, up="../", current=(group, value)),
+            listing(
+                f"by/{group}-{value}.html",
+                shown,
+                "../",
+                (group, value),
+                f"{w['title']}: {label} · VietQuant",
+                alt=None,
             )
-    for e in entries:
+    for e in tree.entries:
         card = load_registry_card(root, e["id"])
-        files[f"cards/{e['id']}.html"] = _card_page(root, e, card)
+        files[f"cards/{e['id']}.html"] = _card_page(tree, root, e, card)
         files[f"cards/{e['id']}.json"] = (root / "cards" / f"{e['id']}.json").read_text("utf-8")
     for lv in LEVELS:
         for earned in (True, False):

@@ -1,3 +1,7 @@
+---
+description: "Replay a synthetic tape through the tick-level engine and see how the queue model and latency change a market maker's fills."
+---
+
 # Tutorial 25: Tick-level backtesting of a market maker
 
 A bar backtest cannot tell you whether your limit order would have filled; it has no queue. The tick backtester `vietquant.hft` replays a level-2 event tape with two clocks (when the exchange processed an event, when you saw it), a model of your place in the queue and an order latency. This tutorial generates a synthetic tape, runs the reference market maker, and shows how much the fill count and PnL depend on two assumptions you cannot observe from a tape: where you stand in the queue and how late your orders are.
@@ -55,7 +59,7 @@ Every event carries two timestamps. `validate` counts clock problems (an event r
 - `latency`: your order reaches the exchange 1 ms after you send it, and the answer takes 1 ms to come back.
 - `queue`: `prob` with `power(2)` is hftbacktest's probabilistic queue model: when a level shrinks without a trade explaining it, the shrinkage is split between the orders ahead of you and behind you.
 - `exchange: partial` allows partial fills.
-- `fees` are placeholders, not a broker's schedule `[unverified]` (15 bps commission on both sides, 10 bps sales tax on sells).
+- `fees` are placeholders, not a broker's schedule (not verified against the source) (15 bps commission on both sides, 10 bps sales tax on sells).
 - The strategy is the built-in `MarketMaker`: every 100 ms it quotes one lot on both sides at the mid minus and plus one tick, shifted against inventory, up to 5 lots.
 
 ```bash
@@ -132,7 +136,7 @@ Findings:
 
 Modelled: two clocks, order entry and response latency, queue position models validated against hftbacktest (see the [HFT guide](../hft.md#cross-check-against-hftbacktest)), partial fills, maker and taker fees and sales tax, variable tick ladders (`"asset": {"market": "vn.hose"}`).
 
-Not modelled: market impact (your orders never change the replayed book), HOSE's auction sessions (ATO, ATC), daily price limits and T+2, which are the bar engine's job ([Tutorial 21](21-stops-and-brackets.md)); public market-by-order data for HOSE is not available `[unverified]`, so the L3 queue is for other venues. The tape here is simulated flow: a Hawkes generator reproduces clustering, not the behaviour of real Vietnamese participants. Calibrate queue and latency against your own fills before trusting an absolute number.
+Not modelled: market impact (your orders never change the replayed book), HOSE's auction sessions (ATO, ATC), daily price limits and T+2, which are the bar engine's job ([Tutorial 21](21-stops-and-brackets.md)); public market-by-order data for HOSE is not available (not verified against the source), so the L3 queue is for other venues. The tape here is simulated flow: a Hawkes generator reproduces clustering, not the behaviour of real Vietnamese participants. Calibrate queue and latency against your own fills before trusting an absolute number.
 
 ## Next
 

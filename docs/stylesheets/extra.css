@@ -72,8 +72,17 @@
 /* Home page: the run statement of a real card is the one memorable element. */
 .vq-home h1 { margin-bottom: 0.4rem; }
 .vq-lede { font-size: 0.95rem; max-width: 68ch; color: var(--md-default-fg-color--light); }
+.vq-example {
+  border: 1px solid var(--vq-line);
+  border-radius: 6px;
+  padding: 0.9rem 1.1rem 0.7rem;
+  margin: 0.8rem 0 1.2rem;
+}
+.vq-example p { margin: 0.35rem 0; }
+.vq-example-label { font-size: 0.68rem; color: var(--md-default-fg-color--lighter); }
+.vq-question { font-size: 0.78rem; color: var(--md-default-fg-color--light); }
 .vq-statement {
-  margin: 1.4rem 0 0.4rem;
+  margin: 0.6rem 0 0.4rem;
   font-size: 1.15rem;
   line-height: 1.45;
   max-width: 72ch;
@@ -85,7 +94,7 @@
   color: var(--md-default-fg-color--lighter);
   overflow-wrap: anywhere;
 }
-.vq-verdict { font-size: 0.75rem; color: var(--md-default-fg-color--light); }
+.vq-verdict { font-size: 0.75rem; max-width: 72ch; }
 .vq-verdict .vq-dot {
   display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%;
   margin-right: 0.35rem; background: var(--vq-down); vertical-align: 0.05rem;
@@ -101,3 +110,32 @@
 .md-typeset figcaption { color: var(--md-default-fg-color--light); max-width: 64ch; }
 .vq-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
 .vq-pair figure { margin: 0; }
+
+/* Keyboard focus: the accent is darker than the light-mode header, so the header and tabs use
+   white rings there (1.30:1 before).  Inactive tab text needs 4.5:1 on the header blue. */
+[data-md-color-scheme="default"] .md-header,
+[data-md-color-scheme="default"] .md-tabs { --md-accent-fg-color: #ffffff; }
+.md-tabs__link { opacity: 0.85; }
+
+/* The verdict dot is a neutral marker: the verdict is carried by its words, not by a colour. */
+.vq-verdict .vq-dot { background: var(--md-default-fg-color--lighter); }
+
+/* Code: leave room for the copy button so it never covers the end of a one-line block, and give
+   it the code background so the characters under it do not show through. */
+.md-typeset pre > code { padding-right: 2.6rem; }
+.md-typeset .md-clipboard { background: var(--md-code-bg-color); border-radius: 4px; }
+
+/* Home figures: reserve the image's space before it loads and crop the registry and leaderboard
+   thumbnails to one height (the link opens the full page).  Sizes are those of the files in
+   docs/assets/site. */
+.md-typeset img[src*="site/card-"] { width: 100%; aspect-ratio: 1600 / 1716; }
+.vq-pair img {
+  width: 100%;
+  aspect-ratio: 1600 / 738;
+  object-fit: cover;
+  object-position: top left;
+}
+
+/* The GitHub counters in the header read "0" until the repository has stars; the version fact
+   stays. */
+.md-source__fact--stars, .md-source__fact--forks { display: none; }

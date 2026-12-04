@@ -82,7 +82,7 @@ views), `iterations`.
 `black_litterman_idzorek(cov, market_weights, views_p, views_q, confidences, *, risk_aversion=2.5,
 tau=0.05)` sets the view variance to `Ω = (1-c)/c · τ pΣp'`. For one view the posterior weights are
 exactly `w_mkt + c (w_100% - w_mkt)`; `c = 1` reproduces the view (`Pμ = Q`). This is the closed form
-PyPortfolioOpt uses; Idzorek's iterative calibration is not implemented `[unverified]` against the
+PyPortfolioOpt uses; Idzorek's iterative calibration is not implemented (not verified against the source) against the
 original paper. Returns the `BlackLittermanResult` of `portfolio.black_litterman`.
 
 `opinion_pooling(opinions, *, weights=None, prior=None, method="linear"|"log")` mixes probability
@@ -133,7 +133,7 @@ the number of views.
 * `schur_complementary(cov, gamma=0.5, *, order="leaf"|"spectral"|permutation, ...) -> Allocation`:
   recursive bisection on blocks augmented by `A - γ B D⁻¹ B'`. `γ = 0` is inverse-variance (HRP-like)
   bisection; any `γ` gives inverse-variance weights for a diagonal covariance. This is our own
-  recursion after Cottonet and Cardinal `[unverified]`; `γ = 1` is not exactly minimum variance.
+  recursion after Cottonet and Cardinal (not verified against the source); `γ = 1` is not exactly minimum variance.
 * `clusters=` (all allocators) takes sector labels per asset, a `name -> label` mapping or a list of
   index lists, replacing the data-driven cut (banks, real estate, securities, VN30 groups).
 

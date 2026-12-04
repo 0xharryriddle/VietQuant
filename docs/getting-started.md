@@ -1,3 +1,7 @@
+---
+description: "Install VietQuant from GitHub, write your first Research Card in one command, then use the app, the CLI, your own CSV data and the Python library."
+---
+
 # Getting started
 
 ## Install
@@ -20,6 +24,18 @@ For R, see [R](r.md). To work from source, run `uv sync --group dev --extra all`
 vietquant --version
 vietquant doctor
 ```
+
+## Your first Research Card
+
+A Research Card is the answer VietQuant gives to a question: a claim built from computed numbers, a verdict, the rule that was written down before the run, the evidence, the limits and two hashes. Write one and check it:
+
+```bash
+vietquant quickstart --lang en --out quickstart   # writes quickstart/card.json, card.md, card.html
+vietquant card verify quickstart/card.json        # recomputes both hashes
+vietquant ask "Is there a January effect?" --lang en --card january.html
+```
+
+`ask` needs no network and no key; it plans the test, runs it on seeded synthetic data (or your CSV) and writes the card. Open `quickstart/card.html` in a browser. See [Ask a question](ask.md) and [Research Cards](research-cards.md).
 
 ## 1. Open the app
 

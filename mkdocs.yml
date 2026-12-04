@@ -21,6 +21,7 @@ exclude_docs: |
 
 theme:
   name: material
+  custom_dir: overrides
   language: en
   font: false  # system fonts, as in the app and dashboards (docs/design.md)
   logo: assets/logo.svg
@@ -66,10 +67,10 @@ extra:
   generator: false
   alternate:
     - name: English
-      link: /VietQuant/
+      link: https://0xharryriddle.github.io/VietQuant/
       lang: en
     - name: Tiếng Việt
-      link: /VietQuant/vi/
+      link: https://0xharryriddle.github.io/VietQuant/vi/
       lang: vi
   social:
     - icon: fontawesome/brands/github
@@ -116,7 +117,7 @@ validation:
   absolute_links: warn
   not_found: info
   unrecognized_links: info
-  anchors: info
+  anchors: warn
 
 nav:
   - Home:

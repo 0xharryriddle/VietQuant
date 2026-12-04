@@ -108,7 +108,7 @@ The summary gains `macro_coverage` (per name: lookups, missing, estimated, `esti
 
 - **Venue checks** run the first time an order meets a bar it could trade in: lot size, tick grid, short selling and the daily price band (reference = previous trading close). A violation rejects the order with the venue's reason.
 - **Limit-locked bars** (open = high = low = close at the ceiling or floor) cannot fill buys at the ceiling or sells at the floor.
-- **Settlement**: with `sell_unsettled = false` (Vietnamese stocks), shares bought on day D can be sold from trading day D + `settlement_days`. Sale proceeds are usable immediately unless `financing.cash_settlement` is on, which holds them back until the same date (see [Financing, margin and settlement](financing.md#t-n-cash-settlement)).
+- **Settlement**: with `sell_unsettled = false` (Vietnamese stocks), shares bought on day D can be sold from trading day D + `settlement_days`. Sale proceeds are usable immediately unless `financing.cash_settlement` is on, which holds them back until the same date (see [Financing, margin and settlement](financing.md#tn-cash-settlement)).
 - **Sessions**: daily bars (≥ 20 h apart) are dated by their close in the venue timezone, so stamp them inside the trading date. Intraday market and limit orders fill only in bars of a continuous phase.
 - **Fees**: when `costs` is omitted, the venue fee schedule applies, including the sell tax.
 - **Auction orders**: strategies call `ctx.order(..., type="ATO")` (also `MOO`, `at_open`) to fill at the first opening-auction or continuous bar of the day, and `type="ATC"` (`MOC`, `at_close`) to fill at the bar that ends the closing session.

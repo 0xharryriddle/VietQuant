@@ -2,7 +2,7 @@
 
 The bar engine can book the cash flows that make a leveraged or Vietnamese account differ from a frictionless one: interest on the margin loan, borrow fees, perpetual funding, T+n cash settlement with an optional advance, margin calls with forced liquidation, deposits and withdrawals, futures variation margin and expiry, rights issues, foreign-ownership room and stock-status regimes. Everything is opt-in: with none of the options below a run is bit-identical to the plain engine. All money is exact `Decimal`.
 
-Rates, fees and thresholds are **user inputs, not claims about a broker**. Where the source of a Vietnamese rule is not public in primary form it is marked `[unverified]` and stays configurable.
+Rates, fees and thresholds are **user inputs, not claims about a broker**. Where the source of a Vietnamese rule is not public in primary form it is marked as not verified and stays configurable.
 
 The Python blocks on this page share one setup (the first block) and run top to bottom.
 
@@ -109,7 +109,7 @@ Limits: no inverse-contract PnL, no rebate on short proceeds, no cross-currency 
 
 ## T+n cash settlement
 
-With `financing={"cash_settlement": true}` in JSON or `BacktestConfig(cash_settlement=CashSettlement(...))`, the proceeds of a sale of a cash product are **unsettled** until `calendar.add_trading_days(trade date, n)`, where `n` is `days` or the rules' `settlement_days` (2 for HOSE). A buy must be funded by settled cash (`cash - unsettled`, plus the borrowing allowance `(max_leverage / margin.initial - 1) * equity` if leverage is allowed); otherwise it is rejected with `insufficient settled cash (T+2 sale proceeds are not yet available)`. The default is **off**: sale proceeds are usable at once, as before. [Brokers differ: many let proceeds buy immediately; this is a conservative opt-in. `[unverified]`] `result.unsettled` is the unsettled amount at each bar.
+With `financing={"cash_settlement": true}` in JSON or `BacktestConfig(cash_settlement=CashSettlement(...))`, the proceeds of a sale of a cash product are **unsettled** until `calendar.add_trading_days(trade date, n)`, where `n` is `days` or the rules' `settlement_days` (2 for HOSE). A buy must be funded by settled cash (`cash - unsettled`, plus the borrowing allowance `(max_leverage / margin.initial - 1) * equity` if leverage is allowed); otherwise it is rejected with `insufficient settled cash (T+2 sale proceeds are not yet available)`. The default is **off**: sale proceeds are usable at once, as before. [Brokers differ: many let proceeds buy immediately; this is a conservative opt-in; the broker behaviour is not verified against the source.] `result.unsettled` is the unsettled amount at each bar.
 
 `advance_fee_apr` turns on a cash advance: when a buy lacks settled cash the engine draws unsettled proceeds, earliest due first. Advancing `d` of a lot that settles in `k` calendar days costs `d * f` with `f = advance_fee_apr * k / day_count`, and yields `d * (1 - f)` of usable cash, so a buy needing `N` draws `d = N / (1 - f)` and pays the fee `d * f` (booked as `advance_fee`). A buy larger than the unsettled proceeds can fund net of fee is rejected (`... even with a cash advance`).
 
@@ -147,7 +147,7 @@ Limits: only the settlement of sale proceeds is modelled (not dividends or right
 |---|---|---|
 | `initial` | 1 | Initial margin fraction of notional for equities and other products without a rule margin. A fill that enlarges a position is rejected (`leverage limit exceeded`) if `sum(initial_i * V_i) > max_leverage * equity`. |
 | `maintenance` | 0.3 | Maintenance fraction for the same symbols. |
-| `futures_maintenance_ratio` | 1 | Symbols whose rules carry `margin` (VN30F) use `rules.margin` as initial and `rules.margin * ratio` as maintenance. With 1 the call is at 100% collateral usage (VSDC `margin_status`; the boundary semantics are `[unverified]`). |
+| `futures_maintenance_ratio` | 1 | Symbols whose rules carry `margin` (VN30F) use `rules.margin` as initial and `rules.margin * ratio` as maintenance. With 1 the call is at 100% collateral usage (VSDC `margin_status`; the boundary semantics are not verified against the source). |
 | `warn` | 0.1 | Warning when `equity <= (1 + warn) * MR`. |
 | `buffer` | 0.1 | Liquidation restores `equity >= (1 + buffer) * MR`. |
 | `order` | `largest_loss` | `largest_loss`, `largest_position` or `pro_rata`. |
@@ -186,7 +186,7 @@ forced = [o for o in result.orders if o.order.tag == "margin_call"]
 assert forced[0].filled_quantity == 269           # ceil(2000 - 40000 / (1.1 * 0.3 * 70))
 ```
 
-Limits: broker margin lists, per-symbol ratios and force-sell thresholds are data you supply (`[unverified]` as defaults); the check uses closing marks (no intrabar excursions); fills happen at the next bar, so a gap can leave equity below the target; no cross-margin netting of hedged positions.
+Limits: broker margin lists, per-symbol ratios and force-sell thresholds are data you supply (the defaults are not verified against the source); the check uses closing marks (no intrabar excursions); fills happen at the next bar, so a gap can leave equity below the target; no cross-margin netting of hedged positions.
 
 ## Deposits, withdrawals and initial positions
 

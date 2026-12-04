@@ -44,7 +44,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | Guide | Covers |
 |---|---|
 | [Getting started](getting-started.md) | Installation, the app, the CLI and your own data. |
-| [Trap Bench](trapbench.md) | Ten synthetic traps (same-bar fills, search, survivorship, announcement lag, limit locks, T+2, dated rules, parity, holdout reuse, agent p-hacking) with independent oracles, and how VietQuant and other frameworks score on them. |
+| [Trap Bench](trapbench.md) | Fifteen synthetic traps (same-bar fills, search, survivorship, announcement lag, limit locks, T+2, dated rules, parity, holdout reuse, agent p-hacking, stop gaps, intrabar stop/target conflicts, T+2 stops, look-ahead indicators, margin calls) with independent oracles, and how VietQuant and other frameworks score on them. |
 | [Studies and the lockbox](studies.md) | Search accounting: every trial recorded, the best result deflated by the true trial count (DSR) and checked for overfitting (PBO), and a holdout that opens once. |
 | [AI agents (MCP)](mcp.md) | The guard-railed MCP server: agents research through VietQuant tools, every backtest is a counted trial, budgets are enforced and the lockbox stays sealed. |
 | [Data engineering](data.md) | Tables, CSV/Parquet/SQL sources, resampling, quality audits and result exports. |
@@ -134,8 +134,8 @@ One-person businesses built on Research Cards. Each is about statistics and simu
 | [Python API](python-api.md) | Using VietQuant as a library and writing strategies. |
 | [R](r.md) | The R package. |
 | [Architecture](architecture.md) | Package layout, invariants and data flow. |
-| [Interface design](design.md) | The design contract for the app and the dashboards: tokens, components, states and the anti-slop rules. |
+| [Interface design](design.md) | The design contract for the app and the dashboards: tokens, components, states and the rules against generic, default-driven interfaces. |
 
 ## Project
 
-[Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md) · [Code of Conduct](../CODE_OF_CONDUCT.md) · [Changelog](../CHANGELOG.md) · [Citation](../CITATION.cff)
+[Contributing](https://github.com/0xharryriddle/VietQuant/blob/main/CONTRIBUTING.md) · [Security](https://github.com/0xharryriddle/VietQuant/blob/main/SECURITY.md) · [Code of Conduct](https://github.com/0xharryriddle/VietQuant/blob/main/CODE_OF_CONDUCT.md) · [Changelog](https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md) · [Citation](https://github.com/0xharryriddle/VietQuant/blob/main/CITATION.cff)

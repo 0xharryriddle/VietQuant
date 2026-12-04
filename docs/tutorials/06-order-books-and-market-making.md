@@ -1,8 +1,12 @@
+---
+description: "Simulate a limit order book with Hawkes order flow, run a market maker against it and watch a live book."
+---
+
 # Tutorial 6: Order books and market making
 
 You simulate a limit order book with Hawkes-driven order flow and an Avellaneda–Stoikov market maker, read the microstructure summary, explore the run in the dashboard and the live viewer, score baseline quoting policies, and drive the simulator and a bare `OrderBook` from Python.
 
-**Prerequisites:** `pip install vietquant`. `jq` is used to read JSON on the command line. About 25 minutes. Everything is synthetic: the order-flow processes generate plausible microstructure and are not calibrated to any venue.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"`. `jq` is used to read JSON on the command line. About 25 minutes. Everything is synthetic: the order-flow processes generate plausible microstructure and are not calibrated to any venue.
 
 ## 1. Write a book config
 

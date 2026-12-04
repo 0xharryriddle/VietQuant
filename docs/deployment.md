@@ -192,7 +192,7 @@ uv sync --locked --group docs
 uv run --locked --no-sync mkdocs build --strict -d site
 ```
 
-Links from the docs to files outside `docs/` (examples, license, changelog) resolve on GitHub but not in the built site; they are reported at info level.
+Links from the docs to files outside `docs/` (examples, license, changelog) are rewritten by the docs hook to the matching GitHub URLs; a link from a page pulled in by a snippet (such as the home page's documentation list) must already be absolute.
 
 The public website at [0xharryriddle.github.io/VietQuant](https://0xharryriddle.github.io/VietQuant/) is the documentation plus two generated sections from `public/` (see `public/README.md`): the research registry at `research/` (`research/vi/` in Vietnamese) and the Evalbench leaderboard at `leaderboard/`. `tools/build_site.sh OUT` builds all of it; it verifies the registry first and stops if a card fails. GitHub Pages serves the `gh-pages` branch, which holds only the built files. The `Docs` workflow (`.github/workflows/docs.yml`) rebuilds it on every push to `main` that touches the docs, `public/`, the registry or leaderboard code, or the lock file, and can be started by hand (`gh workflow run docs.yml`). To publish from a machine instead:
 

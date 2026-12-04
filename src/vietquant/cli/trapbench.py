@@ -15,7 +15,8 @@ def add_trapbench_parser(commands: argparse._SubParsersAction) -> None:
         "trapbench",
         help="Trap Bench: is the reported result realistic when the researcher walks into a trap?",
         description=(
-            "Ten seeded synthetic worlds with independent oracles. 'run' grades VietQuant (and a "
+            f"{len(TRAP_IDS)} seeded synthetic worlds with "
+            "independent oracles. 'run' grades VietQuant (and a "
             "naive baseline that falls into each trap); 'export' writes the trap directories that "
             "other frameworks are graded on (see benchmarks/trapbench/); 'robustness' repeats "
             "every trap over a seed range."

@@ -1,3 +1,7 @@
+---
+description: "Follow one result through the Trap Bench, dated rules, a point-in-time universe, a counted study, a single lockbox look and an agent whose tries are counted."
+---
+
 # Tutorial 20: Verifiable research end to end
 
 A backtest result is only worth what it survives. This tutorial walks through each check VietQuant makes the result survive:
@@ -16,8 +20,10 @@ Every output below comes from a real run. The study steps use synthetic data fro
 vietquant trapbench run
 ```
 
+The search trap needs the `fast` extra: `pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"`.
+
 ```text
-Trap Bench: vietquant 0.2.0 (2026-11-27)
+Trap Bench: vietquant 0.3.1 (2026-12-04)
 
 | trap | verdict | graded metric | VietQuant | oracle truth | naive (inflated) | naive verdict |
 |---|---|---|---:|---:|---:|---|

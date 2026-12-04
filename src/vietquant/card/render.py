@@ -12,12 +12,15 @@ a colour alone.  No scripts run and nothing is fetched.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 from functools import lru_cache
 from html import escape
 from importlib import resources
 
+from vietquant.card.findings import translate_finding
 from vietquant.card.model import Metric, ResearchCard
+from vietquant.card.page import NAV_CSS, cut, docs_links, head_tags, runner_label
 
 __all__ = ["format_metric", "to_html", "to_markdown"]
 
@@ -36,12 +39,17 @@ _WORDS = {
         "sources": "Sources",
         "cost": "Cost",
         "provenance": "Provenance",
-        "reproduce": "Reproduce",
+        "reproduce": "Rerun command",
+        "rule": "Decision rule",
+        "equity": "Equity curve",
         "trials": "Trials counted",
         "dsr": "Deflated Sharpe probability",
         "pbo": "Probability of backtest overfitting",
         "audit": "Look-ahead audit",
         "lockbox": "Lockbox",
+        "not_computed": "Not computed",
+        "card": "card",
+        "result": "result",
         "findings": "Diagnostics",
         "verdict": "Verdict",
         "none": "none",
@@ -66,12 +74,17 @@ _WORDS = {
         "sources": "Nguồn",
         "cost": "Chi phí",
         "provenance": "Nguồn gốc",
-        "reproduce": "Tái lập",
+        "reproduce": "Lệnh chạy lại",
+        "rule": "Quy tắc kết luận",
+        "equity": "Đường vốn",
         "trials": "Số lần thử được đếm",
         "dsr": "Xác suất Sharpe giảm phát",
         "pbo": "Xác suất backtest quá khớp",
         "audit": "Kiểm tra nhìn trước",
-        "lockbox": "Lockbox",
+        "lockbox": "Hộp khóa (lockbox)",
+        "not_computed": "Chưa tính",
+        "card": "thẻ",
+        "result": "kết quả",
         "findings": "Chẩn đoán",
         "verdict": "Kết luận",
         "none": "không có",
@@ -108,9 +121,68 @@ def _words(card: ResearchCard) -> dict[str, str]:
     return _WORDS[card.lang]
 
 
+_EVIDENCE_LABELS = {
+    "en": {
+        "n_obs": "Observations",
+        "psr": "Probabilistic Sharpe ratio",
+        "answered": "Items answered",
+        "missing": "Items missing",
+        "runner": "Runner",
+        "task_set": "Task set",
+        "task_set_sha256": "Task-set hash",
+        "subset_sha256": "Subset hash",
+        "bootstrap_resamples": "Bootstrap resamples",
+    },
+    "vi": {
+        "n_obs": "Số quan sát",
+        "psr": "Xác suất Sharpe (PSR)",
+        "answered": "Số câu đã trả lời",
+        "missing": "Số câu thiếu",
+        "runner": "Cách chạy",
+        "task_set": "Bộ câu hỏi",
+        "task_set_sha256": "Mã băm bộ câu hỏi",
+        "subset_sha256": "Mã băm tập con",
+        "bootstrap_resamples": "Số lần lấy mẫu lại",
+    },
+}
+_EVIDENCE_UNITS = {
+    "psr": ("pct", 0),
+    "n_obs": ("int", 0),
+    "answered": ("int", 0),
+    "missing": ("int", 0),
+    "bootstrap_resamples": ("int", 0),
+}
+_STATE_WORDS = {
+    "en": {
+        "pass": "Passed",
+        "fail": "Failed",
+        "not_run": "Not run",
+        "not_used": "Not used",
+        "opened": "Opened",
+    },
+    "vi": {
+        "pass": "Đạt",
+        "fail": "Không đạt",
+        "not_run": "Chưa chạy",
+        "not_used": "Chưa dùng",
+        "opened": "Đã mở",
+    },
+}
+_HASH_KEYS = ("task_set_sha256", "subset_sha256")
+
+
+def _state(value: object, lang: str) -> str:
+    if value is None:
+        return "—"
+    return _STATE_WORDS[lang].get(str(value), str(value))
+
+
 def _evidence_rows(card: ResearchCard) -> list[tuple[str, str]]:
-    w = _words(card)
+    """Label and value rows of the evidence; the claim's own figures are not repeated and the
+    decision rule is shown under the verdict (:func:`_decision_rule`)."""
+    w, lang = _words(card), card.lang
     ev = card.evidence
+    shown = {m.key for m in card.metrics}
     rows: list[tuple[str, str]] = []
     trials = ev.get("trials")
     if isinstance(trials, dict):
@@ -120,53 +192,126 @@ def _evidence_rows(card: ResearchCard) -> list[tuple[str, str]]:
     elif trials is not None:
         rows.append((w["trials"], str(trials)))
     for key, label in (("deflated_sharpe", "dsr"), ("pbo", "pbo")):
-        value = ev.get(key)
-        if isinstance(value, int | float):
-            rows.append((w[label], format_metric(Metric(key, key, value, "number", 3), card.lang)))
-        elif key in ev:
-            rows.append((w[label], w["none"] if value is None else str(value)))
-    if "lookahead_audit" in ev:
-        rows.append((w["audit"], str(ev["lookahead_audit"])))
-    if "lockbox" in ev:
-        rows.append((w["lockbox"], str(ev["lockbox"])))
-    for key, value in ev.items():
-        if key in ("trials", "deflated_sharpe", "pbo", "lookahead_audit", "lockbox", "findings"):
+        if key in shown or key not in ev:
             continue
-        if isinstance(value, float):
-            shown = format_metric(Metric(key, key, value, "number", 3), card.lang)
-            rows.append((key.replace("_", " "), shown))
+        value = ev[key]
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            rows.append((w[label], format_metric(Metric(key, key, value, "pct", 0), lang)))
+        else:
+            rows.append((w[label], w["not_computed"] if value is None else str(value)))
+    if "lookahead_audit" in ev:
+        rows.append((w["audit"], _state(ev["lookahead_audit"], lang)))
+    if "lockbox" in ev:
+        rows.append((w["lockbox"], _state(ev["lockbox"], lang)))
+    labels = _EVIDENCE_LABELS[lang]
+    for key, label in labels.items():
+        if key not in ev or key in shown:
+            continue
+        value = ev[key]
+        if key == "runner":
+            text = runner_label(str(value), lang)
+        elif key in _HASH_KEYS:
+            text = str(value)[:12]
+        elif key in _EVIDENCE_UNITS and isinstance(value, int | float):
+            unit, decimals = _EVIDENCE_UNITS[key]
+            text = format_metric(Metric(key, key, value, unit, decimals), lang)
+        elif isinstance(value, float):
+            text = format_metric(Metric(key, key, value, "number", 3), lang)
         elif isinstance(value, str | int | bool):
-            rows.append((key.replace("_", " "), str(value)))
+            text = str(value)
+        else:
+            continue
+        rows.append((label, text))
     return rows
 
 
-def _findings(card: ResearchCard) -> list[str]:
+def _decision_rule(card: ResearchCard) -> str:
+    rule = card.evidence.get("rejection_rule")
+    return rule.strip() if isinstance(rule, str) else ""
+
+
+def _findings(card: ResearchCard) -> list[tuple[str, str, str]]:
+    """``(severity word, title, fix)`` per finding, in the card's language."""
     out = []
     for item in card.evidence.get("findings", []) or []:
         if isinstance(item, dict):
-            sev = item.get("severity", "")
-            title = item.get("title") or item.get("id", "")
-            fix = item.get("fix", "")
-            out.append(f"[{sev}] {title}" + (f" — {fix}" if fix else ""))
+            out.append(translate_finding(item, card.lang))
         else:
-            out.append(str(item))
+            out.append(("", str(item), ""))
     return out
 
 
+_DATA_SOURCE = {"synthetic": ("synthetic", "mô phỏng")}
+_PROV_LABELS = {
+    "en": {
+        "data": "Data",
+        "dataset": "Dataset",
+        "fingerprint": "data hash",
+        "seed": "seed",
+        "config": "config",
+        "result": "result",
+        "unsealed": "unsealed",
+        "pack": "Pack",
+        "to": " to ",
+    },
+    "vi": {
+        "data": "Dữ liệu",
+        "dataset": "Tập dữ liệu",
+        "fingerprint": "mã băm dữ liệu",
+        "seed": "seed",
+        "config": "cấu hình",
+        "result": "kết quả",
+        "unsealed": "chưa niêm phong",
+        "pack": "Gói dữ liệu",
+        "to": " đến ",
+    },
+}
+
+
+def _source_text(source: str, lang: str) -> str:
+    """``synthetic(seed=7)`` as ``synthetic, seed 7`` (vi ``mô phỏng, seed 7``)."""
+    name, _, rest = source.partition("(")
+    if rest.endswith(")") and rest.startswith("seed="):
+        seed = rest[len("seed=") : -1]
+        word = _DATA_SOURCE.get(name, (name, name))[0 if lang == "en" else 1]
+        return f"{word}, seed {seed}"
+    return source
+
+
 def _prov_items(card: ResearchCard) -> list[str]:
-    p = card.provenance
-    items = []
-    for key in ("data", "dataset", "period", "seed", "config_hash", "code_version", "pack"):
-        if key not in p or p[key] in (None, ""):
-            continue
-        value = p[key]
-        if isinstance(value, dict):
-            value = ", ".join(f"{k} {v}" for k, v in value.items() if v not in (None, ""))
-        text = str(value)
-        if key in ("config_hash",) and len(text) > 12:
-            text = text[:12]
-        items.append(f"{key} {text}")
-    items.append(f"result {card.result_sha256[:12]}" if card.result_sha256 else "unsealed")
+    """The provenance as a short human line: data, period, version, config and result hash
+    (every hash cut to 12 characters)."""
+    p, lang = card.provenance, card.lang
+    lab = _PROV_LABELS[lang]
+    items: list[str] = []
+    data = p.get("data")
+    period = p.get("period")
+    if isinstance(data, dict):
+        source = data.get("source")
+        if source:
+            items.append(f"{lab['data']}: {_source_text(str(source), lang)}")
+        period = data.get("period") or period
+        if data.get("fingerprint"):
+            items.append(f"{lab['fingerprint']} {str(data['fingerprint'])[:12]}")
+    elif data:
+        items.append(f"{lab['data']}: {data}")
+    if p.get("dataset"):
+        items.append(f"{lab['dataset']}: {p['dataset']}")
+    if period:
+        items.append(str(period).replace(" to ", lab["to"]))
+    seeded = isinstance(data, dict) and "seed=" in str(data.get("source", ""))
+    if p.get("seed") not in (None, "") and not seeded:
+        items.append(f"{lab['seed']} {p['seed']}")
+    if p.get("code_version"):
+        items.append(f"VietQuant {p['code_version']}")
+    if p.get("pack"):
+        items.append(f"{lab['pack']}: {p['pack']}")
+    if p.get("config_hash"):
+        items.append(f"{lab['config']} {str(p['config_hash'])[:12]}")
+    if card.result_sha256:
+        items.append(f"{lab['result']} {card.result_sha256[:12]}")
+    else:
+        items.append(lab["unsealed"])
     return items
 
 
@@ -191,6 +336,9 @@ def to_markdown(card: ResearchCard) -> str:
     w = _words(card)
     lines = [f"# {card.title}", "", f"**{card.claim}**", ""]
     lines.append(f"{w['verdict']}: {w[card.verdict]} · " + " · ".join(_prov_items(card)))
+    rule = _decision_rule(card)
+    if rule:
+        lines += ["", f"**{w['rule']}**: {rule}"]
     lines += ["", f"**{w['question']}**: {card.question}"]
     if card.hypothesis:
         lines.append(f"**{w['hypothesis']}**: {card.hypothesis}")
@@ -206,13 +354,16 @@ def to_markdown(card: ResearchCard) -> str:
         lines += [f"- {k}: {v}" for k, v in rows]
         if findings:
             lines.append(f"- {w['findings']}:")
-            lines += [f"  - {f}" for f in findings]
+            for sev, title, fix in findings:
+                lines.append(
+                    f"  - {sev + ': ' if sev else ''}{title}" + (f" — {fix}" if fix else "")
+                )
     if card.limits:
         lines += ["", f"## {w['limits']}", ""] + [f"- {x}" for x in card.limits]
     if card.sources:
         lines += ["", f"## {w['sources']}", ""]
         for s in card.sources:
-            name = s.get("name", s.get("id", ""))
+            name = s.get("name") or s.get("title") or s.get("id", "")
             url = s.get("url", "")
             lines.append(f"- [{name}]({url})" if url else f"- {name}")
     lines += ["", f"## {w['cost']}", ""]
@@ -247,10 +398,14 @@ h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 60
 .prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
   gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
   color: var(--text-3); }
+.prov li { min-width: 0; overflow-wrap: anywhere; }
 .verdict { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
   padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
   background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
 .verdict b { font-weight: 600; color: var(--text); }
+.rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+.rule b { font-weight: 600; color: var(--text); }
 .dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
 .v-supported .dot { background: var(--up); }
 .v-not_supported .dot, .v-refused .dot { background: var(--down); }
@@ -270,8 +425,25 @@ h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 60
   gap: 0 var(--sp-6); margin: 0; }
 .row { display: flex; justify-content: space-between; gap: var(--sp-4);
   padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
-.row dt { color: var(--text-2); }
-.row dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.row dt { color: var(--text-2); min-width: 0; }
+.row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.row.long { flex-direction: column; gap: var(--sp-1); }
+.row.long dd { text-align: left; }
+.sev { margin-right: var(--sp-2); font-weight: 600; }
+.fix { display: block; color: var(--text-2); }
+.eq { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.eq .y { display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; }
+.eq svg { display: block; width: 100%; height: calc(var(--sp-7) * 3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-1); }
+.eq .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; }
+.eq .base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke; }
+.eq .x { grid-column: 2; display: flex; justify-content: space-between; gap: var(--sp-3); }
 ul.plain { margin: 0; padding-left: var(--sp-5); }
 ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
 pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
@@ -288,22 +460,122 @@ def _metric_html(m: Metric, lang: str) -> str:
     return escape(format_metric(m, lang))
 
 
-def to_html(card: ResearchCard) -> str:
-    """One self-contained page following ``docs/design.md`` (both themes, no scripts run)."""
+_EQUITY_POINTS = 320  # at most this many points are drawn
+
+
+def _equity_html(card: ResearchCard) -> str:
+    """A small inline SVG of the card's equity series, or '' when it carries none.
+
+    The line is drawn in the card's own tokens (both themes).  The axes are labelled with
+    words in HTML (low and high on the left, first and last date below) so the text keeps its
+    size at any width, and the picture has an accessible name that states the same numbers.
+    """
+    series = next(
+        (
+            a
+            for a in card.artifacts
+            if a.get("kind") == "series" and (a.get("role") == "equity" or a.get("id") == "equity")
+        ),
+        None,
+    )
+    points = series.get("points") if series else None
+    if not isinstance(points, list) or len(points) < 2:
+        return ""
+    try:
+        days = [str(p[0]) for p in points]
+        values = [float(p[1]) for p in points]
+    except (TypeError, ValueError, IndexError):
+        return ""
+    if not all(math.isfinite(v) for v in values):
+        return ""
+    w, lang, e = _words(card), card.lang, escape
+    n = len(values)
+    step = max(1, math.ceil((n - 1) / _EQUITY_POINTS))
+    picked = sorted({*range(0, n, step), n - 1})
+    lo, hi = min(values), max(values)
+    span = (hi - lo) or 1.0
+    width, height, pad = 600, 160, 4
+
+    def y(v: float) -> str:
+        return f"{pad + (hi - v) / span * (height - 2 * pad):.1f}"
+
+    path = " ".join(
+        f"{'M' if k == 0 else 'L'}{i / (n - 1) * width:.1f} {y(values[i])}"
+        for k, i in enumerate(picked)
+    )
+    metric = Metric("v", "v", 0.0, "number", 1)
+
+    def num(v: float) -> str:
+        return format_metric(replace(metric, value=v), lang)
+
+    name = str(series.get("name", "")) if series else ""
+    label = (
+        f"{w['equity']}{': ' + name if name else ''}. {days[0]} {num(values[0])}, "
+        f"{days[-1]} {num(values[-1])}, {'thấp nhất' if lang == 'vi' else 'low'} {num(lo)}, "
+        f"{'cao nhất' if lang == 'vi' else 'high'} {num(hi)}"
+    )
+    base = y(values[0])
+    return (
+        f'<h2>{e(w["equity"])}</h2><figure class="eq">'
+        f'<div class="y" aria-hidden="true"><span>{num(hi)}</span><span>{num(lo)}</span></div>'
+        f'<svg viewBox="0 0 {width} {height}" preserveAspectRatio="none" role="img" '
+        f'aria-label="{e(label, quote=True)}">'
+        f'<line class="base" x1="0" y1="{base}" x2="{width}" y2="{base}"/>'
+        f'<path class="line" d="{path}"/></svg>'
+        f'<div class="x" aria-hidden="true"><span>{e(days[0])}</span><span>{e(days[-1])}</span>'
+        f"</div></figure>"
+    )
+
+
+def _row_html(label: str, value: str) -> str:
+    long = " long" if len(value) > 60 else ""
+    return f'<div class="row{long}"><dt>{escape(label)}</dt><dd>{escape(value)}</dd></div>'
+
+
+def _meta_description(card: ResearchCard) -> str:
+    return cut(card.claim)
+
+
+def to_html(
+    card: ResearchCard,
+    *,
+    head: str | None = None,
+    nav: str = "",
+    panel: str = "",
+    extra_css: str = "",
+) -> str:
+    """One self-contained page following ``docs/design.md`` (both themes, no scripts run).
+
+    ``head`` replaces the default ``<head>`` lines (title, description, favicon: see
+    :func:`vietquant.card.page.head_tags`); ``nav`` is placed above the title, ``panel`` before
+    the closing note and ``extra_css`` after the page styles.  The registry site uses these to
+    add its navigation and badge panel.
+    """
     card = card if card.card_sha256 else card.sealed()
     w = _words(card)
     e = escape
+    if head is None:
+        head = head_tags(
+            lang=card.lang,
+            title=f"{card.title} · VietQuant",
+            description=_meta_description(card),
+            docs=docs_links(),
+        )
     parts = [
         "<!doctype html>",
-        f'<html lang="{card.lang}"><head><meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        f"<title>{e(card.title)}</title>",
-        f"<style>{_tokens_css()}{_CSS}</style></head><body><main>",
+        f'<html lang="{card.lang}"><head>{head}',
+        f"<style>{_tokens_css()}{_CSS}{NAV_CSS}{extra_css}</style></head><body><main>",
+        nav,
         f"<h1>{e(card.title)}</h1>",
         f'<p class="claim">{e(card.claim)}</p>',
         '<ul class="prov">' + "".join(f"<li>{e(i)}</li>" for i in _prov_items(card)) + "</ul>",
         f'<div class="verdict v-{card.verdict}"><span class="dot" aria-hidden="true"></span>'
         f"{e(w['verdict'])}: <b>{e(w[card.verdict])}</b></div>",
+    ]
+    rule = _decision_rule(card)
+    if rule:
+        parts.append(f'<p class="rule"><b>{e(w["rule"])}:</b> {e(rule)}</p>')
+    parts += [
         '<dl class="qa">',
         f"<dt>{e(w['question'])}</dt><dd>{e(card.question)}</dd>",
     ]
@@ -320,14 +592,13 @@ def to_html(card: ResearchCard) -> str:
                 f'<div class="ctx">{e(m.context)}</div></div>'
             )
         parts.append("</section>")
+    parts.append(_equity_html(card))
     rest = [m for m in card.metrics if m not in heads]
     if rest:
         parts.append(f'<h2>{e(w["metrics"])}</h2><dl class="list">')
         for m in rest:
             label = m.label + (f" ({m.context})" if m.context else "")
-            parts.append(
-                f'<div class="row"><dt>{e(label)}</dt><dd>{_metric_html(m, card.lang)}</dd></div>'
-            )
+            parts.append(_row_html(label, format_metric(m, card.lang)))
         parts.append("</dl>")
     rows = _evidence_rows(card)
     findings = _findings(card)
@@ -335,11 +606,14 @@ def to_html(card: ResearchCard) -> str:
         parts.append(f"<h2>{e(w['evidence'])}</h2>")
         if rows:
             parts.append('<dl class="list">')
-            parts += [f'<div class="row"><dt>{e(k)}</dt><dd>{e(v)}</dd></div>' for k, v in rows]
+            parts += [_row_html(k, v) for k, v in rows]
             parts.append("</dl>")
         if findings:
             parts.append(f'<h2>{e(w["findings"])}</h2><ul class="plain">')
-            parts += [f"<li>{e(f)}</li>" for f in findings]
+            for sev, title, fix in findings:
+                mark = f'<b class="sev">{e(sev)}</b>' if sev else ""
+                tail = f'<span class="fix">{e(fix)}</span>' if fix else ""
+                parts.append(f"<li>{mark}{e(title)}{tail}</li>")
             parts.append("</ul>")
     if card.limits:
         parts.append(f'<h2>{e(w["limits"])}</h2><ul class="plain">')
@@ -348,25 +622,25 @@ def to_html(card: ResearchCard) -> str:
     if card.sources:
         parts.append(f'<h2>{e(w["sources"])}</h2><ul class="plain">')
         for s in card.sources:
-            name = e(str(s.get("name", s.get("id", ""))))
             url = str(s.get("url", ""))
+            name = e(str(s.get("name") or s.get("title") or s.get("id") or url))
             if url.startswith(("https://", "http://")):
                 parts.append(f'<li><a href="{e(url)}">{name}</a></li>')
             else:
                 parts.append(f"<li>{name}</li>")
         parts.append("</ul>")
     parts.append(f'<h2>{e(w["cost"])}</h2><dl class="list">')
-    for label, value in _cost_rows(card):
-        parts.append(f'<div class="row"><dt>{e(label)}</dt><dd>{e(value)}</dd></div>')
+    parts += [_row_html(label, value) for label, value in _cost_rows(card)]
     parts.append("</dl>")
     command = card.provenance.get("command")
     if command:
         parts.append(f"<h2>{e(w['reproduce'])}</h2><pre>{e(str(command))}</pre>")
+    parts.append(panel)
     parts.append(
-        f'<p class="note">{e(w["disclaimer"])} card {e(card.card_sha256[:16])} · '
-        f"result {e(card.result_sha256[:16])}</p>"
+        f'<p class="note">{e(w["disclaimer"])} {e(w["card"])} {e(card.card_sha256[:12])} · '
+        f"{e(w['result'])} {e(card.result_sha256[:12])}</p>"
     )
     payload = _embed(card).replace("</", "<\\/")
     parts.append(f'<script type="application/vnd.vietquant.card+json">{payload}</script>')
     parts.append("</main></body></html>\n")
-    return "\n".join(parts)
+    return "\n".join(p for p in parts if p)

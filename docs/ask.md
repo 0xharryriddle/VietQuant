@@ -1,3 +1,7 @@
+---
+description: "Ask VietQuant a research question in Vietnamese or English: it plans a pre-registered test, runs it offline on seeded or your own data and writes a sealed Research Card."
+---
+
 # Ask a question, get a Research Card
 
 `vietquant ask` turns a research question in Vietnamese or English into a **pre-registered plan**,
@@ -127,7 +131,7 @@ parameters, a dataset other than `"$data"` and out-of-range budgets are all erro
 | `advice` | "Nên mua mã nào?", "Should I buy VNM?" | nothing | refused |
 
 `inconclusive` is reserved for the case where the data cannot decide: the trial budget stopped a step, a group has fewer
-than 10 observations, or the sample is shorter than the minimum track record length.
+than 10 observations, or the sample is shorter than the minimum track record length and the deflated Sharpe bar is the only one missed (a sample that also fails the PBO bar is `not_supported`).
 
 Questions that match no intent raise an error that lists the three closest recipe questions.
 
@@ -143,7 +147,7 @@ Question: Is there a January effect?
 Hypothesis: Mean daily return in January is higher than on all other days.
   → Reject unless the one-sided Welch p-value (returns inside the bucket versus all other days) is below 0.05. Fewer than 10 observations in the bucket is inconclusive.
 
-On seeded synthetic data (seed 7, 1260 days), the mean daily return of “January” was 0.141% against 0.045% on all other days (p = 0.236 after adjusting for 1 bucket(s)), so the hypothesis is not supported.
+On seeded synthetic data (seed 7, 1260 days), the mean daily return of “January” was 0.141% against 0.045% on all other days (p = 0.236 after adjusting for 1 bucket), so the hypothesis is not supported.
 
  * Mean return in bucket: 0.141%  (January)
  * Mean return elsewhere: 0.045%
@@ -159,7 +163,7 @@ Limits:
   - p-values use the normal approximation to Welch's t.
   - Returns are the equal-weight average of the symbols; synthetic bars are calendar days, so weekdays are labels, not exchange sessions.
 
-result_sha256 39ecebc85b49638a  card_sha256 e25cab00debcbbd4
+result_sha256 c194f78d78701c81  card_sha256 c6251283d3f00cf2
 hashes OK
 Reproduce: vietquant ask 'Is there a January effect?' --lang en --seed 7 --days 1260
 Statistics on historical or simulated data, not investment advice.
@@ -336,7 +340,7 @@ Statistics on historical or simulated data, not investment advice.
 Next steps:
   vietquant card verify qs/card.json   # check the card's hashes
   vietquant card reproduce qs/card.json   # rerun it and compare results
-  vietquant recipes list   # browse the 50+ ready-made questions
+  vietquant recipes list   # browse the 76 ready-made questions
   vietquant ask "Is there a January effect?"   # ask your own question
 HTML card: qs/card.html
 ```

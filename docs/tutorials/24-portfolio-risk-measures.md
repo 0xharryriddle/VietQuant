@@ -1,3 +1,7 @@
+---
+description: "Compare minimum variance, minimum CVaR and HERC out of sample, with sector caps and whole 100-share lots."
+---
+
 # Tutorial 24: Portfolio risk measures, hierarchical allocation and whole lots
 
 Minimum variance is the textbook default, but variance treats a rare 5% drop and a hundred small wobbles alike. This tutorial builds three portfolios from synthetic VN30-like returns, with minimum variance, minimum CVaR and HERC (hierarchical equal risk contribution). It measures them on data none of them saw, adds a sector cap, and turns the weights into whole 100-share lots with exact money.

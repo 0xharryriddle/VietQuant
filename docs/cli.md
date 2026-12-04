@@ -218,7 +218,7 @@ A point-in-time news store: a query as of a time sees only what had been capture
 |---|---|
 | `product make CARD --as thread\|article\|video-brief\|paper\|pitch [--out F] [--lang L] [--as-of D] [--template T] [--platform P] [--theme T] [--target-seconds N] [--provider P] [--symbols S] [--instruments I] [--duration S]` | One product from one card, built from the card's numbers and checked for advisory wording ([guide](products.md)). |
 | `registry add CARD --registry DIR [--by WHO] [--at WHEN]` | Verify a card and admit it ([guide](registry.md)). |
-| `registry verify --registry DIR`, `registry list --registry DIR [--kind K] [--verdict V] [--badge B] [--json]`, `registry site --registry DIR --out DIR [--lang en\|vi]` | Re-hash everything, list (and filter) the cards, build the static site. |
+| `registry verify --registry DIR`, `registry list --registry DIR [--kind K] [--verdict V] [--badge B] [--json]`, `registry site --registry DIR --out DIR [--lang en\|vi] [--base-url URL] [--docs-url URL] [--leaderboard-url URL]` | Re-hash everything, list (and filter) the cards, build the static site. |
 | `registry reproduce [ID] --registry DIR --by WHO --at WHEN` | Rerun a card's command and record whether the result hash matches. |
 | `publish hf-dataset FOLDER --repo USER/NAME [--private] [--token-env VAR] [--revision B] [--endpoint URL] [--message T] [--dry-run] [--yes] [--json]`, `publish hf-model …` | Push to the Hugging Face Hub. It prints the plan unless `--yes` is given; the token comes from an environment variable ([guide](publishing.md)). |
 
@@ -231,7 +231,7 @@ A point-in-time news store: a query as of a time sees only what had been capture
 | `agent mcp-config --target T [--study S] [--max-trials N] [--seal D]` | Print the MCP server configuration. |
 | `evalbench info [--json]`, `evalbench export --out F [--set v1] [--lang L] [--category C] [--limit N] [--prompts-only]` | Describe the task set; write the items as JSONL ([guide](evalbench.md)). |
 | `evalbench run [--model M] [--label NAME] [--base-url URL] [--concurrency N] [--cache F] [--out F] [--card F] …` | Run an OpenAI-compatible endpoint or the baseline. |
-| `evalbench score RESPONSES --model M [--out F] [--card F] …`, `evalbench leaderboard RESULT.json … [--json F] [--markdown F] [--html F]` | Grade a JSONL of `{id, response}` rows; merge results into a leaderboard. |
+| `evalbench score RESPONSES --model M [--out F] [--card F] …`, `evalbench leaderboard RESULT.json … [--json F] [--markdown F] [--html F] [--lang en\|vi] [--base-url URL] [--docs-url URL] [--registry-url URL]` | Grade a JSONL of `{id, response}` rows; merge results into a leaderboard. |
 | `marketplace index ARTIFACT --index F --url URL --source URL [--author A] [--license L] [--signature S] [--principal P]` | Add a built wheel or sdist to an index ([guide](marketplace.md)). |
 | `marketplace verify NAME --index F --artifact FILE [--version V] [--allowed-signers F] [--require-signature] [--json]`, `marketplace list --index F [--json]`, `marketplace show NAME --index F [--version V]`, `marketplace install-plan NAME --index F [--version V] [--installer uv\|pip\|both]` | Check a download against its entry; list and show entries; print the hash-pinned install commands. Nothing is downloaded or installed. |
 | `learn list`, `learn lesson LESSON`, `learn exercise LESSON [N] [--solution] [--student ID]`, `learn submit LESSON N --answer A`, `learn progress` | The ten-lesson course; the language defaults to Vietnamese (`--lang en`) and progress is a local JSON file ([guide](learn.md)). |

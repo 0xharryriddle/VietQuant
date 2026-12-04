@@ -7,13 +7,25 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - **Website** at https://0xharryriddle.github.io/VietQuant/: a home page built around a real card's claim, a Vietnamese home page (`/vi/`), a gallery of dashboards, navigation in eight sections, a language switch, light and dark themes on the VietQuant colour tokens with system fonts, and links into the research registry and the Evalbench leaderboard.
+- Registry site and leaderboard pages: a top navigation (VietQuant, research registry, leaderboard, language switch), branded titles, meta descriptions, a favicon, and with `--base-url` canonical, `hreflang` and Open Graph links. New options: `registry site --base-url/--docs-url/--leaderboard-url` and `evalbench leaderboard --base-url/--docs-url/--registry-url`.
+- Card pages show the decision rule under the verdict and, for recipe cards with an equity series, a small equity chart; the registry index explains the verdicts.
+- Website: Open Graph and Twitter preview metadata, PNG favicons, `lang="vi"` on the Vietnamese home page, clickable gallery images, and the registry and leaderboard pages in `sitemap.xml`. Getting started opens with "Your first Research Card".
 
 ### Fixed
 
 - `optimize` (and the server's `/optimize`) failed with "no trial produced a usable score" when the timeout passed during setup, before the first trial; the soft deadline is now checked after the first batch, so a search always returns a result marked `timed_out`.
+- Card claims now state the rule that decided the verdict: the probability of backtest overfitting (PBO), the look-ahead audit, a sample shorter than the minimum track record, or the deflated Sharpe probability; comparison cards name the bootstrap bar. Before, a card could say "deflated Sharpe probability 96%, so not supported" without the reason.
+- Each registry site tree lists only the cards in its language (plus the benchmark cards); before, both trees listed every card twice, once per language.
+- Vietnamese card pages: diagnostics, evidence labels and values, provenance, cost limits and kinds are in Vietnamese; Vietnamese CLI output uses decimal commas and “” quotes.
+- The `verified` badge's `trials` rule applies to strategy cards only, so descriptive, audit and benchmark cards no longer show "none"; the lockbox reason no longer prints `None`.
+- Source links in card limits no longer keep trailing punctuation, and a time such as 14:30 no longer cuts a source title.
+- The cost limit says no slippage or market impact is modelled when none is configured, instead of citing a slippage model that is not there.
+- Docs: the home Quick start and MCP commands run as shown, install commands use the GitHub form (VietQuant is not on PyPI), Trap Bench counts fifteen traps, and pages no longer describe shipped features as missing.
 
 ### Changed
 
+- Comparison cards drop the `sharpe_treat` and `sharpe_base` metrics, which repeated the headline numbers with different rounding.
+- `quickstart`, `trapbench` and `mcp --toolsets` help text show computed counts and the full toolset list.
 - CI runs the tests with `VIETQUANT_TEST_TIME_SCALE=3`, which widens the few wall-clock budgets in the suite on slower hosted runners; the guard test passes `UV_PYTHON` to its nested gate.
 - Card pages (`card render`, registry pages) show extra evidence numbers to three decimals in the card's language instead of the raw float.
 - GitHub Actions is on: `CI` (lint, the offline test suite with every extra, and `./verify.sh` on Linux and macOS, Python 3.11–3.13) and `Docs` (builds the website with `tools/build_site.sh` and pushes `gh-pages`). `release.yml` stays disabled until PyPI publishing is requested ([deployment](docs/deployment.md#continuous-integration-and-releases)).

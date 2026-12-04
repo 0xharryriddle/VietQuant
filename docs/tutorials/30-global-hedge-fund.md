@@ -1,3 +1,7 @@
+---
+description: "Build a simulated global multi-strategy hedge fund: pods, a platform with a drawdown ladder, fees and equalisation, a risk report and an HTML report."
+---
+
 # Tutorial 30: A global multi-strategy hedge fund
 
 You build a simulated hedge fund from the bottom up and read its books: a global universe of CME futures and crypto perpetuals, four strategy pods, a multi-manager platform with a drawdown ladder, an administrator with fees, equalisation and a gate, a risk report, return-quality statistics (a smoothing-adjusted Sharpe ratio and a HAC alpha) and an HTML report.
