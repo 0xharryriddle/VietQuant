@@ -132,7 +132,10 @@ def _evidence_rows(card: ResearchCard) -> list[tuple[str, str]]:
     for key, value in ev.items():
         if key in ("trials", "deflated_sharpe", "pbo", "lookahead_audit", "lockbox", "findings"):
             continue
-        if isinstance(value, str | int | float | bool):
+        if isinstance(value, float):
+            shown = format_metric(Metric(key, key, value, "number", 3), card.lang)
+            rows.append((key.replace("_", " "), shown))
+        elif isinstance(value, str | int | bool):
             rows.append((key.replace("_", " "), str(value)))
     return rows
 

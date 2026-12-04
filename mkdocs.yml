@@ -1,40 +1,112 @@
 site_name: VietQuant
-site_description: Research-to-live infrastructure for quantitative trading across markets.
+site_description: >-
+  Quantitative research you can check: every question ends in a sealed Research Card with its
+  claim, verdict, pre-registered rejection rule, evidence, limits and hashes. Vietnamese market
+  rules built in, global markets supported, standard library only.
+site_author: Thai Cong Nguyen (Harry Riddle)
 site_url: https://0xharryriddle.github.io/VietQuant/
 repo_url: https://github.com/0xharryriddle/VietQuant
 repo_name: 0xharryriddle/VietQuant
 edit_uri: edit/main/docs/
 docs_dir: docs
 site_dir: site
+copyright: >-
+  VietQuant is Apache-2.0 licensed. Results are simulations on synthetic or user-supplied data,
+  not investment advice.
+
+# docs/README.md is the index of the docs folder on GitHub; on the site its content is part of
+# the home page (index.md includes it), so the file itself is not built.
+exclude_docs: |
+  /README.md
 
 theme:
   name: material
+  language: en
+  font: false  # system fonts, as in the app and dashboards (docs/design.md)
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  icon:
+    repo: fontawesome/brands/github
   features:
+    - navigation.tabs
     - navigation.sections
     - navigation.top
     - navigation.footer
-    - content.code.copy
+    - navigation.tracking
+    - toc.follow
     - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+    - content.action.edit
+    - content.action.view
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
 
+hooks:
+  - tools/mkdocs_hooks.py
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  generator: false
+  alternate:
+    - name: English
+      link: /VietQuant/
+      lang: en
+    - name: Tiếng Việt
+      link: /VietQuant/vi/
+      lang: vi
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/0xharryriddle/VietQuant
+      name: Source on GitHub
+    - icon: material/tag-outline
+      link: https://github.com/0xharryriddle/VietQuant/releases
+      name: Releases
+
+plugins:
+  - search:
+      lang: [en]
+
 markdown_extensions:
+  - abbr
   - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
   - tables
   - toc:
       permalink: true
+  - pymdownx.details
   - pymdownx.highlight:
       anchor_linenums: true
-  - pymdownx.superfences
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      base_path: [docs]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
 
 # The docs link to repo files outside docs/ (examples, LICENSE, CHANGELOG) with relative paths
 # that resolve on GitHub but not in the built site; mkdocs cannot check them, so they are
@@ -47,8 +119,11 @@ validation:
   anchors: info
 
 nav:
-  - Home: README.md
-  - Getting started: getting-started.md
+  - Home:
+      - VietQuant: index.md
+      - Tiếng Việt: vi.md
+      - Getting started: getting-started.md
+      - Gallery: gallery.md
   - Tutorials:
       - Your first backtest: tutorials/01-first-backtest.md
       - Bring your own data: tutorials/02-your-own-data.md
@@ -80,89 +155,101 @@ nav:
       - AI agents, data and charts: tutorials/28-ai-agents-data-and-charts.md
       - Quant mathematics on a VN30F day: tutorials/29-quant-mathematics.md
       - A global multi-strategy hedge fund: tutorials/30-global-hedge-fund.md
-  - Verifiable research:
-      - Trap Bench: trapbench.md
-      - Studies and the lockbox: studies.md
-      - AI agents (MCP): mcp.md
-      - Methodology: methodology.md
-      - Strategy audits: strategy-audit.md
-  - Research Cards and asking:
-      - Research Cards: research-cards.md
-      - Badges: badges.md
-      - Ask a question: ask.md
-      - Recipes: recipes.md
-      - Products from a card: products.md
-      - Signal feed and track record: signal-feed.md
-      - Research registry: registry.md
-      - News and event studies: news-events.md
-      - Data catalog: data-catalog.md
-      - Data packs: data-packs.md
-  - Learn and benchmark:
-      - Course (Vietnamese and English): learn.md
-      - Evalbench: evalbench.md
-      - Agent skills: agent-skills.md
-  - One-person business playbooks:
-      - Weekly newsletter: playbooks/newsletter.md
-      - Finance video channel: playbooks/video-channel.md
-      - Simulated fund and pitch: playbooks/simulated-fund.md
-      - Paid research service: playbooks/research-service.md
+  - Research:
+      - Research Cards and asking:
+          - Research Cards: research-cards.md
+          - Badges: badges.md
+          - Ask a question: ask.md
+          - Recipes: recipes.md
+          - Research registry: registry.md
+          - Browse the registry: https://0xharryriddle.github.io/VietQuant/research/
+      - Verifiable research:
+          - Trap Bench: trapbench.md
+          - Studies and the lockbox: studies.md
+          - Methodology: methodology.md
+          - Strategy audits: strategy-audit.md
+          - Research methods: research-methods.md
+      - Data and events:
+          - Data catalog: data-catalog.md
+          - Data packs: data-packs.md
+          - News and event studies: news-events.md
+      - Learn and benchmark:
+          - Course (Vietnamese and English): learn.md
+          - Evalbench: evalbench.md
+          - Evalbench leaderboard: https://0xharryriddle.github.io/VietQuant/leaderboard/
   - Guides:
-      - Data engineering: data.md
-      - Features and factors: features.md
-      - Expressions and factor mining: expressions.md
-      - Alpha158 and Alpha360: alpha158.md
-      - Bars, events and labels: labels-and-bars.md
-      - Model validation: model-validation.md
-      - Analytics and robustness: analytics.md
-      - Market regimes: regimes.md
+      - Data:
+          - Data engineering: data.md
+          - Providers: providers.md
+          - World macro and micro data: macro.md
+          - Data lake: lake.md
+          - Synthetic markets: synth.md
+      - Features and models:
+          - Features and factors: features.md
+          - Expressions and factor mining: expressions.md
+          - Alpha158 and Alpha360: alpha158.md
+          - Bars, events and labels: labels-and-bars.md
+          - Model validation: model-validation.md
+          - Analytics and robustness: analytics.md
+          - Market regimes: regimes.md
+          - Experiments and ML: experiments.md
+      - Backtesting and execution:
+          - Markets: markets.md
+          - Orders and execution: orders.md
+          - Financing, margin and settlement: financing.md
+          - Strategy time features: strategies.md
+          - Executors: executors.md
+          - Algorithm framework and sizers: framework.md
+          - Parameter search and walk-forward: optimization.md
+          - Tick-level (HFT) backtesting: hft.md
+          - Performance: performance.md
+      - Portfolios:
+          - Portfolio construction: portfolio.md
+          - Portfolio estimators: portfolio-estimators.md
+          - Rebalancing and composition: rebalancing.md
+      - Live and operations:
+          - Live trading: live.md
+          - Operations and protections: operations.md
+          - Deployment: deployment.md
       - Reinforcement learning: rl.md
-      - Synthetic markets: synth.md
       - Derivatives pricing: derivatives.md
-      - Markets: markets.md
-      - Live trading: live.md
-      - Orders and execution: orders.md
-      - Financing, margin and settlement: financing.md
-      - Strategy time features: strategies.md
-      - Executors: executors.md
-      - Algorithm framework and sizers: framework.md
-      - Providers: providers.md
-      - World macro and micro data: macro.md
-      - Data lake: lake.md
-      - Portfolio construction: portfolio.md
-      - Portfolio estimators: portfolio-estimators.md
-      - Rebalancing and composition: rebalancing.md
-      - Experiments and ML: experiments.md
-      - Performance: performance.md
-      - Parameter search and walk-forward: optimization.md
-      - Tick-level (HFT) backtesting: hft.md
-      - Operations and protections: operations.md
-      - Deployment: deployment.md
-      - Visualization: visualization.md
-      - Plugins: plugins.md
-      - Plugin marketplace: marketplace.md
-      - Research methods: research-methods.md
-      - Studio: studio.md
-      - Vietnamese and English app: app-vietnamese.md
-  - AI training and media:
+      - Interfaces:
+          - Visualization: visualization.md
+          - Studio: studio.md
+          - Vietnamese and English app: app-vietnamese.md
+          - Plugins: plugins.md
+          - Plugin marketplace: marketplace.md
+  - Quant and funds:
+      - Quant mathematics:
+          - Overview: quant-math.md
+          - Volatility models and option pricing: volatility-models.md
+          - High-frequency econometrics and order flow: high-frequency-econometrics.md
+          - Optimal market making and execution: market-making-and-execution.md
+          - Statistical arbitrage, dependence and tail risk: statistical-arbitrage.md
+          - Numerical core: numerics.md
+      - Hedge fund:
+          - Overview and quick start: hedge-fund.md
+          - Global markets and data: global-markets.md
+          - Systematic strategies: systematic-strategies.md
+          - Fund platform: fund-platform.md
+          - Fund accounting: fund-accounting.md
+          - Risk, performance and attribution: fund-risk.md
+  - AI and media:
+      - AI agents (MCP): mcp.md
+      - Agent skills: agent-skills.md
       - LLM training data: training-data.md
+      - Fine-tuning on the exercise bank: finetune.md
+      - Publishing to Hugging Face: publishing.md
       - Video material for agents: video.md
       - Video design contract: video-design.md
-      - Publishing to Hugging Face: publishing.md
-      - Fine-tuning on the exercise bank: finetune.md
-  - Quant mathematics:
-      - Overview: quant-math.md
-      - Volatility models and option pricing: volatility-models.md
-      - High-frequency econometrics and order flow: high-frequency-econometrics.md
-      - Optimal market making and execution: market-making-and-execution.md
-      - Statistical arbitrage, dependence and tail risk: statistical-arbitrage.md
-      - Numerical core: numerics.md
-  - Hedge fund:
-      - Overview and quick start: hedge-fund.md
-      - Global markets and data: global-markets.md
-      - Systematic strategies: systematic-strategies.md
-      - Fund platform: fund-platform.md
-      - Fund accounting: fund-accounting.md
-      - Risk, performance and attribution: fund-risk.md
+  - Products:
+      - Products from a card: products.md
+      - Signal feed and track record: signal-feed.md
+      - One-person business playbooks:
+          - Weekly newsletter: playbooks/newsletter.md
+          - Finance video channel: playbooks/video-channel.md
+          - Simulated fund and pitch: playbooks/simulated-fund.md
+          - Paid research service: playbooks/research-service.md
   - Reference:
       - Configuration: configuration.md
       - CLI: cli.md
@@ -170,3 +257,5 @@ nav:
       - R: r.md
       - Architecture: architecture.md
       - Interface design: design.md
+      - Changelog: https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md
+      - Contributing: https://github.com/0xharryriddle/VietQuant/blob/main/CONTRIBUTING.md

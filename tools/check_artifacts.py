@@ -1414,6 +1414,7 @@ TOOLS_FILES = (
     "tools/gen_alpha158_golden.py",
     "tools/gen_alpha360_golden.py",
     "tools/gen_raster_fonts.py",
+    "tools/mkdocs_hooks.py",
     "tools/pytest_execution_guard.py",
     "tools/smoke/asof.py",
     "tools/smoke/causal_research.py",

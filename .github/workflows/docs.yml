@@ -14,6 +14,7 @@ on:
       - 'src/vietquant/registry/**'
       - 'src/vietquant/bench/**'
       - 'tools/build_site.sh'
+      - 'tools/mkdocs_hooks.py'
   workflow_dispatch:
 
 permissions:

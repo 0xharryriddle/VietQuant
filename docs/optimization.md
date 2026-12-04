@@ -4,7 +4,7 @@
 (`optimize`, `walk_forward_optimize`, evaluators, cache), `vietquant.research.splitter`
 (`Splitter`) and `vietquant.fast.sweep` (grid/random sweeps) search strategy parameters. All
 runtime code is stdlib only; NumPy is used when installed (GP sampler, fast engine).
-Every trial can be recorded in a [`Study`](research.md), so the deflated Sharpe and PBO use the
+Every trial can be recorded in a [`Study`](studies.md), so the deflated Sharpe and PBO use the
 true number of configurations tried.
 
 ## Spaces

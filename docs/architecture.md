@@ -3,6 +3,44 @@
 VietQuant is a pure-Python package with an optional Rust core. Lower layers never import higher ones; `vietquant.lab` orchestrates research runs and `vietquant.runtime` orchestrates event-driven trading.
 
 ```mermaid
+flowchart TB
+  subgraph L1["Foundation"]
+    direction LR
+    L1_core["core"] ~~~ L1_tables["tables"] ~~~ L1_stats["stats"] ~~~ L1_analytics["analytics"] ~~~ L1_native["_native (optional Rust)"]
+  end
+  subgraph L2["Data and markets"]
+    direction LR
+    L2_data["data"] ~~~ L2_markets["markets"] ~~~ L2_adapters["adapters"]
+  end
+  subgraph L3["Models and research methods"]
+    direction LR
+    L3_features["features"] ~~~ L3_regimes["regimes"] ~~~ L3_ml["ml"] ~~~ L3_portfolio["portfolio"] ~~~ L3_research["research"]
+  end
+  subgraph L4["Engines"]
+    direction LR
+    L4_backtest["backtest"] ~~~ L4_fast["fast"] ~~~ L4_market["market"] ~~~ L4_rl["rl"] ~~~ L4_runtime["runtime"] ~~~ L4_macro["macro"] ~~~ L4_fund["fund"]
+  end
+  subgraph L5["Runs, stores and reports"]
+    direction LR
+    L5_lab["lab"] ~~~ L5_experiments["experiments"] ~~~ L5_trapbench["trapbench"] ~~~ L5_lake["lake"] ~~~ L5_studio["studio"] ~~~ L5_viz["viz"] ~~~ L5_app["app"] ~~~ L5_server["server"]
+  end
+  subgraph L6["Cards and products"]
+    direction LR
+    L6_card["card"] ~~~ L6_ask["ask"] ~~~ L6_recipes["recipes"] ~~~ L6_news["news"] ~~~ L6_products["products"] ~~~ L6_feed["feed"] ~~~ L6_registry["registry"] ~~~ L6_marketplace["marketplace"] ~~~ L6_video["video"]
+  end
+  subgraph L7["Agents, training and the CLI"]
+    direction LR
+    L7_agents["agents"] ~~~ L7_mcp["mcp"] ~~~ L7_training["training"] ~~~ L7_bench["bench"] ~~~ L7_learn["learn"] ~~~ L7_publish["publish"] ~~~ L7_cli["cli"]
+  end
+  L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7
+```
+
+Each band uses only itself and the bands above it; arrows point from a dependency to its users. The package-level graph below has every import edge; the [Packages](#packages) table says what each package does.
+
+<details markdown>
+<summary>Full package dependency graph</summary>
+
+```mermaid
 flowchart LR
   tables[tables<br/>Table interchange] --> data
   core[core<br/>identity · domain · jsonio] --> data[data<br/>bars · universe · fundamentals · corporate · stores]
@@ -107,6 +145,8 @@ flowchart LR
   publish --> cli
   marketplace[marketplace<br/>plugin index · hash and ssh checks] --> cli
 ```
+
+</details>
 
 ## Packages
 
