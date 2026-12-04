@@ -1,0 +1,99 @@
+{
+  "artifacts": [],
+  "card_sha256": "38dad0d863cb7784ffbfde12c2096b03143b19b72b8f7be29b782fe8522ee505",
+  "claim": "Theo hồ sơ quy định của HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lô giao dịch 100 cổ phiếu, thanh toán T+2, biên độ giá ±7%, không cho phép bán khống.",
+  "cost": {
+    "cpu_s": 0.034,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.064
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 0,
+    "pbo": null,
+    "rejection_rule": "Không kiểm định: câu trả lời lấy nguyên từ hồ sơ quy định của thị trường.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Câu hỏi về quy định của vn.hose; không có giả thuyết để kiểm định.",
+  "id": "recipe-a279f50bba1c",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Câu trả lời lấy từ hồ sơ quy định tích hợp sẵn và có ngày hiệu lực; kiểm tra lại với sàn trước khi dựa vào."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "lot_size",
+      "label": "Lô giao dịch",
+      "unit": "int",
+      "value": 100
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "settlement_days",
+      "label": "Thanh toán",
+      "unit": "text",
+      "value": "T+2"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "band",
+      "label": "Biên độ giá",
+      "unit": "pct",
+      "value": 0.07
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "allow_short",
+      "label": "Bán khống",
+      "unit": "text",
+      "value": "no"
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run vn-price-band-rule --lang vi --seed 7",
+    "config_hash": "eb2a68b44e35d00103236232e5052cdf781c01a128eb2c5eed40a8b4253dd4b5",
+    "seed": 7
+  },
+  "question": "Biên độ giá trong ngày của sàn HOSE là bao nhiêu?",
+  "result_sha256": "a279f50bba1c7d9e3b2eb83d0f7bd880a7aeeb397605455463d4a5a06cccea2f",
+  "schema": "vietquant.card/1",
+  "sources": [
+    {
+      "title": "HOSE rulebook summary (Feb 2026)",
+      "url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf"
+    },
+    {
+      "title": "ACBS",
+      "url": "https://acbs.com.vn/acbsmedia/2026/09/Giao-dich-chung-khoanco-phieu-Trai-phieu.pdf"
+    },
+    {
+      "title": "Intraday (T+0) trading is only under study",
+      "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
+    }
+  ],
+  "tags": [
+    "market_rules",
+    "recipe:vn-price-band-rule"
+  ],
+  "title": "Biên độ giá HOSE",
+  "verdict": "descriptive"
+}

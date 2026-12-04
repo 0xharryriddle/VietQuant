@@ -1,0 +1,142 @@
+/* Website styling.  Colours and type follow the VietQuant tokens
+   (src/vietquant/viz/assets/dashboard.css, docs/design.md): system fonts, one accent, quiet
+   surfaces.  Only Material's own custom properties are set here. */
+
+:root {
+  --md-text-font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI",
+    "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --md-code-font: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas,
+    "DejaVu Sans Mono", monospace;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #155aa7;
+  --md-primary-fg-color--light: #e0ecfc;
+  --md-primary-fg-color--dark: #004893;
+  --md-primary-bg-color: #ffffff;
+  --md-accent-fg-color: #004893;
+  --md-default-bg-color: #fcfdfc;
+  --md-default-fg-color: #19201d;
+  --md-default-fg-color--light: #4a524e;
+  --md-default-fg-color--lighter: #676e6a;
+  --md-typeset-a-color: #155aa7;
+  --md-code-bg-color: #edf1ef;
+  --vq-line: #d9dedb;
+  --vq-sunken: #edf1ef;
+  --vq-up: #21763c;
+  --vq-down: #b6322b;
+  --vq-warn: #915c08;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #1a1e1c;
+  --md-primary-fg-color--light: #21374e;
+  --md-primary-fg-color--dark: #0f1211;
+  --md-primary-bg-color: #e3eae6;
+  --md-accent-fg-color: #8cc3fc;
+  --md-default-bg-color: #141715;
+  --md-default-fg-color: #e3eae6;
+  --md-default-fg-color--light: #b2b9b6;
+  --md-default-fg-color--lighter: #8d9491;
+  --md-typeset-a-color: #73b0ee;
+  --md-code-bg-color: #0f1211;
+  --md-footer-bg-color: #0f1211;
+  --vq-line: #2d322f;
+  --vq-sunken: #0f1211;
+  --vq-up: #65c67d;
+  --vq-down: #f0796b;
+  --vq-warn: #e3b667;
+}
+
+/* Tables: numbers right-aligned and tabular where a column says so. */
+.md-typeset table:not([class]) { font-size: 0.72rem; }
+.md-typeset td.num, .md-typeset th.num,
+.md-typeset .vq-facts td:nth-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* In dark mode the header uses the surface colour, so buttons take the accent instead. */
+[data-md-color-scheme="slate"] .md-typeset .md-button {
+  color: #73b0ee;
+  border-color: #73b0ee;
+}
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary {
+  color: #141715;
+  background-color: #73b0ee;
+}
+[data-md-color-scheme="slate"] .md-typeset .md-button:focus,
+[data-md-color-scheme="slate"] .md-typeset .md-button:hover {
+  color: #141715;
+  background-color: #8cc3fc;
+  border-color: #8cc3fc;
+}
+
+/* Home page: the run statement of a real card is the one memorable element. */
+.vq-home h1 { margin-bottom: 0.4rem; }
+.vq-lede { font-size: 0.95rem; max-width: 68ch; color: var(--md-default-fg-color--light); }
+.vq-example {
+  border: 1px solid var(--vq-line);
+  border-radius: 6px;
+  padding: 0.9rem 1.1rem 0.7rem;
+  margin: 0.8rem 0 1.2rem;
+}
+.vq-example p { margin: 0.35rem 0; }
+.vq-example-label { font-size: 0.68rem; color: var(--md-default-fg-color--lighter); }
+.vq-question { font-size: 0.78rem; color: var(--md-default-fg-color--light); }
+.vq-statement {
+  margin: 0.6rem 0 0.4rem;
+  font-size: 1.15rem;
+  line-height: 1.45;
+  max-width: 72ch;
+  text-wrap: pretty;
+}
+.vq-provenance {
+  font-family: var(--md-code-font);
+  font-size: 0.68rem;
+  color: var(--md-default-fg-color--lighter);
+  overflow-wrap: anywhere;
+}
+.vq-verdict { font-size: 0.75rem; max-width: 72ch; }
+.vq-verdict .vq-dot {
+  display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%;
+  margin-right: 0.35rem; background: var(--vq-down); vertical-align: 0.05rem;
+}
+.vq-actions { margin: 1.2rem 0 0.4rem; }
+.vq-actions .md-button { margin: 0 0.4rem 0.5rem 0; font-size: 0.72rem; }
+
+/* Figures: a quiet border, never a shadow. */
+.md-typeset figure img, .md-typeset .vq-shot {
+  border: 1px solid var(--vq-line);
+  border-radius: 6px;
+}
+.md-typeset figcaption { color: var(--md-default-fg-color--light); max-width: 64ch; }
+.vq-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.vq-pair figure { margin: 0; }
+
+/* Keyboard focus: the accent is darker than the light-mode header, so the header and tabs use
+   white rings there (1.30:1 before).  Inactive tab text needs 4.5:1 on the header blue. */
+[data-md-color-scheme="default"] .md-header,
+[data-md-color-scheme="default"] .md-tabs { --md-accent-fg-color: #ffffff; }
+.md-tabs__link { opacity: 0.85; }
+
+/* The verdict dot is a neutral marker: the verdict is carried by its words, not by a colour. */
+.vq-verdict .vq-dot { background: var(--md-default-fg-color--lighter); }
+
+/* Code: leave room for the copy button so it never covers the end of a one-line block, and give
+   it the code background so the characters under it do not show through. */
+.md-typeset pre > code { padding-right: 2.6rem; }
+.md-typeset .md-clipboard { background: var(--md-code-bg-color); border-radius: 4px; }
+
+/* Home figures: reserve the image's space before it loads and crop the registry and leaderboard
+   thumbnails to one height (the link opens the full page).  Sizes are those of the files in
+   docs/assets/site. */
+.md-typeset img[src*="site/card-"] { width: 100%; aspect-ratio: 1600 / 2095; }
+.md-typeset img[src*="site/card-vi-"] { aspect-ratio: 1600 / 2060; }
+.vq-pair img {
+  width: 100%;
+  aspect-ratio: 1600 / 738;
+  object-fit: cover;
+  object-position: top left;
+}
+
+/* The GitHub counters in the header read "0" until the repository has stars; the version fact
+   stays. */
+.md-source__fact--stars, .md-source__fact--forks { display: none; }

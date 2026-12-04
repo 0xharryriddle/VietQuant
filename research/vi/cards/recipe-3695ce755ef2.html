@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phá vỡ sau phí 15 bps · Kho nghiên cứu VietQuant</title>
+<meta name="description" content="Trên dữ liệu mô phỏng (seed 7, 756 ngày), phá vỡ động lượng N ngày 20 đạt tỷ lệ Sharpe 0,28 và sụt giảm tối đa −30,2%; sau khi đếm 2 lần thử, xác suất…">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-3695ce755ef2.html">
+<link rel="alternate" hreflang="vi" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-3695ce755ef2.html">
+<link rel="alternate" hreflang="en" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-af8f0a84cd2f.html">
+<meta property="og:title" content="Phá vỡ sau phí 15 bps · Kho nghiên cứu VietQuant">
+<meta property="og:description" content="Trên dữ liệu mô phỏng (seed 7, 756 ngày), phá vỡ động lượng N ngày 20 đạt tỷ lệ Sharpe 0,28 và sụt giảm tối đa −30,2%; sau khi đếm 2 lần thử, xác suất…">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="vi_VN">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-3695ce755ef2.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 880px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
+  line-height: var(--lh-title); }
+.claim { margin: var(--sp-3) 0 0; font-size: var(--fs-2xl); line-height: var(--lh-title);
+  font-weight: 500; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
+  color: var(--text-3); }
+.prov li { min-width: 0; overflow-wrap: anywhere; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
+  padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
+  background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
+.verdict b { font-weight: 600; color: var(--text); }
+.rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+.rule b { font-weight: 600; color: var(--text); }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.qa { margin: var(--sp-5) 0 0; display: grid; grid-template-columns: max-content 1fr;
+  gap: var(--sp-2) var(--sp-4); }
+.qa dt { color: var(--text-3); font-size: var(--fs-sm); }
+.qa dd { margin: 0; max-width: 75ch; text-wrap: pretty; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--sp-4) var(--sp-5); margin-top: var(--sp-5); padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.head .lab { font-size: var(--fs-sm); color: var(--text-2); }
+.head .val { font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-title);
+  font-variant-numeric: tabular-nums; }
+.head .ctx { font-size: var(--fs-xs); color: var(--text-3); }
+.list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 var(--sp-6); margin: 0; }
+.row { display: flex; justify-content: space-between; gap: var(--sp-4);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.row dt { color: var(--text-2); min-width: 0; }
+.row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.row.long { flex-direction: column; gap: var(--sp-1); }
+.row.long dd { text-align: left; }
+.sev { margin-right: var(--sp-2); font-weight: 600; }
+.fix { display: block; color: var(--text-2); }
+.eq { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.eq .y { display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; }
+.eq svg { display: block; width: 100%; height: calc(var(--sp-7) * 3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-1); }
+.eq .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; }
+.eq .base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke; }
+.eq .x { grid-column: 2; display: flex; justify-content: space-between; gap: var(--sp-3); }
+ul.plain { margin: 0; padding-left: var(--sp-5); }
+ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
+pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
+  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+@media (max-width: 480px) { main { padding: var(--sp-5) var(--sp-4); }
+  .claim { font-size: var(--fs-xl); } .qa { grid-template-columns: 1fr; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+
+.vq-reg { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.vq-reg h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; }
+.vq-reg h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.vq-reg .badges { margin-bottom: var(--sp-2); }
+.vq-reg ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text-2); }
+.vq-reg li { margin: var(--sp-1) 0; max-width: 75ch; }
+.vq-reg table { margin-top: var(--sp-2); }
+.vq-crumb { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.vq-level { margin-top: var(--sp-3); }
+
+.vq-reg table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.vq-reg th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.vq-reg .badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.vq-reg .lead { margin: var(--sp-2) 0 0; color: var(--text-2); max-width: 75ch; }
+@media (max-width: 640px) { .vq-reg thead { position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip: rect(0 0 0 0); } .vq-reg table, .vq-reg tbody, .vq-reg tr,
+  .vq-reg td { display: block; } .vq-reg td { border: 0; padding: var(--sp-1) 0; }
+  .vq-reg td[data-label]::before { content: attr(data-label); display: block;
+  font-size: var(--fs-xs); color: var(--text-3); } .vq-reg tr { padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line); } }
+</style></head><body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Kho nghiên cứu</a></li><li class="cur" aria-current="page" title="Phá vỡ sau phí 15 bps">Phá vỡ sau phí 15 bps</li></ol><ul class="vq-links"><li><a href="../../../leaderboard/vi.html">Bảng xếp hạng</a></li><li><a href="../../cards/recipe-af8f0a84cd2f.html" hreflang="en" lang="en">English</a></li></ul></nav></header>
+<h1>Phá vỡ sau phí 15 bps</h1>
+<p class="claim">Trên dữ liệu mô phỏng (seed 7, 756 ngày), phá vỡ động lượng N ngày 20 đạt tỷ lệ Sharpe 0,28 và sụt giảm tối đa −30,2%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 64%, dưới ngưỡng 95%, và mẫu 755 quan sát ngắn hơn độ dài hồ sơ tối thiểu (15444), nên giả thuyết chưa đủ bằng chứng.</p>
+<ul class="prov"><li>Dữ liệu: mô phỏng, seed 7</li><li>mã băm dữ liệu a16e5a8b9cba</li><li>Tập dữ liệu: ds_a16e5a8b9c</li><li>2019-01-01 đến 2021-01-25</li><li>VietQuant 0.3.1+gedda38b3d66a</li><li>cấu hình a1eebf720c10</li><li>kết quả 3695ce755ef2</li></ul>
+<div class="verdict v-inconclusive"><span class="dot" aria-hidden="true"></span>Kết luận: <b>Chưa đủ bằng chứng</b></div>
+<p class="rule"><b>Quy tắc kết luận:</b> Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong 2 cấu hình đã thử dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu.</p>
+<dl class="qa">
+<dt>Câu hỏi</dt><dd>Chiến lược phá vỡ động lượng 20 ngày có còn hiệu quả sau phí 15 bps không?</dd>
+<dt>Giả thuyết</dt><dd>Phá vỡ động lượng N ngày 20 vẫn có tỷ lệ Sharpe dương có ý nghĩa sau khi tính phí 15 bps mỗi lệnh (và khi phí tăng thêm 50%).</dd>
+</dl>
+<section class="heads">
+<div class="head"><div class="lab">Tỷ lệ Sharpe</div><div class="val">0,28</div><div class="ctx">2019-01-01 → 2021-01-25</div></div>
+<div class="head"><div class="lab">CAGR</div><div class="val">4,1%</div><div class="ctx">lãi kép hằng năm</div></div>
+<div class="head"><div class="lab">Sụt giảm tối đa</div><div class="val">−30,2%</div><div class="ctx">dài nhất 341 phiên</div></div>
+<div class="head"><div class="lab">Xác suất Sharpe giảm phát</div><div class="val">64%</div><div class="ctx">tốt nhất trong 2 lần thử; ngưỡng 95%</div></div>
+</section>
+<h2>Đường vốn</h2><figure class="eq"><div class="y" aria-hidden="true"><span>159,4</span><span>89,7</span></div><svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Đường vốn: phá vỡ động lượng N ngày 20. 2019-01-01 100,0, 2021-01-25 112,7, thấp nhất 89,7, cao nhất 159,4"><line class="base" x1="0" y1="133.6" x2="600" y2="133.6"/><path class="line" d="M0.0 133.6 L2.4 133.6 L4.8 133.6 L7.1 133.6 L9.5 133.6 L11.9 133.6 L14.3 133.6 L16.7 130.1 L19.0 123.1 L21.4 117.1 L23.8 118.3 L26.2 124.2 L28.6 129.2 L31.0 137.7 L33.3 132.1 L35.7 138.3 L38.1 139.8 L40.5 146.2 L42.9 147.9 L45.2 150.5 L47.6 155.1 L50.0 145.6 L52.4 143.9 L54.8 150.6 L57.1 148.2 L59.5 156.0 L61.9 149.0 L64.3 148.1 L66.7 145.8 L69.0 141.0 L71.4 135.8 L73.8 130.6 L76.2 141.7 L78.6 136.2 L81.0 126.3 L83.3 130.8 L85.7 127.8 L88.1 122.1 L90.5 118.5 L92.9 113.8 L95.2 110.2 L97.6 113.9 L100.0 115.6 L102.4 115.3 L104.8 117.5 L107.1 108.0 L109.5 104.2 L111.9 99.9 L114.3 98.6 L116.7 90.1 L119.0 92.3 L121.4 85.6 L123.8 83.7 L126.2 77.2 L128.6 78.2 L131.0 76.4 L133.3 88.5 L135.7 88.4 L138.1 85.0 L140.5 86.4 L142.9 76.8 L145.2 84.7 L147.6 80.6 L150.0 86.9 L152.4 78.6 L154.8 74.5 L157.1 57.9 L159.5 50.2 L161.9 58.4 L164.3 69.6 L166.7 65.8 L169.0 70.6 L171.4 75.1 L173.8 67.5 L176.2 68.0 L178.6 76.9 L181.0 84.8 L183.3 87.7 L185.7 89.4 L188.1 94.9 L190.5 76.1 L192.9 69.7 L195.2 81.6 L197.6 76.4 L200.0 88.0 L202.4 85.5 L204.8 88.0 L207.1 91.9 L209.5 101.7 L211.9 103.1 L214.3 120.3 L216.7 120.3 L219.0 112.7 L221.4 92.4 L223.8 98.5 L226.2 54.9 L228.6 58.8 L231.0 56.2 L233.3 54.3 L235.7 49.0 L238.1 41.7 L240.5 40.4 L242.9 49.9 L245.2 49.7 L247.6 56.4 L250.0 54.6 L252.4 61.4 L254.8 64.2 L257.1 64.2 L259.5 63.5 L261.9 63.8 L264.3 60.6 L266.7 66.8 L269.0 67.7 L271.4 77.0 L273.8 68.0 L276.2 76.9 L278.6 73.6 L281.0 75.9 L283.3 70.9 L285.7 79.9 L288.1 78.5 L290.5 83.6 L292.9 83.7 L295.2 83.0 L297.6 81.6 L300.0 76.6 L302.4 71.1 L304.8 58.7 L307.1 56.6 L309.5 52.4 L311.9 53.9 L314.3 54.7 L316.7 57.7 L319.0 57.3 L321.4 53.1 L323.8 51.0 L326.2 48.6 L328.6 54.2 L331.0 56.6 L333.3 66.1 L335.7 70.1 L338.1 71.7 L340.5 83.0 L342.9 91.4 L345.2 89.2 L347.6 90.2 L350.0 83.5 L352.4 92.1 L354.8 91.6 L357.1 92.3 L359.5 98.4 L361.9 87.4 L364.3 91.3 L366.7 88.6 L369.0 90.9 L371.4 96.9 L373.8 104.8 L376.2 102.9 L378.6 101.5 L381.0 96.4 L383.3 100.1 L385.7 100.4 L388.1 93.7 L390.5 86.8 L392.9 80.1 L395.2 83.7 L397.6 74.5 L400.0 78.5 L402.4 89.9 L404.8 98.5 L407.1 85.2 L409.5 86.7 L411.9 79.2 L414.3 72.6 L416.7 64.9 L419.0 72.0 L421.4 78.7 L423.8 78.2 L426.2 88.8 L428.6 79.0 L431.0 82.8 L433.3 84.3 L435.7 79.2 L438.1 81.5 L440.5 78.1 L442.9 66.7 L445.2 66.0 L447.6 57.3 L450.0 43.2 L452.4 45.8 L454.8 42.5 L457.1 38.6 L459.5 40.0 L461.9 44.2 L464.3 44.2 L466.7 47.8 L469.0 51.0 L471.4 54.7 L473.8 72.8 L476.2 72.8 L478.6 72.8 L481.0 72.8 L483.3 72.8 L485.7 72.8 L488.1 72.8 L490.5 79.6 L492.9 80.9 L495.2 85.3 L497.6 93.6 L500.0 69.2 L502.4 57.6 L504.8 50.8 L507.1 38.3 L509.5 32.1 L511.9 20.0 L514.3 22.4 L516.7 13.0 L519.0 14.8 L521.4 7.2 L523.8 6.7 L526.2 11.3 L528.6 6.9 L531.0 16.9 L533.3 28.2 L535.7 16.8 L538.1 18.0 L540.5 4.0 L542.9 6.8 L545.2 12.7 L547.6 16.0 L550.0 8.7 L552.4 10.3 L554.8 14.8 L557.1 31.7 L559.5 30.6 L561.9 34.9 L564.3 52.3 L566.7 59.0 L569.0 54.2 L571.4 47.3 L573.8 50.6 L576.2 49.1 L578.6 60.8 L581.0 72.1 L583.3 75.1 L585.7 83.7 L588.1 79.5 L590.5 92.5 L592.9 97.1 L595.2 100.1 L597.6 108.1 L600.0 106.0"/></svg><div class="x" aria-hidden="true"><span>2019-01-01</span><span>2021-01-25</span></div></figure>
+<h2>Số liệu</h2><dl class="list">
+<div class="row"><dt>Xác suất quá khớp (PBO), ngưỡng 50%</dt><dd>0%</dd></div>
+<div class="row"><dt>Xác suất Sharpe &gt; 0 (PSR)</dt><dd>69%</dd></div>
+<div class="row"><dt>Số giao dịch</dt><dd>485</dd></div>
+<div class="row"><dt>Số quan sát</dt><dd>755</dd></div>
+</dl>
+<h2>Bằng chứng</h2>
+<dl class="list">
+<div class="row"><dt>Số lần thử được đếm</dt><dd>2 / 2</dd></div>
+<div class="row"><dt>Kiểm tra nhìn trước</dt><dd>Đạt</dd></div>
+<div class="row"><dt>Hộp khóa (lockbox)</dt><dd>Chưa dùng</dd></div>
+</dl>
+<h2>Chẩn đoán</h2><ul class="plain">
+<li><b class="sev">Cao</b>3 giao dịch lớn nhất tạo ra 271% tổng lợi nhuận<span class="fix">Lợi thế dựa vào vài giao dịch ngoại lệ. Hãy chạy lại khi bỏ các giao dịch tốt nhất; nếu kết quả biến mất, hãy mở rộng mẫu hoặc tìm xem điều gì làm những giao dịch đó đặc biệt.</span></li>
+<li><b class="sev">Trung bình</b>30% đường vốn bootstrap theo khối có Sharpe bằng 0 hoặc thấp hơn<span class="fix">Sharpe dương có thể chỉ là may mắn của đường đi. Hãy kéo dài mẫu, kiểm tra ngoài mẫu và đếm mọi lần thử đã chạy (Sharpe giảm phát).</span></li>
+<li><b class="sev">Trung bình</b>Phí và thuế ăn mất 75% lợi nhuận gộp<span class="fix">Hãy giao dịch ít hơn: nới ngưỡng tín hiệu, kéo dài thời gian nắm giữ hoặc tái cân bằng thưa hơn, rồi kiểm tra lại với phí và thuế bán thực tế của thị trường.</span></li>
+<li><b class="sev">Trung bình</b>Chỉ số chuẩn cho lợi suất cao hơn với biến động thấp hơn<span class="fix">Mua và nắm giữ chỉ số chuẩn vượt trội chiến lược này; hãy biện minh cho rủi ro tăng thêm hoặc bỏ ý tưởng.</span></li>
+<li><b class="sev">Thấp</b>Lần chạy bao gồm 1 giai đoạn căng thẳng có tên<span class="fix">Hãy so sánh các lợi suất này với số liệu cả giai đoạn; chiến lược chỉ hiệu quả ngoài giai đoạn căng thẳng thì có rủi ro đuôi bị che giấu.</span></li>
+</ul>
+<h2>Giới hạn</h2><ul class="plain">
+<li>Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.</li>
+<li>Mô hình chi phí: phí giao dịch 15 bps; không mô hình hoá trượt giá hay tác động giá.</li>
+<li>Mẫu có 755 quan sát, ngắn hơn độ dài hồ sơ tối thiểu (15444).</li>
+<li>Chỉ các cấu hình nằm trong kế hoạch được đếm; mọi lần thử trước đó ngoài công cụ này không được biết.</li>
+</ul>
+<h2>Chi phí</h2><dl class="list">
+<div class="row"><dt>Thời gian thực</dt><dd>0,95 giây</dd></div>
+<div class="row"><dt>Thời gian CPU</dt><dd>0,91 giây</dd></div>
+<div class="row"><dt>Số lần thử</dt><dd>2</dd></div>
+<div class="row"><dt>Token mô hình ngôn ngữ</dt><dd>0</dd></div>
+</dl>
+<h2>Lệnh chạy lại</h2><pre>vietquant recipes run breakout-cost-15bps --lang vi --seed 7</pre>
+<section class="vq-reg"><h2>Kho nghiên cứu</h2><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="174" height="22" viewBox="0 0 174 22" role="img" aria-label="VietQuant: đã xác minh"><title>VietQuant: đã xác minh</title><rect x="0.5" y="0.5" width="173" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="98.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">đã xác minh</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="170" height="22" viewBox="0 0 170 22" role="img" aria-label="VietQuant: chưa tái lập"><title>VietQuant: chưa tái lập</title><rect x="0.5" y="0.5" width="169" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="94.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">chưa tái lập</text></g></svg><svg xmlns="http://www.w3.org/2000/svg" width="190" height="22" viewBox="0 0 190 22" role="img" aria-label="VietQuant: chưa mở lockbox"><title>VietQuant: chưa mở lockbox</title><rect x="0.5" y="0.5" width="189" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="114.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">chưa mở lockbox</text></g></svg></div><div class="vq-level"><b>Đã tái lập: Chưa đạt</b><ul><li>Có ít nhất một lần tái lập độc lập với mã băm kết quả trùng result_sha256 của thẻ; người tái lập có tên và khác người thêm thẻ.</li></ul></div><div class="vq-level"><b>Hộp khóa (lockbox): Chưa đạt</b><ul><li>evidence.lockbox là opened và provenance.config_hash có giá trị: lockbox chỉ mở một lần, trên cấu hình đã đóng băng.</li></ul></div><h3>Tái lập</h3><p class="lead">Chưa có lần tái lập nào được ghi lại.</p><p class="lead">Thêm bởi VietQuant maintainers ngày 2026-12-04</p><p class="lead"><a href="recipe-3695ce755ef2.json">Thẻ dạng JSON</a></p></section>
+<p class="note">Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư. thẻ 7ec81981f31e · kết quả 3695ce755ef2</p>
+<script type="application/vnd.vietquant.card+json">{"artifacts": [{"id": "equity", "kind": "series", "name": "phá vỡ động lượng N ngày 20", "points": [["2019-01-01", 100.0], ["2019-01-04", 100.0], ["2019-01-07", 100.0], ["2019-01-10", 100.0], ["2019-01-13", 100.0], ["2019-01-16", 100.0], ["2019-01-19", 100.0], ["2019-01-22", 101.643], ["2019-01-25", 104.8349], ["2019-01-28", 107.5839], ["2019-01-31", 107.0114], ["2019-02-03", 104.3073], ["2019-02-06", 102.0438], ["2019-02-09", 98.1475], ["2019-02-12", 100.6971], ["2019-02-15", 97.8753], ["2019-02-18", 97.1825], ["2019-02-21", 94.236], ["2019-02-24", 93.4696], ["2019-02-27", 92.2472], ["2019-03-02", 90.1623], ["2019-03-05", 94.5219], ["2019-03-08", 95.2724], ["2019-03-11", 92.2165], ["2019-03-14", 93.3171], ["2019-03-17", 89.7455], ["2019-03-20", 92.9643], ["2019-03-23", 93.3602], ["2019-03-26", 94.4031], ["2019-03-29", 96.6169], ["2019-04-01", 99.0308], ["2019-04-04", 101.3811], ["2019-04-07", 96.3067], ["2019-04-10", 98.8471], ["2019-04-13", 103.3864], ["2019-04-16", 101.3019], ["2019-04-19", 102.6923], ["2019-04-22", 105.3039], ["2019-04-25", 106.9314], ["2019-04-28", 109.1025], ["2019-05-01", 110.7273], ["2019-05-04", 109.0386], ["2019-05-07", 108.2907], ["2019-05-10", 108.4307], ["2019-05-13", 107.4221], ["2019-05-16", 111.7594], ["2019-05-19", 113.5172], ["2019-05-22", 115.4934], ["2019-05-25", 116.0519], ["2019-05-28", 119.9829], ["2019-05-31", 118.9526], ["2019-06-03", 122.0498], ["2019-06-06", 122.9127], ["2019-06-09", 125.8688], ["2019-06-12", 125.4196], ["2019-06-15", 126.2684], ["2019-06-18", 120.6813], ["2019-06-21", 120.7678], ["2019-06-24", 122.3], ["2019-06-27", 121.6695], ["2019-06-30", 126.0798], ["2019-07-03", 122.4588], ["2019-07-06", 124.3293], ["2019-07-09", 121.449], ["2019-07-12", 125.251], ["2019-07-15", 127.1006], ["2019-07-18", 134.7444], ["2019-07-21", 138.2455], ["2019-07-24", 134.4958], ["2019-07-27", 129.3739], ["2019-07-30", 131.1105], ["2019-08-02", 128.9092], ["2019-08-05", 126.8492], ["2019-08-08", 130.3292], ["2019-08-11", 130.0876], ["2019-08-14", 126.0243], ["2019-08-17", 122.4161], ["2019-08-20", 121.067], ["2019-08-23", 120.2992], ["2019-08-26", 117.7849], ["2019-08-29", 126.3873], ["2019-09-01", 129.312], ["2019-09-04", 123.8441], ["2019-09-07", 126.2516], ["2019-09-10", 120.9082], ["2019-09-13", 122.0571], ["2019-09-16", 120.9115], ["2019-09-19", 119.1368], ["2019-09-22", 114.6461], ["2019-09-25", 114.0229], ["2019-09-28", 106.1305], ["2019-10-01", 106.1168], ["2019-10-04", 109.6123], ["2019-10-07", 118.8936], ["2019-10-10", 116.0981], ["2019-10-13", 136.1255], ["2019-10-16", 134.3122], ["2019-10-19", 135.5224], ["2019-10-22", 136.3893], ["2019-10-25", 138.8262], ["2019-10-28", 142.1606], ["2019-10-31", 142.777], ["2019-11-03", 138.4193], ["2019-11-06", 138.4802], ["2019-11-09", 135.4411], ["2019-11-12", 136.2317], ["2019-11-15", 133.132], ["2019-11-18", 131.8217], ["2019-11-21", 131.8217], ["2019-11-24", 132.1857], ["2019-11-27", 132.0214], ["2019-11-30", 133.4739], ["2019-12-03", 130.6321], ["2019-12-06", 130.2497], ["2019-12-09", 125.9861], ["2019-12-12", 130.093], ["2019-12-15", 126.036], ["2019-12-18", 127.5344], ["2019-12-21", 126.4911], ["2019-12-24", 128.7786], ["2019-12-27", 124.6239], ["2019-12-30", 125.2819], ["2020-01-02", 122.9531], ["2020-01-05", 122.923], ["2020-01-08", 123.2444], ["2020-01-11", 123.8408], ["2020-01-14", 126.1526], ["2020-01-17", 128.6913], ["2020-01-20", 134.3808], ["2020-01-23", 135.3454], ["2020-01-26", 137.2352], ["2020-01-29", 136.5553], ["2020-02-01", 136.1969], ["2020-02-04", 134.8038], ["2020-02-07", 135.0252], ["2020-02-10", 136.9417], ["2020-02-13", 137.9185], ["2020-02-16", 138.9964], ["2020-02-19", 136.4363], ["2020-02-22", 135.346], ["2020-02-25", 130.9782], ["2020-02-28", 129.1229], ["2020-03-02", 128.4102], ["2020-03-05", 123.2411], ["2020-03-08", 119.3686], ["2020-03-11", 120.3775], ["2020-03-14", 119.9096], ["2020-03-17", 123.0029], ["2020-03-20", 119.0634], ["2020-03-23", 119.2718], ["2020-03-26", 118.9782], ["2020-03-29", 116.1794], ["2020-04-01", 121.2035], ["2020-04-04", 119.405], ["2020-04-07", 120.6548], ["2020-04-10", 119.5875], ["2020-04-13", 116.8473], ["2020-04-16", 113.208], ["2020-04-19", 114.0907], ["2020-04-22", 114.7222], ["2020-04-25", 117.0942], ["2020-04-28", 115.3955], ["2020-05-01", 115.2224], ["2020-05-04", 118.3021], ["2020-05-07", 121.4799], ["2020-05-10", 124.5619], ["2020-05-13", 122.9141], ["2020-05-16", 127.1068], ["2020-05-19", 125.2652], ["2020-05-22", 120.0411], ["2020-05-25", 116.1033], ["2020-05-28", 122.2205], ["2020-05-31", 121.5258], ["2020-06-03", 124.9671], ["2020-06-06", 127.9872], ["2020-06-09", 131.5301], ["2020-06-12", 128.2811], ["2020-06-15", 125.1927], ["2020-06-18", 125.4025], ["2020-06-21", 120.576], ["2020-06-24", 125.0405], ["2020-06-27", 123.311], ["2020-06-30", 122.639], ["2020-07-03", 124.9645], ["2020-07-06", 123.9241], ["2020-07-09", 125.491], ["2020-07-12", 130.7024], ["2020-07-15", 131.0238], ["2020-07-18", 135.0097], ["2020-07-21", 141.4776], ["2020-07-24", 140.2732], ["2020-07-27", 141.8098], ["2020-07-30", 143.5726], ["2020-08-02", 142.9252], ["2020-08-05", 141.019], ["2020-08-08", 141.0278], ["2020-08-11", 139.3492], ["2020-08-14", 137.9014], ["2020-08-17", 136.2136], ["2020-08-20", 127.8785], ["2020-08-23", 127.8785], ["2020-08-26", 127.8785], ["2020-08-29", 127.8785], ["2020-09-01", 127.8785], ["2020-09-04", 127.8785], ["2020-09-07", 127.8785], ["2020-09-10", 124.7854], ["2020-09-13", 124.1697], ["2020-09-16", 122.1529], ["2020-09-19", 118.3477], ["2020-09-22", 129.5451], ["2020-09-25", 134.8636], ["2020-09-28", 137.9726], ["2020-10-01", 143.7253], ["2020-10-04", 146.5753], ["2020-10-07", 152.1323], ["2020-10-10", 151.0057], ["2020-10-13", 155.3257], ["2020-10-16", 154.488], ["2020-10-19", 158.0017], ["2020-10-22", 158.2184], ["2020-10-25", 156.1238], ["2020-10-28", 158.1119], ["2020-10-31", 153.5387], ["2020-11-03", 148.3536], ["2020-11-06", 153.5909], ["2020-11-09", 153.0386], ["2020-11-12", 159.4491], ["2020-11-15", 158.1681], ["2020-11-18", 155.4633], ["2020-11-21", 153.9589], ["2020-11-24", 157.2832], ["2020-11-27", 156.5736], ["2020-11-30", 154.5123], ["2020-12-03", 146.76], ["2020-12-06", 147.2635], ["2020-12-09", 145.2978], ["2020-12-12", 137.2991], ["2020-12-15", 134.2172], ["2020-12-18", 136.4113], ["2020-12-21", 139.5812], ["2020-12-24", 138.0913], ["2020-12-27", 138.7597], ["2020-12-30", 133.3906], ["2021-01-02", 128.2427], ["2021-01-05", 126.8555], ["2021-01-08", 122.9131], ["2021-01-11", 124.8429], ["2021-01-14", 118.8738], ["2021-01-17", 116.7691], ["2021-01-20", 115.3893], ["2021-01-23", 111.7164], ["2021-01-25", 112.6956]], "role": "equity", "source": "backtest", "unit": "index"}], "card_sha256": "7ec81981f31e546faec922dc8964ec3db1bee293a9cf7ccc28994a45c447d2ad", "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), phá vỡ động lượng N ngày 20 đạt tỷ lệ Sharpe 0,28 và sụt giảm tối đa −30,2%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 64%, dưới ngưỡng 95%, và mẫu 755 quan sát ngắn hơn độ dài hồ sơ tối thiểu (15444), nên giả thuyết chưa đủ bằng chứng.", "cost": {"cpu_s": 0.909, "llm_calls": 0, "llm_tokens": 0, "trials": 2, "wall_s": 0.954}, "evidence": {"deflated_sharpe": 0.641866717363, "findings": [{"fix": "The edge rests on a few outliers. Re-run without the best trades; if the result disappears, widen the sample or find what makes those trades special.", "id": "concentration", "severity": "high", "title": "The top 3 trades make 271% of the total profit"}, {"fix": "The positive Sharpe could be luck of the path. Lengthen the sample, test out of sample, and count every trial you ran (deflated Sharpe).", "id": "lucky_curve", "severity": "medium", "title": "30% of block-bootstrapped curves have a Sharpe of 0 or less"}, {"fix": "Trade less: widen the signal threshold, lengthen the holding period or rebalance less often, and re-test with the market's real fees and sell tax.", "id": "high_turnover", "severity": "medium", "title": "Fees and tax eat 75% of the gross profit"}, {"fix": "A buy-and-hold of the benchmark dominates this strategy; justify the extra risk or drop the idea.", "id": "benchmark_beats_strategy", "severity": "medium", "title": "The benchmark returned more with less volatility"}, {"fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.", "id": "crisis_periods", "severity": "low", "title": "The run covers 1 named stress window"}], "lockbox": "not_used", "lookahead_audit": "pass", "n_obs": 755, "pbo": 0.0, "psr": 0.689051788496, "rejection_rule": "Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong 2 cấu hình đã thử dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu.", "trials": {"budget": 2, "n": 2}}, "hypothesis": "Phá vỡ động lượng N ngày 20 vẫn có tỷ lệ Sharpe dương có ý nghĩa sau khi tính phí 15 bps mỗi lệnh (và khi phí tăng thêm 50%).", "id": "recipe-3695ce755ef2", "kind": "recipe", "lang": "vi", "limits": ["Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.", "Mô hình chi phí: phí giao dịch 15 bps; không mô hình hoá trượt giá hay tác động giá.", "Mẫu có 755 quan sát, ngắn hơn độ dài hồ sơ tối thiểu (15444).", "Chỉ các cấu hình nằm trong kế hoạch được đếm; mọi lần thử trước đó ngoài công cụ này không được biết."], "metrics": [{"context": "2019-01-01 → 2021-01-25", "decimals": 2, "headline": true, "key": "sharpe", "label": "Tỷ lệ Sharpe", "unit": "number", "value": 0.2837672161576711}, {"context": "lãi kép hằng năm", "decimals": 1, "headline": true, "key": "cagr", "label": "CAGR", "unit": "pct", "value": 0.04069932009970878}, {"context": "dài nhất 341 phiên", "decimals": 1, "headline": true, "key": "max_drawdown", "label": "Sụt giảm tối đa", "unit": "pct", "value": -0.3022177694655007}, {"context": "tốt nhất trong 2 lần thử; ngưỡng 95%", "decimals": 0, "headline": true, "key": "deflated_sharpe", "label": "Xác suất Sharpe giảm phát", "unit": "pct", "value": 0.6418667173626976}, {"context": "ngưỡng 50%", "decimals": 0, "headline": false, "key": "pbo", "label": "Xác suất quá khớp (PBO)", "unit": "pct", "value": 0.0}, {"context": "", "decimals": 0, "headline": false, "key": "psr", "label": "Xác suất Sharpe > 0 (PSR)", "unit": "pct", "value": 0.6890517884956985}, {"context": "", "decimals": 0, "headline": false, "key": "trades", "label": "Số giao dịch", "unit": "int", "value": 485}, {"context": "", "decimals": 0, "headline": false, "key": "n_obs", "label": "Số quan sát", "unit": "int", "value": 755}], "provenance": {"code_version": "0.3.1+gedda38b3d66a", "command": "vietquant recipes run breakout-cost-15bps --lang vi --seed 7", "config": {"account": {"initial_cash": "1000000", "max_leverage": 2}, "costs": {"commission_bps": 15}, "data": {"synthetic": {"periods": 756, "seed": 7, "start": "2019-01-01T00:00:00Z", "symbols": ["AAA", "BBB", "CCC", "DDD"]}}, "strategy": {"name": "framework", "params": {"alpha": {"lookback": 20, "name": "momentum", "period": 5}, "portfolio": "equal"}}}, "config_hash": "a1eebf720c10f0b943cb93f8d4529c32b2423bc50074e325f441c88a5f02232f", "data": {"fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a", "period": "2019-01-01 to 2021-01-25", "source": "synthetic(seed=7)"}, "dataset": "ds_a16e5a8b9c", "seed": 7}, "question": "Chiến lược phá vỡ động lượng 20 ngày có còn hiệu quả sau phí 15 bps không?", "result_sha256": "3695ce755ef279cf16e8b4d0c6246527a1e33a161dc870535b5f64269cbff36d", "schema": "vietquant.card/1", "sources": [], "tags": ["cost", "recipe:breakout-cost-15bps"], "title": "Phá vỡ sau phí 15 bps", "verdict": "inconclusive"}</script>
+</main></body></html>

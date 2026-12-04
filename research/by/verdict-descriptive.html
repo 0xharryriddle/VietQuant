@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research registry: Descriptive · VietQuant</title>
+<meta name="description" content="78 sealed, reproducible research cards with verdicts and verification badges.">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/by/verdict-descriptive.html">
+<meta property="og:title" content="Research registry: Descriptive · VietQuant">
+<meta property="og:description" content="78 sealed, reproducible research cards with verdicts and verification badges.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/by/verdict-descriptive.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 1040px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+.lead { margin: var(--sp-2) 0 0; max-width: 75ch; color: var(--text-2); text-wrap: pretty; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-hover); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.filters { margin: var(--sp-5) 0 var(--sp-4); display: grid; gap: var(--sp-2); }
+.group { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
+.group .gl { min-width: 72px; font-size: var(--fs-sm); color: var(--text-3); }
+.group ul { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin: 0; padding: 0;
+  list-style: none; }
+.group a { display: inline-block; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line);
+  border-radius: var(--r-1); background: var(--surface); font-size: var(--fs-sm);
+  text-decoration: none; color: var(--text-2); }
+.group a:hover { border-color: var(--line-strong); color: var(--text); }
+.group a[aria-current="page"] { border-color: var(--accent); background: var(--accent-soft);
+  color: var(--text); font-weight: 500; }
+.count { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-sm); color: var(--text-2);
+  font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+td { padding: var(--sp-3); border-bottom: 1px solid var(--line); vertical-align: baseline; }
+td.title a { font-size: var(--fs-md); font-weight: 500; }
+td.title .claim { display: block; margin-top: var(--sp-1); color: var(--text-2);
+  max-width: 60ch; text-wrap: pretty; }
+td.hash, .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
+.badges svg { display: block; max-width: 100%; height: auto; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.empty { padding: var(--sp-5) 0; color: var(--text-2); }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+@media (max-width: 640px) {
+  main { padding: var(--sp-5) var(--sp-4); }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table, tbody, tr, td { display: block; }
+  tr { padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); }
+  td { border: 0; padding: var(--sp-1) 0; }
+  td[data-label]::before { content: attr(data-label); display: block; font-size: var(--fs-xs);
+    color: var(--text-3); }
+}
+
+.legend { margin: var(--sp-5) 0 0; padding: var(--sp-4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-2); }
+.legend h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-md); font-weight: 600; }
+.legend dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-2) var(--sp-4);
+  margin: 0; font-size: var(--fs-sm); }
+.legend dt { margin: 0; }
+.legend dd { margin: 0; color: var(--text-2); }
+.legend .verdict { gap: var(--sp-2); }
+.legend p { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--text-2); }
+.legend p a + a { margin-left: var(--sp-4); }
+td.hash { white-space: nowrap; }
+td .nobadge { color: var(--text-3); }
+@media (max-width: 640px) { .legend dl { grid-template-columns: 1fr; gap: var(--sp-1); }
+  .legend dd { margin-bottom: var(--sp-2); }
+  td.hash { white-space: normal; overflow-wrap: anywhere; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+</style></head>
+<body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Research registry</a></li><li class="cur" aria-current="page" title="Descriptive">Descriptive</li></ol><ul class="vq-links"><li><a href="../../leaderboard/">Leaderboard</a></li><li><a href="../vi/index.html" hreflang="vi" lang="vi">Tiếng Việt</a></li></ul></nav></header>
+<h1>Research registry</h1><p class="lead">Sealed Research Cards. Each was re-hashed when this site was built. A badge reports what was checked, not whether the method is right.</p><nav class="filters" aria-label="Filters"><div class="group"><span class="gl">Filters</span><ul><li><a href="../index.html">All</a></li></ul></div><div class="group"><span class="gl">Kind</span><ul><li><a href="../by/kind-bench.html">Benchmarks</a></li><li><a href="../by/kind-recipe.html">Recipes</a></li></ul></div><div class="group"><span class="gl">Verdict</span><ul><li><a href="../by/verdict-descriptive.html" aria-current="page">Descriptive</a></li><li><a href="../by/verdict-inconclusive.html">Inconclusive</a></li><li><a href="../by/verdict-not_supported.html">Not supported</a></li><li><a href="../by/verdict-supported.html">Supported</a></li></ul></div><div class="group"><span class="gl">Badge</span><ul><li><a href="../by/badge-verified.html">Verified</a></li></ul></div></nav><p class="count">12 cards</p><table><thead><tr><th scope="col">Card</th><th scope="col">Kind</th><th scope="col">Verdict</th><th scope="col">Badges</th><th scope="col">Reproductions</th><th scope="col">Result hash</th></tr></thead><tbody><tr><td class="title" data-label="Card"><a href="../cards/bench-f0fccdcda19b.html" lang="en">Evalbench v1: Qwen2.5-0.5B-Instruct</a><span class="claim" lang="en">Qwen2.5-0.5B-Instruct scored 0.9% (95% CI 0.0% to 2.2%) on 316 items; strongest category backtest traps at 5.0%, weakest research methods at 0.0%.</span></td><td data-label="Kind">Benchmarks</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">f0fccdcda19b</td></tr><tr><td class="title" data-label="Card"><a href="../cards/bench-9121e108ec36.html" lang="en">Evalbench v1: Qwen2.5-0.5B-Instruct + VietQuant LoRA</a><span class="claim" lang="en">Qwen2.5-0.5B-Instruct + VietQuant LoRA scored 22.8% (95% CI 17.4% to 28.8%) on 316 items; strongest category research methods at 57.4%, weakest quantitative exercises at 5.9%.</span></td><td data-label="Kind">Benchmarks</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">9121e108ec36</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-50c56ad2fef3.html" lang="en">HNX lot size</a><span class="claim" lang="en">According to the rulebook of HNX (Hanoi Stock Exchange) stocks (vn.hnx): lot size 100, settlement T+2, daily price band ±10%, no short selling.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">50c56ad2fef3</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-0cc2e309c5cc.html" lang="en">HOSE fees and taxes</a><span class="claim" lang="en">According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">0cc2e309c5cc</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-c8ef8a90e7cb.html" lang="en">HOSE price band</a><span class="claim" lang="en">According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">c8ef8a90e7cb</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-66db0a503cfd.html" lang="en">HOSE settlement cycle</a><span class="claim" lang="en">According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">66db0a503cfd</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-5e2e1690937a.html" lang="en">Kelly fraction</a><span class="claim" lang="en">On seeded synthetic data (seed 7, 1260 days), the estimated Kelly fraction of an equal-weight portfolio was 3.16; annual log growth was 16.3% at half Kelly, 21.7% at full Kelly and −0.8% at double Kelly.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">5e2e1690937a</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-5426cf6953a4.html" lang="en">Kelly sizing in a volatile market</a><span class="claim" lang="en">On seeded synthetic data (seed 7, 1260 days), the estimated Kelly fraction of an equal-weight portfolio was 1.90; annual log growth was 15.0% at half Kelly, 20.0% at full Kelly and −0.4% at double Kelly.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">5426cf6953a4</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-3c7bc3e8ace9.html" lang="en">Portfolio risk in a volatile market</a><span class="claim" lang="en">On seeded synthetic data (seed 7, 756 days), an equal-weight portfolio of 6 symbols had annualised volatility of 30.8%, a one-day 95% VaR of 2.97%, CVaR of 3.77% and a maximum drawdown of −34.1%.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">3c7bc3e8ace9</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-19a90320ace5.html" lang="en">Risk of an equal-weight portfolio</a><span class="claim" lang="en">On seeded synthetic data (seed 7, 756 days), an equal-weight portfolio of 6 symbols had annualised volatility of 18.7%, a one-day 95% VaR of 1.88%, CVaR of 2.27% and a maximum drawdown of −20.9%.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">19a90320ace5</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-f558666964fe.html" lang="en">US equity settlement</a><span class="claim" lang="en">According to the rulebook of US equities (NYSE / Nasdaq) (us.equity): lot size 1, settlement T+1, no daily price band, short selling allowed.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">f558666964fe</td></tr><tr><td class="title" data-label="Card"><a href="../cards/recipe-53704414706a.html" lang="en">VN30F contract rules</a><span class="claim" lang="en">According to the rulebook of VN30 index futures (HNX derivatives market) (vn.vn30f): lot size 1, settlement T+1, daily price band ±7%, short selling allowed.</span></td><td data-label="Kind">Recipes</td><td data-label="Verdict"><span class="verdict v-descriptive"><span class="dot" aria-hidden="true"></span>Descriptive</span></td><td data-label="Badges"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Reproductions">Not yet reproduced</td><td class="hash" data-label="Result hash">53704414706a</td></tr></tbody></table><p class="note">Statistics on historical or simulated data, not investment advice.</p>
+</main></body></html>

@@ -1,0 +1,93 @@
+{
+  "artifacts": [],
+  "card_sha256": "a70ed08ed26824b3fd17cb1fb8d9327ee223237ff967776876fb6990e171c800",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of cross-sectional momentum (long-short) 126 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
+  "cost": {
+    "cpu_s": 0.843,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.874
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Reject if truncating the data at sampled decision times changes any decision, which means the strategy used later data.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Every decision of cross-sectional momentum (long-short) 126 uses only data known at that time (no look-ahead).",
+  "id": "recipe-1410e6860743",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "The audit samples decision times; passing does not prove there is no look-ahead anywhere."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "audit",
+      "label": "Audit result",
+      "unit": "text",
+      "value": "pass"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_sampled",
+      "label": "Sampled times",
+      "unit": "int",
+      "value": 12
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_entry",
+      "label": "Biased entry signals",
+      "unit": "int",
+      "value": 0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_exit",
+      "label": "Biased exit signals",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run lookahead-momentum --lang en --seed 7",
+    "config_hash": "d06f08c80e80535baba7e7972229fcd10168e46ee4fdae66076e6862ea762ac1",
+    "data": {
+      "fingerprint": "f2ab43468c823aaf4922e771120cae8420c38c7dbdad1613dff2c32a45f9bfba",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_f2ab43468c",
+    "seed": 7
+  },
+  "question": "Does cross-sectional momentum look ahead?",
+  "result_sha256": "1410e6860743c780efd55362c196afa12309c2dc7b969fcce22e94baf5b6679f",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "lookahead",
+    "recipe:lookahead-momentum"
+  ],
+  "title": "Look-ahead audit: momentum",
+  "verdict": "supported"
+}

@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiểm soát sụt giảm · Kho nghiên cứu VietQuant</title>
+<meta name="description" content="Trên dữ liệu mô phỏng (seed 7, 756 ngày), sụt giảm tối đa của mục tiêu biến động là −13,8% so với −20,9% của tỷ trọng bằng nhau; xác suất mục tiêu biến…">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-910a63f5529e.html">
+<link rel="alternate" hreflang="vi" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-910a63f5529e.html">
+<link rel="alternate" hreflang="en" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-35a43255f089.html">
+<meta property="og:title" content="Kiểm soát sụt giảm · Kho nghiên cứu VietQuant">
+<meta property="og:description" content="Trên dữ liệu mô phỏng (seed 7, 756 ngày), sụt giảm tối đa của mục tiêu biến động là −13,8% so với −20,9% của tỷ trọng bằng nhau; xác suất mục tiêu biến…">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="vi_VN">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-910a63f5529e.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 880px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
+  line-height: var(--lh-title); }
+.claim { margin: var(--sp-3) 0 0; font-size: var(--fs-2xl); line-height: var(--lh-title);
+  font-weight: 500; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
+  color: var(--text-3); }
+.prov li { min-width: 0; overflow-wrap: anywhere; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
+  padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
+  background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
+.verdict b { font-weight: 600; color: var(--text); }
+.rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+.rule b { font-weight: 600; color: var(--text); }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.qa { margin: var(--sp-5) 0 0; display: grid; grid-template-columns: max-content 1fr;
+  gap: var(--sp-2) var(--sp-4); }
+.qa dt { color: var(--text-3); font-size: var(--fs-sm); }
+.qa dd { margin: 0; max-width: 75ch; text-wrap: pretty; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--sp-4) var(--sp-5); margin-top: var(--sp-5); padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.head .lab { font-size: var(--fs-sm); color: var(--text-2); }
+.head .val { font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-title);
+  font-variant-numeric: tabular-nums; }
+.head .ctx { font-size: var(--fs-xs); color: var(--text-3); }
+.list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 var(--sp-6); margin: 0; }
+.row { display: flex; justify-content: space-between; gap: var(--sp-4);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.row dt { color: var(--text-2); min-width: 0; }
+.row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.row.long { flex-direction: column; gap: var(--sp-1); }
+.row.long dd { text-align: left; }
+.sev { margin-right: var(--sp-2); font-weight: 600; }
+.fix { display: block; color: var(--text-2); }
+.eq { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.eq .y { display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; }
+.eq svg { display: block; width: 100%; height: calc(var(--sp-7) * 3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-1); }
+.eq .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; }
+.eq .base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke; }
+.eq .x { grid-column: 2; display: flex; justify-content: space-between; gap: var(--sp-3); }
+ul.plain { margin: 0; padding-left: var(--sp-5); }
+ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
+pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
+  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+@media (max-width: 480px) { main { padding: var(--sp-5) var(--sp-4); }
+  .claim { font-size: var(--fs-xl); } .qa { grid-template-columns: 1fr; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+
+.vq-reg { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.vq-reg h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; }
+.vq-reg h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.vq-reg .badges { margin-bottom: var(--sp-2); }
+.vq-reg ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text-2); }
+.vq-reg li { margin: var(--sp-1) 0; max-width: 75ch; }
+.vq-reg table { margin-top: var(--sp-2); }
+.vq-crumb { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.vq-level { margin-top: var(--sp-3); }
+
+.vq-reg table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.vq-reg th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.vq-reg .badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.vq-reg .lead { margin: var(--sp-2) 0 0; color: var(--text-2); max-width: 75ch; }
+@media (max-width: 640px) { .vq-reg thead { position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip: rect(0 0 0 0); } .vq-reg table, .vq-reg tbody, .vq-reg tr,
+  .vq-reg td { display: block; } .vq-reg td { border: 0; padding: var(--sp-1) 0; }
+  .vq-reg td[data-label]::before { content: attr(data-label); display: block;
+  font-size: var(--fs-xs); color: var(--text-3); } .vq-reg tr { padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line); } }
+</style></head><body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Kho nghiên cứu</a></li><li class="cur" aria-current="page" title="Kiểm soát sụt giảm">Kiểm soát sụt giảm</li></ol><ul class="vq-links"><li><a href="../../../leaderboard/vi.html">Bảng xếp hạng</a></li><li><a href="../../cards/recipe-35a43255f089.html" hreflang="en" lang="en">English</a></li></ul></nav></header>
+<h1>Kiểm soát sụt giảm</h1>
+<p class="claim">Trên dữ liệu mô phỏng (seed 7, 756 ngày), sụt giảm tối đa của mục tiêu biến động là −13,8% so với −20,9% của tỷ trọng bằng nhau; xác suất mục tiêu biến động tốt hơn theo bootstrap theo khối là 99% (đạt ngưỡng 95%), nên giả thuyết được ủng hộ.</p>
+<ul class="prov"><li>Dữ liệu: mô phỏng, seed 7</li><li>mã băm dữ liệu f3337b3212bb</li><li>Tập dữ liệu: ds_f3337b3212</li><li>2019-01-01 đến 2021-01-25</li><li>VietQuant 0.3.1+gedda38b3d66a</li><li>cấu hình a3032eb1a0e2</li><li>kết quả 910a63f5529e</li></ul>
+<div class="verdict v-supported"><span class="dot" aria-hidden="true"></span>Kết luận: <b>Được ủng hộ</b></div>
+<p class="rule"><b>Quy tắc kết luận:</b> Bác bỏ trừ khi xác suất bootstrap theo khối (400 lần) rằng mục tiêu biến động tốt hơn tỷ trọng bằng nhau về mức sụt giảm tối đa đạt ít nhất 0,95 và kiểm tra nhìn trước đạt. Ngược lại với xác suất ≤ 0,05 là bị bác bỏ ngược chiều; mẫu dưới 60 phiên là chưa đủ bằng chứng.</p>
+<dl class="qa">
+<dt>Câu hỏi</dt><dd>Kiểm soát sụt giảm bằng điều chỉnh theo biến động có giảm mức sụt giảm tối đa không?</dd>
+<dt>Giả thuyết</dt><dd>Mục tiêu biến động có mức sụt giảm tối đa thấp hơn tỷ trọng bằng nhau trên cùng dữ liệu, và khác biệt không do ngẫu nhiên.</dd>
+</dl>
+<section class="heads">
+<div class="head"><div class="lab">mục tiêu biến động</div><div class="val">−13,8%</div><div class="ctx">sụt giảm tối đa</div></div>
+<div class="head"><div class="lab">tỷ trọng bằng nhau</div><div class="val">−20,9%</div><div class="ctx">sụt giảm tối đa</div></div>
+<div class="head"><div class="lab">Xác suất tốt hơn</div><div class="val">99%</div><div class="ctx">bootstrap theo khối, 400 lần; ngưỡng 95%</div></div>
+<div class="head"><div class="lab">Chênh lệch</div><div class="val">7,0 điểm %</div><div class="ctx">3,6% … 19,7% (95%)</div></div>
+</section>
+<h2>Đường vốn</h2><figure class="eq"><div class="y" aria-hidden="true"><span>113,7</span><span>97,4</span></div><svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Đường vốn: mục tiêu biến động. 2019-01-01 100,0, 2021-01-25 106,3, thấp nhất 97,4, cao nhất 113,7"><line class="base" x1="0" y1="131.6" x2="600" y2="131.6"/><path class="line" d="M0.0 131.6 L2.4 131.6 L4.8 131.6 L7.1 131.6 L9.5 131.6 L11.9 131.6 L14.3 131.6 L16.7 131.6 L19.0 131.6 L21.4 131.6 L23.8 131.6 L26.2 131.6 L28.6 131.6 L31.0 131.6 L33.3 131.6 L35.7 131.6 L38.1 131.6 L40.5 131.6 L42.9 131.6 L45.2 131.6 L47.6 131.6 L50.0 131.6 L52.4 131.6 L54.8 131.6 L57.1 131.6 L59.5 131.6 L61.9 131.6 L64.3 131.6 L66.7 131.6 L69.0 131.6 L71.4 131.6 L73.8 131.6 L76.2 131.6 L78.6 131.6 L81.0 131.6 L83.3 131.6 L85.7 131.6 L88.1 131.6 L90.5 131.6 L92.9 131.6 L95.2 131.6 L97.6 131.6 L100.0 131.6 L102.4 128.8 L104.8 125.9 L107.1 130.9 L109.5 130.8 L111.9 122.7 L114.3 107.9 L116.7 107.9 L119.0 112.7 L121.4 116.3 L123.8 102.0 L126.2 95.3 L128.6 97.4 L131.0 96.3 L133.3 106.6 L135.7 105.3 L138.1 108.7 L140.5 118.0 L142.9 118.7 L145.2 124.4 L147.6 117.7 L150.0 119.1 L152.4 141.2 L154.8 120.2 L157.1 117.1 L159.5 109.0 L161.9 116.0 L164.3 116.3 L166.7 111.4 L169.0 111.9 L171.4 119.3 L173.8 112.0 L176.2 118.2 L178.6 119.1 L181.0 110.5 L183.3 113.0 L185.7 115.2 L188.1 113.6 L190.5 122.9 L192.9 127.0 L195.2 129.3 L197.6 114.6 L200.0 125.0 L202.4 146.5 L204.8 150.8 L207.1 156.0 L209.5 149.4 L211.9 152.9 L214.3 139.2 L216.7 141.1 L219.0 141.1 L221.4 143.0 L223.8 135.5 L226.2 137.4 L228.6 125.2 L231.0 106.0 L233.3 91.3 L235.7 88.0 L238.1 86.9 L240.5 74.4 L242.9 61.5 L245.2 78.6 L247.6 80.3 L250.0 76.4 L252.4 76.5 L254.8 88.7 L257.1 84.6 L259.5 84.4 L261.9 90.2 L264.3 97.1 L266.7 97.1 L269.0 103.3 L271.4 105.2 L273.8 112.5 L276.2 120.1 L278.6 118.1 L281.0 105.0 L283.3 102.3 L285.7 95.5 L288.1 103.7 L290.5 103.5 L292.9 106.7 L295.2 110.2 L297.6 108.3 L300.0 112.7 L302.4 115.0 L304.8 110.5 L307.1 113.1 L309.5 113.3 L311.9 118.6 L314.3 114.9 L316.7 107.0 L319.0 100.1 L321.4 98.9 L323.8 88.9 L326.2 92.1 L328.6 92.1 L331.0 88.8 L333.3 76.3 L335.7 73.7 L338.1 76.4 L340.5 69.5 L342.9 72.2 L345.2 77.8 L347.6 75.2 L350.0 72.0 L352.4 65.0 L354.8 58.6 L357.1 50.7 L359.5 50.5 L361.9 37.9 L364.3 39.4 L366.7 39.5 L369.0 37.1 L371.4 32.3 L373.8 38.9 L376.2 30.9 L378.6 34.9 L381.0 17.4 L383.3 25.7 L385.7 17.4 L388.1 4.0 L390.5 20.9 L392.9 18.9 L395.2 28.3 L397.6 57.3 L400.0 66.6 L402.4 81.0 L404.8 75.7 L407.1 84.7 L409.5 94.1 L411.9 80.5 L414.3 84.1 L416.7 93.8 L419.0 89.2 L421.4 75.4 L423.8 73.0 L426.2 77.0 L428.6 81.2 L431.0 85.3 L433.3 97.6 L435.7 101.9 L438.1 111.3 L440.5 113.8 L442.9 100.8 L445.2 103.3 L447.6 104.3 L450.0 100.7 L452.4 102.6 L454.8 87.5 L457.1 82.1 L459.5 82.7 L461.9 82.4 L464.3 83.3 L466.7 77.8 L469.0 87.9 L471.4 89.0 L473.8 90.6 L476.2 96.7 L478.6 89.0 L481.0 89.0 L483.3 96.0 L485.7 95.8 L488.1 73.6 L490.5 70.3 L492.9 83.6 L495.2 90.4 L497.6 97.5 L500.0 101.8 L502.4 99.5 L504.8 109.0 L507.1 103.7 L509.5 111.9 L511.9 112.2 L514.3 109.8 L516.7 115.8 L519.0 102.3 L521.4 119.9 L523.8 130.5 L526.2 138.9 L528.6 140.2 L531.0 120.4 L533.3 109.7 L535.7 107.6 L538.1 104.3 L540.5 89.1 L542.9 84.7 L545.2 70.4 L547.6 63.6 L550.0 55.8 L552.4 55.8 L554.8 48.8 L557.1 47.4 L559.5 39.9 L561.9 34.2 L564.3 35.1 L566.7 41.1 L569.0 45.1 L571.4 47.6 L573.8 61.1 L576.2 65.0 L578.6 64.5 L581.0 67.4 L583.3 64.2 L585.7 55.0 L588.1 64.3 L590.5 74.0 L592.9 66.5 L595.2 70.8 L597.6 79.7 L600.0 73.1"/></svg><div class="x" aria-hidden="true"><span>2019-01-01</span><span>2021-01-25</span></div></figure>
+<h2>Số liệu</h2><dl class="list">
+<div class="row"><dt>Số quan sát</dt><dd>755</dd></div>
+</dl>
+<h2>Bằng chứng</h2>
+<dl class="list">
+<div class="row"><dt>Số lần thử được đếm</dt><dd>2 / 2</dd></div>
+<div class="row"><dt>Xác suất Sharpe giảm phát</dt><dd>85%</dd></div>
+<div class="row"><dt>Xác suất backtest quá khớp</dt><dd>12%</dd></div>
+<div class="row"><dt>Kiểm tra nhìn trước</dt><dd>Đạt</dd></div>
+<div class="row"><dt>Hộp khóa (lockbox)</dt><dd>Chưa dùng</dd></div>
+</dl>
+<h2>Chẩn đoán</h2><ul class="plain">
+<li><b class="sev">Trung bình</b>29% đường vốn bootstrap theo khối có Sharpe bằng 0 hoặc thấp hơn<span class="fix">Sharpe dương có thể chỉ là may mắn của đường đi. Hãy kéo dài mẫu, kiểm tra ngoài mẫu và đếm mọi lần thử đã chạy (Sharpe giảm phát).</span></li>
+<li><b class="sev">Thấp</b>Lần chạy bao gồm 1 giai đoạn căng thẳng có tên<span class="fix">Hãy so sánh các lợi suất này với số liệu cả giai đoạn; chiến lược chỉ hiệu quả ngoài giai đoạn căng thẳng thì có rủi ro đuôi bị che giấu.</span></li>
+</ul>
+<h2>Giới hạn</h2><ul class="plain">
+<li>Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.</li>
+<li>Mô hình chi phí: phí giao dịch 10 bps; không mô hình hoá trượt giá hay tác động giá.</li>
+<li>Hai cấu hình được so sánh trên cùng một mẫu; bootstrap giữ phụ thuộc theo khối 10 phiên.</li>
+</ul>
+<h2>Chi phí</h2><dl class="list">
+<div class="row"><dt>Thời gian thực</dt><dd>0,84 giây</dd></div>
+<div class="row"><dt>Thời gian CPU</dt><dd>0,77 giây</dd></div>
+<div class="row"><dt>Số lần thử</dt><dd>2</dd></div>
+<div class="row"><dt>Token mô hình ngôn ngữ</dt><dd>0</dd></div>
+</dl>
+<h2>Lệnh chạy lại</h2><pre>vietquant recipes run drawdown-control --lang vi --seed 7</pre>
+<section class="vq-reg"><h2>Kho nghiên cứu</h2><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="174" height="22" viewBox="0 0 174 22" role="img" aria-label="VietQuant: đã xác minh"><title>VietQuant: đã xác minh</title><rect x="0.5" y="0.5" width="173" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="98.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">đã xác minh</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="170" height="22" viewBox="0 0 170 22" role="img" aria-label="VietQuant: chưa tái lập"><title>VietQuant: chưa tái lập</title><rect x="0.5" y="0.5" width="169" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="94.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">chưa tái lập</text></g></svg><svg xmlns="http://www.w3.org/2000/svg" width="190" height="22" viewBox="0 0 190 22" role="img" aria-label="VietQuant: chưa mở lockbox"><title>VietQuant: chưa mở lockbox</title><rect x="0.5" y="0.5" width="189" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="114.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">chưa mở lockbox</text></g></svg></div><div class="vq-level"><b>Đã tái lập: Chưa đạt</b><ul><li>Có ít nhất một lần tái lập độc lập với mã băm kết quả trùng result_sha256 của thẻ; người tái lập có tên và khác người thêm thẻ.</li></ul></div><div class="vq-level"><b>Hộp khóa (lockbox): Chưa đạt</b><ul><li>evidence.lockbox là opened và provenance.config_hash có giá trị: lockbox chỉ mở một lần, trên cấu hình đã đóng băng.</li></ul></div><h3>Tái lập</h3><p class="lead">Chưa có lần tái lập nào được ghi lại.</p><p class="lead">Thêm bởi VietQuant maintainers ngày 2026-12-04</p><p class="lead"><a href="recipe-910a63f5529e.json">Thẻ dạng JSON</a></p></section>
+<p class="note">Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư. thẻ 05fb38fa9f01 · kết quả 910a63f5529e</p>
+<script type="application/vnd.vietquant.card+json">{"artifacts": [{"id": "equity", "kind": "series", "name": "mục tiêu biến động", "points": [["2019-01-01", 100.0], ["2019-01-04", 100.0], ["2019-01-07", 100.0], ["2019-01-10", 100.0], ["2019-01-13", 100.0], ["2019-01-16", 100.0], ["2019-01-19", 100.0], ["2019-01-22", 100.0], ["2019-01-25", 100.0], ["2019-01-28", 100.0], ["2019-01-31", 100.0], ["2019-02-03", 100.0], ["2019-02-06", 100.0], ["2019-02-09", 100.0], ["2019-02-12", 100.0], ["2019-02-15", 100.0], ["2019-02-18", 100.0], ["2019-02-21", 100.0], ["2019-02-24", 100.0], ["2019-02-27", 100.0], ["2019-03-02", 100.0], ["2019-03-05", 100.0], ["2019-03-08", 100.0], ["2019-03-11", 100.0], ["2019-03-14", 100.0], ["2019-03-17", 100.0], ["2019-03-20", 100.0], ["2019-03-23", 100.0], ["2019-03-26", 100.0], ["2019-03-29", 100.0], ["2019-04-01", 100.0], ["2019-04-04", 100.0], ["2019-04-07", 100.0], ["2019-04-10", 100.0], ["2019-04-13", 100.0], ["2019-04-16", 100.0], ["2019-04-19", 100.0], ["2019-04-22", 100.0], ["2019-04-25", 100.0], ["2019-04-28", 100.0], ["2019-05-01", 100.0], ["2019-05-04", 100.0], ["2019-05-07", 100.0], ["2019-05-10", 100.2998], ["2019-05-13", 100.6129], ["2019-05-16", 100.0799], ["2019-05-19", 100.0845], ["2019-05-22", 100.9572], ["2019-05-25", 102.5502], ["2019-05-28", 102.552], ["2019-05-31", 102.0321], ["2019-06-03", 101.6474], ["2019-06-06", 103.1861], ["2019-06-09", 103.9094], ["2019-06-12", 103.6757], ["2019-06-15", 103.7934], ["2019-06-18", 102.6856], ["2019-06-21", 102.8335], ["2019-06-24", 102.4646], ["2019-06-27", 101.4601], ["2019-06-30", 101.3843], ["2019-07-03", 100.7775], ["2019-07-06", 101.4973], ["2019-07-09", 101.3443], ["2019-07-12", 98.9616], ["2019-07-15", 101.2293], ["2019-07-18", 101.5562], ["2019-07-21", 102.4352], ["2019-07-24", 101.6728], ["2019-07-27", 101.6412], ["2019-07-30", 102.1779], ["2019-08-02", 102.1185], ["2019-08-05", 101.3266], ["2019-08-08", 102.1112], ["2019-08-11", 101.439], ["2019-08-14", 101.3478], ["2019-08-17", 102.273], ["2019-08-20", 102.0017], ["2019-08-23", 101.7591], ["2019-08-26", 101.9312], ["2019-08-29", 100.9303], ["2019-09-01", 100.4903], ["2019-09-04", 100.2423], ["2019-09-07", 101.8272], ["2019-09-10", 100.7088], ["2019-09-13", 98.3994], ["2019-09-16", 97.9291], ["2019-09-19", 97.3735], ["2019-09-22", 98.0786], ["2019-09-25", 97.7051], ["2019-09-28", 99.1866], ["2019-10-01", 98.9814], ["2019-10-04", 98.9763], ["2019-10-07", 98.7774], ["2019-10-10", 99.5827], ["2019-10-13", 99.3722], ["2019-10-16", 100.6905], ["2019-10-19", 102.7551], ["2019-10-22", 104.3316], ["2019-10-25", 104.6959], ["2019-10-28", 104.8047], ["2019-10-31", 106.1596], ["2019-11-03", 107.5383], ["2019-11-06", 105.7081], ["2019-11-09", 105.525], ["2019-11-12", 105.938], ["2019-11-15", 105.9321], ["2019-11-18", 104.6164], ["2019-11-21", 105.0587], ["2019-11-24", 105.0827], ["2019-11-27", 104.4561], ["2019-11-30", 103.7128], ["2019-12-03", 103.7076], ["2019-12-06", 103.0495], ["2019-12-09", 102.8359], ["2019-12-12", 102.0559], ["2019-12-15", 101.2355], ["2019-12-18", 101.4485], ["2019-12-21", 102.862], ["2019-12-24", 103.153], ["2019-12-27", 103.888], ["2019-12-30", 103.0016], ["2020-01-02", 103.0202], ["2020-01-05", 102.6834], ["2020-01-08", 102.2987], ["2020-01-11", 102.5016], ["2020-01-14", 102.0338], ["2020-01-17", 101.7851], ["2020-01-20", 102.2675], ["2020-01-23", 101.9921], ["2020-01-26", 101.9701], ["2020-01-29", 101.4014], ["2020-02-01", 101.7917], ["2020-02-04", 102.6479], ["2020-02-07", 103.3882], ["2020-02-10", 103.5159], ["2020-02-13", 104.5892], ["2020-02-16", 104.255], ["2020-02-19", 104.2501], ["2020-02-22", 104.6007], ["2020-02-25", 105.9477], ["2020-02-28", 106.2253], ["2020-03-02", 105.9358], ["2020-03-05", 106.6778], ["2020-03-08", 106.3955], ["2020-03-11", 105.7931], ["2020-03-14", 106.0686], ["2020-03-17", 106.4113], ["2020-03-20", 107.1639], ["2020-03-23", 107.8606], ["2020-03-26", 108.705], ["2020-03-29", 108.7233], ["2020-04-01", 110.0868], ["2020-04-04", 109.9195], ["2020-04-07", 109.9104], ["2020-04-10", 110.1714], ["2020-04-13", 110.6841], ["2020-04-16", 109.9741], ["2020-04-19", 110.8339], ["2020-04-22", 110.4017], ["2020-04-25", 112.2866], ["2020-04-28", 111.3989], ["2020-05-01", 112.2939], ["2020-05-04", 113.7311], ["2020-05-07", 111.9147], ["2020-05-10", 112.1309], ["2020-05-13", 111.1123], ["2020-05-16", 108.0001], ["2020-05-19", 106.9982], ["2020-05-22", 105.4496], ["2020-05-25", 106.0194], ["2020-05-28", 105.0443], ["2020-05-31", 104.034], ["2020-06-03", 105.5024], ["2020-06-06", 105.1106], ["2020-06-09", 104.0651], ["2020-06-12", 104.5587], ["2020-06-15", 106.0426], ["2020-06-18", 106.3079], ["2020-06-21", 105.8739], ["2020-06-24", 105.4265], ["2020-06-27", 104.979], ["2020-06-30", 103.6578], ["2020-07-03", 103.1986], ["2020-07-06", 102.1886], ["2020-07-09", 101.9129], ["2020-07-12", 103.3121], ["2020-07-15", 103.0415], ["2020-07-18", 102.9332], ["2020-07-21", 103.3273], ["2020-07-24", 103.1243], ["2020-07-27", 104.7408], ["2020-07-30", 105.3265], ["2020-08-02", 105.2615], ["2020-08-05", 105.2942], ["2020-08-08", 105.2011], ["2020-08-11", 105.7885], ["2020-08-14", 104.7004], ["2020-08-17", 104.5851], ["2020-08-20", 104.4108], ["2020-08-23", 103.7531], ["2020-08-26", 104.5822], ["2020-08-29", 104.5875], ["2020-09-01", 103.8336], ["2020-09-04", 103.856], ["2020-09-07", 106.2379], ["2020-09-10", 106.5938], ["2020-09-13", 105.1619], ["2020-09-16", 104.4384], ["2020-09-19", 103.6669], ["2020-09-22", 103.2094], ["2020-09-25", 103.4485], ["2020-09-28", 102.4264], ["2020-10-01", 103.0034], ["2020-10-04", 102.122], ["2020-10-07", 102.086], ["2020-10-10", 102.3425], ["2020-10-13", 101.7014], ["2020-10-16", 103.1525], ["2020-10-19", 101.2586], ["2020-10-22", 100.1145], ["2020-10-25", 99.2141], ["2020-10-28", 99.0777], ["2020-10-31", 101.2061], ["2020-11-03", 102.3517], ["2020-11-06", 102.5795], ["2020-11-09", 102.9372], ["2020-11-12", 104.5704], ["2020-11-15", 105.0512], ["2020-11-18", 106.5907], ["2020-11-21", 107.3216], ["2020-11-24", 108.1546], ["2020-11-27", 108.1543], ["2020-11-30", 108.9101], ["2020-12-03", 109.0643], ["2020-12-06", 109.8637], ["2020-12-09", 110.4783], ["2020-12-12", 110.3875], ["2020-12-15", 109.7421], ["2020-12-18", 109.3059], ["2020-12-21", 109.0348], ["2020-12-24", 107.5859], ["2020-12-27", 107.1627], ["2020-12-30", 107.22], ["2021-01-02", 106.9107], ["2021-01-05", 107.2525], ["2021-01-08", 108.2381], ["2021-01-11", 107.2424], ["2021-01-14", 106.1979], ["2021-01-17", 107.007], ["2021-01-20", 106.5379], ["2021-01-23", 105.5842], ["2021-01-25", 106.2965]], "role": "equity", "source": "backtest", "unit": "index"}, {"id": "baseline", "kind": "series", "name": "tỷ trọng bằng nhau", "points": [["2019-01-01", 100.0], ["2019-01-04", 102.7958], ["2019-01-07", 98.8578], ["2019-01-10", 98.2496], ["2019-01-13", 97.4112], ["2019-01-16", 99.1798], ["2019-01-19", 99.8832], ["2019-01-22", 103.6509], ["2019-01-25", 104.8651], ["2019-01-28", 108.8356], ["2019-01-31", 109.5843], ["2019-02-03", 108.7277], ["2019-02-06", 109.1461], ["2019-02-09", 110.0348], ["2019-02-12", 109.3655], ["2019-02-15", 112.7461], ["2019-02-18", 113.0676], ["2019-02-21", 112.2645], ["2019-02-24", 113.7755], ["2019-02-27", 113.747], ["2019-03-02", 111.2904], ["2019-03-05", 114.4548], ["2019-03-08", 112.6989], ["2019-03-11", 112.455], ["2019-03-14", 114.0658], ["2019-03-17", 114.0665], ["2019-03-20", 113.058], ["2019-03-23", 114.2698], ["2019-03-26", 121.7791], ["2019-03-29", 117.9134], ["2019-04-01", 116.6204], ["2019-04-04", 117.3833], ["2019-04-07", 115.5752], ["2019-04-10", 117.1795], ["2019-04-13", 119.6945], ["2019-04-16", 119.854], ["2019-04-19", 122.3845], ["2019-04-22", 122.6522], ["2019-04-25", 119.6504], ["2019-04-28", 123.7713], ["2019-05-01", 125.3956], ["2019-05-04", 126.8716], ["2019-05-07", 124.318], ["2019-05-10", 124.1985], ["2019-05-13", 125.3989], ["2019-05-16", 123.5599], ["2019-05-19", 123.8934], ["2019-05-22", 126.5146], ["2019-05-25", 130.8916], ["2019-05-28", 130.8936], ["2019-05-31", 129.641], ["2019-06-03", 128.7143], ["2019-06-06", 133.908], ["2019-06-09", 136.2462], ["2019-06-12", 135.9535], ["2019-06-15", 136.9268], ["2019-06-18", 133.6446], ["2019-06-21", 134.3166], ["2019-06-24", 132.8662], ["2019-06-27", 129.5692], ["2019-06-30", 128.839], ["2019-07-03", 127.5323], ["2019-07-06", 129.2042], ["2019-07-09", 128.3925], ["2019-07-12", 124.2585], ["2019-07-15", 127.7743], ["2019-07-18", 130.2464], ["2019-07-21", 132.3156], ["2019-07-24", 130.1213], ["2019-07-27", 130.3657], ["2019-07-30", 131.3374], ["2019-08-02", 131.8391], ["2019-08-05", 129.7565], ["2019-08-08", 131.717], ["2019-08-11", 128.6123], ["2019-08-14", 126.6047], ["2019-08-17", 127.7691], ["2019-08-20", 127.3788], ["2019-08-23", 127.0924], ["2019-08-26", 127.5761], ["2019-08-29", 125.4054], ["2019-09-01", 123.9054], ["2019-09-04", 123.2687], ["2019-09-07", 126.7207], ["2019-09-10", 123.7589], ["2019-09-13", 118.5287], ["2019-09-16", 117.4372], ["2019-09-19", 116.1387], ["2019-09-22", 118.5108], ["2019-09-25", 117.5931], ["2019-09-28", 121.2633], ["2019-10-01", 120.9615], ["2019-10-04", 120.651], ["2019-10-07", 120.1088], ["2019-10-10", 122.9387], ["2019-10-13", 121.6472], ["2019-10-16", 125.6437], ["2019-10-19", 131.5385], ["2019-10-22", 133.5334], ["2019-10-25", 134.3972], ["2019-10-28", 134.5093], ["2019-10-31", 138.5934], ["2019-11-03", 142.577], ["2019-11-06", 135.998], ["2019-11-09", 135.6407], ["2019-11-12", 136.5586], ["2019-11-15", 136.4237], ["2019-11-18", 131.216], ["2019-11-21", 132.8765], ["2019-11-24", 132.9794], ["2019-11-27", 130.7991], ["2019-11-30", 127.3559], ["2019-12-03", 127.5511], ["2019-12-06", 125.6219], ["2019-12-09", 124.9349], ["2019-12-12", 122.6218], ["2019-12-15", 119.6103], ["2019-12-18", 121.8962], ["2019-12-21", 126.7323], ["2019-12-24", 126.8856], ["2019-12-27", 129.7349], ["2019-12-30", 127.4029], ["2020-01-02", 127.5257], ["2020-01-05", 126.529], ["2020-01-08", 125.3492], ["2020-01-11", 126.6178], ["2020-01-14", 125.16], ["2020-01-17", 124.5001], ["2020-01-20", 126.1227], ["2020-01-23", 125.5561], ["2020-01-26", 125.3703], ["2020-01-29", 123.345], ["2020-02-01", 124.168], ["2020-02-04", 127.2294], ["2020-02-07", 129.3761], ["2020-02-10", 129.4464], ["2020-02-13", 132.5157], ["2020-02-16", 131.5299], ["2020-02-19", 131.7555], ["2020-02-22", 132.4251], ["2020-02-25", 136.369], ["2020-02-28", 137.0178], ["2020-03-02", 136.1266], ["2020-03-05", 138.5897], ["2020-03-08", 138.2676], ["2020-03-11", 137.0488], ["2020-03-14", 137.794], ["2020-03-17", 139.0763], ["2020-03-20", 140.7352], ["2020-03-23", 142.9028], ["2020-03-26", 144.5029], ["2020-03-29", 144.3692], ["2020-04-01", 148.122], ["2020-04-04", 147.2883], ["2020-04-07", 146.3438], ["2020-04-10", 147.0674], ["2020-04-13", 147.9658], ["2020-04-16", 145.4518], ["2020-04-19", 147.1103], ["2020-04-22", 145.7258], ["2020-04-25", 150.8592], ["2020-04-28", 148.3239], ["2020-05-01", 150.3228], ["2020-05-04", 152.7283], ["2020-05-07", 149.1793], ["2020-05-10", 150.2371], ["2020-05-13", 147.5508], ["2020-05-16", 139.2401], ["2020-05-19", 136.2389], ["2020-05-22", 132.9254], ["2020-05-25", 134.3105], ["2020-05-28", 132.4628], ["2020-05-31", 130.2024], ["2020-06-03", 133.2291], ["2020-06-06", 131.8998], ["2020-06-09", 130.1541], ["2020-06-12", 130.773], ["2020-06-15", 134.5125], ["2020-06-18", 134.9834], ["2020-06-21", 133.5646], ["2020-06-24", 132.1951], ["2020-06-27", 130.8376], ["2020-06-30", 127.6397], ["2020-07-03", 125.1473], ["2020-07-06", 122.4128], ["2020-07-09", 121.8877], ["2020-07-12", 124.441], ["2020-07-15", 124.1794], ["2020-07-18", 124.5108], ["2020-07-21", 125.5194], ["2020-07-24", 124.8971], ["2020-07-27", 128.7901], ["2020-07-30", 130.1132], ["2020-08-02", 130.2379], ["2020-08-05", 130.4797], ["2020-08-08", 130.7239], ["2020-08-11", 133.5155], ["2020-08-14", 130.7913], ["2020-08-17", 130.5969], ["2020-08-20", 130.0696], ["2020-08-23", 128.4847], ["2020-08-26", 129.9436], ["2020-08-29", 130.0093], ["2020-09-01", 127.479], ["2020-09-04", 127.6424], ["2020-09-07", 133.8715], ["2020-09-10", 134.8378], ["2020-09-13", 131.4197], ["2020-09-16", 129.8556], ["2020-09-19", 127.1726], ["2020-09-22", 126.7827], ["2020-09-25", 127.3012], ["2020-09-28", 124.6194], ["2020-10-01", 126.209], ["2020-10-04", 124.85], ["2020-10-07", 124.6953], ["2020-10-10", 126.1326], ["2020-10-13", 124.0558], ["2020-10-16", 128.8287], ["2020-10-19", 124.5521], ["2020-10-22", 122.8892], ["2020-10-25", 122.8761], ["2020-10-28", 124.0656], ["2020-10-31", 130.7213], ["2020-11-03", 134.6994], ["2020-11-06", 136.4218], ["2020-11-09", 138.6343], ["2020-11-12", 143.8273], ["2020-11-15", 147.1385], ["2020-11-18", 152.7027], ["2020-11-21", 151.4671], ["2020-11-24", 153.4771], ["2020-11-27", 154.2647], ["2020-11-30", 157.9956], ["2020-12-03", 158.6613], ["2020-12-06", 161.6746], ["2020-12-09", 165.0905], ["2020-12-12", 164.518], ["2020-12-15", 162.0886], ["2020-12-18", 160.2627], ["2020-12-21", 159.3018], ["2020-12-24", 153.7201], ["2020-12-27", 151.6454], ["2020-12-30", 152.4017], ["2021-01-02", 151.3324], ["2021-01-05", 151.38], ["2021-01-08", 158.1034], ["2021-01-11", 154.1107], ["2021-01-14", 147.9953], ["2021-01-17", 152.078], ["2021-01-20", 150.2807], ["2021-01-23", 145.0085], ["2021-01-25", 146.9298]], "role": "baseline", "source": "backtest", "unit": "index"}], "card_sha256": "05fb38fa9f013c3f252e1598b760427a9a75beaecbb725be67c01c86889af87d", "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), sụt giảm tối đa của mục tiêu biến động là −13,8% so với −20,9% của tỷ trọng bằng nhau; xác suất mục tiêu biến động tốt hơn theo bootstrap theo khối là 99% (đạt ngưỡng 95%), nên giả thuyết được ủng hộ.", "cost": {"cpu_s": 0.772, "llm_calls": 0, "llm_tokens": 0, "trials": 2, "wall_s": 0.845}, "evidence": {"bootstrap": {"ci_high": 0.197205402137, "ci_low": 0.0355144913427, "diff": 0.0703718701883, "metric": "max_drawdown", "n_boot": 400, "p_better": 0.9925}, "deflated_sharpe": 0.853233430732, "findings": [{"fix": "The positive Sharpe could be luck of the path. Lengthen the sample, test out of sample, and count every trial you ran (deflated Sharpe).", "id": "lucky_curve", "severity": "medium", "title": "29% of block-bootstrapped curves have a Sharpe of 0 or less"}, {"fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.", "id": "crisis_periods", "severity": "low", "title": "The run covers 1 named stress window"}], "lockbox": "not_used", "lookahead_audit": "pass", "n_obs": 755, "pbo": 0.125, "rejection_rule": "Bác bỏ trừ khi xác suất bootstrap theo khối (400 lần) rằng mục tiêu biến động tốt hơn tỷ trọng bằng nhau về mức sụt giảm tối đa đạt ít nhất 0,95 và kiểm tra nhìn trước đạt. Ngược lại với xác suất ≤ 0,05 là bị bác bỏ ngược chiều; mẫu dưới 60 phiên là chưa đủ bằng chứng.", "trials": {"budget": 2, "n": 2}}, "hypothesis": "Mục tiêu biến động có mức sụt giảm tối đa thấp hơn tỷ trọng bằng nhau trên cùng dữ liệu, và khác biệt không do ngẫu nhiên.", "id": "recipe-910a63f5529e", "kind": "recipe", "lang": "vi", "limits": ["Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.", "Mô hình chi phí: phí giao dịch 10 bps; không mô hình hoá trượt giá hay tác động giá.", "Hai cấu hình được so sánh trên cùng một mẫu; bootstrap giữ phụ thuộc theo khối 10 phiên."], "metrics": [{"context": "sụt giảm tối đa", "decimals": 1, "headline": true, "key": "treat", "label": "mục tiêu biến động", "unit": "pct", "value": -0.1383659991716435}, {"context": "sụt giảm tối đa", "decimals": 1, "headline": true, "key": "base", "label": "tỷ trọng bằng nhau", "unit": "pct", "value": -0.2087378693599221}, {"context": "bootstrap theo khối, 400 lần; ngưỡng 95%", "decimals": 0, "headline": true, "key": "p_better", "label": "Xác suất tốt hơn", "unit": "pct", "value": 0.9925}, {"context": "3,6% … 19,7% (95%)", "decimals": 1, "headline": true, "key": "diff", "label": "Chênh lệch", "unit": "pp", "value": 7.037187018827861}, {"context": "", "decimals": 0, "headline": false, "key": "n_obs", "label": "Số quan sát", "unit": "int", "value": 755}], "provenance": {"code_version": "0.3.1+gedda38b3d66a", "command": "vietquant recipes run drawdown-control --lang vi --seed 7", "config": {"account": {"initial_cash": "1000000"}, "costs": {"commission_bps": 10}, "data": {"synthetic": {"periods": 756, "seed": 7, "start": "2019-01-01T00:00:00Z", "symbols": ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]}}, "strategy": {"name": "risk_parity_vol_target", "params": {"method": "inverse_vol", "target_vol": 0.08, "window": 126}}}, "config_hash": "a3032eb1a0e25f852c4a1a33b1b3a6f36cfdf376786712f8eb170c1a194d1bae", "data": {"fingerprint": "f3337b3212bb7d4bb26442dba6281ae5abb5f97e96beec158bf96eb2f5adedb7", "period": "2019-01-01 to 2021-01-25", "source": "synthetic(seed=7)"}, "dataset": "ds_f3337b3212", "seed": 7}, "question": "Kiểm soát sụt giảm bằng điều chỉnh theo biến động có giảm mức sụt giảm tối đa không?", "result_sha256": "910a63f5529ecd3ef5582937facd47cffff098fbb25f176d62eabc2459860503", "schema": "vietquant.card/1", "sources": [], "tags": ["volatility", "recipe:drawdown-control"], "title": "Kiểm soát sụt giảm", "verdict": "supported"}</script>
+</main></body></html>

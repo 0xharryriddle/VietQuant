@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bảng xếp hạng Evalbench v1 · VietQuant</title>
+<meta name="description" content="Qwen2.5-0.5B-Instruct + VietQuant LoRA dẫn đầu với 22,8% (khoảng tin cậy 95% từ 17,4% đến 28,8%) trên 316 câu; đã so sánh 3 lượt chạy.">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/leaderboard/vi.html">
+<link rel="alternate" hreflang="en" href="https://0xharryriddle.github.io/VietQuant/leaderboard/">
+<link rel="alternate" hreflang="vi" href="https://0xharryriddle.github.io/VietQuant/leaderboard/vi.html">
+<meta property="og:title" content="Bảng xếp hạng Evalbench v1 · VietQuant">
+<meta property="og:description" content="Qwen2.5-0.5B-Instruct + VietQuant LoRA dẫn đầu với 22,8% (khoảng tin cậy 95% từ 17,4% đến 28,8%) trên 316 câu; đã so sánh 3 lượt chạy.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="vi_VN">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/leaderboard/vi.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: calc(var(--sp-7) * 28); margin: 0 auto;
+  padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
+  line-height: var(--lh-title); }
+.statement { margin: var(--sp-3) 0 0; max-width: 75ch; font-size: var(--fs-lg);
+  line-height: var(--lh-text); text-wrap: pretty; font-variant-numeric: tabular-nums; }
+.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
+  color: var(--text-3); }
+.about { margin: var(--sp-3) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-hover); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.table-wrap { margin-top: var(--sp-5); overflow-x: auto; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-2); }
+.table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums; }
+th { position: sticky; top: 0; background: var(--sunken); color: var(--text-2); font-weight: 500;
+  text-align: left; padding: 0; border-bottom: 1px solid var(--line-strong);
+  vertical-align: bottom; }
+th.num, td.num { text-align: right; }
+th button { all: unset; box-sizing: border-box; display: flex; align-items: flex-end;
+  gap: var(--sp-1); width: 100%; min-height: calc(var(--sp-5) + var(--sp-3));
+  padding: var(--sp-2); cursor: pointer; color: inherit; font: inherit;
+  line-height: var(--lh-title); }
+th.num button { flex-direction: row-reverse; justify-content: flex-start; text-align: right; }
+th button:hover { background: var(--line); }
+th button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+th .dir { display: inline-block; min-width: var(--sp-3); color: var(--text); }
+td { padding: var(--sp-2); border-bottom: 1px solid var(--line); white-space: nowrap;
+  vertical-align: baseline; }
+tbody tr:last-child td { border-bottom: 0; }
+td.model { white-space: normal; min-width: calc(var(--sp-7) * 3);
+  max-width: calc(var(--sp-7) * 5); }
+td.model .runner { display: block; color: var(--text-3); font-size: var(--fs-xs); }
+td.model .flag { display: block; color: var(--warn); font-size: var(--fs-xs); }
+td .best { font-weight: 600; }
+td .score { display: block; }
+td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.interval { display: inline-flex; flex-direction: column; align-items: flex-end;
+  gap: var(--sp-1); margin-top: var(--sp-1); }
+.interval .ci { color: var(--text-3); font-size: var(--fs-xs); }
+.track { position: relative; display: block; width: calc(var(--sp-7) * 2);
+  height: var(--sp-2); background: var(--line); border-radius: var(--r-1); overflow: hidden; }
+.track i { position: absolute; top: 0; bottom: 0; background: var(--text-3); }
+.track b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
+  background: var(--text); }
+.sticky { position: sticky; left: 0; background: var(--surface); }
+th.sticky { background: var(--sunken); z-index: 1; }
+ul.plain { margin: 0; padding-left: var(--sp-5); }
+ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
+@media (max-width: 480px) {
+  main { padding: var(--sp-5) var(--sp-4); }
+  .statement { font-size: var(--fs-md); }
+  td.model { min-width: calc(var(--sp-7) * 3); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+</style></head><body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li class="cur" aria-current="page" title="Bảng xếp hạng Evalbench v1">Bảng xếp hạng Evalbench v1</li></ol><ul class="vq-links"><li><a href="../research/vi/">Kho nghiên cứu</a></li><li><a href="./" hreflang="en" lang="en">English</a></li></ul></nav></header>
+<h1>Bảng xếp hạng Evalbench v1</h1>
+<p class="statement">Qwen2.5-0.5B-Instruct + VietQuant LoRA dẫn đầu với 22,8% (khoảng tin cậy 95% từ 17,4% đến 28,8%) trên 316 câu; đã so sánh 3 lượt chạy.</p>
+<ul class="prov"><li>bộ câu hỏi v1</li><li>sha256 baa9f018b8ed</li><li>316 câu</li><li>đã so sánh 3 lượt chạy</li></ul>
+<p class="about">Evalbench chấm điểm các trợ lý AI trên các câu hỏi định lượng mô phỏng theo mẫu, bằng tiếng Việt và tiếng Anh; cùng một đoạn mã chấm mọi lượt chạy bên dưới. <a href="https://0xharryriddle.github.io/VietQuant/evalbench/">Cách Evalbench hoạt động</a> · <a href="../research/vi/">Kho nghiên cứu</a></p>
+<div class="table-wrap" role="region" aria-label="Bảng xếp hạng" tabindex="0">
+<table><thead><tr><th scope="col" class="num" data-kind="num"><button type="button" title="Sắp xếp theo Hạng"><span>Hạng</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="sticky" data-kind="text"><button type="button" title="Sắp xếp theo Mô hình"><span>Mô hình</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="num" data-kind="num" aria-sort="descending"><button type="button" title="Sắp xếp theo Tổng, khoảng tin cậy 95%"><span>Tổng, khoảng tin cậy 95%</span><span class="dir" aria-hidden="true">▼</span></button></th><th scope="col" class="num" data-kind="num"><button type="button" title="Sắp xếp theo Bài tập định lượng"><span>Bài tập định lượng</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="num" data-kind="num"><button type="button" title="Sắp xếp theo Phương pháp nghiên cứu"><span>Phương pháp nghiên cứu</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="num" data-kind="num"><button type="button" title="Sắp xếp theo Bẫy backtest"><span>Bẫy backtest</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="num" data-kind="num"><button type="button" title="Sắp xếp theo Quy tắc thị trường VN"><span>Quy tắc thị trường VN</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="num" data-kind="num"><button type="button" title="Sắp xếp theo Tiếng Việt"><span>Tiếng Việt</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="num" data-kind="num"><button type="button" title="Sắp xếp theo Tiếng Anh"><span>Tiếng Anh</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="num" data-kind="num"><button type="button" title="Sắp xếp theo Số câu"><span>Số câu</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="" data-kind="text"><button type="button" title="Sắp xếp theo Ngày chạy"><span>Ngày chạy</span><span class="dir" aria-hidden="true"></span></button></th><th scope="col" class="" data-kind="text"><button type="button" title="Sắp xếp theo Cấu hình"><span>Cấu hình</span><span class="dir" aria-hidden="true"></span></button></th></tr></thead>
+<tbody><tr><td class="num" data-v="1">1</td><td class="model sticky" data-v="Qwen2.5-0.5B-Instruct + VietQuant LoRA">Qwen2.5-0.5B-Instruct + VietQuant LoRA<span class="runner">Endpoint tương thích OpenAI</span></td><td class="num" data-v="0.227848"><span class="score"><span class="best">22,8%</span></span><span class="interval"><span class="track" aria-hidden="true"><i style="left:17.41%;width:11.39%"></i><b style="left:22.78%"></b></span><span class="ci">17,4% – 28,8%</span></span></td><td class="num" data-v="0.058824"><span class="best">5,9%</span></td><td class="num" data-v="0.574074"><span class="best">57,4%</span></td><td class="num" data-v="0.333333"><span class="best">33,3%</span></td><td class="num" data-v="0.196970"><span class="best">19,7%</span></td><td class="num" data-v="0.202532"><span class="best">20,3%</span></td><td class="num" data-v="0.253165"><span class="best">25,3%</span></td><td class="num" data-v="316">316</td><td data-v="2026-12-04">2026-12-04</td><td class="mono" data-v="fd1441ae19445ffdcfd03f721b4965a6e5810557252f5d29a977a393fb43f2c8">fd1441ae1944</td></tr><tr><td class="num" data-v="2">2</td><td class="model sticky" data-v="baseline-first-option">baseline-first-option<span class="runner">Mốc so sánh: luôn chọn phương án đầu</span></td><td class="num" data-v="0.094937"><span class="score">9,5%</span><span class="interval"><span class="track" aria-hidden="true"><i style="left:5.06%;width:8.86%"></i><b style="left:9.49%"></b></span><span class="ci">5,1% – 13,9%</span></span></td><td class="num" data-v="0.000000">0,0%</td><td class="num" data-v="0.259259">25,9%</td><td class="num" data-v="0.200000">20,0%</td><td class="num" data-v="0.060606">6,1%</td><td class="num" data-v="0.094937">9,5%</td><td class="num" data-v="0.094937">9,5%</td><td class="num" data-v="316">316</td><td data-v="2026-12-04">2026-12-04</td><td class="mono" data-v="5c198d1cb1e2064c72b1b625a7f85bf30826bed0e57d23781d329141cc6002e1">5c198d1cb1e2</td></tr><tr><td class="num" data-v="3">3</td><td class="model sticky" data-v="Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct<span class="runner">Endpoint tương thích OpenAI</span></td><td class="num" data-v="0.009494"><span class="score">0,9%</span><span class="interval"><span class="track" aria-hidden="true"><i style="left:0.00%;width:2.22%"></i><b style="left:0.95%"></b></span><span class="ci">0,0% – 2,2%</span></span></td><td class="num" data-v="0.000000">0,0%</td><td class="num" data-v="0.000000">0,0%</td><td class="num" data-v="0.050000">5,0%</td><td class="num" data-v="0.000000">0,0%</td><td class="num" data-v="0.012658">1,3%</td><td class="num" data-v="0.006329">0,6%</td><td class="num" data-v="316">316</td><td data-v="2026-12-04">2026-12-04</td><td class="mono" data-v="867591efd0fea1cd905eb08a44abe3e12a3027275dc71ef77a61806462f5bd4b">867591efd0fe</td></tr></tbody></table></div>
+<h2>Cách đọc bảng</h2><ul class="plain"><li>Điểm đo câu trả lời cho các câu hỏi mô phỏng theo mẫu, được chấm bằng mã VietQuant; không đo kỹ năng giao dịch và không phải khuyến nghị đầu tư.</li><li>Khoảng tin cậy là khoảng bootstrap phân vị 95%, lấy mẫu lại theo từng bài toán (bản tiếng Việt và tiếng Anh của một bài toán đi cùng nhau). Hai khoảng chồng lên nhau nghĩa là thứ tự chưa được xác lập.</li><li>Mỗi hàng là một lượt chạy, không phải một mô hình: ngày chạy là ngày ghi trong tệp kết quả và mã băm cấu hình xác định thiết lập của lượt chạy đó.</li><li>Chỉ so các lượt chạy có cùng mã băm bộ câu hỏi và cùng các câu. Câu thiếu hoặc lỗi bị chấm 0.</li></ul>
+<script>
+(function () {
+  var table = document.querySelector("table");
+  var heads = table.querySelectorAll("th");
+  var body = table.tBodies[0];
+  function value(row, col, kind) {
+    var cell = row.cells[col];
+    var raw = cell.getAttribute("data-v");
+    return kind === "num" ? parseFloat(raw) : raw.toLowerCase();
+  }
+  heads.forEach(function (th, col) {
+    var button = th.querySelector("button");
+    button.addEventListener("click", function () {
+      var kind = th.getAttribute("data-kind");
+      var next = th.getAttribute("aria-sort") === "descending" ? "ascending" : "descending";
+      if (kind === "text" && !th.getAttribute("aria-sort")) next = "ascending";
+      heads.forEach(function (h) {
+        h.removeAttribute("aria-sort");
+        h.querySelector(".dir").textContent = "";
+      });
+      th.setAttribute("aria-sort", next);
+      th.querySelector(".dir").textContent = next === "ascending" ? "\u25B2" : "\u25BC";
+      var rows = Array.prototype.slice.call(body.rows);
+      var sign = next === "ascending" ? 1 : -1;
+      rows.sort(function (a, b) {
+        var x = value(a, col, kind), y = value(b, col, kind);
+        if (x < y) return -sign;
+        if (x > y) return sign;
+        return a.rowIndex - b.rowIndex;
+      });
+      rows.forEach(function (r) { body.appendChild(r); });
+    });
+  });
+})();
+</script>
+</main></body></html>

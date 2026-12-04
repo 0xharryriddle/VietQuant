@@ -1,0 +1,94 @@
+{
+  "artifacts": [],
+  "card_sha256": "d25f3f89b83de2dc61561e1c2eb0dc4c19c49e11edbf1a81f2b5cab7ca8d71ef",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the factor “signed-volume flow (foreign-flow style)” had a mean rank IC of 0.007 (IC information ratio 0.02); after counting 3 candidates, its deflated probability is 52%, below the 95% bar, so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.306,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.351
+  },
+  "evidence": {
+    "deflated_sharpe": 0.524000673198,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.967741935484,
+    "rejection_rule": "Reject if the deflated Sharpe probability of the best of the 3 candidate(s) is below 0.95 or its mean IC is not positive.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "The factor “signed-volume flow (foreign-flow style)” has a positive rank IC with the next 5-day return that stays significant after counting every candidate tried.",
+  "id": "recipe-6aa96bf31206",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "IC is measured on the whole research sample; no separate lockbox.",
+    "Canonical expression: Div(Sum(Mul(Sign(Sub($close,Ref($close,1))),$volume),5),Sum($volume,5))"
+  ],
+  "metrics": [
+    {
+      "context": "signed-volume flow (foreign-flow style)",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "Mean rank IC",
+      "unit": "number",
+      "value": 0.007001639932287676
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC information ratio",
+      "unit": "number",
+      "value": 0.020673302235332206
+    },
+    {
+      "context": "3 candidates; bar 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Deflated probability",
+      "unit": "pct",
+      "value": 0.5240006731977942
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Candidates",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run factor-flow --lang en --seed 7",
+    "config_hash": "343459d03c381abd5a39cfe98a74d5b6ef69a8d4385c9fbe46a9d70a6402d6f5",
+    "data": {
+      "fingerprint": "5e94fc5ccfa41c53bdde5f7ac33140826290e52271244034aa28d6c56e95787f",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5e94fc5ccf",
+    "seed": 7
+  },
+  "question": "Does a foreign-flow style factor (signed volume flow) predict returns?",
+  "result_sha256": "6aa96bf3120663520c3392da29c71cdabcf2a399819fff2cbb61ebf108d8f953",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-flow"
+  ],
+  "title": "Foreign-flow style factor",
+  "verdict": "not_supported"
+}

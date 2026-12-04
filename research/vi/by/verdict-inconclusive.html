@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kho nghiên cứu: Chưa đủ bằng chứng · VietQuant</title>
+<meta name="description" content="78 thẻ nghiên cứu đã niêm phong, tái lập được, kèm kết luận và huy hiệu xác minh.">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/vi/by/verdict-inconclusive.html">
+<meta property="og:title" content="Kho nghiên cứu: Chưa đủ bằng chứng · VietQuant">
+<meta property="og:description" content="78 thẻ nghiên cứu đã niêm phong, tái lập được, kèm kết luận và huy hiệu xác minh.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="vi_VN">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/vi/by/verdict-inconclusive.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 1040px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+.lead { margin: var(--sp-2) 0 0; max-width: 75ch; color: var(--text-2); text-wrap: pretty; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-hover); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.filters { margin: var(--sp-5) 0 var(--sp-4); display: grid; gap: var(--sp-2); }
+.group { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
+.group .gl { min-width: 72px; font-size: var(--fs-sm); color: var(--text-3); }
+.group ul { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin: 0; padding: 0;
+  list-style: none; }
+.group a { display: inline-block; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line);
+  border-radius: var(--r-1); background: var(--surface); font-size: var(--fs-sm);
+  text-decoration: none; color: var(--text-2); }
+.group a:hover { border-color: var(--line-strong); color: var(--text); }
+.group a[aria-current="page"] { border-color: var(--accent); background: var(--accent-soft);
+  color: var(--text); font-weight: 500; }
+.count { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-sm); color: var(--text-2);
+  font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+td { padding: var(--sp-3); border-bottom: 1px solid var(--line); vertical-align: baseline; }
+td.title a { font-size: var(--fs-md); font-weight: 500; }
+td.title .claim { display: block; margin-top: var(--sp-1); color: var(--text-2);
+  max-width: 60ch; text-wrap: pretty; }
+td.hash, .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
+.badges svg { display: block; max-width: 100%; height: auto; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); white-space: nowrap; }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.empty { padding: var(--sp-5) 0; color: var(--text-2); }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+@media (max-width: 640px) {
+  main { padding: var(--sp-5) var(--sp-4); }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table, tbody, tr, td { display: block; }
+  tr { padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); }
+  td { border: 0; padding: var(--sp-1) 0; }
+  td[data-label]::before { content: attr(data-label); display: block; font-size: var(--fs-xs);
+    color: var(--text-3); }
+}
+
+.legend { margin: var(--sp-5) 0 0; padding: var(--sp-4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-2); }
+.legend h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-md); font-weight: 600; }
+.legend dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-2) var(--sp-4);
+  margin: 0; font-size: var(--fs-sm); }
+.legend dt { margin: 0; }
+.legend dd { margin: 0; color: var(--text-2); }
+.legend .verdict { gap: var(--sp-2); }
+.legend p { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--text-2); }
+.legend p a + a { margin-left: var(--sp-4); }
+td.hash { white-space: nowrap; }
+td .nobadge { color: var(--text-3); }
+@media (max-width: 640px) { .legend dl { grid-template-columns: 1fr; gap: var(--sp-1); }
+  .legend dd { margin-bottom: var(--sp-2); }
+  td.hash { white-space: normal; overflow-wrap: anywhere; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+</style></head>
+<body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Kho nghiên cứu</a></li><li class="cur" aria-current="page" title="Chưa đủ bằng chứng">Chưa đủ bằng chứng</li></ol><ul class="vq-links"><li><a href="../../../leaderboard/vi.html">Bảng xếp hạng</a></li><li><a href="../../index.html" hreflang="en" lang="en">English</a></li></ul></nav></header>
+<h1>Kho nghiên cứu</h1><p class="lead">Các Thẻ nghiên cứu đã niêm phong. Mỗi thẻ được băm lại khi dựng trang này. Huy hiệu cho biết điều gì đã được kiểm tra, không cho biết phương pháp có đúng hay không.</p><nav class="filters" aria-label="Bộ lọc"><div class="group"><span class="gl">Bộ lọc</span><ul><li><a href="../index.html">Tất cả</a></li></ul></div><div class="group"><span class="gl">Loại</span><ul><li><a href="../by/kind-bench.html">Đánh giá mô hình</a></li><li><a href="../by/kind-recipe.html">Công thức</a></li></ul></div><div class="group"><span class="gl">Kết luận</span><ul><li><a href="../by/verdict-descriptive.html">Mô tả</a></li><li><a href="../by/verdict-inconclusive.html" aria-current="page">Chưa đủ bằng chứng</a></li><li><a href="../by/verdict-not_supported.html">Không được ủng hộ</a></li><li><a href="../by/verdict-supported.html">Được ủng hộ</a></li></ul></div><div class="group"><span class="gl">Huy hiệu</span><ul><li><a href="../by/badge-verified.html">Đã xác minh</a></li></ul></div></nav><p class="count">4 thẻ</p><table><thead><tr><th scope="col">Thẻ</th><th scope="col">Loại</th><th scope="col">Kết luận</th><th scope="col">Huy hiệu</th><th scope="col">Tái lập</th><th scope="col">Mã băm kết quả</th></tr></thead><tbody><tr><td class="title" data-label="Thẻ"><a href="../cards/recipe-6fcf2f8bdf8c.html" lang="vi">Hồi quy về trung bình trên hai mã</a><span class="claim" lang="vi">Trên dữ liệu mô phỏng (seed 7, 756 ngày), đảo chiều z-score 20 đạt tỷ lệ Sharpe 0,49 và sụt giảm tối đa −16,3%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 89%, dưới ngưỡng 95%, và mẫu 755 quan sát ngắn hơn độ dài hồ sơ tối thiểu (1395), nên giả thuyết chưa đủ bằng chứng.</span></td><td data-label="Loại">Công thức</td><td data-label="Kết luận"><span class="verdict v-inconclusive"><span class="dot" aria-hidden="true"></span>Chưa đủ bằng chứng</span></td><td data-label="Huy hiệu"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="174" height="22" viewBox="0 0 174 22" role="img" aria-label="VietQuant: đã xác minh"><title>VietQuant: đã xác minh</title><rect x="0.5" y="0.5" width="173" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="98.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">đã xác minh</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Tái lập">Chưa tái lập</td><td class="hash" data-label="Mã băm kết quả">6fcf2f8bdf8c</td></tr><tr><td class="title" data-label="Thẻ"><a href="../cards/recipe-3695ce755ef2.html" lang="vi">Phá vỡ sau phí 15 bps</a><span class="claim" lang="vi">Trên dữ liệu mô phỏng (seed 7, 756 ngày), phá vỡ động lượng N ngày 20 đạt tỷ lệ Sharpe 0,28 và sụt giảm tối đa −30,2%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 64%, dưới ngưỡng 95%, và mẫu 755 quan sát ngắn hơn độ dài hồ sơ tối thiểu (15444), nên giả thuyết chưa đủ bằng chứng.</span></td><td data-label="Loại">Công thức</td><td data-label="Kết luận"><span class="verdict v-inconclusive"><span class="dot" aria-hidden="true"></span>Chưa đủ bằng chứng</span></td><td data-label="Huy hiệu"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="174" height="22" viewBox="0 0 174 22" role="img" aria-label="VietQuant: đã xác minh"><title>VietQuant: đã xác minh</title><rect x="0.5" y="0.5" width="173" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="98.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">đã xác minh</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Tái lập">Chưa tái lập</td><td class="hash" data-label="Mã băm kết quả">3695ce755ef2</td></tr><tr><td class="title" data-label="Thẻ"><a href="../cards/recipe-290412e634e2.html" lang="vi">SMA 20/50 sau phí 25 bps</a><span class="claim" lang="vi">Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,66 và sụt giảm tối đa −16,3%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 86%, dưới ngưỡng 95%, và mẫu 755 quan sát ngắn hơn độ dài hồ sơ tối thiểu (1687), nên giả thuyết chưa đủ bằng chứng.</span></td><td data-label="Loại">Công thức</td><td data-label="Kết luận"><span class="verdict v-inconclusive"><span class="dot" aria-hidden="true"></span>Chưa đủ bằng chứng</span></td><td data-label="Huy hiệu"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="174" height="22" viewBox="0 0 174 22" role="img" aria-label="VietQuant: đã xác minh"><title>VietQuant: đã xác minh</title><rect x="0.5" y="0.5" width="173" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="98.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">đã xác minh</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Tái lập">Chưa tái lập</td><td class="hash" data-label="Mã băm kết quả">290412e634e2</td></tr><tr><td class="title" data-label="Thẻ"><a href="../cards/recipe-907195803367.html" lang="vi">SMA sau thuế bán của HOSE</a><span class="claim" lang="vi">Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,14 và sụt giảm tối đa −25,9%; sau khi đếm 2 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 59%, dưới ngưỡng 95%, và mẫu 755 quan sát ngắn hơn độ dài hồ sơ tối thiểu (43595), nên giả thuyết chưa đủ bằng chứng.</span></td><td data-label="Loại">Công thức</td><td data-label="Kết luận"><span class="verdict v-inconclusive"><span class="dot" aria-hidden="true"></span>Chưa đủ bằng chứng</span></td><td data-label="Huy hiệu"><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="174" height="22" viewBox="0 0 174 22" role="img" aria-label="VietQuant: đã xác minh"><title>VietQuant: đã xác minh</title><rect x="0.5" y="0.5" width="173" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="98.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">đã xác minh</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg></div></td><td data-label="Tái lập">Chưa tái lập</td><td class="hash" data-label="Mã băm kết quả">907195803367</td></tr></tbody></table><p class="note">Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư.</p>
+</main></body></html>
