@@ -163,6 +163,12 @@ def test_initialize_and_tools_list(spawn) -> None:
         "recipes_list",
         "recipe_run",
         "card_verify",
+        "evals_list",
+        "evals_info",
+        "evals_items",
+        "evals_score",
+        "training_reward",
+        "evals_compare",
     }
     for tool in tools:
         assert tool["description"]

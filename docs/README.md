@@ -65,6 +65,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Statistical arbitrage, dependence and tail risk](statistical-arbitrage.md) | Engle–Granger and Johansen cointegration, Kalman smoothing and EM, OU bands (Bertram, Leung–Li, s-scores), copulas, extreme value theory and path signatures. |
 | [Numerical core](numerics.md) | The pure-Python numerical layer: roots, linear algebra, FFT, quadrature, least squares, special functions, PDE, Sobol QMC and AAD. |
 | [LLM training data](training-data.md) | `vietquant.training`: the exercise bank, grader and reward functions, preference pairs, tool-use conversations, pre-training corpus and the recipe build. |
+| [Post-training](post-training.md) | Data, one reward core for TRL, verl, OpenRLHF and `verifiers`, the OpenRLHF reward server, LLaMA-Factory and Axolotl files, rejection sampling, decontamination, and the evaluate-compare-gate loop. |
 | [Video material](video.md) | `vietquant.video`: from an agent's brief to analysis, storyboard, narration, captions, frames, animation components and an export bundle. |
 | [Video design](video-design.md) | The design contract for video frames: tokens, type, grid, safe zones, charts, motion and the audit. |
 | [Hedge fund simulation](hedge-fund.md) | `vietquant.fund`: a fund run from one JSON spec (`run_fund`, `vietquant fund`, the MCP `fund_run` tool): universe, pods, platform, accounting, risk and report. Global first (US equities and ETFs, CME futures, G10 FX, crypto perpetuals), Vietnam as one market. |
@@ -111,6 +112,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Publishing](publishing.md) | `vietquant publish`: push a training dataset or a model folder to the Hugging Face Hub with the standard library, as a dry run unless you pass `--yes`. |
 | [Course](learn.md) | `vietquant learn`: ten lessons in Vietnamese and English with exercises seeded from your student id and graded by VietQuant. |
 | [Evalbench](evalbench.md) | `vietquant evalbench`: a versioned benchmark of quant, research-method, trap and Vietnamese-rule questions whose keys VietQuant computes, with bootstrap intervals and a leaderboard. |
+| [Evals](evals.md) | `vietquant evals`: 46 public quant, finance and business benchmarks at pinned revisions, rule and LLM-judge scorers, pass@k, maj@n, cluster-bootstrap intervals, paired checkpoint comparison, sweeps and CI gates. |
 | [Agent skills](agent-skills.md) | `vietquant agent`: playbooks in the open Agent Skills format for Claude Code, Codex, Cursor and `AGENTS.md`, and the MCP configuration. |
 | [Fine-tuning on the exercise bank](finetune.md) | An optional LoRA fine-tune of a small model on the training exercise bank with MLX on Apple silicon, in a separate environment. |
 | [Vietnamese and English app](app-vietnamese.md) | The local web app in Vietnamese and English, and its Ask page. |

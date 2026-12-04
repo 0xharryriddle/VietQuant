@@ -148,8 +148,9 @@ Fewer tools means fewer mis-selections, and lets an operator expose a narrow pro
 | `fund` | `fund_run` |
 | `video` | `video_brief_schema`, `video_guide`, `video_analyze`, `video_plan`, `video_check`, `video_frame` |
 | `ask` | `ask_plan`, `ask_run`, `recipes_list`, `recipe_run`, `card_verify` |
+| `evals` | `evals_list`, `evals_info`, `evals_items`, `evals_score`, `training_reward`, `evals_compare` |
 
-`--read-only` keeps strictly the tools with `readOnlyHint: true`, and combines with `--toolsets` (both must allow a tool). It removes everything that registers a dataset, records a trial or fetches: `dataset_synthetic`, `dataset_load_csv`, `backtest`, `lockbox_open`, `optimize`, `walk_forward`, `factor_eval`, `factor_mine`, `portfolio_optimize`, `fund_run`, `macro_fetch`, `ask_run`, `recipe_run`. What remains: `markets`, `strategies`, `study_report`, `budget`, `audit_lookahead`, `labels`, `analytics`, `runs`, `run_table`, `dataset_bars`, `dataset_stats`, `chart`, `dashboard`, `ask_plan`, `recipes_list`, `card_verify` and the six macro readers (`macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`). Since no remaining tool creates a dataset or run, `audit_lookahead`, `labels`, `chart` and the data tools can only work with what already exists (earlier trials in the study, the macro store, inline data where the tool accepts it). Tools added by plugins belong to no toolset and are hidden once `--toolsets` is given.
+`--read-only` keeps strictly the tools with `readOnlyHint: true`, and combines with `--toolsets` (both must allow a tool). It removes everything that registers a dataset, records a trial or fetches: `dataset_synthetic`, `dataset_load_csv`, `backtest`, `lockbox_open`, `optimize`, `walk_forward`, `factor_eval`, `factor_mine`, `portfolio_optimize`, `fund_run`, `macro_fetch`, `ask_run`, `recipe_run`. What remains: `markets`, `strategies`, `study_report`, `budget`, `audit_lookahead`, `labels`, `analytics`, `runs`, `run_table`, `dataset_bars`, `dataset_stats`, `chart`, `dashboard`, `ask_plan`, `recipes_list`, `card_verify`, the six `evals` tools and the six macro readers (`macro_providers`, `macro_concepts`, `macro_regions`, `macro_search`, `macro_series`, `macro_world`). Since no remaining tool creates a dataset or run, `audit_lookahead`, `labels`, `chart` and the data tools can only work with what already exists (earlier trials in the study, the macro store, inline data where the tool accepts it). Tools added by plugins belong to no toolset and are hidden once `--toolsets` is given.
 
 ## Reading data
 
@@ -296,7 +297,7 @@ Real session (`--seal 2021-01-01 --macro-store ... --allow-network`, driven with
 
 ```text
 initialize           -> 2025-11-25, capabilities completions logging prompts resources tools
-tools/list           -> 41 tools
+tools/list           -> 47 tools
 dataset_synthetic    -> ds_3601101225, period end 2020-12-31 (research view)
 backtest             -> trial 1; content: text + 4 resource_link
 resources/read vietquant://runs/1/equity.csv -> text/csv, 580 rows
@@ -327,6 +328,10 @@ The `video` toolset turns a brief (series, news items and sources an agent colle
 ## Questions, recipes and cards
 
 The `ask` toolset answers a research question with a [Research Card](research-cards.md). `ask_plan` turns a question into a checked plan (hypothesis, data, rejection rule, steps) without running anything; `ask_run` runs a plan; `recipes_list` and `recipe_run` list and run the [recipe library](recipes.md); `card_verify` recomputes a card's hashes. `ask_run` and `recipe_run` run inside the session, so their trials count against the session study, its budget and its sealed lockbox; the other three are read-only. The CLI equivalents are `vietquant ask`, `vietquant recipes` and `vietquant card` ([guide](ask.md)).
+
+## Eval tools
+
+The `evals` toolset (all read only) gives an agent the post-training eval suite without running a model. `evals_list` filters the registry by `suite`, `domain` or `tier` (id, title, domain, family, tier, licence, `gated`, `commercial`); `evals_info` returns one benchmark's spec and the published scores with their source and date; `evals_items` returns up to 20 prompts (no targets) from the local cache and never downloads, so an unfetched benchmark is an error naming `vietquant evals fetch ID`; `evals_score` grades one response against a Target (the `judge` scorer needs a model endpoint and is refused); `training_reward` returns the reward and its breakdown for a completion and a ground truth, as the reward server does; `evals_compare` runs the paired bootstrap on two `vietquant.evals.result/1` files, which must lie under `--root`. Sampling a model is `vietquant evals run`, not a tool. See [Evalbench](evalbench.md) and [Training data](training-data.md).
 
 ## Research tools
 

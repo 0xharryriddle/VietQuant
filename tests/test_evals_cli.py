@@ -1,0 +1,418 @@
+"""``vietquant evals``: the command line end to end against a local OpenAI-compatible server."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import threading
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import import_module
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from test_evals_run import make_items, spec
+
+from vietquant.card import load_card, verify_card
+from vietquant.cli.evals import add_evals_parser, run_evals_command
+from vietquant.evals import fetch as fetch_module
+from vietquant.evals.core import EvalError
+
+SPECS = {
+    "syn-num": spec("syn-num"),
+    "syn-two": replace(spec("syn-two"), domain="finance"),
+    "syn-env": replace(spec("syn-env"), tier="adapter", scorer="exact"),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    """Item ``i`` (the number ``i + 1``) is answered right when ``i`` is even, else wrong."""
+
+    def do_POST(self) -> None:  # noqa: N802
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        server = self.server
+        server.requests.append({"auth": self.headers.get("Authorization"), "body": body})
+        if server.fail:
+            self.send_response(503)
+            self.end_headers()
+            return
+        try:
+            number = int(body["messages"][-1]["content"].split()[-1].rstrip("."))
+        except ValueError:  # a real benchmark prompt: answer with nothing gradable
+            number = 0
+        texts = [f"Final answer: {number if (number - 1) % 2 == 0 else -1}"]
+        data = json.dumps(
+            {
+                "choices": [{"message": {"content": t}} for t in texts],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+            }
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def endpoint():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.requests, server.fail = [], False
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    server.url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture(autouse=True)
+def registry(monkeypatch, tmp_path):
+    """A registry of synthetic benchmarks; nothing is downloaded."""
+    module = ModuleType("vietquant.evals.registry")
+    suites = {"demo": ("syn-num", "syn-two", "syn-env")}
+
+    def get(benchmark_id: str):
+        if benchmark_id not in SPECS:
+            raise EvalError(f"unknown benchmark {benchmark_id!r}")
+        return SPECS[benchmark_id]
+
+    def select(*, ids=None, suite=None, domain=None, tier=None, family=None):
+        if suite is not None and suite not in suites:
+            raise EvalError(f"unknown suite {suite!r}")
+        chosen = [SPECS[i] for i in (suites[suite] if suite else SPECS)]
+        return [
+            s
+            for s in chosen
+            if (domain is None or s.domain == domain)
+            and (tier is None or s.tier == tier)
+            and (family is None or s.family == family)
+        ]
+
+    module.get, module.select, module.SUITES = get, select, suites
+    monkeypatch.setitem(sys.modules, "vietquant.evals.registry", module)
+
+    def load_items(benchmark_id, *, split=None, limit=None, offline=False):
+        items = [replace(i, benchmark=benchmark_id) for i in make_items(8, per_group=2)]
+        return items[:limit] if limit is not None else items
+
+    monkeypatch.setattr(fetch_module, "load_items", load_items)
+    monkeypatch.setattr(
+        fetch_module, "fetch", lambda s, offline=False, refresh=False, **k: tmp_path / s.id
+    )
+    monkeypatch.delenv("VIETQUANT_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("VIETQUANT_LLM_BASE_URL", raising=False)
+
+
+def run(capsys, *argv: str) -> tuple[int, str, str]:
+    parser = argparse.ArgumentParser(prog="vietquant")
+    add_evals_parser(parser.add_subparsers(dest="command", required=True))
+    try:
+        args = parser.parse_args(["evals", *argv])
+    except SystemExit as exc:
+        return int(exc.code or 0), "", capsys.readouterr().err
+    code = run_evals_command(args)
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def read(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------- registry commands
+
+
+def test_list_info_fetch_export(tmp_path, capsys) -> None:
+    code, out, _ = run(capsys, "list", "--json", "--suite", "demo", "--domain", "finance")
+    assert code == 0 and [s["id"] for s in json.loads(out)] == ["syn-two"]
+    code, out, _ = run(capsys, "list", "--markdown", "--tier", "adapter")
+    assert code == 0 and "`syn-env`" in out and "syn-num" not in out
+    code, out, _ = run(capsys, "list")
+    assert "syn-num" in out
+    code, out, _ = run(capsys, "info", "syn-num", "--json")
+    assert code == 0 and json.loads(out)["id"] == "syn-num"
+    assert run(capsys, "info", "syn-num")[0] == 0
+    code, out, _ = run(capsys, "fetch", "--suite", "demo", "--offline")
+    assert code == 0 and "syn-two" in out
+
+    target = tmp_path / "items.jsonl"
+    code, out, _ = run(capsys, "export", "syn-num", "--out", str(target), "--limit", "3")
+    rows = [json.loads(line) for line in target.read_text().splitlines()]
+    assert code == 0 and len(rows) == 3 and rows[0]["target"]["scorer"] == "numeric"
+    run(capsys, "export", "syn-num", "--out", str(target), "--prompts-only")
+    rows = [json.loads(line) for line in target.read_text().splitlines()]
+    assert len(rows) == 8 and all("target" not in r for r in rows)
+
+
+def test_unknown_benchmark_and_missing_arguments_exit_2(capsys) -> None:
+    assert run(capsys, "info", "nope")[0] == 2
+    code, _, err = run(capsys, "fetch")
+    assert code == 2 and "benchmark id or --suite" in err
+    assert run(capsys, "list", "--suite", "nope")[0] == 2
+    assert run(capsys, "run", "syn-num")[0] == 2  # --model and --out are required
+
+
+def test_dispatcher_registers_evals(capsys) -> None:
+    from vietquant.cli.main import main
+
+    assert main(["evals", "list"]) == 0
+    assert "syn-num" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------- run
+
+
+def test_run_writes_result_card_and_metrics(tmp_path, endpoint, capsys, monkeypatch) -> None:
+    monkeypatch.setenv("VIETQUANT_LLM_API_KEY", "sk-cli-secret-1")
+    out_dir = tmp_path / "out"
+    code, out, err = run(
+        capsys, "run", "syn-num", "--model", "tiny", "--base-url", endpoint.url,
+        "--n", "2", "--seed", "5", "--limit", "6", "--out", str(out_dir), "--card",
+        "--cache", str(tmp_path / "cache.jsonl"), "--date", "2026-02-02",
+    )  # fmt: skip
+    assert code == 0, err
+    result = read(out_dir / "syn-num.json")
+    # even items right in both samples: 3 of 6 items -> mean 0.5, pass@2 0.5
+    assert result["metrics"]["mean"] == 0.5 and result["metrics"]["pass@k"] == {"1": 0.5, "2": 0.5}
+    assert result["n_items"] == 6 and result["date"] == "2026-02-02" and result["label"] == "tiny"
+    assert "pass@2 50.0%" in out
+    card = load_card(out_dir / "syn-num.card.json")
+    assert verify_card(card) == [] and card.kind == "bench"
+    assert "sk-cli-secret-1" not in (out_dir / "syn-num.json").read_text() + out + err
+    assert {r["auth"] for r in endpoint.requests} == {"Bearer sk-cli-secret-1"}
+    assert "--seed" in card.provenance["command"] and "sk-" not in card.provenance["command"]
+    # n is not served: one probe, then seeded single requests (seed + sample index)
+    assert {r["body"].get("seed") for r in endpoint.requests} >= {5, 6}
+
+
+def test_run_has_no_api_key_flag(capsys) -> None:
+    code, _, err = run(capsys, "run", "syn-num", "--model", "m", "--out", "x", "--api-key", "k")
+    assert code == 2 and "--api-key" in err
+
+
+def test_run_suite_aggregates_and_skips_adapters(tmp_path, endpoint, capsys) -> None:
+    out_dir = tmp_path / "suite"
+    code, out, err = run(
+        capsys, "run", "--suite", "demo", "--model", "tiny", "--base-url", endpoint.url,
+        "--out", str(out_dir),
+    )  # fmt: skip
+    assert code == 0, err
+    assert "skipping syn-env" in err
+    suite = read(out_dir / "suite.json")
+    assert suite["schema"] == "vietquant.evals.suite/1" and suite["n_benchmarks"] == 2
+    assert suite["macro"] == 0.5 and set(suite["domains"]) == {"quant", "finance"}
+    assert (out_dir / "syn-two.json").exists() and not (out_dir / "syn-env.json").exists()
+    code, _, err = run(capsys, "run", "syn-env", "--model", "m", "--base-url", endpoint.url,
+                       "--out", str(out_dir))  # fmt: skip
+    assert code == 2 and "no runnable benchmark" in err
+
+
+def test_failed_requests_exit_1_but_write_the_result(tmp_path, endpoint, capsys) -> None:
+    endpoint.fail = True
+    out_dir = tmp_path / "bad"
+    code, _, err = run(
+        capsys, "run", "syn-num", "--model", "m", "--base-url", endpoint.url, "--retries", "0",
+        "--limit", "2", "--out", str(out_dir),
+    )  # fmt: skip
+    assert code == 1 and "failed and scored 0" in err
+    result = read(out_dir / "syn-num.json")
+    assert result["missing"] == 2 and result["metrics"]["mean"] == 0.0
+
+
+def test_missing_base_url_is_invalid_input(tmp_path, capsys) -> None:
+    code, _, err = run(capsys, "run", "syn-num", "--model", "m", "--out", str(tmp_path))
+    assert code == 2 and "VIETQUANT_LLM_BASE_URL" in err
+
+
+# ---------------------------------------------------------------------- score, reports, gate
+
+
+@pytest.fixture
+def two_runs(tmp_path, endpoint, capsys):
+    paths = []
+    for label in ("old", "new"):
+        out = tmp_path / f"{label}.json"
+        responses = tmp_path / f"{label}.jsonl"
+        items = make_items(8, per_group=2)
+        right = (lambda i: i % 2 == 0) if label == "old" else (lambda i: i < 6)
+        responses.write_text(
+            "\n".join(
+                json.dumps({"id": it.id, "response": f"Final answer: {i + 1 if right(i) else 0}"})
+                for i, it in enumerate(items)
+            )
+            + "\n"
+        )
+        code, text, err = run(
+            capsys, "score", "syn-num", str(responses), "--model", "tiny", "--label", label,
+            "--out", str(out), "--card", str(tmp_path / f"{label}.card.json"),
+        )  # fmt: skip
+        assert code == 0, err
+        paths.append(out)
+    return paths
+
+
+def test_score_report_leaderboard_compare(tmp_path, two_runs, capsys) -> None:
+    old, new = two_runs
+    assert read(old)["metrics"]["mean"] == 0.5 and read(new)["metrics"]["mean"] == 0.75
+    assert verify_card(load_card(tmp_path / "old.card.json")) == []
+    code, out, _ = run(capsys, "report", str(old), str(new))
+    assert code == 0 and "## old" in out and "## new" in out
+    html = tmp_path / "board.html"
+    code, out, _ = run(
+        capsys, "leaderboard", str(old), str(new), "--html", str(html),
+        "--markdown", str(tmp_path / "b.md"), "--json", str(tmp_path / "b.json"),
+    )  # fmt: skip
+    assert code == 0 and "<table>" in html.read_text()
+    assert [m["label"] for m in read(tmp_path / "b.json")["models"]] == ["new", "old"]
+    code, out, _ = run(capsys, "leaderboard", str(tmp_path))  # a directory of results
+    assert code == 0 and "| 1 | new |" in out
+    code, out, _ = run(capsys, "compare", str(old), str(new), "--json", str(tmp_path / "c.json"))
+    assert code == 0 and "B - A = +25.0 pts" in out
+    assert read(tmp_path / "c.json")["mcnemar"] == {"a_only": 1, "b_only": 3, "p": 0.625}
+    run(
+        capsys,
+        "report",
+        str(old),
+        "--html",
+        str(tmp_path / "r.html"),
+        "--json",
+        str(tmp_path / "r.json"),
+    )
+    assert read(tmp_path / "r.json")["suites"][0]["label"] == "old"
+
+
+def test_score_rejects_foreign_ids_and_bad_files(tmp_path, capsys) -> None:
+    responses = tmp_path / "r.jsonl"
+    responses.write_text('{"id": "elsewhere", "response": "x"}\n')
+    out = tmp_path / "o.json"
+    code, _, err = run(
+        capsys, "score", "syn-num", str(responses), "--model", "m", "--out", str(out)
+    )
+    assert code == 2 and "match no item" in err
+    assert (
+        run(
+            capsys,
+            "score",
+            "syn-num",
+            str(tmp_path / "none.jsonl"),
+            "--model",
+            "m",
+            "--out",
+            str(out),
+        )[0]
+        == 2
+    )
+    bad = tmp_path / "bad.json"
+    bad.write_text("{}")
+    assert run(capsys, "compare", str(bad), str(bad))[0] == 2
+
+
+def test_gate_exit_codes(tmp_path, two_runs, capsys) -> None:
+    old, new = two_runs
+    rules = tmp_path / "rules.json"
+    rules.write_text(
+        json.dumps({"min": {"syn-num": 0.6}, "max_drop": {"syn-num": 5}, "baseline": str(old)})
+    )
+    code, out, _ = run(capsys, "gate", str(rules), str(new))
+    assert code == 0 and "gate: passed" in out
+    code, out, _ = run(capsys, "gate", str(rules), str(old))
+    assert code == 1 and "FAIL syn-num" in out and "gate: FAILED" in out  # 50% < the 60% floor
+    rules.write_text(json.dumps({"min": {"syn-num": 0.6}, "oops": 1}))
+    code, _, err = run(capsys, "gate", str(rules), str(new))
+    assert code == 2 and "unknown rule" in err
+    rules.write_text(json.dumps({"max_drop": {"syn-num": 5}, "baseline": str(new)}))
+    assert run(capsys, "gate", str(rules), str(old))[0] == 1  # 25 points lost
+
+
+def test_leaderboard_refuses_different_items(tmp_path, two_runs, capsys) -> None:
+    old, new = two_runs
+    doc = read(new)
+    doc["items_sha256"] = "0" * 64
+    changed = tmp_path / "changed.json"
+    changed.write_text(json.dumps(doc))
+    code, _, err = run(capsys, "leaderboard", str(old), str(changed))
+    assert code == 2 and "different items" in err
+
+
+# ---------------------------------------------------------------------- sweep, import
+
+
+def test_sweep_writes_one_result_per_checkpoint_and_benchmark(tmp_path, endpoint, capsys) -> None:
+    cps = tmp_path / "cps.json"
+    cps.write_text(
+        json.dumps(
+            [
+                {"label": "step-1", "model": "m1", "base_url": endpoint.url},
+                {"label": "step-2", "model": "m2"},
+            ]
+        )
+    )
+    out_dir = tmp_path / "sweep"
+    code, out, err = run(
+        capsys, "sweep", str(cps), "--suite", "demo", "--base-url", endpoint.url,
+        "--out", str(out_dir), "--limit", "4",
+    )  # fmt: skip
+    assert code == 0, err
+    for label in ("step-1", "step-2"):
+        for bench in ("syn-num", "syn-two"):
+            assert read(out_dir / label / f"{bench}.json")["label"] == label
+    table = read(out_dir / "sweep.json")
+    assert table["reference"] == "step-1" and set(table["benchmarks"]) == {"syn-num", "syn-two"}
+    assert (out_dir / "sweep.md").read_text().startswith("# Checkpoint sweep")
+    assert {r["body"]["model"] for r in endpoint.requests} == {"m1", "m2"}
+    cps.write_text("[]")
+    assert run(capsys, "sweep", str(cps), "--suite", "demo", "--out", str(out_dir))[0] == 2
+
+
+def test_import_calls_external_import_result(tmp_path, monkeypatch, capsys) -> None:
+    from vietquant.evals import report
+
+    external = ModuleType("vietquant.evals.external")
+    seen = {}
+
+    def import_result(spec, path, model, *, label=None):
+        seen.update(spec=spec.id, path=Path(path).name, model=model)
+        items = make_items(2)
+        from vietquant.evals.run import evaluate
+
+        return evaluate(items, {i.id: ["Final answer: 1"] for i in items}, spec=spec, model=model,
+                        runner="external:demo", date="2026-03-03")  # fmt: skip
+
+    external.import_result = import_result
+    monkeypatch.setitem(sys.modules, "vietquant.evals.external", external)
+    src = tmp_path / "harness.json"
+    src.write_text("{}")
+    out = tmp_path / "imported.json"
+    code, text, _ = run(
+        capsys, "import", "syn-num", str(src), "--model", "agent-x", "--out", str(out)
+    )
+    assert code == 0 and seen == {"spec": "syn-num", "path": "harness.json", "model": "agent-x"}
+    assert report.load_result(out)["runner"] == "external:demo"
+
+
+# ---------------------------------------------------------------------- built-in benchmark
+
+
+def test_builtin_bank_heldout_runs_end_to_end(tmp_path, endpoint, capsys, monkeypatch) -> None:
+    """Uses the real registry and data of ``vietquant-bank-heldout`` when it is available."""
+    monkeypatch.undo()  # drop the synthetic registry and loader
+    try:
+        registry = import_module("vietquant.evals.registry")
+        registry.get("vietquant-bank-heldout")
+    except (ImportError, KeyError, EvalError):
+        pytest.skip("vietquant-bank-heldout is not registered in this checkout")
+    out_dir = tmp_path / "bank"
+    code, out, err = run(
+        capsys, "run", "vietquant-bank-heldout", "--model", "tiny", "--base-url", endpoint.url,
+        "--limit", "5", "--n", "2", "--out", str(out_dir), "--offline",
+    )  # fmt: skip
+    assert code == 0, err
+    result = read(out_dir / "vietquant-bank-heldout.json")
+    assert result["n_items"] == 5 and result["metrics"]["n_samples"] == 2
+    assert all(len(v) == 2 for v in result["samples"].values())
