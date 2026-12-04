@@ -44,7 +44,7 @@ VIETQUANT_VERIFY_DATA=1 ./verify.sh             # also runs the pandas/polars/Ar
 VIETQUANT_VERIFY_DATA=1 VIETQUANT_VERIFY_R=1 ./verify.sh   # also builds and checks the R package
 ```
 
-`./verify.sh` must pass before a change is merged. CI is currently disabled, so run it locally.
+`./verify.sh` must pass before a change is merged. GitHub Actions (`.github/workflows/ci.yml`) runs lint, the test suite with every extra, and the default gate on Linux and macOS for Python 3.11 to 3.13 on every push and pull request; it does not replace a local run. Hosted runners are slower than a laptop, so CI sets `VIETQUANT_TEST_TIME_SCALE=3`, which multiplies the few wall-clock budgets in the tests.
 
 ## Rules for code
 

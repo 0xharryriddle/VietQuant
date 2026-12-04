@@ -14,6 +14,8 @@ concurrency:
 
 env:
   UV_VERSION: '0.9.26'
+  # hosted runners are slower than a laptop; tests with a wall-clock budget scale it by this
+  VIETQUANT_TEST_TIME_SCALE: '3'
 
 jobs:
   lint:

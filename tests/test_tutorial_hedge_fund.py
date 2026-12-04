@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import io
+import os
 import re
 import sys
 import time
@@ -89,7 +90,8 @@ def test_every_block_prints_what_the_page_shows(session: dict[str, Any]) -> None
 
 
 def test_tutorial_runs_in_seconds(session: dict[str, Any]) -> None:
-    assert session["__elapsed__"] < 5.0
+    # slow CI runners set VIETQUANT_TEST_TIME_SCALE; on a laptop the tutorial takes about 3 s
+    assert session["__elapsed__"] < 5.0 * float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 
 def test_page_links_the_guides_and_labels_the_data() -> None:

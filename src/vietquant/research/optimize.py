@@ -1008,7 +1008,8 @@ class _Search:
         recorded = timed_out = 0
         source = f"optimize:{sampler.name}"
         while len(trials) < n_trials:
-            if self.runner.expired():
+            # soft deadline: checked only after the first batch, so a search always has a result
+            if trials and self.runner.expired():
                 timed_out = 1
                 break
             remaining = n_trials - len(trials)

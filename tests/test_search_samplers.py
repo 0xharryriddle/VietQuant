@@ -173,3 +173,9 @@ def test_objective_losses_and_metric_directions() -> None:
     with pytest.raises(ValueError):
         make_objective("")
     assert make_sampler("bayes").name == "gp"
+
+
+def test_a_deadline_that_passes_before_the_first_trial_still_gives_a_result() -> None:
+    # a slow machine can spend the whole timeout on setup; the search still runs one batch
+    result = optimize(quadratic, SPACE, n_trials=50, timeout=1e-9)
+    assert result.timed_out and 1 <= result.n_trials < 50 and result.best_params is not None

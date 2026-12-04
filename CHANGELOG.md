@@ -8,8 +8,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **Website** at https://0xharryriddle.github.io/VietQuant/: a home page built around a real card's claim, a Vietnamese home page (`/vi/`), a gallery of dashboards, navigation in eight sections, a language switch, light and dark themes on the VietQuant colour tokens with system fonts, and links into the research registry and the Evalbench leaderboard.
 
+### Fixed
+
+- `optimize` (and the server's `/optimize`) failed with "no trial produced a usable score" when the timeout passed during setup, before the first trial; the soft deadline is now checked after the first batch, so a search always returns a result marked `timed_out`.
+
 ### Changed
 
+- CI runs the tests with `VIETQUANT_TEST_TIME_SCALE=3`, which widens the few wall-clock budgets in the suite on slower hosted runners; the guard test passes `UV_PYTHON` to its nested gate.
 - Card pages (`card render`, registry pages) show extra evidence numbers to three decimals in the card's language instead of the raw float.
 - GitHub Actions is on: `CI` (lint, the offline test suite with every extra, and `./verify.sh` on Linux and macOS, Python 3.11–3.13) and `Docs` (builds the website with `tools/build_site.sh` and pushes `gh-pages`). `release.yml` stays disabled until PyPI publishing is requested ([deployment](docs/deployment.md#continuous-integration-and-releases)).
 

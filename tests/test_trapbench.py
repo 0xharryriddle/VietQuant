@@ -6,6 +6,7 @@ import ast
 import csv
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -22,7 +23,8 @@ from vietquant.trapbench.runner import run_all, run_trap  # noqa: E402
 from vietquant.trapbench.traps import TRAP_IDS, TRAPS  # noqa: E402
 
 D = Decimal
-SLOW_SECONDS = 4.0  # the traps take 0.1-2 s each; the bound only catches a runaway
+# the traps take 0.1-2 s each; the bound only catches a runaway.  Slow CI runners scale it.
+SLOW_SECONDS = 4.0 * float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 
 def test_traps_in_spec_order():

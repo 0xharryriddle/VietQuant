@@ -185,7 +185,7 @@ def test_runner_requires_at_least_one_successful_test(
         )
     env = {
         key: os.environ[key]
-        for key in ("PATH", "HOME", "TMPDIR", "UV_CACHE_DIR", "SSL_CERT_FILE")
+        for key in ("PATH", "HOME", "TMPDIR", "UV_CACHE_DIR", "UV_PYTHON", "SSL_CERT_FILE")
         if key in os.environ
     }
     env.update(
@@ -204,7 +204,7 @@ def test_runner_requires_at_least_one_successful_test(
         env=env,
         text=True,
         capture_output=True,
-        timeout=120,
+        timeout=120 * float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1")),
         check=False,
     )
     combined = result.stdout + result.stderr
