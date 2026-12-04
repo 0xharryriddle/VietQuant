@@ -241,11 +241,14 @@ nav:
           - Fund accounting: fund-accounting.md
           - Risk, performance and attribution: fund-risk.md
   - AI and media:
+      - Post-training:
+          - Post-training: post-training.md
+          - Evals (public benchmarks): evals.md
+          - LLM training data: training-data.md
+          - Fine-tuning on the exercise bank: finetune.md
+          - Publishing to Hugging Face: publishing.md
       - AI agents (MCP): mcp.md
       - Agent skills: agent-skills.md
-      - LLM training data: training-data.md
-      - Fine-tuning on the exercise bank: finetune.md
-      - Publishing to Hugging Face: publishing.md
       - Video material for agents: video.md
       - Video design contract: video-design.md
   - Products:

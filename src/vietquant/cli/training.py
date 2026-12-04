@@ -71,6 +71,122 @@ def add_training_parser(commands: argparse._SubParsersAction) -> None:
     corpus.add_argument("--dedup", choices=("near", "exact", "none"), default="near")
     corpus.add_argument("--builtin", action="store_true", help="also add the built-in documents")
 
+    server = actions.add_parser(
+        "reward-server",
+        help="serve rewards over HTTP for OpenRLHF (--reward.remote_url http://host:port/get_reward)",
+    )
+    server.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1)")
+    server.add_argument("--port", type=int, default=5000)
+    server.add_argument(
+        "--token", help="require 'Authorization: Bearer TOKEN' (or set VIETQUANT_REWARD_TOKEN)"
+    )
+    server.add_argument("--max-bytes", type=int, default=1 << 20, help="request body limit")
+    server.add_argument("--marker", help="assistant header of your chat template, if not common")
+    server.add_argument("--format-weight", type=float, default=0.0, help="bonus for a final answer")
+    server.add_argument("--length-weight", type=float, default=0.0)
+    server.add_argument("--length-target", type=int, default=0, help="words before the penalty")
+    server.add_argument("--length-limit", type=int, default=0, help="words at full penalty")
+    server.add_argument("--verbose", action="store_true", help="log every request")
+
+    from_evals = actions.add_parser(
+        "from-evals",
+        help="build RLVR / verl / TRL / SFT-prompt data from benchmark train splits",
+        description=(
+            "Load the train splits of evaluation benchmarks, drop prompts that overlap the "
+            "evaluation splits (n-gram decontamination) and write a dataset directory. "
+            "Non-commercial benchmarks are refused without --allow-noncommercial."
+        ),
+    )
+    from_evals.add_argument(
+        "--suite",
+        required=True,
+        metavar="SUITE|IDS",
+        help="suite name(s) or benchmark ids, comma-separated",
+    )
+    from_evals.add_argument("--out", type=Path, required=True)
+    from_evals.add_argument(
+        "--format",
+        default="rlvr",
+        help="comma-separated: rlvr, verl, trl, sft_prompt (default rlvr)",
+    )
+    from_evals.add_argument(
+        "--parquet", action="store_true", help="also write .parquet (needs pyarrow)"
+    )
+    from_evals.add_argument("--allow-noncommercial", action="store_true")
+    from_evals.add_argument(
+        "--against",
+        metavar="SUITE|IDS",
+        help="decontaminate against these benchmarks' eval splits (default: the --suite itself)",
+    )
+    from_evals.add_argument("--no-decontam", action="store_true", help="skip decontamination")
+    _decontam_args(from_evals)
+    from_evals.add_argument("--limit", type=int, help="first N items per split (testing)")
+    from_evals.add_argument("--offline", action="store_true", help="never touch the network")
+    from_evals.add_argument("--force", action="store_true", help="replace a non-empty output dir")
+    from_evals.add_argument("--name", default="vietquant-evals-train", help="dataset name")
+    from_evals.add_argument("--json", action="store_true", help="print the report as JSON")
+
+    decontam = actions.add_parser(
+        "decontam",
+        help="check a built dataset (the bank included) against eval splits",
+        description="Report, and optionally remove, rows that overlap the evaluation splits.",
+    )
+    decontam.add_argument("dataset", type=Path, help="dataset directory with .jsonl files")
+    decontam.add_argument(
+        "--against-suite", required=True, metavar="SUITE|IDS", help="suite name(s) or benchmark ids"
+    )
+    _decontam_args(decontam)
+    decontam.add_argument("--offline", action="store_true", help="never touch the network")
+    decontam.add_argument("--out", type=Path, help="write the rows that pass here")
+
+    rft = actions.add_parser(
+        "rft",
+        help="rejection sampling: sample a model on rlvr prompts, keep what the reward accepts",
+        description=(
+            "Sample N completions per prompt from an OpenAI-compatible endpoint "
+            "(VIETQUANT_LLM_BASE_URL or --base-url, key VIETQUANT_LLM_API_KEY), grade them with "
+            "the training rewards, and write accepted completions as SFT rows and "
+            "accepted-versus-rejected pairs as DPO rows (STaR / RFT / on-policy DPO)."
+        ),
+    )
+    rft.add_argument("prompts", type=Path, nargs="+", help="rlvr, verl or trl JSONL files")
+    rft.add_argument("--model", required=True)
+    rft.add_argument("--base-url")
+    rft.add_argument("--out", type=Path, required=True)
+    rft.add_argument("--n", type=int, default=4, help="samples per prompt (default 4)")
+    rft.add_argument("--temperature", type=float, default=0.8)
+    rft.add_argument("--top-p", type=float, default=0.95)
+    rft.add_argument("--max-tokens", type=int, default=1024)
+    rft.add_argument("--seed", type=int, default=0)
+    rft.add_argument("--concurrency", type=int, default=4)
+    rft.add_argument("--cache", type=Path, help="resumable sample cache (JSONL)")
+    rft.add_argument(
+        "--threshold", type=float, default=1.0, help="reward that counts as accepted (default 1)"
+    )
+    rft.add_argument("--keep", type=int, default=1, help="SFT rows per solved prompt (default 1)")
+    rft.add_argument("--pairs", type=int, default=1, help="DPO pairs per prompt (default 1)")
+    rft.add_argument("--limit", type=int, help="first N prompts (testing)")
+    rft.add_argument("--force", action="store_true", help="replace a non-empty output dir")
+    decontam.add_argument(
+        "--fail-on-overlap", action="store_true", help="exit 1 if any row overlaps"
+    )
+    decontam.add_argument("--json", action="store_true", help="print the report as JSON")
+
+    integrate = actions.add_parser(
+        "integrate",
+        help="write the files that wire a built dataset into a post-training framework",
+    )
+    integrate.add_argument(
+        "framework", choices=("trl", "verl", "openrlhf", "llamafactory", "axolotl", "verifiers")
+    )
+    integrate.add_argument("dataset", type=Path, help="built dataset directory")
+    integrate.add_argument(
+        "--out", type=Path, help="output directory (default: DATASET/integrations/FRAMEWORK)"
+    )
+    integrate.add_argument("--name", help="verifiers environment name (default vq-<dataset dir>)")
+    integrate.add_argument("--limit", type=int, help="verifiers: only the first N tasks")
+    integrate.add_argument("--marker", help="openrlhf: assistant header of your chat template")
+
 
 def _fail(message: str) -> int:
     print(f"vietquant: error: {message}", file=sys.stderr)
@@ -214,6 +330,268 @@ def _corpus(args: argparse.Namespace) -> int:
     return 0
 
 
+def _decontam_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--n",
+        type=_ngram_size,
+        default=13,
+        metavar="N|auto",
+        help="n-gram size (default 13; 'auto' = GPT-3's 5th-percentile length, clamped 8..13)",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.0,
+        help="drop a row when more than this fraction of its n-grams overlap (default 0)",
+    )
+    parser.add_argument(
+        "--scope",
+        choices=("question", "full"),
+        default="question",
+        help="compare the question (default; shared filing context is not contamination) "
+        "or the whole prompt",
+    )
+    parser.add_argument(
+        "--skip-unavailable",
+        action="store_true",
+        help="leave out reference benchmarks that cannot be loaded (listed in the report)",
+    )
+
+
+def _ngram_size(text: str) -> int | str:
+    if text == "auto":
+        return text
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a positive integer or 'auto'") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer or 'auto'")
+    return value
+
+
+def _reward_server(args: argparse.Namespace) -> int:
+    import os
+
+    from vietquant.training.reward_server import serve
+    from vietquant.training.rewards import RewardConfig
+
+    config = RewardConfig(
+        format_weight=args.format_weight,
+        length_weight=args.length_weight,
+        length_target=args.length_target,
+        length_limit=args.length_limit,
+    )
+    serve(
+        args.host,
+        args.port,
+        token=args.token or os.environ.get("VIETQUANT_REWARD_TOKEN") or None,
+        max_bytes=args.max_bytes,
+        config=config if config.shaped else None,
+        marker=args.marker,
+        verbose=args.verbose,
+    )
+    return 0
+
+
+def _from_evals(args: argparse.Namespace) -> int:
+    from vietquant.evals.to_training import from_evals
+
+    formats = [f.strip() for f in args.format.split(",") if f.strip()]
+    against = None if args.no_decontam else (args.against or args.suite)
+    command = (
+        f"vietquant training from-evals --suite {shlex.quote(args.suite)} --out <dir> "
+        f"--format {args.format}"
+        + (f" --against {shlex.quote(args.against)}" if args.against else "")
+        + ("" if args.n == 13 else f" --n {args.n}")
+        + ("" if args.scope == "question" else " --scope full")
+        + (" --no-decontam" if args.no_decontam else "")
+        + (" --allow-noncommercial" if args.allow_noncommercial else "")
+        + (" --parquet" if args.parquet else "")
+    )
+    result = from_evals(
+        args.suite,
+        args.out,
+        formats=formats,
+        against=against,
+        n=args.n,
+        threshold=args.threshold,
+        allow_noncommercial=args.allow_noncommercial,
+        limit=args.limit,
+        offline=args.offline,
+        parquet=args.parquet,
+        skip_unavailable=args.skip_unavailable,
+        scope=args.scope,
+        force=args.force,
+        name=args.name,
+        command=command,
+    )
+    if args.json:
+        _print_json({"manifest": result.manifest, "report": result.report})
+        return 0
+    report = result.report
+    print(f"Built {args.name} in {args.out}")
+    deco = report["decontamination"]
+    if deco:
+        print(
+            f"  decontaminated against {', '.join(deco['against'])} "
+            f"(n={deco['n']}, {deco['ngrams']:,} n-grams)"
+        )
+    width = max(len(b) for b in report["benchmarks"])
+    for bench, s in report["benchmarks"].items():
+        overlaps = ", ".join(f"{b} {c}" for b, c in s["overlaps"].items())
+        print(
+            f"  {bench:<{width}}  read {s['read']:,}  kept {s['kept']:,}  "
+            f"dropped {s['dropped']:,}  [{s['license']}]"
+            + (f"  overlaps: {overlaps}" if overlaps else "")
+        )
+    for bench, why in report["skipped"].items():
+        print(f"  {bench:<{width}}  skipped: {why}")
+    for fmt, split in result.manifest["counts"].items():
+        print(f"  {fmt:<10} {split['train']:,} rows")
+    return 0
+
+
+def _decontam(args: argparse.Namespace) -> int:
+    from vietquant.evals.to_training import build_reference, decontaminate_dir
+
+    reference = build_reference(
+        args.against_suite,
+        n=args.n,
+        offline=args.offline,
+        skip_unavailable=args.skip_unavailable,
+        scope=args.scope,
+    )
+    report = decontaminate_dir(args.dataset, reference, threshold=args.threshold, out_dir=args.out)
+    if args.json:
+        _print_json(report)
+    else:
+        print(
+            f"{args.dataset}: {report['flagged']:,} of {report['rows']:,} rows overlap "
+            f"(n={reference.n}, reference {sum(reference.items.values()):,} items)"
+        )
+        for rel, stats in report["files"].items():
+            overlaps = ", ".join(f"{b} {c}" for b, c in stats["overlaps"].items())
+            print(
+                f"  {rel}: {stats['flagged']:,} of {stats['rows']:,}"
+                + (f"  [{overlaps}]" if overlaps else "")
+            )
+        for bench, stats in report["by_benchmark"].items():
+            if stats["flagged"]:
+                print(f"  benchmark {bench}: {stats['flagged']:,} of {stats['rows']:,}")
+        for bench, why in reference.missing.items():
+            print(f"  not checked: {bench} ({why})")
+        if args.out is not None:
+            print(f"wrote rows that pass to {args.out}")
+    return 1 if args.fail_on_overlap and report["flagged"] else 0
+
+
+def _integrate(args: argparse.Namespace) -> int:
+    from vietquant.training.integrations import scan_dataset
+
+    dataset = args.dataset
+    out = args.out or dataset / "integrations" / args.framework
+    written: list[Path] = []
+    notes: list[str] = []
+    if args.framework == "llamafactory":
+        from vietquant.training.integrations.llamafactory import write_dataset_info
+
+        written.append(write_dataset_info(dataset))
+        notes.append(f"set dataset_dir: {dataset.resolve()} and dataset: <entry names>")
+    elif args.framework == "axolotl":
+        from vietquant.training.integrations.axolotl import write_integration
+
+        written += write_integration(dataset, out)
+        notes.append("merge an axolotl_*.yml into your config; keep vq_rewards.py on PYTHONPATH")
+    elif args.framework == "verl":
+        from vietquant.training.integrations.verl import (
+            CONFIG_KEYS_CURRENT,
+            CONFIG_KEYS_LEGACY,
+            write_reward_file,
+        )
+
+        path = write_reward_file(out / "vq_reward.py")
+        written.append(path)
+        for title, keys in (
+            ("current verl", CONFIG_KEYS_CURRENT),
+            ("older verl", CONFIG_KEYS_LEGACY),
+        ):
+            notes.append(
+                f"{title}: " + " ".join(k.format(path=path, name="compute_score") for k in keys)
+            )
+        for file in scan_dataset(dataset):
+            if file.fmt == "verl":
+                notes.append(f"data.train_files={(dataset / file.path).resolve()}")
+    elif args.framework == "openrlhf":
+        from vietquant.training.integrations.openrlhf import write_reward_func_file
+
+        path = write_reward_func_file(out / "vq_reward_func.py", marker=args.marker)
+        written.append(path)
+        notes.append(f"--reward.remote_url {path}   (or: vietquant training reward-server)")
+        notes.append("--data.label_key ground_truth")
+    elif args.framework == "trl":
+        from vietquant.training.integrations.trl import write_example
+
+        train = next((f for f in scan_dataset(dataset) if f.fmt == "trl"), None)
+        if train is None:
+            return _fail("trl: the dataset has no trl-format file (from-evals --format trl)")
+        written.append(write_example(out / "grpo_train.py", (dataset / train.path).resolve()))
+    else:
+        from vietquant.training.integrations.verifiers_env import write_environment
+
+        rows = next(
+            (f for fmt in ("rlvr", "trl", "verl") for f in scan_dataset(dataset) if f.fmt == fmt),
+            None,
+        )
+        if rows is None:
+            return _fail("verifiers: the dataset has no rlvr, trl or verl file")
+        name = args.name or "vq-" + "".join(
+            c if c.isalnum() else "-" for c in dataset.resolve().name.lower()
+        ).strip("-")
+        package = write_environment(out, dataset / rows.path, name=name, limit=args.limit)
+        written.append(package)
+        notes.append(f"uv pip install -e {package}   then   prime eval {name}")
+    for path in written:
+        print(f"wrote {path}")
+    for note in notes:
+        print(f"  {note}")
+    return 0
+
+
+def _rft(args: argparse.Namespace) -> int:
+    from vietquant.evals.run import GenConfig
+    from vietquant.training import rft
+
+    if args.out.exists() and any(args.out.iterdir()) and not args.force:
+        return _fail(f"{args.out} is not empty (pass --force to replace it)")
+    items = rft.load_prompts(args.prompts, limit=args.limit)
+    if not items:
+        return _fail("no prompts found")
+    config = GenConfig.from_env(
+        args.model,
+        base_url=args.base_url,
+        temperature=args.temperature,
+        top_p=args.top_p,
+        max_tokens=args.max_tokens,
+    )
+    report = rft.rejection_sample(
+        items, config, n=args.n, seed=args.seed, cache=args.cache, concurrency=args.concurrency
+    )
+    summary = rft.write_rft(
+        items, report, args.out, threshold=args.threshold, keep=args.keep, pairs=args.pairs
+    )
+    for name, row in summary["benchmarks"].items():
+        print(
+            f"{name}: {row['prompts']} prompts, {row['samples']} samples, "
+            f"accepted {row['accept_rate']:.1%}, solved {row['pass_at_n']:.1%} "
+            f"(pass@{args.n}); wrote {row['sft']} SFT rows, {row['dpo']} DPO pairs"
+        )
+    if report.errors:
+        print(f"{len(report.errors)} prompt(s) failed; rerun with the same --cache to retry")
+    print(f"wrote {args.out}")
+    return 1 if report.errors else 0
+
+
 _HANDLERS = {
     "list": _list,
     "sample": _sample,
@@ -222,7 +600,14 @@ _HANDLERS = {
     "verify": _verify,
     "score": _score,
     "corpus": _corpus,
+    "reward-server": _reward_server,
+    "from-evals": _from_evals,
+    "decontam": _decontam,
+    "integrate": _integrate,
+    "rft": _rft,
 }
+
+_EVALS_ERRORS = ("vietquant.evals", "vietquant.training.rewards")
 
 
 def run_training_command(args: argparse.Namespace) -> int:
@@ -235,3 +620,7 @@ def run_training_command(args: argparse.Namespace) -> int:
         return _fail(str(exc))
     except OSError as exc:
         return _fail(f"unable to read or write {exc.filename or 'a local file'}")
+    except ValueError as exc:
+        if type(exc).__module__.startswith(_EVALS_ERRORS):
+            return _fail(str(exc))
+        raise

@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Evals for post-training** (`vietquant evals`, [guide](docs/evals.md)): 46 public quantitative-finance, finance and business benchmarks in one registry, with their licence, gating and published scores (each with its source):
+  - numerical QA over filings: FinQA, ConvFinQA, TAT-QA, MultiHiertt, DocFinQA, FinanceMath, FinanceReasoning, BizBench, FinanceBench, FinanceQA, XFinBench, SecQue;
+  - knowledge: the MMLU-Pro business and economics categories, MMLU business subjects, CFLUE, FinEval, FinanceIQ, BizFinBench.v2, VMLU and two Vietnamese finance sets;
+  - FinBen NLP tasks;
+  - agent benchmarks: Vals Finance Agent, FinSearchComp, WorfBench, plus result import for tau2-bench, GDPval, CRMArena-Pro, Finch, TheAgentCompany, StockBench, Vending-Bench 2 and FinGAIA;
+  - Evalbench v1 and a held-out exercise-bank set.
+- Data is fetched at pinned revisions into a local cache with a SHA-256 manifest; gated sets use `HF_TOKEN`. Scorers: numeric (with an explicit decimal convention), token F1, FinQA program execution, choice, label (macro-F1, MCC), entity F1, ROUGE, BizFinBench rules, workflow-graph F1 and an LLM judge with voting.
+- `vietquant evals run|score|report|leaderboard|compare|gate|sweep`: `n` samples per item from any OpenAI-compatible endpoint, reasoning blocks removed before grading, pass@k (unbiased estimator) and maj@n with cluster-bootstrap intervals, paired-bootstrap and McNemar comparison of checkpoints, CI gates with floors and maximum drops, and checkpoint sweeps.
+- **Post-training** ([guide](docs/post-training.md)): one reward core (`vietquant.training.rewards`) for evals targets and bank answers; TRL reward functions, a verl `compute_score` and verl rows, an OpenRLHF reward server (`training reward-server`), LLaMA-Factory `dataset_info.json`, Axolotl snippets and a `verifiers` v1 taskset (`training integrate`).
+- `training from-evals` builds RLVR, verl, TRL and SFT-prompt data from benchmark train splits, records each licence, refuses non-commercial sets unless allowed, and decontaminates against evaluation splits on the question (`--scope question`) plus exact (context, question) pairs; `training decontam` checks any dataset.
+- `training rft`: rejection sampling from your own model, writing accepted completions as SFT rows and accepted-versus-rejected pairs as DPO rows.
+- MCP toolset `evals` (six read-only tools; 47 tools in total).
+
 ## [0.3.2] - 2026-12-04
 
 ### Added

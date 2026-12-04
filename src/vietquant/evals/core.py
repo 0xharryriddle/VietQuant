@@ -1,0 +1,666 @@
+"""Shared types of the evaluation suite: benchmarks, items, targets, scorers and samples.
+
+Everything else in :mod:`vietquant.evals` is written against these types:
+
+* :class:`BenchmarkSpec` describes one public benchmark: where its data lives (pinned to a
+  revision), its licence, whether access is gated, which splits exist, how it is scored, which
+  tier it belongs to, and scores reported elsewhere (always with their source and date).
+* :class:`EvalItem` is one prompt with its :class:`Target`.  ``group`` clusters items that share
+  an underlying problem (the turns of one conversation, two languages of one question); the
+  bootstrap resamples groups, not items.
+* :class:`Target` names a scorer and holds its reference.  Scorers are pure functions
+  ``(target, response) -> Score`` registered in :data:`SCORERS`; a benchmark picks one per item.
+* :func:`final_text` cuts a response down to what is graded: reasoning blocks (``<think>`` …)
+  are removed and the last ``Final answer:`` / ``Đáp án:`` line, ``<answer>`` span or
+  ``\\boxed{}`` wins when present.
+
+Scores are in [0, 1].  Label scorers also return the predicted label so that a report can add
+macro-F1 and MCC over a whole benchmark.  Nothing here downloads, calls a model or writes files.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import string
+import unicodedata
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from vietquant.training.records import Answer, content_id
+from vietquant.training.verify import check as _check_answer
+from vietquant.training.verify import extract_final, parse_number
+
+__all__ = [
+    "DOMAINS",
+    "FAMILIES",
+    "SCORERS",
+    "TIERS",
+    "BenchmarkSpec",
+    "EvalError",
+    "EvalItem",
+    "ReportedScore",
+    "Score",
+    "Source",
+    "Target",
+    "final_text",
+    "item_id",
+    "normalize_text",
+    "register_scorer",
+    "scorer_for",
+    "score",
+    "strip_reasoning",
+]
+
+DOMAINS = ("quant", "finance", "business")
+FAMILIES = ("numeric_qa", "knowledge", "nlp", "agentic", "long_context")
+TIERS = ("core", "extended", "adapter")
+SOURCE_KINDS = ("hf", "hf_rows", "github", "url")
+
+
+class EvalError(ValueError):
+    """Invalid benchmark, item, target or input file."""
+
+
+# ---------------------------------------------------------------------- benchmark description
+
+
+@dataclass(frozen=True)
+class Source:
+    """One downloadable piece of a benchmark.
+
+    ``hf``: files of a Hugging Face dataset repository, fetched from
+    ``https://huggingface.co/datasets/<repo>/resolve/<revision>/<path>``.
+    ``hf_rows``: rows of a parquet-only dataset through the datasets-server JSON API
+    (``config`` and ``split`` required, no ``paths``).
+    ``github``: files of a GitHub repository at ``revision`` (a commit, never a branch).
+    ``url``: one plain URL in ``paths[0]``.
+    ``sha256`` maps a path to its expected digest; a fetched file that differs is rejected.
+    """
+
+    kind: str
+    repo: str = ""
+    revision: str = ""
+    paths: tuple[str, ...] = ()
+    config: str = ""
+    split: str = ""
+    sha256: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.kind not in SOURCE_KINDS:
+            raise EvalError(f"source kind must be one of {', '.join(SOURCE_KINDS)}")
+        if self.kind in {"hf", "github", "hf_rows"} and not self.repo:
+            raise EvalError(f"{self.kind} source needs repo")
+        if self.kind in {"hf", "github"} and (not self.revision or not self.paths):
+            raise EvalError(f"{self.kind} source {self.repo} needs a pinned revision and paths")
+        if self.kind == "hf_rows" and not (self.config and self.split):
+            raise EvalError(f"hf_rows source {self.repo} needs config and split")
+        if self.kind == "url" and len(self.paths) != 1:
+            raise EvalError("url source takes exactly one URL in paths")
+
+
+@dataclass(frozen=True)
+class ReportedScore:
+    """A score published by someone else.  Shown for context, never mixed with own results."""
+
+    model: str
+    score: float  # in percent, as published
+    source: str  # URL of the page, paper or leaderboard
+    date: str  # ISO date the number was read or published
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class BenchmarkSpec:
+    """A public benchmark and how VietQuant runs or imports it.
+
+    ``tier``: ``core`` and ``extended`` run in process (static prompts, rule or judge scoring);
+    ``adapter`` benchmarks need an outside environment (browsing, a CRM org, a simulator), so
+    VietQuant exports their tasks and imports their results instead of running them.
+    ``eval_split`` is what :func:`vietquant.evals.load_items` returns by default;
+    ``train_splits`` are the splits that may feed training (after decontamination).
+    ``gated``: the host asks for an accepted licence and a token (``HF_TOKEN``).
+    ``commercial``: False when the licence forbids commercial use (NC licences).
+    """
+
+    id: str
+    title: str
+    domain: str
+    family: str
+    tier: str
+    languages: tuple[str, ...]
+    license: str
+    paper: str
+    year: int
+    sources: tuple[Source, ...]
+    eval_split: str
+    metric: str
+    description: str
+    train_splits: tuple[str, ...] = ()
+    gated: bool = False
+    commercial: bool = True
+    scorer: str = "answer"
+    judge: bool = False
+    reported: tuple[ReportedScore, ...] = ()
+    homepage: str = ""
+    tags: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", self.id):
+            raise EvalError(f"benchmark id {self.id!r}: lower-case letters, digits, . _ -")
+        if self.domain not in DOMAINS:
+            raise EvalError(f"{self.id}: domain must be one of {', '.join(DOMAINS)}")
+        if self.family not in FAMILIES:
+            raise EvalError(f"{self.id}: family must be one of {', '.join(FAMILIES)}")
+        if self.tier not in TIERS:
+            raise EvalError(f"{self.id}: tier must be one of {', '.join(TIERS)}")
+        if self.tier != "adapter":
+            try:
+                scorer_for(self.scorer)
+            except EvalError:
+                raise EvalError(f"{self.id}: unknown scorer {self.scorer!r}") from None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "domain": self.domain,
+            "family": self.family,
+            "tier": self.tier,
+            "languages": list(self.languages),
+            "license": self.license,
+            "commercial": self.commercial,
+            "gated": self.gated,
+            "paper": self.paper,
+            "year": self.year,
+            "homepage": self.homepage,
+            "eval_split": self.eval_split,
+            "train_splits": list(self.train_splits),
+            "metric": self.metric,
+            "scorer": self.scorer,
+            "judge": self.judge,
+            "description": self.description,
+            "tags": list(self.tags),
+            "sources": [
+                {
+                    "kind": s.kind,
+                    "repo": s.repo,
+                    "revision": s.revision,
+                    "paths": list(s.paths),
+                    "config": s.config,
+                    "split": s.split,
+                }
+                for s in self.sources
+            ],
+            "reported": [
+                {
+                    "model": r.model,
+                    "score": r.score,
+                    "source": r.source,
+                    "date": r.date,
+                    "note": r.note,
+                }
+                for r in self.reported
+            ],
+        }
+
+
+# ---------------------------------------------------------------------- items and targets
+
+
+@dataclass(frozen=True)
+class Target:
+    """What a response is graded against.
+
+    ``scorer`` names an entry of :data:`SCORERS`; ``value`` is its reference (shape depends on
+    the scorer, see each scorer's docstring); ``options`` lists the allowed labels or choices;
+    ``rel``/``abs_tol`` are numeric tolerances; ``meta`` carries scorer settings such as
+    ``{"percent": "either"}`` or a judge rubric.
+    """
+
+    scorer: str
+    value: Any
+    options: tuple[str, ...] = ()
+    rel: float = 1e-2
+    abs_tol: float = 1e-9
+    meta: Mapping[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scorer": self.scorer,
+            "value": self.value,
+            "options": list(self.options),
+            "rel": self.rel,
+            "abs_tol": self.abs_tol,
+            "meta": dict(self.meta),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> Target:
+        if not isinstance(raw, Mapping) or not isinstance(raw.get("scorer"), str):
+            raise EvalError("target must be an object with a scorer name")
+        return cls(
+            scorer=raw["scorer"],
+            value=raw.get("value"),
+            options=tuple(raw.get("options", ())),
+            rel=float(raw.get("rel", 1e-2)),
+            abs_tol=float(raw.get("abs_tol", 1e-9)),
+            meta=dict(raw.get("meta") or {}),
+        )
+
+
+@dataclass(frozen=True)
+class EvalItem:
+    """One prompt of one benchmark.  ``messages`` is the chat sent to the model."""
+
+    id: str
+    benchmark: str
+    split: str
+    messages: tuple[Mapping[str, str], ...]
+    target: Target
+    group: str
+    lang: str = "en"
+    meta: Mapping[str, Any] = field(default_factory=dict)
+
+    def to_dict(self, *, with_target: bool = True) -> dict[str, Any]:
+        row: dict[str, Any] = {
+            "id": self.id,
+            "benchmark": self.benchmark,
+            "split": self.split,
+            "lang": self.lang,
+            "group": self.group,
+            "messages": [dict(m) for m in self.messages],
+        }
+        if with_target:
+            row["target"] = self.target.to_dict()
+            row["meta"] = dict(self.meta)
+        return row
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> EvalItem:
+        try:
+            return cls(
+                id=str(raw["id"]),
+                benchmark=str(raw["benchmark"]),
+                split=str(raw["split"]),
+                messages=tuple(dict(m) for m in raw["messages"]),
+                target=Target.from_dict(raw["target"]),
+                group=str(raw.get("group") or raw["id"]),
+                lang=str(raw.get("lang", "en")),
+                meta=dict(raw.get("meta") or {}),
+            )
+        except (KeyError, TypeError) as exc:
+            raise EvalError(f"item is missing a field ({exc})") from None
+
+
+def item_id(benchmark: str, *parts: Any) -> str:
+    """Stable content id of an item: ``<benchmark>-<12 hex>`` over its defining parts."""
+    return content_id(benchmark, *parts)
+
+
+# ---------------------------------------------------------------------- response handling
+
+_THINK = re.compile(
+    r"<(think|thinking|reasoning|thought)>.*?</\1>|^.*?</(?:think|thinking|reasoning|thought)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_BOXED = re.compile(r"\\boxed\{")
+
+
+def strip_reasoning(text: str) -> str:
+    """Remove reasoning blocks: ``<think>…</think>`` and a leading block closed by ``</think>``
+    with no opening tag (as some servers emit when the template opens it)."""
+    return _THINK.sub("", text or "").strip()
+
+
+def _last_boxed(text: str) -> str | None:
+    found = None
+    for match in _BOXED.finditer(text):
+        depth, start = 1, match.end()
+        for index in range(start, len(text)):
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    found = text[start:index]
+                    break
+    return found
+
+
+def final_text(response: str) -> str:
+    """The part of ``response`` that is graded (see the module docstring)."""
+    body = strip_reasoning(response)
+    final = extract_final(body)
+    if final is not None:
+        return final.strip()
+    boxed = _last_boxed(body)
+    if boxed is not None:
+        return boxed.strip()
+    return body.strip()
+
+
+_ARTICLES = re.compile(r"\b(a|an|the)\b")
+
+
+def normalize_text(text: str) -> str:
+    """SQuAD-style normalisation: case fold, accents kept, punctuation and articles removed,
+    whitespace collapsed."""
+    text = unicodedata.normalize("NFC", str(text)).casefold()
+    text = "".join(ch for ch in text if ch not in string.punctuation)
+    text = _ARTICLES.sub(" ", text)
+    return " ".join(text.split())
+
+
+# ---------------------------------------------------------------------- scorers
+
+
+@dataclass(frozen=True)
+class Score:
+    """The grade of one response: ``value`` in [0, 1], what was read, and for label scorers the
+    predicted label (``None`` when nothing usable was found)."""
+
+    value: float
+    read: str | None
+    label: str | None = None
+    detail: str = ""
+
+
+Scorer = Callable[[Target, str], Score]
+SCORERS: dict[str, Scorer] = {}
+
+# Scorers defined in their own modules, imported on first use so that a stored target (a
+# training row, a reward request) can be graded without importing the whole suite first.
+_SCORER_MODULES = {
+    "program": "vietquant.evals.program",
+    "ner_f1": "vietquant.evals.ner",
+    "rouge": "vietquant.evals.rouge",
+    "bizfin": "vietquant.evals.bizfin",
+    "judge": "vietquant.evals.judge",
+    "graph_f1": "vietquant.evals.graph",
+}
+
+
+def scorer_for(name: str) -> Scorer:
+    """The scorer registered as ``name``, importing its module when it lives outside core."""
+    if name not in SCORERS and name in _SCORER_MODULES:
+        import importlib
+
+        importlib.import_module(_SCORER_MODULES[name])
+    try:
+        return SCORERS[name]
+    except KeyError:
+        raise EvalError(f"unknown scorer {name!r}") from None
+
+
+def register_scorer(name: str) -> Callable[[Scorer], Scorer]:
+    """Decorator adding a scorer under ``name`` (an error if the name is taken)."""
+
+    def add(fn: Scorer) -> Scorer:
+        if name in SCORERS:
+            raise EvalError(f"scorer {name!r} is already registered")
+        SCORERS[name] = fn
+        return fn
+
+    return add
+
+
+def score(target: Target, response: str) -> Score:
+    """Grade ``response`` with the scorer ``target`` names."""
+    scorer = scorer_for(target.scorer)
+    result = scorer(target, response or "")
+    if not 0.0 <= result.value <= 1.0 or math.isnan(result.value):
+        raise EvalError(f"scorer {target.scorer} returned {result.value}, outside [0, 1]")
+    return result
+
+
+def _refs(value: Any) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        return [str(v) for v in value]
+    return [str(value)]
+
+
+@register_scorer("answer")
+def _score_answer(target: Target, response: str) -> Score:
+    """``value`` is an :class:`~vietquant.training.records.Answer` as a dict; graded by
+    :func:`vietquant.training.verify.check` (the in-house bank and Evalbench convention).  A
+    response of one line with no answer marker (``B``, ``0.125``) is read as the answer itself;
+    a longer response must carry the marker."""
+    answer = Answer.from_dict(target.value)
+    body = strip_reasoning(response)
+    if extract_final(body) is None and body and "\n" not in body.strip():
+        body = f"Final answer: {body.strip()}"
+    verdict = _check_answer(answer, body)
+    return Score(verdict.score, verdict.extracted, detail=verdict.reason)
+
+
+@register_scorer("exact")
+def _score_exact(target: Target, response: str) -> Score:
+    """``value``: a reference string or a list of accepted strings; normalised exact match."""
+    got = final_text(response)
+    norm = normalize_text(got)
+    ok = any(norm == normalize_text(ref) for ref in _refs(target.value))
+    return Score(1.0 if ok else 0.0, got)
+
+
+def _f1(prediction: str, reference: str) -> float:
+    pred, ref = normalize_text(prediction).split(), normalize_text(reference).split()
+    if not pred or not ref:
+        return float(pred == ref)
+    common = Counter(pred) & Counter(ref)
+    same = sum(common.values())
+    if same == 0:
+        return 0.0
+    precision, recall = same / len(pred), same / len(ref)
+    return 2 * precision * recall / (precision + recall)
+
+
+@register_scorer("token_f1")
+def _score_token_f1(target: Target, response: str) -> Score:
+    """``value``: reference string(s); best bag-of-words F1 after normalisation (SQuAD, TAT-QA
+    spans).  A numeric reference is also accepted when the response's number matches it."""
+    got = final_text(response)
+    refs = _refs(target.value)
+    best = max(_f1(got, ref) for ref in refs)
+    if best < 1.0:
+        numbers = _numbers(got, target)
+        for ref in refs:
+            expected = _numbers(ref, target)
+            if any(_close(n, e, target) for n in numbers for e in expected):
+                best = 1.0
+    return Score(best, got)
+
+
+_EN_NUMBER = re.compile(r"[-−–+]?\s?\d[\d,]*(?:\.\d+)?")
+
+
+def _english_number(text: str) -> float | None:
+    """The first number read with the English convention (``.`` decimal, ``,`` thousands); a
+    ``%`` right after it makes it a fraction, as :func:`parse_number` does."""
+    match = _EN_NUMBER.search(text)
+    if match is None:
+        return None
+    token = match.group(0).replace(" ", "").replace(",", "").replace("−", "-").replace("–", "-")
+    try:
+        value = float(token)
+    except ValueError:
+        return None
+    if text[match.end() :].lstrip().startswith("%"):
+        value /= 100.0
+    return value
+
+
+def _numbers(text: str, target: Target) -> list[float]:
+    """Readings of the number in ``text`` under ``target.meta["decimal"]``: ``en`` (``7.636`` is
+    seven point six), ``vi`` (``7.636`` is seven thousand, the in-house bank convention) or
+    ``either`` (default; both readings are tried, for keys whose language is unknown)."""
+    mode = target.meta.get("decimal", "either")
+    if mode not in {"en", "vi", "either"}:
+        raise EvalError(f"target meta decimal must be en, vi or either, not {mode!r}")
+    found: list[float] = []
+    if mode in {"en", "either"}:
+        value = _english_number(text)
+        if value is not None:
+            found.append(value)
+    if mode in {"vi", "either"}:
+        value = parse_number(text)
+        if value is not None and value not in found:
+            found.append(value)
+    return found
+
+
+def _close(got: float, expected: float, target: Target) -> bool:
+    if math.isclose(got, expected, rel_tol=target.rel, abs_tol=target.abs_tol):
+        return True
+    mode = target.meta.get("percent", "either")
+    if mode == "either":  # 12.5 vs 0.125: the same quantity written as percent or fraction
+        for factor in (100.0, 0.01):
+            if math.isclose(got * factor, expected, rel_tol=target.rel, abs_tol=target.abs_tol):
+                return True
+    return False
+
+
+@register_scorer("numeric")
+def _score_numeric(target: Target, response: str) -> Score:
+    """``value``: a number (or list of accepted numbers).  Correct within ``rel`` relative or
+    ``abs_tol`` absolute error; with ``meta.percent == "either"`` (the default) a percentage and
+    its fraction both count (FinQA and TAT-QA style keys mix them)."""
+    got = final_text(response)
+    numbers = _numbers(got, target)
+    if not numbers:
+        return Score(0.0, got, detail="no number")
+    for ref in target.value if isinstance(target.value, (list, tuple)) else [target.value]:
+        if ref is not None and any(_close(n, float(ref), target) for n in numbers):
+            return Score(1.0, got)
+    return Score(0.0, got)
+
+
+_LETTER = re.compile(r"^\(?([A-Za-z])[\).:]?(?:\s|$)")
+
+
+def _pick_option(got: str, options: Sequence[str]) -> str | None:
+    """The option a response names: a leading letter (A, (b), C.) or an option's text."""
+    match = _LETTER.match(got.strip())
+    letters = [chr(ord("A") + i) for i in range(len(options))]
+    if match:
+        letter = match.group(1).upper()
+        if letter in letters:
+            return letter
+    norm = normalize_text(got)
+    for letter, option in zip(letters, options, strict=False):
+        if norm and norm == normalize_text(option):
+            return letter
+    return None
+
+
+@register_scorer("choice")
+def _score_choice(target: Target, response: str) -> Score:
+    """``value``: the correct letter (``"B"``) or list of letters for multi-answer items, scored
+    by exact set equality; ``options`` holds the option texts in order."""
+    got = final_text(response)
+    expected = sorted(_refs(target.value))
+    if len(expected) > 1:
+        letters = sorted(set(re.findall(r"\b([A-Z])\b", got.upper())))
+        return Score(1.0 if letters == expected else 0.0, got, label="".join(letters) or None)
+    picked = _pick_option(got, target.options) if target.options else None
+    if picked is None:
+        match = _LETTER.match(got.strip())
+        picked = match.group(1).upper() if match else None
+    return Score(1.0 if picked == expected[0] else 0.0, got, label=picked)
+
+
+@register_scorer("label")
+def _score_label(target: Target, response: str) -> Score:
+    """Classification: ``value`` is the gold label, ``options`` the label set.  The prediction is
+    the first label (longest first, so ``very negative`` beats ``negative``) found in the graded
+    text; reports add macro-F1 and MCC from the returned labels."""
+    got = final_text(response)
+    norm = f" {normalize_text(got)} "
+    labels = sorted(target.options or _refs(target.value), key=len, reverse=True)
+    predicted = None
+    best = len(norm) + 1
+    for label in labels:
+        position = norm.find(f" {normalize_text(label)} ")
+        if position != -1 and position < best:
+            predicted, best = label, position
+    ok = predicted is not None and normalize_text(predicted) == normalize_text(target.value)
+    return Score(1.0 if ok else 0.0, got, label=predicted)
+
+
+# ---------------------------------------------------------------------- aggregate helpers
+
+
+def macro_f1(pairs: Iterable[tuple[str, str | None]]) -> float:
+    """Macro-averaged F1 over ``(gold, predicted)`` pairs; an unreadable prediction is wrong."""
+    pairs = list(pairs)
+    labels = sorted({gold for gold, _ in pairs})
+    if not labels:
+        return 0.0
+    total = 0.0
+    for label in labels:
+        tp = sum(1 for g, p in pairs if g == label and p == label)
+        fp = sum(1 for g, p in pairs if g != label and p == label)
+        fn = sum(1 for g, p in pairs if g == label and p != label)
+        denominator = 2 * tp + fp + fn
+        total += (2 * tp / denominator) if denominator else 0.0
+    return total / len(labels)
+
+
+def mcc(pairs: Iterable[tuple[str, str | None]]) -> float:
+    """Multiclass Matthews correlation (Gorodkin's R_K); 0 when undefined."""
+    pairs = list(pairs)
+    labels = sorted({g for g, _ in pairs} | {p for _, p in pairs if p is not None})
+    if len(labels) < 2:
+        return 0.0
+    index = {label: i for i, label in enumerate(labels)}
+    k = len(labels)
+    matrix = [[0] * k for _ in range(k)]
+    for gold, predicted in pairs:
+        if predicted is None:
+            continue
+        matrix[index[gold]][index[predicted]] += 1
+    n = sum(sum(row) for row in matrix)
+    if n == 0:
+        return 0.0
+    correct = sum(matrix[i][i] for i in range(k))
+    true_counts = [sum(matrix[i]) for i in range(k)]
+    pred_counts = [sum(matrix[i][j] for i in range(k)) for j in range(k)]
+    cov = correct * n - sum(t * p for t, p in zip(true_counts, pred_counts, strict=True))
+    left = n * n - sum(p * p for p in pred_counts)
+    right = n * n - sum(t * t for t in true_counts)
+    if left <= 0 or right <= 0:
+        return 0.0
+    return cov / math.sqrt(left * right)
+
+
+__all__ += ["macro_f1", "mcc"]
+
+
+# ---------------------------------------------------------------------- catalog
+
+
+def _cell(text: str) -> str:
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
+def catalog_markdown(specs: Sequence[BenchmarkSpec]) -> str:
+    """The benchmark catalog as a Markdown table (``docs/evals.md`` embeds it verbatim)."""
+    rows = [
+        "| Benchmark | id | Domain | Family | Tier | Languages | Metric | Licence | Access |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for s in specs:
+        title = f"[{_cell(s.title)}]({s.paper})" if s.paper else _cell(s.title)
+        access = "built in" if not s.sources else ("gated" if s.gated else "open")
+        if not s.commercial:
+            access += ", non-commercial"
+        rows.append(
+            f"| {title} ({s.year}) | `{s.id}` | {s.domain} | {s.family} | {s.tier} "
+            f"| {', '.join(s.languages)} | {_cell(s.metric)} | {_cell(s.license)} | {access} |"
+        )
+    return "\n".join(rows) + "\n"
+
+
+__all__ += ["catalog_markdown"]

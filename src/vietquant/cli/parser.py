@@ -16,6 +16,7 @@ from vietquant.cli.catalog import add_catalog_parsers
 from vietquant.cli.chart import add_chart_parser
 from vietquant.cli.data import add_data_parser
 from vietquant.cli.evalbench import add_evalbench_parser
+from vietquant.cli.evals import add_evals_parser
 from vietquant.cli.exp import add_exp_parser
 from vietquant.cli.factor import add_factor_parser
 from vietquant.cli.feed import add_feed_parser as add_signal_feed_parser
@@ -380,6 +381,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_news_parser(commands)
     add_agent_parser(commands)
     add_evalbench_parser(commands)
+    add_evals_parser(commands)
     add_product_parser(commands)
     add_publish_parser(commands)
     add_registry_parser(commands)

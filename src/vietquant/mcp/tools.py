@@ -226,6 +226,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
     "fund": ("fund_*",),
     "video": ("video_*",),
     "ask": ("ask_plan", "ask_run", "recipes_list", "recipe_run", "card_verify"),
+    "evals": ("evals_*", "training_reward"),
 }
 
 
@@ -848,6 +849,7 @@ def _installers() -> list[Callable[[ResearchSession], None]]:
     from vietquant.mcp import (
         ask_tools,
         data_tools,
+        evals_tools,
         fund_tools,
         guide,
         macro_tools,
@@ -862,5 +864,6 @@ def _installers() -> list[Callable[[ResearchSession], None]]:
         fund_tools.install,
         video_tools.install,
         ask_tools.install,
+        evals_tools.install,
         guide.install,
     ]

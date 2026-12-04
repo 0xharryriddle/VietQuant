@@ -6,7 +6,7 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 
 ## Agents
 
-- [MCP server for AI agents](https://0xharryriddle.github.io/VietQuant/mcp/): 41 tools including the `ask` toolset (`ask_plan`, `ask_run`, `recipes_list`, `recipe_run`, `card_verify`), resources (`vietquant://...`), prompts, PNG charts, the MCP Apps dashboard, Streamable HTTP, and client configs for Claude Code, Claude Desktop, Codex, Cursor and VS Code
+- [MCP server for AI agents](https://0xharryriddle.github.io/VietQuant/mcp/): 47 tools including the `ask` toolset (`ask_plan`, `ask_run`, `recipes_list`, `recipe_run`, `card_verify`) and the read-only `evals` toolset (`evals_list`, `evals_info`, `evals_items`, `evals_score`, `training_reward`, `evals_compare`), resources (`vietquant://...`), prompts, PNG charts, the MCP Apps dashboard, Streamable HTTP, and client configs for Claude Code, Claude Desktop, Codex, Cursor and VS Code
 - [Tutorial 28: AI agents, data and charts](https://0xharryriddle.github.io/VietQuant/tutorials/28-ai-agents-data-and-charts/): a scripted MCP session with outputs
 - [Studies and the lockbox](https://0xharryriddle.github.io/VietQuant/studies/): why every trial is counted and how the deflated Sharpe and PBO judge a search
 - [CLI](https://0xharryriddle.github.io/VietQuant/cli/): `vietquant chart` (PNG/SVG from CSV, macro series, runs, JSON) and `vietquant tool` (`chart_render`, `lab_backtest`)
