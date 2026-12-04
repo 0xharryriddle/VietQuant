@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "5ff19e82722f44db647e0139b1b15d88bd075d920f8f7d6c47231dabda36d0fc",
+  "card_sha256": "a9d9a8cd4a42506765dcaaa089310bbc36ba359375e4758f0fb4e191eabe7868",
   "claim": "Theo hồ sơ quy định của HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lô giao dịch 100 cổ phiếu, thanh toán T+2, biên độ giá ±7%, không cho phép bán khống.",
   "cost": {
-    "cpu_s": 0.024,
+    "cpu_s": 0.026,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.041
+    "wall_s": 0.058
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -68,7 +68,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run vn-settlement-rule --lang vi --seed 7",
     "config_hash": "ce20ffb9ff74a447a08f870863e05f47eedd6b24a33a4e0ddb06663e4cb5ca49",
     "seed": 7
@@ -82,11 +82,11 @@
       "url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf"
     },
     {
-      "title": "No PLO on HOSE",
+      "title": "ACBS",
       "url": "https://acbs.com.vn/acbsmedia/2026/09/Giao-dich-chung-khoanco-phieu-Trai-phieu.pdf"
     },
     {
-      "title": "Settlement T+2; shares bought are usable only after settlement (before 13",
+      "title": "Intraday (T+0) trading is only under study",
       "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
     }
   ],

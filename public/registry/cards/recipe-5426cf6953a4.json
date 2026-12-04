@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "bc1a460480ad66506127e4b3870caf5053680153cf32438353b216fab1ae7539",
+  "card_sha256": "b8ce314ac1096a3fd2e8f50625f2f1f11c16c92504258da2f0ebaa170d9e08d2",
   "claim": "On seeded synthetic data (seed 7, 1260 days), the estimated Kelly fraction of an equal-weight portfolio was 1.90; annual log growth was 15.0% at half Kelly, 20.0% at full Kelly and −0.4% at double Kelly.",
   "cost": {
-    "cpu_s": 0.054,
+    "cpu_s": 0.069,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.074
+    "wall_s": 0.098
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -78,7 +78,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run kelly-volatile --lang en --seed 7",
     "config_hash": "ee42f1b03a67c4268268f72064cc84e8b1c934f79c367f729b8a1b3197431fab",
     "data": {

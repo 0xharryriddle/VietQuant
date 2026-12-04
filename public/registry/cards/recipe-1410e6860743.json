@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "9be36b88f183637b24009552e0451bd8da6a0515c79be7d88403201994ede7b4",
+  "card_sha256": "a70ed08ed26824b3fd17cb1fb8d9327ee223237ff967776876fb6990e171c800",
   "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of cross-sectional momentum (long-short) 126 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
   "cost": {
-    "cpu_s": 0.671,
+    "cpu_s": 0.843,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.69
+    "wall_s": 0.874
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -69,7 +69,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run lookahead-momentum --lang en --seed 7",
     "config_hash": "d06f08c80e80535baba7e7972229fcd10168e46ee4fdae66076e6862ea762ac1",
     "data": {

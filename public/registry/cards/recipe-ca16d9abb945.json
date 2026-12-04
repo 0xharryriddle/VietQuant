@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "8ded1e1e01bac8f15f2157beb54e6615b197c52f745e0ee67ebdb5cfc0dbe187",
+  "card_sha256": "b04fb5532cc039a8be3d1ca5ea89314025ab54ec73c5ed9d9e5be2e50ab2b640",
   "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của thị trường (trung bình các mã) là 0,062% ở ngày ít biến động và 0,061% ở ngày nhiều biến động (p một phía = 0,496), nên giả thuyết không được ủng hộ.",
   "cost": {
-    "cpu_s": 0.086,
+    "cpu_s": 0.113,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.102
+    "wall_s": 0.147
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -79,7 +79,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run market-vol-regime --lang vi --seed 7",
     "config_hash": "e8d218eb44a720c22d09d5933be9c9e7a21261cc3f0a6b28841087352412924d",
     "data": {

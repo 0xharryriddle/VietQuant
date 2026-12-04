@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "3747a25ba329401d9cec77357239a879bf17d91b57f2778354ed8a8f1b67eee4",
+  "card_sha256": "f34f74e3f031145356af05c76d5aba865700970fd642a724f9f04422e6aaf106",
   "claim": "Theo hồ sơ quy định của VN30 index futures (HNX derivatives market) (vn.vn30f): lô giao dịch 1 cổ phiếu, thanh toán T+1, biên độ giá ±7%, cho phép bán khống.",
   "cost": {
-    "cpu_s": 0.024,
+    "cpu_s": 0.028,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.041
+    "wall_s": 0.062
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -68,7 +68,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run vn30f-rules --lang vi --seed 7",
     "config_hash": "40f9a3bc01b011141d960768adffb554cca8b128fb9aa79f1b0f7f6f620de935",
     "seed": 7
@@ -79,15 +79,15 @@
   "sources": [
     {
       "title": "Contract spec (MBS, 2025)",
-      "url": "https://www.mbs.com.vn/files/uploads/2025/05/1.-Quy-dinh-giao-dich-hdtl-csvn30.pdf;"
+      "url": "https://www.mbs.com.vn/files/uploads/2025/05/1.-Quy-dinh-giao-dich-hdtl-csvn30.pdf"
     },
     {
       "title": "Initial margin 17% (broker-applied VSDC rate; Yuanta, effective 2025-10-10)",
-      "url": "https://support.yuanta.com.vn/support/hop-dong-tuong-lai/dieu-kien-dieu-khoan-giao-dich-chung-khoan-phai-sinh-25."
+      "url": "https://support.yuanta.com.vn/support/hop-dong-tuong-lai/dieu-kien-dieu-khoan-giao-dich-chung-khoan-phai-sinh-25"
     },
     {
-      "title": "Fees",
-      "url": "https://images.vps.com.vn/2025/files/bieu-phi-giao-dich-chung-khoan-phai-sinh-05052025-cd8e.pdf."
+      "title": "Fees: exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND per contract (VPS, <200 contracts/day)",
+      "url": "https://images.vps.com.vn/2025/files/bieu-phi-giao-dich-chung-khoan-phai-sinh-05052025-cd8e.pdf"
     }
   ],
   "tags": [

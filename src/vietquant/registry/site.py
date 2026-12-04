@@ -256,10 +256,11 @@ _LIST_CSS = """
 .legend .verdict { gap: var(--sp-2); }
 .legend p { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--text-2); }
 .legend p a + a { margin-left: var(--sp-4); }
-td.hash { overflow-wrap: anywhere; }
+td.hash { white-space: nowrap; }
 td .nobadge { color: var(--text-3); }
 @media (max-width: 640px) { .legend dl { grid-template-columns: 1fr; gap: var(--sp-1); }
-  .legend dd { margin-bottom: var(--sp-2); } }
+  .legend dd { margin-bottom: var(--sp-2); }
+  td.hash { white-space: normal; overflow-wrap: anywhere; } }
 """
 
 _CARD_CSS = """

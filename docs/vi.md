@@ -32,13 +32,14 @@ và khi chạy chỉ cần thư viện chuẩn của Python.</p>
 <p class="vq-question">Câu hỏi: Chiến lược giao cắt SMA 20/50 có hiệu quả không?</p>
 <p class="vq-statement">Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe
 0,72 và sụt giảm tối đa −15,0%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình
-tốt nhất là 86%, nên giả thuyết không được ủng hộ.</p>
+tốt nhất là 86% và xác suất quá khớp backtest (PBO) là 88%, vượt ngưỡng 50%, nên giả thuyết không
+được ủng hộ.</p>
 <p class="vq-verdict"><span class="vq-dot" aria-hidden="true"></span><strong>Kết luận: dữ liệu không ủng hộ ý tưởng giao dịch này.</strong>
 Hai ngưỡng được đặt trước khi chạy: xác suất Sharpe giảm phát (deflated Sharpe) tối thiểu 95% sau
 khi đếm cả 3 cấu hình, và xác suất quá khớp backtest (PBO) tối đa 50%. Lần chạy này đạt 86% và
 88%, nên không qua cả hai ngưỡng.</p>
 <p class="vq-provenance">vietquant quickstart --lang vi · recipe sma-20-50 · seed 7 · 756 ngày (755 lợi suất ngày) ·
-3 lần thử · result_sha256 e436aa9b300f… · <a href="../research/vi/cards/recipe-e436aa9b300f.html">mở thẻ đầy đủ</a></p>
+3 lần thử · result_sha256 a46f82a1ebfc… · <a href="../research/vi/cards/recipe-a46f82a1ebfc.html">mở thẻ đầy đủ</a></p>
 </div>
 
 Kết luận nói về ý tưởng giao dịch, không nói về VietQuant. Tỷ lệ Sharpe 0,72 nhìn riêng thì

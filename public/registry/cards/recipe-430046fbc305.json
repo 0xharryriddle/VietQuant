@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "7dc2872da3b29dc3f1d29e8d3ed1a26dd828ddaa9ea8a02e71d05deae55c38ee",
+  "card_sha256": "87de438d03eedceba0221e91f2436d0105a49b049e21dc154434955ad0c31d12",
   "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của độ lớn của lợi suất (biến động) là 0,109 (p hai phía = 0,000), nên giả thuyết được ủng hộ.",
   "cost": {
-    "cpu_s": 0.052,
+    "cpu_s": 0.069,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.069
+    "wall_s": 0.098
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -69,7 +69,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run volatility-clustering --lang vi --seed 7",
     "config_hash": "7a97386d59418e179d1348645dc1a72b068a59741f89deb9fed9bdaa6f1a0804",
     "data": {

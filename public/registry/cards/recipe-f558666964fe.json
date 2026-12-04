@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "c8118b494b710efb9fd700812f8d75e0ef083da76eeeda5a2c5b649f39d4d042",
+  "card_sha256": "dd1713606478a915c841b8259ad8ade0ea01700ee83bc1ebcdfba58cc6e23dee",
   "claim": "According to the rulebook of US equities (NYSE / Nasdaq) (us.equity): lot size 1, settlement T+1, no daily price band, short selling allowed.",
   "cost": {
-    "cpu_s": 0.025,
+    "cpu_s": 0.026,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.043
+    "wall_s": 0.058
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -68,7 +68,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run us-settlement-rule --lang en --seed 7",
     "config_hash": "0000eb9bd407a32b893aa56beb875162ac3884e3ce7fdad1ece6eed8236e6bd8",
     "seed": 7

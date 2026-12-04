@@ -133,13 +133,13 @@ Câu hỏi: Chiến lược giao cắt SMA 20/50 có hiệu quả không?
 Giả thuyết: Giao cắt SMA 20/50 mang lại tỷ lệ Sharpe dương có ý nghĩa thống kê sau khi trừ phí và đếm mọi cấu hình đã thử.
   → Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong 3 cấu hình đã thử dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu.
 
-Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,72 và sụt giảm tối đa −15,0%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 86%, nên giả thuyết không được ủng hộ.
+Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,72 và sụt giảm tối đa −15,0%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 86% và xác suất quá khớp backtest (PBO) là 88%, vượt ngưỡng 50%, nên giả thuyết không được ủng hộ.
 …
-Số lần thử được đếm: 3 · Xác suất Sharpe giảm phát: 0.86 · Xác suất backtest quá khớp: 0.88 · Kiểm tra nhìn trước: pass
+Số lần thử được đếm: 3 · Xác suất Sharpe giảm phát: 0,86 · Xác suất backtest quá khớp: 0,88 · Kiểm tra nhìn trước: đạt
 …
-result_sha256 e436aa9b300fa54b  card_sha256 06f6a6a24d5de27a
+result_sha256 a46f82a1ebfc4f8f  card_sha256 99ccebafe946e5c1
 hashes OK
-Tái lập: vietquant recipes run sma-20-50 --lang vi --seed 7
+Lệnh chạy lại: vietquant recipes run sma-20-50 --lang vi --seed 7
 Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư.
 ```
 

@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "612dc9b5083764a55d0e2cd241aab7d0b1496aabd85af0ba74ae107a1a5b5782",
+  "card_sha256": "a89fd5ac75990cb0b9f7aff4c20354b7373ed274ee641f0837ad1a5a1f1d3ed6",
   "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±7% band, there were 261 limit-down closes; the next 1-day return averaged 0.13% against 0.04% on other days (one-sided p = 0.607), so the hypothesis is not supported.",
   "cost": {
-    "cpu_s": 0.081,
+    "cpu_s": 0.123,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.098
+    "wall_s": 0.155
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -79,7 +79,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run vn-limit-down-continuation --lang en --seed 7",
     "config_hash": "e202f996bf9be4a067c6a3e1a7272a3fc4ebca4f635e69afd862eaebdae18860",
     "data": {

@@ -128,7 +128,8 @@
 /* Home figures: reserve the image's space before it loads and crop the registry and leaderboard
    thumbnails to one height (the link opens the full page).  Sizes are those of the files in
    docs/assets/site. */
-.md-typeset img[src*="site/card-"] { width: 100%; aspect-ratio: 1600 / 1716; }
+.md-typeset img[src*="site/card-"] { width: 100%; aspect-ratio: 1600 / 2095; }
+.md-typeset img[src*="site/card-vi-"] { aspect-ratio: 1600 / 2060; }
 .vq-pair img {
   width: 100%;
   aspect-ratio: 1600 / 738;

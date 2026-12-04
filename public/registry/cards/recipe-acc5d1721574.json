@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "3db1260a122646220e68efc53a8e49ba46513657ebd45bc5c4525ac79ea63a5e",
+  "card_sha256": "7ff55d6de38a92453588cff17b2a03834a666c562142feb87f0d25c9efc3c477",
   "claim": "Theo hồ sơ quy định của HNX (Hanoi Stock Exchange) stocks (vn.hnx): lô giao dịch 100 cổ phiếu, thanh toán T+2, biên độ giá ±10%, không cho phép bán khống.",
   "cost": {
-    "cpu_s": 0.024,
+    "cpu_s": 0.028,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.04
+    "wall_s": 0.057
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -68,7 +68,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run vn-hnx-lot-size --lang vi --seed 7",
     "config_hash": "5b232472a13cc7b073642a9736dbc7f76667c81fe79af30b316a1f6033eaa6a0",
     "seed": 7
@@ -79,10 +79,10 @@
   "sources": [
     {
       "title": "HNX rules (SSI)",
-      "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-hnx;"
+      "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-hnx"
     },
     {
-      "title": "PLO (post-close limit order at the closing price) 14",
+      "title": "",
       "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich/quy-dinh-giao-dich-co-phieu"
     },
     {
@@ -90,7 +90,7 @@
       "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
     },
     {
-      "title": "Settlement T+2; shares bought are usable only after settlement (before 13",
+      "title": "Intraday (T+0) trading is only under study",
       "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
     }
   ],

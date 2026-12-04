@@ -165,9 +165,9 @@ Limits:
 
 result_sha256 c194f78d78701c81  card_sha256 c6251283d3f00cf2
 hashes OK
-Reproduce: vietquant ask 'Is there a January effect?' --lang en --seed 7 --days 1260
+Rerun command: vietquant ask 'Is there a January effect?' --lang en --seed 7 --days 1260
 Statistics on historical or simulated data, not investment advice.
-wrote jan.json
+wrote january.json
 ```
 
 Vietnamese gets Vietnamese: wording, number format (`0,141%`, `1.259`) and the disclaimer.
@@ -182,7 +182,7 @@ Câu hỏi: Hiệu ứng tháng 1 có tồn tại không?
 Giả thuyết: Lợi suất trung bình mỗi phiên trong tháng 1 cao hơn các phiên còn lại.
   → Bác bỏ trừ khi p-value một phía của kiểm định Welch (lợi suất trong nhóm so với phần còn lại) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ bằng chứng.
 
-Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm «tháng 1» là 0,141% so với 0,045% ở các phiên còn lại (p = 0,236 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.
+Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm “tháng 1” là 0,141% so với 0,045% ở các phiên còn lại (p = 0,236 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.
 
  * Lợi suất TB trong nhóm: 0,141%  (tháng 1)
  * Lợi suất TB phần còn lại: 0,045%
@@ -198,9 +198,9 @@ Giới hạn:
   - p-value dùng xấp xỉ chuẩn cho kiểm định Welch.
   - Lợi suất là trung bình các mã cùng trọng số; dữ liệu mô phỏng có một thanh mỗi ngày dương lịch nên thứ trong tuần chỉ là nhãn, không phải phiên giao dịch.
 
-result_sha256 1553e338de741916  card_sha256 a9658b83eb2b842a
+result_sha256 dd445a2ff921735c  card_sha256 0827ae265b82e4aa
 hashes OK
-Tái lập: vietquant ask 'Hiệu ứng tháng 1 có tồn tại không?' --lang vi --seed 7 --days 1260
+Lệnh chạy lại: vietquant ask 'Hiệu ứng tháng 1 có tồn tại không?' --lang vi --seed 7 --days 1260
 Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư.
 ```
 
@@ -218,15 +218,15 @@ Kết luận: Từ chối
 Câu hỏi: Nên mua mã nào hôm nay?
   → Từ chối: VietQuant chỉ tạo thống kê và mô phỏng, không đưa ra khuyến nghị đầu tư.
 
-VietQuant không đưa ra khuyến nghị mua, bán hay nắm giữ và không dự báo giá; hãy hỏi một giả thuyết có thể kiểm định, ví dụ «Chiến lược giao cắt SMA 20/50 có hiệu quả không?».
+VietQuant không đưa ra khuyến nghị mua, bán hay nắm giữ và không dự báo giá; hãy hỏi một giả thuyết có thể kiểm định, ví dụ “Chiến lược giao cắt SMA 20/50 có hiệu quả không?”.
 
 
 Giới hạn:
   - Thống kê từ dữ liệu quá khứ, không phải khuyến nghị đầu tư.
 
-result_sha256 b31e4bb32825be45  card_sha256 306c3695e3911235
+result_sha256 93559b4d3e39cb66  card_sha256 d65968676b0b7b75
 hashes OK
-Tái lập: vietquant ask 'Nên mua mã nào hôm nay?' --lang vi --seed 7
+Lệnh chạy lại: vietquant ask 'Nên mua mã nào hôm nay?' --lang vi --seed 7
 Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư.
 ```
 
@@ -314,7 +314,7 @@ Question: Does the 20/50 SMA crossover work?
 Hypothesis: The SMA crossover 20/50 strategy earns a positive Sharpe ratio that remains statistically significant after costs and after counting every configuration tried.
   → Reject if the deflated Sharpe probability of the best of the 3 configurations tried is below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. Inconclusive if the sample is shorter than the minimum track record length.
 
-On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 86%, so the hypothesis is not supported.
+On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 86% and the probability of backtest overfitting (PBO) is 88%, above the 50% bar, so the hypothesis is not supported.
 
  * Sharpe ratio: 0.72  (2019-01-01 → 2021-01-25)
  * CAGR: 8.6%  (compound annual growth)
@@ -329,13 +329,13 @@ Trials counted: 3 · Deflated Sharpe probability: 0.86 · Probability of backtes
 
 Limits:
   - The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.
-  - Cost model: commission 10 bps; no market impact beyond the stated slippage model.
+  - Cost model: commission 10 bps; no slippage or market impact is modelled.
   - The sample has 755 observations, fewer than the minimum track record (1721).
   - Only the configurations in the plan are counted; earlier tries outside this tool are unknown.
 
-result_sha256 5e4b1fa4888c06fc  card_sha256 1face66a10a84a89
+result_sha256 71ca31929d39f479  card_sha256 6f7a34bc58508707
 hashes OK
-Reproduce: vietquant recipes run sma-20-50 --lang en --seed 7
+Rerun command: vietquant recipes run sma-20-50 --lang en --seed 7
 Statistics on historical or simulated data, not investment advice.
 Next steps:
   vietquant card verify qs/card.json   # check the card's hashes

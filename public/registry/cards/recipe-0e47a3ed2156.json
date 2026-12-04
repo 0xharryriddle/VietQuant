@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "adb1767ab01696a4e27983d0f545985175d8e81292c382ed93d28cf8d3caf9c9",
+  "card_sha256": "657e8255bbd592a57794ce66d90a39d32b101d677d1b15575517e5b6c0e41538",
   "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của lợi suất là −0,019 (p hai phía = 0,511), nên giả thuyết không được ủng hộ.",
   "cost": {
-    "cpu_s": 0.051,
+    "cpu_s": 0.062,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.068
+    "wall_s": 0.086
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -69,7 +69,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run return-autocorrelation --lang vi --seed 7",
     "config_hash": "62316516550f00fe1cb9657a1b20d4ce6186400ca24f5dfe0597c4be5b087850",
     "data": {

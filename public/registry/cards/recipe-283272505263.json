@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "9208f26b93cd80f1cd9b9df1eae59e97252ec1e439b8e445d7bcdbfbb5067272",
+  "card_sha256": "135a6d75577433024304146836548f30c26a2d409c168f971e985da2b3d9636c",
   "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of SMA crossover 20/50 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
   "cost": {
-    "cpu_s": 0.154,
+    "cpu_s": 0.219,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.172
+    "wall_s": 0.257
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -69,7 +69,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run lookahead-sma --lang en --seed 7",
     "config_hash": "8a5f4998b1e875412a4714b57783103c88142197bfa63e684ab124cf41a5d3a0",
     "data": {

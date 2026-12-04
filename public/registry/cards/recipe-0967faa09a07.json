@@ -1,0 +1,112 @@
+{
+  "artifacts": [],
+  "card_sha256": "8d324007b14cc0149ebce73c8fee5b0dd80837e465582aff2770bd047841798d",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của nhóm “đầu và cuối tháng (phiên cuối tháng và 3 phiên đầu tháng sau)” là −0,013% so với 0,065% ở các phiên còn lại (p = 0,766 sau hiệu chỉnh cho 1 nhóm), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.069,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.098
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ trừ khi p-value một phía của kiểm định Welch (lợi suất trong nhóm so với phần còn lại) nhỏ hơn 0,05. Dưới 10 quan sát trong nhóm là chưa đủ bằng chứng.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Lợi suất trung bình mỗi phiên trong đầu và cuối tháng (phiên cuối tháng và 3 phiên đầu tháng sau) cao hơn các phiên còn lại.",
+  "id": "recipe-0967faa09a07",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "p-value dùng xấp xỉ chuẩn cho kiểm định Welch.",
+    "Lợi suất là trung bình các mã cùng trọng số; dữ liệu mô phỏng có một thanh mỗi ngày dương lịch nên thứ trong tuần chỉ là nhãn, không phải phiên giao dịch."
+  ],
+  "metrics": [
+    {
+      "context": "đầu và cuối tháng (phiên cuối tháng và 3 phiên đầu tháng sau)",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Lợi suất TB trong nhóm",
+      "unit": "pct",
+      "value": -0.00013246746315137
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Lợi suất TB phần còn lại",
+      "unit": "pct",
+      "value": 0.0006527643861757187
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "p-value đã hiệu chỉnh",
+      "unit": "number",
+      "value": 0.7662929576983801
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": -0.7266929313346291
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Quan sát trong nhóm",
+      "unit": "int",
+      "value": 168
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Tổng quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run turn-of-month --lang vi --seed 7",
+    "config_hash": "c58b8f28e740871f845a0180ca7fbb984057aa8b80050d96941d1e6ab036cbf8",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Lợi suất quanh thời điểm chuyển tháng có cao hơn không?",
+  "result_sha256": "0967faa09a0747e4d8fb0be951bbec45b220bce350c444e428a34e30b227d1a0",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:turn-of-month"
+  ],
+  "title": "Hiệu ứng đầu và cuối tháng",
+  "verdict": "not_supported"
+}

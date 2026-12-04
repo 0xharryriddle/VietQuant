@@ -96,7 +96,8 @@ def test_tutorial_runs_in_seconds(session: dict[str, Any]) -> None:
 
 def test_page_links_the_guides_and_labels_the_data() -> None:
     text = PAGE.read_text(encoding="utf-8")
-    assert text.startswith("# Tutorial 30: A global multi-strategy hedge fund")
+    body = text.split("\n---\n\n", 1)[1] if text.startswith("---\n") else text
+    assert body.startswith("# Tutorial 30: A global multi-strategy hedge fund")
     assert "Everything below is a simulation" in text
     for guide in (
         "hedge-fund.md",

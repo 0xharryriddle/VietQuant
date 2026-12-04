@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "08da9b9102e7731d1a360029bdbc77f8d1201c9370e9659c6617914d8f8717ab",
+  "card_sha256": "d8c815a33f00c34d4146efd6e8f1c2a533ac442cc44270468d4b5c25ac0cfb85",
   "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày) với biên độ ±7%, có 324 lần kịch trần; lợi suất 5 phiên sau đó trung bình 0,71% so với 0,18% ở các phiên khác (p một phía = 0,186), nên giả thuyết không được ủng hộ.",
   "cost": {
-    "cpu_s": 0.08,
+    "cpu_s": 0.118,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.097
+    "wall_s": 0.145
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -79,7 +79,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run vn-trend-after-limit-up --lang vi --seed 7",
     "config_hash": "cc372cfa5193c57900919310f5de218c1e5be1565bc61d7c5a698cf7c9cb6054",
     "data": {

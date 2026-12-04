@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "6abadb0a0635799c7dd109cd26daed49071fca15614023fea5a9f815222f50fe",
+  "card_sha256": "fab38fc28b10e231dfd93c2f6740508dc6919b5d3cf7844754f7dec9a6be7eef",
   "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±10% band, there were 98 limit-up closes; the next 1-day return averaged 0.15% against 0.04% on other days (one-sided p = 0.425), so the hypothesis is not supported.",
   "cost": {
-    "cpu_s": 0.079,
+    "cpu_s": 0.1,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.096
+    "wall_s": 0.129
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -79,7 +79,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run vn-hnx-limit-up --lang en --seed 7",
     "config_hash": "126225b3dfbd98c2199a95b81ad0f46cd05b210d1b0d8b6108489082d4c98460",
     "data": {

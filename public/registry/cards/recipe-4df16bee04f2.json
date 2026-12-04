@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "95af92645886022b4552858e9a3e19d942fbcab00dc260685f5bf6e8a9712a35",
+  "card_sha256": "0edde43f6c671fea5a93a58c755a857c159e097ad89f6ea5725b0ecca0278025",
   "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of the market (equal-weight average) was 0.062% on low-volatility days and 0.061% on high-volatility days (one-sided p = 0.496), so the hypothesis is not supported.",
   "cost": {
-    "cpu_s": 0.086,
+    "cpu_s": 0.118,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.103
+    "wall_s": 0.148
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -79,7 +79,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run market-vol-regime --lang en --seed 7",
     "config_hash": "86b80fa6aa6b593f9e4e114652db5bd05e892c59f3d889c51bdd5150e102615c",
     "data": {

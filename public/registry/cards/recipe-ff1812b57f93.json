@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "d850976367cf0e0161107870c33e5a1689c1bc11a0d2bcc3d51e76d638321982",
+  "card_sha256": "7e7540fff30a52b8c3cf37e9186543eaa689b661815ac3c98b486e93e5ca39ad",
   "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), phân số Kelly ước lượng của danh mục tỷ trọng bằng nhau là 1,90; tăng trưởng log hằng năm là 15,0% ở nửa Kelly, 20,0% ở Kelly đầy đủ và −0,4% ở gấp đôi Kelly.",
   "cost": {
-    "cpu_s": 0.065,
+    "cpu_s": 0.062,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.128
+    "wall_s": 0.091
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -78,7 +78,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run kelly-volatile --lang vi --seed 7",
     "config_hash": "cb740537e4942d7461a1555d6d0341326d0c62f87c26678dc02d964e8f18e7ad",
     "data": {

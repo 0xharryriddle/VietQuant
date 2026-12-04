@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "d2bbacb076deac33e0b20312b59fdea5486d5afb000e9f58beb016bfd75945de",
+  "card_sha256": "205a1eafe5a1b93ee7f22442751701599fe08f64c903c64242a22789cfa4c91f",
   "claim": "On seeded synthetic data (seed 7, 1260 days), the lag-1 autocorrelation of returns was −0.019 (two-sided p = 0.511), so the hypothesis is not supported.",
   "cost": {
-    "cpu_s": 0.051,
+    "cpu_s": 0.064,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.068
+    "wall_s": 0.088
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -69,7 +69,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run return-autocorrelation --lang en --seed 7",
     "config_hash": "4cf25c76bd01cc070e8eb650fdd2323360716b583311c8bfa939698d509ec562",
     "data": {

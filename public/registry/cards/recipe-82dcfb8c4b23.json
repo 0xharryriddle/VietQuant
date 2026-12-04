@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "c1e4bcbcc607cec9ec82e26b80c19d468f570ad4368541c7668c228bcbcec8a3",
+  "card_sha256": "586c9345b10748db5595e3bcc21eb78ac1d223e7b415238142b9a9375351abbd",
   "claim": "On seeded synthetic data (seed 7, 1260 days), the lag-1 autocorrelation of the size of returns (volatility) was 0.109 (two-sided p = 0.000), so the hypothesis is supported.",
   "cost": {
-    "cpu_s": 0.051,
+    "cpu_s": 0.071,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.068
+    "wall_s": 0.096
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -69,7 +69,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run volatility-clustering --lang en --seed 7",
     "config_hash": "ccd1a4986934517106205048b672f7e8dbef50a68f591d83ef544029fd1019d3",
     "data": {

@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "4dd770c81c51912eff0db5cff0eccd6a796364198d99570da0b59e7b47278a79",
+  "card_sha256": "4187c8f2adb99a8457d8ffc46ad07279594e3b044f6eb29964e64fd427994ea2",
   "claim": "According to the rulebook of HNX (Hanoi Stock Exchange) stocks (vn.hnx): lot size 100, settlement T+2, daily price band ±10%, no short selling.",
   "cost": {
-    "cpu_s": 0.025,
+    "cpu_s": 0.031,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.041
+    "wall_s": 0.057
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -68,7 +68,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run vn-hnx-lot-size --lang en --seed 7",
     "config_hash": "d37f4855612be4409e3bb2009bdd3751bcd576cd683ee8e3ded6aaa3abcf3f04",
     "seed": 7
@@ -79,10 +79,10 @@
   "sources": [
     {
       "title": "HNX rules (SSI)",
-      "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-hnx;"
+      "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-hnx"
     },
     {
-      "title": "PLO (post-close limit order at the closing price) 14",
+      "title": "",
       "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich/quy-dinh-giao-dich-co-phieu"
     },
     {
@@ -90,7 +90,7 @@
       "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
     },
     {
-      "title": "Settlement T+2; shares bought are usable only after settlement (before 13",
+      "title": "Intraday (T+0) trading is only under study",
       "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
     }
   ],

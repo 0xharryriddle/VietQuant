@@ -1,0 +1,144 @@
+{
+  "artifacts": [],
+  "card_sha256": "4f53b3856889fc5a411b9b95b2ab8ab17fcbc5ae0b5fb29c4fe8a0f9ed5702b0",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), lợi suất trung bình mỗi phiên của động lượng chéo (mua-bán khống) 126 là 0,059% ở ngày ít biến động và 0,090% ở ngày nhiều biến động (p một phía = 0,709), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.935,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.98
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [
+      {
+        "fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.",
+        "id": "crisis_periods",
+        "severity": "low",
+        "title": "The run covers 1 named stress window"
+      }
+    ],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Phiên được chia theo biến động 20 phiên trước đó so với trung vị mẫu. Bác bỏ trừ khi p-value một phía của kiểm định Welch nhỏ hơn 0,05; dưới 10 quan sát mỗi nhóm là chưa đủ bằng chứng.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Lợi suất trung bình mỗi phiên của động lượng chéo (mua-bán khống) 126 trong các ngày ít biến động cao hơn các ngày nhiều biến động.",
+  "id": "recipe-1341a159bc1d",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Ngày được chia theo trung vị của cả mẫu: mô tả, không phải quy tắc giao dịch được.",
+    "p-value dùng xấp xỉ chuẩn."
+  ],
+  "metrics": [
+    {
+      "context": "n = 368",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_low",
+      "label": "TB ngày ít biến động",
+      "unit": "pct",
+      "value": 0.000588210739168896
+    },
+    {
+      "context": "n = 367",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_high",
+      "label": "TB ngày nhiều biến động",
+      "unit": "pct",
+      "value": 0.0008998872627846416
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value một phía",
+      "unit": "number",
+      "value": 0.7085990276106056
+    },
+    {
+      "context": "low",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": -0.5492965643064447
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Số quan sát",
+      "unit": "int",
+      "value": 755
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run momentum-crash --lang vi --seed 7",
+    "config": {
+      "account": {
+        "allow_short": true,
+        "initial_cash": "1000000",
+        "max_leverage": 3
+      },
+      "costs": {
+        "commission_bps": 10
+      },
+      "data": {
+        "synthetic": {
+          "periods": 756,
+          "seed": 7,
+          "start": "2019-01-01T00:00:00Z",
+          "symbols": [
+            "AAA",
+            "BBB",
+            "CCC",
+            "DDD",
+            "EEE",
+            "FFF",
+            "GGG",
+            "HHH"
+          ]
+        }
+      },
+      "strategy": {
+        "name": "xs_momentum_ls",
+        "params": {
+          "lookback": 126,
+          "skip": 21
+        }
+      }
+    },
+    "config_hash": "15a5ca56bb61ccc17ee5a261518578cac616da25a901e501760115e593a817bb",
+    "data": {
+      "fingerprint": "f2ab43468c823aaf4922e771120cae8420c38c7dbdad1613dff2c32a45f9bfba",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_f2ab43468c",
+    "seed": 7
+  },
+  "question": "Động lượng có sụp đổ khi thị trường biến động mạnh không (momentum crash)?",
+  "result_sha256": "1341a159bc1d7d9debfcf31a0d94d3ac547f7314670e9bc21c78e1c2f7d4f15f",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "regime",
+    "recipe:momentum-crash"
+  ],
+  "title": "Rủi ro sụp đổ của động lượng",
+  "verdict": "not_supported"
+}

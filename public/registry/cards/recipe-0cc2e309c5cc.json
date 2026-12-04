@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "8baebd6583c2c79f7928c1c76a0110bdd116a3a4c295ae015bd7937debbec8a8",
+  "card_sha256": "4c1aa857618942a50f6b8015d3118ff1617d66bb7bb07baef040b9ae20dfc32a",
   "claim": "According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.",
   "cost": {
-    "cpu_s": 0.026,
+    "cpu_s": 0.032,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.044
+    "wall_s": 0.066
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -68,7 +68,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run vn-fee-rules --lang en --seed 7",
     "config_hash": "db504e494852e0d8ccc4a0ece18b73fdaadf3aef77e2c4991afcfddc198732c5",
     "seed": 7
@@ -82,11 +82,11 @@
       "url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf"
     },
     {
-      "title": "No PLO on HOSE",
+      "title": "ACBS",
       "url": "https://acbs.com.vn/acbsmedia/2026/09/Giao-dich-chung-khoanco-phieu-Trai-phieu.pdf"
     },
     {
-      "title": "Settlement T+2; shares bought are usable only after settlement (before 13",
+      "title": "Intraday (T+0) trading is only under study",
       "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
     }
   ],

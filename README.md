@@ -133,13 +133,13 @@ Question: Does the 20/50 SMA crossover work?
 Hypothesis: The SMA crossover 20/50 strategy earns a positive Sharpe ratio that remains statistically significant after costs and after counting every configuration tried.
   → Reject if the deflated Sharpe probability of the best of the 3 configurations tried is below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. Inconclusive if the sample is shorter than the minimum track record length.
 
-On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 86%, so the hypothesis is not supported.
+On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 86% and the probability of backtest overfitting (PBO) is 88%, above the 50% bar, so the hypothesis is not supported.
 …
 Trials counted: 3 · Deflated Sharpe probability: 0.86 · Probability of backtest overfitting: 0.88 · Look-ahead audit: pass
 …
-result_sha256 5e4b1fa4888c06fc  card_sha256 1face66a10a84a89
+result_sha256 71ca31929d39f479  card_sha256 6f7a34bc58508707
 hashes OK
-Reproduce: vietquant recipes run sma-20-50 --lang en --seed 7
+Rerun command: vietquant recipes run sma-20-50 --lang en --seed 7
 Statistics on historical or simulated data, not investment advice.
 ```
 

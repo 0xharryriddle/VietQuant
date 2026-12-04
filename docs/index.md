@@ -32,13 +32,14 @@ runtime uses the Python standard library only.</p>
 <p class="vq-question">Question: Does the 20/50 SMA crossover work?</p>
 <p class="vq-statement">On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe
 ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe
-probability of the best configuration is 86%, so the hypothesis is not supported.</p>
+probability of the best configuration is 86% and the probability of backtest overfitting (PBO) is
+88%, above the 50% bar, so the hypothesis is not supported.</p>
 <p class="vq-verdict"><span class="vq-dot" aria-hidden="true"></span><strong>Verdict: the evidence does not
 support this trading idea.</strong> Two bars were fixed before the run: a deflated Sharpe
 probability of at least 95% after counting all 3 configurations, and a probability of backtest
 overfitting (PBO) of at most 50%. This run reached 86% and 88%, so it fails both.</p>
 <p class="vq-provenance">vietquant quickstart · recipe sma-20-50 · seed 7 · 756 days (755 daily returns) · 3 trials ·
-result_sha256 5e4b1fa4888c… · <a href="research/cards/recipe-5e4b1fa4888c.html">open the full card</a></p>
+result_sha256 71ca31929d39… · <a href="research/cards/recipe-71ca31929d39.html">open the full card</a></p>
 </div>
 
 The verdict is about the trading idea, not about VietQuant. A Sharpe ratio of 0.72 looks good

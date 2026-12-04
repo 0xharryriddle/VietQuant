@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "57bf36d177c09da6c0702c8a62f629f2fddb41daf8ea440f0f1dbcf181c9dbd6",
+  "card_sha256": "a8e02a4a25e2bb977060c1accd825a70e68830e011e3631ee8bb9d3a3c83a5eb",
   "claim": "Theo hồ sơ quy định của US equities (NYSE / Nasdaq) (us.equity): lô giao dịch 1 cổ phiếu, thanh toán T+1, không có biên độ giá, cho phép bán khống.",
   "cost": {
-    "cpu_s": 0.024,
+    "cpu_s": 0.039,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.041
+    "wall_s": 0.066
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -68,7 +68,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run us-settlement-rule --lang vi --seed 7",
     "config_hash": "baaace6f08d3c336dad3f69aa2441b754388bcb714523071bc2552e9d830f55d",
     "seed": 7

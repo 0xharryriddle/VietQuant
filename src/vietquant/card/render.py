@@ -345,8 +345,7 @@ def to_markdown(card: ResearchCard) -> str:
     if card.metrics:
         lines += ["", f"## {w['metrics']}", "", "| | |", "|---|---:|"]
         for m in card.metrics:
-            ctx = f" ({m.context})" if m.context else ""
-            lines.append(f"| {m.label}{ctx} | {format_metric(m, card.lang)} |")
+            lines.append(f"| {_label_with_context(m)} | {format_metric(m, card.lang)} |")
     rows = _evidence_rows(card)
     findings = _findings(card)
     if rows or findings:
@@ -536,6 +535,13 @@ def _meta_description(card: ResearchCard) -> str:
     return cut(card.claim)
 
 
+def _label_with_context(m: Metric) -> str:
+    """``label (context)``, or ``label, context`` when the label already ends in parentheses."""
+    if not m.context:
+        return m.label
+    return f"{m.label}, {m.context}" if m.label.endswith(")") else f"{m.label} ({m.context})"
+
+
 def to_html(
     card: ResearchCard,
     *,
@@ -597,7 +603,7 @@ def to_html(
     if rest:
         parts.append(f'<h2>{e(w["metrics"])}</h2><dl class="list">')
         for m in rest:
-            label = m.label + (f" ({m.context})" if m.context else "")
+            label = _label_with_context(m)
             parts.append(_row_html(label, format_metric(m, card.lang)))
         parts.append("</dl>")
     rows = _evidence_rows(card)

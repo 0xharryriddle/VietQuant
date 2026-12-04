@@ -227,7 +227,9 @@ def _quickstart(args: argparse.Namespace) -> int:
             f"browse the {len(RECIPES)} ready-made questions",
         ),
         (
-            'vietquant ask "Is there a January effect?"',
+            'vietquant ask "Hiệu ứng tháng 1 có tồn tại không?" --lang vi'
+            if vi
+            else 'vietquant ask "Is there a January effect?"',
             "tự hỏi câu của bạn",
             "ask your own question",
         ),

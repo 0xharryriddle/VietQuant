@@ -93,7 +93,8 @@ def test_tutorial_runs_in_seconds(session: dict[str, Any]) -> None:
 
 def test_page_links_the_guides_and_labels_the_data() -> None:
     text = PAGE.read_text(encoding="utf-8")
-    assert text.startswith("# Tutorial 29: Quant mathematics on a VN30F day")
+    body = text.split("\n---\n\n", 1)[1] if text.startswith("---\n") else text
+    assert body.startswith("# Tutorial 29: Quant mathematics on a VN30F day")
     assert "Everything below is a simulation" in text
     for guide in (
         "quant-math.md",

@@ -1,13 +1,13 @@
 {
   "artifacts": [],
-  "card_sha256": "878733ab521787d6097f588f78b5462e8d58ce0c9f0ef7b2bc4f70899ebbdae3",
+  "card_sha256": "ea2ec8ec8d81ceca20b906148f1d3216be3d0f28184605bdc51e25fd0570f538",
   "claim": "On seeded synthetic data (seed 7, 756 days), the look-ahead audit of z-score reversal 5 truncated the data at 12 sampled times and returned “pass” (0 entry and 0 exit signals changed), so the hypothesis is supported.",
   "cost": {
-    "cpu_s": 0.452,
+    "cpu_s": 0.601,
     "llm_calls": 0,
     "llm_tokens": 0,
     "trials": 0,
-    "wall_s": 0.471
+    "wall_s": 0.637
   },
   "evidence": {
     "deflated_sharpe": null,
@@ -69,7 +69,7 @@
     }
   ],
   "provenance": {
-    "code_version": "0.3.0+g3a76d87b422d.dirty",
+    "code_version": "0.3.1+gedda38b3d66a",
     "command": "vietquant recipes run lookahead-reversal --lang en --seed 7",
     "config_hash": "647be9b38fc4f26ca29102eee58cf0954a21c42c6428021d0b373a221bebc24d",
     "data": {
