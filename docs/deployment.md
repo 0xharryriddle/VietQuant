@@ -24,7 +24,7 @@ $ VIETQUANT_SERVER_TOKENS="alice:trader:85d35da9…" vietquant serve &
 $ curl -s -o /dev/null -w "%{http_code}\n" localhost:8800/version
 401
 $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
-{"version":"0.3.1","python":"3.11.15","api":1}
+{"version":"0.3.2","python":"3.11.15","api":1}
 ```
 
 - `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
@@ -194,6 +194,8 @@ uv run --locked --no-sync mkdocs build --strict -d site
 
 Links from the docs to files outside `docs/` (examples, license, changelog) are rewritten by the docs hook to the matching GitHub URLs; a link from a page pulled in by a snippet (such as the home page's documentation list) must already be absolute.
 
+Diagrams use mermaid. `tools/build_site.sh` downloads one pinned version from the npm registry, checks its SHA-512 integrity and ships it with the site, so published pages load no script from a CDN; under `mkdocs serve` that file is absent and Material falls back to its own CDN copy. The Vietnamese home page (`vi.md`) takes Material's Vietnamese interface strings through `overrides/partials/language.html`.
+
 The public website at [0xharryriddle.github.io/VietQuant](https://0xharryriddle.github.io/VietQuant/) is the documentation plus two generated sections from `public/` (see `public/README.md`): the research registry at `research/` (`research/vi/` in Vietnamese) and the Evalbench leaderboard at `leaderboard/`. `tools/build_site.sh OUT` builds all of it; it verifies the registry first and stops if a card fails. GitHub Pages serves the `gh-pages` branch, which holds only the built files. The `Docs` workflow (`.github/workflows/docs.yml`) rebuilds it on every push to `main` that touches the docs, `public/`, the registry or leaderboard code, or the lock file, and can be started by hand (`gh workflow run docs.yml`). To publish from a machine instead:
 
 ```bash
@@ -202,6 +204,8 @@ git -C /tmp/site init -b gh-pages && git -C /tmp/site add -A
 git -C /tmp/site commit -m "site: $(git rev-parse --short HEAD)"
 git -C /tmp/site push --force https://github.com/0xharryriddle/VietQuant.git gh-pages
 ```
+
+Crawlers read `robots.txt` only at the domain root, which a project site cannot serve. The repository [0xharryriddle/0xharryriddle.github.io](https://github.com/0xharryriddle/0xharryriddle.github.io) holds it, with the `Sitemap:` line pointing at this site's `sitemap.xml`, and redirects `/` to `/VietQuant/`.
 
 ## Continuous integration and releases
 
@@ -215,4 +219,4 @@ Releases are cut locally until PyPI publishing is enabled. For version `X.Y.Z`:
 4. **Build and check the artifacts.** `uv build --out-dir dist` and `uv run --locked --no-sync python tools/check_artifacts.py dist`.
 5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach the wheel and sdist to a GitHub release (`gh release create vX.Y.Z dist/*`).
 
-0.1.0, 0.2.0, 0.3.0 and 0.3.1 were released this way, on GitHub only, not on PyPI.
+0.1.0, 0.2.0, 0.3.0, 0.3.1 and 0.3.2 were released this way, on GitHub only, not on PyPI.

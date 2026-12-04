@@ -6,7 +6,7 @@ description: "Backtest under HOSE rules: price bands, lots, T+2 settlement, ATC 
 
 You backtest a strategy on synthetic Ho Chi Minh Stock Exchange (HOSE) stocks under the exchange's rules: tick grid, board lots, ±7% price band, T+2 settlement, closing-auction orders, the 0.1% sale tax, and a cash dividend plus a bonus-share issue. You compare each result with the same run without market rules, so you can see what each rule costs. The reference for the profiles is [Markets](../markets.md).
 
-**Prerequisites:** `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` (pandas is used to read tables) or an editable install of the repo. Run the commands from the repository root, because the example data and configs are read from `examples/`. About 30 minutes. All data is synthetic.
+**Prerequisites:** `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"` (pandas is used to read tables) or an editable install of the repo. Run the commands from the repository root, because the example data and configs are read from `examples/`. About 30 minutes. All data is synthetic.
 
 Run the numbered blocks in order, in one script or one session. Later blocks reuse names defined earlier.
 

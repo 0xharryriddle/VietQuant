@@ -63,6 +63,11 @@ hooks:
 extra_css:
   - stylesheets/extra.css
 
+# Written by tools/build_site.sh (pinned mermaid); absent under `mkdocs serve`, where Material
+# falls back to its own CDN copy.
+extra_javascript:
+  - assets/javascripts/mermaid.min.js
+
 extra:
   generator: false
   alternate:

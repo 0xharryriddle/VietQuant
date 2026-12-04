@@ -153,7 +153,7 @@ print(res.n_trials)
 the simulator; `engine` (above) only distributes chunks over workers. `"numpy"` (default) is
 the dense engine, or the order-driven NumPy core when stops are present. `"numba"` runs every
 set through the compiled order-driven kernel (install the `jit` extra: `pip install
-"vietquant[jit] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"`; without it a clear error names the extra); `"auto"` uses numba when
+"vietquant[jit] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"`; without it a clear error names the extra); `"auto"` uses numba when
 installed. Rows equal the NumPy path to 1e-12 relative on equity (tested, including
 `workers > 1`), but are not bit-identical to `"numpy"` runs of plain weights (different
 summation order); with a fixed `sim_engine` they are bit-identical across `workers`/`engine`.

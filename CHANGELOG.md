@@ -4,12 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-04
+
 ### Added
 
 - **Website** at https://0xharryriddle.github.io/VietQuant/: a home page built around a real card's claim, a Vietnamese home page (`/vi/`), a gallery of dashboards, navigation in eight sections, a language switch, light and dark themes on the VietQuant colour tokens with system fonts, and links into the research registry and the Evalbench leaderboard.
 - Registry site and leaderboard pages: a top navigation (VietQuant, research registry, leaderboard, language switch), branded titles, meta descriptions, a favicon, and with `--base-url` canonical, `hreflang` and Open Graph links. New options: `registry site --base-url/--docs-url/--leaderboard-url` and `evalbench leaderboard --base-url/--docs-url/--registry-url`.
 - Card pages show the decision rule under the verdict and, for recipe cards with an equity series, a small equity chart; the registry index explains the verdicts.
 - Website: Open Graph and Twitter preview metadata, PNG favicons, `lang="vi"` on the Vietnamese home page, clickable gallery images, and the registry and leaderboard pages in `sitemap.xml`. Getting started opens with "Your first Research Card".
+- Website: diagrams load a pinned, integrity-checked mermaid shipped with the site instead of a CDN script; the Vietnamese home page uses Vietnamese interface strings (search, table of contents); `robots.txt` at the domain root points crawlers at the sitemap.
 
 ### Fixed
 
@@ -382,7 +385,8 @@ First public release, published on [GitHub](https://github.com/0xharryriddle/Vie
 - `cscv` and `CSCVResult` moved from `vietquant.rl.validation` to `vietquant.stats.overfitting`; `vietquant.rl.validation` imports them from there.
 - Lab configs and the runtime resolve venue rules from dated rulebooks. A backtest dated before a rulebook's first sourced version (for example `vn.hose` before 2016-09-12) is now an error instead of silently using today's rules.
 
-[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.1.0...v0.2.0

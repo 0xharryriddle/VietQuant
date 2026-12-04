@@ -2,7 +2,7 @@
 
 Research produces many runs: each one a config, some code and some data. This guide covers two tools that keep that work honest. The **experiment registry** records every run with enough identity to re-run it and to tell when the result changed. The **ML kit** builds leakage-safe models on a feature panel and trades their out-of-sample predictions in the bar engine.
 
-Everything below runs on synthetic data. The ML section needs the `ml` extra (`pip install "vietquant[ml] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"`: numpy, scikit-learn, LightGBM). The registry uses only the standard library.
+Everything below runs on synthetic data. The ML section needs the `ml` extra (`pip install "vietquant[ml] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"`: numpy, scikit-learn, LightGBM). The registry uses only the standard library.
 
 ## 1. The experiment registry
 

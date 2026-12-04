@@ -262,7 +262,7 @@ $TMPDIR/vq-zip/.venv/bin/python benchmarks/trapbench/run_external.py \
     --traps /tmp/tb --out benchmarks/trapbench/results --frameworks zipline --merge
 ```
 
-The search trap needs the `fast` extra (`pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"`). The tests are
+The search trap needs the `fast` extra (`pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"`). The tests are
 `tests/test_trapbench.py`: determinism per seed, the oracle against hand-computed micro cases,
 every trap caught on VietQuant and missed by the naive path, and the export format; `tests/test_trapbench_realism.py` adds hand-computed micro cases for the five realism oracles and a sweep of seeds 1 to 20.
 

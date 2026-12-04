@@ -97,7 +97,7 @@ VietQuant needs Python 3.11 or later. It is not on PyPI yet; install a release f
 === "pip"
 
     ```bash
-    pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
+    pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"
     vietquant quickstart --lang en --out quickstart   # writes quickstart/card.json, card.md, card.html
     vietquant card verify quickstart/card.json        # recomputes both hashes
     ```
@@ -105,7 +105,7 @@ VietQuant needs Python 3.11 or later. It is not on PyPI yet; install a release f
 === "uv"
 
     ```bash
-    uv tool install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
+    uv tool install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"
     vietquant ask "Is there a January effect?" --lang en --card january.html
     vietquant recipes list                  # 76 classic questions, ready to run
     ```

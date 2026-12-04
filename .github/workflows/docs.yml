@@ -9,10 +9,12 @@ on:
       - 'docs/**'
       - 'public/**'
       - 'mkdocs.yml'
+      - 'overrides/**'
       - 'pyproject.toml'
       - 'uv.lock'
       - 'src/vietquant/registry/**'
       - 'src/vietquant/bench/**'
+      - 'src/vietquant/card/**'
       - 'tools/build_site.sh'
       - 'tools/mkdocs_hooks.py'
   workflow_dispatch:

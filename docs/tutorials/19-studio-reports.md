@@ -9,7 +9,7 @@ This tutorial builds the Studio reports (a daily market report, a myth check, an
 Install the charts extra first (the text and checks work without it):
 
 ```bash
-pip install "vietquant[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
+pip install "vietquant[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"
 ```
 
 ## 1. A dataset

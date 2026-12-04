@@ -20,7 +20,7 @@ Every output below comes from a real run. The study steps use synthetic data fro
 vietquant trapbench run
 ```
 
-The search trap needs the `fast` extra: `pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"`.
+The search trap needs the `fast` extra: `pip install "vietquant[fast] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"`.
 
 ```text
 Trap Bench: vietquant 0.3.1 (2026-12-04)

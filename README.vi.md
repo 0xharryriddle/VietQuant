@@ -92,19 +92,19 @@ Kết quả không phụ thuộc vào một seed may mắn: `vietquant trapbench
 
 ## Cài đặt
 
-VietQuant cần Python 3.11 trở lên. Bản phát hành hiện tại là [0.3.1](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.1). Gói chưa có trên PyPI; hãy cài từ GitHub:
+VietQuant cần Python 3.11 trở lên. Bản phát hành hiện tại là [0.3.2](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.2). Gói chưa có trên PyPI; hãy cài từ GitHub:
 
 ```bash
-pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"
+pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"
 # hoặc wheel đính kèm bản phát hành
-pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.1/vietquant-0.3.1-py3-none-any.whl"
+pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.2/vietquant-0.3.2-py3-none-any.whl"
 ```
 
-Bỏ `@v0.3.1` ở lệnh đầu để cài bản mới nhất trên `main`.
+Bỏ `@v0.3.2` ở lệnh đầu để cài bản mới nhất trên `main`.
 
 | Extra | Bổ sung | Lệnh cài |
 |---|---|---|
-| `data` | pandas, polars, pyarrow, duckdb (nguồn file, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.1"` |
+| `data` | pandas, polars, pyarrow, duckdb (nguồn file, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"` |
 | `live` | websockets, msgpack (luồng dữ liệu và broker) | `pip install "vietquant[live] @ git+…"` |
 | `providers` | ccxt, yfinance | `pip install "vietquant[providers] @ git+…"` |
 | `fast` | numpy (engine vector hóa) | `pip install "vietquant[fast] @ git+…"` |
@@ -117,7 +117,7 @@ Bỏ `@v0.3.1` ở lệnh đầu để cài bản mới nhất trên `main`.
 
 Lõi Rust tùy chọn được build bằng `maturin develop --release -m rust/vietquant-core/Cargo.toml`; image Docker chạy API server (xem [deployment](docs/deployment.md)).
 
-Với R: chạy `remotes::install_github("0xharryriddle/VietQuant@v0.3.1", subdir = "r/vietquant")`, sau đó `vietquant::vq_install()`. Xem [R](docs/r.md).
+Với R: chạy `remotes::install_github("0xharryriddle/VietQuant@v0.3.2", subdir = "r/vietquant")`, sau đó `vietquant::vq_install()`. Xem [R](docs/r.md).
 
 ## Bắt đầu nhanh
 
@@ -405,7 +405,7 @@ Tài liệu chi tiết viết bằng tiếng Anh:
 
 ## Trạng thái dự án
 
-VietQuant đang ở giai đoạn trước 1.0; bản phát hành hiện tại là `0.3.1` ([ghi chú phát hành](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.1)). API công khai là tập tên trong `vietquant.__all__`; API vẫn có thể thay đổi giữa các phiên bản minor, và mọi thay đổi đều được ghi trong [changelog](CHANGELOG.md).
+VietQuant đang ở giai đoạn trước 1.0; bản phát hành hiện tại là `0.3.2` ([ghi chú phát hành](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.2)). API công khai là tập tên trong `vietquant.__all__`; API vẫn có thể thay đổi giữa các phiên bản minor, và mọi thay đổi đều được ghi trong [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > Kết quả từ backtest, bộ mô phỏng và paper trading không phải bằng chứng về hiệu quả giao dịch thực tế, và không có nội dung nào là khuyến nghị đầu tư. Các adapter broker (SSI, DNSE, Alpaca, OANDA, Binance testnet) được viết theo tài liệu của nhà cung cấp nhưng **chưa được chạy thử với tài khoản thật**; các luồng crypto công khai và yfinance đã được kiểm tra trực tiếp, như ghi trong `vietquant providers`. Lệnh chỉ tới broker thật ở chế độ `live` khi có cả cờ `--live` và xác nhận trong config. Hãy đọc giới hạn trong [methodology](docs/methodology.md) và [live trading](docs/live.md) trước khi dựa vào bất kỳ kết quả nào.

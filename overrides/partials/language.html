@@ -1,0 +1,14 @@
+{#- Interface strings.  The theme language is one setting for the whole site; the Vietnamese home
+    page (vi.md) takes Material's own Vietnamese strings instead.  The search index is shared by
+    every page, so the search tokeniser settings (search.config.*) stay those of the site. -#}
+{% import "partials/languages/" ~ config.theme.language ~ ".html" as site_lang %}
+{% import "partials/languages/vi.html" as vi_lang %}
+{% import "partials/languages/en.html" as fallback %}
+{% set vq_vi = page is defined and page and page.file and page.file.src_uri == "vi.md" %}
+{% macro t(key) -%}
+  {%- if vq_vi and not key.startswith("search.config") -%}
+    {{ vi_lang.t(key) or site_lang.t(key) or fallback.t(key) or key }}
+  {%- else -%}
+    {{ site_lang.t(key) or fallback.t(key) or key }}
+  {%- endif -%}
+{%- endmacro %}
