@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- GitHub Actions is on: `CI` (lint, the offline test suite with every extra, and `./verify.sh` on Linux and macOS, Python 3.11–3.13) and `Docs` (builds the website with `tools/build_site.sh` and pushes `gh-pages`). `release.yml` stays disabled until PyPI publishing is requested ([deployment](docs/deployment.md#continuous-integration-and-releases)).
+
 ## [0.3.1] - 2026-12-04
 
 ### Added

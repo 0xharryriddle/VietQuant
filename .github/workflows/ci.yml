@@ -1,5 +1,3 @@
-# DISABLED on purpose (AGENTS.md): this file lives in workflows-disabled/. To enable it, the
-# repository owner moves it to .github/workflows/.
 name: CI
 
 on:

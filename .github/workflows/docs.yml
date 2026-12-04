@@ -1,0 +1,54 @@
+name: Docs
+
+# Builds the public website (documentation, research registry, Evalbench leaderboard) with
+# tools/build_site.sh and pushes it to the gh-pages branch, which GitHub Pages serves.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'public/**'
+      - 'mkdocs.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'src/vietquant/registry/**'
+      - 'src/vietquant/bench/**'
+      - 'tools/build_site.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: write  # pushes the gh-pages branch with the job token
+
+concurrency:
+  group: docs
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: '0.9.26'
+      - name: Build the site (strict docs, verified registry)
+        env:
+          NO_MKDOCS_2_WARNING: '1'
+        run: tools/build_site.sh "$RUNNER_TEMP/site"
+      - name: Push to gh-pages
+        working-directory: ${{ runner.temp }}/site
+        run: |
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "site: ${GITHUB_SHA::7}"
+          git push --force \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            gh-pages

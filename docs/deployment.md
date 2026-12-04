@@ -194,7 +194,7 @@ uv run --locked --no-sync mkdocs build --strict -d site
 
 Links from the docs to files outside `docs/` (examples, license, changelog) resolve on GitHub but not in the built site; they are reported at info level.
 
-The public website at [0xharryriddle.github.io/VietQuant](https://0xharryriddle.github.io/VietQuant/) is the documentation plus two generated sections from `public/` (see `public/README.md`): the research registry at `research/` (`research/vi/` in Vietnamese) and the Evalbench leaderboard at `leaderboard/`. `tools/build_site.sh OUT` builds all of it; it verifies the registry first and stops if a card fails. GitHub Pages is set to serve the `gh-pages` branch, which holds only the built files and is pushed by hand. GitHub builds Pages sites on its Actions runners, so the site is served only while Actions are enabled for the repository; with Actions disabled (the current state, see below) a pushed branch waits in the build queue.
+The public website at [0xharryriddle.github.io/VietQuant](https://0xharryriddle.github.io/VietQuant/) is the documentation plus two generated sections from `public/` (see `public/README.md`): the research registry at `research/` (`research/vi/` in Vietnamese) and the Evalbench leaderboard at `leaderboard/`. `tools/build_site.sh OUT` builds all of it; it verifies the registry first and stops if a card fails. GitHub Pages serves the `gh-pages` branch, which holds only the built files. The `Docs` workflow (`.github/workflows/docs.yml`) rebuilds it on every push to `main` that touches the docs, `public/`, the registry or leaderboard code, or the lock file, and can be started by hand (`gh workflow run docs.yml`). To publish from a machine instead:
 
 ```bash
 tools/build_site.sh /tmp/site
@@ -205,9 +205,9 @@ git -C /tmp/site push --force https://github.com/0xharryriddle/VietQuant.git gh-
 
 ## Continuous integration and releases
 
-Workflow definitions live in `.github/workflows-disabled/`: `ci.yml` (lint, tests and the verification gate on Linux and macOS, Python 3.11–3.13), `release.yml` (build the sdist and wheel on a tag, publish through PyPI trusted publishing) and `docs.yml` (deploy the site). They are disabled on purpose and have not been run; enabling them and publishing to PyPI are the owner's decisions. The local gate is `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)).
+GitHub Actions runs two workflows from `.github/workflows/`: `ci.yml` (lint, the offline test suite with every extra, and the verification gate on Linux and macOS, Python 3.11–3.13) on every push and pull request, and `docs.yml` (the website, above). `release.yml` (build the sdist and wheel on a tag and publish through PyPI trusted publishing) stays in `.github/workflows-disabled/`: publishing to PyPI is the owner's decision and needs a trusted publisher and a `pypi` environment first. The local gate is still `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)); CI does not replace it.
 
-Releases are cut locally until then. For version `X.Y.Z`:
+Releases are cut locally until PyPI publishing is enabled. For version `X.Y.Z`:
 
 1. **Set the version.** Update `pyproject.toml` (and `uv lock`), `CITATION.cff`, `r/vietquant/DESCRIPTION` and the `vq_install()` default source.
 2. **Update the changelog.** Move `Unreleased` in `CHANGELOG.md` to `[X.Y.Z] - date`.
