@@ -194,7 +194,7 @@ uv run --locked --no-sync mkdocs build --strict -d site
 
 Links from the docs to files outside `docs/` (examples, license, changelog) resolve on GitHub but not in the built site; they are reported at info level.
 
-The public website at [0xharryriddle.github.io/VietQuant](https://0xharryriddle.github.io/VietQuant/) is the documentation plus two generated sections from `public/` (see `public/README.md`): the research registry at `research/` (`research/vi/` in Vietnamese) and the Evalbench leaderboard at `leaderboard/`. `tools/build_site.sh OUT` builds all of it; it verifies the registry first and stops if a card fails. GitHub Pages serves the `gh-pages` branch, which holds only the built files and is published by hand, without Actions:
+The public website at [0xharryriddle.github.io/VietQuant](https://0xharryriddle.github.io/VietQuant/) is the documentation plus two generated sections from `public/` (see `public/README.md`): the research registry at `research/` (`research/vi/` in Vietnamese) and the Evalbench leaderboard at `leaderboard/`. `tools/build_site.sh OUT` builds all of it; it verifies the registry first and stops if a card fails. GitHub Pages is set to serve the `gh-pages` branch, which holds only the built files and is pushed by hand. GitHub builds Pages sites on its Actions runners, so the site is served only while Actions are enabled for the repository; with Actions disabled (the current state, see below) a pushed branch waits in the build queue.
 
 ```bash
 tools/build_site.sh /tmp/site

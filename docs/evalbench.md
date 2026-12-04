@@ -123,7 +123,7 @@ The HTML page is self-contained and follows [the design contract](design.md): th
 
 ## Published results
 
-The project publishes its own runs in `public/evalbench/` and on the website's leaderboard page. On 2026-12-04 two
+The project publishes its own runs in `public/evalbench/` and as the leaderboard page of the website (`tools/build_site.sh`). On 2026-12-04 two
 models were run through a local OpenAI-compatible server (`mlx_lm server` on Apple silicon; greedy decoding,
 `--max-tokens 512`, the server's default model named with `--label`):
 

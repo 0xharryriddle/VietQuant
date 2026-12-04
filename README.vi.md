@@ -369,7 +369,7 @@ Các panel dưới đây được xuất từ dashboard dựng trên các ví d�
 
 ## Tài liệu
 
-Tài liệu cũng có trên website: [https://0xharryriddle.github.io/VietQuant/](https://0xharryriddle.github.io/VietQuant/), kèm [sổ đăng ký nghiên cứu](https://0xharryriddle.github.io/VietQuant/research/vi/) công khai gồm các card đã niêm phong và [bảng xếp hạng Evalbench](https://0xharryriddle.github.io/VietQuant/leaderboard/vi.html).
+Tài liệu cũng được dựng thành website (nhánh `gh-pages`, cho GitHub Pages tại [https://0xharryriddle.github.io/VietQuant/](https://0xharryriddle.github.io/VietQuant/)), kèm [sổ đăng ký nghiên cứu](https://0xharryriddle.github.io/VietQuant/research/vi/) công khai gồm các card đã niêm phong và [bảng xếp hạng Evalbench](https://0xharryriddle.github.io/VietQuant/leaderboard/vi.html). Website hoạt động khi kho mã cho phép GitHub Pages build; trước đó có thể dựng cục bộ bằng `tools/build_site.sh`.
 
 Tài liệu chi tiết viết bằng tiếng Anh:
 

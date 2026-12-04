@@ -369,7 +369,7 @@ All panels below are exported from dashboards built on the bundled synthetic exa
 
 ## Documentation
 
-The documentation is also published as a website: [https://0xharryriddle.github.io/VietQuant/](https://0xharryriddle.github.io/VietQuant/), with the public [research registry](https://0xharryriddle.github.io/VietQuant/research/) of sealed cards and the [Evalbench leaderboard](https://0xharryriddle.github.io/VietQuant/leaderboard/).
+The documentation is also built as a website (the `gh-pages` branch, for GitHub Pages at [https://0xharryriddle.github.io/VietQuant/](https://0xharryriddle.github.io/VietQuant/)), with the public [research registry](https://0xharryriddle.github.io/VietQuant/research/) of sealed cards and the [Evalbench leaderboard](https://0xharryriddle.github.io/VietQuant/leaderboard/). It is served once GitHub Pages builds are allowed for the repository; until then the same pages build locally with `tools/build_site.sh`.
 
 | Guide | Covers |
 |---|---|

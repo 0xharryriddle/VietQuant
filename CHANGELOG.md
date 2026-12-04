@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- **Public website**: the documentation, the project's research registry (`research/`, `research/vi/`) and the Evalbench leaderboard (`leaderboard/`) at https://0xharryriddle.github.io/VietQuant/, built by `tools/build_site.sh` from `public/` and published from the `gh-pages` branch without Actions ([deployment](docs/deployment.md#docs-site)).
+- **Public website**: the documentation, the project's research registry (`research/`, `research/vi/`) and the Evalbench leaderboard (`leaderboard/`) at https://0xharryriddle.github.io/VietQuant/, built by `tools/build_site.sh` from `public/` and pushed to the `gh-pages` branch; GitHub Pages serves it only once Actions are enabled for the repository, which is the owner's decision ([deployment](docs/deployment.md#docs-site)).
 - **Seed research registry** in `public/registry`: 154 sealed cards, every recipe in Vietnamese and English plus the published Evalbench runs ([public data](public/README.md)).
 - **Published Evalbench results** in `public/evalbench`: Qwen2.5-0.5B-Instruct 0.9%, the same model with the VietQuant LoRA 22.8%, and the first-option baseline 9.5%, run through a local OpenAI-compatible server; the guide states why the tuned model is not independent of the benchmark ([Evalbench](docs/evalbench.md#published-results)).
 - `vietquant evalbench run --label NAME` records a readable model name when the server's model name says nothing.
