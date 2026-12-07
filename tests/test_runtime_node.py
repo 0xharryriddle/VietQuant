@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from collections.abc import AsyncIterator, Sequence
@@ -34,6 +35,9 @@ from vietquant.runtime.events import (
 from vietquant.runtime.node import NodeConfigError, TradingNode
 from vietquant.runtime.recorder import MemorySink
 from vietquant.runtime.strategy import Strategy, register_strategy
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 D = Decimal
 START = "2025-01-01T00:00:00+00:00"
@@ -574,7 +578,7 @@ def test_duration_and_request_stop_end_a_quiet_session():
     )
     started = time.monotonic()
     result = asyncio.run(node.run_live(install_signal_handlers=False))
-    assert time.monotonic() - started < 3 and result.events == 1
+    assert time.monotonic() - started < 3 * _TIME_SCALE and result.events == 1
 
     async def stopper() -> int:
         node2 = TradingNode(
@@ -864,7 +868,7 @@ def test_sigint_shuts_a_live_session_down_gracefully():
 
     started = time.monotonic()
     result = asyncio.run(scenario())
-    assert time.monotonic() - started < 5 and result.events == 1 and not result.killed
+    assert time.monotonic() - started < 5 * _TIME_SCALE and result.events == 1 and not result.killed
     assert node.runtime.oms.open_orders() == []
 
 

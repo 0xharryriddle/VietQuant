@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import csv
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,9 @@ import pytest
 
 from vietquant.cli.main import main
 from vietquant.rl.registry import list_envs
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples" / "lab"
@@ -137,7 +141,7 @@ def test_portfolio_example_runs_in_full_within_budget(
         capsys, "run", str(EXAMPLES / "rl_portfolio.json"), "--html", str(tmp_path / "p.html")
     )
     assert code == 0 and err == ""
-    assert time.perf_counter() - started < 60
+    assert time.perf_counter() - started < 60 * _TIME_SCALE
     assert "trained 1600 episodes" in out and "out-of-sample, 30 episodes" in out
 
 

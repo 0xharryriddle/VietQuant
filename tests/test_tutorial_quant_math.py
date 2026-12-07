@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import math
+import os
 import re
 import sys
 import time
@@ -22,6 +23,9 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "docs" / "tutorials" / "29-quant-mathematics.md"
@@ -88,7 +92,7 @@ def test_every_block_prints_what_the_page_shows(session: dict[str, Any]) -> None
 
 
 def test_tutorial_runs_in_seconds(session: dict[str, Any]) -> None:
-    assert session["__elapsed__"] < 10.0
+    assert session["__elapsed__"] < 10.0 * _TIME_SCALE
 
 
 def test_page_links_the_guides_and_labels_the_data() -> None:

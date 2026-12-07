@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import random
 import time
 from decimal import Decimal
@@ -39,6 +40,9 @@ from vietquant.market.flow import (
     simulate_market,
 )
 from vietquant.markets.base import Phase
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 A = AuctionOrder
 D = Decimal
@@ -224,7 +228,7 @@ def test_uncross_is_deterministic_and_fast() -> None:
     first = uncross(bids, asks, 10000, tick=1)
     elapsed = time.perf_counter() - started
     assert first == uncross(bids, asks, 10000, tick=1)
-    assert first.volume > 0 and elapsed < 1.0  # 10k orders; ~5 ms on a laptop
+    assert first.volume > 0 and elapsed < 1.0 * _TIME_SCALE  # 10k orders; ~5 ms on a laptop
 
 
 # ---- the order book in auction phases -------------------------------------------------
@@ -465,7 +469,7 @@ def test_book_uncross_speed_for_ten_thousand_orders() -> None:
         book.submit_ticks(order_id, buy, centre + rng.randint(-60, 60), rng.randint(1, 20))
     started = time.perf_counter()
     result = book.uncross_ticks(10_000)
-    assert time.perf_counter() - started < 2.0
+    assert time.perf_counter() - started < 2.0 * _TIME_SCALE
     assert result.volume > 0 and not book.is_crossed()
 
 

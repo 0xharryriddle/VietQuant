@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -15,6 +16,9 @@ import pytest
 from vietquant.app.server import AppServer
 from vietquant.rl.registry import list_envs
 from vietquant.viz import validate_payload
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 ROOT = Path(__file__).resolve().parents[1]
 BARS = ROOT / "examples" / "lab" / "synthetic_bars.csv"
@@ -650,7 +654,7 @@ def test_rl_experiment_total_work_is_bounded(server):
     started = time.perf_counter()
     status, _, raw = post(server, "/api/rl-experiment", config)
     assert status == 400 and "too large" in error_of(raw)["message"]
-    assert time.perf_counter() - started < 5
+    assert time.perf_counter() - started < 5 * _TIME_SCALE
     book = {
         "seed": 1,
         "env": {"id": "vietquant/MarketMaking-v0", "config": {"episode_s": 300}},

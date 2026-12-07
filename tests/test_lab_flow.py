@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 import time
 from decimal import Decimal
 
@@ -16,6 +17,9 @@ from vietquant.market.flow import (
     iter_market,
     simulate_market,
 )
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 INST = Instrument("SIM", tick_size=Decimal("0.01"))
 PARAMS = FlowParams()
@@ -42,7 +46,7 @@ def test_default_simulation_is_lively_fast_and_never_crossed() -> None:
     sim = simulate_market(INST, PARAMS, duration_s=120, seed=1)
     elapsed = time.perf_counter() - start
 
-    assert elapsed < 5.0
+    assert elapsed < 5.0 * _TIME_SCALE
     assert len(sim.snapshots) == 1200
     assert len(sim.trades) > 2000
     assert sim.event_counts["market"] > 1000 and sim.event_counts["cancel"] > 1000

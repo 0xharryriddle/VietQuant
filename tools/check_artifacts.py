@@ -1504,6 +1504,7 @@ TESTS_FILES = (
     "tests/test_stats_arima.py",
     "tests/test_stats_unitroot.py",
     "tests/test_stats_varmodel.py",
+    "tests/conftest.py",
 )
 TOOLS_FILES = (
     "tools/bench/native_bench.py",

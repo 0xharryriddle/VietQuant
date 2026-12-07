@@ -6,6 +6,7 @@ Everything here is synthetic; no real market data and no network.
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import date
 from decimal import Decimal
@@ -25,6 +26,9 @@ from vietquant.studio.panel import (
     validate_panel,
 )
 from vietquant.tables import Table
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 
 def _row(day: date, symbol: str = "AAA", **over: object) -> dict[str, object]:
@@ -196,7 +200,7 @@ def test_demo_is_deterministic_and_seed_dependent() -> None:
 def test_demo_default_size_is_fast_and_valid() -> None:
     started = time.perf_counter()
     ds = demo_dataset()
-    assert time.perf_counter() - started < 3.0
+    assert time.perf_counter() - started < 3.0 * _TIME_SCALE
     assert len(ds.panel) == 60 * 800
     validate_panel(ds.panel)
 

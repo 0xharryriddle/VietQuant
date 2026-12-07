@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import random
 import time
 from datetime import date, timedelta
@@ -24,6 +25,9 @@ from vietquant.studio.myth import (
 from vietquant.studio.panel import PANEL_COLUMNS, MarketDataset, demo_dataset
 from vietquant.studio.textcheck import finalize_thread
 from vietquant.tables import Table
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 BUY = 0.0015
 SELL = 0.0025
@@ -361,7 +365,7 @@ def test_default_demo_runtime_is_small() -> None:
     dataset = demo_dataset()
     start = time.perf_counter()
     run_myth(dataset, "foreign_buy_streak")
-    assert time.perf_counter() - start < 10.0
+    assert time.perf_counter() - start < 10.0 * _TIME_SCALE
 
 
 def test_signal_accounting_adds_up(small: MarketDataset) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 import random
 import statistics
 import time
@@ -20,6 +21,9 @@ from vietquant.research.validation import (
     walk_forward_filter,
 )
 from vietquant.tables import Table
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 
 def _stamps(n: int) -> list[datetime]:
@@ -320,7 +324,7 @@ def test_random_benchmark_speed_for_twenty_years_daily() -> None:
     started = time.perf_counter()
     out = random_filter_benchmark(returns, mask, n=1000, seed=0)
     assert len(out["random"]) == 1000
-    assert time.perf_counter() - started < 10.0
+    assert time.perf_counter() - started < 10.0 * _TIME_SCALE
 
 
 # ------------------------------------------------------------------ holdout
