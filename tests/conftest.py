@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-# Files whose tests take minutes (nested verification runs, pure-Python frontiers).  They start
-# first, so that under pytest-xdist they overlap with the rest instead of ending the run alone.
-_SLOW_FIRST = ("test_verify_execution_guard.py", "test_viz_research.py")
+# Files whose tests take minutes (nested verification runs).  They start first, so that under
+# pytest-xdist they overlap with the rest instead of ending the run alone.
+_SLOW_FIRST = ("test_verify_execution_guard.py",)
 # Files whose tests are independent of each other and take a minute or more each: under
 # ``--dist loadfile`` each of their tests may go to a different worker.
 _SPLIT = ("test_verify_execution_guard.py",)
