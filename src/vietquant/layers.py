@@ -656,7 +656,7 @@ def _resolve(name: str, base: Path) -> str:
     export instead of a module: that resolves to the module which defines it, and to nothing
     when it is neither (``__version__``)."""
     head = name.split(".")[0]
-    if (base / head).is_dir() or (base / f"{head}.py").is_file():
+    if head in _PACKAGE_LAYER or (base / head).is_dir() or (base / f"{head}.py").is_file():
         return name
     exports: Mapping[str, str] = getattr(sys.modules.get(_ROOT), "_EXPORTS", {})
     return exports.get(name, "").removeprefix(_ROOT).lstrip(".")

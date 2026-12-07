@@ -1,133 +1,29 @@
 ---
-description: "VietQuant's package layout in seven bands, the import rules between them and the data flow from data to cards, agents and the CLI."
+description: "VietQuant's package layout in seven layers, the import rule between them, what each package does and the invariants the code keeps."
 ---
 
 # Architecture
 
-VietQuant is a pure-Python package with an optional Rust core. Lower layers never import higher ones; `vietquant.lab` orchestrates research runs and `vietquant.runtime` orchestrates event-driven trading.
+VietQuant is a pure-Python package with an optional Rust core, built in seven layers. A module imports its own layer and the layers below it, never a layer above. `vietquant.lab` orchestrates research runs and `vietquant.runtime` orchestrates event-driven trading.
 
-| Band | Packages | Role |
-|---|---|---|
-| 1. Foundation | `core`, `tables`, `stats`, `analytics`, `_native` (optional Rust) | Identity and domain types, table interchange, statistics and metrics |
-| 2. Data and markets | `data`, `markets`, `adapters` | Bars, universes, fundamentals, calendars, tick sizes, price bands and rulebooks |
-| 3. Models and research methods | `features`, `regimes`, `ml`, `portfolio`, `research` | Indicators and factors, regimes, validated models, optimisers, studies and the lockbox |
-| 4. Engines | `backtest`, `fast`, `market`, `rl`, `runtime`, `macro`, `fund` | Event and vectorised backtests, order books, reinforcement learning, the live runtime, macro data and fund simulation |
-| 5. Runs, stores and reports | `lab`, `experiments`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server` | Research runs, the experiment registry, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
-| 6. Cards and products | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video` | Research Cards, questions and recipes, products made from a card, the signal feed, the registry |
-| 7. Agents, training and the CLI | `agents`, `mcp`, `training`, `bench`, `evals`, `learn`, `publish`, `cli` | The MCP server, agent skills, training data and post-training rewards, Evalbench, public benchmarks, the course, publishing and the command line |
+<!-- stack:start -->
+<!-- stack:end -->
 
-Each band uses only itself and the bands above it, in the order listed. The package-level graph below has every import edge, with arrows from a dependency to its users; the [Packages](#packages) table says what each package does.
-
-<details markdown>
-<summary>Full package dependency graph</summary>
+The table is generated from `vietquant.layers.STACK`, and a test keeps the two equal. `vietquant layers check` reads every import in the source and fails on one that points upward; the test suite runs it, and it also imports each layer with the layers above it switched off. [Layers and slots](layers.md) explains bridge modules, deferred imports, the slots of each layer and how to switch components or whole layers off.
 
 ```mermaid
-flowchart LR
-  tables[tables<br/>Table interchange] --> data
-  core[core<br/>identity · domain · jsonio] --> data[data<br/>bars · universe · fundamentals · corporate · stores]
-  core --> markets[markets<br/>calendars · ticks · bands · rulebooks · fees]
-  data --> features[features<br/>indicators · panels · factors]
-  stats[stats<br/>ACF · HMM · GARCH · bootstrap] --> features
-  features --> regimes[regimes<br/>classify · gating · study]
-  features --> ml[ml<br/>purged CV · models · ml_signal]
-  stats --> research[research<br/>study · lockbox · decision · validation]
-  data --> research
-  markets --> backtest[backtest<br/>engine · venue · portfolio · execution]
-  data --> backtest
-  markets --> market[market<br/>book · auction · flow · multiagent]
-  native[_native<br/>optional Rust core] -.-> market
-  market --> rl[rl<br/>environments · agents · sb3 · evaluation]
-  data --> portfolio[portfolio<br/>covariance · optimisers · risk]
-  data --> fast[fast<br/>vectorised engine · sweeps · bench]
-  markets --> runtime[runtime<br/>bus · OMS · risk · venues · node]
-  backtest --> runtime
-  adapters[adapters<br/>data feeds · brokers] --> runtime
-  runtime --> lake[lake<br/>Parquet · DuckDB]
-  adapters --> lake
-  adapters --> macro[macro<br/>world data · PIT store · concepts · regions]
-  data --> macro
-  backtest --> macro
-  macro --> lab
-  macro --> app
-  backtest --> fund[fund<br/>universe · platform · accounting · risk · runner]
-  portfolio --> fund
-  analytics --> fund
-  markets --> fund
-  fund --> mcp
-  fund --> cli
-  backtest --> lab[lab<br/>config → run → payload]
-  regimes --> lab
-  rl --> lab
-  portfolio --> lab
-  ml --> lab
-  lab --> experiments[experiments<br/>run registry]
-  research --> lab
-  lab --> mcp[mcp<br/>agent server: tools · resources · charts]
-  research --> mcp
-  macro --> mcp
-  viz --> mcp
-  mcp --> cli
-  lab --> trapbench[trapbench<br/>traps · oracles · report]
-  runtime --> trapbench
-  trapbench --> cli
-  lab --> viz[viz<br/>HTML dashboards]
-  lab --> app[app<br/>local web UI]
-  lab --> server[server<br/>REST · WebSocket · auth]
-  runtime --> server
-  viz --> cli[cli]
-  app --> cli
-  server --> cli
-  runtime --> cli
-  lake --> cli
-  experiments --> cli
-  regimes --> studio[studio<br/>datasets · facts · reports · bundles]
-  markets --> studio
-  adapters --> studio
-  studio --> cli
-  studio --> video[video<br/>brief · analysis · storyboard · scenes · animation]
-  viz --> video
-  video --> mcp
-  video --> cli
-  mcp --> training[training<br/>exercises · grader · preferences · trajectories · corpus]
-  markets --> training
-  analytics --> training
-  training --> cli
-  lab --> card[card<br/>Research Card · hashes · badges · meter]
-  studio --> card
-  experiments --> card
-  card --> ask[ask<br/>planner · engine · research-auto]
-  ask <--> recipes[recipes<br/>76 questions as data]
-  ask --> mcp
-  ask --> cli
-  recipes --> cli
-  card --> cli
-  card --> products[products<br/>thread · article · video brief · paper · pitch]
-  video --> products
-  products --> cli
-  card --> feed[feed<br/>hash-chained signal log · track record]
-  feed --> cli
-  card --> registry[registry<br/>sealed cards · reproductions · static site]
-  registry --> cli
-  card --> news[news<br/>PIT store · event study · brief]
-  video --> news
-  data --> news
-  news --> cli
-  card --> bench[bench<br/>evalbench items · grader · leaderboard]
-  training --> bench
-  trapbench --> bench
-  bench --> cli
-  card --> learn[learn<br/>lessons · seeded exercises · progress]
-  analytics --> learn
-  training --> learn
-  learn --> cli
-  markets --> agents[agents<br/>skills · MCP config]
-  agents --> cli
-  training --> publish[publish<br/>Hugging Face Hub, dry run]
-  publish --> cli
-  marketplace[marketplace<br/>plugin index · hash and ssh checks] --> cli
+flowchart BT
+  foundation[1 foundation<br/>core · tables · numerics · stats · analytics · plugins · layers]
+  data[2 data<br/>data · markets · experiments]
+  models[3 models<br/>features · ml · portfolio · research · derivatives · rates · credit · risk · optimal]
+  engines[4 engines<br/>backtest · fast · market · rl · runtime · adapters · macro · fund · hft]
+  runs[5 runs<br/>lab · trapbench · lake · studio · viz · app · server]
+  cards[6 cards<br/>card · ask · recipes · news · products · feed · registry · mcp]
+  agents[7 agents<br/>agents · training · bench · evals · learn · publish · cli]
+  foundation --> data --> models --> engines --> runs --> cards --> agents
 ```
 
-</details>
+An arrow points from a layer to the layer that may import it. The exact import edges between modules come from `vietquant.layers.scan_imports()` (or `vietquant layers check --json`).
 
 ## Packages
 
@@ -168,7 +64,6 @@ flowchart LR
 | `news` | A point-in-time news store (`published_at` and `captured_at`), ingest from JSONL, CSV and RSS/Atom, an event study that writes a card, and a bridge to a `video` brief. Only `news fetch` touches the network ([news and events](news-events.md)). |
 | `agents` | Agent skills in the open Agent Skills format and the install and MCP-config writers for Claude Code, Codex, Cursor and `AGENTS.md` ([agent skills](agent-skills.md)). |
 | `bench` | The evaluation benchmark `vietquant evalbench`: versioned items with computed answer keys, a grader, bootstrap intervals, a leaderboard and a card per run. It is not the performance benchmark of `fast` ([evalbench](evalbench.md)). |
-| `evals` | Public benchmarks for post-training: specs pinned to source revisions (`registry`, `benchmarks/*`), the cached fetcher (`fetch`), scorers (`core`, `program`, `ner`, `rouge`, `bizfin`, `graph`, `judge`), sampling and grading (`run`), metrics, leaderboards and cards (`report`), paired comparison and gates (`compare`), sweeps (`sweep`), outside harnesses (`external`) and training rows from train splits (`to_training`). It uses `bench` and `training`; only `cli`, `mcp` and `training` import it, lazily ([evals](evals.md)). |
 | `evals` | Public benchmarks for post-training (`vietquant evals`): shared types and scorers (`core`), pinned fetching (`fetch`), the registry and suites (`registry`, `benchmarks/*`), generation with `n` samples (`run`), the LLM judge (`judge`), reports with pass@k and cluster-bootstrap intervals (`report`), paired comparison and gating (`compare`), sweeps (`sweep`), outside harnesses (`external`) and benchmark train splits as training data (`to_training`). Imports `bench`, `training` and `card`; only `cli`, `mcp` and `training.rewards` (lazily) import it ([evals](evals.md)). |
 | `products` | Thread, article, video brief, paper-trading config and pitch, each made from one card with the compliance lint ([products](products.md)). |
 | `feed` | The signal feed: a hash-chained JSONL log of pre-registered exposures, optional SSH signatures and a realised track record as a card. The live-event `feed record|tail` commands stay in `adapters` ([signal feed](signal-feed.md)). |
@@ -176,7 +71,10 @@ flowchart LR
 | `registry` | A directory of sealed cards with an index, an append-only reproduction record and a static site generator ([registry](registry.md)). |
 | `marketplace` | A JSON index of plugin packages with hash and SSH-signature checks and hash-pinned install plans. It never downloads or installs ([marketplace](marketplace.md)). |
 | `learn` | A ten-lesson course in Vietnamese and English with exercises seeded from a student id and graded by the training verifier ([learn](learn.md)). |
-| `plugins` | Registries that merge built-ins, in-process registrations and entry points. |
+| `plugins`, `layers` | `plugins` holds the `Registry` type, which merges built-ins, in-process registrations and entry points. `layers` holds the stack as data: the layer of every package, the slots (one registry per component kind), the profile that switches components and upper layers off, and the import check ([layers](layers.md), [plugins](plugins.md)). |
+| `rates` | Fixed income and interest rates: bond pricing, yields, duration and convexity (`bonds`), zero curves, bootstrapping, Nelson–Siegel and Svensson (`curves`), Vasicek, CIR and Hull–White (`shortrate`), swaps (`swaps`), Black-76 and Bachelier, caps, floors and swaptions (`options`) ([fixed income](fixed-income.md)). |
+| `credit` | Credit risk models: Merton and Black–Cox structural models (`structural`), hazard curves and CDS pricing (`hazard`), the one-factor portfolio loss model and the Basel IRB formula (`portfolio`), CVA from an exposure profile (`cva`) ([credit risk](credit-risk.md)). |
+| `risk` | Market-risk validation: VaR and expected-shortfall backtests (`backtest`), scoring rules for VaR and ES forecasts (`scoring`), liquidity-adjusted VaR (`liquidity`) ([market risk](market-risk.md)). |
 | `lab` | Strict config parsing and orchestration: data → strategy → engine → analytics → dashboard payload, and book spec → simulation → frames. |
 | `viz` | Self-contained HTML dashboards (backtest, order book, dataset), payload computations (`insights`), static SVG charts and tearsheets (`svg`), a stdlib SVG-to-PNG rasteriser with embedded public-domain bitmap fonts (`raster`), chart builders for agents with text descriptions (`agent_charts`), and notebook display (`notebook`). |
 | `app`, `live` | Loopback-only HTTP servers: the interactive app and a live order-book stream (server-sent events). |
@@ -190,7 +88,7 @@ flowchart LR
 ## Invariants
 
 - **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`), NumPy and Gymnasium (`[rl]`, `[fast]`), scikit-learn and LightGBM (`[ml]`), websockets and msgpack (`[live]`), ccxt and yfinance (`[providers]`), matplotlib (`[studio]`), and PyTorch with Stable-Baselines3 (`[drl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it. The Rust core is optional; every native path has a pure-Python equivalent.
-- **Top layers.** `card`, `ask`, `recipes`, `news`, `agents`, `bench`, `products`, `feed`, `publish`, `registry`, `marketplace` and `learn` sit above `lab`, `studio`, `video` and `training`. `cli` imports them, and `mcp` loads `ask`, `recipes` and `card` inside its handlers; no lower package imports them. The packages use only the standard library: `feed sign` and `marketplace verify` call the system `ssh-keygen` only when you ask for a signature, and the optional fine-tune example `examples/training/finetune_mlx.py` ([finetune](finetune.md)) runs in its own virtual environment outside the package.
+- **Imports point downward.** No module imports a higher layer at module level. A function may import one when it runs; each such import is listed in `vietquant.layers.DEFERRED`, and the check fails on one that is not listed. The top layers (`card`, `ask`, `recipes`, `news`, `agents`, `bench`, `evals`, `products`, `feed`, `publish`, `registry`, `marketplace`, `learn`) are imported by `cli`; `mcp` loads `evals` and `training` inside its handlers. The packages use only the standard library: `feed sign` and `marketplace verify` call the system `ssh-keygen` only when you ask for a signature, and the optional fine-tune example `examples/training/finetune_mlx.py` ([finetune](finetune.md)) runs in its own virtual environment outside the package.
 - **Light import.** `import vietquant` loads only `vietquant/__init__.py`. Public names resolve on first access.
 - **Exact money.** Backtest and runtime prices, quantities, cash and fees, order-book prices and sizes, and lake price columns are `Decimal` (or `decimal128` in Parquet). Floats are used in analytics, optimisation, the vectorised engine and the stochastic models of the simulators.
 - **One account currency, FX translation at the data layer.** The bar engine requires every instrument's currency to equal its rules' currency and the account's. The fund layer does not widen that: `fund.universe` catalogues only USD-quoted instruments, and `fund.data` translates local-currency series with `(1 + r_base) = (1 + r_local)(1 + r_fx)` before they reach the engine. A VND or EUR account is a separate run.

@@ -190,8 +190,9 @@ def test_a_switched_off_builtin_is_refused_everywhere_and_comes_back() -> None:
     assert "sma_crossover" in plugins.strategies.known()
     with pytest.raises(plugins.PluginError, match="strategy 'sma_crossover' is switched off"):
         plugins.strategies.get("sma_crossover")
-    with pytest.raises(LabConfigError, match="switched off"):
+    with pytest.raises(LabConfigError, match="strategy.name must be one of") as refused:
         run_backtest_config(BACKTEST)
+    assert "sma_crossover" not in str(refused.value)
     row = next(r for r in plugins.strategies.describe() if r.name == "sma_crossover")
     assert row.enabled is False and row.error is None
     layers.enable("strategies", "sma_crossover")

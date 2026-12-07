@@ -65,7 +65,8 @@ _NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$")
 _VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}$")
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 _URL = re.compile(r"^https://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]{1,500}$")
-_EP_NAME = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+# a superset of the name rules of the slots; each registry applies its own rule on load
+_EP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:-]{0,95}$")
 _FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,200}\.(whl|tar\.gz)$")
 _MAX_MEMBER = 1_048_576
 _KEYS = (
@@ -256,7 +257,7 @@ def validate_entry(raw: Any, where: str = "entry") -> dict[str, Any]:
         for ep_name, target in names.items():
             if not _EP_NAME.match(str(ep_name)) or not isinstance(target, str) or not target:
                 raise MarketplaceError(
-                    f"{where}.entry_points.{group}: names match [a-z][a-z0-9_]{{0,47}}, "
+                    f"{where}.entry_points.{group}: names match {_EP_NAME.pattern}, "
                     "targets are 'module:object'"
                 )
             clean_eps[group][str(ep_name)] = target

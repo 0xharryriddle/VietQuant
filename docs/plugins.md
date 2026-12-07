@@ -2,6 +2,8 @@
 
 Extend VietQuant without forking it. A plugin is an ordinary Python package that declares [entry points](https://packaging.python.org/en/latest/specifications/entry-points/). Once the package is installed, its names work everywhere VietQuant reads a config: the CLI, `vietquant app`, the local JSON tools and `vietquant.run_backtest_config`.
 
+The five extension points below are the ones a lab config reads. They are slots of the layer stack, and every other component kind (covariance estimators, optimisers, features, ML models, providers, markets, RL environments and agents, benchmarks, scorers, recipes, MCP toolsets and more) is a slot with the same rules: [Layers and slots](layers.md) lists them all, with what each name must resolve to, and shows how to switch a component off.
+
 ## Extension points
 
 | Entry-point group | Object the name resolves to | Used in configs as |
@@ -68,7 +70,7 @@ vq.register_slippage_model("my_slippage", make_slippage)
 vq.register_market_maker("my_maker", make_maker)
 ```
 
-Registrations last for the life of the process. `vietquant.plugins.<registry>.unregister(name)` removes one, which keeps tests isolated.
+Registrations last for the life of the process. `vietquant.plugins.<registry>.unregister(name)` removes one, which keeps tests isolated. `vietquant.layers.plug(slot, name, value)` and `vietquant.layers.unplug(slot, name)` do the same for any slot, by its id.
 
 ## Other extension seams
 
