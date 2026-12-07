@@ -20,7 +20,8 @@ env:
   # wall-clock budget scale it by this
   VIETQUANT_TEST_TIME_SCALE: '6'
   # one worker per core; a test file stays on one worker, so its tests keep their order
-  PYTEST_ADDOPTS: '-n auto --dist loadfile'
+  # (tests/conftest.py names the exceptions); the slowest tests are listed in the log
+  PYTEST_ADDOPTS: '-n auto --dist loadfile --durations=25'
 
 jobs:
   lint:
