@@ -7,7 +7,13 @@ import random
 
 import pytest
 
+from vietquant import layers
+from vietquant.plugins import PluginError
+from vietquant.portfolio.meanrisk import mean_risk, risk_budgeting
+from vietquant.portfolio.optimize import optimize
 from vietquant.portfolio.riskmeasures import (
+    CUT_MEASURES,
+    LP_MEASURES,
     MEASURES,
     average_drawdown,
     cdar,
@@ -23,12 +29,14 @@ from vietquant.portfolio.riskmeasures import (
     omega_ratio,
     portfolio_risk,
     risk_gradient,
+    risk_measures,
     semi_variance,
     slpm,
     sortino_ratio,
     ulcer_index,
     worst_realization,
 )
+from vietquant.portfolio.strategy import OptimizedPortfolio
 
 
 def scenarios(t=50, n=4, seed=1):
@@ -134,3 +142,73 @@ def test_euler_rejects_non_homogeneous_target_and_bad_inputs():
         cvar([0.1, 0.2, 0.3], 1.2)
     with pytest.raises(ValueError, match="rectangular"):
         portfolio_risk("mad", [1.0, 0.0], [[0.1, 0.2], [0.1]])
+
+
+# --- slot: risk_measures ----------------------------------------------------------------
+
+
+def test_risk_measure_slot_lists_the_builtin_table():
+    assert layers.slot("risk_measures") is risk_measures
+    assert risk_measures.names() == sorted(MEASURES)
+    assert set(LP_MEASURES) | set(CUT_MEASURES) == set(MEASURES)
+    assert all(row.source == "builtin" for row in risk_measures.describe())
+
+
+def test_plugged_risk_measure_is_evaluated_and_refused_by_optimisers(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+
+    def value_range(returns, *, level, target):
+        return (max(returns) - min(returns)) * level
+
+    rows = scenarios()
+    w = [0.25] * 4
+    series = [sum(a * b for a, b in zip(row, w, strict=True)) for row in rows]
+    layers.plug("risk_measures", "range_test", value_range)
+    try:
+        assert "range_test" in risk_measures.names()
+        want = (max(series) - min(series)) * 0.9
+        assert measure_value("range_test", series, level=0.9) == pytest.approx(want)
+        assert portfolio_risk("range_test", w, rows, level=0.9) == pytest.approx(want)
+        for refuse in (
+            lambda: risk_gradient("range_test", w, rows),
+            lambda: euler_contributions("range_test", w, rows),
+            lambda: mean_risk(rows, "range_test"),
+            lambda: risk_budgeting(rows, "range_test"),
+            lambda: optimize("mean_risk", returns=rows, measure="range_test"),
+            lambda: OptimizedPortfolio(optimizer="mean_risk", risk_measure="range_test"),
+        ):
+            with pytest.raises(ValueError, match="plug-in without LP form or subgradient"):
+                refuse()
+    finally:
+        layers.unplug("risk_measures", "range_test")
+    with pytest.raises(ValueError, match="unknown risk measure 'range_test'"):
+        portfolio_risk("range_test", w, rows)
+    with pytest.raises(ValueError, match="risk_measure must be one of"):
+        OptimizedPortfolio(optimizer="mean_risk", risk_measure="range_test")
+    with pytest.raises(PluginError, match="is not a callable measure"):
+        layers.plug("risk_measures", "not_callable", 0.5)
+
+
+def test_switched_off_risk_measure_is_refused_everywhere(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    rows = scenarios()
+    w = [0.25] * 4
+    want = portfolio_risk("cvar", w, rows)
+    layers.disable("risk_measures", "cvar")
+    try:
+        assert "cvar" not in risk_measures.names()
+        for refuse in (
+            lambda: measure_value("cvar", [0.01, -0.02, 0.03]),
+            lambda: portfolio_risk("cvar", w, rows),
+            lambda: risk_gradient("cvar", w, rows),
+            lambda: mean_risk(rows, "cvar"),
+            lambda: optimize("min_cvar", returns=rows),
+            lambda: risk_budgeting(rows, "cvar"),
+            lambda: OptimizedPortfolio(optimizer="mean_risk", risk_measure="cvar"),
+        ):
+            with pytest.raises(ValueError, match="risk measure 'cvar' is switched off"):
+                refuse()
+        assert portfolio_risk("mad", w, rows) > 0
+    finally:
+        layers.enable("risk_measures", "cvar")
+    assert portfolio_risk("cvar", w, rows) == want

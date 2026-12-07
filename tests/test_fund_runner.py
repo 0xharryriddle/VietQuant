@@ -380,9 +380,8 @@ def test_example_spec_parses_with_the_documented_shape() -> None:
 # ------------------------------------------------------------------ extension point
 
 
-def test_universe_source_extension_point(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(runner, "_SOURCES", dict(runner._SOURCES))
-    base = runner._SOURCES["synthetic_global"]
+def test_universe_source_extension_point() -> None:
+    base = runner.sources.get("synthetic_global")
 
     def parse(value, path):
         params = base.parse(value, path)
@@ -390,12 +389,66 @@ def test_universe_source_extension_point(monkeypatch: pytest.MonkeyPatch) -> Non
         return params
 
     register_universe_source(UniverseSource("vendor_bars", parse, base.build))
-    assert "vendor_bars" in universe_sources()
-    with pytest.raises(ValueError, match="already registered"):
-        register_universe_source(UniverseSource("vendor_bars", parse, base.build))
+    try:
+        assert "vendor_bars" in universe_sources()
+        with pytest.raises(ValueError, match="already registered"):
+            register_universe_source(UniverseSource("vendor_bars", parse, base.build))
+        spec = small_spec()
+        spec["universe"] = {"vendor_bars": spec["universe"]["synthetic_global"]}
+        assert run_fund(spec).admin.points[-1].nav == run_fund(small_spec()).admin.points[-1].nav
+    finally:
+        runner.sources.unregister("vendor_bars")
+    assert "vendor_bars" not in universe_sources()
+
+
+def test_universe_sources_slot_plug_disable_and_type_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vietquant import layers
+    from vietquant.plugins import PluginError
+
+    monkeypatch.setattr(layers, "_session", {})
+    registry = layers.slot("universe_sources")
+    assert registry is runner.sources and registry.names() == ["synthetic_global"]
+    assert registry.group == "vietquant.universe_sources"
+    base = registry.get("synthetic_global")
+    seen: list[int] = []
+
+    def build(params, seed):
+        seen.append(seed)
+        return base.build(params, seed)
+
     spec = small_spec()
-    spec["universe"] = {"vendor_bars": spec["universe"]["synthetic_global"]}
-    assert run_fund(spec).admin.points[-1].nav == run_fund(small_spec()).admin.points[-1].nav
+    block = spec["universe"].pop("synthetic_global")
+    spec["universe"] = {"plugged_bars": block}
+    layers.plug(
+        "universe_sources", "plugged_bars", UniverseSource("plugged_bars", base.parse, build)
+    )
+    try:
+        assert parse_fund_spec(spec).source == "plugged_bars"
+        assert run_fund(spec).admin.points[-1].nav == run_fund(small_spec()).admin.points[-1].nav
+        assert seen
+    finally:
+        layers.unplug("universe_sources", "plugged_bars")
+    with pytest.raises(FundConfigError, match="universe.plugged_bars is not a registered source"):
+        parse_fund_spec(spec)
+
+    parsed = parse_fund_spec(small_spec())
+    layers.disable("universe_sources", "synthetic_global")
+    try:
+        assert universe_sources() == []
+        with pytest.raises(FundConfigError, match="universe.synthetic_global: .*switched off"):
+            parse_fund_spec(small_spec())
+        with pytest.raises(ValueError, match="switched off"):
+            run_fund(parsed)
+    finally:
+        layers.enable("universe_sources", "synthetic_global")
+    assert parse_fund_spec(small_spec()).source == "synthetic_global"
+
+    for wrong in (base.build, {"name": "wrong"}, UniverseSource):
+        with pytest.raises(PluginError, match="is not a vietquant.fund.runner.UniverseSource"):
+            layers.plug("universe_sources", "wrong_type", wrong)
+    assert "wrong_type" not in registry.known()
 
 
 def test_demo_spec_equals_the_example_file_and_is_copied() -> None:

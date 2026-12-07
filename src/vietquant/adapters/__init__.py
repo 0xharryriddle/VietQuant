@@ -7,7 +7,6 @@ optional dependencies (``websockets``, ``msgpack``, ``ccxt``, ...) only inside m
 
 from __future__ import annotations
 
-import importlib
 from typing import Any
 
 from vietquant.adapters.base import (
@@ -19,6 +18,7 @@ from vietquant.adapters.base import (
     ProviderInfo,
     credential,
 )
+from vietquant.plugins import Registry, lazy
 
 #: name -> "module:Class".  Data and trading of one provider may be separate classes.
 _BUILTIN: dict[str, str] = {
@@ -46,17 +46,33 @@ _BUILTIN: dict[str, str] = {
     "dnse-vn": "vietquant.adapters.dnse:DnseVnData",
     "vnstock": "vietquant.adapters.vnstock_bridge:VnstockData",
 }
-_CUSTOM: dict[str, type] = {}
+
+
+def _is_provider(value: object) -> bool:
+    return isinstance(value, type) and isinstance(getattr(value, "info", None), ProviderInfo)
+
+
+_LAZY: dict[str, Any] = {name: lazy(target) for name, target in _BUILTIN.items()}
+
+#: The ``providers`` slot: every adapter name, built in, registered or installed.
+providers: Registry[type] = Registry(
+    "provider",
+    "vietquant.providers",
+    _is_provider,
+    "a class with an 'info' attribute of type vietquant.adapters.ProviderInfo that implements "
+    "the DataProvider and/or Broker protocol of vietquant.adapters.base; it is built as "
+    "cls(**options)",
+    lambda: _LAZY,
+    usage="get_provider(N, **options); vietquant live/lake/vn-data --provider N",
+    name_pattern=r"[a-z][a-z0-9_-]{0,47}",
+)
+#: The in-process registrations of :data:`providers` (the same dict, kept for old callers).
+_CUSTOM: dict[str, type] = providers._registered
 
 
 def _resolve(name: str) -> type:
-    if name in _CUSTOM:
-        return _CUSTOM[name]
-    if name not in _BUILTIN:
-        raise ValueError(f"unknown provider {name!r}; choose from {sorted({*_BUILTIN, *_CUSTOM})}")
-    module, _, attr = _BUILTIN[name].partition(":")
-    cls = getattr(importlib.import_module(module), attr)
-    if not isinstance(getattr(cls, "info", None), ProviderInfo):
+    cls = providers.get(name)
+    if not _is_provider(cls):
         raise RuntimeError(f"provider {name!r} has no ProviderInfo")
     return cls
 
@@ -67,7 +83,7 @@ def provider_info(name: str) -> ProviderInfo:
 
 def list_providers() -> dict[str, ProviderInfo]:
     """``{name: info}`` for every registered provider, sorted by name."""
-    return {name: provider_info(name) for name in sorted({*_BUILTIN, *_CUSTOM})}
+    return {name: provider_info(name) for name in providers.names()}
 
 
 def get_provider(name: str, **options: Any) -> Any:
@@ -77,11 +93,11 @@ def get_provider(name: str, **options: Any) -> Any:
 
 def register_provider(name: str, cls: type) -> None:
     """Add a provider class (with a ``ProviderInfo`` ``info`` attribute) for this process."""
-    if name in _BUILTIN or name in _CUSTOM:
+    if name in providers.known():
         raise ValueError(f"provider {name!r} is already registered")
     if not isinstance(getattr(cls, "info", None), ProviderInfo):
         raise ValueError("cls needs an 'info' attribute of type ProviderInfo")
-    _CUSTOM[name] = cls
+    providers.register(name, cls)
 
 
 __all__ = [

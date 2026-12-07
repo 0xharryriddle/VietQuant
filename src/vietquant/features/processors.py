@@ -27,10 +27,11 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from vietquant.features import expr_kernels as K
+from vietquant.plugins import PluginError, Registry
 from vietquant.tables import Table
 
 __all__ = [
@@ -448,6 +449,29 @@ _REGISTRY: dict[str, type[Processor]] = {
 }  # fmt: skip
 
 
+def _is_processor(value: object) -> bool:
+    return (
+        isinstance(value, type)
+        and issubclass(value, Processor)
+        and value is not Processor
+        and getattr(value.from_state, "__func__", None) is not Processor.from_state.__func__
+    )
+
+
+processors: Registry[type[Processor]] = Registry(
+    "feature processor",
+    "vietquant.feature_processors",
+    _is_processor,
+    "a vietquant.features.processors.Processor subclass that implements _apply(table, cols) "
+    "(and _fit when stateful), get_state() and the classmethod from_state(state), registered "
+    "under its class name",
+    lambda: _REGISTRY,
+    usage='Pipeline.from_dict([{"type": N, "state": {...}}]); Pipeline.to_dict() writes the '
+    "class name as N",
+    name_pattern=r"[A-Za-z_][A-Za-z0-9_]{0,63}",
+)
+
+
 class Pipeline:
     """An ordered list of processors: ``Pipeline(steps).fit(train).transform(test)``.
 
@@ -489,8 +513,14 @@ class Pipeline:
     def from_dict(cls, spec: Sequence[Mapping[str, Any]]) -> Pipeline:
         steps = []
         for item in spec:
-            kind: Callable[..., Processor] | None = _REGISTRY.get(str(item.get("type")))
+            name = item.get("type")
+            try:
+                kind = processors.get(name) if isinstance(name, str) else None
+            except PluginError:
+                if processors.is_disabled(name) or name in processors.known():
+                    raise
+                kind = None
             if kind is None:
-                raise ValueError(f"unknown processor {item.get('type')!r}")
-            steps.append(kind.from_state(item["state"]))  # type: ignore[attr-defined]
+                raise ValueError(f"unknown processor {name!r}")
+            steps.append(kind.from_state(item["state"]))
         return cls(steps)

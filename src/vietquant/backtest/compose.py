@@ -31,8 +31,8 @@ from vietquant.backtest.engine import BacktestResult
 from vietquant.core.domain import from_ns
 from vietquant.core.schedule import Schedule, date_rule_from
 from vietquant.portfolio.covariance import sample_covariance
-from vietquant.portfolio.estimators import COVARIANCE_METHODS_EXT, estimate_covariance_ext
-from vietquant.portfolio.optimize import OPTIMIZERS, Constraints, optimize
+from vietquant.portfolio.estimators import covariance_estimators, estimate_covariance_ext
+from vietquant.portfolio.optimize import Constraints, optimize, optimizers
 from vietquant.portfolio.schedule import DriftTrigger
 from vietquant.tables import Table
 
@@ -44,7 +44,7 @@ __all__ = [
     "strategy_correlation",
 ]
 
-_WEIGHT_RULES = ("equal", "inverse_vol", *OPTIMIZERS, "herc", "nco", "schur")
+_FIXED_RULES = ("equal", "inverse_vol", "herc", "nco", "schur")
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -206,7 +206,7 @@ def _rule_weights(
             mu = [math.fsum(c) / len(rows) for c in zip(*rows, strict=True)]
             out = optimize(
                 str(rule), cov, mu=mu, constraints=Constraints(long_only=True), names=names,
-                **options,
+                returns=rows, **options,
             ).as_dict()  # fmt: skip
     unknown = sorted(set(out) - set(names))
     if unknown:
@@ -248,8 +248,9 @@ def apply_weights(
     """Simulate a portfolio whose assets are the strategies of ``multi``.
 
     ``weights``: a mapping (static target weights, may sum to less than 1 for a cash reserve),
-    ``"equal"``, ``"inverse_vol"``, an optimiser name (any of
-    :data:`~vietquant.portfolio.optimize.OPTIMIZERS`, ``herc``, ``nco``, ``schur``; the covariance
+    ``"equal"``, ``"inverse_vol"``, an optimiser name (any name of the
+    ``optimizers`` slot, such as :data:`~vietquant.portfolio.optimize.OPTIMIZERS`, or ``herc``,
+    ``nco``, ``schur``; the covariance
     comes from ``covariance`` over the last ``lookback`` strategy returns and ``options`` go to
     the optimiser) or a callable ``(rows, names) -> weights`` on the ``lookback`` x ``K`` return
     rows.  Dynamic rules need ``lookback`` returns and stay due until available.
@@ -270,10 +271,14 @@ def apply_weights(
         raise ValueError("initial_cash must be positive and finite")
     if isinstance(lookback, bool) or not isinstance(lookback, int) or lookback < 3:
         raise ValueError("lookback must be an integer >= 3")
-    if covariance not in COVARIANCE_METHODS_EXT:
-        raise ValueError(f"covariance must be one of {list(COVARIANCE_METHODS_EXT)}")
-    if isinstance(weights, str) and weights not in _WEIGHT_RULES:
-        raise ValueError(f"weights must be a mapping, a callable or one of {list(_WEIGHT_RULES)}")
+    if covariance not in covariance_estimators:
+        if isinstance(covariance, str):
+            covariance_estimators.require_enabled(covariance)
+        raise ValueError(f"covariance must be one of {covariance_estimators.names()}")
+    if isinstance(weights, str) and weights not in _FIXED_RULES and weights not in optimizers:
+        optimizers.require_enabled(weights)
+        rules = [*_FIXED_RULES, *optimizers.names()]
+        raise ValueError(f"weights must be a mapping, a callable or one of {rules}")
     opts = dict(options or {})
     names = multi.names
     k = len(names)

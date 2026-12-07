@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import argparse
+import json
+from dataclasses import replace
+from importlib import import_module
+
 import pytest
 
+from vietquant import layers
 from vietquant.bench import tasks as evalbench
-from vietquant.evals import registry
+from vietquant.cli.evals import add_evals_parser, run_evals_command
+from vietquant.evals import core, fetch, registry
 from vietquant.evals.benchmarks import builtin, numeric, oracle_response
-from vietquant.evals.core import EvalError, score
+from vietquant.evals.core import BenchmarkSpec, EvalError, EvalItem, Score, Target, score
+from vietquant.plugins import PluginError
 from vietquant.training import tasks as bank
 
 
@@ -146,3 +154,206 @@ def test_adapter_tier_benchmarks_have_no_item_adapter() -> None:
         assert registry.get(bench).tier == "adapter"
         with pytest.raises(EvalError, match="adapter-tier"):
             registry.adapter(bench)
+
+
+# ---------------------------------------------------------------------- slots
+
+
+@pytest.fixture
+def switches(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+
+
+def _plugged(benchmark_id: str = "plug-demo.v1", tier: str = "core") -> registry.Benchmark:
+    spec = BenchmarkSpec(
+        id=benchmark_id,
+        title="Plugged",
+        domain="quant",
+        family="numeric_qa",
+        tier=tier,
+        languages=("en",),
+        license="MIT",
+        paper="",
+        year=2026,
+        sources=(),
+        eval_split="test",
+        metric="accuracy",
+        description="two plugged-in items",
+    )
+
+    def items(raw_dir, split):
+        for i in (1, 2):
+            yield EvalItem(
+                id=f"{benchmark_id}-{i}",
+                benchmark=benchmark_id,
+                split=split,
+                messages=({"role": "user", "content": f"Give the number {i}."},),
+                target=Target("numeric", float(i)),
+                group=f"g{i}",
+            )
+
+    return registry.Benchmark(spec, items)
+
+
+def _evals(capsys, *argv: str) -> tuple[int, str, str]:
+    parser = argparse.ArgumentParser(prog="vietquant")
+    add_evals_parser(parser.add_subparsers(dest="command", required=True))
+    code = run_evals_command(parser.parse_args(["evals", *argv]))
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_benchmark_slot_lists_the_specs_of_every_module() -> None:
+    modules = [import_module(f"vietquant.evals.benchmarks.{m}") for m in registry.MODULES]
+    ids = [s.id for module in modules for s in module.SPECS]
+    assert registry.benchmarks.slot == "benchmarks"
+    assert registry.benchmarks.names() == sorted(ids)
+    assert list(registry.BENCHMARKS) == ids
+    assert all(i.source == "builtin" for i in registry.benchmarks.describe())
+
+
+def test_plugged_benchmark_is_listed_selected_and_loaded(
+    switches, tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("VIETQUANT_EVALS_CACHE", str(tmp_path / "cache"))
+    plugged = layers.plug("benchmarks", "plug-demo.v1", _plugged())
+    try:
+        assert registry.get("plug-demo.v1") is plugged.spec
+        assert registry.adapter("plug-demo.v1") is plugged.adapter
+        assert list(registry.BENCHMARKS)[-1] == "plug-demo.v1"
+        assert registry.SUITES["all"][-1] == registry.SUITES["all-core"][-1] == "plug-demo.v1"
+        assert plugged.spec in registry.select(suite="all-core", domain="quant")
+        assert registry.select(ids=["plug-demo.v1"], tier="core") == [plugged.spec]
+        assert "plug-demo.v1" not in registry.SUITES["quant-core"]
+        assert "| `plug-demo.v1` |" in registry.catalog_markdown()
+
+        items = fetch.load_items("plug-demo.v1", limit=1)
+        assert [i.id for i in items] == ["plug-demo.v1-1"] and items[0].split == "test"
+
+        code, out, _ = _evals(capsys, "list", "--json", "--suite", "all-core")
+        assert code == 0 and "plug-demo.v1" in [s["id"] for s in json.loads(out)]
+        code, out, _ = _evals(capsys, "info", "plug-demo.v1", "--json")
+        assert code == 0 and json.loads(out)["title"] == "Plugged"
+        target = tmp_path / "items.jsonl"
+        code, _, _ = _evals(capsys, "export", "plug-demo.v1", "--out", str(target))
+        rows = [json.loads(line) for line in target.read_text().splitlines()]
+        assert code == 0 and [r["target"]["value"] for r in rows] == [1.0, 2.0]
+    finally:
+        layers.unplug("benchmarks", "plug-demo.v1")
+    assert "plug-demo.v1" not in registry.BENCHMARKS
+    with pytest.raises(EvalError, match="unknown benchmark"):
+        registry.get("plug-demo.v1")
+
+
+def test_plugged_adapter_tier_benchmark_needs_no_adapter(switches) -> None:
+    outside = registry.Benchmark(_plugged("plug-env", tier="adapter").spec)
+    layers.plug("benchmarks", "plug-env", outside)
+    try:
+        assert registry.get("plug-env").tier == "adapter"
+        assert "plug-env" in registry.SUITES["all"]
+        assert "plug-env" not in registry.SUITES["all-core"]
+        with pytest.raises(EvalError, match="adapter-tier"):
+            registry.adapter("plug-env")
+    finally:
+        layers.unplug("benchmarks", "plug-env")
+
+
+def test_switched_off_benchmark_leaves_every_lookup_and_suite(switches, capsys) -> None:
+    before = registry.catalog_markdown()
+    layers.disable("benchmarks", "finqa")
+    try:
+        for lookup in (registry.get, registry.adapter, fetch.load_items):
+            with pytest.raises(EvalError, match="switched off"):
+                lookup("finqa")
+        with pytest.raises(EvalError, match="switched off"):
+            registry.select(ids=["finqa"])
+        assert "finqa" not in registry.BENCHMARKS
+        assert all("finqa" not in ids for ids in registry.SUITES.values())
+        assert "finqa" in registry.declared("finance-core")
+        assert "finqa" in registry.absent("finance-core")
+        chosen = [s.id for s in registry.select(suite="finance-core")]
+        assert "finqa" not in chosen and "tatqa" in chosen
+        assert "`finqa`" not in registry.catalog_markdown()
+        code, _, err = _evals(capsys, "info", "finqa")
+        assert code == 2 and "switched off" in err
+        code, out, _ = _evals(capsys, "list", "--json", "--suite", "finance-core")
+        assert code == 0 and "finqa" not in [s["id"] for s in json.loads(out)]
+    finally:
+        layers.enable("benchmarks", "finqa")
+    assert registry.get("finqa").id == "finqa"
+    assert "finqa" in registry.SUITES["finance-core"]
+    assert registry.catalog_markdown() == before
+
+
+def test_benchmark_slot_refuses_what_is_not_a_benchmark(switches) -> None:
+    plugged = _plugged()
+    with pytest.raises(PluginError, match="Benchmark"):
+        layers.plug("benchmarks", "plug-demo.v1", plugged.spec)
+    with pytest.raises(PluginError, match="plug-demo.v1"):
+        layers.plug("benchmarks", "other-name", plugged)
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("benchmarks", "finqa", replace(plugged, spec=registry.get("finqa")))
+    with pytest.raises(EvalError, match="no adapter"):
+        registry.Benchmark(plugged.spec)
+    assert "plug-demo.v1" not in registry.benchmarks.known()
+
+
+def test_scorer_slot_lists_the_built_in_scorers() -> None:
+    names = ["answer", "bizfin", "choice", "exact", "graph_f1", "judge", "label", "ner_f1",
+             "numeric", "program", "rouge", "token_f1"]  # fmt: skip
+    assert core.scorers.slot == "scorers"
+    assert core.scorers.names() == names
+    for name in names:
+        assert core.scorer_for(name) is core.SCORERS[name]
+
+
+def test_plugged_scorer_grades_targets_and_specs(switches) -> None:
+    def shout(target: Target, response: str) -> Score:
+        return Score(float(response == str(target.value).upper()), response)
+
+    layers.plug("scorers", "shout", shout)
+    try:
+        assert score(Target("shout", "abc"), "ABC").value == 1.0
+        assert score(Target("shout", "abc"), "abc").value == 0.0
+        assert replace(_plugged().spec, scorer="shout").scorer == "shout"
+    finally:
+        layers.unplug("scorers", "shout")
+    with pytest.raises(EvalError, match="unknown scorer 'shout'"):
+        score(Target("shout", "abc"), "ABC")
+    with pytest.raises(EvalError, match="unknown scorer"):
+        replace(_plugged().spec, scorer="shout")
+
+
+def test_register_scorer_plugs_into_the_slot(switches) -> None:
+    @core.register_scorer("always_one")
+    def always_one(target: Target, response: str) -> Score:
+        return Score(1.0, response)
+
+    try:
+        assert "always_one" in core.scorers and "always_one" not in core.SCORERS
+        assert score(Target("always_one", None), "x").value == 1.0
+        with pytest.raises(EvalError, match="already defined"):
+            core.register_scorer("always_one")(always_one)
+        with pytest.raises(EvalError, match="already defined"):
+            core.register_scorer("numeric")(always_one)
+    finally:
+        core.scorers.unregister("always_one")
+
+
+def test_switched_off_scorer_is_refused(switches) -> None:
+    target = Target("numeric", 2.0)
+    assert score(target, "Final answer: 2").value == 1.0
+    layers.disable("scorers", "numeric")
+    try:
+        with pytest.raises(EvalError, match="switched off"):
+            score(target, "Final answer: 2")
+        assert "numeric" not in core.scorers
+    finally:
+        layers.enable("scorers", "numeric")
+    assert score(target, "Final answer: 2").value == 1.0
+
+
+def test_scorer_slot_refuses_what_is_not_callable(switches) -> None:
+    with pytest.raises(PluginError, match="callable"):
+        layers.plug("scorers", "not_a_scorer", "numeric")
+    assert "not_a_scorer" not in core.scorers.known()

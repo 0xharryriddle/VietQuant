@@ -38,6 +38,7 @@ from vietquant.data.bars import MarketData
 from vietquant.data.universe import Listing, Membership, Universe
 from vietquant.markets.base import MarketRules
 from vietquant.markets.rulebook import Rulebook, rules_on
+from vietquant.plugins import Registry
 
 _ZERO = Decimal(0)
 _CS_K = 3 - 2 * math.sqrt(2)
@@ -539,7 +540,7 @@ class StatusFilter(Filter):
         return [s for s in symbols if self._fn(s, env.day)]
 
 
-_REGISTRY: dict[str, type[Filter]] = {
+_BUILTIN: dict[str, type[Filter]] = {
     cls.kind: cls
     for cls in (
         VolumeFilter,
@@ -553,16 +554,34 @@ _REGISTRY: dict[str, type[Filter]] = {
 }
 
 
+def _is_filter(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, Filter)
+
+
+#: The ``universe_filters`` slot: every filter a spec can name by ``"method"``.
+filters: Registry[type[Filter]] = Registry(
+    "universe filter",
+    "vietquant.universe_filters",
+    _is_filter,
+    "a vietquant.data.universe_filters.Filter subclass whose 'kind' is the registered name; it "
+    "is built as cls(**params) from the other keys of the spec, passes its parameters to "
+    "Filter.__init__ and implements select(symbols, env) -> list[str]",
+    lambda: _BUILTIN,
+    usage='UniverseFilterChain(data, [{"method": N, ...params}]); build_filter({"method": N})',
+    name_pattern=r"[A-Za-z][A-Za-z0-9_]{0,47}",
+)
+
+
 def build_filter(spec: Mapping[str, Any] | Filter) -> Filter:
     """``{"method": "VolumeFilter", "top_n": 30}`` -> a filter (``StatusFilter`` needs code)."""
     if isinstance(spec, Filter):
         return spec
     if not isinstance(spec, Mapping) or "method" not in spec:
         raise ValueError("a filter spec is an object with a 'method' key")
-    try:
-        cls = _REGISTRY[spec["method"]]
-    except (KeyError, TypeError):
-        raise ValueError(f"unknown filter {spec['method']!r}; known: {sorted(_REGISTRY)}") from None
+    method = spec["method"]
+    if not isinstance(method, str) or method not in filters.known():
+        raise ValueError(f"unknown filter {method!r}; known: {filters.names()}")
+    cls = filters.get(method)
     try:
         return cls(**{k: v for k, v in spec.items() if k != "method"})
     except TypeError as exc:

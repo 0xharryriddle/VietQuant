@@ -66,13 +66,7 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.runtime.strategy import (
-    STRATEGIES,
-    Strategy,
-    TwapExecutor,
-    register_strategy,
-    to_decimal,
-)
+from vietquant.runtime.strategy import Strategy, TwapExecutor, to_decimal
 
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
@@ -1165,10 +1159,6 @@ def _side_of(value: Side | str) -> Side:
         return Side(str(value).lower())
     except ValueError:
         raise ValueError(f"side must be 'buy' or 'sell', got {value!r}") from None
-
-
-if "algo_executor" not in STRATEGIES:
-    register_strategy("algo_executor", AlgoExecutor)
 
 
 __all__ = [

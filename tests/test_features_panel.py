@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from vietquant import layers
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.features import (
@@ -17,6 +18,9 @@ from vietquant.features import (
     train_test_split_time,
     winsorize,
 )
+from vietquant.features import panel as panel_module
+from vietquant.features.panel import Feature
+from vietquant.plugins import PluginError
 from vietquant.tables import Table
 
 START = datetime(2024, 1, 1, tzinfo=UTC)
@@ -409,3 +413,63 @@ def test_bad_regime_feature_specs_rejected(spec):
     data = long_data(60, ("AAA",))
     with pytest.raises(ValueError):
         compute_features(data, [spec], horizons=(1,))
+
+
+def _gap(open_, close, scale=1.0):
+    return [scale * (c - o) for o, c in zip(open_, close, strict=True)]
+
+
+def test_features_slot_lists_the_builtin_table(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    registry = layers.slot("features")
+    assert registry is panel_module.features
+    assert set(registry.names()) == set(panel_module._REGISTRY) == set(feature_names())
+    assert feature_names()[:3] == ("returns", "log_returns", "sma")
+    assert {"rsi", "macd", "supertrend", "vpin", "rolling_entropy"} <= set(registry.names())
+
+
+def test_plugged_feature_is_computed_like_a_builtin(data, monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("features", "open_close_gap", Feature(_gap, ("open", "close")))
+    try:
+        assert feature_names()[-1] == "open_close_gap"
+        table = compute_features(data, ["open_close_gap:2", "rsi:14"], horizons=(1,))
+        opens = [float(x) for x in data.series("BBB", "open")[1]]
+        closes = [float(x) for x in data.series("BBB", "close")[1]]
+        assert column_for(table, "BBB", "open_close_gap_2") == _gap(opens, closes, 2)
+        ranked = compute_features(data, ["percentile_rank:open_close_gap:10"], horizons=(1,))
+        assert "percentile_rank_open_close_gap_10" in ranked.columns
+        with pytest.raises(ValueError, match="unknown parameter"):
+            FeatureSpec("open_close_gap", {"window": 3})
+    finally:
+        layers.unplug("features", "open_close_gap")
+    with pytest.raises(ValueError, match="unknown feature"):
+        compute_features(data, ["open_close_gap"], horizons=(1,))
+
+
+def test_switched_off_feature_is_refused_until_enabled(data, monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("features", "rsi")
+    try:
+        assert "rsi" not in feature_names()
+        with pytest.raises(ValueError, match="switched off"):
+            compute_features(data, ["rsi:14"], horizons=(1,))
+        with pytest.raises(ValueError, match="switched off"):
+            FeatureSpec("rsi", {"window": 14})
+    finally:
+        layers.enable("features", "rsi")
+    assert "rsi_14" in compute_features(data, ["rsi:14"], horizons=(1,)).columns
+
+
+@pytest.mark.parametrize(
+    "value",
+    [_gap, (_gap, ("open", "close"), ()), Feature(_gap, ("bid",)), Feature(_gap, ())],
+    ids=["bare-callable", "plain-tuple", "unknown-input", "no-input"],
+)
+def test_features_slot_refuses_objects_that_are_not_features(value, monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    with pytest.raises(PluginError, match="is not a vietquant.features.panel.Feature"):
+        layers.plug("features", "bad_feature", value)
+    assert "bad_feature" not in feature_names()
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("features", "rsi", Feature(_gap, ("open", "close")))

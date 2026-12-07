@@ -396,7 +396,7 @@ async def _providers(req: Request) -> dict[str, Any]:
         from vietquant import adapters
     except Exception as exc:
         raise ApiError(501, "not_available", f"Adapters are unavailable: {exc}") from None
-    names = sorted({*getattr(adapters, "_BUILTIN", {}), *getattr(adapters, "_CUSTOM", {})})
+    names = adapters.providers.names()
     out: list[dict[str, Any]] = []
     for name in names:
         try:

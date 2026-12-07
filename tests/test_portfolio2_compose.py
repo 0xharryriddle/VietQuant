@@ -191,3 +191,46 @@ def test_apply_weights_rejections(multi) -> None:
     ):
         with pytest.raises(ValueError):
             apply_weights(multi, **({"weights": "equal"} | kw))
+
+
+def test_plugged_and_switched_off_components_in_apply_weights(multi, monkeypatch) -> None:
+    from vietquant import layers
+    from vietquant.portfolio.optimize import Allocation
+
+    monkeypatch.setattr(layers, "_session", {})
+    seen = []
+
+    def last_strategy(cov, *, mu=None, constraints=None, names=None, returns=None, **options):
+        seen.append(len(returns))
+        return Allocation((0.0,) * (len(cov) - 1) + (1.0,), tuple(names), "last_test")
+
+    def identity(returns, **options):
+        return [[float(i == j) for j in range(len(returns[0]))] for i in range(len(returns[0]))]
+
+    layers.plug("optimizers", "last_test", last_strategy)
+    layers.plug("covariance_estimators", "identity_test", identity)
+    try:
+        out = apply_weights(multi, "last_test", schedule=60, lookback=40)
+        assert seen and set(seen) == {40}
+        assert out.weights[out.rebalances[0]][multi.names[-1]] == pytest.approx(1.0)
+        flat = apply_weights(
+            multi, "min_variance", schedule=60, lookback=40, covariance="identity_test"
+        )
+        first = flat.weights[flat.rebalances[0]]
+        assert [first[n] for n in multi.names] == pytest.approx([1 / 3] * 3, abs=1e-8)
+    finally:
+        layers.unplug("optimizers", "last_test")
+        layers.unplug("covariance_estimators", "identity_test")
+    with pytest.raises(ValueError, match="weights must be a mapping"):
+        apply_weights(multi, "last_test", lookback=40)
+    layers.disable("optimizers", "hrp")
+    layers.disable("covariance_estimators", "oas")
+    try:
+        with pytest.raises(ValueError, match="optimizer 'hrp' is switched off"):
+            apply_weights(multi, "hrp", lookback=40)
+        with pytest.raises(ValueError, match="covariance estimator 'oas' is switched off"):
+            apply_weights(multi, "min_variance", lookback=40, covariance="oas")
+    finally:
+        layers.enable("optimizers", "hrp")
+        layers.enable("covariance_estimators", "oas")
+    assert apply_weights(multi, "hrp", schedule=60, lookback=40).rebalances

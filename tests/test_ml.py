@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import random
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 
+from vietquant import layers
 from vietquant.backtest.engine import BacktestConfig, run_backtest
 from vietquant.core.domain import from_ns, to_ns
 from vietquant.data.bars import MarketData, synthetic_universe
@@ -24,7 +28,10 @@ from vietquant.ml import (
     sample_windows,
     walk_forward_splits,
 )
+from vietquant.ml import models as models_module
 from vietquant.ml.strategy import register_ml_signal
+from vietquant.ml.torch_models import TORCH_MODELS
+from vietquant.plugins import PluginError
 from vietquant.tables import Table
 
 H = 5
@@ -399,3 +406,97 @@ def test_features_panel_integration() -> None:
     assert min(result.predictions["ts"]) == from_ns(data.timeline[100])
     ev = evaluate_predictions(result.predictions, "fwd_ret_5")
     assert ev.n == len([y for y in result.predictions["fwd_ret_5"] if y is not None])
+
+
+class Constant:
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def fit(self, X: object, y: object) -> Constant:
+        return self
+
+    def predict(self, X: list[list[float]]) -> list[float]:
+        return [self.value] * len(X)
+
+
+def constant_builder(value: float = 0.0):
+    return lambda: Constant(value)
+
+
+def test_ml_models_slot_lists_the_builtin_names_without_importing_them() -> None:
+    registry = layers.slot("ml_models")
+    assert registry is models_module.models
+    old = (
+        *models_module._SKLEARN,
+        *models_module._BOOSTED,
+        *models_module._QUANTILE,
+        *models_module._ENSEMBLES,
+        *TORCH_MODELS,
+    )
+    assert len(old) == 33 and registry.known() == set(old)
+    code = (
+        "import sys\n"
+        "from vietquant.ml.models import available_models, models\n"
+        "assert len(models.names()) == len(list(models.describe())) == 33\n"
+        f"assert available_models() == {old!r}\n"
+        "loaded = {m.split('.')[0] for m in sys.modules}\n"
+        "assert not loaded & {'sklearn', 'lightgbm', 'xgboost', 'catboost', 'torch'}, loaded\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VIETQUANT_")}
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+    assert done.returncode == 0, done.stderr
+
+
+def test_plugged_model_is_built_by_model_factory(monkeypatch) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("ml_models", "constant_model", constant_builder)
+    try:
+        assert available_models()[-1] == "constant_model"
+        factory = model_factory("constant_model", value=2.5)
+        assert factory() is not factory()
+        assert factory().fit([[0.0]], [1.0]).predict([[0.0], [1.0]]) == [2.5, 2.5]
+        with pytest.raises(TypeError):
+            model_factory("constant_model", bogus=1)
+    finally:
+        layers.unplug("ml_models", "constant_model")
+    with pytest.raises(ValueError, match="unknown sklearn model"):
+        model_factory("constant_model")
+
+
+@pytest.mark.parametrize(
+    ("name", "package", "missing"),
+    [
+        ("ridge", "sklearn", "scikit-learn is required"),
+        ("quantile_gbr", "sklearn", "scikit-learn is required"),
+        ("lightgbm_clf", "lightgbm", "lightgbm is required"),
+        ("gru", "torch", "torch is required"),
+    ],
+)
+def test_switched_off_model_is_refused_until_enabled(monkeypatch, name, package, missing) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("ml_models", name)
+    try:
+        assert name not in available_models()
+        with pytest.raises(PluginError, match="switched off"):
+            model_factory(name)
+        if name == "ridge":
+            with pytest.raises(PluginError, match="switched off"):
+                models_module.sklearn_factory(name)
+    finally:
+        layers.enable("ml_models", name)
+    assert name in available_models()
+    if importlib.util.find_spec(package) is None:
+        with pytest.raises(ModuleNotFoundError, match=missing):
+            model_factory(name)
+    else:
+        assert callable(model_factory(name))
+
+
+def test_ml_models_slot_refuses_objects_that_are_not_builders(monkeypatch) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    for value in (3, "ridge", Constant(1.0)):
+        with pytest.raises(PluginError, match="is not a callable builder"):
+            layers.plug("ml_models", "wrong_model", value)
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("ml_models", "gru", constant_builder)
+    assert "wrong_model" not in available_models()

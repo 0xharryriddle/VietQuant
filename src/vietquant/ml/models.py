@@ -33,6 +33,7 @@ from typing import Any
 
 from vietquant.features.factors import FactorReport, factor_report, spearman
 from vietquant.ml.cv import Split, sample_windows, walk_forward_splits
+from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.tables import Table
 
 ModelFactory = Callable[[], Any]
@@ -104,9 +105,66 @@ def _torch_names() -> tuple[str, ...]:
     return TORCH_MODELS
 
 
+def _bound(function: Callable[..., ModelFactory], *args: Any, **fixed: Any) -> Any:
+    def build(**params: Any) -> ModelFactory:
+        return function(*args, **fixed, **params)
+
+    build.__module__, build.__qualname__ = function.__module__, function.__qualname__
+    return build
+
+
+def _torch_builder(name: str) -> Any:
+    def build(**params: Any) -> ModelFactory:
+        from vietquant.ml.torch_models import torch_factory
+
+        return torch_factory(name, **params)
+
+    build.__module__, build.__qualname__ = "vietquant.ml.torch_models", "torch_factory"
+    return build
+
+
+_BUILDERS: dict[str, Any] = {}
+
+
+def _builtin_models() -> dict[str, Any]:
+    if not _BUILDERS:
+        table: dict[str, Any] = {name: _bound(sklearn_factory, name) for name in _SKLEARN}
+        for name, function in (
+            ("lightgbm", lightgbm_factory),
+            ("xgboost", xgboost_factory),
+            ("catboost", catboost_factory),
+        ):
+            table[name] = _bound(function)
+            table[f"{name}_clf"] = _bound(function, classifier=True)
+        for name in _QUANTILE:
+            table[name] = _bound(quantile_factory, base=name.removeprefix("quantile_"))
+        for name in _ENSEMBLES:
+            table[name] = lazy(f"vietquant.ml.ensemble:{name}_factory")
+        for name in _torch_names():
+            table[name] = _torch_builder(name)
+        _BUILDERS.update(table)
+    return _BUILDERS
+
+
+models: Registry[Callable[..., ModelFactory]] = Registry(
+    "ML model",
+    "vietquant.ml_models",
+    callable,
+    "a callable builder(**params) -> model factory, where the factory is a zero-argument "
+    "callable returning a fresh estimator with fit(X, y) and predict(X) (predict_proba for a "
+    "classifier)",
+    _builtin_models,
+    usage='model_factory(N, **params); a member of an ensemble ("models": [N, ...]); '
+    'ml_signal strategy "model": N',
+)
+
+
 def available_models() -> tuple[str, ...]:
-    """Names accepted by :func:`model_factory` (optional packages are checked on use)."""
-    return (*_SKLEARN, *_BOOSTED, *_QUANTILE, *_ENSEMBLES, *_torch_names())
+    """Names accepted by :func:`model_factory` (optional packages are checked on use): the
+    built-ins, then the plugged-in ones.  Names that are switched off are left out."""
+    live = models.names()
+    on, builtin = set(live), _builtin_models()
+    return (*(n for n in builtin if n in on), *(n for n in live if n not in builtin))
 
 
 def _import(module: str, pip_name: str) -> Any:
@@ -141,6 +199,7 @@ def sklearn_factory(name: str, **params: Any) -> ModelFactory:
     """
     if name not in _SKLEARN:
         raise ValueError(f"unknown sklearn model {name!r}; choose from {', '.join(_SKLEARN)}")
+    models.require_enabled(name)
     module, cls_name, defaults = _SKLEARN[name]
     cls = getattr(_import(module, "scikit-learn"), cls_name)
     return _checked(cls, {**defaults, **params}, name)
@@ -201,33 +260,19 @@ def model_factory(name: str, **params: Any) -> ModelFactory:
     """Factory by name: any of :func:`available_models`.
 
     Besides the sklearn, boosted and quantile names this resolves the deep models
-    (``mlp, gru, lstm, alstm, tcn, transformer`` and ``*_clf``; :mod:`vietquant.ml.torch_models`)
-    and the ensembles ``double_ensemble``, ``average_ensemble`` and ``stacking_ensemble``
-    (:mod:`vietquant.ml.ensemble`).
+    (``mlp, gru, lstm, alstm, tcn, transformer`` and ``*_clf``; :mod:`vietquant.ml.torch_models`),
+    the ensembles ``double_ensemble``, ``average_ensemble`` and ``stacking_ensemble``
+    (:mod:`vietquant.ml.ensemble`) and every model plugged into the ``ml_models`` slot.
     """
-    if name == "lightgbm":
-        return lightgbm_factory(**params)
-    if name == "lightgbm_clf":
-        return lightgbm_factory(classifier=True, **params)
-    if name == "xgboost":
-        return xgboost_factory(**params)
-    if name == "xgboost_clf":
-        return xgboost_factory(classifier=True, **params)
-    if name == "catboost":
-        return catboost_factory(**params)
-    if name == "catboost_clf":
-        return catboost_factory(classifier=True, **params)
-    if name in _QUANTILE:
-        return quantile_factory(base=name.removeprefix("quantile_"), **params)
-    if name in _ENSEMBLES:
-        from vietquant.ml import ensemble
-
-        return getattr(ensemble, f"{name}_factory")(**params)
-    if name in _torch_names():
-        from vietquant.ml.torch_models import torch_factory
-
-        return torch_factory(name, **params)
-    return sklearn_factory(name, **params)
+    try:
+        build = models.get(name) if isinstance(name, str) else None
+    except PluginError:
+        if models.is_disabled(name) or name in models.known():
+            raise
+        build = None
+    if build is None:
+        return sklearn_factory(name, **params)
+    return build(**params)
 
 
 # --------------------------------------------------------------------------- importance

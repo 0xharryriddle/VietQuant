@@ -48,7 +48,7 @@ all = [
 ]
 
 [project.scripts]
-vietquant = "vietquant.cli.main:main"
+vietquant = "vietquant.cli:main"
 
 [dependency-groups]
 dev = [

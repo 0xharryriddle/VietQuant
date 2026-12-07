@@ -22,10 +22,10 @@ from decimal import Decimal
 
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.portfolio.discrete import discrete_allocation
-from vietquant.portfolio.estimators import COVARIANCE_METHODS_EXT, estimate_covariance_ext
+from vietquant.portfolio.estimators import covariance_estimators, estimate_covariance_ext
 from vietquant.portfolio.meanrisk import OBJECTIVES, SCENARIO_OPTIMIZERS
-from vietquant.portfolio.optimize import OPTIMIZERS, Constraints, optimize
-from vietquant.portfolio.riskmeasures import MEASURES
+from vietquant.portfolio.optimize import OPTIMIZERS, Constraints, optimize, optimizers
+from vietquant.portfolio.riskmeasures import MEASURES, _builtin_measure, risk_measures
 
 _SOLVER_BASED = ("min_variance", "mean_variance", "max_sharpe")
 _ALIAS_MEASURE = {
@@ -45,9 +45,13 @@ class OptimizedPortfolio(Strategy):
 
     Parameters (all JSON scalars / lists):
 
-    * ``optimizer``: one of :data:`~vietquant.portfolio.optimize.OPTIMIZERS`.
-    * ``covariance``: any of :data:`~vietquant.portfolio.estimators.COVARIANCE_METHODS_EXT`
-      (``ledoit_wolf`` default); ``ewma_lambda`` is the RiskMetrics decay for ``ewma``.
+    * ``optimizer``: one of :data:`~vietquant.portfolio.optimize.OPTIMIZERS`, a scenario
+      optimiser (below) or a name plugged into the ``optimizers`` slot; a plugged-in optimiser
+      is called with the covariance, :meth:`expected_returns`, the ``lookback`` return rows and
+      the budget and bound constraints.
+    * ``covariance``: any of :data:`~vietquant.portfolio.estimators.COVARIANCE_METHODS_EXT` or a
+      name plugged into the ``covariance_estimators`` slot (``ledoit_wolf`` default);
+      ``ewma_lambda`` is the RiskMetrics decay for ``ewma``.
     * ``lookback`` returns per estimate, ``rebalance_every`` bars between estimates.
     * ``gross``: target ``Σ w`` (fraction of equity invested; the rest stays cash).
     * ``max_weight``: per-asset cap (fraction of equity).  ``long_only=False`` allows
@@ -98,12 +102,14 @@ class OptimizedPortfolio(Strategy):
         discrete: bool = False,
         discrete_method: str = "greedy",
     ) -> None:
-        if optimizer not in OPTIMIZERS and optimizer not in SCENARIO_OPTIMIZERS:
-            raise ValueError(
-                f"optimizer must be one of {list(OPTIMIZERS) + list(SCENARIO_OPTIMIZERS)}"
-            )
-        if covariance not in COVARIANCE_METHODS_EXT:
-            raise ValueError(f"covariance must be one of {list(COVARIANCE_METHODS_EXT)}")
+        if optimizer not in optimizers:
+            if isinstance(optimizer, str):
+                optimizers.require_enabled(optimizer)
+            raise ValueError(f"optimizer must be one of {optimizers.names()}")
+        if covariance not in covariance_estimators:
+            if isinstance(covariance, str):
+                covariance_estimators.require_enabled(covariance)
+            raise ValueError(f"covariance must be one of {covariance_estimators.names()}")
         for label, value, floor in (
             ("lookback", lookback, 2),
             ("rebalance_every", rebalance_every, 1),
@@ -146,8 +152,12 @@ class OptimizedPortfolio(Strategy):
             )
         if optimizer in _ALIAS_MEASURE and risk_measure not in (None, _ALIAS_MEASURE[optimizer]):
             raise ValueError(f"{optimizer} fixes the risk measure; drop risk_measure")
-        if risk_measure is not None and risk_measure not in MEASURES:
-            raise ValueError(f"risk_measure must be one of {list(MEASURES)}")
+        if risk_measure is not None:
+            if not isinstance(risk_measure, str) or risk_measure not in risk_measures.known():
+                raise ValueError(
+                    f"risk_measure must be one of {[m for m in MEASURES if m in risk_measures]}"
+                )
+            _builtin_measure(risk_measure, "a scenario optimiser")
         if objective not in OBJECTIVES:
             raise ValueError(f"objective must be one of {list(OBJECTIVES)}")
         if objective != "min_risk" and optimizer != "mean_risk":
@@ -346,11 +356,12 @@ class OptimizedPortfolio(Strategy):
                 returns=window, **options,
             )  # fmt: skip
             return alloc.as_dict()
-        if self._optimizer in ("mean_variance", "max_sharpe"):
+        if self._optimizer in ("mean_variance", "max_sharpe") or self._optimizer not in OPTIMIZERS:
             mu = self.expected_returns(rows)
         alloc = optimize(
-            self._optimizer, cov, mu=mu, constraints=constraints, names=names, **options
-        )
+            self._optimizer, cov, mu=mu, constraints=constraints, names=names, returns=rows,
+            **options,
+        )  # fmt: skip
         return alloc.as_dict()
 
     def _extra_constraints(self, names: Sequence[str]) -> dict[str, object]:

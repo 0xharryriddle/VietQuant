@@ -9,17 +9,22 @@ from datetime import UTC, datetime
 
 import pytest
 
+from vietquant import layers
 from vietquant.core.domain import to_ns
 from vietquant.data.bars import MarketData, synthetic_universe
+from vietquant.features import expr as expr_module
 from vietquant.features.expr import (
     EvalContext,
     ExprError,
     compile_expr,
     compile_label,
+    custom_op,
     evaluate_many,
+    list_ops,
     register_op,
     unregister_op,
 )
+from vietquant.plugins import PluginError
 from vietquant.tables import Table
 
 SYMS = ["AAA", "BBB", "CCC", "DDD"]
@@ -462,3 +467,70 @@ def test_register_op(data):
             unregister_op(name)
     with pytest.raises(ExprError, match="unknown operator"):
         compile_expr("Sq($close)")
+
+
+def test_expr_operators_slot_lists_the_builtin_operators(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    registry = layers.slot("expr_operators")
+    assert registry is expr_module.operators
+    assert registry.names() == sorted(expr_module._BUILTIN) == list(list_ops())
+    assert len(registry.names()) == 51
+    assert {"Mean", "EMA", "Corr", "CSRank", "If", "WMA"} <= set(registry.names())
+
+
+def test_plugged_operator_evaluates_inside_an_expression(data, monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("expr_operators", "Spread", custom_op("Spread", lambda a, b: a - b, arity=2))
+    try:
+        assert "Spread" in list_ops()
+        high, low = close(data, field="high"), close(data, field="low")
+        same(series("Spread($high, $low)", data), [h - lo for h, lo in zip(high, low, strict=True)])
+        same(series("Mean(Spread($high, $low), 3)", data), series("Mean($high - $low, 3)", data))
+        with pytest.raises(ExprError, match="already exists"):
+            register_op("Spread", abs)
+        with pytest.raises(ExprError, match="takes"):
+            compile_expr("Spread($high)")
+    finally:
+        layers.unplug("expr_operators", "Spread")
+    with pytest.raises(ExprError, match="unknown operator"):
+        compile_expr("Spread($high, $low)")
+
+
+def test_register_op_and_the_slot_share_one_table(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    register_op("Twice", lambda x: 2 * x)
+    try:
+        assert "Twice" in layers.slot("expr_operators").names()
+        with pytest.raises(PluginError, match="already defined"):
+            layers.plug("expr_operators", "Twice", custom_op("Twice", abs))
+    finally:
+        unregister_op("Twice")
+    assert "Twice" not in list_ops()
+    with pytest.raises(ExprError, match="not a registered custom operator"):
+        unregister_op("Mean")
+
+
+def test_switched_off_operator_is_refused_until_enabled(data, monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    compiled = compile_expr("Mean($close, 5)")
+    layers.disable("expr_operators", "Mean")
+    try:
+        assert "Mean" not in list_ops()
+        with pytest.raises(ExprError, match="switched off"):
+            compile_expr("Mean($close, 5)")
+        with pytest.raises(ExprError, match="switched off"):
+            compiled.evaluate(data, ["AAA"], engine="python")
+        assert series("Sum($close, 5)", data)[10] == pytest.approx(sum(close(data)[6:11]))
+    finally:
+        layers.enable("expr_operators", "Mean")
+    assert series("Mean($close, 5)", data)[10] == pytest.approx(sum(close(data)[6:11]) / 5)
+
+
+def test_expr_operators_slot_refuses_objects_that_are_not_custom_operators(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    for value in (abs, "Mean", expr_module._BUILTIN["Mean"]):
+        with pytest.raises(PluginError, match="is not the result of"):
+            layers.plug("expr_operators", "Wrong", value)
+    with pytest.raises(PluginError, match="names must match"):
+        layers.plug("expr_operators", "not-a-name", custom_op("X", abs))
+    assert "Wrong" not in list_ops()

@@ -364,3 +364,39 @@ def test_openapi_lists_research_endpoints(srv):
     props = spec["paths"]["/optimize"]["post"]["requestBody"]["content"]["application/json"]
     assert "n_trials" in props["schema"]["properties"]
     assert props["schema"]["additionalProperties"] is False
+
+
+def test_portfolio_optimize_goes_through_the_portfolio_slots(srv, monkeypatch):
+    from vietquant import layers
+    from vietquant.portfolio.optimize import Allocation
+
+    monkeypatch.setattr(layers, "_session", {})
+    seen = []
+
+    def even(cov, *, mu=None, constraints=None, names=None, returns=None, **options):
+        seen.append(len(cov))
+        return Allocation((1.0 / len(cov),) * len(cov), tuple(range(len(cov))), "even_test")
+
+    def post(method, **params):
+        request = {"data": PRICES, "method": method, "params": params, "lookback": 100}
+        return call(srv, "POST", "/portfolio/optimize", request)
+
+    layers.plug("optimizers", "even_test", even)
+    try:
+        status, body = post("nco", inner="even_test", n_clusters=2)
+        assert status == 200, body
+        assert seen and sum(body["result"]["weights"].values()) == pytest.approx(1.0, abs=1e-6)
+    finally:
+        layers.unplug("optimizers", "even_test")
+    status, body = post("nco", inner="even_test")
+    assert status == 400 and "inner must be one of" in body["error"]["message"]
+    layers.disable("optimizers", "hrp")
+    layers.disable("risk_measures", "mad")
+    status, body = post("nco", outer="hrp")
+    assert status == 400 and "'hrp'" not in body["error"]["message"]
+    status, body = post("mean_risk", measure="mad")
+    assert status == 400 and "measure must be one of" in body["error"]["message"]
+    assert post("mean_risk", measure="cvar")[0] == 200
+    layers.disable("optimizers", "mean_risk")
+    status, body = post("mean_risk", measure="cvar")
+    assert status == 400 and "method must be one of ['herc', 'nco']" in body["error"]["message"]

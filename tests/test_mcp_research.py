@@ -369,3 +369,48 @@ def test_invalid_search_points_are_not_counted(make) -> None:
     )
     assert out["trials"]["invalid"] == 1 and out["trials"]["recorded"] == 1
     assert h.study.n_trials == 1
+
+
+def test_portfolio_optimize_goes_through_the_portfolio_slots(make, monkeypatch) -> None:
+    from vietquant import layers
+    from vietquant.portfolio.optimize import Allocation
+
+    monkeypatch.setattr(layers, "_session", {})
+    seen = []
+
+    def even(cov, *, mu=None, constraints=None, names=None, returns=None, **options):
+        seen.append(len(cov))
+        return Allocation((1.0 / len(cov),) * len(cov), tuple(range(len(cov))), "even_test")
+
+    layers.plug("optimizers", "even_test", even)
+    layers.disable("optimizers", "hrp")
+    layers.disable("risk_measures", "gmd")
+    try:
+        h = make(max_trials=5)
+        handle = h.dataset()
+        reply = h.server.handle_line(b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
+        tools = {t["name"]: t for t in reply["result"]["tools"]}
+        schema = tools["portfolio_optimize"]["inputSchema"]["properties"]
+        assert "even_test" in schema["inner"]["enum"] and "hrp" not in schema["inner"]["enum"]
+        assert "min_cvar" not in schema["inner"]["enum"]
+        assert "gmd" not in schema["measure"]["enum"] and "cvar" in schema["measure"]["enum"]
+        out = h.ok(
+            "portfolio_optimize",
+            {"dataset": handle, "method": "nco", "inner": "even_test", "n_clusters": 2},
+        )
+        assert seen and abs(sum(out["weights"].values()) - 1.0) < 1e-6
+        layers.disable("risk_measures", "mad")
+        layers.disable("optimizers", "risk_parity")
+        text = h.err(
+            "portfolio_optimize", {"dataset": handle, "method": "mean_risk", "measure": "mad"}
+        )
+        assert "risk measure 'mad' is switched off" in text
+        text = h.err(
+            "portfolio_optimize", {"dataset": handle, "method": "nco", "inner": "risk_parity"}
+        )
+        assert "optimizer 'risk_parity' is switched off" in text
+        layers.disable("optimizers", "mean_risk")
+        text = h.err("portfolio_optimize", {"dataset": handle, "method": "mean_risk"})
+        assert "optimizer 'mean_risk' is switched off" in text
+    finally:
+        layers.unplug("optimizers", "even_test")

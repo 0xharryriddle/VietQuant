@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from vietquant import lab
+from vietquant import lab, layers
 from vietquant.lab import LabConfigError
 from vietquant.rl import experiment as exp_module
-from vietquant.rl.agents import Agent
+from vietquant.rl.agents import Agent, RandomAgent
 from vietquant.rl.execution import ExecutionEnv
 from vietquant.rl.experiment import (
     DEMO_RL_EXPERIMENT,
@@ -573,3 +573,38 @@ def test_example_configs_run_with_a_reduced_budget(name: str) -> None:
     validate_payload(run.payload)
     assert run.summary["test"]["episodes"] == 3
     assert len(config["evaluate"]["baselines"]) + 1 == len(run.summary["test"]["policies"])
+
+
+# --------------------------------------------------------------------------- slots
+
+
+class PluggedRandom(RandomAgent):
+    """A third-party agent plugged into the ``rl_agents`` slot."""
+
+
+def test_config_runs_a_plugged_agent_and_refuses_switched_off_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    config = cfg(agent={"name": "plugged_random"}, train={"episodes": 2, "eval_episodes": 2})
+    layers.plug("rl_agents", "plugged_random", PluggedRandom)
+    try:
+        run = run_rl_experiment(config)
+        assert type(run.agent) is PluggedRandom
+        assert run.summary["agent"]["name"] == "plugged_random"
+    finally:
+        layers.unplug("rl_agents", "plugged_random")
+    with pytest.raises(LabConfigError, match="agent.name must be one of"):
+        run_rl_experiment(config)
+
+    layers.disable("rl_agents", "q_learning")
+    layers.disable("rl_environments", "vietquant/Execution-v0")
+    try:
+        with pytest.raises(LabConfigError, match="agent.name: agent 'q_learning' is switched off"):
+            run_rl_experiment(cfg())
+        with pytest.raises(LabConfigError, match="env.id: environment .* is switched off"):
+            run_rl_experiment(cfg(EXECUTION))
+    finally:
+        layers.enable("rl_agents", "q_learning")
+        layers.enable("rl_environments", "vietquant/Execution-v0")
+    assert run_rl_experiment(cfg(EXECUTION)).summary["env"]["id"] == "vietquant/Execution-v0"

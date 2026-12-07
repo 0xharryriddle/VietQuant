@@ -35,6 +35,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
+from vietquant.plugins import PluginError, Registry
+
 __all__ = [
     "CMAESSampler",
     "Categorical",
@@ -1332,9 +1334,27 @@ SAMPLERS: dict[str, type[Sampler]] = {
 }
 
 
+def _is_sampler(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, Sampler) and value is not Sampler
+
+
+samplers: Registry[type[Sampler]] = Registry(
+    "sampler",
+    "vietquant.samplers",
+    _is_sampler,
+    "a vietquant.research.search.Sampler subclass with a class attribute name, keyword-only "
+    "options in __init__, and ask(limit) -> list of Suggestion (tell(trials) and _reset() when "
+    "it learns from scores)",
+    lambda: SAMPLERS,
+    usage='optimize(..., sampler=N) or sampler={"name": N, **options}; '
+    "vietquant optimize --sampler N",
+)
+
+
 def make_sampler(spec: str | Sampler | Mapping[str, Any], **options: Any) -> Sampler:
-    """A sampler from its name (see :data:`SAMPLERS`), ``{"name": "tpe", **options}`` or an
-    instance (returned as is; ``options`` must then be empty)."""
+    """A sampler from its name (a built-in of :data:`SAMPLERS` or one plugged into the
+    ``samplers`` slot), ``{"name": "tpe", **options}`` or an instance (returned as is;
+    ``options`` must then be empty)."""
     if isinstance(spec, Sampler):
         if options:
             raise SearchError("options are only valid with a sampler name")
@@ -1342,10 +1362,17 @@ def make_sampler(spec: str | Sampler | Mapping[str, Any], **options: Any) -> Sam
     if isinstance(spec, Mapping):
         options = {**{k: v for k, v in spec.items() if k != "name"}, **options}
         spec = spec.get("name", "")
-    if not isinstance(spec, str) or spec.lower() not in SAMPLERS:
-        raise SearchError(f"unknown sampler {spec!r}; choose from {sorted(SAMPLERS)}")
+    name = spec.lower() if isinstance(spec, str) else None
     try:
-        return SAMPLERS[spec.lower()](**options)
+        cls = None if name is None else samplers.get(name)
+    except PluginError as exc:
+        if samplers.is_disabled(name) or name in samplers.known():
+            raise SearchError(str(exc)) from None
+        cls = None
+    if cls is None:
+        raise SearchError(f"unknown sampler {spec!r}; choose from {samplers.names()}")
+    try:
+        return cls(**options)
     except TypeError as exc:
         raise SearchError(f"invalid options for sampler {spec!r}: {exc}") from None
 

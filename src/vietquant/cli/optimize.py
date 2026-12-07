@@ -21,6 +21,17 @@ SAMPLER_CHOICES = (
 )
 
 
+def _sampler_name(value: str) -> str:
+    from vietquant.research.search import samplers
+
+    names = samplers.names()
+    if value not in names:
+        raise argparse.ArgumentTypeError(
+            f"invalid choice: {value!r} (choose from {', '.join(names)})"
+        )
+    return value
+
+
 def add_optimize_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``optimize`` on the top-level parser."""
     cmd = commands.add_parser(
@@ -34,7 +45,13 @@ def add_optimize_parser(commands: argparse._SubParsersAction) -> None:
         required=True,
         help='JSON search space: {"fast": {"type": "int", "low": 3, "high": 30}, ...}',
     )
-    cmd.add_argument("--sampler", choices=SAMPLER_CHOICES, default="random")
+    cmd.add_argument(
+        "--sampler",
+        type=_sampler_name,
+        default="random",
+        metavar="NAME",
+        help=f"{', '.join(SAMPLER_CHOICES)} or a plugged-in sampler (default random)",
+    )
     cmd.add_argument("--trials", type=int, default=50, help="total evaluations (default 50)")
     cmd.add_argument("--objective", default="sharpe", help="metric or loss name (default sharpe)")
     cmd.add_argument("--min-trades", type=int, help="results with fewer trades are unusable")

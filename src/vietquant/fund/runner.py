@@ -285,22 +285,32 @@ class UniverseSource:
     build: Callable[[dict[str, Any], int], GlobalUniverse]
 
 
-_SOURCES: dict[str, UniverseSource] = {}
+#: The ``universe_sources`` slot: every source a spec's ``universe`` block can name.
+sources: plugins.Registry[UniverseSource] = plugins.Registry(
+    "universe source",
+    "vietquant.universe_sources",
+    lambda value: isinstance(value, UniverseSource),
+    "a vietquant.fund.runner.UniverseSource(name, parse, build): parse(value, path) -> "
+    "JSON-safe params holding an integer 'periods', build(params, seed) -> GlobalUniverse, "
+    "deterministic in (params, seed)",
+    lambda: _BUILTIN_SOURCES,
+    usage='fund spec: "universe": {N: {...params}}',
+    name_pattern=_NAME.pattern,
+)
 
 
 def register_universe_source(source: UniverseSource) -> UniverseSource:
     """Add a universe source (for example one built from vendor bars); names are unique."""
     if not _NAME.fullmatch(source.name):
         raise ValueError(f"source name must match {_NAME.pattern}")
-    if source.name in _SOURCES:
+    if source.name in sources.known():
         raise ValueError(f"universe source {source.name!r} is already registered")
-    _SOURCES[source.name] = source
-    return source
+    return sources.register(source.name, source)
 
 
 def universe_sources() -> list[str]:
     """Registered universe source names."""
-    return sorted(_SOURCES)
+    return sources.names()
 
 
 def _parse_synthetic_global(value: object, path: str) -> dict[str, Any]:
@@ -361,9 +371,11 @@ def _build_synthetic_global(params: dict[str, Any], seed: int) -> GlobalUniverse
     )
 
 
-register_universe_source(
-    UniverseSource("synthetic_global", _parse_synthetic_global, _build_synthetic_global)
-)
+_BUILTIN_SOURCES: dict[str, UniverseSource] = {
+    "synthetic_global": UniverseSource(
+        "synthetic_global", _parse_synthetic_global, _build_synthetic_global
+    )
+}
 
 
 # --------------------------------------------------------------------------------------------
@@ -771,9 +783,13 @@ def parse_fund_spec(spec: object) -> FundSpec:
     if len(uni) != 1:
         raise FundConfigError(f"universe must hold exactly one of {universe_sources()}")
     (source,) = uni
-    if source not in _SOURCES:
+    if source not in sources.known():
         raise FundConfigError(f"universe.{source} is not a registered source {universe_sources()}")
-    params = _SOURCES[source].parse(uni[source], f"universe.{source}")
+    try:
+        src = sources.get(source)
+    except plugins.PluginError as exc:
+        raise FundConfigError(f"universe.{source}: {exc}") from None
+    params = src.parse(uni[source], f"universe.{source}")
     if isinstance(params.get("periods"), bool) or not isinstance(params.get("periods"), int):
         raise FundConfigError(f"universe.{source} must normalise to an integer 'periods'")
     pods_raw = _list(d["pods"], "pods", 1, 1_000)
@@ -1335,7 +1351,7 @@ def run_fund(
 
         study = _open_study(fs.study, base_dir)
 
-    src = _SOURCES[fs.source]
+    src = sources.get(fs.source)
     try:
         universe = src.build(fs.universe, seed)
     except FundConfigError:

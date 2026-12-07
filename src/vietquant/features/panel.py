@@ -32,7 +32,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, tzinfo
-from typing import Any
+from typing import Any, NamedTuple
 
 from vietquant.analytics import _quantile
 from vietquant.core.domain import from_ns
@@ -44,6 +44,7 @@ from vietquant.features import indicators as ind
 from vietquant.features import microstructure as _micro
 from vietquant.features import patterns as _patterns
 from vietquant.features import ta
+from vietquant.plugins import PluginError, Registry
 from vietquant.stats.rolling import rolling_percentile_rank
 from vietquant.tables import Table
 
@@ -176,13 +177,70 @@ _REGISTRY.update(
 )
 
 
+class Feature(NamedTuple):
+    """An indicator a :class:`FeatureSpec` can name.
+
+    ``function(*series, **params)`` receives one list of floats per name in ``inputs`` (the
+    symbol's bars, oldest first; any of ``open, high, low, close, volume, ret, dollar_volume,
+    signed_volume``) and returns a list of the same length with ``None`` where the value is
+    undefined.  It must be causal: the value at bar ``i`` reads bars ``<= i`` only.  With
+    ``outputs`` it returns one such list per suffix, and the columns are ``<name>_<suffix>``.
+    Every argument after the series is a parameter of the feature.
+    """
+
+    function: Callable[..., Any]
+    inputs: tuple[str, ...] = ("close",)
+    outputs: tuple[str, ...] = ()
+
+
+_FEATURES: dict[str, Feature] = {name: Feature(*row) for name, row in _REGISTRY.items()}
+
+
+def _is_feature(value: object) -> bool:
+    return (
+        isinstance(value, Feature)
+        and callable(value.function)
+        and isinstance(value.inputs, tuple)
+        and bool(value.inputs)
+        and all(s in _SOURCES for s in value.inputs)
+        and isinstance(value.outputs, tuple)
+        and all(isinstance(s, str) and s for s in value.outputs)
+    )
+
+
+features: Registry[Feature] = Registry(
+    "feature",
+    "vietquant.features",
+    _is_feature,
+    "a vietquant.features.panel.Feature(function, inputs, outputs): function(*series, **params) "
+    "-> list of float | None per bar (one list per output suffix), inputs named from "
+    f"{', '.join(_SOURCES)}",
+    lambda: _FEATURES,
+    usage='FeatureSpec(N, params) or "N:p1:p2" in compute_features(data, [...]) and in any '
+    'config "features" list',
+)
+
+
 def feature_names() -> tuple[str, ...]:
-    """Indicator names usable in a :class:`FeatureSpec`."""
-    return tuple(_REGISTRY)
+    """Indicator names usable in a :class:`FeatureSpec`: the built-ins in table order, then
+    the plugged-in ones.  Names that are switched off are left out."""
+    live = features.names()
+    on = set(live)
+    return (*(n for n in _FEATURES if n in on), *(n for n in live if n not in _FEATURES))
+
+
+def _feature(function: object) -> Feature:
+    if isinstance(function, str):
+        try:
+            return features.get(function)
+        except PluginError:
+            if features.is_disabled(function) or function in features.known():
+                raise
+    raise ValueError(f"unknown feature {function!r}; choose from {', '.join(feature_names())}")
 
 
 def _param_names(function: str) -> list[str]:
-    func, sources, _ = _REGISTRY[function]
+    func, sources, _ = _feature(function)
     return list(inspect.signature(func).parameters)[len(sources) :]
 
 
@@ -217,10 +275,6 @@ class FeatureSpec:
                     self, "name", f"{PERCENTILE_RANK}_{inner.columns[0]}_{_label(window)}"
                 )
             return
-        if self.function not in _REGISTRY:
-            raise ValueError(
-                f"unknown feature {self.function!r}; choose from {', '.join(_REGISTRY)}"
-            )
         allowed = _param_names(self.function)
         unknown = sorted(set(self.params) - set(allowed))
         if unknown:
@@ -255,10 +309,6 @@ class FeatureSpec:
                 except ValueError:
                     raise ValueError(f"{spec!r}: window must be a number") from None
                 return cls(function, {"feature": ":".join(args[:-1]), "window": window})
-            if function not in _REGISTRY:
-                raise ValueError(
-                    f"unknown feature {function!r}; choose from {', '.join(_REGISTRY)}"
-                )
             names = _param_names(function)
             if len(args) > len(names):
                 raise ValueError(f"{spec!r}: {function} takes at most {len(names)} parameter(s)")
@@ -285,7 +335,7 @@ class FeatureSpec:
     def columns(self) -> tuple[str, ...]:
         if self.function == PERCENTILE_RANK:
             return (self.name,)
-        suffixes = _REGISTRY[self.function][2]
+        suffixes = _feature(self.function).outputs
         return tuple(f"{self.name}_{s}" for s in suffixes) if suffixes else (self.name,)
 
 
@@ -443,11 +493,11 @@ def compute_features(
         for spec in parsed:
             if spec.function == PERCENTILE_RANK:
                 inner, window = _percentile_parts(spec.params)
-                func, sources, _ = _REGISTRY[inner.function]
+                func, sources, _ = _feature(inner.function)
                 base = func(*(source(s) for s in sources), **inner.params)
                 series[spec.name] = rolling_percentile_rank(base, window)
                 continue
-            func, sources, suffixes = _REGISTRY[spec.function]
+            func, sources, suffixes = _feature(spec.function)
             result = func(*(source(s) for s in sources), **spec.params)
             if suffixes:
                 series.update(zip(spec.columns, result, strict=True))

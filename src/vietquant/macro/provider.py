@@ -9,12 +9,12 @@ but performs no network access.
 
 from __future__ import annotations
 
-import importlib
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 from vietquant.macro.model import FetchResult, SeriesMeta
+from vietquant.plugins import Registry, lazy
 
 __all__ = [
     "MacroProvider",
@@ -122,18 +122,33 @@ _BUILTIN: dict[str, str] = {
     "esef": "vietquant.macro.providers.esef:Esef",
     "sec": "vietquant.macro.providers.sec:SecEdgar",
 }
-_CUSTOM: dict[str, type] = {}
+
+
+def _is_provider(value: object) -> bool:
+    return isinstance(value, type) and isinstance(getattr(value, "info", None), MacroProviderInfo)
+
+
+_LAZY: dict[str, Any] = {name: lazy(target) for name, target in _BUILTIN.items()}
+
+#: The ``macro_providers`` slot: every provider name, built in, registered or installed.
+providers: Registry[type] = Registry(
+    "macro provider",
+    "vietquant.macro_providers",
+    _is_provider,
+    "a class with an 'info' attribute of type vietquant.macro.provider.MacroProviderInfo that "
+    "implements the MacroProvider protocol (search(query, *, limit) -> list[SeriesMeta], "
+    "fetch(code, *, start, end, vintage) -> FetchResult); it is built as cls(**options)",
+    lambda: _LAZY,
+    usage="get_macro_provider(N, **options); vietquant macro fetch N:CODE; series 'N:CODE'",
+    name_pattern=r"[a-z][a-z0-9_-]{0,47}",
+)
+#: The in-process registrations of :data:`providers` (the same dict, kept for old callers).
+_CUSTOM: dict[str, type] = providers._registered
 
 
 def _resolve(name: str) -> type:
-    if name in _CUSTOM:
-        return _CUSTOM[name]
-    if name not in _BUILTIN:
-        known = sorted({*_BUILTIN, *_CUSTOM})
-        raise ValueError(f"unknown macro provider {name!r}; choose from {known}")
-    module, _, attr = _BUILTIN[name].partition(":")
-    cls = getattr(importlib.import_module(module), attr)
-    if not isinstance(getattr(cls, "info", None), MacroProviderInfo):
+    cls = providers.get(name)
+    if not _is_provider(cls):
         raise RuntimeError(f"macro provider {name!r} has no MacroProviderInfo")
     return cls
 
@@ -144,7 +159,7 @@ def macro_provider_info(name: str) -> MacroProviderInfo:
 
 def list_macro_providers() -> dict[str, MacroProviderInfo]:
     """``{name: info}`` for every registered provider, sorted by name."""
-    return {name: macro_provider_info(name) for name in sorted({*_BUILTIN, *_CUSTOM})}
+    return {name: macro_provider_info(name) for name in providers.names()}
 
 
 def get_macro_provider(name: str, **options: Any) -> MacroProvider:
@@ -154,8 +169,8 @@ def get_macro_provider(name: str, **options: Any) -> MacroProvider:
 
 def register_macro_provider(name: str, cls: type) -> None:
     """Add a provider class (with a ``MacroProviderInfo`` ``info``) for this process."""
-    if name in _BUILTIN or name in _CUSTOM:
+    if name in providers.known():
         raise ValueError(f"macro provider {name!r} is already registered")
     if not isinstance(getattr(cls, "info", None), MacroProviderInfo):
         raise ValueError("cls needs an 'info' attribute of type MacroProviderInfo")
-    _CUSTOM[name] = cls
+    providers.register(name, cls)

@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from recipes_support import check_recipe, slice_of
 
+from vietquant import layers
 from vietquant.ask import AskError, plan_question
 from vietquant.ask.intents import INTENTS, parse_question
+from vietquant.plugins import PluginError
 from vietquant.recipes import (
     CATEGORIES,
     RECIPES,
+    Recipe,
     get_recipe,
     list_recipes,
+    recipes,
     recipes_table,
     run_recipe,
 )
@@ -84,3 +89,74 @@ def test_vietnamese_cards_use_vietnamese_text():
 @pytest.mark.parametrize("recipe_id", slice_of(0))
 def test_recipes_run_part_a(recipe_id: str):
     check_recipe(recipe_id)
+
+
+def _plugged_recipe() -> Recipe:
+    return replace(
+        get_recipe("january-effect"),
+        id="plugged-january",
+        title={"vi": "Tháng 1 (cắm thêm)", "en": "January (plugged in)"},
+        question={
+            "vi": "Tháng 1 có khác các tháng còn lại không, theo công thức cắm thêm?",
+            "en": "Is January different from the other months, by the plugged-in recipe?",
+        },
+    )
+
+
+def test_recipes_slot_lists_exactly_the_catalogue(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(layers, "_session", {})
+    registry = layers.slot("recipes")
+    assert registry is recipes and registry.slot == "recipes"
+    assert registry.names() == sorted(r.id for r in RECIPES)
+    assert registry.get("january-effect") is get_recipe("january-effect")
+
+
+def test_plugged_in_recipe_is_listed_asked_and_run(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(layers, "_session", {})
+    recipe = _plugged_recipe()
+    layers.plug("recipes", recipe.id, recipe)
+    try:
+        assert get_recipe(recipe.id) is recipe
+        assert list_recipes() == (*RECIPES, recipe)
+        assert recipe in list_recipes("seasonality")
+        assert plan_question(recipe.question["en"]).recipe == recipe.id
+        card = check_recipe(recipe.id)
+        assert card.title == recipe.title["en"]
+    finally:
+        layers.unplug("recipes", recipe.id)
+    assert list_recipes() == RECIPES
+    with pytest.raises(AskError, match="unknown recipe 'plugged-january'"):
+        get_recipe(recipe.id)
+
+
+def test_switched_off_recipe_disappears(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("recipes", "january-effect")
+    try:
+        with pytest.raises(AskError, match="switched off"):
+            get_recipe("january-effect")
+        with pytest.raises(AskError, match="switched off"):
+            run_recipe("january-effect")
+        listed = list_recipes()
+        assert len(listed) == len(RECIPES) - 1
+        assert "january-effect" not in {r.id for r in listed}
+        assert plan_question(RECIPES[0].question["en"]).recipe != "january-effect"
+    finally:
+        layers.enable("recipes", "january-effect")
+    assert get_recipe("january-effect") is RECIPES[0] and list_recipes() == RECIPES
+
+
+def test_recipes_slot_refuses_what_is_not_a_recipe(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(layers, "_session", {})
+    with pytest.raises(PluginError, match="is not a vietquant.recipes.Recipe"):
+        layers.plug("recipes", "not-a-recipe", {"id": "not-a-recipe"})
+    with pytest.raises(PluginError, match="is not a vietquant.recipes.Recipe"):
+        layers.plug("recipes", "one-language", replace(_plugged_recipe(), question={"en": "?"}))
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("recipes", "january-effect", _plugged_recipe())
+    layers.plug("recipes", "other-name", _plugged_recipe())
+    try:
+        with pytest.raises(AskError, match="registered with another id"):
+            get_recipe("other-name")
+    finally:
+        layers.unplug("recipes", "other-name")

@@ -95,7 +95,7 @@ def _list(args: argparse.Namespace) -> int:
                 continue
             off = sum(not row["enabled"] for row in rows)
             extra = sum(row["source"] != "builtin" for row in rows)
-            note = f"{len(rows)} components"
+            note = _count(len(rows))
             if extra:
                 note += f", {extra} plugged in"
             if off:
@@ -104,13 +104,18 @@ def _list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _count(n: int) -> str:
+    return f"{n} component" if n == 1 else f"{n} components"
+
+
 def _show(args: argparse.Namespace) -> int:
     from vietquant import layers
 
     if args.name in layers.SLOTS:
         return _show_slot(args, args.name)
     item = layers.layer(args.name)
-    document = next(x for x in layers.describe()["layers"] if x["id"] == item.id)
+    described = layers.describe(components=True)
+    document = next(x for x in described["layers"] if x["id"] == item.id)
     if args.json:
         _emit(document)
         return 0
@@ -120,7 +125,8 @@ def _show(args: argparse.Namespace) -> int:
     if item.modules:
         print(f"bridge modules: {', '.join(item.modules)}")
     for entry in document["slots"]:
-        print(f"slot {entry['id']}: {len(entry.get('components', []))} components")
+        rows = entry.get("components")
+        print(f"slot {entry['id']}" + ("" if rows is None else f": {_count(len(rows))}"))
     return 0
 
 

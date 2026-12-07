@@ -9,10 +9,12 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from vietquant import layers
 from vietquant.core.domain import Bar
 from vietquant.data.bars import MarketData, synthetic_universe, write_bars_csv
 from vietquant.data.screen import screen
 from vietquant.data.universe import Listing, Universe
+from vietquant.features import processors as processors_module
 from vietquant.features.cache import CacheError, ExprCache
 from vietquant.features.expr import compile_expr
 from vietquant.features.processors import (
@@ -28,6 +30,7 @@ from vietquant.features.processors import (
     RobustZScoreNorm,
     ZScoreNorm,
 )
+from vietquant.plugins import PluginError
 from vietquant.tables import Table
 
 SYMS = ["AAA", "BBB", "CCC", "DDD", "EEE"]
@@ -353,3 +356,75 @@ def test_cli_eval_and_mine(tmp_path, capsys, data):
     out = capsys.readouterr().out
     assert "candidates recorded" in out and "dsr=" in out
     assert (tmp_path / "lb.csv").read_text().startswith("rank,expr,hash")
+
+
+class Halve(processors_module.Processor):
+    """Divides the selected columns by two."""
+
+    def _apply(self, table, cols):
+        return self._rebuild(
+            table, {c: [None if v is None else v / 2 for v in table[c]] for c in cols}
+        )
+
+    @classmethod
+    def from_state(cls, state):
+        return cls(state["columns"])
+
+
+def test_feature_processors_slot_lists_the_builtin_classes(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    registry = layers.slot("feature_processors")
+    assert registry is processors_module.processors
+    assert registry.names() == sorted(
+        [
+            "CSRankNorm", "CSZFillna", "CSZScoreNorm", "DropnaLabel", "Fillna", "MinMaxNorm",
+            "ProcessInf", "RobustZScoreNorm", "ZScoreNorm",
+        ]
+    )  # fmt: skip
+    assert registry.get("CSZScoreNorm") is CSZScoreNorm
+
+
+def test_plugged_processor_round_trips_through_pipeline_from_dict(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    table = panel(3, seed=4)
+    column = next(c for c in table.columns if c not in ("symbol", "ts", "LABEL0"))
+    pipe = Pipeline([Halve([column]), Fillna()])
+    spec = pipe.to_dict()
+    assert spec[0]["type"] == "Halve"
+    with pytest.raises(ValueError, match="unknown processor"):
+        Pipeline.from_dict(spec)
+    layers.plug("feature_processors", "Halve", Halve)
+    try:
+        clone = Pipeline.from_dict(spec)
+        assert isinstance(clone.steps[0], Halve)
+        assert clone.transform(table) == pipe.transform(table)
+        halved = [None if v is None else v / 2 for v in table[column]]
+        assert list(Pipeline.from_dict(spec[:1]).transform(table)[column]) == halved
+    finally:
+        layers.unplug("feature_processors", "Halve")
+    with pytest.raises(ValueError, match="unknown processor"):
+        Pipeline.from_dict(spec)
+
+
+def test_switched_off_processor_is_refused_until_enabled(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    spec = Pipeline([ZScoreNorm(), Fillna()]).fit(panel(4, seed=1)).to_dict()
+    layers.disable("feature_processors", "ZScoreNorm")
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            Pipeline.from_dict(spec)
+    finally:
+        layers.enable("feature_processors", "ZScoreNorm")
+    assert len(Pipeline.from_dict(spec).steps) == 2
+
+
+def test_feature_processors_slot_refuses_other_objects(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+
+    class NoState(processors_module.Processor):
+        pass
+
+    for value in (object, Halve(), processors_module.Processor, NoState, lambda state: None):
+        with pytest.raises(PluginError, match="is not a vietquant.features.processors.Processor"):
+            layers.plug("feature_processors", "Wrong", value)
+    assert "Wrong" not in processors_module.processors

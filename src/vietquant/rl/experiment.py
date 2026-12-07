@@ -62,20 +62,19 @@ from vietquant import lab
 from vietquant.lab import LabConfigError, _int, _number, _object, _text, _timestamp
 from vietquant.rl import book_policies, policies
 from vietquant.rl.agents import (
-    AGENTS,
-    EXTRA_AGENTS,
     SB3_AGENTS,
     TORCH_AGENTS,
     Agent,
     agent_names,
     make_agent,
 )
+from vietquant.rl.agents import agents as agent_registry
 from vietquant.rl.core import Env, Wrapper
 from vietquant.rl.evaluate import evaluate_policy, learning_curve, rollout
 from vietquant.rl.execution import ExecutionEnv
 from vietquant.rl.market_making import MarketMakingEnv
 from vietquant.rl.portfolio import PortfolioEnv
-from vietquant.rl.registry import env_class, list_envs
+from vietquant.rl.registry import env_class, environments, list_envs
 from vietquant.rl.spaces import Box, Discrete
 from vietquant.rl.trading import BarEnv, TradingEnv
 from vietquant.rl.wrappers import (
@@ -413,12 +412,12 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
     spec = _object(config, "config", required={"env", "agent"}, optional=_KEYS)
     env_spec = _object(spec["env"], "env", required={"id"}, optional={"config"})
     env_id = env_spec["id"]
-    if not isinstance(env_id, str) or env_id not in list_envs():
-        raise LabConfigError(f"env.id must be one of {list(list_envs())}")
+    if not isinstance(env_id, str) or env_id not in environments.known():
+        raise LabConfigError(f"env.id must be one of {environments.names()}")
     env_config = _plain_dict(env_spec.get("config", {}), "env.config")
     if "data" in env_config:
         env_config = {**env_config, "data": _resolve_paths(env_config["data"], base_dir)}
-    cls = env_class(env_id)
+    cls = _guard("env.id", lambda: env_class(env_id))
     seed = _int(spec.get("seed", 0), "seed", 0, 2**31 - 1)
     out: dict[str, Any] = {
         "title": _text(spec.get("title"), "title", f"RL experiment · {env_id}"),
@@ -466,14 +465,14 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
     out["wrappers"] = _wrapper_entries(spec.get("wrappers", []))
 
     agent = _object(spec["agent"], "agent", required={"name"}, optional={"params"})
-    deep = (*SB3_AGENTS, *TORCH_AGENTS)
-    if agent["name"] in deep and agent["name"] not in agent_names():
-        raise LabConfigError(
-            f"agent.name {agent['name']!r} needs the optional [drl] extra: "
-            "pip install 'vietquant[drl]'"
-        )
-    if agent["name"] not in {*AGENTS, *EXTRA_AGENTS, *deep}:
+    name = agent["name"]
+    if not isinstance(name, str) or name not in agent_registry.known():
         raise LabConfigError(f"agent.name must be one of {agent_names()}")
+    _guard("agent.name", lambda: agent_registry.require_enabled(name))
+    if name in (*SB3_AGENTS, *TORCH_AGENTS) and name not in agent_names():
+        raise LabConfigError(
+            f"agent.name {name!r} needs the optional [drl] extra: pip install 'vietquant[drl]'"
+        )
     params = _plain_dict(agent.get("params", {}), "agent.params")
     out["agent"] = {"name": agent["name"], "params": {"seed": seed, **params}}
 

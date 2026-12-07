@@ -21,8 +21,9 @@ from __future__ import annotations
 import random
 import unicodedata
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from vietquant.plugins import PluginError, Registry
 from vietquant.training.records import (
     Answer,
     Example,
@@ -39,6 +40,7 @@ __all__ = [
     "Generator",
     "generate",
     "generate_many",
+    "generators",
     "list_generators",
 ]
 
@@ -75,6 +77,9 @@ class Draft:
 
 @dataclass(frozen=True)
 class Generator:
+    """One exercise generator: ``fn(rng)`` draws the inputs of a problem from the seeded ``rng``
+    and returns its :class:`Draft`."""
+
     name: str
     domain: str
     difficulty: int
@@ -82,22 +87,30 @@ class Generator:
     fn: Callable[[random.Random], Draft]
 
 
+#: The built-in bank, filled when its modules are imported; :data:`generators` is the lookup.
 GENERATORS: dict[str, Generator] = {}
+
+_BANK = "vietquant.training._bank_"
 
 
 def register(name: str, domain: str, difficulty: int, description: str):
-    """Decorator adding a draft function to :data:`GENERATORS`."""
+    """Decorator adding a draft function as generator ``name``: the bank modules fill
+    :data:`GENERATORS`, any other module plugs into :data:`generators`."""
 
     def wrap(fn: Callable[[random.Random], Draft]) -> Callable[[random.Random], Draft]:
-        if name in GENERATORS:
-            raise ValueError(f"duplicate generator {name!r}")
-        GENERATORS[name] = Generator(name, domain, difficulty, description, fn)
+        generator = Generator(name, domain, difficulty, description, fn)
+        if fn.__module__.startswith(_BANK):
+            if name in GENERATORS:
+                raise ValueError(f"duplicate generator {name!r}")
+            GENERATORS[name] = generator
+        else:
+            generators.register(name, generator)
         return fn
 
     return wrap
 
 
-def _load() -> None:
+def _load() -> dict[str, Generator]:
     from vietquant.training import (  # noqa: F401
         _bank_concepts,
         _bank_markets,
@@ -107,10 +120,48 @@ def _load() -> None:
         _bank_tail,
     )
 
+    return GENERATORS
+
+
+def _is_generator(value: object) -> bool:
+    return isinstance(value, Generator)
+
+
+#: The ``task_generators`` slot: the bank plus registered and installed generators by name.
+generators: Registry[Generator] = Registry(
+    "task generator",
+    "vietquant.task_generators",
+    _is_generator,
+    "a vietquant.training.tasks.Generator(name, domain, difficulty, description, fn) with "
+    "fn(rng: random.Random) -> Draft",
+    _load,
+    usage="tasks.generate(N, seed=..., lang=...); vietquant training sample N; "
+    'recipe "generators": [N]',
+)
+
+
+def _names() -> list[str]:
+    """Usable generator names: the bank in definition order, then plugged-in ones by name."""
+    names = generators.names()
+    usable = set(names)
+    return [n for n in GENERATORS if n in usable] + [n for n in names if n not in GENERATORS]
+
+
+def _generator(name: str) -> Generator:
+    try:
+        generator = generators.get(name)
+    except PluginError as exc:
+        if name in generators.known():
+            raise TrainingDataError(str(exc)) from None
+        raise TrainingDataError(
+            f"unknown generator {name!r}; run `vietquant training list`"
+        ) from None
+    return generator if generator.name == name else replace(generator, name=name)
+
 
 def list_generators(domain: str | None = None) -> list[Generator]:
-    _load()
-    return [g for g in GENERATORS.values() if domain is None or g.domain == domain]
+    """The usable generators, optionally of one ``domain``."""
+    return [g for g in map(_generator, _names()) if domain is None or g.domain == domain]
 
 
 def _nfc(text: str) -> str:
@@ -119,13 +170,10 @@ def _nfc(text: str) -> str:
 
 def generate(name: str, *, seed: int, lang: str) -> Example:
     """One problem of generator ``name`` for ``seed`` in ``lang``."""
-    _load()
     require_lang(lang)
-    if name not in GENERATORS:
-        raise TrainingDataError(f"unknown generator {name!r}; run `vietquant training list`")
+    gen = _generator(name)
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise TrainingDataError("seed must be a whole number >= 0")
-    gen = GENERATORS[name]
     draft = gen.fn(random.Random(f"{name}:{seed}"))
     variants = draft.prompts(lang)
     pick = random.Random(f"{name}:{seed}:variant").randrange(len(variants))
@@ -158,11 +206,14 @@ def generate_many(
     names: Sequence[str] | None, *, n: int, seed: int, langs: Sequence[str] = ("vi", "en")
 ) -> list[Example]:
     """``n`` problems round-robin over ``names`` (all when None), each in every language."""
-    _load()
     langs = require_langs(list(langs))
-    pool = list(GENERATORS) if names is None else list(names)
-    unknown = [name for name in pool if name not in GENERATORS]
+    usable = _names()
+    pool = usable if names is None else list(names)
+    unknown = [name for name in pool if name not in usable]
     if unknown or not pool:
+        for name in unknown:
+            if generators.is_disabled(name):
+                _generator(name)
         raise TrainingDataError(f"unknown generator(s): {', '.join(unknown) or '(none given)'}")
     if isinstance(n, bool) or not isinstance(n, int) or n < 0:
         raise TrainingDataError("n must be a whole number >= 0")

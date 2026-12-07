@@ -80,6 +80,7 @@ def _load(benchmark_id: str, split: str, *, limit: int | None, offline: bool) ->
 def resolve(selector: str | Sequence[str]) -> list[Any]:
     """Benchmark specs for ``selector``: comma-separated suite names and benchmark ids."""
     from vietquant.evals.core import EvalError
+    from vietquant.plugins import PluginError
 
     tokens = selector.split(",") if isinstance(selector, str) else list(selector)
     registry = _registry()
@@ -94,7 +95,9 @@ def resolve(selector: str | Sequence[str]) -> list[Any]:
                 continue
             try:
                 specs.append(registry.get(benchmark_id))
-            except (KeyError, EvalError):
+            except (KeyError, EvalError) as exc:
+                if isinstance(exc.__cause__, PluginError):
+                    raise TrainingDataError(str(exc)) from None
                 suites = ", ".join(sorted(registry.SUITES))
                 raise TrainingDataError(
                     f"unknown benchmark or suite {benchmark_id!r}; suites: {suites}"

@@ -2423,3 +2423,83 @@ def test_live_dnse_security_definition() -> None:
 def test_live_ssi_price_limits() -> None:
     events = ssi.SsiData().price_limits(["HOSE:SSI"])
     assert events and events[0].floor < events[0].reference < events[0].ceiling
+
+
+# ------------------------------------------------------------------ the providers slot
+
+BUILTIN_PROVIDERS = [
+    "alpaca",
+    "alpaca-paper",
+    "binance",
+    "binance-testnet",
+    "ccxt",
+    "coinbase",
+    "dnse",
+    "dnse-trading",
+    "dnse-vn",
+    "finnhub",
+    "fred",
+    "kraken",
+    "oanda",
+    "oanda-practice",
+    "ssi",
+    "ssi-trading",
+    "ssi-vn",
+    "stooq",
+    "vnstock",
+    "yfinance",
+]
+
+
+def test_providers_slot_lists_the_builtins_without_importing_them() -> None:
+    from vietquant import layers
+
+    registry = layers.slot("providers")
+    assert registry.names() == BUILTIN_PROVIDERS
+    assert registry.group == "vietquant.providers" and registry.kind == "provider"
+    assert [row.source for row in registry.describe()] == ["builtin"] * len(BUILTIN_PROVIDERS)
+
+
+def test_providers_slot_plug_disable_and_type_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vietquant import layers
+    from vietquant.adapters import get_provider
+    from vietquant.plugins import PluginError
+
+    monkeypatch.setattr(layers, "_session", {})
+
+    class Plugged:
+        info = provider_info("vnstock")
+
+        def __init__(self, tag: str = "") -> None:
+            self.tag = tag
+
+    layers.plug("providers", "plugged-demo", Plugged)
+    try:
+        built = get_provider("plugged-demo", tag="x")
+        assert isinstance(built, Plugged) and built.tag == "x"
+        assert list_providers()["plugged-demo"] is Plugged.info
+        assert provider_info("plugged-demo") is Plugged.info
+    finally:
+        layers.unplug("providers", "plugged-demo")
+    assert "plugged-demo" not in list_providers()
+    with pytest.raises(ValueError, match="unknown provider 'plugged-demo'"):
+        get_provider("plugged-demo")
+
+    layers.disable("providers", "vnstock")
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            get_provider("vnstock")
+        with pytest.raises(ValueError, match="switched off"):
+            provider_info("vnstock")
+        assert "vnstock" not in list_providers()
+    finally:
+        layers.enable("providers", "vnstock")
+    assert "vnstock" in list_providers() and provider_info("vnstock").name == "vnstock"
+
+    class NoInfo:
+        pass
+
+    for wrong in (NoInfo, Plugged(), object()):
+        with pytest.raises(PluginError, match="is not a class with an 'info' attribute"):
+            layers.plug("providers", "wrong-type", wrong)
+    assert "wrong-type" not in layers.slot("providers").known()

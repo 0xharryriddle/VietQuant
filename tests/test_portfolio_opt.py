@@ -10,11 +10,16 @@ from decimal import Decimal
 
 import pytest
 
+from vietquant import layers
 from vietquant.backtest.engine import BacktestConfig, run_backtest
 from vietquant.core.domain import Bar
 from vietquant.data.bars import MarketData, synthetic_universe
+from vietquant.plugins import PluginError
 from vietquant.portfolio import (
+    COVARIANCE_METHODS_EXT,
     OPTIMIZERS,
+    SCENARIO_OPTIMIZERS,
+    Allocation,
     Constraints,
     black_litterman,
     cov_to_corr,
@@ -40,6 +45,8 @@ from vietquant.portfolio._linalg import (
     solve,
     solve_spd,
 )
+from vietquant.portfolio.estimators import covariance_estimators, estimate_covariance_ext
+from vietquant.portfolio.optimize import optimizers
 from vietquant.portfolio.strategy import OptimizedPortfolio
 from vietquant.tables import Table
 
@@ -790,3 +797,127 @@ def test_optimized_portfolio_long_short_and_rejections():
     with pytest.raises(ValueError, match="unknown symbols"):
         run_backtest(MarketData.from_bars(bars), instruments,
                      OptimizedPortfolio(symbols=["ZZZ"]), BacktestConfig())  # fmt: skip
+
+
+# ----------------------------------------------------------------------------------------
+# Slots: covariance_estimators and optimizers
+# ----------------------------------------------------------------------------------------
+
+
+def _run_strategy(**params):
+    instruments, bars = universe(periods=100)
+    strat = OptimizedPortfolio(lookback=30, rebalance_every=20, **params)
+    return run_backtest(
+        MarketData.from_bars(bars), instruments, strat, BacktestConfig(initial_cash=D(1_000_000))
+    )
+
+
+def test_slot_registries_list_the_builtin_tables():
+    assert layers.slot("covariance_estimators") is covariance_estimators
+    assert layers.slot("optimizers") is optimizers
+    assert covariance_estimators.names() == sorted(COVARIANCE_METHODS_EXT)
+    assert optimizers.names() == sorted(OPTIMIZERS + SCENARIO_OPTIMIZERS)
+    assert all(row.source == "builtin" for row in optimizers.describe())
+
+
+def test_plugged_covariance_estimator_is_used_by_function_and_strategy(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    calls = []
+
+    def diagonal(returns, scale=1.0):
+        calls.append(len(returns))
+        cov = sample_covariance(returns)
+        return [[scale * v if i == j else 0.0 for j, v in enumerate(r)] for i, r in enumerate(cov)]
+
+    rows = factor_returns(4, 60, 1)
+    layers.plug("covariance_estimators", "diagonal_test", diagonal)
+    try:
+        assert "diagonal_test" in covariance_estimators.names()
+        got = estimate_covariance_ext(rows, method="diagonal_test", scale=2.0)
+        assert got[0][0] == pytest.approx(2.0 * sample_covariance(rows)[0][0]) and got[0][1] == 0.0
+        calls.clear()
+        result = _run_strategy(optimizer="min_variance", covariance="diagonal_test")
+        assert result.fills and calls and set(calls) == {30}
+    finally:
+        layers.unplug("covariance_estimators", "diagonal_test")
+    with pytest.raises(ValueError, match="unknown covariance method 'diagonal_test'"):
+        estimate_covariance_ext(rows, "diagonal_test")
+    with pytest.raises(ValueError, match="covariance must be one of"):
+        OptimizedPortfolio(covariance="diagonal_test")
+    with pytest.raises(PluginError, match="is not a callable estimator"):
+        layers.plug("covariance_estimators", "not_callable", [[1.0]])
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("covariance_estimators", "oas", diagonal)
+
+
+def test_switched_off_covariance_estimator_is_refused_everywhere(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    rows = factor_returns(3, 40, 2)
+    want = estimate_covariance_ext(rows, "ledoit_wolf")
+    layers.disable("covariance_estimators", "ledoit_wolf")
+    try:
+        assert "ledoit_wolf" not in covariance_estimators.names()
+        with pytest.raises(ValueError, match="switched off"):
+            estimate_covariance_ext(rows, "ledoit_wolf")
+        with pytest.raises(ValueError, match="switched off"):
+            estimate_covariance(rows, "ledoit_wolf")
+        with pytest.raises(ValueError, match="switched off"):
+            OptimizedPortfolio(covariance="ledoit_wolf")
+        assert estimate_covariance_ext(rows, "oas")[0][0] > 0
+    finally:
+        layers.enable("covariance_estimators", "ledoit_wolf")
+    assert estimate_covariance_ext(rows, "ledoit_wolf") == want
+    assert OptimizedPortfolio(covariance="ledoit_wolf")
+
+
+def test_plugged_optimizer_is_used_by_optimize_and_strategy(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    seen = []
+
+    def first_asset(cov, *, mu=None, constraints=None, names=None, returns=None, **options):
+        seen.append((mu is not None, returns is not None, options))
+        n = len(cov)
+        labels = tuple(names) if names is not None else tuple(str(i) for i in range(n))
+        budget = constraints.budget if constraints is not None else 1.0
+        return Allocation((budget,) + (0.0,) * (n - 1), labels, "first_asset_test", budget)
+
+    cov = spd(4, 2)
+    layers.plug("optimizers", "first_asset_test", first_asset)
+    try:
+        out = optimize("first_asset_test", cov, names=list("abcd"), tilt=3)
+        assert out.as_dict() == {"a": 1.0, "b": 0.0, "c": 0.0, "d": 0.0}
+        assert seen == [(False, False, {"tilt": 3})]
+        seen.clear()
+        result = _run_strategy(optimizer="first_asset_test", covariance="sample", gross=0.8)
+        assert seen and all(s == (True, True, {}) for s in seen)
+        assert result.fills and {f.symbol for f in result.fills} == {"S0"}
+    finally:
+        layers.unplug("optimizers", "first_asset_test")
+    with pytest.raises(ValueError, match="unknown optimizer 'first_asset_test'"):
+        optimize("first_asset_test", cov)
+    with pytest.raises(ValueError, match="optimizer must be one of"):
+        OptimizedPortfolio(optimizer="first_asset_test")
+    with pytest.raises(PluginError, match="is not a callable optimizer"):
+        layers.plug("optimizers", "not_callable", "min_variance")
+
+
+def test_switched_off_optimizer_is_refused_everywhere(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    cov = spd(4, 3)
+    rows = factor_returns(4, 40, 3)
+    want = optimize("hrp", cov).weights
+    layers.disable("optimizers", "hrp")
+    layers.disable("optimizers", "min_cvar")
+    try:
+        with pytest.raises(ValueError, match="optimizer 'hrp' is switched off"):
+            optimize("hrp", cov)
+        with pytest.raises(ValueError, match="switched off"):
+            optimize("min_cvar", returns=rows)
+        with pytest.raises(ValueError, match="switched off"):
+            OptimizedPortfolio(optimizer="hrp")
+        assert sum(optimize("min_variance", cov).weights) == pytest.approx(1.0)
+    finally:
+        layers.enable("optimizers", "hrp")
+        layers.enable("optimizers", "min_cvar")
+    assert optimize("hrp", cov).weights == want
+    assert sum(optimize("min_cvar", returns=rows).weights) == pytest.approx(1.0)

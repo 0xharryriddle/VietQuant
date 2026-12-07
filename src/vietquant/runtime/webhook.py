@@ -65,7 +65,7 @@ from vietquant.backtest.executors import board_quantity
 from vietquant.core.domain import Side, to_ns
 from vietquant.runtime.clock import LiveClock
 from vietquant.runtime.events import TimerEvent, split_instrument
-from vietquant.runtime.strategy import STRATEGIES, Strategy, register_strategy, to_decimal
+from vietquant.runtime.strategy import Strategy, to_decimal
 
 _ZERO = Decimal(0)
 _KEY = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
@@ -600,9 +600,6 @@ class WebhookStrategy(Strategy):
         self.log(f"alert {alert.key} refused: {reason}", "warning")
         return AlertRecord(alert, instrument, "refused", reason=reason)
 
-
-if "webhook" not in STRATEGIES:
-    register_strategy("webhook", WebhookStrategy)
 
 __all__ = [
     "Alert",

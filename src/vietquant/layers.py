@@ -247,6 +247,7 @@ SLOTS: dict[str, tuple[str, str]] = {
     "covariance_estimators": ("models", "vietquant.portfolio.estimators:covariance_estimators"),
     "optimizers": ("models", "vietquant.portfolio.optimize:optimizers"),
     "risk_measures": ("models", "vietquant.portfolio.riskmeasures:risk_measures"),
+    "day_counts": ("models", "vietquant.rates.bonds:day_counts"),
     "features": ("models", "vietquant.features.panel:features"),
     "feature_processors": ("models", "vietquant.features.processors:processors"),
     "expr_operators": ("models", "vietquant.features.expr:operators"),

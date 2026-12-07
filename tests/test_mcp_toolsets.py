@@ -10,8 +10,20 @@ from pathlib import Path
 
 import pytest
 
+from vietquant import layers
 from vietquant.mcp.server import McpServer, add_arguments, run
-from vietquant.mcp.tools import TOOLSETS, ResearchSession, parse_toolsets, toolset_of
+from vietquant.mcp.tools import (
+    TOOLSETS,
+    ResearchSession,
+    Tool,
+    ToolError,
+    Toolset,
+    parse_toolsets,
+    toolset_names,
+    toolset_of,
+    toolsets,
+)
+from vietquant.plugins import PluginError
 from vietquant.research.study import Study
 
 
@@ -114,3 +126,105 @@ def test_cli_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("VIETQUANT_MCP_TOOLSETS", raising=False)
     names = _serve_tools(_args(tmp_path, "--read-only"))
     assert "backtest" not in names and "lockbox_open" not in names and "budget" in names
+
+
+def _install_demo(session: ResearchSession) -> None:
+    session.add_tool(
+        Tool(
+            "demo_echo",
+            "Echo",
+            "Return the text it was given.",
+            {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+            None,
+            lambda args: {"echo": args["text"]},
+            annotations={"readOnlyHint": True},
+        )
+    )
+
+
+def test_toolsets_slot_lists_exactly_the_built_in_toolsets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    registry = layers.slot("mcp_toolsets")
+    assert registry is toolsets and registry.slot == "mcp_toolsets"
+    assert registry.names() == sorted(TOOLSETS)
+    assert toolset_names() == tuple(TOOLSETS)
+    assert {name: registry.get(name).patterns for name in TOOLSETS} == TOOLSETS
+    tools = _session(tmp_path).tools
+    assert {toolset_of(name) for name in tools} == set(TOOLSETS)
+    assert list(tools) == sorted(tools, key=lambda name: list(TOOLSETS).index(toolset_of(name)))
+
+
+def test_plugged_in_toolset_is_installed_and_selectable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    monkeypatch.delenv("VIETQUANT_MCP_TOOLSETS", raising=False)
+    before = _names(_session(tmp_path))
+    layers.plug("mcp_toolsets", "demo-kit", Toolset(("demo_*",), _install_demo))
+    try:
+        session = _session(tmp_path)
+        assert _names(session) == before | {"demo_echo"}
+        assert toolset_of("demo_echo") == "demo-kit"
+        assert parse_toolsets("core,demo-kit") == ["core", "demo-kit"]
+        assert _serve_tools(_args(tmp_path, "--toolsets", "demo-kit")) == {"demo_echo"}
+        assert "demo_echo" not in _serve_tools(_args(tmp_path, "--toolsets", "charts"))
+        session.restrict(["demo-kit"])
+        call = McpServer(session).handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "demo_echo", "arguments": {"text": "hi"}},
+            }
+        )
+        assert call["result"]["isError"] is False
+        assert json.loads(call["result"]["content"][0]["text"]) == {"echo": "hi"}
+    finally:
+        layers.unplug("mcp_toolsets", "demo-kit")
+    assert _names(_session(tmp_path)) == before
+    with pytest.raises(ToolError, match="unknown toolset 'demo-kit'"):
+        parse_toolsets("demo-kit")
+
+
+def test_switched_off_toolset_is_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    monkeypatch.delenv("VIETQUANT_MCP_TOOLSETS", raising=False)
+    before = _names(_session(tmp_path))
+    layers.disable("mcp_toolsets", "charts")
+    try:
+        assert _names(_session(tmp_path)) == before - {"chart", "dashboard"}
+        assert toolset_of("chart") is None and "charts" not in toolset_names()
+        with pytest.raises(ToolError, match="'charts' is switched off"):
+            parse_toolsets("core,charts")
+        assert run(_args(tmp_path, "--toolsets", "charts")) == 2
+        assert "switched off" in capsys.readouterr().err
+        assert _serve_tools(_args(tmp_path)) == before - {"chart", "dashboard"}
+    finally:
+        layers.enable("mcp_toolsets", "charts")
+    assert _names(_session(tmp_path)) == before
+    assert _serve_tools(_args(tmp_path, "--toolsets", "charts")) == {"chart", "dashboard"}
+
+
+def test_toolsets_slot_refuses_what_is_not_a_toolset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    with pytest.raises(PluginError, match="is not a vietquant.mcp.tools.Toolset"):
+        layers.plug("mcp_toolsets", "bare-install", _install_demo)
+    with pytest.raises(ValueError, match="non-empty tuple"):
+        Toolset((), _install_demo)
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("mcp_toolsets", "core", Toolset(("demo_*",), _install_demo))
+    for name, patterns in (("stray", ("other_*",)), ("greedy", ("demo_*", "chart"))):
+        layers.plug("mcp_toolsets", name, Toolset(patterns, _install_demo))
+        try:
+            with pytest.raises(ToolError, match="exactly one toolset"):
+                _session(tmp_path)
+            assert run(_args(tmp_path)) == 2
+            assert "exactly one toolset" in capsys.readouterr().err
+        finally:
+            layers.unplug("mcp_toolsets", name)

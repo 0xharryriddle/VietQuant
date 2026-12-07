@@ -16,9 +16,11 @@ Nothing here edits :mod:`~vietquant.portfolio.covariance`; the optimiser strateg
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
+from vietquant.plugins import PluginError, Registry
 from vietquant.portfolio._linalg import (
     LinAlgError,
     check_square,
@@ -30,6 +32,7 @@ from vietquant.portfolio.covariance import (
     corr_to_cov,
     cov_to_corr,
     estimate_covariance,
+    ewma_covariance,
     ledoit_wolf,
     sample_covariance,
 )
@@ -40,6 +43,7 @@ __all__ = [
     "COVARIANCE_METHODS_EXT",
     "DenoisedCovariance",
     "capm_returns",
+    "covariance_estimators",
     "denoise_covariance",
     "detone_covariance",
     "estimate_covariance_ext",
@@ -591,39 +595,91 @@ def regime_adjusted_covariance(
     return [[m2 * v for v in row] for row in sig], m2
 
 
+def _ledoit_wolf(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    return estimate_covariance(returns, "ledoit_wolf", **options)
+
+
+def _ledoit_wolf_identity(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    return estimate_covariance(returns, "ledoit_wolf_identity", **options)
+
+
+def _ledoit_wolf_single_factor(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    return ledoit_wolf_shrinkage(returns, "single_factor", **options)[0]
+
+
+def _oas(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    _no_options("oas", options)
+    return oas_covariance(returns)[0]
+
+
+def _denoised(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    kind = options.pop("denoise_method", "constant")
+    return denoise_covariance(returns, method=str(kind), **options).cov
+
+
+def _detoned(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    return detone_covariance(sample_covariance(returns), **options)
+
+
+def _graphical_lasso(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    alpha = float(options.pop("alpha", 0.1))
+    return graphical_lasso(sample_covariance(returns), alpha, **options)[0]
+
+
+def _regime_adjusted(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    return regime_adjusted_covariance(returns, **options)[0]
+
+
+Estimator = Callable[..., Matrix]
+
+_BUILTIN_ESTIMATORS: dict[str, Estimator] = {
+    "sample": sample_covariance,
+    "ewma": ewma_covariance,
+    "ledoit_wolf": _ledoit_wolf,
+    "ledoit_wolf_identity": _ledoit_wolf_identity,
+    "ledoit_wolf_single_factor": _ledoit_wolf_single_factor,
+    "oas": _oas,
+    "semicovariance": semicovariance,
+    "denoised": _denoised,
+    "detoned": _detoned,
+    "gerber": gerber_covariance,
+    "graphical_lasso": _graphical_lasso,
+    "regime_adjusted": _regime_adjusted,
+}
+
+covariance_estimators: Registry[Estimator] = Registry(
+    "covariance estimator",
+    "vietquant.covariance_estimators",
+    callable,
+    "a callable estimator(returns, **options) -> covariance matrix: returns[t][i] is the "
+    "return of asset i in period t (newest last), the result an N x N list of rows of floats",
+    lambda: _BUILTIN_ESTIMATORS,
+    usage='estimate_covariance_ext(returns, method=N, **options); config "covariance": N of '
+    "optimized_portfolio and of a pipeline weigh step; apply_weights(multi, ..., covariance=N)",
+)
+
+
 def estimate_covariance_ext(
     returns: Sequence[Sequence[float]], method: str = "sample", **options: float | str
 ) -> Matrix:
-    """Covariance by name over :data:`COVARIANCE_METHODS_EXT`; ``options`` go to the estimator
+    """Covariance by name over the :data:`covariance_estimators` slot (the built-ins are
+    :data:`COVARIANCE_METHODS_EXT`); ``options`` go to the estimator
     (``lam`` for ``ewma``, ``benchmark`` for ``semicovariance``, ``threshold`` for ``gerber``,
     ``alpha`` for ``graphical_lasso``, ``halflife`` for ``regime_adjusted``, ``n_components``
     for ``detoned``, ``method`` is not forwarded to ``denoised`` — use ``denoise_method``)."""
-    if method in ("sample", "ewma", "ledoit_wolf", "ledoit_wolf_identity"):
-        return estimate_covariance(returns, method, **options)
-    opts = dict(options)
-    if method == "ledoit_wolf_single_factor":
-        return ledoit_wolf_shrinkage(returns, "single_factor", **opts)[0]  # type: ignore[arg-type]
-    if method == "oas":
-        _no_options(method, opts)
-        return oas_covariance(returns)[0]
-    if method == "semicovariance":
-        return semicovariance(returns, **opts)  # type: ignore[arg-type]
-    if method == "denoised":
-        kind = opts.pop("denoise_method", "constant")
-        return denoise_covariance(returns, method=str(kind), **opts).cov  # type: ignore[arg-type]
-    if method == "detoned":
-        return detone_covariance(sample_covariance(returns), **opts)  # type: ignore[arg-type]
-    if method == "gerber":
-        return gerber_covariance(returns, **opts)  # type: ignore[arg-type]
-    if method == "graphical_lasso":
-        alpha = float(opts.pop("alpha", 0.1))
-        return graphical_lasso(sample_covariance(returns), alpha, **opts)[0]  # type: ignore[arg-type]
-    if method == "regime_adjusted":
-        return regime_adjusted_covariance(returns, **opts)[0]  # type: ignore[arg-type]
-    raise ValueError(f"unknown covariance method {method!r}; choose from {COVARIANCE_METHODS_EXT}")
+    try:
+        estimator = covariance_estimators.get(method)
+    except PluginError:
+        if method in covariance_estimators.known():
+            raise
+        raise ValueError(
+            f"unknown covariance method {method!r}; choose from "
+            f"{tuple(covariance_estimators.names())}"
+        ) from None
+    return estimator(returns, **options)
 
 
-def _no_options(method: str, options: dict[str, float | str]) -> None:
+def _no_options(method: str, options: dict[str, Any]) -> None:
     if options:
         raise ValueError(f"{method} takes no options, got {sorted(options)}")
 

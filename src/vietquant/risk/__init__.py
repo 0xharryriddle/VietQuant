@@ -1,0 +1,116 @@
+"""Market-risk model validation and liquidity adjustments (standard library only).
+
+- :mod:`~vietquant.risk.backtest`: VaR backtests (Kupiec, Christoffersen, duration, dynamic
+  quantile, Basel traffic light) and expected-shortfall backtests (Acerbi–Szekely,
+  McNeil–Frey), with one combined report.
+- :mod:`~vietquant.risk.scoring`: pinball and Fissler–Ziegel FZ0 scores and the
+  Diebold–Mariano comparison of two forecast series.
+- :mod:`~vietquant.risk.liquidity`: Bangia spread cost, liquidation-horizon scaling, days to
+  liquidate, square-root impact cost and a liquidity-adjusted VaR table.
+
+VaR and ES themselves are computed elsewhere: :mod:`vietquant.portfolio.risk`,
+:mod:`vietquant.portfolio.riskmeasures`, :mod:`vietquant.fund.risk` and
+:mod:`vietquant.stats.evt`.
+"""
+
+from vietquant.risk.backtest import (
+    BASEL_PLUS_FACTORS,
+    BacktestReport,
+    ConditionalCoverageTest,
+    CoverageTest,
+    DurationTest,
+    ESBacktest,
+    IndependenceTest,
+    McNeilFreyTest,
+    TrafficLight,
+    TrafficLightRow,
+    ViolationCount,
+    acerbi_szekely_test,
+    acerbi_szekely_z1,
+    acerbi_szekely_z2,
+    backtest_report,
+    basel_traffic_light,
+    basel_traffic_light_table,
+    christoffersen_conditional_coverage,
+    christoffersen_independence,
+    christoffersen_pelletier_duration,
+    count_violations,
+    dynamic_quantile_test,
+    kupiec_pof,
+    kupiec_tuff,
+    mcneil_frey_test,
+    transition_counts,
+    violation_series,
+)
+from vietquant.risk.liquidity import (
+    LiquidityPosition,
+    LVaRLine,
+    LVaRTable,
+    SpreadCost,
+    bangia_spread_cost,
+    bangia_spread_cost_from_spreads,
+    days_to_liquidate,
+    liquidation_adjusted_var,
+    liquidation_horizon_factor,
+    lvar_table,
+    relative_spreads,
+    sqrt_impact_cost,
+    sqrt_time_var,
+)
+from vietquant.risk.scoring import (
+    ScoreComparison,
+    compare_forecasts,
+    fz0_loss,
+    mean_fz0_loss,
+    mean_pinball_loss,
+    pinball_loss,
+)
+
+__all__ = [
+    "BASEL_PLUS_FACTORS",
+    "BacktestReport",
+    "ConditionalCoverageTest",
+    "CoverageTest",
+    "DurationTest",
+    "ESBacktest",
+    "IndependenceTest",
+    "LVaRLine",
+    "LVaRTable",
+    "LiquidityPosition",
+    "McNeilFreyTest",
+    "ScoreComparison",
+    "SpreadCost",
+    "TrafficLight",
+    "TrafficLightRow",
+    "ViolationCount",
+    "acerbi_szekely_test",
+    "acerbi_szekely_z1",
+    "acerbi_szekely_z2",
+    "backtest_report",
+    "bangia_spread_cost",
+    "bangia_spread_cost_from_spreads",
+    "basel_traffic_light",
+    "basel_traffic_light_table",
+    "christoffersen_conditional_coverage",
+    "christoffersen_independence",
+    "christoffersen_pelletier_duration",
+    "compare_forecasts",
+    "count_violations",
+    "days_to_liquidate",
+    "dynamic_quantile_test",
+    "fz0_loss",
+    "kupiec_pof",
+    "kupiec_tuff",
+    "liquidation_adjusted_var",
+    "liquidation_horizon_factor",
+    "lvar_table",
+    "mcneil_frey_test",
+    "mean_fz0_loss",
+    "mean_pinball_loss",
+    "pinball_loss",
+    "relative_spreads",
+    "sqrt_impact_cost",
+    "sqrt_time_var",
+    "transition_counts",
+    "violation_series",
+]

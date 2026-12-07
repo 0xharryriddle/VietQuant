@@ -350,6 +350,18 @@ def test_cli_edits_a_profile_file(tmp_path: Path, capsys, monkeypatch) -> None:
     )
 
 
+@pytest.mark.parametrize("top", ["foundation", "cards"])
+def test_command_line_is_reduced_to_layers_when_its_layer_is_off(top: str) -> None:
+    code = "import sys; from vietquant.cli import main; raise SystemExit(main({!r}))"
+    shown = run_python(code.format(["layers", "profile"]), VIETQUANT_TOP_LAYER=top)
+    assert shown.returncode == 0, shown.stderr[-2000:]
+    assert f"top layer: {top}" in shown.stdout
+    refused = run_python(code.format(["plugins"]), VIETQUANT_TOP_LAYER=top)
+    assert refused.returncode == 2
+    assert "only 'vietquant layers' runs" in refused.stderr
+    assert "Traceback" not in refused.stderr
+
+
 # ----------------------------------------------------------------------------- the docs
 
 

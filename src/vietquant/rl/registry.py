@@ -1,19 +1,21 @@
 """Environment registry: ``make("vietquant/Trading-v0", ...)`` and ``list_envs()``.
 
 Built-in environments are named by module path, so listing them imports nothing.
-``register`` adds your own for the life of the process.
+``register`` adds your own for the life of the process.  Every id lives in ``environments``,
+the ``rl_environments`` slot of :mod:`vietquant.layers`, so an installed package can add one
+through the ``vietquant.rl_environments`` entry-point group and any id can be switched off.
 """
 
 from __future__ import annotations
 
-import importlib
 import re
 from collections.abc import Mapping
 from typing import Any
 
+from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.rl.core import Env
 
-_ID = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+-v\d+$")
+_ID = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+-v\d+")
 
 #: id -> ("module:Class", one-line summary)
 _BUILTIN: dict[str, tuple[str, str]] = {
@@ -78,42 +80,85 @@ _BUILTIN: dict[str, tuple[str, str]] = {
         "Pick one of several trading strategies each period (bandit); regret vs best in hindsight.",
     ),
 }
-_CUSTOM: dict[str, tuple[type[Env], str]] = {}
+#: summaries given to ``register`` for the environments added in this process
+_SUMMARIES: dict[str, str] = {}
+
+
+def _is_env(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, Env)
+
+
+def _builtins() -> dict[str, Any]:
+    return _LAZY
+
+
+_LAZY: dict[str, Any] = {env_id: lazy(target) for env_id, (target, _) in _BUILTIN.items()}
+
+#: The ``rl_environments`` slot: every environment id, built in, registered or installed.
+environments: Registry[type[Env]] = Registry(
+    "environment",
+    "vietquant.rl_environments",
+    _is_env,
+    "a vietquant.rl.Env subclass with a from_config(config) classmethod; the first line of "
+    "its docstring is the summary shown in listings",
+    _builtins,
+    usage='vietquant.rl.make(N, config); RL lab config: "env": {"id": N, "config": {...}}',
+    name_pattern=_ID.pattern,
+)
 
 
 def register(env_id: str, cls: type[Env], summary: str = "") -> None:
     """Register ``cls`` under ``env_id`` (``namespace/Name-vN``) for this process."""
     if not isinstance(env_id, str) or not _ID.fullmatch(env_id):
         raise ValueError("env id must look like 'namespace/Name-v0'")
-    if env_id in _BUILTIN or env_id in _CUSTOM:
+    if env_id in environments.known():
         raise ValueError(f"environment {env_id!r} is already registered")
-    if not (isinstance(cls, type) and issubclass(cls, Env)):
+    if not _is_env(cls):
         raise ValueError("cls must be a vietquant.rl.Env subclass")
-    _CUSTOM[env_id] = (cls, summary)
+    environments.register(env_id, cls)
+    _SUMMARIES[env_id] = summary
 
 
 def unregister(env_id: str) -> None:
     """Remove an environment added with ``register``."""
-    if env_id not in _CUSTOM:
-        raise ValueError(f"environment {env_id!r} is not a registered custom environment")
-    del _CUSTOM[env_id]
+    try:
+        environments.unregister(env_id)
+    except PluginError:
+        raise ValueError(f"environment {env_id!r} is not a registered custom environment") from None
+    _SUMMARIES.pop(env_id, None)
+
+
+def _summary(env_id: str) -> str:
+    if env_id in _BUILTIN:
+        return _BUILTIN[env_id][1]
+    if env_id in _SUMMARIES:
+        return _SUMMARIES[env_id]
+    try:
+        doc = environments.get(env_id).__doc__
+    except PluginError:
+        return ""
+    return doc.strip().partition("\n")[0] if doc and doc.strip() else ""
 
 
 def list_envs() -> dict[str, str]:
-    """``{id: summary}`` for every registered environment, sorted by id."""
-    out = {env_id: summary for env_id, (_, summary) in _BUILTIN.items()}
-    out.update({env_id: summary for env_id, (_, summary) in _CUSTOM.items()})
-    return dict(sorted(out.items()))
+    """``{id: summary}`` for every registered environment, sorted by id.
+
+    Environments that are switched off are left out.  A plugged-in environment without a
+    summary shows the first line of its class docstring.
+    """
+    return {env_id: _summary(env_id) for env_id in environments.names()}
 
 
 def env_class(env_id: str) -> type[Env]:
     """The class registered under ``env_id``."""
-    if env_id in _CUSTOM:
-        return _CUSTOM[env_id][0]
-    if env_id not in _BUILTIN:
-        raise ValueError(f"unknown environment {env_id!r}; choose from {list(list_envs())}")
-    module, _, name = _BUILTIN[env_id][0].partition(":")
-    cls = getattr(importlib.import_module(module), name)
+    try:
+        cls = environments.get(env_id)
+    except PluginError:
+        if isinstance(env_id, str) and env_id in environments.known():
+            raise
+        raise ValueError(
+            f"unknown environment {env_id!r}; choose from {environments.names()}"
+        ) from None
     assert isinstance(cls, type) and issubclass(cls, Env)
     return cls
 
