@@ -10,7 +10,9 @@ from pathlib import Path
 import pytest
 from products_support import make_card, series_artifacts
 
+from vietquant import layers
 from vietquant.cli.product import add_product_parser, run_product_command
+from vietquant.plugins import PluginError
 from vietquant.products import (
     PRODUCTS,
     ProductError,
@@ -21,6 +23,7 @@ from vietquant.products import (
     thread_from_card,
     video_brief_from_card,
 )
+from vietquant.products.adapters import product_formats, product_kinds, products
 from vietquant.studio.textcheck import DISCLAIMER, check_numbers, x_length
 
 
@@ -205,3 +208,76 @@ def test_cli_make_writes_by_suffix_and_rejects_bad_input(
     plain = make_card().write(tmp_path / "plain.json")
     assert _cli(["product", "make", str(plain), "--as", "video-brief"]) == 2
     assert "stores no series" in capsys.readouterr().err
+
+
+@product_formats("md", "txt")
+def _summary(card, *, fmt, as_of, base_dir, **options) -> str:
+    prefix = "# " if fmt == "md" else ""
+    return f"{prefix}{card.title}\n\n{card.claim}{options.get('suffix', '')}\n"
+
+
+def test_products_slot_lists_exactly_the_built_in_kinds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    registry = layers.slot("products")
+    assert registry is products and registry.slot == "products"
+    assert registry.names() == sorted(PRODUCTS)
+    assert product_kinds() == PRODUCTS
+
+
+def test_plugged_in_product_is_made_like_a_built_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    card = make_card()
+    layers.plug("products", "one-pager", _summary)
+    try:
+        assert product_kinds() == (*PRODUCTS, "one-pager")
+        assert make_product(card, "one-pager") == f"# {card.title}\n\n{card.claim}\n"
+        assert make_product(card, "one-pager", fmt="txt").startswith(card.title)
+        with pytest.raises(ProductError, match="one-pager: format 'html' not available"):
+            make_product(card, "one-pager", fmt="html")
+        with pytest.raises(ProductError, match="forbidden phrase"):
+            make_product(card, "one-pager", suffix=" You should buy it.")
+        path = card.write(tmp_path / "card.json")
+        out = tmp_path / "page.txt"
+        assert _cli(["product", "make", str(path), "--as", "one-pager", "--out", str(out)]) == 0
+        assert out.read_text(encoding="utf-8").startswith(card.title)
+    finally:
+        layers.unplug("products", "one-pager")
+    with pytest.raises(ProductError, match="unknown product 'one-pager'"):
+        make_product(card, "one-pager")
+    with pytest.raises(SystemExit):
+        _cli(["product", "make", str(path), "--as", "one-pager"])
+    assert "unknown product 'one-pager'" in capsys.readouterr().err
+
+
+def test_switched_off_product_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    card = make_card()
+    path = card.write(tmp_path / "card.json")
+    layers.disable("products", "article")
+    try:
+        assert "article" not in product_kinds()
+        with pytest.raises(ProductError, match="switched off"):
+            make_product(card, "article")
+        with pytest.raises(SystemExit):
+            _cli(["product", "make", str(path), "--as", "article"])
+        assert "switched off" in capsys.readouterr().err
+        assert make_product(card, "thread")
+    finally:
+        layers.enable("products", "article")
+    assert make_product(card, "article") == article_from_card(card)
+
+
+def test_products_slot_refuses_an_adapter_without_formats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    with pytest.raises(PluginError, match="is not a callable adapter"):
+        layers.plug("products", "no-formats", lambda card, **options: "text")
+    with pytest.raises(PluginError, match="is not a callable adapter"):
+        layers.plug("products", "not-callable", "text")
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("products", "thread", _summary)

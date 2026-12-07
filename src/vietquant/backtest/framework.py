@@ -486,7 +486,8 @@ def _covariance(
     ctx: Context, symbols: Sequence[str], lookback: int, method: str, min_obs: int
 ) -> list[list[float]] | None:
     """Covariance of the last ``lookback`` simple returns, or ``None`` without ``min_obs``."""
-    from vietquant.portfolio.covariance import estimate_covariance, returns_from_prices
+    from vietquant.portfolio.covariance import returns_from_prices
+    from vietquant.portfolio.estimators import estimate_covariance_ext
 
     closes = [_closes(ctx, s, lookback + 1) for s in symbols]
     length = min(len(c) for c in closes)
@@ -495,7 +496,16 @@ def _covariance(
     rows = returns_from_prices([[c[len(c) - length + t] for c in closes] for t in range(length)])
     if len(symbols) == 1:
         method = "sample"
-    return estimate_covariance(rows, method)
+    return estimate_covariance_ext(rows, method)
+
+
+def _check_covariance(name: object) -> None:
+    from vietquant.portfolio.estimators import covariance_estimators
+
+    if name not in covariance_estimators:
+        if isinstance(name, str):
+            covariance_estimators.require_enabled(name)
+        raise ValueError(f"covariance must be one of: {', '.join(covariance_estimators.names())}")
 
 
 def _mv_universe(
@@ -558,8 +568,7 @@ class MeanVariance(PortfolioConstructionModel):
         _check_pcm(self.gross, self.max_weight)
         if self.default_magnitude is not None:
             _finite(self.default_magnitude, "default_magnitude", low=0.0)
-        if self.covariance not in ("sample", "ewma", "ledoit_wolf", "ledoit_wolf_identity"):
-            raise ValueError("covariance must be sample, ewma, ledoit_wolf or ledoit_wolf_identity")
+        _check_covariance(self.covariance)
 
     def solve(
         self, symbols: Sequence[str], mu: Sequence[float], cov: Sequence[Sequence[float]]
@@ -620,8 +629,7 @@ class BlackLitterman(PortfolioConstructionModel):
         _check_pcm(self.gross, self.max_weight)
         if self.default_magnitude is not None:
             _finite(self.default_magnitude, "default_magnitude", low=0.0)
-        if self.covariance not in ("sample", "ewma", "ledoit_wolf", "ledoit_wolf_identity"):
-            raise ValueError("covariance must be sample, ewma, ledoit_wolf or ledoit_wolf_identity")
+        _check_covariance(self.covariance)
         if self.market_weights is not None:
             for s, w in self.market_weights.items():
                 _finite(w, f"market_weights[{s!r}]", low=0.0)

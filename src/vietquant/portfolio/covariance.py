@@ -270,7 +270,12 @@ def estimate_covariance(
     returns: Sequence[Sequence[float]], method: str = "sample", **options: float | str
 ) -> Matrix:
     """Dispatch by name: ``sample`` (ddof), ``ewma`` (lam, demean), ``ledoit_wolf``
-    (constant correlation, no options) and ``ledoit_wolf_identity`` (no options)."""
+    (constant correlation, no options) and ``ledoit_wolf_identity`` (no options).  A name
+    switched off in the ``covariance_estimators`` slot is refused."""
+    if method in COVARIANCE_METHODS:
+        from vietquant.portfolio.estimators import covariance_estimators
+
+        covariance_estimators.require_enabled(method)
     if method == "sample":
         return sample_covariance(returns, **options)  # type: ignore[arg-type]
     if method == "ewma":

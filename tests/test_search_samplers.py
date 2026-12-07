@@ -6,12 +6,18 @@ import statistics
 
 import pytest
 
+from vietquant import layers
+from vietquant.plugins import PluginError
+from vietquant.research import search as search_module
 from vietquant.research.optimize import optimize
 from vietquant.research.search import (
     Categorical,
     Float,
     Int,
+    Sampler,
+    SearchError,
     Space,
+    Suggestion,
     make_objective,
     make_sampler,
 )
@@ -179,3 +185,95 @@ def test_a_deadline_that_passes_before_the_first_trial_still_gives_a_result() ->
     # a slow machine can spend the whole timeout on setup; the search still runs one batch
     result = optimize(quadratic, SPACE, n_trials=50, timeout=1e-9)
     assert result.timed_out and 1 <= result.n_trials < 50 and result.best_params is not None
+
+
+class CentreSampler(Sampler):
+    """Proposes the known optimum, shifted by ``offset`` on every axis."""
+
+    name = "centre"
+    adaptive = False
+
+    def __init__(self, *, offset: float = 0.0) -> None:
+        super().__init__()
+        self.offset = offset
+
+    def ask(self, limit: int) -> list[Suggestion]:
+        return [Suggestion({k: v + self.offset for k, v in CENTRE.items()})]
+
+
+def test_samplers_slot_lists_the_builtin_table(monkeypatch) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    registry = layers.slot("samplers")
+    assert registry is search_module.samplers
+    assert (
+        registry.names()
+        == sorted(search_module.SAMPLERS)
+        == sorted(
+            [
+                "grid",
+                "random",
+                "lhs",
+                "halving",
+                "hyperband",
+                "tpe",
+                "gp",
+                "bayes",
+                "genetic",
+                "cmaes",
+            ]
+        )
+    )
+    assert registry.get("bayes") is registry.get("gp") is search_module.GPSampler
+
+
+def test_plugged_sampler_drives_optimize_and_the_cli_accepts_it(monkeypatch) -> None:
+    from vietquant.cli.optimize import _sampler_name
+
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("samplers", "centre", CentreSampler)
+    try:
+        result = optimize(quadratic, SPACE, sampler="centre", n_trials=1, seed=0)
+        assert result.sampler == "centre" and result.best_score == pytest.approx(0.0)
+        shifted = optimize(
+            quadratic, SPACE, sampler={"name": "centre", "offset": 1.0}, n_trials=1, seed=0
+        )
+        assert shifted.best_score == pytest.approx(-3.0)
+        assert _sampler_name("centre") == "centre"
+        with pytest.raises(SearchError, match="invalid options"):
+            make_sampler("centre", bogus=1)
+    finally:
+        layers.unplug("samplers", "centre")
+    with pytest.raises(SearchError, match="unknown sampler"):
+        optimize(quadratic, SPACE, sampler="centre", n_trials=1)
+
+
+def test_switched_off_sampler_is_refused_until_enabled(monkeypatch) -> None:
+    import argparse
+
+    from vietquant.cli.optimize import _sampler_name
+
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("samplers", "tpe")
+    try:
+        with pytest.raises(SearchError, match="switched off"):
+            optimize(quadratic, SPACE, sampler="tpe", n_trials=4)
+        with pytest.raises(SearchError, match="switched off"):
+            make_sampler({"name": "TPE", "n_startup": 4})
+        with pytest.raises(argparse.ArgumentTypeError, match="invalid choice"):
+            _sampler_name("tpe")
+        assert optimize(quadratic, SPACE, sampler="random", n_trials=4).n_trials == 4
+    finally:
+        layers.enable("samplers", "tpe")
+    assert optimize(quadratic, SPACE, sampler="tpe", n_trials=4).sampler == "tpe"
+    assert _sampler_name("tpe") == "tpe"
+
+
+def test_samplers_slot_refuses_objects_that_are_not_sampler_classes(monkeypatch) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    for value in (CentreSampler(), Sampler, dict, lambda **options: CentreSampler()):
+        with pytest.raises(PluginError, match="is not a vietquant.research.search.Sampler"):
+            layers.plug("samplers", "wrong", value)
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("samplers", "bayes", CentreSampler)
+    with pytest.raises(SearchError, match="unknown sampler"):
+        make_sampler("wrong")

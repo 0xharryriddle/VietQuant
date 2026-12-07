@@ -8,8 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from vietquant import layers
 from vietquant.backtest.engine import BacktestConfig, run_backtest
 from vietquant.backtest.sizers import (
+    SIZERS,
     AllIn,
     FixedRisk,
     FixedSize,
@@ -18,10 +20,12 @@ from vietquant.backtest.sizers import (
     Sizer,
     VolatilityTarget,
     sizer_from_spec,
+    sizers,
 )
 from vietquant.backtest.strategy import Strategy
 from vietquant.core.domain import NS_PER_DAY, Bar, Instrument
 from vietquant.data.bars import MarketData
+from vietquant.plugins import PluginError
 
 D = Decimal
 LOT = Instrument("A", lot_size=D(100))
@@ -195,3 +199,60 @@ def test_order_returns_zero_below_one_lot_and_passes_stop_and_limit():
     strategy, result = run_enter(FixedRisk(0.01), 1, stop=D(49), limit=D(50))
     # risk 10,000 / 1.00 = 10,000 shares (limit 50 fills at the 50 bar)
     assert [f.quantity for f in result.fills] == [D(10000)]
+
+
+# ------------------------------------------------------------------ the sizers slot
+
+
+class HalfOfCash(Sizer):
+    name = "half_of_cash"
+
+    def __init__(self, floor: int = 0) -> None:
+        self.floor = floor
+
+    def notional(self, ctx, symbol, price, stop):
+        return max(ctx.portfolio.cash / 2, D(self.floor))
+
+
+def test_sizers_slot_lists_the_built_ins():
+    assert layers.slot("sizers") is sizers and sizers.group == "vietquant.sizers"
+    assert sizers.names() == sorted(SIZERS)
+    assert set(SIZERS) == {"fixed", "percent", "all_in", "fixed_risk", "kelly", "vol_target"}
+    assert all(sizers.get(name) is cls for name, cls in SIZERS.items())
+
+
+def test_a_plugged_in_sizer_is_built_from_a_spec(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("sizers", "half_of_cash", HalfOfCash)
+    try:
+        assert "half_of_cash" in sizers.names()
+        sizer = sizer_from_spec({"name": "half_of_cash", "floor": 10})
+        assert isinstance(sizer, HalfOfCash) and sizer.floor == 10
+        assert sizer_from_spec("half_of_cash").quantity(ctx_with(), "A") == 15600  # 400,000 / 25.5
+        with pytest.raises(ValueError, match="invalid parameters for sizer half_of_cash"):
+            sizer_from_spec({"name": "half_of_cash", "bogus": 1})
+    finally:
+        layers.unplug("sizers", "half_of_cash")
+    with pytest.raises(ValueError, match="unknown sizer 'half_of_cash'"):
+        sizer_from_spec("half_of_cash")
+
+
+def test_a_switched_off_sizer_is_refused(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("sizers", "kelly")
+    try:
+        assert "kelly" not in sizers.names()
+        with pytest.raises(ValueError, match="switched off"):
+            sizer_from_spec({"name": "kelly", "win_prob": 0.6, "payoff": 1.5})
+    finally:
+        layers.enable("sizers", "kelly")
+    assert isinstance(sizer_from_spec({"name": "kelly", "win_prob": 0.6, "payoff": 1.5}), Sizer)
+
+
+@pytest.mark.parametrize("value", [FixedSize(100), Strategy, lambda **params: FixedSize(100)])
+def test_only_sizer_classes_plug_into_the_slot(value):
+    with pytest.raises(PluginError, match="Sizer subclass"):
+        layers.plug("sizers", "not_a_sizer", value)
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("sizers", "fixed", HalfOfCash)
+    assert "not_a_sizer" not in sizers.known()

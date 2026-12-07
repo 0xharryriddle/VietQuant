@@ -100,7 +100,7 @@ def read_csv(
     """
     if frequency not in FREQUENCIES:
         raise MacroError(f"frequency must be one of {FREQUENCIES}")
-    if provider in _registry._BUILTIN or provider in _registry._CUSTOM:
+    if provider in _registry.providers.known():
         raise MacroError(
             f"provider name {provider!r} belongs to a registered provider; "
             f"use your own such as 'user-{provider}'"

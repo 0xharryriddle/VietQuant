@@ -232,6 +232,11 @@ nav:
           - High-frequency econometrics and order flow: high-frequency-econometrics.md
           - Optimal market making and execution: market-making-and-execution.md
           - Statistical arbitrage, dependence and tail risk: statistical-arbitrage.md
+          - Fixed income and interest rates: fixed-income.md
+          - Credit risk: credit-risk.md
+          - Exotic options, FX options and forwards: exotic-options.md
+          - Time-series econometrics: time-series.md
+          - Market risk validation and liquidity: market-risk.md
           - Numerical core: numerics.md
       - Hedge fund:
           - Overview and quick start: hedge-fund.md
@@ -265,6 +270,7 @@ nav:
       - Python API: python-api.md
       - R: r.md
       - Architecture: architecture.md
+      - Layers and slots: layers.md
       - Interface design: design.md
       - Changelog: https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md
       - Contributing: https://github.com/0xharryriddle/VietQuant/blob/main/CONTRIBUTING.md

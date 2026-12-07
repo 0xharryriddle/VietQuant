@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.training.records import Answer, content_id
 from vietquant.training.verify import check as _check_answer
 from vietquant.training.verify import extract_final, parse_number
@@ -49,6 +50,7 @@ __all__ = [
     "item_id",
     "normalize_text",
     "register_scorer",
+    "scorers",
     "scorer_for",
     "score",
     "strip_reasoning",
@@ -156,11 +158,12 @@ class BenchmarkSpec:
             raise EvalError(f"{self.id}: family must be one of {', '.join(FAMILIES)}")
         if self.tier not in TIERS:
             raise EvalError(f"{self.id}: tier must be one of {', '.join(TIERS)}")
-        if self.tier != "adapter":
-            try:
-                scorer_for(self.scorer)
-            except EvalError:
-                raise EvalError(f"{self.id}: unknown scorer {self.scorer!r}") from None
+        if (
+            self.tier != "adapter"
+            and self.scorer not in _BUILTIN_SCORERS
+            and self.scorer not in scorers.known()
+        ):
+            raise EvalError(f"{self.id}: unknown scorer {self.scorer!r}")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -369,29 +372,44 @@ class Score:
 
 
 Scorer = Callable[[Target, str], Score]
+#: The built-in scorers whose modules are imported; :data:`scorers` is the lookup table.
 SCORERS: dict[str, Scorer] = {}
 
-# Scorers defined in their own modules, imported on first use so that a stored target (a
-# training row, a reward request) can be graded without importing the whole suite first.
-_SCORER_MODULES = {
-    "program": "vietquant.evals.program",
-    "ner_f1": "vietquant.evals.ner",
-    "rouge": "vietquant.evals.rouge",
-    "bizfin": "vietquant.evals.bizfin",
-    "judge": "vietquant.evals.judge",
-    "graph_f1": "vietquant.evals.graph",
+# Built-in scorers are imported on first use, so that a stored target (a training row, a reward
+# request) can be graded without importing the whole suite first.
+_BUILTIN_SCORERS: dict[str, Any] = {
+    "answer": lazy("vietquant.evals.core:_score_answer"),
+    "exact": lazy("vietquant.evals.core:_score_exact"),
+    "token_f1": lazy("vietquant.evals.core:_score_token_f1"),
+    "numeric": lazy("vietquant.evals.core:_score_numeric"),
+    "choice": lazy("vietquant.evals.core:_score_choice"),
+    "label": lazy("vietquant.evals.core:_score_label"),
+    "program": lazy("vietquant.evals.program:_score_program"),
+    "ner_f1": lazy("vietquant.evals.ner:_score_ner"),
+    "rouge": lazy("vietquant.evals.rouge:_score_rouge"),
+    "bizfin": lazy("vietquant.evals.bizfin:_score_bizfin"),
+    "judge": lazy("vietquant.evals.judge:_needs_endpoint"),
+    "graph_f1": lazy("vietquant.evals.graph:_score_graph_f1"),
 }
+
+#: The ``scorers`` slot: built-in, registered and installed scorers by name.
+scorers: Registry[Scorer] = Registry(
+    "scorer",
+    "vietquant.scorers",
+    callable,
+    "a callable scorer(target: Target, response: str) -> Score with Score.value in [0, 1]",
+    lambda: _BUILTIN_SCORERS,
+    usage="Target(scorer=N, value=...) graded by score(); BenchmarkSpec(scorer=N)",
+)
 
 
 def scorer_for(name: str) -> Scorer:
-    """The scorer registered as ``name``, importing its module when it lives outside core."""
-    if name not in SCORERS and name in _SCORER_MODULES:
-        import importlib
-
-        importlib.import_module(_SCORER_MODULES[name])
+    """The scorer called ``name``, importing its module when it lives outside core."""
     try:
-        return SCORERS[name]
-    except KeyError:
+        return scorers.get(name)
+    except PluginError as exc:
+        if name in scorers.known():
+            raise EvalError(str(exc)) from None
         raise EvalError(f"unknown scorer {name!r}") from None
 
 
@@ -399,10 +417,14 @@ def register_scorer(name: str) -> Callable[[Scorer], Scorer]:
     """Decorator adding a scorer under ``name`` (an error if the name is taken)."""
 
     def add(fn: Scorer) -> Scorer:
-        if name in SCORERS:
-            raise EvalError(f"scorer {name!r} is already registered")
-        SCORERS[name] = fn
-        return fn
+        builtin = _BUILTIN_SCORERS.get(name)
+        if builtin is not None and builtin.target == f"{fn.__module__}:{fn.__name__}":
+            SCORERS[name] = fn
+            return fn
+        try:
+            return scorers.register(name, fn)
+        except PluginError as exc:
+            raise EvalError(str(exc)) from None
 
     return add
 

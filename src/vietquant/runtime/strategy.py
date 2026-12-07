@@ -20,12 +20,16 @@ been appended to the history it sees (fills are produced before the bar is deliv
 
 Example strategies: ``market_maker`` and ``twap_executor``; ``bar:<name>`` selects a bar
 strategy.  :func:`make_strategy` builds any of them from a name and params (used by the node).
+
+Names are resolved by :data:`strategies` (slot ``runtime_strategies`` of :mod:`vietquant.layers`):
+a :class:`Strategy` subclass registered with :func:`register_strategy`, or installed under the
+entry-point group ``vietquant.runtime_strategies``, is built like a built-in.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import replace
 from decimal import Decimal
 from typing import Any, ClassVar, Protocol
@@ -48,6 +52,7 @@ from vietquant.core.domain import (
     TimeInForce,
 )
 from vietquant.markets.base import MarketRules
+from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.bus import Bus
 from vietquant.runtime.cache import Cache
@@ -1036,24 +1041,73 @@ class TwapExecutor(Strategy):
 
 # -- registry --------------------------------------------------------------------------
 
-STRATEGIES: dict[str, type[Strategy]] = {
-    MarketMaker.name: MarketMaker,
-    TwapExecutor.name: TwapExecutor,
-}
-# Strategies whose module registers them on import; loaded the first time a config names them.
-_LAZY_STRATEGIES = {
-    "algo_executor": "vietquant.runtime.executors",
-    "webhook": "vietquant.runtime.webhook",
-}
+
+def _builtin_strategies() -> dict[str, Any]:
+    return {
+        MarketMaker.name: MarketMaker,
+        TwapExecutor.name: TwapExecutor,
+        "algo_executor": lazy("vietquant.runtime.executors:AlgoExecutor"),
+        "webhook": lazy("vietquant.runtime.webhook:WebhookStrategy"),
+        "rl_policy": lazy("vietquant.rl.runtime_env:PolicyStrategy"),
+    }
+
+
+def _is_strategy(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, Strategy)
+
+
+strategies: Registry[type[Strategy]] = Registry(
+    "runtime strategy",
+    "vietquant.runtime_strategies",
+    _is_strategy,
+    "a vietquant.runtime.strategy.Strategy subclass built as "
+    "cls(strategy_id=..., instruments=..., **params)",
+    _builtin_strategies,
+    slot="runtime_strategies",
+    usage='node config: "strategies": [{"name": N, "params": {...}, "instruments": [...]}]; '
+    "make_strategy(N, params)",
+)
+
+
+class _StrategyTable(MutableMapping[str, type[Strategy]]):
+    """:data:`strategies` as a mapping, for code that used the former ``STRATEGIES`` dict:
+    reading a name resolves it, assigning registers it and deleting removes a registration."""
+
+    def __getitem__(self, name: str) -> type[Strategy]:
+        try:
+            return strategies.get(name)
+        except PluginError:
+            raise KeyError(name) from None
+
+    def __setitem__(self, name: str, cls: type[Strategy]) -> None:
+        register_strategy(name, cls)
+
+    def __delitem__(self, name: str) -> None:
+        try:
+            strategies.unregister(name)
+        except PluginError:
+            raise KeyError(name) from None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(strategies.names())
+
+    def __len__(self) -> int:
+        return len(strategies.names())
+
+    def __contains__(self, name: object) -> bool:
+        return name in strategies
+
+
+STRATEGIES: MutableMapping[str, type[Strategy]] = _StrategyTable()
 
 
 def register_strategy(name: str, cls: type[Strategy]) -> None:
     """Make a runtime strategy class available to configs as ``name``."""
-    if not (isinstance(cls, type) and issubclass(cls, Strategy)):
+    if not _is_strategy(cls):
         raise ValueError("cls must be a runtime Strategy subclass")
-    if name in STRATEGIES or name.startswith("bar:"):
+    if not isinstance(name, str) or name in strategies.known() or name.startswith("bar:"):
         raise ValueError(f"strategy name {name!r} is already taken")
-    STRATEGIES[name] = cls
+    strategies.register(name, cls)
 
 
 def make_strategy(
@@ -1063,9 +1117,10 @@ def make_strategy(
     strategy_id: str | None = None,
     instruments: Sequence[str] = (),
 ) -> Strategy:
-    """Build a runtime strategy: ``"market_maker"``, ``"twap_executor"``, ``"rl_policy"`` (a
-    trained RL agent or policy, loaded lazily), a registered name, or ``"bar:<name>"`` for any
-    bar strategy known to ``vietquant.backtest.strategy`` / plugins."""
+    """Build a runtime strategy: a name of :data:`strategies` (``"market_maker"``,
+    ``"twap_executor"``, ``"algo_executor"``, ``"webhook"``, ``"rl_policy"``, a registered or
+    installed one), or ``"bar:<name>"`` for any bar strategy known to
+    ``vietquant.backtest.strategy`` / plugins."""
     params = dict(params or {})
     if name.startswith("bar:"):
         from vietquant.backtest.strategy import build_strategy
@@ -1073,18 +1128,11 @@ def make_strategy(
         return BarStrategyAdapter(
             build_strategy(name[4:], params), strategy_id=strategy_id, instruments=instruments
         )
-    if name == "rl_policy" and name not in STRATEGIES:
-        from vietquant.rl.runtime_env import register_policy_strategy
-
-        register_policy_strategy()
-    if name not in STRATEGIES and name in _LAZY_STRATEGIES:
-        from importlib import import_module
-
-        import_module(_LAZY_STRATEGIES[name])
-    cls = STRATEGIES.get(name)
-    if cls is None:
-        choices = sorted({*STRATEGIES, *_LAZY_STRATEGIES})
-        raise ValueError(f"unknown strategy {name!r}; choose from {choices} or 'bar:<name>'")
+    if name not in strategies.known():
+        raise ValueError(
+            f"unknown strategy {name!r}; choose from {strategies.names()} or 'bar:<name>'"
+        )
+    cls = strategies.get(name)
     try:
         return cls(strategy_id=strategy_id, instruments=instruments, **params)
     except TypeError as exc:
@@ -1100,5 +1148,6 @@ __all__ = [
     "TwapExecutor",
     "make_strategy",
     "register_strategy",
+    "strategies",
     "to_decimal",
 ]

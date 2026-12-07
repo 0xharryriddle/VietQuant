@@ -52,9 +52,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 from vietquant.numerics import brentq, inv, normal_ppf
+from vietquant.numerics.optimize import nelder_mead
 from vietquant.stats._validate import finite_series, int_at_least, open_unit
 from vietquant.stats.volatility import GarchModel, fit_garch
-from vietquant.synth.calibrate import nelder_mead
 
 _EULER_GAMMA = 0.5772156649015329
 

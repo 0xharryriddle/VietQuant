@@ -19,10 +19,12 @@ units of that objective (expected-return units per period for mean–variance).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cache
 from typing import Any
 
+from vietquant.plugins import Registry
 from vietquant.portfolio._cardinality import clean_zero, solve_cardinality
 from vietquant.portfolio._linalg import (
     Matrix,
@@ -54,6 +56,7 @@ __all__ = [
     "mean_variance",
     "minimum_variance",
     "optimize",
+    "optimizers",
     "risk_parity",
 ]
 
@@ -1121,29 +1124,50 @@ OPTIMIZERS = (
     "hrp",
 )
 
+Optimizer = Callable[..., Allocation]
 
-def optimize(
-    method: str,
-    cov: Sequence[Sequence[float]] | None = None,
-    *,
-    mu: Sequence[float] | None = None,
-    constraints: Constraints | None = None,
-    names: Sequence[str] | None = None,
-    returns: Sequence[Sequence[float]] | None = None,
-    **options: Any,
-) -> Allocation:
-    """Run a named optimiser (see :data:`OPTIMIZERS`); ``options`` are forwarded to it
-    (``risk_aversion``/``target_return``, ``risk_free``, ``linkage``, ``budgets``, ``tol``).
-    Expected returns ``mu`` are required by ``mean_variance`` and ``max_sharpe`` only.
 
-    The scenario optimisers of :data:`vietquant.portfolio.meanrisk.SCENARIO_OPTIMIZERS`
-    (``mean_risk``, ``min_cvar``, ``min_mad``, ``min_semi_mad``, ``min_cdar``, ``min_worst``,
-    ``min_evar``, ``min_mdd``, ``min_gmd``, ``risk_budget``) take the scenario matrix as
-    ``returns`` (``cov`` is not used); ``mean_risk`` and ``risk_budget`` read ``measure`` (and
-    ``objective``, ``level``, ...) from ``options``."""
-    from vietquant.portfolio import meanrisk
+def _covariance_optimizer(method: str, fn: Callable[..., Allocation]) -> Optimizer:
+    def run(
+        cov: Sequence[Sequence[float]] | None,
+        *,
+        mu: Sequence[float] | None = None,
+        constraints: Constraints | None = None,
+        names: Sequence[str] | None = None,
+        returns: Sequence[Sequence[float]] | None = None,
+        **options: Any,
+    ) -> Allocation:
+        if cov is None:
+            raise ValueError(f"{method} needs a covariance matrix")
+        if method in ("mean_variance", "max_sharpe"):
+            if mu is None:
+                raise ValueError(f"{method} needs expected returns (mu)")
+            return fn(cov, mu, constraints=constraints, names=names, **options)
+        if method == "equal_weight":
+            check_covariance(cov)
+            if options:
+                raise ValueError(f"equal_weight takes no options, got {sorted(options)}")
+            return fn(names if names is not None else len(cov), constraints)
+        if method in ("inverse_volatility", "min_variance"):
+            return fn(cov, constraints, names, **options)
+        return fn(cov, constraints=constraints, names=names, **options)
 
-    if method in meanrisk.SCENARIO_OPTIMIZERS:
+    run.__name__ = run.__qualname__ = fn.__name__
+    return run
+
+
+def _scenario_optimizer(method: str) -> Optimizer:
+    def run(
+        cov: Sequence[Sequence[float]] | None,
+        *,
+        mu: Sequence[float] | None = None,
+        constraints: Constraints | None = None,
+        names: Sequence[str] | None = None,
+        returns: Sequence[Sequence[float]] | None = None,
+        **options: Any,
+    ) -> Allocation:
+        from vietquant.portfolio import meanrisk
+
         if returns is None:
             raise ValueError(f"{method} needs the scenario matrix (returns=)")
         if method == "risk_budget":
@@ -1159,27 +1183,67 @@ def optimize(
         return meanrisk.mean_risk(
             returns, method, mu=mu, constraints=constraints, names=names, **options
         )
-    if cov is None:
-        raise ValueError(f"{method} needs a covariance matrix")
-    if method not in OPTIMIZERS:
-        known = list(OPTIMIZERS) + list(meanrisk.SCENARIO_OPTIMIZERS)
-        raise ValueError(f"unknown optimizer {method!r}; choose from {known}")
-    if method in ("mean_variance", "max_sharpe"):
-        if mu is None:
-            raise ValueError(f"{method} needs expected returns (mu)")
-        fn = mean_variance if method == "mean_variance" else max_sharpe
-        return fn(cov, mu, constraints=constraints, names=names, **options)
-    if method == "equal_weight":
-        check_covariance(cov)
-        if options:
-            raise ValueError(f"equal_weight takes no options, got {sorted(options)}")
-        return equal_weight(names if names is not None else len(cov), constraints)
-    simple = {
+
+    run.__module__ = "vietquant.portfolio.meanrisk"
+    run.__name__ = run.__qualname__ = "risk_budgeting" if method == "risk_budget" else "mean_risk"
+    return run
+
+
+@cache
+def _builtin_optimizers() -> dict[str, Optimizer]:
+    from vietquant.portfolio.meanrisk import SCENARIO_OPTIMIZERS
+
+    on_covariance = {
+        "equal_weight": equal_weight,
         "inverse_volatility": inverse_volatility,
         "min_variance": minimum_variance,
+        "mean_variance": mean_variance,
+        "max_sharpe": max_sharpe,
         "risk_parity": risk_parity,
         "hrp": hierarchical_risk_parity,
-    }[method]
-    if method in ("inverse_volatility", "min_variance"):
-        return simple(cov, constraints, names, **options)
-    return simple(cov, constraints=constraints, names=names, **options)
+    }
+    return {
+        **{name: _covariance_optimizer(name, fn) for name, fn in on_covariance.items()},
+        **{name: _scenario_optimizer(name) for name in SCENARIO_OPTIMIZERS},
+    }
+
+
+optimizers: Registry[Optimizer] = Registry(
+    "optimizer",
+    "vietquant.optimizers",
+    callable,
+    "a callable optimizer(cov, *, mu, constraints, names, returns, **options) -> "
+    "vietquant.portfolio.Allocation: cov is the N x N covariance (None when the caller has "
+    "only scenarios), mu the expected returns or None, constraints a Constraints or None, "
+    "names the asset names or None, returns the T x N return rows or None",
+    _builtin_optimizers,
+    usage="optimize(N, cov, mu=..., constraints=..., names=..., returns=..., **options); "
+    'config "optimizer": N of optimized_portfolio (a plugged-in optimizer gets the estimated '
+    "covariance, the sample-mean mu, the lookback returns and the budget and bound "
+    "constraints); apply_weights(multi, weights=N)",
+)
+
+
+def optimize(
+    method: str,
+    cov: Sequence[Sequence[float]] | None = None,
+    *,
+    mu: Sequence[float] | None = None,
+    constraints: Constraints | None = None,
+    names: Sequence[str] | None = None,
+    returns: Sequence[Sequence[float]] | None = None,
+    **options: Any,
+) -> Allocation:
+    """Run a named optimiser of the :data:`optimizers` slot (the built-ins are
+    :data:`OPTIMIZERS` and the scenario optimisers below); ``options`` are forwarded to it
+    (``risk_aversion``/``target_return``, ``risk_free``, ``linkage``, ``budgets``, ``tol``).
+    Expected returns ``mu`` are required by ``mean_variance`` and ``max_sharpe`` only.
+
+    The scenario optimisers of :data:`vietquant.portfolio.meanrisk.SCENARIO_OPTIMIZERS`
+    (``mean_risk``, ``min_cvar``, ``min_mad``, ``min_semi_mad``, ``min_cdar``, ``min_worst``,
+    ``min_evar``, ``min_mdd``, ``min_gmd``, ``risk_budget``) take the scenario matrix as
+    ``returns`` (``cov`` is not used); ``mean_risk`` and ``risk_budget`` read ``measure`` (and
+    ``objective``, ``level``, ...) from ``options``."""
+    return optimizers.get(method)(
+        cov, mu=mu, constraints=constraints, names=names, returns=returns, **options
+    )

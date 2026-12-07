@@ -35,7 +35,14 @@ from vietquant.bench.runners import (
     urllib_transport,
 )
 from vietquant.evals import report
-from vietquant.evals.core import EvalError, EvalItem, Score, score, strip_reasoning
+from vietquant.evals.core import (
+    EvalError,
+    EvalItem,
+    Score,
+    score,
+    scorer_for,
+    strip_reasoning,
+)
 
 __all__ = [
     "GenConfig",
@@ -502,6 +509,7 @@ def evaluate(
     judge_errors: list[str] = []
     judge_usage = {"calls": 0, "tokens": 0}
     if judged:
+        scorer_for("judge")
         if judge is None:
             raise EvalError(
                 f"{benchmark} is graded by an LLM judge; set --judge-model (and --judge-base-url)"

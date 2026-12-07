@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from marketplace_support import build_sdist, build_wheel
 
+from vietquant import plugins
 from vietquant.marketplace import (
     SCHEMA,
     WARNING,
@@ -47,8 +48,10 @@ def test_the_repos_example_plugin_package_becomes_an_index_entry(wheel, entry):
     assert entry["artifact"]["size"] == wheel.stat().st_size
     assert entry["license"] == "MIT" and entry["author"] == "VietQuant examples"
     assert entry["requires_python"] == ">=3.11" and entry["requires_dist"] == ["vietquant"]
-    # one of every extension point of vietquant.plugins, from the wheel's entry_points.txt
-    assert set(entry["entry_points"]) == set(plugin_groups())
+    # one of every lab extension point, from the wheel's entry_points.txt; every slot of
+    # vietquant.layers is an accepted group
+    assert set(entry["entry_points"]) == {registry.group for registry in plugins.REGISTRIES}
+    assert set(entry["entry_points"]) < set(plugin_groups())
     assert entry["entry_points"]["vietquant.strategies"] == {
         "donchian_breakout": "vietquant_example_plugins.strategies:DonchianBreakout"
     }
@@ -134,7 +137,7 @@ def test_sdist_members_are_never_extracted(tmp_path):
         (("name",), "bad name", "name"),
         (("entry_points",), {"console_scripts": {"x": "y:z"}}, "not one of"),
         (("entry_points",), {}, "at least one"),
-        (("entry_points", "vietquant.strategies"), {"Bad-Name": "a:b"}, "names match"),
+        (("entry_points", "vietquant.strategies"), {"bad name": "a:b"}, "names match"),
         (("author",), "", "author"),
         (("signature",), {"principal": "a b", "ssh_signature": "x"}, "principal"),
         (("signature",), {"principal": "alice", "ssh_signature": "nope"}, "ssh_signature"),

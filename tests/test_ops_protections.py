@@ -8,24 +8,29 @@ from decimal import Decimal as D
 
 import pytest
 
+from vietquant import layers
 from vietquant.backtest.engine import BacktestConfig, run_backtest
 from vietquant.backtest.protect import ProtectedStrategy
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import NS_PER_DAY, Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData
 from vietquant.markets.base import TradingCalendar
+from vietquant.plugins import PluginError
 from vietquant.runtime.protections import (
     ClosedTrade,
     ConsecutiveLimitDownGuard,
     CooldownPeriod,
     Duration,
+    Lock,
     LowProfitPairs,
     MaxDrawdown,
+    Protection,
     ProtectionHook,
     ProtectionManager,
     StoplossGuard,
     TradeTracker,
     build_protection,
+    protections,
 )
 
 HOUR = 3600 * 10**9
@@ -416,3 +421,102 @@ class _Untagged(RoundTrip):
     def on_bar(self, ctx: Context) -> None:
         held = ctx.portfolio.position("AAA").quantity
         ctx.order("AAA", D(10) if held == 0 else -held)
+
+
+# ------------------------------------------------------------------ the protections slot
+
+
+class LossLimit(Protection):
+    """Lock everything for ``stop_duration`` once ``trade_limit`` losing trades have closed."""
+
+    kind = "LossLimit"
+
+    def __init__(self, *, trade_limit: int, stop_duration: str) -> None:
+        super().__init__({"trade_limit": trade_limit, "stop_duration": stop_duration})
+        self.trade_limit, self.stop_duration = trade_limit, Duration.parse(stop_duration)
+
+    def lookback_ns(self, now_ns, env):
+        return 0
+
+    def check_global(self, trades, now_ns, side, env):
+        losses = [t for t in trades if t.profit_ratio < 0]
+        if len(losses) < self.trade_limit:
+            return None
+        base = max(t.close_ns for t in losses)
+        return Lock(self.kind, None, None, base, self.stop_duration.after(base, env), "losses")
+
+
+def test_protections_slot_lists_the_built_ins_and_their_aliases():
+    assert layers.slot("protections") is protections
+    assert protections.group == "vietquant.protections"
+    assert protections.names() == sorted(
+        [
+            "ConsecutiveLimitDownGuard",
+            "Cooldown",
+            "CooldownPeriod",
+            "LowProfitPairs",
+            "LowProfitSymbols",
+            "MaxDrawdown",
+            "StoplossGuard",
+        ]
+    )
+    low = {"lookback": "1d", "stop_duration": "1h", "trade_limit": 1}
+    assert isinstance(build_protection({"method": "LowProfitSymbols", **low}), LowProfitPairs)
+    assert isinstance(build_protection({"method": "LowProfitPairs", **low}), LowProfitPairs)
+    with pytest.raises(ValueError, match="unknown protection"):
+        build_protection({"method": ["Cooldown"]})
+
+
+def test_a_plugged_in_protection_locks_entries_through_the_manager(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("protections", "LossLimit", LossLimit)
+    try:
+        spec = {"method": "LossLimit", "trade_limit": 2, "stop_duration": "3h"}
+        m = manager(spec)
+        assert m.protections[0].config() == spec
+        m.record_trade(trade(close_h=1.0))
+        assert m.allows("BBB", HOUR)[0]
+        m.record_trade(trade(close_h=2.0))
+        assert not m.allows("BBB", 2 * HOUR)[0] and not m.allows("AAA", 5 * HOUR - 1)[0]
+        assert m.allows("BBB", 5 * HOUR)[0]
+        with pytest.raises(ValueError, match="invalid parameters for LossLimit"):
+            build_protection({"method": "LossLimit", "trade_limit": 2})
+    finally:
+        layers.unplug("protections", "LossLimit")
+    with pytest.raises(ValueError, match="unknown protection 'LossLimit'"):
+        build_protection({"method": "LossLimit", "trade_limit": 2, "stop_duration": "3h"})
+
+
+def test_a_switched_off_protection_is_refused_under_every_spelling(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("protections", "CooldownPeriod")
+    try:
+        assert "CooldownPeriod" not in protections.names()
+        for method in ("CooldownPeriod", "Cooldown"):
+            with pytest.raises(ValueError, match="switched off"):
+                manager({"method": method, "stop_duration": "1h"})
+    finally:
+        layers.enable("protections", "CooldownPeriod")
+    layers.disable("protections", "Cooldown")
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            build_protection({"method": "Cooldown", "stop_duration": "1h"})
+        assert isinstance(
+            build_protection({"method": "CooldownPeriod", "stop_duration": "1h"}), CooldownPeriod
+        )
+    finally:
+        layers.enable("protections", "Cooldown")
+    assert isinstance(
+        build_protection({"method": "Cooldown", "stop_duration": "1h"}), CooldownPeriod
+    )
+
+
+@pytest.mark.parametrize("value", [CooldownPeriod(stop_duration="1h"), ProtectionManager, len])
+def test_only_protection_classes_plug_into_the_slot(value):
+    with pytest.raises(PluginError, match="Protection subclass"):
+        layers.plug("protections", "NotAProtection", value)
+    for taken in ("StoplossGuard", "Cooldown"):
+        with pytest.raises(PluginError, match="already defined"):
+            layers.plug("protections", taken, LossLimit)
+    with pytest.raises(PluginError, match="names must match"):
+        layers.plug("protections", "loss-limit", LossLimit)

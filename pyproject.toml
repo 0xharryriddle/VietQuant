@@ -48,7 +48,7 @@ all = [
 ]
 
 [project.scripts]
-vietquant = "vietquant.cli.main:main"
+vietquant = "vietquant.cli:main"
 
 [dependency-groups]
 dev = [
@@ -56,6 +56,7 @@ dev = [
   "pytest>=8,<10",
   "ruff>=0.11,<1",
   "maturin>=1.7,<2",
+  "pytest-xdist>=3.6,<4",
 ]
 docs = [
   "mkdocs-material>=9.5,<10",

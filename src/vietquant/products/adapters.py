@@ -8,7 +8,8 @@
 * :func:`video_brief_from_card` builds a :mod:`vietquant.video` brief from stored series.
 * :func:`runtime_config_from_card` builds a ``vietquant live run`` config (simulation or paper,
   never live orders) from a backtest card's strategy and parameters.
-* :func:`make_product` dispatches by name; the pitch lives in :mod:`vietquant.products.pitch`.
+* :func:`make_product` dispatches by name through the ``products`` registry (slot ``products``),
+  so a plugged-in adapter is made the same way; the pitch lives in :mod:`vietquant.products.pitch`.
 
 Honest limits: the number gate proves a figure equals a figure of the card, not that the sentence
 around it is true, and because the card's own sentences (claim, contexts, limits) are facts too,
@@ -22,12 +23,14 @@ import csv
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from vietquant.card.model import Metric, ResearchCard
 from vietquant.card.render import format_metric
+from vietquant.plugins import PluginError, Registry
 from vietquant.studio.facts import FactSheet
 from vietquant.studio.textcheck import (
     DISCLAIMER,
@@ -46,12 +49,17 @@ __all__ = [
     "article_from_card",
     "fact_sheet_from_card",
     "make_product",
+    "product_adapter",
+    "product_formats",
+    "product_kinds",
+    "products",
     "runtime_config_from_card",
     "thread_from_card",
     "video_brief_from_card",
 ]
 
 PRODUCTS = ("thread", "article", "video-brief", "paper", "pitch")
+_Adapter = Callable[..., str]
 _POST_LIMIT = X_LIMIT - 20  # room for the "(i/n)" counter
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 _KIND = {"pct": "pct", "pp": "pp", "int": "int", "vnd": "vnd", "text": "text"}
@@ -687,6 +695,112 @@ def _dump(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
+def product_formats(*formats: str) -> Callable[[_Adapter], _Adapter]:
+    """Decorator that declares the formats a product adapter can write; the first one is the
+    default.  It sets the ``formats`` attribute that the ``products`` registry requires."""
+    if not formats or not all(isinstance(f, str) and f for f in formats):
+        raise ValueError("product_formats needs at least one format name")
+
+    def declare(adapter: _Adapter) -> _Adapter:
+        adapter.formats = tuple(formats)  # type: ignore[attr-defined]
+        return adapter
+
+    return declare
+
+
+@product_formats("txt", "json")
+def _thread(card: ResearchCard, *, fmt: str, as_of: Any, base_dir: Any, **options: Any) -> str:
+    posts = thread_from_card(card, as_of=as_of, **options)
+    if fmt == "json":
+        return _dump(
+            {
+                "schema": "vietquant.product.thread/1",
+                "card_id": card.id,
+                "card_sha256": card.card_sha256,
+                "lang": card.lang,
+                "posts": posts,
+            }
+        )
+    return "\n\n---\n\n".join(posts) + "\n"
+
+
+@product_formats("md")
+def _article(card: ResearchCard, *, fmt: str, as_of: Any, base_dir: Any, **options: Any) -> str:
+    return article_from_card(card, as_of=as_of, **options)
+
+
+@product_formats("json")
+def _video_brief(card: ResearchCard, *, fmt: str, as_of: Any, base_dir: Any, **options: Any) -> str:
+    return _dump(video_brief_from_card(card, base_dir=base_dir, **options))
+
+
+@product_formats("json")
+def _paper(card: ResearchCard, *, fmt: str, as_of: Any, base_dir: Any, **options: Any) -> str:
+    return _dump(runtime_config_from_card(card, **options))
+
+
+@product_formats("md", "html")
+def _pitch(card: ResearchCard, *, fmt: str, as_of: Any, base_dir: Any, **options: Any) -> str:
+    from vietquant.products.pitch import pitch_html, pitch_markdown
+
+    if fmt == "html":
+        return pitch_html(card, as_of=as_of, **options)
+    return pitch_markdown(card, as_of=as_of, **options)
+
+
+_BUILTIN: dict[str, _Adapter] = {
+    "thread": _thread,
+    "article": _article,
+    "video-brief": _video_brief,
+    "paper": _paper,
+    "pitch": _pitch,
+}
+
+
+def _is_adapter(value: object) -> bool:
+    formats = getattr(value, "formats", None)
+    return (
+        callable(value)
+        and isinstance(formats, tuple)
+        and bool(formats)
+        and all(isinstance(f, str) and f for f in formats)
+    )
+
+
+products: Registry[_Adapter] = Registry(
+    "product",
+    "vietquant.products",
+    _is_adapter,
+    "a callable adapter(card, *, fmt, as_of, base_dir, **options) -> str with a `formats` "
+    "tuple of format names (first is the default; set it with "
+    "@vietquant.products.adapters.product_formats('md', ...)); the text must pass the "
+    "compliance lint",
+    lambda: _BUILTIN,
+    usage="make_product(card, N, fmt=...); `vietquant product make CARD --as N`",
+    name_pattern=r"[a-z][a-z0-9_-]{0,47}",
+)
+
+
+def product_kinds() -> tuple[str, ...]:
+    """Every product kind that can be made now: :data:`PRODUCTS` in order, then plugged-in
+    kinds by name.  Kinds that are switched off are left out."""
+    names = products.names()
+    return (*(k for k in PRODUCTS if k in names), *(k for k in names if k not in _BUILTIN))
+
+
+def product_adapter(kind: str) -> _Adapter:
+    """The adapter of product ``kind``; :class:`ProductError` for an unknown kind or one that
+    is switched off."""
+    try:
+        return products.get(kind)
+    except PluginError as exc:
+        if isinstance(kind, str) and kind in products.known():
+            raise ProductError(str(exc)) from None
+        raise ProductError(
+            f"unknown product {kind!r}; use one of {', '.join(product_kinds())}"
+        ) from None
+
+
 def make_product(
     card: ResearchCard,
     kind: str,
@@ -696,43 +810,20 @@ def make_product(
     base_dir: Path | str | None = None,
     **options: Any,
 ) -> str:
-    """Text of product ``kind`` (see :data:`PRODUCTS`) in ``fmt`` (``json``, ``md``, ``txt``,
-    ``html``); ``fmt=None`` picks the product's default.  Extra ``options`` go to the adapter."""
-    from vietquant.products.pitch import pitch_html, pitch_markdown
-
-    allowed = {
-        "thread": ("txt", "json"),
-        "article": ("md",),
-        "video-brief": ("json",),
-        "paper": ("json",),
-        "pitch": ("md", "html"),
-    }
-    if kind not in allowed:
-        raise ProductError(f"unknown product {kind!r}; use one of {', '.join(PRODUCTS)}")
-    fmt = fmt or allowed[kind][0]
-    if fmt not in allowed[kind]:
-        raise ProductError(
-            f"{kind}: format {fmt!r} not available; use {' or '.join(allowed[kind])}"
-        )
-    if kind == "thread":
-        posts = thread_from_card(card, as_of=as_of, **options)
-        if fmt == "json":
-            return _dump(
-                {
-                    "schema": "vietquant.product.thread/1",
-                    "card_id": card.id,
-                    "card_sha256": card.card_sha256,
-                    "lang": card.lang,
-                    "posts": posts,
-                }
-            )
-        return "\n\n---\n\n".join(posts) + "\n"
-    if kind == "article":
-        return article_from_card(card, as_of=as_of, **options)
-    if kind == "video-brief":
-        return _dump(video_brief_from_card(card, base_dir=base_dir, **options))
-    if kind == "paper":
-        return _dump(runtime_config_from_card(card, **options))
-    if fmt == "html":
-        return pitch_html(card, as_of=as_of, **options)
-    return pitch_markdown(card, as_of=as_of, **options)
+    """Text of product ``kind`` (see :func:`product_kinds`) in ``fmt`` (``json``, ``md``,
+    ``txt``, ``html``); ``fmt=None`` picks the product's default.  Extra ``options`` go to the
+    adapter.  The built-in adapters gate their own text; the text of a plugged-in adapter is
+    checked with the compliance lint here."""
+    adapter = product_adapter(kind)
+    allowed: tuple[str, ...] = adapter.formats  # type: ignore[attr-defined]
+    fmt = fmt or allowed[0]
+    if fmt not in allowed:
+        raise ProductError(f"{kind}: format {fmt!r} not available; use {' or '.join(allowed)}")
+    text = adapter(card, fmt=fmt, as_of=as_of, base_dir=base_dir, **options)
+    if kind not in _BUILTIN:
+        if not isinstance(text, str):
+            raise ProductError(f"{kind}: the adapter must return text, got {type(text).__name__}")
+        issues = compliance_issues(text, card.lang)
+        if issues:
+            raise ProductError(issues)
+    return text

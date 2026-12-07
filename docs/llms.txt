@@ -28,6 +28,11 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [High-frequency econometrics and order flow](https://0xharryriddle.github.io/VietQuant/high-frequency-econometrics/): realized measures, jump tests, Hawkes, fBm
 - [Optimal market making and execution](https://0xharryriddle.github.io/VietQuant/market-making-and-execution/): GLFT, micro-price, queues, Almgren–Chriss, Obizhaeva–Wang, Cartea–Jaimungal
 - [Statistical arbitrage, dependence and tail risk](https://0xharryriddle.github.io/VietQuant/statistical-arbitrage/): cointegration, Kalman, OU bands, copulas, EVT, signatures
+- [Fixed income and rates](https://0xharryriddle.github.io/VietQuant/fixed-income/): bonds, zero curves, Nelson–Siegel, swaps, caps and swaptions, Vasicek, CIR, Hull–White
+- [Credit risk](https://0xharryriddle.github.io/VietQuant/credit-risk/): Merton, hazard curves and CDS, Vasicek portfolio model, Basel IRB formula, CVA
+- [Market risk validation and liquidity](https://0xharryriddle.github.io/VietQuant/market-risk/): VaR and ES backtests, scoring rules, liquidity-adjusted VaR
+- [Exotic options, FX and forwards](https://0xharryriddle.github.io/VietQuant/exotic-options/): barrier, digital, lookback, Asian, spread options, Garman–Kohlhagen, quantos, forwards
+- [Time-series models](https://0xharryriddle.github.io/VietQuant/time-series/): ARIMA, VAR, KPSS, Phillips–Perron, Zivot–Andrews
 - [Numerical core](https://0xharryriddle.github.io/VietQuant/numerics/)
 
 ## Research Cards and asking
@@ -53,6 +58,7 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [Evalbench](https://0xharryriddle.github.io/VietQuant/evalbench/): `vietquant evalbench`: a benchmark of computed answers on quant methods, traps and Vietnamese rules
 - [Agent skills](https://0xharryriddle.github.io/VietQuant/agent-skills/): `vietquant agent skills|show|install|mcp-config` for Claude Code, Codex and Cursor
 - [Plugin marketplace](https://0xharryriddle.github.io/VietQuant/marketplace/): a JSON index of plugins with hash and SSH-signature checks; no sandbox
+- [Layers and slots](https://0xharryriddle.github.io/VietQuant/layers/): the seven layers, 31 slots, plugging components in, switching components and upper layers off
 - [Publishing](https://0xharryriddle.github.io/VietQuant/publishing/): `vietquant publish` to the Hugging Face Hub, a dry run by default
 - [Fine-tuning](https://0xharryriddle.github.io/VietQuant/finetune/): an optional MLX LoRA fine-tune on the exercise bank, in a separate environment
 - [Vietnamese and English app](https://0xharryriddle.github.io/VietQuant/app-vietnamese/): the local app in two languages, with an Ask page

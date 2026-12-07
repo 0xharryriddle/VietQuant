@@ -700,7 +700,6 @@ class ResearchTools:
     def portfolio_optimize(self, args: dict[str, Any]) -> dict[str, Any]:
         from vietquant import portfolio as pf
         from vietquant.portfolio.hierarchical import herc, nco
-        from vietquant.portfolio.meanrisk import mean_risk
         from vietquant.research.optimize import metrics_from_returns
 
         self._reserve(1, "portfolio_optimize")
@@ -728,10 +727,11 @@ class ResearchTools:
         )
         with self._guard("portfolio_optimize", before):
             if method == "mean_risk":
-                alloc = mean_risk(
-                    rows,
-                    args.get("measure", "cvar"),
-                    args.get("objective", "min_risk"),
+                alloc = pf.optimize(
+                    "mean_risk",
+                    returns=rows,
+                    measure=args.get("measure", "cvar"),
+                    objective=args.get("objective", "min_risk"),
                     level=args.get("level", 0.95),
                     risk_aversion=args.get("risk_aversion", 1.0),
                     constraints=constraints,
@@ -910,7 +910,12 @@ class ResearchTools:
 def build_research_tools(session: ResearchSession) -> list[Tool]:
     """The research tools whose engines are importable in this installation."""
     tools = ResearchTools(session)
-    sampler_names = _names("vietquant.research.search", "SAMPLERS")
+    try:
+        from vietquant.research.search import samplers
+
+        sampler_names = samplers.names()
+    except ImportError:
+        sampler_names = []
     out_common = {"evidence": _EVIDENCE, "trials": _OBJ}
     search = {**_SEARCH_FIELDS}
     if sampler_names:
@@ -1133,12 +1138,15 @@ def _portfolio_tool(tools: ResearchTools, out_common: dict[str, Any]) -> Tool | 
     try:
         from vietquant.portfolio import Constraints  # noqa: F401
         from vietquant.portfolio.hierarchical import DISTANCES, LINKAGES, herc, nco  # noqa: F401
-        from vietquant.portfolio.meanrisk import OBJECTIVES, mean_risk  # noqa: F401
-        from vietquant.portfolio.optimize import OPTIMIZERS
-        from vietquant.portfolio.riskmeasures import MEASURES
+        from vietquant.portfolio.meanrisk import OBJECTIVES, SCENARIO_OPTIMIZERS
+        from vietquant.portfolio.optimize import OPTIMIZERS, optimizers
+        from vietquant.portfolio.riskmeasures import MEASURES, risk_measures
     except ImportError:
         return None
-    inner = [m for m in OPTIMIZERS if m not in ("mean_variance", "max_sharpe")]
+    on = optimizers.names()
+    no_mu = [m for m in OPTIMIZERS if m not in ("mean_variance", "max_sharpe")]
+    inner = [m for m in no_mu if m in on]
+    inner += [m for m in on if m not in OPTIMIZERS and m not in SCENARIO_OPTIMIZERS]
     return Tool(
         "portfolio_optimize",
         "Portfolio optimisation",
@@ -1156,7 +1164,7 @@ def _portfolio_tool(tools: ResearchTools, out_common: dict[str, Any]) -> Tool | 
                     "maxItems": MAX_PORTFOLIO_ASSETS,
                 },
                 "lookback": {"type": "integer", "minimum": 30, "maximum": MAX_PORTFOLIO_BARS},
-                "measure": {"type": "string", "enum": list(MEASURES)},
+                "measure": {"type": "string", "enum": [m for m in MEASURES if m in risk_measures]},
                 "objective": {"type": "string", "enum": list(OBJECTIVES)},
                 "level": {"type": "number", "minimum": 0.5, "maximum": 0.999},
                 "risk_aversion": {"type": "number", "minimum": 0.000001, "maximum": 1000},

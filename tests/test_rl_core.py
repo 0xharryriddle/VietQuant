@@ -10,8 +10,11 @@ from typing import Any
 
 import pytest
 
+from vietquant import layers
+from vietquant.plugins import PluginError
+from vietquant.rl import registry as registry_module
 from vietquant.rl.core import Env, Wrapper, check_env
-from vietquant.rl.registry import list_envs, make, register, unregister
+from vietquant.rl.registry import environments, list_envs, make, register, unregister
 from vietquant.rl.spaces import Box, Discrete
 
 
@@ -226,3 +229,55 @@ def test_rl_toolkit_imports_without_numpy():
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+# ----------------------------------------------------------------------------------- slot
+def test_environment_slot_lists_the_builtins_without_importing_them():
+    assert environments.slot == "rl_environments"
+    assert environments.names() == sorted(registry_module._BUILTIN)
+    assert len(registry_module._BUILTIN) == 15
+    code = (
+        "import sys; from vietquant.rl.registry import environments, list_envs; "
+        "environments.names(); list(environments.describe()); list_envs(); "
+        "print([m for m in ('numpy', 'gymnasium', 'vietquant.rl.trading') if m in sys.modules])"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"
+
+
+def test_plugged_environment_is_made_and_listed(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("rl_environments", "test/Plugged-v0", Toy)
+    try:
+        env = make("test/Plugged-v0", horizon=3)
+        assert isinstance(env, Toy) and env.horizon == 3
+        assert list_envs()["test/Plugged-v0"].startswith("Contract-keeping toy")
+        with pytest.raises(ValueError, match="already registered"):
+            register("test/Plugged-v0", Toy)
+    finally:
+        layers.unplug("rl_environments", "test/Plugged-v0")
+    assert "test/Plugged-v0" not in list_envs()
+    with pytest.raises(ValueError, match="unknown environment"):
+        make("test/Plugged-v0")
+
+
+def test_switched_off_environment_is_refused(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("rl_environments", "vietquant/Hedging-v0")
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            make("vietquant/Hedging-v0")
+        assert "vietquant/Hedging-v0" not in list_envs()
+    finally:
+        layers.enable("rl_environments", "vietquant/Hedging-v0")
+    assert make("vietquant/Hedging-v0").id == "vietquant/Hedging-v0"
+
+
+def test_environment_slot_refuses_wrong_objects_and_names():
+    with pytest.raises(PluginError, match="Env subclass"):
+        layers.plug("rl_environments", "test/NotEnv-v0", dict)
+    with pytest.raises(PluginError, match="Env subclass"):
+        layers.plug("rl_environments", "test/Instance-v0", Toy())
+    with pytest.raises(PluginError, match="names must match"):
+        layers.plug("rl_environments", "toy", Toy)
+    assert "test/NotEnv-v0" not in environments.known()

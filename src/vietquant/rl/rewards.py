@@ -31,6 +31,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 
+from vietquant.plugins import PluginError, Registry
 from vietquant.rl.core import Action, Env, Info, Observation, StepResult, Wrapper
 
 _EPS = 1e-12
@@ -426,14 +427,41 @@ SHAPERS: dict[str, type[Shaper]] = {
 }
 
 
+def _is_shaper(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, Shaper)
+
+
+def _builtins() -> dict[str, type[Shaper]]:
+    return SHAPERS
+
+
+#: The ``reward_shapers`` slot: every reward name ``make_shaper`` and ``RewardWrapper`` accept.
+shapers: Registry[type[Shaper]] = Registry(
+    "reward shaper",
+    "vietquant.reward_shapers",
+    _is_shaper,
+    "a vietquant.rl.rewards.Shaper subclass: __init__ takes its parameters as keywords, "
+    "__call__(period_return, info=None, prev_equity=None) returns the reward as a float, "
+    "reset() forgets the episode",
+    _builtins,
+    usage="make_shaper(N, **params); RewardWrapper(env, reward=N, **params); "
+    "shaped_returns(returns, reward=N)",
+)
+
+
 def make_shaper(reward: str, **params: Any) -> Shaper:
-    """Build a shaper by name (``SHAPERS``); ``crra``/``cara`` preset ``kind`` of ``utility``."""
-    if reward not in SHAPERS:
-        raise ValueError(f"unknown reward {reward!r}; choose from {sorted(SHAPERS)}")
+    """Build a shaper by name (``SHAPERS`` plus plugged-in ones, see ``shapers``);
+    ``crra``/``cara`` preset ``kind`` of ``utility``."""
+    try:
+        cls = shapers.get(reward)
+    except PluginError:
+        if isinstance(reward, str) and reward in shapers.known():
+            raise
+        raise ValueError(f"unknown reward {reward!r}; choose from {shapers.names()}") from None
     if reward in ("crra", "cara"):
         params = {"kind": reward, **params}
     try:
-        return SHAPERS[reward](**params)
+        return cls(**params)
     except TypeError as exc:
         raise ValueError(f"reward {reward!r}: {exc}") from exc
 

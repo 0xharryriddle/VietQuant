@@ -11,6 +11,10 @@ Sizers: :class:`FixedSize`, :class:`PercentOfEquity`, :class:`AllIn` (cash), :cl
 and :class:`VolatilityTarget` (notional such that the position's annualised volatility is the
 target).  ``max_fraction`` on any sizer caps the notional at that fraction of equity.
 
+Names are resolved by :data:`sizers` (slot ``sizers`` of :mod:`vietquant.layers`): a
+:class:`Sizer` subclass registered there, or installed under the entry-point group
+``vietquant.sizers``, is accepted by :func:`sizer_from_spec` like a built-in.
+
 Money is ``Decimal``; the volatility and Kelly estimates use floats and are converted at the end.
 Futures: the notional of one contract is ``price * Instrument.multiplier``.
 """
@@ -24,6 +28,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from vietquant.backtest.strategy import Context
+from vietquant.plugins import Registry
 
 __all__ = [
     "SIZERS",
@@ -35,6 +40,7 @@ __all__ = [
     "Sizer",
     "VolatilityTarget",
     "sizer_from_spec",
+    "sizers",
 ]
 
 _ZERO = Decimal(0)
@@ -354,6 +360,21 @@ SIZERS: Mapping[str, type[Sizer]] = {
 }
 
 
+def _is_sizer(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, Sizer)
+
+
+sizers: Registry[type[Sizer]] = Registry(
+    "sizer",
+    "vietquant.sizers",
+    _is_sizer,
+    "a Sizer subclass that implements notional(ctx, symbol, price, stop) -> Decimal and is "
+    "built as cls(**params)",
+    lambda: dict(SIZERS),
+    usage='sizer_from_spec(N) or sizer_from_spec({"name": N, **params})',
+)
+
+
 def sizer_from_spec(spec: Sizer | str | Mapping[str, object]) -> Sizer:
     """A sizer from an instance, a name (defaults) or ``{"name": ..., **params}`` (JSON form)."""
     if isinstance(spec, Sizer):
@@ -366,10 +387,9 @@ def sizer_from_spec(spec: Sizer | str | Mapping[str, object]) -> Sizer:
         name = str(spec["name"])
     else:
         raise ValueError("a sizer spec is a Sizer, a name or a mapping with a 'name'")
-    try:
-        cls = SIZERS[name]
-    except KeyError:
-        raise ValueError(f"unknown sizer {name!r}; choose from {sorted(SIZERS)}") from None
+    if name not in sizers.known():
+        raise ValueError(f"unknown sizer {name!r}; choose from {sizers.names()}")
+    cls = sizers.get(name)
     try:
         return cls(**params)  # type: ignore[arg-type]
     except TypeError as exc:

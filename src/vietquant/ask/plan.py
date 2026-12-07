@@ -331,11 +331,11 @@ def plan_command(plan: ResearchPlan) -> str:
 
 
 def _suggestions(question: str, lang: str, count: int = 3) -> tuple[str, ...]:
-    from vietquant.recipes import RECIPES
+    from vietquant.recipes import list_recipes
 
     words = set(fold(question).split())
     scored = []
-    for recipe in RECIPES:
+    for recipe in list_recipes():
         text = recipe.question[lang]
         other = set(fold(text).split())
         score = len(words & other) / max(1, len(words | other))
@@ -349,10 +349,10 @@ def _norm_q(text: str) -> str:
 
 
 def _recipe_for(question: str) -> Any:
-    from vietquant.recipes import RECIPES
+    from vietquant.recipes import list_recipes
 
     key = _norm_q(question)
-    for recipe in RECIPES:
+    for recipe in list_recipes():
         if key in (_norm_q(recipe.question["vi"]), _norm_q(recipe.question["en"])):
             return recipe
     return None

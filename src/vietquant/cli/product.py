@@ -6,9 +6,17 @@ import argparse
 import sys
 from pathlib import Path
 
-from vietquant.products.adapters import PRODUCTS
+from vietquant.products.adapters import ProductError, product_adapter, product_kinds
 
 _SUFFIX_FORMAT = {".json": "json", ".md": "md", ".txt": "txt", ".html": "html", ".htm": "html"}
+
+
+def _kind(value: str) -> str:
+    try:
+        product_adapter(value)
+    except ProductError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    return value
 
 
 def add_product_parser(commands: argparse._SubParsersAction) -> None:
@@ -24,7 +32,14 @@ def add_product_parser(commands: argparse._SubParsersAction) -> None:
     actions = product.add_subparsers(dest="product_command", required=True)
     make = actions.add_parser("make", help="make one product from a card")
     make.add_argument("card", type=Path, help="Research Card (.json, .md or .html)")
-    make.add_argument("--as", dest="kind", required=True, choices=PRODUCTS, help="product to make")
+    make.add_argument(
+        "--as",
+        dest="kind",
+        required=True,
+        type=_kind,
+        metavar="{" + ",".join(product_kinds()) + "}",
+        help="product to make",
+    )
     make.add_argument(
         "--out", type=Path, help="output file; the suffix picks the format (default: print)"
     )
@@ -70,18 +85,18 @@ def run_product_command(args: argparse.Namespace) -> int:
             if args.kind == "thread" and fmt == "md":
                 fmt = "txt"
         options: dict[str, object] = {}
-        if args.kind in ("thread", "article", "pitch"):
-            options["lang"] = args.lang
-        elif args.kind == "video-brief":
+        if args.kind == "video-brief":
             options.update(
                 template=args.template, platform=args.platform, theme=args.theme,
                 target_seconds=args.target_seconds,
             )  # fmt: skip
-        else:
+        elif args.kind == "paper":
             options.update(
                 provider=args.provider, symbols=_split(args.symbols),
                 instruments=_split(args.instruments), duration_s=args.duration,
             )  # fmt: skip
+        else:
+            options["lang"] = args.lang
         text = make_product(
             card, args.kind, fmt=fmt, as_of=args.as_of, base_dir=args.card.parent, **options
         )

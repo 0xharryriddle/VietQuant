@@ -9,6 +9,7 @@ nothing.  See ``docs/markets.md``.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Callable
 
 from vietquant.markets.base import (
     FeeSchedule,
@@ -20,6 +21,7 @@ from vietquant.markets.base import (
     TradingCalendar,
 )
 from vietquant.markets.rulebook import Rulebook, RuleVersion, venue_transfer
+from vietquant.plugins import PluginError, Registry, lazy
 
 #: id -> "module:attribute" of a zero-argument factory returning MarketRules.
 _BUILTIN: dict[str, str] = {
@@ -34,8 +36,8 @@ _BUILTIN: dict[str, str] = {
     "fx.spot": "vietquant.markets.fx:spot",
     "futures.cme": "vietquant.markets.futures:cme",
 }
-_CUSTOM: dict[str, MarketRules] = {}
 _CACHE: dict[str, MarketRules] = {}
+_BUILT: dict[str, tuple[object, MarketRules]] = {}
 #: id -> "module:attribute" of a ``(latest_rules) -> Rulebook`` factory for profiles with history.
 _HISTORY: dict[str, str] = {
     "vn.hose": "vietquant.markets.vn_history:hose_rulebook",
@@ -45,22 +47,49 @@ _HISTORY: dict[str, str] = {
 _BOOKS: dict[str, Rulebook] = {}
 
 
+def _is_market(value: object) -> bool:
+    return isinstance(value, MarketRules) or callable(value)
+
+
+_LAZY: dict[str, MarketRules | Callable[[], MarketRules]] = {
+    name: lazy(target) for name, target in _BUILTIN.items()
+}
+
+#: The ``markets`` slot: every venue id, built in, registered or installed.
+markets: Registry[MarketRules | Callable[[], MarketRules]] = Registry(
+    "market",
+    "vietquant.markets",
+    _is_market,
+    "a vietquant.markets.MarketRules, or a zero-argument callable returning one, whose 'id' "
+    "equals the registered name",
+    lambda: _LAZY,
+    usage='get_market(N); lab config "market": N; vietquant markets N',
+    name_pattern=r"[a-z][a-z0-9_.-]{0,63}",
+)
+
+
 def list_markets() -> list[str]:
-    return sorted({*_BUILTIN, *_CUSTOM})
+    return markets.names()
+
+
+def _checked(market_id: str, rules: object) -> MarketRules:
+    if not isinstance(rules, MarketRules) or rules.id != market_id:
+        raise RuntimeError(f"profile {market_id!r} returned the wrong rules")
+    return rules
 
 
 def get_market(market_id: str) -> MarketRules:
-    if market_id in _CUSTOM:
-        return _CUSTOM[market_id]
-    if market_id not in _BUILTIN:
-        raise ValueError(f"unknown market {market_id!r}; choose from {list_markets()}")
-    if market_id not in _CACHE:
-        module, _, attr = _BUILTIN[market_id].partition(":")
-        rules = getattr(importlib.import_module(module), attr)()
-        if not isinstance(rules, MarketRules) or rules.id != market_id:
-            raise RuntimeError(f"profile {market_id!r} returned the wrong rules")
-        _CACHE[market_id] = rules
-    return _CACHE[market_id]
+    source = markets.get(market_id)
+    if isinstance(source, MarketRules):
+        return _checked(market_id, source)
+    if market_id in _BUILTIN:
+        if market_id not in _CACHE:
+            _CACHE[market_id] = _checked(market_id, source())
+        return _CACHE[market_id]
+    built = _BUILT.get(market_id)
+    if built is None or built[0] is not source:
+        built = _BUILT[market_id] = (source, _checked(market_id, source()))
+    return built[1]
 
 
 def get_rulebook(market_id: str) -> Rulebook:
@@ -68,7 +97,7 @@ def get_rulebook(market_id: str) -> Rulebook:
 
     A profile without recorded history (and every custom registered market) is a single version
     effective for all time."""
-    if market_id in _CUSTOM or market_id not in _HISTORY:
+    if market_id not in _HISTORY:
         return Rulebook.single(get_market(market_id))
     if market_id not in _BOOKS:
         module, _, attr = _HISTORY[market_id].partition(":")
@@ -88,15 +117,16 @@ def register_market(rules: MarketRules) -> None:
     """Add a custom venue profile for the life of the process."""
     if not isinstance(rules, MarketRules):
         raise ValueError("rules must be a MarketRules")
-    if rules.id in _BUILTIN or rules.id in _CUSTOM:
+    if rules.id in markets.known():
         raise ValueError(f"market {rules.id!r} is already registered")
-    _CUSTOM[rules.id] = rules
+    markets.register(rules.id, rules)
 
 
 def unregister_market(market_id: str) -> None:
-    if market_id not in _CUSTOM:
-        raise ValueError(f"market {market_id!r} is not a registered custom market")
-    del _CUSTOM[market_id]
+    try:
+        markets.unregister(market_id)
+    except PluginError:
+        raise ValueError(f"market {market_id!r} is not a registered custom market") from None
 
 
 __all__ = [

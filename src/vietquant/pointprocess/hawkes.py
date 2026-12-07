@@ -48,6 +48,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from vietquant.numerics import LinAlgError, inv
+from vietquant.numerics.optimize import MinimizeResult, bfgs_minimize
 
 _MAX_EVENTS = 5_000_000
 
@@ -364,81 +365,6 @@ def loglikelihood_gradient(
     m = model.as_sumexp()
     ts = _check_times(times, horizon, minimum=0)
     return _loglik_grad(ts, horizon, m.mu, m.alphas, m.betas, True)
-
-
-# ------------------------------------------------------------------------------ optimiser
-@dataclass(frozen=True, slots=True)
-class MinimizeResult:
-    x: list[float]
-    fun: float
-    grad: list[float]
-    iterations: int
-    converged: bool
-
-
-def bfgs_minimize(
-    fg: Callable[[list[float]], tuple[float, list[float]]],
-    x0: Sequence[float],
-    *,
-    gtol: float = 1e-7,
-    max_iter: int = 300,
-    max_step: float = 2.0,
-) -> MinimizeResult:
-    """BFGS with Armijo backtracking on ``fg(x) -> (f, grad)`` (unconstrained, hand-written)."""
-    n = len(x0)
-    x = list(x0)
-    f, g = fg(x)
-    if not math.isfinite(f):
-        raise ValueError("objective is not finite at the starting point")
-    hinv = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
-    converged = False
-    it = 0
-    for it in range(1, max_iter + 1):
-        if max(abs(v) for v in g) < gtol:
-            converged = True
-            it -= 1
-            break
-        p = [-sum(hinv[i][j] * g[j] for j in range(n)) for i in range(n)]
-        slope = sum(a * b for a, b in zip(g, p, strict=True))
-        if slope >= 0.0:
-            hinv = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
-            p = [-v for v in g]
-            slope = -sum(v * v for v in g)
-        biggest = max(abs(v) for v in p)
-        if biggest > max_step:
-            p = [v * max_step / biggest for v in p]
-            slope *= max_step / biggest
-        step = 1.0
-        accepted = False
-        for _ in range(50):
-            xn = [a + step * b for a, b in zip(x, p, strict=True)]
-            fn, gn = fg(xn)
-            if math.isfinite(fn) and fn <= f + 1e-4 * step * slope:
-                accepted = True
-                break
-            step *= 0.5
-        if not accepted:
-            converged = max(abs(v) for v in g) < 1e-4
-            break
-        s = [a - b for a, b in zip(xn, x, strict=True)]
-        y = [a - b for a, b in zip(gn, g, strict=True)]
-        sy = sum(a * b for a, b in zip(s, y, strict=True))
-        if sy > 1e-12 * math.sqrt(sum(a * a for a in s) * sum(b * b for b in y)):
-            hy = [sum(hinv[i][j] * y[j] for j in range(n)) for i in range(n)]
-            yhy = sum(a * b for a, b in zip(y, hy, strict=True))
-            for i in range(n):
-                for j in range(n):
-                    hinv[i][j] += (sy + yhy) * s[i] * s[j] / (sy * sy) - (
-                        hy[i] * s[j] + s[i] * hy[j]
-                    ) / sy
-        small = abs(f - fn) <= 1e-13 * (1.0 + abs(f))
-        x, f, g = xn, fn, gn
-        if small and max(abs(v) for v in g) < 1e-3:
-            converged = True
-            break
-    else:
-        converged = max(abs(v) for v in g) < gtol
-    return MinimizeResult(x, f, g, it, converged)
 
 
 def observed_cov(

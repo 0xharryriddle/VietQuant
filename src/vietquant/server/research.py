@@ -201,12 +201,12 @@ def _space(value: object) -> dict[str, Any]:
 
 
 def _sampler(body: dict[str, Any]) -> str | dict[str, Any]:
-    from vietquant.research.search import SAMPLERS
+    from vietquant.research.search import samplers
 
     value = body.get("sampler", "random")
     name = value.get("name") if isinstance(value, dict) else value
-    if not isinstance(name, str) or name.lower() not in SAMPLERS:
-        raise _bad(f"sampler must be one of {sorted(SAMPLERS)} or an object with a name.")
+    if not isinstance(name, str) or name.lower() not in samplers:
+        raise _bad(f"sampler must be one of {samplers.names()} or an object with a name.")
     return value
 
 
@@ -649,7 +649,10 @@ async def _portfolio_optimize(req: Request) -> dict | Response:
     body = _config_object(req)
     _only(body, {"data", "method"}, {"symbols", "lookback", "params", "constraints"}, "body")
     data_spec = _data_spec(body["data"], req)
-    method = _choice(body, "method", "mean_risk", _PORTFOLIO_METHODS)
+    from vietquant.portfolio.optimize import optimizers
+
+    methods = tuple(m for m in _PORTFOLIO_METHODS if m != "mean_risk" or m in optimizers)
+    method = _choice(body, "method", "mean_risk", methods)
     symbols = body.get("symbols")
     if symbols is not None and (
         not isinstance(symbols, list)
@@ -692,9 +695,12 @@ async def _portfolio_optimize(req: Request) -> dict | Response:
             {"inner", "outer", "linkage_method", "distance", "n_clusters", "max_clusters"},
             "params",
         )  # fmt: skip
-        from vietquant.portfolio import OPTIMIZERS, mean_returns, nco
+        from vietquant.portfolio import OPTIMIZERS, SCENARIO_OPTIMIZERS, mean_returns, nco
 
-        solvers = tuple(OPTIMIZERS)
+        on = optimizers.names()
+        solvers = tuple(m for m in OPTIMIZERS if m in on) + tuple(
+            m for m in on if m not in OPTIMIZERS and m not in SCENARIO_OPTIMIZERS
+        )
         options = {
             "inner": _choice(params, "inner", "min_variance", solvers),
             "outer": _choice(params, "outer", "min_variance", solvers),
@@ -751,7 +757,8 @@ async def _portfolio_optimize(req: Request) -> dict | Response:
 def _mean_risk_runner(
     params: dict[str, Any], constraints: dict[str, Any], names: list[str]
 ) -> Callable[[list[list[float]]], Any]:
-    from vietquant.portfolio import MEASURES, OBJECTIVES, Constraints, mean_risk
+    from vietquant.portfolio import MEASURES, OBJECTIVES, Constraints, optimize
+    from vietquant.portfolio.riskmeasures import risk_measures
 
     _only(
         params, set(),
@@ -760,7 +767,9 @@ def _mean_risk_runner(
         "params",
     )  # fmt: skip
     options: dict[str, Any] = {
-        "measure": _choice(params, "measure", "cvar", tuple(MEASURES)),
+        "measure": _choice(
+            params, "measure", "cvar", tuple(m for m in MEASURES if m in risk_measures)
+        ),
         "objective": _choice(params, "objective", "min_risk", tuple(OBJECTIVES)),
         "level": _number(params, "level", 0.95, 0.5, 0.999),
         "risk_aversion": _number(params, "risk_aversion", 1.0, 1e-6, 1e6),
@@ -787,7 +796,7 @@ def _mean_risk_runner(
         if key in constraints:
             spec[key] = _number(constraints, key, None, low, high)
     options["constraints"] = Constraints(**spec)
-    return lambda rows: mean_risk(rows, names=names, **options)
+    return lambda rows: optimize("mean_risk", returns=rows, names=names, **options)
 
 
 # ------------------------------------------------------------------------------ /audit

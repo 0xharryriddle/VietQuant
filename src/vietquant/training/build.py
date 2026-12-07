@@ -192,8 +192,9 @@ def parse_recipe(obj: Any, *, base_dir: Path = Path(".")) -> Recipe:
     if validation + test >= 1:
         raise TrainingDataError("recipe.splits: validation + test must be below 1")
 
-    generator_names = list(tasks.GENERATORS)
-    domains = sorted({g.domain for g in tasks.GENERATORS.values()})
+    generators = tasks.list_generators()
+    generator_names = [g.name for g in generators]
+    domains = sorted({g.domain for g in generators})
     sections: dict[str, dict[str, Any] | None] = {}
     if "sft" in top:
         sft = _section(top["sft"], "sft", {"n", "generators", "domains", "reasoning", "formats"})
@@ -325,9 +326,10 @@ def _select(section: Mapping[str, Any]) -> list[str] | None:
     domains = section.get("domains")
     if names is None and domains is None:
         return None
-    pool = list(names) if names is not None else list(tasks.GENERATORS)
+    domain_of = {g.name: g.domain for g in tasks.list_generators()}
+    pool = list(names) if names is not None else list(domain_of)
     if domains is not None:
-        pool = [n for n in pool if tasks.GENERATORS[n].domain in set(domains)]
+        pool = [n for n in pool if domain_of[n] in set(domains)]
     if not pool:
         raise TrainingDataError("recipe: the generator and domain filters select nothing")
     return pool

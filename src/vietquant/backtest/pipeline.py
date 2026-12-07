@@ -28,7 +28,8 @@ Config (all JSON)::
   ``high_volatility``) over ``lookback`` bars skipping the last ``skip``; omitted = every symbol
   of the universe (``symbols`` restricts it).
 * ``weigh``: ``equal``, ``inverse_volatility`` (log returns over ``lookback``, as the built-in),
-  or any of :data:`~vietquant.portfolio.optimize.OPTIMIZERS`, ``herc``, ``nco``, ``schur``; a dict
+  or any name of the ``optimizers`` slot (:data:`~vietquant.portfolio.optimize.OPTIMIZERS`, the
+  scenario optimisers, plug-ins), ``herc``, ``nco``, ``schur``; a dict
   ``{"method": ..., "lookback": ..., "covariance": ..., "mu": "mean" | "ew_mean" |
   "james_stein", "options": {...}}`` sets the details (``covariance`` any of
   :data:`~vietquant.portfolio.estimators.COVARIANCE_METHODS_EXT`).
@@ -65,13 +66,13 @@ from vietquant.core.schedule import (
 )
 from vietquant.portfolio.covariance import mean_returns
 from vietquant.portfolio.estimators import (
-    COVARIANCE_METHODS_EXT,
+    covariance_estimators,
     estimate_covariance_ext,
     ew_mean,
     james_stein_mean,
 )
 from vietquant.portfolio.hierarchical import herc, nco, schur_complementary
-from vietquant.portfolio.optimize import OPTIMIZERS, Constraints, optimize
+from vietquant.portfolio.optimize import OPTIMIZERS, Constraints, optimize, optimizers
 from vietquant.portfolio.schedule import (
     DriftTrigger,
     RebalanceOver,
@@ -89,6 +90,7 @@ __all__ = [
 ]
 
 WEIGHERS = ("equal", "inverse_volatility", *OPTIMIZERS, "herc", "nco", "schur")
+_FIXED_WEIGHERS = ("equal", "inverse_volatility", "herc", "nco", "schur")
 _SELECT_BY = ("momentum", "reversal", "low_volatility", "high_volatility")
 
 
@@ -380,8 +382,10 @@ class WeighOptimizer:
         self, method: str, lookback: int, covariance: str, mu: str, options: Mapping[str, Any],
         cov_options: Mapping[str, Any],
     ) -> None:  # fmt: skip
-        if covariance not in COVARIANCE_METHODS_EXT:
-            raise ValueError(f"covariance must be one of {list(COVARIANCE_METHODS_EXT)}")
+        if covariance not in covariance_estimators:
+            if isinstance(covariance, str):
+                covariance_estimators.require_enabled(covariance)
+            raise ValueError(f"covariance must be one of {covariance_estimators.names()}")
         if mu not in ("mean", "ew_mean", "james_stein"):
             raise ValueError("weigh.mu must be 'mean', 'ew_mean' or 'james_stein'")
         if isinstance(lookback, bool) or not isinstance(lookback, int) or lookback < 3:
@@ -405,7 +409,7 @@ class WeighOptimizer:
         rows = [[columns[s][t] for s in names] for t in range(self.lookback)]
         cov = estimate_covariance_ext(rows, self.covariance, **self.cov_options)
         mu = None
-        if self.method in ("mean_variance", "max_sharpe", "nco"):
+        if self.method in ("mean_variance", "max_sharpe", "nco") or self.method not in WEIGHERS:
             if self.mu == "mean":
                 mu = mean_returns(rows)
             elif self.mu == "ew_mean":
@@ -421,7 +425,7 @@ class WeighOptimizer:
         else:
             alloc = optimize(
                 self.method, cov, mu=mu, constraints=Constraints(long_only=True), names=names,
-                **self.options,
+                returns=rows, **self.options,
             )  # fmt: skip
         state.weights = alloc.as_dict()
         return True
@@ -430,8 +434,10 @@ class WeighOptimizer:
 def build_weigh(spec: object, lookback: int) -> Step:
     cfg: dict[str, Any] = {"method": spec} if isinstance(spec, str) else dict(spec)  # type: ignore[arg-type]
     method = cfg.pop("method", None)
-    if method not in WEIGHERS:
-        raise ValueError(f"weigh.method must be one of {list(WEIGHERS)}")
+    if method not in _FIXED_WEIGHERS and method not in optimizers:
+        if isinstance(method, str):
+            optimizers.require_enabled(method)
+        raise ValueError(f"weigh.method must be one of {[*_FIXED_WEIGHERS, *optimizers.names()]}")
     look = cfg.pop("lookback", lookback)
     options = cfg.pop("options", {})
     covariance = cfg.pop("covariance", "sample")

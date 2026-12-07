@@ -5,12 +5,19 @@ from __future__ import annotations
 import json
 import math
 import random
+import subprocess
+import sys
 from typing import Any
 
 import pytest
 
+from vietquant import layers
+from vietquant.plugins import PluginError
 from vietquant.rl.agents import (
     AGENTS,
+    EXTRA_AGENTS,
+    SB3_AGENTS,
+    TORCH_AGENTS,
     Agent,
     CEMAgent,
     LinearQAgent,
@@ -18,6 +25,9 @@ from vietquant.rl.agents import (
     RandomAgent,
     ReinforceAgent,
     SarsaAgent,
+    agent_class,
+    agent_names,
+    agents,
     make_agent,
 )
 from vietquant.rl.core import Env
@@ -415,3 +425,66 @@ def test_callback_sees_every_record_and_random_agent_stays_in_the_box():
     records = agent.learn(env, 5, seed=0, callback=seen.append)
     assert seen == records and all(r["steps"] == 10 for r in records)
     assert all(env.action_space.contains(agent.act((0.0,))) for _ in range(50))
+
+
+# ----------------------------------------------------------------------------------- slot
+class PluggedAgent(RandomAgent):
+    """A third-party agent: an ``Agent`` subclass with keyword-only parameters."""
+
+
+def test_agent_slot_lists_the_old_tables_without_importing_deep_learning():
+    assert agents.slot == "rl_agents"
+    assert agents.names() == sorted([*AGENTS, *EXTRA_AGENTS, *SB3_AGENTS, *TORCH_AGENTS])
+    assert (len(AGENTS), len(EXTRA_AGENTS), len(SB3_AGENTS), len(TORCH_AGENTS)) == (6, 17, 11, 13)
+    assert {*AGENTS, *EXTRA_AGENTS} <= set(agent_names()) <= set(agents.names())
+    code = (
+        "import sys; from vietquant.rl.agents import agents, agent_names; "
+        "agents.names(); list(agents.describe()); agent_names(); "
+        "heavy = ('numpy', 'torch', 'gymnasium', 'stable_baselines3', 'vietquant.rl.bandits'); "
+        "print([m for m in heavy if m in sys.modules])"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"
+    assert agent_class("ppo").__name__ == "PPOAgent"
+
+
+def test_plugged_agent_is_built_by_make_agent(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("rl_agents", "plugged_random", PluggedAgent)
+    try:
+        assert "plugged_random" in agent_names()
+        agent = make_agent("plugged_random", Corridor(), seed=3)
+        assert type(agent) is PluggedAgent
+        assert len(agent.learn(Corridor(), 2, seed=0)) == 2
+        with pytest.raises(ValueError, match="unknown parameters.*bogus"):
+            make_agent("plugged_random", Corridor(), bogus=1)
+    finally:
+        layers.unplug("rl_agents", "plugged_random")
+    with pytest.raises(ValueError, match="unknown agent"):
+        make_agent("plugged_random", Corridor())
+
+
+@pytest.mark.parametrize("name", ["cem", "ppo", "sb3:ppo", "torch:dqn"])
+def test_switched_off_agent_is_refused(monkeypatch, name):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("rl_agents", name)
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            make_agent(name, Corridor())
+        assert name not in agent_names()
+    finally:
+        layers.enable("rl_agents", name)
+    assert name in agents.names()
+    assert agent_class("cem") is CEMAgent
+
+
+def test_agent_slot_refuses_wrong_objects_and_builtin_names():
+    with pytest.raises(PluginError, match="Agent subclass"):
+        layers.plug("rl_agents", "not_an_agent", dict)
+    with pytest.raises(PluginError, match="Agent subclass"):
+        layers.plug("rl_agents", "a_function", lambda *a, **k: None)
+    for taken in ("cem", "ppo", "sb3:ppo", "torch:dqn"):
+        with pytest.raises(PluginError, match="already defined"):
+            layers.plug("rl_agents", taken, PluggedAgent)
+    with pytest.raises(PluginError, match="names must match"):
+        layers.plug("rl_agents", "Bad Name", PluggedAgent)

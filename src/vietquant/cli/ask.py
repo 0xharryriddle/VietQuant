@@ -199,7 +199,7 @@ def _recipes(args: argparse.Namespace) -> int:
 
 def _quickstart(args: argparse.Namespace) -> int:
     from vietquant.cli.card import QUICKSTART_RECIPE, card_text
-    from vietquant.recipes import RECIPES, run_recipe
+    from vietquant.recipes import list_recipes, run_recipe
 
     out: Path = args.out
     result = run_recipe(QUICKSTART_RECIPE, lang=args.lang)
@@ -209,6 +209,7 @@ def _quickstart(args: argparse.Namespace) -> int:
         card.write(out / f"card.{ext}")
     print(card_text(card), end="")
     vi = args.lang == "vi"
+    count = len(list_recipes())
     print("Bước tiếp theo:" if vi else "Next steps:")
     steps = [
         (
@@ -223,8 +224,8 @@ def _quickstart(args: argparse.Namespace) -> int:
         ),
         (
             "vietquant recipes list",
-            f"xem {len(RECIPES)} câu hỏi mẫu",
-            f"browse the {len(RECIPES)} ready-made questions",
+            f"xem {count} câu hỏi mẫu",
+            f"browse the {count} ready-made questions",
         ),
         (
             'vietquant ask "Hiệu ứng tháng 1 có tồn tại không?" --lang vi'

@@ -20,10 +20,11 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from vietquant.numerics.optimize import nelder_mead
 from vietquant.synth import models
 
 MAX_JUMPS = 6
@@ -170,54 +171,6 @@ class GARCHParams:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-def nelder_mead(
-    f: Callable[[list[float]], float],
-    x0: Sequence[float],
-    step: float = 0.3,
-    tol: float = 1e-10,
-    max_iter: int = 2000,
-) -> tuple[list[float], float]:
-    """Minimise ``f`` with the Nelder–Mead simplex (standard coefficients 1, 2, 0.5, 0.5)."""
-    n = len(x0)
-    pts = [list(x0)]
-    for i in range(n):
-        p = list(x0)
-        p[i] += step
-        pts.append(p)
-    vals = [f(p) for p in pts]
-    for _ in range(max_iter):
-        order = sorted(range(n + 1), key=vals.__getitem__)
-        pts, vals = [pts[i] for i in order], [vals[i] for i in order]
-        if abs(vals[-1] - vals[0]) <= tol * (1.0 + abs(vals[0])):
-            break
-        cen = [sum(p[j] for p in pts[:-1]) / n for j in range(n)]
-
-        def at(c: float, cen: list[float] = cen, worst: list[float] = pts[-1]) -> list[float]:
-            return [cen[j] + c * (worst[j] - cen[j]) for j in range(n)]
-
-        xr = at(-1.0)
-        fr = f(xr)
-        if fr < vals[0]:
-            xe = at(-2.0)
-            fe = f(xe)
-            pts[-1], vals[-1] = (xe, fe) if fe < fr else (xr, fr)
-        elif fr < vals[-2]:
-            pts[-1], vals[-1] = xr, fr
-        else:
-            xc = at(-0.5) if fr < vals[-1] else at(0.5)
-            fc = f(xc)
-            if fc < min(fr, vals[-1]):
-                pts[-1], vals[-1] = xc, fc
-            else:
-                best = pts[0]
-                pts = [best] + [
-                    [best[j] + 0.5 * (p[j] - best[j]) for j in range(n)] for p in pts[1:]
-                ]
-                vals = [vals[0]] + [f(p) for p in pts[1:]]
-    i = min(range(n + 1), key=vals.__getitem__)
-    return pts[i], vals[i]
 
 
 def _sigmoid(u: float) -> float:

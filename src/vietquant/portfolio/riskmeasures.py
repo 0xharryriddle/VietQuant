@@ -35,8 +35,9 @@ to the measure for every positively homogeneous measure (all of the above except
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
+from vietquant.plugins import Registry
 from vietquant.portfolio.risk import _level, historical_cvar
 
 __all__ = [
@@ -60,6 +61,7 @@ __all__ = [
     "omega_ratio",
     "portfolio_risk",
     "risk_gradient",
+    "risk_measures",
     "semi_deviation",
     "semi_mad",
     "semi_variance",
@@ -272,6 +274,72 @@ def _variance(x: list[float]) -> float:
     return math.fsum((v - m) ** 2 for v in x) / (len(x) - 1)
 
 
+def _std(x: list[float]) -> float:
+    return math.sqrt(_variance(x))
+
+
+Measure = Callable[..., float]
+
+
+def _plain(fn: Callable[[list[float]], float]) -> Measure:
+    def measure(r: list[float], *, level: float = 0.95, target: float | None = None) -> float:
+        return fn(r)
+
+    return _named(measure, fn)
+
+
+def _with_level(fn: Callable[[list[float], float], float]) -> Measure:
+    def measure(r: list[float], *, level: float = 0.95, target: float | None = None) -> float:
+        return fn(r, level)
+
+    return _named(measure, fn)
+
+
+def _with_target(fn: Callable[[list[float], float | None], float]) -> Measure:
+    def measure(r: list[float], *, level: float = 0.95, target: float | None = None) -> float:
+        return fn(r, target)
+
+    return _named(measure, fn)
+
+
+def _named(measure: Measure, fn: Callable[..., float]) -> Measure:
+    measure.__name__ = measure.__qualname__ = fn.__name__
+    return measure
+
+
+_BUILTIN_MEASURES: dict[str, Measure] = {
+    "mad": _plain(mad),
+    "semi_mad": _plain(semi_mad),
+    "flpm": _with_target(flpm),
+    "cvar": _with_level(cvar),
+    "cdar": _with_level(cdar),
+    "mdd": _plain(max_drawdown),
+    "add": _plain(average_drawdown),
+    "worst": _plain(worst_realization),
+    "variance": _plain(_variance),
+    "std": _plain(_std),
+    "slpm": _with_target(slpm),
+    "semi_variance": _with_target(semi_variance),
+    "ulcer": _plain(ulcer_index),
+    "gmd": _plain(gini_mean_difference),
+    "evar": _with_level(evar),
+}
+
+risk_measures: Registry[Measure] = Registry(
+    "risk measure",
+    "vietquant.risk_measures",
+    callable,
+    "a callable measure(returns, *, level, target) -> float: the risk (larger is riskier) of "
+    "a list of per-period portfolio returns; level is the confidence and target the "
+    "threshold the caller passed (target may be None)",
+    lambda: _BUILTIN_MEASURES,
+    usage="measure_value(N, r); portfolio_risk(N, weights, scenarios).  A plugged-in measure "
+    "is a plain function without LP form or subgradient, so risk_gradient, "
+    "euler_contributions, mean_risk, risk_budgeting and the strategy config "
+    '"risk_measure" refuse it',
+)
+
+
 def measure_value(
     name: str,
     r: Sequence[float],
@@ -280,43 +348,21 @@ def measure_value(
     target: float | None = None,
 ) -> float:
     """Value of the named measure on the return series ``r`` (``level`` for ``cvar``/``evar``/
-    ``cdar``, ``target`` for ``flpm``/``slpm``/``semi_variance``)."""
-    _check_name(name)
-    x = _series(r)
-    if name == "variance":
-        return _variance(x)
-    if name == "std":
-        return math.sqrt(_variance(x))
-    if name == "mad":
-        return mad(x)
-    if name == "semi_mad":
-        return semi_mad(x)
-    if name == "flpm":
-        return flpm(x, target)
-    if name == "slpm":
-        return slpm(x, target)
-    if name == "semi_variance":
-        return semi_variance(x, target)
-    if name == "cvar":
-        return cvar(x, level)
-    if name == "evar":
-        return evar(x, level)
-    if name == "worst":
-        return worst_realization(x)
-    if name == "gmd":
-        return gini_mean_difference(x)
-    if name == "mdd":
-        return max_drawdown(x)
-    if name == "add":
-        return average_drawdown(x)
-    if name == "cdar":
-        return cdar(x, level)
-    return ulcer_index(x)
+    ``cdar``, ``target`` for ``flpm``/``slpm``/``semi_variance``).  ``name`` is any name of the
+    :data:`risk_measures` slot, built-in or plugged in."""
+    measure = risk_measures.get(name)
+    return measure(_series(r), level=level, target=target)
 
 
-def _check_name(name: str) -> None:
+def _builtin_measure(name: str, user: str) -> None:
+    """Refuse an unknown or switched-off name, and a plugged-in measure where ``user`` needs
+    the LP form or the subgradient that only the built-in measures have."""
+    risk_measures.get(name)
     if name not in MEASURES:
-        raise ValueError(f"unknown risk measure {name!r}; choose from {list(MEASURES)}")
+        raise ValueError(
+            f"risk measure {name!r} is a plug-in without LP form or subgradient; {user} "
+            f"supports only the built-in measures {list(MEASURES)}"
+        )
 
 
 # ----------------------------------------------------------------------------------------
@@ -383,7 +429,7 @@ def risk_gradient(
     target: float | None = None,
 ) -> list[float]:
     """A subgradient of the measure with respect to the weights (see the module docstring)."""
-    _check_name(name)
+    _builtin_measure(name, "risk_gradient")
     rows, t, n = check_scenarios(scenarios)
     w = _check_weights(weights, n)
     r = [math.fsum(a * b for a, b in zip(row, w, strict=True)) for row in rows]

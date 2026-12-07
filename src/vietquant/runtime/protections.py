@@ -27,6 +27,11 @@ at ``base + duration`` where ``base`` is the latest closing time of the trades t
 on bar data the lock therefore lifts at the first bar at or after that time, which is freqtrade's
 "round up to the next candle" rule.
 
+Method names are resolved by :data:`protections` (slot ``protections`` of
+:mod:`vietquant.layers`): a :class:`Protection` subclass registered there, or installed under the
+entry-point group ``vietquant.protections``, is accepted by :func:`build_protection` like a
+built-in.
+
 Stdlib only; money is ``Decimal`` in the tracker and plain ``float`` ratios in the rules.
 """
 
@@ -42,6 +47,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from vietquant.core.domain import NS_PER_SECOND, Bar, from_ns, to_ns
+from vietquant.plugins import Registry
 
 if TYPE_CHECKING:
     from vietquant.markets.base import TradingCalendar
@@ -690,15 +696,39 @@ class ConsecutiveLimitDownGuard(Protection):
         )
 
 
-_REGISTRY: dict[str, type[Protection]] = {
-    "CooldownPeriod": CooldownPeriod,
-    "Cooldown": CooldownPeriod,
-    "StoplossGuard": StoplossGuard,
-    "MaxDrawdown": MaxDrawdown,
-    "LowProfitPairs": LowProfitPairs,
-    "LowProfitSymbols": LowProfitPairs,
-    "ConsecutiveLimitDownGuard": ConsecutiveLimitDownGuard,
+#: Second spellings of built-in methods.  Switching the method off refuses its alias too.
+ALIASES: Mapping[str, str] = {
+    "Cooldown": "CooldownPeriod",
+    "LowProfitSymbols": "LowProfitPairs",
 }
+
+
+def _builtin_protections() -> dict[str, type[Protection]]:
+    return {
+        "CooldownPeriod": CooldownPeriod,
+        "StoplossGuard": StoplossGuard,
+        "MaxDrawdown": MaxDrawdown,
+        "LowProfitPairs": LowProfitPairs,
+        "ConsecutiveLimitDownGuard": ConsecutiveLimitDownGuard,
+    }
+
+
+def _is_protection(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, Protection)
+
+
+protections: Registry[type[Protection]] = Registry(
+    "protection",
+    "vietquant.protections",
+    _is_protection,
+    "a Protection subclass that overrides check_global, check_symbol or observe (each returns "
+    "a Lock or None) and is built as cls(**spec) from the spec without its 'method' key",
+    _builtin_protections,
+    reserved=tuple(ALIASES),
+    usage='node config: "protections": [{"method": N, ...}]; '
+    "ProtectedStrategy(inner, [...]); build_protection({...})",
+    name_pattern=r"[A-Za-z][A-Za-z0-9_]{0,47}",
+)
 
 
 def build_protection(spec: Mapping[str, Any] | Protection) -> Protection:
@@ -710,12 +740,11 @@ def build_protection(spec: Mapping[str, Any] | Protection) -> Protection:
     if not isinstance(spec, Mapping) or "method" not in spec:
         raise ValueError("a protection spec is an object with a 'method' key")
     kwargs = {k: v for k, v in spec.items() if k != "method"}
-    try:
-        cls = _REGISTRY[spec["method"]]
-    except (KeyError, TypeError):
-        raise ValueError(
-            f"unknown protection {spec['method']!r}; known: {sorted(_REGISTRY)}"
-        ) from None
+    method = spec["method"]
+    if not isinstance(method, str) or method not in protections.known():
+        raise ValueError(f"unknown protection {method!r}; known: {protections.names()}")
+    protections.require_enabled(method)
+    cls = protections.get(ALIASES.get(method, method))
     try:
         return cls(**kwargs)
     except TypeError as exc:

@@ -7,18 +7,23 @@ import random
 
 import pytest
 
+from vietquant import layers
+from vietquant.plugins import PluginError
 from vietquant.rl.core import Env, check_env
 from vietquant.rl.rewards import (
+    SHAPERS,
     CostAware,
     CVaRPenalty,
     DifferentialDownsideDeviation,
     DifferentialSharpe,
     RewardWrapper,
+    Shaper,
     UtilityIncrement,
     cara_utility,
     crra_utility,
     make_shaper,
     shaped_returns,
+    shapers,
 )
 from vietquant.rl.spaces import Box, Discrete
 from vietquant.rl.trading import TradingEnv
@@ -322,3 +327,65 @@ def test_wrapper_falls_back_to_the_environment_reward() -> None:
         bad.step(0)
     with pytest.raises(ValueError, match="source"):
         RewardWrapper(Noise(), "dsr", source="nope")
+
+
+# ----------------------------------------------------------------------------------- slot
+class HalfReturn(Shaper):
+    """A third-party shaper: ``scale`` times the period return."""
+
+    name = "half_return"
+
+    def __init__(self, scale: float = 0.5) -> None:
+        self.scale = scale
+
+    def __call__(self, period_return, info=None, prev_equity=None) -> float:
+        return self.scale * period_return
+
+
+def test_shaper_slot_lists_the_builtin_names() -> None:
+    assert shapers.slot == "reward_shapers"
+    assert shapers.names() == sorted(SHAPERS) and len(SHAPERS) == 10
+    assert all(shapers.get(name) is cls for name, cls in SHAPERS.items())
+
+
+def test_plugged_shaper_is_used_by_the_wrapper(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("reward_shapers", "half_return", HalfReturn)
+    try:
+        assert shaped_returns([0.02, -0.04], "half_return") == [0.01, -0.02]
+        assert shaped_returns([0.02], "half_return", scale=2.0) == [0.04]
+        with pytest.raises(ValueError, match="bogus"):
+            make_shaper("half_return", bogus=1)
+        env = RewardWrapper(_trading(), "half_return")
+        env.reset(seed=1)
+        _, reward, _, _, info = env.step(1)
+        assert reward == pytest.approx(0.5 * info["period_return"])
+    finally:
+        layers.unplug("reward_shapers", "half_return")
+    with pytest.raises(ValueError, match="unknown reward"):
+        make_shaper("half_return")
+
+
+def test_switched_off_shaper_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(layers, "_session", {})
+    layers.disable("reward_shapers", "cvar")
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            make_shaper("cvar")
+        with pytest.raises(ValueError, match="switched off"):
+            RewardWrapper(_trading(), "cvar")
+        with pytest.raises(ValueError, match="unknown reward.*'crra'"):
+            make_shaper("sharpe")
+    finally:
+        layers.enable("reward_shapers", "cvar")
+    assert isinstance(make_shaper("cvar"), CVaRPenalty)
+
+
+def test_shaper_slot_refuses_wrong_objects() -> None:
+    with pytest.raises(PluginError, match="Shaper subclass"):
+        layers.plug("reward_shapers", "a_function", lambda r: r)
+    with pytest.raises(PluginError, match="Shaper subclass"):
+        layers.plug("reward_shapers", "an_instance", HalfReturn())
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("reward_shapers", "dsr", HalfReturn)
+    assert "a_function" not in shapers.known()

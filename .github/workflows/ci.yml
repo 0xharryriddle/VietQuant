@@ -1,7 +1,9 @@
 name: CI
 
+# A branch with an open pull request is tested once, by the pull request.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -14,8 +16,12 @@ concurrency:
 
 env:
   UV_VERSION: '0.9.26'
-  # hosted runners are slower than a laptop; tests with a wall-clock budget scale it by this
-  VIETQUANT_TEST_TIME_SCALE: '3'
+  # hosted runners are slower than a laptop, and the tests share the cores; tests with a
+  # wall-clock budget scale it by this
+  VIETQUANT_TEST_TIME_SCALE: '6'
+  # one worker per core; a test file stays on one worker, so its tests keep their order
+  # (tests/conftest.py names the exceptions); the slowest tests are listed in the log
+  PYTEST_ADDOPTS: '-n auto --dist loadfile --durations=25'
 
 jobs:
   lint:

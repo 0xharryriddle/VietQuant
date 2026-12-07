@@ -271,3 +271,70 @@ def test_pipeline_to_weights_matches_event_targets_and_runs_in_the_fast_engine()
     assert np.isnan(w[0]).all()
     result = fast_backtest(panel, w)
     assert result.equity[-1] > 0 and (result.turnover > 0).sum() == len(rebal)
+
+
+def test_weigh_covariance_goes_through_the_slot(monkeypatch) -> None:
+    from vietquant import layers
+
+    monkeypatch.setattr(layers, "_session", {})
+    calls = []
+
+    def identity(returns, **options):
+        calls.append((len(returns), options))
+        n = len(returns[0])
+        return [[float(i == j) for j in range(n)] for i in range(n)]
+
+    weigh = {"method": "min_variance", "lookback": 60, "covariance_options": {"shrink": 1}}
+    layers.plug("covariance_estimators", "identity_test", identity)
+    try:
+        probe = Probe(schedule={"every": 30}, weigh={**weigh, "covariance": "identity_test"})
+        result, _ = run(probe, periods=120)
+        assert result.fills and calls and all(c == (60, {"shrink": 1}) for c in calls)
+        values = list(probe.calls[0][1].values())
+        assert values == pytest.approx([values[0]] * len(values))
+    finally:
+        layers.unplug("covariance_estimators", "identity_test")
+    with pytest.raises(ValueError, match="covariance must be one of"):
+        PipelineStrategy(weigh={"method": "hrp", "covariance": "identity_test"})
+    layers.disable("covariance_estimators", "oas")
+    try:
+        with pytest.raises(ValueError, match="covariance estimator 'oas' is switched off"):
+            PipelineStrategy(weigh={"method": "hrp", "covariance": "oas"})
+    finally:
+        layers.enable("covariance_estimators", "oas")
+    assert PipelineStrategy(weigh={"method": "hrp", "covariance": "oas"})
+
+
+def test_weigh_method_goes_through_the_optimizers_slot(monkeypatch) -> None:
+    from vietquant import layers
+    from vietquant.backtest.pipeline import WEIGHERS
+    from vietquant.portfolio.optimize import OPTIMIZERS, Allocation
+
+    monkeypatch.setattr(layers, "_session", {})
+    assert set(OPTIMIZERS) < set(WEIGHERS)
+    seen = []
+
+    def first_symbol(cov, *, mu=None, constraints=None, names=None, returns=None, **options):
+        seen.append((len(returns), mu is not None, options))
+        return Allocation((1.0,) + (0.0,) * (len(cov) - 1), tuple(names), "first_test")
+
+    layers.plug("optimizers", "first_test", first_symbol)
+    try:
+        weigh = {"method": "first_test", "lookback": 60, "options": {"tilt": 2}}
+        probe = Probe(schedule={"every": 30}, weigh=weigh, gross=0.9)
+        result, _ = run(probe, periods=120)
+        assert result.fills and seen and all(s == (60, True, {"tilt": 2}) for s in seen)
+        target = probe.calls[0][1]
+        assert target["S0"] == pytest.approx(0.9) and sum(target.values()) == pytest.approx(0.9)
+    finally:
+        layers.unplug("optimizers", "first_test")
+    with pytest.raises(ValueError, match="weigh.method must be one of"):
+        PipelineStrategy(weigh="first_test")
+    layers.disable("optimizers", "hrp")
+    try:
+        with pytest.raises(ValueError, match="optimizer 'hrp' is switched off"):
+            PipelineStrategy(weigh="hrp")
+        assert PipelineStrategy(weigh="herc")
+    finally:
+        layers.enable("optimizers", "hrp")
+    assert PipelineStrategy(weigh="hrp")

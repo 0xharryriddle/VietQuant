@@ -29,12 +29,12 @@ from vietquant.mcp.registry import (
 )
 from vietquant.mcp.schema import validate
 from vietquant.mcp.tools import (
-    TOOLSETS,
     ResearchSession,
     Tool,
     ToolError,
     parse_toolsets,
     sanitize,
+    toolset_names,
 )
 
 LATEST_PROTOCOL = "2025-11-25"
@@ -500,7 +500,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--toolsets",
         metavar="A,B",
-        help=f"expose only these tool groups: {', '.join(TOOLSETS)} "
+        help=f"expose only these tool groups: {', '.join(toolset_names())} "
         "(default: all; env VIETQUANT_MCP_TOOLSETS)",
     )
     parser.add_argument(
@@ -562,7 +562,13 @@ def run(
     options = SessionOptions(
         macro_store=macro_store, allow_network=args.allow_network, max_runs=args.max_runs
     )
-    session = ResearchSession(study, roots=args.root, max_trials=args.max_trials, options=options)
+    try:
+        session = ResearchSession(
+            study, roots=args.root, max_trials=args.max_trials, options=options
+        )
+    except ToolError as exc:
+        _log(f"error: {exc}")
+        return 2
     session.restrict(toolsets, read_only=args.read_only)
     if http_target is not None:
         from vietquant.mcp.http import serve_http

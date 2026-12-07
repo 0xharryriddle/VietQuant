@@ -16,7 +16,7 @@ from vietquant.market.profile import SimulationError
 from vietquant.rl import spaces as vq_spaces
 from vietquant.rl.core import Env
 from vietquant.rl.market_making import OBSERVATION_BOUNDS, MarketMakingEnv
-from vietquant.rl.registry import list_envs
+from vietquant.rl.registry import environments
 from vietquant.rl.registry import make as make_env
 from vietquant.sim.episode import QuoteTapeEnvironment
 
@@ -359,7 +359,7 @@ def register_envs() -> None:
     has no plugin entry-point loading, so import this module first, or name it in the id:
     ``gymnasium.make("vietquant.rl.gym:vietquant/Trading-v0")``.
     """
-    for env_id in list_envs():
+    for env_id in environments.names():
         existing = gym.registry.get(env_id)
         if existing is not None and existing.entry_point == make_gymnasium_env:
             continue

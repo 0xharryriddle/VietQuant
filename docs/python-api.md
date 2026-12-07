@@ -140,6 +140,24 @@ Standard-library only, imported from their subpackages; see the [overview](quant
 - `vietquant.pointprocess`: `ExpHawkes`, `fit_exp_mle`, `fit_exp_em`, `MultiHawkes`, `fit_multivariate_em`, `simulate_exact` and `goodness_of_fit` ([HF econometrics](high-frequency-econometrics.md)).
 - `vietquant.optimal`: `glft_asymptotic`, `glft_exact_depths`, `cjp_depths`, `fit_intensity`, `fit_microprice`, `cont_larrard_prob_up`, `almgren_chriss`, `ow_optimal_schedule`, `gss_optimal_strategy`, `CarteaJaimungalLiquidation`, `fit_propagator` and `solve_inventory_hjb` ([Market making and execution](market-making-and-execution.md)).
 - `vietquant.synth.fbm_paths` / `fgn_paths` / `hurst_whittle` and `vietquant.features.signature` / `log_signature` / `signature_features`.
+- `vietquant.rates`: `FixedCouponBond`, `yield_to_maturity`, `modified_duration`, `year_fraction`, `ZeroCurve`, `bootstrap_curve`, `fit_nelson_siegel`, `key_rate_durations`, `par_swap_rate`, `swap_value`, `black76_price`, `bachelier_price`, `cap_price`, `swaption_price`, `vasicek_bond_price`, `cir_calibrate` and `HullWhite` ([Fixed income and rates](fixed-income.md)).
+- `vietquant.credit`: `merton_solve`, `HazardCurve`, `bootstrap_hazard_curve`, `cds_par_spread`, `basel_irb_capital`, `simulate_portfolio_loss` and `unilateral_cva` ([Credit risk](credit-risk.md)).
+- `vietquant.risk`: `backtest_report`, `kupiec_pof`, `christoffersen_conditional_coverage`, `dynamic_quantile_test`, `basel_traffic_light`, `acerbi_szekely_test`, `fz0_loss`, `compare_forecasts`, `bangia_spread_cost` and `lvar_table` ([Market risk validation and liquidity](market-risk.md)).
+- `vietquant.derivatives` (exotics, FX, forwards): `barrier_price`, `cash_or_nothing`, `one_touch`, `lookback_floating`, `asian_turnbull_wakeman`, `margrabe_exchange`, `kirk_spread`, `garman_kohlhagen`, `fx_strike_from_delta`, `quanto_option`, `forward_price` and `implied_repo_rate` ([Exotic options, FX and forwards](exotic-options.md)).
+- `vietquant.stats` (time series): `fit_arima`, `select_arima_order`, `fit_var`, `select_var_order`, `kpss_test`, `phillips_perron` and `zivot_andrews` ([Time-series models](time-series.md)).
+
+## Layers and slots
+
+`vietquant.layers` holds the layer stack and every slot ([guide](layers.md)):
+
+```python
+from vietquant import layers
+
+layers.slot_ids("models")                        # the slots of one layer
+layers.slot("covariance_estimators").names()     # the components of a slot
+layers.plug("day_counts", "ACT/364", lambda start, end: (end - start).days / 364.0)
+layers.disable("covariance_estimators", "gerber")
+```
 
 ## Hedge fund simulation
 

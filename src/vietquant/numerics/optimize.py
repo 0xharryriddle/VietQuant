@@ -14,7 +14,13 @@ from dataclasses import dataclass
 
 from vietquant.numerics.linalg import LinAlgError, solve
 
-__all__ = ["LeastSquaresResult", "levenberg_marquardt"]
+__all__ = [
+    "LeastSquaresResult",
+    "MinimizeResult",
+    "bfgs_minimize",
+    "levenberg_marquardt",
+    "nelder_mead",
+]
 
 Residuals = Callable[[list[float]], Sequence[float]]
 Jacobian = Callable[[list[float]], Sequence[Sequence[float]]]
@@ -162,3 +168,127 @@ def levenberg_marquardt(
         if converged:
             break
     return LeastSquaresResult(tuple(x), cost, tuple(r), it, evals, converged, message)
+
+
+def nelder_mead(
+    f: Callable[[list[float]], float],
+    x0: Sequence[float],
+    step: float = 0.3,
+    tol: float = 1e-10,
+    max_iter: int = 2000,
+) -> tuple[list[float], float]:
+    """Minimise ``f`` with the Nelder–Mead simplex (standard coefficients 1, 2, 0.5, 0.5)."""
+    n = len(x0)
+    pts = [list(x0)]
+    for i in range(n):
+        p = list(x0)
+        p[i] += step
+        pts.append(p)
+    vals = [f(p) for p in pts]
+    for _ in range(max_iter):
+        order = sorted(range(n + 1), key=vals.__getitem__)
+        pts, vals = [pts[i] for i in order], [vals[i] for i in order]
+        if abs(vals[-1] - vals[0]) <= tol * (1.0 + abs(vals[0])):
+            break
+        cen = [sum(p[j] for p in pts[:-1]) / n for j in range(n)]
+
+        def at(c: float, cen: list[float] = cen, worst: list[float] = pts[-1]) -> list[float]:
+            return [cen[j] + c * (worst[j] - cen[j]) for j in range(n)]
+
+        xr = at(-1.0)
+        fr = f(xr)
+        if fr < vals[0]:
+            xe = at(-2.0)
+            fe = f(xe)
+            pts[-1], vals[-1] = (xe, fe) if fe < fr else (xr, fr)
+        elif fr < vals[-2]:
+            pts[-1], vals[-1] = xr, fr
+        else:
+            xc = at(-0.5) if fr < vals[-1] else at(0.5)
+            fc = f(xc)
+            if fc < min(fr, vals[-1]):
+                pts[-1], vals[-1] = xc, fc
+            else:
+                best = pts[0]
+                pts = [best] + [
+                    [best[j] + 0.5 * (p[j] - best[j]) for j in range(n)] for p in pts[1:]
+                ]
+                vals = [vals[0]] + [f(p) for p in pts[1:]]
+    i = min(range(n + 1), key=vals.__getitem__)
+    return pts[i], vals[i]
+
+
+@dataclass(frozen=True, slots=True)
+class MinimizeResult:
+    """Outcome of :func:`bfgs_minimize`: the point, the value and gradient there."""
+
+    x: list[float]
+    fun: float
+    grad: list[float]
+    iterations: int
+    converged: bool
+
+
+def bfgs_minimize(
+    fg: Callable[[list[float]], tuple[float, list[float]]],
+    x0: Sequence[float],
+    *,
+    gtol: float = 1e-7,
+    max_iter: int = 300,
+    max_step: float = 2.0,
+) -> MinimizeResult:
+    """BFGS with Armijo backtracking on ``fg(x) -> (f, grad)`` (unconstrained, hand-written)."""
+    n = len(x0)
+    x = list(x0)
+    f, g = fg(x)
+    if not math.isfinite(f):
+        raise ValueError("objective is not finite at the starting point")
+    hinv = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
+    converged = False
+    it = 0
+    for it in range(1, max_iter + 1):
+        if max(abs(v) for v in g) < gtol:
+            converged = True
+            it -= 1
+            break
+        p = [-sum(hinv[i][j] * g[j] for j in range(n)) for i in range(n)]
+        slope = sum(a * b for a, b in zip(g, p, strict=True))
+        if slope >= 0.0:
+            hinv = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
+            p = [-v for v in g]
+            slope = -sum(v * v for v in g)
+        biggest = max(abs(v) for v in p)
+        if biggest > max_step:
+            p = [v * max_step / biggest for v in p]
+            slope *= max_step / biggest
+        step = 1.0
+        accepted = False
+        for _ in range(50):
+            xn = [a + step * b for a, b in zip(x, p, strict=True)]
+            fn, gn = fg(xn)
+            if math.isfinite(fn) and fn <= f + 1e-4 * step * slope:
+                accepted = True
+                break
+            step *= 0.5
+        if not accepted:
+            converged = max(abs(v) for v in g) < 1e-4
+            break
+        s = [a - b for a, b in zip(xn, x, strict=True)]
+        y = [a - b for a, b in zip(gn, g, strict=True)]
+        sy = sum(a * b for a, b in zip(s, y, strict=True))
+        if sy > 1e-12 * math.sqrt(sum(a * a for a in s) * sum(b * b for b in y)):
+            hy = [sum(hinv[i][j] * y[j] for j in range(n)) for i in range(n)]
+            yhy = sum(a * b for a, b in zip(y, hy, strict=True))
+            for i in range(n):
+                for j in range(n):
+                    hinv[i][j] += (sy + yhy) * s[i] * s[j] / (sy * sy) - (
+                        hy[i] * s[j] + s[i] * hy[j]
+                    ) / sy
+        small = abs(f - fn) <= 1e-13 * (1.0 + abs(f))
+        x, f, g = xn, fn, gn
+        if small and max(abs(v) for v in g) < 1e-3:
+            converged = True
+            break
+    else:
+        converged = max(abs(v) for v in g) < gtol
+    return MinimizeResult(x, f, g, it, converged)

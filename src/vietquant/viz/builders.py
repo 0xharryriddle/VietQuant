@@ -159,7 +159,7 @@ def portfolio_payload(
 
     ``returns`` is anything :func:`vietquant.portfolio.as_returns` accepts (periodic simple
     returns, one column per asset).  ``covariance`` names the estimator of
-    :func:`vietquant.portfolio.estimate_covariance`; ``mu`` are per-period expected returns
+    :func:`vietquant.portfolio.estimate_covariance_ext`; ``mu`` are per-period expected returns
     (default: the sample means).  ``options`` maps an optimiser name to its keyword options (for
     example ``{"mean_variance": {"risk_aversion": 3.0}}``); ``max_sharpe`` receives
     ``risk_free / periods_per_year`` unless overridden.  ``factors`` (same shape as ``returns``,
@@ -168,7 +168,7 @@ def portfolio_payload(
     """
     from vietquant.portfolio import (
         cov_to_corr,
-        estimate_covariance,
+        estimate_covariance_ext,
         fit_factor_model,
         mean_returns,
         optimize,
@@ -191,7 +191,7 @@ def portfolio_payload(
         raise ValueError("a portfolio dashboard needs at least two assets")
     if not optimizers or len(set(optimizers)) != len(optimizers):
         raise ValueError("optimizers must be a nonempty list of distinct names")
-    cov = estimate_covariance(rows, covariance)
+    cov = estimate_covariance_ext(rows, covariance)
     mean = list(mu) if mu is not None else mean_returns(rows)
     if len(mean) != n:
         raise ValueError("mu must have one value per asset")

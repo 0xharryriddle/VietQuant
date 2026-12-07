@@ -266,9 +266,18 @@ def _sample(env: Any, rng: Any) -> Any:
 
 
 def _agents(args: argparse.Namespace) -> int:
-    from vietquant.rl.agents import AGENTS, EXTRA_AGENTS, SB3_AGENTS, TORCH_AGENTS, agent_names
+    from vietquant.rl.agents import (
+        AGENTS,
+        EXTRA_AGENTS,
+        SB3_AGENTS,
+        TORCH_AGENTS,
+        agent_names,
+        agents,
+    )
 
+    enabled = agents.names()
     installed = set(agent_names())
+    builtin = {*AGENTS, *EXTRA_AGENTS, *SB3_AGENTS, *TORCH_AGENTS}
     rows = [
         {"name": n, "family": family, "installed": n in installed}
         for family, names in (
@@ -276,8 +285,10 @@ def _agents(args: argparse.Namespace) -> int:
             ("extended", sorted(EXTRA_AGENTS)),
             ("sb3", list(SB3_AGENTS)),
             ("torch", list(TORCH_AGENTS)),
+            ("plugin", [n for n in enabled if n not in builtin]),
         )
         for n in names
+        if n in enabled
     ]
     if args.json:
         print(json.dumps(rows, allow_nan=False, sort_keys=True))

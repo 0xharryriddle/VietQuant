@@ -6,13 +6,27 @@ jump models, adaptive conformal inference, forecast comparison (``R²_oos``, Die
 the LASSO, bootstrap inference and probability distributions; realized measures and
 noise-robust estimators (TSRV, MSRV, realized kernel, pre-averaging, Hayashi–Yoshida), jump
 tests, cointegration (Engle–Granger, Johansen), linear-Gaussian state space models, OU mean
-reversion (Bertram, Leung–Li, s-scores), copulas and extreme value theory.  Rolling/``filter``/
-online functions are causal; whole-sample estimators and ``smooth``/``viterbi``/``online=False``
-are labelled as look-ahead in their docstrings.
+reversion (Bertram, Leung–Li, s-scores), copulas, extreme value theory, ARMA and ARIMA models,
+vector autoregressions (Granger tests, impulse responses) and the KPSS, Phillips–Perron and
+Zivot–Andrews tests.  Rolling/``filter``/online functions are causal; whole-sample estimators
+and ``smooth``/``viterbi``/``online=False`` are labelled as look-ahead in their docstrings.
 """
 
 from vietquant.stats.acf import acf, acf_table, ljung_box, pacf
 from vietquant.stats.adf import ADFResult, adf_test
+from vietquant.stats.arima import (
+    ARIMAForecast,
+    ARIMAOrderSelection,
+    ARIMAResult,
+    arma_acf,
+    arma_acovf,
+    arma_loglik,
+    arma_psi_weights,
+    arma_root_moduli,
+    fit_arima,
+    select_arima_order,
+    simulate_arima,
+)
 from vietquant.stats.bootstrap import benjamini_hochberg, bootstrap_ci, bootstrap_pvalue
 from vietquant.stats.breaks import (
     chow_dickey_fuller,
@@ -150,6 +164,25 @@ from vietquant.stats.realized import (
     tsrv,
 )
 from vietquant.stats.rolling import expanding_percentile_rank, rolling_percentile_rank
+from vietquant.stats.unitroot import (
+    KPSSResult,
+    PhillipsPerronResult,
+    ZivotAndrewsResult,
+    kpss_test,
+    newey_west_variance,
+    phillips_perron,
+    zivot_andrews,
+)
+from vietquant.stats.varmodel import (
+    GrangerResult,
+    VARForecast,
+    VAROrderSelection,
+    VARResult,
+    eigenvalues,
+    fit_var,
+    select_var_order,
+    simulate_var,
+)
 from vietquant.stats.volatility import GarchModel, fit_garch
 
 __all__ = [
@@ -294,4 +327,33 @@ __all__ = [
     "signature_plot",
     "tripower_quarticity",
     "tsrv",
+    # ARMA and ARIMA
+    "ARIMAForecast",
+    "ARIMAOrderSelection",
+    "ARIMAResult",
+    "arma_acf",
+    "arma_acovf",
+    "arma_loglik",
+    "arma_psi_weights",
+    "arma_root_moduli",
+    "fit_arima",
+    "select_arima_order",
+    "simulate_arima",
+    # unit-root and stationarity tests
+    "KPSSResult",
+    "PhillipsPerronResult",
+    "ZivotAndrewsResult",
+    "kpss_test",
+    "newey_west_variance",
+    "phillips_perron",
+    "zivot_andrews",
+    # vector autoregression
+    "GrangerResult",
+    "VARForecast",
+    "VAROrderSelection",
+    "VARResult",
+    "eigenvalues",
+    "fit_var",
+    "select_var_order",
+    "simulate_var",
 ]

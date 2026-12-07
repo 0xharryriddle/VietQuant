@@ -52,7 +52,17 @@ def environment_info() -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Inspect runtime or query caller-supplied local observations."""
+    """Run one ``vietquant`` command; a command of a layer that is switched off exits 2."""
+    from vietquant.layers import LayerOffError
+
+    try:
+        return _run(argv)
+    except LayerOffError as exc:
+        print(f"vietquant: error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
@@ -396,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         "agent": ("agent", "run_agent_command"),
         "evalbench": ("evalbench", "run_evalbench_command"),
         "evals": ("evals", "run_evals_command"),
+        "layers": ("layers", "run_layers_command"),
         "product": ("product", "run_product_command"),
         "publish": ("publish", "run_publish_command"),
         "registry": ("registry", "run_registry_command"),

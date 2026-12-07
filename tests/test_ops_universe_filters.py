@@ -307,3 +307,73 @@ def test_fingerprint_is_stable_and_sensitive_to_every_parameter():
         build_filter({"method": "VolumeFilter", "bogus": 1})
     with pytest.raises(ValueError):
         VolumeFilter(top_n=0)
+
+
+# ---------------------------------------------------------------- the universe_filters slot
+
+
+def test_universe_filters_slot_lists_the_builtins() -> None:
+    from vietquant import layers
+
+    registry = layers.slot("universe_filters")
+    assert registry.names() == [
+        "AgeFilter",
+        "LimitFilter",
+        "PriceFilter",
+        "ShuffleFilter",
+        "SpreadFilter",
+        "VolatilityFilter",
+        "VolumeFilter",
+    ]
+    assert registry.group == "vietquant.universe_filters"
+    assert registry.get("VolumeFilter") is VolumeFilter
+
+
+def test_universe_filters_slot_plug_disable_and_type_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vietquant import layers
+    from vietquant.data.universe_filters import Filter
+    from vietquant.plugins import PluginError
+
+    monkeypatch.setattr(layers, "_session", {})
+
+    class ReverseFilter(Filter):
+        kind = "ReverseFilter"
+
+        def __init__(self, count: int) -> None:
+            self.count = count
+            super().__init__({"count": count})
+
+        def select(self, symbols, env):
+            return sorted(symbols, reverse=True)[: self.count]
+
+    data = make(BASE)
+    spec = [{"method": "ReverseFilter", "count": 2}]
+    layers.plug("universe_filters", "ReverseFilter", ReverseFilter)
+    try:
+        chain = UniverseFilterChain(data, spec)
+        assert chain.select(day(9)) == ["D", "C"]
+        assert chain.spec()[1] == {"method": "ReverseFilter", "count": 2}
+        with pytest.raises(ValueError, match="invalid parameters for ReverseFilter"):
+            build_filter({"method": "ReverseFilter", "bogus": 1})
+    finally:
+        layers.unplug("universe_filters", "ReverseFilter")
+    with pytest.raises(ValueError, match="unknown filter 'ReverseFilter'"):
+        UniverseFilterChain(data, spec)
+
+    limit = {"method": "LimitFilter", "count": 1}
+    layers.disable("universe_filters", "LimitFilter")
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            build_filter(limit)
+        with pytest.raises(ValueError, match="switched off"):
+            UniverseFilterChain(data, [limit])
+    finally:
+        layers.enable("universe_filters", "LimitFilter")
+    assert UniverseFilterChain(data, [limit]).select(day(9)) == ["A"]
+
+    for wrong in (ReverseFilter(1), lambda symbols, env: list(symbols), dict):
+        with pytest.raises(PluginError, match="is not a vietquant.data.universe_filters.Filter"):
+            layers.plug("universe_filters", "WrongType", wrong)
+    assert "WrongType" not in layers.slot("universe_filters").known()

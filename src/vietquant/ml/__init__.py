@@ -64,7 +64,8 @@ from vietquant.ml.sampling import (
     sequential_bootstrap,
 )
 from vietquant.ml.sizing import bet_size_probability, discretize_signal
-from vietquant.ml.strategy import MLSignalStrategy, register_ml_signal
+
+_ENGINE = ("MLSignalStrategy", "register_ml_signal")
 
 __all__ = [
     "AveragingEnsemble",
@@ -124,3 +125,19 @@ __all__ = [
     "walk_forward_splits",
     "xgboost_factory",
 ]
+
+
+def __getattr__(name: str) -> object:
+    # ml.strategy is an engine-layer bridge module (see vietquant.layers); loaded on first use
+    # so that importing this package does not import the backtest engine.
+    if name in _ENGINE:
+        from importlib import import_module
+
+        value = getattr(import_module("vietquant.ml.strategy"), name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_ENGINE})

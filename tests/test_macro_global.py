@@ -789,3 +789,69 @@ def test_live_comtrade_preview_vietnam_exports() -> None:
     result = Comtrade().fetch(CODE, start="2021", end="2022")
     assert result.meta.area == "VNM" and len(result.points) == 2
     assert result.points[0].value > Decimal("1e11") and result.points[0].pit == "release"
+
+
+# ------------------------------------------------------------------ the macro_providers slot
+
+BUILTIN_MACRO_PROVIDERS = sorted(
+    "comtrade dbnomics fred worldbank wb_commodities vcb vn_gso vn_hnx vn_sbv abs bis ecb "
+    "eurostat ilo imf insee oecd banxico bcb bea bls boe snb treasury cboe fed nyfed philfed "
+    "boc bundesbank norges riksbank bnm boj bok estat_jp hkma edinet esef sec".split()
+)
+
+
+def test_macro_providers_slot_lists_the_builtins() -> None:
+    from vietquant import layers
+
+    registry = layers.slot("macro_providers")
+    # other test modules register providers in this process, so compare the built-ins only
+    built_in = [row.name for row in registry.describe() if row.source == "builtin"]
+    assert len(BUILTIN_MACRO_PROVIDERS) == 40 and built_in == list(BUILTIN_MACRO_PROVIDERS)
+    assert set(built_in) <= set(registry.names())
+    assert registry.group == "vietquant.macro_providers" and registry.kind == "macro provider"
+
+
+def test_macro_providers_slot_plug_disable_and_type_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vietquant import layers
+    from vietquant.macro.provider import (
+        get_macro_provider,
+        list_macro_providers,
+        macro_provider_info,
+    )
+    from vietquant.plugins import PluginError
+
+    monkeypatch.setattr(layers, "_session", {})
+
+    class Plugged:
+        info = WorldBank.info
+
+        def __init__(self, tag: str = "") -> None:
+            self.tag = tag
+
+    layers.plug("macro_providers", "plugged_macro", Plugged)
+    try:
+        built = get_macro_provider("plugged_macro", tag="x")
+        assert isinstance(built, Plugged) and built.tag == "x"
+        assert list_macro_providers()["plugged_macro"] is Plugged.info
+    finally:
+        layers.unplug("macro_providers", "plugged_macro")
+    with pytest.raises(ValueError, match="unknown macro provider 'plugged_macro'"):
+        get_macro_provider("plugged_macro")
+
+    layers.disable("macro_providers", "worldbank")
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            get_macro_provider("worldbank")
+        with pytest.raises(ValueError, match="switched off"):
+            macro_provider_info("worldbank")
+        assert "worldbank" not in list_macro_providers()
+    finally:
+        layers.enable("macro_providers", "worldbank")
+    assert isinstance(get_macro_provider("worldbank"), WorldBank)
+
+    for wrong in (type("NoInfo", (), {}), Plugged(), object()):
+        with pytest.raises(PluginError, match="is not a class with an 'info' attribute"):
+            layers.plug("macro_providers", "wrong_type", wrong)
+    assert "wrong_type" not in layers.slot("macro_providers").known()

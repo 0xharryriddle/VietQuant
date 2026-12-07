@@ -261,6 +261,14 @@ def _plugin(registry: plugins.Registry[Any], name: str, field: str) -> Any:
         raise LabConfigError(f"{field}: {exc}") from None
 
 
+def _enabled(registry: plugins.Registry[Any], name: str, field: str) -> None:
+    """Refuse a built-in that is switched off; the config parser implements those itself."""
+    try:
+        registry.require_enabled(name)
+    except plugins.PluginError as exc:
+        raise LabConfigError(f"{field}: {exc}") from None
+
+
 def _params(spec: Mapping[str, Any], name: str) -> dict[str, Any]:
     params = spec.get("params", {})
     if not isinstance(params, dict):
@@ -333,12 +341,14 @@ def _slippage_model(spec: object) -> SlippageModel:
         return NoSlippage()
     if isinstance(spec, dict) and spec.get("model") in _EXTRA_SLIPPAGE:
         name = spec["model"]
+        _enabled(plugins.slippage_models, name, "slippage.model")
         try:
             return build_slippage(name, {k: v for k, v in spec.items() if k != "model"})
         except ValueError as exc:
             raise LabConfigError(f"slippage.{name}: {exc}") from None
     spec = _object(spec, "slippage", required={"model"}, optional={"bps", "coefficient", "params"})
     name = _text(spec["model"], "slippage.model")
+    _enabled(plugins.slippage_models, name, "slippage.model")
     if name not in plugins.slippage_models.reserved:
         if set(spec) - {"model", "params"}:
             raise LabConfigError("plugin slippage models take only model and params")
@@ -2436,6 +2446,7 @@ def _market_maker(spec: object, instrument: Instrument, params: FlowParams) -> M
     if not isinstance(spec, dict) or "type" not in spec:
         raise LabConfigError("agent must be an object with a type")
     kind = _text(spec["type"], "agent.type")
+    _enabled(plugins.market_makers, kind, "agent.type")
     if kind not in plugins.market_makers.reserved:
         spec = _object(spec, "agent", required={"type"}, optional={"params"})
         factory = _plugin(plugins.market_makers, kind, "agent.type")

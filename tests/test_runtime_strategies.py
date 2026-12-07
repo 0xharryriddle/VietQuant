@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
 
+from vietquant import layers
 from vietquant.backtest.engine import BacktestConfig, run_backtest
 from vietquant.backtest.execution import BpsCommission
 from vietquant.backtest.strategy import Context
@@ -14,6 +17,7 @@ from vietquant.backtest.strategy import Strategy as BarStrategy
 from vietquant.core.domain import NS_PER_SECOND, Side, TimeInForce
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.markets.base import FeeSchedule, MarketRules, TickLadder, TradingCalendar
+from vietquant.plugins import PluginError
 from vietquant.runtime.events import (
     FillEvent,
     OrderEvent,
@@ -23,7 +27,7 @@ from vietquant.runtime.events import (
     TimerEvent,
     TradeTick,
 )
-from vietquant.runtime.node import Runtime, rules_from_instrument
+from vietquant.runtime.node import NodeConfigError, Runtime, TradingNode, rules_from_instrument
 from vietquant.runtime.replay import bar_events
 from vietquant.runtime.strategy import (
     STRATEGIES,
@@ -33,6 +37,7 @@ from vietquant.runtime.strategy import (
     TwapExecutor,
     make_strategy,
     register_strategy,
+    strategies,
 )
 from vietquant.runtime.venues.sim import SimulatedVenue
 
@@ -475,3 +480,124 @@ def test_unused_callbacks_are_not_subscribed():
     rt.add_strategy(OnlyQuotes("oq", (A,)))
     assert rt.bus.handlers_for(QuoteTick, A) >= 1
     assert rt.bus.handlers_for(TradeTick, A) == 0  # nothing overridden for trades
+
+
+# -- the runtime_strategies slot -----------------------------------------------------------------
+
+
+class BuyFirstBar(Strategy):
+    name = "buy_first_bar"
+
+    def __init__(self, strategy_id=None, instruments=(), *, qty="1"):
+        super().__init__(strategy_id, instruments)
+        self.qty, self.sent = qty, False
+
+    def on_bar(self, event):
+        if not self.sent:
+            self.sent = True
+            self.submit(event.instrument, "buy", self.qty, "market", None, "gtc")
+
+
+def node_config(name, params=None):
+    return {
+        "mode": "backtest",
+        "account": {"currency": "USD", "initial_cash": "100000"},
+        "replay": {
+            "synthetic": {
+                "symbols": ["AAA"],
+                "periods": 12,
+                "seed": 3,
+                "start": "2024-01-02T00:00:00+00:00",
+                "interval": "1d",
+            }
+        },
+        "venue": {"type": "sim"},
+        "strategies": [{"name": name, "params": params or {}}],
+    }
+
+
+def _built_in_names() -> list[str]:
+    return [i.name for i in strategies.describe() if i.source == "builtin" and i.enabled]
+
+
+def test_runtime_strategies_slot_lists_the_built_ins_without_importing_them():
+    code = (
+        "import sys; from vietquant import layers; s = layers.slot('runtime_strategies'); "
+        "print(s.names(), [i.target for i in s.describe()][0], "
+        "[m for m in ('vietquant.runtime.executors', 'vietquant.runtime.webhook', "
+        "'vietquant.rl.runtime_env') if m in sys.modules])"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    names = ["algo_executor", "market_maker", "rl_policy", "twap_executor", "webhook"]
+    assert out.stdout.strip() == f"{names} vietquant.runtime.executors:AlgoExecutor []"
+    assert layers.slot("runtime_strategies") is strategies
+    assert strategies.group == "vietquant.runtime_strategies"
+    # other test modules register strategies in this process, so compare the built-ins only
+    assert _built_in_names() == names and set(names) <= set(STRATEGIES)
+    assert STRATEGIES["twap_executor"] is TwapExecutor
+    assert STRATEGIES.get("nope") is None and "bar:sma_crossover" not in STRATEGIES
+    from vietquant.runtime.executors import AlgoExecutor
+    from vietquant.runtime.webhook import WebhookStrategy
+
+    assert strategies.get("algo_executor") is AlgoExecutor
+    assert strategies.get("webhook") is WebhookStrategy
+
+
+def test_a_plugged_in_runtime_strategy_trades_from_a_node_config(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    layers.plug("runtime_strategies", "buy_first_bar", BuyFirstBar)
+    try:
+        assert STRATEGIES["buy_first_bar"] is BuyFirstBar
+        built = make_strategy("buy_first_bar", {"qty": "5"}, instruments=["SIM:AAA"])
+        assert isinstance(built, BuyFirstBar) and built.qty == "5"
+        result = TradingNode(node_config("buy_first_bar", {"qty": "7"})).run()
+        assert [(f.side, f.quantity) for f in result.fills] == [(Side.BUY, D(7))]
+        with pytest.raises(ValueError, match="already taken"):
+            register_strategy("buy_first_bar", BuyFirstBar)
+    finally:
+        layers.unplug("runtime_strategies", "buy_first_bar")
+    with pytest.raises(NodeConfigError, match="unknown strategy 'buy_first_bar'"):
+        TradingNode(node_config("buy_first_bar"))
+
+
+def test_register_strategy_and_the_strategies_table_write_to_the_slot():
+    register_strategy("buy_first_bar", BuyFirstBar)
+    assert "buy_first_bar" in strategies.names() and "buy_first_bar" in STRATEGIES
+    assert STRATEGIES.pop("buy_first_bar", None) is BuyFirstBar
+    assert STRATEGIES.pop("buy_first_bar", None) is None
+    assert "buy_first_bar" not in strategies.known()
+    with pytest.raises(KeyError):
+        del STRATEGIES["market_maker"]
+    with pytest.raises(ValueError, match="already taken"):
+        register_strategy("bar:mine", BuyFirstBar)
+
+
+def test_a_switched_off_runtime_strategy_is_refused(monkeypatch):
+    monkeypatch.setattr(layers, "_session", {})
+    off = ("market_maker", "webhook", "rl_policy")
+    for name in off:
+        layers.disable("runtime_strategies", name)
+    try:
+        assert _built_in_names() == ["algo_executor", "twap_executor"]
+        assert "market_maker" not in STRATEGIES
+        for name in off:
+            with pytest.raises(ValueError, match="switched off"):
+                make_strategy(name, {"instrument": A})
+            with pytest.raises(NodeConfigError, match="switched off"):
+                TradingNode(node_config(name))
+        bar = make_strategy("bar:buy_and_hold", instruments=["SIM:AAA"])
+        assert isinstance(bar, BarStrategyAdapter)
+    finally:
+        for name in off:
+            layers.enable("runtime_strategies", name)
+    assert isinstance(make_strategy("market_maker", {"instrument": A}), MarketMaker)
+    assert TradingNode(node_config("bar:sma_crossover", {"fast": 2, "slow": 5})).run().events == 12
+
+
+@pytest.mark.parametrize("value", [BarStrategy, MarketMaker(instrument=A), make_strategy])
+def test_only_runtime_strategy_classes_plug_into_the_slot(value):
+    with pytest.raises(PluginError, match="Strategy subclass"):
+        layers.plug("runtime_strategies", "not_a_strategy", value)
+    with pytest.raises(PluginError, match="already defined"):
+        layers.plug("runtime_strategies", "rl_policy", BuyFirstBar)
+    assert "not_a_strategy" not in strategies.known()

@@ -46,7 +46,7 @@ from vietquant.portfolio.optimize import Allocation, Constraints, _names
 from vietquant.portfolio.riskmeasures import (
     CUT_MEASURES,
     LP_MEASURES,
-    MEASURES,
+    _builtin_measure,
     check_scenarios,
     portfolio_risk,
     risk_gradient,
@@ -522,8 +522,7 @@ def mean_risk(
     ``max_return``, the utility, the ratio); ``info`` carries ``risk``, ``return`` and ``ratio``.
     """
     measure = _ALIASES.get(measure, measure)
-    if measure not in MEASURES:
-        raise ValueError(f"unknown risk measure {measure!r}; choose from {list(MEASURES)}")
+    _builtin_measure(measure, "mean_risk")
     if objective not in OBJECTIVES:
         raise ValueError(f"objective must be one of {list(OBJECTIVES)}")
     rows, t, n = check_scenarios(scenarios)
@@ -659,8 +658,7 @@ def risk_budgeting(
     asset has a non-positive marginal risk (no long-only portfolio can spend its budget).
     """
     measure = _ALIASES.get(measure, measure)
-    if measure not in MEASURES:
-        raise ValueError(f"unknown risk measure {measure!r}; choose from {list(MEASURES)}")
+    _builtin_measure(measure, "risk_budgeting")
     rows, _, n = check_scenarios(scenarios)
     nm = _names(names, n)
     b = [1.0 / n] * n if budgets is None else [float(v) for v in budgets]

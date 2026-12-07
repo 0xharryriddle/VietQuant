@@ -52,6 +52,25 @@ SAMPLER_INFO: dict[str, str] = {
     "cmaes": "CMA-ES: adapts a search distribution to the score surface. Suits smooth ranges.",
 }
 SAMPLER_ORDER = ("grid", "random", "lhs", "tpe", "gp", "hyperband", "genetic", "cmaes", "halving")
+
+
+def _sampler_names() -> list[str]:
+    """Samplers the optimize page offers: the built-ins in display order, then plugged-in ones."""
+    from vietquant.research.search import SAMPLERS, samplers
+
+    live = samplers.names()
+    return [*(n for n in SAMPLER_ORDER if n in live), *(n for n in live if n not in SAMPLERS)]
+
+
+def _sampler_summary(name: str) -> str:
+    from vietquant.research.search import samplers
+
+    if name in SAMPLER_INFO:
+        return SAMPLER_INFO[name]
+    doc = (samplers.get(name).__doc__ or "").strip()
+    return doc.splitlines()[0] if doc else f"Plugged-in sampler {name}."
+
+
 OBJECTIVE_METRICS = (
     "sharpe",
     "sortino",
@@ -117,16 +136,38 @@ HFT_EXCHANGES = {
 }
 
 
+def _portfolio_choices() -> tuple[dict[str, str], list[str], list[str]]:
+    """Methods, risk measures and covariance estimators the portfolio page accepts: the tables
+    above without the names that are switched off, plus plugged-in optimizers and covariance
+    estimators.  Plugged-in risk measures are left out because the page uses the measure only
+    in ``mean_risk``, which needs a built-in one."""
+    from vietquant.portfolio.estimators import COVARIANCE_METHODS_EXT, covariance_estimators
+    from vietquant.portfolio.meanrisk import SCENARIO_OPTIMIZERS
+    from vietquant.portfolio.optimize import OPTIMIZERS, optimizers
+    from vietquant.portfolio.riskmeasures import risk_measures
+
+    on = optimizers.names()
+    methods = {n: s for n, s in PORTFOLIO_METHODS.items() if n in ("herc", "nco") or n in on}
+    builtin = {*OPTIMIZERS, *SCENARIO_OPTIMIZERS, *PORTFOLIO_METHODS}
+    methods.update({n: "Plug-in optimiser." for n in on if n not in builtin})
+    on = risk_measures.names()
+    measures = [n for n in PORTFOLIO_MEASURES if n in on]
+    on = covariance_estimators.names()
+    covariance = [n for n in COVARIANCE_METHODS_EXT if n in on]
+    covariance += [n for n in on if n not in COVARIANCE_METHODS_EXT]
+    return methods, measures, covariance
+
+
 def catalog_extras() -> dict[str, Any]:
     """Names and one-line explanations the new pages build their controls from."""
     from vietquant.backtest.boards import OMS_MODES
     from vietquant.backtest.orders import INTRABAR_POLICIES, TRAIL_UPDATES
-    from vietquant.portfolio.estimators import COVARIANCE_METHODS_EXT
     from vietquant.portfolio.hierarchical import LINKAGES
     from vietquant.research.mining import METRICS
-    from vietquant.research.search import LOSSES, SAMPLERS
+    from vietquant.research.search import LOSSES
 
-    samplers = [n for n in SAMPLER_ORDER if n in SAMPLERS]
+    samplers = _sampler_names()
+    methods, measures, covariance = _portfolio_choices()
     return {
         "intrabar_policies": list(INTRABAR_POLICIES),
         "trail_updates": list(TRAIL_UPDATES),
@@ -139,7 +180,7 @@ def catalog_extras() -> dict[str, Any]:
         ],
         "participation_types": ["market", "limit", "at_open", "at_close", "mtl"],
         "optimize": {
-            "samplers": [{"name": n, "summary": SAMPLER_INFO[n]} for n in samplers],
+            "samplers": [{"name": n, "summary": _sampler_summary(n)} for n in samplers],
             "metrics": list(OBJECTIVE_METRICS),
             "losses": [n for n in LOSSES if n not in OBJECTIVE_METRICS],
         },
@@ -148,9 +189,9 @@ def catalog_extras() -> dict[str, Any]:
             "metrics": [{"name": n, "summary": FACTOR_METRICS[n]} for n in METRICS],
         },
         "portfolio": {
-            "methods": [{"name": n, "summary": s} for n, s in PORTFOLIO_METHODS.items()],
-            "measures": list(PORTFOLIO_MEASURES),
-            "covariance": list(COVARIANCE_METHODS_EXT),
+            "methods": [{"name": n, "summary": s} for n, s in methods.items()],
+            "measures": measures,
+            "covariance": covariance,
             "linkages": list(LINKAGES),
             "allocation_methods": ["greedy", "lp", "exact"],
         },
@@ -333,7 +374,7 @@ def optimize_run(app: AppServer, config: object) -> dict[str, Any]:
         optimize,
         walk_forward_optimize,
     )
-    from vietquant.research.search import SAMPLERS, Space, make_objective
+    from vietquant.research.search import Space, make_objective, samplers
     from vietquant.research.splitter import Splitter
     from vietquant.viz import optimization_payload
 
@@ -356,7 +397,7 @@ def optimize_run(app: AppServer, config: object) -> dict[str, Any]:
     except lab.LabConfigError as exc:
         raise _invalid(str(exc), "config") from None
     names = _space_names(body["space"])
-    sampler = _choice(body, "sampler", "random", [n for n in SAMPLER_ORDER if n in SAMPLERS])
+    sampler = _choice(body, "sampler", "random", samplers.names())
     trials = _number(body, "trials", 40, 1, MAX_OPT_TRIALS, integer=True)
     workers = _number(body, "workers", 1, 1, MAX_OPT_WORKERS, integer=True)
     seed = _number(body, "seed", 0, 0, 2**32 - 1, integer=True)
@@ -761,7 +802,7 @@ def _group_lines(raw: object, names: list[str]) -> tuple[dict[str, list[str]], d
 
 def portfolio_run(app: AppServer, config: object) -> dict[str, Any]:
     from vietquant.portfolio.discrete import discrete_allocation
-    from vietquant.portfolio.estimators import COVARIANCE_METHODS_EXT, estimate_covariance_ext
+    from vietquant.portfolio.estimators import estimate_covariance_ext
     from vietquant.portfolio.hierarchical import herc, nco
     from vietquant.portfolio.optimize import Constraints, equal_weight, optimize
     from vietquant.viz import portfolio_opt_payload
@@ -775,10 +816,11 @@ def portfolio_run(app: AppServer, config: object) -> dict[str, Any]:
         },
         {"data"},
     )  # fmt: skip
-    method = _choice(body, "method", "min_variance", PORTFOLIO_METHODS)
-    measure = _choice(body, "measure", "cvar", PORTFOLIO_MEASURES)
+    methods, measures, estimators = _portfolio_choices()
+    method = _choice(body, "method", "min_variance", methods)
+    measure = _choice(body, "measure", "cvar", measures)
     objective = _choice(body, "objective", "min_risk", ("min_risk", "ratio"))
-    covariance = _choice(body, "covariance", "ledoit_wolf", COVARIANCE_METHODS_EXT)
+    covariance = _choice(body, "covariance", "ledoit_wolf", estimators)
     lookback = _number(body, "lookback", 252, 30, MAX_PORTFOLIO_LOOKBACK, integer=True)
     ppy = _number(body, "periods_per_year", 252, 1, 1_000_000, integer=True)
     cons = _object(
@@ -838,7 +880,7 @@ def portfolio_run(app: AppServer, config: object) -> dict[str, Any]:
                     )
                 chosen = (herc if method == "herc" else nco)(rows, cov=cov, names=names)
             else:
-                chosen = optimize(method, cov, constraints=constraints, names=names)
+                chosen = optimize(method, cov, constraints=constraints, names=names, returns=rows)
             allocations = {method: chosen, "equal_weight": equal_weight(names)}
             frontier = (
                 ("variance", measure)

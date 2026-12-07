@@ -304,3 +304,44 @@ def test_sector_cap_scales_only_the_breaching_sector():
 def test_sector_cap_rejects_a_symbol_in_two_sectors():
     with pytest.raises(ValueError, match="sectors"):
         SectorExposureCap({"s1": ["A"], "s2": ["A"]})
+
+
+def test_portfolio_models_use_the_covariance_estimators_slot(monkeypatch):
+    from vietquant import layers
+    from vietquant.portfolio.covariance import estimate_covariance
+    from vietquant.portfolio.estimators import estimate_covariance_ext
+
+    monkeypatch.setattr(layers, "_session", {})
+    cols = closes_from_returns(RETURNS)
+    ctx = SimpleNamespace(
+        history=lambda s, n, field="close": [D(repr(v)) for v in cols["AB".index(s)][-n:]]
+    )
+    insights = [ins("A", UP, magnitude=0.010, period=5), ins("B", UP, magnitude=0.005, period=5)]
+    for name in ("sample", "ewma", "ledoit_wolf", "ledoit_wolf_identity"):
+        assert estimate_covariance_ext(RETURNS, name) == estimate_covariance(RETURNS, name)
+    assert MeanVariance(covariance="oas", risk_aversion=200.0).targets(ctx, insights)
+    calls = []
+
+    def identity(returns, **options):
+        calls.append(len(returns))
+        return [[1.0, 0.0], [0.0, 1.0]]
+
+    layers.plug("covariance_estimators", "identity_test", identity)
+    try:
+        out = MeanVariance(covariance="identity_test", risk_aversion=1.0).targets(ctx, insights)
+        assert calls == [len(RETURNS)]
+        assert out["A"] == pytest.approx(0.010 / 5, rel=1e-5)
+        assert out["B"] == pytest.approx(0.005 / 5, rel=1e-5)
+        assert BlackLitterman(covariance="identity_test")
+    finally:
+        layers.unplug("covariance_estimators", "identity_test")
+    with pytest.raises(ValueError, match="covariance must be one of"):
+        MeanVariance(covariance="identity_test")
+    layers.disable("covariance_estimators", "ewma")
+    try:
+        for model in (MeanVariance, BlackLitterman):
+            with pytest.raises(ValueError, match="covariance estimator 'ewma' is switched off"):
+                model(covariance="ewma")
+    finally:
+        layers.enable("covariance_estimators", "ewma")
+    assert MeanVariance(covariance="ewma")

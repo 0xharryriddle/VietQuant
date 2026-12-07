@@ -40,6 +40,7 @@ import random
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
+from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.rl.core import Env
 from vietquant.rl.spaces import Box, Discrete
 
@@ -372,8 +373,8 @@ class Agent:
             raise ValueError("malformed agent data") from exc
         if version != _FORMAT_VERSION:
             raise ValueError(f"unsupported agent data version {version!r}")
-        if kind not in _known():
-            raise ValueError(f"unknown agent type {kind!r}; choose from {_known()}")
+        if not isinstance(kind, str) or kind not in agents.known():
+            raise ValueError(f"unknown agent type {kind!r}; choose from {agents.names()}")
         target = agent_class(kind)
         if cls is not Agent and cls is not target:
             raise ValueError(f"data holds a {kind!r} agent, not {cls.name!r}")
@@ -1120,8 +1121,30 @@ TORCH_AGENTS: dict[str, str] = {
 _DRL_HINT = "pip install 'vietquant[drl]'"
 
 
-def _known() -> list[str]:
-    return sorted([*AGENTS, *EXTRA_AGENTS, *SB3_AGENTS, *TORCH_AGENTS])
+def _is_agent(value: object) -> bool:
+    return isinstance(value, type) and issubclass(value, Agent)
+
+
+_BUILTINS: dict[str, Any] = {**AGENTS, **{n: lazy(t) for n, t in EXTRA_AGENTS.items()}}
+
+
+def _builtins() -> dict[str, Any]:
+    return _BUILTINS
+
+
+#: The ``rl_agents`` slot: every agent name.  The ``sb3:*`` and ``torch:*`` names are reserved
+#: and resolved by ``agent_class``, which checks that their optional packages are installed.
+agents: Registry[type[Agent]] = Registry(
+    "agent",
+    "vietquant.rl_agents",
+    _is_agent,
+    "a vietquant.rl.agents.Agent subclass whose __init__(observation_space, action_space, *, "
+    "...) takes its parameters as keyword-only arguments",
+    _builtins,
+    reserved=(*SB3_AGENTS, *TORCH_AGENTS),
+    usage='make_agent(N, env, **params); RL lab config: "agent": {"name": N, "params": {...}}',
+    name_pattern=r"(?:[a-z][a-z0-9_]{0,15}:)?[a-z][a-z0-9_]{0,47}",
+)
 
 
 def _sb3_available(name: str) -> bool:
@@ -1140,24 +1163,22 @@ def _torch_available(name: str) -> bool:
 
 
 def agent_names() -> list[str]:
-    """Every agent name usable now: the pure-Python agents, plus the ``sb3:*`` and ``torch:*``
-    ones whose optional packages are installed."""
-    names = [*AGENTS, *EXTRA_AGENTS]
-    names += [n for n in SB3_AGENTS if _sb3_available(n)]
-    names += [n for n in TORCH_AGENTS if _torch_available(n)]
-    return sorted(names)
+    """Every agent name usable now: the pure-Python agents and plugged-in ones, plus the
+    ``sb3:*`` and ``torch:*`` ones whose optional packages are installed.  Names that are
+    switched off are left out."""
+    return [
+        n
+        for n in agents.names()
+        if (n not in SB3_AGENTS or _sb3_available(n))
+        and (n not in TORCH_AGENTS or _torch_available(n))
+    ]
 
 
 def agent_class(name: str) -> type[Agent]:
-    """The agent class for ``name``; ``ValueError`` if unknown or its optional extra is missing."""
-    if name in AGENTS:
-        return AGENTS[name]
-    if name in EXTRA_AGENTS:
-        module, _, attr = EXTRA_AGENTS[name].partition(":")
-        cls = getattr(importlib.import_module(module), attr)
-        assert isinstance(cls, type) and issubclass(cls, Agent)
-        return cls
+    """The agent class for ``name``; ``ValueError`` if unknown, switched off or its optional
+    extra is missing."""
     if name in SB3_AGENTS:
+        agents.require_enabled(name)
         if not _sb3_available(name):
             packages = "stable-baselines3, sb3-contrib, torch"
             raise ValueError(
@@ -1171,12 +1192,20 @@ def agent_class(name: str) -> type[Agent]:
             sb3_extra.register()
         return sb3.AGENT_CLASSES[name]
     if name in TORCH_AGENTS:
+        agents.require_enabled(name)
         if not _torch_available(name):
             raise ValueError(f"agent {name!r} needs the optional [drl] extra (torch): {_DRL_HINT}")
         cls = importlib.import_module(TORCH_AGENTS[name]).AGENT_CLASSES[name]
         assert isinstance(cls, type) and issubclass(cls, Agent)
         return cls
-    raise ValueError(f"unknown agent {name!r}; choose from {_known()}")
+    try:
+        cls = agents.get(name)
+    except PluginError:
+        if isinstance(name, str) and name in agents.known():
+            raise
+        raise ValueError(f"unknown agent {name!r}; choose from {agents.names()}") from None
+    assert isinstance(cls, type) and issubclass(cls, Agent)
+    return cls
 
 
 def make_agent(name: str, env: Env, **params: Any) -> Agent:

@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from vietquant.ml.models import ModelFactory, _import
+from vietquant.ml.models import ModelFactory, _import, models
 
 ARCHITECTURES = ("mlp", "gru", "lstm", "alstm", "tcn", "transformer")
 TORCH_MODELS = (*ARCHITECTURES, *(f"{a}_clf" for a in ARCHITECTURES))
@@ -402,6 +402,7 @@ def torch_factory(name: str, **params: Any) -> ModelFactory:
     """
     if name not in TORCH_MODELS:
         raise ValueError(f"unknown torch model {name!r}; choose from {', '.join(TORCH_MODELS)}")
+    models.require_enabled(name)
     _torch()
     classification = name.endswith("_clf")
     arch = name.removesuffix("_clf")

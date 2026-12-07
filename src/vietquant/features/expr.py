@@ -64,6 +64,7 @@ from typing import Any
 
 from vietquant.core.domain import from_ns, to_ns
 from vietquant.features import expr_kernels as K
+from vietquant.plugins import PluginError, Registry
 from vietquant.tables import Table
 
 __all__ = [
@@ -76,6 +77,7 @@ __all__ = [
     "build_node",
     "compile_expr",
     "compile_label",
+    "custom_op",
     "evaluate_many",
     "field_node",
     "list_ops",
@@ -170,32 +172,69 @@ _BUILTIN: dict[str, OpSpec] = {
     **_spec(("CSRank", "CSRankDesc", "CSZScore", "CSDemean"), ("x", "s?"), "cs"),
     **_spec(("CSNeutralize",), ("x", "s"), "cs"),
 }
-_CUSTOM: dict[str, OpSpec] = {}
 _OPERATOR_NAMES = {
     "+": "Add", "-": "Sub", "*": "Mul", "/": "Div", "**": "Power", ">": "Gt", ">=": "Ge",
     "<": "Lt", "<=": "Le", "==": "Eq", "!=": "Ne", "&": "And", "|": "Or",
 }  # fmt: skip
 _CS_OPS = frozenset(n for n, s in _BUILTIN.items() if s.kind == "cs")
+_LEAVES = ("field", "const", "str")
+_OP_NAME = r"[A-Za-z_]\w*"
+
+
+def _is_custom_op(value: object) -> bool:
+    return (
+        isinstance(value, OpSpec)
+        and value.kind in ("custom_elem", "custom_roll")
+        and callable(value.fn)
+    )
+
+
+operators: Registry[OpSpec] = Registry(
+    "expression operator",
+    "vietquant.expr_operators",
+    _is_custom_op,
+    "the result of vietquant.features.expr.custom_op(N, fn, window=0, arity=1, version=''): "
+    "fn(*values) -> float per bar when window=0, fn(window_values) -> float when rolling",
+    lambda: _BUILTIN,
+    usage='N(...) inside any expression given to compile_expr / compile_label, e.g. "N($close)"',
+    name_pattern=_OP_NAME,
+)
 
 
 def _spec_of(name: str) -> OpSpec | None:
-    return _CUSTOM.get(name) or _BUILTIN.get(name)
+    try:
+        return operators.get(name)
+    except PluginError as exc:
+        if operators.is_disabled(name) or name in operators.known():
+            raise ExprError(str(exc)) from None
+        return None
+
+
+def _custom_version(op: str) -> str | None:
+    if op in _BUILTIN or op in _LEAVES:
+        return None
+    try:
+        return operators.get(op).version
+    except PluginError:
+        return None
 
 
 def list_ops() -> tuple[str, ...]:
-    """Names of every operator (built in and registered), sorted."""
-    return tuple(sorted({*_BUILTIN, *_CUSTOM}))
+    """Names of every operator (built in, registered and installed), sorted.  Operators that
+    are switched off are left out."""
+    return tuple(operators.names())
 
 
-def register_op(
+def custom_op(
     name: str,
     fn: Callable[..., float],
     window: int | None = 0,
     *,
     arity: int = 1,
     version: str = "",
-) -> None:
-    """Register a custom operator callable from expressions.
+) -> OpSpec:
+    """Describe a custom operator: the object :func:`register_op` stores and the one an
+    installed ``vietquant.expr_operators`` entry point must resolve to.
 
     ``window=0`` (default): element-wise, ``Name(e1, ..., e<arity>)`` calls ``fn(*values)`` per
     bar.  ``window=k > 0``: a rolling operator with the fixed window ``k``, ``Name(x)``, that
@@ -205,10 +244,8 @@ def register_op(
     hash so that changing the implementation invalidates cached values.  Custom operators run
     in Python under both engines.
     """
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_]\w*", name):
+    if not isinstance(name, str) or not re.fullmatch(_OP_NAME, name):
         raise ExprError(f"operator name {name!r} must be an identifier")
-    if name in _BUILTIN or name in _CUSTOM:
-        raise ExprError(f"operator {name!r} already exists; unregister_op() a custom one first")
     if not callable(fn):
         raise ExprError("fn must be callable")
     if window is not None and (isinstance(window, bool) or not isinstance(window, int)):
@@ -223,14 +260,35 @@ def register_op(
         sig, kind = ("x",) * arity, "custom_elem"
     else:
         sig, kind = (("x", "N") if window is None else ("x",)), "custom_roll"
-    _CUSTOM[name] = OpSpec(name, sig, kind, fn=fn, window=window, version=version)
+    return OpSpec(name, sig, kind, fn=fn, window=window, version=version)
+
+
+def register_op(
+    name: str,
+    fn: Callable[..., float],
+    window: int | None = 0,
+    *,
+    arity: int = 1,
+    version: str = "",
+) -> None:
+    """Register a custom operator callable from expressions for this process.
+
+    The arguments are those of :func:`custom_op`.  The name must not be taken by a built-in,
+    a registered or an installed operator.
+    """
+    if not isinstance(name, str) or not re.fullmatch(_OP_NAME, name):
+        raise ExprError(f"operator name {name!r} must be an identifier")
+    if name in operators.known():
+        raise ExprError(f"operator {name!r} already exists; unregister_op() a custom one first")
+    operators.register(name, custom_op(name, fn, window, arity=arity, version=version))
 
 
 def unregister_op(name: str) -> None:
     """Remove a custom operator (built-ins cannot be removed)."""
-    if name not in _CUSTOM:
-        raise ExprError(f"{name!r} is not a registered custom operator")
-    del _CUSTOM[name]
+    try:
+        operators.unregister(name)
+    except PluginError:
+        raise ExprError(f"{name!r} is not a registered custom operator") from None
 
 
 # ======================================================================= AST
@@ -651,7 +709,9 @@ class Expr:
         any custom operators used), so equal expressions hash equal whatever their spelling."""
         if self._hash is None:
             custom = sorted(
-                (n.op, _CUSTOM[n.op].version) for n in self.root.walk() if n.op in _CUSTOM
+                (n.op, version)
+                for n in self.root.walk()
+                if (version := _custom_version(n.op)) is not None
             )
             payload = f"{SEMANTICS_VERSION}|{'label' if self.is_label else 'feature'}|"
             payload += f"{self.root.key}|{custom}"

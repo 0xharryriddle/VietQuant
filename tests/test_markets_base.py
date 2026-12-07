@@ -324,3 +324,76 @@ def test_registry_rejects_builtin_overrides_and_non_rules() -> None:
         register_market(object())  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="unknown market"):
         get_market("nowhere.market")
+
+
+# --- the markets slot -------------------------------------------------------------------------
+
+
+def test_markets_slot_lists_the_builtins() -> None:
+    from vietquant import layers
+
+    registry = layers.slot("markets")
+    assert registry.names() == sorted(
+        [
+            "vn.hose",
+            "vn.hose.etf",
+            "vn.hnx",
+            "vn.upcom",
+            "vn.vn30f",
+            "us.equity",
+            "crypto.spot",
+            "crypto.perp",
+            "fx.spot",
+            "futures.cme",
+        ]
+    )
+    assert registry.names() == list_markets() and registry.group == "vietquant.markets"
+    assert {row.source for row in registry.describe()} == {"builtin"}
+
+
+def test_markets_slot_plug_disable_and_type_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vietquant import layers
+    from vietquant.markets import get_rulebook
+    from vietquant.plugins import PluginError
+
+    monkeypatch.setattr(layers, "_session", {})
+    rules = _rules(id="plug.venue")
+    calls: list[int] = []
+
+    def factory() -> MarketRules:
+        calls.append(1)
+        return _rules(id="plug.factory")
+
+    layers.plug("markets", "plug.venue", rules)
+    layers.plug("markets", "plug.factory", factory)
+    layers.plug("markets", "plug.misnamed", rules)
+    try:
+        assert get_market("plug.venue") is rules
+        assert get_rulebook("plug.venue").latest.rules is rules
+        assert get_market("plug.factory") is get_market("plug.factory") and calls == [1]
+        assert get_market("plug.factory").id == "plug.factory"
+        assert {"plug.venue", "plug.factory"} <= set(list_markets())
+        with pytest.raises(RuntimeError, match="wrong rules"):
+            get_market("plug.misnamed")
+    finally:
+        for name in ("plug.venue", "plug.factory", "plug.misnamed"):
+            layers.unplug("markets", name)
+    with pytest.raises(ValueError, match="unknown market 'plug.venue'"):
+        get_market("plug.venue")
+
+    current = get_market("fx.spot")
+    layers.disable("markets", "fx.spot")
+    try:
+        with pytest.raises(ValueError, match="switched off"):
+            get_market("fx.spot")
+        with pytest.raises(ValueError, match="switched off"):
+            get_rulebook("fx.spot")
+        assert "fx.spot" not in list_markets()
+    finally:
+        layers.enable("markets", "fx.spot")
+    assert get_market("fx.spot") is current and "fx.spot" in list_markets()
+
+    for wrong in (3, "vn.hose", object()):
+        with pytest.raises(PluginError, match="is not a vietquant.markets.MarketRules"):
+            layers.plug("markets", "plug.wrong", wrong)
+    assert "plug.wrong" not in layers.slot("markets").known()

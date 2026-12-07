@@ -62,7 +62,7 @@ Deploy a trained agent (``agent.to_dict()`` saved as JSON) with ``PolicyStrategy
                      "instrument": "SIM:AAA", "lookback": 5, "targets": [-1, 0, 1]}}]}
 
 The observation/action parameters of the strategy must equal the environment's.
-``register_policy_strategy()`` makes the name ``rl_policy`` known to ``make_strategy``.
+``rl_policy`` is a built-in of the ``runtime_strategies`` slot (``vietquant.runtime.strategy``).
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ from vietquant.runtime.events import (
     split_instrument,
 )
 from vietquant.runtime.node import TradingNode, rules_from_instrument
-from vietquant.runtime.strategy import STRATEGIES, Strategy, register_strategy
+from vietquant.runtime.strategy import Strategy
 
 _POSITION_CLIP = 5.0
 _SEED_STRIDE = 10_007
@@ -870,9 +870,9 @@ class PolicyStrategy(Strategy):
 
 
 def register_policy_strategy() -> None:
-    """Register :class:`PolicyStrategy` as ``"rl_policy"`` for ``make_strategy`` (idempotent)."""
-    if STRATEGIES.get(PolicyStrategy.name) is not PolicyStrategy:
-        register_strategy(PolicyStrategy.name, PolicyStrategy)
+    """Does nothing: ``"rl_policy"`` is a built-in of the ``runtime_strategies`` slot, which
+    imports :class:`PolicyStrategy` the first time a config names it.  Kept for scripts that
+    called it before building a node."""
 
 
 __all__ = [

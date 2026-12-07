@@ -50,8 +50,10 @@ from pathlib import Path
 from typing import Any
 
 from vietquant.lab import LabConfigError, _int, _number, _object, _text, _timestamp
+from vietquant.plugins import PluginError
 from vietquant.rl import ope
 from vietquant.rl.agents import Agent, agent_class, make_agent
+from vietquant.rl.agents import agents as agent_registry
 from vietquant.rl.core import Env
 from vietquant.rl.offline import (
     EpsilonGreedyPolicy,
@@ -61,7 +63,7 @@ from vietquant.rl.offline import (
     action_probabilities,
     collect,
 )
-from vietquant.rl.registry import list_envs, make
+from vietquant.rl.registry import environments, make
 from vietquant.rl.spaces import Discrete
 from vietquant.tables import Table
 
@@ -145,8 +147,12 @@ def _parse(config: object, base_dir: Path | None, has_factory: bool) -> dict[str
         if "env" not in spec:
             raise LabConfigError("config is missing ['env']")
         env = _object(spec["env"], "env", required={"id"}, optional={"config"})
-        if not isinstance(env["id"], str) or env["id"] not in list_envs():
-            raise LabConfigError(f"env.id must be one of {list(list_envs())}")
+        if not isinstance(env["id"], str) or env["id"] not in environments.known():
+            raise LabConfigError(f"env.id must be one of {environments.names()}")
+        try:
+            environments.require_enabled(env["id"])
+        except PluginError as exc:
+            raise LabConfigError(f"env.id: {exc}") from None
         cfg = env.get("config", {})
         if not isinstance(cfg, dict):
             raise LabConfigError("env.config must be an object")
@@ -206,6 +212,10 @@ def _parse(config: object, base_dir: Path | None, has_factory: bool) -> dict[str
         a = _object(raw, where, required={"name"}, optional={"label", "params"})
         if a["name"] not in OFFLINE_AGENTS:
             raise LabConfigError(f"{where}.name must be one of {list(OFFLINE_AGENTS)}")
+        try:
+            agent_registry.require_enabled(a["name"])
+        except PluginError as exc:
+            raise LabConfigError(f"{where}.name: {exc}") from None
         params = a.get("params", {})
         if not isinstance(params, dict):
             raise LabConfigError(f"{where}.params must be an object")

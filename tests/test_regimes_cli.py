@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,9 @@ import pytest
 
 from vietquant.cli.main import main
 from vietquant.research import validation
+
+# hosted runners are slower and share their cores between test workers
+_TIME_SCALE = float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "lab" / "regime_study.json"
@@ -86,7 +90,7 @@ def test_example_config_runs_within_budget(
     started = time.perf_counter()
     code, out, err = run(capsys, "study", str(EXAMPLE), "--html", str(tmp_path / "e.html"))
     assert code == 0 and err == ""
-    assert time.perf_counter() - started < 60
+    assert time.perf_counter() - started < 60 * _TIME_SCALE
     assert "walk-forward OOS Sharpe" in out
 
 

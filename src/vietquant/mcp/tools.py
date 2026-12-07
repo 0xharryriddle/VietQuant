@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from fnmatch import fnmatchcase
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -230,10 +231,103 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
 }
 
 
+@dataclass(frozen=True)
+class Toolset:
+    """One named group of MCP tools: the globs its tool names match and the callable that adds
+    the tools to a session.
+
+    ``install(session)`` calls ``session.add_tool(Tool(...))`` for each tool (it may also add
+    resources and prompts to ``session.registry``).  Every tool it adds must match one of
+    ``patterns`` (fnmatch globs) and no pattern of another toolset.
+    """
+
+    patterns: tuple[str, ...]
+    install: Callable[[ResearchSession], None]
+
+    def __post_init__(self) -> None:
+        patterns = self.patterns
+        if (
+            not isinstance(patterns, tuple)
+            or not patterns
+            or not all(isinstance(pattern, str) and pattern for pattern in patterns)
+        ):
+            raise ValueError("Toolset.patterns must be a non-empty tuple of tool-name globs")
+        if not callable(self.install):
+            raise ValueError("Toolset.install must be a callable install(session)")
+
+    def owns(self, tool_name: str) -> bool:
+        return any(fnmatchcase(tool_name, pattern) for pattern in self.patterns)
+
+
+def _from_session(toolset: str) -> Callable[[ResearchSession], None]:
+    def install(session: ResearchSession) -> None:
+        if session._built is None:
+            session._built = session._build_tools()
+        for tool in session._built:
+            if any(fnmatchcase(tool.name, pattern) for pattern in TOOLSETS[toolset]):
+                session.add_tool(_hinted(tool))
+
+    return install
+
+
+def _from_module(module: str) -> Callable[[ResearchSession], None]:
+    def install(session: ResearchSession) -> None:
+        import_module(module).install(session)
+
+    return install
+
+
+_INSTALLERS: dict[str, Callable[[ResearchSession], None]] = {
+    "core": _from_session("core"),
+    "research": _from_session("research"),
+    "data": _from_module("vietquant.mcp.data_tools"),
+    "macro": _from_module("vietquant.mcp.macro_tools"),
+    "charts": _from_module("vietquant.mcp.viz_tools"),
+    "fund": _from_module("vietquant.mcp.fund_tools"),
+    "video": _from_module("vietquant.mcp.video_tools"),
+    "ask": _from_module("vietquant.mcp.ask_tools"),
+    "evals": _from_module("vietquant.mcp.evals_tools"),
+}
+_BUILTIN_TOOLSETS: dict[str, Toolset] = {
+    name: Toolset(patterns, _INSTALLERS[name]) for name, patterns in TOOLSETS.items()
+}
+
+toolsets: plugins.Registry[Toolset] = plugins.Registry(
+    "MCP toolset",
+    "vietquant.mcp_toolsets",
+    lambda value: isinstance(value, Toolset),
+    "a vietquant.mcp.tools.Toolset(patterns, install): patterns is a tuple of fnmatch globs "
+    "that match its tool names and no other toolset's, install(session) adds the tools with "
+    "session.add_tool(Tool(...))",
+    lambda: _BUILTIN_TOOLSETS,
+    usage="`vietquant mcp --toolsets N,...` or VIETQUANT_MCP_TOOLSETS=N,...; "
+    "ResearchSession.restrict([N])",
+    name_pattern=r"[a-z][a-z0-9_-]{0,47}",
+)
+
+
+def toolset_names() -> tuple[str, ...]:
+    """Every toolset a new session installs: :data:`TOOLSETS` in order, then plugged-in ones
+    by name.  Toolsets that are switched off are left out."""
+    names = toolsets.names()
+    return (
+        *(name for name in TOOLSETS if name in names),
+        *(name for name in names if name not in TOOLSETS),
+    )
+
+
+def _toolset(name: str) -> Toolset:
+    try:
+        return toolsets.get(name)
+    except plugins.PluginError as exc:
+        raise ToolError(str(exc)) from None
+
+
 def toolset_of(name: str) -> str | None:
-    """The toolset a tool belongs to, or None when the table does not cover it."""
-    for toolset, patterns in TOOLSETS.items():
-        if any(fnmatchcase(name, pattern) for pattern in patterns):
+    """The toolset a tool belongs to, or None when no toolset covers it (a toolset that is
+    switched off covers nothing)."""
+    for toolset in toolset_names():
+        if _toolset(toolset).owns(name):
             return toolset
     return None
 
@@ -241,11 +335,16 @@ def toolset_of(name: str) -> str | None:
 def parse_toolsets(text: str) -> list[str]:
     """``"core,macro"`` to validated names; ``ToolError`` lists the valid ones."""
     names = [part.strip() for part in text.split(",") if part.strip()]
-    unknown = [name for name in names if name not in TOOLSETS]
+    valid = toolset_names()
+    known = toolsets.known()
+    for name in names:
+        if name in known and name not in valid:
+            _toolset(name)
+    unknown = [name for name in names if name not in valid]
     if unknown or not names:
         raise ToolError(
             f"unknown toolset {', '.join(map(repr, unknown)) or repr(text)}; "
-            f"valid toolsets: {', '.join(TOOLSETS)}"
+            f"valid toolsets: {', '.join(valid)}"
         )
     return names
 
@@ -305,9 +404,32 @@ class ResearchSession:
         self.runs = RunStore(self.options.max_runs)
         self.registry = Registry()
         self._view_prints: dict[tuple[str, int], str] = {}
-        self.tools: dict[str, Tool] = {t.name: _hinted(t) for t in self._build_tools()}
-        for install in _installers():
-            install(self)
+        self.tools: dict[str, Tool] = {}
+        self._toolsets: dict[str, Toolset] = {}
+        self._built: list[Tool] | None = None
+        for name in toolset_names():
+            self._install_toolset(name, _toolset(name))
+        import_module("vietquant.mcp.guide").install(self)
+
+    def _install_toolset(self, name: str, toolset: Toolset) -> None:
+        before = len(self.tools)
+        toolset.install(self)
+        names = list(self.tools)
+        wrong = [tool for tool in names[before:] if not toolset.owns(tool)]
+        wrong += [tool for tool in names[:before] if toolset.owns(tool)]
+        wrong += [tool for tool in names[before:] if self._toolset_of(tool) is not None]
+        if wrong:
+            raise ToolError(
+                f"MCP toolset {name!r}: every tool must match exactly one toolset, and its "
+                f"globs {list(toolset.patterns)} break that for {sorted(set(wrong))}"
+            )
+        self._toolsets[name] = toolset
+
+    def _toolset_of(self, tool_name: str) -> str | None:
+        for name, toolset in self._toolsets.items():
+            if toolset.owns(tool_name):
+                return name
+        return None
 
     def add_tool(self, tool: Tool) -> None:
         if tool.name in self.tools:
@@ -321,7 +443,7 @@ class ResearchSession:
         self.tools = {
             name: tool
             for name, tool in self.tools.items()
-            if (keep is None or toolset_of(name) in keep)
+            if (keep is None or self._toolset_of(name) in keep)
             and (not read_only or (tool.annotations or {}).get("readOnlyHint") is True)
         }
 
@@ -842,28 +964,3 @@ def run_links(trial_id: str) -> dict[str, dict[str, Any]]:
             description="equity curve chart (PNG); drawdown.png and .svg variants also served",
         ),
     }
-
-
-def _installers() -> list[Callable[[ResearchSession], None]]:
-    """Modules that add tools, resources and prompts to a session, in registration order."""
-    from vietquant.mcp import (
-        ask_tools,
-        data_tools,
-        evals_tools,
-        fund_tools,
-        guide,
-        macro_tools,
-        video_tools,
-        viz_tools,
-    )
-
-    return [
-        data_tools.install,
-        macro_tools.install,
-        viz_tools.install,
-        fund_tools.install,
-        video_tools.install,
-        ask_tools.install,
-        evals_tools.install,
-        guide.install,
-    ]
