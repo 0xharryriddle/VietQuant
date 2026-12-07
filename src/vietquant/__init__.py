@@ -12,6 +12,7 @@ move; anything prefixed with ``_`` is private.
 
 from __future__ import annotations
 
+import os
 from importlib import import_module
 from typing import Any
 
@@ -27,6 +28,7 @@ _SUBPACKAGES = frozenset(
         "card",
         "cli",
         "core",
+        "credit",
         "data",
         "derivatives",
         "experiments",
@@ -37,6 +39,7 @@ _SUBPACKAGES = frozenset(
         "hft",
         "lab",
         "lake",
+        "layers",
         "learn",
         "live",
         "market",
@@ -47,14 +50,16 @@ _SUBPACKAGES = frozenset(
         "numerics",
         "optimal",
         "plugins",
-        "portfolio",
         "pointprocess",
+        "portfolio",
         "products",
         "publish",
+        "rates",
         "recipes",
         "regimes",
         "registry",
         "research",
+        "risk",
         "rl",
         "runtime",
         "server",
@@ -382,3 +387,8 @@ def __getattr__(name: str) -> Any:
 
 def __dir__() -> list[str]:
     return sorted({*globals(), *_EXPORTS, *_SUBPACKAGES, "__version__"})
+
+
+if os.environ.get("VIETQUANT_TOP_LAYER") or os.environ.get("VIETQUANT_PROFILE"):
+    # Layers above the chosen top layer are switched off: importing them raises LayerOffError.
+    import_module(f"{__name__}.layers").install_guard()

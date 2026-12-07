@@ -42,8 +42,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 
 from vietquant.numerics.linalg import LinAlgError, solve
-from vietquant.numerics.optimize import levenberg_marquardt
-from vietquant.synth.calibrate import nelder_mead
+from vietquant.numerics.optimize import levenberg_marquardt, nelder_mead
 
 __all__ = [
     "HestonLikePhi",

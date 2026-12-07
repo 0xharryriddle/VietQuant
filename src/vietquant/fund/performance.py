@@ -42,8 +42,8 @@ from typing import Literal
 
 from vietquant import analytics
 from vietquant.core.domain import from_ns
+from vietquant.numerics.optimize import nelder_mead
 from vietquant.stats.acf import acf
-from vietquant.synth.calibrate import nelder_mead
 
 __all__ = [
     "DrawdownReport",

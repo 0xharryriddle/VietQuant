@@ -25,7 +25,7 @@ from vietquant.numerics.linalg import (
     solve_tridiagonal,
     transpose,
 )
-from vietquant.numerics.optimize import LeastSquaresResult, levenberg_marquardt
+from vietquant.numerics.optimize import LeastSquaresResult, levenberg_marquardt, nelder_mead
 from vietquant.numerics.pde import PDEResult, pde_price
 from vietquant.numerics.quadrature import QuadratureError, gauss_legendre, quad
 from vietquant.numerics.roots import RootError, bracket_root, brentq, newton
@@ -74,6 +74,7 @@ __all__ = [
     "lstsq",
     "matmul",
     "matvec",
+    "nelder_mead",
     "newton",
     "normal_cdf",
     "normal_from_uniform",
