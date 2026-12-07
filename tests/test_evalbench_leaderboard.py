@@ -11,6 +11,7 @@ from evalbench_support import oracle_reply, small_set
 
 from vietquant.bench import leaderboard, score
 from vietquant.bench.tasks import BenchError, build
+from vietquant.card.page import BOARD_CSS, BOARD_SCRIPT
 
 FULL = build("v1")
 SET = small_set(40)
@@ -130,7 +131,7 @@ def test_html_page_is_self_contained_and_follows_the_design_tokens() -> None:
     names = re.findall(r'<td class="model sticky" data-v="([^"]+)"', page)
     assert names == ["alpha", "beta", "gamma"]
     # no raw colour literal outside the token block
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", leaderboard._CSS + leaderboard._SCRIPT)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", BOARD_CSS + BOARD_SCRIPT)
 
 
 def test_html_shows_ci_run_date_and_hash_from_the_result() -> None:

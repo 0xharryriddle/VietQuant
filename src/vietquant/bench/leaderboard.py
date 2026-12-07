@@ -14,14 +14,23 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from functools import lru_cache
 from html import escape
-from importlib import resources
 from typing import Any
 
 from vietquant.bench.score import validate_result
 from vietquant.bench.tasks import CATEGORIES, BenchError
-from vietquant.card.page import NAV_CSS, cut, docs_links, head_tags, runner_label, top_nav
+from vietquant.card.page import (
+    BOARD_CSS,
+    BOARD_SCRIPT,
+    NAV_CSS,
+    cut,
+    docs_links,
+    head_tags,
+    interval_html,
+    runner_label,
+    tokens_css,
+    top_nav,
+)
 from vietquant.training.records import LANGS
 
 __all__ = ["BOARD_SCHEMA", "build_board", "to_html", "to_json", "to_markdown"]
@@ -308,125 +317,9 @@ def to_markdown(board: Mapping[str, Any], *, lang: str = "en") -> str:
     return "\n".join(lines)
 
 
-@lru_cache(maxsize=1)
-def _tokens_css() -> str:
-    css = resources.files("vietquant.viz").joinpath("assets/dashboard.css").read_text("utf-8")
-    return css[: css.index("/* ---- end of tokens ---- */")]
-
-
-_CSS = """
-* { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text);
-  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
-main { max-width: calc(var(--sp-7) * 28); margin: 0 auto;
-  padding: var(--sp-6) var(--sp-5) var(--sp-7); }
-h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
-  text-wrap: balance; }
-h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
-  line-height: var(--lh-title); }
-.statement { margin: var(--sp-3) 0 0; max-width: 75ch; font-size: var(--fs-lg);
-  line-height: var(--lh-text); text-wrap: pretty; font-variant-numeric: tabular-nums; }
-.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
-  color: var(--text-3); }
-.about { margin: var(--sp-3) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
-  text-wrap: pretty; }
-a { color: var(--accent); }
-a:hover { color: var(--accent-hover); }
-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.table-wrap { margin-top: var(--sp-5); overflow-x: auto; background: var(--surface);
-  border: 1px solid var(--line); border-radius: var(--r-2); }
-.table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums; }
-th { position: sticky; top: 0; background: var(--sunken); color: var(--text-2); font-weight: 500;
-  text-align: left; padding: 0; border-bottom: 1px solid var(--line-strong);
-  vertical-align: bottom; }
-th.num, td.num { text-align: right; }
-th button { all: unset; box-sizing: border-box; display: flex; align-items: flex-end;
-  gap: var(--sp-1); width: 100%; min-height: calc(var(--sp-5) + var(--sp-3));
-  padding: var(--sp-2); cursor: pointer; color: inherit; font: inherit;
-  line-height: var(--lh-title); }
-th.num button { flex-direction: row-reverse; justify-content: flex-start; text-align: right; }
-th button:hover { background: var(--line); }
-th button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-th .dir { display: inline-block; min-width: var(--sp-3); color: var(--text); }
-td { padding: var(--sp-2); border-bottom: 1px solid var(--line); white-space: nowrap;
-  vertical-align: baseline; }
-tbody tr:last-child td { border-bottom: 0; }
-td.model { white-space: normal; min-width: calc(var(--sp-7) * 3);
-  max-width: calc(var(--sp-7) * 5); }
-td.model .runner { display: block; color: var(--text-3); font-size: var(--fs-xs); }
-td.model .flag { display: block; color: var(--warn); font-size: var(--fs-xs); }
-td .best { font-weight: 600; }
-td .score { display: block; }
-td.mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
-.interval { display: inline-flex; flex-direction: column; align-items: flex-end;
-  gap: var(--sp-1); margin-top: var(--sp-1); }
-.interval .ci { color: var(--text-3); font-size: var(--fs-xs); }
-.track { position: relative; display: block; width: calc(var(--sp-7) * 2);
-  height: var(--sp-2); background: var(--line); border-radius: var(--r-1); overflow: hidden; }
-.track i { position: absolute; top: 0; bottom: 0; background: var(--text-3); }
-.track b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
-  background: var(--text); }
-.sticky { position: sticky; left: 0; background: var(--surface); }
-th.sticky { background: var(--sunken); z-index: 1; }
-ul.plain { margin: 0; padding-left: var(--sp-5); }
-ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
-@media (max-width: 480px) {
-  main { padding: var(--sp-5) var(--sp-4); }
-  .statement { font-size: var(--fs-md); }
-  td.model { min-width: calc(var(--sp-7) * 3); }
-}
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-"""
-
-_SCRIPT = """
-(function () {
-  var table = document.querySelector("table");
-  var heads = table.querySelectorAll("th");
-  var body = table.tBodies[0];
-  function value(row, col, kind) {
-    var cell = row.cells[col];
-    var raw = cell.getAttribute("data-v");
-    return kind === "num" ? parseFloat(raw) : raw.toLowerCase();
-  }
-  heads.forEach(function (th, col) {
-    var button = th.querySelector("button");
-    button.addEventListener("click", function () {
-      var kind = th.getAttribute("data-kind");
-      var next = th.getAttribute("aria-sort") === "descending" ? "ascending" : "descending";
-      if (kind === "text" && !th.getAttribute("aria-sort")) next = "ascending";
-      heads.forEach(function (h) {
-        h.removeAttribute("aria-sort");
-        h.querySelector(".dir").textContent = "";
-      });
-      th.setAttribute("aria-sort", next);
-      th.querySelector(".dir").textContent = next === "ascending" ? "\\u25B2" : "\\u25BC";
-      var rows = Array.prototype.slice.call(body.rows);
-      var sign = next === "ascending" ? 1 : -1;
-      rows.sort(function (a, b) {
-        var x = value(a, col, kind), y = value(b, col, kind);
-        if (x < y) return -sign;
-        if (x > y) return sign;
-        return a.rowIndex - b.rowIndex;
-      });
-      rows.forEach(function (r) { body.appendChild(r); });
-    });
-  });
-})();
-"""
-
-
 def _interval(o: Mapping[str, Any], lang: str) -> str:
-    lo, hi, mean = o["ci_low"] * 100, o["ci_high"] * 100, o["mean"] * 100
-    return (
-        f'<span class="interval"><span class="track" aria-hidden="true">'
-        f'<i style="left:{lo:.2f}%;width:{max(hi - lo, 0.5):.2f}%"></i>'
-        f'<b style="left:{mean:.2f}%"></b></span>'
-        f'<span class="ci">{_pct_lang(o["ci_low"], lang)} – {_pct_lang(o["ci_high"], lang)}</span>'
-        "</span>"
-    )
+    label = f"{_pct_lang(o['ci_low'], lang)} – {_pct_lang(o['ci_high'], lang)}"
+    return interval_html(o, label)
 
 
 def to_html(
@@ -563,7 +456,7 @@ def to_html(
         [
             "<!doctype html>",
             f'<html lang="{lang}"><head>{head}',
-            f"<style>{_tokens_css()}{_CSS}{NAV_CSS}</style></head><body><main>",
+            f"<style>{tokens_css()}{BOARD_CSS}{NAV_CSS}</style></head><body><main>",
             nav,
             f"<h1>{e(title)}</h1>",
             f'<p class="statement">{e(statement)}</p>',
@@ -573,7 +466,7 @@ def to_html(
             "<table><thead><tr>" + "".join(head_cells) + "</tr></thead>",
             "<tbody>" + "".join(body) + "</tbody></table></div>",
             f'<h2>{e(w["notes"])}</h2><ul class="plain">{limits}</ul>',
-            f"<script>{_SCRIPT}</script>",
+            f"<script>{BOARD_SCRIPT}</script>",
             "</main></body></html>",
             "",
         ]

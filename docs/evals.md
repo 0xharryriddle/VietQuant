@@ -14,6 +14,9 @@ description: "Public quant, finance and business benchmarks in one registry: pin
 
 It is not [Evalbench](evalbench.md). Evalbench is VietQuant's own bilingual question set on research conventions and Vietnamese market rules; here it is one benchmark of the registry (`vietquant-evalbench-v1`) next to the public ones. Training data and rewards built from these benchmarks are covered in [post-training](post-training.md).
 
+!!! note "Availability"
+    `vietquant evals` is on the `main` branch and is not in release 0.3.2. Until the next release, install from `main`: `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@main"`.
+
 ## Quick start
 
 ```bash
@@ -114,6 +117,7 @@ vietquant evals run finqa --model my-checkpoint --label sft-step-2000 \
 ```
 
 - **Samples.** `--n` samples per item. The request's `n` is used when the server honours it; otherwise VietQuant repeats the request with seeds `seed + i`. `mlx_lm.server` ignores `n`, and that is detected after the first reply.
+- **Part of a benchmark.** `--sample N` evaluates a seeded subset of at least N items (`--sample-seed`, default 0). It keeps groups whole and does not depend on file order, so two checkpoints run with the same seed are graded on the same items and can be compared and gated. `--limit N` takes the first N items of the file instead; files are often sorted by type or source, so use it only for smoke tests.
 - **Cache.** `--cache` keys rows by model, settings, item and sample index, so a rerun only asks for what is missing. A request that fails after its retries is reported and not cached.
 - **Labels.** `--label` is the name shown on reports and leaderboards; `--model` is what the request sends.
 - **Endpoint and key.** The endpoint comes from `--base-url` or `VIETQUANT_LLM_BASE_URL`; the key from `VIETQUANT_LLM_API_KEY` only. The key never appears in a result, cache row or error.
@@ -130,14 +134,14 @@ A result file (`vietquant.evals.result/1`) holds:
 
 | Metric | Meaning |
 | --- | --- |
-| `mean` | Mean score over items and samples (pass@1 averaged over the `n` samples) |
+| `mean` | Mean score over items and samples. Partial credit counts (token F1, an answer with several parts), so it equals pass@1 only when every score is 0 or 1 |
 | `ci_low`, `ci_high` | 95% percentile interval from 2,000 bootstrap resamples of item **groups** (the turns of one conversation, the two languages of one problem), seed 0 |
 | `pass@k` | Unbiased estimator of Chen et al. (2021) for k = 1 and k = n: 1 − C(n−c, k) / C(n, k), averaged over items; a sample counts as correct at score 1 |
 | `maj@n` | Score of the most common answer among the `n` samples |
 | `macro_f1`, `mcc` | Classification benchmarks |
 | `by_lang` | Per language, where a benchmark has several |
 
-`report` combines one model's results into a suite aggregate (`vietquant.evals.suite/1`): every benchmark's mean, and the macro average overall and per domain, with each benchmark counted once. `leaderboard` ranks several models. It refuses to rank results whose `items_sha256` differ, because they were graded on different items.
+`report` combines one model's results into a suite aggregate (`vietquant.evals.suite/1`): every benchmark's mean, and the macro average overall and per domain, with each benchmark counted once. `leaderboard` ranks several models, as Markdown, JSON or one self-contained HTML page, in English or Vietnamese (`--lang vi`). It refuses to rank results whose `items_sha256` differ, because they were graded on different items.
 
 ## Comparing checkpoints
 
@@ -209,22 +213,26 @@ Imported results use the same result format, with `runner: "external:<harness>"`
 ## A measured run
 
 <!-- live-run:start -->
-Measured on 2026-12-04 on an Apple silicon Mac: Qwen2.5-0.5B-Instruct served by `mlx_lm.server` (mlx-lm 0.32.2), greedy decoding, 512 new tokens, the first 40 items of each eval split, one sample per item.
+Measured on 2026-12-07 on an Apple silicon Mac: Qwen2.5-0.5B-Instruct served by `mlx_lm.server` (mlx-lm 0.32.2), greedy decoding, 512 new tokens, one sample per item, a seeded sample of 100 items from each eval split.
 
 ```bash
-vietquant evals run finqa --model Qwen/Qwen2.5-0.5B-Instruct --label qwen2.5-0.5b --limit 40 --max-tokens 512 --out base/
+vietquant evals run finqa --model Qwen/Qwen2.5-0.5B-Instruct --label qwen2.5-0.5b --sample 100 --max-tokens 512 --out base/
 ```
 
-| Benchmark | Items | Score | 95% interval |
-| --- | ---: | ---: | --- |
-| `finqa` | 40 | 2.5% | 0.0% to 7.9% |
-| `tatqa` | 40 | 42.8% | 31.5% to 53.4% |
-| `financemath` | 40 | 7.5% | 0.0% to 17.5% |
-| `mmlu-pro-business` | 40 | 27.5% | 15.0% to 42.5% |
-| `vmlu` | 40 | 40.0% | 25.0% to 57.5% |
-| `vietquant-bank-heldout` | 40 | 50.0% | 30.0% to 67.5% |
+| Benchmark | Items | Score | 95% interval | First 40 items (`--limit 40`) |
+| --- | ---: | ---: | --- | ---: |
+| `finqa` | 103 | 1.9% | 0.0% to 4.9% | 2.5% |
+| `tatqa` | 102 | 33.3% | 27.1% to 38.8% | 42.8% |
+| `financemath` | 100 | 0.0% | 0.0% to 0.0% | 7.5% |
+| `mmlu-pro-business` | 100 | 16.0% | 9.0% to 23.0% | 27.5% |
+| `vmlu` | 92 | 40.2% | 30.4% to 50.0% | 40.0% |
+| `vietquant-bank-heldout` | 100 | 3.0% | 0.0% to 8.0% | 50.0% |
 
-These numbers check the pipeline, not the model: 40 items give intervals 15 to 40 points wide. The pattern is still informative. A half-billion-parameter model does arithmetic over filings badly (FinQA, FinanceMath), while span extraction (TAT-QA) is within reach. Read the multiple-choice scores against chance: MMLU-Pro has up to 10 options (chance about 10%), VMLU has 4 (25%). `--limit` takes the first items in a fixed order, and the bank's first 40 are its 32 four-option questions and 8 JSON items, none of its numeric ones; run the whole set before reading that number.
+A sample keeps groups whole, so FinQA and TAT-QA come out slightly above 100 items; the VMLU split has 92 items in all.
+
+These numbers check the pipeline, not the model: 100 items still give intervals up to 20 points wide. The pattern is informative. A half-billion-parameter model does arithmetic over filings badly (FinQA, FinanceMath), while span extraction (TAT-QA) is within reach. Read the multiple-choice scores against chance: MMLU-Pro has up to 10 options (chance about 10%), VMLU has 4 (25%). FinanceMath had no correct answer in 100, so its bootstrap interval has no width; none right out of 100 still only bounds the true rate below about 3%.
+
+The last column is the same model on the first 40 items of each file, measured on 2026-12-04, and it shows why the subset matters. The bank's first 40 items are its 32 four-option questions and 8 JSON items, and the model scores 50.0% on them. The seeded sample has 82 numeric items, 10 JSON, 6 four-option and 2 date items, and the score is 3.0%. Use `--sample` for any number you intend to compare; keep `--limit` for smoke tests.
 <!-- live-run:end -->
 
 ## Limits

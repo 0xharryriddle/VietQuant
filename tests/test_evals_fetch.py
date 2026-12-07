@@ -333,3 +333,28 @@ def test_load_items_limit_and_split_for_a_builtin_benchmark() -> None:
         F.load_items("vietquant-bank-heldout", split="train", limit=1)
     with pytest.raises(EvalError, match="limit"):
         F.load_items("vietquant-bank-heldout", limit=-1)
+
+
+def test_sample_is_seeded_keeps_groups_whole_and_ignores_file_order() -> None:
+    items = F.load_items("vietquant-bank-heldout")
+    first = F.load_items("vietquant-bank-heldout", sample=40)
+    again = F.load_items("vietquant-bank-heldout", sample=40)
+    assert [i.id for i in first] == [i.id for i in again]
+    assert 40 <= len(first) <= 41  # two languages per problem: at most one item over
+    groups = {i.group for i in first}
+    assert all((i.group in groups) == (i in first) for i in items)  # whole groups, file order
+    assert [i.id for i in first] == [i.id for i in items if i.group in groups]
+    # the first 40 items of the file are one answer type; the sample is not
+    head = {i.target.value["type"] for i in items[:40]}
+    assert "number" not in head and "number" in {i.target.value["type"] for i in first}
+    assert {i.id for i in F.sample_items(reversed(items), 40)} == {i.id for i in first}
+    other = F.load_items("vietquant-bank-heldout", sample=40, sample_seed=1)
+    assert {i.id for i in other} != {i.id for i in first}
+    assert F.sample_items(items, 0) == [] and len(F.sample_items(items, 10**6)) == len(items)
+
+
+def test_sample_and_limit_are_exclusive() -> None:
+    with pytest.raises(EvalError, match="limit or sample"):
+        F.load_items("vietquant-bank-heldout", limit=5, sample=5)
+    with pytest.raises(EvalError, match="sample must be"):
+        F.sample_items([], -1)

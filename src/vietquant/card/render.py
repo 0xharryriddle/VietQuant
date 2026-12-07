@@ -14,13 +14,11 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import replace
-from functools import lru_cache
 from html import escape
-from importlib import resources
 
 from vietquant.card.findings import translate_finding
 from vietquant.card.model import Metric, ResearchCard
-from vietquant.card.page import NAV_CSS, cut, docs_links, head_tags, runner_label
+from vietquant.card.page import NAV_CSS, cut, docs_links, head_tags, runner_label, tokens_css
 
 __all__ = ["format_metric", "to_html", "to_markdown"]
 
@@ -376,13 +374,6 @@ def to_markdown(card: ResearchCard) -> str:
     return "\n".join(lines)
 
 
-@lru_cache(maxsize=1)
-def _tokens_css() -> str:
-    css = resources.files("vietquant.viz").joinpath("assets/dashboard.css").read_text("utf-8")
-    end = css.index("/* ---- end of tokens ---- */")
-    return css[:end]
-
-
 _CSS = """
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
@@ -570,7 +561,7 @@ def to_html(
     parts = [
         "<!doctype html>",
         f'<html lang="{card.lang}"><head>{head}',
-        f"<style>{_tokens_css()}{_CSS}{NAV_CSS}{extra_css}</style></head><body><main>",
+        f"<style>{tokens_css()}{_CSS}{NAV_CSS}{extra_css}</style></head><body><main>",
         nav,
         f"<h1>{e(card.title)}</h1>",
         f'<p class="claim">{e(card.claim)}</p>',

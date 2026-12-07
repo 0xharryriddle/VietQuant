@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from math import comb
 
 import pytest
@@ -174,3 +175,22 @@ def test_research_card_is_a_sealed_descriptive_bench_card(tmp_path) -> None:
     assert card.provenance["data"]["fingerprint"] == r["items_sha256"]
     path = card.write(tmp_path / "c.json")
     assert verify_card(load_card(path)) == []
+
+
+def test_board_in_vietnamese_uses_comma_decimals_and_keeps_the_numbers() -> None:
+    weak, strong = board_inputs()
+    board = report.build_leaderboard([weak, strong])
+    en, vi = report.board_html(board), report.board_html(board, lang="vi")
+    assert '<html lang="vi">' in vi and "Bảng xếp hạng VietQuant evals" in vi
+    assert "Sắp xếp theo Mô hình" in vi and "2 mô hình" in vi and "Notes" not in vi
+    # the same values in both languages: sort keys are equal, only the shown text differs
+    keys = re.compile(r'data-v="([^"]+)"')
+    assert keys.findall(en) == keys.findall(vi)
+    shown = re.compile(r"\d+[.,]\d%")
+    assert [t.replace(",", ".") for t in shown.findall(vi)] == shown.findall(en)
+    assert "," in shown.findall(vi)[0]
+    md = report.board_markdown(board, lang="vi")
+    assert md.startswith("# Bảng xếp hạng VietQuant evals") and "| Hạng | Mô hình |" in md
+    assert "2 models compared" in report.board_markdown(board)
+    with pytest.raises(EvalError, match="lang must be"):
+        report.board_html(board, lang="fr")

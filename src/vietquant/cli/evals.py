@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import sys
 from importlib import import_module
@@ -40,14 +41,32 @@ def _gen_args(p: argparse.ArgumentParser) -> None:
     g.add_argument(
         "--cache", type=Path, metavar="FILE", help="per-sample cache (JSONL); reruns resume"
     )
+    _judge_args(p)
+
+
+def _judge_args(p: argparse.ArgumentParser) -> None:
     j = p.add_argument_group("judge (for benchmarks graded by an LLM)")
     j.add_argument("--judge-model", metavar="M")
-    j.add_argument("--judge-base-url", metavar="URL")
+    j.add_argument(
+        "--judge-base-url",
+        metavar="URL",
+        help="judge endpoint (or VIETQUANT_JUDGE_BASE_URL; default: the model's endpoint)",
+    )
+    j.add_argument(
+        "--judge-n", type=int, default=1, metavar="N", help="judge votes per answer (default 1)"
+    )
 
 
 def _data_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--split", help="split to use (default: the benchmark's eval split)")
-    p.add_argument("--limit", type=int, metavar="N", help="only the first N items")
+    p.add_argument("--limit", type=int, metavar="N", help="only the first N items in file order")
+    p.add_argument(
+        "--sample",
+        type=int,
+        metavar="N",
+        help="a seeded, representative subset of at least N items (whole groups)",
+    )
+    p.add_argument("--sample-seed", type=int, default=0, metavar="S", help="default 0")
     p.add_argument("--offline", action="store_true", help="never touch the network")
 
 
@@ -110,8 +129,7 @@ def add_evals_parser(commands: argparse._SubParsersAction) -> None:
     p.add_argument("--card", type=Path, metavar="FILE", help="write a Research Card")
     p.add_argument("--ignore-unknown", action="store_true", help="skip ids that match no item")
     p.add_argument("--date", metavar="YYYY-MM-DD")
-    p.add_argument("--judge-model", metavar="M")
-    p.add_argument("--judge-base-url", metavar="URL")
+    _judge_args(p)
     _data_args(p)
 
     p = act.add_parser("import", help="import a result produced by an outside harness")
@@ -134,6 +152,9 @@ def add_evals_parser(commands: argparse._SubParsersAction) -> None:
     p.add_argument("--json", type=Path, metavar="FILE")
     p.add_argument("--base-url", metavar="URL", help="published URL of the page (canonical link)")
     p.add_argument("--docs-url", metavar="URL")
+    p.add_argument(
+        "--lang", choices=("en", "vi"), default="en", help="language of the page and the table"
+    )
 
     p = act.add_parser("compare", help="paired bootstrap of two results")
     p.add_argument("a", type=Path, metavar="A.json")
@@ -214,6 +235,8 @@ def _command(args: argparse.Namespace, spec_id: str) -> str:
         ("--max-tokens", getattr(args, "max_tokens", 1024), 1024),
         ("--seed", getattr(args, "seed", None), None),
         ("--limit", getattr(args, "limit", None), None),
+        ("--sample", getattr(args, "sample", None), None),
+        ("--sample-seed", getattr(args, "sample_seed", 0), 0),
         ("--split", getattr(args, "split", None), None),
     ):
         if value != default:
@@ -225,7 +248,11 @@ def _judge(args: argparse.Namespace) -> Any:
     if not args.judge_model:
         return None
     mod = import_module("vietquant.evals.judge")
-    return mod.JudgeConfig.from_env(args.judge_model, base_url=args.judge_base_url or args.base_url)
+    # the judge's own endpoint wins (flag, then environment); else the endpoint of the model
+    url = args.judge_base_url
+    if not url and not os.environ.get("VIETQUANT_JUDGE_BASE_URL"):
+        url = getattr(args, "base_url", None)
+    return mod.JudgeConfig.from_env(args.judge_model, base_url=url, n=args.judge_n)
 
 
 def _gen_config(args: argparse.Namespace, model: str, base_url: str | None) -> Any:
@@ -253,6 +280,8 @@ def _options(args: argparse.Namespace) -> Any:
         seed=args.seed,
         split=args.split,
         limit=args.limit,
+        sample=args.sample,
+        sample_seed=args.sample_seed,
         cache=args.cache,
         concurrency=args.concurrency,
         offline=args.offline,
@@ -382,7 +411,12 @@ def _export(args: argparse.Namespace) -> int:
 
     fetch = import_module("vietquant.evals.fetch")
     items = fetch.load_items(
-        args.benchmark, split=args.split, limit=args.limit, offline=args.offline
+        args.benchmark,
+        split=args.split,
+        limit=args.limit,
+        sample=args.sample,
+        sample_seed=args.sample_seed,
+        offline=args.offline,
     )
     info = write_jsonl(args.out, (i.to_dict(with_target=not args.prompts_only) for i in items))
     print(f"wrote {args.out} ({info['rows']} items, sha256 {info['sha256'][:12]})")
@@ -473,6 +507,8 @@ def _score(args: argparse.Namespace) -> int:
             settings={"responses_sha256": sha},
             split=args.split,
             limit=args.limit,
+            sample=args.sample,
+            sample_seed=args.sample_seed,
             offline=args.offline,
             date=args.date,
             ignore_unknown=args.ignore_unknown,
@@ -545,16 +581,19 @@ def _leaderboard(args: argparse.Namespace) -> int:
     board = report.build_leaderboard(_load_results(args.results))
     written = False
     if args.html:
-        _write(args.html, report.board_html(board, base_url=args.base_url, docs_url=args.docs_url))
+        page = report.board_html(
+            board, lang=args.lang, base_url=args.base_url, docs_url=args.docs_url
+        )
+        _write(args.html, page)
         written = True
     if args.markdown:
-        _write(args.markdown, report.board_markdown(board))
+        _write(args.markdown, report.board_markdown(board, lang=args.lang))
         written = True
     if args.json:
         _write(args.json, report.board_json(board))
         written = True
     if not written:
-        print(report.board_markdown(board), end="")
+        print(report.board_markdown(board, lang=args.lang), end="")
     return 0
 
 

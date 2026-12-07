@@ -97,8 +97,14 @@ def registry(monkeypatch, tmp_path):
     module.get, module.select, module.SUITES = get, select, suites
     monkeypatch.setitem(sys.modules, "vietquant.evals.registry", module)
 
-    def load_items(benchmark_id, *, split=None, limit=None, offline=False):
+    sample_items = fetch_module.sample_items
+
+    def load_items(
+        benchmark_id, *, split=None, limit=None, sample=None, sample_seed=0, offline=False
+    ):
         items = [replace(i, benchmark=benchmark_id) for i in make_items(8, per_group=2)]
+        if sample is not None:
+            return sample_items(items, sample, seed=sample_seed)
         return items[:limit] if limit is not None else items
 
     monkeypatch.setattr(fetch_module, "load_items", load_items)
@@ -416,3 +422,50 @@ def test_builtin_bank_heldout_runs_end_to_end(tmp_path, endpoint, capsys, monkey
     result = read(out_dir / "vietquant-bank-heldout.json")
     assert result["n_items"] == 5 and result["metrics"]["n_samples"] == 2
     assert all(len(v) == 2 for v in result["samples"].values())
+
+
+def _parse(*argv: str):
+    import argparse
+
+    from vietquant.cli import evals as cli
+
+    parser = argparse.ArgumentParser()
+    cli.add_evals_parser(parser.add_subparsers(dest="command"))
+    return cli, parser.parse_args(["evals", *argv])
+
+
+def test_judge_endpoint_and_votes_for_run_and_score(monkeypatch) -> None:
+    monkeypatch.delenv("VIETQUANT_JUDGE_BASE_URL", raising=False)
+    score = ("score", "syn-num", "r.jsonl", "--model", "m", "--out", "o.json")
+    # score has no --base-url: the judge needs its own flag or the environment
+    cli, args = _parse(*score, "--judge-model", "j", "--judge-base-url", "http://judge/v1")
+    judge = cli._judge(args)
+    assert (judge.model, judge.n, judge.endpoint.base_url) == ("j", 1, "http://judge/v1")
+    cli, args = _parse(*score)
+    assert cli._judge(args) is None
+
+    run_args = ("run", "syn-num", "--model", "m", "--out", "d", "--base-url", "http://model/v1")
+    cli, args = _parse(*run_args, "--judge-model", "j", "--judge-n", "3")
+    judge = cli._judge(args)
+    assert (judge.n, judge.endpoint.base_url) == (3, "http://model/v1")  # falls back to the model
+    monkeypatch.setenv("VIETQUANT_JUDGE_BASE_URL", "http://env-judge/v1")
+    assert cli._judge(args).endpoint.base_url == "http://env-judge/v1"  # the judge's own wins
+    cli, args = _parse(*run_args, "--judge-model", "j", "--judge-base-url", "http://flag/v1")
+    assert cli._judge(args).endpoint.base_url == "http://flag/v1"
+
+
+def test_sample_flags_reach_the_loader(tmp_path, capsys, monkeypatch) -> None:
+    out_file = tmp_path / "s.jsonl"
+    code, _, _ = run(capsys, "export", "syn-num", "--out", str(out_file), "--sample", "3")
+    assert code == 0
+    rows = [json.loads(line) for line in out_file.read_text().splitlines()]
+    assert len(rows) == 4 and len({r["group"] for r in rows}) == 2  # two whole groups of two
+    code, _, _ = run(
+        capsys, "export", "syn-num", "--out", str(out_file), "--sample", "3", "--sample-seed", "5"
+    )
+    assert code == 0
+
+    monkeypatch.undo()  # the real loader refuses both at once
+    bank = ("export", "vietquant-bank-heldout", "--out", str(out_file))
+    code, _, err = run(capsys, *bank, "--sample", "2", "--limit", "2")
+    assert code == 2 and "limit or sample" in err

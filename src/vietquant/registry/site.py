@@ -32,8 +32,8 @@ from typing import Any
 
 from vietquant.card.badge import LEVELS, RULES, badge_svg
 from vietquant.card.model import VERDICTS, ResearchCard
-from vietquant.card.page import NAV_CSS, Docs, cut, docs_links, head_tags, top_nav
-from vietquant.card.render import _WORDS, _tokens_css, to_html
+from vietquant.card.page import NAV_CSS, Docs, cut, docs_links, head_tags, tokens_css, top_nav
+from vietquant.card.render import _WORDS, to_html
 from vietquant.registry.store import (
     RegistryError,
     card_badges,
@@ -342,7 +342,7 @@ def _page(tree: _Tree, head: str, nav: str, body: str, *, extra_css: str = "") -
     return (
         "<!doctype html>\n"
         f'<html lang="{tree.lang}"><head>{head}\n'
-        f"<style>{_tokens_css()}{_CSS}{_LIST_CSS}{NAV_CSS}{extra_css}</style></head>\n"
+        f"<style>{tokens_css()}{_CSS}{_LIST_CSS}{NAV_CSS}{extra_css}</style></head>\n"
         f"<body><main>\n{nav}\n{body}\n</main></body></html>\n"
     )
 

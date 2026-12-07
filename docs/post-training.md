@@ -14,6 +14,9 @@ VietQuant covers the data, reward and evaluation sides of post-training a model 
 | Framework files | `training integrate` writes the files each framework reads |
 | Evaluation | `vietquant evals` ([evals](evals.md)): 46 public benchmarks, pass@k, paired checkpoint comparison, sweeps and CI gates |
 
+!!! note "Availability"
+    The commands on this page (`training from-evals`, `decontam`, `integrate`, `reward-server`, `rft` and `vietquant evals`) are on the `main` branch and are not in release 0.3.2. Until the next release, install from `main`: `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@main"`.
+
 The reward and the evaluation share one grader, so a reward of 1 during training means the same thing as a correct answer on the benchmark.
 
 ```mermaid

@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Post-training** ([guide](docs/post-training.md)): one reward core (`vietquant.training.rewards`) for evals targets and bank answers; TRL reward functions, a verl `compute_score` and verl rows, an OpenRLHF reward server (`training reward-server`), LLaMA-Factory `dataset_info.json`, Axolotl snippets and a `verifiers` v1 taskset (`training integrate`).
 - `training from-evals` builds RLVR, verl, TRL and SFT-prompt data from benchmark train splits, records each licence, refuses non-commercial sets unless allowed, and decontaminates against evaluation splits on the question (`--scope question`) plus exact (context, question) pairs; `training decontam` checks any dataset.
 - `training rft`: rejection sampling from your own model, writing accepted completions as SFT rows and accepted-versus-rejected pairs as DPO rows.
+- `evals run|score|export|sweep --sample N [--sample-seed S]`: a seeded subset that keeps item groups whole and does not depend on file order; `--limit` (the first N items of the file) stays for smoke tests.
+- `evals run|score|sweep --judge-n N` sets the judge's votes per answer, and `evals score` accepts a judge. The judge's own endpoint (`--judge-base-url`, then `VIETQUANT_JUDGE_BASE_URL`) takes precedence over the model's.
+- `evals leaderboard --lang vi`: the Markdown table and the HTML page in Vietnamese, with comma decimals.
 - MCP toolset `evals` (six read-only tools; 47 tools in total).
 
 ## [0.3.2] - 2026-12-04

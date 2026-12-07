@@ -12,11 +12,10 @@ nothing.
 from __future__ import annotations
 
 from datetime import date
-from functools import lru_cache
 from html import escape
-from importlib import resources
 
 from vietquant.card.model import ResearchCard
+from vietquant.card.page import tokens_css
 from vietquant.card.render import format_metric
 from vietquant.products.adapters import (
     WORDS,
@@ -139,12 +138,6 @@ def pitch_markdown(
     return "\n".join(lines)
 
 
-@lru_cache(maxsize=1)
-def _tokens_css() -> str:
-    css = resources.files("vietquant.viz").joinpath("assets/dashboard.css").read_text("utf-8")
-    return css[: css.index("/* ---- end of tokens ---- */")]
-
-
 _CSS = """
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text);
@@ -207,7 +200,7 @@ def pitch_html(
         f'<html lang="{lang}"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>{e(card.title)}</title>",
-        f"<style>{_tokens_css()}{_CSS}</style></head><body><main>",
+        f"<style>{tokens_css()}{_CSS}</style></head><body><main>",
         f"<h1>{e(card.title)}</h1>",
         f'<p class="meta">{e(x["kicker"])} · {e(sheet.fmt("as_of", lang))}</p>',
         f'<p class="claim">{e(card.claim)}</p>',

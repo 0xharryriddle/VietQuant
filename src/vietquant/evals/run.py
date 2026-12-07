@@ -443,6 +443,8 @@ def evaluate(
     settings: Mapping[str, Any] | None = None,
     split: str | None = None,
     limit: int | None = None,
+    sample: int | None = None,
+    sample_seed: int = 0,
     offline: bool = False,
     reasoning: Mapping[str, Sequence[str]] | None = None,
     tokens: Mapping[str, Sequence[int]] | None = None,
@@ -464,7 +466,14 @@ def evaluate(
         if spec_obj is None:
             spec_obj = import_module("vietquant.evals.registry").get(source)
         fetch = import_module("vietquant.evals.fetch")
-        items = fetch.load_items(source, split=split, limit=limit, offline=offline)
+        items = fetch.load_items(
+            source,
+            split=split,
+            limit=limit,
+            sample=sample,
+            sample_seed=sample_seed,
+            offline=offline,
+        )
         spec_doc = _spec_of(source, spec_obj)
     else:
         items = list(source)
@@ -585,6 +594,8 @@ class RunOptions:
     seed: int | None = None
     split: str | None = None
     limit: int | None = None
+    sample: int | None = None
+    sample_seed: int = 0
     cache: Path | str | None = None
     concurrency: int = 4
     offline: bool = False
@@ -612,7 +623,14 @@ def run_benchmark(
             "its tasks and 'vietquant evals import' to bring the results back"
         )
     fetch = import_module("vietquant.evals.fetch")
-    items = fetch.load_items(benchmark_id, split=opts.split, limit=opts.limit, offline=opts.offline)
+    items = fetch.load_items(
+        benchmark_id,
+        split=opts.split,
+        limit=opts.limit,
+        sample=opts.sample,
+        sample_seed=opts.sample_seed,
+        offline=opts.offline,
+    )
     gen = generate(
         items,
         config,

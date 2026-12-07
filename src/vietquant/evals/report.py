@@ -3,8 +3,9 @@
 A result file (``vietquant.evals.result/1``) holds every graded sample of one model on one
 benchmark.  This module computes what is reported from those samples:
 
-* ``mean``: pass@1 averaged over samples (fractional scores stay fractional), with a 95%
-  percentile interval from a cluster bootstrap over ``group`` (2,000 resamples, seed 0).
+* ``mean``: the score averaged over items and samples (partial credit counts, so it equals
+  pass@1 only when every score is 0 or 1), with a 95% percentile interval from a cluster
+  bootstrap over ``group`` (2,000 resamples, seed 0).
 * ``pass@k``: the unbiased estimator of Chen et al. (2021), ``1 - C(n-c, k) / C(n, k)``, for
   k = 1 and k = n.  A sample counts as correct only when its score is 1.
 * ``maj@n``: the score of the most common read answer among the n samples (reads are compared
@@ -27,9 +28,18 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from vietquant.bench.leaderboard import _CSS, _SCRIPT, _interval, _tokens_css
 from vietquant.card import Cost, Metric, ResearchCard
-from vietquant.card.page import NAV_CSS, cut, docs_links, head_tags, top_nav
+from vietquant.card.page import (
+    BOARD_CSS,
+    BOARD_SCRIPT,
+    NAV_CSS,
+    cut,
+    docs_links,
+    head_tags,
+    interval_html,
+    tokens_css,
+    top_nav,
+)
 from vietquant.evals.core import EvalError, EvalItem, macro_f1, mcc, normalize_text
 
 __all__ = [
@@ -356,8 +366,9 @@ def report_markdown(results: Sequence[Mapping[str, Any]]) -> str:
     for rs in by_model.values():
         lines.append(suite_markdown(suite_result(rs)))
     lines += [
-        "Means are pass@1 averaged over samples; intervals are 95% cluster-bootstrap percentile "
-        "intervals over item groups (2,000 resamples, seed 0).",
+        "Means average the score over items and samples, so partial credit counts; intervals "
+        "are 95% cluster-bootstrap percentile intervals over item groups (2,000 resamples, seed "
+        "0).",
         "",
     ]
     return "\n".join(lines)
@@ -448,50 +459,155 @@ def board_json(board: Mapping[str, Any]) -> str:
     return json.dumps(board, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
 
-def board_markdown(board: Mapping[str, Any]) -> str:
+_BOARD_WORDS: dict[str, dict[str, Any]] = {
+    "en": {
+        "title": "VietQuant evals leaderboard",
+        "rank": "Rank",
+        "model": "Model",
+        "macro": "Macro",
+        "mean": "Mean",
+        "ci": "95% CI",
+        "mean_ci": "Mean (95% CI)",
+        "models": ("1 model", "{n} models"),
+        "benchmarks": ("1 benchmark", "{n} benchmarks"),
+        "items": ("1 item", "{n} items"),
+        "leads": "{label} leads {benchmarks} with a macro average of {macro}; {models} compared.",
+        "none": "{models} on {benchmarks}; none has a result for all.",
+        "incomplete": "not on every benchmark",
+        "unranked": "Models without a result for every benchmark are not ranked.",
+        "table": "Leaderboard",
+        "notes": "Notes",
+        "sort": "Sort by {name}",
+        "limits": (
+            "The mean is the score averaged over items and samples, so partial credit counts; "
+            "pass@1 counts only fully correct samples. The interval is a 95% percentile interval "
+            "from a cluster bootstrap over item groups (2,000 resamples, seed 0).",
+            "The macro average counts every benchmark once, whatever its size.",
+            "Models are only ranked on the same items (equal items sha256) and when they have a "
+            "result for every benchmark on the page.",
+            "Overlapping intervals mean the order is not established; use `vietquant evals "
+            "compare` for a paired test.",
+        ),
+    },
+    "vi": {
+        "title": "Bảng xếp hạng VietQuant evals",
+        "rank": "Hạng",
+        "model": "Mô hình",
+        "macro": "Trung bình",
+        "mean": "Điểm",
+        "ci": "Khoảng tin cậy 95%",
+        "mean_ci": "Điểm (khoảng tin cậy 95%)",
+        "models": ("1 mô hình", "{n} mô hình"),
+        "benchmarks": ("1 bộ đánh giá", "{n} bộ đánh giá"),
+        "items": ("1 câu", "{n} câu"),
+        "leads": "{label} dẫn đầu trên {benchmarks} với điểm trung bình {macro}; đã so sánh "
+        "{models}.",
+        "none": "{models} trên {benchmarks}; không mô hình nào có kết quả cho mọi bộ.",
+        "incomplete": "thiếu bộ đánh giá",
+        "unranked": "Mô hình thiếu kết quả ở một bộ đánh giá thì không được xếp hạng.",
+        "table": "Bảng xếp hạng",
+        "notes": "Cách đọc bảng",
+        "sort": "Sắp xếp theo {name}",
+        "limits": (
+            "Điểm là điểm trung bình trên các câu và các mẫu, nên câu đúng một phần vẫn được "
+            "tính; pass@1 chỉ đếm các mẫu đúng hoàn toàn. Khoảng tin cậy là khoảng bootstrap "
+            "phân vị 95%, lấy mẫu lại theo nhóm câu (2.000 lần, seed 0).",
+            "Điểm trung bình tính mỗi bộ đánh giá một lần, bất kể số câu.",
+            "Chỉ xếp hạng các mô hình chạy trên cùng các câu (cùng items sha256) và có kết quả "
+            "cho mọi bộ đánh giá trên trang.",
+            "Hai khoảng chồng lên nhau nghĩa là thứ tự chưa được xác lập; dùng `vietquant evals "
+            "compare` để kiểm định theo cặp.",
+        ),
+    },
+}
+
+
+# The per-benchmark tables have plain headers (no sort button, which carries the padding).
+_STATIC_CSS = """
+table.static th { padding: var(--sp-2); vertical-align: bottom; }
+h2 + .about { margin: 0 0 var(--sp-3); }
+"""
+
+
+def _board_words(lang: str) -> dict[str, Any]:
+    if lang not in _BOARD_WORDS:
+        raise EvalError(f"lang must be one of {', '.join(_BOARD_WORDS)}, got {lang!r}")
+    return _BOARD_WORDS[lang]
+
+
+def _count(w: Mapping[str, Any], kind: str, n: int) -> str:
+    one, many = w[kind]
+    return one if n == 1 else many.format(n=n)
+
+
+def _pct_lang(value: float | None, lang: str) -> str:
+    text = _pct(value)
+    return text.replace(".", ",") if lang == "vi" else text
+
+
+def _board_statement(board: Mapping[str, Any], lang: str) -> str:
+    w = _board_words(lang)
+    models = board["models"]
+    counts = {
+        "models": _count(w, "models", len(models)),
+        "benchmarks": _count(w, "benchmarks", len(board["benchmarks"])),
+    }
+    ranked = [m for m in models if m["rank"]]
+    if not ranked:
+        return w["none"].format(**counts)
+    top = ranked[0]
+    return w["leads"].format(label=top["label"], macro=_pct_lang(top["macro"], lang), **counts)
+
+
+def _bench_rows(data: Mapping[str, Any], lang: str) -> list[list[str]]:
+    """Rank, model, mean, interval, pass@1, pass@n and maj@n of one benchmark, as text."""
+    rows = []
+    for r in data["rows"]:
+        n = r["n_samples"]
+        rows.append(
+            [
+                str(r["rank"]),
+                r["label"],
+                _pct_lang(r["mean"], lang),
+                f"{_pct_lang(r['ci_low'], lang)} – {_pct_lang(r['ci_high'], lang)}",
+                _pct_lang(r.get("pass@1"), lang),
+                _pct_lang(r.get(f"pass@{n}"), lang) if n > 1 else "—",
+                _pct_lang(r.get("maj@n"), lang) if n > 1 else "—",
+            ]
+        )
+    return rows
+
+
+def board_markdown(board: Mapping[str, Any], *, lang: str = "en") -> str:
+    w = _board_words(lang)
     names = sorted(board["benchmarks"])
-    lines = ["# VietQuant evals leaderboard", ""]
-    header = ["Rank", "Model", "Macro", *names]
+    lines = [f"# {w['title']}", "", _board_statement(board, lang), ""]
+    header = [w["rank"], w["model"], w["macro"], *names]
     rows = []
     for m in board["models"]:
-        cells = [str(m["rank"]) if m["rank"] else "—", m["label"], _pct(m["macro"])]
+        cells = [str(m["rank"]) if m["rank"] else "—", m["label"], _pct_lang(m["macro"], lang)]
         for b in names:
             v = m["benchmarks"].get(b)
-            cells.append("—" if v is None else f"{_pct(v['mean'])} ± {_pct(_half(v))}")
+            cells.append(
+                "—" if v is None else f"{_pct_lang(v['mean'], lang)} ± {_pct_lang(_half(v), lang)}"
+            )
         rows.append(cells)
     lines += _table(header, rows, right_from=2)
     if any(not m["complete"] for m in board["models"]):
-        lines += ["", "Models without a result for every benchmark are not ranked."]
+        lines += ["", w["unranked"]]
     for b in names:
         data = board["benchmarks"][b]
         lines += [
             "",
             f"## `{b}`",
             "",
-            f"{data['n_items']} items, items sha256 `{_short(data['items_sha256'], 12)}`",
+            f"{_count(w, 'items', data['n_items'])}, items sha256 "
+            f"`{_short(data['items_sha256'], 12)}`",
             "",
         ]
-        sub = []
-        for r in data["rows"]:
-            n = r["n_samples"]
-            sub.append(
-                [
-                    str(r["rank"]),
-                    r["label"],
-                    f"{_pct(r['mean'])} ({_pct(r['ci_low'])} – {_pct(r['ci_high'])})",
-                    _pct(r.get("pass@1")),
-                    _pct(r.get(f"pass@{n}")) if n > 1 else "—",
-                    _pct(r.get("maj@n")) if n > 1 else "—",
-                ]
-            )
-        lines += _table(["Rank", "Model", "Mean (95% CI)", "pass@1", "pass@n", "maj@n"], sub, 2)
-    lines += [
-        "",
-        "Means are pass@1 averaged over samples; intervals are 95% cluster-bootstrap percentile "
-        "intervals. The macro average counts each benchmark once. Overlapping intervals mean "
-        "the order is not established; compare two runs with `vietquant evals compare`.",
-        "",
-    ]
+        sub = [[r[0], r[1], f"{r[2]} ({r[3]})", *r[4:]] for r in _bench_rows(data, lang)]
+        lines += _table([w["rank"], w["model"], w["mean_ci"], "pass@1", "pass@n", "maj@n"], sub, 2)
+    lines += ["", *(f"- {text}" for text in w["limits"]), ""]
     return "\n".join(lines)
 
 
@@ -499,41 +615,23 @@ def _half(v: Mapping[str, Any]) -> float:
     return (v["ci_high"] - v["ci_low"]) / 2
 
 
-_LIMITS = (
-    "Means are pass@1 averaged over samples; the interval is a 95% percentile interval from a "
-    "cluster bootstrap over item groups (2,000 resamples, seed 0).",
-    "The macro average counts every benchmark once, whatever its size.",
-    "Models are only ranked on the same items (equal items sha256) and when they have a "
-    "result for every benchmark on the page.",
-    "Overlapping intervals mean the order is not established; use `vietquant evals compare` "
-    "for a paired test.",
-)
-
-
 def board_html(
     board: Mapping[str, Any],
     *,
+    lang: str = "en",
     base_url: str | None = None,
     docs_url: str | None = None,
 ) -> str:
-    """One self-contained page following ``docs/design.md``; its script sorts the first table."""
+    """One self-contained page following ``docs/design.md``, in English or Vietnamese; its
+    script sorts the first table."""
     e = escape
+    w = _board_words(lang)
     names = sorted(board["benchmarks"])
     models = board["models"]
-    title = "VietQuant evals leaderboard"
+    title = w["title"]
     docs = docs_links(base_url, docs_url)
-    ranked = [m for m in models if m["rank"]]
-    if ranked:
-        top = ranked[0]
-        statement = (
-            f"{top['label']} leads {len(names)} benchmark(s) with a macro average of "
-            f"{_pct(top['macro'])}; {len(models)} model(s) compared."
-        )
-    else:
-        statement = (
-            f"{len(models)} model(s) on {len(names)} benchmark(s); none has a result for all."
-        )
-    columns = [("Rank", "num"), ("Model", "text"), ("Macro", "num")]
+    statement = _board_statement(board, lang)
+    columns = [(w["rank"], "num"), (w["model"], "text"), (w["macro"], "num")]
     columns += [(b, "num") for b in names]
     head_cells = []
     for i, (name, kind) in enumerate(columns):
@@ -543,7 +641,8 @@ def board_html(
         sort = ' aria-sort="descending"' if i == 2 else ""
         head_cells.append(
             f'<th scope="col" class="{" ".join(classes)}" data-kind="{kind}"{sort}>'
-            f'<button type="button" title="Sort by {e(name, quote=True)}"><span>{e(name)}</span>'
+            f'<button type="button" title="{e(w["sort"].format(name=name), quote=True)}">'
+            f"<span>{e(name)}</span>"
             f'<span class="dir" aria-hidden="true">{"▼" if i == 2 else ""}</span></button></th>'
         )
     body = []
@@ -552,74 +651,72 @@ def board_html(
         cells = [
             f'<td class="num" data-v="{rank if rank else 9999}">{rank if rank else "—"}</td>',
             f'<td class="model sticky" data-v="{e(m["label"], quote=True)}">{e(m["label"])}'
-            + ("" if m["complete"] else '<span class="flag">not on every benchmark</span>')
+            + ("" if m["complete"] else f'<span class="flag">{e(w["incomplete"])}</span>')
             + "</td>",
             f'<td class="num" data-v="{m["macro"]:.6f}"><span class="score">'
-            f'<span class="best">{_pct(m["macro"])}</span></span></td>',
+            f'<span class="best">{_pct_lang(m["macro"], lang)}</span></span></td>',
         ]
         for b in names:
             v = m["benchmarks"].get(b)
             if v is None:
                 cells.append('<td class="num" data-v="-1">—</td>')
             else:
+                label = f"{_pct_lang(v['ci_low'], lang)} – {_pct_lang(v['ci_high'], lang)}"
                 cells.append(
                     f'<td class="num" data-v="{v["mean"]:.6f}"><span class="score">'
-                    f"{_pct(v['mean'])}</span>{_interval(v, 'en')}</td>"
+                    f"{_pct_lang(v['mean'], lang)}</span>{interval_html(v, label)}</td>"
                 )
         body.append("<tr>" + "".join(cells) + "</tr>")
     prov = [
-        f"{len(models)} model(s)",
-        f"{len(names)} benchmark(s)",
-        *(f"{b}: {board['benchmarks'][b]['n_items']} items" for b in names),
+        _count(w, "models", len(models)),
+        _count(w, "benchmarks", len(names)),
+        *(f"{b}: {_count(w, 'items', board['benchmarks'][b]['n_items'])}" for b in names),
     ]
     sections = []
+    heads = (w["rank"], w["model"], w["mean"], w["ci"], "pass@1", "pass@n", "maj@n")
     for b in names:
         data = board["benchmarks"][b]
-        rows = []
-        for r in data["rows"]:
-            n = r["n_samples"]
-            rows.append(
-                "<tr>"
-                f'<td class="num">{r["rank"]}</td><td class="model">{e(r["label"])}</td>'
-                f'<td class="num">{_pct(r["mean"])}</td>'
-                f'<td class="num">{_pct(r["ci_low"])} – {_pct(r["ci_high"])}</td>'
-                f'<td class="num">{_pct(r.get("pass@1"))}</td>'
-                f'<td class="num">{_pct(r.get(f"pass@{n}")) if n > 1 else "—"}</td>'
-                f'<td class="num">{_pct(r.get("maj@n")) if n > 1 else "—"}</td></tr>'
+        rows = [
+            "<tr>"
+            + "".join(
+                f'<td class="{"model" if i == 1 else "num"}">{e(cell)}</td>'
+                for i, cell in enumerate(row)
             )
+            + "</tr>"
+            for row in _bench_rows(data, lang)
+        ]
         sections.append(
             f"<h2>{e(b)}</h2>"
-            f'<p class="about">{data["n_items"]} items · items sha256 '
+            f'<p class="about">{_count(w, "items", data["n_items"])} · items sha256 '
             f"{e(_short(data['items_sha256'], 12))}</p>"
             '<div class="table-wrap" tabindex="0"><table class="static"><thead><tr>'
             + "".join(
-                f'<th scope="col" class="{"num" if i > 1 else ""}">{h}</th>'
-                for i, h in enumerate(
-                    ("Rank", "Model", "Mean", "95% CI", "pass@1", "pass@n", "maj@n")
-                )
+                f'<th scope="col" class="{"num" if i != 1 else ""}">{e(h)}</th>'
+                for i, h in enumerate(heads)
             )
             + "</tr></thead><tbody>"
             + "".join(rows)
             + "</tbody></table></div>"
         )
-    head = head_tags(lang="en", title=title, description=cut(statement), docs=docs)
+    head = head_tags(lang=lang, title=title, description=cut(statement), docs=docs)
     nav = top_nav(docs=docs, trail=((title, None),))
-    limits = "".join(f"<li>{e(t)}</li>" for t in _LIMITS)
+    limits = "".join(f"<li>{e(t)}</li>" for t in w["limits"])
     return "\n".join(
         [
             "<!doctype html>",
-            f'<html lang="en"><head>{head}',
-            f"<style>{_tokens_css()}{_CSS}{NAV_CSS}</style></head><body><main>",
+            f'<html lang="{lang}"><head>{head}',
+            f"<style>{tokens_css()}{BOARD_CSS}{_STATIC_CSS}{NAV_CSS}</style></head><body><main>",
             nav,
             f"<h1>{e(title)}</h1>",
             f'<p class="statement">{e(statement)}</p>',
             '<ul class="prov">' + "".join(f"<li>{e(p)}</li>" for p in prov) + "</ul>",
-            '<div class="table-wrap" role="region" aria-label="Leaderboard" tabindex="0">',
+            f'<div class="table-wrap" role="region" aria-label="{e(w["table"], quote=True)}" '
+            'tabindex="0">',
             "<table><thead><tr>" + "".join(head_cells) + "</tr></thead>",
             "<tbody>" + "".join(body) + "</tbody></table></div>",
             *sections,
-            f'<h2>Notes</h2><ul class="plain">{limits}</ul>',
-            f"<script>{_SCRIPT}</script>",
+            f'<h2>{e(w["notes"])}</h2><ul class="plain">{limits}</ul>',
+            f"<script>{BOARD_SCRIPT}</script>",
             "</main></body></html>",
             "",
         ]

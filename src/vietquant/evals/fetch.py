@@ -46,6 +46,7 @@ __all__ = [
     "cache_root",
     "fetch",
     "load_items",
+    "sample_items",
     "urllib_get",
 ]
 
@@ -487,17 +488,50 @@ def fetch(
     return root
 
 
+def sample_items(items: Iterable[EvalItem], n: int, *, seed: int = 0) -> list[EvalItem]:
+    """A seeded subset of at least ``n`` items, in the original order.
+
+    Groups (the turns of a conversation, the languages of a problem) are kept whole: groups are
+    ranked by a hash of ``seed`` and the group id and taken until ``n`` items are reached, so the
+    subset can exceed ``n`` by part of the last group.  The choice depends only on the seed and
+    the group ids, not on file order, so it survives a reordered upstream file.
+    """
+    if isinstance(n, bool) or n < 0:
+        raise EvalError("sample must be >= 0")
+    items = list(items)
+    sizes: dict[str, int] = {}
+    for item in items:
+        sizes[item.group] = sizes.get(item.group, 0) + 1
+    ranked = sorted(sizes, key=lambda group: hashlib.sha256(f"{seed}\x00{group}".encode()).digest())
+    chosen: set[str] = set()
+    total = 0
+    for group in ranked:
+        if total >= n:
+            break
+        chosen.add(group)
+        total += sizes[group]
+    return [item for item in items if item.group in chosen]
+
+
 def load_items(
     benchmark_id: str,
     *,
     split: str | None = None,
     limit: int | None = None,
+    sample: int | None = None,
+    sample_seed: int = 0,
     offline: bool = False,
 ) -> list[EvalItem]:
-    """Fetch (if needed) and adapt ``benchmark_id``; ``split`` defaults to its ``eval_split``;
-    ``limit`` keeps the first N items in order."""
+    """Fetch (if needed) and adapt ``benchmark_id``; ``split`` defaults to its ``eval_split``.
+
+    ``limit`` keeps the first N items in file order, which is fast but not representative (files
+    are often sorted by type or source).  ``sample`` draws a seeded subset with
+    :func:`sample_items`; use it to evaluate on part of a benchmark.  Give at most one of them.
+    """
     from vietquant.evals import registry
 
+    if limit is not None and sample is not None:
+        raise EvalError("give limit or sample, not both")
     spec = registry.get(benchmark_id)
     chosen = split or spec.eval_split
     root = fetch(spec, offline=offline, split=chosen)
@@ -506,4 +540,6 @@ def load_items(
         if limit < 0:
             raise EvalError("limit must be >= 0")
         items = itertools.islice(items, limit)
+    if sample is not None:
+        return sample_items(items, sample, seed=sample_seed)
     return list(items)

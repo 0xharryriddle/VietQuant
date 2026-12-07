@@ -79,7 +79,6 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant agent skills\|show\|install\|mcp-config` | Agent skills and MCP configuration ([guide](agent-skills.md)). |
 | `vietquant evalbench info\|export\|run\|score\|leaderboard` | The evaluation benchmark ([guide](evalbench.md)). |
 | `vietquant evals list\|info\|fetch\|export\|run\|score\|import\|report\|leaderboard\|compare\|gate\|sweep` | Public quant, finance and business benchmarks: fetch pinned data, sample a model, grade, compare checkpoints, gate a release ([guide](evals.md)). |
-| `vietquant evals list\|info\|fetch\|export\|run\|score\|import\|report\|leaderboard\|compare\|gate\|sweep` | Public quant, finance and business benchmarks: pinned data, model runs with pass@k, paired comparison, CI gates and checkpoint sweeps ([guide](evals.md)). |
 | `vietquant publish hf-dataset\|hf-model` | Hugging Face publishing, a dry run unless `--yes` ([guide](publishing.md)). |
 | `vietquant marketplace index\|verify\|list\|show\|install-plan` | A plugin index with hash and signature checks ([guide](marketplace.md)). |
 | `vietquant learn list\|lesson\|exercise\|submit\|progress` | The Vietnamese and English course ([guide](learn.md)). |
@@ -238,6 +237,28 @@ A point-in-time news store: a query as of a time sees only what had been capture
 | `marketplace index ARTIFACT --index F --url URL --source URL [--author A] [--license L] [--signature S] [--principal P]` | Add a built wheel or sdist to an index ([guide](marketplace.md)). |
 | `marketplace verify NAME --index F --artifact FILE [--version V] [--allowed-signers F] [--require-signature] [--json]`, `marketplace list --index F [--json]`, `marketplace show NAME --index F [--version V]`, `marketplace install-plan NAME --index F [--version V] [--installer uv\|pip\|both]` | Check a download against its entry; list and show entries; print the hash-pinned install commands. Nothing is downloaded or installed. |
 | `learn list`, `learn lesson LESSON`, `learn exercise LESSON [N] [--solution] [--student ID]`, `learn submit LESSON N --answer A`, `learn progress` | The ten-lesson course; the language defaults to Vietnamese (`--lang en`) and progress is a local JSON file ([guide](learn.md)). |
+
+## `vietquant evals` and post-training
+
+The guides are [Evals](evals.md) and [Post-training](post-training.md). The API key is read from `VIETQUANT_LLM_API_KEY` only; the judge reads `VIETQUANT_JUDGE_BASE_URL` and `VIETQUANT_JUDGE_API_KEY` first.
+
+| Command | Purpose |
+|---|---|
+| `evals list [--suite S] [--domain D] [--tier T] [--family F] [--json \| --markdown]`, `evals info BENCHMARK [--json]` | List the registry; show one benchmark with its source, licence, scorer and citation. |
+| `evals fetch [BENCHMARK] [--suite S] [--offline] [--refresh]` | Download pinned data into the cache and write the SHA-256 manifest. |
+| `evals export BENCHMARK --out FILE [--prompts-only] [--split S] [--sample N [--sample-seed S] \| --limit N] [--offline]` | Write the items as JSONL, with or without targets. |
+| `evals run [BENCHMARK] [--suite S] --model M --out DIR [--label L] [--base-url URL] [--n N] [--temperature T] [--top-p P] [--max-tokens N] [--reasoning-effort LEVEL] [--seed S] [--concurrency N] [--timeout S] [--retries N] [--cache FILE] [--judge-model M] [--judge-base-url URL] [--judge-n N] [--split S] [--sample N [--sample-seed S] \| --limit N] [--card] [--date D] [--offline]` | Sample an OpenAI-compatible endpoint, grade, and write one result per benchmark. Exit 1 when a request failed. |
+| `evals score BENCHMARK RESPONSES.jsonl --model M --out FILE [--label L] [--card FILE] [--ignore-unknown] [--judge-model M] [--judge-base-url URL] [--judge-n N] [--split S] [--sample N [--sample-seed S] \| --limit N] [--date D] [--offline]` | Grade responses sampled elsewhere. |
+| `evals import BENCHMARK FILE --model M --out FILE [--label L]` | Bring in the result of an adapter-tier benchmark's own harness. |
+| `evals report RESULT … [--html F] [--markdown F] [--json F]`, `evals leaderboard RESULT … [--html F] [--markdown F] [--json F] [--lang en\|vi] [--base-url URL] [--docs-url URL]` | One model's results; several models ranked, in English or Vietnamese. Results on different items are refused. |
+| `evals compare A.json B.json [--json F]` | Paired comparison of two results on the same items, with a confidence interval. |
+| `evals gate RULES.json RESULT …` | Check results against rules. Exit 1 when a rule fails. |
+| `evals sweep CHECKPOINTS.json --out DIR [--suite S] [--benchmark ID]` plus the sampling, judge and data options of `evals run` | Evaluate several checkpoints on the same items. |
+| `training from-evals --suite SUITE\|IDS --out DIR [--format F] [--parquet] [--allow-noncommercial] [--against SUITE\|IDS] [--no-decontam] [--n N\|auto] [--threshold T] [--scope question\|full] [--skip-unavailable] [--limit N] [--offline] [--force] [--name NAME] [--json]` | Build training data from benchmark train splits, with each licence recorded and eval items removed. |
+| `training decontam DATASET --against-suite SUITE\|IDS [--n N\|auto] [--threshold T] [--scope question\|full] [--skip-unavailable] [--offline] [--out F] [--fail-on-overlap] [--json]` | Find or drop training rows that overlap evaluation items. |
+| `training rft PROMPTS … --model M --out DIR [--base-url URL] [--n N] [--temperature T] [--top-p P] [--max-tokens N] [--seed S] [--concurrency N] [--cache F] [--threshold T] [--keep K] [--pairs P] [--limit N] [--force]` | Rejection sampling from your own model: accepted completions as SFT rows, accepted-versus-rejected pairs as DPO rows. |
+| `training integrate trl\|verl\|openrlhf\|llamafactory\|axolotl\|verifiers DATASET [--out DIR] [--name NAME] [--limit N] [--marker M]` | Write the files a training framework needs for a dataset. |
+| `training reward-server [--host H] [--port P] [--token T] [--max-bytes N] [--marker M] [--format-weight W] [--length-weight W] [--length-target N] [--length-limit N] [--verbose]` | Serve the reward over HTTP for a trainer in another process. |
 
 ## `vietquant lake`
 
