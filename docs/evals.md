@@ -14,9 +14,6 @@ description: "Public quant, finance and business benchmarks in one registry: pin
 
 It is not [Evalbench](evalbench.md). Evalbench is VietQuant's own bilingual question set on research conventions and Vietnamese market rules; here it is one benchmark of the registry (`vietquant-evalbench-v1`) next to the public ones. Training data and rewards built from these benchmarks are covered in [post-training](post-training.md).
 
-!!! note "Availability"
-    `vietquant evals` is on the `main` branch and is not in release 0.3.2. Until the next release, install from `main`: `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@main"`.
-
 ## Quick start
 
 ```bash

@@ -7,7 +7,7 @@ description: "Classify a synthetic market into regimes, gate a trend-following s
 
 You classify a synthetic market into four regimes, gate a trend-following backtest with the result, and test whether the gate adds anything beyond holding less. The reference for every function used here is [Market regimes](../regimes.md).
 
-**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"` (or an editable install of the repo). Run the commands from the repository root, because the example configs are read from `examples/lab/`. About 25 minutes.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"` (or an editable install of the repo). Run the commands from the repository root, because the example configs are read from `examples/lab/`. About 25 minutes.
 
 ## 1. Check what is predictable
 

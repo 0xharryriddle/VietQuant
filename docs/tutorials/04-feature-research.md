@@ -6,7 +6,7 @@ description: "Build a leakage-safe feature panel, read a factor report and use t
 
 You build a leakage-safe feature panel, including regime indicators, test that no feature looks ahead, evaluate a factor with information coefficients (IC) and quantile returns, draw a rolling-IC chart as SVG, and split the panel in time for modeling in pandas.
 
-**Prerequisites:** `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"` (pandas is used from step 3). About 25 minutes. All data is synthetic. The same workflow is available as a notebook in [`examples/notebooks/02_feature_research.ipynb`](../../examples/notebooks/02_feature_research.ipynb).
+**Prerequisites:** `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"` (pandas is used from step 3). About 25 minutes. All data is synthetic. The same workflow is available as a notebook in [`examples/notebooks/02_feature_research.ipynb`](../../examples/notebooks/02_feature_research.ipynb).
 
 Run the numbered blocks in order, in one script or one session. Block 1 defines the data the others use.
 

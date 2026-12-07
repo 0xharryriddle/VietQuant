@@ -6,7 +6,7 @@ description: "Compare covariance estimators and portfolio optimisers, read the r
 
 You estimate covariance matrices for a synthetic universe, compare five ways of turning them into weights (minimum variance, risk parity, hierarchical risk parity, maximum Sharpe and Black–Litterman), break a portfolio's risk into asset and factor contributions, stress it, and then backtest the `optimized_portfolio` strategy against `inverse_volatility` and record both runs in the experiment registry. The reference for the functions is `vietquant.portfolio`; the strategy parameters are in [Configuration](../configuration.md#strategy).
 
-**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"` (or an editable install of the repo). The portfolio module needs only the standard library. Run the commands from the repository root, because the example configs are read from `examples/lab/`. About 35 minutes. All data is synthetic.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"` (or an editable install of the repo). The portfolio module needs only the standard library. Run the commands from the repository root, because the example configs are read from `examples/lab/`. About 35 minutes. All data is synthetic.
 
 Run the numbered blocks in order, in one script or one session. Later blocks reuse names defined earlier.
 

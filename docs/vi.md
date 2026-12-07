@@ -96,7 +96,7 @@ VietQuant cần Python 3.11 trở lên. Gói chưa có trên PyPI; hãy cài b�
 === "pip"
 
     ```bash
-    pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"
+    pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"
     vietquant quickstart --lang vi --out quickstart   # ghi quickstart/card.json, card.md, card.html
     vietquant card verify quickstart/card.json        # tính lại hai mã băm
     ```
@@ -104,7 +104,7 @@ VietQuant cần Python 3.11 trở lên. Gói chưa có trên PyPI; hãy cài b�
 === "uv"
 
     ```bash
-    uv tool install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"
+    uv tool install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"
     vietquant ask "Có hiệu ứng tháng Một không?" --lang vi --card thang-mot.html
     vietquant recipes list                  # 76 câu hỏi kinh điển, chạy được ngay
     ```

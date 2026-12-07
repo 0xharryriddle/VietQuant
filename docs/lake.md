@@ -2,7 +2,7 @@
 
 `vietquant.lake` is a local store for bars and runtime events: Hive-partitioned Parquet files that you read through DuckDB. It fills itself incrementally from a data provider, answers SQL queries, and hands exact-Decimal `MarketData` to the backtest engine or ordered events to the runtime replay. Use it when a CSV per symbol stops scaling: when you want to fetch a history once, append to it daily and query across many instruments.
 
-The lake needs the `data` extra (`pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"`: pyarrow and duckdb). Importing the package does not.
+The lake needs the `data` extra (`pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"`: pyarrow and duckdb). Importing the package does not.
 
 Everything on this page runs on synthetic data. Set `VIETQUANT_LAKE` to point at a scratch directory while you try it; the default is `~/.vietquant/lake`.
 

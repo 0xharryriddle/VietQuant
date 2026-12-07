@@ -93,19 +93,19 @@ The verdicts do not depend on a lucky seed: `vietquant trapbench robustness --se
 
 ## Installation
 
-VietQuant requires Python 3.11 or later. The current release is [0.3.2](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.2). It is not on PyPI yet, so install it from GitHub:
+VietQuant requires Python 3.11 or later. The current release is [0.4.0](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.4.0). It is not on PyPI yet, so install it from GitHub:
 
 ```bash
-pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"
+pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"
 # or the wheel attached to the release
-pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.3.2/vietquant-0.3.2-py3-none-any.whl"
+pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.4.0/vietquant-0.4.0-py3-none-any.whl"
 ```
 
-Drop `@v0.3.2` from the first command to install the latest `main` instead.
+Drop `@v0.4.0` from the first command to install the latest `main` instead.
 
 | Extra | Adds | Install |
 |---|---|---|
-| `data` | pandas, polars, pyarrow, duckdb (file sources, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"` |
+| `data` | pandas, polars, pyarrow, duckdb (file sources, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"` |
 | `live` | websockets, msgpack (streaming feeds and brokers) | `pip install "vietquant[live] @ git+…"` |
 | `providers` | ccxt, yfinance | `pip install "vietquant[providers] @ git+…"` |
 | `fast` | numpy (vectorised engine) | `pip install "vietquant[fast] @ git+…"` |
@@ -118,7 +118,7 @@ Drop `@v0.3.2` from the first command to install the latest `main` instead.
 
 The optional Rust core builds with `maturin develop --release -m rust/vietquant-core/Cargo.toml`; a Docker image runs the API server (see [deployment](docs/deployment.md)).
 
-For R, run `remotes::install_github("0xharryriddle/VietQuant@v0.3.2", subdir = "r/vietquant")` and then `vietquant::vq_install()`. See [R](docs/r.md).
+For R, run `remotes::install_github("0xharryriddle/VietQuant@v0.4.0", subdir = "r/vietquant")` and then `vietquant::vq_install()`. See [R](docs/r.md).
 
 ## Quick start
 
@@ -405,7 +405,7 @@ The documentation is also published as a website at [https://0xharryriddle.githu
 
 ## Project status
 
-VietQuant is pre-1.0; the current release is `0.3.2` ([release notes](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.3.2)). The public API is the set of names in `vietquant.__all__`; it may still change between minor versions, and every change is recorded in the [changelog](CHANGELOG.md).
+VietQuant is pre-1.0; the current release is `0.4.0` ([release notes](https://github.com/0xharryriddle/VietQuant/releases/tag/v0.4.0)). The public API is the set of names in `vietquant.__all__`; it may still change between minor versions, and every change is recorded in the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
 > Results from backtests, simulators and paper trading are not evidence of tradable performance, and nothing here is investment advice. Broker adapters (SSI, DNSE, Alpaca, OANDA, Binance testnet) follow the providers' documentation but **have not been exercised against real accounts**; public crypto feeds and yfinance were checked live, as recorded in `vietquant providers`. Orders reach a real broker only in `live` mode with both `--live` and an acknowledgement in the config. Read the [methodology](docs/methodology.md) and [live trading](docs/live.md) limits before relying on any of it.

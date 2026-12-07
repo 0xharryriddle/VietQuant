@@ -7,7 +7,7 @@
 vq_install(
   envname = "r-vietquant",
   extras = "data",
-  source = "git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2",
+  source = "git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0",
   python = NULL,
   ...
 )

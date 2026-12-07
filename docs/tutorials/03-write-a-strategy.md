@@ -6,7 +6,7 @@ description: "Write a z-score mean-reversion strategy as a Strategy subclass, te
 
 You write a z-score mean-reversion strategy as a `vq.Strategy` subclass, run it from Python and from a config, record a custom series, and package it as a plugin so the CLI and the app can use it by name.
 
-**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.3.2"` and a basic familiarity with [your first backtest](01-first-backtest.md). About 20 minutes.
+**Prerequisites:** `pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"` and a basic familiarity with [your first backtest](01-first-backtest.md). About 20 minutes.
 
 ## 1. Understand what a strategy sees
 

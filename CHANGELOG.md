@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
 ### Added
 
 - **Layers** (`vietquant.layers`, `vietquant layers`, [guide](docs/layers.md)): the package is described as seven layers (`foundation`, `data`, `models`, `engines`, `runs`, `cards`, `agents`). A module imports only its own layer and the layers below; `vietquant layers check` and the test suite read the source and fail on an import that points upward. Imports made inside a function toward a higher layer are listed in `layers.DEFERRED`.
@@ -428,7 +430,8 @@ First public release, published on [GitHub](https://github.com/0xharryriddle/Vie
 - `cscv` and `CSCVResult` moved from `vietquant.rl.validation` to `vietquant.stats.overfitting`; `vietquant.rl.validation` imports them from there.
 - Lab configs and the runtime resolve venue rules from dated rulebooks. A backtest dated before a rulebook's first sourced version (for example `vn.hose` before 2016-09-12) is now an error instead of silently using today's rules.
 
-[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/0xharryriddle/VietQuant/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/0xharryriddle/VietQuant/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/0xharryriddle/VietQuant/compare/v0.2.0...v0.3.0

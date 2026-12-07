@@ -16,16 +16,16 @@ from types import ModuleType
 
 import pytest
 
-SDIST_ROOT = "vietquant-0.3.2"
-INFO = "vietquant-0.3.2.dist-info"
+SDIST_ROOT = "vietquant-0.4.0"
+INFO = "vietquant-0.4.0.dist-info"
 
 WHEEL_FILES = (
-    "vietquant-0.3.2.dist-info/METADATA",
-    "vietquant-0.3.2.dist-info/RECORD",
-    "vietquant-0.3.2.dist-info/WHEEL",
-    "vietquant-0.3.2.dist-info/entry_points.txt",
-    "vietquant-0.3.2.dist-info/licenses/LICENSE",
-    "vietquant-0.3.2.dist-info/licenses/NOTICE",
+    "vietquant-0.4.0.dist-info/METADATA",
+    "vietquant-0.4.0.dist-info/RECORD",
+    "vietquant-0.4.0.dist-info/WHEEL",
+    "vietquant-0.4.0.dist-info/entry_points.txt",
+    "vietquant-0.4.0.dist-info/licenses/LICENSE",
+    "vietquant-0.4.0.dist-info/licenses/NOTICE",
     "vietquant/__init__.py",
     "vietquant/__main__.py",
     "vietquant/_native.py",

@@ -24,7 +24,7 @@ $ VIETQUANT_SERVER_TOKENS="alice:trader:85d35da9…" vietquant serve &
 $ curl -s -o /dev/null -w "%{http_code}\n" localhost:8800/version
 401
 $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
-{"version":"0.3.2","python":"3.11.15","api":1}
+{"version":"0.4.0","python":"3.11.15","api":1}
 ```
 
 - `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
@@ -209,7 +209,7 @@ Crawlers read `robots.txt` only at the domain root, which a project site cannot 
 
 ## Continuous integration and releases
 
-GitHub Actions runs two workflows from `.github/workflows/`: `ci.yml` (lint, the offline test suite with every extra, and the verification gate on Linux and macOS, Python 3.11–3.13) on every push and pull request, and `docs.yml` (the website, above). `release.yml` (build the sdist and wheel on a tag and publish through PyPI trusted publishing) stays in `.github/workflows-disabled/`: publishing to PyPI is the owner's decision and needs a trusted publisher and a `pypi` environment first. The local gate is still `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)); CI does not replace it.
+GitHub Actions runs two workflows from `.github/workflows/`: `ci.yml` (lint, the offline test suite with every extra, and the verification gate on Linux and macOS, Python 3.11–3.13) on every pull request and every push to `main`, with the tests spread over the cores of the runner, and `docs.yml` (the website, above). `release.yml` (build the sdist and wheel on a tag and publish through PyPI trusted publishing) stays in `.github/workflows-disabled/`: publishing to PyPI is the owner's decision and needs a trusted publisher and a `pypi` environment first. The local gate is still `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)); CI does not replace it.
 
 Releases are cut locally until PyPI publishing is enabled. For version `X.Y.Z`:
 
@@ -219,4 +219,4 @@ Releases are cut locally until PyPI publishing is enabled. For version `X.Y.Z`:
 4. **Build and check the artifacts.** `uv build --out-dir dist` and `uv run --locked --no-sync python tools/check_artifacts.py dist`.
 5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach the wheel and sdist to a GitHub release (`gh release create vX.Y.Z dist/*`).
 
-0.1.0, 0.2.0, 0.3.0, 0.3.1 and 0.3.2 were released this way, on GitHub only, not on PyPI.
+0.1.0, 0.2.0, 0.3.0, 0.3.1, 0.3.2 and 0.4.0 were released this way, on GitHub only, not on PyPI.
