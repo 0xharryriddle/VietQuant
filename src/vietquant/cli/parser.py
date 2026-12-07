@@ -26,6 +26,7 @@ from vietquant.cli.hft import add_hft_parser
 from vietquant.cli.kit import add_kit_parsers
 from vietquant.cli.lab import add_lab_parser
 from vietquant.cli.lake import add_lake_parser
+from vietquant.cli.layers import add_layers_parser
 from vietquant.cli.learn import add_learn_parser
 from vietquant.cli.live import add_feed_parser, add_live_parser
 from vietquant.cli.macro import add_macro_parser
@@ -348,6 +349,7 @@ def build_parser() -> argparse.ArgumentParser:
             )
     add_lab_parser(commands)
     add_kit_parsers(commands)
+    add_layers_parser(commands)
     add_data_parser(commands)
     add_regime_parser(commands)
     add_fund_parser(commands)

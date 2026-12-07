@@ -88,10 +88,10 @@ class MarketplaceError(ValueError):
 
 
 def plugin_groups() -> tuple[str, ...]:
-    """The entry-point groups VietQuant reads (from :mod:`vietquant.plugins`)."""
-    from vietquant import plugins
+    """The entry-point groups VietQuant reads: one per slot of :mod:`vietquant.layers`."""
+    from vietquant import layers
 
-    return tuple(registry.group for registry in plugins.REGISTRIES)
+    return layers.slot_groups()
 
 
 def normalize(name: str) -> str:

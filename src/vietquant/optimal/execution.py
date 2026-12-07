@@ -68,7 +68,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from vietquant.numerics import LinAlgError, cholesky, quad, solve
-from vietquant.rl.liquidation import ac_cost_variance, ac_trajectory
+from vietquant.optimal.almgren_chriss import ac_cost_variance, ac_trajectory
 
 __all__ = [
     "ACSolution",

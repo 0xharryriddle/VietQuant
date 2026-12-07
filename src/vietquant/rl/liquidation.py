@@ -69,6 +69,10 @@ import random
 from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 
+from vietquant.optimal.almgren_chriss import ac_cost_variance, ac_trajectory
+from vietquant.optimal.almgren_chriss import ac_eta_tilde as _eta_tilde
+from vietquant.optimal.almgren_chriss import ac_kappa as _kappa
+from vietquant.optimal.almgren_chriss import sinh_ratio as _sinh_ratio
 from vietquant.rl.core import Action, Env, Info, Observation, StepResult
 from vietquant.rl.spaces import Box, Discrete
 
@@ -178,69 +182,6 @@ def eigh(matrix: Sequence[Sequence[float]]) -> tuple[list[float], Matrix]:
 
 
 # ---------------------------------------------------------------------------- closed forms
-def _sinh_ratio(a: float, b: float) -> float:
-    """``sinh(a) / sinh(b)`` for ``0 <= a <= b``, ``b > 0``, without overflow."""
-    if a <= 0.0:
-        return 0.0
-    return math.exp(a - b) * (-math.expm1(-2.0 * a)) / (-math.expm1(-2.0 * b))
-
-
-def _kappa(eta_tilde: float, lam_q: float, tau: float) -> float:
-    """Solve ``cosh(kappa tau) = 1 + lam_q tau^2 / (2 eta_tilde)`` (``lam_q = lambda sigma^2``)."""
-    if lam_q <= 0.0:
-        return 0.0
-    return math.acosh(1.0 + 0.5 * lam_q * tau * tau / eta_tilde) / tau
-
-
-def _eta_tilde(eta: float, gamma: float, tau: float) -> float:
-    out = eta - 0.5 * gamma * tau
-    if out <= 0.0:
-        raise ValueError("temporary impact must exceed gamma * tau / 2 (eta > gamma tau / 2)")
-    return out
-
-
-def ac_trajectory(
-    shares: float,
-    steps: int,
-    horizon: float,
-    sigma: float,
-    eta: float,
-    gamma: float,
-    risk_aversion: float,
-) -> list[float]:
-    """Holdings ``x_0 .. x_N`` minimising ``E + lambda Var`` (Almgren & Chriss 2000, eq. 18).
-
-    ``risk_aversion = 0`` returns the TWAP line.
-    """
-    tau = horizon / steps
-    kappa = _kappa(_eta_tilde(eta, gamma, tau), risk_aversion * sigma * sigma, tau)
-    if kappa == 0.0:
-        return [shares * (steps - j) / steps for j in range(steps + 1)]
-    big = kappa * horizon
-    return [shares * _sinh_ratio(kappa * (steps - j) * tau, big) for j in range(steps)] + [0.0]
-
-
-def ac_cost_variance(
-    holdings: Sequence[float],
-    horizon: float,
-    sigma: float,
-    eta: float,
-    gamma: float,
-    epsilon: float,
-) -> tuple[float, float]:
-    """Expected shortfall and its variance of a liquidation schedule (any ``x_0 .. x_N``)."""
-    steps = len(holdings) - 1
-    tau = horizon / steps
-    trades = [holdings[k - 1] - holdings[k] for k in range(1, steps + 1)]
-    expected = (
-        0.5 * gamma * holdings[0] ** 2
-        + epsilon * sum(abs(n) for n in trades)
-        + (eta - 0.5 * gamma * tau) / tau * sum(n * n for n in trades)
-    )
-    variance = sigma * sigma * tau * sum(x * x for x in holdings[1:])
-    return expected, variance
-
-
 def ac_frontier(
     shares: float,
     steps: int,

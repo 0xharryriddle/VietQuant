@@ -56,23 +56,30 @@ __all__ = [
     "LayerOffError",
     "Profile",
     "check_imports",
+    "deferred_table",
     "describe",
     "disable",
     "enable",
+    "install_guard",
     "is_disabled",
     "is_off",
     "layer",
     "layer_of",
     "load_profile",
+    "parse_components",
     "plug",
     "profile",
     "reload_profile",
     "save_profile",
     "scan_imports",
     "slot",
+    "slot_groups",
     "slot_ids",
     "slot_layer",
+    "slots_markdown",
+    "stack_markdown",
     "unplug",
+    "upward",
 ]
 
 PROFILE_SCHEMA = "vietquant.layers.profile/1"
@@ -142,8 +149,8 @@ STACK: tuple[Layer, ...] = (
         "models",
         3,
         "Models and research methods",
-        "Features and factors, regimes, validated models, optimisers, pricing, rates, credit "
-        "and market-risk models",
+        "Features and factors, regimes, validated models, optimisers, pricing, optimal control, "
+        "rates, credit and market-risk models",
         (
             "features",
             "regimes",
@@ -152,6 +159,7 @@ STACK: tuple[Layer, ...] = (
             "research",
             "derivatives",
             "pointprocess",
+            "optimal",
             "synth",
             "rates",
             "credit",
@@ -163,14 +171,13 @@ STACK: tuple[Layer, ...] = (
         "engines",
         4,
         "Engines and connectivity",
-        "Event and vectorised backtests, order books, optimal control, reinforcement learning, "
-        "the live runtime and its adapters, macro data, fund simulation",
+        "Event and vectorised backtests, order books, reinforcement learning, the live runtime "
+        "and its adapters, macro data, fund simulation",
         (
             "adapters",
             "backtest",
             "fast",
             "market",
-            "optimal",
             "rl",
             "runtime",
             "macro",
@@ -351,8 +358,8 @@ def _slot_home(slot_id: str) -> tuple[str, str]:
 def slot(slot_id: str) -> Registry[Any]:
     """The registry behind ``slot_id`` (imports the module that owns it)."""
     module, _, attribute = _slot_home(slot_id)[1].partition(":")
-    registry = getattr(import_module(module), attribute)
-    if getattr(registry, "slot", None) != slot_id:
+    registry = getattr(import_module(module), attribute, None)
+    if getattr(registry, "slot", None) != slot_id or registry.group != f"{_ROOT}.{slot_id}":
         raise LayerError(f"{module}:{attribute} is not the registry of slot {slot_id!r}")
     return registry
 
@@ -531,14 +538,20 @@ def is_off(layer_id: str) -> bool:
     return top is not None and layer(layer_id).order > layer(top).order
 
 
+_SHELL = (f"{_ROOT}.cli", f"{_ROOT}.__main__")
+
+
 class _Guard(MetaPathFinder):
-    """Refuses to import VietQuant modules of layers above ``top``."""
+    """Refuses to import VietQuant modules of layers above ``top``.  The command line itself
+    stays importable; a command that needs a layer above ``top`` fails when it imports it."""
 
     def __init__(self, top: Layer) -> None:
         self.top = top
 
     def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> None:
         if fullname != _ROOT and not fullname.startswith(_ROOT + "."):
+            return None
+        if fullname in _SHELL or fullname.startswith(_SHELL[0] + "."):
             return None
         try:
             found = layer_of(fullname)
@@ -754,5 +767,35 @@ def describe(*, components: bool = True) -> dict[str, Any]:
 
 
 def slot_groups() -> tuple[str, ...]:
-    """The entry-point group of every slot (imports the modules that own the slots)."""
-    return tuple(slot(slot_id).group for slot_id in sorted(SLOTS))
+    """The entry-point group of every slot: ``vietquant.`` followed by the slot id."""
+    return tuple(f"{_ROOT}.{slot_id}" for slot_id in sorted(SLOTS))
+
+
+def stack_markdown() -> str:
+    """The stack as a Markdown table (the one in ``docs/architecture.md`` and
+    ``docs/layers.md``)."""
+    lines = ["| Layer | Id | Packages | Role |", "|---|---|---|---|"]
+    for item in STACK:
+        packages = ", ".join(f"`{name}`" for name in item.packages if name != "__main__")
+        if item.modules:
+            packages += "; bridge modules " + ", ".join(f"`{name}`" for name in item.modules)
+        lines.append(f"| {item.order}. {item.title} | `{item.id}` | {packages} | {item.role} |")
+    return "\n".join(lines) + "\n"
+
+
+def slots_markdown() -> str:
+    """Every slot as a Markdown table (the one in ``docs/layers.md``); imports the modules that
+    own the slots."""
+    lines = [
+        "| Slot | Layer | Built in | A name resolves to | Used as |",
+        "|---|---|---:|---|---|",
+    ]
+    for item in STACK:
+        for slot_id in slot_ids(item.id):
+            registry = slot(slot_id)
+            built_in = sum(info.source == "builtin" for info in registry.describe())
+            usage = registry.usage.replace("|", "\\|")
+            lines.append(
+                f"| `{slot_id}` | `{item.id}` | {built_in} | {registry.expected} | {usage} |"
+            )
+    return "\n".join(lines) + "\n"

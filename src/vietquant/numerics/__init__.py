@@ -25,7 +25,13 @@ from vietquant.numerics.linalg import (
     solve_tridiagonal,
     transpose,
 )
-from vietquant.numerics.optimize import LeastSquaresResult, levenberg_marquardt, nelder_mead
+from vietquant.numerics.optimize import (
+    LeastSquaresResult,
+    MinimizeResult,
+    bfgs_minimize,
+    levenberg_marquardt,
+    nelder_mead,
+)
 from vietquant.numerics.pde import PDEResult, pde_price
 from vietquant.numerics.quadrature import QuadratureError, gauss_legendre, quad
 from vietquant.numerics.roots import RootError, bracket_root, brentq, newton
@@ -50,12 +56,14 @@ __all__ = [
     "MAX_SOBOL_DIM",
     "LeastSquaresResult",
     "LinAlgError",
+    "MinimizeResult",
     "PDEResult",
     "QuadratureError",
     "RootError",
     "Sobol",
     "aad",
     "bracket_root",
+    "bfgs_minimize",
     "brentq",
     "brownian_bridge",
     "cho_solve",
