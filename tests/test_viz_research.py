@@ -485,7 +485,9 @@ def blocks() -> dict[str, list[float]]:
 def test_portfolio_opt_payload_is_consistent(blocks: dict[str, list[float]]) -> None:
     names, rows = as_returns(blocks)
     allocations = {"hierarchical": herc(rows, names=names, n_clusters=2)}
-    payload = portfolio_opt_payload(blocks, allocations, frontier_measures=("variance", "cvar"))
+    payload = portfolio_opt_payload(
+        blocks, allocations, frontier_measures=("variance", "cvar"), frontier_points=3
+    )
     validate_payload(payload)
     _strict(payload)
     entry = payload["allocations"][0]

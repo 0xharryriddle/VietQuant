@@ -38,6 +38,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `apply_weights` and the pipeline weigh step accept the scenario optimizers.
 - `nelder_mead`, `bfgs_minimize` and `MinimizeResult` moved to `vietquant.numerics.optimize`; `vietquant.synth.calibrate` and `vietquant.pointprocess.hawkes` still export them. The Almgren–Chriss closed forms moved to `vietquant.optimal.almgren_chriss`.
 - `vietquant.ml` and `vietquant.regimes` load their backtest strategies (`MLSignalStrategy`, `register_ml_signal`, `RegimeGatedStrategy`) on first use instead of on import.
+- CI tests a pull-request branch once instead of twice and runs the tests on all cores of the runner (pytest-xdist, a new development dependency; `PYTEST_ADDOPTS="-n auto --dist loadfile"` does the same for a local `./verify.sh`).
 - The console script points to `vietquant.cli:main`. When a profile switches the top layer off, only `vietquant layers` runs and other commands exit 2.
 - A marketplace index entry may declare entry points in any slot group, and entry-point names may contain letters, digits and `_ . / : -`.
 - Removed private tables that the registries replace: `runtime.strategy._LAZY_STRATEGIES`, `runtime.protections._REGISTRY` and `features.expr._CUSTOM`.

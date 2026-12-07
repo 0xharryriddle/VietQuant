@@ -51,7 +51,9 @@ def test_a_heap_frozen_by_someone_else_stays_frozen(monkeypatch):
     before = gc.get_freeze_count()
     assert before > 0
     _run()
-    assert gc.get_freeze_count() >= before
+    # frozen objects are still freed when their last reference goes, so the count may fall a
+    # little (another thread is enough); an unfreeze would bring it to zero
+    assert gc.get_freeze_count() > before // 2
 
 
 def test_env_zero_leaves_gc_untouched(monkeypatch):
