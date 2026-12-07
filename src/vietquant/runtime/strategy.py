@@ -101,6 +101,8 @@ class StrategyHost(Protocol):
 
     def cancel_order(self, client_order_id: str, strategy_id: str) -> None: ...
 
+    def deliver_timer(self, event: TimerEvent) -> None: ...
+
     def modify_order(
         self,
         client_order_id: str,
@@ -356,7 +358,7 @@ class Strategy:
     # -- wiring (called by the runtime) -----------------------------------------------
 
     def _publish_timer(self, event: TimerEvent) -> None:
-        self.host.bus.publish(event)
+        self.host.deliver_timer(event)
 
     def _attach(self, host: StrategyHost) -> None:
         if self._host is not None:

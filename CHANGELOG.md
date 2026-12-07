@@ -22,6 +22,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - `evals leaderboard --lang vi`: the Markdown table and the HTML page in Vietnamese, with comma decimals.
 - MCP toolset `evals` (six read-only tools; 47 tools in total).
 
+### Fixed
+
+- **Paper and live shutdown**: strategy timers kept firing on the event loop after the node had started to shut down. A market maker could requote while its orders were being cancelled, or after `on_stop`, and leave a working order behind. The node now stops delivering strategy timers before it cancels open orders (`Runtime.close_timers`).
+
 ## [0.3.2] - 2026-12-04
 
 ### Added

@@ -514,6 +514,34 @@ def test_paper_mode_market_maker_quotes_then_cancels_everything_on_shutdown():
     assert bids and all(o.price % D("0.01") == 0 for o in bids)  # snapped to the tick ladder
 
 
+def test_strategy_timers_stop_at_shutdown():
+    """A live clock fires on the event loop whether or not the node still runs: after shutdown a
+    market maker must not requote (it used to, leaving a working order behind)."""
+
+    async def session():
+        feed = FakeFeed([quote(0), 0.1])
+        cfg = paper_config(
+            strategies=[
+                {
+                    "name": "market_maker",
+                    "params": {"instrument": "FAKE:A", "quote_size": "2", "refresh_s": 0.02},
+                }
+            ]
+        )
+        node = TradingNode(cfg, rules={"*": RULES}, provider_factory=lambda name, **o: feed)
+        result = await node.run_live(install_signal_handlers=False)
+        mm = node.runtime.strategies[0]
+        at_return = (mm.quotes_sent, len(result.orders))
+        await asyncio.sleep(0.1)  # five refresh periods on the same loop
+        return node, mm, result, at_return
+
+    node, mm, result, at_return = asyncio.run(session())
+    assert at_return[0] >= 1
+    assert (mm.quotes_sent, len(result.orders)) == at_return
+    assert node.runtime.oms.open_orders() == []
+    assert node.runtime.clock.timer_names == ()  # the armed timer was cancelled when it fired
+
+
 def test_feed_failure_trips_the_kill_switch_and_shuts_down_cleanly():
     feed = FakeFeed([quote(0), 0.01], fail=True)
     cfg = paper_config(

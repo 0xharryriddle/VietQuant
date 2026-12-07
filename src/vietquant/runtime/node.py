@@ -88,6 +88,7 @@ from vietquant.runtime.events import (
     OrderEvent,
     PositionEvent,
     QuoteTick,
+    TimerEvent,
     TradeTick,
     instrument_id,
     split_instrument,
@@ -237,6 +238,7 @@ class Runtime:
         self._locks_seen = 0
         self._prev_close: dict[str, Decimal] = {}
         self._stopped = False
+        self._timers_closed = False
         self._check_loss = self.risk.config.daily_loss_limit is not None
         # The cache learns order/position/account/fill state before any strategy hears of it.
         self.bus.subscribe(
@@ -439,6 +441,19 @@ class Runtime:
             if self.oms.get(cid).strategy_id != strategy_id:
                 raise ValueError(f"order {cid} belongs to another strategy")
         link(kind, list(client_order_ids), group_id)
+
+    def deliver_timer(self, event: TimerEvent) -> None:
+        """Publish a strategy timer.  After :meth:`close_timers` the timer is cancelled instead."""
+        if self._timers_closed:
+            self.clock.cancel_timer(event.name)
+            return
+        self.bus.publish(event)
+
+    def close_timers(self) -> None:
+        """Stop delivering strategy timers; :meth:`stop` does it too.  A live clock keeps firing
+        on the event loop, so without this a strategy would act on a timer while its orders are
+        being cancelled at shutdown, or after ``on_stop``.  Venue alarms are not affected."""
+        self._timers_closed = True
 
     def cancel_all(self) -> int:
         """Ask the venue to cancel every open order; returns how many requests were sent."""
@@ -693,6 +708,7 @@ class Runtime:
             return
         self._stopped = True
         self._end_instant()
+        self.close_timers()
         for strategy in self.strategies:
             strategy.on_stop()
 
@@ -1632,6 +1648,7 @@ class TradingNode:
     async def _shutdown(self) -> None:
         rt = self.runtime
         try:
+            rt.close_timers()  # no strategy timer may requote while the orders are cancelled
             if self._run_cfg.get("cancel_on_shutdown", True):
                 rt.cancel_all()
                 for _ in range(200):  # let cancel acknowledgements arrive (<= ~2 s)
