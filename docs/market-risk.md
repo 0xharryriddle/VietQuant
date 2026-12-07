@@ -117,9 +117,9 @@ The constant VaR has the right number of violations (49 against 50 expected), so
 **Pitfalls.**
 
 - Power is low. At 99% a year of data has 2.5 expected violations; a model with true coverage 98% is rejected by the POF test in roughly one sample in four (it needs 7 or more violations; BCBS 1996, Table 1, gives 76.4% for fewer). The TUFF test uses one number and is weaker still.
-- The chi-square laws are asymptotic. In the size experiment below the lag-one independence test rejected 3% of correct models at a nominal 5%, and the duration test 9%.
-- Degenerate cases. With no violation the independence statistic is 0 and its p-value 1: the sample has no information about dependence. With violations but no consecutive pair, `pi11 = 0` and the statistic is finite. The TUFF and duration tests raise `ValueError` without enough violations; `dynamic_quantile_test` raises when its regressors are collinear (a constant VaR with `include_var=True`, or no violation).
-- The duration test bounds the Weibull shape to `[0.001, 10]`. Perfectly regular violations return `b = 10`.
+- The chi-square laws are asymptotic. In the size experiment below (500 days at 95%) the lag-one independence test rejected 3% of correct models at a nominal 5%, and the duration test 9%. For one year at 99% the duration test is also liberal: see Limits for the measured rate.
+- Degenerate cases. With no violation the independence statistic is 0 and its p-value 1: the sample has no information about dependence. With violations but no consecutive pair, `pi11 = 0` and the statistic is finite. The TUFF test raises `ValueError` without a violation. `dynamic_quantile_test` raises when its regressors are collinear: a constant VaR with `include_var=True`, or no violation with `lags >= 1`. With `lags=0` a sample without violations returns a statistic.
+- The duration test needs at least two complete durations between violations (three violations, or two when the sample starts or ends with one) and raises `ValueError` otherwise: with one complete duration the likelihood has no maximum in the Weibull shape. It also raises when the fitted shape lies on a bound of its search range `[0.001, 10]`, for example with equally spaced violations, instead of returning a p-value produced by the bound.
 - `dynamic_quantile_test` regresses on the current `var_t`. Extra `regressors` must be known before period `t`; lag them yourself.
 - Skipped `None` periods are treated as if the remaining periods were consecutive. Gaps in the middle of a sample distort the independence tests.
 
@@ -167,6 +167,7 @@ yellow 0.9981 9 15 None
 - The framework was defined for one-day 99% VaR. Other levels apply the same binomial rule and are not a regulatory statement.
 - Zero violations are always green. Without this, samples shorter than 6 days at 99% would start in yellow, since `0.99^n >= 0.95`.
 - The zones assume independent violations. They say nothing about clustering.
+- The boundaries are "equals or exceeds" 95% and 99.99%. They are compared with a tolerance of 1e-9 so that a cumulative probability that equals a boundary in exact arithmetic (4 observations at 90%: `F(3) = 9999/10000`) falls on the right side.
 - The last row of the table stands for "that many or more".
 
 **Validation.** The 11 cumulative probabilities and the zone boundaries (green 0 to 4, yellow 5 to 9, red from 10) equal Table 2 of BCBS (1996) to the two printed decimals, the exact probabilities equal the 99% column of Table 1 to the one printed decimal, and the type 1 error for a cut-off of five is 10.8% as printed. The tables were read from the [BIS PDF](https://www.bis.org/publications/199601-standards-supervisory-framework-use-backtesting-conjunction-internal-models-approach-market-risk-capital.pdf). For other sample sizes the boundaries are checked against an independent binomial sum with exact integer coefficients (difference below 1e-12).
@@ -276,7 +277,7 @@ mcneil_frey                              2.8350  0.0015  bootstrap-t, 33 exceeda
 
 **Pitfalls.**
 
-- A test that does not apply is `None` in the report and listed in `skipped` with the reason: TUFF without a violation, the duration and McNeil-Frey tests with fewer than two, the DQ test with collinear regressors, the ES tests without `es`, the Acerbi-Szekely tests without a model.
+- A test that does not apply is `None` in the report and listed in `skipped` with the reason: TUFF without a violation, the duration test with fewer than two complete durations or a shape on its bound, the McNeil-Frey test with fewer than two violations, the DQ test with collinear regressors, the ES tests without `es`, the Acerbi-Szekely tests without a model, and `Z1` when there is no violation or when no simulated path has one.
 - The traffic-light row holds the cumulative binomial probability in the statistic column and has no p-value. Here the level is 97.5%, so the row is the binomial rule at that level, not the Basel classification, which is defined at 99%.
 - Several tests are run on one sample and the p-values are not adjusted for that.
 - The pure under-statement of volatility in this example breaks coverage, not independence: the independence and duration rows are not significant.
@@ -467,6 +468,7 @@ For a position book with quantities, ADV in shares and daily volatilities, `viet
 - The Acerbi-Szekely and McNeil-Frey implementations were validated by simulation, by their expected values and against the 5% threshold in Table 4 of Acerbi and Szekely (2014). They were not compared with an outside library.
 - The Acerbi-Szekely p-value needs a model. With an estimated model the p-value ignores estimation error.
 - The traffic-light plus factors in the yellow zone exist only for 250 observations at 99%.
+- The duration test is of little use for one year at 99%. On 20,000 simulated samples of 250 independent days with violation probability 1% (`random.Random(0)`), it could be run on 8,912 (44.6%); the others have fewer than two complete durations or a shape on the bound. On those it rejected 888 times at a nominal 5%, that is 9.96%: the asymptotic chi-square law is liberal with three to five violations (10.8% with exactly three, 10.4% with four, 7.9% with five). At 95% over 500 days the same experiment (5,000 samples) gives 7.5%.
 - The liquidity adjustments are additive conventions. Spread, volatility and impact are not modelled jointly, the liquidation schedule is not optimised (see `vietquant.optimal.execution`), and days without trading are not modelled.
 - FRTB capital aggregation and liquidity horizons by risk-factor class are out of scope.
 

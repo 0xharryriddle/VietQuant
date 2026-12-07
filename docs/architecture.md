@@ -7,15 +7,15 @@ description: "VietQuant's package layout in seven layers, the import rule betwee
 VietQuant is a pure-Python package with an optional Rust core, built in seven layers. A module imports its own layer and the layers below it, never a layer above. `vietquant.lab` orchestrates research runs and `vietquant.runtime` orchestrates event-driven trading.
 
 <!-- stack:start -->
-| Layer | Id | Packages | Role |
-|---|---|---|---|
-| 1. Foundation | `foundation` | `core`, `tables`, `numerics`, `stats`, `analytics`, `_native`, `plugins`, `layers` | Domain types, table interchange, numerics, statistics, metrics, and the plug board itself |
-| 2. Data, markets and stores | `data` | `data`, `markets`, `experiments` | Bars, universes, fundamentals, venue rules and calendars, the experiment registry |
-| 3. Models and research methods | `models` | `features`, `regimes`, `ml`, `portfolio`, `research`, `derivatives`, `pointprocess`, `optimal`, `synth`, `rates`, `credit`, `risk`; bridge modules `data.screen`, `markets.vn_cw` | Features and factors, regimes, validated models, optimisers, pricing, optimal control, rates, credit and market-risk models |
-| 4. Engines and connectivity | `engines` | `adapters`, `backtest`, `fast`, `market`, `rl`, `runtime`, `macro`, `fund`, `hft`, `sim`; bridge modules `data.stream_journal`, `ml.strategy`, `portfolio.strategy`, `regimes.gating`, `research.diagnostics`, `research.lookahead` | Event and vectorised backtests, order books, reinforcement learning, the live runtime and its adapters, macro data, fund simulation |
-| 5. Runs, stores and reports | `runs` | `lab`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server`, `live`, `tools`; bridge modules `regimes.study`, `research.optimize`, `rl.experiment`, `rl.offline_study` | Research runs from a config, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
-| 6. Cards, products and the agent server | `cards` | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video`, `mcp` | Research Cards, questions and recipes, products made from a card, the signal feed, the registry, the marketplace and the MCP server |
-| 7. Agents, training and the command line | `agents` | `agents`, `training`, `bench`, `evals`, `learn`, `publish`, `cli` | Agent skills, training data and rewards, Evalbench, public benchmarks, the course, publishing and the CLI |
+| Layer | Packages | Role |
+|---|---|---|
+| 1. foundation | `core`, `tables`, `numerics`, `stats`, `analytics`, `_native`, `plugins`, `layers` | **Foundation.** Domain types, table interchange, numerics, statistics, metrics, and the plug board itself |
+| 2. data | `data`, `markets`, `experiments` | **Data, markets and stores.** Bars, universes, fundamentals, venue rules and calendars, the experiment registry |
+| 3. models | `features`, `regimes`, `ml`, `portfolio`, `research`, `derivatives`, `pointprocess`, `optimal`, `synth`, `rates`, `credit`, `risk`; bridge modules `data.screen`, `markets.vn_cw` | **Models and research methods.** Features and factors, regimes, validated models, optimisers, pricing, optimal control, rates, credit and market-risk models |
+| 4. engines | `adapters`, `backtest`, `fast`, `market`, `rl`, `runtime`, `macro`, `fund`, `hft`, `sim`; bridge modules `data.stream_journal`, `ml.strategy`, `portfolio.strategy`, `regimes.gating`, `research.diagnostics`, `research.lookahead` | **Engines and connectivity.** Event and vectorised backtests, order books, reinforcement learning, the live runtime and its adapters, macro data, fund simulation |
+| 5. runs | `lab`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server`, `live`, `tools`; bridge modules `regimes.study`, `research.optimize`, `rl.experiment`, `rl.offline_study` | **Runs, stores and reports.** Research runs from a config, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
+| 6. cards | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video`, `mcp` | **Cards, products and the agent server.** Research Cards, questions and recipes, products made from a card, the signal feed, the registry, the marketplace and the MCP server |
+| 7. agents | `agents`, `training`, `bench`, `evals`, `learn`, `publish`, `cli` | **Agents, training and the command line.** Agent skills, training data and rewards, Evalbench, public benchmarks, the course, publishing and the CLI |
 <!-- stack:end -->
 
 The table is generated from `vietquant.layers.STACK`, and a test keeps the two equal. `vietquant layers check` reads every import in the source and fails on one that points upward; the test suite runs it, and it also imports each layer with the layers above it switched off. [Layers and slots](layers.md) explains bridge modules, deferred imports, the slots of each layer and how to switch components or whole layers off.

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- **Layers** (`vietquant.layers`, `vietquant layers`, [guide](docs/layers.md)): the package is described as seven layers (`foundation`, `data`, `models`, `engines`, `runs`, `cards`, `agents`). A module imports only its own layer and the layers below; `vietquant layers check` and the test suite read the source and fail on an import that points upward. Imports made inside a function toward a higher layer are listed in `layers.DEFERRED`.
+- **Slots**: every component kind that is chosen by name is one `plugins.Registry`, 31 in total. New slots next to the five existing ones: `markets`, `universe_filters`, `covariance_estimators`, `optimizers`, `risk_measures`, `day_counts`, `features`, `feature_processors`, `expr_operators`, `ml_models`, `samplers`, `sizers`, `runtime_strategies`, `protections`, `providers`, `macro_providers`, `universe_sources`, `rl_environments`, `rl_agents`, `reward_shapers`, `recipes`, `products`, `mcp_toolsets`, `benchmarks`, `scorers` and `task_generators`. Each accepts in-process registration (`layers.plug`) and entry points in the group `vietquant.<slot id>`; `vietquant layers show SLOT` lists the components with their source.
+- **Switching off**: `layers.disable(slot, name)`, `VIETQUANT_DISABLE`, or a profile file (`VIETQUANT_PROFILE`, written by `vietquant layers disable|enable|top`) switches components off; `VIETQUANT_TOP_LAYER` or the profile's `top_layer` removes the layers above one layer, enforced on import. For every layer the tests import all modules at or below it with the layers above switched off.
+- **Fixed income and rates** (`vietquant.rates`, [guide](docs/fixed-income.md)): bond price, yield, duration, convexity and day counts; zero curves with bootstrapping, Nelson–Siegel and Svensson fits and key-rate durations; swaps and FRAs; Black-76 and Bachelier caps, floors and swaptions; Vasicek, Cox–Ingersoll–Ross and Hull–White bond prices, bond options, exact simulation and maximum-likelihood calibration.
+- **Credit risk** (`vietquant.credit`, [guide](docs/credit-risk.md)): Merton and Black–Cox models and distance to default; hazard curves bootstrapped from CDS spreads and CDS pricing; the Vasicek one-factor loss distribution, the Basel IRB capital formula and Gaussian and t copula loss simulation; exposure profiles and unilateral CVA.
+- **Market risk validation and liquidity** (`vietquant.risk`, [guide](docs/market-risk.md)): Kupiec, Christoffersen, duration and dynamic-quantile VaR backtests, the Basel traffic light, the Acerbi–Székely and McNeil–Frey expected-shortfall backtests, pinball and Fissler–Ziegel scores with forecast comparison, and spread-adjusted and horizon-adjusted liquidity VaR.
+- **Exotic options, FX and forwards** (`vietquant.derivatives`, [guide](docs/exotic-options.md)): closed-form barrier, digital, touch, lookback, Asian, chooser, forward-start, exchange, spread and power options; Garman–Kohlhagen, FX delta conventions, a three-point smile and quantos; cost-of-carry forwards, implied repo and dividend rates and arbitrage bounds.
+- **Time-series models** (`vietquant.stats`, [guide](docs/time-series.md)): exact-likelihood ARMA and ARIMA with forecasts and order selection; VAR(p) with lag selection, Granger tests, impulse responses and variance decompositions; the KPSS, Phillips–Perron and Zivot–Andrews tests.
 - **Evals for post-training** (`vietquant evals`, [guide](docs/evals.md)): 46 public quantitative-finance, finance and business benchmarks in one registry, with their licence, gating and published scores (each with its source):
   - numerical QA over filings: FinQA, ConvFinQA, TAT-QA, MultiHiertt, DocFinQA, FinanceMath, FinanceReasoning, BizBench, FinanceBench, FinanceQA, XFinBench, SecQue;
   - knowledge: the MMLU-Pro business and economics categories, MMLU business subjects, CFLUE, FinEval, FinanceIQ, BizFinBench.v2, VMLU and two Vietnamese finance sets;
@@ -21,6 +29,18 @@ All notable changes to this project are documented here. The format follows [Kee
 - `evals run|score|sweep --judge-n N` sets the judge's votes per answer, and `evals score` accepts a judge. The judge's own endpoint (`--judge-base-url`, then `VIETQUANT_JUDGE_BASE_URL`) takes precedence over the model's.
 - `evals leaderboard --lang vi`: the Markdown table and the HTML page in Vietnamese, with comma decimals.
 - MCP toolset `evals` (six read-only tools; 47 tools in total).
+
+### Changed
+
+- Names registered in a slot are checked against the slot's name rule when they are registered.
+- The plugin message `built into vietquant.lab` is now `built into vietquant`.
+- `vietquant optimize --sampler` and the app accept the `bayes` alias and any sampler plugged into the `samplers` slot.
+- `apply_weights` and the pipeline weigh step accept the scenario optimizers.
+- `nelder_mead`, `bfgs_minimize` and `MinimizeResult` moved to `vietquant.numerics.optimize`; `vietquant.synth.calibrate` and `vietquant.pointprocess.hawkes` still export them. The Almgren–Chriss closed forms moved to `vietquant.optimal.almgren_chriss`.
+- `vietquant.ml` and `vietquant.regimes` load their backtest strategies (`MLSignalStrategy`, `register_ml_signal`, `RegimeGatedStrategy`) on first use instead of on import.
+- The console script points to `vietquant.cli:main`. When a profile switches the top layer off, only `vietquant layers` runs and other commands exit 2.
+- A marketplace index entry may declare entry points in any slot group, and entry-point names may contain letters, digits and `_ . / : -`.
+- Removed private tables that the registries replace: `runtime.strategy._LAZY_STRATEGIES`, `runtime.protections._REGISTRY` and `features.expr._CUSTOM`.
 
 ### Fixed
 

@@ -356,6 +356,75 @@ def test_zivot_andrews_tables_and_break_location():
     assert zivot_andrews(SERIES["random_walk"]).pvalue > 0.10
 
 
+# ---------------------------------------------------------------------------- units and level
+def _persistent():
+    from vietquant.stats.arima import simulate_arima
+
+    return simulate_arima(250, ar=[0.9], seed=5)
+
+
+def test_phillips_perron_is_invariant_to_units_and_level():
+    # arch 9.0.0: PhillipsPerron(x, trend=...) with test_type "tau" and "rho" (lags 16).
+    # Regression: phillips_perron([1e-8 * v for v in x], regression="n") raised
+    # "regression is singular (constant series)" although the statistics are scale-free.
+    x = _persistent()
+    arch = {
+        "n": (-3.946130127614142, -29.04554307088932),
+        "c": (-3.937689857927329, -29.03787282782241),
+        "ct": (-3.857435390339538, -28.585003508400572),
+    }
+    for regression, (z_tau, z_alpha) in arch.items():
+        base = phillips_perron(x, regression=regression)
+        for c in (1e-200, 1e-8, 1.0, 1e8, 1e200):
+            out = phillips_perron([c * v for v in x], regression=regression)
+            assert out.lags == 16
+            assert out.z_tau == pytest.approx(z_tau, rel=1e-11)
+            assert out.z_alpha == pytest.approx(z_alpha, rel=1e-11)
+            if 1e-100 < c < 1e100:  # the variances are in squared units of x
+                assert out.long_run_variance == pytest.approx(
+                    base.long_run_variance * c * c, rel=1e-11
+                )
+                assert out.residual_variance == pytest.approx(
+                    base.residual_variance * c * c, rel=1e-11
+                )
+        if regression != "n":  # with a constant the level does not matter either
+            moved = phillips_perron([1e7 + v for v in x], regression=regression)
+            assert moved.z_tau == pytest.approx(z_tau, rel=1e-8)
+            assert moved.z_alpha == pytest.approx(z_alpha, rel=1e-8)
+
+
+def test_kpss_is_invariant_to_units_and_level():
+    # statsmodels 0.15.0: kpss(x, regression, nlags="auto") statistic (9 lags).
+    x = _persistent()
+    for regression, statistic in (("c", 0.14454324918562958), ("ct", 0.08441298018275648)):
+        for c in (1e-200, 1e-8, 1.0, 1e8, 1e200):
+            out = kpss_test([c * v for v in x], regression=regression)
+            assert out.statistic == pytest.approx(statistic, rel=1e-12)
+            assert out.lags == 9
+        moved = kpss_test([1e7 + v for v in x], regression=regression)
+        assert moved.statistic == pytest.approx(statistic, rel=1e-8)
+        assert moved.lags == 9
+
+
+def test_zivot_andrews_is_invariant_to_units_and_level():
+    # statsmodels 0.15.0: zivot_andrews(x, regression=..., autolag="AIC"):
+    # statistic, lag, break index.
+    x = _persistent()
+    cases = {
+        "c": (-4.49725609074719, 0, 120),
+        "t": (-4.459741556843548, 0, 212),
+        "ct": (-4.814351514173071, 0, 204),
+    }
+    for regression, (statistic, lag, break_index) in cases.items():
+        for c in (1e-200, 1e-8, 1e8, 1e200):
+            out = zivot_andrews([c * v for v in x], regression=regression)
+            assert out.statistic == pytest.approx(statistic, rel=1e-11)
+            assert (out.used_lag, out.break_index) == (lag, break_index)
+        moved = zivot_andrews([1e7 + v for v in x], regression=regression)
+        assert moved.statistic == pytest.approx(statistic, rel=1e-8)
+        assert (moved.used_lag, moved.break_index) == (lag, break_index)
+
+
 # ---------------------------------------------------------------------------- validation
 def test_validation_errors():
     y = SERIES["stationary"]

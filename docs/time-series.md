@@ -16,7 +16,7 @@ The exact Gaussian likelihood is computed with a Kalman recursion on Harvey's st
 loglik = -n/2 log(2 pi sigma2) - 1/2 sum_t log F_t - 1/(2 sigma2) sum_t v_t^2 / F_t
 ```
 
-`v_t` are the one-step innovations and `sigma2 F_t` their variances. The optimiser works on partial autocorrelations `r_k = tanh(u_k)` and maps them to coefficients with the Durbin-Levinson recursion, so every estimate is stationary and invertible. The search starts from the conditional-sum-of-squares estimate, which is also available as `method="css"`. Standard errors are the square roots of the diagonal of the inverse numerical Hessian in `(constant, phi, theta, sigma2)`.
+`v_t` are the one-step innovations and `sigma2 F_t` their variances. The optimiser works on partial autocorrelations `r_k = tanh(u_k)` and maps them to coefficients with the Durbin-Levinson recursion, so every estimate is stationary and invertible. The search starts from the conditional-sum-of-squares estimate, which is also available as `method="css"`. Standard errors are the square roots of the diagonal of the inverse numerical Hessian in `(constant, phi, theta, sigma2)`. The likelihood can have more than one local maximum, so the exact estimator scans a grid of first partial autocorrelations and then climbs from five points (the conditional estimate, the origin, and the best grid point near each boundary and in the interior) and keeps the highest. Estimation and the Hessian are done on the standardised series, so results do not depend on the units of the data.
 
 ```python
 from vietquant.stats.arima import (
@@ -85,6 +85,8 @@ The generating values (0.2, 0.5, 0.3, 1.0) are all within two standard errors of
 - `constant` is the mean of the differenced series, not the regression intercept. For an AR(1) the intercept is `constant * (1 - phi_1)`.
 - Information criteria are comparable only between models with the same `d` and the same method. `select_arima_order` therefore takes `d` as an input.
 - An over-parameterised model has AR and MA roots that nearly cancel. The likelihood is then flat, standard errors are large and `hessian_ok` can be false, in which case `stderr` holds `nan`. Check `converged` and `hessian_ok` before reading standard errors.
+- An estimate can lie on the invertibility boundary (an MA root of modulus one, up to the cap used by the optimiser). This is common when the true MA part is weak or the sample is short: white noise fitted as ARMA(1,1) often ends at `theta = -1` with a cancelling AR root. `hessian_ok` is then false. Compare with the smaller model before using such a fit.
+- A series whose differences vary only by floating-point rounding (an exact linear trend with `d = 1`) raises `ValueError` instead of fitting the rounding noise.
 - `aicc` is infinite when `nobs <= k + 1`.
 - Forecast intervals treat the estimated parameters as known and assume Gaussian innovations. They are too narrow for short samples and for heavy-tailed data.
 - With `method="css"` the first `p` differenced observations have no residual, and `loglik` is the conditional likelihood of the remaining ones.
@@ -98,6 +100,8 @@ The generating values (0.2, 0.5, 0.3, 1.0) are all within two standard errors of
 - CSS against R 4.6.2 `arima(method = "CSS")`: coefficients to 1e-6, `sigma2` to 1e-12.
 - Psi-weights and the ACF against the closed forms for AR(1), MA(1) and ARMA(1,1) (1e-14) and against statsmodels `ArmaProcess`.
 - Round trip: a 3,000-point ARMA(2,1) and a 4,000-point ARIMA(1,1,1) recover their generating values within three standard errors.
+- Local maxima: on 60 simulated ARMA(1,1) series of 30 points (`ar=0.9`, `ma=-0.6`) and 60 white-noise series of 250 points fitted as ARMA(1,1), the shipped fit was compared with the best of 12 climbs from random starts. A random start found a log-likelihood higher by more than 0.05 in 0 of 60 and 1 of 60 cases (largest gap 0.10). A single extra climb from the origin was never better. The regression case is frozen against statsmodels 0.15.0.
+- Units: multiplying a series by 1e-9 or 1e9 scales the constant, `sigma2` and their standard errors exactly as it should and leaves the AR and MA estimates unchanged to 1e-6 relative.
 
 ## Vector autoregression
 
@@ -115,7 +119,7 @@ MSE(h)   = sum_{i<h} Psi_i Sigma_u Psi_i'
 FEVD     = sum_{s<h} Theta_s[i][j]^2 / MSE(h)[i][i],  Theta_s = Psi_s chol(Sigma_u)
 ```
 
-Estimation is equation-by-equation OLS. The VAR is stable when all eigenvalues of the companion matrix are inside the unit circle. The module computes them with its own routine for general real matrices (balancing, Hessenberg reduction, Francis double-shift QR), exported as `eigenvalues`.
+Estimation is equation-by-equation OLS on standardised columns (centred when the model has a constant, and divided by their standard deviation), mapped back to the units of the data. A large level or very different units across columns therefore do not degrade the estimates. The VAR is stable when all eigenvalues of the companion matrix are inside the unit circle. The module computes them with its own routine for general real matrices (balancing, Hessenberg reduction, Francis double-shift QR), exported as `eigenvalues`.
 
 ```python
 from vietquant.stats.varmodel import eigenvalues, fit_var, select_var_order, simulate_var
@@ -198,6 +202,7 @@ The test finds the link that was built in (column 0 to column 1) and not the rev
 - The F survival function against `scipy.stats.f.sf` (scipy 1.18.1): 1e-14.
 - `eigenvalues` against known spectra (triangular, rotation, roots of unity, a Jordan block, a cubic with roots 1, 2, 3) and against `numpy.linalg.eigvals` (numpy 2.5.5): 2.4e-15 on a 6 x 6 matrix; 1.7e-13 relative in the worst of 20 badly scaled 30 x 30 matrices.
 - Round trip: a 3,000-row simulated VAR(2) recovers all 21 coefficients within four standard errors. An explosive system is flagged by `is_stable`.
+- Conditioning: adding 1e5 or 1e6 to one series leaves `sigma_u`, the lag coefficients, their standard errors and the Granger statistics unchanged to 1e-8 relative (the oracle is the statsmodels 0.15.0 fit of the unshifted data). Rescaling the columns by 1e-2 and 5e12 rescales the results exactly as theory says, to 1e-9. `eigenvalues` returns the same spectrum for a matrix multiplied by 1e-160 or 1e160 (checked against numpy 2.5.5).
 
 ## Unit-root and stationarity tests
 
@@ -267,6 +272,7 @@ The third series is stationary around a level that shifts at index 150. KPSS rej
 - Phillips-Perron against arch 9.0.0 `PhillipsPerron`: `Z_tau`, `Z_alpha`, default lags, the `Z_alpha` p-value and critical values agree to 2e-13 for all three regressions; the `Z_tau` p-value equals statsmodels `mackinnonp`.
 - Zivot-Andrews against statsmodels 0.15.0 `zivot_andrews` for the three regressions with automatic, fixed and default lags and two trims: statistic, p-value, lag and break index agree to 4e-13.
 - `newey_west_variance` against arch `cov_nw`: 1e-15.
+- Units and level: all three tests return the same statistic to 1e-11 for a series multiplied by 1e-200, 1e-8, 1e8 or 1e200, and to 1e-8 for a series shifted by 1e7 (regressions with a constant). The reference values are arch 9.0.0 and statsmodels 0.15.0 output on the unscaled series.
 
 ## Related modules
 

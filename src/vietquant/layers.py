@@ -774,29 +774,42 @@ def slot_groups() -> tuple[str, ...]:
 
 def stack_markdown() -> str:
     """The stack as a Markdown table (the one in ``docs/architecture.md`` and
-    ``docs/layers.md``)."""
-    lines = ["| Layer | Id | Packages | Role |", "|---|---|---|---|"]
+    ``docs/layers.md``).  The first column is the layer's order and id."""
+    lines = ["| Layer | Packages | Role |", "|---|---|---|"]
     for item in STACK:
         packages = ", ".join(f"`{name}`" for name in item.packages if name != "__main__")
         if item.modules:
             packages += "; bridge modules " + ", ".join(f"`{name}`" for name in item.modules)
-        lines.append(f"| {item.order}. {item.title} | `{item.id}` | {packages} | {item.role} |")
+        lines.append(f"| {item.order}. {item.id} | {packages} | **{item.title}.** {item.role} |")
     return "\n".join(lines) + "\n"
+
+
+_MARKDOWN_SPECIAL = str.maketrans(
+    {**{char: "\\" + char for char in "\\*_[]"}, "<": "&lt;", ">": "&gt;", "&": "&amp;"}
+)
+
+
+def _markdown_text(text: str) -> str:
+    """Escape Markdown markup in ``text``, leaving its backtick code spans as they are."""
+    parts = text.split("`")
+    return "`".join(
+        part if index % 2 else part.translate(_MARKDOWN_SPECIAL) for index, part in enumerate(parts)
+    )
 
 
 def slots_markdown() -> str:
-    """Every slot as a Markdown table (the one in ``docs/layers.md``); imports the modules that
-    own the slots."""
-    lines = [
-        "| Slot | Layer | Built in | A name resolves to | Used as |",
-        "|---|---|---:|---|---|",
-    ]
+    """Every slot as Markdown, one list per layer (the one in ``docs/layers.md``); imports the
+    modules that own the slots."""
+    blocks = []
     for item in STACK:
+        lines = []
         for slot_id in slot_ids(item.id):
             registry = slot(slot_id)
             built_in = sum(info.source == "builtin" for info in registry.describe())
-            usage = registry.usage.replace("|", "\\|")
-            lines.append(
-                f"| `{slot_id}` | `{item.id}` | {built_in} | {registry.expected} | {usage} |"
-            )
-    return "\n".join(lines) + "\n"
+            text = f"A name resolves to {registry.expected}."
+            if registry.usage:
+                text += f" Used as: {registry.usage}."
+            lines.append(f"- `{slot_id}` ({built_in} built in). {_markdown_text(text)}")
+        if lines:
+            blocks.append("\n".join([f"**Layer {item.order}, {item.id}**", "", *lines]))
+    return "\n\n".join(blocks) + "\n"

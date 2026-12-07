@@ -137,6 +137,22 @@ def test_black76_implied_vol_round_trip_and_errors():
         black76_implied_vol(math.nan, 0.035, 0.025, 1.0)
 
 
+def test_black76_implied_vol_solves_tiny_prices():
+    # regression: a far out-of-the-money price below 1e-16 used to return 0.0 because it
+    # was within 1e-14 of the upper bound from the intrinsic value.  Oracle: round trip.
+    # The three prices are about 5e-26, 8e-19 and 5e-11.
+    for vol in (0.03, 0.0372, 0.05):
+        price = black76_price(0.03, 0.04, 1.0, vol)
+        assert 0.0 < price < 1e-10
+        assert black76_implied_vol(price, 0.03, 0.04, 1.0) == pytest.approx(vol, rel=1e-9)
+    assert black76_price(0.03, 0.04, 1.0, 0.0372) < 1e-16
+    # exactly the intrinsic value still means zero volatility
+    assert black76_implied_vol(0.0, 0.03, 0.04, 1.0) == 0.0
+    tiny = bachelier_price(0.03, 0.04, 1.0, 0.0012)
+    assert 0.0 < tiny < 1e-16
+    assert bachelier_implied_vol(tiny, 0.03, 0.04, 1.0) == pytest.approx(0.0012, rel=1e-9)
+
+
 def test_black76_validation_errors():
     with pytest.raises(ValueError, match="forward must be positive"):
         black76_price(0.0, 0.03, 1.0, 0.2)
@@ -185,6 +201,22 @@ def test_bachelier_closed_form_limits_and_parity():
     # far in the money (30 standard deviations) the time value vanishes
     assert bachelier_price(0.30, 0.0, 1.0, 0.01) == pytest.approx(0.30, abs=1e-15)
     assert bachelier_price(0.30, 0.0, 1.0, 0.01, kind="put") == pytest.approx(0.0, abs=1e-15)
+
+
+def test_bachelier_price_with_subnormal_volatility_is_intrinsic():
+    # regression: vol = 1e-320 made (F - K) / (vol sqrt(T)) overflow and the price nan/inf.
+    # Hand values: the intrinsic value max(F - K, 0) or max(K - F, 0).
+    assert bachelier_price(0.03, 0.04, 1.0, 1e-320) == 0.0
+    assert bachelier_price(0.05, 0.04, 1.0, 1e-320) == pytest.approx(0.01, abs=1e-17)
+    assert bachelier_price(0.05, 0.04, 1.0, 1e-320, kind="put") == 0.0
+    assert bachelier_price(0.03, 0.04, 1.0, 1e-320, kind="put") == pytest.approx(0.01, abs=1e-17)
+    # at the money the closed form sigma sqrt(T / 2 pi) holds down to subnormal numbers
+    assert bachelier_price(0.04, 0.04, 1.0, 1e-300) == pytest.approx(
+        1e-300 / math.sqrt(2 * math.pi), rel=1e-12
+    )
+    # 41 standard deviations out of the money: the cut-off returns exactly intrinsic
+    assert bachelier_price(0.0, 0.41, 1.0, 0.01) == 0.0
+    assert bachelier_price(0.0, 0.39, 1.0, 0.01) >= 0.0
 
 
 def test_bachelier_greeks_match_finite_differences():
@@ -257,6 +289,30 @@ def test_vol_conversion_reprices_at_the_money():
     assert normal_vol_from_lognormal(0.03, 0.01, 1.0) == pytest.approx(0.0003, rel=1e-5)
     assert normal_vol_from_lognormal(0.03, 0.0, 1.0) == 0.0
     assert lognormal_vol_from_normal(0.03, 0.0, 1.0) == 0.0
+
+
+def test_lognormal_vol_from_normal_small_and_frozen_values():
+    # regression: a normal vol of 1e-14 on a forward of 0.04 used to give 2.499e-13.
+    # Hand value: x = 1e-14 / 0.04 = 2.5e-13 and the correction x^2 T / 24 is 2.6e-27.
+    assert lognormal_vol_from_normal(0.04, 1e-14, 1.0) == pytest.approx(2.5e-13, rel=1e-15)
+    # mpmath 1.4.1 at 60 digits: 2 / sqrt(T) * sqrt(2) * erfinv(x sqrt(T) / sqrt(2 pi)) for a
+    # forward of 1; rows are (x, T, value).  The first four use the series, the last two
+    # the inverse normal CDF.
+    rows = [
+        (2.5e-13, 1.0, 2.49999999999999995e-13),
+        (1e-06, 5.0, 1.00000000000020829e-06),
+        (0.003, 2.0, 0.00300000225000354382),
+        (0.05, 1.0, 0.0500052094729639425),
+        (0.01, 30.0, 0.0100012503282313441),
+        (0.2, 4.0, 0.201352328831759168),
+    ]
+    for x, t, expected in rows:
+        assert lognormal_vol_from_normal(1.0, x, t) == pytest.approx(expected, rel=1e-14)
+    # the series and the inverse-CDF branch join at x sqrt(T) / 2 = 0.06: across the
+    # junction the ratio is the local elasticity 1 + x^2 T / 12 times the step of 2e-9
+    below = lognormal_vol_from_normal(1.0, 0.12 * (1 - 1e-9), 1.0)
+    above = lognormal_vol_from_normal(1.0, 0.12 * (1 + 1e-9), 1.0)
+    assert above / below - 1.0 == pytest.approx(2e-9 * (1 + 0.12**2 / 12), abs=1e-13)
 
 
 def test_vol_conversion_errors():

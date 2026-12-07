@@ -804,9 +804,11 @@ def test_macro_providers_slot_lists_the_builtins() -> None:
     from vietquant import layers
 
     registry = layers.slot("macro_providers")
-    assert len(BUILTIN_MACRO_PROVIDERS) == 40 and registry.names() == BUILTIN_MACRO_PROVIDERS
+    # other test modules register providers in this process, so compare the built-ins only
+    built_in = [row.name for row in registry.describe() if row.source == "builtin"]
+    assert len(BUILTIN_MACRO_PROVIDERS) == 40 and built_in == list(BUILTIN_MACRO_PROVIDERS)
+    assert set(built_in) <= set(registry.names())
     assert registry.group == "vietquant.macro_providers" and registry.kind == "macro provider"
-    assert {row.source for row in registry.describe()} == {"builtin"}
 
 
 def test_macro_providers_slot_plug_disable_and_type_check(

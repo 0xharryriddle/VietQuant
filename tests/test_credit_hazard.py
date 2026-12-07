@@ -361,6 +361,37 @@ def test_implied_hazard_and_z_spread_round_trips():
         assert bond_z_spread(price, t, c, r, face=100.0) == pytest.approx(z_true, abs=1e-13)
 
 
+def test_implied_hazard_on_a_non_monotone_price_curve():
+    # Regression: a 30-year 1% bond at a 5% rate with 40% recovery.  The coupon is below
+    # recovery * rate, so the model price falls from the default-free value, reaches a
+    # minimum and rises back towards the recovery value 0.4, which is above the default-free
+    # value.  Oracle: the module's own pricer.
+    def price(h: float) -> float:
+        return risky_bond_price(HazardCurve.flat(h), 30.0, 0.01, 0.05)
+
+    free = price(0.0)
+    low = min(price(0.001 * k) for k in range(1, 300))
+    assert low < free < price(1.5) < 0.4
+    # a hazard rate on the falling branch is recovered
+    for h in (0.002, 0.01, 0.03):
+        assert price(h) > price(h + 1e-4)  # still falling here
+        assert bond_implied_hazard(price(h), 30.0, 0.01, 0.05) == pytest.approx(h, abs=1e-12)
+    # the price at h = 0.3 (rising branch) has two solutions: the documented choice is the
+    # smaller one, on the falling branch, and it reprices
+    target = price(0.3)
+    root = bond_implied_hazard(target, 30.0, 0.01, 0.05)
+    assert root < 0.03
+    assert price(root) == pytest.approx(target, abs=1e-14)
+    # the price at h = 1.5 is above the default-free value: only the rising branch has it
+    with pytest.raises(ValueError, match="rises with the hazard rate"):
+        bond_implied_hazard(price(1.5), 30.0, 0.01, 0.05)
+    # below the minimum there is no solution at all, and the message gives the minimum
+    with pytest.raises(ValueError, match="price is below the lowest model price 0.33"):
+        bond_implied_hazard(low - 0.01, 30.0, 0.01, 0.05)
+    # the default-free price itself is a hazard rate of zero
+    assert bond_implied_hazard(free, 30.0, 0.01, 0.05) == 0.0
+
+
 def test_validation_errors():
     curve = HazardCurve.flat(0.02)
     with pytest.raises(ValueError, match="maturity must be positive"):
@@ -395,8 +426,8 @@ def test_validation_errors():
     rf = risky_bond_price(HazardCurve.flat(0.0), 5.0, 0.05, 0.03)
     with pytest.raises(ValueError, match="price is above the default-free value"):
         bond_implied_hazard(rf * 1.01, 5.0, 0.05, 0.03)
-    # a price below the recovery value cannot be reached
-    with pytest.raises(ValueError, match="price is too low"):
+    # a price below the lowest value the model reaches (just under the recovery value)
+    with pytest.raises(ValueError, match="price is below the lowest model price"):
         bond_implied_hazard(0.39, 5.0, 0.05, 0.03, recovery=0.4)
     with pytest.raises(ValueError, match="price must be positive"):
         bond_z_spread(0.0, 5.0, 0.05, 0.03)

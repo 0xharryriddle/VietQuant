@@ -137,6 +137,38 @@ def test_single_pillar_and_pillar_at_zero():
     assert short.zero(0.5) == pytest.approx(0.025, abs=1e-15)
     assert short.zero(0.0) == 0.02
     assert short.instantaneous_forward(0.0) == pytest.approx(0.02, abs=1e-15)
+    # the t = 0 pillar is live: bumping it moves the short rate and the short end
+    bumped = short.bumped(0.001, 0)
+    assert bumped.zero(0.0) == pytest.approx(0.021, abs=1e-16)
+    assert bumped.zero(0.5) == pytest.approx(0.0255, abs=1e-15)
+    assert bumped.zero(1.0) == 0.03
+
+
+def test_log_linear_discount_refuses_a_pillar_at_zero():
+    # ln P(0) = 0 whatever the rate at t = 0, so that pillar could only be ignored: the
+    # constructor refuses it instead of accepting a rate it would not use
+    with pytest.raises(ValueError, match="times must start after 0 for 'log_linear_discount'"):
+        ZeroCurve((0.0, 1.0, 3.0), (0.02, 0.03, 0.035), "log_linear_discount")
+    # without it the short rate is the first pillar's zero rate (first segment's forward)
+    curve = ZeroCurve((1.0, 3.0), (0.03, 0.035), "log_linear_discount", "flat_forward")
+    assert curve.zero(0.0) == 0.03
+    assert curve.instantaneous_forward(0.0) == 0.03
+    assert curve.bumped(0.001, 0).zero(0.0) == pytest.approx(0.031, abs=1e-16)
+
+
+def test_zero_and_forward_keep_precision_for_tiny_periods():
+    # hand values: for t -> 0 the annual rate is e^z - 1, the simple rate z, and the
+    # semi-annual forward over a tiny period 2 (e^(f/2) - 1); computing them through
+    # exp(-z t) would return 0 because 1 - z t rounds to 1
+    curve = ZeroCurve((1.0, 2.0), (0.03, 0.04), extrapolation="flat_zero")
+    assert curve.zero(1e-17, compounding="annual") == pytest.approx(math.expm1(0.03), rel=1e-15)
+    assert curve.zero(1e-17, compounding="simple") == pytest.approx(0.03, rel=1e-15)
+    assert curve.zero(1e-17, compounding=12) == pytest.approx(12 * math.expm1(0.0025), rel=1e-15)
+    fwd = curve.instantaneous_forward(1.0)  # 0.03 + 1.0 * 0.01
+    assert curve.forward(1.0, 1.0 + 1e-9, compounding=2) == pytest.approx(
+        2 * math.expm1(fwd / 2), rel=1e-6
+    )
+    assert curve.forward(1.0, 1.0 + 1e-9, compounding="simple") == pytest.approx(fwd, rel=1e-6)
 
 
 def test_bumped_and_immutability():
@@ -323,9 +355,48 @@ def test_fit_svensson_recovers_parameters():
     # looser than Nelson-Siegel: two decays make the problem worse conditioned
     assert fit.params == pytest.approx(SV_TRUE, abs=1e-6)
     assert fit.rmse < 1e-10
-    assert fit.params[4] <= fit.params[5]
     assert fit.zero(4.0) == pytest.approx(svensson_zero(4.0, *SV_TRUE), abs=1e-10)
     assert fit.forward(4.0) == pytest.approx(svensson_forward(4.0, *SV_TRUE), abs=1e-9)
+
+
+def _rmse(fit, times, yields):
+    return math.sqrt(
+        sum((fit.zero(t) - y) ** 2 for t, y in zip(times, yields, strict=True)) / len(times)
+    )
+
+
+def test_fit_svensson_reported_rmse_belongs_to_the_returned_parameters():
+    # regression: the fit used to swap (beta2, tau1) with (beta3, tau2) to report
+    # tau1 <= tau2, which changes the curve because beta1 also decays with tau1.
+    # Oracle: recompute the RMSE from the returned parameters.
+    times = [0.25, 0.5, 0.75, 1, 2, 3, 5, 7, 10, 15, 20]
+    yields = [0.07751, 0.07925, 0.08057, 0.08154, 0.083, 0.08227, 0.07876, 0.07519, 0.07113]
+    yields += [0.06706, 0.06476]
+    fit = fit_svensson(times, yields)
+    assert fit.rmse == pytest.approx(_rmse(fit, times, yields), rel=1e-9)
+    assert fit.rmse < 5e-6  # the yields are rounded to 1e-5
+    assert fit.params[4] > fit.params[5]  # the optimum here has tau1 > tau2
+
+
+def test_fit_svensson_recovers_parameters_with_tau1_above_tau2():
+    truth = (0.05, -0.02, 0.02, -0.01, 6.0, 1.2)
+    yields = [svensson_zero(t, *truth) for t in TENORS]
+    fit = fit_svensson(TENORS, yields)
+    assert fit.converged
+    assert fit.rmse == pytest.approx(_rmse(fit, TENORS, yields), abs=1e-15)
+    assert fit.rmse < 1e-10
+    assert fit.params == pytest.approx(truth, abs=1e-6)
+    # bond prices generated with tau1 > tau2: the price RMSE recomputed from the returned
+    # parameters equals the reported one
+    curve = CurveFit("svensson", (0.05, -0.02, 0.02, -0.01, 8.0, 1.0), 0.0, True)
+    prices = [price_from_curve(b, curve) for b in BONDS]
+    fit_b = fit_svensson_bonds(BONDS, prices)
+    recomputed = math.sqrt(
+        sum((price_from_curve(b, fit_b) - p) ** 2 for b, p in zip(BONDS, prices, strict=True))
+        / len(BONDS)
+    )
+    assert fit_b.rmse == pytest.approx(recomputed, abs=1e-12)
+    assert fit_b.rmse < 1e-8
 
 
 BONDS = [

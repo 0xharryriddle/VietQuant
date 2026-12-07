@@ -103,6 +103,7 @@ __all__ = [
 ]
 
 _SQRT2 = math.sqrt(2.0)
+_MIN_IRB_PD = 1.0e-5  # numerical limit of basel_irb_capital, see its docstring
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,8 +304,14 @@ def basel_irb_capital(
     multiplier on the risk weight and defaults to 1.  No regulatory floor on PD or LGD is
     applied: pass floored inputs.
 
+    Limit of this implementation: ``pd`` must be at least 1e-5.  The denominator
+    ``1 - 1.5 b`` falls as ``pd`` falls and is zero at ``pd = 2.927e-6``, where the formula has
+    a pole and beyond which it turns negative.  Already below about 1e-5 the risk weight rises
+    as ``pd`` falls (its minimum over ``pd`` lies between 7e-6 and 1e-5 for maturities of 1.5
+    to 5 years).  The bound 1e-5 is a numerical limit chosen here, not a regulatory floor.
+
     Args:
-        pd: One-year probability of default.
+        pd: One-year probability of default, at least 1e-5.
         lgd: Loss given default as a fraction of exposure.
         maturity: Effective maturity ``M`` in years; this function accepts 1 to 5.
         sme_sales: Annual sales in EUR million for the SME firm-size adjustment, or ``None``.
@@ -312,6 +319,11 @@ def basel_irb_capital(
         scaling_factor: Multiplier applied to the risk weight only.
     """
     open_unit(pd, "pd")
+    if pd < _MIN_IRB_PD:
+        raise ValueError(
+            f"pd must be at least {_MIN_IRB_PD:g}: the maturity adjustment 1 / (1 - 1.5 b) has "
+            "a pole at pd = 2.927e-6 and the risk weight is not increasing in pd below this limit"
+        )
     _check_lgd(lgd)
     _check_finite(maturity=maturity, scaling_factor=scaling_factor)
     if not 1.0 <= maturity <= 5.0:

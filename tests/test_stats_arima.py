@@ -391,6 +391,88 @@ def test_white_noise_model_closed_form():
     assert fit.bic == pytest.approx(-2 * fit.loglik + 2 * math.log(250))
 
 
+# ---------------------------------------------------------------------------- robustness
+def test_exact_mle_leaves_the_css_boundary():
+    # Regression: on this 30-point series the CSS estimate sits on the MA boundary
+    # (theta = -1) and a single climb from it stayed there (log-likelihood -42.3085).
+    # statsmodels 0.15.0, ARIMA(y, (1, 0, 1), trend="c").fit(cov_type="approx"), same optimum
+    # from three different start_params: params, bse and llf below.
+    y = simulate_arima(30, ar=[0.9], ma=[-0.6], seed=2)
+    fit = fit_arima(y, (1, 0, 1))
+    assert fit.converged and fit.hessian_ok
+    assert fit.params == pytest.approx(
+        [0.5997699427258391, 0.8826056200746313, -0.6081426833872918, 0.8021452861414261],
+        abs=5e-5,
+    )
+    assert fit.stderr == pytest.approx(
+        [0.48979168788285105, 0.14978302144351985, 0.22625818816119608, 0.20762657694176456],
+        rel=2e-4,
+    )
+    assert fit.loglik == pytest.approx(-39.47743389579561, abs=1e-7)
+    # the CSS estimate itself is unchanged and is still the boundary point
+    assert fit_arima(y, (1, 0, 1), method="css").ma[0] < -0.99
+
+
+def test_larger_model_never_has_a_lower_likelihood():
+    # Identity: ARMA(1,1) nests ARMA(1,0), ARMA(0,1) and white noise, so its maximised
+    # likelihood cannot be below theirs.  A fit stuck in a local maximum breaks this.
+    for seed in range(8):
+        y = simulate_arima(120, seed=seed)
+        big = fit_arima(y, (1, 0, 1)).loglik
+        for order in ((0, 0, 0), (1, 0, 0), (0, 0, 1)):
+            assert big >= fit_arima(y, order).loglik - 1e-7
+    for seed in range(8):
+        y = simulate_arima(30, ar=[0.9], ma=[-0.6], seed=seed)
+        big = fit_arima(y, (1, 0, 1)).loglik
+        for order in ((1, 0, 0), (0, 0, 1)):
+            assert big >= fit_arima(y, order).loglik - 1e-7
+
+
+@pytest.mark.parametrize("method", ["mle", "css"])
+def test_fit_is_equivariant_to_the_units_of_the_series(method):
+    # Identity: for y -> c y the constant and its standard error scale by c, sigma2 and its
+    # standard error by c^2, AR and MA terms do not change, and the log-likelihood moves by
+    # -n log c (n = number of residuals in the likelihood).  Regression: the Hessian used to
+    # be taken in unscaled parameters and gave nan standard errors at 1e9 and 1e-9.
+    # (the CSS estimate of the 30-point series is on the MA boundary, where no Hessian
+    # exists, so CSS is checked on the 250-point series)
+    y = simulate_arima(30, ar=[0.9], ma=[-0.6], seed=2) if method == "mle" else Y_ARMA11
+    base = fit_arima(y, (1, 0, 1), method=method)
+    assert base.hessian_ok
+    n_lik = len(base.residuals)
+    for c in (1e-9, 1e9):
+        fit = fit_arima([c * v for v in y], (1, 0, 1), method=method)
+        assert fit.hessian_ok and fit.converged
+        unit = [c, 1.0, 1.0, c * c]
+        for est, se, ref, ref_se, u in zip(
+            fit.params, fit.stderr, base.params, base.stderr, unit, strict=True
+        ):
+            assert est / u == pytest.approx(ref, rel=1e-6)
+            assert se / u == pytest.approx(ref_se, rel=1e-6)
+        assert fit.loglik == pytest.approx(base.loglik - n_lik * math.log(c), abs=1e-6)
+        assert [v / c for v in fit.forecast(3).mean] == pytest.approx(
+            base.forecast(3).mean, rel=1e-6
+        )
+        assert [v / c for v in fit.forecast(3).stderr] == pytest.approx(
+            base.forecast(3).stderr, rel=1e-6
+        )
+
+
+def test_exact_trend_is_constant_after_differencing_up_to_rounding():
+    # 0.5 * i differences to exactly 0.5; 0.1 * i differences to 0.1 +/- 1e-16 of rounding
+    # noise.  Both are a constant series and must raise (the second used to return a fit
+    # with sigma2 = 4e-32).
+    for slope in (0.5, 0.1, 1e-7, 3e8):
+        with pytest.raises(ValueError, match="y is constant after differencing"):
+            fit_arima([slope * i for i in range(60)], (1, 1, 0))
+    with pytest.raises(ValueError, match="y is constant after differencing"):
+        fit_arima([1e6 + 0.1 * i for i in range(60)], (0, 1, 1), include_constant=False)
+    # a small but real variation next to a large level is still fitted
+    rng = random.Random(1)
+    noisy = [1e6 + 1e-3 * rng.gauss(0, 1) for _ in range(60)]
+    assert fit_arima(noisy, (1, 0, 0)).sigma2 == pytest.approx(1e-6, rel=0.5)
+
+
 # ---------------------------------------------------------------------------- selection
 def test_order_selection_matches_statsmodels_grid():
     # statsmodels 0.15.0 AICc of ARIMA(Y_ARMA11, (p, 0, q), trend="c") for p, q in 0..2.

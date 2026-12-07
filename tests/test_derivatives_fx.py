@@ -1,6 +1,7 @@
 """FX options: Garman-Kohlhagen, delta conventions, smile quotes, quantos and symmetry."""
 
 import math
+import random
 
 import pytest
 
@@ -208,6 +209,42 @@ def test_smile_interpolation_is_the_parabola_in_forward_delta():
     far = fx_smile_vol(smile, 1.5, extrapolate=True)
     d = fx_delta(S, 1.5, T, RD, RF, far, convention="forward")
     assert far == pytest.approx(atm - 2 * rr * (d - 0.5) + 16 * bf * (d - 0.5) ** 2, abs=1e-12)
+
+
+def test_smile_vol_returns_every_pillar_on_random_smiles():
+    # Regression: the root bracket was built from rounded parabola values, so a pillar at the
+    # edge of the range (the ATM vol of a symmetric smile is the minimum of the parabola) could
+    # fall outside it by one ulp and the solver raised.  Identity: the interpolation passes
+    # through its own pillars.  The first case is the reported one.
+    smile = fx_smile(1.2, 1 / 52, 0.03, 0.01, 0.05, 0.0, 0.002, delta_convention="forward")
+    assert fx_smile_vol(smile, smile.k_atm) == pytest.approx(0.05, abs=1e-14)
+    rng = random.Random(1)
+    checked = 0
+    for i in range(1500):
+        spot = rng.uniform(0.5, 2.0)
+        t = rng.choice([1 / 52, 1 / 12, 0.25, 0.5, 1.0, 2.0])
+        rd, rf = rng.uniform(-0.01, 0.08), rng.uniform(-0.01, 0.08)
+        atm, bf = rng.uniform(0.03, 0.4), rng.uniform(0.0, 0.02)
+        rr = 0.0 if i % 2 == 0 else rng.uniform(-0.03, 0.03)  # half symmetric, half skewed
+        smile = fx_smile(
+            spot,
+            t,
+            rd,
+            rf,
+            atm,
+            rr,
+            bf,
+            delta_convention=rng.choice(CONVENTIONS),
+            atm_convention=rng.choice(["dns", "dns_pa", "forward"]),
+        )
+        for k, vol in (
+            (smile.k_put, smile.vol_put),
+            (smile.k_atm, smile.vol_atm),
+            (smile.k_call, smile.vol_call),
+        ):
+            assert fx_smile_vol(smile, k) == pytest.approx(vol, abs=1e-12)
+            checked += 1
+    assert checked == 4500
 
 
 # ------------------------------------------------------------------------------------ quanto

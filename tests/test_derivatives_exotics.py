@@ -189,6 +189,62 @@ def test_barrier_discrete_monitoring_bgk():
     assert abs(cf - mc.price) < 0.3 * abs(cont - mc.price)
 
 
+def test_barrier_and_touch_at_small_volatility():
+    # Regression: at small volatility the reflected terms (H/S)^(2 mu) N(.) are a huge power
+    # times a vanishing probability and used to raise OverflowError.  Oracles: bs_price when
+    # the barrier is out of reach or certain to be hit, and in-out parity everywhere.
+    assert barrier_price(
+        100, 100, 120, 1.0, 0.05, 0.005, direction="up", knock="out"
+    ) == pytest.approx(bs_price(100, 100, 1.0, 0.05, 0.005), abs=1e-12)
+    for sigma in (0.005, 0.001, 0.0002):
+        for r, q in ((0.05, 0.0), (0.0, 0.05), (0.03, 0.03), (-0.02, 0.0)):
+            drift_up = r > q
+            for h in (80.0, 99.0, 101.0, 120.0):
+                direction = "up" if h > 100.0 else "down"
+                # the forward ends near 100 e^(+-0.05), 95.1 to 105.1: 80 and 120 are out of
+                # reach; 99 or 101 is crossed for sure when the drift points at it (8+ standard
+                # deviations at sigma = 0.005)
+                unreachable = h in (80.0, 120.0)
+                certain = r != q and h == (101.0 if drift_up else 99.0) and abs(r - q) == 0.05
+                for kind in ("call", "put"):
+                    for k in (90.0, 100.0, 110.0):
+                        kw = {"direction": direction}
+                        args = (100.0, k, h, 1.0, r, sigma, q, kind)
+                        k_in = barrier_price(*args, knock="in", **kw)
+                        k_out = barrier_price(*args, knock="out", **kw)
+                        vanilla = bs_price(100.0, k, 1.0, r, sigma, q, kind)
+                        assert k_in + k_out == pytest.approx(vanilla, abs=1e-10)
+                        if unreachable:
+                            assert k_out == pytest.approx(vanilla, abs=1e-12)
+                        if certain:
+                            assert k_in == pytest.approx(vanilla, abs=1e-10)
+                        # with a rebate: paid once, at the hit or at expiry
+                        cash = one_touch(100.0, h, 1.0, r, sigma, q) + no_touch(
+                            100.0, h, 1.0, r, sigma, q
+                        )
+                        both = barrier_price(*args, knock="in", rebate=2.0, **kw) + barrier_price(
+                            *args, knock="out", rebate=2.0, **kw
+                        )
+                        assert both == pytest.approx(vanilla + 2.0 * cash, abs=1e-10)
+                if unreachable:
+                    assert no_touch(100.0, h, 1.0, r, sigma, q) == pytest.approx(
+                        math.exp(-r), abs=1e-12
+                    )
+            # lookbacks stay finite and above the deterministic payoff of the forward path
+            for kind in ("call", "put"):
+                floor = (
+                    100.0 * abs(math.exp(-q) - math.exp(-r))
+                    if (kind == "call") == drift_up
+                    else 0.0
+                )
+                assert lookback_floating(100.0, 1.0, r, sigma, q, kind) >= floor - 1e-12
+                assert math.isfinite(lookback_fixed(100.0, 100.0, 1.0, r, sigma, q, kind))
+    # a barrier that is hit for sure at a known time: S e^(b tau) = H with b = r - sigma^2/2,
+    # so the one-touch paid at the hit is e^(-r tau) up to a term of order sigma^2 (1e-5 here)
+    tau = math.log(1.03) / (0.05 - 0.5 * 0.005**2)
+    assert one_touch(100, 103, 1.0, 0.05, 0.005) == pytest.approx(math.exp(-0.05 * tau), abs=2e-5)
+
+
 # ---------------------------------------------------------------------------------- digitals
 def test_digitals_black_scholes_decomposition():
     # identity: vanilla = asset-or-nothing - K * cash-or-nothing (call), mirrored for the put
@@ -401,12 +457,64 @@ def test_lookback_matches_grid_monte_carlo():
     assert abs(mc.price - closed) < 3 * mc.stderr + 0.05
 
 
+# mpmath 1.4.1, 60 digits: the Goldman-Sosin-Gatto / Conze-Viswanathan closed form of the module
+# docstring evaluated directly, with r = 0.06 and S = 100; at r = q the carry is set to 1e-45,
+# which gives the b -> 0 limit to more than 40 digits.  Carries of 0, 1e-9 and 3e-4 (-1e-4 for
+# T = 5) put rows on both sides of the module's switch to its series form.
+# Rows: (type, kind, strike, T, sigma, q, running extreme, value).
+MPMATH_LOOKBACKS = [
+    ("floating", "call", None, 0.25, 0.2, 0.06, 93, 9.42982611424142120),
+    ("floating", "put", None, 0.25, 0.2, 0.06, 112, 13.1889586995016881),
+    ("fixed", "call", 105, 0.25, 0.2, 0.06, 103, 4.17730632313926437),
+    ("fixed", "put", 95, 0.25, 0.2, 0.06, 100, 3.62398461136418459),
+    ("floating", "call", None, 0.25, 0.2, 0.059999999, 93, 9.42982613138922473),
+    ("floating", "put", None, 0.25, 0.2, 0.059999999, 112, 13.1889586803722017),
+    ("fixed", "call", 105, 0.25, 0.2, 0.059999999, 103, 4.17730633416756129),
+    ("fixed", "put", 95, 0.25, 0.2, 0.059999999, 100, 3.62398460226083284),
+    ("floating", "call", None, 0.25, 0.2, 0.0597, 93, 9.43497144548020101),
+    ("floating", "put", None, 0.25, 0.2, 0.0597, 112, 13.1832203770758117),
+    ("fixed", "call", 105, 0.25, 0.2, 0.0597, 103, 4.18061578645002422),
+    ("fixed", "put", 95, 0.25, 0.2, 0.0597, 100, 3.62125431401160240),
+    ("floating", "call", None, 30, 0.2, 0.06, 93, 10.2148006480760750),
+    ("floating", "put", None, 30, 0.2, 0.06, 112, 20.2656628112522852),
+    ("fixed", "call", 105, 30, 0.2, 0.06, 103, 19.3187105008044632),
+    ("fixed", "put", 95, 30, 0.2, 0.06, 100, 9.38124050476460551),
+    ("floating", "call", None, 30, 0.2, 0.059999999, 93, 10.2148010496358867),
+    ("floating", "put", None, 30, 0.2, 0.059999999, 112, 20.2656628614518472),
+    ("fixed", "call", 105, 30, 0.2, 0.059999999, 103, 19.3187110498440337),
+    ("fixed", "put", 95, 30, 0.2, 0.059999999, 100, 9.38124041013079346),
+    ("floating", "call", None, 30, 0.2, 0.0597, 93, 10.3359303446273329),
+    ("floating", "put", None, 30, 0.2, 0.0597, 112, 20.2808480379131254),
+    ("fixed", "call", 105, 30, 0.2, 0.0597, 103, 19.4842178580686882),
+    ("fixed", "put", 95, 30, 0.2, 0.0597, 100, 9.35284023834432879),
+    ("floating", "call", None, 5, 0.25, 0.06, 93, 27.8705032819364442),
+    ("floating", "put", None, 5, 0.25, 0.06, 112, 40.2365689152011738),
+    ("fixed", "call", 105, 5, 0.25, 0.06, 103, 35.7325401670767721),
+    ("fixed", "put", 95, 5, 0.25, 0.06, 100, 24.0736907980454812),
+    ("floating", "call", None, 5, 0.25, 0.0601, 93, 27.8448493454143836),
+    ("floating", "put", None, 5, 0.25, 0.0601, 112, 40.2461247999466032),
+    ("fixed", "call", 105, 5, 0.25, 0.0601, 103, 35.7043816272758388),
+    ("fixed", "put", 95, 5, 0.25, 0.0601, 100, 24.0851771108718841),
+]
+
+
+def test_lookback_small_carry_matches_mpmath():
+    # Regression: r = q used to be a linear interpolation in b with an error that grew with T
+    # (2.6e-5 at T = 30).  Measured error of the current form over these rows: 1.5e-12.
+    for typ, kind, k, t, sigma, q, extreme, value in MPMATH_LOOKBACKS:
+        if typ == "floating":
+            got = lookback_floating(100, t, 0.06, sigma, q, kind, extreme=extreme)
+        else:
+            got = lookback_fixed(100, k, t, 0.06, sigma, q, kind, extreme=extreme)
+        assert got == pytest.approx(value, abs=1e-10)
+
+
 def test_lookback_zero_carry_and_identities():
     # Zero-carry (b = 0) limit of the floating-strike call, a separate closed form:
     # c = S e^(-rT) N(a1) - Smin e^(-rT) N(a2) + S e^(-rT) sigma sqrt(T) [n(a1) + a1 (N(a1) - 1)]
-    # (the formula as I recall it from Haug 2007; not checked against the text.  QuantLib 1.44
-    # returns NaN at b = 0, so it gives no reference here.  The check is that this formula and
-    # the module's interpolation in b, which share no code, agree.)
+    # It follows from the general formula by taking b -> 0 in [e^(bT) N(-a1) - (S/m)^(-w)
+    # N(-a1 + w sigma sqrt(T))] / w, w = 2b/sigma^2 (derivation in the _pv_extreme docstring);
+    # the mpmath rows above check the same limit numerically.
     s, m, t, r, sigma = 100.0, 93.0, 0.8, 0.06, 0.25
     st = sigma * math.sqrt(t)
     a1 = (math.log(s / m) + 0.5 * sigma * sigma * t) / st
@@ -416,11 +524,12 @@ def test_lookback_zero_carry_and_identities():
         - m * disc * normal_cdf(a1 - st)
         + s * disc * st * (normal_pdf(a1) + a1 * (normal_cdf(a1) - 1.0))
     )
-    # the module interpolates in b between -1e-5 and 1e-5: documented error ~1e-10 S t^2
-    assert lookback_floating(s, t, r, sigma, r, extreme=m) == pytest.approx(expected, abs=1e-7)
-    # continuity across the switch at |b| = 1e-5 (price moves ~40 per unit of b)
-    below = lookback_floating(s, t, r, sigma, r - 0.99e-5, extreme=m)
-    above = lookback_floating(s, t, r, sigma, r - 1.01e-5, extreme=m)
+    assert lookback_floating(s, t, r, sigma, r, extreme=m) == pytest.approx(expected, abs=1e-12)
+    # continuity across the switch to the series form at |2 b sqrt(t) / sigma| = 1e-3
+    # (the price moves about 40 per unit of b, so 2e-8 of carry moves it by about 1e-6)
+    b_switch = 1e-3 * sigma / (2.0 * math.sqrt(t))
+    below = lookback_floating(s, t, r, sigma, r - 0.9999 * b_switch, extreme=m)
+    above = lookback_floating(s, t, r, sigma, r - 1.0001 * b_switch, extreme=m)
     assert abs(above - below) < 1e-5
     # fixed-strike call = floating-strike put with running max max(K, M) + forward - PV(strike)
     for k, mx in ((95.0, 108.0), (120.0, 108.0)):

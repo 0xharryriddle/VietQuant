@@ -238,7 +238,7 @@ def test_feller_condition():
         feller_condition(0.5, 0.05, 0.0)
 
 
-def test_noncentral_chi2_cdf_matches_scipy():
+def test_noncentral_chi2_cdf_matches_scipy_and_mpmath():
     # scipy 1.18.1: scipy.stats.ncx2.cdf(x, df, nc)
     rows = [
         (3.0, 2.5, 1.2, 0.517631464007547),
@@ -248,13 +248,107 @@ def test_noncentral_chi2_cdf_matches_scipy():
         (1500.0, 3.0, 1400.0, 0.900950904429608),
     ]
     for x, df, nc, expected in rows:
-        assert noncentral_chi2_cdf(x, df, nc) == pytest.approx(expected, abs=1e-12)
+        assert noncentral_chi2_cdf(x, df, nc) == pytest.approx(expected, abs=5e-15)
+    # mpmath 1.4.1 at 60 digits: Poisson mixture with the central CDFs from the recurrence
+    # P(a+1, y) = P(a, y) - y^a e^-y / Gamma(a+1), at x = mean + z sd for several z.
+    # (scipy 1.18.1 agrees with these to 1e-15 at nc = 300 and to 5e-14 at nc = 1e6.)
+    big = [
+        (197.90389056261517, 2.0, 300.0, 0.00051050485872444687),
+        (284.6506484271025, 2.0, 300.0, 0.31626101208170216),
+        (302.0, 2.0, 300.0, 0.51148936698081131),
+        (336.6987031457949, 2.0, 300.0, 0.84153491414807781),
+        (440.7948125831798, 2.0, 300.0, 0.99986806828743646),
+        (301.0, 1.0, 300.0, 0.51150529522913218),
+        (9404.3340036296, 4.4, 10000.0, 0.0011777278793230082),
+        (10004.4, 4.4, 10000.0, 0.501994370713149),
+        (10804.487995160533, 4.4, 10000.0, 0.99995716626164877),
+        (98112.58597032698, 10.0, 100000.0, 0.001294342735734987),
+        (99693.76432838783, 10.0, 100000.0, 0.30895536458035624),
+        (100010.0, 10.0, 100000.0, 0.50063075763765493),
+        (102539.88537289736, 10.0, 100000.0, 0.99996504458741265),
+        (994002.9955000017, 3.0, 1000000.0, 0.001332220605822205),
+        (999002.9992500002, 3.0, 1000000.0, 0.30866959748281447),
+        (1000003.0, 3.0, 1000000.0, 0.50019947091579601),
+        (1002003.0014999994, 3.0, 1000000.0, 0.84134480650071553),
+        (1008003.0059999977, 3.0, 1000000.0, 0.99996731408819607),
+        (1000007.5, 7.5, 1000000.0, 0.50019947054178957),
+        (99940002.499625, 2.5, 100000000.0, 0.0013481257909536675),
+        (100000002.5, 2.5, 100000000.0, 0.50001994711383722),
+        (100020002.500125, 2.5, 100000000.0, 0.84134474667347994),
+    ]
+    for x, df, nc, expected in big:
+        # measured worst error on this grid: 1.9e-15
+        assert noncentral_chi2_cdf(x, df, nc) == pytest.approx(expected, abs=5e-15)
+    # regression: 40 standard deviations above the mean at nc = 1e6 the CDF is 1 (it used
+    # to return 1 - 2.2e-10)
+    assert noncentral_chi2_cdf(1e6 + 3 + 40 * math.sqrt(4e6), 3.0, 1e6) == 1.0
     assert noncentral_chi2_cdf(0.0, 3.0, 2.0) == 0.0
+    assert noncentral_chi2_cdf(1e-300, 3.0, 1e6) == 0.0
     assert noncentral_chi2_cdf(1e6, 3.0, 2.0) == pytest.approx(1.0, abs=1e-15)
     with pytest.raises(ValueError, match="df must be positive"):
         noncentral_chi2_cdf(1.0, 0.0, 1.0)
     with pytest.raises(ValueError, match="nc must be non-negative"):
         noncentral_chi2_cdf(1.0, 2.0, -1.0)
+    with pytest.raises(ValueError, match="nc must not exceed 1e\\+08"):
+        noncentral_chi2_cdf(1.0, 2.0, 2e8)
+
+
+def test_cir_bond_option_short_expiry_floor_and_work_bound():
+    # regression cases (r, kappa, theta, sigma, expiry, bond maturity, moneyness): deep
+    # in-the-money calls whose put, by parity, used to come out as -1e-11 to -1e-14
+    cases = [
+        (1e-06, 0.5, 0.05, 0.001, 0.0001, 1.0, 0.9),
+        (0.01, 0.5, 0.05, 0.15, 0.0001, 1.0, 0.99),
+        (0.01, 0.5, 0.05, 0.15, 0.01, 0.02, 0.9),
+        (0.01, 0.3, 0.02, 0.3, 0.0001, 1.0, 0.9),
+    ]
+    for r, kappa, theta, sigma, expiry, maturity, moneyness in cases:
+        p_t = cir_bond_price(r, kappa, theta, sigma, expiry)
+        p_s = cir_bond_price(r, kappa, theta, sigma, maturity)
+        strike = moneyness * p_s / p_t
+        call = cir_bond_option(r, kappa, theta, sigma, expiry, maturity, strike)
+        put = cir_bond_option(r, kappa, theta, sigma, expiry, maturity, strike, kind="put")
+        assert put >= 0.0
+        # the rate cannot move far in so short a time: the call is its intrinsic value
+        # P(S) - K P(T) = (1 - moneyness) P(S), recomputed here
+        assert call == pytest.approx((1.0 - moneyness) * p_s, abs=1e-13)
+        assert put == pytest.approx(0.0, abs=1e-13)
+    # the noncentrality grows like 4 r / (sigma^2 expiry) = 7e9 here: the function refuses
+    # instead of summing a series of that length
+    with pytest.raises(ValueError, match="expiry is too short for the CIR option formula"):
+        cir_bond_option(0.04, *CIR, 1e-9, 3.0, 0.9)
+    # a hundred times longer is still priced, at its intrinsic value P(S) - K P(T)
+    p_s = cir_bond_price(0.04, *CIR, 3.0)
+    p_t = cir_bond_price(0.04, *CIR, 1e-7)
+    assert cir_bond_option(0.04, *CIR, 1e-7, 3.0, 0.8) == pytest.approx(p_s - 0.8 * p_t, abs=1e-13)
+
+
+def test_yield_curves_come_from_the_log_price():
+    # regression: yields used to be -log(exp(ln P)) / tau, which returned -0.0 at
+    # tau = 1e-15 and raised at tau = 2e4 (the price underflows).
+    # Hand values: as tau -> 0 the yield is r; as tau -> infinity
+    #   Vasicek  y = theta - sigma^2 / (2 kappa^2) + ((r - theta) / kappa
+    #                + 3 sigma^2 / (4 kappa^3)) / tau        (B -> 1 / kappa)
+    #   CIR      y = [B r - (2 kappa theta / sigma^2)((kappa - h) tau / 2
+    #                + ln(2 h / (kappa + h)))] / tau,  B -> 2 / (kappa + h)
+    kappa, theta, sigma = VAS
+    ys = vasicek_yield_curve(0.03, *VAS, [1e-15, 1e-17, 2e4])
+    assert ys[0] == pytest.approx(0.03, rel=1e-14)
+    assert ys[1] == pytest.approx(0.03, rel=1e-14)
+    expected = theta - sigma**2 / (2 * kappa**2)
+    expected += ((0.03 - theta) / kappa + 3 * sigma**2 / (4 * kappa**3)) / 2e4
+    assert ys[2] == pytest.approx(expected, rel=1e-13)
+    kappa, theta, sigma = CIR
+    h = math.sqrt(kappa**2 + 2 * sigma**2)
+    yc = cir_yield_curve(0.04, *CIR, [1e-15, 2e4, 1e7])
+    assert yc[0] == pytest.approx(0.04, rel=1e-14)
+    for tau, got in zip((2e4, 1e7), yc[1:], strict=True):
+        log_a = (
+            2 * kappa * theta / sigma**2 * ((kappa - h) * tau / 2 + math.log(2 * h / (kappa + h)))
+        )
+        assert got == pytest.approx((2 / (kappa + h) * 0.04 - log_a) / tau, rel=1e-12)
+    # the bond price itself underflows to 0 at that maturity, which is its limit
+    assert cir_bond_price(0.04, *CIR, 2e4) == 0.0
 
 
 def test_cir_bond_option_quantlib_parity_and_limits():
@@ -381,10 +475,11 @@ FLAT = ZeroCurve((0.0, 40.0), (0.04, 0.04))
 # a smooth upward-sloping curve sampled every 0.05 years
 GRID = tuple(0.05 * i for i in range(0, 201))
 SMOOTH = ZeroCurve(GRID, tuple(nelson_siegel_zero(t, 0.045, -0.02, 0.015, 1.8) for t in GRID))
-KINKED = ZeroCurve((0.0, 1.0, 3.0, 10.0), (0.02, 0.03, 0.035, 0.045), "log_linear_discount")
+KINKED = ZeroCurve((1.0, 3.0, 10.0), (0.03, 0.035, 0.045), "log_linear_discount", "flat_forward")
+STEEP = ZeroCurve((0.0, 1.0, 3.0, 10.0), (0.02, 0.03, 0.035, 0.045), extrapolation="flat_forward")
 
 
-@pytest.mark.parametrize("curve", [FLAT, SMOOTH, KINKED])
+@pytest.mark.parametrize("curve", [FLAT, SMOOTH, KINKED, STEEP])
 def test_hull_white_reprices_the_initial_curve(curve):
     hw = HullWhite(curve, 0.1, 0.01)
     r0 = curve.instantaneous_forward(0.0)
@@ -510,6 +605,15 @@ def test_hull_white_transition_and_simulation():
     mean5 = statistics.fmean(values)
     stderr5 = statistics.stdev(values) / math.sqrt(len(values))
     assert abs(mean5 - SMOOTH.discount(5.0)) <= 3.0 * stderr5
+
+
+def test_hull_white_simulation_starts_at_the_curve_short_rate():
+    # linear_zero with a pillar at 0: the paths start at that pillar's rate
+    assert HullWhite(STEEP, 0.1, 0.01).simulate(dt=0.1, steps=2, seed=1)[0][0] == pytest.approx(
+        0.02, abs=1e-15
+    )
+    # log_linear_discount has no pillar at 0; the short rate is the first zero rate
+    assert HullWhite(KINKED, 0.1, 0.01).simulate(dt=0.1, steps=2, seed=1)[0][0] == 0.03
 
 
 def test_hull_white_validation_errors():

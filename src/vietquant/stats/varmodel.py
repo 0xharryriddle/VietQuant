@@ -6,8 +6,10 @@ Model, for a ``K``-dimensional series ``y_t`` (rows are dates, columns are varia
 
 ``A_l[i][j]`` is the effect of variable ``j`` at lag ``l`` on variable ``i``.  Every equation
 has the same regressors, so equation-wise OLS is the Gaussian conditional maximum likelihood
-estimator.  With ``T`` usable rows (``T = n - p``) and ``m = K p + (number of deterministic
-terms)`` regressors per equation::
+estimator.  The regression is computed on standardised columns (centred when there is a
+constant) and mapped back, so a large level or mixed units do not cost accuracy.  With ``T``
+usable rows (``T = n - p``) and ``m = K p + (number of deterministic terms)`` regressors per
+equation::
 
     Sigma_u (df adjusted) = U'U / (T - m)          Sigma_u (ML) = U'U / T
     cov(vec B)            = (Z'Z)^-1 (x) Sigma_u    (df adjusted Sigma_u)
@@ -291,9 +293,15 @@ def eigenvalues(matrix: Sequence[Sequence[float]]) -> list[complex]:
             if isinstance(v, bool) or not math.isfinite(v):
                 raise ValueError("matrix must contain only finite numbers")
         a.append([float(v) for v in row])
+    # work on a matrix with entries of order one: the iteration's tolerances and the
+    # intermediate products are then independent of the units of the input
+    size = max(abs(v) for row in a for v in row)
+    if size == 0.0:
+        return [0j] * n
+    a = [[v / size for v in row] for row in a]
     _balance(a)
     _hessenberg(a)
-    values = _hqr(a)
+    values = [z * size for z in _hqr(a)]
     values.sort(key=lambda z: (-abs(z), -z.real, -z.imag))
     return values
 
@@ -677,54 +685,107 @@ class VARResult:
 # --------------------------------------------------------------------------------------
 def _ols_var(
     rows: Matrix, lags: int, n_det: int, first: int
-) -> tuple[Matrix, Matrix, Matrix, Matrix]:
-    """OLS on rows ``first .. n-1``; returns ``(B, residuals, U'U, (Z'Z)^-1)``.
+) -> tuple[Matrix, Matrix, Matrix, Matrix, float]:
+    """OLS on rows ``first .. n-1``.
 
+    Returns ``(B, residuals, U'U, (Z'Z)^-1, log det(U'U / T))`` in the units of the data.
     ``B[i]`` is the coefficient row of equation ``i``.  The trend regressor is the 1-based
     index inside ``rows[first - lags:]``.
+
+    The regression is run on standardised columns (each variable divided by its scale and,
+    when there is a constant, centred; the trend centred and scaled) and mapped back, so the
+    estimates do not lose accuracy when a series has a large level or the columns have very
+    different units.  The model is unchanged: with a constant the centring only moves the
+    intercept.
     """
     n = len(rows)
     k = len(rows[0])
     offset = first - lags
+    nobs = n - first
+    m = n_det + k * lags
+    sample = rows[offset:]
+    loc = [math.fsum(r[j] for r in sample) / len(sample) if n_det else 0.0 for j in range(k)]
+    scale = [
+        math.sqrt(math.fsum((r[j] - loc[j]) ** 2 for r in sample) / len(sample)) for j in range(k)
+    ]
+    for j in range(k):
+        if not scale[j] > 1e-13 * max(abs(r[j]) for r in sample):
+            raise ValueError(
+                f"data: column {j} has no variation; VAR regressors are collinear"
+                if n_det
+                else f"data: column {j} is zero; VAR regressors are collinear"
+            )
+    std = [[(r[j] - loc[j]) / scale[j] for j in range(k)] for r in rows]
+    times = [float(t + 1 - offset) for t in range(first, n)]
+    t_loc = math.fsum(times) / nobs
+    t_scale = math.sqrt(math.fsum((t - t_loc) ** 2 for t in times) / nobs) or 1.0
     design: Matrix = []
     for t in range(first, n):
         z: list[float] = []
         if n_det >= 1:
             z.append(1.0)
         if n_det == 2:
-            z.append(float(t + 1 - offset))
+            z.append((times[t - first] - t_loc) / t_scale)
         for lag in range(1, lags + 1):
-            z.extend(rows[t - lag])
+            z.extend(std[t - lag])
         design.append(z)
-    m = n_det + k * lags
-    target = rows[first:]
+    target = std[first:]
     if m == 0:
-        resid = [row[:] for row in target]
+        resid_std = [row[:] for row in target]
         beta: Matrix = [[] for _ in range(k)]
         zz_inv: Matrix = []
     else:
         zt = transpose(design)
         zz = [[math.fsum(map(mul, zt[i], zt[j])) for j in range(m)] for i in range(m)]
         try:
-            zz_inv = inv(zz)
+            zz_inv_std = inv(zz)
         except ValueError:
             raise ValueError("data: VAR regressors are collinear") from None
+        # columns have unit scale, so nobs * diagonal is the variance inflation 1 / (1 - R^2)
+        if any(not 0.0 < zz_inv_std[i][i] * nobs < 1e11 for i in range(m)):
+            raise ValueError("data: VAR regressors are collinear")
         yt = transpose(target)
         zy = [[math.fsum(map(mul, zt[i], yt[e])) for i in range(m)] for e in range(k)]
-        beta = [[math.fsum(map(mul, zz_inv[i], zy[e])) for i in range(m)] for e in range(k)]
-        resid = [
-            [y[e] - math.fsum(map(mul, beta[e], z)) for e in range(k)]
+        beta_std = [[math.fsum(map(mul, zz_inv_std[i], zy[e])) for i in range(m)] for e in range(k)]
+        resid_std = [
+            [y[e] - math.fsum(map(mul, beta_std[e], z)) for e in range(k)]
             for z, y in zip(design, target, strict=True)
         ]
-    rt = transpose(resid)
-    uu = [[math.fsum(map(mul, rt[i], rt[j])) for j in range(k)] for i in range(k)]
-    return beta, resid, uu, zz_inv
+        # standardised regressors are z~ = L z; then (Z'Z)^-1 = L' (Z~'Z~)^-1 L
+        link = [[0.0] * m for _ in range(m)]
+        if n_det >= 1:
+            link[0][0] = 1.0
+        if n_det == 2:
+            link[1][0] = -t_loc / t_scale
+            link[1][1] = 1.0 / t_scale
+        for lag in range(lags):
+            for j in range(k):
+                col = n_det + lag * k + j
+                link[col][col] = 1.0 / scale[j]
+                if n_det >= 1:
+                    link[col][0] = -loc[j] / scale[j]
+        zz_inv = matmul(transpose(link), matmul(zz_inv_std, link))
+        # coefficients in the units of the data: b = scale_e * L' b~, plus the level of y_e
+        beta = []
+        for e in range(k):
+            row = [
+                scale[e] * math.fsum(link[i][c] * beta_std[e][i] for i in range(m))
+                for c in range(m)
+            ]
+            if n_det >= 1:
+                row[0] += loc[e]
+            beta.append(row)
+    resid = [[scale[e] * r[e] for e in range(k)] for r in resid_std]
+    rt = transpose(resid_std)
+    uu_std = [[math.fsum(map(mul, rt[i], rt[j])) for j in range(k)] for i in range(k)]
+    logdet = _logdet_spd([[v / nobs for v in row] for row in uu_std], "data")
+    logdet += 2.0 * math.fsum(math.log(v) for v in scale)
+    uu = [[scale[i] * scale[j] * uu_std[i][j] for j in range(k)] for i in range(k)]
+    return beta, resid, uu, zz_inv, logdet
 
 
-def _criteria(uu: Matrix, nobs: int, m: int, name: str) -> tuple[float, float, float, float, float]:
-    """``(loglik, aic, bic, hqic, fpe)`` from the residual cross-product matrix."""
-    k = len(uu)
-    logdet = _logdet_spd([[v / nobs for v in row] for row in uu], name)
+def _criteria(logdet: float, k: int, nobs: int, m: int) -> tuple[float, float, float, float, float]:
+    """``(loglik, aic, bic, hqic, fpe)`` from ``log det`` of the ML residual covariance."""
     free = k * m
     loglik = -0.5 * nobs * k * math.log(2.0 * math.pi) - 0.5 * nobs * (logdet + k)
     aic = logdet + 2.0 * free / nobs
@@ -752,8 +813,8 @@ def fit_var(data: Sequence[Sequence[float]], lags: int, *, trend: Trend = "c") -
         raise ValueError(
             f"data has too few rows ({n}) for lags={lags} with {k} variables and trend={trend!r}"
         )
-    beta, resid, uu, zz_inv = _ols_var(rows, lags, n_det, lags)
-    loglik, aic, bic, hqic, fpe = _criteria(uu, nobs, m, "data")
+    beta, resid, uu, zz_inv, logdet = _ols_var(rows, lags, n_det, lags)
+    loglik, aic, bic, hqic, fpe = _criteria(logdet, k, nobs, m)
     dof = nobs - m
     sigma_u = [[v / dof for v in row] for row in uu]
     sigma_mle = [[v / nobs for v in row] for row in uu]
@@ -808,8 +869,8 @@ def select_var_order(
         raise ValueError(f"data has too few rows ({n}) for max_lags={max_lags}")
     table: dict[str, list[float]] = {"aic": [], "bic": [], "hqic": [], "fpe": []}
     for p in range(max_lags + 1):
-        _, _, uu, _ = _ols_var(rows, p, n_det, max_lags)
-        _, aic, bic, hqic, fpe = _criteria(uu, nobs, n_det + k * p, "data")
+        *_, logdet = _ols_var(rows, p, n_det, max_lags)
+        _, aic, bic, hqic, fpe = _criteria(logdet, k, nobs, n_det + k * p)
         for key, value in zip(table, (aic, bic, hqic, fpe), strict=True):
             table[key].append(value)
     selected = {

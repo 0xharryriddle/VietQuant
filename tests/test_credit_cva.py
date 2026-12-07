@@ -232,6 +232,21 @@ def test_option_cva_closed_form_matches_the_exposure_profile():
     assert option_cva(v0, t, HazardCurve.flat(0.0)) == 0.0
 
 
+def test_far_out_of_the_money_exposure_is_never_negative():
+    # Regression: mean N(d) + std n(d) cancels for d far below zero and rounding once gave
+    # -5e-324, which unilateral_cva then rejected as a negative exposure.  Identity:
+    # E[max(X, 0)] >= 0.
+    for std in (0.02 * math.sqrt(k / 52) for k in range(1, 261)):
+        assert normal_expected_exposure(-1.0, std) >= 0.0
+    times = [k / 52 for k in range(261)]
+    p = forward_exposure_profile(times, 0.02, initial_value=-1.0)
+    assert min(p.expected_exposure) == 0.0
+    assert max(p.expected_exposure) < 1e-100
+    # the profile is accepted, and an exposure this small has no measurable CVA
+    value = unilateral_cva(p.times, p.expected_exposure, 0.03, HazardCurve.flat(0.02))
+    assert 0.0 <= value < 1e-100
+
+
 def test_validation_errors():
     ee = [1.0, 1.0, 1.0]
     times = [0.0, 1.0, 2.0]

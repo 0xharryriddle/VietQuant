@@ -27,6 +27,11 @@ Conditional sum of squares (``method="css"``).  Residuals are computed by the AR
 from observation ``p`` on, with earlier residuals set to zero, and the sum of squares is
 minimised.  It is the starting point of the exact estimator and is available on its own.
 
+The likelihood can have several local maxima (near-cancelling roots, the invertibility
+boundary).  The exact estimator scans a grid of first partial autocorrelations and climbs from
+the conditional estimate, the origin and three grid points, keeping the highest likelihood.
+The series is standardised before estimation, so the results are equivariant to its units.
+
 Standard errors come from a central-difference Hessian of the log-likelihood in the natural
 parameters ``(constant, phi, theta, sigma2)``.
 
@@ -102,6 +107,12 @@ Method = Literal["mle", "css"]
 Criterion = Literal["aic", "aicc", "bic"]
 _LOG_2PI = math.log(2.0 * math.pi)
 _PACF_CAP = 1.0 - 1e-9
+# Extra optimiser starts: a grid of first partial autocorrelations (as atanh values), denser
+# towards the MA invertibility boundary where a second maximum is common; the best
+# grid point of each region (below -0.9, interior, above 0.9) is climbed from.
+_AR_GRID = tuple(math.atanh(r) for r in (-0.95, -0.8, -0.4, 0.0, 0.4, 0.8, 0.95))
+_MA_GRID = tuple(math.atanh(r) for r in (-0.99, -0.95, -0.8, -0.4, 0.0, 0.4, 0.8, 0.95, 0.99))
+_GRID_EDGE = math.atanh(0.9)
 
 
 # --------------------------------------------------------------------------------------
@@ -693,7 +704,7 @@ def _pack(mean: float, ar: Sequence[float], ma: Sequence[float], with_mean: bool
     x = [mean] if with_mean else []
     for coefs in (list(ar), [-t for t in ma]):
         pacf = _coefs_to_pacf(coefs) or [0.0] * len(coefs)
-        x.extend(math.atanh(max(-0.999, min(0.999, r))) for r in pacf)
+        x.extend(math.atanh(max(-0.97, min(0.97, r))) for r in pacf)
     return x
 
 
@@ -762,10 +773,13 @@ def _fit(
         raise ValueError(f"y needs more observations for order {order}, got {len(values)}")
     center = math.fsum(w) / n
     scale = math.sqrt(math.fsum((v - center) ** 2 for v in w) / n)
-    if not scale > 0.0:
+    # differencing leaves rounding noise of the order eps * max|y|: that is not variation
+    if not scale > 1e-13 * max(abs(v) for v in values):
         raise ValueError("y is constant after differencing; an ARMA model is not identified")
     shift = center if include_constant else 0.0
-    u = [(v - shift) / scale for v in w]  # standardised working series
+    # standardised working series: estimation and the Hessian are done on this scale, so
+    # the results are equivariant to the units of y
+    u = [(v - shift) / scale for v in w]
 
     # ---- conditional sum of squares (also the starting point of the exact estimator)
     m = n - p
@@ -798,51 +812,78 @@ def _fit(
             return 0.5 * (math.log(flt.ssq / n) + flt.sum_log_f / n)
 
         if x0:
+            # The likelihood can have several local maxima (near-cancelling roots, the MA
+            # boundary).  Scan a grid of first partial autocorrelations, then climb from the
+            # CSS estimate, the origin and three grid points, and keep the highest.
+            # best grid point in each of three regions of the leading coefficient (near the
+            # lower boundary, interior, near the upper boundary)
+            regional: dict[int, tuple[float, list[float]]] = {}
+            for a_start in _AR_GRID if p else (0.0,):
+                for b_start in _MA_GRID if q else (0.0,):
+                    point = x0[:]
+                    if p:
+                        point[k_mean] = a_start
+                    if q:
+                        point[k_mean + p] = b_start
+                    value = objective(point)
+                    lead = b_start if q else a_start
+                    region = (lead > _GRID_EDGE) - (lead < -_GRID_EDGE)
+                    if math.isfinite(value) and (
+                        region not in regional or value < regional[region][0]
+                    ):
+                        regional[region] = (value, point)
+            starts = [_pack(mean_u, ar, ma, include_constant), x0]
+            starts.extend(point for _, point in regional.values())
+            fg = _numeric_fg(objective)
             best = None
-            # start from the CSS estimate; fall back to the origin if that point is unusable
-            for start in (_pack(mean_u, ar, ma, include_constant), x0):
+            for start in starts:
                 if not math.isfinite(objective(start)):
                     continue
-                best = bfgs_minimize(_numeric_fg(objective), start, gtol=1e-8, max_iter=300)
-                break
+                run = bfgs_minimize(fg, start, gtol=1e-8, max_iter=300)
+                if best is None or run.fun < best.fun:
+                    best = run
             if best is None:
                 raise ValueError("y: the exact likelihood could not be evaluated")
             converged = best.converged
             mean_u, ar, ma = _unpack(best.x, p, q, include_constant)
 
-    constant = shift + scale * mean_u if include_constant else 0.0
-    centred = [v - constant for v in w]
+    centred = [v - mean_u for v in u]
     if method == "mle":
         flt = _kalman(centred, ar, ma)
-        sigma2 = flt.ssq / n
-        loglik = -0.5 * (n * (_LOG_2PI + math.log(sigma2) + 1.0) + flt.sum_log_f)
-        residuals = flt.innovations
+        sigma2_u = flt.ssq / n
         n_ic = n
+        loglik_u = -0.5 * (n * (_LOG_2PI + math.log(sigma2_u) + 1.0) + flt.sum_log_f)
+        residuals_u = flt.innovations
 
         def full_loglik(theta: list[float]) -> float:
             mu = theta[0] if include_constant else 0.0
             phi = theta[k_mean : k_mean + p]
             th = theta[k_mean + p : k_mean + p + q]
-            return _loglik([v - mu for v in w], phi, th, theta[-1])
+            return _loglik([v - mu for v in u], phi, th, theta[-1])
 
     else:
-        residuals = _css_residuals(centred, ar, ma)
-        sigma2 = math.fsum(v * v for v in residuals) / m
-        loglik = -0.5 * m * (_LOG_2PI + math.log(sigma2) + 1.0)
+        residuals_u = _css_residuals(centred, ar, ma)
+        sigma2_u = math.fsum(v * v for v in residuals_u) / m
         n_ic = m
+        loglik_u = -0.5 * m * (_LOG_2PI + math.log(sigma2_u) + 1.0) if sigma2_u > 0.0 else 0.0
 
         def full_loglik(theta: list[float]) -> float:
             mu = theta[0] if include_constant else 0.0
             phi = theta[k_mean : k_mean + p]
             th = theta[k_mean + p : k_mean + p + q]
-            e = _css_residuals([v - mu for v in w], phi, th)
+            e = _css_residuals([v - mu for v in u], phi, th)
             s2 = theta[-1]
             if not s2 > 0.0:
                 return math.nan
             return -0.5 * (m * (_LOG_2PI + math.log(s2)) + math.fsum(v * v for v in e) / s2)
 
-    if not sigma2 > 0.0:
+    if not sigma2_u > 0.0:
         raise ValueError("y is fitted exactly; the innovation variance is zero")
+    # back to the units of y: the density of w is the density of u divided by scale
+    constant = shift + scale * mean_u if include_constant else 0.0
+    sigma2 = scale * scale * sigma2_u
+    loglik = loglik_u - n_ic * math.log(scale)
+    residuals = [scale * v for v in residuals_u]
     params = ([constant] if include_constant else []) + ar + ma + [sigma2]
     names = (
         (["const"] if include_constant else [])
@@ -852,8 +893,14 @@ def _fit(
     )
     cov = None
     if want_hessian:
-        steps = ([1e-4 * scale] if include_constant else []) + [1e-4] * (p + q) + [1e-4 * sigma2]
-        cov = _covariance(full_loglik, params, steps)
+        point = ([mean_u] if include_constant else []) + ar + ma + [sigma2_u]
+        steps = [1e-4] * (k_mean + p + q) + [1e-4 * sigma2_u]
+        cov_u = _covariance(full_loglik, point, steps)
+        if cov_u is not None:
+            unit = ([scale] if include_constant else []) + [1.0] * (p + q) + [scale * scale]
+            cov = [
+                [unit[i] * cov_u[i][j] * unit[j] for j in range(k_params)] for i in range(k_params)
+            ]
     stderr = [math.sqrt(cov[i][i]) for i in range(k_params)] if cov else [math.nan] * k_params
     aic = -2.0 * loglik + 2.0 * k_params
     denom = n_ic - k_params - 1

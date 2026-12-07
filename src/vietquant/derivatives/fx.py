@@ -490,7 +490,16 @@ def fx_smile_vol(smile: FXSmile, strike: float, *, extrapolate: bool = False) ->
         raise ValueError("smile is not positive over the whole delta range")
     if hi - lo < 1e-15:
         return lo
-    return brentq(lambda vol: vol - parabola(call_delta(strike, vol)), lo, hi, xtol=1e-15)
+    # The solution lies in [lo, hi], but lo and hi carry rounding error of the parabola (a few
+    # ulp), which can put a solution at an end of the range, such as the ATM pillar of a
+    # symmetric smile, just outside.  Widen the bracket by far more than that error.
+    pad = 1e-9 * hi
+    return brentq(
+        lambda vol: vol - parabola(call_delta(strike, vol)),
+        max(lo - pad, 0.5 * lo),
+        hi + pad,
+        xtol=1e-15,
+    )
 
 
 # ------------------------------------------------------------------------------------ quanto

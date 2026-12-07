@@ -452,6 +452,106 @@ def test_granger_detects_a_one_way_link():
     assert fit.granger_causality(0, 1).pvalue > 0.05
 
 
+# ---------------------------------------------------------------------------- conditioning
+def _bivariate():
+    return simulate_var(
+        [[[0.5, 0.1], [0.2, 0.3]]], [[1.0, 0.3], [0.3, 0.5]], 200, intercept=[0.2, -0.1], seed=17
+    )
+
+
+# statsmodels 0.15.0, VAR(_bivariate()).fit(2, trend="c"): sigma_u and the Wald statistic of
+# test_causality(0, 1, kind="wald").
+BIV_SIGMA_U = [
+    [0.8947562876889925, 0.23199909142535516],
+    [0.23199909142535516, 0.4716051935389245],
+]
+BIV_WALD = 8.739508857642257
+
+
+def test_var_is_invariant_to_level_shifts():
+    # Identity: with a constant in the model, adding a level to one series changes only the
+    # intercepts.  Regression: Z'Z was inverted without centring, and a shift of 1e6 moved
+    # sigma_u[0][0] from 0.9576 to 860.41 on the reviewer's data.  The oracle is the
+    # statsmodels fit of the unshifted data; at 1e6 the shifted data themselves carry
+    # 1e-10 of rounding, hence rel 1e-8.
+    data = _bivariate()
+    base = fit_var(data, 2)
+    assert flat(base.sigma_u) == pytest.approx(flat(BIV_SIGMA_U), abs=1e-13)
+    assert base.granger_causality(0, 1).statistic == pytest.approx(BIV_WALD, abs=1e-11)
+    for shift in (1e5, 1e6):
+        fit = fit_var([[r[0] + shift, r[1]] for r in data], 2)
+        assert flat(fit.sigma_u) == pytest.approx(flat(BIV_SIGMA_U), rel=1e-8)
+        assert fit.granger_causality(0, 1).statistic == pytest.approx(BIV_WALD, rel=1e-8)
+        assert fit.granger_causality(1, 0).statistic == pytest.approx(
+            base.granger_causality(1, 0).statistic, rel=1e-8
+        )
+        assert flat(fit.coefs[0]) == pytest.approx(flat(base.coefs[0]), abs=1e-8)
+        assert flat(fit.coefs[1]) == pytest.approx(flat(base.coefs[1]), abs=1e-8)
+        assert [row[1:] for row in fit.stderr] == [
+            pytest.approx(row[1:], rel=1e-8) for row in base.stderr
+        ]
+        assert (fit.loglik, fit.aic, fit.bic) == pytest.approx(
+            (base.loglik, base.aic, base.bic), abs=1e-7
+        )
+        # intercepts move by (I - A_1 - A_2) applied to the shift vector (shift, 0)
+        for i in range(2):
+            lag_sum = base.coefs[0][i][0] + base.coefs[1][i][0]
+            moved = base.intercept[i] + ((1.0 if i == 0 else 0.0) - lag_sum) * shift
+            assert fit.intercept[i] == pytest.approx(moved, rel=1e-9, abs=1e-4)
+        fc, ref = fit.forecast(3), base.forecast(3)
+        assert [r[0] - shift for r in fc.mean] == pytest.approx([r[0] for r in ref.mean], abs=1e-4)
+        assert [r[1] for r in fc.mean] == pytest.approx([r[1] for r in ref.mean], abs=1e-6)
+    # the same holds for lag selection
+    sel = select_var_order([[r[0] + 1e6, r[1]] for r in data], 4)
+    assert sel.aic == pytest.approx(select_var_order(data, 4).aic, abs=1e-7)
+
+
+def test_var_is_equivariant_to_column_units():
+    # Identity: y_i -> c_i y_i gives A[i][j] c_i / c_j, sigma_u[i][j] c_i c_j, unchanged
+    # t-values, Granger statistics, spectral radius and FEVD, and a log-likelihood lower by
+    # T * sum(log c_i).  Regression: a return (1e-2) beside a value of order 2e13 raised
+    # "collinear".
+    data = _bivariate()
+    base = fit_var(data, 2)
+    c = (1e-2, 5e12)
+    fit = fit_var([[r[0] * c[0], r[1] * c[1]] for r in data], 2)
+    for i in range(2):
+        for j in range(2):
+            assert fit.sigma_u[i][j] == pytest.approx(BIV_SIGMA_U[i][j] * c[i] * c[j], rel=1e-10)
+            for lag in range(2):
+                assert fit.coefs[lag][i][j] == pytest.approx(
+                    base.coefs[lag][i][j] * c[i] / c[j], rel=1e-9
+                )
+        assert fit.intercept[i] == pytest.approx(base.intercept[i] * c[i], rel=1e-9)
+    assert flat(fit.tvalues) == pytest.approx(flat(base.tvalues), rel=1e-9)
+    assert fit.granger_causality(0, 1).statistic == pytest.approx(BIV_WALD, rel=1e-10)
+    assert fit.spectral_radius == pytest.approx(base.spectral_radius, rel=1e-10)
+    assert flat(fit.fevd(5)[4]) == pytest.approx(flat(base.fevd(5)[4]), abs=1e-10)
+    shift = 198 * (math.log(c[0]) + math.log(c[1]))
+    assert fit.loglik == pytest.approx(base.loglik - shift, abs=1e-8)
+    assert fit.aic == pytest.approx(base.aic + 2 * shift / 198, abs=1e-10)
+    # a column without variation is reported as such, whatever its level
+    with pytest.raises(ValueError, match="column 1 has no variation"):
+        fit_var([[r[0], 3e9] for r in data], 1)
+    with pytest.raises(ValueError, match="collinear"):
+        fit_var([[r[0], 2.0 * r[0] + 1e7] for r in data], 1)
+
+
+def test_eigenvalues_are_scale_equivariant():
+    # numpy 2.5.5: numpy.linalg.eigvals([[1, 2, .5], [3, 4, 1], [.2, .1, 7]]).
+    # Regression: 1e-160 * B returned wrong moduli and 1e160 * B did not converge.
+    b = [[1.0, 2.0, 0.5], [3.0, 4.0, 1.0], [0.2, 0.1, 7.0]]
+    expected = [7.113017019540789, 5.259844411480249, -0.37286143102103875]
+    for c in (1e-160, 1e-8, 1.0, 1e8, 1e160):
+        got = eigenvalues([[c * v for v in row] for row in b])
+        assert [z.real / c for z in got] == pytest.approx(expected, rel=1e-13)
+        assert all(z.imag == 0.0 for z in got)
+    # a complex pair scales the same way: c * 0.9 exp(+/- i pi / 2)
+    for c in (1e-200, 1e200):
+        pair = eigenvalues([[0.0, -0.81 * c], [c, 0.0]])
+        assert [z / c for z in pair] == [pytest.approx(0.9j), pytest.approx(-0.9j)]
+
+
 # ---------------------------------------------------------------------------- stability
 def test_stability_matches_statsmodels_roots():
     # statsmodels 0.15.0: sorted 1 / |roots| of the fit (companion eigenvalue moduli).

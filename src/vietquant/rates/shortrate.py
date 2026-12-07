@@ -91,7 +91,6 @@ from vietquant.rates.bonds import _check_finite, _check_positive
 from vietquant.rates.curves import ZeroCurve
 from vietquant.rates.swaps import payment_times
 from vietquant.stats._validate import finite_series, int_at_least
-from vietquant.stats.distributions import chi2_sf
 
 __all__ = [
     "HullWhite",
@@ -265,8 +264,11 @@ def vasicek_yield_curve(
 
     The long end tends to ``theta - sigma^2 / (2 kappa^2)``.
     """
+    _check_model(kappa, theta, sigma, cir=False)
+    rr = _check_rate(r, cir=False)
     taus = _check_maturities(maturities)
-    return [-math.log(vasicek_bond_price(r, kappa, theta, sigma, tau)) / tau for tau in taus]
+    # -ln P / tau from ln A and B directly: no exp/log round trip
+    return [(_b(kappa, tau) * rr - _vasicek_log_a(kappa, theta, sigma, tau)) / tau for tau in taus]
 
 
 def vasicek_transition(
@@ -445,8 +447,14 @@ def cir_yield_curve(
 
     The long end tends to ``2 kappa theta / (kappa + sqrt(kappa^2 + 2 sigma^2))``.
     """
+    _check_model(kappa, theta, sigma, cir=True)
+    rr = _check_rate(r, cir=True)
     taus = _check_maturities(maturities)
-    return [-math.log(cir_bond_price(r, kappa, theta, sigma, tau)) / tau for tau in taus]
+    out = []
+    for tau in taus:
+        log_a, b = _cir_ab(kappa, theta, sigma, tau)
+        out.append((b * rr - log_a) / tau)
+    return out
 
 
 def cir_transition(
@@ -674,42 +682,125 @@ def cir_calibrate(
     )
 
 
+_NC_MAX = 1e8
+
+
+def _log1p_minus(u: float) -> float:
+    """``log1p(u) - u`` for ``u > -1``, by its series near 0 where the difference cancels."""
+    if abs(u) >= 0.02:
+        return math.log1p(u) - u
+    total = 0.0
+    power = -u * u
+    for n in range(2, 14):
+        total += power / n
+        power *= -u
+    return total
+
+
+def _gamma_term(a: float, x: float) -> float:
+    """``x^a e^-x / Gamma(a + 1)`` for ``a > 0``, ``x > 0``.
+
+    For ``a >= 30`` Stirling's series replaces ``lgamma``, whose large terms would cancel:
+    ``exp(a (ln(x / a) - x / a + 1) - s(a)) / sqrt(2 pi a)`` with
+    ``s(a) = 1 / (12 a) - 1 / (360 a^3) + 1 / (1260 a^5) - 1 / (1680 a^7)``.
+    """
+    if a < 30.0:
+        return math.exp(a * math.log(x) - x - math.lgamma(a + 1.0))
+    inv2 = 1.0 / (a * a)
+    stirling = (1 / 12 - inv2 * (1 / 360 - inv2 * (1 / 1260 - inv2 / 1680))) / a
+    u = (x - a) / a
+    if u < -0.5:
+        exponent = a * (math.log(x) - math.log(a)) - (x - a)
+    else:
+        exponent = a * _log1p_minus(u)
+    return math.exp(exponent - stirling) / math.sqrt(2.0 * math.pi * a)
+
+
+def _gamma_p(a: float, x: float, term: float) -> float:
+    """Regularized lower incomplete gamma ``P(a, x)`` given ``term = _gamma_term(a, x)``.
+
+    Series ``term * sum_n x^n / ((a + 1) ... (a + n))`` for ``x < a + 1``, otherwise one minus
+    the Lentz continued fraction for ``Q(a, x)``.  Both need about ``9 sqrt(a)`` steps near
+    ``x = a``.
+    """
+    if term == 0.0:
+        return 0.0 if x < a else 1.0
+    if x < a + 1.0:
+        parts = [1.0]
+        t, ap = 1.0, a
+        for _ in range(2_000_000):
+            ap += 1.0
+            t *= x / ap
+            parts.append(t)
+            if t < 1e-17:
+                break
+        return min(1.0, term * math.fsum(parts))
+    tiny = 1e-300
+    b = x + 1.0 - a
+    c = 1.0 / tiny
+    d = 1.0 / b
+    h = d
+    for i in range(1, 2_000_000):
+        an = -i * (i - a)
+        b += 2.0
+        d = an * d + b
+        d = tiny if abs(d) < tiny else d
+        c = b + an / c
+        c = tiny if abs(c) < tiny else c
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < 1e-16:
+            break
+    return max(0.0, 1.0 - term * a * h)
+
+
 def noncentral_chi2_cdf(x: float, df: float, nc: float) -> float:
     """CDF of the noncentral chi-square distribution with ``df`` degrees and noncentrality ``nc``.
 
-    Poisson mixture of central chi-square CDFs, summed outwards from the largest Poisson
-    weight until the weights fall below 1e-18.  The absolute error is about 1e-14; small tail
-    probabilities have no relative accuracy.
+    Poisson mixture ``sum_j w_j P(df / 2 + j, x / 2)`` with ``w_j`` the Poisson(``nc / 2``)
+    weights.  The weights are built by ratios outwards from the mode and normalised by their
+    own sum, and the central CDFs follow from one value at the mode by the recurrence
+    ``P(a + 1, y) = P(a, y) - y^a e^-y / Gamma(a + 1)``, so no large logarithms cancel.
+    Measured absolute error against 60-digit mpmath values: below 5e-15 for ``nc`` up to
+    1e8.  Small tail probabilities have no relative accuracy.  The work grows like
+    ``sqrt(nc)``; ``nc`` above 1e8 raises ``ValueError``.
     """
     xx = _check_finite(x, "x")
     k = _check_positive(df, "df")
     lam = _check_finite(nc, "nc")
     if lam < 0.0:
         raise ValueError("nc must be non-negative")
+    if lam > _NC_MAX:
+        raise ValueError(f"nc must not exceed {_NC_MAX:g}")
     if xx <= 0.0:
         return 0.0
-    if lam == 0.0:
-        return 1.0 - chi2_sf(xx, k)
     half = 0.5 * lam
+    y = 0.5 * xx
+    a0 = 0.5 * k
     mode = math.floor(half)
-    w_mode = math.exp(-half + mode * math.log(half) - math.lgamma(mode + 1.0))
-    terms = [w_mode * (1.0 - chi2_sf(xx, k + 2.0 * mode))]
-    w, j = w_mode, mode
-    while True:
+    t0 = _gamma_term(a0 + mode, y)
+    p0 = _gamma_p(a0 + mode, y, t0)
+    if lam == 0.0:
+        return p0
+    num, den = [p0], [1.0]
+    w, p, t, j = 1.0, p0, t0, mode
+    while w >= 1e-18:
+        p = max(0.0, p - t)
         j += 1
+        t *= y / (a0 + j)
         w *= half / j
-        cdf = 1.0 - chi2_sf(xx, k + 2.0 * j)
-        terms.append(w * cdf)
-        if w < 1e-18 or cdf < 1e-18:
-            break
-    w, j = w_mode, mode
-    while j > 0:
+        num.append(w * p)
+        den.append(w)
+    w, p, t, j = 1.0, p0, t0, mode
+    while j > 0 and w >= 1e-18:
+        t *= (a0 + j) / y
+        p = min(1.0, p + t)
         w *= j / half
         j -= 1
-        terms.append(w * (1.0 - chi2_sf(xx, k + 2.0 * j)))
-        if w < 1e-18:
-            break
-    return min(1.0, max(0.0, math.fsum(terms)))
+        num.append(w * p)
+        den.append(w)
+    return min(1.0, max(0.0, math.fsum(num) / math.fsum(den)))
 
 
 def cir_bond_option(
@@ -736,7 +827,10 @@ def cir_bond_option(
     where ``F`` is :func:`noncentral_chi2_cdf` and ``df = 4 kappa theta / sigma^2``.  The put
     follows from parity ``call - put = P(S) - strike * P(T)``.  A strike at or above
     ``A(S - T)``, the highest bond price reachable at expiry, gives a call worth 0.  With
-    ``expiry = 0`` the result is the intrinsic value.
+    ``expiry = 0`` the result is the intrinsic value.  Both prices are floored at 0.  The
+    noncentrality grows like ``4 r / (sigma^2 expiry)``; when it exceeds 1e8 (an expiry of
+    seconds to hours, depending on ``sigma``) the function raises ``ValueError`` instead of
+    spending unbounded time.
     """
     _check_model(kappa, theta, sigma, cir=True)
     rr = _check_rate(r, cir=True)
@@ -756,10 +850,16 @@ def cir_bond_option(
         psi = (kappa + h) / s2
         df = 4.0 * kappa * theta / s2
         scale = 2.0 * rho * rho * rr * math.exp(h * expiry)
+        if scale / (rho + psi) > _NC_MAX:
+            raise ValueError(
+                "expiry is too short for the CIR option formula with these parameters "
+                f"(noncentrality {scale / (rho + psi):.3g} exceeds {_NC_MAX:g}); "
+                "expiry = 0 gives the intrinsic value"
+            )
         first = noncentral_chi2_cdf(2.0 * r_star * (rho + psi + b), df, scale / (rho + psi + b))
         second = noncentral_chi2_cdf(2.0 * r_star * (rho + psi), df, scale / (rho + psi))
         call = max(p_s * first - strike * p_t * second, 0.0)
-    return call if kind == "call" else call - p_s + strike * p_t
+    return call if kind == "call" else max(call - p_s + strike * p_t, 0.0)
 
 
 # ----------------------------------------------------------------------------------- Hull-White

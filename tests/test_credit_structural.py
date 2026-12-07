@@ -73,6 +73,51 @@ def test_credit_spread_reprices_the_debt():
     assert merton_credit_spread(V, F, T, R, 0.4) > s
 
 
+def test_debt_and_spread_with_extreme_asset_volatility():
+    # Regression: with sigma sqrt(T) = 50 the equity is worth almost all of the assets and
+    # D = V - E cancelled to 0.0 (the spread then raised a math domain error).  Oracle: mpmath
+    # 1.4.1 at 60 digits, D = V N(-d1) + F exp(-rT) N(d2) and s = -ln(D / F) / T - r, for
+    # (V, F, T, r) = (3, 10, 1, 0.05):
+    #   sigma = 50: D = 3.2649032127947005e-137,          s = 316.52351271475003
+    #   sigma = 12: D = 1.0494444611798349e-8,            s = 20.625004897382253
+    #   sigma = 80: D = 3.9e-349 (below double range),    s = 804.4923851411259
+    assert merton_debt(3.0, 10.0, 1.0, 0.05, 50.0) == pytest.approx(
+        3.2649032127947005e-137, rel=1e-11
+    )
+    assert merton_credit_spread(3.0, 10.0, 1.0, 0.05, 50.0) == pytest.approx(
+        316.52351271475003, rel=1e-13
+    )
+    assert merton_debt(3.0, 10.0, 1.0, 0.05, 12.0) == pytest.approx(
+        1.0494444611798349e-8, rel=1e-12
+    )
+    assert merton_credit_spread(3.0, 10.0, 1.0, 0.05, 12.0) == pytest.approx(
+        20.625004897382253, rel=1e-13
+    )
+    # the debt value underflows to the documented 0.0, the spread stays finite (logarithms);
+    # d2 is about -40 here, so this goes through the Mills-ratio expansion of ln N
+    assert merton_debt(3.0, 10.0, 1.0, 0.05, 80.0) == 0.0
+    assert merton_credit_spread(3.0, 10.0, 1.0, 0.05, 80.0) == pytest.approx(
+        804.4923851411259, rel=1e-12
+    )
+    # the two branches of the spread agree where they meet (put = half the risk-free value
+    # is crossed between these two volatilities): both reprice the debt
+    for sigma in (0.9, 1.3):
+        s = merton_credit_spread(8.0, 10.0, 1.0, 0.05, sigma)
+        debt = merton_debt(8.0, 10.0, 1.0, 0.05, sigma)
+        assert 10.0 * math.exp(-(0.05 + s)) == pytest.approx(debt, rel=1e-13)
+    # mpmath, same formula, nearly risk-free debt (V, F, T, r, sigma) = (1000, 100, 2, 0.03,
+    # 0.2): s = 1.7692788021772877e-18
+    assert merton_credit_spread(1000.0, 100.0, 2.0, 0.03, 0.2) == pytest.approx(
+        1.7692788021772877e-18, rel=1e-6
+    )
+    # the solver reports the debt value without cancellation as well
+    equity = merton_equity(3.0, 10.0, 1.0, 0.05, 6.0)
+    equity_vol = bs_delta(3.0, 10.0, 1.0, 0.05, 6.0) * 6.0 * 3.0 / equity
+    sol = merton_solve(equity, equity_vol, 10.0, 1.0, 0.05)
+    assert sol.debt_value == pytest.approx(merton_debt(3.0, 10.0, 1.0, 0.05, 6.0), rel=1e-6)
+    assert sol.debt_value > 0.0
+
+
 def test_default_probability_and_distance_to_default():
     # hand calculation of d2 for V=120, F=100, T=2, r=3%, sigma=25%
     d2 = (math.log(1.2) + (0.03 - 0.5 * 0.0625) * 2.0) / (0.25 * math.sqrt(2.0))

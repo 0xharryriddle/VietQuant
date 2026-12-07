@@ -258,11 +258,16 @@ def rate_from_discount(discount: float, t: float, compounding: Compounding = "co
     d = _check_positive(discount, "discount")
     tt = _check_positive(t, "t")
     m = _periods(compounding)
+    return _rate_from_log(-math.log(d), tt, m)
+
+
+def _rate_from_log(rate_time: float, t: float, m: int) -> float:
+    """Rate over ``t`` from ``rate_time = -ln(discount)``; ``expm1`` keeps small values exact."""
     if m == 0:
-        return -math.log(d) / tt
+        return rate_time / t
     if m == -1:
-        return (1.0 / d - 1.0) / tt
-    return m * (d ** (-1.0 / (m * tt)) - 1.0)
+        return math.expm1(rate_time) / t
+    return m * math.expm1(rate_time / (m * t))
 
 
 # ---------------------------------------------------------------------------------------- bond

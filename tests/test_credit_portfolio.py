@@ -149,6 +149,30 @@ def test_basel_illustrative_risk_weights_table():
         assert basel_irb_capital(pd_, 0.40, sme_sales=50.0) == basel_irb_capital(pd_, 0.40)
 
 
+def test_basel_irb_rejects_pd_below_the_numerical_limit():
+    # Regression: the maturity adjustment divides by 1 - 1.5 b with
+    # b = (0.11852 - 0.05478 ln PD)^2.  Hand calculation of the pole: b = 2/3 when
+    # ln PD = -(sqrt(2/3) - 0.11852) / 0.05478 = -12.741445, PD = 2.927e-6.  Below it the
+    # capital was negative, and just above it very large.
+    pole = math.exp(-(math.sqrt(2.0 / 3.0) - 0.11852) / 0.05478)
+    assert pole == pytest.approx(2.927e-6, rel=1e-3)
+    assert 1.0 - 1.5 * basel_maturity_adjustment(pole) == pytest.approx(0.0, abs=1e-12)
+    for pd_ in (1e-6, pole, 2.93e-6, 5e-6, 9.99e-6):
+        with pytest.raises(ValueError, match="pd must be at least 1e-05"):
+            basel_irb_capital(pd_, 0.45)
+    # at and above the limit the capital is positive and the risk weight rises with PD for
+    # every maturity allowed
+    for maturity in (1.0, 2.5, 5.0):
+        grid = [1e-5 * 1.25**k for k in range(40)]  # 1e-5 up to about 6%
+        weights = [basel_irb_capital(p, 0.45, maturity).risk_weight for p in grid]
+        assert weights[0] > 0.0
+        assert weights == sorted(weights)
+    # the other Basel helpers have no pole and keep their full domain
+    assert basel_maturity_adjustment(1e-6) == pytest.approx(
+        (0.11852 - 0.05478 * math.log(1e-6)) ** 2, abs=1e-15
+    )
+
+
 def test_basel_function_properties():
     # correlation falls from 24% (best credits) to 12% (worst)
     assert basel_corporate_correlation(1e-9) == pytest.approx(0.24, abs=1e-8)

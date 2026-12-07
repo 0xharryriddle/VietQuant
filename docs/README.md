@@ -63,6 +63,11 @@ Step-by-step lessons that run end to end on synthetic data.
 | [High-frequency econometrics and order flow](high-frequency-econometrics.md) | Realized measures under microstructure noise (TSRV, MSRV, realized kernel, pre-averaging, Hayashi–Yoshida), jump tests, Hawkes processes with goodness of fit, and fractional Brownian motion. |
 | [Optimal market making and execution](market-making-and-execution.md) | GLFT and Cartea–Jaimungal–Penalva quotes, micro-price, queue models, Almgren–Chriss, Obizhaeva–Wang, transient-impact and Cartea–Jaimungal execution, impact calibration and an HJB solver. |
 | [Statistical arbitrage, dependence and tail risk](statistical-arbitrage.md) | Engle–Granger and Johansen cointegration, Kalman smoothing and EM, OU bands (Bertram, Leung–Li, s-scores), copulas, extreme value theory and path signatures. |
+| [Fixed income and rates](fixed-income.md) | Bonds, day counts, zero curves and bootstrapping, Nelson–Siegel and Svensson, swaps, caps, floors and swaptions, Vasicek, CIR and Hull–White. |
+| [Credit risk](credit-risk.md) | Merton and Black–Cox, hazard curves and CDS pricing, the Vasicek portfolio model, the Basel IRB formula, copula loss simulation and CVA. |
+| [Market risk validation and liquidity](market-risk.md) | VaR and expected-shortfall backtests, the Basel traffic light, scoring rules and forecast comparison, liquidity-adjusted VaR. |
+| [Exotic options, FX and forwards](exotic-options.md) | Closed-form barrier, digital, lookback, Asian and spread options, FX options and delta conventions, quantos, cost-of-carry forwards. |
+| [Time-series models](time-series.md) | ARMA and ARIMA by exact likelihood, vector autoregressions, and the KPSS, Phillips–Perron and Zivot–Andrews tests. |
 | [Numerical core](numerics.md) | The pure-Python numerical layer: roots, linear algebra, FFT, quadrature, least squares, special functions, PDE, Sobol QMC and AAD. |
 | [LLM training data](training-data.md) | `vietquant.training`: the exercise bank, grader and reward functions, preference pairs, tool-use conversations, pre-training corpus and the recipe build. |
 | [Post-training](post-training.md) | Data, one reward core for TRL, verl, OpenRLHF and `verifiers`, the OpenRLHF reward server, LLaMA-Factory and Axolotl files, rejection sampling, decontamination, and the evaluate-compare-gate loop. |
@@ -95,6 +100,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Strategy audits](strategy-audit.md) | Look-ahead and recursive-indicator audits of any bar strategy. |
 | [Deployment](deployment.md) | The authenticated API server, Docker, the docs site and the release workflows. |
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |
+| [Layers and slots](layers.md) | The seven layers, the slots of each layer, and how to plug a component in, switch one off or run without the upper layers. |
 | [Plugins](plugins.md) | Shipping strategies, data sources, cost and slippage models, and market makers as packages. |
 | [Research methods](research-methods.md) | Seven methods from peer-reviewed papers: statistical jump models, adaptive conformal inference, forecast evaluation, testing new factors, cost-aware learned portfolios, residual statistical arbitrage and rough volatility. |
 | [Studio](studio.md) | Publishable Vietnamese market reports: data sources, bundles, the number and compliance checks, myth checks, strategy reviews and the optional LLM rewrite. |

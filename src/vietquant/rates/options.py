@@ -218,10 +218,11 @@ def black76_implied_vol(
     """Black-76 volatility that reproduces ``price`` (Brent's method).
 
     Raises ``ValueError`` when ``expiry`` is not positive, when ``price`` is below the
-    discounted intrinsic value, or when it is at or above the upper bound
-    (``discount * forward`` for a call, ``discount * strike`` for a put).  A price equal to
-    the intrinsic value returns 0.  Far from the money the price is flat in the volatility
-    and the result loses precision.
+    discounted intrinsic value by more than rounding (1e-14 of the upper bound), or when it
+    is at or above the upper bound (``discount * forward`` for a call, ``discount * strike``
+    for a put).  A price equal to the intrinsic value, or below it within that rounding,
+    returns 0; every price above it is solved, however small its time value.  Far from the
+    money the price is flat in the volatility and the result loses precision.
     """
     _check_black(forward, strike)
     _check_common(expiry, 0.0, discount, kind)
@@ -235,7 +236,7 @@ def black76_implied_vol(
         raise ValueError(f"price {p!r} is below the discounted intrinsic value {lower!r}")
     if p >= upper:
         raise ValueError(f"price {p!r} is at or above the Black-76 upper bound {upper!r}")
-    if p <= lower + tol:
+    if p <= lower:
         return 0.0
 
     def price_at(s: float) -> float:
@@ -271,6 +272,10 @@ def bachelier_price(
         return discount * _intrinsic(forward, strike, kind)
     sign = 1.0 if kind == "call" else -1.0
     d = sign * (forward - strike) / sd
+    if abs(d) > 40.0:
+        # the time value is below 1e-350 of the standard deviation: return the intrinsic
+        # value (this also covers a subnormal ``sd``, where ``d`` overflows)
+        return discount * _intrinsic(forward, strike, kind)
     return discount * sd * (d * normal_cdf(d) + normal_pdf(d))
 
 
@@ -327,8 +332,9 @@ def bachelier_implied_vol(
     """Bachelier volatility that reproduces ``price`` (Brent's method).
 
     Raises ``ValueError`` when ``expiry`` is not positive or ``price`` is below the discounted
-    intrinsic value.  A price equal to the intrinsic value returns 0.  There is no upper
-    bound on a normal-model price.
+    intrinsic value by more than rounding (a relative 1e-14).  A price equal to the intrinsic
+    value, or below it within that rounding, returns 0; every price above it is solved.
+    There is no upper bound on a normal-model price.
     """
     _check_bachelier(forward, strike)
     _check_common(expiry, 0.0, discount, kind)
@@ -339,7 +345,7 @@ def bachelier_implied_vol(
     tol = 1e-14 * max(abs(lower), abs(p), 1e-300)
     if p < lower - tol:
         raise ValueError(f"price {p!r} is below the discounted intrinsic value {lower!r}")
-    if p <= lower + tol:
+    if p <= lower:
         return 0.0
 
     def price_at(s: float) -> float:
@@ -395,8 +401,10 @@ def lognormal_vol_from_normal(
     ``"exact"`` inverts the price identity: ``(2 / sqrt(T)) * N^-1((1 + q) / 2)`` with
     ``q = normal_vol * sqrt(T / (2 pi)) / forward``; it raises ``ValueError`` when ``q >= 1``
     (the normal-model price is at or above the forward, which no lognormal volatility
-    reaches).  ``"expansion"`` is the approximation ``x * (1 + x^2 T / 24)`` with
-    ``x = normal_vol / forward``.
+    reaches).  For ``x sqrt(T) / 2 < 0.06`` with ``x = normal_vol / forward`` the inverse
+    normal CDF is evaluated by its Taylor series around 1/2, which keeps full relative
+    precision for small volatilities.  ``"expansion"`` is the approximation
+    ``x * (1 + x^2 T / 24)``.
     """
     _check_conversion(forward, normal_vol, expiry, method, "normal_vol")
     x = normal_vol / forward
@@ -404,10 +412,23 @@ def lognormal_vol_from_normal(
         return x * (1.0 + x * x * expiry / 24.0)
     if normal_vol == 0.0:
         return 0.0
-    q = x * math.sqrt(expiry) / _SQRT_2PI
+    root_t = math.sqrt(expiry)
+    w = 0.5 * x * root_t
+    if w < 0.06:
+        # N^-1(1/2 + w / sqrt(2 pi)) = w + w^3/6 + 7 w^5/120 + 127 w^7/5040 + 4369 w^9/362880
+        # + 243649 w^11/39916800 + ...  (Taylor coefficients computed with mpmath 1.4.1).
+        # The next term is below 1e-17 relative here, and the series avoids the cancellation
+        # of N^-1 near 1/2.
+        w2 = w * w
+        series = 1.0 + w2 * (
+            1 / 6
+            + w2 * (7 / 120 + w2 * (127 / 5040 + w2 * (4369 / 362880 + w2 * 243649 / 39916800)))
+        )
+        return x * series
+    q = x * root_t / _SQRT_2PI
     if q >= 1.0:
         raise ValueError("normal_vol is too large: no lognormal volatility matches the price")
-    return 2.0 * normal_ppf(0.5 * (1.0 + q)) / math.sqrt(expiry)
+    return 2.0 * normal_ppf(0.5 * (1.0 + q)) / root_t
 
 
 # ----------------------------------------------------------------------------- caps and floors

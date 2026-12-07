@@ -137,6 +137,7 @@ BASEL_PLUS_FACTORS: dict[int, float] = {5: 0.40, 6: 0.50, 7: 0.65, 8: 0.75, 9: 0
 
 _YELLOW_START = 0.95
 _RED_START = 0.9999
+_ZONE_TOL = 1e-9
 _WEIBULL_B_RANGE = (0.001, 10.0)
 
 Sampler = Callable[[random.Random], Sequence[float]]
@@ -432,14 +433,26 @@ def christoffersen_pelletier_duration(hits: Sequence[int]) -> DurationTest:
     Durations are the numbers of periods between consecutive violations.  The spell before the
     first violation and the spell after the last one are censored unless the sample starts or
     ends with a violation.  The Weibull shape ``b`` is searched in ``[0.001, 10]`` (the range of
-    R ``rugarch::VaRDurTest``) with the rate ``a`` profiled out in closed form; a fit at a
-    bound is returned as is.  Needs at least two violations (one complete duration).
+    R ``rugarch::VaRDurTest``) with the rate ``a`` profiled out in closed form.
+
+    Raises ``ValueError`` when the test cannot be run.  It needs at least two complete
+    (uncensored) durations, that is three violations, or two when the sample starts or ends
+    with one: with a single complete duration the profile likelihood increases without bound
+    in ``b`` and any statistic would come from the search range alone.  It also raises when
+    the fitted shape lies on a bound of the search range (for example equally spaced
+    violations), because the likelihood ratio is then not a chi-square statistic.  The
+    chi-square law is asymptotic in the number of durations and is liberal for the handful of
+    violations of a one-year sample at 99% (see the docs page for a measured rate).
     """
     h = _check_hits(hits, 2)
     if sum(h) < 2:
         raise ValueError("hits needs at least two violations for the duration test")
     d, c = _durations(h)
     nu = c.count(False)
+    if nu < 2:
+        raise ValueError(
+            "hits needs at least two complete durations between violations for the duration test"
+        )
     d_max = float(max(d))
     scaled = [v / d_max for v in d]
     logs = [math.log(v) for v in scaled]
@@ -457,12 +470,12 @@ def christoffersen_pelletier_duration(hits: Sequence[int]) -> DurationTest:
 
     lo, hi = _WEIBULL_B_RANGE
     # the score is strictly decreasing in b, so the profile likelihood has one maximum
-    if score(hi) >= 0.0:
-        b = hi
-    elif score(lo) <= 0.0:
-        b = lo
-    else:
-        b = brentq(score, lo, hi)
+    if score(hi) >= 0.0 or score(lo) <= 0.0:
+        raise ValueError(
+            "hits gives a Weibull shape on the bound of the search range [0.001, 10]; "
+            "the duration test has no valid statistic for this sample"
+        )
+    b = brentq(score, lo, hi)
     lr = max(0.0, 2.0 * (profile(b) - profile(1.0)))
     s = math.fsum(math.exp(b * lg) for lg in logs)
     a = (nu / s) ** (1.0 / b) / d_max
@@ -488,9 +501,13 @@ def dynamic_quantile_test(
     ``regressors`` (aligned with ``returns``; lag them yourself so that they are known before
     period ``t``).  Returns ``DQ`` with ``df`` equal to the number of regression columns.
 
-    The regression needs columns that are not collinear: a constant ``var`` series (use
-    ``include_var=False``) or a sample with no violation raises ``ValueError``.  The chi-square
-    law is asymptotic; with few expected violations the test over-rejects.
+    The regression needs columns that are not collinear, otherwise ``ValueError`` is raised.
+    That happens with a constant ``var`` series when ``include_var=True``, and with
+    ``lags >= 1`` when the sample has no violation (every lag of ``Hit`` is then constant).
+    With ``lags=0`` a sample without violations is not an error: ``Hit`` is the constant
+    ``-(1 - level)`` and the statistic is ``n (1 - level) / level`` when the constant is the
+    only regressor.  The chi-square law is asymptotic; with few expected violations the test
+    over-rejects.
     """
     p = 1.0 - _check_level(level)
     k = int_at_least(lags, "lags", 0)
@@ -576,9 +593,11 @@ def _binomial_pmf(n: int, p: float) -> list[float]:
 
 
 def _zone(cumulative: float, violations: int) -> str:
-    if violations == 0 or cumulative < _YELLOW_START:
+    # the boundaries are "equals or exceeds"; the tolerance keeps a cumulative probability that
+    # is exactly 95% or 99.99% in exact arithmetic on the right side of the comparison
+    if violations == 0 or cumulative < _YELLOW_START - _ZONE_TOL:
         return "green"
-    return "yellow" if cumulative < _RED_START else "red"
+    return "yellow" if cumulative < _RED_START - _ZONE_TOL else "red"
 
 
 def _plus_factor(zone: str, violations: int, n: int, level: float) -> float | None:
@@ -990,7 +1009,8 @@ def backtest_report(
 
     Always: violation counts, the Basel traffic light, Kupiec POF and Christoffersen
     conditional coverage (``pof="transitions"``).  With at least one violation: Kupiec TUFF.
-    With at least two: the duration test.  The DQ test runs when its regression is not
+    With at least two complete durations and a fitted shape inside its search range: the
+    duration test.  The DQ test runs when its regression is not
     collinear.  With ``es``: McNeil-Frey (at least two violations; residuals scaled by ``sigma``
     when given).  With ``es`` and a model (``sampler`` or ``sigma``, as in
     :func:`acerbi_szekely_test`): ``Z2``, and ``Z1`` when there is a violation.  Tests that do
@@ -1014,8 +1034,13 @@ def backtest_report(
     tuff = kupiec_tuff(hits.index(1) + 1, lv) if x else None
     if tuff is None:
         skipped.append(("kupiec_tuff", "no violation"))
-    duration = christoffersen_pelletier_duration(hits) if x >= 2 else None
-    if duration is None:
+    duration = None
+    if x >= 2:
+        try:
+            duration = christoffersen_pelletier_duration(hits)
+        except ValueError as exc:
+            skipped.append(("christoffersen_pelletier_duration", str(exc)))
+    else:
         skipped.append(("christoffersen_pelletier_duration", "fewer than two violations"))
     try:
         dq = dynamic_quantile_test(rets, v, lv, lags=dq_lags)
@@ -1052,20 +1077,23 @@ def backtest_report(
                 seed=seed,
             )
             if x:
-                z1 = acerbi_szekely_test(
-                    rets,
-                    v,
-                    e,
-                    lv,
-                    statistic="z1",
-                    sampler=sampler,
-                    sigma=s,
-                    mean=mean,
-                    innovations=innovations,
-                    df=df,
-                    n_sims=n_sims,
-                    seed=seed,
-                )
+                try:
+                    z1 = acerbi_szekely_test(
+                        rets,
+                        v,
+                        e,
+                        lv,
+                        statistic="z1",
+                        sampler=sampler,
+                        sigma=s,
+                        mean=mean,
+                        innovations=innovations,
+                        df=df,
+                        n_sims=n_sims,
+                        seed=seed,
+                    )
+                except ValueError as exc:
+                    skipped.append(("acerbi_szekely_z1", str(exc)))
             else:
                 skipped.append(("acerbi_szekely_z1", "no violation"))
     return BacktestReport(

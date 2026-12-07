@@ -2,6 +2,7 @@
 
 import math
 import random
+from fractions import Fraction
 
 import pytest
 
@@ -243,8 +244,48 @@ def test_duration_test_exponential_likelihood_by_hand():
     assert res.statistic == pytest.approx(2.0 * (best - loglik(1 / 6, 1.0)), abs=1e-9)
     for da, db in ((1.01, 1.0), (0.99, 1.0), (1.0, 1.01), (1.0, 0.99)):
         assert loglik(res.a * da, res.b * db) < best
-    # perfectly regular violations: every duration equal, shape at the upper bound
-    assert christoffersen_pelletier_duration([0, 0, 0, 1] * 10).b == 10.0
+
+
+def test_duration_test_refuses_samples_without_an_interior_maximum():
+    # One complete spell D and no censored spell: with the rate profiled out (a = 1 / D) the
+    # log-likelihood is b ln a + ln b + (b - 1) ln D - (a D)^b = ln b - ln D - 1, which grows
+    # without bound in b.  Any statistic would be 2 ln(upper bound), so the test must refuse.
+    with pytest.raises(ValueError, match="two complete durations"):
+        christoffersen_pelletier_duration([1] + [0] * 248 + [1])
+    # two violations in the interior: one complete spell and two censored ones
+    with pytest.raises(ValueError, match="two complete durations"):
+        christoffersen_pelletier_duration([0] * 50 + [1] + [0] * 100 + [1] + [0] * 98)
+    # equally spaced violations: the score is positive on the whole range, shape on the bound
+    with pytest.raises(ValueError, match="on the bound"):
+        christoffersen_pelletier_duration([0, 0, 0, 1] * 10)
+    # backtest_report records the reason instead of reporting a p-value
+    rets = [-0.2] + [0.01] * 248 + [-0.2]
+    rep = backtest_report(rets, [0.05 + 0.0001 * (i % 7) for i in range(250)], 0.99)
+    assert rep.duration is None
+    reasons = dict(rep.skipped)
+    assert "two complete durations" in reasons["christoffersen_pelletier_duration"]
+    assert "christoffersen_pelletier_duration" not in [r[0] for r in rep.rows()]
+
+
+def test_duration_test_null_rejection_rate_at_99_percent():
+    # Seeded simulation: independent Bernoulli(0.01) hits, 250 days, random.Random(0).
+    # Over the first 4000 samples the test can be run on 1788 (the others have fewer than two
+    # complete spells or a shape on the bound) and rejects 166 of those at 5%: 9.3%.  With
+    # 20,000 samples the rate is 9.96% (888 of 8912).  The asymptotic chi-square is liberal
+    # with three to five violations, but nothing comes from the search bound any more: before
+    # the fix samples with exactly two violations rejected 36.7% of the time.
+    rng = random.Random(0)
+    ran = rejected = 0
+    for _ in range(4000):
+        hits = [1 if rng.random() < 0.01 else 0 for _ in range(250)]
+        try:
+            res = christoffersen_pelletier_duration(hits)
+        except ValueError:
+            continue
+        assert 0.001 < res.b < 10.0 and res.uncensored >= 2
+        ran += 1
+        rejected += res.pvalue < 0.05
+    assert (ran, rejected) == (1788, 166)
 
 
 def test_dynamic_quantile_constant_only_closed_form():
@@ -354,6 +395,40 @@ def test_traffic_light_other_sample_sizes_use_the_binomial_cdf():
         assert len(table) == red + 1 and table[-1].zone == "red"
     # very short sample: 0.99^3 > 0.95, but zero violations stay green
     assert basel_traffic_light(0, 3, 0.99).zone == "green"
+
+
+def test_traffic_light_boundaries_match_exact_arithmetic():
+    # exact binomial sums with fractions: the boundaries are "equals or exceeds" 95% and 99.99%
+    def exact_starts(n, level):
+        p = 1 - Fraction(level)
+        total = Fraction(0)
+        yellow = red = None
+        for k in range(n + 1):
+            total += math.comb(n, k) * p**k * (1 - p) ** (n - k)
+            if k and yellow is None and total >= Fraction(95, 100):
+                yellow = k
+            if k and red is None and total >= Fraction(9999, 10000):
+                red = k
+        return yellow, red
+
+    # F(3) for n = 4, p = 1/10 is 1 - 10^-4 = 9999/10000 exactly: red starts at 3, while the
+    # float sum is 0.9998999999999997.  F(1) for n = 2, p = 1/100 is the same number.
+    assert exact_starts(4, "0.9") == (2, 3)
+    assert exact_starts(2, "0.99") == (1, 1)
+    light = basel_traffic_light(3, 4, 0.9)
+    assert (light.zone, light.yellow_start, light.red_start) == ("red", 2, 3)
+    assert light.plus_factor == 1.0
+    assert basel_traffic_light(1, 2, 0.99).zone == "red"
+    assert [r.zone for r in basel_traffic_light_table(4, 0.9)] == [
+        "green",
+        "green",
+        "yellow",
+        "red",
+    ]
+    for level in ("0.9", "0.95", "0.975", "0.99"):
+        for n in (*range(1, 41), 100, 250, 500):
+            got = basel_traffic_light(0, n, float(level))
+            assert (got.yellow_start, got.red_start) == exact_starts(n, level), (n, level)
 
 
 # ------------------------------------------------------------------------- expected shortfall
@@ -562,6 +637,31 @@ def test_backtest_report_skips_tests_that_do_not_apply():
     rep = backtest_report(rets, [0.05] * 60, 0.9, es=[0.07] * 60, n_boot=100)
     assert rep.mcneil_frey is not None and rep.z2 is None
     assert ("acerbi_szekely", "no model: give sampler or sigma") in rep.skipped
+    # the model never produces a violation of this VaR (8 volatilities): Z1 cannot be simulated
+    # and is skipped with the reason; Z2 still runs
+    rng = random.Random(1)
+    rets = [rng.gauss(0.0, 0.01) for _ in range(250)]
+    rets[100] = -0.2
+    rep = backtest_report(rets, [0.08] * 250, 0.99, es=[0.09] * 250, sigma=[0.01] * 250, n_sims=200)
+    assert rep.z1 is None and rep.z2 is not None
+    assert dict(rep.skipped)["acerbi_szekely_z1"].startswith("no simulated path has a violation")
+    assert "acerbi_szekely_z1" not in [r[0] for r in rep.rows()]
+
+
+def test_dynamic_quantile_without_violations_and_without_lags():
+    # lags=0 and no violation: Hit is the constant -p.  With the constant as only regressor the
+    # projection is Hit itself: DQ = n p^2 / (p (1 - p)) = n p / (1 - p) = 40 * 0.1 / 0.9
+    rets = [0.01] * 40
+    res = dynamic_quantile_test(rets, [0.02] * 40, 0.9, lags=0, include_var=False)
+    assert res.statistic == pytest.approx(40 * 0.1 / 0.9, abs=1e-10)
+    # a varying VaR adds a column that cannot improve the fit of a constant
+    var = [0.02 + 0.001 * (i % 5) for i in range(40)]
+    with_var = dynamic_quantile_test(rets, var, 0.9, lags=0)
+    assert with_var.statistic == pytest.approx(40 * 0.1 / 0.9, abs=1e-9)
+    assert with_var.df == 2
+    # with a lag of Hit the regressors are collinear
+    with pytest.raises(ValueError, match="collinear"):
+        dynamic_quantile_test(rets, var, 0.9, lags=1)
 
 
 # ------------------------------------------------------------------------------- validation
@@ -621,6 +721,8 @@ def test_argument_errors():
         christoffersen_conditional_coverage([0, 1, 0], 0.99, pof="other")
     with pytest.raises(ValueError, match="at least two violations"):
         christoffersen_pelletier_duration([0, 1, 0, 0])
+    with pytest.raises(ValueError, match="at least two complete durations"):
+        christoffersen_pelletier_duration([0, 1, 0, 1, 0])
     with pytest.raises(ValueError, match="violations must be an integer"):
         basel_traffic_light(251, 250)
     with pytest.raises(ValueError, match="n must be"):

@@ -97,7 +97,7 @@ print(round(bill, 4), round(money_market_yield(bill, 91), 6), round(bond_equival
 
 | Function | Returns |
 |---|---|
-| `year_fraction(start, end, convention="ACT/365F")` | Day-count fraction; conventions `"ACT/365F"`, `"ACT/360"`, `"30/360"` (US), `"ACT/ACT"` (ISDA). |
+| `year_fraction(start, end, convention="ACT/365F")` | Day-count fraction; conventions `"ACT/365F"`, `"ACT/360"`, `"30/360"` (US), `"ACT/ACT"` (ISDA), or any name plugged into the `day_counts` [slot](layers.md). |
 | `discount_factor(rate, t, compounding)`, `rate_from_discount(discount, t, compounding)` | A discount factor from a rate and back. |
 | `FixedCouponBond(...).cash_flows()` | Remaining `(time, amount)` payments. |
 | `dirty_price(bond, yield_, *, compounding=None)` | Present value of the cash flows (full price). |
@@ -211,6 +211,7 @@ t = 12.0 is outside the pillar range [0.25, 10.0] and extrapolation is 'raise'
 **Pitfalls.**
 
 - The default extrapolation raises. A cash flow before the first pillar or after the last one needs a pillar there or an explicit `"flat_zero"` or `"flat_forward"`.
+- A pillar at `t = 0` sets the short rate under `linear_zero`. `log_linear_discount` refuses it with a `ValueError`, because `ln P(0) = 0` whatever that rate is; there the short rate is the first pillar's zero rate, under a flat extrapolation rule.
 - The instantaneous forward jumps at pillars under both interpolations. `linear_zero` can give uneven forwards when neighbouring zero rates change slope.
 - The bootstrap needs every cash flow on or after the first pillar, so the shortest instrument must have a single payment. `maturity * frequency` must be a whole number.
 - A par bond and a par swap give the same equation on a single curve. Real swap curves need a separate discount curve, which this module does not model.
@@ -290,7 +291,7 @@ print([round(p, 8) for p in fit_b.params], fit_b.rmse < 1e-9, round(fit_b.discou
 
 - The yields passed to the yield fits must be continuously compounded zero yields. Par yields or annually compounded yields give a different curve.
 - The decay parameters are weakly identified. With noisy data different starts can reach different minima with almost the same RMSE. Check `rmse` and `converged`, and pass your own `tau_starts` when you know the range.
-- Svensson with two close decays is nearly collinear. The result is reported with `tau1 <= tau2`.
+- Svensson with two close decays is nearly collinear. `tau1` also drives the `beta1` term, so the two decays are not interchangeable: the fit starts from both orderings and `tau1` may come out larger or smaller than `tau2`.
 - Bond fits minimise price errors by default, which favours long bonds. Pass `weights = 1 / (duration * price)` to approximate yield errors.
 - A `CurveFit` evaluates for any maturity. Beyond the fitted range that is extrapolation by the formula.
 
@@ -466,10 +467,10 @@ print(round(payer, 2), round(receiver, 2), round(payer - receiver, 6),
 - Vega is per unit of volatility, not per percentage point. A Bachelier volatility of `0.01` is 100 basis points.
 - The volatility conversion is for at-the-money options only. `method="exact"` matches the two prices. `method="expansion"` is the approximation `s_normal = F s (1 - s^2 T / 24)`, with a relative error of about `(s^2 T)^2 / 640`.
 - A cap starting today leaves out the first period, whose rate is already fixed. Cap-floor parity against a spot-starting swap needs `include_first=True` on both sides.
-- Implied volatility raises `ValueError` for a price below intrinsic value or, for Black-76, at or above the upper bound. Far from the money the price is flat in the volatility and the result loses precision.
+- Implied volatility raises `ValueError` for a price below intrinsic value or, for Black-76, at or above the upper bound. A price equal to the intrinsic value returns 0; every price above it is solved, however small. Far from the money the price is flat in the volatility and the result loses precision.
 - A cap is priced with one flat volatility for all caplets. There is no smile and no caplet volatility stripping.
 
-**Validation.** Black-76 and Bachelier match QuantLib 1.44 (`blackFormula`, `bachelierBlackFormula`) to 1e-16, including a negative forward. Black-76 matches the repository's `bs_price` with the dividend yield set to the rate to 1e-12. Put-call parity holds to 1e-12 in both models. Deltas and vegas match central finite differences to 1e-8. Implied volatilities round trip to 1e-8 (Black-76) and 1e-10 (Bachelier) when the time value is above rounding. The exact volatility conversion reprices the at-the-money option to a relative 1e-13. The caplet and swaption examples above are checked against hand calculations written out in the tests. Cap minus floor equals the swap, and payer minus receiver equals the forward swap, to 1e-8 on a notional of one million.
+**Validation.** Black-76 and Bachelier match QuantLib 1.44 (`blackFormula`, `bachelierBlackFormula`) to 1e-16, including a negative forward. Black-76 matches the repository's `bs_price` with the dividend yield set to the rate to 1e-12. Put-call parity holds to 1e-12 in both models. Deltas and vegas match central finite differences to 1e-8. Implied volatilities round trip to 1e-8 (Black-76) and 1e-10 (Bachelier) when the time value is above rounding. The exact volatility conversion reprices the at-the-money option to a relative 1e-13, and `lognormal_vol_from_normal` matches 60-digit mpmath 1.4.1 values to a relative 1e-14, including a volatility of 1e-13. A Bachelier price with a subnormal volatility returns the intrinsic value. The caplet and swaption examples above are checked against hand calculations written out in the tests. Cap minus floor equals the swap, and payer minus receiver equals the forward swap, to 1e-8 on a notional of one million.
 
 ## Vasicek and Cox-Ingersoll-Ross
 
@@ -561,8 +562,10 @@ quasi 0.8049 0.04728 0.11764 True
 - Vasicek rates can be negative. CIR rates cannot, and `cir_calibrate` requires positive data.
 - The simulated rates are exact on the grid. An integral of the rate built from them, as in the Monte Carlo bond price above, has a discretisation error of order `dt^2`.
 - `cir_calibrate(method="quasi")` is faster but not efficient, and its `loglik` is not comparable with the exact one.
+- `cir_bond_option` raises `ValueError` for a very short expiry: the noncentrality of the formula grows like `4 r / (sigma^2 expiry)` and the function stops at 1e8 (seconds to hours of expiry, depending on `sigma`). `expiry = 0` returns the intrinsic value. Both option prices are floored at 0.
+- Yield curves are computed from the logarithm of the bond price, so very short and very long maturities are safe; the bond price itself underflows to 0 at extreme maturities.
 
-**Validation.** Bond prices and bond options match QuantLib 1.44 (`Vasicek`, `CoxIngersollRoss`: `discountBond`, `discountBondOption`) to 1e-15 for Vasicek and 1e-11 for CIR options. The limits `sigma -> 0`, `maturity -> 0` and the long-end yields match their closed forms. Monte Carlo bond prices and bond option prices lie within three standard errors. Simulated means lie within three standard errors of the exact transition mean and variances within 3% (Vasicek) and 6% (CIR), in three CIR regimes including one that violates the Feller condition. `noncentral_chi2_cdf` matches scipy 1.18.1 `ncx2.cdf` to 1e-12, and the exact CIR log-likelihood matches scipy `ncx2.logpdf` to 1e-11. The calibrated likelihood is at least the likelihood at the true parameters.
+**Validation.** Bond prices and bond options match QuantLib 1.44 (`Vasicek`, `CoxIngersollRoss`: `discountBond`, `discountBondOption`) to 1e-15 for Vasicek and 1e-11 for CIR options. The limits `sigma -> 0`, `maturity -> 0` and the long-end yields match their closed forms. Monte Carlo bond prices and bond option prices lie within three standard errors. Simulated means lie within three standard errors of the exact transition mean and variances within 3% (Vasicek) and 6% (CIR), in three CIR regimes including one that violates the Feller condition. `noncentral_chi2_cdf` matches 60-digit mpmath 1.4.1 values to 2e-15 (the test asserts 5e-15) on a grid with `nc` from 300 to 1e8, and scipy 1.18.1 `ncx2.cdf` at small `nc`; the exact CIR log-likelihood matches scipy `ncx2.logpdf` to 1e-11. The calibrated likelihood is at least the likelihood at the true parameters.
 
 ## Hull-White
 
@@ -640,7 +643,7 @@ The last number before the simulation block is the Bachelier volatility that giv
 **Pitfalls.**
 
 - The model reads the instantaneous forward of the curve. A piecewise-linear zero curve has forward jumps at its pillars, and the simulated mean rate jumps with them. Time-0 prices are not affected. Use a dense or smooth curve for simulation.
-- The curve's extrapolation rule applies. `simulate` needs the curve to cover time 0 (a pillar at 0, or a flat extrapolation rule).
+- The curve's extrapolation rule applies. `simulate` needs the curve to cover time 0 (a pillar at 0 under `linear_zero`, or a flat extrapolation rule).
 - `swaption` needs a positive strike, so that the coupon bond price is monotone in the short rate.
 - Rates are Gaussian and can be negative.
 - `maturity` in `bond_price` and `bond_maturity` in `bond_option` are calendar times, not times to maturity.
@@ -707,7 +710,7 @@ Points to keep in mind: divide the percentages by 100; do not mix the `yield_spo
 
 - Single curve only: no OIS discounting with a separate projection curve, no basis spreads.
 - No holiday calendars, business-day rolls, payment lags or ex-coupon periods. Schedules are regular grids in year fractions.
-- Day counts: ACT/365F, ACT/360, 30/360 US and ACT/ACT ISDA. ACT/ACT ICMA is not implemented.
+- Day counts: ACT/365F, ACT/360, 30/360 US and ACT/ACT ISDA are built in. ACT/ACT ICMA is not implemented; another convention can be plugged in as `layers.plug("day_counts", name, function)`, where `function(start, end)` returns the year fraction for `start <= end`.
 - Interpolation is linear in the zero rate or in the log discount factor. No splines and no monotone-convex method.
 - No callable, puttable, floating-rate or inflation-linked bonds. No credit risk.
 - Caps use one flat volatility. No smile, no caplet stripping, no shifted lognormal model, no cash-settled swaptions, no Bermudan exercise.

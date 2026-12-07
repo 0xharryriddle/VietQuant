@@ -241,7 +241,8 @@ def effective_epe(
 def normal_expected_exposure(mean: float, std: float) -> float:
     """``E[max(X, 0)]`` for ``X ~ N(mean, std^2)``: ``mean N(mean/std) + std n(mean/std)``.
 
-    Returns ``max(mean, 0)`` when ``std == 0``.
+    Returns ``max(mean, 0)`` when ``std == 0``.  The result is clamped at 0.0: far out of the
+    money the two terms cancel and rounding could otherwise leave a tiny negative number.
     """
     _check_finite(mean=mean, std=std)
     if std < 0.0:
@@ -249,7 +250,7 @@ def normal_expected_exposure(mean: float, std: float) -> float:
     if std == 0.0:
         return max(mean, 0.0)
     d = mean / std
-    return mean * normal_cdf(d) + std * normal_pdf(d)
+    return max(0.0, mean * normal_cdf(d) + std * normal_pdf(d))
 
 
 def forward_exposure_profile(

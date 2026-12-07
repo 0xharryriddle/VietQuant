@@ -300,6 +300,23 @@ def _check_regression(regression: str, allowed: tuple[str, ...]) -> None:
         raise ValueError("regression must be " + " or ".join(repr(a) for a in allowed))
 
 
+def _unit_scale(values: list[float], centre: bool) -> tuple[list[float], float]:
+    """``values`` (minus their mean when ``centre``) divided by their largest absolute value.
+
+    Returns the rescaled series and the divisor; the divisor is 0.0 for a series without
+    variation (``centre``) or an all-zero series, and the series is then returned unscaled.
+    The test statistics do not depend on the units, and the rescaling keeps the regressions
+    and their singularity checks independent of the units as well.
+    """
+    if centre:
+        mean = math.fsum(values) / len(values)
+        values = [v - mean for v in values]
+    scale = max(abs(v) for v in values)
+    if scale == 0.0:
+        return values, 0.0
+    return [v / scale for v in values], scale
+
+
 def _detrend(values: list[float], with_trend: bool) -> list[float]:
     n = len(values)
     mean = math.fsum(values) / n
@@ -346,6 +363,9 @@ def kpss_test(
     values = finite_series(x, "x", minimum=4)
     _check_regression(regression, ("c", "ct"))
     n = len(values)
+    values, scale = _unit_scale(values, True)
+    if scale == 0.0:
+        raise ValueError("x has no variation around the deterministic terms")
     resid = _detrend(values, regression == "ct")
     if not _autocov_sum(resid, 0) > 0.0:
         raise ValueError("x has no variation around the deterministic terms")
@@ -423,10 +443,11 @@ def phillips_perron(
     n = total - 1
     if lags >= n:
         raise ValueError(f"lags must be < len(x) - 1 = {n}, got {lags}")
-    if regression != "n":
-        # the statistics do not depend on the level; centring keeps the regression accurate
-        mean = math.fsum(values) / total
-        values = [v - mean for v in values]
+    # the statistics do not depend on the units, nor on the level when there is a constant;
+    # centring and rescaling keep the regression accurate
+    values, scale = _unit_scale(values, regression != "n")
+    if scale == 0.0:
+        raise ValueError("x: the Phillips-Perron regression is singular (constant series)")
     rows = []
     for t in range(n):
         row = [values[t]]
@@ -475,8 +496,8 @@ def phillips_perron(
         nobs=n,
         regression=regression,
         rho=rho,
-        long_run_variance=lam2,
-        residual_variance=g0,
+        long_run_variance=lam2 * scale * scale,
+        residual_variance=g0 * scale * scale,
         critical_values_tau=mackinnon_critical_values(n, regression),
         critical_values_alpha=crit_alpha,
     )
@@ -512,6 +533,10 @@ def zivot_andrews(
     if autolag not in {"aic", "bic", "t-stat", None}:
         raise ValueError("autolag must be 'aic', 'bic', 't-stat' or None")
     n = len(values)
+    # every regression has a constant, so the statistic depends neither on level nor on units
+    values, scale = _unit_scale(values, True)
+    if scale == 0.0:
+        raise ValueError("x is constant; the Zivot-Andrews regression is singular")
     if lags is not None:
         base = int_at_least(lags, "lags", 0)
     elif autolag is not None:

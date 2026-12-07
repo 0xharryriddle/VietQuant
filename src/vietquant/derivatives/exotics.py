@@ -74,7 +74,7 @@ from typing import Literal
 from vietquant.derivatives.montecarlo import BGK_BETA
 from vietquant.derivatives.pricing import bs_price
 from vietquant.numerics.quadrature import gauss_legendre
-from vietquant.numerics.special import normal_cdf
+from vietquant.numerics.special import normal_cdf, normal_pdf
 
 __all__ = [
     "BumpGreeks",
@@ -98,8 +98,10 @@ __all__ = [
 
 Kind = Literal["call", "put"]
 
-#: Below this ``|b|`` the lookback formulas are interpolated in ``b`` (they divide by ``b``).
-_SMALL_CARRY = 1e-5
+#: Exponents beyond this size are combined with the log of the normal factor before ``exp``.
+_BIG_EXPONENT = 600.0
+#: Below this ``|2 b sqrt(t) / sigma|`` the lookback bracket uses its series form.
+_SMALL_SHIFT = 1e-3
 
 
 # ------------------------------------------------------------------------------- validation
@@ -141,6 +143,27 @@ def _forward_option(fwd: float, k: float, var: float, phi: float) -> float:
     return phi * (fwd * normal_cdf(phi * d1) - k * normal_cdf(phi * (d1 - sd)))
 
 
+def _log_ncdf(x: float) -> float:
+    """``ln N(x)``; below -35, where ``N`` underflows, the asymptotic series of the Mills ratio."""
+    if x > -35.0:
+        return math.log(normal_cdf(x))
+    u = 1.0 / (x * x)
+    series = 1.0 - u * (1.0 - 3.0 * u * (1.0 - 5.0 * u * (1.0 - 7.0 * u)))
+    return -0.5 * x * x - math.log(-x) - 0.5 * math.log(2.0 * math.pi) + math.log(series)
+
+
+def _exp_cdf(a: float, x: float) -> float:
+    """``exp(a) N(x)`` for the reflected terms ``(H/S)^power N(.)``.
+
+    At small volatility the power is huge while the normal factor is tiny; the product is a
+    bounded quantity, so it is formed in logs when ``exp(a)`` alone would overflow.
+    """
+    if a < _BIG_EXPONENT:
+        return math.exp(a) * normal_cdf(x)
+    total = a + _log_ncdf(x)
+    return math.exp(total) if total > -745.0 else 0.0
+
+
 # ---------------------------------------------------------------------------------- barriers
 def _hit_values(
     s: float, h: float, t: float, r: float, sigma: float, q: float, *, at_hit: bool
@@ -155,9 +178,7 @@ def _hit_values(
     log_hs = math.log(h / s)
     x2 = -log_hs / st + mu * st
     y2 = log_hs / st + mu * st
-    no_hit = math.exp(-r * t) * (
-        normal_cdf(eta * x2) - math.exp(2.0 * mu * log_hs) * normal_cdf(eta * y2)
-    )
+    no_hit = math.exp(-r * t) * (normal_cdf(eta * x2) - _exp_cdf(2.0 * mu * log_hs, eta * y2))
     hit = 0.0
     if at_hit:
         disc = mu * mu + 2.0 * r / (sigma * sigma)
@@ -165,9 +186,9 @@ def _hit_values(
             raise ValueError("r is too negative for a payment at the hit time")
         lam = math.sqrt(disc)
         z = log_hs / st + lam * st
-        hit = math.exp((mu + lam) * log_hs) * normal_cdf(eta * z) + math.exp(
-            (mu - lam) * log_hs
-        ) * normal_cdf(eta * (z - 2.0 * lam * st))
+        hit = _exp_cdf((mu + lam) * log_hs, eta * z) + _exp_cdf(
+            (mu - lam) * log_hs, eta * (z - 2.0 * lam * st)
+        )
     return hit, max(no_hit, 0.0)
 
 
@@ -251,24 +272,28 @@ def barrier_price(
     y1 = math.log(h * h / (s * k)) / st + shift1
     y2 = log_hs / st + shift1
     fwd, disc = s * math.exp(-q * t), k * math.exp(-r * t)
-    pow_s, pow_k = math.exp(2.0 * (mu + 1.0) * log_hs), math.exp(2.0 * mu * log_hs)
+    log_pow_s, log_pow_k = 2.0 * (mu + 1.0) * log_hs, 2.0 * mu * log_hs
 
     def term_ab(x: float) -> float:
         return phi * (fwd * normal_cdf(phi * x) - disc * normal_cdf(phi * (x - st)))
 
     def term_cd(y: float) -> float:
-        return phi * (fwd * pow_s * normal_cdf(eta * y) - disc * pow_k * normal_cdf(eta * (y - st)))
+        return phi * (
+            fwd * _exp_cdf(log_pow_s, eta * y) - disc * _exp_cdf(log_pow_k, eta * (y - st))
+        )
 
-    a, b, c, d = term_ab(x1), term_ab(x2), term_cd(y1), term_cd(y2)
+    # Only the terms of the combination in use are evaluated: the reflected term C is bounded
+    # when the strike is on the side where it is used, and can overflow at small volatility
+    # when it is not.  A put with K below H uses the combination of a call with K above H.
+    a = term_ab(x1)
     out = knock == "out"
     hit, no_hit = _hit_values(s, h, t, r, sigma, q, at_hit=out) if rebate > 0.0 else (0.0, 0.0)
-    # a put with K below H uses the combination of a call with K above H
     strike_above = k > h
     far = strike_above if phi > 0.0 else not strike_above
     if (phi > 0.0) == (not up):  # down call, up put
-        knock_in = c if far else a - b + d
+        knock_in = term_cd(y1) if far else a - term_ab(x2) + term_cd(y2)
     else:  # up call, down put
-        knock_in = a if far else b - c + d
+        knock_in = a if far else term_ab(x2) - term_cd(y1) + term_cd(y2)
     if out:
         return max(a - knock_in, 0.0) + rebate * hit
     return max(knock_in, 0.0) + rebate * no_hit
@@ -388,34 +413,40 @@ def gap_option(
 
 
 # --------------------------------------------------------------------------------- lookbacks
-def _pv_extreme_raw(
-    s: float, m: float, t: float, r: float, sigma: float, b: float, sign: float
-) -> float:
-    """``e^(-rt) E[max(m, max S)]`` (``sign = +1``) or ``e^(-rt) E[min(m, min S)]`` (``-1``)."""
-    st = sigma * math.sqrt(t)
-    d1 = (math.log(s / m) + (b + 0.5 * sigma * sigma) * t) / st
-    w = 2.0 * b / (sigma * sigma)
-    disc = math.exp(-r * t)
-    carry = math.exp(b * t)
-    bracket = carry * normal_cdf(sign * d1) - math.exp(-w * math.log(s / m)) * normal_cdf(
-        sign * (d1 - w * st)
-    )
-    return disc * (
-        m * normal_cdf(-sign * (d1 - st)) + s * carry * normal_cdf(sign * d1) + s * bracket / w
-    )
-
-
 def _pv_extreme(
     s: float, m: float, t: float, r: float, sigma: float, q: float, sign: float
 ) -> float:
+    """``e^(-rt) E[max(m, max S)]`` (``sign = +1``) or ``e^(-rt) E[min(m, min S)]`` (``-1``).
+
+    With ``w = 2b/sigma^2``, ``L = ln(S/m)``, ``x = sign d1`` and ``h = sign w sigma sqrt(t)`` the
+    closed form contains ``[e^(bt) N(x) - e^(-wL) N(x - h)] / w``, which is ``0/0`` at ``b = 0``.
+    For ``|h| < 1e-3`` the bracket is rewritten as ``e^(bt) [N(x) - N(x - h)] + N(x - h) e^(-wL)
+    (e^(bt + wL) - 1)``: the first difference is a Taylor series in ``h`` (through ``h^4``) and
+    the second uses ``expm1``, so the division by ``w`` is exact and ``b = 0`` is the limit
+    ``sign sigma sqrt(t) n(x) + N(x) (L + sigma^2 t / 2)``.
+    """
     b = r - q
-    if abs(b) >= _SMALL_CARRY:
-        return _pv_extreme_raw(s, m, t, r, sigma, b, sign)
-    # The closed form divides by b.  Its value is smooth in b, so interpolate linearly between
-    # b = -1e-5 and b = +1e-5; the error is of order 1e-10 * S * t^2.
-    lo = _pv_extreme_raw(s, m, t, r, sigma, -_SMALL_CARRY, sign)
-    hi = _pv_extreme_raw(s, m, t, r, sigma, _SMALL_CARRY, sign)
-    return lo + (hi - lo) * (b + _SMALL_CARRY) / (2.0 * _SMALL_CARRY)
+    var = sigma * sigma
+    st = sigma * math.sqrt(t)
+    log_sm = math.log(s / m)
+    d1 = (log_sm + (b + 0.5 * var) * t) / st
+    w = 2.0 * b / var
+    x, h = sign * d1, sign * w * st
+    carry = math.exp(b * t)
+    if abs(h) < _SMALL_SHIFT:
+        # [N(x) - N(x - h)] / w = sign st n(x) [1 + x h/2 + (x^2 - 1) h^2/6 + (x^3 - 3x) h^3/24]
+        series = 1.0 + h * (0.5 * x + h * ((x * x - 1.0) / 6.0 + h * x * (x * x - 3.0) / 24.0))
+        grow = b * t + w * log_sm
+        ratio = math.expm1(grow) / w if w != 0.0 else log_sm + 0.5 * var * t
+        bracket_over_w = (
+            carry * sign * st * normal_pdf(x) * series
+            + normal_cdf(x - h) * math.exp(-w * log_sm) * ratio
+        )
+    else:
+        bracket_over_w = (carry * normal_cdf(x) - _exp_cdf(-w * log_sm, x - h)) / w
+    return math.exp(-r * t) * (
+        m * normal_cdf(-sign * (d1 - st)) + s * carry * normal_cdf(x) + s * bracket_over_w
+    )
 
 
 def _running_extreme(s: float, extreme: float | None, sign: float, name: str) -> float:
@@ -448,8 +479,9 @@ def lookback_floating(
                + S e^(-rt) sigma^2/(2b) [(S/m)^(-2b/sigma^2) N(-a1 + 2b sqrt(t)/sigma)
                                          - e^(bt) N(-a1)]
 
-    and the mirror image for the put.  For ``|b| < 1e-5`` the price is interpolated linearly in
-    ``b`` between ``b = -1e-5`` and ``b = 1e-5`` (absolute error about ``1e-10 S t^2``).
+    and the mirror image for the put.  The last term is ``0/0`` at ``b = 0``; for
+    ``|2 b sqrt(t) / sigma| < 1e-3`` it is evaluated in a rearranged form whose ``b = 0`` value
+    is the limit ``S e^(-rt) [sigma sqrt(t) n(a1) - N(-a1) (ln(S/m) + sigma^2 t / 2)]``.
 
     Args:
         extreme: running minimum (call, must be ``<= s``) or running maximum (put, must be

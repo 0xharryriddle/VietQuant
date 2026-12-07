@@ -179,7 +179,18 @@ def _log_normal_cdf(x: float) -> float:
     if x > -30.0:
         return math.log(normal_cdf(x))
     x2 = x * x
-    return -0.5 * x2 - math.log(-x) - _LOG_SQRT_2PI + math.log1p(-1.0 / x2 + 3.0 / (x2 * x2))
+    tail = -1.0 / x2 + 3.0 / x2**2 - 15.0 / x2**3 + 105.0 / x2**4  # error below 945 / x^10
+    return -0.5 * x2 - math.log(-x) - _LOG_SQRT_2PI + math.log1p(tail)
+
+
+def _d1_d2(
+    asset_value: float, debt_face: float, maturity: float, rate: float, asset_vol: float
+) -> tuple[float, float]:
+    total = asset_vol * math.sqrt(maturity)
+    d1 = (
+        math.log(asset_value / debt_face) + (rate + 0.5 * asset_vol * asset_vol) * maturity
+    ) / total
+    return d1, d1 - total
 
 
 def merton_equity(
@@ -193,22 +204,40 @@ def merton_equity(
 def merton_debt(
     asset_value: float, debt_face: float, maturity: float, rate: float, asset_vol: float
 ) -> float:
-    """Debt value ``V - E``: the risk-free value of the debt minus a put on the assets."""
+    """Debt value ``D = V N(-d1) + F exp(-r T) N(d2)``, equal to ``V - E``.
+
+    The two positive terms are added directly, so there is no cancellation when the equity is
+    worth almost all of the assets (very large ``asset_vol * sqrt(maturity)``).  A value
+    below the smallest positive double (about 5e-324) is returned as 0.0;
+    :func:`merton_credit_spread` stays finite there because it works in logarithms.
+    """
     _check_merton(asset_value, debt_face, maturity, rate, asset_vol)
-    # F e^{-rT} - put keeps precision when the debt is nearly risk-free (V >> F)
-    return debt_face * math.exp(-rate * maturity) - bs_price(
-        asset_value, debt_face, maturity, rate, asset_vol, kind="put"
-    )
+    d1, d2 = _d1_d2(asset_value, debt_face, maturity, rate, asset_vol)
+    return asset_value * normal_cdf(-d1) + debt_face * math.exp(-rate * maturity) * normal_cdf(d2)
 
 
 def merton_credit_spread(
     asset_value: float, debt_face: float, maturity: float, rate: float, asset_vol: float
 ) -> float:
-    """Credit spread ``-ln(D / F) / T - r`` of the zero-coupon debt (continuous compounding)."""
+    """Credit spread ``-ln(D / F) / T - r`` of the zero-coupon debt (continuous compounding).
+
+    Evaluated as ``-ln(1 - put / (F exp(-r T))) / T`` while the put is worth less than half of
+    the risk-free debt value (this keeps tiny spreads accurate), and otherwise from
+    ``ln D = ln(V N(-d1) + F exp(-r T) N(d2))`` computed in logarithms, which does not
+    underflow however large ``asset_vol * sqrt(maturity)`` is.
+    """
     _check_merton(asset_value, debt_face, maturity, rate, asset_vol)
     put = bs_price(asset_value, debt_face, maturity, rate, asset_vol, kind="put")
-    # D / (F e^{-rT}) = 1 - put / (F e^{-rT})
-    return -math.log1p(-put / (debt_face * math.exp(-rate * maturity))) / maturity
+    riskless = debt_face * math.exp(-rate * maturity)
+    if put < 0.5 * riskless:
+        # D / (F e^{-rT}) = 1 - put / (F e^{-rT})
+        return -math.log1p(-put / riskless) / maturity
+    d1, d2 = _d1_d2(asset_value, debt_face, maturity, rate, asset_vol)
+    log_assets = math.log(asset_value) + _log_normal_cdf(-d1)
+    log_face = math.log(debt_face) - rate * maturity + _log_normal_cdf(d2)
+    hi, lo = max(log_assets, log_face), min(log_assets, log_face)
+    log_debt = hi + math.log1p(math.exp(lo - hi))
+    return -(log_debt - math.log(debt_face)) / maturity - rate
 
 
 def distance_to_default(
@@ -328,7 +357,7 @@ def merton_solve(
     return MertonSolution(
         asset_value=asset_value,
         asset_vol=sigma,
-        debt_value=asset_value - equity_value,
+        debt_value=merton_debt(asset_value, debt_face, maturity, rate, sigma),
         distance_to_default=dd,
         default_probability=normal_cdf(-dd),
         credit_spread=merton_credit_spread(asset_value, debt_face, maturity, rate, sigma),

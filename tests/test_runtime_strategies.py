@@ -516,6 +516,10 @@ def node_config(name, params=None):
     }
 
 
+def _built_in_names() -> list[str]:
+    return [i.name for i in strategies.describe() if i.source == "builtin" and i.enabled]
+
+
 def test_runtime_strategies_slot_lists_the_built_ins_without_importing_them():
     code = (
         "import sys; from vietquant import layers; s = layers.slot('runtime_strategies'); "
@@ -528,7 +532,8 @@ def test_runtime_strategies_slot_lists_the_built_ins_without_importing_them():
     assert out.stdout.strip() == f"{names} vietquant.runtime.executors:AlgoExecutor []"
     assert layers.slot("runtime_strategies") is strategies
     assert strategies.group == "vietquant.runtime_strategies"
-    assert strategies.names() == names and sorted(STRATEGIES) == names
+    # other test modules register strategies in this process, so compare the built-ins only
+    assert _built_in_names() == names and set(names) <= set(STRATEGIES)
     assert STRATEGIES["twap_executor"] is TwapExecutor
     assert STRATEGIES.get("nope") is None and "bar:sma_crossover" not in STRATEGIES
     from vietquant.runtime.executors import AlgoExecutor
@@ -573,7 +578,7 @@ def test_a_switched_off_runtime_strategy_is_refused(monkeypatch):
     for name in off:
         layers.disable("runtime_strategies", name)
     try:
-        assert strategies.names() == ["algo_executor", "twap_executor"]
+        assert _built_in_names() == ["algo_executor", "twap_executor"]
         assert "market_maker" not in STRATEGIES
         for name in off:
             with pytest.raises(ValueError, match="switched off"):

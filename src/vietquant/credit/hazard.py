@@ -97,6 +97,7 @@ __all__ = [
 Discount = float | Callable[[float], float]
 
 _MAX_HAZARD = 1.0e4
+_INV_PHI = 0.5 * (math.sqrt(5.0) - 1.0)  # golden-section ratio
 
 
 def _check_finite(**values: float) -> None:
@@ -616,10 +617,19 @@ def bond_implied_hazard(
 ) -> float:
     """Flat hazard rate at which :func:`risky_bond_price` equals ``price``.
 
+    The model price is not monotone in the hazard rate.  It starts at the default-free value,
+    falls to a minimum, and then rises back towards ``recovery * face`` (with a very high
+    hazard rate the bond defaults at once and pays the recovery).  The minimum is just below
+    ``recovery * face`` for an ordinary bond, and well below it when the coupon is small
+    compared with ``recovery`` times the interest rate.  A price between the minimum and
+    ``recovery * face`` therefore has two solutions.  This function searches only the falling
+    branch that starts at a hazard rate of zero and returns the root on it, which is the
+    smallest solution.
+
     Raises:
-        ValueError: if ``price`` is above the default-free value of the bond (the hazard rate
-            would be negative) or cannot be reached by any hazard rate up to 10000 (a price
-            at or below the recovery value).
+        ValueError: if ``price`` is above the default-free value of the bond (no solution on
+            the falling branch; the message says so when the price could only be matched on
+            the rising branch), or below the lowest price the model reaches for this recovery.
     """
     _check_finite(price=price)
     _check_positive(price=price)
@@ -641,14 +651,49 @@ def bond_implied_hazard(
             - price
         )
 
-    if gap(0.0) < 0.0:
+    start = gap(0.0)
+    if start < 0.0:
+        if price < recovery * face:
+            raise ValueError(
+                "price is above the default-free value of the bond; it could only be matched "
+                "on the branch where the price rises with the hazard rate towards "
+                "recovery * face, which is not searched"
+            )
         raise ValueError("price is above the default-free value of the bond")
-    hi = 0.05
-    while gap(hi) > 0.0:
-        hi *= 2.0
-        if hi > _MAX_HAZARD:
-            raise ValueError("price is too low: no hazard rate reproduces it for this recovery")
-    return brentq(gap, 0.0, hi, xtol=1e-16)
+    if start == 0.0:
+        return 0.0
+    # walk up the falling branch until the price is crossed or starts to rise again
+    left, mid, f_mid = 0.0, 0.0, start
+    right = 0.05
+    f_right = gap(right)
+    while 0.0 < f_right < f_mid and right < _MAX_HAZARD:
+        left, mid, f_mid = mid, right, f_right
+        right *= 2.0
+        f_right = gap(right)
+    if f_right <= 0.0:
+        return brentq(gap, mid, right, xtol=1e-16)
+    # the minimum lies in [left, right]: golden-section search, then test its sign
+    a, b = left, right
+    c, d = b - _INV_PHI * (b - a), a + _INV_PHI * (b - a)
+    f_c, f_d = gap(c), gap(d)
+    for _ in range(200):
+        if b - a <= 1e-12 * max(1.0, b):
+            break
+        if f_c < f_d:
+            b, d, f_d = d, c, f_c
+            c = b - _INV_PHI * (b - a)
+            f_c = gap(c)
+        else:
+            a, c, f_c = c, d, f_d
+            d = a + _INV_PHI * (b - a)
+            f_d = gap(d)
+    lowest, f_lowest = (c, f_c) if f_c < f_d else (d, f_d)
+    if f_lowest > 0.0:
+        raise ValueError(
+            f"price is below the lowest model price {price + f_lowest!r}, reached at a hazard "
+            f"rate of about {lowest:.6g}: no hazard rate reproduces it for this recovery"
+        )
+    return brentq(gap, left, lowest, xtol=1e-16)
 
 
 def bond_z_spread(

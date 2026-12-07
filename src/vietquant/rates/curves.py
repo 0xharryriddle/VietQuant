@@ -76,7 +76,7 @@ from vietquant.rates.bonds import (
     _check_frequency,
     _check_positive,
     _periods,
-    rate_from_discount,
+    _rate_from_log,
     yield_to_maturity,
 )
 
@@ -122,8 +122,11 @@ class ZeroCurve:
         extrapolation: ``"raise"``, ``"flat_zero"`` or ``"flat_forward"`` (see the module
             docstring).
 
-    A pillar at ``t = 0`` is allowed; its rate is the short rate.  Query times within 1e-12 of
-    the first or last pillar are treated as that pillar.
+    With ``"linear_zero"`` a pillar at ``t = 0`` is allowed; its rate is the short rate.  With
+    ``"log_linear_discount"`` a pillar at ``t = 0`` is refused: ``ln P(0) = 0`` whatever its
+    rate, so the rate would be ignored (the short rate is then the first pillar's zero rate,
+    under a flat extrapolation rule).  Query times within 1e-12 of the first or last pillar
+    are treated as that pillar.
     """
 
     times: tuple[float, ...]
@@ -146,6 +149,11 @@ class ZeroCurve:
             raise ValueError("interpolation must be 'linear_zero' or 'log_linear_discount'")
         if self.extrapolation not in _EXTRAPOLATIONS:
             raise ValueError("extrapolation must be 'raise', 'flat_zero' or 'flat_forward'")
+        if times[0] == 0.0 and self.interpolation == "log_linear_discount":
+            raise ValueError(
+                "times must start after 0 for 'log_linear_discount': a zero rate at t = 0 "
+                "does not enter ln P and would be ignored"
+            )
         object.__setattr__(self, "times", times)
         object.__setattr__(self, "rates", rates)
 
@@ -242,10 +250,7 @@ class ZeroCurve:
         if tt == 0.0:
             short = self.instantaneous_forward(0.0)
             return short if m <= 0 else m * math.expm1(short / m)
-        rt = self._rate_time(tt)
-        if m == 0:
-            return rt / tt
-        return rate_from_discount(math.exp(-rt), tt, compounding)
+        return _rate_from_log(self._rate_time(tt), tt, m)
 
     def forward(self, t1: float, t2: float, *, compounding: Compounding = "continuous") -> float:
         """Forward rate between ``t1`` and ``t2 > t1`` implied by ``P(t1) / P(t2)``."""
@@ -254,9 +259,7 @@ class ZeroCurve:
         if b <= a:
             raise ValueError("t2 must be greater than t1")
         diff = self._rate_time(b) - self._rate_time(a)
-        if _periods(compounding) == 0:
-            return diff / (b - a)
-        return rate_from_discount(math.exp(-diff), b - a, compounding)
+        return _rate_from_log(diff, b - a, _periods(compounding))
 
     def bumped(self, shift: float, pillar: int | None = None) -> ZeroCurve:
         """A new curve with ``shift`` added to every pillar rate, or to one ``pillar`` index."""
@@ -471,8 +474,9 @@ class CurveFit:
 
     Attributes:
         model: ``"nelson_siegel"`` or ``"svensson"``.
-        params: ``(beta0, beta1, beta2, tau)`` or ``(beta0, beta1, beta2, beta3, tau1, tau2)``
-            with ``tau1 <= tau2``.
+        params: ``(beta0, beta1, beta2, tau)`` or ``(beta0, beta1, beta2, beta3, tau1, tau2)``.
+            ``tau1`` is the decay shared by the ``beta1`` and ``beta2`` terms and may be
+            larger or smaller than ``tau2``.
         rmse: root mean squared residual: zero-yield errors (decimals) for a yield fit,
             weighted price errors for a bond fit.
         converged: whether Levenberg-Marquardt met a tolerance from the best start.
@@ -551,12 +555,8 @@ def _polish(
         if best is None or res.cost < best.cost:
             best = res
     assert best is not None
-    params = list(best.x)
-    if model == "svensson" and params[4] > params[5]:
-        params[2], params[3] = params[3], params[2]
-        params[4], params[5] = params[5], params[4]
     rmse = math.sqrt(2.0 * best.cost / n_obs)
-    return CurveFit(model, tuple(params), rmse, best.converged)
+    return CurveFit(model, tuple(best.x), rmse, best.converged)
 
 
 def _linear_starts(
@@ -621,23 +621,24 @@ def fit_svensson(
 ) -> CurveFit:
     """Fit Svensson to continuously compounded zero yields by least squares.
 
-    Multi-start over every pair ``tau1 < tau2`` from ``tau_starts`` (default 0.5 to 10 years):
-    linear least squares for the four betas, then Levenberg-Marquardt over all six parameters
-    from the three best pairs.  Needs at least 6 observations.  The two hump terms are
-    interchangeable, so the result is reported with ``tau1 <= tau2``.  The problem is poorly
+    Multi-start over every ordered pair ``(tau1, tau2)`` of distinct values from
+    ``tau_starts`` (default 0.5 to 10 years): linear least squares for the four betas, then
+    Levenberg-Marquardt over all six parameters from the four best pairs.  Needs at least 6
+    observations.  ``tau1`` also drives the ``beta1`` term, so the two decays are not
+    interchangeable and no ordering is imposed on the result.  The problem is poorly
     conditioned when the two decays are close; check ``rmse`` and ``converged``.
     """
     ts, ys = _check_yields(times, yields, 6)
     taus = _check_taus(tau_starts, _SV_TAUS)
     if len(taus) < 2:
         raise ValueError("tau_starts needs at least 2 distinct values for Svensson")
-    pairs = [(a, b) for i, a in enumerate(taus) for b in taus[i + 1 :]]
+    pairs = [(a, b) for a in taus for b in taus if a != b]
     starts = _linear_starts(ts, ys, pairs, _sv)
 
     def residuals(p: list[float]) -> list[float]:
         return [_sv(t, p) - y for t, y in zip(ts, ys, strict=True)]
 
-    return _polish("svensson", residuals, starts, len(ts), 3)
+    return _polish("svensson", residuals, starts, len(ts), 4)
 
 
 def _fit_bonds(
@@ -718,14 +719,14 @@ def fit_svensson_bonds(
 ) -> CurveFit:
     """Fit Svensson to dirty bond prices by least squares.
 
-    As :func:`fit_nelson_siegel_bonds`, with starts on every pair ``tau1 < tau2`` from
-    ``tau_starts`` (default 1, 3, 8 years).  Needs at least 6 bonds.  Six parameters are
-    weakly identified by few bonds; check ``rmse`` and ``converged``.
+    As :func:`fit_nelson_siegel_bonds`, with starts on every ordered pair ``(tau1, tau2)`` of
+    distinct values from ``tau_starts`` (default 1, 3, 8 years).  Needs at least 6 bonds.
+    Six parameters are weakly identified by few bonds; check ``rmse`` and ``converged``.
     """
     taus = _check_taus(tau_starts, (1.0, 3.0, 8.0))
     if len(taus) < 2:
         raise ValueError("tau_starts needs at least 2 distinct values for Svensson")
-    pairs = [(a, b) for i, a in enumerate(taus) for b in taus[i + 1 :]]
+    pairs = [(a, b) for a in taus for b in taus if a != b]
     return _fit_bonds("svensson", bonds, prices, weights, pairs)
 
 
