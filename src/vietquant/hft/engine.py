@@ -31,9 +31,14 @@ anything else stamped at the same nanosecond, so a fill at the settlement instan
 Payments are in :attr:`funding_log` and ``result.stats["funding_pnl"]``; they are already part of
 equity.  Funding needs the Python loop (the native core does not know it).
 
+**Reference feeds** (``refs=``, see :mod:`vietquant.hft.reference`): books of other instruments
+or venues the strategy reads but does not trade, replayed on the local clock as a fifth source
+(after the local feed at a tied nanosecond).  ``ref(name)`` is that book; ``wait_next_feed`` also
+wakes on a reference event.  Reference feeds need the Python loop.
+
 Diagnostics (:mod:`vietquant.diagnostics`): the ``run`` probe times every call that advances the
-replay, ``events`` counts feed events processed, and ``finish`` counts orders, fills, lost cancel
-races and funding settlements.
+replay, ``events`` counts feed events processed (``ref_events`` the reference ones), and
+``finish`` counts orders, fills, lost cancel races and funding settlements.
 """
 
 from __future__ import annotations
@@ -41,7 +46,7 @@ from __future__ import annotations
 import heapq
 import math
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 
 from vietquant import diagnostics as diag
@@ -82,6 +87,7 @@ class HftBacktest:
         native: bool | None = None,
         impact: ImpactModel | dict[str, object] | None = None,
         funding: FundingSchedule | None = None,
+        refs: Mapping[str, tuple[HftAsset, Sequence[ev.Event]]] | None = None,
     ) -> None:
         if on_disorder not in ("sort", "raise"):
             raise ValueError("on_disorder must be 'sort' or 'raise'")
@@ -124,13 +130,19 @@ class HftBacktest:
         if record_interval_ns is not None and record_interval_ns < 1:
             raise ValueError("record_interval_ns must be positive")
         self._funding: tuple[FundingPoint, ...] = funding.points if funding is not None else ()
+        self._init_refs(refs or {})
+        python_only = None
+        if self._funding:
+            python_only = "funding needs"
+        elif self.ref_depths:
+            python_only = "reference feeds need"
         self._core = None
-        if native is not False and not self._funding:
+        if native is not False and python_only is None:
             self._core = hft_native.build_core(
                 self, tape, record_interval_ns, required=bool(native)
             )
-        elif native and self._funding:
-            raise ValueError("native=True but funding needs the Python engine")
+        elif native and python_only is not None:
+            raise ValueError(f"native=True but {python_only} the Python engine")
         if self._core is not None:
             moved_x, moved_l = self._core.moved
         else:
@@ -188,6 +200,7 @@ class HftBacktest:
             first = min(
                 (self._lc_ts[0] if self._lc_ts else _INF),
                 (self._ex_ts[0] if self._ex_ts else _INF),
+                (self._rf_ts[0] if self._rf_ts else _INF),
             )
         self.now = 0 if first == _INF else first
         self.start_ts = self.now
@@ -200,6 +213,33 @@ class HftBacktest:
         self.samples: list[tuple[int, int, Decimal, Decimal | None]] = []
         self._last_mid: Decimal | None = None
         self.events_processed = 0
+
+    def _init_refs(self, refs: Mapping[str, tuple[HftAsset, Sequence[ev.Event]]]) -> None:
+        """Merge the reference tapes into one local-clock timeline (stable per feed)."""
+        self.ref_depths: dict[str, Depth] = {}
+        """Book of every reference feed as the strategy currently sees it."""
+        self.ref_trades: dict[str, list[tuple[int, int, int, int]]] = {}
+        """Prints of every reference feed seen so far ``(local_ts, aggressor, tick, lots)``;
+        :meth:`clear_last_trades` clears them."""
+        slots: list[tuple[Depth, list[tuple[int, int, int, int]]]] = []
+        merged: list[tuple[int, int, ev.Event]] = []
+        for i, (name, feed) in enumerate(refs.items()):
+            asset, tape = feed
+            depth = Depth(asset.tick_size, asset.lot_size, asset)
+            trades: list[tuple[int, int, int, int]] = []
+            self.ref_depths[name] = depth
+            self.ref_trades[name] = trades
+            slots.append((depth, trades))
+            for e in tape:
+                if e.kind not in (ev.DEPTH, ev.SNAPSHOT, ev.CLEAR, ev.TRADE):
+                    raise ValueError(f"reference feed {name!r} must be market-by-price")
+                if e.local_ts >= 0:
+                    merged.append((e.local_ts, i, e))
+        merged.sort(key=lambda t: t[0])
+        self._rf_slots = slots
+        self._rf = [(i, e) for _, i, e in merged]
+        self._rf_ts = [t for t, _, _ in merged]
+        self._ig = 0
 
     # ===================================================================================
     # strategy API
@@ -214,6 +254,13 @@ class HftBacktest:
     def depth(self) -> Depth:
         """The book as the strategy currently sees it (local clock)."""
         return self.l_depth
+
+    def ref(self, name: str) -> Depth:
+        """The book of reference feed ``name`` as the strategy currently sees it."""
+        try:
+            return self.ref_depths[name]
+        except KeyError:
+            raise KeyError(f"no reference feed {name!r}; have {sorted(self.ref_depths)}") from None
 
     @property
     def position(self) -> int:
@@ -269,6 +316,7 @@ class HftBacktest:
         return (
             self._ie >= len(self._ex)
             and self._il >= len(self._lc)
+            and self._ig >= len(self._rf_ts)
             and not self._to_exch
             and not self._to_local
         )
@@ -292,7 +340,8 @@ class HftBacktest:
         return hit
 
     def wait_next_feed(self, include_order_resp: bool = False, timeout_ns: int = -1) -> bool:
-        """Run until the next local feed event (optionally also any order response)."""
+        """Run until the next local feed event, of the traded book or of a reference feed
+        (optionally also any order response)."""
         until = _INF if timeout_ns < 0 else self.now + timeout_ns
         hit = self._run(until, stop_feed=True, stop_any_resp=include_order_resp)
         if not hit and timeout_ns >= 0:
@@ -386,6 +435,8 @@ class HftBacktest:
 
     def clear_last_trades(self) -> None:
         self.last_trades.clear()
+        for trades in self.ref_trades.values():
+            trades.clear()
 
     def clear_inactive_orders(self) -> None:
         """Forget finished orders the strategy no longer needs (frees their ids)."""
@@ -495,12 +546,15 @@ class HftBacktest:
     def _loop(self, until: int, stop_feed: bool, stop_resp: int, stop_any_resp: bool) -> bool:
         ex, ex_ts, lc, lc_ts = self._ex, self._ex_ts, self._lc, self._lc_ts
         nex, nlc = len(ex), len(lc)
+        rf, rf_ts = self._rf, self._rf_ts
+        nrf = len(rf_ts)
         to_exch, to_local = self._to_exch, self._to_local
-        ie, il = self._ie, self._il
+        ie, il, ig = self._ie, self._il, self._ig
         fund_ts = self._fund_ts
         nfu = len(fund_ts)
         hit = False
         count = 0
+        ref_count = 0
         imp_q = self._imp_q
         vis_q = self._vis_q
         try:
@@ -512,6 +566,7 @@ class HftBacktest:
                 r = self._imp_head() if imp_q is not None else _INF
                 v = vis_q[0][0] if vis_q else _INF
                 f = fund_ts[self._ifund] if self._ifund < nfu else _INF
+                g = rf_ts[ig] if ig < nrf else _INF
                 m = a if a <= b else b
                 if c < m:
                     m = c
@@ -523,6 +578,8 @@ class HftBacktest:
                     m = v
                 if f < m:
                     m = f
+                if g < m:
+                    m = g
                 if m > until or m == _INF:
                     break
                 if m >= self._next_rec:
@@ -547,6 +604,15 @@ class HftBacktest:
                     if stop_feed:
                         hit = True
                         break
+                elif g == m:
+                    slot, e = rf[ig]
+                    self._ref_event(self._rf_slots[slot], e, m)
+                    ig += 1
+                    ref_count += 1
+                    self.now = m
+                    if stop_feed:
+                        hit = True
+                        break
                 elif v == m:
                     self._vis_apply()
                 else:
@@ -557,10 +623,12 @@ class HftBacktest:
                         hit = True
                         break
         finally:
-            self._ie, self._il = ie, il
+            self._ie, self._il, self._ig = ie, il, ig
             self.events_processed += count
             if count:
                 diag.count(__name__, "events", count)
+            if ref_count:
+                diag.count(__name__, "ref_events", ref_count)
         return hit
 
     def _record_until(self, t: int) -> None:
@@ -597,6 +665,19 @@ class HftBacktest:
     # ===================================================================================
     # local side
     # ===================================================================================
+
+    @staticmethod
+    def _ref_event(
+        slot: tuple[Depth, list[tuple[int, int, int, int]]], e: ev.Event, ts: int
+    ) -> None:
+        depth, trades = slot
+        kind, _, _, side, px, qty, _ = e
+        if kind == ev.DEPTH or kind == ev.SNAPSHOT:
+            depth.set_level(side, px, qty)
+        elif kind == ev.TRADE:
+            trades.append((ts, side, px, qty))
+        else:
+            depth.clear(side)
 
     def _l_event(self, e: ev.Event, ts: int) -> None:
         kind, tx, _, side, px, qty, oid = e

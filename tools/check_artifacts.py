@@ -750,6 +750,7 @@ PACKAGE_FILES = (
     "runtime/killswitch.py",
     "runtime/reconcile.py",
     "runtime/venues/multi.py",
+    "hft/reference.py",
 )
 
 DIST_INFO_FILES = (
@@ -782,6 +783,8 @@ EXAMPLES_FILES = (
     "examples/fund/global_multistrat.json",
     "examples/fund/tutorial_hedge_fund.py",
     "examples/hft/compare_queues.py",
+    "examples/hft/cross_maker_lead_lag.json",
+    "examples/hft/cross_venue_grid.py",
     "examples/hft/mm_prob_1ms.json",
     "examples/hft/mm_prob_20ms.json",
     "examples/hft/mm_riskaverse_1ms.json",
@@ -1553,6 +1556,7 @@ TESTS_FILES = (
     "tests/fixtures/hyperliquid/signing_vectors.json",
     "tests/fixtures/hyperliquid/ws_market_btc_2026-12-08.jsonl",
     "tests/fixtures/hyperliquid/ws_user_2026-12-08.jsonl",
+    "tests/test_hft_reference.py",
 )
 TOOLS_FILES = (
     "tools/bench/native_bench.py",

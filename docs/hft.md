@@ -283,10 +283,13 @@ fills, no response latency: screen here, confirm with `HftBacktest`.
 ## CLI
 
 `vietquant hft run CONFIG [--json] [--out FILE]`, `vietquant hft synth OUT.csv`,
-`vietquant hft validate TAPE.csv` (the module is `vietquant.cli.hft`). Config keys: `data` (`source` synthetic/csv/jsonl), `asset` (grid or `market` +
+`vietquant hft validate TAPE.csv` (the module is `vietquant.cli.hft`). Config keys: `data` (`source`
+synthetic/lead_lag/csv/jsonl; `local_latency_ns` re-stamps a recording's local clock), `asset` (grid or `market` +
 `reference_price`), `latency` (`constant`, `intp`, `feed`, `cubic`), `queue`, `exchange`, `fees`
-(object or `"market"`), `initial_cash`, `record_interval_ns`, `strategy` (`{"name": "market_maker", ...}`
-or `{"callable": "pkg.mod:fn", "params": {...}}`; see `vietquant.hft.strategies.MarketMaker`). The
+(object or `"market"`), `funding`, `impact`, `refs` (reference feeds of other venues the strategy reads but does not
+trade; see [Cross-venue market making](cross-venue.md)), `initial_cash`, `record_interval_ns`, `strategy`
+(`{"name": "market_maker", ...}`, `{"name": "cross_maker", "ref": ..., ...}` or
+`{"callable": "pkg.mod:fn", "params": {...}}`; see `vietquant.hft.strategies`). The
 synthetic generator makes the example run offline:
 
 ```python
@@ -433,6 +436,7 @@ Where the two intentionally differ (the cross-check works around each):
   (not verified against the source); L3 is for futures/crypto vendor feeds.
 * Order requests may overtake each other under variable latency (a cancel can arrive before its
   order and then be rejected). That is intentional.
-* One lot grid per run (the tick grid may be a band ladder); session phases (ATO/ATC auctions,
+* One traded instrument and one lot grid per run (the tick grid may be a band ladder); other
+  venues enter only as read-only reference feeds (`refs=`). Session phases (ATO/ATC auctions,
   daily price limits, T+n) are not modelled here: use `vietquant.market` and the bar engine for those.
 * Simulation results are not live execution.

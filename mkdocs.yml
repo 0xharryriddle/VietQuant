@@ -212,6 +212,7 @@ nav:
           - Tick-level (HFT) backtesting: hft.md
           - Fees, funding, calibration and divergence: hft-calibration.md
           - Crypto order-flow alpha: crypto-alpha.md
+          - Cross-venue market making: cross-venue.md
           - Native hot path: hot-path.md
           - Performance: performance.md
       - Portfolios:

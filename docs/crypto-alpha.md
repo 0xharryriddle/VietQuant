@@ -13,7 +13,7 @@ Three modules and one command:
 
 | Piece | What it does |
 |---|---|
-| `vietquant.hft.alpha` | Seven causal signals sampled on a time grid; forward returns; information coefficient (IC) in blocked folds with an embargo; cost-aware hit rate; decay curve; a causality audit; a seeded tape with a known predictor. |
+| `vietquant.hft.alpha` | Seven causal signals sampled on a time grid, plus `ref_lead` when a second venue is given; forward returns; information coefficient (IC) in blocked folds with an embargo; cost-aware hit rate; decay curve; a causality audit; a seeded tape with a known predictor. |
 | `vietquant.hft.markout` | Markouts of public trades, engine fills or recorded `FillEvent`s at several horizons, by side, liquidity and size; adverse-selection reading. |
 | `vietquant hft study` | Reads a tape, runs the study, prints a table and writes a Research Card with the rule stated before the run. |
 
@@ -35,6 +35,7 @@ at grid time `t` uses only events with `local_ts <= t`.
 | `microprice` | Micro-price minus mid in ticks (Stoikov 2018), from `vietquant.optimal.fit_microprice` fitted once on the first `fit_s` seconds. |
 | `trade_imbalance` | `(buy volume - sell volume) / total` over the trailing window, by aggressor. |
 | `hawkes` | `(lambda_buy - lambda_sell) / (lambda_buy + lambda_sell)` of a two-type exponential Hawkes process (`vietquant.pointprocess.fit_trade_sign_hawkes`, EM) fitted once on the first `fit_s` seconds and filtered online afterwards (Bacry, Mastromatteo and Muzy 2015). |
+| `ref_lead` | Only with a reference book (`compute_signals(..., ref_events=...)`, `hft study --ref`): how far the reference mid moved over the trailing window beyond this book's mid, `1e4 * (log(R_t / R_{t-w}) - log(M_t / M_{t-w}))` in bps. Not in the default set; see [Cross-venue market making](cross-venue.md). |
 
 `microprice` and `hawkes` need a fit. The fit happens once, at the grid time `fit_s` after the start, on events up to
 that time; the signal is `NaN` before it and uses the fitted model after it, so no value depends on a later event and
@@ -210,7 +211,9 @@ vietquant hft study --synthetic planted --seed 7 --duration-s 600 --signal ofi,q
 `TAPE` is a recorder JSONL file or directory (`vietquant live record`), a lake root (needs `--instrument
 VENUE:SYMBOL`) or an hft CSV (`vietquant hft synth`, `save_csv`); `--format` forces one, and `--tick-size` /
 `--lot-size` (the instrument's, from its venue rules) convert prices and sizes to ticks and lots. Without `TAPE`,
-`--synthetic planted|null|flow` builds a seeded tape. Run on a planted tape:
+`--synthetic planted|null|flow|lead_lag` builds a seeded tape (`lead_lag` also brings a reference that leads it by
+`--lag-ms`). `--ref DIR --ref-instrument VENUE:SYMBOL --ref-tick-size T` adds another venue's recording as the
+reference of `ref_lead` (its quotes are read, and only those that change a price). Run on a planted tape:
 
 ```text
 tape synthetic(planted, seed=7): 45820 events, 6000 samples every 100 ms over 599.9 s
@@ -253,13 +256,15 @@ not_supported`: the best cell is the queue imbalance at 5 s with IC +0.058 and p
 
 | Option | Meaning |
 |---|---|
-| `--signal` | `all` (default) or any of `ofi`, `ofi_ml`, `queue_imbalance`, `depth_imbalance`, `microprice`, `trade_imbalance`, `hawkes`; repeat or comma-separate. |
+| `--signal` | `all` (default) or any of `ofi`, `ofi_ml`, `queue_imbalance`, `depth_imbalance`, `microprice`, `trade_imbalance`, `hawkes`, `ref_lead`; repeat or comma-separate. `all` includes `ref_lead` only when there is a reference. |
 | `--horizons` | Forward-return horizons, e.g. `100ms,1s,5s,30s` (default). A multiple of `--sample-ms`. |
 | `--sample-ms`, `--window-ms`, `--levels` | Grid step (100), OFI and trade window (1000) and depth of `ofi_ml` / `depth_imbalance` (5). |
 | `--fit-s` | Calibration time of `microprice` and `hawkes`; default is the smaller of 300 s and 30% of the tape. |
 | `--folds`, `--embargo-ms`, `--alpha` | 6 folds, embargo equal to the horizon, family-wise level 0.05. |
 | `--taker-fee-bps`, `--venue`, `--legs`, `--trade-fraction` | Cost model (see [Evaluation](#evaluation)). |
 | `--fills` | Recorder JSONL of `FillEvent`s: also print their markouts. |
+| `--ref`, `--ref-instrument`, `--ref-tick-size`, `--ref-lot-size` | A second venue's recording, read as the reference book of `ref_lead`. |
+| `--lag-ms` | Lead of the `--synthetic lead_lag` reference (default 200). |
 | `--card OUT`, `--json OUT` | A Research Card (`.json`, `.md`, `.html`); the full result as JSON. |
 
 Bad input exits 2 with one line on stderr; a verdict, supported or not, exits 0.

@@ -21,6 +21,16 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [Deployment](https://0xharryriddle.github.io/VietQuant/deployment/): the REST API server, including the macro and chart routes
 - [Python API](https://0xharryriddle.github.io/VietQuant/python-api/)
 
+## Tick-level backtesting and crypto perpetuals
+
+- [Tick-level (HFT) backtesting](https://0xharryriddle.github.io/VietQuant/hft/): tick, L2 and L3 replay with exchange and local clocks, queue and latency models
+- [Fees, funding, calibration and divergence](https://0xharryriddle.github.io/VietQuant/hft-calibration/): venue fee tiers, funding, latency and queue calibration from recordings
+- [Crypto order-flow alpha](https://0xharryriddle.github.io/VietQuant/crypto-alpha/): `vietquant hft study`, causal order-book signals, out-of-sample tests and markouts
+- [Cross-venue market making](https://0xharryriddle.github.io/VietQuant/cross-venue/): reference feeds of other venues, `CrossVenueMaker`, `ref_lead`, Hyperliquid quoted from Binance
+- [Native hot path](https://0xharryriddle.github.io/VietQuant/hot-path/): book, signals and quotes in Rust with a Python reference
+- [Hyperliquid](https://0xharryriddle.github.io/VietQuant/hyperliquid/) and [Binance USD-M](https://0xharryriddle.github.io/VietQuant/binance-usdm/): perpetual data over websockets, testnet brokers
+- [Crypto perpetuals live](https://0xharryriddle.github.io/VietQuant/live-crypto/): reconciliation, the kill switch and the mainnet gate
+
 ## Quant mathematics
 
 - [Overview](https://0xharryriddle.github.io/VietQuant/quant-math/): modules, validation evidence and limits

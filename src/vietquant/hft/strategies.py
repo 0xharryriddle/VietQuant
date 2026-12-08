@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -65,7 +66,116 @@ class MarketMaker:
             bt.clear_inactive_orders()
 
 
-STRATEGIES: dict[str, Callable[..., Callable[[HftBacktest], None]]] = {"market_maker": MarketMaker}
+@dataclass(slots=True)
+class CrossVenueMaker:
+    """Two-sided quoter whose fair value comes from a reference feed (``HftBacktest(refs=...)``).
+
+    At every wake-up (a feed event of the traded book or of the reference, an order response, or
+    ``timer_ns`` of silence) it computes
+
+    * ``basis``: an exponentially weighted mean of ``log(mid / ref_mid)`` with half-life
+      ``basis_halflife_ns`` on the local clock, so a slow price difference between the venues is
+      absorbed while a fast move of the reference is not;
+    * ``fair = ref_mid * exp(basis) * (1 - skew_bps * 1e-4 * position / max_position)``;
+
+    and quotes ``qty_lots`` at ``fair * (1 - half_spread_bps * 1e-4)`` (rounded down) and
+    ``fair * (1 + half_spread_bps * 1e-4)`` (rounded up), never crossing the traded touch.  A
+    live quote is replaced once its price is ``requote_ticks`` or more away from the target;
+    quoting a side stops at ``max_position`` lots.  Nothing is quoted during ``warmup_ns`` after
+    the first price of both books, and both quotes are pulled while the reference mid has not
+    changed for ``max_ref_age_ns`` (a gap in the reference feed must not leave quotes priced on a
+    stale fair value; ``0`` turns this off).  After a run, ``requotes`` counts replaced quotes and
+    ``stale_pulls`` the wake-ups spent with the quotes pulled for a stale reference.
+
+    The edge it is built for: when the reference leads, the quote moves out of the way before
+    the traded book does, so fewer of its fills are the stale quotes informed takers pick off.
+    Whether that pays after fees is an empirical question (``docs/cross-venue.md``).
+    """
+
+    ref: str = "ref"
+    half_spread_bps: float = 2.0
+    qty_lots: int = 1
+    max_position: int = 5
+    skew_bps: float = 1.0
+    basis_halflife_ns: int = 30_000_000_000
+    warmup_ns: int = 10_000_000_000
+    requote_ticks: int = 1
+    max_ref_age_ns: int = 5_000_000_000
+    timer_ns: int = 100_000_000
+    post_only: bool = True
+    stale_pulls: int = 0
+    requotes: int = 0
+
+    def __call__(self, bt: HftBacktest) -> None:
+        if self.max_position < self.qty_lots or self.qty_lots < 1:
+            raise ValueError("need 1 <= qty_lots <= max_position")
+        tif = TimeInForce.GTX if self.post_only else TimeInForce.GTC
+        asset = bt.asset
+        tick = float(asset.tick_size)
+        ref = bt.ref(self.ref)
+        rtick = float(ref.tick_size) / 2.0  # (bid + ask) ticks * rtick = mid
+        tau = self.basis_halflife_ns / math.log(2.0)
+        hs = self.half_spread_bps * 1e-4
+        live: dict[int, int] = {}
+        next_id = 1
+        basis: float | None = None
+        t_basis = start = ref_t = 0
+        last_ref = -1
+        while not bt.done:
+            bt.wait_next_feed(include_order_resp=True, timeout_ns=self.timer_ns)
+            d = bt.depth
+            if not (d.has_bid and d.has_ask and ref.has_bid and ref.has_ask):
+                continue
+            now = bt.current_timestamp
+            ref_ticks = ref.best_bid_tick + ref.best_ask_tick
+            ref_mid = ref_ticks * rtick
+            mid = (d.best_bid_tick + d.best_ask_tick) * tick / 2.0
+            x = math.log(mid / ref_mid)
+            if basis is None:
+                basis, t_basis, start, ref_t, last_ref = x, now, now, now, ref_ticks
+            else:
+                basis += (1.0 - math.exp(-(now - t_basis) / tau)) * (x - basis)
+                t_basis = now
+                if ref_ticks != last_ref:
+                    last_ref, ref_t = ref_ticks, now
+            if now - start < self.warmup_ns:
+                continue
+            pos = bt.position
+            stale = self.max_ref_age_ns > 0 and now - ref_t > self.max_ref_age_ns
+            if stale:
+                self.stale_pulls += 1
+            skew = 1.0 - self.skew_bps * 1e-4 * pos / self.max_position
+            fair = ref_mid * math.exp(basis) * skew
+            bid = math.floor(fair * (1.0 - hs) / tick)
+            ask = math.ceil(fair * (1.0 + hs) / tick)
+            bid = asset.snap(min(bid, asset.step(d.best_ask_tick, -1)), True)
+            ask = asset.snap(max(ask, asset.step(d.best_bid_tick, 1)), False)
+            for side, price, allowed in (
+                (1, bid, not stale and pos + self.qty_lots <= self.max_position),
+                (-1, ask, not stale and pos - self.qty_lots >= -self.max_position),
+            ):
+                oid = live.get(side)
+                order = bt.orders.get(oid) if oid is not None else None
+                if order is not None and order.status.active:
+                    if allowed and abs(order.price - price) < self.requote_ticks:
+                        continue
+                    if order.req.name != "CANCEL":
+                        bt.cancel(oid)  # type: ignore[arg-type]
+                    if allowed:
+                        self.requotes += 1
+                if not allowed or price < 1:
+                    continue
+                live[side] = next_id
+                send = bt.submit_buy_ticks if side > 0 else bt.submit_sell_ticks
+                send(next_id, price, self.qty_lots, tif)
+                next_id += 1
+            bt.clear_inactive_orders()
+
+
+STRATEGIES: dict[str, Callable[..., Callable[[HftBacktest], None]]] = {
+    "market_maker": MarketMaker,
+    "cross_maker": CrossVenueMaker,
+}
 
 
 def make_strategy(spec: dict[str, Any]) -> Callable[[HftBacktest], None]:

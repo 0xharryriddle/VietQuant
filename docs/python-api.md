@@ -102,6 +102,7 @@ result = vq.run_backtest(data, instruments, MeanReversion(), config)
 - `vietquant.adapters.hyperliquid` (`HyperliquidData`, `HyperliquidBroker`) and `vietquant.adapters.binance_usdm` (`BinanceUsdmData`, `BinanceUsdmBroker`): books, trades, quotes and `FundingEvent`s over websockets, history over REST, testnet brokers ([Hyperliquid](hyperliquid.md), [Binance USD-M](binance-usdm.md)). The `*_wire` modules are the sans-IO cores; `vietquant.adapters.eth_sign` is standard-library Keccak-256, secp256k1 and EIP-712.
 - `vietquant.hft.fees` (`fee_tier`, `fee_model`, `FundingSchedule`), `vietquant.hft.calibrate` (`calibrate`, `feed_latency`, `fit_queue`) and `vietquant.hft.divergence` (`diverge`) ([guide](hft-calibration.md)).
 - `vietquant.hft.alpha` (`compute_signals`, `evaluate`) and `vietquant.hft.markout` (`markouts`, `adverse_selection`) ([guide](crypto-alpha.md)).
+- `vietquant.hft.reference` (`RefFeed`, `load_ref_jsonl`, `synthetic_lead_lag`), `HftBacktest(refs=...)` and `vietquant.hft.strategies.CrossVenueMaker`: quoting one venue from another's prices ([guide](cross-venue.md)).
 - `vietquant.hft.hotpath.make_hotpath`: the quoting hot path, native when built ([guide](hot-path.md)).
 - `vietquant.runtime.killswitch` and `vietquant.runtime.reconcile`: the kill switch and reconciliation of a trading node ([guide](live-crypto.md)).
 

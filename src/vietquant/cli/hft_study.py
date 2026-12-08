@@ -40,7 +40,8 @@ _SIGNAL_NAMES = (
     "trade_imbalance",
     "hawkes",
 )
-_SYNTHETIC = ("planted", "null", "flow")
+_REF_SIGNAL_NAMES = ("ref_lead",)  # vietquant.hft.alpha.REF_SIGNALS
+_SYNTHETIC = ("planted", "null", "flow", "lead_lag")
 _PAPERS: tuple[dict[str, str], ...] = (
     {
         "title": "Cont, Kukanov and Stoikov (2014), The Price Impact of Order Book Events, "
@@ -93,16 +94,31 @@ def add_study_parser(actions: argparse._SubParsersAction) -> None:
         "--synthetic",
         choices=_SYNTHETIC,
         help="use a seeded synthetic tape instead of TAPE: planted (known predictor), null "
-        "(same book, no predictor) or flow (Hawkes order-flow simulator)",
+        "(same book, no predictor), flow (Hawkes order-flow simulator) or lead_lag (a traded "
+        "tape and a reference that leads it by --lag-ms)",
     )
     study.add_argument("--seed", type=int, default=0, help="seed of a synthetic tape")
     study.add_argument("--duration-s", type=float, default=600.0, help="synthetic tape length")
     study.add_argument("--strength", type=float, default=0.4, help="planted predictor strength")
     study.add_argument(
+        "--lag-ms", type=float, default=200.0, help="lead of the lead_lag reference (default 200)"
+    )
+    study.add_argument(
+        "--ref",
+        type=Path,
+        metavar="PATH",
+        help="reference recording (recorder JSONL file or directory) of another venue or "
+        "instrument: adds the ref_lead signal (needs --ref-instrument and --ref-tick-size)",
+    )
+    study.add_argument("--ref-instrument", help="VENUE:SYMBOL of the reference")
+    study.add_argument("--ref-tick-size", help="price tick of the reference")
+    study.add_argument("--ref-lot-size", default="1", help="size lot of the reference (default 1)")
+    study.add_argument(
         "--signal",
         action="append",
         metavar="NAME",
-        help=f"signal(s), repeat or comma-separate: all (default) or {', '.join(_SIGNAL_NAMES)}",
+        help="signal(s), repeat or comma-separate: all (default) or "
+        f"{', '.join(_SIGNAL_NAMES + _REF_SIGNAL_NAMES)} (ref_lead needs a reference)",
     )
     study.add_argument(
         "--horizons",
@@ -173,16 +189,46 @@ def parse_horizons(text: str) -> list[int]:
     return out
 
 
-def parse_signals(values: list[str] | None) -> tuple[str, ...]:
-    from vietquant.hft.alpha import SIGNALS
+def parse_signals(values: list[str] | None, *, with_ref: bool = False) -> tuple[str, ...]:
+    """The signal names of ``--signal``; ``all`` adds ``ref_lead`` when there is a reference."""
+    from vietquant.hft.alpha import REF_SIGNALS, SIGNALS
 
     names = [n.strip() for v in (values or ["all"]) for n in v.split(",") if n.strip()]
     if "all" in names:
-        return SIGNALS
-    unknown = [n for n in names if n not in SIGNALS]
+        return SIGNALS + REF_SIGNALS if with_ref else SIGNALS
+    known = SIGNALS + REF_SIGNALS
+    unknown = [n for n in names if n not in known]
     if unknown:
-        raise ValueError(f"unknown signal {unknown[0]!r}; choose from {', '.join(SIGNALS)}")
+        raise ValueError(f"unknown signal {unknown[0]!r}; choose from {', '.join(known)}")
+    if not with_ref and any(n in REF_SIGNALS for n in names):
+        raise ValueError("ref_lead needs a reference: give --ref (or --synthetic lead_lag)")
     return tuple(dict.fromkeys(names))
+
+
+def load_ref(args: argparse.Namespace) -> tuple[list[Event], str] | None:
+    """``(reference events, source)`` of ``--ref``, or ``None`` without one."""
+    if args.ref is None:
+        return None
+    from vietquant.hft.asset import HftAsset
+    from vietquant.hft.reference import load_ref_jsonl
+
+    if args.synthetic:
+        raise ValueError("--ref reads a recording; a synthetic tape brings its own (lead_lag)")
+    if not args.ref_instrument or not args.ref_tick_size:
+        raise ValueError("--ref needs --ref-instrument and --ref-tick-size")
+    if not args.ref.exists():
+        raise ValueError(f"{args.ref} does not exist")
+    try:
+        tick, lot = Decimal(args.ref_tick_size), Decimal(args.ref_lot_size)
+    except InvalidOperation:
+        raise ValueError("--ref-tick-size and --ref-lot-size must be decimal numbers") from None
+    if not (tick.is_finite() and lot.is_finite() and tick > 0 and lot > 0):
+        raise ValueError("--ref-tick-size and --ref-lot-size must be positive")
+    asset = HftAsset(symbol=args.ref_instrument.split(":")[-1], tick_size=tick, lot_size=lot)
+    events = load_ref_jsonl(args.ref, asset, instrument=args.ref_instrument)
+    if not events:
+        raise ValueError(f"the reference {args.ref} has no quotes for {args.ref_instrument}")
+    return events, f"jsonl:{args.ref.name}:{args.ref_instrument}"
 
 
 def _asset(args: argparse.Namespace) -> HftAsset:
@@ -208,12 +254,23 @@ def _detect_format(path: Path, requested: str) -> str:
     return "jsonl" if path.name.endswith((".jsonl", ".jsonl.gz")) else "csv"
 
 
-def load_tape(args: argparse.Namespace) -> tuple[HftAsset, list[Event], str]:
-    """``(asset, events, source)`` of the tape the arguments name."""
+def load_tape(
+    args: argparse.Namespace,
+) -> tuple[HftAsset, list[Event], str, tuple[list[Event], str] | None]:
+    """``(asset, events, source, reference)`` of the tape the arguments name; ``reference`` is
+    ``(events, source)`` of ``--ref`` or of a ``lead_lag`` tape, else ``None``."""
     if args.synthetic:
         from vietquant.hft.alpha import planted_events
         from vietquant.hft.data import synthetic_events
 
+        if args.synthetic == "lead_lag":
+            from vietquant.hft.reference import synthetic_lead_lag
+
+            asset, events, ref = synthetic_lead_lag(
+                seed=args.seed, duration_s=args.duration_s, lag_ms=args.lag_ms
+            )
+            source = f"synthetic(lead_lag, seed={args.seed}, lag={args.lag_ms:g} ms)"
+            return asset, events, source, (ref.events, f"{source} reference")
         if args.synthetic == "flow":
             asset, events = synthetic_events(seed=args.seed, duration_s=args.duration_s)
         else:
@@ -221,31 +278,34 @@ def load_tape(args: argparse.Namespace) -> tuple[HftAsset, list[Event], str]:
             asset, events = planted_events(
                 seed=args.seed, duration_s=args.duration_s, strength=strength
             )
-        return asset, events, f"synthetic({args.synthetic}, seed={args.seed})"
+        return asset, events, f"synthetic({args.synthetic}, seed={args.seed})", None
     if args.tape is None:
         raise ValueError("give a TAPE path or --synthetic")
     if not args.tape.exists():
         raise ValueError(f"{args.tape} does not exist")
     asset = _asset(args)
+    ref = load_ref(args)
     fmt = _detect_format(args.tape, args.format)
     if fmt == "csv":
         from vietquant.hft.data import load_csv
 
-        return asset, load_csv(args.tape, asset), f"csv:{args.tape.name}"
+        return asset, load_csv(args.tape, asset), f"csv:{args.tape.name}", ref
     if fmt == "jsonl":
         from vietquant.hft.data import load_jsonl
 
         return (
             asset,
             load_jsonl(args.tape, asset, instrument=args.instrument),
-            (f"jsonl:{args.tape.name}"),
+            f"jsonl:{args.tape.name}",
+            ref,
         )
     if not args.instrument:
         raise ValueError("--instrument VENUE:SYMBOL is required to read a lake")
     from vietquant.hft.data import load_lake
     from vietquant.lake import Lake
 
-    return asset, load_lake(Lake(args.tape), args.instrument, asset), f"lake:{args.instrument}"
+    events = load_lake(Lake(args.tape), args.instrument, asset)
+    return asset, events, f"lake:{args.instrument}", ref
 
 
 def _taker_fee(args: argparse.Namespace) -> tuple[float, str]:
@@ -288,6 +348,8 @@ def _command(args: argparse.Namespace) -> str:
         parts += ["--duration-s", f"{args.duration_s:g}"]
         if args.synthetic == "planted":
             parts += ["--strength", f"{args.strength:g}"]
+        if args.synthetic == "lead_lag":
+            parts += ["--lag-ms", f"{args.lag_ms:g}"]
     elif args.tape is not None:
         parts.append(str(args.tape))
         for flag, value in (
@@ -295,6 +357,13 @@ def _command(args: argparse.Namespace) -> str:
             ("--instrument", args.instrument),
             ("--tick-size", args.tick_size),
             ("--lot-size", args.lot_size if args.lot_size != "1" else None),
+            ("--ref", args.ref),
+            ("--ref-instrument", args.ref_instrument if args.ref else None),
+            ("--ref-tick-size", args.ref_tick_size if args.ref else None),
+            (
+                "--ref-lot-size",
+                args.ref_lot_size if args.ref and args.ref_lot_size != "1" else None,
+            ),
         ):
             if value:
                 parts += [flag, str(value)]
@@ -341,10 +410,11 @@ def _study(args: argparse.Namespace) -> int:
 
     probe = diag.probe(__name__, "study")
     horizons = parse_horizons(args.horizons)
-    signals = parse_signals(args.signal)
     fee_bps, fee_source = _taker_fee(args)
     with Meter() as meter, probe:
-        asset, events, source = load_tape(args)
+        asset, events, source, ref = load_tape(args)
+        signals = parse_signals(args.signal, with_ref=ref is not None)
+        ref_events = None if ref is None else ref[0]
         if not events:
             raise ValueError("the tape has no events")
         local = [e.local_ts for e in events if e.local_ts >= 0]
@@ -359,7 +429,7 @@ def _study(args: argparse.Namespace) -> int:
             levels=args.levels,
             fit_s=max(fit_s, 0.001),
         )
-        panel = compute_signals(events, config)
+        panel = compute_signals(events, config, ref_events=ref_events)
         study = evaluate(
             panel,
             horizons,
@@ -370,7 +440,7 @@ def _study(args: argparse.Namespace) -> int:
             trade_fraction=args.trade_fraction,
             alpha=args.alpha,
         )
-        audit = None if args.no_audit else audit_causality(events, panel)
+        audit = None if args.no_audit else audit_causality(events, panel, ref_events=ref_events)
         path = MidPath(events)
         trade_marks = markouts(executions_from_trades(events), path, horizons)
         fill_marks = None
@@ -386,12 +456,16 @@ def _study(args: argparse.Namespace) -> int:
         fee_bps=fee_bps,
         fee_source=fee_source,
         meter=meter,
+        ref=ref,
     )
     _print_report(source, panel, study, audit, trade_marks, fill_marks, fee_bps, fee_source)
     if args.json is not None:
         payload = {
             "source": source,
             "fingerprint": tape_fingerprint(events),
+            "reference": None
+            if ref is None
+            else {"source": ref[1], "fingerprint": tape_fingerprint(ref[0])},
             "config": {
                 "signals": list(config.signals),
                 "sample_ms": config.sample_ms,
@@ -548,6 +622,7 @@ def study_card(
     fee_bps: float,
     fee_source: str,
     meter: Any,
+    ref: tuple[list[Event], str] | None = None,
 ) -> ResearchCard:
     """The Research Card of a finished study."""
     from vietquant.card import Metric, ResearchCard
@@ -634,6 +709,12 @@ def study_card(
         limits.append("No taker fee was given, so net returns count only half the spread.")
     for name, note in panel.notes.items():
         limits.append(f"{name} was not computed: {note}.")
+    if ref is not None:
+        limits.append(
+            "ref_lead compares two venues' clocks as recorded: a reference that only looks "
+            "early because its feed reached the recording machine sooner is not a lead "
+            "a strategy elsewhere can use."
+        )
     if source.startswith("synthetic"):
         limits.append("The tape is synthetic; nothing here is a statement about a real market.")
     if audit:
@@ -676,6 +757,8 @@ def study_card(
         "legs": study.legs,
         "trade_fraction": study.trade_fraction,
     }
+    if ref is not None:
+        config["reference"] = ref[1]
     metrics = [
         Metric(m.key, m.label, _finite(m.value), m.unit, m.decimals, m.context, m.headline)
         for m in metrics
@@ -703,6 +786,11 @@ def study_card(
                 "source": source,
                 "fingerprint": tape_fingerprint(events),
                 "period": _period(events),
+                **(
+                    {}
+                    if ref is None
+                    else {"reference": {"source": ref[1], "fingerprint": tape_fingerprint(ref[0])}}
+                ),
             },
             "seed": args.seed if args.synthetic else None,
             "config_hash": fingerprint_config(config),

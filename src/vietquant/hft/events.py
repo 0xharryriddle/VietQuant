@@ -178,6 +178,22 @@ def correct_event_order(
     return out
 
 
+def with_feed_latency(events: Iterable[Event], latency_ns: int) -> list[Event]:
+    """Replace the recorded local clock with ``exch_ts + latency_ns``.
+
+    A recording made far from the venue carries that machine's feed delay (and its clock offset)
+    in ``local_ts``.  This re-stamps every event that has an exchange stamp as if it had been
+    received ``latency_ns`` after the exchange produced it, e.g. to ask how a strategy would do
+    next to the venue.  Events without an exchange stamp keep their local stamp.  The result is
+    in exchange-time order (stable), so the new local clock is non-decreasing.
+    """
+    if latency_ns < 0:
+        raise ValueError("latency_ns must not be negative")
+    out = [e._replace(local_ts=e.exch_ts + latency_ns) if e.exch_ts >= 0 else e for e in events]
+    out.sort(key=lambda e: e.exch_ts if e.exch_ts >= 0 else e.local_ts)
+    return out
+
+
 def split_timelines(
     events: Sequence[Event],
 ) -> tuple[list[Event], list[int], list[Event], list[int], int, int]:

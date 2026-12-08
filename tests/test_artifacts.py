@@ -764,6 +764,7 @@ WHEEL_FILES = (
     "vietquant/runtime/killswitch.py",
     "vietquant/runtime/reconcile.py",
     "vietquant/runtime/venues/multi.py",
+    "vietquant/hft/reference.py",
 )
 SDIST_FILES = (
     ".gitignore",
@@ -784,6 +785,8 @@ SDIST_FILES = (
     "examples/fund/global_multistrat.json",
     "examples/fund/tutorial_hedge_fund.py",
     "examples/hft/compare_queues.py",
+    "examples/hft/cross_maker_lead_lag.json",
+    "examples/hft/cross_venue_grid.py",
     "examples/hft/mm_prob_1ms.json",
     "examples/hft/mm_prob_20ms.json",
     "examples/hft/mm_riskaverse_1ms.json",
@@ -2325,6 +2328,8 @@ SDIST_FILES = (
     "tests/fixtures/hyperliquid/ws_market_btc_2026-12-08.jsonl",
     "tests/fixtures/hyperliquid/ws_user_2026-12-08.jsonl",
     "tools/bench_hotpath.py",
+    "src/vietquant/hft/reference.py",
+    "tests/test_hft_reference.py",
 )
 
 

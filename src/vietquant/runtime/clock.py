@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import heapq
 import itertools
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -159,6 +160,26 @@ class SimClock(Clock):
                     heapq.heappush(heap, (nxt, next(self._seq), name, generation))
             timer.callback(TimerEvent(ts_event=when, ts_init=when, name=name))
         self._now = ts_ns
+
+
+_WALL_LOCK = threading.Lock()
+_wall_last = 0
+
+
+def wall_ns() -> int:
+    """Wall-clock time in ns that never goes backwards within this process.
+
+    ``time.time_ns()`` steps back when the system clock is corrected (NTP does this on a long
+    run), and a recording stamped with it is no longer ordered by ``ts_init``, which replay
+    refuses.  This holds the last value instead, so the stamps stay ordered and a step back
+    shows as a short run of equal stamps.  Safe to call from several threads.
+    """
+    global _wall_last
+    now = time.time_ns()
+    with _WALL_LOCK:
+        if now > _wall_last:
+            _wall_last = now
+        return _wall_last
 
 
 class LiveClock(Clock):

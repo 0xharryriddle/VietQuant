@@ -9,13 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from vietquant.adapters.base import AdapterError
+from vietquant.runtime.clock import wall_ns
 from vietquant.runtime.events import Event
 from vietquant.tables import Table
 
@@ -40,7 +40,8 @@ BAR_COLUMNS = ("symbol", "ts", "open", "high", "low", "close", "volume")
 
 
 def now_ns() -> int:
-    return time.time_ns()
+    """Receive time for ``ts_init``: wall clock that never goes backwards."""
+    return wall_ns()
 
 
 def loads(raw: str | bytes) -> Any:

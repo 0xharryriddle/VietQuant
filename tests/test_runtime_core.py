@@ -202,6 +202,21 @@ def test_live_clock_runs_timers_on_the_loop_and_never_goes_backwards():
     assert fired[0] == "once" and fired.count("beat") >= 3
 
 
+def test_wall_clock_stamps_hold_when_the_system_clock_steps_back(monkeypatch):
+    # NTP corrected the clock by ~140 ms during a 6-hour recording; raw stamps went backwards
+    # and replay refused the files.  Receive stamps of the adapters must stay ordered.
+    from vietquant.adapters import _crypto, _global
+    from vietquant.runtime import clock as clock_mod
+
+    base = 1_796_730_477_462_418_000
+    monkeypatch.setattr(clock_mod, "_wall_last", 0)  # restored after the test
+    readings = iter([base, base + 1_000, base - 140_000_000, base - 139_000_000, base + 2_000])
+    monkeypatch.setattr(clock_mod.time, "time_ns", lambda: next(readings))
+    stamps = [_crypto.now_ns(), _global.now_ns(), _crypto.now_ns(), _crypto.now_ns()]
+    stamps.append(clock_mod.wall_ns())
+    assert stamps == [base, base + 1_000, base + 1_000, base + 1_000, base + 2_000]
+
+
 def test_live_clock_timers_set_before_a_loop_exists_start_on_attach():
     clock = LiveClock()
     fired: list[str] = []
