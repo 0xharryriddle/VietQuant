@@ -15,6 +15,10 @@ Signals (every value at sample time ``t`` uses only events with ``local_ts <= t`
 ``hawkes``                buy-minus-sell intensity of a two-type exponential Hawkes process
                           fitted on the first ``fit_s`` seconds
                           (:func:`vietquant.pointprocess.fit_trade_sign_hawkes`)
+``ref_lead``              how far a *reference* book (another venue or instrument) moved
+                          over the trailing window beyond this book, in bps:
+                          ``log(R_t / R_{t-w}) - log(M_t / M_{t-w})`` of the two mids; needs
+                          ``ref_events`` and is not part of the default set
 ========================= ==============================================================
 
 Sampling is on a **time grid** (``sample_ms``), not on the event clock: the book changes at
@@ -43,6 +47,7 @@ References:
 
 from __future__ import annotations
 
+import heapq
 import math
 import random
 from bisect import bisect_left, bisect_right, insort
@@ -61,6 +66,7 @@ if TYPE_CHECKING:
     from vietquant.optimal.microprice import MicroPriceModel
 
 __all__ = [
+    "REF_SIGNALS",
     "SIGNALS",
     "HorizonResult",
     "SignalConfig",
@@ -86,6 +92,8 @@ SIGNALS = (
     "trade_imbalance",
     "hawkes",
 )
+REF_SIGNALS = ("ref_lead",)
+"""Signals that need a reference tape (``compute_signals(..., ref_events=...)``)."""
 _FITTED = ("microprice", "hawkes")
 _NAN = math.nan
 _NO_BID = 0
@@ -178,9 +186,11 @@ class SignalConfig:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "signals", tuple(self.signals))
-        unknown = [s for s in self.signals if s not in SIGNALS]
+        unknown = [s for s in self.signals if s not in SIGNALS and s not in REF_SIGNALS]
         if unknown or not self.signals:
-            raise ValueError(f"signals must be a non-empty subset of {', '.join(SIGNALS)}")
+            raise ValueError(
+                f"signals must be a non-empty subset of {', '.join(SIGNALS + REF_SIGNALS)}"
+            )
         if len(set(self.signals)) != len(self.signals):
             raise ValueError("signals must not repeat")
         if self.sample_ms < 1:
@@ -323,6 +333,9 @@ class SignalEngine:
         self._hawkes: _HawkesFilter | None = None
         self._fit_done = not (self._want & set(_FITTED))
         self.fit_ns = 0  # time the last sample spent fitting, when diagnostics are on
+        # reference book (``ref_lead``): best levels and the log mids of the window
+        self._ref = TopBook() if "ref_lead" in self._want else None
+        self._ref_hist: deque[tuple[float, float]] = deque()
 
     # ------------------------------------------------------------------ events
     def on_event(self, e: Event) -> None:
@@ -367,6 +380,17 @@ class SignalEngine:
         if self.origin_ns is None and self._bids[0][1] > 0 and self._asks[0][1] > 0:
             self.origin_ns = e.local_ts
             self._fit_end_ns = e.local_ts + self.config.fit_steps * self.config.step_ns
+
+    def on_ref_event(self, e: Event) -> None:
+        """Apply one event of the reference book (only ``ref_lead`` uses it)."""
+        book = self._ref
+        if book is None:
+            return
+        kind = e.kind
+        if (kind == ev.DEPTH or kind == ev.SNAPSHOT) and e.side != 0:
+            book.set_level(e.side, e.price, e.qty)
+        elif kind == ev.CLEAR:
+            book.clear(e.side)
 
     def _affects(self, side: int, price: int) -> bool:
         """Whether a level change can alter the cached best levels (or cross the book)."""
@@ -439,10 +463,29 @@ class SignalEngine:
         mid = (bid + ask) / 2.0 if two_sided else _NAN
         spread = float(ask - bid) if two_sided else _NAN
         warm = self._step - 1 >= self.config.window_steps
+        if self._ref is not None:
+            self._push_ref_mids(mid)
         out: dict[str, float] = {}
         for name in self.config.signals:
             out[name] = self._value(name, ts, two_sided, warm)
         return mid, spread, out
+
+    def _push_ref_mids(self, mid: float) -> None:
+        """Keep the log mids of this and the reference book over the window (``NaN`` when a
+        side is empty)."""
+        assert self._ref is not None
+        bids, asks = self._ref.top(1)
+        (rb, rbq), (ra, raq) = bids[0], asks[0]
+        ref_mid = (rb + ra) / 2.0 if rbq > 0 and raq > 0 else _NAN
+        hist = self._ref_hist
+        hist.append(
+            (
+                math.log(mid) if mid == mid and mid > 0 else _NAN,
+                math.log(ref_mid) if ref_mid == ref_mid and ref_mid > 0 else _NAN,
+            )
+        )
+        if len(hist) > self.config.window_steps + 1:
+            hist.popleft()
 
     def _value(self, name: str, ts: int, two_sided: bool, warm: bool) -> float:
         (bid, bq), (ask, aq) = self._bids[0], self._asks[0]
@@ -478,6 +521,12 @@ class SignalEngine:
             lam_b, lam_s = filt.intensities((ts - self.origin_ns) / 1e9)
             total = lam_b + lam_s
             return (lam_b - lam_s) / total if total > 0.0 else _NAN
+        if name == "ref_lead":
+            hist = self._ref_hist
+            if not warm or len(hist) <= self.config.window_steps:
+                return _NAN
+            (m0, r0), (m1, r1) = hist[0], hist[-1]
+            return ((r1 - r0) - (m1 - m0)) * 1e4  # NaN propagates from an empty side
         raise ValueError(f"unknown signal {name!r}")
 
     # ------------------------------------------------------------------ fitting
@@ -567,18 +616,32 @@ def _in_local_order(events: Iterable[Event]) -> tuple[list[Event], int]:
     return kept, len(items) - len(kept)
 
 
-def compute_signals(events: Iterable[Event], config: SignalConfig | None = None) -> SignalPanel:
+def compute_signals(
+    events: Iterable[Event],
+    config: SignalConfig | None = None,
+    *,
+    ref_events: Iterable[Event] | None = None,
+) -> SignalPanel:
     """Sample the signals of ``config`` every ``sample_ms`` over a tape.
 
     Events are used in ``local_ts`` order (what a strategy could have seen); events that exist
-    only on the exchange clock (``local_ts < 0``) are ignored.  Raises ``ValueError`` when the
-    book never has both sides.
+    only on the exchange clock (``local_ts < 0``) are ignored.  ``ref_events`` is the reference
+    book of ``ref_lead`` (:mod:`vietquant.hft.reference`), replayed on the same local clock (at a
+    tied stamp the traded event goes first).  The grid spans the traded tape.  Raises
+    ``ValueError`` when the book never has both sides, or ``ref_lead`` has no reference.
     """
     cfg = config or SignalConfig()
+    if ref_events is None and any(s in REF_SIGNALS for s in cfg.signals):
+        raise ValueError("ref_lead needs a reference tape (ref_events)")
     engine = SignalEngine(cfg)
     panel = SignalPanel(cfg)
     panel.values = {name: [] for name in cfg.signals}
     ordered, dropped = _in_local_order(events)
+    refs, _ = _in_local_order(ref_events) if ref_events is not None else ([], 0)
+    stream = heapq.merge(
+        ((e.local_ts, 0, k, e) for k, e in enumerate(ordered)),
+        ((e.local_ts, 1, k, e) for k, e in enumerate(refs)),
+    )
     timed = diag.enabled()
     step = cfg.step_ns
     next_ts: int | None = None
@@ -599,11 +662,17 @@ def compute_signals(events: Iterable[Event], config: SignalConfig | None = None)
             engine.fit_ns = 0
 
     with _PROBE_COMPUTE:
-        for e in ordered:
+        last_own = ordered[-1].local_ts if ordered else -1
+        for ts, is_ref, _, e in stream:
+            if ts > last_own:
+                break  # the grid spans the traded tape
             if next_ts is not None:
-                while next_ts < e.local_ts:
+                while next_ts < ts:
                     emit(next_ts)
                     next_ts += step
+            if is_ref:
+                engine.on_ref_event(e)
+                continue
             engine.on_event(e)
             if next_ts is None and engine.origin_ns is not None:
                 next_ts = engine.origin_ns
@@ -1004,6 +1073,7 @@ def audit_causality(
     panel: SignalPanel,
     *,
     fraction: float = 0.5,
+    ref_events: Iterable[Event] | None = None,
 ) -> list[str]:
     """Check that ``panel`` does not look ahead: recompute it on the tape cut at ``fraction`` of
     its length and compare every sample up to the cut.
@@ -1018,9 +1088,10 @@ def audit_causality(
     ordered, _ = _in_local_order(events)
     first, last = ordered[0].local_ts, ordered[-1].local_ts
     cut = first + int((last - first) * fraction)
+    refs = None if ref_events is None else [e for e in ref_events if 0 <= e.local_ts <= cut]
     head = [e for e in ordered if e.local_ts <= cut]
     try:
-        again = compute_signals(head, panel.config)
+        again = compute_signals(head, panel.config, ref_events=refs)
     except ValueError as exc:
         return [f"the cut tape cannot be sampled: {exc}"]
     problems: list[str] = []

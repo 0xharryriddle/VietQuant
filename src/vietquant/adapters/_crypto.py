@@ -10,13 +10,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from collections.abc import AsyncIterator, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from vietquant.core.domain import Side
+from vietquant.runtime.clock import wall_ns
 from vietquant.runtime.events import BookDelta, BookLevel, BookSnapshot, LogEvent
 
 if TYPE_CHECKING:
@@ -68,7 +68,8 @@ def from_ms(ms: int) -> datetime:
 
 
 def now_ns() -> int:
-    return time.time_ns()
+    """Receive time for ``ts_init``: wall clock that never goes backwards."""
+    return wall_ns()
 
 
 def iso_to_ns(text: str) -> int:

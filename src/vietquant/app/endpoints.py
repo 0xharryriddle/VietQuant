@@ -1081,25 +1081,9 @@ def _hft_config(app: AppServer, body: Mapping[str, Any]) -> dict[str, Any]:
 def run_hft_config(cfg: Mapping[str, Any]) -> tuple[Any, Any]:
     """Run a ``vietquant.hft.config`` mapping; returns the result and the run's asset."""
     from vietquant.hft import config as hc
-    from vietquant.hft.engine import HftBacktest
     from vietquant.hft.strategies import make_strategy
 
-    asset, rules = hc.build_asset(cfg.get("asset", {}))
-    asset, events = hc.build_events(cfg.get("data", {}), asset)
-    if not events:
-        raise ValueError("the tape has no events")
-    backtest = HftBacktest(
-        events,
-        asset,
-        latency=hc.build_latency(cfg.get("latency"), events),
-        queue=cfg.get("queue"),
-        exchange=cfg.get("exchange"),
-        fees=hc.build_fees(cfg.get("fees"), rules),
-        initial_cash=Decimal(str(cfg.get("initial_cash", 0))),
-        record_interval_ns=cfg.get("record_interval_ns", 1_000_000_000),
-        impact=cfg.get("impact"),
-        funding=hc.build_funding(cfg.get("funding")),
-    )
+    backtest, asset = hc.build_backtest(dict(cfg))
     make_strategy(cfg.get("strategy", {"name": "market_maker"}))(backtest)
     return backtest.finish(), asset
 

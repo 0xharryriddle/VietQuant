@@ -18,6 +18,7 @@ from vietquant.hft.events import (
     depth_event,
     trade_event,
     validate_event_order,
+    with_feed_latency,
 )
 from vietquant.hft.exchange import NoPartialFill, PartialFill
 from vietquant.hft.fees import FundingPoint, FundingSchedule, fee_model, fee_tier
@@ -45,6 +46,7 @@ _LAZY = {
     "DivergenceReport": "vietquant.hft.divergence",
     "OrderIntent": "vietquant.hft.divergence",
     "RealOrder": "vietquant.hft.divergence",
+    "RefFeed": "vietquant.hft.reference",
     "diverge": "vietquant.hft.divergence",
 }
 
@@ -83,6 +85,7 @@ __all__ = [
     "ProbQueue",
     "QueueModel",
     "RealOrder",
+    "RefFeed",
     "RiskAverseQueue",
     "State",
     "Status",
@@ -95,4 +98,5 @@ __all__ = [
     "fee_tier",
     "trade_event",
     "validate_event_order",
+    "with_feed_latency",
 ]

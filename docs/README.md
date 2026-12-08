@@ -100,6 +100,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Tick-level (HFT) backtesting](hft.md) | Tick, L2 and L3 replay with two clocks, queue-position and latency models, partial-fill exchange models and accelerated fill screening. |
 | [Fees, funding, calibration and divergence](hft-calibration.md) | Venue fee tiers, funding settlement in the tick simulator, latency and queue calibration from recordings, and simulated against real fills. |
 | [Crypto order-flow alpha](crypto-alpha.md) | Order-flow imbalance, queue imbalance, micro-price, trade-sign and Hawkes signals with out-of-sample tests, markouts and a Research Card (`vietquant hft study`). |
+| [Cross-venue market making](cross-venue.md) | Reference feeds of other venues in the tick simulator, a maker that quotes one venue at another's price, the `ref_lead` signal, and results on Hyperliquid quoted from Binance. |
 | [Native hot path](hot-path.md) | Book, signal and quoting decisions in Rust with an identical Python reference, and the benchmark. |
 | [Operations and protections](operations.md) | Trading protections, point-in-time universe filters and webhook/Telegram notifications. |
 | [Strategy audits](strategy-audit.md) | Look-ahead and recursive-indicator audits of any bar strategy. |

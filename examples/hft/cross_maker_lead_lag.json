@@ -1,0 +1,14 @@
+{
+  "data": {"source": "lead_lag", "seed": 3, "duration_s": 600, "lag_ms": 200},
+  "latency": {"model": "constant", "entry_ns": 5000000, "response_ns": 5000000},
+  "queue": "risk_averse",
+  "exchange": "partial",
+  "fees": {"maker_bps": "0", "taker_bps": "4.5"},
+  "strategy": {
+    "name": "cross_maker",
+    "ref": "ref",
+    "half_spread_bps": 1.0,
+    "qty_lots": 100,
+    "max_position": 500
+  }
+}

@@ -301,6 +301,7 @@ def test_building_the_parser_does_not_import_the_hft_engine() -> None:
 
 
 def test_the_parser_lists_every_signal() -> None:
-    from vietquant.hft.alpha import SIGNALS
+    from vietquant.hft.alpha import REF_SIGNALS, SIGNALS
 
     assert hft_study._SIGNAL_NAMES == SIGNALS
+    assert hft_study._REF_SIGNAL_NAMES == REF_SIGNALS

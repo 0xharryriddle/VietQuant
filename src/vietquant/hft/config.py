@@ -7,7 +7,13 @@ Top-level keys (all optional unless noted)::
                    "depth": 10, "snapshot_interval_ms": 10, "feed_latency_ns": 1000000,
                    "feed_jitter_ns": 0, "flow": {"limit_rate": 50.0}}
                 | {"source": "csv", "path": "tape.csv"}
-                | {"source": "jsonl", "path": "events/", "instrument": "SIM:XYZ"},
+                | {"source": "jsonl", "path": "events/", "instrument": "SIM:XYZ",
+                   "local_latency_ns": 2000000}             (csv too; optional, see below)
+                | {"source": "lead_lag", "seed": 1, "duration_s": 600, "lag_ms": 200, ...},
+      "refs":     {"binance": {"source": "jsonl", "path": "rec/bn/", "instrument":
+                               "BINANCE_USDM:BTCUSDT", "tick_size": "0.1", "lot_size": "0.001",
+                               "kinds": ["quote"], "prices_only": true,
+                               "local_latency_ns": 2000000}},
       "asset":    {"symbol": "SIM", "tick_size": "0.01", "lot_size": "1", "multiplier": "1"}
                 | {"market": "vn.hose", "symbol": "HPG"}              (full tick ladder)
                 | {"market": "vn.hose", "reference_price": "25000"},  (freeze that band's tick)
@@ -29,7 +35,9 @@ Top-level keys (all optional unless noted)::
                    "shift_ticks_per_lot": 0.5, "decay_ns": 5000000000},   (default: off)
       "initial_cash": "0",
       "record_interval_ns": 1000000000,
-      "strategy": {"name": "market_maker", "half_spread_ticks": 2} | {"callable": "mod:fn"}
+      "strategy": {"name": "market_maker", "half_spread_ticks": 2}
+                | {"name": "cross_maker", "ref": "binance", "half_spread_bps": 2}
+                | {"callable": "mod:fn"}
     }
 
 ``fees`` with a ``venue`` picks the tier of :mod:`vietquant.hft.fees` for ``volume`` (14-day for
@@ -40,6 +48,13 @@ Hyperliquid, 30-day for Binance; other keys are that function's options).  ``fun
 ``asset.market`` takes lot, multiplier and tick ladder from a market profile (with
 ``reference_price`` only the tick of that price) and ``"fees": "market"`` takes commission and sell
 tax from the same profile.
+
+``local_latency_ns`` replaces a recording's local clock with ``exch_ts + local_latency_ns``
+(:func:`vietquant.hft.events.with_feed_latency`), e.g. to ask how a strategy would do next to the
+venue rather than where the recording was made.  ``refs`` are reference feeds the strategy reads
+but does not trade (:mod:`vietquant.hft.reference`), cut where the traded tape's local clock
+ends; ``"source": "lead_lag"`` is :func:`vietquant.hft.reference.synthetic_lead_lag` and
+adds its reference feed as ``"ref"``.
 """
 
 from __future__ import annotations
@@ -51,15 +66,21 @@ from typing import Any
 from vietquant.hft import data as hd
 from vietquant.hft.asset import FeeModel, HftAsset
 from vietquant.hft.engine import HftBacktest
-from vietquant.hft.events import Event
+from vietquant.hft.events import Event, with_feed_latency
 from vietquant.hft.fees import FundingSchedule, fee_model
 from vietquant.hft.latency import ConstantLatency, CubicLatency, FeedLatency, IntpOrderLatency
+from vietquant.hft.reference import RefFeed, clip, load_ref_jsonl, synthetic_lead_lag
 from vietquant.hft.stats import HftResult
 from vietquant.hft.strategies import make_strategy
 
 _TOP = {
     "data", "asset", "latency", "queue", "exchange", "fees", "initial_cash",
-    "record_interval_ns", "strategy", "impact", "funding",
+    "record_interval_ns", "strategy", "impact", "funding", "refs",
+}  # fmt: skip
+_LEAD_LAG = {
+    "seed", "duration_s", "lag_ms", "price", "vol_bps_per_s", "step_ms", "ref_tick", "tick",
+    "lot", "levels", "level_lots", "noise_rate", "noise_lots", "informed_bps", "informed_lots",
+    "ref_feed_ms", "feed_ms",
 }  # fmt: skip
 
 
@@ -86,6 +107,15 @@ def build_asset(cfg: dict[str, Any]) -> tuple[HftAsset, Any]:
 
 
 def build_events(cfg: dict[str, Any], asset: HftAsset) -> tuple[HftAsset, list[Event]]:
+    """``(asset, tape)`` from the ``data`` section (a ``lead_lag`` reference feed is dropped)."""
+    asset, events, _ = build_data(cfg, asset)
+    return asset, events
+
+
+def build_data(
+    cfg: dict[str, Any], asset: HftAsset
+) -> tuple[HftAsset, list[Event], dict[str, RefFeed]]:
+    """``(asset, tape, reference feeds the source brings)`` from the ``data`` section."""
     cfg = dict(cfg)
     source = str(cfg.pop("source", "synthetic"))
     if source == "synthetic":
@@ -93,9 +123,7 @@ def build_events(cfg: dict[str, Any], asset: HftAsset) -> tuple[HftAsset, list[E
 
         flow = cfg.pop("flow", None)
         initial = Decimal(str(cfg.pop("initial_price", "100.00")))
-        params = None
-        if flow is not None or True:
-            params = FlowParams(initial_price=initial, **dict(flow or {}))
+        params = FlowParams(initial_price=initial, **dict(flow or {}))
         _only(
             cfg,
             {
@@ -108,14 +136,59 @@ def build_events(cfg: dict[str, Any], asset: HftAsset) -> tuple[HftAsset, list[E
             },
             "data",
         )
-        return hd.synthetic_events(asset=asset, params=params, **cfg)
+        asset, events = hd.synthetic_events(asset=asset, params=params, **cfg)
+        return asset, events, {}
+    if source == "lead_lag":
+        _only(cfg, _LEAD_LAG, "data")
+        asset, events, ref = synthetic_lead_lag(**cfg)
+        return asset, events, {"ref": ref}
+    latency = cfg.pop("local_latency_ns", None)
     if source == "csv":
         _only(cfg, {"path"}, "data")
-        return asset, hd.load_csv(Path(cfg["path"]), asset)
-    if source == "jsonl":
+        events = hd.load_csv(Path(cfg["path"]), asset)
+    elif source == "jsonl":
         _only(cfg, {"path", "instrument"}, "data")
-        return asset, hd.load_jsonl(Path(cfg["path"]), asset, instrument=cfg.get("instrument"))
-    raise ValueError(f"unknown data source {source!r}; use synthetic, csv or jsonl")
+        events = hd.load_jsonl(Path(cfg["path"]), asset, instrument=cfg.get("instrument"))
+    else:
+        raise ValueError(f"unknown data source {source!r}; use synthetic, lead_lag, csv or jsonl")
+    if latency is not None:
+        events = with_feed_latency(events, int(latency))
+    return asset, events, {}
+
+
+def build_refs(cfg: dict[str, Any] | None) -> dict[str, RefFeed]:
+    """The ``refs`` section: ``{name: RefFeed}`` (unclipped)."""
+    out: dict[str, RefFeed] = {}
+    for name, spec in (cfg or {}).items():
+        spec = dict(spec)
+        where = f"refs.{name}"
+        _only(
+            spec,
+            {"source", "path", "instrument", "tick_size", "lot_size", "symbol", "kinds",
+             "prices_only", "local_latency_ns"},
+            where,
+        )  # fmt: skip
+        if spec.get("source", "jsonl") != "jsonl":
+            raise ValueError(f"{where}: source must be jsonl")
+        for key in ("path", "instrument", "tick_size"):
+            if key not in spec:
+                raise ValueError(f"{where}: {key} is required")
+        asset = HftAsset(
+            symbol=str(spec.get("symbol", spec["instrument"])),
+            tick_size=Decimal(str(spec["tick_size"])),
+            lot_size=Decimal(str(spec.get("lot_size", "1"))),
+        )
+        events = load_ref_jsonl(
+            Path(spec["path"]),
+            asset,
+            instrument=str(spec["instrument"]),
+            kinds=tuple(spec.get("kinds", ("quote",))),
+            prices_only=bool(spec.get("prices_only", True)),
+        )
+        if spec.get("local_latency_ns") is not None:
+            events = with_feed_latency(events, int(spec["local_latency_ns"]))
+        out[str(name)] = RefFeed(asset, events)
+    return out
 
 
 def build_latency(cfg: dict[str, Any] | None, events: list[Event]) -> Any:
@@ -187,13 +260,23 @@ def build_funding(cfg: dict[str, Any] | None) -> FundingSchedule | None:
     raise ValueError('funding needs "points" or "source": "jsonl"')
 
 
-def run_config(cfg: dict[str, Any]) -> HftResult:
-    """Run one config and return the :class:`~vietquant.hft.stats.HftResult`."""
+def build_backtest(cfg: dict[str, Any]) -> tuple[HftBacktest, HftAsset]:
+    """The :class:`HftBacktest` of a config (not run yet) and its asset."""
     if not isinstance(cfg, dict):
         raise ValueError("config must be a JSON object")
     _only(cfg, _TOP, "config")
     asset, rules = build_asset(cfg.get("asset", {}))
-    asset, events = build_events(cfg.get("data", {}), asset)
+    asset, events, refs = build_data(cfg.get("data", {}), asset)
+    if not events:
+        raise ValueError("the tape has no events")
+    named = build_refs(cfg.get("refs"))
+    clash = set(named) & set(refs)
+    if clash:
+        raise ValueError(f"refs {sorted(clash)} clash with the data source's reference feed")
+    refs.update(named)
+    if refs:  # a reference event after the traded tape ends cannot matter
+        hi = max(e.local_ts for e in events)
+        refs = {k: RefFeed(f.asset, clip(f.events, 0, hi)) for k, f in refs.items()}
     bt = HftBacktest(
         events,
         asset,
@@ -205,6 +288,13 @@ def run_config(cfg: dict[str, Any]) -> HftResult:
         record_interval_ns=cfg.get("record_interval_ns", 1_000_000_000),
         impact=cfg.get("impact"),
         funding=build_funding(cfg.get("funding")),
+        refs=refs or None,
     )
+    return bt, asset
+
+
+def run_config(cfg: dict[str, Any]) -> HftResult:
+    """Run one config and return the :class:`~vietquant.hft.stats.HftResult`."""
+    bt, _ = build_backtest(cfg)
     make_strategy(cfg.get("strategy", {"name": "market_maker"}))(bt)
     return bt.finish()  # type: ignore[return-value]
