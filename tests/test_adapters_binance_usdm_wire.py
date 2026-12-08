@@ -115,9 +115,11 @@ def test_order_params_for_every_supported_shape() -> None:
     assert post_only["timeInForce"] == "GTX" and post_only["side"] == "SELL"
     market = w.order_params(request(order_type="market", price=None, time_in_force="day"))
     assert market["type"] == "MARKET" and "price" not in market and "timeInForce" not in market
-    reduce = w.order_params(request(tags={"reduce_only": "1"}))
-    assert reduce["reduceOnly"] == "true"
-    assert "reduceOnly" not in w.order_params(request(tags={"reduce_only": "0"}))
+    for spelling in ("1", "true", "TRUE", "yes", "on", "On", " 1 "):
+        assert w.order_params(request(tags={"reduce_only": spelling}))["reduceOnly"] == "true"
+    for spelling in ("0", "false", "", "no", "off"):
+        assert "reduceOnly" not in w.order_params(request(tags={"reduce_only": spelling}))
+    assert "reduceOnly" not in w.order_params(request())
     # exponent notation never reaches the wire
     assert w.order_params(request(quantity=Decimal("1E-3"), price=Decimal("5E+4")))["quantity"] == (
         "0.001"

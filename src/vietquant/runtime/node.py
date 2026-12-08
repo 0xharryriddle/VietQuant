@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from vietquant import diagnostics as diag
+from vietquant.adapters.base import OrderRequest
 from vietquant.backtest.execution import (
     BarExecutionModel,
     FixedBpsSlippage,
@@ -139,6 +140,9 @@ _MARKET_TYPES = frozenset({"trade", "quote", "book", "book_delta", "bar", "statu
 _CHANNELS = frozenset({"trades", "quotes", "book", "bars", "status", "funding"})
 _STEP = diag.probe(__name__, "step")
 _KILL_OWNER = "killswitch"
+# A flatten piece is worth at most this share of the smallest per-order cap: IOC market orders
+# are priced with slippage, which a broker's own notional check counts.
+_FLATTEN_CAP_SHARE = Decimal("0.9")
 _RECONCILE_OWNER = "reconcile"
 ADOPTED_PREFIX = "EXT-"  # client order id given to a venue order that has none of ours
 
@@ -659,39 +663,96 @@ class Runtime:
             monitor.on_feed(feed, self.clock.now_ns)
         return reconnected
 
-    def flatten(self, quantities: Mapping[str, Decimal] | None = None) -> list[str]:
-        """Send a reduce-only IOC market order against every nonzero position (the ledger's, or
-        ``quantities``: instrument -> signed quantity, for example the venue's own figures).
-        Works while the kill switch is armed: it bypasses the risk engine, as the orders can
-        only shrink exposure.  Returns the client order ids."""
+    def submit_blocked(self, request: OrderRequest) -> str | None:
+        """The reason a venue must not take ``request``, or ``None``.  A broker venue asks this
+        immediately before it hands an order to the broker, so an order created before a kill
+        switch (still queued, or waiting on a slow broker) is refused after it.  Flatten orders
+        of the kill switch itself pass."""
+        if not self.risk.killed:
+            return None
+        order = self.oms.find(request.client_order_id)
+        if order is not None and order.strategy_id == _KILL_OWNER:
+            return None
+        return f"kill switch active: {self.risk.kill_reason}"
+
+    def flatten_plan(
+        self,
+        quantities: Mapping[str, Decimal] | None = None,
+        caps: Mapping[str, Decimal] | None = None,
+    ) -> list[tuple[str, Side, Decimal]]:
+        """``(instrument, side, quantity)`` reduce-only pieces that close ``quantities`` (the
+        ledger's positions by default; instrument -> signed quantity).  A position worth more
+        than one order may carry is cut into lot-rounded pieces: each is worth at most 90% of
+        the smallest cap that applies (``risk.max_order_notional`` and ``caps[instrument]``, the
+        broker's own per-order cap; an IOC market order is priced with slippage, hence the margin)
+        at the last mark.  With no cap or no price the position is one piece."""
         held = (
             dict(quantities)
             if quantities is not None
             else {p.instrument: p.quantity for p in self.accounting.positions()}
         )
-        ids: list[str] = []
-        ts = self.clock.now_ns
+        plan: list[tuple[str, Side, Decimal]] = []
         for instrument, quantity in sorted(held.items()):
             if quantity == 0:
                 continue
-            order, _ = self.oms.create(
-                instrument=instrument,
-                side=Side.SELL if quantity > 0 else Side.BUY,
-                quantity=abs(quantity),
-                order_type="market",
-                time_in_force="ioc",
-                strategy_id=_KILL_OWNER,
-                ts=ts,
-                tags={"reduce_only": "1", "exit_reason": "kill_switch"},
-                spec=OrderSpec(reduce_only=True),
-            )
-            self.bus.publish(order.event(ts, ts))
-            try:
-                self.venue.submit(order.request())
-            except Exception as exc:
-                self._reject(order, f"venue error: {type(exc).__name__}: {exc}", source="venue")
-            ids.append(order.client_order_id)
-        return ids
+            side = Side.SELL if quantity > 0 else Side.BUY
+            remaining = abs(quantity)
+            found = [
+                c
+                for c in ((caps or {}).get(instrument), self.risk.config.max_order_notional)
+                if c is not None
+            ]
+            price = self.accounting.mark_of(instrument) or self.cache.price(instrument)
+            piece = None
+            if found and price:
+                try:
+                    rules = self.rules(instrument)
+                except (KeyError, ValueError):
+                    rules = None
+                multiplier = rules.multiplier if rules is not None else Decimal(1)
+                piece = min(found) * _FLATTEN_CAP_SHARE / (price * multiplier)
+                if rules is not None and rules.lot_size:
+                    piece = (piece // rules.lot_size) * rules.lot_size
+            if piece is None or piece <= 0:
+                plan.append((instrument, side, remaining))  # no way to cut it: the venue decides
+                continue
+            while remaining > piece:
+                plan.append((instrument, side, piece))
+                remaining -= piece
+            plan.append((instrument, side, remaining))
+        return plan
+
+    def flatten_order(self, instrument: str, side: Side, quantity: Decimal) -> str:
+        """Send one reduce-only IOC market order that bypasses the risk engine (it can only
+        shrink exposure); returns its client order id."""
+        ts = self.clock.now_ns
+        order, _ = self.oms.create(
+            instrument=instrument,
+            side=side,
+            quantity=quantity,
+            order_type="market",
+            time_in_force="ioc",
+            strategy_id=_KILL_OWNER,
+            ts=ts,
+            tags={"reduce_only": "1", "exit_reason": "kill_switch"},
+            spec=OrderSpec(reduce_only=True),
+        )
+        self.bus.publish(order.event(ts, ts))
+        try:
+            self.venue.submit(order.request())
+        except Exception as exc:
+            self._reject(order, f"venue error: {type(exc).__name__}: {exc}", source="venue")
+        return order.client_order_id
+
+    def flatten(
+        self,
+        quantities: Mapping[str, Decimal] | None = None,
+        caps: Mapping[str, Decimal] | None = None,
+    ) -> list[str]:
+        """Send every piece of :meth:`flatten_plan` at once (no waiting between pieces: a node
+        with an event loop sends them one after the other instead).  Works while the kill
+        switch is armed.  Returns the client order ids."""
+        return [self.flatten_order(*piece) for piece in self.flatten_plan(quantities, caps)]
 
     # -- reconciliation ---------------------------------------------------------------
 
@@ -1518,6 +1579,8 @@ class TradingNode:
             reconcile=self._recon_cfg,
         )
         self.runtime.on_kill = self._on_kill
+        for slot in self._slots:
+            slot.venue.gate = self.runtime.submit_blocked
         self._capture()
         for spec in self._parse_strategies(cfg.get("strategies", [])):
             self.runtime.add_strategy(spec)
@@ -2122,13 +2185,14 @@ class TradingNode:
                     "killswitch",
                 )
         tasks = self._cancel_everywhere()
-        if self._kill_cfg.flatten:
-            try:
-                asyncio.get_running_loop()
-            except RuntimeError:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            if self._kill_cfg.flatten:
                 rt.flatten()
-            else:
-                self._spawn(self._flatten(tasks))
+            return
+        if self._kill_cfg.flatten or any(s.venue.in_flight for s in self._slots):
+            self._spawn(self._after_kill(tasks))
 
     def _on_sigusr1(self) -> None:
         self.runtime.kill_switch("SIGUSR1 received", Code.SIGNAL)
@@ -2193,17 +2257,38 @@ class TradingNode:
         else:
             diag.observe(__name__, f"cancel_all:{slot.provider}", time.perf_counter_ns() - started)
 
-    async def _flatten(self, after: list[asyncio.Task[Any]]) -> None:
-        """Reduce-only IOC market orders against every position, after the cancels finished
-        (so no resting order can add to it).  The venue's own position figures are used when
-        the broker answers, else the ledger's."""
+    async def _after_kill(self, first: list[asyncio.Task[Any]]) -> None:
+        """After the first ``cancel_all`` pass: wait (bounded) for the submits that were already
+        inside a broker, which may have rested an order the first pass could not see, cancel
+        again, and only then flatten when configured."""
+        cfg = self._kill_cfg
+        if first:
+            await asyncio.gather(*first, return_exceptions=True)
+        bound = [s for s in self._slots if s.venue.bound_broker is not None]
+        settled = sum(await asyncio.gather(*(s.venue.settle(cfg.cancel_timeout_s) for s in bound)))
+        if settled:
+            self.runtime.log(
+                "warning",
+                f"kill switch: {settled} submit(s) were in flight; cancelling again",
+                "killswitch",
+            )
+            await asyncio.gather(*self._cancel_everywhere(), return_exceptions=True)
+        if cfg.flatten:
+            await self._flatten()
+
+    async def _flatten(self) -> None:
+        """Reduce-only IOC market orders against every position, one piece at a time (a
+        position bigger than one order's cap is cut, see :meth:`Runtime.flatten_plan`), after
+        the cancels finished so no resting order can add to it.  The venue's own position figures
+        are used when the broker answers, else the ledger's.  A rejected piece stops that
+        instrument and is logged."""
         rt = self.runtime
-        if after:
-            await asyncio.gather(*after, return_exceptions=True)
         ledger = {p.instrument: p.quantity for p in rt.accounting.positions()}
         slots = [s for s in self._slots if s.venue.bound_broker is not None]
         held: dict[str, Decimal] = {} if slots else ledger
+        caps: dict[str, Decimal] = {}
         for slot in slots:
+            cap = getattr(slot.venue.bound_broker, "max_order_notional", None)
             try:
                 reported = await asyncio.wait_for(
                     slot.venue.broker.positions(), self._kill_cfg.cancel_timeout_s
@@ -2215,16 +2300,45 @@ class TradingNode:
                     f"({type(exc).__name__}: {exc}); using the ledger",
                     "killswitch",
                 )
-                held.update({i: q for i, q in ledger.items() if slot.serves(i)})
+                found = {i: q for i, q in ledger.items() if slot.serves(i)}
             else:
-                held.update({p.instrument: p.quantity for p in reported})
-        ids = rt.flatten(held)
+                found = {p.instrument: p.quantity for p in reported}
+            held.update(found)
+            if cap is not None:
+                caps.update(dict.fromkeys(found, Decimal(str(cap))))
+        sent: list[str] = []
+        stopped: set[str] = set()
+        for instrument, side, quantity in rt.flatten_plan(held, caps):
+            if instrument in stopped:
+                continue
+            cid = rt.flatten_order(instrument, side, quantity)
+            sent.append(cid)
+            if not await self._wait_closed(cid, self._kill_cfg.cancel_timeout_s):
+                stopped.add(instrument)
+                order = rt.oms.get(cid)
+                why = order.reason or f"no answer in {self._kill_cfg.cancel_timeout_s:g} s"
+                rt.log(
+                    "error",
+                    f"flatten of {instrument} stopped at {quantity}: {why}",
+                    "killswitch",
+                    {"instrument": instrument, "client_order_id": cid},
+                )
         rt.log(
             "warning",
-            f"kill switch flatten: {len(ids)} reduce-only IOC orders sent",
+            f"kill switch flatten: {len(sent)} reduce-only IOC orders sent",
             "killswitch",
-            {"orders": ",".join(ids)},
+            {"orders": ",".join(sent)},
         )
+
+    async def _wait_closed(self, client_order_id: str, timeout: float) -> bool:
+        """Wait until the order is finished; false if it was rejected or did not finish."""
+        order = self.runtime.oms.get(client_order_id)
+        deadline = time.monotonic() + timeout
+        while order.is_open:
+            if time.monotonic() > deadline:
+                return False
+            await asyncio.sleep(0.005)
+        return order.state is not OrderState.REJECTED
 
     # -- supervision: trigger file, monitors, reconciliation ----------------------------
 

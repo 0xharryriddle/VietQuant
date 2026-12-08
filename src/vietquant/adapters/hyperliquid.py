@@ -49,6 +49,7 @@ from vietquant.adapters.base import (
     OrderRequest,
     ProviderInfo,
     credential,
+    is_reduce_only,
 )
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
@@ -70,7 +71,6 @@ if TYPE_CHECKING:
 
 VENUE = wire.VENUE
 _MODULE = __name__
-_TRUE = frozenset({"1", "true", "yes", "on"})
 _INTERVAL_SECONDS = {
     "1m": 60,
     "3m": 180,
@@ -563,6 +563,12 @@ _CLOSED = object()
 _ONE = Decimal(1)
 
 
+def _already_gone(error: str) -> bool:
+    """The documented cancel error for an order that no longer rests (error-responses page)."""
+    text = error.lower()
+    return "never placed" in text or "already canceled" in text or "filled" in text
+
+
 def _round_price(price: Decimal, sz_decimals: int) -> Decimal:
     """Round to the nearest valid price: 5 significant figures, ``6 - szDecimals`` decimals."""
     if price >= 10**5:
@@ -595,8 +601,8 @@ class HyperliquidBroker:
 
     ``order_type`` ``"limit"`` (time in force ``gtc``, ``ioc`` or ``post_only``) and ``"market"``
     (sent as an IOC limit ``slippage`` beyond the mid price, as the official SDK does).
-    ``tags={"reduce_only": "1"}`` sets reduce-only.  Prices and sizes must already satisfy the
-    tick and lot rule: they are refused, never rounded.
+    ``tags={"reduce_only": "1"}`` (read through ``base.is_reduce_only``) sets reduce-only.
+    Prices and sizes must already satisfy the tick and lot rule: they are refused, never rounded.
     """
 
     info = ProviderInfo(
@@ -919,12 +925,18 @@ class HyperliquidBroker:
             reason=reason,
         )
 
-    async def _market_price(self, item: wire.AssetInfo, side: Side) -> Decimal:
+    async def _mid(self, item: wire.AssetInfo) -> Decimal:
+        """Current mid price from ``allMids``; ``AdapterError`` when none is known."""
         mids = await self._post_info({"type": "allMids"}, weight=_INFO_WEIGHT_LIGHT)
         try:
             mid = Decimal(str(mids[item.coin]))
-        except (KeyError, ArithmeticError):
+        except (KeyError, TypeError, ArithmeticError):
             raise AdapterError(f"hyperliquid has no mid price for {item.coin}") from None
+        if not mid.is_finite() or mid <= 0:
+            raise AdapterError(f"hyperliquid has no usable mid price for {item.coin}")
+        return mid
+
+    def _market_price(self, item: wire.AssetInfo, side: Side, mid: Decimal) -> Decimal:
         factor = 1 + self._slippage if side is Side.BUY else 1 - self._slippage
         return _round_price(mid * factor, item.sz_decimals)
 
@@ -941,13 +953,23 @@ class HyperliquidBroker:
                 raise ValueError(f"{item.coin} is delisted")
             price = order.price
             tif = "Ioc"
+            reduce_only = is_reduce_only(order)
+            mid: Decimal | None = None
             if kind == "market":
-                price = await self._market_price(item, order.side)
+                mid = await self._mid(item)
+                price = self._market_price(item, order.side, mid)
             else:
                 if price is None:
                     raise ValueError("a limit order needs a price")
                 tif = wire.tif_of(order.time_in_force)
-            self._check_notional(order, price)
+                if self.max_order_notional is not None and (order.side is Side.SELL or reduce_only):
+                    try:  # the cap needs the market: a low sell fills against the bids
+                        mid = await self._mid(item)
+                    except AdapterError as exc:
+                        raise ValueError(
+                            f"max_order_notional cannot be checked without a market price: {exc}"
+                        ) from None
+            self._check_notional(order, price, mid, reduce_only)
             problem = wire.price_error(price, item.sz_decimals) or wire.size_error(
                 order.quantity, item.sz_decimals
             )
@@ -962,7 +984,7 @@ class HyperliquidBroker:
                         price,
                         order.quantity,
                         tif=tif,
-                        reduce_only=order.tags.get("reduce_only", "").lower() in _TRUE,
+                        reduce_only=reduce_only,
                         cloid=cloid,
                     )
                 ]
@@ -995,11 +1017,25 @@ class HyperliquidBroker:
             for event in self._ufeed.bind(result.oid, order.client_order_id):
                 self._emit(event)
 
-    def _check_notional(self, order: OrderRequest, price: Decimal) -> None:
-        """Refuse an order above ``max_order_notional`` before anything is signed."""
-        if self.max_order_notional is not None and order.quantity * price > self.max_order_notional:
+    def _check_notional(
+        self, order: OrderRequest, price: Decimal, mid: Decimal | None, reduce_only: bool
+    ) -> None:
+        """Refuse an order above ``max_order_notional`` before anything is signed.
+
+        The order is valued at the worst price it can execute at: a buy at its limit (or the
+        slipped market price), a sell and any reduce-only order at the larger of its price and the
+        current mid, because a sell priced below the market still fills at the bids.
+        """
+        if self.max_order_notional is None:
+            return
+        worst = price
+        if order.side is Side.SELL or reduce_only:
+            if mid is None:  # never wave an order through on a missing reference price
+                raise ValueError("max_order_notional cannot be checked without a market price")
+            worst = max(price, mid)
+        if order.quantity * worst > self.max_order_notional:
             raise ValueError(
-                f"notional {order.quantity * price} exceeds max_order_notional "
+                f"notional {order.quantity * worst} (at {worst}) exceeds max_order_notional "
                 f"{self.max_order_notional}"
             )
 
@@ -1032,20 +1068,25 @@ class HyperliquidBroker:
             for row in rows
             if row["coin"] in self._assets and (coin is None or row["coin"] == coin)
         ]
-        for start in range(0, len(cancels), 100):
+        failed: list[str] = []
+        for start in range(0, len(cancels), 100):  # every batch is sent, whatever the others did
             chunk = cancels[start : start + 100]
-            with _CANCEL:
-                reply = await self._post_action(
-                    wire.cancel_action(chunk), weight=1 + len(chunk) // 40
-                )
             try:
-                errors = [e for e in wire.parse_cancel_response(reply, len(chunk)) if e]
-            except wire.WireError as exc:
-                raise _wrap(exc) from None
-            if errors:
-                raise AdapterError(
-                    f"hyperliquid cancel_all: {errors[0]} ({len(errors)} of {len(chunk)} failed)"
-                )
+                with _CANCEL:
+                    reply = await self._post_action(
+                        wire.cancel_action(chunk), weight=1 + len(chunk) // 40
+                    )
+                errors = wire.parse_cancel_response(reply, len(chunk))
+            except (AdapterError, wire.WireError) as exc:
+                failed.extend([str(exc)] * len(chunk))
+                continue
+            # an order already cancelled or filled is what cancel_all wants: not a failure
+            failed.extend(e for e in errors if e and not _already_gone(e))
+        if failed:
+            raise AdapterError(
+                f"hyperliquid cancel_all: {len(failed)} of {len(cancels)} cancels failed "
+                f"(first: {failed[0]})"
+            )
 
     async def schedule_cancel(self, at_ms: int | None) -> None:
         """Dead man's switch: cancel all orders at ``at_ms`` (epoch ms, at least 5 s ahead);

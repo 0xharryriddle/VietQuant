@@ -167,12 +167,13 @@ pass 2: confirmed=['unknown_order', 'missing_order', 'position_drift'] pending=[
 
 ## Kill switch
 
-Tripping the switch does four things, in this order and all within the event-loop turn of the trigger:
+Tripping the switch does these things, in this order; steps 1 to 3 start within the event-loop turn of the trigger:
 
-1. **No strategy can send.** The risk engine rejects every order with `kill switch active: <reason>`; cancels still work.
+1. **No strategy can send.** The risk engine rejects every order with `kill switch active: <reason>`; cancels still work. A broker venue checks the switch again immediately before it hands an order to the broker, so an order that was created before the trip (queued, or waiting behind a slow broker) is refused with a `REJECTED` event whose reason starts with `kill switch active`.
 2. **Writes a state file** (`armed`, `code`, `reason`, time) and logs one `error` event.
 3. **Cancels.** `cancel_all` runs on every broker that has it, one task per broker, started at once, so a slow or failing broker does not delay the others; a broker whose `cancel_all` fails (or times out after `cancel_timeout_s`) falls back to per-order cancels, and a broker without `cancel_all` gets per-order cancels from the start.
-4. **Flattens, only with `"flatten": true`.** After the cancels finished, one reduce-only IOC market order per nonzero position (the venue's own figures when the broker answers, else the ledger's). Flattening bypasses the risk engine on purpose: such orders can only shrink exposure. The venue may still refuse or partly fill an IOC order; check the positions afterwards.
+4. **Waits for the submits that were already inside a broker** (at most `cancel_timeout_s`) and, if there were any, runs the cancels a second time: an order that reached the venue after the first `cancel_all` listed its open orders would otherwise survive the kill.
+5. **Flattens, only with `"flatten": true`.** After the cancels finished, reduce-only IOC market orders against every nonzero position (the venue's own figures when the broker answers, else the ledger's). Flattening bypasses the risk engine on purpose: such orders can only shrink exposure. A position worth more than one order may carry (`risk.max_order_notional`, and the broker's own `max_order_notional`, which `live` mode requires) is cut into lot-rounded pieces, each worth at most 90% of the smaller cap at the last mark (the margin is for the slippage an IOC market order is priced with). The pieces go out one after the other, each after the previous one finished. A piece the venue rejects, or that does not finish within `cancel_timeout_s`, stops that instrument and logs an `error` (`flatten of <instrument> stopped at <quantity>: <reason>`); other instruments go on. The venue may still refuse or partly fill an IOC order; check the positions afterwards. With no price or no cap known the position is one order and the venue decides.
 
 | Trigger | Code | Config |
 |---|---|---|
@@ -203,12 +204,14 @@ Relative paths resolve against the config's directory. `testnet` and `live` node
 **Re-arming is a decision.** A node never clears the switch by itself. A node whose state file says `armed`, or whose trigger file exists, refuses to start (`kill switch is armed (...); check the account, then reset it with: vietquant live kill CONFIG --reset`). `node.reset_kill_switch()` (or the CLI) removes the trigger file, records `armed: false` in the state file (the old reason stays in it) and lets strategies send again. A state file that cannot be parsed is not treated as clear: the node refuses to start until you look at it. The API server's rearm route clears the in-memory switch only.
 
 ```text
-vietquant live kill CONFIG [--reason TEXT]   create the trigger file of the running node
-vietquant live kill CONFIG --status          print the state file (exit 3 when armed)
-vietquant live kill CONFIG --reset           clear trigger and state after a human decision
+vietquant live kill CONFIG [--reason TEXT] [--mode MODE]   create the trigger file of the running node
+vietquant live kill CONFIG --status [--mode MODE]          print the state file (exit 3 when armed)
+vietquant live kill CONFIG --reset [--mode MODE]           clear trigger and state after a human decision
 ```
 
 `live kill` reads the config for the two paths and does not need the node's process id; a running node notices the file within `poll_s`. A killed `live run` exits with status 3.
+
+**`--mode` must be the mode the node was started in.** The default files depend on the mode (`testnet` and `live` have them, `paper` and `backtest` do not), and `live run --mode testnet` overrides the config. Without `--mode`, `live kill` uses the config's own `mode` (`paper` when it has none), so for a node started with `--mode testnet|live` pass the same `--mode` to the request, `--status` and `--reset` alike; they resolve the files in the same way. When the mode names no files, `--status` says so (`kill switch: unknown, ...`) and `--reset` does nothing, and the request fails with a message that names `--mode`. Files set explicitly in `killswitch` apply in every mode.
 
 The example runs two fake brokers behind one node, trips the switch and shows that both `cancel_all` calls run one event-loop turn later, the state file, and the refusal to restart. (The path and the time differ per run.)
 
@@ -314,6 +317,100 @@ killed: True | code: manual | reason: operator pressed the button
 }
 
 NodeConfigError: kill switch is armed (manual: operator pressed the button; /var/folders/bm/rpwm2l3j7y1002bl0qjwpy6c0000gn/T/tmp33ijjxza/vietquant-killswitch.json); check the account, then reset it with: vietquant live kill CONFIG --reset
+```
+
+An order is not safe from the switch just because the strategy sent it before the trip. The next example gives the broker a 0.2 s submit: one order is already inside `broker.submit` when the switch trips, a second one is still queued. The first `cancel_all` finds nothing (the order is still on the wire), the queued order is refused, and the second `cancel_all`, run after the in-flight submit finished, cancels the order that landed.
+
+```python
+import asyncio
+import tempfile
+from decimal import Decimal
+from pathlib import Path
+
+from vietquant.adapters.base import ProviderInfo
+from vietquant.core.domain import Side
+from vietquant.markets import get_market
+from vietquant.runtime.events import AccountEvent
+from vietquant.runtime.node import TradingNode
+
+HL = "HYPERLIQUID:BTC"
+
+
+def info(name):
+    return ProviderInfo(name=name, title=name, markets=("crypto.perp",), data=True,
+                        streaming=True, trading=True, paper_trading=True, requires_key=False,
+                        free_tier="", terms_url="", docs_url="")
+
+
+class SlowBroker:
+    """A venue that takes 0.2 s to accept an order; what rests is what cancel_all can cancel."""
+
+    def __init__(self):
+        self.info = info("slow")
+        self.resting, self.log = [], []
+
+    async def connect(self): ...
+    async def submit(self, order):
+        await asyncio.sleep(0.2)  # the order is on the wire
+        self.resting.append(order.client_order_id)
+        self.log.append(f"{order.client_order_id[-1]} rests")
+    async def cancel(self, client_order_id): ...
+    async def cancel_all(self, instrument=None):
+        self.log.append(f"cancel_all cancels {len(self.resting)}")
+        self.resting.clear()
+    async def open_orders(self): return []
+    async def positions(self): return []
+    async def account(self):
+        cash = Decimal(5000)
+        return AccountEvent(ts_event=0, ts_init=0, currency="USD", cash=cash, equity=cash,
+                            buying_power=cash)
+    async def events(self):
+        await asyncio.sleep(3600)
+        yield
+    async def close(self): ...
+
+
+class Feed:
+    info = info("feed")
+
+    async def stream(self, symbols, channels):
+        await asyncio.sleep(3600)
+        yield
+    async def close(self): ...
+
+
+async def main(folder):
+    broker = SlowBroker()
+    config = {
+        "mode": "testnet",
+        "venue": {"type": "broker", "provider": "slow"},
+        "feeds": [{"provider": "feed", "symbols": ["BTC"], "channels": ["quotes"]}],
+        "strategies": [],
+    }
+    node = TradingNode(config, base_dir=folder, rules={"*": get_market("crypto.perp")},
+                       provider_factory=lambda name, **options: broker if name == "slow" else Feed())
+    task = asyncio.create_task(node.run_live(install_signal_handlers=False))
+    await asyncio.sleep(0.2)
+    rt = node.runtime
+    inside = rt.submit_order("s", HL, Side.BUY, Decimal("0.1"), "limit", Decimal(90), "gtc")
+    await asyncio.sleep(0.05)  # it is inside broker.submit
+    queued = rt.submit_order("s", HL, Side.BUY, Decimal("0.1"), "limit", Decimal(90), "gtc")
+    node.kill("operator pressed the button")
+    await asyncio.sleep(0.6)
+    print("broker log:", broker.log)
+    order = rt.oms.get(queued)
+    print("queued order:", order.state.value, "-", order.reason)
+    node.request_stop()
+    await task
+
+
+with tempfile.TemporaryDirectory() as folder:
+    asyncio.run(main(Path(folder)))
+```
+
+```text
+broker log: ['cancel_all cancels 0', '1 rests', 'cancel_all cancels 1']
+queued order: rejected - kill switch active: operator pressed the button
 ```
 
 The sans-IO part is `vietquant.runtime.killswitch`: `KillConfig`, `KillMonitor` (stale data, silent feed, reject rate: feed it what happens, ask `check(now_ns)` on a timer), the state and request file helpers (`write_state`, `read_state`, `request_kill`, `reset`) and `Code`.

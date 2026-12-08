@@ -188,7 +188,9 @@ refused: mainnet trading is off: set VIETQUANT_ALLOW_MAINNET=1 to allow it (real
 refused: mainnet trading needs a positive max_order_notional
 ```
 
-`max_order_notional` also works on the testnet. The broker checks `quantity × price` (a market order uses the public `premiumIndex` mark price) **before it signs anything**; an order above the cap becomes a `REJECTED` `OrderEvent` with reason `max_order_notional: ...` and is never sent.
+`max_order_notional` also works on the testnet. The broker checks the notional **before it signs anything**, at the worst price the order can execute at: a buy limit at its price, a sell limit at `max(limit, mark)` (a marketable sell fills at the book, not at its low limit), a market order at the public `premiumIndex` mark price plus 3 % (the `PERCENT_PRICE` bound of BTCUSDT and ETHUSDT, captured 2026-12-08). An order above the cap becomes a `REJECTED` `OrderEvent` with reason `max_order_notional: ...` and is never sent. If no usable mark price is available the order is not sent and `AdapterError` is raised.
+
+**The hosts must agree with the network.** `base_url` and `ws_url` are checked at construction, fail closed: with `network="testnet"` only `demo-fapi.binance.com`, `demo-fstream.binance.com`, `testnet.binancefuture.com` and `stream.binancefuture.com` are accepted (the hosts named by the pages read), and the URLs must be `https` / `wss`. A mainnet host (`fapi.binance.com`, `fstream.binance.com`) or any unknown host raises unless `network="mainnet"`, which needs `VIETQUANT_ALLOW_MAINNET=1` and a positive cap as above. A `testnet` label can therefore not send signed requests to a real-money host.
 
 ### Orders
 
@@ -197,7 +199,7 @@ refused: mainnet trading needs a positive max_order_notional
 | `order_type="limit"` + `time_in_force` `gtc` / `ioc` / `fok` | `type=LIMIT`, `timeInForce=GTC` / `IOC` / `FOK` |
 | `time_in_force="post_only"` | `timeInForce=GTX` (good till crossing) |
 | `order_type="market"` | `type=MARKET` |
-| `tags={"reduce_only": "1"}` | `reduceOnly=true` (One-way Mode only) |
+| reduce-only order (`base.is_reduce_only`: tag `reduce_only` = `1`/`true`/`yes`/`on`, any case) | `reduceOnly=true` (One-way Mode only) |
 | `client_order_id` | `newClientOrderId`, `^[.A-Z:/a-z0-9_-]{1,36}$` |
 
 `day` orders do not exist on Binance and raise `ValueError`, as does anything else the venue would not accept (non-positive quantity, a limit order without a price). `newOrderRespType=ACK` is used; acceptance, fills and cancels come from the user data stream. Signing follows the page: HMAC SHA256 over the query string, `recvWindow` (5000 by default) and `timestamp` before `signature`, which is last. The timestamp is corrected by the offset to `GET /fapi/v1/time` measured at `connect`. Parameter values are checked to need no percent-encoding, so the signed text is the text on the wire.
@@ -236,7 +238,7 @@ The second line is the signature printed on Binance's General info page for the 
 | Call | Endpoint |
 |---|---|
 | `cancel(client_order_id)` | `DELETE /fapi/v1/order` with `origClientOrderId`; the symbol is remembered from `submit`, or found in `openOrders` |
-| `cancel_all(instrument=None)` | `DELETE /fapi/v1/allOpenOrders` per symbol (it requires one); without an instrument the symbols come from `openOrders` |
+| `cancel_all(instrument=None)` | `DELETE /fapi/v1/allOpenOrders` per symbol (it requires one); without an instrument the symbols come from `openOrders`. Every symbol is attempted; failures are raised once at the end, naming each symbol |
 | `open_orders(instrument=None)` | `GET /fapi/v1/openOrders`, as `OrderEvent` snapshots |
 | `positions()` | `GET /fapi/v3/positionRisk`, signed `PositionEvent`s (positive long, negative short), flat rows skipped |
 | `account()` | `GET /fapi/v3/account`: `cash` = `totalWalletBalance`, `equity` = `totalMarginBalance`, `buying_power` = `availableBalance`, `margin_used` = `totalInitialMargin` |

@@ -71,7 +71,7 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant providers [NAME] [--json]` | List data and broker providers with what they offer, whether they need a key and what was verified live, or describe one ([guide](providers.md)). |
 | `vietquant live run CONFIG [--mode backtest\|paper\|testnet\|live] [--live] [--duration S] [--json] [--html F]` | Run a trading node. Exits 3 if the kill switch fired. Real orders need `--live` and the config acknowledgement ([guide](live.md)). |
 | `vietquant live replay CONFIG [--json] [--html F]` | Run the config's replay section as a deterministic backtest. |
-| `vietquant live kill CONFIG [--reason R]`, `live kill CONFIG --status\|--reset` | Trip the kill switch of the node that runs a config (it cancels every open order), show its state, or re-arm it ([guide](live-crypto.md)). |
+| `vietquant live kill CONFIG [--mode M] [--reason R]`, `live kill CONFIG [--mode M] --status\|--reset` | Trip the kill switch of the node that runs a config (it cancels every open order), show its state, or re-arm it ([guide](live-crypto.md)). |
 | `vietquant feed tail PROVIDER --symbols S [--channels C] [--limit N] [--duration S]` | Print a provider's normalised live events as JSON lines. |
 | `vietquant feed record PROVIDER --symbols S --out DIR [--channels C] [--duration S] [--gzip] [--kinds K]` | Record a live feed to JSONL files that `live replay` can read. |
 | `vietquant ask QUESTION`, `quickstart`, `research-auto QUESTION --out DIR` | Ask a question and get a Research Card ([reference](#research-cards-ask-and-recipes), [guide](ask.md)). |

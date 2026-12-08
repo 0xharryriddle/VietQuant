@@ -37,6 +37,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from vietquant import diagnostics as diag
 from vietquant.adapters import _http
@@ -106,6 +107,20 @@ NETWORKS: dict[str, dict[str, Any]] = {
         "env": ("BINANCE_USDM_API_KEY", "BINANCE_USDM_API_SECRET"),
     },
 }
+#: Hosts named by the pages read on 2026-12-08: mainnet (General info, WebSocket Connect) and
+#: testnet / demo (General info; the catalog's endpoint list).  Anything else is unknown.
+MAINNET_HOSTS = frozenset({"fapi.binance.com", "fstream.binance.com"})
+TESTNET_HOSTS = frozenset(
+    {
+        "demo-fapi.binance.com",
+        "demo-fstream.binance.com",
+        "testnet.binancefuture.com",
+        "stream.binancefuture.com",
+    }
+)
+#: Worst-case price move of a market order: ``PERCENT_PRICE`` ``multiplierUp`` of BTCUSDT and
+#: ETHUSDT was 1.03 (``exchangeInfo`` captured 2026-12-08), ``marketTakeBound`` 0.03.
+_MARKET_SLIPPAGE = Decimal("0.03")
 _ALLOW_MAINNET = "VIETQUANT_ALLOW_MAINNET"
 #: HTTP 4xx codes that mean "the request itself is wrong" and not "the order was refused".
 _NOT_REJECTIONS = {-1002, -1003, -1015, -1021, -1022, -1099, -2014, -2015}
@@ -129,6 +144,27 @@ def check_network(network: str, env: Mapping[str, str], max_order_notional: Deci
         )
     if max_order_notional is None or not max_order_notional > 0:
         raise AdapterError("mainnet trading needs a positive max_order_notional")
+
+
+def check_hosts(network: str, *urls: str) -> None:
+    """Fail closed: the hosts must agree with ``network``.
+
+    A documented mainnet host (or an unknown one) is only allowed with ``network="mainnet"``,
+    where :func:`check_network` has applied the gate; with ``network="testnet"`` only the
+    documented testnet / demo hosts pass.  Schemes must be ``https`` or ``wss``.
+    """
+    for url in urls:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if parts.scheme not in ("https", "wss"):
+            raise AdapterError(f"{url!r}: use an https:// or wss:// URL")
+        if network != "mainnet" and host not in TESTNET_HOSTS:
+            kind = "a mainnet host" if host in MAINNET_HOSTS else "not a documented testnet host"
+            raise AdapterError(
+                f"host {host!r} is {kind}: network='testnet' only talks to "
+                f"{sorted(TESTNET_HOSTS)}; use network='mainnet' (VIETQUANT_ALLOW_MAINNET=1 and "
+                "max_order_notional) for real-money hosts"
+            )
 
 
 # ----------------------------------------------------------------------------- data provider
@@ -466,8 +502,11 @@ class BinanceUsdmBroker:
     rate-limit errors raise ``AdapterError``.  An HTTP 503 "Unknown error" (execution status
     unknown) raises an ``AdapterError`` that says so: check ``open_orders()`` before retrying.
 
-    ``max_order_notional`` caps ``quantity x price`` (market orders use the public mark price) and
-    is checked before signing; an order above it becomes a ``REJECTED`` event and is never sent.
+    ``max_order_notional`` caps ``quantity x price`` at the worst expected price (a buy limit at its
+    price, a sell limit at ``max(limit, mark)``, a market order at the mark plus 3 %) and is
+    checked before signing; an order above it becomes a ``REJECTED`` event and is never sent, and
+    one that cannot be priced raises.  ``base_url`` / ``ws_url`` must be documented testnet hosts
+    unless ``network="mainnet"`` (see :func:`check_hosts`).
     """
 
     info = ProviderInfo(
@@ -491,7 +530,7 @@ class BinanceUsdmBroker:
         ),
         notes=(
             "orders: market, limit; time_in_force gtc/ioc/fok/post_only (GTX); "
-            "tags reduce_only='1' sets reduceOnly",
+            "a reduce-only order (tag reduce_only 1/true/yes/on) sets reduceOnly=true",
             "one-way position mode only: connect() refuses Hedge Mode",
             "network='mainnet' needs VIETQUANT_ALLOW_MAINNET=1 and max_order_notional > 0",
         ),
@@ -515,10 +554,11 @@ class BinanceUsdmBroker:
         if not keepalive_s > 0:
             raise ValueError("keepalive_s must be positive")
         config = NETWORKS[network]
-        self.network = network
-        self.max_order_notional = cap
         self._base = (base_url or config["rest"]).rstrip("/")
         self._ws_base = (ws_url or config["ws"]).rstrip("/")
+        check_hosts(network, self._base, self._ws_base)
+        self.network = network
+        self.max_order_notional = cap
         self._env: tuple[str, str] = config["env"]
         self.quote_currency = quote_currency.upper()
         self._recv_window = recv_window_ms
@@ -755,10 +795,7 @@ class BinanceUsdmBroker:
         except AdapterError as exc:
             raise self._explain(exc) from None
 
-    async def _notional(self, order: OrderRequest, symbol: str) -> Decimal:
-        """``quantity x price`` of ``order``; a market order uses the public mark price."""
-        if order.order_type.lower() == "limit" and order.price is not None:
-            return order.quantity * order.price
+    async def _mark_price(self, symbol: str) -> Decimal:
         payload = await asyncio.to_thread(
             _http.get_json,
             f"{self._base}/fapi/v1/premiumIndex",
@@ -766,11 +803,33 @@ class BinanceUsdmBroker:
             limiter=self._limiter,
         )
         try:
-            return order.quantity * Decimal(str(payload["markPrice"]))
-        except (KeyError, TypeError, ArithmeticError) as exc:
+            mark = Decimal(str(payload["markPrice"]))
+            if not mark.is_finite() or mark <= 0:
+                raise ValueError(f"mark price {mark}")
+        except (KeyError, TypeError, ArithmeticError, ValueError) as exc:
             raise AdapterError(
-                f"cannot price a market order for the notional cap ({exc!r})"
+                f"no usable market price for the notional cap of {symbol} ({exc!r}); "
+                "the order was not sent"
             ) from None
+        return mark
+
+    async def _notional(self, order: OrderRequest, symbol: str) -> Decimal:
+        """Upper estimate of ``quantity x execution price``, never below what can be paid.
+
+        A buy limit is bounded by its price.  A sell limit is evaluated at
+        ``max(limit, mark)`` (a marketable sell fills at the book, not at its low limit) and a
+        market order at the mark price plus ``_MARKET_SLIPPAGE``.  Without a usable mark price
+        (the public ``premiumIndex``) the order is refused with ``AdapterError``.
+        """
+        is_limit = order.order_type.lower() == "limit" and order.price is not None
+        if is_limit and order.side is Side.BUY:
+            assert order.price is not None
+            return order.quantity * order.price
+        mark = await self._mark_price(symbol)
+        if is_limit:
+            assert order.price is not None
+            return order.quantity * max(order.price, mark)
+        return order.quantity * mark * (1 + _MARKET_SLIPPAGE)
 
     def _reject(self, order: OrderRequest, reason: str) -> OrderEvent:
         ts = now_ns()
@@ -854,13 +913,19 @@ class BinanceUsdmBroker:
         else:
             rows = await self._get("/fapi/v1/openOrders") or []
             symbols = sorted({str(row["symbol"]) for row in rows})
-        for symbol in symbols:
+        failures: list[str] = []
+        for symbol in symbols:  # every symbol is attempted; the failures are raised together
             try:
                 await asyncio.to_thread(
                     self._signed, "DELETE", "/fapi/v1/allOpenOrders", {"symbol": symbol}
                 )
             except AdapterError as exc:
-                raise self._explain(exc) from None
+                failures.append(f"{symbol}: {self._explain(exc)}")
+        if failures:
+            raise AdapterError(
+                f"cancel_all failed for {len(failures)} of {len(symbols)} symbol(s): "
+                + "; ".join(failures)
+            )
 
     async def open_orders(self, instrument: str | None = None) -> list[OrderEvent]:
         """Current open orders as ``OrderEvent`` snapshots (use after a reconnect)."""
@@ -943,6 +1008,15 @@ class BinanceUsdmBroker:
         )
         if order_params(request)["timeInForce"] != "GTC":
             problems.append("order builder")
+        for host_network, url in (
+            ("testnet", "https://fapi.binance.com"),
+            ("testnet", "https://x.io"),
+        ):
+            try:
+                check_hosts(host_network, url)
+                problems.append(f"check_hosts({host_network}, {url}) should raise")
+            except AdapterError:
+                pass
         return problems
 
 
@@ -950,5 +1024,8 @@ __all__ = [
     "NETWORKS",
     "BinanceUsdmBroker",
     "BinanceUsdmData",
+    "MAINNET_HOSTS",
+    "TESTNET_HOSTS",
+    "check_hosts",
     "check_network",
 ]

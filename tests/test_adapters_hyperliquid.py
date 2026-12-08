@@ -901,6 +901,46 @@ def test_cancel_all_cancels_what_the_exchange_lists(
     assert only_eth["action"]["cancels"] == [{"a": 1, "o": 99}]
 
 
+def _cancel_reply(statuses: list[Any]) -> dict[str, Any]:
+    return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": statuses}}}
+
+
+def _many_open_orders(count: int) -> list[dict[str, Any]]:
+    return [{**INFO["frontendOpenOrders"][0], "oid": 1000 + i} for i in range(count)]
+
+
+GONE = "Order was never placed, already canceled, or filled."
+
+
+def test_cancel_all_sends_every_batch_and_ignores_orders_already_gone(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.info_overrides["frontendOpenOrders"] = _many_open_orders(150)
+    http.exchange_replies = [
+        _cancel_reply([{"error": GONE}] + ["success"] * 99),
+        _cancel_reply(["success"] * 50),
+    ]
+    broker, _ = _connected(monkeypatch)
+    _run(_with(broker, lambda: broker.cancel_all()))  # no error: the order was already gone
+    assert [len(c["action"]["cancels"]) for c in http.exchange_calls()] == [100, 50]
+
+
+def test_cancel_all_keeps_going_after_a_failing_batch_and_reports_the_count_once(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.info_overrides["frontendOpenOrders"] = _many_open_orders(250)
+    http.exchange_replies = [
+        _cancel_reply([{"error": "Cannot cancel trigger orders with fast"}] + ["success"] * 99),
+        AdapterError("POST https://x/exchange failed with HTTP 500: boom"),
+        _cancel_reply(["success"] * 50),
+    ]
+    broker, _ = _connected(monkeypatch)
+    with pytest.raises(AdapterError, match=r"101 of 250 cancels failed") as caught:
+        _run(_with(broker, lambda: broker.cancel_all()))
+    assert "fast" in str(caught.value)
+    assert [len(c["action"]["cancels"]) for c in http.exchange_calls()] == [100, 100, 50]
+
+
 def test_cancel_all_with_nothing_open_sends_nothing(
     keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -976,6 +1016,94 @@ def test_the_notional_cap_also_covers_market_orders(
     (event,) = _run(_with(broker, scenario))
     assert event.state is OrderState.REJECTED and "max_order_notional" in event.reason
     assert http.exchange_calls() == []
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({"reduce_only": "1"}, True),
+        ({"reduce_only": "TRUE"}, True),
+        ({"reduce_only": " Yes "}, True),
+        ({"reduce_only": "on"}, True),
+        ({"reduce_only": "0"}, False),
+        ({"reduce_only": ""}, False),
+        ({}, False),
+    ],
+)
+def test_reduce_only_is_read_through_the_shared_helper(
+    keyed: None,
+    http: FakeHttp,
+    monkeypatch: pytest.MonkeyPatch,
+    tags: dict[str, str],
+    expected: bool,
+) -> None:
+    broker, _ = _connected(monkeypatch)
+    http.exchange_replies = [RESTING]
+    _run(_with(broker, lambda: broker.submit(_request(tags=tags))))
+    assert http.exchange_calls()[0]["action"]["orders"][0]["r"] is expected
+
+
+MID = Decimal("47044.5")  # allMids of the fake
+
+
+@pytest.mark.parametrize(
+    ("fields", "sent"),
+    [
+        # a sell far below the market fills against the bids: valued at the mid, not its limit
+        ({"side": Side.SELL, "quantity": Decimal("1"), "price": Decimal("4500")}, False),
+        # a market sell is valued at least at the mid (0.11 * 47044.5 = 5174.9 > 5000)
+        (
+            {"side": Side.SELL, "quantity": Decimal("0.11"), "order_type": "market", "price": None},
+            False,
+        ),
+        # a reduce-only buy priced far below the market too
+        ({"quantity": Decimal("1"), "price": Decimal("4500"), "tags": {"reduce_only": "1"}}, False),
+        # unchanged cases: a buy at its own limit, a sell above the mid at its limit
+        ({"quantity": Decimal("0.1"), "price": Decimal("47000")}, True),
+        ({"side": Side.SELL, "quantity": Decimal("0.1"), "price": Decimal("47100")}, True),
+    ],
+)
+def test_the_notional_cap_values_an_order_at_its_worst_price(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch, fields: dict, sent: bool
+) -> None:
+    http.exchange_replies = [RESTING]
+    broker, _ = _connected(monkeypatch, max_order_notional=5000)
+
+    async def scenario() -> list[Any]:
+        await broker.submit(_request(**fields))
+        return _pending(broker)
+
+    events = _run(_with(broker, scenario))
+    assert bool(http.exchange_calls()) is sent
+    if not sent:
+        (event,) = events
+        assert event.state is OrderState.REJECTED and "max_order_notional" in event.reason
+
+
+def test_the_cap_refuses_a_sell_when_no_market_price_is_known(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.info_overrides["allMids"] = {"ETH": "1438.55"}  # no BTC
+    broker, _ = _connected(monkeypatch, max_order_notional=5000)
+
+    async def scenario() -> list[Any]:
+        await broker.submit(
+            _request(side=Side.SELL, quantity=Decimal("0.01"), price=Decimal("4500"))
+        )
+        return _pending(broker)
+
+    (event,) = _run(_with(broker, scenario))
+    assert event.state is OrderState.REJECTED and "without a market price" in event.reason
+    assert http.exchange_calls() == []
+
+
+def test_without_a_cap_a_limit_sell_needs_no_market_price(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.exchange_replies = [RESTING]
+    broker, _ = _connected(monkeypatch)
+    _run(_with(broker, lambda: broker.submit(_request(side=Side.SELL))))
+    assert http.info_calls("allMids") == [] and len(http.exchange_calls()) == 1
 
 
 def test_schedule_cancel_posts_a_signed_dead_man_switch(

@@ -44,6 +44,12 @@ def add_live_parser(commands: argparse._SubParsersAction) -> None:
     )
     kill.add_argument("config", type=Path)
     kill.add_argument("--reason", default="vietquant live kill", help="why (recorded in the state)")
+    kill.add_argument(
+        "--mode",
+        choices=("backtest", "paper", "testnet", "live"),
+        help="the mode the node was started in (its --mode, else the config's): it decides "
+        "the default state and trigger files; applies to --status and --reset too",
+    )
     group = kill.add_mutually_exclusive_group()
     group.add_argument(
         "--status", action="store_true", help="print the state file; exit 3 if armed"
@@ -320,9 +326,16 @@ def _kill(args: argparse.Namespace) -> int:
     from vietquant.runtime.node import killswitch_paths
 
     config = _load_config(args.config)
-    state_file, trigger_file = killswitch_paths(config, base_dir=args.config.parent)
+    state_file, trigger_file = killswitch_paths(config, base_dir=args.config.parent, mode=args.mode)
+    unaddressed = (
+        "this config and mode name no kill-switch files; pass --mode testnet|live if the "
+        "node was started in that mode"
+    )
     if args.status:
-        state = None if state_file is None else read_state(state_file)
+        if state_file is None:
+            print(f"kill switch: unknown, {unaddressed}")
+            return 0
+        state = read_state(state_file)
         if state is None:
             print(f"kill switch: clear ({state_file})")
         else:
@@ -330,6 +343,9 @@ def _kill(args: argparse.Namespace) -> int:
             print(f"kill switch: {label} [{state.code}] {state.reason}")
         return 3 if state is not None and state.armed else 0
     if args.reset:
+        if state_file is None and trigger_file is None:
+            print(f"nothing to reset: {unaddressed}")
+            return 0
         previous = reset(state_file, trigger_file, time.time_ns())
         print(
             f"kill switch reset (was armed: {previous.reason})"
@@ -339,7 +355,8 @@ def _kill(args: argparse.Namespace) -> int:
         return 0
     if trigger_file is None:
         raise ValueError(
-            "this config has no killswitch.trigger_file: set it, or use mode testnet or live"
+            "this config has no killswitch.trigger_file: set it, or pass --mode testnet|live "
+            "(the mode the node runs in)"
         )
     created = request_kill(trigger_file, args.reason, time.time_ns())
     print(

@@ -34,7 +34,7 @@ from typing import Any
 
 from vietquant import diagnostics as diag
 from vietquant.adapters._crypto import LocalBook, dec, deltas
-from vietquant.adapters.base import AdapterError, OrderRequest
+from vietquant.adapters.base import AdapterError, OrderRequest, is_reduce_only
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
     AccountEvent,
@@ -436,14 +436,14 @@ def signed_query(
 
 
 _TIF = {"gtc": "GTC", "ioc": "IOC", "fok": "FOK", "post_only": "GTX"}
-_TRUE = frozenset({"1", "true", "True", "TRUE", "yes"})
 
 
 def order_params(order: OrderRequest) -> dict[str, str]:
     """``POST /fapi/v1/order`` parameters for ``order``; ``ValueError`` if unsupported.
 
     ``market`` and ``limit`` only; ``time_in_force`` ``gtc``/``ioc``/``fok`` or ``post_only``
-    (``GTX``); ``tags={"reduce_only": "1"}`` sets ``reduceOnly`` (One-way Mode only, as the docs
+    (``GTX``); a reduce-only order (``base.is_reduce_only``: tag ``reduce_only`` 1/true/yes/on) sets
+    ``reduceOnly=true`` (One-way Mode only, as the docs
     say).  ``client_order_id`` is ``newClientOrderId`` (``^[.A-Z:/a-z0-9_-]{1,36}$``).
     """
     venue, symbol = split_instrument(order.instrument)
@@ -475,7 +475,7 @@ def order_params(order: OrderRequest) -> dict[str, str]:
         params.update({"type": "LIMIT", "price": _plain(order.price), "timeInForce": tif})
     else:
         raise ValueError(f"order_type {order.order_type!r}: use 'market' or 'limit'")
-    if order.tags.get("reduce_only", "") in _TRUE:
+    if is_reduce_only(order):
         params["reduceOnly"] = "true"
     return params
 

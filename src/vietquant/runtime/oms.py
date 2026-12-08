@@ -116,6 +116,10 @@ class ManagedOrder:
         return self.notional / self.filled if self.filled else None
 
     def request(self) -> OrderRequest:
+        tags = dict(self.tags)
+        if self.spec is not None and self.spec.reduce_only:
+            # brokers read reduce-only from the tag (adapters.base.is_reduce_only)
+            tags["reduce_only"] = "1"
         if self.spec is not None:
             return ExtendedOrderRequest(
                 client_order_id=self.client_order_id,
@@ -125,7 +129,7 @@ class ManagedOrder:
                 order_type=self.order_type,
                 price=self.price,
                 time_in_force=self.time_in_force,
-                tags=dict(self.tags),
+                tags=tags,
                 spec=self.spec,
             )
         return OrderRequest(
@@ -136,7 +140,7 @@ class ManagedOrder:
             order_type=self.order_type,
             price=self.price,
             time_in_force=self.time_in_force,
-            tags=dict(self.tags),
+            tags=tags,
         )
 
     def event(self, ts_event: int, ts_init: int, reason: str = "") -> OrderEvent:

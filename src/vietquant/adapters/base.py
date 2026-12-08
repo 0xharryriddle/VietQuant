@@ -95,6 +95,16 @@ class OrderRequest:
     tags: dict[str, str] = field(default_factory=dict)
 
 
+_TRUE_TAGS = frozenset({"1", "true", "yes", "on"})
+
+
+def is_reduce_only(order: OrderRequest) -> bool:
+    """Whether ``order`` may only reduce a position: ``tags["reduce_only"]`` is one of ``1``,
+    ``true``, ``yes``, ``on`` (any case).  The runtime sets the tag for every reduce-only order;
+    every broker reads it through this function, so all venues agree on the spelling."""
+    return str(order.tags.get("reduce_only", "")).strip().lower() in _TRUE_TAGS
+
+
 @runtime_checkable
 class Broker(Protocol):
     info: ProviderInfo

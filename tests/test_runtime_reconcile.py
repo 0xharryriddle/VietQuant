@@ -136,6 +136,8 @@ class FakeBroker:
         self.margin_used = D(0)
         self.fail_positions = False
         self.fail_cancel_all = False
+        self.submit_delay = 0.0  # seconds a submit takes to reach the venue
+        self.max_order_notional: Decimal | None = None  # a bigger order is refused whole
         self.connected = self.closed = False
         self._out: asyncio.Queue[Event] = asyncio.Queue()
         self._ids = itertools.count(1)
@@ -147,6 +149,14 @@ class FakeBroker:
         self.connected = True
 
     async def submit(self, order: OrderRequest) -> None:
+        if self.submit_delay:
+            await asyncio.sleep(self.submit_delay)
+        if self.max_order_notional is not None:
+            notional = order.quantity * (order.price or D(100))
+            if notional > self.max_order_notional:
+                raise AdapterError(
+                    f"order notional {notional} exceeds the cap {self.max_order_notional}"
+                )
         self.calls.append(f"submit:{order.client_order_id}")
         self.submitted.append(order)
         venue_id = f"V{next(self._ids)}"

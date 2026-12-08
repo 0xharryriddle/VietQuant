@@ -26,6 +26,7 @@ from vietquant.adapters.binance import sign
 from vietquant.adapters.binance_usdm import (
     BinanceUsdmBroker,
     BinanceUsdmData,
+    check_hosts,
     check_network,
 )
 from vietquant.adapters.binance_usdm_wire import UsdmBookSync
@@ -881,3 +882,147 @@ def test_stream_error_text_hides_the_listen_key(monkeypatch) -> None:
     texts = " ".join(e.message for e in got if isinstance(e, LogEvent))
     assert "LISTEN-KEY-1" not in texts and "<listenKey>" in texts
     assert venue.calls("POST", "/fapi/v1/listenKey")
+
+
+# ============================================================================ safety regressions
+def test_reduce_only_flag_is_sent_for_every_documented_spelling(monkeypatch) -> None:
+    venue = Venue(monkeypatch)
+
+    async def main() -> None:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        for i, tag in enumerate(["1", "true", "YES", "on"]):
+            await broker.submit(order(client_order_id=f"ro-{i}", tags={"reduce_only": tag}))
+        await broker.submit(order(client_order_id="plain"))
+        await broker.close()
+
+    asyncio.run(main())
+    sent = {
+        r["query"]["newClientOrderId"]: r["query"] for r in venue.calls("POST", "/fapi/v1/order")
+    }
+    assert all(sent[f"ro-{i}"]["reduceOnly"] == "true" for i in range(4))
+    assert "reduceOnly" not in sent["plain"]
+
+
+@pytest.mark.parametrize(
+    ("network", "kwargs"),
+    [
+        ("testnet", {"base_url": "https://fapi.binance.com"}),
+        ("testnet", {"ws_url": "wss://fstream.binance.com"}),
+        ("testnet", {"base_url": "https://FAPI.binance.com/"}),
+        ("testnet", {"base_url": "https://proxy.example.com"}),
+        ("testnet", {"ws_url": "wss://localhost:9443"}),
+        ("testnet", {"base_url": "http://demo-fapi.binance.com"}),
+    ],
+)
+def test_real_money_or_unknown_hosts_are_refused_on_the_testnet_label(
+    monkeypatch, network: str, kwargs: dict[str, str]
+) -> None:
+    monkeypatch.delenv("VIETQUANT_ALLOW_MAINNET", raising=False)
+    with pytest.raises(AdapterError, match="host|URL"):
+        BinanceUsdmBroker(network=network, **kwargs)
+
+
+def test_hosts_follow_the_network_and_the_mainnet_gate(monkeypatch) -> None:
+    monkeypatch.delenv("VIETQUANT_ALLOW_MAINNET", raising=False)
+    for url in (
+        "https://demo-fapi.binance.com",
+        "https://testnet.binancefuture.com",
+        "wss://stream.binancefuture.com",
+    ):
+        check_hosts("testnet", url)
+        assert BinanceUsdmBroker(base_url=url if url.startswith("https") else None)
+    # mainnet hosts need the mainnet label, and that label needs the env and a cap
+    with pytest.raises(AdapterError, match="VIETQUANT_ALLOW_MAINNET"):
+        BinanceUsdmBroker(
+            network="mainnet", base_url="https://fapi.binance.com", max_order_notional=5
+        )
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")
+    with pytest.raises(AdapterError, match="max_order_notional"):
+        BinanceUsdmBroker(network="mainnet", base_url="https://fapi.binance.com")
+    ok = BinanceUsdmBroker(
+        network="mainnet", base_url="https://fapi.binance.com", max_order_notional=5
+    )
+    assert ok.network == "mainnet" and ok._base == "https://fapi.binance.com"
+    # the testnet label stays refused for a mainnet host even when the env allows mainnet
+    with pytest.raises(AdapterError, match="mainnet host"):
+        BinanceUsdmBroker(base_url="https://fapi.binance.com", max_order_notional=5)
+
+
+def test_notional_cap_uses_the_worst_expected_price(monkeypatch) -> None:
+    venue = Venue(monkeypatch)  # mark price 47000
+    tif = "gtc"
+    # a sell limit far below the mark is marketable: 0.2 x max(4500, 47000) = 9400 > 5000
+    sell_low = order(client_order_id="sell-low", side=Side.SELL, price=Decimal("4500"),
+                     quantity=Decimal("0.2"), time_in_force=tif)  # fmt: skip
+    # a sell limit above the mark is evaluated at its own price: 0.1 x 50000 = 5000 (== cap)
+    sell_high = order(client_order_id="sell-high", side=Side.SELL, price=Decimal("50000"),
+                      quantity=Decimal("0.1"), time_in_force=tif)  # fmt: skip
+    # market orders add 3 %: 0.1 x 47000 x 1.03 = 4841 passes, 0.11 x 47000 x 1.03 = 5325 does not
+    market = {"order_type": "market", "price": None, "time_in_force": "ioc"}
+    m_ok = order(client_order_id="m-ok", side=Side.SELL, quantity=Decimal("0.1"), **market)
+    m_big = order(client_order_id="m-big", side=Side.BUY, quantity=Decimal("0.11"), **market)
+
+    async def main() -> list[OrderEvent]:
+        broker = BinanceUsdmBroker(max_order_notional=5000)
+        await broker.connect()
+        events = broker.events()
+        await broker.submit(sell_low)
+        low = await asyncio.wait_for(anext(events), 2)
+        await broker.submit(sell_high)
+        await broker.submit(m_ok)
+        await broker.submit(m_big)
+        big = await asyncio.wait_for(anext(events), 2)
+        await broker.close()
+        return [low, big]
+
+    low, big = asyncio.run(main())
+    assert low.state is OrderState.REJECTED and low.client_order_id == "sell-low"
+    assert "9400" in low.reason
+    assert big.client_order_id == "m-big" and "5325" in big.reason
+    sent = [r["query"]["newClientOrderId"] for r in venue.calls("POST", "/fapi/v1/order")]
+    assert sent == ["sell-high", "m-ok"]
+
+
+def test_an_order_that_cannot_be_priced_is_not_sent(monkeypatch) -> None:
+    venue = Venue(monkeypatch)
+    for bad in ({"markPrice": "0"}, {"nope": 1}, {"markPrice": "x"}):
+        venue.queue("GET", "/fapi/v1/premiumIndex", bad)
+
+    async def main() -> None:
+        broker = BinanceUsdmBroker(max_order_notional=5000)
+        await broker.connect()
+        for cid in ("a", "b", "c"):
+            with pytest.raises(AdapterError, match="no usable market price"):
+                await broker.submit(order(client_order_id=cid, side=Side.SELL, time_in_force="gtc"))
+        # a buy limit is bounded by its own price and needs no mark
+        venue.queue("GET", "/fapi/v1/premiumIndex", {"nope": 1})
+        await broker.submit(order(client_order_id="buy", time_in_force="gtc"))
+        await broker.close()
+
+    asyncio.run(main())
+    assert [r["query"]["newClientOrderId"] for r in venue.calls("POST", "/fapi/v1/order")] == [
+        "buy"
+    ]
+
+
+def test_cancel_all_attempts_every_symbol_and_reports_failures_once(monkeypatch) -> None:
+    venue = Venue(monkeypatch)
+    base = "DELETE https://demo-fapi.binance.com/fapi/v1/allOpenOrders failed with HTTP"
+    venue.queue(
+        "DELETE",
+        "/fapi/v1/allOpenOrders",
+        AdapterError(f'{base} 400: {{"code":-2011,"msg":"Unknown order sent."}}'),
+        {"code": 200, "msg": "done"},
+    )
+
+    async def main() -> None:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        with pytest.raises(AdapterError, match=r"1 of 2 symbol\(s\): BTCUSDT: .*-2011"):
+            await broker.cancel_all()
+        await broker.close()
+
+    asyncio.run(main())
+    calls = venue.calls("DELETE", "/fapi/v1/allOpenOrders")
+    assert [c["query"]["symbol"] for c in calls] == ["BTCUSDT", "ETHUSDT"]  # ETH still attempted

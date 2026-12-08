@@ -30,6 +30,7 @@ from test_runtime_reconcile import (
     venue_position,
 )
 
+from vietquant.adapters.base import AdapterError
 from vietquant.core.domain import Side
 from vietquant.runtime.events import AccountEvent, FillEvent, OrderState, QuoteTick, TradeTick
 from vietquant.runtime.killswitch import (
@@ -640,6 +641,118 @@ def test_kill_before_the_node_runs_still_writes_the_state_and_blocks_orders(tmp_
     assert node.runtime.risk.killed
     state = read_state(tmp_path / "vietquant-killswitch.json")
     assert state is not None and state.armed and state.reason == "early"
+
+
+def test_a_submit_in_flight_at_the_kill_is_cancelled_and_a_queued_one_is_refused(tmp_path):
+    hl, bn, config = two_brokers()
+    hl.submit_delay = 0.15
+    node = build_node(
+        tmp_path, config, FakeFeed([quote(), 30.0]), **{"hl-broker": hl, "bn-broker": bn}
+    )
+
+    async def scenario():
+        rt = node.runtime
+        landing = rt.submit_order("s", HL, Side.BUY, D("0.1"), "limit", D(90), "gtc")
+        await asyncio.sleep(0.02)  # inside broker.submit, the order not at the venue yet
+        queued = rt.submit_order("s", HL, Side.BUY, D("0.1"), "limit", D(90), "gtc")
+        node.kill("operator")
+        await until(lambda: rt.oms.get(queued).state is S.REJECTED)
+        assert "kill switch" in rt.oms.get(queued).reason
+        await until(lambda: rt.oms.get(landing).state is S.CANCELED)
+        assert hl.calls.count("cancel_all") == 2  # the second one found the order that landed
+        assert not hl.resting
+        assert [r.client_order_id for r in hl.submitted] == [landing]  # the queued one never left
+
+    asyncio.run(drive(node, scenario))
+
+
+def test_no_second_cancel_pass_when_nothing_was_in_flight(tmp_path):
+    hl, bn, config = two_brokers()
+    node = build_node(
+        tmp_path, config, FakeFeed([quote(), 30.0]), **{"hl-broker": hl, "bn-broker": bn}
+    )
+
+    async def scenario():
+        node.kill("operator")
+        await until(lambda: "cancel_all" in hl.calls)
+        await asyncio.sleep(0.1)
+        assert hl.calls.count("cancel_all") == 1
+
+    asyncio.run(drive(node, scenario))
+
+
+def flatten_node(tmp_path, hl, **extra):
+    _, bn, config = two_brokers(
+        hl=hl, config={"killswitch": {"poll_s": 0.02, "flatten": True}, **extra}
+    )
+    return build_node(
+        tmp_path, config, FakeFeed([quote(), 30.0]), **{"hl-broker": hl, "bn-broker": bn}
+    )
+
+
+def test_flatten_cuts_a_position_over_the_broker_cap_into_lot_rounded_pieces(tmp_path):
+    hl = FakeBroker("hl-broker", positions={HL: ("-2", "100")})
+    hl.max_order_notional = D(100)  # the broker refuses whole any order worth more
+    node = flatten_node(tmp_path, hl)
+
+    async def scenario():
+        await until(lambda: node.runtime.accounting.mark_of(HL) is not None)
+        node.kill("operator")
+        await until(lambda: hl.book[HL][0] == 0)
+        pieces = [r for r in hl.submitted if r.tags.get("reduce_only") == "1"]
+        assert [r.quantity for r in pieces] == [D("0.9"), D("0.9"), D("0.2")]
+        assert all(r.side is Side.BUY and r.order_type == "market" for r in pieces)
+        assert all(r.quantity * D(100) <= D(100) for r in pieces)
+        assert all(node.runtime.oms.get(r.client_order_id).state is S.FILLED for r in pieces)
+
+    result = asyncio.run(drive(node, scenario))
+    assert not [log for log in result.logs if log.level == "error" and "flatten" in log.message]
+
+
+def test_a_rejected_flatten_piece_stops_that_instrument_and_logs(tmp_path):
+    class RefusesTheSecond(FakeBroker):
+        async def submit(self, order):
+            if len(self.submitted) >= 1:
+                raise AdapterError("HTTP 400 insufficient margin")
+            await super().submit(order)
+
+    hl = RefusesTheSecond("hl-broker", positions={HL: ("2", "100")})
+    node = flatten_node(tmp_path, hl, risk={"max_order_notional": "100"})
+
+    async def scenario():
+        await until(lambda: node.runtime.accounting.mark_of(HL) is not None)
+        node.kill("operator")
+        await asyncio.sleep(0.3)  # piece 1 fills, piece 2 is refused, piece 3 must not follow
+        assert [r.quantity for r in hl.submitted] == [D("0.9")]  # no third piece
+        assert hl.book[HL][0] == D("1.1")
+
+    result = asyncio.run(drive(node, scenario))
+    stopped = [log for log in result.logs if "stopped" in log.message]
+    assert len(stopped) == 1 and stopped[0].level == "error" and HL in stopped[0].message
+    assert "insufficient margin" in stopped[0].message
+
+
+def test_flatten_is_one_piece_when_no_cap_or_no_price_is_known():
+    rt = make_runtime(risk={"max_order_notional": "100"})
+    assert rt.flatten_plan({HL: D(5)}) == [(HL, Side.SELL, D(5))]  # no mark yet
+    assert make_runtime().flatten_plan({HL: D(-5)}) == [(HL, Side.BUY, D(5))]  # no cap
+
+
+def test_a_reduce_only_exit_order_reaches_the_broker_tagged(tmp_path):
+    from vietquant.adapters.base import is_reduce_only
+    from vietquant.backtest.orders import OrderSpec
+
+    hl = FakeBroker("hl-broker", positions={HL: ("2", "100")})
+    node = flatten_node(tmp_path, hl)
+
+    async def scenario():
+        rt = node.runtime
+        cid = rt.submit_order("s", HL, Side.SELL, D(1), spec=OrderSpec(reduce_only=True))
+        await until(lambda: any(r.client_order_id == cid for r in hl.submitted))
+        request = next(r for r in hl.submitted if r.client_order_id == cid)
+        assert request.tags["reduce_only"] == "1" and is_reduce_only(request)
+
+    asyncio.run(drive(node, scenario))
 
 
 def test_the_cores_pass_their_own_selftest():
