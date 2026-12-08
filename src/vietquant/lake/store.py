@@ -121,6 +121,7 @@ def _arrow_type(code: str) -> Any:
     base = code.rstrip("?")
     return {
         "i": pa.int64(),
+        "b": pa.bool_(),
         "s": pa.string(),
         "d": dec,
         "e": pa.string(),
