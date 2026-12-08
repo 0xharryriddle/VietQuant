@@ -1,0 +1,792 @@
+{
+ "_capture": {
+  "date": "2026-12-08",
+  "host": "https://api.hyperliquid.xyz/info",
+  "note": "public mainnet responses, trimmed; the account address is replaced by a placeholder; captured, not synthetic"
+ },
+ "now_ms": 1796703422656,
+ "meta": {
+  "universe": [
+   {
+    "szDecimals": 5,
+    "name": "BTC",
+    "maxLeverage": 40,
+    "marginTableId": 56
+   },
+   {
+    "szDecimals": 4,
+    "name": "ETH",
+    "maxLeverage": 25,
+    "marginTableId": 55
+   },
+   {
+    "szDecimals": 2,
+    "name": "ATOM",
+    "maxLeverage": 5,
+    "marginTableId": 5
+   },
+   {
+    "szDecimals": 1,
+    "name": "MATIC",
+    "maxLeverage": 20,
+    "marginTableId": 20,
+    "isDelisted": true
+   },
+   {
+    "szDecimals": 1,
+    "name": "DYDX",
+    "maxLeverage": 5,
+    "marginTableId": 5
+   },
+   {
+    "szDecimals": 2,
+    "name": "SOL",
+    "maxLeverage": 20,
+    "marginTableId": 54
+   },
+   {
+    "szDecimals": 2,
+    "name": "AVAX",
+    "maxLeverage": 10,
+    "marginTableId": 52
+   },
+   {
+    "szDecimals": 3,
+    "name": "BNB",
+    "maxLeverage": 10,
+    "marginTableId": 51
+   },
+   {
+    "szDecimals": 1,
+    "name": "APE",
+    "maxLeverage": 5,
+    "marginTableId": 5
+   },
+   {
+    "szDecimals": 1,
+    "name": "OP",
+    "maxLeverage": 5,
+    "marginTableId": 5
+   },
+   {
+    "szDecimals": 2,
+    "name": "LTC",
+    "maxLeverage": 10,
+    "marginTableId": 52
+   },
+   {
+    "szDecimals": 1,
+    "name": "ARB",
+    "maxLeverage": 10,
+    "marginTableId": 51
+   }
+  ],
+  "marginTables": [],
+  "collateralToken": 0
+ },
+ "metaAndAssetCtxs": [
+  {
+   "universe": [
+    {
+     "szDecimals": 5,
+     "name": "BTC",
+     "maxLeverage": 40,
+     "marginTableId": 56
+    },
+    {
+     "szDecimals": 4,
+     "name": "ETH",
+     "maxLeverage": 25,
+     "marginTableId": 55
+    },
+    {
+     "szDecimals": 2,
+     "name": "ATOM",
+     "maxLeverage": 5,
+     "marginTableId": 5
+    }
+   ],
+   "marginTables": [],
+   "collateralToken": 0
+  },
+  [
+   {
+    "funding": "0.0000125",
+    "openInterest": "46788.85084",
+    "prevDayPx": "47130.0",
+    "dayNtlVlm": "4743464995.9166164398",
+    "premium": "0.0",
+    "oraclePx": "47094.0",
+    "markPx": "47078.0",
+    "midPx": "47086.5",
+    "impactPxs": [
+     "47084.0",
+     "47102.2"
+    ],
+    "dayBaseVlm": "99975.1615599999"
+   },
+   {
+    "funding": "0.0000125",
+    "openInterest": "745401.2714000001",
+    "prevDayPx": "1466.8",
+    "dayNtlVlm": "1106453154.2140903473",
+    "premium": "-0.0000347102",
+    "oraclePx": "1440.5",
+    "markPx": "1439.9",
+    "midPx": "1440.25",
+    "impactPxs": [
+     "1440.2",
+     "1440.45"
+    ],
+    "dayBaseVlm": "753949.6669999998"
+   },
+   {
+    "funding": "-0.0000449922",
+    "openInterest": "2517020.0800000001",
+    "prevDayPx": "1.0529",
+    "dayNtlVlm": "423389.1312550001",
+    "premium": "-0.0008694812",
+    "oraclePx": "1.0351",
+    "markPx": "1.0328",
+    "midPx": "1.0327",
+    "impactPxs": [
+     "1.032",
+     "1.0342"
+    ],
+    "dayBaseVlm": "400018.49"
+   }
+  ]
+ ],
+ "l2Book": {
+  "coin": "BTC",
+  "time": 1796703423651,
+  "levels": [
+   [
+    {
+     "px": "47097.0",
+     "sz": "0.56912",
+     "n": 8
+    },
+    {
+     "px": "47094.0",
+     "sz": "0.17311",
+     "n": 1
+    },
+    {
+     "px": "47093.0",
+     "sz": "0.08254",
+     "n": 1
+    },
+    {
+     "px": "47092.0",
+     "sz": "0.06994",
+     "n": 2
+    },
+    {
+     "px": "47091.0",
+     "sz": "0.67052",
+     "n": 8
+    },
+    {
+     "px": "47090.0",
+     "sz": "0.22293",
+     "n": 3
+    },
+    {
+     "px": "47089.0",
+     "sz": "0.4452",
+     "n": 5
+    },
+    {
+     "px": "47088.0",
+     "sz": "0.35247",
+     "n": 4
+    },
+    {
+     "px": "47087.0",
+     "sz": "0.12162",
+     "n": 3
+    },
+    {
+     "px": "47086.0",
+     "sz": "1.10254",
+     "n": 4
+    },
+    {
+     "px": "47085.0",
+     "sz": "1.05349",
+     "n": 7
+    },
+    {
+     "px": "47084.0",
+     "sz": "2.40658",
+     "n": 11
+    },
+    {
+     "px": "47083.0",
+     "sz": "1.5854",
+     "n": 10
+    },
+    {
+     "px": "47082.0",
+     "sz": "22.22952",
+     "n": 12
+    },
+    {
+     "px": "47081.0",
+     "sz": "1.84685",
+     "n": 10
+    },
+    {
+     "px": "47080.0",
+     "sz": "2.65263",
+     "n": 10
+    },
+    {
+     "px": "47079.0",
+     "sz": "2.95496",
+     "n": 8
+    },
+    {
+     "px": "47078.0",
+     "sz": "4.56862",
+     "n": 11
+    },
+    {
+     "px": "47077.0",
+     "sz": "6.816",
+     "n": 14
+    },
+    {
+     "px": "47076.0",
+     "sz": "1.29997",
+     "n": 7
+    }
+   ],
+   [
+    {
+     "px": "47098.0",
+     "sz": "5.19685",
+     "n": 24
+    },
+    {
+     "px": "47099.0",
+     "sz": "0.60378",
+     "n": 2
+    },
+    {
+     "px": "47100.0",
+     "sz": "0.4927",
+     "n": 2
+    },
+    {
+     "px": "47101.0",
+     "sz": "0.8025",
+     "n": 5
+    },
+    {
+     "px": "47102.0",
+     "sz": "1.80229",
+     "n": 6
+    },
+    {
+     "px": "47103.0",
+     "sz": "0.48589",
+     "n": 7
+    },
+    {
+     "px": "47104.0",
+     "sz": "1.43946",
+     "n": 7
+    },
+    {
+     "px": "47105.0",
+     "sz": "1.48751",
+     "n": 5
+    },
+    {
+     "px": "47106.0",
+     "sz": "1.16178",
+     "n": 8
+    },
+    {
+     "px": "47107.0",
+     "sz": "1.70846",
+     "n": 7
+    },
+    {
+     "px": "47108.0",
+     "sz": "0.35533",
+     "n": 7
+    },
+    {
+     "px": "47109.0",
+     "sz": "4.90592",
+     "n": 12
+    },
+    {
+     "px": "47110.0",
+     "sz": "3.72524",
+     "n": 6
+    },
+    {
+     "px": "47111.0",
+     "sz": "4.19593",
+     "n": 9
+    },
+    {
+     "px": "47112.0",
+     "sz": "3.1076",
+     "n": 10
+    },
+    {
+     "px": "47113.0",
+     "sz": "3.18469",
+     "n": 9
+    },
+    {
+     "px": "47114.0",
+     "sz": "7.81842",
+     "n": 11
+    },
+    {
+     "px": "47115.0",
+     "sz": "6.37213",
+     "n": 12
+    },
+    {
+     "px": "47116.0",
+     "sz": "5.74727",
+     "n": 14
+    },
+    {
+     "px": "47117.0",
+     "sz": "1.30308",
+     "n": 7
+    }
+   ]
+  ]
+ },
+ "candleSnapshot": [
+  {
+   "t": 1796702460000,
+   "T": 1796702519999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47025.0",
+   "c": "47001.0",
+   "h": "47025.0",
+   "l": "46997.0",
+   "v": "7.11444",
+   "n": 189
+  },
+  {
+   "t": 1796702520000,
+   "T": 1796702579999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47003.0",
+   "c": "47015.0",
+   "h": "47040.0",
+   "l": "47003.0",
+   "v": "8.56882",
+   "n": 146
+  },
+  {
+   "t": 1796702580000,
+   "T": 1796702639999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47016.0",
+   "c": "47055.0",
+   "h": "47071.0",
+   "l": "47016.0",
+   "v": "0.92315",
+   "n": 102
+  },
+  {
+   "t": 1796702640000,
+   "T": 1796702699999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47056.0",
+   "c": "47080.0",
+   "h": "47117.0",
+   "l": "47044.0",
+   "v": "189.41901",
+   "n": 731
+  },
+  {
+   "t": 1796702700000,
+   "T": 1796702759999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47081.0",
+   "c": "47080.0",
+   "h": "47081.0",
+   "l": "47035.0",
+   "v": "8.25395",
+   "n": 226
+  },
+  {
+   "t": 1796702760000,
+   "T": 1796702819999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47081.0",
+   "c": "47075.0",
+   "h": "47091.0",
+   "l": "47075.0",
+   "v": "4.19343",
+   "n": 128
+  },
+  {
+   "t": 1796702820000,
+   "T": 1796702879999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47076.0",
+   "c": "47033.0",
+   "h": "47082.0",
+   "l": "47022.0",
+   "v": "2.38241",
+   "n": 143
+  },
+  {
+   "t": 1796702880000,
+   "T": 1796702939999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47033.0",
+   "c": "47009.0",
+   "h": "47038.0",
+   "l": "47000.0",
+   "v": "5.78774",
+   "n": 194
+  },
+  {
+   "t": 1796702940000,
+   "T": 1796702999999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47010.0",
+   "c": "46965.0",
+   "h": "47013.0",
+   "l": "46955.0",
+   "v": "10.85168",
+   "n": 262
+  },
+  {
+   "t": 1796703000000,
+   "T": 1796703059999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "46966.0",
+   "c": "47013.0",
+   "h": "47020.0",
+   "l": "46957.0",
+   "v": "7.37286",
+   "n": 201
+  },
+  {
+   "t": 1796703060000,
+   "T": 1796703119999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47014.0",
+   "c": "47029.0",
+   "h": "47029.0",
+   "l": "46995.0",
+   "v": "3.25645",
+   "n": 149
+  },
+  {
+   "t": 1796703120000,
+   "T": 1796703179999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47029.0",
+   "c": "47006.0",
+   "h": "47029.0",
+   "l": "46991.0",
+   "v": "5.7393",
+   "n": 126
+  },
+  {
+   "t": 1796703180000,
+   "T": 1796703239999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47007.0",
+   "c": "47032.0",
+   "h": "47043.0",
+   "l": "47001.0",
+   "v": "7.89044",
+   "n": 156
+  },
+  {
+   "t": 1796703240000,
+   "T": 1796703299999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47033.0",
+   "c": "47075.0",
+   "h": "47075.0",
+   "l": "47033.0",
+   "v": "3.62906",
+   "n": 137
+  },
+  {
+   "t": 1796703300000,
+   "T": 1796703359999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47076.0",
+   "c": "47081.0",
+   "h": "47117.0",
+   "l": "47065.0",
+   "v": "4.64773",
+   "n": 212
+  },
+  {
+   "t": 1796703360000,
+   "T": 1796703419999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47081.0",
+   "c": "47079.0",
+   "h": "47085.0",
+   "l": "47061.0",
+   "v": "3.69006",
+   "n": 135
+  },
+  {
+   "t": 1796703420000,
+   "T": 1796703479999,
+   "s": "BTC",
+   "i": "1m",
+   "o": "47079.0",
+   "c": "47097.0",
+   "h": "47102.0",
+   "l": "47079.0",
+   "v": "2.21759",
+   "n": 22
+  }
+ ],
+ "candleSnapshot_old_1m_window": [],
+ "fundingHistory": [
+  {
+   "coin": "BTC",
+   "fundingRate": "0.0000125",
+   "premium": "-0.0003004954",
+   "time": 1796680800082
+  },
+  {
+   "coin": "BTC",
+   "fundingRate": "0.0000125",
+   "premium": "-0.0003173544",
+   "time": 1796684400041
+  },
+  {
+   "coin": "BTC",
+   "fundingRate": "0.0000052233",
+   "premium": "-0.0004582139",
+   "time": 1796688000014
+  },
+  {
+   "coin": "BTC",
+   "fundingRate": "0.0000026326",
+   "premium": "-0.0004789388",
+   "time": 1796691600058
+  },
+  {
+   "coin": "BTC",
+   "fundingRate": "0.0000121664",
+   "premium": "-0.0004026689",
+   "time": 1796695200063
+  },
+  {
+   "coin": "BTC",
+   "fundingRate": "0.0000125",
+   "premium": "-0.0003146413",
+   "time": 1796698800044
+  },
+  {
+   "coin": "BTC",
+   "fundingRate": "0.0000125",
+   "premium": "-0.0003217292",
+   "time": 1796702400046
+  }
+ ],
+ "frontendOpenOrders": [
+  {
+   "coin": "BTC",
+   "side": "A",
+   "limitPx": "47098.0",
+   "sz": "0.00055",
+   "oid": 628853634199,
+   "timestamp": 1796703422233,
+   "triggerCondition": "N/A",
+   "isTrigger": false,
+   "triggerPx": "0.0",
+   "children": [],
+   "isPositionTpsl": false,
+   "reduceOnly": false,
+   "orderType": "Limit",
+   "origSz": "0.00055",
+   "tif": "Alo",
+   "cloid": "0x0000000000000000000001a240859302"
+  }
+ ],
+ "clearinghouseState": {
+  "marginSummary": {
+   "accountValue": "1281.189862",
+   "totalNtlPos": "5075.29215",
+   "totalRawUsd": "6356.482012",
+   "totalMarginUsed": "1015.05843"
+  },
+  "crossMarginSummary": {
+   "accountValue": "1281.189862",
+   "totalNtlPos": "5075.29215",
+   "totalRawUsd": "6356.482012",
+   "totalMarginUsed": "1015.05843"
+  },
+  "crossMaintenanceMarginUsed": "63.441151",
+  "withdrawable": "266.131432",
+  "assetPositions": [
+   {
+    "type": "oneWay",
+    "position": {
+     "coin": "BTC",
+     "szi": "-0.10779",
+     "leverage": {
+      "type": "cross",
+      "value": 5
+     },
+     "entryPx": "47068.9",
+     "positionValue": "5075.29215",
+     "unrealizedPnl": "-1.731711",
+     "returnOnEquity": "-0.0017066033",
+     "liquidationPx": "58242.9439227396",
+     "marginUsed": "1015.05843",
+     "maxLeverage": 40,
+     "cumFunding": {
+      "allTime": "-266.755148",
+      "sinceOpen": "0.0",
+      "sinceChange": "0.0"
+     }
+    }
+   }
+  ],
+  "time": 1796703424958
+ },
+ "orderStatus_oid": {
+  "status": "order",
+  "order": {
+   "order": {
+    "coin": "BTC",
+    "side": "A",
+    "limitPx": "47098.0",
+    "sz": "0.0",
+    "oid": 628853634199,
+    "timestamp": 1796703422233,
+    "triggerCondition": "N/A",
+    "isTrigger": false,
+    "triggerPx": "0.0",
+    "children": [],
+    "isPositionTpsl": false,
+    "reduceOnly": false,
+    "orderType": "Limit",
+    "origSz": "0.00055",
+    "tif": "Alo",
+    "cloid": "0x0000000000000000000001a240859302"
+   },
+   "status": "filled",
+   "statusTimestamp": 1796703423459
+  }
+ },
+ "orderStatus_cloid": {
+  "status": "order",
+  "order": {
+   "order": {
+    "coin": "BTC",
+    "side": "A",
+    "limitPx": "47098.0",
+    "sz": "0.0",
+    "oid": 628853634199,
+    "timestamp": 1796703422233,
+    "triggerCondition": "N/A",
+    "isTrigger": false,
+    "triggerPx": "0.0",
+    "children": [],
+    "isPositionTpsl": false,
+    "reduceOnly": false,
+    "orderType": "Limit",
+    "origSz": "0.00055",
+    "tif": "Alo",
+    "cloid": "0x0000000000000000000001a240859302"
+   },
+   "status": "filled",
+   "statusTimestamp": 1796703423459
+  }
+ },
+ "orderStatus_unknown": {
+  "status": "unknownOid"
+ },
+ "userFills": [
+  {
+   "coin": "BTC",
+   "px": "47098.0",
+   "sz": "0.00055",
+   "side": "A",
+   "time": 1796703423459,
+   "startPosition": "-0.10724",
+   "dir": "Open Short",
+   "closedPnl": "0.0",
+   "hash": "0x9a6ca9e479e972379be6044a7c70800202a600ca14ec91093e35553738ed4c22",
+   "oid": 628853634199,
+   "crossed": false,
+   "fee": "-0.000777",
+   "tid": 342590318158979,
+   "cloid": "0x0000000000000000000001a240859302",
+   "feeToken": "USDC",
+   "twapId": null
+  },
+  {
+   "coin": "BTC",
+   "px": "47085.0",
+   "sz": "0.00095",
+   "side": "B",
+   "time": 1796703421897,
+   "startPosition": "-0.10819",
+   "dir": "Close Short",
+   "closedPnl": "-0.015485",
+   "hash": "0x02df90353ee369f90459044a7c7069020429001ad9e688cba6a83b87fde743e3",
+   "oid": 628853627446,
+   "crossed": true,
+   "fee": "0.007514",
+   "tid": 610238663372446,
+   "cloid": "0x0000000000000000000001a2408592fb",
+   "feeToken": "USDC",
+   "twapId": null
+  },
+  {
+   "coin": "BTC",
+   "px": "47079.0",
+   "sz": "0.00074",
+   "side": "A",
+   "time": 1796703417474,
+   "startPosition": "-0.10745",
+   "dir": "Open Short",
+   "closedPnl": "0.0",
+   "hash": "0x52a16ece2878323b541b044a7c702802042f00b3c37b510df66a1a20e77c0c25",
+   "oid": 628853560801,
+   "crossed": false,
+   "fee": "-0.001045",
+   "tid": 1069962325624500,
+   "cloid": "0x0000000000000000000001a2408592f2",
+   "feeToken": "USDC",
+   "twapId": null
+  }
+ ]
+}

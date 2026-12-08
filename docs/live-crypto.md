@@ -1,0 +1,379 @@
+---
+description: "Running crypto perpetuals on the event runtime: paper, testnet and live modes, the live-mode refusal list, reconciliation against the broker, the kill switch with its triggers and state file, perpetual margin limits and the diagnostics a node reports."
+---
+
+# Crypto perpetuals: modes, reconciliation and the kill switch
+
+The [event runtime](live.md) trades perpetual swaps on any broker that implements the broker contract below. This page covers what the node adds around such a broker: three ways to run it (paper, testnet, live), a refusal to start live without limits, a comparison of the broker's state with the node's own every few seconds, and a kill switch that cancels at every broker.
+
+None of it was exercised against a real exchange: every example runs against in-memory fake brokers, and the tests do the same (`tests/test_runtime_reconcile.py`, `test_runtime_killswitch.py`, `test_runtime_modes.py`). Paper results and testnet fills are not live results, and a passing offline test does not tell you how a venue behaves under load. For the venue adapters see [Binance USD-M](binance-usdm.md); this page does not repeat venue facts.
+
+## The broker contract the node uses
+
+A broker is an object with the methods of `vietquant.adapters.base.Broker` (`connect`, `submit`, `cancel`, `account`, `positions`, `events`, `close`) plus two optional ones the node uses when they exist:
+
+| Method | Used for |
+|---|---|
+| `open_orders() -> list[OrderEvent]` | Reconciliation: the orders open at the venue. Without it the order half of the comparison is skipped and only positions are checked |
+| `cancel_all(instrument=None)` | The kill switch: one call cancels everything at that broker. Without it the node cancels the orders it knows one by one |
+| `positions()` / `account()` | Reconciliation and the ledger at start; `AccountEvent.margin_used` feeds the margin limit |
+
+A reduce-only order carries `tags={"reduce_only": "1"}`, and `time_in_force` is `"gtc"`, `"ioc"` or `"post_only"`.
+
+## Modes and the live guard
+
+| Mode | Events | Orders go to | Needs |
+|---|---|---|---|
+| `paper` | Live feeds | The simulator (`venue.type: "paper"`), or a paper-trading broker | nothing |
+| `testnet` | Live feeds | A broker's test network; `venue.type` is `"broker"` | A provider whose `ProviderInfo.paper_trading` is true |
+| `live` | Live feeds | A real broker | The acknowledgement, `--live`, `VIETQUANT_ALLOW_MAINNET=1` and the limits below |
+
+`testnet` and `paper` refuse a broker that sends real orders ("sends real orders; use mode 'live'"), and a broker option `"network": "mainnet"` outside `live` is an error at construction. A `testnet` node has a kill-switch state file and a trigger file by default (see [Kill switch](#kill-switch)); a `paper` node only when you name them.
+
+`live` refuses to start until all of these hold, and lists every one that does not:
+
+- `VIETQUANT_ALLOW_MAINNET` is exactly `1` in the environment (`true` or `yes` do not count);
+- `risk.max_position_by_instrument` has an entry for every instrument the strategies trade (a global `max_position` does not replace it, and with no strategy instruments the mapping must still be non-empty);
+- `risk.max_order_notional`, `risk.max_gross_exposure` and `risk.daily_loss_limit` are set, and `auto_kill_on_daily_loss` is not `false`;
+- for a broker option `"network": "mainnet"`, the broker's own `max_order_notional` (the broker enforces its cap before signing);
+- the venue does not already hold a position beyond the limit (checked after connecting, before any strategy runs).
+
+```python
+import os
+
+from vietquant.runtime.node import NodeConfigError, TradingNode
+
+os.environ.pop("VIETQUANT_ALLOW_MAINNET", None)
+config = {
+    "mode": "live",
+    "i_understand_this_sends_real_orders": True,
+    "market": "crypto.perp",
+    "venue": {"type": "broker", "provider": "hyperliquid-testnet",
+              "options": {"network": "mainnet"}},
+    "feeds": [{"provider": "hyperliquid", "symbols": ["BTC"], "channels": ["quotes"]}],
+    "strategies": [{"name": "market_maker",
+                    "params": {"instrument": "HYPERLIQUID:BTC"},
+                    "instruments": ["HYPERLIQUID:BTC"]}],
+    "risk": {"max_order_notional": "2000"},
+}
+try:
+    TradingNode(config, allow_live=True)
+except NodeConfigError as exc:
+    for item in str(exc).split("; "):
+        print(item)
+```
+
+```text
+mode 'live' refuses to start
+missing: environment variable VIETQUANT_ALLOW_MAINNET=1
+risk.max_position_by_instrument['HYPERLIQUID:BTC']
+risk.max_gross_exposure
+risk.daily_loss_limit
+venue options.max_order_notional for 'hyperliquid-testnet' (the broker's own cap, required on mainnet)
+```
+
+## Perpetual margin and leverage
+
+Two risk limits look at exposure relative to equity. Both apply to orders that add exposure; reduce-only orders always pass.
+
+| `risk` key | Meaning |
+|---|---|
+| `max_leverage` | Projected gross exposure (the ledger's, plus this order) over equity must not exceed it |
+| `max_margin_ratio` | No new exposure while `margin_used / equity` is at or above it |
+
+`max_margin_ratio` uses the venue's own `AccountEvent` (`margin_used`, `equity`) once a broker has reported one, at start and on every reconciliation pass, because the exchange knows margin after funding, fees and cross-margin effects that the ledger does not model. Before that it uses the ledger's `margin_used`, which follows the `margin` of the market rules (`crypto.perp`: `perpetual_for(..., margin=...)`). Margin on non-positive equity counts as an infinite ratio. With several brokers the accounts are summed.
+
+## Several brokers in one node
+
+```json
+"venue": {"type": "broker", "brokers": [
+  {"provider": "hyperliquid-testnet", "venues": ["HYPERLIQUID"]},
+  {"provider": "binance-usdm-testnet", "venues": ["BINANCE_USDM"]}
+]}
+```
+
+An order goes to the broker whose `venues` list contains the venue code of its instrument id; an instrument for a venue no broker serves is rejected with the list of venues that are configured. One ledger, one OMS and one risk engine see all brokers, so `max_gross_exposure` and `daily_loss_limit` are account-wide. Amendments and OCO links are not routed. Reconciliation and the kill switch work per broker.
+
+## Reconciliation
+
+The OMS and the ledger are rebuilt from the events the node heard. A lost report, a restart or a hand-placed order makes them differ from the venue. The node therefore compares, every `interval_s` seconds and whenever a feed reports that its websocket reconnected, what each broker says (`open_orders()`, `positions()`, `account()`) with what it believes.
+
+| Mismatch | Meaning | Default policy |
+|---|---|---|
+| `unknown_order` | An order is open at the venue that the OMS never created | `adopt` |
+| `missing_order` | The OMS has an open order the venue does not list (and it is older than `missing_grace_s`) | `adopt` |
+| `order_state` | The venue shows open an order the OMS considers finished | `kill` |
+| `position_drift` | Venue and ledger quantity differ by more than the tolerance | `kill` |
+| `position_limit` | A venue position is larger than the risk limit for that instrument | `kill` |
+
+The policy per kind is `log` (a warning), `adopt` (take the venue's state) or `kill` (arm the kill switch). `adopt` means: an unknown order is tracked as `external` and never re-sent (an order with no client id of ours is named `EXT-<venue order id>`); a missing order is closed as canceled; a position difference is booked as one synthetic fill at the venue's average price, so the ledger agrees with the venue. `order_state` and `position_limit` accept only `log` and `kill`.
+
+A snapshot is taken while orders and fills are in flight, so one disagreement is not yet a fault. A mismatch must be seen on `confirmations` consecutive checks (default 2, the second `recheck_s` after the first) before it is reported; a `position_limit` breach is never delayed. A mismatch is classified by instrument, so a venue's broker is only compared with the instruments it serves.
+
+```json
+"reconcile": {"interval_s": 30, "on_reconnect": true, "confirmations": 2, "recheck_s": 1,
+              "missing_grace_s": 5, "position_tolerance": "0",
+              "tolerance_by_instrument": {"HYPERLIQUID:BTC": "0.0001"},
+              "timeout_s": 10,
+              "policy": {"position_drift": "kill", "unknown_order": "adopt"}}
+```
+
+Reconciliation is on by default in `testnet` and `live` nodes (`"enabled": false` turns it off) and in `paper` nodes that have a `reconcile` section, so a paper session on an existing broker keeps running as before; a `reconcile` section on a venue that is not a broker is an error. A snapshot that cannot be read (timeout, HTTP error) is logged as an error and counted; it never arms the kill switch by itself. With `account.sync_from_broker: false` the ledger starts flat, so a venue that holds a position shows up as a `position_drift` at the first check; set that policy to `log` if that is intended.
+
+The core is `vietquant.runtime.reconcile` (no network, no asyncio, no clock): give it a `LocalView` of your OMS and the venue's snapshots, get the mismatches.
+
+```python
+from decimal import Decimal
+
+from vietquant.core.domain import Side
+from vietquant.runtime.events import OrderEvent, OrderState, PositionEvent
+from vietquant.runtime.reconcile import LocalOrder, LocalView, ReconcileConfig, Reconciler
+
+NS = 1_000_000_000
+mine = LocalOrder("VQ-1", "HYPERLIQUID:BTC", "A1", True, "accepted", 0)
+local = LocalView(
+    open_orders=(mine,),
+    find={"VQ-1": mine}.get,
+    positions={"HYPERLIQUID:BTC": Decimal("0.5")},
+)
+venue_orders = [
+    OrderEvent(ts_event=0, ts_init=0, client_order_id="", instrument="HYPERLIQUID:BTC",
+               state=OrderState.ACCEPTED, side=Side.BUY, quantity=Decimal("0.2"),
+               order_type="limit", price=Decimal("60000"), venue_order_id="B7"),
+]
+venue_positions = [
+    PositionEvent(ts_event=0, ts_init=0, instrument="HYPERLIQUID:BTC", quantity=Decimal("0.8"),
+                  average_price=Decimal("60100"), settled=Decimal("0.8")),
+]
+config = ReconcileConfig.from_dict({"confirmations": 2, "policy": {"position_drift": "log"}})
+reconciler = Reconciler(config, limit_of=lambda instrument: Decimal(1))
+for pass_number in (1, 2):
+    outcome = reconciler.check("hyperliquid", 60 * NS, local, venue_orders, venue_positions)
+    print(f"pass {pass_number}: confirmed={[m.kind.value for m in outcome.mismatches]} "
+          f"pending={[m.kind.value for m in outcome.pending]}")
+for m in outcome.mismatches:
+    print(f"  {m.action:5} {m.kind.value}: {m.detail}")
+```
+
+```text
+pass 1: confirmed=[] pending=['unknown_order', 'missing_order', 'position_drift']
+pass 2: confirmed=['unknown_order', 'missing_order', 'position_drift'] pending=[]
+  adopt unknown_order: hyperliquid reports open order B7 on HYPERLIQUID:BTC (buy 0.2 @ 60000) that the OMS never created
+  adopt missing_order: the OMS has order VQ-1 on HYPERLIQUID:BTC accepted but hyperliquid does not list it
+  log   position_drift: HYPERLIQUID:BTC: hyperliquid position 0.8, ledger position 0.5 (tolerance 0)
+```
+
+`await node.reconcile_now()` runs one pass over every broker on demand and returns the outcomes; `Runtime.reconcile(venue, orders, positions, scope=...)` is the same step for a snapshot you fetched yourself.
+
+## Kill switch
+
+Tripping the switch does four things, in this order and all within the event-loop turn of the trigger:
+
+1. **No strategy can send.** The risk engine rejects every order with `kill switch active: <reason>`; cancels still work.
+2. **Writes a state file** (`armed`, `code`, `reason`, time) and logs one `error` event.
+3. **Cancels.** `cancel_all` runs on every broker that has it, one task per broker, started at once, so a slow or failing broker does not delay the others; a broker whose `cancel_all` fails (or times out after `cancel_timeout_s`) falls back to per-order cancels, and a broker without `cancel_all` gets per-order cancels from the start.
+4. **Flattens, only with `"flatten": true`.** After the cancels finished, one reduce-only IOC market order per nonzero position (the venue's own figures when the broker answers, else the ledger's). Flattening bypasses the risk engine on purpose: such orders can only shrink exposure. The venue may still refuse or partly fill an IOC order; check the positions afterwards.
+
+| Trigger | Code | Config |
+|---|---|---|
+| `node.kill(reason)` (any thread), `Runtime.kill_switch(reason)` | `manual` | |
+| A file appears at `trigger_file` (`vietquant live kill`) | `file` | `killswitch.trigger_file` |
+| `SIGUSR1` where the platform has it | `signal` | `killswitch.handle_signal` (default `true`) |
+| Daily loss limit | `daily_loss` | `risk.daily_loss_limit` |
+| Consecutive risk rejections | `consecutive_rejects` | `risk.max_consecutive_rejects` |
+| A watched instrument has had no market data for X ms | `stale_data` | `killswitch.stale_data_ms` |
+| The venue rejected at least a share of the orders sent in a window | `reject_rate` | `killswitch.reject_rate`, `reject_window_s`, `reject_min_orders` |
+| A feed was silent, or away before it reconnected, for more than X s | `disconnected` | `killswitch.disconnect_s` |
+| Reconciliation mismatch with policy `kill` | `reconcile` | `reconcile.policy` |
+| A venue position beyond its limit (reconciliation, or a `PositionEvent` from the broker) | `position_limit` | `risk.max_position`, `max_position_by_instrument` |
+| A feed raised, event processing raised, a broker stream died, a handler raised | `feed_failed`, `processing_error`, `broker_failed`, `handler_error` | `run.on_strategy_error` |
+
+The reject rate counts what the **venue** refused, against orders that reached it; refusals by the risk engine never leave the node and do not count (`max_consecutive_rejects` covers those). Stale data watches the instruments the strategies name. A feed's reconnect is the `LogEvent` an adapter emits after its websocket came back (its message says "reconnected", or its data has `state` = `reconnected`); the gap since the feed's last event is the time it was away.
+
+```json
+"killswitch": {
+  "state_file": "run/killswitch.json", "trigger_file": "run/KILL", "poll_s": 0.5,
+  "stale_data_ms": 5000, "reject_rate": 0.5, "reject_window_s": 60, "reject_min_orders": 5,
+  "disconnect_s": 30, "flatten": false, "handle_signal": true, "cancel_timeout_s": 10
+}
+```
+
+Relative paths resolve against the config's directory. `testnet` and `live` nodes default `state_file` to `vietquant-killswitch.json` and `trigger_file` to `vietquant-kill` there; every automatic trigger is off until configured.
+
+**Re-arming is a decision.** A node never clears the switch by itself. A node whose state file says `armed`, or whose trigger file exists, refuses to start (`kill switch is armed (...); check the account, then reset it with: vietquant live kill CONFIG --reset`). `node.reset_kill_switch()` (or the CLI) removes the trigger file, records `armed: false` in the state file (the old reason stays in it) and lets strategies send again. A state file that cannot be parsed is not treated as clear: the node refuses to start until you look at it. The API server's rearm route clears the in-memory switch only.
+
+```text
+vietquant live kill CONFIG [--reason TEXT]   create the trigger file of the running node
+vietquant live kill CONFIG --status          print the state file (exit 3 when armed)
+vietquant live kill CONFIG --reset           clear trigger and state after a human decision
+```
+
+`live kill` reads the config for the two paths and does not need the node's process id; a running node notices the file within `poll_s`. A killed `live run` exits with status 3.
+
+The example runs two fake brokers behind one node, trips the switch and shows that both `cancel_all` calls run one event-loop turn later, the state file, and the refusal to restart. (The path and the time differ per run.)
+
+```python
+import asyncio
+import tempfile
+from decimal import Decimal
+from pathlib import Path
+
+from vietquant.adapters.base import ProviderInfo
+from vietquant.markets import get_market
+from vietquant.runtime.events import AccountEvent
+from vietquant.runtime.node import TradingNode
+
+
+def info(name):
+    return ProviderInfo(name=name, title=name, markets=("crypto.perp",), data=True,
+                        streaming=True, trading=True, paper_trading=True, requires_key=False,
+                        free_tier="", terms_url="", docs_url="")
+
+
+class Broker:
+    """Just enough of the broker contract to watch what the node asks of it."""
+
+    def __init__(self, name):
+        self.info = info(name)
+        self.calls = []
+
+    async def connect(self): ...
+    async def submit(self, order): self.calls.append(f"submit {order.instrument}")
+    async def cancel(self, client_order_id): self.calls.append("cancel")
+    async def cancel_all(self, instrument=None): self.calls.append("cancel_all")
+    async def open_orders(self): return []
+    async def positions(self): return []
+    async def account(self):
+        cash = Decimal(5000)
+        return AccountEvent(ts_event=0, ts_init=0, currency="USD", cash=cash, equity=cash,
+                            buying_power=cash)
+    async def events(self):
+        await asyncio.sleep(3600)
+        yield
+    async def close(self): ...
+
+
+class Feed:
+    info = info("feed")
+
+    async def stream(self, symbols, channels):
+        await asyncio.sleep(3600)
+        yield
+    async def close(self): ...
+
+
+async def main(folder):
+    brokers = {"hl": Broker("hl"), "bn": Broker("bn")}
+    config = {
+        "mode": "testnet",
+        "venue": {"type": "broker", "brokers": [
+            {"provider": "hl", "venues": ["HYPERLIQUID"]},
+            {"provider": "bn", "venues": ["BINANCE_USDM"]},
+        ]},
+        "feeds": [{"provider": "feed", "symbols": ["BTC"], "channels": ["quotes"]}],
+        "strategies": [],
+        "killswitch": {"flatten": False},
+    }
+    node = TradingNode(config, base_dir=folder, rules={"*": get_market("crypto.perp")},
+                       provider_factory=lambda name, **options: brokers.get(name) or Feed())
+    task = asyncio.create_task(node.run_live(install_signal_handlers=False))
+    await asyncio.sleep(0.2)  # let it start
+    node.kill("operator pressed the button")
+    print("right after kill():", {n: b.calls for n, b in brokers.items()})
+    await asyncio.sleep(0)  # one turn of the event loop
+    print("one loop turn later:", {n: b.calls for n, b in brokers.items()})
+    node.request_stop()
+    result = await task
+    print("killed:", result.killed, "| code:", result.kill_code, "| reason:", result.kill_reason)
+    print((folder / "vietquant-killswitch.json").read_text())
+    try:
+        await TradingNode(config, base_dir=folder, rules={"*": get_market("crypto.perp")},
+                          provider_factory=lambda name, **options: Feed()).run_live(
+            install_signal_handlers=False)
+    except Exception as exc:
+        print(type(exc).__name__ + ":", exc)
+
+
+with tempfile.TemporaryDirectory() as folder:
+    asyncio.run(main(Path(folder)))
+```
+
+```text
+right after kill(): {'hl': [], 'bn': []}
+one loop turn later: {'hl': ['cancel_all'], 'bn': ['cancel_all']}
+killed: True | code: manual | reason: operator pressed the button
+{
+  "armed": true,
+  "code": "manual",
+  "details": {
+    "mode": "testnet"
+  },
+  "reason": "operator pressed the button",
+  "schema": "vietquant.killswitch/1",
+  "ts_ns": 1796703766307165000
+}
+
+NodeConfigError: kill switch is armed (manual: operator pressed the button; /var/folders/bm/rpwm2l3j7y1002bl0qjwpy6c0000gn/T/tmp33ijjxza/vietquant-killswitch.json); check the account, then reset it with: vietquant live kill CONFIG --reset
+```
+
+The sans-IO part is `vietquant.runtime.killswitch`: `KillConfig`, `KillMonitor` (stale data, silent feed, reject rate: feed it what happens, ask `check(now_ns)` on a timer), the state and request file helpers (`write_state`, `read_state`, `request_kill`, `reset`) and `Code`.
+
+## Diagnostics
+
+With [diagnostics](diagnostics.md) on (`VIETQUANT_DIAG=1` or `diag.enable()` before the node is built), the node reports under the component `vietquant.runtime.node` (layer `engines`):
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `step` | timing | One `Runtime.process` call: the engine step for one instant |
+| `strategy:<id>` | timing | Every callback of that strategy (market data, orders, fills, timers); attached when the strategy subscribes, so enable diagnostics before building the node |
+| `submit_ack:<VENUE>` | timing | Time from `venue.submit` to the first report of that order (accepted, rejected or filled), per venue code |
+| `cancel_all:<provider>` | timing | One broker's `cancel_all` during a kill |
+| `reconcile_snapshot:<provider>` | timing | Fetching one broker's orders, positions and account |
+| `reject:risk`, `reject:venue` | counter | Orders refused by the risk engine / by the venue |
+| `feed_reconnect` | counter | Reconnect markers seen on feeds |
+| `margin_used`, `venue_equity` | gauge | The venue account's figures |
+
+`vietquant.runtime.reconcile` reports `check` (timing) and `mismatch:<kind>` (counters); `vietquant.runtime.killswitch` reports `trigger:<code>` (counters). A failed cancel, snapshot or background task is counted as a handled error.
+
+```python
+from vietquant import diagnostics as diag
+from vietquant.runtime.node import TradingNode
+
+diag.enable()  # before the node is built: strategy timing is attached when strategies subscribe
+config = {
+    "mode": "backtest",
+    "account": {"currency": "USD", "initial_cash": "100000"},
+    "replay": {"synthetic": {"symbols": ["AAA"], "periods": 60, "seed": 3,
+                             "start": "2026-01-05T00:00:00+00:00"}},
+    "venue": {"type": "sim"},
+    "strategies": [{"name": "bar:sma_crossover", "id": "sma", "params": {"fast": 3, "slow": 8}}],
+    "killswitch": {"reject_rate": 0.5},
+}
+result = TradingNode(config).run()
+snapshot = diag.snapshot()
+for row in snapshot["timings"]:
+    if row["component"] == "vietquant.runtime.node":
+        print(f"{row['operation']:<18} calls={row['calls']:<4} errors={row['errors']}")
+```
+
+```text
+step               calls=60   errors=0
+strategy:sma       calls=104  errors=0
+submit_ack:SIM     calls=11   errors=0
+```
+
+`diag.report()` adds the mean, p50, p99 and maximum of each row.
+
+## Pulling the pieces out
+
+`vietquant.runtime.reconcile` and `vietquant.runtime.killswitch` import only the standard library, `vietquant.diagnostics`, `vietquant.core` and `vietquant.runtime.events`; `vietquant layers deps vietquant.runtime.reconcile` lists four modules (`core.domain`, `diagnostics`, `runtime.events` and itself) and no third-party package. Both define `selftest()` (offline, returns the list of problems): `vietquant.runtime.reconcile.selftest()` and `vietquant.runtime.killswitch.selftest()`. The node (`vietquant.runtime.node`), the router (`vietquant.runtime.venues.multi`) and `RiskConfig` are the shell that connects them to a broker.
+
+## Limits
+
+- **Fake brokers only.** No order, cancel or signed request was sent to any exchange or testnet for this work. The brokers' behaviour under `cancel_all`, IOC reduce-only orders and rate limits is that of the adapter you use.
+- **Reconciliation is eventual.** It compares snapshots, needs two sightings by default and runs every `interval_s`; a fill that the websocket lost is found at the next pass, not at once. An adopted venue position is a synthetic fill: its PnL starts at the venue's average price.
+- **An adopted order with no client id of ours cannot be cancelled one by one**; only a broker-level `cancel_all` cancels it. A normal shutdown cancels the orders of this run only, never `cancel_all`.
+- **Several brokers share one ledger** and one currency; amendments and OCO links are not routed.
+- **The trigger file and the state file are local files.** A node on another machine needs its own, or a shared path.
+- **A killed node keeps running** (feeds, reconciliation, marks) until stopped; it only stops sending. Positions stay open unless `flatten` is on.
+- **Flatten is best effort**: IOC orders can fail to fill, and a position that changes while the cancels run is flattened at the size read after them.

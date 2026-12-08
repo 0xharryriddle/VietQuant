@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Hyperliquid** (`hyperliquid`, `hyperliquid-testnet`, [guide](docs/hyperliquid.md)) and **Binance USD-M futures** (`binance-usdm`, `binance-usdm-testnet`, [guide](docs/binance-usdm.md)) providers: order books, trades, best bid/offer and funding over websockets with book resynchronisation after a gap or reconnect, candles, funding history and venue rules over REST, and testnet brokers (limit, IOC and post-only orders, reduce-only, cancel all, open orders, positions, account, fills with fees). Each adapter is a sans-IO core (`*_wire`) plus an I/O shell. Hyperliquid orders are signed with a standard-library Keccak-256, secp256k1 and EIP-712 implementation (`vietquant.adapters.eth_sign`) whose signatures equal the official SDK's. Mainnet trading is refused unless `VIETQUANT_ALLOW_MAINNET=1` is set and the broker has an order-size cap.
+- `FundingEvent` (perpetual funding rate, mark, index and open interest), recorded by `vietquant feed record --channels ...,funding` and stored in the lake's `funding` dataset.
+- **Calibration** (`vietquant hft calibrate`, `vietquant hft divergence`, [guide](docs/hft-calibration.md)): venue fee tiers for Hyperliquid and Binance USD-M, funding settlement in the tick simulator, feed and order latency from recordings, the queue model that best matches observed fills, and a report of simulated against real fills.
+- **Order-flow alpha** (`vietquant hft study`, `vietquant.hft.alpha`, `vietquant.hft.markout`, [guide](docs/crypto-alpha.md)): order-flow imbalance, queue and depth imbalance, micro-price, trade-sign and Hawkes signals sampled causally, out-of-sample information coefficients with an embargo, cost-aware hit rates, markouts, and a Research Card.
+- **Live controls** ([guide](docs/live-crypto.md)): reconciliation of open orders and positions with the venue, a kill switch with manual and automatic triggers that cancels every open order (`vietquant live kill`), node modes `paper`, `testnet` and `live` (live refuses to start without position, order, exposure and loss limits), several brokers in one node, and margin limits.
+- **Native hot path** (`vietquant.hft.hotpath`, [guide](docs/hot-path.md)): book, order-flow and micro-price signals, a GLFT-style quote and order throttles in Rust, with a Python reference that produces identical intents.
+- **Diagnostics** (`vietquant.diagnostics`, `vietquant diag run|report|compare`, [guide](docs/diagnostics.md)): per-component timings, counters, gauges and errors, rolled up by layer. `vietquant layers doctor` imports every module of each layer, loads every component and runs its offline `selftest()`; `layers deps` and `layers extract` show and copy what a module needs into another project.
+
+### Changed
+
+- `vietquant live run --mode` accepts `testnet`; a live-mode config must set per-instrument position limits, an order cap, a gross-exposure limit and a daily loss limit.
+- `events_from_runtime` orders a trade just before the book change at the same price and timestamp, so replays of recordings are deterministic.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

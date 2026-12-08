@@ -22,6 +22,18 @@ Everything is causal: nothing the strategy does at local time ``t`` is seen by t
 Order semantics, fill rules and queue models are described in :mod:`vietquant.hft.exchange` and
 :mod:`vietquant.hft.queue`.  Sizes are in lots and prices in ticks inside; the ``*_order`` methods
 take ``Decimal`` prices/sizes and convert at the edge, the ``*_ticks`` methods take integers.
+
+**Funding** (perpetuals): ``funding=`` takes a :class:`~vietquant.hft.fees.FundingSchedule`.  At
+each settlement time the exchange-truth position pays ``position * lot * price * multiplier *
+rate`` (a long pays when the rate is positive) out of cash, ``price`` being the point's own price
+(Hyperliquid oracle, Binance mark) or else the exchange mid.  A settlement is applied *before*
+anything else stamped at the same nanosecond, so a fill at the settlement instant does not pay.
+Payments are in :attr:`funding_log` and ``result.stats["funding_pnl"]``; they are already part of
+equity.  Funding needs the Python loop (the native core does not know it).
+
+Diagnostics (:mod:`vietquant.diagnostics`): the ``run`` probe times every call that advances the
+replay, ``events`` counts feed events processed, and ``finish`` counts orders, fills, lost cancel
+races and funding settlements.
 """
 
 from __future__ import annotations
@@ -32,11 +44,13 @@ from collections import deque
 from collections.abc import Iterable
 from decimal import Decimal
 
+from vietquant import diagnostics as diag
 from vietquant.hft import events as ev
 from vietquant.hft import native as hft_native
 from vietquant.hft.asset import FeeModel, HftAsset, State
 from vietquant.hft.depth import Depth
 from vietquant.hft.exchange import NoPartialFill, PartialFill, make_exchange
+from vietquant.hft.fees import FundingPoint, FundingSchedule
 from vietquant.hft.impact import ImpactModel, exp_neg
 from vietquant.hft.latency import ConstantLatency, LatencyModel
 from vietquant.hft.orders import Fill, Order, OrderType, Request, Status, TimeInForce
@@ -45,6 +59,8 @@ from vietquant.hft.queue import L3FifoQueue, QueueModel, make_queue
 A_NEW, A_CANCEL, A_MODIFY = 0, 1, 2
 R_ACK, R_FILL, R_REQ_REJECT = 0, 1, 2
 _INF = 1 << 62
+_RUN = diag.probe(__name__, "run")
+_D0 = Decimal(0)
 _FINAL = (Status.FILLED, Status.CANCELED, Status.EXPIRED, Status.REJECTED)
 
 
@@ -65,6 +81,7 @@ class HftBacktest:
         on_disorder: str = "sort",
         native: bool | None = None,
         impact: ImpactModel | dict[str, object] | None = None,
+        funding: FundingSchedule | None = None,
     ) -> None:
         if on_disorder not in ("sort", "raise"):
             raise ValueError("on_disorder must be 'sort' or 'raise'")
@@ -106,11 +123,14 @@ class HftBacktest:
         self._vis_void_side: dict[int, int] = {}
         if record_interval_ns is not None and record_interval_ns < 1:
             raise ValueError("record_interval_ns must be positive")
+        self._funding: tuple[FundingPoint, ...] = funding.points if funding is not None else ()
         self._core = None
-        if native is not False:
+        if native is not False and not self._funding:
             self._core = hft_native.build_core(
                 self, tape, record_interval_ns, required=bool(native)
             )
+        elif native and self._funding:
+            raise ValueError("native=True but funding needs the Python engine")
         if self._core is not None:
             moved_x, moved_l = self._core.moved
         else:
@@ -125,6 +145,10 @@ class HftBacktest:
             )
         self._ie = 0
         self._il = 0
+        self._fund_ts = [p.ts for p in self._funding]
+        self._ifund = 0
+        self.funding_log: list[tuple[int, int, Decimal | None, Decimal, Decimal]] = []
+        """Settlements applied: ``(ts, position_lots, price, rate, payment)``."""
 
         self.x_depth: Depth
         self.l_depth: Depth
@@ -386,7 +410,15 @@ class HftBacktest:
         """Close the run and return a :class:`~vietquant.hft.stats.HftResult`."""
         from vietquant.hft.stats import build_result
 
-        return build_result(self)
+        result = build_result(self)
+        result.stats["funding_pnl"] = self.x_state.funding
+        result.stats["funding_settlements"] = len(self.funding_log)
+        if diag.enabled():
+            diag.count(__name__, "orders", self.counters["submitted"])
+            diag.count(__name__, "fills", len(self.fills))
+            diag.count(__name__, "cancel_races_lost", self.counters["cancel_races_lost"])
+            diag.count(__name__, "funding_settlements", len(self.funding_log))
+        return result
 
     # ===================================================================================
     # local submission
@@ -455,12 +487,18 @@ class HftBacktest:
     def _run(
         self, until: int, stop_feed: bool = False, stop_resp: int = -1, stop_any_resp: bool = False
     ) -> bool:
-        if self._core is not None:
-            return hft_native.run(self, until, stop_feed, stop_resp, stop_any_resp)
+        with _RUN:
+            if self._core is not None:
+                return hft_native.run(self, until, stop_feed, stop_resp, stop_any_resp)
+            return self._loop(until, stop_feed, stop_resp, stop_any_resp)
+
+    def _loop(self, until: int, stop_feed: bool, stop_resp: int, stop_any_resp: bool) -> bool:
         ex, ex_ts, lc, lc_ts = self._ex, self._ex_ts, self._lc, self._lc_ts
         nex, nlc = len(ex), len(lc)
         to_exch, to_local = self._to_exch, self._to_local
         ie, il = self._ie, self._il
+        fund_ts = self._fund_ts
+        nfu = len(fund_ts)
         hit = False
         count = 0
         imp_q = self._imp_q
@@ -473,6 +511,7 @@ class HftBacktest:
                 d = to_local[0][0] if to_local else _INF
                 r = self._imp_head() if imp_q is not None else _INF
                 v = vis_q[0][0] if vis_q else _INF
+                f = fund_ts[self._ifund] if self._ifund < nfu else _INF
                 m = a if a <= b else b
                 if c < m:
                     m = c
@@ -482,11 +521,16 @@ class HftBacktest:
                     m = r
                 if v < m:
                     m = v
+                if f < m:
+                    m = f
                 if m > until or m == _INF:
                     break
                 if m >= self._next_rec:
                     self._record_until(m)
-                if r == m:
+                if f == m:
+                    self._fund_apply(self._funding[self._ifund], m)
+                    self._ifund += 1
+                elif r == m:
                     self._imp_restore(m)
                 elif a == m:
                     self._x_event(ex[ie], m)
@@ -515,6 +559,8 @@ class HftBacktest:
         finally:
             self._ie, self._il = ie, il
             self.events_processed += count
+            if count:
+                diag.count(__name__, "events", count)
         return hit
 
     def _record_until(self, t: int) -> None:
@@ -531,6 +577,22 @@ class HftBacktest:
                 (self._next_rec, self.x_state.position, self.x_state.balance, self._last_mid)
             )
             self._next_rec += step
+
+    def _fund_apply(self, point: FundingPoint, ts: int) -> None:
+        """Charge one funding settlement to the exchange-truth position (see the module doc)."""
+        rate = point.rate
+        price = point.price
+        pos = self.x_state.position
+        if price is None:
+            price = self.x_depth.mid_price or self._last_mid
+        payment = _D0
+        if pos and price is not None:
+            asset = self.asset
+            payment = -(pos * asset.lot_size * price * asset.multiplier * rate)
+            self.x_state.apply_funding(payment)
+        elif pos:
+            diag.count(__name__, "funding_unpriced")
+        self.funding_log.append((ts, pos, price, rate, payment))
 
     # ===================================================================================
     # local side

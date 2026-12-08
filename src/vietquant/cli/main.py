@@ -407,6 +407,7 @@ def _run(argv: list[str] | None = None) -> int:
         "evalbench": ("evalbench", "run_evalbench_command"),
         "evals": ("evals", "run_evals_command"),
         "layers": ("layers", "run_layers_command"),
+        "diag": ("diag", "run_diag_command"),
         "product": ("product", "run_product_command"),
         "publish": ("publish", "run_publish_command"),
         "registry": ("registry", "run_registry_command"),

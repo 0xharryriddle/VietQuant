@@ -420,12 +420,19 @@ def live_config(**overrides):
         "mode": "live",
         "i_understand_this_sends_real_orders": True,
         "venue": {"type": "broker", "provider": "fake"},
+        "risk": {
+            "max_position_by_instrument": {"FAKE:A": "10"},
+            "max_order_notional": "10000",
+            "max_gross_exposure": "50000",
+            "daily_loss_limit": "500",
+        },
     }
     config.update(overrides)
     return config
 
 
-def test_live_nodes_are_refused_without_the_server_flag():
+def test_live_nodes_are_refused_without_the_server_flag(monkeypatch):
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")
     spec = NodeSpec("real", live_config(), None)  # type: ignore[arg-type]
     with pytest.raises(NodeConfigError, match="--allow-live"):
         node_extension([spec])

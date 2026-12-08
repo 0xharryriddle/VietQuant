@@ -19,13 +19,23 @@ Top-level keys (all optional unless noted)::
                 | {"model": "prob", "fn": "power", "n": 2},
       "exchange": "no_partial" | "partial" | "partial_capped",
       "fees":     {"maker_bps": "-1", "taker_bps": "3", "sell_tax_bps": "0", "per_lot": "0"}
+                | {"venue": "hyperliquid", "volume": "5000000", "staking": "gold"}      (tier table)
+                | {"venue": "binance-usdm", "volume": "50000000", "bnb_balance": "100"}
                 | "market",
+      "funding": {"venue": "hyperliquid", "source": "jsonl", "path": "rec/",
+                  "instrument": "HYPERLIQUID:BTC"}
+                | {"venue": "binance-usdm", "points": [[1700000000000000000, "0.0001", "35000"]]},
       "impact":   {"recovery_ns": 1000000000, "consume": true,
                    "shift_ticks_per_lot": 0.5, "decay_ns": 5000000000},   (default: off)
       "initial_cash": "0",
       "record_interval_ns": 1000000000,
       "strategy": {"name": "market_maker", "half_spread_ticks": 2} | {"callable": "mod:fn"}
     }
+
+``fees`` with a ``venue`` picks the tier of :mod:`vietquant.hft.fees` for ``volume`` (14-day for
+Hyperliquid, 30-day for Binance; other keys are that function's options).  ``funding`` builds a
+:class:`~vietquant.hft.fees.FundingSchedule` the engine charges positions (``points`` rows are
+``[ts_ns, rate, price?]``, ``jsonl`` reads ``FundingEvent`` s from a recording).
 
 ``asset.market`` takes lot, multiplier and tick ladder from a market profile (with
 ``reference_price`` only the tick of that price) and ``"fees": "market"`` takes commission and sell
@@ -42,13 +52,14 @@ from vietquant.hft import data as hd
 from vietquant.hft.asset import FeeModel, HftAsset
 from vietquant.hft.engine import HftBacktest
 from vietquant.hft.events import Event
+from vietquant.hft.fees import FundingSchedule, fee_model
 from vietquant.hft.latency import ConstantLatency, CubicLatency, FeedLatency, IntpOrderLatency
 from vietquant.hft.stats import HftResult
 from vietquant.hft.strategies import make_strategy
 
 _TOP = {
     "data", "asset", "latency", "queue", "exchange", "fees", "initial_cash",
-    "record_interval_ns", "strategy", "impact",
+    "record_interval_ns", "strategy", "impact", "funding",
 }  # fmt: skip
 
 
@@ -146,7 +157,34 @@ def build_fees(cfg: Any, rules: Any) -> FeeModel:
         if rules is None:
             raise ValueError('fees "market" needs asset.market')
         return FeeModel.from_rules(rules)
-    return FeeModel(**{k: Decimal(str(v)) for k, v in dict(cfg).items()})
+    spec = dict(cfg)
+    if "venue" in spec:
+        venue = str(spec.pop("venue"))
+        volume = spec.pop("volume", 0)
+        return fee_model(venue, volume, **spec)
+    return FeeModel(**{k: Decimal(str(v)) for k, v in spec.items()})
+
+
+def build_funding(cfg: dict[str, Any] | None) -> FundingSchedule | None:
+    """The ``funding`` section as a schedule (``None`` when absent)."""
+    if cfg is None:
+        return None
+    cfg = dict(cfg)
+    venue = cfg.pop("venue", None)
+    if venue is None:
+        raise ValueError("funding needs a venue (hyperliquid or binance-usdm)")
+    if "points" in cfg:
+        _only(cfg, {"points"}, "funding")
+        return FundingSchedule.from_points(cfg["points"], venue)
+    source = cfg.pop("source", None)
+    if source == "jsonl":
+        from vietquant.runtime.replay import read_jsonl
+
+        _only(cfg, {"path", "instrument"}, "funding")
+        return hd.funding_from_runtime(
+            read_jsonl(Path(cfg["path"])), venue, instrument=cfg.get("instrument")
+        )
+    raise ValueError('funding needs "points" or "source": "jsonl"')
 
 
 def run_config(cfg: dict[str, Any]) -> HftResult:
@@ -166,6 +204,7 @@ def run_config(cfg: dict[str, Any]) -> HftResult:
         initial_cash=Decimal(str(cfg.get("initial_cash", 0))),
         record_interval_ns=cfg.get("record_interval_ns", 1_000_000_000),
         impact=cfg.get("impact"),
+        funding=build_funding(cfg.get("funding")),
     )
     make_strategy(cfg.get("strategy", {"name": "market_maker"}))(bt)
     return bt.finish()  # type: ignore[return-value]

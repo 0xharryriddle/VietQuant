@@ -15,6 +15,7 @@ from vietquant.cli.card import add_card_parser
 from vietquant.cli.catalog import add_catalog_parsers
 from vietquant.cli.chart import add_chart_parser
 from vietquant.cli.data import add_data_parser
+from vietquant.cli.diag import add_diag_parser
 from vietquant.cli.evalbench import add_evalbench_parser
 from vietquant.cli.evals import add_evals_parser
 from vietquant.cli.exp import add_exp_parser
@@ -350,6 +351,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_lab_parser(commands)
     add_kit_parsers(commands)
     add_layers_parser(commands)
+    add_diag_parser(commands)
     add_data_parser(commands)
     add_regime_parser(commands)
     add_fund_parser(commands)

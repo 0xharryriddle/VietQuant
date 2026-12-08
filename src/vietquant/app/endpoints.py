@@ -1097,6 +1097,8 @@ def run_hft_config(cfg: Mapping[str, Any]) -> tuple[Any, Any]:
         fees=hc.build_fees(cfg.get("fees"), rules),
         initial_cash=Decimal(str(cfg.get("initial_cash", 0))),
         record_interval_ns=cfg.get("record_interval_ns", 1_000_000_000),
+        impact=cfg.get("impact"),
+        funding=hc.build_funding(cfg.get("funding")),
     )
     make_strategy(cfg.get("strategy", {"name": "market_maker"}))(backtest)
     return backtest.finish(), asset

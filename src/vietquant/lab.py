@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from vietquant import analytics as va
+from vietquant import diagnostics as diag
 from vietquant import plugins
 from vietquant.backtest.account import ForeignAccount
 from vietquant.backtest.boards import (
@@ -86,6 +87,11 @@ SIMULATION_WARNING = (
 _MAX_SWEEP_TRIALS = 400
 _MAX_BOOK_DURATION_S = 3_600
 _EXTRA_SLIPPAGE = frozenset({"fixed_spread", "volume_share", "almgren_chriss", "transient"})
+
+# Run stages that no other module times; the engine times the run itself.
+_LOAD_DATA = diag.probe(__name__, "load_data")
+_SUMMARIZE = diag.probe(__name__, "summarize")
+_PAYLOAD = diag.probe(__name__, "payload")
 
 
 class LabConfigError(ValueError):
@@ -1694,7 +1700,8 @@ def _run_backtest_config(
         if study is not None:
             raise LabConfigError("pass the study as an argument or as config 'study', not both")
         study = _open_study(spec["study"], base_dir)
-    loaded = load_data(spec["data"], base_dir=base_dir)
+    with _LOAD_DATA:
+        loaded = load_data(spec["data"], base_dir=base_dir)
     if study is not None and study.sealed_start_ns is not None:
         loaded = replace(loaded, data=study.research_view(loaded.data))
     name, params = strategy_spec(spec["strategy"])
@@ -1733,12 +1740,13 @@ def _run_backtest_config(
     result = run_backtest(loaded.data, loaded.instruments, strategy, config)
     coverage = None if feed is None else feed.coverage()
     risk_free, rf_info = _risk_free_rates(analysis, result.timestamps, base_dir)
-    summary = summarize(
-        result,
-        loaded.instruments,
-        periods_per_year=analysis["periods_per_year"],
-        risk_free=risk_free,
-    )
+    with _SUMMARIZE:
+        summary = summarize(
+            result,
+            loaded.instruments,
+            periods_per_year=analysis["periods_per_year"],
+            risk_free=risk_free,
+        )
     sweep = None
     if spec.get("sweep") is not None:
         sweep = run_sweep(
@@ -1762,12 +1770,13 @@ def _run_backtest_config(
         )
         if feed is not None:
             coverage = feed.coverage()
-        summary = summarize(
-            result,
-            loaded.instruments,
-            periods_per_year=analysis["periods_per_year"],
-            risk_free=risk_free,
-        )
+        with _SUMMARIZE:
+            summary = summarize(
+                result,
+                loaded.instruments,
+                periods_per_year=analysis["periods_per_year"],
+                risk_free=risk_free,
+            )
         summary["regime"] = _regime_summary(regime, gate, result, unfiltered, analysis)
         if regime["result"].look_ahead:
             summary["warnings"].append(
@@ -1786,14 +1795,15 @@ def _run_backtest_config(
         )
         summary["report_currency"] = report[0]
         summary["warnings"].extend(report[0].get("warnings", ()))
-    payload = backtest_payload(
-        result,
-        loaded,
-        summary,
-        analysis,
-        title=title or _text(spec.get("title"), "title", f"{name} backtest"),
-        sweep=sweep,
-    )
+    with _PAYLOAD:
+        payload = backtest_payload(
+            result,
+            loaded,
+            summary,
+            analysis,
+            title=title or _text(spec.get("title"), "title", f"{name} backtest"),
+            sweep=sweep,
+        )
     if regime is not None:
         payload["regime"] = _regime_payload(regime)
     if report is not None:

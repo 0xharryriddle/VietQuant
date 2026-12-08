@@ -14,7 +14,10 @@ instrument status
 quantity under T+n, no shorting where the market forbids it; 7. ``max_order_notional``;
 8. ``max_position`` (quantity; ``max_position_by_instrument`` overrides it per instrument) and
 ``max_position_notional`` projected with open orders;
-9. ``max_gross_exposure``; 10. ``require_buying_power`` (cash accounts); 11.
+9. ``max_gross_exposure`` and ``max_leverage`` (projected gross exposure over equity);
+8b. ``max_margin_ratio`` (margin used over equity, the venue's own ``AccountEvent`` figures
+when a broker reported them, else the ledger's): no new exposure at or above it, reduce-only
+orders always pass; 10. ``require_buying_power`` (cash accounts); 11.
 ``max_open_orders`` / ``max_open_orders_per_instrument`` (orders already working, not counting
 the one being checked); 12. ``max_orders_per_second``.
 
@@ -46,7 +49,8 @@ from vietquant.markets.base import CONDITIONAL_ORDER_TYPES, MarketRules, Phase
 from vietquant.markets.rulebook import Rulebook, rules_on
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.cache import Cache
-from vietquant.runtime.events import InstrumentStatus, split_instrument
+from vietquant.runtime.events import AccountEvent, InstrumentStatus, split_instrument
+from vietquant.runtime.killswitch import Code
 from vietquant.runtime.oms import ManagedOrder, OrderManager
 
 _ZERO = Decimal(0)
@@ -96,6 +100,8 @@ class RiskConfig:
     max_open_orders_per_instrument: int | None = None
     price_collar_bps: Decimal | None = None
     max_position_by_instrument: Mapping[str, Decimal] | None = None
+    max_leverage: Decimal | None = None
+    max_margin_ratio: Decimal | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any] | None) -> RiskConfig:
@@ -131,6 +137,8 @@ class RiskConfig:
             "max_gross_exposure",
             "daily_loss_limit",
             "price_collar_bps",
+            "max_leverage",
+            "max_margin_ratio",
         ):
             if key in data:
                 data[key] = _decimal(data[key], key)
@@ -174,20 +182,48 @@ class RiskEngine:
         self._consecutive_rejects = 0
         self.killed = False
         self.kill_reason = ""
+        self.kill_code = ""
+        self._venue_margin: tuple[Decimal, Decimal] | None = None  # (margin_used, equity)
 
     # -- kill switch ------------------------------------------------------------------
 
-    def kill(self, reason: str) -> None:
+    def kill(self, reason: str, code: str = Code.MANUAL) -> None:
         """Arm the kill switch (idempotent).  Cancelling open orders is the runtime's job."""
         if not self.killed:
             self.killed = True
             self.kill_reason = reason
+            self.kill_code = code
 
     def rearm(self) -> None:
         """Clear the kill switch after a human decision."""
         self.killed = False
         self.kill_reason = ""
+        self.kill_code = ""
         self._consecutive_rejects = 0
+
+    # -- venue margin -----------------------------------------------------------------
+
+    def on_venue_account(self, account: AccountEvent) -> None:
+        """Remember the venue's own ``margin_used`` and equity (perpetuals: the exchange, not
+        the ledger, knows the margin after funding, fees and cross-margin effects)."""
+        self._venue_margin = (account.margin_used, account.equity)
+
+    def margin_ratio(self) -> Decimal | None:
+        """``margin_used / equity``: the venue's figures when it reported an account, else the
+        ledger's.  ``Infinity`` when margin is used on nonpositive equity, ``None`` with no
+        margin in use."""
+        used, equity = self._venue_margin or (self._accounting.margin_used, self._accounting.equity)
+        if used <= 0:
+            return None
+        return used / equity if equity > 0 else Decimal("Infinity")
+
+    def position_limit(self, instrument: str) -> Decimal | None:
+        """The quantity limit that applies to ``instrument`` (per-instrument override, else
+        ``max_position``), ``None`` when unlimited."""
+        per = self.config.max_position_by_instrument
+        if per is not None and instrument in per:
+            return per[instrument]
+        return self.config.max_position
 
     # -- daily loss -------------------------------------------------------------------
 
@@ -215,7 +251,7 @@ class RiskEngine:
         if self.daily_pnl() <= -limit:
             reason = f"daily loss limit {limit} breached (pnl {self.daily_pnl()})"
             if self.config.auto_kill_on_daily_loss:
-                self.kill(reason)
+                self.kill(reason, Code.DAILY_LOSS)
                 return reason
         return None
 
@@ -231,7 +267,10 @@ class RiskEngine:
             self._consecutive_rejects += 1
             cap = self.config.max_consecutive_rejects
             if cap is not None and self._consecutive_rejects >= cap and not self.killed:
-                self.kill(f"{self._consecutive_rejects} consecutive risk rejections")
+                self.kill(
+                    f"{self._consecutive_rejects} consecutive risk rejections",
+                    Code.CONSECUTIVE_REJECTS,
+                )
         return reason
 
     def _check(self, request: OrderRequest) -> str | None:
@@ -477,6 +516,7 @@ class RiskEngine:
             cfg.max_order_notional is not None
             or cfg.max_position_notional is not None
             or cfg.max_gross_exposure is not None
+            or cfg.max_leverage is not None
             or cfg.require_buying_power
         )
         price = self._price(request) if needs_price else None
@@ -487,6 +527,13 @@ class RiskEngine:
             return f"order notional {notional} exceeds max_order_notional {cfg.max_order_notional}"
         if self._reducing(request):
             return self._rate_limit()
+        if cfg.max_margin_ratio is not None:
+            ratio = self.margin_ratio()
+            if ratio is not None and ratio >= cfg.max_margin_ratio:
+                return (
+                    f"margin used is {ratio:.4f} of equity, at or above "
+                    f"max_margin_ratio {cfg.max_margin_ratio}"
+                )
         per = cfg.max_position_by_instrument
         max_position = cfg.max_position
         if per is not None and request.instrument in per:
@@ -515,7 +562,7 @@ class RiskEngine:
                             f"projected position notional {value} exceeds "
                             f"max_position_notional {cfg.max_position_notional}"
                         )
-        if cfg.max_gross_exposure is not None:
+        if cfg.max_gross_exposure is not None or cfg.max_leverage is not None:
             if self._oms.hedging:  # an order that is not reduce-only always adds gross exposure
                 growth = request.quantity * price * mult  # type: ignore[operator]
                 hidden = _ZERO  # notional held on both sides, which the net exposure hides
@@ -529,11 +576,20 @@ class RiskEngine:
                 held = self._accounting.quantity(request.instrument)
                 growth = max(abs(held + sign * request.quantity) - abs(held), _ZERO) * price * mult  # type: ignore[operator]
                 gross = self._accounting.gross_exposure + growth
-            if gross > cfg.max_gross_exposure:
+            if cfg.max_gross_exposure is not None and gross > cfg.max_gross_exposure:
                 return (
                     f"gross exposure {gross} would exceed "
                     f"max_gross_exposure {cfg.max_gross_exposure}"
                 )
+            if cfg.max_leverage is not None:
+                equity = self._accounting.equity
+                if equity <= 0:
+                    return f"equity {equity} is not positive; no new exposure"
+                if gross / equity > cfg.max_leverage:
+                    return (
+                        f"leverage {gross / equity:.4f} (gross {gross} / equity {equity}) "
+                        f"would exceed max_leverage {cfg.max_leverage}"
+                    )
         if cfg.require_buying_power and request.side is Side.BUY and rules.margin is None:
             cost = notional + rules.fees.fee(request.side, request.quantity, price, mult)  # type: ignore[operator,arg-type]
             if cost > self._accounting.buying_power:

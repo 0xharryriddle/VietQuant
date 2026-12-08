@@ -25,6 +25,10 @@ _BUILTIN: dict[str, str] = {
     # crypto, keyless market data
     "binance": "vietquant.adapters.binance:BinanceData",
     "binance-testnet": "vietquant.adapters.binance:BinanceTestnetBroker",
+    "binance-usdm": "vietquant.adapters.binance_usdm:BinanceUsdmData",
+    "binance-usdm-testnet": "vietquant.adapters.binance_usdm:BinanceUsdmBroker",
+    "hyperliquid": "vietquant.adapters.hyperliquid:HyperliquidData",
+    "hyperliquid-testnet": "vietquant.adapters.hyperliquid:HyperliquidBroker",
     "coinbase": "vietquant.adapters.coinbase:CoinbaseData",
     "kraken": "vietquant.adapters.kraken:KrakenData",
     "ccxt": "vietquant.adapters.ccxt_bridge:CcxtData",

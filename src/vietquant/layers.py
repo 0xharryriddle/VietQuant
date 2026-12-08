@@ -137,6 +137,7 @@ STACK: tuple[Layer, ...] = (
             "plugins",
             "layers",
             "diagnostics",
+            "layers_tools",
         ),
     ),
     Layer(

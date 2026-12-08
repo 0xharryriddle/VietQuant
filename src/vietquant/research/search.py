@@ -29,12 +29,14 @@ Objectives
 from __future__ import annotations
 
 import ast
+import functools
 import math
 import random
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
+from vietquant import diagnostics as diag
 from vietquant.plugins import PluginError, Registry
 
 __all__ = [
@@ -545,6 +547,17 @@ def _rank(value: float | None) -> float:
     return -math.inf if value is None or not math.isfinite(value) else value
 
 
+def _timed(method: Callable[..., Any], component: str, operation: str) -> Callable[..., Any]:
+    probe = diag.probe(component, operation)
+
+    @functools.wraps(method)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with probe:
+            return method(*args, **kwargs)
+
+    return wrapper
+
+
 class Sampler:
     """Base class: ``setup`` once, then alternate ``ask`` (propose) and ``tell`` (results).
 
@@ -556,6 +569,15 @@ class Sampler:
     name = "sampler"
     adaptive = True
     multi_fidelity = False
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Time ``ask`` and ``tell`` of every sampler (the sampler's own cost per round, not
+        the trials it proposes); the report names the sampler's module and class."""
+        super().__init_subclass__(**kwargs)
+        for method in ("ask", "tell"):
+            own = cls.__dict__.get(method)
+            if own is not None:
+                setattr(cls, method, _timed(own, cls.__module__, f"{cls.__qualname__}.{method}"))
 
     def __init__(self, *, batch_size: int = 1) -> None:
         if batch_size < 1:

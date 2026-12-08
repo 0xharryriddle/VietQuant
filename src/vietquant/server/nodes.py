@@ -633,7 +633,7 @@ class _Nodes:
         node = self._running_paper(entry, "rearmed")
         if not node.runtime.risk.killed:
             raise ApiError(409, "not_halted", f"Node {entry.name!r} is not halted.")
-        node.runtime.rearm()
+        node.reset_kill_switch()
         self._announce(entry, "warning", f"kill switch cleared by {req.principal.name}")
         return self._brief(entry)
 

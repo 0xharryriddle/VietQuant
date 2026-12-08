@@ -1,9 +1,13 @@
 """hftbacktest-class tick / L2 / L3 backtester with queue-position, latency and fill models.
 
-See ``docs/hft.md``.  Import submodules directly; this package keeps the import light.
+See ``docs/hft.md`` and ``docs/hft-calibration.md``.  Import submodules directly; this package
+keeps the import light: the calibration and divergence names below load on first use.
 """
 
 from __future__ import annotations
+
+import importlib
+from typing import Any
 
 from vietquant.hft.asset import FeeModel, HftAsset, State
 from vietquant.hft.depth import Depth
@@ -16,6 +20,7 @@ from vietquant.hft.events import (
     validate_event_order,
 )
 from vietquant.hft.exchange import NoPartialFill, PartialFill
+from vietquant.hft.fees import FundingPoint, FundingSchedule, fee_model, fee_tier
 from vietquant.hft.impact import ImpactModel
 from vietquant.hft.latency import (
     ConstantLatency,
@@ -35,14 +40,34 @@ from vietquant.hft.queue import (
 )
 from vietquant.hft.stats import HftResult
 
+_LAZY = {
+    "CalibratedHft": "vietquant.hft.calibrate",
+    "DivergenceReport": "vietquant.hft.divergence",
+    "OrderIntent": "vietquant.hft.divergence",
+    "RealOrder": "vietquant.hft.divergence",
+    "diverge": "vietquant.hft.divergence",
+}
+
+
+def __getattr__(name: str) -> Any:
+    module = _LAZY.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(importlib.import_module(module), name)
+
+
 __all__ = [
+    "CalibratedHft",
     "ConstantLatency",
     "CubicLatency",
     "Depth",
+    "DivergenceReport",
     "Event",
     "FeeModel",
     "FeedLatency",
     "FrontQueue",
+    "FundingPoint",
+    "FundingSchedule",
     "HftAsset",
     "HftBacktest",
     "HftResult",
@@ -52,10 +77,12 @@ __all__ = [
     "LatencyModel",
     "NoPartialFill",
     "Order",
+    "OrderIntent",
     "OrderType",
     "PartialFill",
     "ProbQueue",
     "QueueModel",
+    "RealOrder",
     "RiskAverseQueue",
     "State",
     "Status",
@@ -63,6 +90,9 @@ __all__ = [
     "TimeInForce",
     "correct_event_order",
     "depth_event",
+    "diverge",
+    "fee_model",
+    "fee_tier",
     "trade_event",
     "validate_event_order",
 ]

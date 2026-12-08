@@ -698,11 +698,21 @@ def test_live_mode_needs_the_config_acknowledgement_and_the_cli_flag():
         TradingNode(stray)
 
 
-def test_live_mode_runs_through_the_broker_when_both_guards_are_given():
+def test_live_mode_runs_through_the_broker_when_both_guards_are_given(monkeypatch):
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")
     broker = FakeBroker(paper=False)
     feed = FakeFeed([quote(0), 0.05])
     node = TradingNode(
-        broker_config("live", i_understand_this_sends_real_orders=True),
+        broker_config(
+            "live",
+            i_understand_this_sends_real_orders=True,
+            risk={
+                "max_position_by_instrument": {"FAKE:A": "10"},
+                "max_order_notional": "10000",
+                "max_gross_exposure": "50000",
+                "daily_loss_limit": "500",
+            },
+        ),
         allow_live=True,
         rules={"*": RULES},
         provider_factory=factory_for(feed, broker),

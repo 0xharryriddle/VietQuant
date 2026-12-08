@@ -641,6 +641,10 @@ equivalent that stays the reference, and tests compare the two on identical inpu
   benchmark tape it ran the Python-driven market maker about 3-9x faster than the Python engine
   and within roughly 1-2x of hftbacktest's time (measured on a loaded laptop, see hft.md for the
   table and caveats).
+* Quoting hot path (`vietquant.hft.hotpath.make_hotpath`, see [hot-path.md](hot-path.md)): an L2
+  book, order-flow and micro-price signals, a GLFT-style quote and order throttles, producing the
+  same intents as the Python reference (`tests/test_hft_hotpath.py`).
+  `vietquant._native.hotpath_available()` reports whether it can be used.
 
 Without the module everything above runs in Python, only slower; the native tests skip when it is
 not built. The release gate (`VIETQUANT_VERIFY_NATIVE=1 ./verify.sh`) runs `cargo test`,
