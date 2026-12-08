@@ -190,10 +190,13 @@ skip into a failure.
 
 ## Build the native core
 
+The crate is plain stable Rust built with cargo (`edition = "2021"`, `rust-version = "1.82"`, no
+`build.rs`, no nightly features); maturin wraps cargo to build the Python extension.
+
 ```bash
-export UV_CACHE_DIR=$HOME/.cache/vq-uv
 uv run --no-sync maturin develop --release -m rust/vietquant-core/Cargo.toml   # install
 cd rust/vietquant-core
+cargo build --release                                         # pure-Rust core and examples
 cargo test                                                    # pure-Rust core, no Python
 cargo fmt --check
 cargo clippy --all-targets --features python -- -D warnings
@@ -284,53 +287,6 @@ rust (no Python call)      20,081,101       42      125       1000     8992
   the model.
 * The tape is sparse (about 150 events/s of simulated time): these are costs per event, not
   claims about a live feed. The numbers are for this machine only.
-
-## Building with blaze (not run here)
-
-The owner wants builds with [blaze](https://github.com/indexable-inc/blaze) ("Incremental rust
-builds up to 92x faster than cargo/rustc", a drop-in for `cargo build/run/test/check`). **It was
-not run for this work:** the release installed at `~/.blaze/bin/blaze` dies with `SIGILL` (exit
-status 132) on this Apple M4, even for `blaze --version`. The release binaries use the FEAT_CSSC
-instructions (`umin`), and `sysctl hw.optional.arm.FEAT_CSSC` is `0` on this CPU. This is a
-property of the prebuilt blaze, not of the crate, and nothing was done to work around it; every
-build and test in this guide used cargo and maturin.
-
-The crate was kept compatible with blaze's drop-in claim: plain stable Rust (`edition = "2021"`,
-`rust-version = "1.82"`), no `build.rs` in `vietquant-core` (PyO3's own build script runs in
-blaze's build-script sandbox), no nightly features, no proc-macro of its own and no extra
-dependency for the hot path (`quote.rs` uses `std` only).
-
-On a supported machine (the README lists macOS Apple Silicon, Linux ARM64 and Linux x86-64 as
-supported; the release installed here needs an Apple CPU that has FEAT_CSSC, which the README
-does not mention and the M4 lacks), per the blaze README and its cargo guide:
-
-```bash
-curl -fsSL https://ix.dev/blaze | sh                  # install (README)
-cd rust/vietquant-core
-blaze check                                           # typecheck and lint, incremental
-blaze test                                            # pure-Rust tests (quote.rs unit tests)
-blaze build --release                                 # cached native build
-blaze run --release --example hotpath_bench -- /path/tape.bin   # the Rust-only benchmark
-blaze build --release --features python               # the PyO3 extension as a cdylib
-```
-
-`blaze {build,run,test,check}` take cargo's flags. The cargo guide of the 2026-10-27 release
-(`docs/cargo.md`) says a `cdylib` is linked at cargo's path (`target/release/libvietquant_core.dylib`)
-exporting the `#[no_mangle]` symbols; PyO3's `PyInit_vietquant_core` entry point should be one of
-them [inference]. maturin is
-not involved in that route, so to use the result copy the library into the environment as
-`vietquant_core.abi3.so` next to `vietquant`. Each of these blaze commands and that copy step is
-**unverified** here, as is whether blaze runs PyO3's build script (it needs a Python interpreter,
-`PYO3_PYTHON`) in its sandbox. `cargo fmt --check` and `cargo clippy` stay cargo's; blaze's own
-`check` is a different linter. When you try it, compare `blaze test` against `cargo test` and run
-`tests/test_hft_hotpath.py` against the library it produced.
-
-Sources read for this section (2026-12-08): the blaze README
-(<https://github.com/indexable-inc/blaze>), the site (<https://ix.dev/blaze/>), the cargo guide
-at tag `v0.20261027.0` (<https://github.com/indexable-inc/blaze/blob/v0.20261027.0/docs/cargo.md>)
-and the cdylib issue (<https://github.com/indexable-inc/blaze/issues/262>). The cargo guide is
-from the `ra-jit` era of the project and the README on `main` is newer; command names and
-flags may have moved since.
 
 ## Limits
 
