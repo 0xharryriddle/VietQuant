@@ -97,6 +97,14 @@ result = vq.run_backtest(data, instruments, MeanReversion(), config)
 - `vietquant.market.micro`: microprice, spreads, order-flow imbalance, depth imbalance, Kyle's λ, realized volatility, VWAP and impact curves.
 - `vietquant.rl`: execution and market-making environments on this simulator (see below).
 
+## Crypto perpetuals
+
+- `vietquant.adapters.hyperliquid` (`HyperliquidData`, `HyperliquidBroker`) and `vietquant.adapters.binance_usdm` (`BinanceUsdmData`, `BinanceUsdmBroker`): books, trades, quotes and `FundingEvent`s over websockets, history over REST, testnet brokers ([Hyperliquid](hyperliquid.md), [Binance USD-M](binance-usdm.md)). The `*_wire` modules are the sans-IO cores; `vietquant.adapters.eth_sign` is standard-library Keccak-256, secp256k1 and EIP-712.
+- `vietquant.hft.fees` (`fee_tier`, `fee_model`, `FundingSchedule`), `vietquant.hft.calibrate` (`calibrate`, `feed_latency`, `fit_queue`) and `vietquant.hft.divergence` (`diverge`) ([guide](hft-calibration.md)).
+- `vietquant.hft.alpha` (`compute_signals`, `evaluate`) and `vietquant.hft.markout` (`markouts`, `adverse_selection`) ([guide](crypto-alpha.md)).
+- `vietquant.hft.hotpath.make_hotpath`: the quoting hot path, native when built ([guide](hot-path.md)).
+- `vietquant.runtime.killswitch` and `vietquant.runtime.reconcile`: the kill switch and reconciliation of a trading node ([guide](live-crypto.md)).
+
 ## Statistics, regimes and trade analysis
 
 - `vietquant.stats`: ACF/PACF and Ljung–Box, rolling percentile ranks, efficiency ratio, ADX, variance-ratio test, Hurst exponent, GARCH(1,1) (`fit_garch`), a Gaussian HMM (`GaussianHMM`), statistical jump models (`JumpModel`), adaptive conformal intervals and VaR (`adaptive_conformal_intervals`, `adaptive_conformal_var`, `kupiec_test`), forecast comparison (`oos_r2`, `diebold_mariano`), the LASSO (`lasso`, `lasso_cv`), bootstrap confidence intervals and Benjamini–Hochberg control. All functions take plain sequences.
@@ -157,6 +165,17 @@ layers.slot_ids("models")                        # the slots of one layer
 layers.slot("covariance_estimators").names()     # the components of a slot
 layers.plug("day_counts", "ACT/364", lambda start, end: (end - start).days / 364.0)
 layers.disable("covariance_estimators", "gerber")
+```
+
+`vietquant.layers_tools` checks and moves components (`doctor`, `deps`, `extract`), and `vietquant.diagnostics` records per-component timings, counters and errors by layer ([guide](diagnostics.md)):
+
+```python
+from vietquant import diagnostics as diag
+
+diag.enable()
+with diag.probe("my_project.signals", "compute"):
+    ...
+print(diag.report())
 ```
 
 ## Hedge fund simulation

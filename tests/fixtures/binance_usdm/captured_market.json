@@ -1,0 +1,885 @@
+{
+ "_meta": {
+  "source": "captured",
+  "captured": "2026-12-08",
+  "venue": "Binance USD-M futures mainnet, public keyless REST and WebSocket",
+  "note": "stream messages are raw combined-stream payloads; recv_ns is the local receive time; exchangeInfo is limited to BTCUSDT and ETHUSDT"
+ },
+ "stream": {
+  "aggTrade": [
+   {
+    "stream": "btcusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702335527,
+     "a": 3609743279,
+     "s": "BTCUSDT",
+     "p": "47027.90",
+     "q": "0.002",
+     "nq": "0.002",
+     "f": 8477523536,
+     "l": 8477523536,
+     "T": 1796702335449,
+     "m": false,
+     "st": 1
+    },
+    "recv_ns": 1796702335592407000
+   },
+   {
+    "stream": "btcusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702335658,
+     "a": 3609743280,
+     "s": "BTCUSDT",
+     "p": "47027.80",
+     "q": "0.002",
+     "nq": "0.002",
+     "f": 8477523537,
+     "l": 8477523537,
+     "T": 1796702335527,
+     "m": true,
+     "st": 1
+    },
+    "recv_ns": 1796702335726630000
+   },
+   {
+    "stream": "btcusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702335672,
+     "a": 3609743281,
+     "s": "BTCUSDT",
+     "p": "47027.80",
+     "q": "0.005",
+     "nq": "0.005",
+     "f": 8477523538,
+     "l": 8477523538,
+     "T": 1796702335657,
+     "m": true,
+     "st": 1
+    },
+    "recv_ns": 1796702335737816000
+   },
+   {
+    "stream": "btcusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702335672,
+     "a": 3609743282,
+     "s": "BTCUSDT",
+     "p": "47027.90",
+     "q": "0.082",
+     "nq": "0.082",
+     "f": 8477523539,
+     "l": 8477523548,
+     "T": 1796702335672,
+     "m": false,
+     "st": 1
+    },
+    "recv_ns": 1796702335738207000
+   },
+   {
+    "stream": "btcusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702335672,
+     "a": 3609743283,
+     "s": "BTCUSDT",
+     "p": "47028.00",
+     "q": "0.004",
+     "nq": "0.004",
+     "f": 8477523549,
+     "l": 8477523550,
+     "T": 1796702335672,
+     "m": false,
+     "st": 1
+    },
+    "recv_ns": 1796702335738299000
+   },
+   {
+    "stream": "btcusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702335891,
+     "a": 3609743294,
+     "s": "BTCUSDT",
+     "p": "47029.90",
+     "q": "0.006",
+     "nq": "0.006",
+     "f": 8477523567,
+     "l": 8477523567,
+     "T": 1796702335741,
+     "m": true,
+     "st": 1
+    },
+    "recv_ns": 1796702335958447000
+   },
+   {
+    "stream": "ethusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702336136,
+     "a": 3206307259,
+     "s": "ETHUSDT",
+     "p": "1437.69",
+     "q": "0.007",
+     "nq": "0.007",
+     "f": 9196697481,
+     "l": 9196697481,
+     "T": 1796702335985,
+     "m": true,
+     "st": 1
+    },
+    "recv_ns": 1796702336200536000
+   },
+   {
+    "stream": "ethusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702336647,
+     "a": 3206307260,
+     "s": "ETHUSDT",
+     "p": "1437.69",
+     "q": "24.060",
+     "nq": "24.060",
+     "f": 9196697482,
+     "l": 9196697497,
+     "T": 1796702336497,
+     "m": true,
+     "st": 1
+    },
+    "recv_ns": 1796702336712391000
+   },
+   {
+    "stream": "ethusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702337292,
+     "a": 3206307261,
+     "s": "ETHUSDT",
+     "p": "1437.70",
+     "q": "0.449",
+     "nq": "0.449",
+     "f": 9196697498,
+     "l": 9196697499,
+     "T": 1796702337142,
+     "m": false,
+     "st": 1
+    },
+    "recv_ns": 1796702339499085000
+   },
+   {
+    "stream": "ethusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702337533,
+     "a": 3206307262,
+     "s": "ETHUSDT",
+     "p": "1437.69",
+     "q": "0.074",
+     "nq": "0.074",
+     "f": 9196697500,
+     "l": 9196697500,
+     "T": 1796702337383,
+     "m": true,
+     "st": 1
+    },
+    "recv_ns": 1796702339499314000
+   },
+   {
+    "stream": "ethusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702338403,
+     "a": 3206307263,
+     "s": "ETHUSDT",
+     "p": "1437.70",
+     "q": "0.072",
+     "nq": "0.072",
+     "f": 9196697501,
+     "l": 9196697501,
+     "T": 1796702338253,
+     "m": false,
+     "st": 1
+    },
+    "recv_ns": 1796702339499748000
+   },
+   {
+    "stream": "ethusdt@aggTrade",
+    "data": {
+     "e": "aggTrade",
+     "E": 1796702340013,
+     "a": 3206307265,
+     "s": "ETHUSDT",
+     "p": "1437.70",
+     "q": "0.922",
+     "nq": "0.922",
+     "f": 9196697503,
+     "l": 9196697512,
+     "T": 1796702339863,
+     "m": false,
+     "st": 1
+    },
+    "recv_ns": 1796702340078217000
+   }
+  ],
+  "bookTicker": [
+   {
+    "stream": "ethusdt@bookTicker",
+    "data": {
+     "e": "bookTicker",
+     "u": 12376670422271,
+     "s": "ETHUSDT",
+     "ps": "ETHUSDT",
+     "b": "1437.69",
+     "B": "37.886",
+     "a": "1437.70",
+     "A": "32.202",
+     "T": 1796702335522,
+     "E": 1796702335522,
+     "st": 1
+    },
+    "recv_ns": 1796702335587472000
+   },
+   {
+    "stream": "ethusdt@bookTicker",
+    "data": {
+     "e": "bookTicker",
+     "u": 12376670422446,
+     "s": "ETHUSDT",
+     "ps": "ETHUSDT",
+     "b": "1437.69",
+     "B": "37.886",
+     "a": "1437.70",
+     "A": "32.298",
+     "T": 1796702335526,
+     "E": 1796702335526,
+     "st": 1
+    },
+    "recv_ns": 1796702335592486000
+   },
+   {
+    "stream": "btcusdt@bookTicker",
+    "data": {
+     "e": "bookTicker",
+     "u": 12376670422475,
+     "s": "BTCUSDT",
+     "ps": "BTCUSDT",
+     "b": "47027.80",
+     "B": "3.842",
+     "a": "47027.90",
+     "A": "2.191",
+     "T": 1796702335527,
+     "E": 1796702335527,
+     "st": 1
+    },
+    "recv_ns": 1796702335592777000
+   },
+   {
+    "stream": "btcusdt@bookTicker",
+    "data": {
+     "e": "bookTicker",
+     "u": 12376670423665,
+     "s": "BTCUSDT",
+     "ps": "BTCUSDT",
+     "b": "47027.80",
+     "B": "3.837",
+     "a": "47027.90",
+     "A": "2.191",
+     "T": 1796702335554,
+     "E": 1796702335554,
+     "st": 1
+    },
+    "recv_ns": 1796702335620450000
+   }
+  ],
+  "markPriceUpdate": [
+   {
+    "stream": "btcusdt@markPrice@1s",
+    "data": {
+     "e": "markPriceUpdate",
+     "E": 1796702336005,
+     "s": "BTCUSDT",
+     "p": "47027.80000000",
+     "ap": "47027.80000000",
+     "P": "47041.55440326",
+     "i": "47054.41173913",
+     "r": "0.00002719",
+     "T": 1796716800000,
+     "st": 1
+    },
+    "recv_ns": 1796702336126801000
+   },
+   {
+    "stream": "ethusdt@markPrice@1s",
+    "data": {
+     "e": "markPriceUpdate",
+     "E": 1796702336005,
+     "s": "ETHUSDT",
+     "p": "1437.75242636",
+     "ap": "1437.75242636",
+     "P": "1438.89523618",
+     "i": "1438.51930233",
+     "r": "0.00005370",
+     "T": 1796716800000,
+     "st": 1
+    },
+    "recv_ns": 1796702336126949000
+   },
+   {
+    "stream": "btcusdt@markPrice@1s",
+    "data": {
+     "e": "markPriceUpdate",
+     "E": 1796702337001,
+     "s": "BTCUSDT",
+     "p": "47029.90000000",
+     "ap": "47029.90000000",
+     "P": "47041.63396329",
+     "i": "47054.77043478",
+     "r": "0.00002719",
+     "T": 1796716800000,
+     "st": 1
+    },
+    "recv_ns": 1796702339498913000
+   },
+   {
+    "stream": "ethusdt@markPrice@1s",
+    "data": {
+     "e": "markPriceUpdate",
+     "E": 1796702337001,
+     "s": "ETHUSDT",
+     "p": "1437.75242636",
+     "ap": "1437.75242636",
+     "P": "1438.89621938",
+     "i": "1438.51930233",
+     "r": "0.00005370",
+     "T": 1796716800000,
+     "st": 1
+    },
+    "recv_ns": 1796702339498988000
+   }
+  ]
+ },
+ "rest": {
+  "exchangeInfo": {
+   "timezone": "UTC",
+   "serverTime": 1796699600140,
+   "rateLimits": [
+    {
+     "rateLimitType": "REQUEST_WEIGHT",
+     "interval": "MINUTE",
+     "intervalNum": 1,
+     "limit": 2400
+    },
+    {
+     "rateLimitType": "ORDERS",
+     "interval": "MINUTE",
+     "intervalNum": 1,
+     "limit": 1200
+    },
+    {
+     "rateLimitType": "ORDERS",
+     "interval": "SECOND",
+     "intervalNum": 10,
+     "limit": 300
+    }
+   ],
+   "exchangeFilters": [],
+   "assets": [
+    {
+     "asset": "USDT",
+     "marginAvailable": true,
+     "autoAssetExchange": "-10000"
+    },
+    {
+     "asset": "BTC",
+     "marginAvailable": true,
+     "autoAssetExchange": "-0.10000000"
+    }
+   ],
+   "symbols": [
+    {
+     "symbol": "BTCUSDT",
+     "pair": "BTCUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1567965300000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 2,
+     "quantityPrecision": 3,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "PoW",
+      "Crypto"
+     ],
+     "triggerProtect": "0.0300",
+     "liquidationFee": "0.012500",
+     "marketTakeBound": "0.03",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "tickSize": "0.10",
+       "maxPrice": "4529764",
+       "filterType": "PRICE_FILTER",
+       "minPrice": "556.80"
+      },
+      {
+       "maxQty": "1000",
+       "stepSize": "0.001",
+       "filterType": "LOT_SIZE",
+       "minQty": "0.001"
+      },
+      {
+       "minQty": "0.001",
+       "filterType": "MARKET_LOT_SIZE",
+       "stepSize": "0.001",
+       "maxQty": "120"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "notional": "50",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierDecimal": "4",
+       "multiplierDown": "0.9700",
+       "multiplierUp": "1.0300"
+      },
+      {
+       "positionControlSide": "NONE",
+       "filterType": "POSITION_RISK_CONTROL"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    },
+    {
+     "symbol": "ETHUSDT",
+     "pair": "ETHUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1574840700000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "ETH",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 2,
+     "quantityPrecision": 3,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "Layer-1",
+      "Crypto"
+     ],
+     "triggerProtect": "0.0300",
+     "liquidationFee": "0.012500",
+     "marketTakeBound": "0.03",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "minPrice": "39.86",
+       "maxPrice": "306177",
+       "tickSize": "0.01",
+       "filterType": "PRICE_FILTER"
+      },
+      {
+       "filterType": "LOT_SIZE",
+       "minQty": "0.001",
+       "maxQty": "10000",
+       "stepSize": "0.001"
+      },
+      {
+       "maxQty": "2000",
+       "stepSize": "0.001",
+       "minQty": "0.001",
+       "filterType": "MARKET_LOT_SIZE"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "notional": "20",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "multiplierUp": "1.0300",
+       "multiplierDecimal": "4",
+       "filterType": "PERCENT_PRICE",
+       "multiplierDown": "0.9700"
+      },
+      {
+       "positionControlSide": "NONE",
+       "filterType": "POSITION_RISK_CONTROL"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    }
+   ]
+  },
+  "klines_BTCUSDT_1m": [
+   [
+    1796701620000,
+    "47126.50",
+    "47148.00",
+    "47108.10",
+    "47125.10",
+    "194.436",
+    1796701679999,
+    "9163896.86070",
+    5102,
+    "117.214",
+    "5524462.54150",
+    "0"
+   ],
+   [
+    1796701680000,
+    "47125.10",
+    "47137.50",
+    "47110.00",
+    "47121.60",
+    "85.064",
+    1796701739999,
+    "4008499.80850",
+    2943,
+    "43.860",
+    "2066808.10430",
+    "0"
+   ],
+   [
+    1796701740000,
+    "47121.60",
+    "47139.50",
+    "47105.10",
+    "47105.10",
+    "127.272",
+    1796701799999,
+    "5997945.14650",
+    3426,
+    "49.002",
+    "2309358.99840",
+    "0"
+   ],
+   [
+    1796701800000,
+    "47105.10",
+    "47123.80",
+    "47048.50",
+    "47048.50",
+    "178.072",
+    1796701859999,
+    "8384361.42370",
+    4393,
+    "70.109",
+    "3300940.72670",
+    "0"
+   ],
+   [
+    1796701860000,
+    "47048.50",
+    "47048.50",
+    "46986.00",
+    "47023.80",
+    "228.681",
+    1796701919999,
+    "10751287.57600",
+    4934,
+    "96.234",
+    "4524340.74590",
+    "0"
+   ],
+   [
+    1796701920000,
+    "47023.80",
+    "47025.40",
+    "47000.00",
+    "47005.20",
+    "106.841",
+    1796701979999,
+    "5023069.71150",
+    2646,
+    "36.363",
+    "1709600.35350",
+    "0"
+   ],
+   [
+    1796701980000,
+    "47005.20",
+    "47043.60",
+    "47005.10",
+    "47027.40",
+    "99.865",
+    1796702039999,
+    "4696648.95750",
+    2872,
+    "47.983",
+    "2256529.68730",
+    "0"
+   ],
+   [
+    1796702040000,
+    "47027.30",
+    "47034.30",
+    "47005.50",
+    "47014.90",
+    "70.755",
+    1796702099999,
+    "3326976.47500",
+    2351,
+    "40.468",
+    "1902827.41690",
+    "0"
+   ],
+   [
+    1796702100000,
+    "47014.90",
+    "47029.90",
+    "47006.40",
+    "47022.30",
+    "58.503",
+    1796702159999,
+    "2750752.85740",
+    2248,
+    "19.942",
+    "937600.97540",
+    "0"
+   ],
+   [
+    1796702160000,
+    "47022.30",
+    "47072.70",
+    "47021.50",
+    "47053.90",
+    "108.316",
+    1796702219999,
+    "5095917.44460",
+    3889,
+    "64.876",
+    "3052200.82490",
+    "0"
+   ],
+   [
+    1796702220000,
+    "47053.90",
+    "47062.20",
+    "47026.50",
+    "47032.80",
+    "55.121",
+    1796702279999,
+    "2593133.42700",
+    2337,
+    "26.508",
+    "1247092.46100",
+    "0"
+   ],
+   [
+    1796702280000,
+    "47032.70",
+    "47040.00",
+    "47013.70",
+    "47027.90",
+    "42.125",
+    1796702339999,
+    "1981104.44370",
+    2167,
+    "16.812",
+    "790598.04700",
+    "0"
+   ]
+  ],
+  "fundingRate_BTCUSDT": [
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796371200000,
+    "fundingRate": "0.00001172",
+    "markPrice": "50591.75107971",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796400000002,
+    "fundingRate": "0.00006964",
+    "markPrice": "51127.60000000",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796428800003,
+    "fundingRate": "0.00001304",
+    "markPrice": "45466.80000000",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796457600003,
+    "fundingRate": "-0.00002168",
+    "markPrice": "44842.27117391",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796486400002,
+    "fundingRate": "0.00006574",
+    "markPrice": "42254.10000000",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796515200000,
+    "fundingRate": "0.00003043",
+    "markPrice": "43068.30000000",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796544000000,
+    "fundingRate": "0.00005857",
+    "markPrice": "43993.60000000",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796572800001,
+    "fundingRate": "-0.00002398",
+    "markPrice": "46395.99949275",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796601600000,
+    "fundingRate": "0.00001078",
+    "markPrice": "46408.00361594",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796630400000,
+    "fundingRate": "-0.00009068",
+    "markPrice": "47844.50000000",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796659200002,
+    "fundingRate": "-0.00003810",
+    "markPrice": "47596.80000000",
+    "rateType": "Regular"
+   },
+   {
+    "symbol": "BTCUSDT",
+    "fundingTime": 1796688000000,
+    "fundingRate": "-0.00000416",
+    "markPrice": "47399.20000000",
+    "rateType": "Regular"
+   }
+  ],
+  "fundingInfo": [
+   {
+    "symbol": "GTCUSDT",
+    "adjustedFundingRateCap": "0.02000000",
+    "adjustedFundingRateFloor": "-0.02000000",
+    "fundingIntervalHours": 4,
+    "disclaimer": false,
+    "updateTime": 1791950460152
+   },
+   {
+    "symbol": "LPTUSDT",
+    "adjustedFundingRateCap": "0.02000000",
+    "adjustedFundingRateFloor": "-0.02000000",
+    "fundingIntervalHours": 4,
+    "disclaimer": false,
+    "updateTime": 1752854309429
+   },
+   {
+    "symbol": "ETHUSDT",
+    "adjustedFundingRateCap": "0.00300",
+    "adjustedFundingRateFloor": "-0.00300",
+    "fundingIntervalHours": 8,
+    "disclaimer": true,
+    "updateTime": null
+   },
+   {
+    "symbol": "BTCUSDT",
+    "adjustedFundingRateCap": "0.00300",
+    "adjustedFundingRateFloor": "-0.00300",
+    "fundingIntervalHours": 8,
+    "disclaimer": true,
+    "updateTime": null
+   }
+  ],
+  "premiumIndex_BTCUSDT": {
+   "symbol": "BTCUSDT",
+   "markPrice": "47029.90000000",
+   "indexPrice": "47054.77043478",
+   "estimatedSettlePrice": "47041.63396329",
+   "lastFundingRate": "0.00002719",
+   "interestRate": "0.00010000",
+   "nextFundingTime": 1796716800000,
+   "time": 1796702338000
+  },
+  "openInterest_BTCUSDT": {
+   "symbol": "BTCUSDT",
+   "openInterest": "111028.226",
+   "time": 1796702334994
+  },
+  "time": {
+   "serverTime": 1796702339433
+  }
+ }
+}

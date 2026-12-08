@@ -102,6 +102,28 @@ class BookDelta(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class FundingEvent(Event):
+    """Perpetual-swap state: the funding rate and the prices it is computed from.
+
+    ``rate`` is the rate for one funding interval as a fraction (``0.0001`` is 1 bp), the sign
+    of a payment from longs to shorts.  ``interval_ns`` is the length of that interval (one
+    hour on Hyperliquid, usually eight on Binance USD-M); ``next_funding_ns`` is the time of the
+    next settlement, ``0`` when the venue does not send it.  ``rate`` is the venue's current
+    (predicted) rate unless ``settled`` is true, in which case it is a rate that was paid.
+    """
+
+    kind: ClassVar[str] = "funding"
+    instrument: str
+    rate: Decimal
+    interval_ns: int
+    mark_price: Decimal | None = None
+    index_price: Decimal | None = None
+    open_interest: Decimal | None = None
+    next_funding_ns: int = 0
+    settled: bool = False
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class BarEvent(Event):
     """A closed bar ``[ts_event - interval, ts_event)``; ``interval`` like ``"1m"``, ``"1d"``."""
 
@@ -238,6 +260,7 @@ EVENT_TYPES: dict[str, type[Event]] = {
         BookDelta,
         BarEvent,
         StatusEvent,
+        FundingEvent,
         OrderEvent,
         FillEvent,
         PositionEvent,
@@ -246,7 +269,7 @@ EVENT_TYPES: dict[str, type[Event]] = {
         LogEvent,
     )
 }
-MARKET_DATA = (TradeTick, QuoteTick, BookSnapshot, BookDelta, BarEvent, StatusEvent)
+MARKET_DATA = (TradeTick, QuoteTick, BookSnapshot, BookDelta, BarEvent, StatusEvent, FundingEvent)
 
 
 def _encode(value: Any) -> Any:
@@ -290,6 +313,10 @@ _DECIMAL_FIELDS = frozenset(
         "equity",
         "buying_power",
         "margin_used",
+        "rate",
+        "mark_price",
+        "index_price",
+        "open_interest",
     }
 )
 

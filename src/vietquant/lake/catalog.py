@@ -27,7 +27,7 @@ class LakeError(ValueError):
     """The lake refused an invalid request or found unreadable stored data."""
 
 
-# Column codes: i int64 | s string | d decimal128(38,10) | e enum value (string) |
+# Column codes: i int64 | b bool | s string | d decimal128(38,10) | e enum value (string) |
 # lv list of (price, size) levels | j JSON object; a trailing "?" marks a nullable column.
 Column = tuple[str, str]
 
@@ -134,6 +134,20 @@ DATASETS: dict[str, Dataset] = {
                 ("side", "e"),
                 ("price", "d"),
                 ("size", "d"),
+            ),
+        ),
+        Dataset(
+            "funding",
+            "funding",
+            _event_columns(
+                ("instrument", "s"),
+                ("rate", "d"),
+                ("interval_ns", "i"),
+                ("mark_price", "d?"),
+                ("index_price", "d?"),
+                ("open_interest", "d?"),
+                ("next_funding_ns", "i"),
+                ("settled", "b"),
             ),
         ),
         Dataset(

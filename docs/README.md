@@ -87,6 +87,8 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Algorithm framework, sizers and nested execution](framework.md) | LEAN-style insights with scoring, portfolio construction, risk and execution models; backtrader-style sizers; Qlib-style nested execution of daily decisions on intraday bars with implementation shortfall. |
 | [Live trading](live.md) | The event runtime: one strategy code path for backtest, replay, paper and live trading, with order management and pre-trade risk. |
 | [Providers](providers.md) | Data feeds and brokers: what is free, what needs a key, what was verified, and the credentials each one reads. |
+| [Hyperliquid](hyperliquid.md) · [Binance USD-M futures](binance-usdm.md) | Perpetual order books, trades and funding over websockets, history over REST, and testnet brokers with signed orders. |
+| [Crypto perpetuals live](live-crypto.md) | Paper, testnet and live modes, reconciliation with the venue, and the kill switch. |
 | [World macro and micro data](macro.md) | Official macro sources for Vietnam, the US, China, Japan, ASEAN, Europe, the Americas and every country the IMF, World Bank, OECD, BIS, ILO and DBnomics cover, plus company filings (SEC EDGAR, EDINET, ESEF), in a point-in-time store; concepts, dated regions, world panels, `Context.macro` and the World data page. |
 | [Data lake](lake.md) | Parquet and DuckDB storage, incremental ingestion, event recording, compaction and content hashes. |
 | [Portfolio construction](portfolio.md) | Covariance estimators, optimisers and constraints, Black–Litterman, risk analytics, factor model, cost-aware learned portfolios, the double-selection factor test, PCA residuals and the `optimized_portfolio` strategy. |
@@ -96,11 +98,15 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Performance](performance.md) | The fast vectorised engine with signals, orders, stops and band locks, parameter sweeps, event-versus-fast parity, the native core and the benchmark suite. |
 | [Parameter search and walk-forward](optimization.md) | Grid, random, Latin hypercube, Hyperband, TPE, Gaussian-process, genetic and CMA-ES search, parallel runs identical to serial, a result cache and walk-forward optimisation, with every trial counted. |
 | [Tick-level (HFT) backtesting](hft.md) | Tick, L2 and L3 replay with two clocks, queue-position and latency models, partial-fill exchange models and accelerated fill screening. |
+| [Fees, funding, calibration and divergence](hft-calibration.md) | Venue fee tiers, funding settlement in the tick simulator, latency and queue calibration from recordings, and simulated against real fills. |
+| [Crypto order-flow alpha](crypto-alpha.md) | Order-flow imbalance, queue imbalance, micro-price, trade-sign and Hawkes signals with out-of-sample tests, markouts and a Research Card (`vietquant hft study`). |
+| [Native hot path](hot-path.md) | Book, signal and quoting decisions in Rust with an identical Python reference, and the benchmark. |
 | [Operations and protections](operations.md) | Trading protections, point-in-time universe filters and webhook/Telegram notifications. |
 | [Strategy audits](strategy-audit.md) | Look-ahead and recursive-indicator audits of any bar strategy. |
 | [Deployment](deployment.md) | The authenticated API server, Docker, the docs site and the release workflows. |
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |
 | [Layers and slots](layers.md) | The seven layers, the slots of each layer, and how to plug a component in, switch one off or run without the upper layers. |
+| [Diagnostics](diagnostics.md) | Per-component timings, counters and errors rolled up by layer; `layers doctor`, `deps`, `extract`; `vietquant diag`. |
 | [Plugins](plugins.md) | Shipping strategies, data sources, cost and slippage models, and market makers as packages. |
 | [Research methods](research-methods.md) | Seven methods from peer-reviewed papers: statistical jump models, adaptive conformal inference, forecast evaluation, testing new factors, cost-aware learned portfolios, residual statistical arbitrage and rough volatility. |
 | [Studio](studio.md) | Publishable Vietnamese market reports: data sources, bundles, the number and compliance checks, myth checks, strategy reviews and the optional LLM rewrite. |

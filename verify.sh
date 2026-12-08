@@ -110,6 +110,7 @@ if [[ "${VIETQUANT_VERIFY_NATIVE:-0}" == "1" ]]; then
   uv run --locked --no-sync python -m zipfile -e "${native_wheels[0]}" "$scratch/native/site"
   PYTHONPATH="$scratch/native/site" VIETQUANT_REQUIRE_NATIVE=1 \
     uv run --locked --no-sync python tools/pytest_execution_guard.py -q -p no:cacheprovider \
-    tests/test_native.py tests/test_hft_native.py tests/test_hft_impact.py
+    tests/test_native.py tests/test_hft_native.py tests/test_hft_impact.py \
+    tests/test_hft_hotpath.py
 fi
 printf '%s\n' 'Local verification passed. Remote CI and release are separate gates.'

@@ -2,9 +2,11 @@
 
 ``list`` prints the stack, ``show`` one layer or one slot, ``check`` verifies the import rules,
 ``profile`` prints the active profile, and ``disable`` / ``enable`` / ``top`` edit a profile file.
-A profile takes effect when ``VIETQUANT_PROFILE`` points at it.  Exit codes: 0 ok, 1 a check
-failed (an upward import, a plugin that does not load, an unknown name in the profile), 2 invalid
-input.
+A profile takes effect when ``VIETQUANT_PROFILE`` points at it.  ``doctor`` imports every module,
+loads every component and runs the components' ``selftest()`` per layer, ``deps`` lists what a
+module needs, and ``extract`` copies a module with its import closure into another project.
+Exit codes: 0 ok, 1 a check failed (an upward import, a module or plugin that does not load, a
+failed selftest, an extraction that does not import), 2 invalid input.
 """
 
 from __future__ import annotations
@@ -53,6 +55,34 @@ def add_layers_parser(commands: argparse._SubParsersAction) -> None:
     p = act.add_parser("top", help="set the top layer of a profile file (all = whole stack)")
     p.add_argument("layer", metavar="LAYER|all")
     p.add_argument("--profile", type=Path, required=True, metavar="FILE")
+
+    p = act.add_parser(
+        "doctor", help="import every module, load every component, run the selftests"
+    )
+    p.add_argument("--layer", metavar="LAYER", help="check one layer only")
+    p.add_argument("--no-selftest", action="store_true", help="do not call selftest()")
+    p.add_argument(
+        "--strict",
+        action="store_true",
+        help="a module that needs an extra which is not installed counts as a failure",
+    )
+    p.add_argument("--json", action="store_true")
+
+    p = act.add_parser("deps", help="what a module imports, from which extra, in which layers")
+    p.add_argument("module", metavar="MODULE", help="for example vietquant.stats.arima")
+    p.add_argument("--json", action="store_true")
+
+    p = act.add_parser("extract", help="copy modules and their import closure to a directory")
+    p.add_argument("modules", nargs="+", metavar="MODULE")
+    p.add_argument("--out", type=Path, required=True, metavar="DIR")
+    p.add_argument(
+        "--deferred",
+        action="store_true",
+        help="also copy what the modules import inside functions",
+    )
+    p.add_argument("--force", action="store_true", help="replace an earlier extraction in DIR")
+    p.add_argument("--no-verify", action="store_true", help="skip the import check in python -I")
+    p.add_argument("--json", action="store_true")
 
 
 def run_layers_command(args: argparse.Namespace) -> int:
@@ -230,6 +260,113 @@ def _top(args: argparse.Namespace) -> int:
     return 0
 
 
+def _doctor(args: argparse.Namespace) -> int:
+    from vietquant import layers_tools
+
+    report = layers_tools.doctor(args.layer, selftest=not args.no_selftest, strict=args.strict)
+    if args.json:
+        _emit(report)
+        return 0 if report["ok"] else 1
+    for entry in report["layers"]:
+        head = f"{entry['order']}  {entry['id']:<11} {entry['status']:<6}"
+        if entry["status"] == "off":
+            print(f"{head} switched off by the profile")
+            continue
+        mods, comp = entry["modules"], entry["components"]
+        line = f"{head} modules {mods['ok']}/{mods['total']}"
+        if mods["skipped"]:
+            line += f" ({mods['skipped']} skipped)"
+        line += f"  components {comp['ok']}/{comp['total'] - comp['off']}"
+        if comp["off"]:
+            line += f" ({comp['off']} off)"
+        line += f"  selftests {comp['selftests'] - comp['selftest_failed']}/{comp['selftests']}"
+        print(line)
+        for row in entry["failures"]:
+            print(f"     FAIL {row['kind']:<9} {row['name']}: {row['message']}")
+        for row in entry["skipped"]:
+            extra = "/".join(row["extras"])
+            print(f"     skip {row['module']}: needs {row['missing']} (extra {extra})")
+    if report["ok"]:
+        print("ok: every module imports, every component loads, every selftest passes")
+    else:
+        print(f"{report['failed']} problem(s) found")
+    return 0 if report["ok"] else 1
+
+
+def _deps(args: argparse.Namespace) -> int:
+    from vietquant import layers_tools
+
+    result = layers_tools.deps(args.module)
+    if args.json:
+        _emit(result)
+        return 0
+    print(
+        f"{result['module']} ({result['layer']}): {len(result['imports'])} modules, "
+        f"{result['lines']} lines in {sum(r['path'] is not None for r in result['files'])} files"
+    )
+    print("imports at module level (what an import runs):")
+    for row in result["files"]:
+        note = "  [generated empty __init__]" if row["kind"] == "empty-init" else ""
+        print(f"  {row['module']:<44} {row['layer']:<11} {row['lines']:>5} lines{note}")
+    direct = result["deferred_direct"]
+    if direct:
+        shown = ", ".join(direct[:8]) + (f", and {len(direct) - 8} more" if len(direct) > 8 else "")
+        print(f"imported inside functions, not copied unless --deferred: {shown}")
+        print(
+            f"  following those too adds {len(result['with_deferred'])} modules and "
+            f"{result['lines_with_deferred'] - result['lines']} lines (--json lists them)"
+        )
+    third = result["third_party"]
+    print("third-party:" + (" none" if not third else ""))
+    for row in third:
+        where = f"extra {', '.join(map(repr, row['extra']))}" if row["extra"] else "no extra"
+        spec = f" ({row['requirement']})" if row["requirement"] else ""
+        print(f"  {row['import']:<16} {row['needed']:<9} {where}{spec}")
+    print("layers touched: " + ", ".join(f"{k} ({v})" for k, v in result["layers"].items()))
+    return 0
+
+
+def _extract(args: argparse.Namespace) -> int:
+    from vietquant import layers_tools
+
+    result = layers_tools.extract(
+        args.modules,
+        args.out,
+        deferred=args.deferred,
+        force=args.force,
+        verify=not args.no_verify,
+    )
+    if args.json:
+        _emit(result)
+        return 0 if result["ok"] else 1
+    real = [e for e in result["files"] if e["origin"]]
+    print(
+        f"copied {len(real)} files ({result['lines']} lines) and "
+        f"{len(result['files']) - len(real)} empty __init__.py to {result['out']}"
+    )
+    source = result["source"]
+    commit = (source["commit"] or "unknown")[:12] + (" (modified)" if source["dirty"] else "")
+    print(f"source: vietquant {source['version'] or '?'}, commit {commit}; see MANIFEST.json")
+    if result["requirements"]:
+        print("requirements: " + ", ".join(result["requirements"]))
+    if result["optional_requirements"]:
+        print("optional (inside functions): " + ", ".join(result["optional_requirements"]))
+    if result["deferred_not_copied"]:
+        print(
+            f"not copied (imported inside functions): {len(result['deferred_not_copied'])} "
+            "modules; pass --deferred to copy them"
+        )
+    for row in result["verified"]:
+        status = "ok  " if row["ok"] else "FAIL"
+        note = "" if row["error"] is None else f": {row['error']}"
+        if row.get("needs") and row["ok"]:
+            note = f" (with {', '.join(row['needs'])} installed)"
+        print(f"  {status} import {row['module']} in python -I{note}")
+    if not result["verified"]:
+        print("not verified (--no-verify)")
+    return 0 if result["ok"] else 1
+
+
 _HANDLERS = {
     "list": _list,
     "show": _show,
@@ -238,4 +375,7 @@ _HANDLERS = {
     "disable": _switch,
     "enable": _switch,
     "top": _top,
+    "doctor": _doctor,
+    "deps": _deps,
+    "extract": _extract,
 }

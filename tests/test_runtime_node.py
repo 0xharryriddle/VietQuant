@@ -698,11 +698,21 @@ def test_live_mode_needs_the_config_acknowledgement_and_the_cli_flag():
         TradingNode(stray)
 
 
-def test_live_mode_runs_through_the_broker_when_both_guards_are_given():
+def test_live_mode_runs_through_the_broker_when_both_guards_are_given(monkeypatch):
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")
     broker = FakeBroker(paper=False)
     feed = FakeFeed([quote(0), 0.05])
     node = TradingNode(
-        broker_config("live", i_understand_this_sends_real_orders=True),
+        broker_config(
+            "live",
+            i_understand_this_sends_real_orders=True,
+            risk={
+                "max_position_by_instrument": {"FAKE:A": "10"},
+                "max_order_notional": "10000",
+                "max_gross_exposure": "50000",
+                "daily_loss_limit": "500",
+            },
+        ),
         allow_live=True,
         rules={"*": RULES},
         provider_factory=factory_for(feed, broker),
@@ -732,6 +742,35 @@ def test_cli_live_replay_and_run_backtest(tmp_path, capsys):
     assert summary["mode"] == "backtest" and summary["fills"] > 0
     assert cli(["live", "run", str(path)]) == 0
     assert "equity:" in capsys.readouterr().out
+
+
+def test_cli_live_kill_mode_addresses_the_files_of_a_node_started_with_that_mode(tmp_path, capsys):
+    from vietquant.runtime.killswitch import KillState, read_state, write_state
+
+    config = broker_config("testnet")
+    del config["mode"]  # the node is started with `live run --mode testnet`
+    path = tmp_path / "node.json"
+    path.write_text(json.dumps(config))
+    node = TradingNode(config, base_dir=tmp_path, mode="testnet")
+    state_file, trigger_file = node._state_path, node._trigger_path
+    assert state_file is not None and trigger_file is not None
+
+    assert cli(["live", "kill", str(path)]) == 2  # without --mode the config means paper
+    assert "--mode" in capsys.readouterr().err
+    assert not trigger_file.exists()
+    assert cli(["live", "kill", str(path), "--mode", "testnet", "--reason", "stop"]) == 0
+    assert trigger_file.exists()
+
+    write_state(state_file, KillState(True, "manual", "operator", 1, {"mode": "testnet"}))
+    assert cli(["live", "kill", str(path), "--status", "--mode", "testnet"]) == 3
+    assert "operator" in capsys.readouterr().out
+    assert cli(["live", "kill", str(path), "--reset"]) == 0  # the paper paths: nothing there
+    assert state_file.exists() and trigger_file.exists()
+    capsys.readouterr()
+    assert cli(["live", "kill", str(path), "--reset", "--mode", "testnet"]) == 0
+    assert not trigger_file.exists()
+    state = read_state(state_file)
+    assert state is not None and not state.armed
 
 
 def test_cli_errors_exit_2_with_a_vietquant_error_line(tmp_path, capsys):

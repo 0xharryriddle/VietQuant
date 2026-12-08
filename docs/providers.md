@@ -21,6 +21,10 @@ Adapters import their optional dependencies only when used: streaming needs `vie
 |---|---|---|---|---|---|---|
 | `binance` | crypto spot | yes | trades, quotes, book, bars | – | no | 2026-11-20: klines, exchange info, 80 s WebSocket with book sync |
 | `binance-testnet` | crypto spot | – | order and fill events | testnet | yes | signing and endpoints only; no orders placed |
+| `binance-usdm` | crypto perpetuals (Binance USD-M) | yes | trades, quotes, book, funding, bars | – | no | 2026-12-08: klines, funding history, exchange info, 99 s WebSocket with book sync (0 gaps) |
+| `binance-usdm-testnet` | crypto perpetuals (Binance USD-M) | – | order, fill, position and account events | testnet (mainnet behind `VIETQUANT_ALLOW_MAINNET=1` and an order cap) | yes | testnet public endpoints only; no orders placed |
+| `hyperliquid` | crypto perpetuals (Hyperliquid) | yes | trades, quotes, book, funding | – | no | 2026-12-08: meta, candles, funding history, 60 s WebSocket (`l2Book` and `l2`) |
+| `hyperliquid-testnet` | crypto perpetuals (Hyperliquid) | – | order, fill, position and account events | testnet (mainnet behind `VIETQUANT_ALLOW_MAINNET=1` and an order cap) | yes | signatures equal the official SDK's; no orders placed |
 | `coinbase` | crypto spot | yes | trades, quotes, book, bars | – | no | 2026-11-20: candles, products, 80 s WebSocket |
 | `kraken` | crypto spot | yes (latest 720 candles) | trades, quotes, book, bars | – | no | 2026-11-20: OHLC, 80 s WebSocket v2, book checksums |
 | `ccxt` | crypto spot (any CCXT exchange) | yes | polled | – | no | 2026-11-20: binance, kraken, coinbase public endpoints |
@@ -50,6 +54,8 @@ Credentials are read from environment variables at call time and never written t
 |---|---|
 | Alpaca | `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` |
 | Binance testnet | `BINANCE_TESTNET_API_KEY`, `BINANCE_TESTNET_API_SECRET` |
+| Binance USD-M | testnet `BINANCE_USDM_TESTNET_API_KEY`, `BINANCE_USDM_TESTNET_API_SECRET`; mainnet `BINANCE_USDM_API_KEY`, `BINANCE_USDM_API_SECRET` |
+| Hyperliquid | testnet `HYPERLIQUID_TESTNET_PRIVATE_KEY` (an API wallet key), optional `HYPERLIQUID_TESTNET_ACCOUNT_ADDRESS`; mainnet `HYPERLIQUID_MAINNET_PRIVATE_KEY`, `HYPERLIQUID_MAINNET_ACCOUNT_ADDRESS` |
 | Finnhub | `FINNHUB_API_KEY` |
 | OANDA | `OANDA_PRACTICE_TOKEN`, `OANDA_PRACTICE_ACCOUNT_ID` |
 | FRED | `FRED_API_KEY` |

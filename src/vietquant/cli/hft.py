@@ -35,6 +35,14 @@ def add_hft_parser(commands: argparse._SubParsersAction) -> None:
     synth.add_argument("--initial-price", default="100.00")
     synth.add_argument("--feed-latency-ns", type=int, default=1_000_000)
 
+    from vietquant.cli.hft_study import add_study_parser
+
+    add_study_parser(actions)
+
+    from vietquant.cli.hft_calib import add_hft_calib_parsers
+
+    add_hft_calib_parsers(actions)
+
 
 def _fail(message: str) -> int:
     print(f"vietquant: error: {message}", file=sys.stderr)
@@ -111,4 +119,23 @@ def _synth(args: argparse.Namespace) -> int:
     return 0
 
 
-_HANDLERS = {"run": _run, "validate": _validate, "synth": _synth}
+def _study(args: argparse.Namespace) -> int:
+    from vietquant.cli.hft_study import run_study
+
+    return run_study(args)
+
+
+def _calib(args: argparse.Namespace) -> int:
+    from vietquant.cli.hft_calib import HANDLERS
+
+    return HANDLERS[args.hft_command](args)
+
+
+_HANDLERS = {
+    "run": _run,
+    "validate": _validate,
+    "synth": _synth,
+    "study": _study,
+    "calibrate": _calib,
+    "divergence": _calib,
+}

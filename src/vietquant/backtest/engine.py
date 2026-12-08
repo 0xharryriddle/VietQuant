@@ -106,6 +106,7 @@ from datetime import UTC, date, tzinfo
 from decimal import ROUND_DOWN, ROUND_FLOOR, Decimal
 from typing import Any
 
+from vietquant import diagnostics as diag
 from vietquant.backtest import orders as ord_
 from vietquant.backtest.account import BarAccount, ForeignAccount
 from vietquant.backtest.boards import (
@@ -1268,7 +1269,7 @@ class _Simulation:
         exposures, weights_of = portfolio.exposures, self._weights
         load_bars, mark = self._load_bars, self._mark
         before_bar = self.time_state.before_bar
-        on_bar = strategy.on_bar
+        on_bar = _timed_on_bar(strategy.on_bar) if diag.enabled() else strategy.on_bar
         margined = acct is not None and acct.margin is not None
         for index, ts in enumerate(timeline):
             self._ts = ts
@@ -1319,6 +1320,8 @@ class _Simulation:
         equity, cash, gross, net = (tuple(col) for col in zip(*rows, strict=True))
         warnings = self._warnings()
         n = len(rows)
+        diag.count(__name__, "bars", n)
+        diag.count(__name__, "fills", len(self._fills))
         return BacktestResult(
             timestamps=timeline[:n],
             equity=equity,
@@ -2375,6 +2378,20 @@ class _Simulation:
         return tuple(warnings)
 
 
+_RUN = diag.probe(__name__, "run")
+_ON_BAR = diag.probe(__name__, "strategy.on_bar")
+
+
+def _timed_on_bar(on_bar: Any) -> Any:
+    """``on_bar`` timed per call; used only while diagnostics are on, so the loop stays bare."""
+
+    def timed(ctx: Context) -> None:
+        with _ON_BAR:
+            on_bar(ctx)
+
+    return timed
+
+
 _FREEZE_LOCK = threading.Lock()
 _FREEZE_DEPTH = 0
 _FREEZE_OWNED = False  # this module froze the heap, so it must thaw it
@@ -2460,7 +2477,8 @@ def run_backtest(
     sim = _Simulation(data, held, strategy, config)
     _freeze_heap()
     try:
-        return sim.run()
+        with _RUN:
+            return sim.run()
     finally:
         sim.release()
         _thaw_heap()

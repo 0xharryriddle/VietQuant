@@ -19,7 +19,7 @@ A layer is named by its id, the word in the first column.
 <!-- stack:start -->
 | Layer | Packages | Role |
 |---|---|---|
-| 1. foundation | `core`, `tables`, `numerics`, `stats`, `analytics`, `_native`, `plugins`, `layers` | **Foundation.** Domain types, table interchange, numerics, statistics, metrics, and the plug board itself |
+| 1. foundation | `core`, `tables`, `numerics`, `stats`, `analytics`, `_native`, `plugins`, `layers`, `diagnostics`, `layers_tools` | **Foundation.** Domain types, table interchange, numerics, statistics, metrics, and the plug board itself |
 | 2. data | `data`, `markets`, `experiments` | **Data, markets and stores.** Bars, universes, fundamentals, venue rules and calendars, the experiment registry |
 | 3. models | `features`, `regimes`, `ml`, `portfolio`, `research`, `derivatives`, `pointprocess`, `optimal`, `synth`, `rates`, `credit`, `risk`; bridge modules `data.screen`, `markets.vn_cw` | **Models and research methods.** Features and factors, regimes, validated models, optimisers, pricing, optimal control, rates, credit and market-risk models |
 | 4. engines | `adapters`, `backtest`, `fast`, `market`, `rl`, `runtime`, `macro`, `fund`, `hft`, `sim`; bridge modules `data.stream_journal`, `ml.strategy`, `portfolio.strategy`, `regimes.gating`, `research.diagnostics`, `research.lookahead` | **Engines and connectivity.** Event and vectorised backtests, order books, reinforcement learning, the live runtime and its adapters, macro data, fund simulation |
@@ -44,6 +44,14 @@ Two kinds of upward import exist, and both are recorded in `vietquant.layers`:
 - **Deferred imports.** A function can import a higher layer when it runs. `vietquant.runtime.node` imports `vietquant.lake` only when a node records to the lake. Every such import is listed in `layers.DEFERRED`; it is a feature that stops when the higher layer is off.
 
 The check fails when an import is in neither list, and when a listed import no longer exists. It reads `import` statements and literal `import_module("vietquant....")` calls. A module name built at run time is not visible to it.
+
+## Checking and pulling out components
+
+`vietquant layers doctor [--layer L] [--json]` imports every module of each layer, loads every component of every slot, and calls `selftest()` on those that define it (offline). It prints per layer how many modules and components are fine and lists each failure with its layer, module and the first line of the error. Layers and components that the profile switches off are reported as off. Exit code 1 when something failed.
+
+`vietquant layers deps MODULE [--json]` lists what a module needs: its module-level and deferred VietQuant imports, the third-party packages with the extra that provides them, the layers it touches, files and lines.
+
+`vietquant layers extract MODULE... --out DIR` copies the closure into `DIR/vietquant/` with empty package `__init__.py` files, writes `MANIFEST.json` (commit, files, sha256, requirements) and imports each module in `python -I`. To see which layer or component is slow or failing at run time, see [Diagnostics](diagnostics.md).
 
 ## Slots
 
@@ -74,7 +82,7 @@ A slot is a named extension point backed by one `vietquant.plugins.Registry`. A 
 - `macro_providers` (40 built in). A name resolves to a class with an 'info' attribute of type vietquant.macro.provider.MacroProviderInfo that implements the MacroProvider protocol (search(query, \*, limit) -&gt; list\[SeriesMeta\], fetch(code, \*, start, end, vintage) -&gt; FetchResult); it is built as cls(\*\*options). Used as: get\_macro\_provider(N, \*\*options); vietquant macro fetch N:CODE; series 'N:CODE'.
 - `market_makers` (1 built in). A name resolves to a callable factory(params, \*, instrument, flow) -&gt; MarketMaker. Used as: order-book config: "agent": {"type": N, "params": {...}}.
 - `protections` (7 built in). A name resolves to a Protection subclass that overrides check\_global, check\_symbol or observe (each returns a Lock or None) and is built as cls(\*\*spec) from the spec without its 'method' key. Used as: node config: "protections": \[{"method": N, ...}\]; ProtectedStrategy(inner, \[...\]); build\_protection({...}).
-- `providers` (20 built in). A name resolves to a class with an 'info' attribute of type vietquant.adapters.ProviderInfo that implements the DataProvider and/or Broker protocol of vietquant.adapters.base; it is built as cls(\*\*options). Used as: get\_provider(N, \*\*options); vietquant live/lake/vn-data --provider N.
+- `providers` (24 built in). A name resolves to a class with an 'info' attribute of type vietquant.adapters.ProviderInfo that implements the DataProvider and/or Broker protocol of vietquant.adapters.base; it is built as cls(\*\*options). Used as: get\_provider(N, \*\*options); vietquant live/lake/vn-data --provider N.
 - `reward_shapers` (10 built in). A name resolves to a vietquant.rl.rewards.Shaper subclass: \_\_init\_\_ takes its parameters as keywords, \_\_call\_\_(period\_return, info=None, prev\_equity=None) returns the reward as a float, reset() forgets the episode. Used as: make\_shaper(N, \*\*params); RewardWrapper(env, reward=N, \*\*params); shaped\_returns(returns, reward=N).
 - `rl_agents` (47 built in). A name resolves to a vietquant.rl.agents.Agent subclass whose \_\_init\_\_(observation\_space, action\_space, \*, ...) takes its parameters as keyword-only arguments. Used as: make\_agent(N, env, \*\*params); RL lab config: "agent": {"name": N, "params": {...}}.
 - `rl_environments` (15 built in). A name resolves to a vietquant.rl.Env subclass with a from\_config(config) classmethod; the first line of its docstring is the summary shown in listings. Used as: vietquant.rl.make(N, config); RL lab config: "env": {"id": N, "config": {...}}.

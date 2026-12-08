@@ -10,6 +10,11 @@
 * :func:`synthetic_events` builds a seeded L2 tape from the Hawkes order-flow simulator;
   :func:`synthetic_l3_ops` / :func:`l3_events_from_ops` build a seeded market-by-order tape by
   driving :class:`vietquant.market.book.OrderBook`.
+* :func:`funding_from_runtime` / :func:`load_jsonl_with_funding` / :func:`load_lake_with_funding`
+  read the ``FundingEvent`` s of a recording or lake into a
+  :class:`~vietquant.hft.fees.FundingSchedule` next to the tape (``HftBacktest(funding=...)``).
+* :func:`runtime_from_events` is the inverse of :func:`events_from_runtime` for market-by-price
+  tapes (a synthetic tape as a runtime recording).
 
 Snapshots are converted to *differences* against the previous snapshot, not to clear-and-reload
 sequences, so a periodic snapshot never looks like a mass cancellation to a queue model.
@@ -27,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 from vietquant.hft import events as ev
 from vietquant.hft.asset import HftAsset
 from vietquant.hft.events import Event
+from vietquant.hft.fees import FundingConvention, FundingSchedule
 
 if TYPE_CHECKING:
     from vietquant.lake import Lake
@@ -183,6 +189,45 @@ def events_from_runtime(
             raise ValueError(
                 f"cannot convert {getattr(e, 'kind', type(e).__name__)} event: {exc}"
             ) from None
+    return _trades_first(out)
+
+
+def _trades_first(events: list[Event]) -> list[Event]:
+    """Put each print right before the book change it caused when both carry the same stamps.
+
+    Recordings keep trades and book updates in separate files that are merged by time only, so at
+    an equal exchange and local stamp the order would depend on the file names.  In a run of
+    events with identical stamps the ``k``-th print at a price goes just before the ``k``-th depth
+    event at that price on the resting side (the opposite of the aggressor), as
+    :func:`events_from_snapshots` orders them; prints with no such depth event stay first.  Runs
+    without prints and runs already in that order are unchanged."""
+    out: list[Event] = []
+    i, n = 0, len(events)
+    while i < n:
+        j = i + 1
+        head = events[i]
+        while j < n and events[j].exch_ts == head.exch_ts and events[j].local_ts == head.local_ts:
+            j += 1
+        run = events[i:j]
+        if j - i > 1 and any(e.kind == ev.TRADE for e in run):
+            pending: dict[tuple[int, int], list[Event]] = {}
+            for e in run:
+                if e.kind == ev.TRADE:
+                    pending.setdefault((-e.side, e.price), []).append(e)
+            matched = {(e.side, e.price) for e in run if e.kind in (ev.DEPTH, ev.SNAPSHOT)}
+            ordered = [t for key, ts in pending.items() if key not in matched for t in ts]
+            for e in run:
+                if e.kind == ev.TRADE:
+                    continue
+                queue = pending.get((e.side, e.price))
+                if queue and e.kind in (ev.DEPTH, ev.SNAPSHOT):
+                    ordered.append(queue.pop(0))
+                ordered.append(e)
+            for queue in pending.values():  # more prints than depth events at a price
+                ordered.extend(queue)
+            run = ordered
+        out.extend(run)
+        i = j
     return out
 
 
@@ -209,6 +254,100 @@ def load_lake(
         end=end,
     )
     return events_from_runtime(stream, asset, instrument=instrument)
+
+
+def funding_from_runtime(
+    events: Iterable[Any],
+    convention: str | FundingConvention,
+    *,
+    instrument: str | None = None,
+) -> FundingSchedule:
+    """Funding settlements from the ``FundingEvent`` s of a runtime stream (others are ignored);
+    see :meth:`~vietquant.hft.fees.FundingSchedule.from_events` for settled versus predicted
+    rates and ``convention`` (``"hyperliquid"``, ``"binance-usdm"``) for the pricing basis."""
+    return FundingSchedule.from_events(events, convention, instrument=instrument)
+
+
+def load_jsonl_with_funding(
+    path: str | Path,
+    asset: HftAsset,
+    convention: str | FundingConvention,
+    *,
+    instrument: str | None = None,
+) -> tuple[list[Event], FundingSchedule]:
+    """The tape and the funding schedule of one recorder JSONL(.gz) file or directory."""
+    from vietquant.runtime.replay import read_jsonl
+
+    stream = list(read_jsonl(path))
+    return (
+        events_from_runtime(stream, asset, instrument=instrument),
+        funding_from_runtime(stream, convention, instrument=instrument),
+    )
+
+
+def load_lake_with_funding(
+    lake: Lake,
+    instrument: str,
+    asset: HftAsset,
+    convention: str | FundingConvention,
+    *,
+    start: Any = None,
+    end: Any = None,
+) -> tuple[list[Event], FundingSchedule]:
+    """The tape (book, quote, trade) and the funding schedule of one instrument from a lake."""
+    stream = list(
+        lake.events(
+            instruments=[instrument],
+            kinds=["book", "book_delta", "quote", "trade", "funding"],
+            start=start,
+            end=end,
+        )
+    )
+    return (
+        events_from_runtime(stream, asset, instrument=instrument),
+        funding_from_runtime(stream, convention, instrument=instrument),
+    )
+
+
+def runtime_from_events(
+    events: Iterable[Event], asset: HftAsset, instrument: str, *, sequence: bool = False
+) -> list[Any]:
+    """Runtime events (``BookDelta`` for depth, ``TradeTick`` for trades) of a market-by-price
+    tape, ordered by ``ts_init`` (the local clock).  Events seen by one clock only are skipped.
+    The result converts back with :func:`events_from_runtime` to the same depth and trades."""
+    from vietquant.core.domain import Side
+    from vietquant.runtime import events as rt
+
+    out: list[Any] = []
+    for n, e in enumerate(events):
+        if e.exch_ts < 0 or e.local_ts < 0:
+            continue
+        if e.kind in (ev.DEPTH, ev.SNAPSHOT):
+            out.append(
+                rt.BookDelta(
+                    ts_event=e.exch_ts,
+                    ts_init=e.local_ts,
+                    instrument=instrument,
+                    side=Side.BUY if e.side > 0 else Side.SELL,
+                    price=asset.price(e.price),
+                    size=asset.quantity(e.qty),
+                    sequence=n if sequence else 0,
+                )
+            )
+        elif e.kind == ev.TRADE:
+            out.append(
+                rt.TradeTick(
+                    ts_event=e.exch_ts,
+                    ts_init=e.local_ts,
+                    instrument=instrument,
+                    price=asset.price(e.price),
+                    size=asset.quantity(e.qty),
+                    aggressor=Side.BUY if e.side > 0 else Side.SELL,
+                    trade_id=str(n),
+                )
+            )
+    out.sort(key=lambda r: r.ts_init)
+    return out
 
 
 def _side(text: str) -> int:

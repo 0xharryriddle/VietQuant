@@ -58,6 +58,7 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [Evalbench](https://0xharryriddle.github.io/VietQuant/evalbench/): `vietquant evalbench`: a benchmark of computed answers on quant methods, traps and Vietnamese rules
 - [Agent skills](https://0xharryriddle.github.io/VietQuant/agent-skills/): `vietquant agent skills|show|install|mcp-config` for Claude Code, Codex and Cursor
 - [Plugin marketplace](https://0xharryriddle.github.io/VietQuant/marketplace/): a JSON index of plugins with hash and SSH-signature checks; no sandbox
+- [Diagnostics](https://0xharryriddle.github.io/VietQuant/diagnostics/): per-component timings and errors by layer, layers doctor/deps/extract
 - [Layers and slots](https://0xharryriddle.github.io/VietQuant/layers/): the seven layers, 31 slots, plugging components in, switching components and upper layers off
 - [Publishing](https://0xharryriddle.github.io/VietQuant/publishing/): `vietquant publish` to the Hugging Face Hub, a dry run by default
 - [Fine-tuning](https://0xharryriddle.github.io/VietQuant/finetune/): an optional MLX LoRA fine-tune on the exercise bank, in a separate environment

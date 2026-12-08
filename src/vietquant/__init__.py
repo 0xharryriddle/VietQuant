@@ -29,6 +29,7 @@ _SUBPACKAGES = frozenset(
         "cli",
         "core",
         "credit",
+        "diagnostics",
         "data",
         "derivatives",
         "experiments",

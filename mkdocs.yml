@@ -187,6 +187,8 @@ nav:
       - Data:
           - Data engineering: data.md
           - Providers: providers.md
+          - Hyperliquid: hyperliquid.md
+          - Binance USD-M futures: binance-usdm.md
           - World macro and micro data: macro.md
           - Data lake: lake.md
           - Synthetic markets: synth.md
@@ -208,6 +210,9 @@ nav:
           - Algorithm framework and sizers: framework.md
           - Parameter search and walk-forward: optimization.md
           - Tick-level (HFT) backtesting: hft.md
+          - Fees, funding, calibration and divergence: hft-calibration.md
+          - Crypto order-flow alpha: crypto-alpha.md
+          - Native hot path: hot-path.md
           - Performance: performance.md
       - Portfolios:
           - Portfolio construction: portfolio.md
@@ -215,6 +220,7 @@ nav:
           - Rebalancing and composition: rebalancing.md
       - Live and operations:
           - Live trading: live.md
+          - Crypto perpetuals live: live-crypto.md
           - Operations and protections: operations.md
           - Deployment: deployment.md
       - Reinforcement learning: rl.md
@@ -271,6 +277,7 @@ nav:
       - R: r.md
       - Architecture: architecture.md
       - Layers and slots: layers.md
+      - Diagnostics: diagnostics.md
       - Interface design: design.md
       - Changelog: https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md
       - Contributing: https://github.com/0xharryriddle/VietQuant/blob/main/CONTRIBUTING.md

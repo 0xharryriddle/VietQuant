@@ -63,6 +63,11 @@ class BrokerVenue:
         self._clock: Clock | None = None
         self._pump_task: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
+        self._submits: set[asyncio.Task[None]] = set()
+        # Checked immediately before an order is handed to the broker: a reason refuses it.  The
+        # node installs the kill switch here, so an order created before a kill never goes out
+        # after it.
+        self.gate: Callable[[OrderRequest], str | None] | None = None
 
     @property
     def broker(self) -> Broker:
@@ -100,7 +105,22 @@ class BrokerVenue:
         return None
 
     def submit(self, request: OrderRequest) -> None:
-        self._spawn(self._submit(request))
+        task = self._spawn(self._submit(request))
+        self._submits.add(task)
+        task.add_done_callback(self._submits.discard)
+
+    @property
+    def in_flight(self) -> int:
+        """Submits created but not finished (queued or inside ``broker.submit``)."""
+        return len(self._submits)
+
+    async def settle(self, timeout: float) -> int:
+        """Wait up to ``timeout`` seconds for the submits in flight now to finish; returns how
+        many there were.  What a kill switch needs before it cancels a second time."""
+        pending = set(self._submits)
+        if pending:
+            await asyncio.wait(pending, timeout=timeout)
+        return len(pending)
 
     def cancel(self, client_order_id: str) -> None:
         self._spawn(self._cancel(client_order_id))
@@ -171,10 +191,11 @@ class BrokerVenue:
                 )
             )
 
-    def _spawn(self, coro) -> None:  # type: ignore[no-untyped-def]
+    def _spawn(self, coro) -> asyncio.Task[None]:  # type: ignore[no-untyped-def]
         task = asyncio.get_running_loop().create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     def _now(self) -> int:
         assert self._clock is not None
@@ -186,6 +207,24 @@ class BrokerVenue:
 
     async def _submit(self, request: OrderRequest) -> None:
         try:
+            blocked = None if self.gate is None else self.gate(request)
+            if blocked is not None:
+                now = self._now()
+                self._emit(
+                    OrderEvent(
+                        ts_event=now,
+                        ts_init=now,
+                        client_order_id=request.client_order_id,
+                        instrument=request.instrument,
+                        state=OrderState.REJECTED,
+                        side=request.side,
+                        quantity=request.quantity,
+                        order_type=request.order_type,
+                        price=request.price,
+                        reason=blocked,
+                    )
+                )
+                return
             await self.broker.submit(request)
         except Exception as exc:
             now = self._now()

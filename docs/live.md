@@ -1,11 +1,12 @@
 # Live trading: the event runtime
 
-`vietquant.runtime` runs a strategy against a stream of events and keeps the machinery around it — clock, order management, pre-trade risk, accounting, a venue and a recorder — identical whether the events come from a file, a synthetic generator, a public WebSocket feed or a broker. A **trading node** builds all of it from one JSON config and runs it in one of three modes:
+`vietquant.runtime` runs a strategy against a stream of events and keeps the machinery around it — clock, order management, pre-trade risk, accounting, a venue and a recorder — identical whether the events come from a file, a synthetic generator, a public WebSocket feed or a broker. A **trading node** builds all of it from one JSON config and runs it in one of four modes:
 
 | Mode | Events | Clock | Orders go to |
 |---|---|---|---|
 | `backtest` | Replayed: synthetic or CSV bars, recorded JSONL files, or events you pass in | Simulated; time moves with the data | The simulated venue |
 | `paper` | Real feeds from [providers](providers.md) | Wall clock | The same simulator (`venue.type: "paper"`), or a paper/practice broker (`"broker"`) |
+| `testnet` | Real feeds | Wall clock | A broker's test network (`venue.type: "broker"` with a paper-trading provider); see [crypto perpetuals](live-crypto.md) |
 | `live` | Real feeds | Wall clock | A real broker, behind an explicit guard (see [Live mode](#live-mode-and-its-guard)) |
 
 Simulation and paper trading are not live trading: paper fills come from a model of the book, not from an exchange (see [Limits](#limits-and-what-is-not-modelled)). No real brokerage account was exercised while writing this guide.
@@ -166,14 +167,14 @@ A node config is one JSON object. Unknown keys are errors that name the field. M
 | Key | Meaning |
 |---|---|
 | `description`, `name` | Free text; `name` labels the node on the API server |
-| `mode` | `backtest`, `paper` (default) or `live` |
+| `mode` | `backtest`, `paper` (default), `testnet` or `live` |
 | `market` | Market-rules id used for every instrument (see [markets](markets.md)), for example `crypto.spot` |
 | `markets` | Rules per venue prefix, for example `{"HOSE": "vn.hose"}`; an exact instrument id also works as key |
 | `account` | `currency` (default: the rules' currency, else `USD`), `initial_cash` (default `"100000"`), `sync_from_broker` (default `true`; broker venues only), `oms` (`netting`, the default, or `hedging`: separate long and short legs per instrument; simulated and paper venues only) |
 | `venue` (simulation-only keys) | `reject_prob` / `reject_seed` (a seeded share of orders refused when they reach the venue), `plo`, `negotiated`, `odd_lot` (the extra order boards): the lab's `execution.*` keys and parsing, placed under `venue`; a broker venue rejects them and `account.oms` with an error, because the broker decides |
 | `financing` | Interest, cash interest, borrow fees and perpetual funding booked by the ledger, with the lab's keys (`margin_apr`, `cash_apr`, `day_count`, `borrow`, `default_borrow`, `funding`); `borrow` and `funding` are keyed by bare symbol (every known instrument with that symbol) or by instrument id. `locate` and `cash_settlement` are rejected; see [Financing, funding and margin](#financing-funding-and-margin) |
 | `margin` | Margin model and margin-call policy with the lab's keys (`initial`, `maintenance`, `futures_maintenance_ratio`, `warn`, `buffer`, `order`, `liquidation_fee_rate`); a call sends reduce-only market orders through the risk engine |
-| `feeds` | Paper/live: list of `{"provider", "symbols", "channels", "options"}`; `channels` from `trades`, `quotes`, `book`, `bars`, `status` (default `["trades"]`); `options` go to the provider constructor, for example `{"base_url": "https://data-api.binance.vision"}` |
+| `feeds` | Paper/testnet/live: list of `{"provider", "symbols", "channels", "options"}`; `channels` from `trades`, `quotes`, `book`, `bars`, `status`, `funding` (default `["trades"]`); `options` go to the provider constructor, for example `{"base_url": "https://data-api.binance.vision"}` |
 | `replay` | Backtest data, one or more of `synthetic`, `csv`, `files`, plus `start` / `end` (ISO-8601 with offset) |
 | `venue` | See [Venues](#venues) |
 | `strategies` | List of `{"name", "params", "instruments", "id"}`; `instruments` default to the replayed instruments |
@@ -182,6 +183,8 @@ A node config is one JSON object. Unknown keys are errors that name the field. M
 | `notify` | Webhook / Telegram notifications for fills, rejections, protection locks and the kill switch; see [Protections and notifications](#protections-and-notifications) |
 | `record` | `{"dir": "...", "gzip": false, "kinds": [...]}` for JSONL or `{"lake": "...", "kinds": [...]}` for Parquet; exactly one of `dir` and `lake`; `kinds` are event kinds or `"all"` (default: market data); relative paths resolve against the config's directory |
 | `run` | `duration_s` (stop a session after N seconds), `cancel_on_shutdown` (default `true`), `on_strategy_error` (`kill`, the default, arms the kill switch when a handler raises; any other value only logs), `max_events` (limit a replay) |
+| `killswitch` | Automatic triggers (stale data, silent feed, reject rate), flatten, state and trigger files; see [crypto perpetuals](live-crypto.md#kill-switch) |
+| `reconcile` | Periodic and on-reconnect comparison of a broker's orders and positions with the OMS and ledger; see [crypto perpetuals](live-crypto.md#reconciliation) |
 | `i_understand_this_sends_real_orders` | Must be `true` for `mode: "live"` and is rejected in any other mode |
 
 `replay` sources:
@@ -208,7 +211,7 @@ Every order passes the risk engine before any venue sees it. `check` returns the
 6. Selling: unsettled quantity under T+n, and short selling where the market forbids it (counting open sell orders).
 7. `max_order_notional`.
 8. `max_position` (quantity) and `max_position_notional`, projected with open orders.
-9. `max_gross_exposure`.
+9. `max_gross_exposure` and `max_leverage` (projected gross exposure over equity); then, for perpetuals, `max_margin_ratio` (margin used over equity, from the venue's own account report when a broker gave one) refuses new exposure at or above it. Reduce-only orders pass both.
 10. `require_buying_power` for cash accounts.
 11. `max_open_orders` and `max_open_orders_per_instrument`: orders already working, not counting the one being checked.
 12. `max_orders_per_second`.
@@ -220,13 +223,15 @@ Every order passes the risk engine before any venue sees it. `check` returns the
 | `max_open_orders`, `max_open_orders_per_instrument` | Positive integers: caps on working orders in total and per instrument; reduce-only exits are never blocked by them |
 | `price_collar_bps` | Positive decimal: a limit or trigger price must lie within this many basis points of the latest price (else the status reference price); with no reference price the order is rejected |
 | `max_position_by_instrument` | `{"HOSE:FPT": "500"}`: overrides `max_position` for those instruments |
+| `max_leverage` | Positive decimal: an order that is not reduce-only is refused when projected gross exposure over equity would exceed it |
+| `max_margin_ratio` | Positive decimal: no new exposure while `margin_used / equity` is at or above it; uses the venue's `AccountEvent.margin_used` and equity once a broker reported them, else the ledger's |
 | `daily_loss_limit` | Positive decimal; compares equity with equity at the first check of the `timezone` day |
 | `auto_kill_on_daily_loss` | Default `true`: a breach arms the kill switch |
 | `max_consecutive_rejects` | Arms the kill switch after N consecutive risk rejections |
 | `check_sessions`, `require_buying_power` | Booleans |
 | `timezone` | IANA zone that defines the loss-limit day (default `UTC`) |
 
-**Kill switch.** Arming it blocks every new order and asks the venue to cancel all open ones. It is idempotent and logs one `error` event. It does **not** flatten positions: closing exposure is a human decision, and the ledger keeps marking what is held. It arms itself on a daily-loss breach (with `auto_kill_on_daily_loss`), after `max_consecutive_rejects`, when a handler raises (`run.on_strategy_error`), when a feed fails, when event processing fails and when a broker stream dies. `Runtime.kill_switch(reason)` arms it by hand and `Runtime.rearm()` clears it. A killed `live run` exits with status 3.
+**Kill switch.** Arming it blocks every new order and cancels the open ones: `cancel_all` at every broker that has it (all brokers at once, within one event-loop turn), per-order cancels for the rest. An order already queued at a broker venue is refused just before it would reach the broker, and once the submits already inside a broker finished the cancels run a second time. It is idempotent, logs one `error` event, writes a state file and, only when `killswitch.flatten` is on, sends reduce-only IOC market orders against every position (cut into pieces under the per-order notional cap, sent one after the other); by default it does **not** flatten, because closing exposure is a human decision. It arms itself on a daily-loss breach (with `auto_kill_on_daily_loss`), after `max_consecutive_rejects`, when a handler raises (`run.on_strategy_error`), when a feed fails, when event processing fails, when a broker stream dies, and on the triggers of the [crypto guide](live-crypto.md#kill-switch) (stale data, a feed that stays away, a venue reject rate, a reconciliation mismatch, a venue position over its limit, a kill request file, SIGUSR1). `Runtime.kill_switch(reason)` arms it by hand and `Runtime.rearm()` clears it; a node's `kill()` and `reset_kill_switch()` also handle the state file. A killed `live run` exits with status 3.
 
 ## Accounting
 
@@ -342,6 +347,7 @@ Start parents from code with `executor.execute(instrument, side, quantity, limit
 | `commission_bps`, `sell_tax_bps` | Fees for rules derived from synthetic and CSV replays. With `market`/`markets` or provider rules the fee schedule comes from the market profile, and setting these keys is an error |
 | `max_leverage`, `allow_short` | Per-fill leverage and short-selling guards, as in the bar engine (on top of the market profile's own short-selling rule) |
 | `provider`, `options` | Broker venue only: the provider name (for example `oanda-practice`) and its constructor options |
+| `brokers` | Broker venue only, instead of `provider` / `options`: several brokers in one node, `[{"provider", "options", "venues": ["HYPERLIQUID"]}, ...]`; an order goes to the broker whose `venues` list holds the venue code of its instrument id (`HYPERLIQUID:BTC` → `HYPERLIQUID`), and one ledger and one risk engine see all of them |
 
 ### Simulated and paper venue
 
@@ -444,7 +450,7 @@ CCC     sell  3      104143.01
 1. `"i_understand_this_sends_real_orders": true` in the config, and
 2. `--live` on the command line.
 
-Either alone is refused at construction, before any connection is made, and the flag is rejected in any other mode so a config cannot carry a stale acknowledgement. Live mode also requires `venue.type: "broker"`; credentials come from environment variables only (see [providers](providers.md#credentials)) and are never written to events, logs or files. `paper` mode with a broker venue refuses providers that send real orders.
+Either alone is refused at construction, before any connection is made, and the flag is rejected in any other mode so a config cannot carry a stale acknowledgement. Live mode also requires `venue.type: "broker"`, `VIETQUANT_ALLOW_MAINNET=1` in the environment and explicit risk limits (an entry of `risk.max_position_by_instrument` for every traded instrument, `max_order_notional`, `max_gross_exposure` and a `daily_loss_limit` that arms the kill switch); a node that lacks any of them refuses to start and lists what is missing (see [crypto perpetuals](live-crypto.md#modes-and-the-live-guard)). Credentials come from environment variables only (see [providers](providers.md#credentials)) and are never written to events, logs or files. `paper` and `testnet` modes with a broker venue refuse providers that send real orders.
 
 With a config `live.json` that sets `"mode": "live"` and a broker venue (`live2.json` is the same file plus the acknowledgement), nothing connects until both are present:
 
@@ -460,6 +466,7 @@ vietquant: error: mode 'live' also needs the --live flag (allow_live=True)
 | Command | Meaning |
 |---|---|
 | `vietquant live run CONFIG [--mode M] [--live] [--duration S] [--json]` | Run a node; exit 0 on a clean run, 3 if the kill switch is armed, 2 on invalid input |
+| `vietquant live kill CONFIG [--reason TEXT] [--mode MODE] [--status] [--reset]` | Trip the kill switch of the node that runs this config (creates its trigger file; pass the `--mode` the node was started with), show its state file, or reset it after a human decision; see [crypto perpetuals](live-crypto.md#kill-switch) |
 | `vietquant live replay CONFIG [--json]` | Run the config's `replay` section as a backtest, whatever its `mode` |
 | `vietquant feed record PROVIDER --symbols S [--channels C] [--duration S] [--out DIR] [--gzip] [--kinds K] [--option KEY=VALUE]` | Record a stream to JSONL |
 | `vietquant feed tail PROVIDER --symbols S [--channels C] [--limit N] [--duration S] [--option KEY=VALUE]` | Print events as JSON lines |

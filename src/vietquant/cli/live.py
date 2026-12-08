@@ -27,7 +27,9 @@ def add_live_parser(commands: argparse._SubParsersAction) -> None:
 
     run = actions.add_parser("run", help="run a node config (default mode: the config's)")
     run.add_argument("config", type=Path)
-    run.add_argument("--mode", choices=("backtest", "paper", "live"), help="override config mode")
+    run.add_argument(
+        "--mode", choices=("backtest", "paper", "testnet", "live"), help="override config mode"
+    )
     run.add_argument(
         "--live",
         action="store_true",
@@ -36,6 +38,23 @@ def add_live_parser(commands: argparse._SubParsersAction) -> None:
     run.add_argument("--duration", type=float, help="stop a paper/live session after N seconds")
     run.add_argument("--json", action="store_true", help="print the summary as JSON")
     run.add_argument("--html", type=Path, help="write the runtime dashboard to this file")
+
+    kill = actions.add_parser(
+        "kill", help="trip, inspect or reset the kill switch of the node that runs a config"
+    )
+    kill.add_argument("config", type=Path)
+    kill.add_argument("--reason", default="vietquant live kill", help="why (recorded in the state)")
+    kill.add_argument(
+        "--mode",
+        choices=("backtest", "paper", "testnet", "live"),
+        help="the mode the node was started in (its --mode, else the config's): it decides "
+        "the default state and trigger files; applies to --status and --reset too",
+    )
+    group = kill.add_mutually_exclusive_group()
+    group.add_argument(
+        "--status", action="store_true", help="print the state file; exit 3 if armed"
+    )
+    group.add_argument("--reset", action="store_true", help="clear state and trigger file")
 
     replay = actions.add_parser("replay", help="run the config's replay section as a backtest")
     replay.add_argument("config", type=Path)
@@ -52,7 +71,9 @@ def add_feed_parser(commands: argparse._SubParsersAction) -> None:
         sub.add_argument("provider", help="provider name (see `vietquant providers`)")
         sub.add_argument("--symbols", required=True, help="comma-separated provider symbols")
         sub.add_argument(
-            "--channels", default="trades", help="comma-separated: trades,quotes,book,bars,status"
+            "--channels",
+            default="trades",
+            help="comma-separated: trades,quotes,book,bars,status,funding",
         )
         sub.add_argument("--duration", type=float, help="stop after N seconds")
         sub.add_argument(
@@ -298,5 +319,53 @@ def _tail(args: argparse.Namespace) -> int:
     return 0
 
 
-_LIVE_HANDLERS = {"run": _run, "replay": _replay}
+def _kill(args: argparse.Namespace) -> int:
+    import time
+
+    from vietquant.runtime.killswitch import read_state, request_kill, reset
+    from vietquant.runtime.node import killswitch_paths
+
+    config = _load_config(args.config)
+    state_file, trigger_file = killswitch_paths(config, base_dir=args.config.parent, mode=args.mode)
+    unaddressed = (
+        "this config and mode name no kill-switch files; pass --mode testnet|live if the "
+        "node was started in that mode"
+    )
+    if args.status:
+        if state_file is None:
+            print(f"kill switch: unknown, {unaddressed}")
+            return 0
+        state = read_state(state_file)
+        if state is None:
+            print(f"kill switch: clear ({state_file})")
+        else:
+            label = "ARMED" if state.armed else "clear"
+            print(f"kill switch: {label} [{state.code}] {state.reason}")
+        return 3 if state is not None and state.armed else 0
+    if args.reset:
+        if state_file is None and trigger_file is None:
+            print(f"nothing to reset: {unaddressed}")
+            return 0
+        previous = reset(state_file, trigger_file, time.time_ns())
+        print(
+            f"kill switch reset (was armed: {previous.reason})"
+            if previous
+            else "kill switch was not armed; trigger file removed if there was one"
+        )
+        return 0
+    if trigger_file is None:
+        raise ValueError(
+            "this config has no killswitch.trigger_file: set it, or pass --mode testnet|live "
+            "(the mode the node runs in)"
+        )
+    created = request_kill(trigger_file, args.reason, time.time_ns())
+    print(
+        f"kill requested: {trigger_file}"
+        if created
+        else f"a kill request is already pending: {trigger_file}"
+    )
+    return 0
+
+
+_LIVE_HANDLERS = {"run": _run, "kill": _kill, "replay": _replay}
 _FEED_HANDLERS = {"record": _record, "tail": _tail}

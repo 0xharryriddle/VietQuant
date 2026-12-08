@@ -22,7 +22,7 @@ cache catches up when the bus delivers the corresponding events.
 
 :class:`TradingNode` builds a Runtime from a JSON config (see ``docs/live.md``)::
 
-    {"mode": "backtest" | "paper" | "live",
+    {"mode": "backtest" | "paper" | "testnet" | "live",
      "market": "crypto.spot", "markets": {"HOSE": "vn.hose"},
      "account": {"currency": "USD", "initial_cash": "100000"},
      "feeds": [{"provider": "binance", "symbols": ["BTCUSDT"], "channels": ["trades"]}],
@@ -30,18 +30,25 @@ cache catches up when the bus delivers the corresponding events.
      "venue": {"type": "sim" | "paper" | "broker", "latency_ns": 0, ...},
      "strategies": [{"name": "bar:sma_crossover", "params": {...}, "instruments": [...]}],
      "risk": {...}, "protections": [...], "notify": {...},
+     "killswitch": {...}, "reconcile": {...},
      "record": {"dir": "..." | "lake": "..."}, "run": {...},
      "i_understand_this_sends_real_orders": false}
 
-``run()`` executes backtests and replays; ``await run_live()`` paper/live sessions with
-graceful SIGINT shutdown.  ``mode: "live"`` needs both the explicit config flag and
-``allow_live=True`` (the CLI's ``--live``).
+``run()`` executes backtests and replays; ``await run_live()`` paper/testnet/live sessions with
+graceful SIGINT shutdown.  ``mode: "live"`` needs the explicit config flag, ``allow_live=True``
+(the CLI's ``--live``), ``VIETQUANT_ALLOW_MAINNET=1`` and explicit risk limits; a node that
+lacks any of them refuses to start and lists what is missing.  ``testnet`` runs on a
+paper-trading broker.  A broker venue is reconciled with the OMS and the ledger
+(:mod:`vietquant.runtime.reconcile`) and has a kill switch with automatic and manual triggers
+(:mod:`vietquant.runtime.killswitch`); see ``docs/live-crypto.md``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
@@ -50,7 +57,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from vietquant.adapters.base import Broker
+from vietquant import diagnostics as diag
+from vietquant.adapters.base import OrderRequest
 from vietquant.backtest.execution import (
     BarExecutionModel,
     FixedBpsSlippage,
@@ -86,6 +94,7 @@ from vietquant.runtime.events import (
     FillEvent,
     LogEvent,
     OrderEvent,
+    OrderState,
     PositionEvent,
     QuoteTick,
     TimerEvent,
@@ -93,20 +102,49 @@ from vietquant.runtime.events import (
     instrument_id,
     split_instrument,
 )
+from vietquant.runtime.killswitch import (
+    Code,
+    KillConfig,
+    KillMonitor,
+    KillState,
+    KillStateError,
+    note_trigger,
+    read_request,
+    read_state,
+    write_state,
+)
+from vietquant.runtime.killswitch import reset as reset_killswitch_files
 from vietquant.runtime.notify import NotificationManager, NotifyEvent
 from vietquant.runtime.oms import OmsError, OrderManager
 from vietquant.runtime.protections import ProtectionHook
+from vietquant.runtime.reconcile import (
+    Kind,
+    LocalOrder,
+    LocalView,
+    Mismatch,
+    Outcome,
+    ReconcileConfig,
+    Reconciler,
+)
 from vietquant.runtime.recorder import EventSink, JsonlSink, Recorder
 from vietquant.runtime.replay import bar_events, merge_events, window
 from vietquant.runtime.risk import RiskConfig, RiskEngine
 from vietquant.runtime.strategy import Strategy, make_strategy
 from vietquant.runtime.venues import BrokerVenue, Venue
+from vietquant.runtime.venues.multi import MultiBrokerVenue
 from vietquant.runtime.venues.paper import PaperVenue
 from vietquant.runtime.venues.sim import RulesCost, SimulatedVenue
 
 _ZERO = Decimal(0)
 _MARKET_TYPES = frozenset({"trade", "quote", "book", "book_delta", "bar", "status"})
-_CHANNELS = frozenset({"trades", "quotes", "book", "bars", "status"})
+_CHANNELS = frozenset({"trades", "quotes", "book", "bars", "status", "funding"})
+_STEP = diag.probe(__name__, "step")
+_KILL_OWNER = "killswitch"
+# A flatten piece is worth at most this share of the smallest per-order cap: IOC market orders
+# are priced with slippage, which a broker's own notional check counts.
+_FLATTEN_CAP_SHARE = Decimal("0.9")
+_RECONCILE_OWNER = "reconcile"
+ADOPTED_PREFIX = "EXT-"  # client order id given to a venue order that has none of ours
 
 
 class NodeConfigError(ValueError):
@@ -174,6 +212,41 @@ def rules_from_instrument(
     )
 
 
+def _timed(handler: Callable[[Event], None], probe: diag.Probe) -> Callable[[Event], None]:
+    def run(event: Event) -> None:
+        with probe:
+            handler(event)
+
+    return run
+
+
+class _TimedBus(Bus):
+    """A :class:`Bus` that times every strategy callback under ``strategy:<id>`` when
+    diagnostics are on at subscription time (off: handlers are registered untouched, so the
+    hot path pays nothing)."""
+
+    def subscribe(  # type: ignore[override]
+        self,
+        event_types: type[Event] | Iterable[type[Event]],
+        handler: Callable[[Event], None],
+        *,
+        instrument: str | None = None,
+        priority: int = 0,
+    ) -> Subscription:
+        owner = getattr(handler, "__self__", None)
+        if isinstance(owner, Strategy) and diag.enabled():
+            handler = _timed(handler, diag.probe(__name__, f"strategy:{owner.id}"))
+        return super().subscribe(event_types, handler, instrument=instrument, priority=priority)
+
+
+def _is_reconnect(event: Event) -> bool:
+    """A feed's marker that its websocket reconnected (the adapters' ``LogEvent``)."""
+    return type(event) is LogEvent and (
+        event.data.get("state") == "reconnected"  # type: ignore[attr-defined]
+        or "reconnected" in event.message.lower()  # type: ignore[attr-defined]
+    )
+
+
 # -- runtime kernel ---------------------------------------------------------------------
 
 
@@ -199,10 +272,12 @@ class Runtime:
         margin: MarginPolicy | None = None,
         account_tz: tzinfo | None = None,
         oms: str = "netting",
+        killswitch: KillConfig | None = None,
+        reconcile: ReconcileConfig | None = None,
     ) -> None:
         self.rules_of = RulesRegistry(rules) if isinstance(rules, Mapping) else rules
         self.clock: Clock = clock or SimClock()
-        self.bus = Bus(on_error=on_handler_error)
+        self.bus = _TimedBus(on_error=on_handler_error)
         self.cache = Cache(bar_history=bar_history)
         self.oms = OrderManager(order_prefix, oms=oms)
         self.accounting = Accounting(initial_cash, currency, self.rules_of)
@@ -240,6 +315,17 @@ class Runtime:
         self._stopped = False
         self._timers_closed = False
         self._check_loss = self.risk.config.daily_loss_limit is not None
+        self.on_kill: Callable[[str, str], None] | None = None
+        self.killswitch_config = killswitch or KillConfig()
+        self._monitor = (
+            KillMonitor(killswitch) if killswitch is not None and killswitch.monitors else None
+        )
+        self.reconciler = (
+            Reconciler(reconcile, limit_of=self.risk.position_limit)
+            if reconcile is not None and reconcile.enabled
+            else None
+        )
+        self._sent_at: dict[str, int] = {}
         # The cache learns order/position/account/fill state before any strategy hears of it.
         self.bus.subscribe(
             (OrderEvent, FillEvent, PositionEvent, AccountEvent),
@@ -345,12 +431,17 @@ class Runtime:
         if reason is not None:
             self._reject(order, reason, source="risk")
             if self.risk.killed:
-                self.kill_switch(self.risk.kill_reason)
+                self.kill_switch(self.risk.kill_reason, self.risk.kill_code)
             return order.client_order_id
+        if self._monitor is not None:
+            self._monitor.on_order(ts)
         try:
             self.venue.submit(request)
         except Exception as exc:
             self._reject(order, f"venue error: {type(exc).__name__}: {exc}", source="venue")
+        else:
+            if diag.enabled():
+                self._sent_at[order.client_order_id] = time.perf_counter_ns()
         return order.client_order_id
 
     def _reject(self, order: Any, reason: str, *, source: str) -> None:
@@ -366,6 +457,20 @@ class Runtime:
         self._notify(
             "reject", symbol=order.instrument, reason=reason, order_id=order.client_order_id
         )
+        if source == "venue":
+            self._venue_rejected()
+        else:
+            diag.count(__name__, f"reject:{source}")
+
+    def _venue_rejected(self) -> None:
+        """The venue refused an order: count it, and let the reject-rate trigger decide."""
+        diag.count(__name__, "reject:venue")
+        monitor = self._monitor
+        if monitor is None:
+            return
+        trigger = monitor.on_reject(self.clock.now_ns)
+        if trigger is not None:
+            self.kill_switch(trigger.reason, trigger.code)
 
     def cancel_order(self, client_order_id: str, strategy_id: str | None = None) -> None:
         """Ask the venue to cancel an open order (no-op for orders already finished)."""
@@ -457,25 +562,347 @@ class Runtime:
 
     def cancel_all(self) -> int:
         """Ask the venue to cancel every open order; returns how many requests were sent."""
-        open_orders = self.oms.open_orders()
-        for order in open_orders:
-            self.venue.cancel(order.client_order_id)
-        return len(open_orders)
+        return self.cancel_orders()
 
-    def kill_switch(self, reason: str = "manual") -> None:
-        """Stop trading: block every new order and cancel all open ones.  Idempotent."""
+    def cancel_orders(self, wanted: Callable[[Any], bool] | None = None) -> int:
+        """Ask the venue to cancel the open orders ``wanted`` selects (all by default); returns
+        how many requests were sent.  An order the venue cannot route is logged and skipped,
+        never allowed to stop the sweep; an adopted venue order without a client order id of
+        ours cannot be addressed one by one (a broker-level ``cancel_all`` cancels it)."""
+        sent = 0
+        unaddressable = 0
+        for order in self.oms.open_orders():
+            if wanted is not None and not wanted(order):
+                continue
+            if order.client_order_id.startswith(ADOPTED_PREFIX):
+                unaddressable += 1
+                continue
+            try:
+                self.venue.cancel(order.client_order_id)
+                sent += 1
+            except Exception as exc:
+                self.log(
+                    "error",
+                    f"cancel of {order.client_order_id} not sent: {type(exc).__name__}: {exc}",
+                    "risk",
+                    {"client_order_id": order.client_order_id},
+                )
+        if unaddressable:
+            self.log(
+                "warning",
+                f"{unaddressable} adopted venue order(s) have no client order id of ours and "
+                "were not cancelled one by one",
+                "risk",
+            )
+        return sent
+
+    def kill_switch(self, reason: str = "manual", code: str = Code.MANUAL) -> None:
+        """Stop trading: block every new order and cancel all open ones.  Idempotent.
+
+        ``code`` (a :class:`~vietquant.runtime.killswitch.Code`) names the trigger family for the
+        log, the diagnostics and the state file.  A node installs ``on_kill`` to cancel at every
+        broker, flatten and write the state file; without it the open orders are cancelled
+        through the venue."""
         if self._kill_logged:
             return
         self._kill_logged = True
-        self.risk.kill(reason)
-        self.log("error", f"KILL SWITCH: {self.risk.kill_reason}", "risk", {})
+        self.risk.kill(reason, code)
+        code = self.risk.kill_code
+        note_trigger(code)
+        self.log("error", f"KILL SWITCH: {self.risk.kill_reason}", "risk", {"code": code})
         self._notify("kill_switch", reason=self.risk.kill_reason)
-        self.cancel_all()
+        hook = self.on_kill
+        if hook is None:
+            self.cancel_all()
+            return
+        try:
+            hook(self.risk.kill_reason, code)
+        except Exception as exc:
+            self.log("error", f"kill-switch action failed: {type(exc).__name__}: {exc}", "risk", {})
+            self.cancel_all()
+
+    @property
+    def kill_code(self) -> str:
+        """The trigger family of the armed kill switch (``""`` when not armed)."""
+        return self.risk.kill_code
 
     def rearm(self) -> None:
         """Clear the kill switch after a human decision."""
         self.risk.rearm()
         self._kill_logged = False
+        if self._monitor is not None:
+            self._monitor.rearm(self.clock.now_ns)
+
+    def check_kill_triggers(self) -> None:
+        """Evaluate the time-based triggers (stale data, silent feed, reject rate); a node calls
+        this on a timer."""
+        monitor = self._monitor
+        if monitor is None or self.risk.killed:
+            return
+        trigger = monitor.check(self.clock.now_ns)
+        if trigger is not None:
+            self.kill_switch(trigger.reason, trigger.code)
+
+    def watch_feed(self, feed: str) -> None:
+        """Expect events from ``feed``: its silence counts from now."""
+        if self._monitor is not None:
+            self._monitor.watch_feed(feed, self.clock.now_ns)
+
+    def observe_feed(self, feed: str, event: Event) -> bool:
+        """Note that ``event`` arrived from ``feed``; returns whether it is a reconnect marker
+        (the feed's websocket came back), which also feeds the ``disconnect_s`` trigger."""
+        reconnected = _is_reconnect(event)
+        monitor = self._monitor
+        if reconnected:
+            diag.count(__name__, "feed_reconnect")
+            if monitor is not None:
+                trigger = monitor.on_reconnect(feed, self.clock.now_ns)
+                if trigger is not None:
+                    self.kill_switch(trigger.reason, trigger.code)
+        elif monitor is not None:
+            monitor.on_feed(feed, self.clock.now_ns)
+        return reconnected
+
+    def submit_blocked(self, request: OrderRequest) -> str | None:
+        """The reason a venue must not take ``request``, or ``None``.  A broker venue asks this
+        immediately before it hands an order to the broker, so an order created before a kill
+        switch (still queued, or waiting on a slow broker) is refused after it.  Flatten orders
+        of the kill switch itself pass."""
+        if not self.risk.killed:
+            return None
+        order = self.oms.find(request.client_order_id)
+        if order is not None and order.strategy_id == _KILL_OWNER:
+            return None
+        return f"kill switch active: {self.risk.kill_reason}"
+
+    def flatten_plan(
+        self,
+        quantities: Mapping[str, Decimal] | None = None,
+        caps: Mapping[str, Decimal] | None = None,
+    ) -> list[tuple[str, Side, Decimal]]:
+        """``(instrument, side, quantity)`` reduce-only pieces that close ``quantities`` (the
+        ledger's positions by default; instrument -> signed quantity).  A position worth more
+        than one order may carry is cut into lot-rounded pieces: each is worth at most 90% of
+        the smallest cap that applies (``risk.max_order_notional`` and ``caps[instrument]``, the
+        broker's own per-order cap; an IOC market order is priced with slippage, hence the margin)
+        at the last mark.  With no cap or no price the position is one piece."""
+        held = (
+            dict(quantities)
+            if quantities is not None
+            else {p.instrument: p.quantity for p in self.accounting.positions()}
+        )
+        plan: list[tuple[str, Side, Decimal]] = []
+        for instrument, quantity in sorted(held.items()):
+            if quantity == 0:
+                continue
+            side = Side.SELL if quantity > 0 else Side.BUY
+            remaining = abs(quantity)
+            found = [
+                c
+                for c in ((caps or {}).get(instrument), self.risk.config.max_order_notional)
+                if c is not None
+            ]
+            price = self.accounting.mark_of(instrument) or self.cache.price(instrument)
+            piece = None
+            if found and price:
+                try:
+                    rules = self.rules(instrument)
+                except (KeyError, ValueError):
+                    rules = None
+                multiplier = rules.multiplier if rules is not None else Decimal(1)
+                piece = min(found) * _FLATTEN_CAP_SHARE / (price * multiplier)
+                if rules is not None and rules.lot_size:
+                    piece = (piece // rules.lot_size) * rules.lot_size
+            if piece is None or piece <= 0:
+                plan.append((instrument, side, remaining))  # no way to cut it: the venue decides
+                continue
+            while remaining > piece:
+                plan.append((instrument, side, piece))
+                remaining -= piece
+            plan.append((instrument, side, remaining))
+        return plan
+
+    def flatten_order(self, instrument: str, side: Side, quantity: Decimal) -> str:
+        """Send one reduce-only IOC market order that bypasses the risk engine (it can only
+        shrink exposure); returns its client order id."""
+        ts = self.clock.now_ns
+        order, _ = self.oms.create(
+            instrument=instrument,
+            side=side,
+            quantity=quantity,
+            order_type="market",
+            time_in_force="ioc",
+            strategy_id=_KILL_OWNER,
+            ts=ts,
+            tags={"reduce_only": "1", "exit_reason": "kill_switch"},
+            spec=OrderSpec(reduce_only=True),
+        )
+        self.bus.publish(order.event(ts, ts))
+        try:
+            self.venue.submit(order.request())
+        except Exception as exc:
+            self._reject(order, f"venue error: {type(exc).__name__}: {exc}", source="venue")
+        return order.client_order_id
+
+    def flatten(
+        self,
+        quantities: Mapping[str, Decimal] | None = None,
+        caps: Mapping[str, Decimal] | None = None,
+    ) -> list[str]:
+        """Send every piece of :meth:`flatten_plan` at once (no waiting between pieces: a node
+        with an event loop sends them one after the other instead).  Works while the kill
+        switch is armed.  Returns the client order ids."""
+        return [self.flatten_order(*piece) for piece in self.flatten_plan(quantities, caps)]
+
+    # -- reconciliation ---------------------------------------------------------------
+
+    def reconcile(
+        self,
+        venue: str,
+        orders: Sequence[OrderEvent] | None,
+        positions: Sequence[PositionEvent] | None,
+        *,
+        scope: Callable[[str], bool] | None = None,
+    ) -> Outcome:
+        """Compare a venue's open orders and positions with the OMS and the ledger and apply
+        the configured policy to every confirmed mismatch (log, adopt the venue's state, or arm
+        the kill switch; see :mod:`vietquant.runtime.reconcile`).  ``orders`` / ``positions``
+        are ``None`` when the broker cannot report them; ``scope`` limits the comparison to the
+        instruments this venue serves."""
+        rec = self.reconciler
+        if rec is None:
+            raise RuntimeError("reconciliation is not configured (reconcile.enabled)")
+        inside = scope or (lambda _instrument: True)
+        if orders is not None:
+            orders = [o for o in orders if inside(o.instrument)]
+        if positions is not None:
+            positions = [p for p in positions if inside(p.instrument)]
+        outcome = rec.check(venue, self.clock.now_ns, self._local_view(inside), orders, positions)
+        for mismatch in outcome.mismatches:
+            self._apply_mismatch(mismatch, orders or ())
+        return outcome
+
+    def _local_view(self, inside: Callable[[str], bool]) -> LocalView:
+        oms = self.oms
+
+        def local(order: Any) -> LocalOrder:
+            return LocalOrder(
+                order.client_order_id,
+                order.instrument,
+                order.venue_order_id,
+                order.is_open,
+                order.state.value,
+                order.ts_updated,
+            )
+
+        def find(client_order_id: str) -> LocalOrder | None:
+            order = oms.find(client_order_id)
+            return None if order is None else local(order)
+
+        return LocalView(
+            tuple(local(o) for o in oms.open_orders() if inside(o.instrument)),
+            find,
+            {p.instrument: p.quantity for p in self.accounting.positions() if inside(p.instrument)},
+        )
+
+    def _apply_mismatch(self, mismatch: Mismatch, reports: Sequence[OrderEvent]) -> None:
+        self.log(
+            "error" if mismatch.action == "kill" else "warning",
+            f"reconcile {mismatch.kind.value}: {mismatch.detail} (policy: {mismatch.action})",
+            "reconcile",
+            {
+                "kind": mismatch.kind.value,
+                "venue": mismatch.venue,
+                "action": mismatch.action,
+                "instrument": mismatch.instrument,
+            },
+        )
+        if mismatch.action == "kill":
+            code = Code.POSITION_LIMIT if mismatch.kind is Kind.POSITION_LIMIT else Code.RECONCILE
+            self.kill_switch(f"reconciliation: {mismatch.detail}", code)
+        elif mismatch.action == "adopt":
+            if mismatch.kind is Kind.UNKNOWN_ORDER:
+                self._adopt_order(mismatch, reports)
+            elif mismatch.kind is Kind.MISSING_ORDER:
+                self._adopt_missing(mismatch)
+            elif mismatch.kind is Kind.POSITION_DRIFT:
+                self._adopt_position(mismatch)
+
+    def _adopt_order(self, mismatch: Mismatch, reports: Sequence[OrderEvent]) -> None:
+        """Track an order found at the venue as ``external`` (never re-sent; the kill switch and
+        shutdown cancel it with the rest)."""
+        report = next(
+            (
+                r
+                for r in reports
+                if (mismatch.client_order_id and r.client_order_id == mismatch.client_order_id)
+                or (mismatch.venue_order_id and r.venue_order_id == mismatch.venue_order_id)
+            ),
+            None,
+        )
+        if report is None:
+            return
+        if not report.client_order_id:
+            report = replace(report, client_order_id=f"{ADOPTED_PREFIX}{report.venue_order_id}")
+        now = self.clock.now_ns
+        self.oms.reconcile([report], ts=now)
+        adopt = getattr(self.venue, "adopt", None)
+        if adopt is not None:
+            adopt(report.client_order_id, report.instrument)
+        self.bus.publish(self.oms.get(report.client_order_id).event(now, now, "adopted from venue"))
+
+    def _adopt_missing(self, mismatch: Mismatch) -> None:
+        """The venue has no such order: the OMS closes it as canceled (a fill it never heard
+        of shows up as a position difference, the next check)."""
+        order = self.oms.find(mismatch.client_order_id)
+        if order is None or not order.is_open:
+            return
+        now = self.clock.now_ns
+        out = self.oms.on_order_event(
+            OrderEvent(
+                ts_event=now,
+                ts_init=now,
+                client_order_id=order.client_order_id,
+                instrument=order.instrument,
+                state=OrderState.CANCELED,
+                side=order.side,
+                quantity=order.quantity,
+                order_type=order.order_type,
+                price=order.price,
+                filled=order.filled,
+                reason="reconcile: not open at the venue",
+            )
+        )
+        if out is not None:
+            self.bus.publish(out)
+
+    def _adopt_position(self, mismatch: Mismatch) -> None:
+        """Book the difference to the venue's quantity as one synthetic fill (price: the
+        venue's average price, else the last mark; no fee), so the ledger agrees with the venue."""
+        assert mismatch.local is not None and mismatch.remote is not None
+        delta = mismatch.remote - mismatch.local
+        price = mismatch.price_hint or self.accounting.mark_of(mismatch.instrument)
+        if delta == 0 or not price:
+            self.log(
+                "warning",
+                f"cannot adopt the {mismatch.instrument} position: no price for the difference",
+                "reconcile",
+                {"instrument": mismatch.instrument},
+            )
+            return
+        now = self.clock.now_ns
+        fill = FillEvent(
+            ts_event=now,
+            ts_init=now,
+            client_order_id=f"{_RECONCILE_OWNER}-{now}",
+            instrument=mismatch.instrument,
+            side=Side.BUY if delta > 0 else Side.SELL,
+            price=price,
+            quantity=abs(delta),
+            trade_id=f"{_RECONCILE_OWNER}-{now}",
+        )
+        for event in self.accounting.apply_fill(fill):
+            self.bus.publish(event)
 
     # -- venue reports ----------------------------------------------------------------
 
@@ -483,21 +910,46 @@ class Runtime:
         kind = type(event)
         try:
             if kind is FillEvent:
+                self._acked(event)  # type: ignore[arg-type]
                 self._apply_fill(event)  # type: ignore[arg-type]
             elif kind is OrderEvent:
+                self._acked(event)  # type: ignore[arg-type]
                 out = self.oms.on_order_event(event)  # type: ignore[arg-type]
                 if out is not None:
                     self.bus.publish(out)
+                    if out.state is OrderState.REJECTED:
+                        self._venue_rejected()
             elif kind is AccountEvent:
                 self.venue_account = event  # type: ignore[assignment]
+                self.risk.on_venue_account(event)  # type: ignore[arg-type]
+                if diag.enabled():
+                    diag.gauge(__name__, "margin_used", float(event.margin_used))  # type: ignore[attr-defined]
+                    diag.gauge(__name__, "venue_equity", float(event.equity))  # type: ignore[attr-defined]
             elif kind is PositionEvent:
                 self.venue_positions[event.instrument] = event  # type: ignore[attr-defined]
+                self._check_venue_position(event)  # type: ignore[arg-type]
             else:
                 self.bus.publish(event)
         except OmsError as exc:
             if self.strict:
                 raise
             self.log("error", f"venue report not applied: {exc}", "oms", {"event": event.kind})
+
+    def _acked(self, event: OrderEvent | FillEvent) -> None:
+        """First report of an order after its submit: the submit -> ack latency of its venue."""
+        if self._sent_at:
+            started = self._sent_at.pop(event.client_order_id, None)
+            if started is not None:
+                venue = split_instrument(event.instrument)[0]
+                diag.observe(__name__, f"submit_ack:{venue}", time.perf_counter_ns() - started)
+
+    def _check_venue_position(self, event: PositionEvent) -> None:
+        limit = self.risk.position_limit(event.instrument)
+        if limit is not None and abs(event.quantity) > limit:
+            self.kill_switch(
+                f"venue position {event.quantity} of {event.instrument} exceeds the limit {limit}",
+                Code.POSITION_LIMIT,
+            )
 
     def _apply_fill(self, fill: FillEvent) -> None:
         out = self.oms.on_fill(fill)
@@ -515,7 +967,7 @@ class Runtime:
     def _check_risk(self) -> None:
         reason = self.risk.on_account()
         if reason is not None:
-            self.kill_switch(reason)
+            self.kill_switch(reason, self.risk.kill_code)
 
     # -- ops hooks: protections and notifications ---------------------------------------
 
@@ -596,11 +1048,18 @@ class Runtime:
         if first_ts is not None and isinstance(self.clock, SimClock):
             self.clock.set_time(first_ts)
         self._started = True
+        if self._monitor is not None:
+            held = sorted({i for s in self.strategies for i in s.instruments})
+            self._monitor.start(self.clock.now_ns, held)
         for strategy in self.strategies:
             strategy.on_start()
 
     def process(self, events: Sequence[Event]) -> None:
         """Deliver the events of one instant (all with the same ``ts_init``, time ordered)."""
+        with _STEP:
+            self._process(events)
+
+    def _process(self, events: Sequence[Event]) -> None:
         ts = events[0].ts_init
         if self._instant is not None and ts > self._instant:
             self._end_instant()
@@ -630,8 +1089,11 @@ class Runtime:
             self.venue.on_market_events(market)
         cache = self.cache
         has_bar = False
+        monitor = self._monitor
         for event in market:
             cache.update(event)
+            if monitor is not None:
+                monitor.on_market(event.instrument, self.clock.now_ns)  # type: ignore[attr-defined]
             kind = type(event)
             if kind is TradeTick:
                 acct.mark(event.instrument, event.price)  # type: ignore[attr-defined]
@@ -766,6 +1228,8 @@ _TOP_KEYS = {
     "protections",
     "notify",
     "run",
+    "killswitch",
+    "reconcile",
     "i_understand_this_sends_real_orders",
 }
 
@@ -841,6 +1305,7 @@ class NodeResult:
     positions: list[PositionEvent] = field(default_factory=list)
     killed: bool = False
     kill_reason: str = ""
+    kill_code: str = ""
     financing_net: Decimal | None = None
     ledger: list[Any] = field(default_factory=list)
     margin_events: list[MarginEvent] = field(default_factory=list)
@@ -873,6 +1338,50 @@ class NodeResult:
         return out
 
 
+_STATE_DEFAULT = "vietquant-killswitch.json"
+_TRIGGER_DEFAULT = "vietquant-kill"
+_MODES = ("backtest", "paper", "testnet", "live")
+
+
+def killswitch_paths(
+    config: Mapping[str, Any], *, base_dir: Path | None = None, mode: str | None = None
+) -> tuple[Path | None, Path | None]:
+    """``(state file, trigger file)`` of a node config: the ``killswitch.state_file`` and
+    ``trigger_file`` (relative paths resolve against ``base_dir``, the config's directory), and
+    for ``testnet`` and ``live`` nodes ``vietquant-killswitch.json`` / ``vietquant-kill`` there
+    when not given.  ``vietquant live kill`` uses it to reach a running node's switch."""
+    base = base_dir or Path.cwd()
+    try:
+        section = KillConfig.from_dict(config.get("killswitch"))
+    except (ValueError, TypeError) as exc:
+        raise NodeConfigError(str(exc)) from None
+    chosen = mode or config.get("mode", "paper")
+
+    def resolve(value: str | None, default: str) -> Path | None:
+        if value is None:
+            return base / default if chosen in ("testnet", "live") else None
+        path = Path(value)
+        return path if path.is_absolute() else base / path
+
+    return resolve(section.state_file, _STATE_DEFAULT), resolve(
+        section.trigger_file, _TRIGGER_DEFAULT
+    )
+
+
+@dataclass(eq=False)
+class _BrokerSlot:
+    """One broker of a node: its venue adapter, how to build it, and the venue codes it serves
+    (``None``: every instrument)."""
+
+    venue: BrokerVenue
+    provider: str
+    options: dict[str, Any]
+    codes: frozenset[str] | None = None
+
+    def serves(self, instrument: str) -> bool:
+        return self.codes is None or split_instrument(instrument)[0] in self.codes
+
+
 class TradingNode:
     """Config-driven composition of feeds, venue, strategies, risk and recording."""
 
@@ -892,8 +1401,8 @@ class TradingNode:
         self.config = cfg
         self.base_dir = base_dir or Path.cwd()
         self.mode = mode or cfg.get("mode", "paper")
-        if self.mode not in ("backtest", "paper", "live"):
-            raise NodeConfigError("mode must be backtest, paper or live")
+        if self.mode not in _MODES:
+            raise NodeConfigError("mode must be backtest, paper, testnet or live")
         if self.mode == "live":
             if cfg.get("i_understand_this_sends_real_orders") is not True:
                 raise NodeConfigError(
@@ -912,6 +1421,15 @@ class TradingNode:
         self._extra_sinks = tuple(sinks)
         self._providers: list[Any] = []
         self._queue: asyncio.Queue[Any] | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._wake: asyncio.Event | None = None
+        self._background: set[asyncio.Task[Any]] = set()
+        self._reconcile_task: asyncio.Task[None] | None = None
+        self._slots: list[_BrokerSlot] = []
+        self._state_path, self._trigger_path = killswitch_paths(
+            cfg, base_dir=self.base_dir, mode=self.mode
+        )
+        self._accounts: dict[int, AccountEvent] = {}
         self.result = NodeResult(self.mode, 0)
         self._build(rules)
 
@@ -956,6 +1474,7 @@ class TradingNode:
                 "max_participation",
                 "provider",
                 "options",
+                "brokers",
                 "intrabar",
                 "trail_update",
                 "stop_latency_bars",
@@ -969,12 +1488,12 @@ class TradingNode:
                 *_VENUE_FAULT_KEYS,
             },
         )
-        default_type = "sim" if self.mode == "backtest" else "paper"
+        default_type = {"backtest": "sim", "testnet": "broker"}.get(self.mode, "paper")
         vtype = venue_cfg.get("type", default_type)
         if vtype not in ("sim", "paper", "broker"):
             raise NodeConfigError("venue.type must be sim, paper or broker")
-        if self.mode == "live" and vtype != "broker":
-            raise NodeConfigError("mode 'live' needs venue.type 'broker'")
+        if self.mode in ("testnet", "live") and vtype != "broker":
+            raise NodeConfigError(f"mode '{self.mode}' needs venue.type 'broker'")
         if self.mode == "backtest" and vtype == "broker":
             raise NodeConfigError("a backtest cannot use venue.type 'broker'")
         self._venue_type = vtype
@@ -1025,6 +1544,14 @@ class TradingNode:
             risk = RiskConfig.from_dict(risk_cfg)
         except (ValueError, TypeError) as exc:
             raise NodeConfigError(str(exc)) from None
+        if self.mode == "live":
+            missing = self._live_missing(risk, venue_cfg)
+            if missing:
+                raise NodeConfigError(
+                    "mode 'live' refuses to start; missing: " + "; ".join(missing)
+                )
+        self._kill_cfg = self._parse_killswitch()
+        self._recon_cfg = self._parse_reconcile()
 
         clock: Clock = SimClock() if self.mode == "backtest" else LiveClock()
         venue = self._make_venue(venue_cfg, registry, derived)
@@ -1048,7 +1575,12 @@ class TradingNode:
             margin=margin,
             account_tz=account_tz,
             oms=self._oms_mode,
+            killswitch=self._kill_cfg,
+            reconcile=self._recon_cfg,
         )
+        self.runtime.on_kill = self._on_kill
+        for slot in self._slots:
+            slot.venue.gate = self.runtime.submit_blocked
         self._capture()
         for spec in self._parse_strategies(cfg.get("strategies", [])):
             self.runtime.add_strategy(spec)
@@ -1079,6 +1611,97 @@ class TradingNode:
             self._recorder.attach(self.runtime.bus)
         for sink in self._extra_sinks:
             Recorder(sink).attach(self.runtime.bus)
+
+    def _live_missing(self, risk: RiskConfig, venue_cfg: Mapping[str, Any]) -> list[str]:
+        """What ``mode: "live"`` still needs before it may start: the mainnet switch in the
+        environment, an explicit position limit for every traded instrument, an order notional
+        cap, a gross exposure cap and a daily loss limit that arms the kill switch."""
+        missing: list[str] = []
+        if os.environ.get("VIETQUANT_ALLOW_MAINNET") != "1":
+            missing.append("environment variable VIETQUANT_ALLOW_MAINNET=1")
+        per = risk.max_position_by_instrument or {}
+        known = self._known_instruments()
+        if not known and not per:
+            missing.append("risk.max_position_by_instrument (one limit per traded instrument)")
+        missing += [f"risk.max_position_by_instrument[{i!r}]" for i in known if i not in per]
+        if risk.max_order_notional is None:
+            missing.append("risk.max_order_notional")
+        if risk.max_gross_exposure is None:
+            missing.append("risk.max_gross_exposure")
+        if risk.daily_loss_limit is None:
+            missing.append("risk.daily_loss_limit")
+        elif not risk.auto_kill_on_daily_loss:
+            missing.append("risk.auto_kill_on_daily_loss must not be false")
+        brokers = venue_cfg.get("brokers")
+        for entry in brokers if isinstance(brokers, list) else [venue_cfg]:
+            options = entry.get("options") if isinstance(entry, dict) else None
+            if isinstance(options, dict) and options.get("network") == "mainnet":
+                if not options.get("max_order_notional"):
+                    missing.append(
+                        f"venue options.max_order_notional for {entry.get('provider')!r} "
+                        "(the broker's own cap, required on mainnet)"
+                    )
+        return missing
+
+    def _parse_killswitch(self) -> KillConfig:
+        try:
+            return KillConfig.from_dict(self.config.get("killswitch"))
+        except (ValueError, TypeError) as exc:
+            raise NodeConfigError(str(exc)) from None
+
+    def _parse_reconcile(self) -> ReconcileConfig | None:
+        raw = self.config.get("reconcile")
+        try:
+            cfg = ReconcileConfig.from_dict(raw)
+        except (ValueError, TypeError) as exc:
+            raise NodeConfigError(str(exc)) from None
+        if self._venue_type != "broker":
+            if raw is not None and cfg.enabled:
+                raise NodeConfigError(
+                    "reconcile compares a broker's state with the OMS and needs "
+                    'venue.type "broker" (or "enabled": false)'
+                )
+            return None
+        if raw is None and self.mode == "paper":
+            return None  # a paper node reconciles only when asked: existing brokers keep running
+        return cfg if cfg.enabled else None
+
+    @staticmethod
+    def _broker_entries(
+        cfg: Mapping[str, Any],
+    ) -> list[tuple[str, dict[str, Any], list[str] | None]]:
+        """``(provider, options, venue codes)`` of the venue's broker or ``brokers`` list."""
+        brokers = cfg.get("brokers")
+        if brokers is None:
+            spec = _obj(
+                {"provider": cfg.get("provider"), "options": cfg.get("options", {})},
+                "venue",
+                {"provider", "options"},
+                {"provider"},
+            )
+            _text(spec["provider"], "venue.provider")
+            if not isinstance(spec["options"], dict):
+                raise NodeConfigError("venue.options must be an object")
+            return [(spec["provider"], spec["options"], None)]
+        if "provider" in cfg or "options" in cfg:
+            raise NodeConfigError("venue: give either provider/options or brokers, not both")
+        if not isinstance(brokers, list) or not brokers:
+            raise NodeConfigError("venue.brokers must be a nonempty list")
+        out: list[tuple[str, dict[str, Any], list[str] | None]] = []
+        seen: set[str] = set()
+        for i, entry in enumerate(brokers):
+            path = f"venue.brokers[{i}]"
+            spec = _obj(entry, path, {"provider", "options", "venues"}, {"provider", "venues"})
+            options = spec.get("options", {})
+            if not isinstance(options, dict):
+                raise NodeConfigError(f"{path}.options must be an object")
+            venues = _strings(spec["venues"], f"{path}.venues")
+            clash = sorted(seen & set(venues))
+            if clash:
+                raise NodeConfigError(f"{path}.venues: {clash} already served by another broker")
+            seen |= set(venues)
+            out.append((_text(spec["provider"], f"{path}.provider"), options, venues))
+        return out
 
     @staticmethod
     def _lake_sink(root: Path) -> EventSink:
@@ -1245,15 +1868,27 @@ class TradingNode:
                     f"{', '.join(wrong)}: only simulated and paper venues model these; with a "
                     "broker venue the broker decides"
                 )
-            self._broker_cfg = _obj(
-                {"provider": cfg.get("provider"), "options": cfg.get("options", {})},
-                "venue",
-                {"provider", "options"},
-                {"provider"},
-            )
-            _text(self._broker_cfg["provider"], "venue.provider")
-            return BrokerVenue(
-                None, name=self._broker_cfg["provider"], on_failure=self._broker_failed
+            slots = []
+            for provider, options, codes in self._broker_entries(cfg):
+                if options.get("network") == "mainnet" and self.mode != "live":
+                    raise NodeConfigError(
+                        f"venue: network 'mainnet' is only allowed in mode 'live' (mode is "
+                        f"{self.mode!r}); use the testnet"
+                    )
+                broker_venue = BrokerVenue(None, name=provider, on_failure=self._broker_failed)
+                slots.append(
+                    _BrokerSlot(
+                        broker_venue,
+                        provider,
+                        dict(options),
+                        None if codes is None else frozenset(codes),
+                    )
+                )
+            self._slots = slots
+            if len(slots) == 1 and slots[0].codes is None:
+                return slots[0].venue
+            return MultiBrokerVenue(
+                {code: slot.venue for slot in slots for code in slot.codes or ()}
             )
         latency = _int(cfg.get("latency_ns", 0), "venue.latency_ns")
         slippage_bps = cfg.get("slippage_bps")
@@ -1462,6 +2097,7 @@ class TradingNode:
             result.margin_events = list(rt.account_ops.margin_events)
         result.killed = rt.risk.killed
         result.kill_reason = rt.risk.kill_reason
+        result.kill_code = rt.kill_code
         if rt.notifier is not None:
             rt.notifier.flush()
             rt.notifier.close()
@@ -1473,16 +2109,350 @@ class TradingNode:
         rt = self.runtime
         rt.log("error", f"handler failed on {event.kind}: {type(exc).__name__}: {exc}", "runtime")
         if self._run_cfg.get("on_strategy_error", "kill") == "kill":
-            rt.kill_switch(f"handler error: {type(exc).__name__}")
+            rt.kill_switch(f"handler error: {type(exc).__name__}", Code.HANDLER_ERROR)
 
     def _broker_failed(self, message: str) -> None:
-        self.runtime.kill_switch(message)
+        self.runtime.kill_switch(message, Code.BROKER_FAILED)
         self.request_stop()
 
     def request_stop(self) -> None:
         """Ask a running ``run_live`` to shut down gracefully (event-loop thread only)."""
         if self._queue is not None:
             self._queue.put_nowait(_STOP)
+
+    # -- kill switch: operator interface ----------------------------------------------
+
+    def kill(self, reason: str = "manual") -> None:
+        """Arm the kill switch now (the API call): no strategy can send, every broker's
+        ``cancel_all`` runs, positions are flattened if ``killswitch.flatten`` is on and the
+        state file is written.  Safe to call from any thread."""
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            try:
+                current: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+            except RuntimeError:
+                current = None
+            if current is not loop:
+                loop.call_soon_threadsafe(self.runtime.kill_switch, reason, Code.MANUAL)
+                return
+        self.runtime.kill_switch(reason, Code.MANUAL)
+
+    def reset_kill_switch(self) -> bool:
+        """The explicit re-arm, a human decision: strategies may send again, the trigger file
+        is removed and the state file records ``armed: false``.  Returns whether the switch was
+        armed (in memory or on disk)."""
+        rt = self.runtime
+        was = rt.risk.killed
+        rt.rearm()
+        previous = reset_killswitch_files(self._state_path, self._trigger_path, rt.clock.now_ns)
+        if was or previous is not None:
+            rt.log("warning", "kill switch reset by the operator", "killswitch", {})
+        return was or previous is not None
+
+    def _check_kill_state(self) -> None:
+        """Refuse to start while the state file says the switch is armed, or a kill request is
+        waiting: re-arming is a decision, never a side effect of a restart."""
+        reset_hint = "reset it with: vietquant live kill CONFIG --reset"
+        if self._state_path is not None:
+            try:
+                state = read_state(self._state_path)
+            except KillStateError as exc:
+                raise NodeConfigError(
+                    f"kill-switch state file {self._state_path} cannot be read ({exc}); check "
+                    "the account, then delete it"
+                ) from None
+            if state is not None and state.armed:
+                raise NodeConfigError(
+                    f"kill switch is armed ({state.code}: {state.reason}; {self._state_path}); "
+                    f"check the account, then {reset_hint}"
+                )
+        if self._trigger_path is not None and self._trigger_path.exists():
+            raise NodeConfigError(f"kill request file {self._trigger_path} exists; {reset_hint}")
+
+    def _on_kill(self, reason: str, code: str) -> None:
+        """What a trip does besides blocking orders: write the state file, cancel at every
+        broker (tasks start within this event-loop turn), flatten when configured."""
+        rt = self.runtime
+        if self._state_path is not None:
+            state = KillState(True, code, reason, rt.clock.now_ns, {"mode": self.mode})
+            try:
+                write_state(self._state_path, state)
+            except OSError as exc:
+                rt.log(
+                    "error",
+                    f"cannot write the kill-switch state file {self._state_path}: "
+                    f"{exc.strerror or type(exc).__name__}",
+                    "killswitch",
+                )
+        tasks = self._cancel_everywhere()
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            if self._kill_cfg.flatten:
+                rt.flatten()
+            return
+        if self._kill_cfg.flatten or any(s.venue.in_flight for s in self._slots):
+            self._spawn(self._after_kill(tasks))
+
+    def _on_sigusr1(self) -> None:
+        self.runtime.kill_switch("SIGUSR1 received", Code.SIGNAL)
+
+    def _spawn(self, coro: Any) -> asyncio.Task[Any]:
+        task = asyncio.get_running_loop().create_task(self._guarded(coro))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        return task
+
+    async def _guarded(self, coro: Any) -> Any:
+        try:
+            return await coro
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.runtime.log(
+                "error", f"background task failed: {type(exc).__name__}: {exc}", "node"
+            )
+            diag.record_error(__name__, "background", exc)
+            return None
+
+    def _cancel_everywhere(self) -> list[asyncio.Task[Any]]:
+        """``cancel_all`` on every broker that has it (one task each, started now and run
+        concurrently), per-order cancels through the venue for the rest."""
+        rt = self.runtime
+        bound = [s for s in self._slots if s.venue.bound_broker is not None]
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            bound = []  # no event loop to run the broker calls on
+        if not bound:
+            rt.cancel_all()
+            return []
+        tasks: list[asyncio.Task[Any]] = []
+        covered: list[_BrokerSlot] = []
+        for slot in bound:
+            if callable(getattr(slot.venue.bound_broker, "cancel_all", None)):
+                tasks.append(self._spawn(self._broker_cancel_all(slot)))
+                covered.append(slot)
+        self.runtime.cancel_orders(lambda o: not any(s.serves(o.instrument) for s in covered))
+        return tasks
+
+    async def _broker_cancel_all(self, slot: _BrokerSlot) -> None:
+        rt = self.runtime
+        broker = slot.venue.bound_broker
+        assert broker is not None
+        started = time.perf_counter_ns()
+        try:
+            # no wait_for: it would run cancel_all in a second task, one loop turn later
+            async with asyncio.timeout(self._kill_cfg.cancel_timeout_s):
+                await broker.cancel_all()  # type: ignore[attr-defined]
+        except Exception as exc:
+            diag.record_error(__name__, "cancel_all", exc)
+            rt.log(
+                "error",
+                f"cancel_all at {slot.provider} failed: {type(exc).__name__}: {exc}",
+                "killswitch",
+                {"provider": slot.provider},
+            )
+            rt.cancel_orders(lambda o: slot.serves(o.instrument))
+        else:
+            diag.observe(__name__, f"cancel_all:{slot.provider}", time.perf_counter_ns() - started)
+
+    async def _after_kill(self, first: list[asyncio.Task[Any]]) -> None:
+        """After the first ``cancel_all`` pass: wait (bounded) for the submits that were already
+        inside a broker, which may have rested an order the first pass could not see, cancel
+        again, and only then flatten when configured."""
+        cfg = self._kill_cfg
+        if first:
+            await asyncio.gather(*first, return_exceptions=True)
+        bound = [s for s in self._slots if s.venue.bound_broker is not None]
+        settled = sum(await asyncio.gather(*(s.venue.settle(cfg.cancel_timeout_s) for s in bound)))
+        if settled:
+            self.runtime.log(
+                "warning",
+                f"kill switch: {settled} submit(s) were in flight; cancelling again",
+                "killswitch",
+            )
+            await asyncio.gather(*self._cancel_everywhere(), return_exceptions=True)
+        if cfg.flatten:
+            await self._flatten()
+
+    async def _flatten(self) -> None:
+        """Reduce-only IOC market orders against every position, one piece at a time (a
+        position bigger than one order's cap is cut, see :meth:`Runtime.flatten_plan`), after
+        the cancels finished so no resting order can add to it.  The venue's own position figures
+        are used when the broker answers, else the ledger's.  A rejected piece stops that
+        instrument and is logged."""
+        rt = self.runtime
+        ledger = {p.instrument: p.quantity for p in rt.accounting.positions()}
+        slots = [s for s in self._slots if s.venue.bound_broker is not None]
+        held: dict[str, Decimal] = {} if slots else ledger
+        caps: dict[str, Decimal] = {}
+        for slot in slots:
+            cap = getattr(slot.venue.bound_broker, "max_order_notional", None)
+            try:
+                reported = await asyncio.wait_for(
+                    slot.venue.broker.positions(), self._kill_cfg.cancel_timeout_s
+                )
+            except Exception as exc:
+                rt.log(
+                    "error",
+                    f"flatten: positions of {slot.provider} unavailable "
+                    f"({type(exc).__name__}: {exc}); using the ledger",
+                    "killswitch",
+                )
+                found = {i: q for i, q in ledger.items() if slot.serves(i)}
+            else:
+                found = {p.instrument: p.quantity for p in reported}
+            held.update(found)
+            if cap is not None:
+                caps.update(dict.fromkeys(found, Decimal(str(cap))))
+        sent: list[str] = []
+        stopped: set[str] = set()
+        for instrument, side, quantity in rt.flatten_plan(held, caps):
+            if instrument in stopped:
+                continue
+            cid = rt.flatten_order(instrument, side, quantity)
+            sent.append(cid)
+            if not await self._wait_closed(cid, self._kill_cfg.cancel_timeout_s):
+                stopped.add(instrument)
+                order = rt.oms.get(cid)
+                why = order.reason or f"no answer in {self._kill_cfg.cancel_timeout_s:g} s"
+                rt.log(
+                    "error",
+                    f"flatten of {instrument} stopped at {quantity}: {why}",
+                    "killswitch",
+                    {"instrument": instrument, "client_order_id": cid},
+                )
+        rt.log(
+            "warning",
+            f"kill switch flatten: {len(sent)} reduce-only IOC orders sent",
+            "killswitch",
+            {"orders": ",".join(sent)},
+        )
+
+    async def _wait_closed(self, client_order_id: str, timeout: float) -> bool:
+        """Wait until the order is finished; false if it was rejected or did not finish."""
+        order = self.runtime.oms.get(client_order_id)
+        deadline = time.monotonic() + timeout
+        while order.is_open:
+            if time.monotonic() > deadline:
+                return False
+            await asyncio.sleep(0.005)
+        return order.state is not OrderState.REJECTED
+
+    # -- supervision: trigger file, monitors, reconciliation ----------------------------
+
+    async def _supervise(self) -> None:
+        rt = self.runtime
+        wake = self._wake
+        assert wake is not None
+        if rt.reconciler is not None:
+            rt.reconciler.start(rt.clock.now_ns)
+        poll = self._kill_cfg.poll_s
+        while True:
+            try:
+                await asyncio.wait_for(wake.wait(), poll)
+            except TimeoutError:
+                pass
+            wake.clear()
+            try:
+                self._poll_trigger_file()
+                rt.check_kill_triggers()
+                self._maybe_reconcile()
+            except Exception as exc:
+                rt.log("error", f"supervision failed: {type(exc).__name__}: {exc}", "node")
+                diag.record_error(__name__, "supervise", exc)
+
+    def _poll_trigger_file(self) -> None:
+        path = self._trigger_path
+        if path is None or self.runtime.risk.killed or not path.exists():
+            return
+        reason = read_request(path)
+        text = f"trigger file {path.name}" + (f": {reason}" if reason else "")
+        self.runtime.kill_switch(text, Code.FILE)
+
+    def _on_reconnect(self) -> None:
+        rec = self.runtime.reconciler
+        if rec is not None and rec.config.on_reconnect:
+            rec.request()
+            if self._wake is not None:
+                self._wake.set()
+
+    def _maybe_reconcile(self) -> None:
+        rt = self.runtime
+        rec = rt.reconciler
+        if rec is None or (self._reconcile_task is not None and not self._reconcile_task.done()):
+            return
+        if rec.due(rt.clock.now_ns):
+            self._reconcile_task = self._spawn(self.reconcile_now())
+
+    async def reconcile_now(self) -> list[Outcome]:
+        """Compare every broker's open orders and positions with the OMS and the ledger now and
+        apply the policy (see :mod:`vietquant.runtime.reconcile`).  Returns one outcome per
+        broker whose snapshot could be read."""
+        rt = self.runtime
+        rec = rt.reconciler
+        if rec is None:
+            raise NodeConfigError("reconciliation needs a broker venue and reconcile.enabled")
+        rec.begin()
+        outcomes: list[Outcome] = []
+        try:
+            for index, slot in enumerate(self._slots):
+                outcome = await self._reconcile_slot(index, slot)
+                if outcome is not None:
+                    outcomes.append(outcome)
+        finally:
+            rec.finish(rt.clock.now_ns)
+        return outcomes
+
+    async def _reconcile_slot(self, index: int, slot: _BrokerSlot) -> Outcome | None:
+        rt = self.runtime
+        rec = rt.reconciler
+        broker = slot.venue.bound_broker
+        if rec is None or broker is None:
+            return None
+
+        async def snapshot() -> tuple[list[OrderEvent] | None, list[PositionEvent], AccountEvent]:
+            lister = getattr(broker, "open_orders", None)
+            orders = list(await lister()) if callable(lister) else None
+            return orders, list(await broker.positions()), await broker.account()
+
+        started = time.perf_counter_ns()
+        try:
+            orders, positions, account = await asyncio.wait_for(snapshot(), rec.config.timeout_s)
+        except Exception as exc:
+            diag.record_error(__name__, "reconcile_snapshot", exc)
+            rt.log(
+                "error",
+                f"reconcile: snapshot from {slot.provider} failed: {type(exc).__name__}: {exc}",
+                "reconcile",
+                {"provider": slot.provider},
+            )
+            return None
+        diag.observe(
+            __name__, f"reconcile_snapshot:{slot.provider}", time.perf_counter_ns() - started
+        )
+        self._accounts[index] = account
+        self._publish_account()
+        return rt.reconcile(slot.provider, orders, positions, scope=slot.serves)
+
+    def _publish_account(self) -> None:
+        """Hand the runtime the venue account: one broker's as reported, several brokers' summed."""
+        accounts = list(self._accounts.values())
+        if not accounts:
+            return
+        total = accounts[0]
+        if len(accounts) > 1:
+            total = AccountEvent(
+                ts_event=max(a.ts_event for a in accounts),
+                ts_init=max(a.ts_init for a in accounts),
+                currency=accounts[0].currency,
+                cash=sum((a.cash for a in accounts), _ZERO),
+                equity=sum((a.equity for a in accounts), _ZERO),
+                buying_power=sum((a.buying_power for a in accounts), _ZERO),
+                margin_used=sum((a.margin_used for a in accounts), _ZERO),
+            )
+        self.runtime._on_venue_event(total)
 
     def _make_provider(self, name: str, options: Mapping[str, Any]) -> Any:
         factory = self._provider_factory
@@ -1499,8 +2469,11 @@ class TradingNode:
         if self.mode == "backtest":
             raise NodeConfigError("mode 'backtest' uses run(); run_live() is for paper/live")
         feeds = self._feed_specs()
+        self._check_kill_state()
         rt = self.runtime
         loop = asyncio.get_running_loop()
+        self._loop = loop
+        self._wake = asyncio.Event()
         clock = rt.clock
         assert isinstance(clock, LiveClock)
         clock.attach(loop)
@@ -1513,20 +2486,36 @@ class TradingNode:
                 handlers_installed.append(signal.SIGINT)
             except (NotImplementedError, RuntimeError, ValueError):
                 pass
+        usr1 = getattr(signal, "SIGUSR1", None)
+        if install_signal_handlers and usr1 is not None and self._kill_cfg.handle_signal:
+            try:
+                loop.add_signal_handler(usr1, self._on_sigusr1)
+                handlers_installed.append(usr1)
+            except (NotImplementedError, RuntimeError, ValueError):
+                pass
         tasks: list[asyncio.Task[None]] = []
         timer: asyncio.TimerHandle | None = None
+        supervisor: asyncio.Task[None] | None = None
         try:
             await self._start_venue()
             rt.start()
             for spec in feeds:
                 provider = self._make_provider(spec["provider"], spec["options"])
                 self._providers.append(provider)
+                rt.watch_feed(spec["provider"])
                 tasks.append(asyncio.create_task(self._pump(provider, spec, queue)))
+            supervisor = loop.create_task(self._supervise())
             duration = self._run_cfg.get("duration_s")
             if duration is not None:
                 timer = loop.call_later(float(duration), self.request_stop)
             await self._consume(queue, len(tasks))
         finally:
+            if supervisor is not None:
+                supervisor.cancel()
+                await asyncio.gather(supervisor, return_exceptions=True)
+            if self._reconcile_task is not None:
+                self._reconcile_task.cancel()
+                await asyncio.gather(self._reconcile_task, return_exceptions=True)
             if timer is not None:
                 timer.cancel()
             for sig in handlers_installed:
@@ -1569,47 +2558,65 @@ class TradingNode:
 
     async def _start_venue(self) -> None:
         rt = self.runtime
-        venue = rt.venue
-        if isinstance(venue, BrokerVenue):
-            broker = self._make_provider(self._broker_cfg["provider"], self._broker_cfg["options"])
+        for slot in self._slots:
+            broker = self._make_provider(slot.provider, slot.options)
             info = broker.info
             if not info.trading:
                 raise NodeConfigError(f"provider {info.name!r} does not support trading")
-            if self.mode == "paper" and not info.paper_trading:
+            if self.mode in ("paper", "testnet") and not info.paper_trading:
                 raise NodeConfigError(
                     f"provider {info.name!r} sends real orders; use mode 'live' (with --live) "
                     "or a paper-trading provider"
                 )
-            venue.bind(broker)
+            slot.venue.bind(broker)
             self._providers.append(broker)
-        await venue.start()
-        if isinstance(venue, BrokerVenue):
-            await self._sync_broker(venue.broker)
+        await rt.venue.start()
+        if self._slots:
+            await self._sync_brokers()
 
-    async def _sync_broker(self, broker: Broker) -> None:
+    async def _sync_brokers(self) -> None:
+        """Seed (or compare) the ledger with every broker's account and positions, and refuse
+        to start with a venue position already beyond the risk limit."""
         rt = self.runtime
-        account = await broker.account()
-        positions = await broker.positions()
-        sync = self._account_cfg.get("sync_from_broker", True)
-        if sync:
-            if account.currency != rt.accounting.currency:
+        accounts: list[AccountEvent] = []
+        positions: list[PositionEvent] = []
+        for slot in self._slots:
+            accounts.append(await slot.venue.broker.account())
+            positions += await slot.venue.broker.positions()
+        for position in positions:
+            limit = rt.risk.position_limit(position.instrument)
+            if limit is not None and abs(position.quantity) > limit:
                 raise NodeConfigError(
-                    f"broker account currency {account.currency} differs from the configured "
-                    f"{rt.accounting.currency}; set account.currency"
+                    f"the venue already holds {position.quantity} of {position.instrument}, "
+                    f"beyond the risk limit {limit}: reduce the position or raise the limit"
                 )
-            rt.accounting.seed(account.cash, positions)
+        if self._account_cfg.get("sync_from_broker", True):
+            for account in accounts:
+                if account.currency != rt.accounting.currency:
+                    raise NodeConfigError(
+                        f"broker account currency {account.currency} differs from the "
+                        f"configured {rt.accounting.currency}; set account.currency"
+                    )
+            cash = sum((a.cash for a in accounts), _ZERO)
+            rt.accounting.seed(cash, positions)
             rt.log(
                 "info",
-                f"ledger seeded from broker: cash {account.cash}, {len(positions)} positions",
+                f"ledger seeded from broker: cash {cash}, {len(positions)} positions",
                 "node",
             )
         else:
             for issue in rt.accounting.reconcile_positions(positions):
                 rt.log("warning", f"position mismatch at start: {issue}", "node")
+        self._accounts = dict(enumerate(accounts))
+        self._publish_account()
 
     async def _pump(self, provider: Any, spec: dict[str, Any], queue: asyncio.Queue[Any]) -> None:
+        rt = self.runtime
+        name = spec["provider"]
         try:
             async for event in provider.stream(spec["symbols"], spec["channels"]):
+                if rt.observe_feed(name, event):
+                    self._on_reconnect()
                 queue.put_nowait(event)
         except asyncio.CancelledError:
             raise
@@ -1636,13 +2643,13 @@ class TradingNode:
                     f"feed {item.provider} failed: {type(item.exc).__name__}: {item.exc}",
                     "node",
                 )
-                rt.kill_switch(f"feed {item.provider} failed")
+                rt.kill_switch(f"feed {item.provider} failed", Code.FEED_FAILED)
                 return
             try:
                 rt.process([item])
             except Exception as exc:
                 rt.log("error", f"event processing failed: {type(exc).__name__}: {exc}", "node")
-                rt.kill_switch(f"processing error: {type(exc).__name__}")
+                rt.kill_switch(f"processing error: {type(exc).__name__}", Code.PROCESSING_ERROR)
                 return
 
     async def _shutdown(self) -> None:
@@ -1652,16 +2659,22 @@ class TradingNode:
             if self._run_cfg.get("cancel_on_shutdown", True):
                 rt.cancel_all()
                 for _ in range(200):  # let cancel acknowledgements arrive (<= ~2 s)
-                    if not rt.oms.open_orders():
+                    if not any(
+                        not o.client_order_id.startswith(ADOPTED_PREFIX)
+                        for o in rt.oms.open_orders()
+                    ):
                         break
                     await asyncio.sleep(0.01)
+            if self._background:
+                await asyncio.gather(*list(self._background), return_exceptions=True)
             rt.stop()
         finally:
             await rt.venue.stop()
             if self._recorder is not None:
                 self._recorder.close()
+            bound = [s.venue.bound_broker for s in self._slots]
             for provider in self._providers:
-                if provider is not getattr(rt.venue, "bound_broker", None):
+                if not any(provider is b for b in bound):
                     try:
                         await provider.close()
                     except Exception as exc:

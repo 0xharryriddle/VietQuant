@@ -361,6 +361,14 @@ def hft_available() -> bool:
     return available() and hasattr(load(), "HftCore")
 
 
+def hotpath_available() -> bool:
+    """``True`` when the native quoting hot path (``NativeHotPath``) can be used.
+
+    :mod:`vietquant.hft.hotpath` has a pure-Python reference with identical intents.
+    """
+    return available() and hasattr(load(), "NativeHotPath")
+
+
 def make_hft_core(
     tape: list[Any],
     *,

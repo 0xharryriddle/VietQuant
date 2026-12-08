@@ -212,17 +212,31 @@ class HftAsset:
 
 class State:
     """Position (lots), cash and fee totals; one copy for the exchange truth and one for what the
-    strategy has been told."""
+    strategy has been told.  ``funding`` is the net cash received (negative: paid) as funding."""
 
-    __slots__ = ("balance", "fee", "num_trades", "position", "trading_value", "trading_volume")
+    __slots__ = (
+        "balance",
+        "fee",
+        "funding",
+        "num_trades",
+        "position",
+        "trading_value",
+        "trading_volume",
+    )
 
     def __init__(self, balance: Decimal = _D0) -> None:
         self.position = 0
         self.balance = balance
         self.fee = _D0
+        self.funding = _D0
         self.trading_volume = 0
         self.trading_value = _D0
         self.num_trades = 0
+
+    def apply_funding(self, payment: Decimal) -> None:
+        """Add a funding cash flow (negative when the account pays)."""
+        self.balance += payment
+        self.funding += payment
 
     def apply_fill(self, side: int, notional: Decimal, lots: int, fee: Decimal) -> None:
         self.position += side * lots
