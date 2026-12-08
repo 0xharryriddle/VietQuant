@@ -1546,6 +1546,13 @@ TESTS_FILES = (
     "tests/test_runtime_killswitch.py",
     "tests/test_runtime_modes.py",
     "tests/test_runtime_reconcile.py",
+    "tests/fixtures/binance_usdm/synthetic_user.json",
+    "tests/fixtures/binance_usdm/captured_depth.json",
+    "tests/fixtures/binance_usdm/captured_market.json",
+    "tests/fixtures/hyperliquid/info_2026-12-08.json",
+    "tests/fixtures/hyperliquid/signing_vectors.json",
+    "tests/fixtures/hyperliquid/ws_market_btc_2026-12-08.jsonl",
+    "tests/fixtures/hyperliquid/ws_user_2026-12-08.jsonl",
 )
 TOOLS_FILES = (
     "tools/bench/native_bench.py",
@@ -1580,6 +1587,7 @@ TOOLS_FILES = (
     "tools/smoke/temporal_backtest.py",
     "tools/smoke/tool_session.py",
     "tools/smoke/wheel_api.py",
+    "tools/bench_hotpath.py",
 )
 
 
