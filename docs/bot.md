@@ -21,7 +21,7 @@ Only Telegram is built. The command core (`vietquant.bot.core.Bot`) talks to a s
     vietquant bot telegram examples/bot/telegram.json --env-file .env --setup
     ```
 
-4. Copy [`examples/bot/telegram.json`](https://github.com/0xharryriddle/VietQuant/blob/main/examples/bot/telegram.json) and replace `123456789` in `users` with your id. Check it, then run the bot:
+4. Send `/start` to your bot once from every account that should get messages: Telegram lets a bot write only to users who started it (otherwise the Bot API answers `chat not found`). Copy [`examples/bot/telegram.json`](https://github.com/0xharryriddle/VietQuant/blob/main/examples/bot/telegram.json) and replace `123456789` in `users` with your id. Check it, then run the bot:
 
     ```bash
     vietquant bot check my-bot.json --env-file .env --online   # validates configs, calls getMe
