@@ -85,7 +85,7 @@ crypto.perp.btc 0.00001 [('0', '0.1'), ('1E+4', '1')]
 price 47041.5 is not on the tick grid (1)
 ```
 
-`rules` turns the documented price rule into a tick ladder: a price has at most 5 significant figures and at most `6 - szDecimals` decimals, and integer prices are always valid, so the tick depends on the price (BTC, `szDecimals` 5: 0.1 below 10,000 and 1 from there; ETH, `szDecimals` 4: 0.01, 0.1 from 1,000, 1 from 10,000). The lot is `10 ** -szDecimals`. The fee is tier 0 (taker 4.5 bps; maker 1.5 bps is in the notes) and the margin is 1 over the asset's maximum leverage; margin tiers are not modelled. `wire.price_error` and `wire.size_error` apply the same rule to one order and say why it fails.
+`rules` turns the documented price rule into a tick ladder: a price has at most 5 significant figures and at most `6 - szDecimals` decimals, and integer prices are always valid, so the tick depends on the price (BTC, `szDecimals` 5: 0.1 below 10,000 and 1 from there; ETH, `szDecimals` 4: 0.01, 0.1 from 1,000, 1 from 10,000). The lot is `10 ** -szDecimals`. The fee is tier 0: taker 4.5 bps, and maker 1.5 bps for a resting order that is filled (`FeeSchedule.maker_bps`) and the margin is 1 over the asset's maximum leverage; margin tiers are not modelled. `wire.price_error` and `wire.size_error` apply the same rule to one order and say why it fails.
 
 ```python
 now = datetime.now(UTC)

@@ -1,0 +1,50 @@
+{
+  "description": "Paper-trade cross_venue_maker on Hyperliquid BTC and ETH, priced off Binance USD-M quotes (keyless mainnet feeds, simulated fills, nothing is sent to an exchange). Needs provider rules, so run it with examples/live/paper_cross_venue.py.",
+  "mode": "paper",
+  "account": {"currency": "USD", "initial_cash": "20000"},
+  "feeds": [
+    {"provider": "hyperliquid", "symbols": ["BTC", "ETH"], "channels": ["book", "trades"]},
+    {"provider": "binance-usdm", "symbols": ["BTCUSDT", "ETHUSDT"], "channels": ["quotes"]}
+  ],
+  "venue": {
+    "type": "paper",
+    "queue": "risk_averse",
+    "latency": {"model": "constant", "entry_ns": 100000000, "response_ns": 100000000}
+  },
+  "strategies": [
+    {
+      "id": "xv-btc",
+      "name": "cross_venue_maker",
+      "instruments": ["HYPERLIQUID:BTC", "BINANCE_USDM:BTCUSDT"],
+      "params": {
+        "instrument": "HYPERLIQUID:BTC",
+        "reference": "BINANCE_USDM:BTCUSDT",
+        "half_spread_bps": "2",
+        "quote_size": "0.021",
+        "max_position": "0.105",
+        "requote_ticks": 3
+      }
+    },
+    {
+      "id": "xv-eth",
+      "name": "cross_venue_maker",
+      "instruments": ["HYPERLIQUID:ETH", "BINANCE_USDM:ETHUSDT"],
+      "params": {
+        "instrument": "HYPERLIQUID:ETH",
+        "reference": "BINANCE_USDM:ETHUSDT",
+        "half_spread_bps": "2",
+        "quote_size": "0.7",
+        "max_position": "3.5",
+        "requote_ticks": 3
+      }
+    }
+  ],
+  "risk": {
+    "max_order_notional": "1500",
+    "max_position_by_instrument": {"HYPERLIQUID:BTC": "0.147", "HYPERLIQUID:ETH": "4.9"},
+    "max_orders_per_second": 30,
+    "daily_loss_limit": "300"
+  },
+  "record": {"dir": "runs/recordings/paper_cross_venue", "gzip": true, "kinds": "all"},
+  "run": {"duration_s": 14400, "cancel_on_shutdown": true}
+}

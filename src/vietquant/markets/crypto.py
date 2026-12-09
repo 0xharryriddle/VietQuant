@@ -95,9 +95,11 @@ def perpetual_for(
     symbol: str | None = None,
     margin: Decimal | str | int = PERP_DEFAULT_MARGIN,
     taker_bps: Decimal | str | int = PERP_TAKER_BPS,
+    maker_bps: Decimal | str | int | None = None,
 ) -> MarketRules:
     """Linear perpetual-swap rules for one symbol; ``margin`` is the initial-margin fraction
-    (0.1 = 10x leverage)."""
+    (0.1 = 10x leverage).  ``maker_bps`` charges fills that added liquidity at that rate
+    (``None``: the taker rate for every fill)."""
     return MarketRules(
         id=_id("crypto.perp", symbol),
         name="Crypto perpetual" + (f" {symbol}" if symbol else ""),
@@ -108,7 +110,10 @@ def perpetual_for(
         odd_lot_allowed=False,
         settlement_days=0,
         allow_short=True,
-        fees=FeeSchedule(commission_bps=Decimal(taker_bps)),
+        fees=FeeSchedule(
+            commission_bps=Decimal(taker_bps),
+            maker_bps=None if maker_bps is None else Decimal(maker_bps),
+        ),
         order_types=("STOP", "STOP_LIMIT", "POST_ONLY", "REDUCE_ONLY"),
         multiplier=Decimal(1),
         margin=_decimal("margin", margin),

@@ -663,6 +663,11 @@ class SimulatedVenue:
 
     def _deliver(self, o: _Order, event: Event) -> None:
         o.pending_resp -= 1
+        now = self._now()
+        if now > event.ts_init:
+            # A wall clock (paper) fires the alarm after its time; the runtime hears the report
+            # now, and a stamp in the past would put it behind events already published.
+            event = replace(event, ts_init=now)
         self._emit(event)
 
     def _order_event(self, o: _Order, state: OrderState, reason: str = "") -> OrderEvent:
@@ -1324,11 +1329,13 @@ class SimulatedVenue:
 
     # -- fills ------------------------------------------------------------------------
 
-    def _fee(self, instrument: str, side: Side, qty: Decimal, price: Decimal) -> Decimal:
+    def _fee(
+        self, instrument: str, side: Side, qty: Decimal, price: Decimal, *, maker: bool = False
+    ) -> Decimal:
         if self._fee_model is not None:
             return self._fee_model(instrument, side, qty, price)
         rules = self._resolve(instrument)
-        return rules.fees.fee(side, qty, price, rules.multiplier)
+        return rules.fees.fee(side, qty, price, rules.multiplier, maker=maker)
 
     def _violation(
         self,
@@ -1449,7 +1456,7 @@ class SimulatedVenue:
             if qty <= 0:
                 return _ZERO
         if fee is None:
-            fee = self._fee(req.instrument, req.side, qty, price)
+            fee = self._fee(req.instrument, req.side, qty, price, maker=liquidity == "maker")
         reduce = o.spec is not None and o.spec.reduce_only
         reason = self._violation(req.instrument, req.side, qty, price, fee, clock, reduce=reduce)
         if reason:

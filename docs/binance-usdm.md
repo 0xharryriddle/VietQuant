@@ -137,7 +137,7 @@ funding 21 settled True every 8 h
 
 - `bars(symbol, interval, start, end)` returns closed bars with `start <= close <= end`, stamped at the bar close, in pages of 1000 klines. The futures klines enum starts at `1m` (a request for `1s` returns HTTP 400, checked 2026-12-08), so `1s` is refused here.
 - `funding_history(symbol, start, end)` returns `FundingEvent`s with `settled=True`, `rate` the rate paid, `mark_price` the mark price of the settlement and `next_funding_ns` 0 (the endpoint does not send it). Special funding rates (dividends) are in the list too. Pages of 1000 rows, which uses the 100 per 5 minutes per IP limit that applies above 200 rows.
-- `rules(symbol)` builds the `crypto.perp` rules with the tick from `PRICE_FILTER` and the step from `LOT_SIZE`; `max_order_quantity` is the `LOT_SIZE` maximum and the `MIN_NOTIONAL` value is in the notes. `symbol_info` returns every filter value as an exact `Decimal`. The fee in the rules is the market profile's default, not read from the venue.
+- `rules(symbol)` builds the `crypto.perp` rules with the tick from `PRICE_FILTER` and the step from `LOT_SIZE`; `max_order_quantity` is the `LOT_SIZE` maximum and the `MIN_NOTIONAL` value is in the notes. `symbol_info` returns every filter value as an exact `Decimal`. The fees are the Regular tier of USDT-margined perpetuals (taker 5 bps, maker 2 bps, as in `vietquant.hft.fees`), not read from the account; a resting order that is filled pays the maker rate in the simulated and paper venues.
 
 ## Broker
 

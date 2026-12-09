@@ -525,10 +525,17 @@ def test_runtime_strategies_slot_lists_the_built_ins_without_importing_them():
         "import sys; from vietquant import layers; s = layers.slot('runtime_strategies'); "
         "print(s.names(), [i.target for i in s.describe()][0], "
         "[m for m in ('vietquant.runtime.executors', 'vietquant.runtime.webhook', "
-        "'vietquant.rl.runtime_env') if m in sys.modules])"
+        "'vietquant.rl.runtime_env', 'vietquant.runtime.cross_venue') if m in sys.modules])"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
-    names = ["algo_executor", "market_maker", "rl_policy", "twap_executor", "webhook"]
+    names = [
+        "algo_executor",
+        "cross_venue_maker",
+        "market_maker",
+        "rl_policy",
+        "twap_executor",
+        "webhook",
+    ]
     assert out.stdout.strip() == f"{names} vietquant.runtime.executors:AlgoExecutor []"
     assert layers.slot("runtime_strategies") is strategies
     assert strategies.group == "vietquant.runtime_strategies"
@@ -578,7 +585,7 @@ def test_a_switched_off_runtime_strategy_is_refused(monkeypatch):
     for name in off:
         layers.disable("runtime_strategies", name)
     try:
-        assert _built_in_names() == ["algo_executor", "twap_executor"]
+        assert _built_in_names() == ["algo_executor", "cross_venue_maker", "twap_executor"]
         assert "market_maker" not in STRATEGIES
         for name in off:
             with pytest.raises(ValueError, match="switched off"):

@@ -751,6 +751,8 @@ PACKAGE_FILES = (
     "runtime/reconcile.py",
     "runtime/venues/multi.py",
     "hft/reference.py",
+    "runtime/audit.py",
+    "runtime/cross_venue.py",
 )
 
 DIST_INFO_FILES = (
@@ -811,7 +813,10 @@ EXAMPLES_FILES = (
     "examples/live/backtest_momentum_risk.json",
     "examples/live/backtest_sma.json",
     "examples/live/paper_binance_market_maker.json",
+    "examples/live/paper_cross_venue.py",
+    "examples/live/paper_cross_venue_maker.json",
     "examples/live/paper_oanda_twap.json",
+    "examples/live/verify_paper_session.py",
     "examples/macro/gate_pmi.json",
     "examples/macro/gate_pmi_strict.json",
     "examples/macro/gate_pmi_usd.json",
@@ -1557,6 +1562,7 @@ TESTS_FILES = (
     "tests/fixtures/hyperliquid/ws_market_btc_2026-12-08.jsonl",
     "tests/fixtures/hyperliquid/ws_user_2026-12-08.jsonl",
     "tests/test_hft_reference.py",
+    "tests/test_runtime_cross_venue.py",
 )
 TOOLS_FILES = (
     "tools/bench/native_bench.py",

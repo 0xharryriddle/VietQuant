@@ -212,16 +212,28 @@ class FeeSchedule:
 
     ``commission_bps`` applies to both sides; ``sell_tax_bps`` to sells only (for example
     Vietnam's 0.1% personal income tax on sale value); ``per_contract`` to derivatives.
+    ``maker_bps``, when set, replaces ``commission_bps`` for fills that added liquidity (a
+    resting limit order that was hit); ``None`` charges every fill ``commission_bps``.
     """
 
     commission_bps: Decimal = Decimal(0)
     sell_tax_bps: Decimal = Decimal(0)
     per_contract: Decimal = Decimal(0)
     min_commission: Decimal = Decimal(0)
+    maker_bps: Decimal | None = None
 
-    def fee(self, side: Side, quantity: Decimal, price: Decimal, multiplier: Decimal) -> Decimal:
+    def fee(
+        self,
+        side: Side,
+        quantity: Decimal,
+        price: Decimal,
+        multiplier: Decimal,
+        *,
+        maker: bool = False,
+    ) -> Decimal:
         notional = abs(quantity) * price * multiplier
-        commission = max(notional * self.commission_bps / 10_000, self.min_commission)
+        rate = self.maker_bps if maker and self.maker_bps is not None else self.commission_bps
+        commission = max(notional * rate / 10_000, self.min_commission)
         tax = notional * self.sell_tax_bps / 10_000 if side is Side.SELL else Decimal(0)
         return commission + tax + abs(quantity) * self.per_contract
 
