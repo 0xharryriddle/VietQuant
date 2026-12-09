@@ -186,6 +186,7 @@ class Bot:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._audit = (config.state_dir / "audit.jsonl").open("a", encoding="utf-8", buffering=1)
         self._stop = asyncio.Event()
+        self._stopping = False
         self.stats = _Stats()
         self.commands: dict[str, Command] = {}
         self._register()
@@ -379,15 +380,21 @@ class Bot:
         await self._stop.wait()
 
     async def stop(self) -> None:
-        """Stop the sessions (orders cancelled, recordings flushed), the jobs and the transport."""
+        """Stop the sessions (orders cancelled, recordings flushed), the jobs and the transport.
+        A second call (another Ctrl-C) while the first is running does nothing."""
+        if self._stopping:
+            return
+        self._stopping = True
         active = self.sessions.active()
         if active:
             with contextlib.suppress(Exception):
                 await self._broadcast(t(self.config.lang, "shutdown", n=len(active)), urgent=True)
         await self.sessions.shutdown()
         await self.jobs.shutdown()
+        current = asyncio.current_task()
         for task in list(self._tasks):
-            task.cancel()
+            if task is not current:  # request_stop runs this method as one of these tasks
+                task.cancel()
         close = getattr(self.transport, "close", None)
         if close is not None:
             await close()
