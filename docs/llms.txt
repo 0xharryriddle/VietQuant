@@ -30,6 +30,7 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 - [Native hot path](https://0xharryriddle.github.io/VietQuant/hot-path/): book, signals and quotes in Rust with a Python reference
 - [Hyperliquid](https://0xharryriddle.github.io/VietQuant/hyperliquid/) and [Binance USD-M](https://0xharryriddle.github.io/VietQuant/binance-usdm/): perpetual data over websockets, testnet brokers
 - [Crypto perpetuals live](https://0xharryriddle.github.io/VietQuant/live-crypto/): reconciliation, the kill switch and the mainnet gate
+- [Telegram bot](https://0xharryriddle.github.io/VietQuant/bot/): `vietquant bot telegram` runs, watches (P&L, markouts, feed and order latency, lead-lag), pauses, tunes and A/B-tests paper and testnet sessions and starts research jobs from a chat; roles, confirmations, stale-command refusal, an audit log, and three gates for live sessions
 
 ## Quant mathematics
 

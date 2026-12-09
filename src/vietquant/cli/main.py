@@ -329,6 +329,11 @@ def _run(argv: list[str] | None = None) -> int:
 
         return run_bench(args)
 
+    if args.command == "bot":
+        from vietquant.cli.bot import run_bot
+
+        return run_bot(args)
+
     if args.command == "serve":
         from vietquant.cli.serve import run_serve
 

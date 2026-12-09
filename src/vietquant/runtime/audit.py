@@ -64,7 +64,13 @@ from vietquant.runtime.events import (
 )
 from vietquant.runtime.replay import merge_events, read_jsonl
 
-__all__ = ["AuditCheck", "AuditReport", "audit_events", "audit_recording"]
+__all__ = [
+    "AuditCheck",
+    "AuditReport",
+    "audit_events",
+    "audit_recording",
+    "options_from_config",
+]
 
 _ZERO = Decimal(0)
 _NS = 1_000_000_000
@@ -195,6 +201,43 @@ class _Touch:
             elif (trade is not None and trade >= price) or (bid is not None and bid >= price):
                 return True
         return False
+
+
+def options_from_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    """:func:`audit_events` options implied by the node config that produced a recording: the
+    account's initial cash, ``risk.max_position_by_instrument`` and ``max_orders_per_second``,
+    the reference of every ``cross_venue_maker`` (with its ``max_ref_age_s``) and
+    ``expect_maker`` when every strategy is one (its quotes are post-only).  Rules are not in a
+    config; pass them separately."""
+    account = config.get("account") or {}
+    risk = config.get("risk") or {}
+    strategies = [s for s in config.get("strategies") or [] if isinstance(s, dict)]
+    makers = [s for s in strategies if s.get("name") == "cross_venue_maker"]
+    options: dict[str, Any] = {
+        "initial_cash": Decimal(str(account.get("initial_cash", "100000"))),
+        "expect_maker": bool(strategies) and len(makers) == len(strategies),
+    }
+    limits = risk.get("max_position_by_instrument")
+    if limits:
+        options["max_position"] = {k: Decimal(str(v)) for k, v in limits.items()}
+    elif risk.get("max_position") is not None:
+        cap = Decimal(str(risk["max_position"]))
+        traded = {str((s.get("params") or {}).get("instrument", "")) for s in strategies}
+        options["max_position"] = {i: cap for i in traded if i}
+    if risk.get("max_orders_per_second") is not None:
+        options["max_orders_per_second"] = int(risk["max_orders_per_second"])
+    refs: dict[str, str] = {}
+    ages = []
+    for entry in makers:
+        params = entry.get("params") or {}
+        instrument = params.get("instrument") or (entry.get("instruments") or [None])[0]
+        if instrument and params.get("reference"):
+            refs[str(instrument)] = str(params["reference"])
+            ages.append(float(params.get("max_ref_age_s", 5.0)))
+    if refs and all(age > 0 for age in ages):
+        options["references"] = refs
+        options["max_ref_age_s"] = max(ages)
+    return options
 
 
 def audit_recording(

@@ -233,7 +233,7 @@ print(manager.enabled, manager.render(NotifyEvent.from_fill(fill)))
 ### Channels
 
 - `WebhookNotifier(url_env, *, secret_env=None, name="webhook", timeout=5.0, environ=None)`: POSTs `{"event", "text", "time", "silent", "data"}` as JSON. With `secret_env` the body is signed: header `X-VQ-Signature: sha256=<hex HMAC-SHA256 of the exact body>`. Slack-style and local chat gateways (Zalo and others have not been verified against the source) that accept a JSON webhook can reuse it.
-- `TelegramNotifier(token_env="VQ_TELEGRAM_TOKEN", chat_id_env="VQ_TELEGRAM_CHAT_ID", *, api_base="https://api.telegram.org", name="telegram", timeout=5.0, environ=None)`: Bot API `sendMessage`; `silent` becomes `disable_notification`. Outbound only: there is no command listener.
+- `TelegramNotifier(token_env="VQ_TELEGRAM_TOKEN", chat_id_env="VQ_TELEGRAM_CHAT_ID", *, api_base="https://api.telegram.org", name="telegram", timeout=5.0, environ=None)`: Bot API `sendMessage`; `silent` becomes `disable_notification`. Outbound only: for a bot that takes commands (status, pause, tune, A/B tests) see the [Telegram bot](bot.md).
 - A channel whose environment variables are missing reports `enabled=False` and is skipped.
 
 ### `NotificationManager`
@@ -248,7 +248,7 @@ print(manager.enabled, manager.render(NotifyEvent.from_fill(fill)))
 - `NotificationManager.from_config(config, environ=None, clock=...)`: from a node config's `"notify"` object (keys `channels`, `settings`, `templates`, `rate_limit`, `bypass_rate_limit`, `background`). `None` or `{}` gives a disabled manager; unknown keys raise `ValueError`.
 - Event builders: `NotifyEvent.from_fill(fill, reason="")` and `NotifyEvent.from_lock(lock)`.
 
-**Limits / not modelled.** Delivery is best effort with no retry or persistence. Telegram commands (`/status`, `/forceexit`) are not implemented; a chat channel must never be the only key that lets a real order out. Inbound alerts are a separate feature: [webhook intake](#4-webhook-intake).
+**Limits / not modelled.** Delivery is best effort with no retry or persistence. Commands from a chat are the [Telegram bot](bot.md)'s job, not this module's; a chat channel must never be the only key that lets a real order out. Inbound alerts are a separate feature: [webhook intake](#4-webhook-intake).
 
 ## 4. Webhook intake
 

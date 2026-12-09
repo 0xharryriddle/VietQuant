@@ -223,6 +223,7 @@ nav:
           - Live trading: live.md
           - Crypto perpetuals live: live-crypto.md
           - Operations and protections: operations.md
+          - Telegram bot: bot.md
           - Deployment: deployment.md
       - Reinforcement learning: rl.md
       - Derivatives pricing: derivatives.md

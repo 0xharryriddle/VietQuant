@@ -18,6 +18,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Native hot path** (`vietquant.hft.hotpath`, [guide](docs/hot-path.md)): book, order-flow and micro-price signals, a GLFT-style quote and order throttles in Rust, with a Python reference that produces identical intents.
 - **Diagnostics** (`vietquant.diagnostics`, `vietquant diag run|report|compare`, [guide](docs/diagnostics.md)): per-component timings, counters, gauges and errors, rolled up by layer. `vietquant layers doctor` imports every module of each layer, loads every component and runs its offline `selftest()`; `layers deps` and `layers extract` show and copy what a module needs into another project.
 
+- **Telegram bot** (`vietquant bot telegram|check`, `vietquant.bot`, [guide](docs/bot.md)): start, watch, pause, tune and stop paper and testnet sessions from a chat, with views of P&L, positions, orders, fills, markouts at 1, 10 and 60 s, feed and order latency, event-loop lag and lead-lag, a self-updating dashboard, an equity chart, alerts with cooldowns, live A/B tests of one parameter in randomised paired blocks, and research jobs (`ask`, recipes, the session audit, an order-flow study) run as subprocesses. Users have roles, risky commands ask for a button confirmation, old commands are refused, every command is logged, and a live session needs three separate gates. The Bot API client uses the standard library and paces messages per chat.
+- `vietquant live audit RECORDING… [--config] [--provider-rules]` and `vietquant.runtime.audit.options_from_config`: audit a recording with the limits of the config that made it.
+- `vietquant.adapters.rules.provider_rules(instruments)`: each instrument's tick, lot and fees from its venue's public API.
+- `BinanceUsdmData.book_ticker(symbol)` and `premium_index(symbol)`: best bid and ask, and mark, index and funding snapshots over REST.
+- `CrossVenueMaker.params()` and `set_param(name, value)`: change a running maker's spread, size, limits and timing with the constructor's checks.
+- `read_jsonl(path, kinds=..., instruments=...)` reads only the matching files of a recorder directory (`vietquant.runtime.recorder.instrument_tag` gives the file name part).
+
 ### Changed
 
 - The Hyperliquid and Binance USD-M adapters' `rules()` set the maker fee (1.5 bps and 2 bps) next to the taker fee (4.5 bps and 5 bps), so a resting order filled in the simulated or paper venue pays the maker rate instead of the taker rate.
@@ -26,6 +33,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `vietquant hft study` and the tick-data loaders read only the market-data files of the instrument from a recorder directory. On a recording made with `kinds: "all"` they had also read the order files, whose events a paper node may write up to a millisecond out of order, and refused the recording.
 - The simulated venue stamps an order report that a wall clock delivers late (a paper node under load) with the time the runtime hears it, not the scheduled time. A four-hour paper session had recorded 623 of 68 117 order events up to 97 ms behind events already written, and replay refused the files as unsorted.
 - Data adapters stamp `ts_init` with a wall clock that never goes backwards (`vietquant.runtime.clock.wall_ns`). A system clock correction during a six-hour recording had moved stamps back by up to 143 ms, and replay refused the files as unsorted.
 

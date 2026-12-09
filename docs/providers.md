@@ -120,7 +120,20 @@ Limits / not modelled: units that the pages do not state are not verified agains
 ## Crypto
 
 - Binance order books follow the documented snapshot-plus-diff procedure; Kraken books are validated with the exchange checksum; Coinbase `level2_50` carries no sequence numbers, so the adapter resynchronises when the local book crosses and after every reconnect. Every resync emits a `LogEvent`.
-- `adapter.rules(symbol)` builds market rules from the exchange's tick and lot sizes.
+- `adapter.rules(symbol)` builds market rules from the exchange's tick and lot sizes. `vietquant.adapters.rules.provider_rules(instruments)` does it for a list of instrument ids, one keyless adapter per venue (`HYPERLIQUID`, `BINANCE_USDM`, `BINANCE`, `COINBASE`, `KRAKEN`, see `RULE_SOURCES`); pass `adapters={venue: adapter}` to use a testnet adapter or a fake. A node config names a market profile with placeholder ticks and fees, so a paper or live node that should trade on the venue's own rules gets them from here (`TradingNode(config, rules=provider_rules(...))`). Run on 2026-12-09:
+
+```python
+from vietquant.adapters.rules import provider_rules
+
+rules = provider_rules(["HYPERLIQUID:BTC", "BINANCE_USDM:BTCUSDT"])
+for instrument, r in rules.items():
+    print(instrument, r.lot_size, r.fees.maker_bps, r.fees.commission_bps)
+```
+
+```text
+HYPERLIQUID:BTC 0.00001 1.5 4.5
+BINANCE_USDM:BTCUSDT 0.001 2 5
+```
 - `api.binance.com` is blocked in some countries; pass `base_url="https://data-api.binance.vision"` for market data there.
 - The Binance testnet broker uses the WebSocket API for its user data stream, because the spot `listenKey` endpoints were retired.
 

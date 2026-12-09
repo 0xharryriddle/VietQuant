@@ -33,18 +33,47 @@ def _open_text(path: Path) -> IO[str]:
     return path.open("r", encoding="utf-8")
 
 
-def read_jsonl(path: str | Path) -> Iterator[Event]:
+def read_jsonl(
+    path: str | Path,
+    *,
+    kinds: Iterable[str] | None = None,
+    instruments: Iterable[str] | None = None,
+) -> Iterator[Event]:
     """Events from one JSONL(.gz) file, or from every ``*.jsonl[.gz]`` under a directory
-    (merged by time).  Malformed lines raise ``ValueError`` naming file and line."""
+    (merged by time).  Malformed lines raise ``ValueError`` naming file and line.
+
+    ``kinds`` and ``instruments`` keep only those events; in a directory the recorder's file
+    names (``<kind>__<VENUE>_<SYMBOL>.jsonl[.gz]``) pick the files, so a recording made with
+    ``kinds: "all"`` is read for its market data without parsing (or sort-checking) the order,
+    fill and log files, and a large file of another instrument is never opened."""
     target = Path(path)
+    kind_set = None if kinds is None else frozenset(kinds)
+    wanted = None if instruments is None else frozenset(instruments)
     if target.is_dir():
         files = sorted([*target.rglob("*.jsonl"), *target.rglob("*.jsonl.gz")])
+        if kind_set is not None or wanted is not None:
+            from vietquant.runtime.recorder import instrument_tag
+
+            tags = None if wanted is None else {instrument_tag(i) for i in wanted}
+            files = [f for f in files if _file_matches(f, kind_set, tags)]
         if not files:
-            raise ValueError(f"no .jsonl or .jsonl.gz files under {target}")
+            what = "".join(
+                f" {label} {', '.join(sorted(values))}"
+                for label, values in (("of", kind_set), ("for", wanted))
+                if values is not None
+            )
+            raise ValueError(f"no .jsonl or .jsonl.gz files{what} under {target}")
         yield from merge_events(*files)
         return
     if not target.is_file():
         raise ValueError(f"replay source {target} does not exist")
+    if kind_set is not None or wanted is not None:
+        for event in read_jsonl(target):
+            if (kind_set is None or event.kind in kind_set) and (
+                wanted is None or getattr(event, "instrument", None) in wanted
+            ):
+                yield event
+        return
     with _open_text(target) as handle:
         for number, line in enumerate(handle, 1):
             line = line.strip()
@@ -54,6 +83,12 @@ def read_jsonl(path: str | Path) -> Iterator[Event]:
                 yield event_from_dict(json.loads(line))
             except (ValueError, TypeError, KeyError) as exc:
                 raise ValueError(f"{target}:{number}: {exc}") from None
+
+
+def _file_matches(path: Path, kinds: frozenset[str] | None, tags: set[str] | None) -> bool:
+    stem = path.name.removesuffix(".gz").removesuffix(".jsonl")
+    kind, _, tag = stem.partition("__")
+    return (kinds is None or kind in kinds) and (tags is None or tag in tags)
 
 
 def _sorted(source: Iterable[Event], label: str) -> Iterator[Event]:

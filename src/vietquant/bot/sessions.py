@@ -1,0 +1,589 @@
+"""Trading sessions the bot runs: start, watch, pause, tune, A/B test and stop them.
+
+Every session is a :class:`~vietquant.runtime.node.TradingNode` built from a node config the
+bot loaded at start-up, running ``run_live`` as a task on the bot's own event loop.  Commands
+therefore act on the node from the loop thread that runs it, so reading the books or changing
+a parameter needs no lock and never races a fill.  Research jobs that burn CPU run in child
+processes (:mod:`vietquant.bot.research`), never on this loop.
+
+Controls map onto the node's own mechanisms, so the bot adds no second path for orders:
+
+* pause = the kill switch (open orders cancelled, new orders refused, positions kept);
+* resume = the explicit re-arm;
+* flatten = pause, then reduce-only market orders that close every position;
+* stop = ``request_stop`` (cancel on shutdown, recorder flushed).
+
+An A/B test follows Jeff Yan's case for live experiments over pure simulation: it alternates
+one parameter between two values in time blocks whose order is randomised in pairs, measures
+each block's equity change after a washout, and reports the difference with a Welch *t*.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import logging
+import math
+import os
+import random
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from vietquant.bot.config import BotConfig, SessionSpec
+from vietquant.bot.monitor import SessionMonitor, welch
+
+__all__ = ["ABTest", "Session", "SessionError", "SessionManager"]
+
+log = logging.getLogger("vietquant.bot.sessions")
+
+_NS = 1_000_000_000
+_TICK_S = 0.25
+_BUSY = ("starting", "running", "stopping")
+
+
+class SessionError(Exception):
+    """A session command that cannot be carried out; ``key`` names the message, ``fields``
+    fill it (see :mod:`vietquant.bot.text`)."""
+
+    def __init__(self, key: str, **fields: Any) -> None:
+        super().__init__(key)
+        self.key = key
+        self.fields = fields
+
+
+@dataclass
+class ABTest:
+    """One parameter alternated between two values in randomised blocks."""
+
+    session: str
+    strategy_ids: tuple[str, ...]
+    param: str
+    values: tuple[Decimal, Decimal]
+    original: dict[str, Any]
+    block_s: float
+    washout_s: float
+    blocks: int
+    seed: int
+    schedule: list[int] = field(default_factory=list)
+    index: int = -1
+    block_started_ns: int = 0
+    measure_from_ns: int = 0
+    equity0: Decimal | None = None
+    fills0: int = 0
+    turnover0: Decimal = Decimal(0)
+    results: list[dict[str, Any]] = field(default_factory=list)
+    started_by: str = ""
+    finished: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.schedule:
+            rng = random.Random(self.seed)
+            pairs = (self.blocks + 1) // 2
+            order: list[int] = []
+            for _ in range(pairs):
+                pair = [0, 1]
+                rng.shuffle(pair)
+                order += pair
+            self.schedule = order[: self.blocks]
+
+    def summary(self) -> dict[str, Any]:
+        arms: dict[int, list[float]] = {0: [], 1: []}
+        fills: dict[int, int] = {0: 0, 1: 0}
+        turnover: dict[int, float] = {0: 0.0, 1: 0.0}
+        for row in self.results:
+            arms[row["arm"]].append(row["pnl"])
+            fills[row["arm"]] += row["fills"]
+            turnover[row["arm"]] += row["turnover"]
+        diff, se, t = welch(arms[0], arms[1])
+        out: dict[str, Any] = {
+            "param": self.param,
+            "blocks_done": len(self.results),
+            "blocks": self.blocks,
+            "diff": diff,
+            "se": se,
+            "t": t,
+        }
+        for arm, label in ((0, "A"), (1, "B")):
+            values = arms[arm]
+            mean = sum(values) / len(values) if values else math.nan
+            sd = (
+                math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1))
+                if len(values) > 1
+                else math.nan
+            )
+            out[label] = {
+                "value": self.values[arm],
+                "n": len(values),
+                "mean_pnl": mean,
+                "sd": sd,
+                "fills": fills[arm],
+                "turnover": turnover[arm],
+                "bps": (sum(values) / turnover[arm] * 1e4) if turnover[arm] else math.nan,
+            }
+        return out
+
+
+@dataclass
+class Session:
+    spec: SessionSpec
+    state: str = "idle"
+    node: Any = None
+    monitor: SessionMonitor | None = None
+    task: asyncio.Task[Any] | None = None
+    started_ns: int = 0
+    ended_ns: int = 0
+    started_by: str = ""
+    record_dir: Path | None = None
+    recordings: list[Path] = field(default_factory=list)
+    rules: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+    summary: dict[str, Any] | None = None
+    ab: ABTest | None = None
+    last_ab: ABTest | None = None
+    stop_reason: str = ""
+
+    @property
+    def name(self) -> str:
+        return self.spec.name
+
+    @property
+    def running(self) -> bool:
+        return self.state in _BUSY and self.node is not None
+
+    @property
+    def paused(self) -> bool:
+        return bool(self.running and self.node.runtime.risk.killed)
+
+    def strategies(self) -> list[Any]:
+        if self.node is None:
+            return []
+        return list(self.node.runtime.strategies)
+
+    def tunable_strategies(self, target: str | None = None) -> list[Any]:
+        found = [s for s in self.strategies() if hasattr(s, "set_param") and hasattr(s, "TUNABLE")]
+        if target is not None:
+            found = [s for s in found if s.id == target]
+        return found
+
+
+class SessionManager:
+    """Owns every configured session.  All methods run on the bot's event loop.
+
+    ``notify(kind, session, fields)`` reports what happens on its own (a session ended, an A/B
+    test finished).  ``node_factory`` and ``rules_factory`` are injection points for tests."""
+
+    def __init__(
+        self,
+        config: BotConfig,
+        *,
+        allow_live: bool = False,
+        notify: Callable[[str, Session, dict[str, Any]], None] | None = None,
+        node_factory: Callable[..., Any] | None = None,
+        rules_factory: Callable[[list[str]], dict[str, Any]] | None = None,
+        provider_factory: Callable[..., Any] | None = None,
+        environ: dict[str, str] | None = None,
+    ) -> None:
+        self.config = config
+        self.allow_live = allow_live
+        self.notify = notify or (lambda kind, session, fields: None)
+        self._node_factory = node_factory
+        self._rules_factory = rules_factory
+        self._provider_factory = provider_factory
+        self._environ = environ if environ is not None else os.environ
+        self.sessions = {name: Session(spec) for name, spec in config.sessions.items()}
+        self._ticker: asyncio.Task[None] | None = None
+        self.loop_lag_ms = 0.0
+
+    # -- lookup -------------------------------------------------------------------------------
+
+    def get(self, name: str) -> Session:
+        session = self.sessions.get(name)
+        if session is None:
+            raise SessionError("no_session", name=name, names=", ".join(self.sessions) or "(none)")
+        return session
+
+    def running(self, name: str) -> Session:
+        session = self.get(name)
+        if not session.running or session.monitor is None:
+            raise SessionError("not_running", name=name)
+        return session
+
+    def active(self) -> list[Session]:
+        return [s for s in self.sessions.values() if s.running]
+
+    def live_allowed(self) -> bool:
+        return (
+            self.allow_live
+            and self.config.allow_live
+            and self._environ.get("VIETQUANT_ALLOW_MAINNET") == "1"
+        )
+
+    # -- start ---------------------------------------------------------------------------------
+
+    async def start(self, name: str, *, minutes: float | None = None, by: str = "") -> Session:
+        session = self.get(name)
+        if session.state in _BUSY:
+            raise SessionError("already_running", name=name)
+        spec = session.spec
+        if spec.mode == "live" and not self.live_allowed():
+            raise SessionError("live_refused", name=name, mode=spec.mode)
+        cfg = copy.deepcopy(spec.config)
+        limit = spec.max_minutes
+        if minutes is not None or limit is not None:
+            chosen = min(x for x in (minutes, limit) if x is not None)
+            run = dict(cfg.get("run") or {})
+            current = run.get("duration_s")
+            seconds = chosen * 60
+            run["duration_s"] = seconds if current is None else min(float(current), seconds)
+            cfg["run"] = run
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        record_dir: Path | None = None
+        if spec.record:
+            record = dict(cfg.get("record") or {"gzip": True, "kinds": "all"})
+            if "lake" not in record:
+                record_dir = self.config.state_dir / "recordings" / name / stamp
+                record["dir"] = str(record_dir)
+                record.setdefault("gzip", True)
+                record.setdefault("kinds", "all")
+                cfg["record"] = record
+        session.state = "starting"
+        session.error = None
+        session.summary = None
+        session.started_by = by
+        session.stop_reason = ""
+        try:
+            rules: dict[str, Any] = {}
+            if spec.rules == "provider" and spec.instruments:
+                make_rules = self._rules_factory or _provider_rules
+                rules = await asyncio.to_thread(make_rules, spec.instruments)
+            factory = self._node_factory or _trading_node
+            node = factory(
+                cfg,
+                base_dir=spec.base_dir,
+                allow_live=spec.mode == "live" and self.live_allowed(),
+                rules=rules or None,
+                provider_factory=self._provider_factory,
+            )
+        except Exception as exc:
+            session.state = "failed"
+            session.error = f"{type(exc).__name__}: {exc}"
+            raise SessionError("start_failed", name=name, error=session.error) from None
+        monitor = SessionMonitor(
+            node.runtime,
+            pairs=_pairs(node.runtime.strategies),
+            limits=_limits(node),
+        )
+        monitor.attach()
+        session.node = node
+        session.monitor = monitor
+        session.rules = rules
+        session.record_dir = record_dir
+        session.started_ns = time.time_ns()
+        session.state = "running"
+        session.task = asyncio.get_running_loop().create_task(self._run(session))
+        self._ensure_ticker()
+        return session
+
+    async def _run(self, session: Session) -> None:
+        node = session.node
+        error = None
+        try:
+            await node.run_live(install_signal_handlers=False)
+        except asyncio.CancelledError:
+            error = "cancelled"
+        except Exception as exc:
+            log.exception("session %s failed", session.name)
+            error = f"{type(exc).__name__}: {exc}"
+        session.ended_ns = time.time_ns()
+        session.error = error
+        session.state = "failed" if error else "finished"
+        monitor = session.monitor
+        if monitor is not None:
+            monitor.tick()
+            pnl = monitor.pnl()
+            session.summary = {
+                "net": pnl["net"],
+                "fees": pnl["fees"],
+                "fills": pnl["fills"],
+                "turnover": pnl["turnover"],
+                "killed": node.runtime.risk.killed,
+                "kill_reason": node.runtime.risk.kill_reason,
+            }
+        if session.record_dir is not None and session.record_dir.exists():
+            session.recordings.append(session.record_dir)
+        if session.ab is not None:
+            self._finish_ab(session, stopped=True)
+        self.notify("ended", session, {"error": error})
+
+    # -- controls -------------------------------------------------------------------------------
+
+    def pause(self, name: str, *, by: str = "") -> Session:
+        session = self.running(name)
+        session.node.kill(f"paused from chat by {by}" if by else "paused from chat")
+        return session
+
+    def resume(self, name: str) -> Session:
+        session = self.running(name)
+        if not session.node.runtime.risk.killed:
+            raise SessionError("not_paused", name=name)
+        session.node.reset_kill_switch()
+        return session
+
+    def flatten(self, name: str, *, by: str = "") -> list[str]:
+        session = self.running(name)
+        session.node.kill(f"flatten from chat by {by}" if by else "flatten from chat")
+        return list(session.node.runtime.flatten())
+
+    def stop(self, name: str, *, reason: str = "") -> Session:
+        session = self.running(name)
+        if session.state == "running":
+            session.state = "stopping"
+            session.stop_reason = reason
+            session.node.request_stop()
+        return session
+
+    def pause_all(self, *, by: str = "") -> list[str]:
+        names = []
+        for session in self.active():
+            if not session.node.runtime.risk.killed:
+                session.node.kill(f"kill-all from chat by {by}" if by else "kill-all from chat")
+                names.append(session.name)
+        return names
+
+    def check_param(
+        self, name: str, param: str, value: Decimal, target: str | None = None
+    ) -> list[Any]:
+        """The strategies ``param`` would be set on; raises if the chat may not set it."""
+        session = self.running(name)
+        strategies = session.tunable_strategies(target)
+        if not strategies:
+            raise SessionError("no_strategy", name=name)
+        bounds = None
+        for key in ([f"{target}.{param}"] if target else []) + [param]:
+            if key in session.spec.tunable:
+                bounds = session.spec.tunable[key]
+                break
+        if bounds is None:
+            allowed = ", ".join(sorted(session.spec.tunable)) or "(none)"
+            raise SessionError("set_not_tunable", param=param, allowed=allowed)
+        lo, hi = bounds
+        if not lo <= value <= hi:
+            raise SessionError("set_bounds", param=param, lo=lo, hi=hi)
+        for strategy in strategies:
+            if param not in strategy.TUNABLE:
+                raise SessionError(
+                    "set_not_tunable", param=param, allowed=", ".join(strategy.TUNABLE)
+                )
+        return strategies
+
+    def set_param(
+        self, name: str, param: str, value: Decimal, target: str | None = None
+    ) -> list[tuple[str, Any, Any]]:
+        """Apply ``param = value`` to the session's tunable strategies (or ``target``); returns
+        ``(strategy id, old, new)`` per strategy."""
+        test = self.get(name).ab
+        if test is not None and test.param == param:
+            raise SessionError("ab_busy", name=name)
+        changes = []
+        for strategy in self.check_param(name, param, value, target):
+            old = strategy.params().get(param)
+            new = strategy.set_param(param, value)
+            changes.append((strategy.id, old, new))
+        self._refresh_limits(self.get(name))
+        return changes
+
+    def _refresh_limits(self, session: Session) -> None:
+        """Position limits behind the position alert follow a changed ``max_position``."""
+        if session.monitor is not None and session.node is not None:
+            session.monitor.limits = _limits(session.node)
+
+    def params(self, name: str) -> dict[str, dict[str, Any]]:
+        session = self.running(name)
+        return {s.id: s.params() for s in session.tunable_strategies()}
+
+    # -- A/B tests --------------------------------------------------------------------------
+
+    def start_ab(
+        self,
+        name: str,
+        param: str,
+        a: Decimal,
+        b: Decimal,
+        *,
+        block_min: float,
+        blocks: int,
+        washout_s: float = 30.0,
+        target: str | None = None,
+        seed: int | None = None,
+        by: str = "",
+    ) -> ABTest:
+        session = self.running(name)
+        if session.ab is not None:
+            raise SessionError("ab_busy", name=name)
+        strategies = self.check_param(name, param, a, target)
+        self.check_param(name, param, b, target)
+        if blocks < 2 or block_min * 60 <= washout_s:
+            raise ValueError("need at least 2 blocks, each longer than the washout")
+        test = ABTest(
+            session=name,
+            strategy_ids=tuple(s.id for s in strategies),
+            param=param,
+            values=(a, b),
+            original={s.id: s.params().get(param) for s in strategies},
+            block_s=block_min * 60,
+            washout_s=washout_s,
+            blocks=blocks,
+            seed=seed if seed is not None else random.SystemRandom().randrange(1, 1_000_000),
+            started_by=by,
+        )
+        session.ab = test
+        self._next_block(session, time.time_ns())
+        self._ensure_ticker()
+        return test
+
+    def stop_ab(self, name: str) -> ABTest:
+        session = self.get(name)
+        if session.ab is None:
+            raise SessionError("ab_none", name=name)
+        test = session.ab
+        self._finish_ab(session, stopped=True)
+        return test
+
+    def _apply(self, session: Session, test: ABTest, values: dict[str, Any]) -> None:
+        for strategy in session.tunable_strategies():
+            if strategy.id in values and values[strategy.id] is not None:
+                strategy.set_param(test.param, values[strategy.id])
+        self._refresh_limits(session)
+
+    def _next_block(self, session: Session, now: int) -> None:
+        test = session.ab
+        assert test is not None
+        test.index += 1
+        if test.index >= test.blocks:
+            self._finish_ab(session, stopped=False)
+            return
+        arm = test.schedule[test.index]
+        self._apply(session, test, {sid: test.values[arm] for sid in test.strategy_ids})
+        test.block_started_ns = now
+        test.measure_from_ns = now + int(test.washout_s * _NS)
+        test.equity0 = None
+
+    def _step_ab(self, session: Session, now: int) -> None:
+        test = session.ab
+        monitor = session.monitor
+        if test is None or monitor is None:
+            return
+        if test.equity0 is None and now >= test.measure_from_ns:
+            test.equity0 = monitor.rt.accounting.equity
+            test.fills0 = monitor.pnl()["fills"]
+            test.turnover0 = monitor.turnover
+        if now >= test.block_started_ns + int(test.block_s * _NS) and test.equity0 is not None:
+            pnl = monitor.pnl()
+            test.results.append(
+                {
+                    "arm": test.schedule[test.index],
+                    "pnl": float(monitor.rt.accounting.equity - test.equity0),
+                    "fills": pnl["fills"] - test.fills0,
+                    "turnover": float(monitor.turnover - test.turnover0),
+                }
+            )
+            self._next_block(session, now)
+
+    def _finish_ab(self, session: Session, *, stopped: bool) -> None:
+        test = session.ab
+        if test is None:
+            return
+        test.finished = True
+        session.ab = None
+        session.last_ab = test
+        if session.running:
+            try:
+                self._apply(session, test, test.original)
+            except Exception:  # the node is shutting down; nothing left to restore
+                log.debug("could not restore %s on %s", test.param, session.name)
+        if not stopped:
+            self.notify("ab_finished", session, {"test": test})
+
+    # -- the ticker --------------------------------------------------------------------------
+
+    def _ensure_ticker(self) -> None:
+        if self._ticker is None or self._ticker.done():
+            self._ticker = asyncio.get_running_loop().create_task(self._tick_forever())
+
+    async def _tick_forever(self) -> None:
+        loop = asyncio.get_running_loop()
+        expected = loop.time() + _TICK_S
+        while self.active():
+            await asyncio.sleep(max(0.0, expected - loop.time()))
+            now_loop = loop.time()
+            lag_ms = max(0.0, (now_loop - expected) * 1000)
+            self.loop_lag_ms = lag_ms
+            expected = now_loop + _TICK_S
+            now = time.time_ns()
+            for session in self.active():
+                monitor = session.monitor
+                if monitor is None:
+                    continue
+                try:
+                    monitor.tick(loop_lag_ms=lag_ms)
+                    if session.ab is not None:
+                        self._step_ab(session, now)
+                except Exception:
+                    log.exception("monitor tick failed for %s", session.name)
+
+    async def shutdown(self, timeout_s: float = 30.0) -> None:
+        """Stop every running session and wait for them to finish."""
+        tasks = []
+        for session in self.active():
+            if session.state == "running":
+                session.state = "stopping"
+                session.stop_reason = "bot shutdown"
+                session.node.request_stop()
+            if session.task is not None:
+                tasks.append(session.task)
+        if tasks:
+            done, pending = await asyncio.wait(tasks, timeout=timeout_s)
+            for task in pending:
+                task.cancel()
+        if self._ticker is not None:
+            self._ticker.cancel()
+
+
+def _provider_rules(instruments: list[str]) -> dict[str, Any]:
+    from vietquant.adapters.rules import provider_rules
+
+    return provider_rules(instruments)
+
+
+def _trading_node(config: dict[str, Any], **kwargs: Any) -> Any:
+    from vietquant.runtime.node import TradingNode
+
+    return TradingNode(config, **kwargs)
+
+
+def _pairs(strategies: Any) -> list[tuple[str, str]]:
+    pairs = []
+    for strategy in strategies:
+        traded = getattr(strategy, "instrument", None)
+        ref = getattr(strategy, "reference", None)
+        if isinstance(traded, str) and isinstance(ref, str) and (traded, ref) not in pairs:
+            pairs.append((traded, ref))
+    return pairs
+
+
+def _limits(node: Any) -> dict[str, Decimal]:
+    limits: dict[str, Decimal] = {}
+    for strategy in node.runtime.strategies:
+        traded = getattr(strategy, "instrument", None)
+        cap = getattr(strategy, "max_position", None)
+        if isinstance(traded, str) and isinstance(cap, Decimal) and cap > 0:
+            limits[traded] = cap
+    per = node.runtime.risk.config.max_position_by_instrument or {}
+    for instrument, cap in per.items():
+        limits.setdefault(instrument, Decimal(str(cap)))
+    return limits

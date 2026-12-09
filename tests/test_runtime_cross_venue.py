@@ -304,3 +304,58 @@ def test_audit_order_rate_counts_only_orders_that_passed_the_risk_engine():
     rate = next(c for c in report.checks if c.name == "order_rate")
     assert report.stats["orders_rejected"] == 2
     assert (rate.checked, rate.violations, report.stats["max_orders_in_1s"]) == (2, 0, 2)
+
+
+def test_set_param_applies_the_constructor_checks_and_takes_effect_on_the_next_quote():
+    rt, _ = runtime()
+    strat = maker()
+    start(rt, strat)
+    rt.process([quote(1.2, T, "100.9", "101.1")])
+    before = working(rt)
+    assert strat.set_param("half_spread_bps", "40") == D(40)
+    assert strat.set_param("requote_ticks", 1) == 1
+    rt.process([quote(1.3, T, "100.9", "101.1")])
+    after = working(rt)
+    assert after[Side.BUY][1] < before[Side.BUY][1] and after[Side.SELL][1] > before[Side.SELL][1]
+    assert strat.params()["half_spread_bps"] == D(40)
+    for name, value, message in (
+        ("instrument", "X", "not tunable"),
+        ("half_spread_bps", "0", "positive"),
+        ("quote_size", "2", "at least quote_size"),
+        ("requote_ticks", "1.5", "positive integer"),
+        ("max_ref_age_s", "nan", ">= 0"),
+        ("basis_halflife_s", 0, "positive"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            strat.set_param(name, value)
+    assert strat.params()["quote_size"] == D("0.5")
+
+
+def test_options_from_config_reads_what_a_maker_config_promises():
+    from vietquant.runtime.audit import options_from_config
+
+    config = {
+        "account": {"initial_cash": "20000"},
+        "risk": {"max_position_by_instrument": {T: "0.3"}, "max_orders_per_second": 30},
+        "strategies": [
+            {"name": "cross_venue_maker", "params": {"instrument": T, "reference": R}},
+            {
+                "name": "cross_venue_maker",
+                "params": {"instrument": "HL:U", "reference": "BN:U", "max_ref_age_s": 8},
+            },
+        ],
+    }
+    options = options_from_config(config)
+    assert options == {
+        "initial_cash": D(20000),
+        "expect_maker": True,
+        "max_position": {T: D("0.3")},
+        "max_orders_per_second": 30,
+        "references": {T: R, "HL:U": "BN:U"},
+        "max_ref_age_s": 8.0,
+    }
+    config["strategies"].append({"name": "plain"})
+    config["risk"] = {"max_position": "2"}
+    options = options_from_config(config)
+    assert options["expect_maker"] is False
+    assert options["max_position"] == {T: D(2), "HL:U": D(2)}

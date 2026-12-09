@@ -250,3 +250,31 @@ def test_gzip_member_boundaries_do_not_hide_events(tmp_path):
     sink.close()
     with gzip.open(next(tmp_path.rglob("trade__X_A*")), "rt") as handle:
         assert len(handle.read().splitlines()) == 4
+
+
+def test_read_jsonl_picks_files_by_kind_and_instrument(tmp_path) -> None:
+    from vietquant.runtime.recorder import instrument_tag
+
+    sink = JsonlSink(tmp_path)
+    for i, inst in enumerate(["HL:BTC", "HL:ETH", "BN:BTC/USD"]):
+        sink.write(
+            QuoteTick(
+                ts_event=i,
+                ts_init=i,
+                instrument=inst,
+                bid=Decimal(1),
+                bid_size=Decimal(1),
+                ask=Decimal(2),
+                ask_size=Decimal(1),
+            )
+        )
+    sink.close()
+    day = next(tmp_path.iterdir())
+    (day / "order__HL_BTC.jsonl").write_text("not json\n")  # outputs are never opened
+    got = list(read_jsonl(tmp_path, kinds=["quote"], instruments=["HL:BTC", "BN:BTC/USD"]))
+    assert [e.instrument for e in got] == ["HL:BTC", "BN:BTC/USD"]
+    assert instrument_tag("BN:BTC/USD") == "BN_BTC-USD"
+    single = list(read_jsonl(day / "quote__HL_ETH.jsonl", instruments=["HL:BTC"]))
+    assert single == []
+    with pytest.raises(ValueError, match="files of trade under"):
+        list(read_jsonl(tmp_path, kinds=["trade"]))

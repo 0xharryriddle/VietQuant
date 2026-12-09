@@ -210,7 +210,7 @@ STACK: tuple[Layer, ...] = (
         6,
         "Cards, products and the agent server",
         "Research Cards, questions and recipes, products made from a card, the signal feed, "
-        "the registry, the marketplace and the MCP server",
+        "the registry, the marketplace, the MCP server and the chat bot",
         (
             "card",
             "ask",
@@ -222,6 +222,7 @@ STACK: tuple[Layer, ...] = (
             "marketplace",
             "video",
             "mcp",
+            "bot",
         ),
     ),
     Layer(
