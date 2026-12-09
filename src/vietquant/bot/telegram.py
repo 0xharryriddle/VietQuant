@@ -312,9 +312,14 @@ class _Sender(threading.Thread):
                 if bucket is not None:
                     bucket.take()
                 self._global.take()
-            self._deliver(pick)
+            try:
+                self._deliver(pick)
+            except Exception:  # never let one call stop every later message
+                self.failed += 1
+                log.exception("telegram %s: unexpected failure", pick.method)
 
     def _deliver(self, job: _Job) -> None:
+        result: Any = None
         try:
             result = self.api.call(job.method, job.params, files=job.files, timeout=30.0)
         except TelegramError as exc:
@@ -331,13 +336,14 @@ class _Sender(threading.Thread):
                             self._global.blocked_until = time.monotonic() + wait
                     self.submit(job)
                     return
+            error: TelegramError | None = exc
             if exc.code == 400 and "message is not modified" in exc.description:
-                result, exc = None, None  # an identical frame: nothing to do
+                error = None  # an identical frame: nothing to do
             else:
                 self.failed += 1
-                log.warning("telegram %s failed: %s", job.method, exc)
+                log.warning("telegram %s to %s failed: %s", job.method, job.chat, exc)
             if job.done is not None:
-                job.done(result, exc)
+                job.done(None, error)
             return
         self.sent += 1
         if job.done is not None:

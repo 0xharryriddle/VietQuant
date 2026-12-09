@@ -351,6 +351,10 @@ class Bot:
         start = getattr(self.transport, "start", None)
         if start is not None:
             await start(self.on_updates)
+        if self.setup:  # only /whoami and /start answer; nothing runs, nothing is broadcast
+            log.info("setup mode: send /whoami to the bot to learn your ids")
+            await self._stop.wait()
+            return
         with contextlib.suppress(Exception):
             await self.transport.set_commands(self.menu())
         self._spawn(self._alert_loop())
@@ -613,8 +617,11 @@ class Bot:
         for chat in self.config.alert_chats:
             if chat in self._muted and not urgent:
                 continue
-            for piece in split(text):
-                await self.transport.send(chat, piece, silent=silent, urgent=urgent)
+            try:
+                for piece in split(text):
+                    await self.transport.send(chat, piece, silent=silent, urgent=urgent)
+            except Exception as exc:  # one unreachable chat must not silence the others
+                log.warning("cannot reach alert chat %s: %s", chat, exc)
 
     # -- commands: general ---------------------------------------------------------------------
 

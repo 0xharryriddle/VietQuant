@@ -608,12 +608,16 @@ def test_setup_mode_only_tells_ids(tmp_path: Path) -> None:
     async def scenario() -> None:
         memory = Memory()
         bot = Bot(config, memory, setup=True)
+        task = asyncio.create_task(bot.run())
+        await asyncio.sleep(0.05)
+        assert memory.out == []  # no greeting to placeholder chats, no menu, no loops
         await say(bot, message("/whoami", user=555))
         assert "555" in memory.last()
         n = len(memory.out)
         await say(bot, message("/status", user=555))
         assert len(memory.out) == n
         await bot.stop()
+        await task
 
     asyncio.run(scenario())
 
@@ -658,6 +662,12 @@ def test_transport_polls_sends_retries_and_paces_one_chat() -> None:
         assert time.monotonic() - start >= 1.8
         texts = [p["text"] for p in fake.sent() if p["chat_id"] == 43]
         assert texts == [f"m{i}" for i in range(5)]
+
+        # a chat the bot cannot reach fails its own message and nothing else
+        fake.fail_next["sendMessage"] = (400, "Bad Request: chat not found", None)
+        with pytest.raises(TelegramError, match="chat not found"):
+            await transport.send(123456789, "hello")
+        assert (await asyncio.wait_for(transport.send(42, "still here"), 5))["message_id"]
 
         fake.fail_next["editMessageText"] = (400, "Bad Request: message is not modified", None)
         assert await transport.edit(42, 5, "same") is None
