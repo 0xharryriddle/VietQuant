@@ -675,3 +675,40 @@ def test_transport_polls_sends_retries_and_paces_one_chat() -> None:
 
     with FakeTelegram() as fake:
         asyncio.run(scenario(fake))
+
+
+def test_the_bot_process_stops_on_sigint_and_sigterm(tmp_path: Path) -> None:
+    import os
+    import signal
+    import subprocess
+    import sys
+
+    (tmp_path / "node.json").write_text(json.dumps(node_config()))
+    with FakeTelegram() as fake:
+        (tmp_path / "bot.json").write_text(
+            json.dumps(
+                {
+                    "telegram": {"api_base": fake.base, "poll_timeout_s": 1},
+                    "users": {"42": "admin"},
+                    "state_dir": str(tmp_path / "state"),
+                    "sessions": {"t": {"config": "node.json"}},
+                }
+            )
+        )
+        env = {**os.environ, "VQ_TELEGRAM_TOKEN": TOKEN}
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "vietquant", "bot", "telegram", str(tmp_path / "bot.json")],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                fake.wait_text("Bot đã bật", timeout=30)  # the greeting: the bot is up
+                fake.calls.clear()
+                proc.send_signal(sig)
+                assert proc.wait(timeout=15) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
