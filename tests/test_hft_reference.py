@@ -90,7 +90,7 @@ def test_load_ref_jsonl_reads_only_the_wanted_files(tmp_path: Path) -> None:
     (day / "book_delta__BINANCE_USDM_BTCUSDT.jsonl").write_text("not json\n")
     tape = load_ref_jsonl(tmp_path, REF_ASSET, instrument="BINANCE_USDM:BTCUSDT")
     assert {e.price for e in tape if e.side > 0} == {1000, 1002}
-    with pytest.raises(ValueError, match="no quote files"):
+    with pytest.raises(ValueError, match="files of quote for BINANCE_USDM:ETHUSDT"):
         load_ref_jsonl(tmp_path, REF_ASSET, instrument="BINANCE_USDM:ETHUSDT")
     with pytest.raises(ValueError):
         load_ref_jsonl(

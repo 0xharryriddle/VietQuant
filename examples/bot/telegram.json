@@ -1,0 +1,36 @@
+{
+  "description": "Telegram bot that runs the cross-venue maker on paper (live mainnet feeds, simulated fills). Replace the user id with yours (send /whoami to the bot started with --setup). The token is read from $VQ_TELEGRAM_TOKEN.",
+  "telegram": {"token_env": "VQ_TELEGRAM_TOKEN"},
+  "users": {"123456789": "admin"},
+  "lang": "vi",
+  "state_dir": "~/.vietquant/bot",
+  "sessions": {
+    "xv": {
+      "config": "../live/paper_cross_venue_maker.json",
+      "rules": "provider",
+      "tunable": {
+        "half_spread_bps": [1, 10],
+        "requote_ticks": [1, 10],
+        "skew_bps": [0, 10],
+        "max_ref_age_s": [0, 30],
+        "xv-btc.quote_size": [0.001, 0.05],
+        "xv-eth.quote_size": [0.01, 1.5],
+        "xv-btc.max_position": [0.001, 0.147],
+        "xv-eth.max_position": [0.01, 4.9]
+      },
+      "max_minutes": 1440
+    }
+  },
+  "reports": {"every_min": 60, "dashboard_s": 15},
+  "alerts": {
+    "drawdown_usd": 100,
+    "feed_delay_ms": 2000,
+    "loop_lag_ms": 250,
+    "rejects_per_min": 20,
+    "position_pct": 90,
+    "silence_s": 30,
+    "cooldown_s": 300,
+    "fills": "off"
+  },
+  "research": {"timeout_s": 900, "max_jobs": 1}
+}

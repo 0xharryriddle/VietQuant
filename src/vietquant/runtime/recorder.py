@@ -31,6 +31,12 @@ from vietquant.runtime.events import EVENT_TYPES, MARKET_DATA, Event
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
+def instrument_tag(instrument: str) -> str:
+    """The part of a recorder file name after ``<kind>__`` for ``instrument``
+    (``BINANCE:BTCUSDT`` -> ``BINANCE_BTCUSDT``)."""
+    return _UNSAFE.sub("-", instrument.replace(":", "_"))
+
+
 @runtime_checkable
 class EventSink(Protocol):
     def write(self, event: Event) -> None: ...
@@ -79,7 +85,7 @@ class JsonlSink:
         name = event.kind
         instrument = getattr(event, "instrument", None)
         if instrument:
-            name += "__" + _UNSAFE.sub("-", instrument.replace(":", "_"))
+            name += "__" + instrument_tag(instrument)
         return self.directory / day / (name + (".jsonl.gz" if self.compress else ".jsonl"))
 
     def _handle(self, path: Path) -> IO[str]:

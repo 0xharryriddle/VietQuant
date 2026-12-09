@@ -1,0 +1,186 @@
+# Telegram bot
+
+`vietquant bot telegram` runs a chat bot that operates VietQuant's trading sessions and research from Telegram. From a phone you start and stop paper (or testnet) sessions, read P&L, positions, open orders, fills, markouts, latency and lead-lag, pause a session with the kill switch, change bounded strategy parameters, run a live A/B test of one parameter, and start research jobs (`ask`, recipes, the session audit, an order-flow study of the recording) whose results come back as messages and files.
+
+The bot is a process you run on your own machine or server. It talks to Telegram's Bot API with long polling over HTTPS (standard library only, no new dependency), so no port is opened and no webhook is needed. Paper sessions use live mainnet market data with simulated fills: their results are simulations, not live execution.
+
+Only Telegram is built. The command core (`vietquant.bot.core.Bot`) talks to a small `Transport` protocol, so a Discord transport can be added later without changing the commands; it does not exist yet.
+
+## Set up
+
+1. In Telegram, ask [@BotFather](https://t.me/BotFather) for a new bot (`/newbot`) and copy the token it gives you. The token is a password for the bot: keep it in an environment variable or an env file outside the repository, never in a config.
+2. Put it in an env file (mode 600, git-ignored):
+
+    ```bash
+    echo 'VQ_TELEGRAM_TOKEN=123456:ABC…' >> .env && chmod 600 .env
+    ```
+
+3. Learn your Telegram user id: start the bot in setup mode, send it `/whoami`, and stop it with `Ctrl-C`. In setup mode the bot answers only `/whoami` and `/start` with the sender's ids and does nothing else.
+
+    ```bash
+    vietquant bot telegram examples/bot/telegram.json --env-file .env --setup
+    ```
+
+4. Copy [`examples/bot/telegram.json`](https://github.com/0xharryriddle/VietQuant/blob/main/examples/bot/telegram.json) and replace `123456789` in `users` with your id. Check it, then run the bot:
+
+    ```bash
+    vietquant bot check my-bot.json --env-file .env --online   # validates configs, calls getMe
+    vietquant bot telegram my-bot.json --env-file .env
+    ```
+
+`bot check` without `--online` makes no network call. The example session `xv` is the cross-venue maker of [paper trading on live feeds](cross-venue.md#paper-trading-on-live-feeds): Hyperliquid BTC and ETH quoted from Binance USD-M, with the venues' own tick, lot and fee rules.
+
+To keep the bot running after you log out, start it under a supervisor (`systemd`, `launchd`, `tmux`). `SIGINT` and `SIGTERM` stop it cleanly: every running session cancels its orders and closes its recording first.
+
+## Commands
+
+Every user has a role. A **viewer** reads, a **trader** also runs, stops, pauses, tunes and tests sessions, and an **admin** may also start a live session (which needs the live gates below).
+
+| Command | Role | What it does |
+|---|---|---|
+| `/start`, `/help`, `/whoami`, `/ping` | viewer | Greeting and role, the command list, your user and chat ids, uptime with the event-loop lag and message counters |
+| `/sessions` | viewer | Every configured session with its mode, state and P&L |
+| `/status [session]` | viewer | One line per fact: state and uptime, net P&L (and per unit of turnover), fees, drawdown, fills, message rate, feed delay per venue, the kill switch, positions, the running A/B test |
+| `/pnl`, `/pos`, `/orders`, `/fills [n]` | viewer | P&L breakdown, positions with the share of their limit used, open orders, recent fills |
+| `/markouts` | viewer | Per instrument: the edge at the fill and the 1, 10 and 60 s markouts with their t-statistics |
+| `/latency` | viewer | Feed delay per venue, order acknowledgement time and loop lag as p50/p90/p99/max, messages per second |
+| `/lead` | viewer | Correlation of the reference venue's mid move with the traded venue's mid move 0 to 2 s later |
+| `/params` | viewer | Every tunable parameter of every strategy, and the bounds the chat may set |
+| `/chart` | viewer | The equity curve as a PNG |
+| `/dash [session]`, `/dash off` | viewer | A status message that edits itself every `reports.dashboard_s` seconds for up to 6 hours, while the session runs |
+| `/alerts on`, `/alerts off` | viewer | Mute or unmute alerts in this chat (the kill switch and errors always come through) |
+| `/run session [minutes]` | trader | Start a session; a non-paper session asks for confirmation |
+| `/stop session` | trader | Stop: cancel orders, close feeds, save the recording |
+| `/pause [session]`, `/killall` | trader | Trip the kill switch of one or every session: cancel every open order and refuse new ones; positions stay |
+| `/resume [session]` | trader | Re-arm the kill switch (asks for confirmation) |
+| `/flatten [session]` | trader | Pause, then close every position with reduce-only IOC orders (asks for confirmation) |
+| `/set [session[:strategy]] param value` | trader | Change a parameter inside the bounds of the config (asks for confirmation) |
+| `/ab [session] param A B [block minutes] [blocks]`, `/ab status`, `/ab stop` | trader | Live A/B test of two values of one parameter (asks for confirmation) |
+| `/price COIN` | viewer | Hyperliquid book, funding and open interest, Binance USD-M best bid and ask, mark and funding, and the mid difference in bps |
+| `/ask question`, `/recipes`, `/recipe name` | viewer | Research jobs: a [Research Card](ask.md) for a question (sent as text and HTML), the recipe list, one recipe |
+| `/audit [session]` | viewer | [Audit](live.md#replay-and-recording) the session's last recording against the venue rules and the config's limits |
+| `/study [session] [coin]` | viewer | [Order-flow study](crypto-alpha.md) of the last recording, with the reference venue as `--ref` |
+| `/jobs`, `/cancel n` | viewer, trader | Research jobs and their state; cancel one |
+
+The session argument may be left out when only one session is configured, or only one is running.
+
+Output captured on 2026-12-09 from the bot run against a loopback stand-in for the Bot API (`tests/fake_telegram.py`), with the example session on live mainnet feeds (the Telegram markup is shown as sent):
+
+```text
+/status
+<b>xv</b> · paper · running · up 0m23s
+Net P&amp;L <b>−1.17</b> USD (−2.89 bps of turnover) · fees 0.61 · DD 1.17
+Fills 4 · turnover 4 042 · 947 msg/s (peak 3640)
+Feed delay p50/p99: BINANCE_USDM −63/−42 ms · HYPERLIQUID 148/652 ms
+Pos: ETH 2.8
+
+/latency
+<b>xv latency (ms)</b>
+<pre>                   p50  p90  p99  max     n
+─────────────────  ───  ───  ───  ───  ────
+feed BINANCE_USDM  −61  −49  −42  −39  4096
+feed HYPERLIQUID   148  228  652  741   159
+order ack          201  202  202         32
+loop lag             1         1   68</pre>
+910 msg/s now, peak 3640/s · 34040 events · loop lag now 1 ms
+```
+
+The negative Binance delay is the offset between the laptop's clock and Binance's: feed delay is receipt time minus the venue's stamp. The paper venue of the example config answers orders after 100 ms each way, which is the 200 ms acknowledgement.
+
+## What the numbers mean
+
+Jeff Yan describes the graphs he watched while running high-frequency trading in production in a thread on latency ([thread](https://threadreaderapp.com/thread/1649770610711580672.html), [other threads](https://threadreaderapp.com/user/chameleon_jeff)): the delay of the feed against the matching engine's timestamps, the round trip of orders and cancels, and the message rate drawn over both, so that a delay that rises with the message rate shows a system that is too slow while a delay that rises alone shows an overloaded exchange. He also recommends testing strategy changes live with A/B tests and knowing where the edge comes from. The bot's views follow that:
+
+- **Feed delay** (`/latency`): `ts_init − ts_event` of every market event per venue, the last 4096 per venue. It includes the clock offset between your machine and the venue, so compare it over time rather than read it as an absolute.
+- **Order acknowledgement**: time from `submitted` to the venue's first answer.
+- **Loop lag**: how late the bot's 250 ms timer fires. A busy event loop delays everything else; an alert fires above `alerts.loop_lag_ms`.
+- **Edge at the fill and markouts** (`/markouts`): for each fill, the mid when the fill was heard minus the fill price (for a buy; the opposite for a sell) in bps, and the same at 1, 10 and 60 s later. Edge at the fill minus a markout is what the market took back: adverse selection. The t-statistic says whether a mean is distinguishable from zero.
+- **Lead-lag** (`/lead`): from both mids sampled every 250 ms over the last 10 minutes, the correlation of the reference's move with the traded instrument's move 0 to 2 s later. The bot waits for a minute of samples and prints the level under which a correlation is noise (2/√n).
+- **A/B test** (`/ab`): the parameter alternates between A and B in blocks; each pair of blocks is in random order (a seeded shuffle), the first quarter of a block (at most 30 s) is a washout that is not measured, and each block's equity change, fills and turnover are kept. The result is the difference of the mean P&L per block with its standard error and Welch t. Inventory carried from one block into the next adds noise: read |t| < 2 as no difference yet. The parameter returns to its earlier value at the end.
+
+## Safety
+
+- **Who may talk to it.** Only user ids listed in `users` get an answer; a message from anyone else is ignored and logged. The bot answers in private chats, and in a group only if the group's id is in `group_chats` (a group lets everyone in it read the answers).
+- **Confirmation.** `/run` of a non-paper session, `/resume`, `/flatten`, `/set` and `/ab` reply with Confirm and Cancel buttons. Only the user who asked can press them, within `confirm_s` (60 s), and each button works once. Commands that reduce risk (`/pause`, `/killall`, `/stop`) act at once.
+- **Old commands.** A command that changes something and was sent more than `stale_command_s` (120 s) ago is refused, so messages queued while the bot was down do not run when it comes back. `--drop-pending` discards them at start.
+- **Bounds.** A chat can only change parameters named in the session's `tunable`, inside their `[min, max]`, and the strategy checks the value as its constructor would. A chat can never upload or edit a config: sessions are fixed in the config file.
+- **Live trading** needs three things: `allow_live: true` in the bot config, `--allow-live` on the command line and `VIETQUANT_ALLOW_MAINNET=1` in the environment; then only an admin can `/run` a live session, after confirming. The node's own [live guard](live.md#live-mode-and-its-guard) (the config acknowledgement and risk limits) still applies, and `autostart` never starts a live session.
+- **Pause is the kill switch.** `/pause` trips the node's kill switch, which cancels every open order at the broker and refuses new ones. For a testnet or live node the switch is also written to the node's state file and survives a restart: `/resume` re-arms it while the session runs, and `vietquant live kill CONFIG --reset` after it stopped.
+- **Records.** Every command, with its outcome (`ok`, `denied`, `stale`, `refused`, `confirmed`, `cancelled`, `ignored`, `error`), is appended to `state_dir/audit.jsonl`. Every session is recorded (`kinds: all`, gzip) under `state_dir/recordings/<session>/<start time>`.
+- **Secrets.** The token is read from the environment, sent only to the Bot API host, and replaced by `***` in every error and log line. Research jobs run as `python -m vietquant …` subprocesses without the token variable in their environment. `api_base` must be `https://` unless it is a loopback address.
+- **Rate limits.** Telegram allows about one message a second per chat, short bursts, 20 messages a minute in a group and about 30 a second overall ([Bot FAQ](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this)). The sender paces each chat with a token bucket (burst 3), sends urgent messages first, retries after the `retry_after` of a 429 answer and on network errors (up to 5 tries), and merges successive edits of one dashboard into the latest. Each user may send `commands_per_minute` (30) commands a minute.
+
+A chat bot should never be the only way to stop a real trading system: keep `vietquant live kill` and the venue's own tools at hand.
+
+## Config
+
+```json
+{
+  "telegram": {"token_env": "VQ_TELEGRAM_TOKEN"},
+  "users": {"123456789": "admin"},
+  "lang": "vi",
+  "state_dir": "~/.vietquant/bot",
+  "sessions": {
+    "xv": {
+      "config": "../live/paper_cross_venue_maker.json",
+      "rules": "provider",
+      "tunable": {"half_spread_bps": [1, 10], "xv-btc.quote_size": [0.001, 0.05]},
+      "max_minutes": 1440
+    }
+  },
+  "reports": {"every_min": 60, "dashboard_s": 15},
+  "alerts": {"drawdown_usd": 100, "feed_delay_ms": 2000, "fills": "off"}
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `telegram.token_env` | `VQ_TELEGRAM_TOKEN` | Environment variable that holds the token |
+| `telegram.api_base`, `telegram.poll_timeout_s` | `https://api.telegram.org`, 50 | Bot API server; long-poll timeout (1 to 100 s) |
+| `users` | (required) | `{"user id": role}` with the role `viewer`, `trader` or `admin` |
+| `alert_chats` | traders and admins | Chats that get alerts, reports and session events |
+| `group_chats` | none | Groups where listed users may use the bot |
+| `lang` | `vi` | `vi` or `en` for messages and the command menu; tables keep English labels |
+| `state_dir` | `~/.vietquant/bot` | Audit log, muted chats, recordings and job folders (relative to the config) |
+| `sessions.NAME.config` | (required) | A `paper`, `testnet` or `live` [node config](live.md#node-config-reference), relative to the bot config; `backtest` configs are refused |
+| `sessions.NAME.rules` | `provider` | `provider`: read each instrument's tick, lot and fees from the venue (`vietquant.adapters.rules.provider_rules`); `config`: use the node config's market profile |
+| `sessions.NAME.tunable` | none | `{"param": [min, max]}` for every strategy of the session, or `{"strategy_id.param": [min, max]}` for one |
+| `sessions.NAME.autostart`, `record`, `max_minutes` | false, true, none | Start with the bot (not live sessions); record the session; cap on a session's length |
+| `reports.every_min`, `reports.dashboard_s` | 60, 15 | Periodic status to the alert chats (0 or null: off); dashboard refresh (at least 5 s) |
+| `alerts.drawdown_usd`, `drawdown_pct` | off | Drawdown from the equity peak |
+| `alerts.feed_delay_ms` | 2000 | p90 of the last 200 feed delays of a venue |
+| `alerts.loop_lag_ms` | 250 | Event-loop lag |
+| `alerts.rejects_per_min` | 20 | Order rejections in the last minute |
+| `alerts.position_pct` | 90 | Position as a share of its limit |
+| `alerts.silence_s` | 30 | No data for an instrument this long |
+| `alerts.cooldown_s` | 300 | Shortest time between two alerts of one kind |
+| `alerts.fills` | `off` | Fill digests every 10 s: `off`, `silent` (no sound) or `on` |
+| `research.timeout_s`, `research.max_jobs` | 900, 1 | Research job time limit; jobs that run at once (the rest wait) |
+| `confirm_s`, `stale_command_s`, `commands_per_minute` | 60, 120, 30 | See Safety |
+| `allow_live` | false | One of the three live gates |
+
+Unknown keys are refused, so a typo fails at start rather than being ignored.
+
+## Python
+
+```python
+from vietquant.bot.config import BotConfig
+from vietquant.bot.core import Bot
+from vietquant.bot.sessions import SessionManager
+from vietquant.bot.telegram import TelegramTransport
+```
+
+- `BotConfig.load(path, setup=False)` validates a config file.
+- `TelegramTransport(token, api_base=..., poll_timeout_s=50, drop_pending=False)`: the poller and sender threads; `send`, `edit`, `answer`, `send_file` and `set_commands` return futures on the event loop.
+- `SessionManager(config, allow_live=False, notify=None, node_factory=None, rules_factory=None, provider_factory=None)` owns the sessions: `start`, `stop`, `pause`, `resume`, `flatten`, `pause_all`, `set_param`, `params`, `start_ab`, `stop_ab`. Sessions run on the bot's event loop with `TradingNode.run_live`, so a command reads a session's state between two events without locks. The factories are injection points for tests.
+- `SessionMonitor(runtime, pairs=..., limits=...)` subscribes to a node's bus and keeps the statistics behind the views in bounded memory: `pnl()`, `positions()`, `fill_table()`, `latency()`, `lead()`, `alerts(cfg)`.
+- `Bot(config, transport, sessions=..., setup=False)`; `await bot.run()` until `await bot.stop()`.
+- `CrossVenueMaker.set_param(name, value)` and `params()` are what `/set` calls; another strategy becomes tunable from the chat by defining `TUNABLE`, `params()` and `set_param()`.
+
+## Limits
+
+- Tested against a loopback stand-in for the Bot API and live market feeds; the token was not available, so it has not yet been run against Telegram's servers.
+- One process, one machine: sessions run in the bot's process, so stopping the bot stops them. A crash of the bot ends its sessions too (testnet and live nodes leave their kill-switch state file).
+- The A/B test measures P&L per block in one market; inventory and market regimes carry over between blocks, and a few blocks give a wide standard error.
+- Markouts use the mid when the bot heard the fill; a paper fill is stamped by the paper venue, not by an exchange.
+- Discord is not built.

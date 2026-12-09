@@ -77,6 +77,7 @@ from vietquant.runtime.events import (
     OrderEvent,
     OrderState,
     PositionEvent,
+    QuoteTick,
     instrument_id,
     split_instrument,
 )
@@ -311,6 +312,44 @@ class BinanceUsdmData:
             if len(page) < _FUNDING_LIMIT:
                 break
         return [out[key] for key in sorted(out)]
+
+    def book_ticker(self, symbol: str) -> QuoteTick:
+        """Best bid and ask with sizes (``GET /fapi/v1/ticker/bookTicker``, weight 2 for one
+        symbol).  ``ts_event`` is the venue's transaction time."""
+        sym = normalize_symbol(symbol)
+        row = self._get("/fapi/v1/ticker/bookTicker", {"symbol": sym})
+        try:
+            return QuoteTick(
+                ts_event=int(row["time"]) * 1_000_000,
+                ts_init=now_ns(),
+                instrument=instrument_id(VENUE, sym),
+                bid=Decimal(row["bidPrice"]),
+                bid_size=Decimal(row["bidQty"]),
+                ask=Decimal(row["askPrice"]),
+                ask_size=Decimal(row["askQty"]),
+            )
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            raise AdapterError(f"bookTicker {sym}: unexpected payload ({exc!r})") from None
+
+    def premium_index(self, symbol: str) -> FundingEvent:
+        """Mark and index price with the latest funding rate and the next settlement
+        (``GET /fapi/v1/premiumIndex``, weight 1 for one symbol).  ``rate`` is the predicted
+        rate of the running interval (``settled=False``)."""
+        sym = normalize_symbol(symbol)
+        row = self._get("/fapi/v1/premiumIndex", {"symbol": sym})
+        try:
+            return FundingEvent(
+                ts_event=int(row["time"]) * 1_000_000,
+                ts_init=now_ns(),
+                instrument=instrument_id(VENUE, sym),
+                rate=Decimal(row["lastFundingRate"]),
+                interval_ns=wire.DEFAULT_FUNDING_INTERVAL_NS,
+                mark_price=Decimal(row["markPrice"]),
+                index_price=Decimal(row["indexPrice"]),
+                next_funding_ns=int(row["nextFundingTime"]) * 1_000_000,
+            )
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            raise AdapterError(f"premiumIndex {sym}: unexpected payload ({exc!r})") from None
 
     def symbol_info(self, symbol: str) -> dict[str, Any]:
         """Tick size, lot step, min/max quantity, min notional and status from ``exchangeInfo``.

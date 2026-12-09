@@ -137,6 +137,24 @@ funding 21 settled True every 8 h
 
 - `bars(symbol, interval, start, end)` returns closed bars with `start <= close <= end`, stamped at the bar close, in pages of 1000 klines. The futures klines enum starts at `1m` (a request for `1s` returns HTTP 400, checked 2026-12-08), so `1s` is refused here.
 - `funding_history(symbol, start, end)` returns `FundingEvent`s with `settled=True`, `rate` the rate paid, `mark_price` the mark price of the settlement and `next_funding_ns` 0 (the endpoint does not send it). Special funding rates (dividends) are in the list too. Pages of 1000 rows, which uses the 100 per 5 minutes per IP limit that applies above 200 rows.
+- `book_ticker(symbol)` returns the best bid and ask with sizes as a `QuoteTick` (`GET /fapi/v1/ticker/bookTicker`, weight 2 for one symbol), `ts_event` the venue's transaction time. `premium_index(symbol)` returns a `FundingEvent` with the mark and index prices, `rate` the latest funding rate of the running interval (`settled=False`) and `next_funding_ns` the next settlement (`GET /fapi/v1/premiumIndex`, weight 1 for one symbol). These are one-request snapshots for a status line; the [Telegram bot](bot.md)'s `/price` uses both. Run on 2026-12-09:
+
+```python
+from vietquant.adapters.binance_usdm import BinanceUsdmData
+
+data = BinanceUsdmData()
+quote = data.book_ticker("BTCUSDT")
+print(quote.instrument, quote.bid, quote.bid_size, "/", quote.ask, quote.ask_size)
+funding = data.premium_index("BTCUSDT")
+print("mark", funding.mark_price, "index", funding.index_price, "rate", funding.rate,
+      "next settlement in", (funding.next_funding_ns - funding.ts_event) // 60_000_000_000, "min")
+```
+
+```text
+BINANCE_USDM:BTCUSDT 48200.00 5.055 / 48200.10 2.061
+mark 48200.00000000 index 48226.01043478 rate 0.00004755 next settlement in 392 min
+```
+
 - `rules(symbol)` builds the `crypto.perp` rules with the tick from `PRICE_FILTER` and the step from `LOT_SIZE`; `max_order_quantity` is the `LOT_SIZE` maximum and the `MIN_NOTIONAL` value is in the notes. `symbol_info` returns every filter value as an exact `Decimal`. The fees are the Regular tier of USDT-margined perpetuals (taker 5 bps, maker 2 bps, as in `vietquant.hft.fees`), not read from the account; a resting order that is filled pays the maker rate in the simulated and paper venues.
 
 ## Broker

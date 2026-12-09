@@ -10,6 +10,7 @@ from vietquant.cli.agent import add_agent_parser
 from vietquant.cli.ask import add_ask_parsers
 from vietquant.cli.audit import add_audit_parser
 from vietquant.cli.bench import add_bench_parser
+from vietquant.cli.bot import add_bot_parser
 from vietquant.cli.calibrate import add_calibrate_parser
 from vietquant.cli.card import add_card_parser
 from vietquant.cli.catalog import add_catalog_parsers
@@ -368,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_bench_parser(commands)
     add_serve_parser(commands)
     add_live_parser(commands)
+    add_bot_parser(commands)
     add_feed_parser(commands)
     add_signal_feed_parser(commands)
     add_catalog_parsers(commands)

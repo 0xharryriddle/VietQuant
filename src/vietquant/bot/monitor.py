@@ -1,0 +1,510 @@
+"""Online statistics of one running trading node, for the operator in a chat.
+
+:class:`SessionMonitor` subscribes to a node's bus and keeps, in bounded memory and with
+constant work per event, what a high-frequency operator looks at all day:
+
+* **P&L** - equity now, its peak and drawdown, realized and unrealized P&L, fees, turnover and
+  net P&L per unit of turnover, sampled into an equity curve;
+* **fills and edge** - per instrument: count, volume, the spread captured at the fill (the mid
+  when the fill was heard against the fill price) and markouts after 1, 10 and 60 seconds,
+  whose difference from the capture is the adverse selection;
+* **latency** - feed delay (``ts_init - ts_event``: local receipt minus the venue's stamp, which
+  includes the clock offset between the two) per venue as quantiles, order acknowledgement time
+  (submitted to accepted), the message rate per second and the event-loop lag.  These are the
+  graphs of Jeff Yan's thread on production HFT latency (feed delay against matching-engine time,
+  order and cancel round trips, and the message rate to tell an overloaded exchange from a
+  strategy that cannot keep up);
+* **lead-lag** - for each traded instrument quoted from a reference, the correlation between the
+  reference's mid move and the traded mid's move a lag later, from mids sampled every 250 ms;
+* **alerts** - kill switch, drawdown, feed delay, loop lag, rejection bursts, position near its
+  limit and silent feeds, each with a cooldown.
+
+Every handler runs on the node's event loop; nothing here blocks or allocates per event beyond
+appending to bounded deques.
+"""
+
+from __future__ import annotations
+
+import bisect
+import math
+import time
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
+
+from vietquant.core.domain import Side
+from vietquant.runtime.events import (
+    AccountEvent,
+    BookDelta,
+    BookSnapshot,
+    FillEvent,
+    LogEvent,
+    OrderEvent,
+    OrderState,
+    QuoteTick,
+    TradeTick,
+)
+
+if TYPE_CHECKING:
+    from vietquant.bot.config import AlertConfig
+    from vietquant.runtime.node import Runtime
+
+__all__ = ["Alert", "SessionMonitor", "quantiles", "welch"]
+
+_NS = 1_000_000_000
+_MS = 1_000_000
+MARKOUTS_S = (1, 10, 60)
+_MARKET = (TradeTick, QuoteTick, BookSnapshot, BookDelta)
+_ZERO = Decimal(0)
+
+
+def quantiles(values: Iterable[float], qs: Sequence[float] = (0.5, 0.9, 0.99)) -> list[float]:
+    """Nearest-rank quantiles (``nan`` for no data)."""
+    data = sorted(values)
+    if not data:
+        return [math.nan for _ in qs]
+    n = len(data)
+    return [data[min(n - 1, max(0, math.ceil(q * n) - 1))] for q in qs]
+
+
+class _Moments:
+    """Count, mean and variance by Welford's update."""
+
+    __slots__ = ("n", "mean", "m2")
+
+    def __init__(self) -> None:
+        self.n = 0
+        self.mean = 0.0
+        self.m2 = 0.0
+
+    def add(self, x: float) -> None:
+        self.n += 1
+        delta = x - self.mean
+        self.mean += delta / self.n
+        self.m2 += delta * (x - self.mean)
+
+    @property
+    def sd(self) -> float:
+        return math.sqrt(self.m2 / (self.n - 1)) if self.n > 1 else math.nan
+
+    @property
+    def t(self) -> float:
+        sd = self.sd
+        return self.mean / (sd / math.sqrt(self.n)) if self.n > 1 and sd > 0 else math.nan
+
+
+def welch(a: Sequence[float], b: Sequence[float]) -> tuple[float, float, float]:
+    """``(mean a - mean b, standard error, t)`` of two independent samples (Welch)."""
+    if len(a) < 2 or len(b) < 2:
+        return math.nan, math.nan, math.nan
+    ma, mb = sum(a) / len(a), sum(b) / len(b)
+    va = sum((x - ma) ** 2 for x in a) / (len(a) - 1)
+    vb = sum((x - mb) ** 2 for x in b) / (len(b) - 1)
+    se = math.sqrt(va / len(a) + vb / len(b))
+    diff = ma - mb
+    return diff, se, (diff / se if se > 0 else math.nan)
+
+
+@dataclass
+class _Book:
+    """Per-instrument fill statistics."""
+
+    fills: int = 0
+    buys: Decimal = _ZERO
+    sells: Decimal = _ZERO
+    turnover: Decimal = _ZERO
+    fees: Decimal = _ZERO
+    maker: int = 0
+    capture: _Moments = field(default_factory=_Moments)
+    markouts: dict[int, _Moments] = field(
+        default_factory=lambda: {h: _Moments() for h in MARKOUTS_S}
+    )
+
+
+@dataclass(frozen=True)
+class Alert:
+    kind: str
+    text: str
+    urgent: bool = False
+
+
+class SessionMonitor:
+    """Bus subscriber that keeps a running session's statistics (see the module docstring).
+
+    ``pairs`` are ``(traded, reference)`` instruments for the lead-lag view; ``limits`` the
+    position limit per instrument for the position alert."""
+
+    def __init__(
+        self,
+        runtime: Runtime,
+        *,
+        pairs: Sequence[tuple[str, str]] = (),
+        limits: dict[str, Decimal] | None = None,
+        equity_every_s: float = 10.0,
+        lead_samples: int = 2400,
+        wall: Callable[[], int] = time.time_ns,
+    ) -> None:
+        self.rt = runtime
+        self.pairs = list(pairs)
+        self.limits = dict(limits or {})
+        self.wall = wall
+        self.started_ns = wall()
+        self.start_equity = runtime.accounting.equity
+        self.peak_equity = self.start_equity
+        self.trough_drawdown = _ZERO
+        self.events = 0
+        self.market_events = 0
+        self._per_second: deque[list[int]] = deque(maxlen=600)
+        self._delays: dict[str, deque[float]] = {}
+        self._last_seen: dict[str, int] = {}
+        self._pending_ack: dict[str, int] = {}
+        self._acks: deque[float] = deque(maxlen=2048)
+        self.order_counts: Counter[str] = Counter()
+        self.reject_reasons: Counter[str] = Counter()
+        self._rejects: deque[int] = deque(maxlen=1000)
+        self.books: dict[str, _Book] = {}
+        self.fees = _ZERO
+        self.turnover = _ZERO
+        self.recent_fills: deque[FillEvent] = deque(maxlen=200)
+        self._unreported_fills: list[FillEvent] = []
+        # one queue per horizon, each in due order: (due ns, instrument, side sign, fill price)
+        self._pending_markouts: dict[int, deque[tuple[int, str, int, float]]] = {
+            h: deque() for h in MARKOUTS_S
+        }
+        self.equity_curve: deque[tuple[int, float]] = deque(maxlen=8640)
+        self._equity_every_ns = int(equity_every_s * _NS)
+        self._next_equity = 0
+        self.logs: deque[LogEvent] = deque(maxlen=50)
+        self.loop_lag_ms: deque[float] = deque(maxlen=600)
+        self._lead: dict[tuple[str, str], tuple[deque[float], deque[float]]] = {
+            pair: (deque(maxlen=lead_samples), deque(maxlen=lead_samples)) for pair in self.pairs
+        }
+        self._alerted: dict[str, float] = {}
+        self._kill_reported = False
+        self.account: AccountEvent | None = None
+
+    # -- wiring -------------------------------------------------------------------------------
+
+    def attach(self) -> None:
+        bus = self.rt.bus
+        bus.subscribe(_MARKET, self._on_market, priority=1_000_000)
+        bus.subscribe(OrderEvent, self._on_order, priority=1_000_000)
+        bus.subscribe(FillEvent, self._on_fill, priority=1_000_000)
+        bus.subscribe(LogEvent, self._on_log, priority=1_000_000)
+        bus.subscribe(AccountEvent, self._on_account, priority=1_000_000)
+
+    def _count(self, ts: int) -> None:
+        self.events += 1
+        second = ts // _NS
+        buckets = self._per_second
+        if buckets and buckets[-1][0] == second:
+            buckets[-1][1] += 1
+        else:
+            buckets.append([second, 1])
+
+    def _on_market(self, event: Any) -> None:
+        ts = event.ts_init
+        self._count(ts)
+        self.market_events += 1
+        instrument = event.instrument
+        self._last_seen[instrument] = ts
+        if event.ts_event > 0:
+            venue = instrument.split(":", 1)[0]
+            ring = self._delays.get(venue)
+            if ring is None:
+                ring = self._delays[venue] = deque(maxlen=4096)
+            ring.append((ts - event.ts_event) / _MS)
+
+    def _on_order(self, event: OrderEvent) -> None:
+        self._count(event.ts_init)
+        state = event.state
+        self.order_counts[state.value] += 1
+        cid = event.client_order_id
+        if state is OrderState.SUBMITTED:
+            self._pending_ack[cid] = event.ts_init
+            return
+        sent = self._pending_ack.pop(cid, None)
+        if sent is not None and state is not OrderState.REJECTED:
+            self._acks.append((event.ts_init - sent) / _MS)
+        if state is OrderState.REJECTED:
+            self._rejects.append(event.ts_init)
+            self.reject_reasons[_reason(event.reason)] += 1
+        if len(self._pending_ack) > 10_000:  # orders that never got an answer: forget the oldest
+            for key in list(self._pending_ack)[:5_000]:
+                del self._pending_ack[key]
+
+    def _on_fill(self, fill: FillEvent) -> None:
+        self._count(fill.ts_init)
+        book = self.books.get(fill.instrument)
+        if book is None:
+            book = self.books[fill.instrument] = _Book()
+        book.fills += 1
+        notional = fill.price * fill.quantity
+        if fill.side is Side.BUY:
+            book.buys += fill.quantity
+        else:
+            book.sells += fill.quantity
+        book.turnover += notional
+        book.fees += fill.fee
+        book.maker += fill.liquidity == "maker"
+        self.fees += fill.fee
+        self.turnover += notional
+        self.recent_fills.append(fill)
+        self._unreported_fills.append(fill)
+        sign = 1 if fill.side is Side.BUY else -1
+        price = float(fill.price)
+        mid = self.rt.cache.mid(fill.instrument)
+        if mid is not None and price > 0:
+            book.capture.add(sign * (float(mid) - price) / price * 1e4)
+        for h, queue in self._pending_markouts.items():
+            item = (fill.ts_init + h * _NS, fill.instrument, sign, price)
+            if queue and item[0] < queue[-1][0]:  # a late-stamped fill: keep the queue sorted
+                queue.insert(bisect.bisect(queue, item), item)
+            else:
+                queue.append(item)
+
+    def _on_log(self, event: LogEvent) -> None:
+        if event.level in ("warning", "error"):
+            self.logs.append(event)
+
+    def _on_account(self, event: AccountEvent) -> None:
+        self.account = event
+
+    # -- periodic work (called by the session manager every 250 ms) -----------------------------
+
+    def tick(self, now_ns: int | None = None, *, loop_lag_ms: float | None = None) -> None:
+        now = self.rt.clock.now_ns if now_ns is None else now_ns
+        if loop_lag_ms is not None:
+            self.loop_lag_ms.append(loop_lag_ms)
+        mid_of = self.rt.cache.mid
+        for h, queue in self._pending_markouts.items():
+            while queue and queue[0][0] <= now:
+                _, instrument, sign, price = queue.popleft()
+                mid = mid_of(instrument)
+                book = self.books.get(instrument)
+                if mid is not None and book is not None:
+                    book.markouts[h].add(sign * (float(mid) - price) / price * 1e4)
+        equity = self.rt.accounting.equity
+        if equity > self.peak_equity:
+            self.peak_equity = equity
+        drawdown = self.peak_equity - equity
+        if drawdown > self.trough_drawdown:
+            self.trough_drawdown = drawdown
+        if now >= self._next_equity:
+            self.equity_curve.append((now, float(equity)))
+            self._next_equity = now + self._equity_every_ns
+        cache = self.rt.cache
+        for pair, (traded, ref) in self._lead.items():
+            a, b = cache.mid(pair[0]), cache.mid(pair[1])
+            if a is not None and b is not None and a > 0 and b > 0:
+                traded.append(math.log(float(a)))
+                ref.append(math.log(float(b)))
+
+    # -- views ------------------------------------------------------------------------------------
+
+    def pnl(self) -> dict[str, Any]:
+        acct = self.rt.accounting
+        equity = acct.equity
+        net = equity - self.start_equity
+        return {
+            "equity": equity,
+            "start_equity": self.start_equity,
+            "net": net,
+            "realized": acct.realized_pnl,
+            "unrealized": acct.unrealized_pnl,
+            "fees": self.fees,
+            "turnover": self.turnover,
+            "net_bps": float(net / self.turnover) * 1e4 if self.turnover else math.nan,
+            "peak": self.peak_equity,
+            "drawdown": self.peak_equity - equity,
+            "max_drawdown": self.trough_drawdown,
+            "fills": sum(b.fills for b in self.books.values()),
+            "gross": net + self.fees,
+        }
+
+    def positions(self) -> list[dict[str, Any]]:
+        out = []
+        for snap in self.rt.accounting.positions():
+            limit = self.limits.get(snap.instrument)
+            out.append(
+                {
+                    "instrument": snap.instrument,
+                    "quantity": snap.quantity,
+                    "average_price": snap.average_price,
+                    "mark": snap.mark,
+                    "unrealized": snap.unrealized_pnl,
+                    "limit": limit,
+                    "used_pct": float(abs(snap.quantity) / limit * 100) if limit else math.nan,
+                }
+            )
+        return out
+
+    def fill_table(self) -> list[dict[str, Any]]:
+        rows = []
+        for instrument, book in sorted(self.books.items()):
+            row: dict[str, Any] = {
+                "instrument": instrument,
+                "fills": book.fills,
+                "maker_share": book.maker / book.fills if book.fills else math.nan,
+                "bought": book.buys,
+                "sold": book.sells,
+                "turnover": book.turnover,
+                "fees": book.fees,
+                "capture_bps": book.capture.mean if book.capture.n else math.nan,
+            }
+            for h, stats in book.markouts.items():
+                row[f"markout_{h}s"] = stats.mean if stats.n else math.nan
+                row[f"markout_{h}s_t"] = stats.t
+                row[f"markout_{h}s_n"] = stats.n
+            rows.append(row)
+        return rows
+
+    def rate(self, window_s: int = 10) -> tuple[float, int]:
+        """(messages a second over the last ``window_s`` whole seconds, peak second in 10 min)."""
+        if not self._per_second:
+            return 0.0, 0
+        last = self._per_second[-1][0]
+        recent = [c for s, c in self._per_second if last - window_s < s <= last]
+        peak = max(c for _, c in self._per_second)
+        return sum(recent) / window_s, peak
+
+    def latency(self) -> dict[str, Any]:
+        feeds = {}
+        for venue, ring in sorted(self._delays.items()):
+            p50, p90, p99 = quantiles(ring)
+            feeds[venue] = {"p50": p50, "p90": p90, "p99": p99, "max": max(ring), "n": len(ring)}
+        a50, a90, a99 = quantiles(self._acks)
+        rate, peak = self.rate()
+        lags = list(self.loop_lag_ms)
+        l50, l99 = quantiles(lags, (0.5, 0.99))
+        return {
+            "feeds": feeds,
+            "ack": {"p50": a50, "p90": a90, "p99": a99, "n": len(self._acks)},
+            "rate": rate,
+            "peak_rate": peak,
+            "loop_lag": {"p50": l50, "p99": l99, "max": max(lags) if lags else math.nan},
+            "events": self.events,
+        }
+
+    def lead(
+        self, max_lag: int = 8, step_ms: int = 250, min_samples: int = 240
+    ) -> dict[str, list[tuple[int, float]]]:
+        """Per pair: ``[(lag ms, corr(ref move, traded move lag later)), ...]`` over the sampled
+        window; lag 0 is the same 250 ms step.  Empty until ``min_samples`` steps (a minute at
+        250 ms) are in, because a few dozen mostly-zero moves give spurious correlations."""
+        out: dict[str, list[tuple[int, float]]] = {}
+        for (traded_id, ref_id), (traded, ref) in self._lead.items():
+            x = list(ref)
+            y = list(traded)
+            n = min(len(x), len(y))
+            if n < max(min_samples, 3 * (max_lag + 2)):
+                out[f"{traded_id} vs {ref_id}"] = []
+                continue
+            dx = [x[i + 1] - x[i] for i in range(n - 1)]
+            dy = [y[i + 1] - y[i] for i in range(n - 1)]
+            rows = []
+            for lag in range(max_lag + 1):
+                a = dx[: len(dx) - lag]
+                b = dy[lag:]
+                rows.append((lag * step_ms, _corr(a, b)))
+            out[f"{traded_id} vs {ref_id}"] = rows
+        return out
+
+    def lead_samples(self, pair: str) -> int:
+        """Moves behind :meth:`lead` for ``pair`` (its ``"traded vs ref"`` key)."""
+        for (traded_id, ref_id), (traded, ref) in self._lead.items():
+            if f"{traded_id} vs {ref_id}" == pair:
+                return max(0, min(len(traded), len(ref)) - 1)
+        return 0
+
+    def silence_s(self, now_ns: int) -> dict[str, float]:
+        return {i: (now_ns - ts) / _NS for i, ts in sorted(self._last_seen.items())}
+
+    def take_fills(self) -> list[FillEvent]:
+        out, self._unreported_fills = self._unreported_fills, []
+        return out
+
+    # -- alerts -----------------------------------------------------------------------------------
+
+    def alerts(self, cfg: AlertConfig, now_ns: int | None = None) -> list[Alert]:
+        now = self.rt.clock.now_ns if now_ns is None else now_ns
+        out: list[Alert] = []
+        risk = self.rt.risk
+        if risk.killed and not self._kill_reported:
+            self._kill_reported = True
+            out.append(Alert("kill", f"KILL SWITCH: {risk.kill_reason}", urgent=True))
+        elif not risk.killed:
+            self._kill_reported = False
+
+        def fire(kind: str, text: str) -> None:
+            last = self._alerted.get(kind)
+            if last is not None and now - last < cfg.cooldown_s * _NS:
+                return
+            self._alerted[kind] = now
+            out.append(Alert(kind, text))
+
+        dd = self.peak_equity - self.rt.accounting.equity
+        if cfg.drawdown_usd is not None and dd >= Decimal(str(cfg.drawdown_usd)):
+            fire("drawdown", f"drawdown {float(dd):.2f} USD from the peak")
+        if cfg.drawdown_pct is not None and self.peak_equity > 0:
+            pct = float(dd / self.peak_equity * 100)
+            if pct >= cfg.drawdown_pct:
+                fire("drawdown_pct", f"drawdown {pct:.2f}% from the peak")
+        if cfg.feed_delay_ms is not None:
+            for venue, ring in self._delays.items():
+                recent = list(ring)[-200:]
+                if len(recent) >= 50:
+                    p90 = quantiles(recent, (0.9,))[0]
+                    if p90 > cfg.feed_delay_ms:
+                        fire(f"delay:{venue}", f"{venue} feed delay p90 {p90:.0f} ms")
+        if cfg.loop_lag_ms is not None and self.loop_lag_ms:
+            lag = self.loop_lag_ms[-1]
+            if lag > cfg.loop_lag_ms:
+                fire("loop", f"event loop {lag:.0f} ms late (too much work per event?)")
+        if cfg.rejects_per_min is not None:
+            recent = sum(1 for ts in self._rejects if ts > now - 60 * _NS)
+            if recent >= cfg.rejects_per_min:
+                top = ", ".join(f"{r} ×{n}" for r, n in self.reject_reasons.most_common(2))
+                fire("rejects", f"{recent} rejections in a minute ({top})")
+        if cfg.position_pct is not None:
+            for pos in self.positions():
+                used = pos["used_pct"]
+                if not math.isnan(used) and used >= cfg.position_pct:
+                    fire(
+                        f"position:{pos['instrument']}",
+                        f"{pos['instrument']} position {pos['quantity']} is {used:.0f}% of its "
+                        "limit",
+                    )
+        if cfg.silence_s is not None:
+            for instrument, age in self.silence_s(now).items():
+                if age > cfg.silence_s:
+                    fire(f"silence:{instrument}", f"no {instrument} data for {age:.0f} s")
+        return out
+
+
+def _corr(a: Sequence[float], b: Sequence[float]) -> float:
+    n = min(len(a), len(b))
+    if n < 3:
+        return math.nan
+    ma, mb = sum(a[:n]) / n, sum(b[:n]) / n
+    sab = saa = sbb = 0.0
+    for i in range(n):
+        da, db = a[i] - ma, b[i] - mb
+        sab += da * db
+        saa += da * da
+        sbb += db * db
+    return sab / math.sqrt(saa * sbb) if saa > 0 and sbb > 0 else math.nan
+
+
+def _reason(text: str) -> str:
+    """A short class of a rejection reason (numbers dropped) for counting."""
+    words = []
+    for word in text.split():
+        if any(ch.isdigit() for ch in word):
+            break
+        words.append(word)
+        if len(words) == 5:
+            break
+    return " ".join(words) or "unspecified"

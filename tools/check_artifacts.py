@@ -753,6 +753,17 @@ PACKAGE_FILES = (
     "hft/reference.py",
     "runtime/audit.py",
     "runtime/cross_venue.py",
+    "adapters/rules.py",
+    "bot/__init__.py",
+    "bot/config.py",
+    "bot/core.py",
+    "bot/monitor.py",
+    "bot/research.py",
+    "bot/sessions.py",
+    "bot/telegram.py",
+    "bot/text.py",
+    "bot/views.py",
+    "cli/bot.py",
 )
 
 DIST_INFO_FILES = (
@@ -774,6 +785,7 @@ SDIST_ROOT_FILES = (
 EXAMPLES_FILES = (
     "examples/README.md",
     "examples/agents/mcp_session.py",
+    "examples/bot/telegram.json",
     "examples/custom_temporal_adapter.py",
     "examples/data/bars_clean.csv",
     "examples/data/bars_dirty.csv",
@@ -1563,6 +1575,9 @@ TESTS_FILES = (
     "tests/fixtures/hyperliquid/ws_user_2026-12-08.jsonl",
     "tests/test_hft_reference.py",
     "tests/test_runtime_cross_venue.py",
+    "tests/fake_telegram.py",
+    "tests/test_bot.py",
+    "tests/test_bot_support.py",
 )
 TOOLS_FILES = (
     "tools/bench/native_bench.py",

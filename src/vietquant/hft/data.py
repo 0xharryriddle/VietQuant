@@ -38,6 +38,8 @@ if TYPE_CHECKING:
     from vietquant.lake import Lake
     from vietquant.market.flow import FlowParams
 
+#: recorder kinds :func:`events_from_runtime` turns into tape events.
+_TAPE_KINDS = ("book", "book_delta", "quote", "trade")
 _CSV_FIELDS = ("kind", "exch_ts", "local_ts", "side", "price", "qty", "order_id")
 _SIDE_WORDS = {
     "buy": 1,
@@ -232,10 +234,14 @@ def _trades_first(events: list[Event]) -> list[Event]:
 
 
 def load_jsonl(path: str | Path, asset: HftAsset, *, instrument: str | None = None) -> list[Event]:
-    """Events from recorder JSONL(.gz) file(s) (see :mod:`vietquant.runtime.recorder`)."""
+    """Events from recorder JSONL(.gz) file(s) (see :mod:`vietquant.runtime.recorder`); only the
+    market-data files (of ``instrument``, when given) of a recorder directory are read."""
     from vietquant.runtime.replay import read_jsonl
 
-    return events_from_runtime(read_jsonl(path), asset, instrument=instrument)
+    stream = read_jsonl(
+        path, kinds=_TAPE_KINDS, instruments=None if instrument is None else [instrument]
+    )
+    return events_from_runtime(stream, asset, instrument=instrument)
 
 
 def load_lake(
@@ -278,7 +284,13 @@ def load_jsonl_with_funding(
     """The tape and the funding schedule of one recorder JSONL(.gz) file or directory."""
     from vietquant.runtime.replay import read_jsonl
 
-    stream = list(read_jsonl(path))
+    stream = list(
+        read_jsonl(
+            path,
+            kinds=(*_TAPE_KINDS, "funding"),
+            instruments=None if instrument is None else [instrument],
+        )
+    )
     return (
         events_from_runtime(stream, asset, instrument=instrument),
         funding_from_runtime(stream, convention, instrument=instrument),

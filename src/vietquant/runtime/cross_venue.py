@@ -136,6 +136,70 @@ class CrossVenueMaker(Strategy):
         self.fills = 0
         self.rejected = 0
 
+    # -- live tuning ----------------------------------------------------------------------
+
+    #: Parameters :meth:`set_param` changes while the strategy runs.
+    TUNABLE: tuple[str, ...] = (
+        "half_spread_bps",
+        "quote_size",
+        "max_position",
+        "skew_bps",
+        "requote_ticks",
+        "max_ref_age_s",
+        "basis_halflife_s",
+        "retry_s",
+    )
+
+    def params(self) -> dict[str, Decimal | int | float]:
+        """The tunable parameters as they are now."""
+        return {
+            "half_spread_bps": self.half_spread_bps,
+            "quote_size": self.quote_size,
+            "max_position": self.max_position,
+            "skew_bps": self.skew_bps,
+            "requote_ticks": self.requote_ticks,
+            "max_ref_age_s": self._max_age_ns / _NS,
+            "basis_halflife_s": self._tau_ns * math.log(2.0) / _NS,
+            "retry_s": self._retry_ns / _NS,
+        }
+
+    def set_param(self, name: str, value: Decimal | int | float | str) -> Decimal | int | float:
+        """Change one of :attr:`TUNABLE` with the constructor's checks; returns the value now
+        in force.  The next wake-up quotes with it (a working quote is replaced once its target
+        moves ``requote_ticks``)."""
+        if name not in self.TUNABLE:
+            raise ValueError(f"{name!r} is not tunable; choose from {', '.join(self.TUNABLE)}")
+        if name == "requote_ticks":
+            ticks = int(Decimal(str(value)))
+            if ticks < 1 or Decimal(str(value)) != ticks:
+                raise ValueError("requote_ticks must be a positive integer")
+            self.requote_ticks = ticks
+            return ticks
+        if name in ("max_ref_age_s", "basis_halflife_s", "retry_s"):
+            seconds = float(value)
+            if not (math.isfinite(seconds) and seconds >= 0):
+                raise ValueError(f"{name} must be a finite number >= 0")
+            if name == "basis_halflife_s":
+                if seconds <= 0:
+                    raise ValueError("basis_halflife_s must be positive")
+                self._tau_ns = seconds * _NS / math.log(2.0)
+            elif name == "max_ref_age_s":
+                self._max_age_ns = int(seconds * _NS)
+            else:
+                self._retry_ns = int(seconds * _NS)
+            return seconds
+        number = to_decimal(value, name)
+        if name in ("half_spread_bps", "quote_size") and number <= 0:
+            raise ValueError(f"{name} must be positive")
+        if name == "skew_bps" and number < 0:
+            raise ValueError("skew_bps must be >= 0")
+        size = number if name == "quote_size" else self.quote_size
+        cap = number if name == "max_position" else self.max_position
+        if cap < size:
+            raise ValueError("max_position must be at least quote_size")
+        setattr(self, name, number)
+        return number
+
     # -- events ---------------------------------------------------------------------------
 
     def on_start(self) -> None:

@@ -21,25 +21,22 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import tempfile
 import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from vietquant.adapters.rules import provider_rules
 from vietquant.hft import data as hd
 from vietquant.hft.asset import FeeModel, HftAsset
 from vietquant.hft.engine import HftBacktest
 from vietquant.hft.latency import ConstantLatency
 from vietquant.hft.reference import ref_from_runtime
 from vietquant.hft.strategies import CrossVenueMaker
-from vietquant.runtime.audit import audit_recording
+from vietquant.runtime.audit import audit_recording, options_from_config
 from vietquant.runtime.node import TradingNode
 from vietquant.runtime.replay import merge_events
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paper_cross_venue import provider_rules  # noqa: E402
 
 MARKET_KINDS = ("book", "book_delta", "quote", "trade")
 
@@ -66,18 +63,8 @@ def instrument_files(recording: Path, instrument: str, kinds: tuple[str, ...]) -
 def audit(
     paths: list[Path], config: dict[str, Any], rules: dict, fill_window_s: float
 ) -> dict[str, Any]:
-    strategies = config["strategies"]
-    risk = config.get("risk", {})
     report = audit_recording(
-        paths,
-        rules=rules,
-        initial_cash=Decimal(config.get("account", {}).get("initial_cash", "100000")),
-        max_position={k: Decimal(v) for k, v in risk.get("max_position_by_instrument", {}).items()},
-        max_orders_per_second=risk.get("max_orders_per_second"),
-        expect_maker=True,
-        references={s["params"]["instrument"]: s["params"]["reference"] for s in strategies},
-        max_ref_age_s=5.0,
-        fill_window_s=fill_window_s,
+        paths, rules=rules, fill_window_s=fill_window_s, **options_from_config(config)
     )
     print(report.format_text(), flush=True)
     return report.to_dict()

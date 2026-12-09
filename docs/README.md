@@ -103,6 +103,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Cross-venue market making](cross-venue.md) | Reference feeds of other venues in the tick simulator, a maker that quotes one venue at another's price, the `ref_lead` signal, and results on Hyperliquid quoted from Binance. |
 | [Native hot path](hot-path.md) | Book, signal and quoting decisions in Rust with an identical Python reference, and the benchmark. |
 | [Operations and protections](operations.md) | Trading protections, point-in-time universe filters and webhook/Telegram notifications. |
+| [Telegram bot](bot.md) | Run, watch, pause, tune and A/B-test trading sessions and start research jobs from Telegram, with roles, confirmations and an audit log. |
 | [Strategy audits](strategy-audit.md) | Look-ahead and recursive-indicator audits of any bar strategy. |
 | [Deployment](deployment.md) | The authenticated API server, Docker, the docs site and the release workflows. |
 | [Visualization](visualization.md) | Dashboards, tearsheets, SVG charts and notebook display. |

@@ -1,0 +1,236 @@
+"""Research from a chat: quick market queries and long jobs in child processes.
+
+Quick queries (a price, a book, funding) are one or two keyless REST calls made in a worker
+thread with a deadline, so the event loop that runs the trading sessions never waits on the
+network.  Anything that computes for longer (a Research Card from ``vietquant ask``, an
+order-flow study, a session audit, a recipe) runs as ``python -m vietquant ...`` in a child
+process: it cannot hold the trading loop's GIL, a crash stays in the child, and a deadline
+kills it.  The child gets the bot's environment without the chat token.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import itertools
+import os
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+__all__ = ["Job", "Jobs", "market_snapshot"]
+
+_OUTPUT_MAX = 1 << 20  # bytes of stdout kept per job
+
+
+@dataclass
+class Job:
+    id: int
+    what: str
+    argv: list[str]
+    chat: int | str
+    user: int
+    workdir: Path
+    outputs: list[Path] = field(default_factory=list)
+    state: str = "queued"
+    started: float = 0.0
+    finished: float = 0.0
+    returncode: int | None = None
+    stdout: str = ""
+    stderr: str = ""
+    process: asyncio.subprocess.Process | None = None
+    task: asyncio.Task[None] | None = None
+
+    @property
+    def seconds(self) -> float:
+        end = self.finished or time.monotonic()
+        return end - self.started if self.started else 0.0
+
+
+class Jobs:
+    """At most ``max_jobs`` child processes at once, each with ``timeout_s``.
+
+    ``on_done(job)`` runs on the loop when a job ends in any state."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        timeout_s: float = 900.0,
+        max_jobs: int = 1,
+        hide_env: Sequence[str] = (),
+        python: str = sys.executable,
+        on_done: Callable[[Job], None] | None = None,
+    ) -> None:
+        self.root = root
+        self.timeout_s = timeout_s
+        self.python = python
+        self.hide_env = set(hide_env)
+        self.on_done = on_done or (lambda job: None)
+        self._slots = asyncio.Semaphore(max_jobs)
+        self._ids = itertools.count(1)
+        self.jobs: dict[int, Job] = {}
+
+    def running(self) -> list[Job]:
+        return [j for j in self.jobs.values() if j.state in ("queued", "running")]
+
+    def submit(
+        self,
+        what: str,
+        argv: list[str],
+        *,
+        chat: int | str,
+        user: int,
+        outputs: Sequence[str] = (),
+    ) -> Job:
+        """Queue ``vietquant <argv>``; ``outputs`` are file names the job writes in its own
+        directory (sent back when it succeeds).  ``argv`` is passed without a shell."""
+        number = next(self._ids)
+        workdir = self.root / f"job-{number:05d}"
+        workdir.mkdir(parents=True, exist_ok=True)
+        job = Job(
+            number,
+            what,
+            list(argv),
+            chat,
+            user,
+            workdir,
+            outputs=[workdir / name for name in outputs],
+        )
+        self.jobs[number] = job
+        job.task = asyncio.get_running_loop().create_task(self._run(job))
+        if len(self.jobs) > 200:  # forget the oldest finished jobs
+            for key in sorted(self.jobs)[:50]:
+                if self.jobs[key].state not in ("queued", "running"):
+                    del self.jobs[key]
+        return job
+
+    def cancel(self, number: int) -> bool:
+        job = self.jobs.get(number)
+        if job is None or job.state not in ("queued", "running"):
+            return False
+        if job.task is not None:
+            job.task.cancel()
+        return True
+
+    async def _run(self, job: Job) -> None:
+        env = {k: v for k, v in os.environ.items() if k not in self.hide_env}
+        env["PYTHONUNBUFFERED"] = "1"
+        try:
+            async with self._slots:
+                job.state = "running"
+                job.started = time.monotonic()
+                proc = await asyncio.create_subprocess_exec(
+                    self.python,
+                    "-m",
+                    "vietquant",
+                    *job.argv,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    cwd=str(job.workdir),
+                    env=env,
+                )
+                job.process = proc
+                try:
+                    out, err = await asyncio.wait_for(proc.communicate(), self.timeout_s)
+                except TimeoutError:
+                    _kill(proc)
+                    await proc.wait()
+                    job.state = "timeout"
+                    job.stderr = f"stopped after {self.timeout_s:.0f} s"
+                    return
+                job.returncode = proc.returncode
+                job.stdout = out[:_OUTPUT_MAX].decode("utf-8", "replace")
+                job.stderr = err[-4000:].decode("utf-8", "replace")
+                job.state = "done" if proc.returncode in (0, 1) else "failed"
+        except asyncio.CancelledError:
+            if job.process is not None and job.process.returncode is None:
+                _kill(job.process)
+                with contextlib.suppress(Exception):
+                    await job.process.wait()
+            job.state = "cancelled"
+        except OSError as exc:
+            job.state = "failed"
+            job.stderr = f"{type(exc).__name__}: {exc}"
+        finally:
+            job.finished = time.monotonic()
+            if not job.started:
+                job.started = job.finished
+            self.on_done(job)
+
+    async def shutdown(self) -> None:
+        for job in self.running():
+            if job.task is not None:
+                job.task.cancel()
+        tasks = [j.task for j in self.jobs.values() if j.task is not None and not j.task.done()]
+        if tasks:
+            await asyncio.wait(tasks, timeout=10)
+
+
+def _kill(proc: asyncio.subprocess.Process) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        proc.kill()
+
+
+# -- quick market queries ------------------------------------------------------------------------
+
+
+def market_snapshot(coin: str, *, depth: int = 5) -> dict[str, Any]:
+    """Hyperliquid's book and funding for ``coin`` next to Binance USD-M's ``<coin>USDT`` book
+    ticker and premium index, from keyless REST calls (blocking; run it in a thread).
+
+    Each venue's part is ``None`` with an ``error`` when its call failed, so one venue being
+    down does not hide the other."""
+    from vietquant.adapters.binance_usdm import BinanceUsdmData
+    from vietquant.adapters.hyperliquid import HyperliquidData
+
+    symbol = coin.upper().removesuffix("USDT")
+    out: dict[str, Any] = {"coin": symbol, "time_ns": time.time_ns()}
+    try:
+        hl = HyperliquidData()
+        book = hl.book(symbol)
+        funding = hl.funding([symbol])
+        bids = [(lv.price, lv.size) for lv in book.bids[:depth]]
+        asks = [(lv.price, lv.size) for lv in book.asks[:depth]]
+        out["hyperliquid"] = {
+            "bids": bids,
+            "asks": asks,
+            "mid": (bids[0][0] + asks[0][0]) / 2 if bids and asks else None,
+            "delay_ms": (book.ts_init - book.ts_event) / 1e6 if book.ts_event else None,
+            "funding": funding[0].rate if funding else None,
+            "funding_interval_h": funding[0].interval_ns / 3.6e12 if funding else None,
+            "mark": funding[0].mark_price if funding else None,
+            "open_interest": funding[0].open_interest if funding else None,
+        }
+    except Exception as exc:
+        out["hyperliquid"] = None
+        out["hyperliquid_error"] = f"{type(exc).__name__}: {exc}"
+    try:
+        bn = BinanceUsdmData()
+        quote = bn.book_ticker(symbol + "USDT")
+        premium = bn.premium_index(symbol + "USDT")
+        out["binance"] = {
+            "bid": quote.bid,
+            "ask": quote.ask,
+            "bid_size": quote.bid_size,
+            "ask_size": quote.ask_size,
+            "mid": (quote.bid + quote.ask) / 2 if quote.bid and quote.ask else None,
+            "delay_ms": (quote.ts_init - quote.ts_event) / 1e6 if quote.ts_event else None,
+            "funding": premium.rate,
+            "mark": premium.mark_price,
+            "index": premium.index_price,
+            "next_funding_ns": premium.next_funding_ns,
+        }
+    except Exception as exc:
+        out["binance"] = None
+        out["binance_error"] = f"{type(exc).__name__}: {exc}"
+    hl_mid = (out.get("hyperliquid") or {}).get("mid")
+    bn_mid = (out.get("binance") or {}).get("mid")
+    if hl_mid and bn_mid:
+        out["basis_bps"] = float((Decimal(hl_mid) / Decimal(bn_mid) - 1) * 10_000)
+    return out

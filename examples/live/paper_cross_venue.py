@@ -2,8 +2,9 @@
 
 A JSON node config names a market profile, not provider rules, so this script reads each
 traded instrument's rules from the keyless public API (Hyperliquid ``meta``, Binance USD-M
-``exchangeInfo``), builds the node with them and runs it on the live feeds.  Fills are
-simulated by the paper venue; nothing is sent to an exchange.  With ``--out`` the run summary
+``exchangeInfo``) with ``vietquant.adapters.rules.provider_rules``, builds the node with
+them and runs it on the live feeds.  Fills are simulated by the paper venue; nothing is sent
+to an exchange.  With ``--out`` the run summary
 (orders, fills, P&L, every strategy's counters) is written as JSON.
 
     python examples/live/paper_cross_venue.py examples/live/paper_cross_venue_maker.json \\
@@ -16,30 +17,9 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
 
-from vietquant.adapters.binance_usdm import BinanceUsdmData
-from vietquant.adapters.hyperliquid import HyperliquidData
-from vietquant.markets.base import MarketRules
-from vietquant.runtime.events import split_instrument
+from vietquant.adapters.rules import provider_rules
 from vietquant.runtime.node import TradingNode
-
-
-def provider_rules(instruments: list[str]) -> dict[str, MarketRules]:
-    """Rules of each ``HYPERLIQUID:*`` and ``BINANCE_USDM:*`` instrument from the public API."""
-    sources: dict[str, Any] = {}
-    out: dict[str, MarketRules] = {}
-    for instrument in instruments:
-        venue, symbol = split_instrument(instrument)
-        if venue not in sources:
-            if venue == "HYPERLIQUID":
-                sources[venue] = HyperliquidData()
-            elif venue == "BINANCE_USDM":
-                sources[venue] = BinanceUsdmData()
-            else:
-                raise SystemExit(f"no provider rules for venue {venue!r}")
-        out[instrument] = sources[venue].rules(symbol)
-    return out
 
 
 def main() -> None:

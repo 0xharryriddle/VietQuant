@@ -3,6 +3,8 @@
 * ``live run CONFIG``: backtest, paper or live session from a node config (``--mode`` overrides
   the config; ``live`` mode also needs ``--live`` and the config's explicit acknowledgement).
 * ``live replay CONFIG``: run the config's ``replay`` section as a deterministic backtest.
+* ``live audit RECORDING``: check a recording made with ``record.kinds: "all"`` against the
+  session invariants of :mod:`vietquant.runtime.audit`.
 * ``feed record PROVIDER``: stream a provider's events into a JSONL directory.
 * ``feed tail PROVIDER``: print a provider's events as JSON lines.
 """
@@ -60,6 +62,30 @@ def add_live_parser(commands: argparse._SubParsersAction) -> None:
     replay.add_argument("config", type=Path)
     replay.add_argument("--json", action="store_true", help="print the summary as JSON")
     replay.add_argument("--html", type=Path, help="write the runtime dashboard to this file")
+
+    audit = actions.add_parser(
+        "audit",
+        help="check a recorded session (orders, fills, positions, cash) against its invariants",
+    )
+    audit.add_argument("recording", type=Path, nargs="+", help="recorder directories or files")
+    audit.add_argument(
+        "--config",
+        type=Path,
+        help="the node config of the session: initial cash, risk limits, references",
+    )
+    audit.add_argument(
+        "--provider-rules",
+        action="store_true",
+        help="read tick, lot and fees from the venues' public APIs to check every fee",
+    )
+    audit.add_argument(
+        "--fill-window",
+        type=float,
+        default=0.0,
+        metavar="S",
+        help="seconds a paper venue may stamp a fill after its market event (paper: 0.25)",
+    )
+    audit.add_argument("--json", action="store_true", help="print the report as JSON")
 
 
 def add_feed_parser(commands: argparse._SubParsersAction) -> None:
@@ -367,5 +393,32 @@ def _kill(args: argparse.Namespace) -> int:
     return 0
 
 
-_LIVE_HANDLERS = {"run": _run, "kill": _kill, "replay": _replay}
+def _audit(args: argparse.Namespace) -> int:
+    from vietquant.runtime.audit import audit_recording, options_from_config
+
+    options: dict[str, Any] = {}
+    config: dict[str, Any] = {}
+    if args.config is not None:
+        config = _load_config(args.config)
+        options = options_from_config(config)
+    if args.provider_rules:
+        from vietquant.adapters.rules import provider_rules
+
+        names: list[str] = []
+        for entry in config.get("strategies", []):
+            names += [n for n in entry.get("instruments", []) if n not in names]
+        if not names:
+            raise ValueError("--provider-rules needs --config with strategy instruments")
+        options["rules"] = provider_rules(names)
+    if args.fill_window < 0:
+        raise ValueError("--fill-window must be >= 0")
+    report = audit_recording(args.recording, fill_window_s=args.fill_window, **options)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2, default=str))
+    else:
+        print(report.format_text())
+    return 0 if report.ok else 1
+
+
+_LIVE_HANDLERS = {"run": _run, "kill": _kill, "replay": _replay, "audit": _audit}
 _FEED_HANDLERS = {"record": _record, "tail": _tail}

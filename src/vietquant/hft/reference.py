@@ -99,22 +99,9 @@ def load_ref_jsonl(
     ``instrument`` are read (the recorder names them ``<kind>__<VENUE>_<SYMBOL>.jsonl[.gz]``), so
     a large ``book_delta`` file is not parsed when only quotes are wanted.
     """
-    from vietquant.runtime.replay import merge_events, read_jsonl
+    from vietquant.runtime.replay import read_jsonl
 
-    target = Path(path)
-    if target.is_dir():
-        tag = instrument.replace(":", "_")
-        files = sorted(
-            f
-            for kind in kinds
-            for pattern in (f"{kind}__{tag}.jsonl", f"{kind}__{tag}.jsonl.gz")
-            for f in target.rglob(pattern)
-        )
-        if not files:
-            raise ValueError(f"no {'/'.join(kinds)} files for {instrument} under {target}")
-        stream: Iterable[Any] = merge_events(*files)
-    else:
-        stream = read_jsonl(target)
+    stream = read_jsonl(Path(path), kinds=kinds, instruments=[instrument])
     return ref_from_runtime(
         stream, asset, instrument=instrument, kinds=kinds, prices_only=prices_only
     )
