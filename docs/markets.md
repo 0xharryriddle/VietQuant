@@ -177,7 +177,8 @@ NYSE holidays are computed by rule (including Good Friday from the Easter comput
 
 ## Crypto, FX and futures
 
-- `crypto.spot_for(tick, lot)` and `crypto.perpetual_for(tick, lot, margin=...)` build symbol-specific rules from exchange metadata (the crypto adapters return tick and lot sizes).
+- `crypto.spot_for(tick, lot)` and `crypto.perpetual_for(tick, lot, margin=..., taker_bps=..., maker_bps=...)` build symbol-specific rules from exchange metadata (the crypto adapters return tick and lot sizes).
+- `FeeSchedule.maker_bps`, when set, replaces `commission_bps` for fills that added liquidity (a resting limit order that was hit). The simulated and paper venues pass the fill's liquidity, so a maker strategy pays the maker rate; with `maker_bps=None` (the default of every profile) every fill pays `commission_bps`. The Hyperliquid and Binance USD-M adapters' `rules()` set both rates.
 - `fx.pair("USD/JPY")` picks the pip size, and `fx.value_date(trade_date)` computes the spot value date; currency holidays are ignored.
 - `futures.contract(symbol, multiplier, tick, margin)` builds a specific contract. Month codes (`F`…`Z`), `contract_symbol`, `parse_contract_symbol` and `expiry_date` cover common expiry rules. CME holiday halts are rule-based approximations.
 

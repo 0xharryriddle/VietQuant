@@ -320,7 +320,8 @@ class BinanceUsdmData:
         return wire.parse_symbol_info(self._get("/fapi/v1/exchangeInfo"), symbol)
 
     def rules(self, symbol: str) -> MarketRules:
-        """``crypto.perp`` rules with this symbol's tick (``PRICE_FILTER``) and step (``LOT_SIZE``).
+        """``crypto.perp`` rules with this symbol's tick (``PRICE_FILTER``) and step (``LOT_SIZE``),
+        the Regular tier's taker 5 bps and maker 2 bps (``vietquant.hft.fees``).
 
         ``max_order_quantity`` is the ``LOT_SIZE`` maximum; the minimum notional of
         ``MIN_NOTIONAL`` is added to the notes (it is not a field of ``MarketRules``).
@@ -330,7 +331,13 @@ class BinanceUsdmData:
         from vietquant.markets.crypto import perpetual_for
 
         info = self.symbol_info(symbol)
-        rules = perpetual_for(info["tick_size"], info["lot_size"], symbol=str(info["symbol"]))
+        rules = perpetual_for(
+            info["tick_size"],
+            info["lot_size"],
+            symbol=str(info["symbol"]),
+            taker_bps=Decimal(5),
+            maker_bps=Decimal(2),
+        )
         return dataclasses.replace(
             rules,
             max_order_quantity=info["max_qty"],

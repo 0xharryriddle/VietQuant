@@ -294,6 +294,7 @@ class HyperliquidData:
             symbol=item.coin,
             margin=Decimal(1) / Decimal(max(item.max_leverage, 1)),
             taker_bps=Decimal("4.5"),
+            maker_bps=Decimal("1.5"),
         )
         return replace(
             base,

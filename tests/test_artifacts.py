@@ -765,6 +765,8 @@ WHEEL_FILES = (
     "vietquant/runtime/reconcile.py",
     "vietquant/runtime/venues/multi.py",
     "vietquant/hft/reference.py",
+    "vietquant/runtime/audit.py",
+    "vietquant/runtime/cross_venue.py",
 )
 SDIST_FILES = (
     ".gitignore",
@@ -2330,6 +2332,12 @@ SDIST_FILES = (
     "tools/bench_hotpath.py",
     "src/vietquant/hft/reference.py",
     "tests/test_hft_reference.py",
+    "src/vietquant/runtime/audit.py",
+    "src/vietquant/runtime/cross_venue.py",
+    "tests/test_runtime_cross_venue.py",
+    "examples/live/paper_cross_venue.py",
+    "examples/live/paper_cross_venue_maker.json",
+    "examples/live/verify_paper_session.py",
 )
 
 

@@ -1,5 +1,5 @@
 ---
-description: "Cross-venue market making in the tick simulator: reference feeds of other venues, a maker that quotes Hyperliquid at Binance's price, the ref_lead signal, and in-sample and out-of-sample results on recorded data."
+description: "Cross-venue market making: reference feeds of other venues in the tick simulator, a maker that quotes Hyperliquid at Binance's price, the ref_lead signal, in-sample and out-of-sample results on recorded data, and a four-hour paper session on live feeds checked by an audit and a replay."
 ---
 
 # Cross-venue market making
@@ -17,6 +17,8 @@ quoted from Binance USD-M.
 | `CrossVenueMaker` (`"cross_maker"`) | Quotes the traded book around `ref_mid * exp(basis)`, the reference price moved onto the traded venue by a slow average of the price difference, with an inventory skew. |
 | `ref_lead` in `vietquant hft study --ref` | How far the reference moved over the last window beyond the traded book, judged out of sample like the [order-flow signals](crypto-alpha.md). |
 | `examples/hft/cross_venue_grid.py` | Runs the maker and a reference-blind control over half spreads, queue models and latency scenarios, chosen on one half of a recording and judged on the other. |
+| `cross_venue_maker` (event runtime) | The same maker as a [runtime strategy](live.md#built-in-strategies), for paper, testnet and live nodes on real feeds. |
+| `examples/live/paper_cross_venue.py`, `verify_paper_session.py` | Run a paper session with the venues' own rules, then audit its recording, replay it in backtest mode and run the tick simulator on it. |
 
 Everything here is a simulation. It never sends an order; [live crypto](live-crypto.md) covers that side.
 
@@ -295,8 +297,103 @@ inside the one-request-per-USDC rule. ETH at 8 orders a second is within the IP 
   that a machine near Hyperliquid would receive Binance 5 or 50 ms after Binance stamps it. Neither was measured.
 * Other makers who also read Binance are in the recorded book only as the depth they showed; a quote that would have
   changed their behaviour is not simulated.
-* Nothing here was sent to a venue. The next step is the testnet ([live crypto](live-crypto.md)): real order
-  latency, real fills and the [divergence report](hft-calibration.md#divergence).
+* Nothing here was sent to a venue. [Paper trading on live feeds](#paper-trading-on-live-feeds) runs the same rules
+  on the next day's live data with simulated fills; the step after that is the testnet ([live
+  crypto](live-crypto.md)): real order latency, real fills and the [divergence report](hft-calibration.md#divergence).
+
+## Paper trading on live feeds
+
+`cross_venue_maker` is the maker above written as an event-runtime strategy: the same basis average, fair value,
+skew, post-only quotes, `requote_ticks` threshold and pull on a quiet reference, with prices in `Decimal` and the
+node's clock instead of integer ticks and the simulator's. In a `paper` node it reads live feeds and its orders go
+to the simulated venue with the queue and latency models of the tick simulator; nothing leaves the process. After a
+rejection a side waits `retry_s` (1 s) before it quotes again, and every minute the strategy logs its position,
+equity and counters, so a recording keeps a P&L trail.
+
+A JSON node config names a market profile, not a venue's rules, so `examples/live/paper_cross_venue.py` reads each
+instrument's tick ladder, lot and fees from the public API (Hyperliquid tier 0: maker 1.5 bps, taker 4.5 bps) and
+builds the node with them:
+
+```bash
+python examples/live/paper_cross_venue.py examples/live/paper_cross_venue_maker.json \
+    --duration 14400 --record-dir runs/paper1 --out runs/paper1/summary.json
+python examples/live/verify_paper_session.py examples/live/paper_cross_venue_maker.json \
+    --recording runs/paper1 --out runs/paper1/verify.json
+```
+
+The config quotes Hyperliquid BTC and ETH (L2 books and trades) from Binance USD-M BTCUSDT and ETHUSDT quotes at
+a 2 bps half spread, `requote_ticks` 3, about 1 000 USD a side (0.021 BTC, 0.7 ETH) and at most five quotes of
+inventory, with the risk-averse queue, 100 ms of order latency each way, a risk limit of 30 orders a second and
+`record.kinds: "all"`.
+
+### A four-hour session
+
+Run from a laptop in Vietnam from 04:03 to 08:03 UTC on 2026-12-09, the day after the recordings above, with the
+settings chosen there:
+
+| | BTC | ETH | Total |
+|---|---:|---:|---:|
+| Maker fills | 444 | 195 | 639 |
+| Turnover (USD) | 445 781 | 192 718 | 638 500 |
+| Realized P&L before fees | 27.87 | −53.95 | −26.08 |
+| Maker fees | 66.87 | 28.91 | 95.77 |
+| Orders a second | 1.24 | 0.34 | at most 30 in any second |
+
+Equity went from 20 000 to 19 878.83 USD: **−121.17 USD, −1.9 bps of turnover**. The P&L trail shows where. After
+three hours the maker was 31 USD ahead before fees and 13 USD behind after them. In the next quarter hour BTC rose
+1.1% (mid 47 627 to 48 141); the maker was filled 188 times, about as often on each side (BTC 70 buys and 75
+sells), and lost 86 USD before fees. The last 45 minutes won back 6.64 USD after fees. The average markout of a fill against the later Hyperliquid mid was
++0.22 bps after 1 s (*t* 0.3) and −0.31 bps after 60 s (*t* −0.4): the fills earned none of the 2 bps half spread
+they were quoted at, and the fee is 1.5 bps.
+
+So on this session the strategy lost money in paper, where the six hours of recordings above showed a small
+positive net result out of sample. One session of four hours is no more a verdict than six hours of recording
+was; what it does show is how much one fast move can take from a maker whose edge is a fraction of a basis point
+per fill.
+
+Two behaviours to know before reading more into it:
+
+* The reference counts as stale when its *mid has not changed* for 5 s, as in the tick simulator. On this quiet
+  day Binance BTCUSDT's touch stood still for more than 5 s in 83 stretches totalling 642 s of the first 2 313 s
+  (28%), and the maker pulled its quotes then. A rule on feed silence instead (no reference event for 5 s) would
+  quote more; it was not tested.
+* Inventory can briefly pass `max_position`: the strategy checks its filled position, and a fill that lands while a
+  replacement is in flight adds to it. BTC peaked at 0.126 against a strategy limit of 0.105; the risk engine's
+  0.147 held. Over the session it refused 65 orders for the position limit and 23 for the order rate, and the
+  venue refused 23 post-only quotes that would have crossed after the book moved during their 100 ms.
+
+### What the verification checked
+
+`verify_paper_session.py` checks the session three ways.
+
+| | Paper session | Replay in backtest mode | Tick simulator |
+|---|---:|---:|---:|
+| Orders | 22 734 | 22 730 | 27 672 |
+| Fills | 639 | 654 | 581 |
+| Fees (USD) | 95.77 | 98.02 | 74.02 |
+| Net P&L (USD, marked to the last mid) | −121.52 | −117.86 | −117.05 |
+| Audit violations | 0 | 0 | not audited |
+
+The **audit** (`vietquant.runtime.audit`, see [replay and recording](live.md#replay-and-recording)) went through
+68 117 order events and 639 fills of the paper recording with no violation: every fill belongs to an acknowledged
+order, none came after a cancel, none passed its limit, all were maker fills charged exactly the fee schedule,
+every one had a trade or touch at its price within 0.25 s before its venue stamp, positions always equalled the sum
+of fills and stayed inside the risk limit, no second saw more than 30 orders reach the venue, no order went out
+with the reference unchanged for more than 5 s, and the final cash equals the starting cash plus realized P&L minus
+fees.
+
+The **replay** feeds the 14.85 million recorded market events through the same config in `backtest` mode, where the
+clock is the events' own stamps instead of the wall clock. It sent 4 fewer orders, made 15 more fills and ended
+3.66 USD better; the difference is the paper session's processing time (a decision made a millisecond later sees
+a different book). Its own recording passes the same audit.
+
+The **tick simulator** (`CrossVenueMaker` in `HftBacktest`, integer ticks, the risk-averse queue, the same latency)
+lands within 4.5 USD of the paper result in total, with fewer BTC fills (383 against 444) and fees lower by a
+quarter, so the paper session and the research engine agree on the sign and the size of the result.
+
+The audit also found a fault, fixed in the same change: the paper venue stamped a report that its clock delivered
+late with the scheduled time, so 623 of 68 117 order events were recorded up to 97 ms behind events already
+written, and replay refused the files as unsorted. Reports now carry the time the runtime heard them.
 
 ## Diagnostics
 

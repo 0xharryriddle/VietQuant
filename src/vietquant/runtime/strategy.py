@@ -1046,6 +1046,7 @@ def _builtin_strategies() -> dict[str, Any]:
     return {
         MarketMaker.name: MarketMaker,
         TwapExecutor.name: TwapExecutor,
+        "cross_venue_maker": lazy("vietquant.runtime.cross_venue:CrossVenueMaker"),
         "algo_executor": lazy("vietquant.runtime.executors:AlgoExecutor"),
         "webhook": lazy("vietquant.runtime.webhook:WebhookStrategy"),
         "rl_policy": lazy("vietquant.rl.runtime_env:PolicyStrategy"),
