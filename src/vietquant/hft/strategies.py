@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from vietquant.hft.engine import HftBacktest
-from vietquant.hft.orders import TimeInForce
+from vietquant.hft.orders import Request, TimeInForce
 
 
 @dataclass(slots=True)
@@ -172,9 +172,67 @@ class CrossVenueMaker:
             bt.clear_inactive_orders()
 
 
+@dataclass(slots=True)
+class TouchMaker:
+    """Post-only quoter that joins the touch: one order per side at the best bid and best ask.
+
+    Every ``interval_ns`` of local time it reads the book the strategy sees and keeps one
+    ``qty_lots`` GTX (post-only) order at the best bid and one at the best ask.  A side whose
+    touch moved is cancelled and re-quoted under a fresh id; a side whose live order already sits
+    at the touch is left alone, so its queue position is kept.  A post-only order that would
+    cross on arrival (the touch moved while it was in flight) expires and is re-quoted at the
+    next wake-up.  Quoting a side stops while ``position + qty_lots`` would pass ``max_position``
+    lots (long) or ``position - qty_lots`` would pass ``-max_position`` (short).  The cap reads
+    the position the strategy has been told, so fills still in flight can overshoot it by one
+    order.
+
+    It never reads fees or cash, so the fills of one run can be re-priced under any fee schedule
+    (:func:`vietquant.hft.feestudy.fee_study`).  It uses only the strategy API, so it runs on the
+    Python engine and on the native core.
+    """
+
+    qty_lots: int = 1
+    max_position: int = 5
+    interval_ns: int = 100_000_000
+
+    def __post_init__(self) -> None:
+        if self.qty_lots < 1 or self.max_position < self.qty_lots:
+            raise ValueError("need 1 <= qty_lots <= max_position")
+        if self.interval_ns < 1:
+            raise ValueError("interval_ns must be positive")
+
+    def __call__(self, bt: HftBacktest) -> None:
+        live: dict[int, int] = {}  # side -> order id
+        next_id = 1
+        while bt.elapse(self.interval_ns):
+            d = bt.depth
+            if not (d.has_bid and d.has_ask):
+                continue
+            pos = bt.position
+            for side, price, allowed in (
+                (1, d.best_bid_tick, pos + self.qty_lots <= self.max_position),
+                (-1, d.best_ask_tick, pos - self.qty_lots >= -self.max_position),
+            ):
+                oid = live.get(side)
+                order = bt.orders.get(oid) if oid is not None else None
+                if order is not None and order.status.active:
+                    if order.price == price and allowed:
+                        continue
+                    if order.req != Request.CANCEL:
+                        bt.cancel(oid)  # type: ignore[arg-type]
+                if not allowed:
+                    continue
+                live[side] = next_id
+                send = bt.submit_buy_ticks if side > 0 else bt.submit_sell_ticks
+                send(next_id, price, self.qty_lots, TimeInForce.GTX)
+                next_id += 1
+            bt.clear_inactive_orders()
+
+
 STRATEGIES: dict[str, Callable[..., Callable[[HftBacktest], None]]] = {
     "market_maker": MarketMaker,
     "cross_maker": CrossVenueMaker,
+    "touch_maker": TouchMaker,
 }
 
 

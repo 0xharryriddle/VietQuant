@@ -201,6 +201,7 @@ nav:
           - Analytics and robustness: analytics.md
           - Market regimes: regimes.md
           - Experiments and ML: experiments.md
+          - Top-N picks after costs: topn-costs.md
       - Backtesting and execution:
           - Markets: markets.md
           - Orders and execution: orders.md
@@ -213,6 +214,7 @@ nav:
           - Fees, funding, calibration and divergence: hft-calibration.md
           - Crypto order-flow alpha: crypto-alpha.md
           - Cross-venue market making: cross-venue.md
+          - Market-making fees and the spread: market-making-fees.md
           - Native hot path: hot-path.md
           - Performance: performance.md
       - Portfolios:

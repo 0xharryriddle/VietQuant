@@ -335,6 +335,8 @@ The strategy has no way to tell whether the predictions are honest. Feed it walk
 
 ### Low-turnover and online signals
 
+`mode="rank"` also takes two turnover controls, `buffer` (a hysteresis band) and `max_turnover` (a cap on the traded fraction of the book per rebalance), and `vietquant factor topn` compares them with `topk_drop` and a daily rank on the same predictions, after costs and against an index: see [Top-N picks after costs](topn-costs.md).
+
 `mode="topk_drop"` is Qlib's `TopkDropoutStrategy`: hold `top` names at weight `gross / top` and, each scoring bar, replace at most `n_drop` of the held names that rank worst among the held names and the best new candidates. Turnover is capped at `2 * n_drop / top` of the book per bar and is zero while the ranking is static. `hold_bars` is the minimum number of bars between a buy's fill and the sell decision; set it to at least the market's settlement days (VN equities T+2: `hold_bars=2`, which is not verified against the source; keep it configurable). With `only_tradable` (default) a buy is skipped when the current bar is locked up (open = high = low = close above the previous close) and a sell when it is locked down; the engine still applies the real venue state at execution. Other keys: `method_buy="random"`, `method_sell="random"` with `seed`, and `rebalance_every`.
 
 `signal_source="online"` with `online=OnlineManager(...)` (Python API) retrains on schedule inside the backtest and trades the rows stamped at each bar. `prediction="probability"` reads predictions as `P(up)`: `threshold` mode sizes positions by the López de Prado bet size `erf(z / sqrt(2))`, `z = (p - 0.5) / sqrt(p (1 - p))`, rounded to `size_step`; `topk_drop` buys only names with `p > 0.5` and sizes buys by the same formula.

@@ -39,6 +39,10 @@ def add_hft_parser(commands: argparse._SubParsersAction) -> None:
 
     add_study_parser(actions)
 
+    from vietquant.cli.hft_fees import add_fees_parser
+
+    add_fees_parser(actions)
+
     from vietquant.cli.hft_calib import add_hft_calib_parsers
 
     add_hft_calib_parsers(actions)
@@ -125,6 +129,12 @@ def _study(args: argparse.Namespace) -> int:
     return run_study(args)
 
 
+def _fees(args: argparse.Namespace) -> int:
+    from vietquant.cli.hft_fees import run_fees
+
+    return run_fees(args)
+
+
 def _calib(args: argparse.Namespace) -> int:
     from vietquant.cli.hft_calib import HANDLERS
 
@@ -136,6 +146,7 @@ _HANDLERS = {
     "validate": _validate,
     "synth": _synth,
     "study": _study,
+    "fees": _fees,
     "calibrate": _calib,
     "divergence": _calib,
 }

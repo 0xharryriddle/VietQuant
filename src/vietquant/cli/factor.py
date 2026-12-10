@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+from vietquant.cli.topn import add_topn_parser, run_topn
+
 
 def add_factor_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``factor`` and its subcommands on the top-level parser."""
@@ -57,6 +59,8 @@ def add_factor_parser(commands: argparse._SubParsersAction) -> None:
     mn.add_argument("--out", type=Path, help="write the leaderboard CSV here")
     mn.add_argument("--html", type=Path, help="write the best expression's factor dashboard")
 
+    add_topn_parser(actions)
+
 
 def _fail(message: str) -> int:
     print(f"vietquant: error: {message}", file=sys.stderr)
@@ -68,6 +72,9 @@ def run_factor(args: argparse.Namespace) -> int:
     from vietquant.data.frames import DataError
     from vietquant.features.expr import ExprError
     from vietquant.research.study import StudyError
+
+    if args.factor_command == "topn":
+        return run_topn(args)
 
     try:
         return _HANDLERS[args.factor_command](args)

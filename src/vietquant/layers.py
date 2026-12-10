@@ -190,6 +190,7 @@ STACK: tuple[Layer, ...] = (
         (
             "data.stream_journal",
             "ml.strategy",
+            "ml.topn",
             "portfolio.strategy",
             "regimes.gating",
             "research.diagnostics",
