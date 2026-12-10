@@ -773,6 +773,8 @@ class HftBacktest:
             notional = snap.last_price * snap.last_qty * self._tlm
             fee = self.fees.fee(snap.side, notional, snap.last_qty, snap.last_maker)
             self.l_state.apply_fill(snap.side, notional, snap.last_qty, fee)
+            if snap.status is Status.FILLED and local.req == Request.MODIFY:
+                local.req = Request.NONE  # a modify that crossed fills at once: no ack follows
         else:
             local.req = Request.NONE
 
@@ -1094,6 +1096,7 @@ class HftBacktest:
                         n = min(n, budget)
                     if n > 0:
                         self._x_fill(o, p, n, True, ts)
+                        budget -= n
             elif (p < px) if aggressor > 0 else (p > px):
                 n = min(o.leaves, budget) if cap else o.leaves
                 if n > 0:

@@ -268,7 +268,12 @@ def _run_chunk(ctx: Mapping[str, Any], batch: Sequence[Mapping[str, Any]]) -> di
             return {"kept": [], "skipped": skipped}
         w = np.stack(stack)
     stop_sets = [split_stop_params(k)[1] for k in kept]
-    if ctx["stops"] is not None or any(stop_sets) or ctx["sim_engine"] != "numpy":
+    if (
+        ctx["stops"] is not None
+        or ctx["tradable"] is not None
+        or any(stop_sets)
+        or ctx["sim_engine"] != "numpy"
+    ):
         good = []
         for i, (params, rules) in enumerate(zip(kept, stop_sets, strict=True)):
             try:

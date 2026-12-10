@@ -125,8 +125,12 @@ class _Book:
 
 @dataclass(frozen=True)
 class Alert:
+    """``kind`` is unique per condition (cooldowns key on it); ``key`` and ``fields`` name the
+    sentence that describes it (``alert_<key>`` in :mod:`vietquant.bot.text`)."""
+
     kind: str
-    text: str
+    key: str
+    fields: dict[str, Any] = field(default_factory=dict)
     urgent: bool = False
 
 
@@ -308,6 +312,10 @@ class SessionMonitor:
         acct = self.rt.accounting
         equity = acct.equity
         net = equity - self.start_equity
+        # The peak and trough are sampled; fold in the equity of this instant so the current
+        # drawdown never exceeds the maximum or goes negative between samples.
+        peak = max(self.peak_equity, equity)
+        drawdown = peak - equity
         return {
             "equity": equity,
             "start_equity": self.start_equity,
@@ -317,9 +325,9 @@ class SessionMonitor:
             "fees": self.fees,
             "turnover": self.turnover,
             "net_bps": float(net / self.turnover) * 1e4 if self.turnover else math.nan,
-            "peak": self.peak_equity,
-            "drawdown": self.peak_equity - equity,
-            "max_drawdown": self.trough_drawdown,
+            "peak": peak,
+            "drawdown": drawdown,
+            "max_drawdown": max(self.trough_drawdown, drawdown),
             "fills": sum(b.fills for b in self.books.values()),
             "gross": net + self.fees,
         }
@@ -434,53 +442,60 @@ class SessionMonitor:
         risk = self.rt.risk
         if risk.killed and not self._kill_reported:
             self._kill_reported = True
-            out.append(Alert("kill", f"KILL SWITCH: {risk.kill_reason}", urgent=True))
+            out.append(Alert("kill", "kill", {"reason": risk.kill_reason}, urgent=True))
         elif not risk.killed:
             self._kill_reported = False
 
-        def fire(kind: str, text: str) -> None:
+        def fire(kind: str, key: str, **fields: Any) -> None:
             last = self._alerted.get(kind)
             if last is not None and now - last < cfg.cooldown_s * _NS:
                 return
             self._alerted[kind] = now
-            out.append(Alert(kind, text))
+            out.append(Alert(kind, key, fields))
 
         dd = self.peak_equity - self.rt.accounting.equity
         if cfg.drawdown_usd is not None and dd >= Decimal(str(cfg.drawdown_usd)):
-            fire("drawdown", f"drawdown {float(dd):.2f} USD from the peak")
+            fire("drawdown", "drawdown", value=f"{float(dd):.2f}")
         if cfg.drawdown_pct is not None and self.peak_equity > 0:
             pct = float(dd / self.peak_equity * 100)
             if pct >= cfg.drawdown_pct:
-                fire("drawdown_pct", f"drawdown {pct:.2f}% from the peak")
+                fire("drawdown_pct", "drawdown_pct", value=f"{pct:.2f}")
         if cfg.feed_delay_ms is not None:
             for venue, ring in self._delays.items():
                 recent = list(ring)[-200:]
                 if len(recent) >= 50:
                     p90 = quantiles(recent, (0.9,))[0]
                     if p90 > cfg.feed_delay_ms:
-                        fire(f"delay:{venue}", f"{venue} feed delay p90 {p90:.0f} ms")
+                        fire(f"delay:{venue}", "delay", venue=venue, value=f"{p90:.0f}")
         if cfg.loop_lag_ms is not None and self.loop_lag_ms:
             lag = self.loop_lag_ms[-1]
             if lag > cfg.loop_lag_ms:
-                fire("loop", f"event loop {lag:.0f} ms late (too much work per event?)")
+                fire("loop", "loop", value=f"{lag:.0f}")
         if cfg.rejects_per_min is not None:
             recent = sum(1 for ts in self._rejects if ts > now - 60 * _NS)
             if recent >= cfg.rejects_per_min:
                 top = ", ".join(f"{r} ×{n}" for r, n in self.reject_reasons.most_common(2))
-                fire("rejects", f"{recent} rejections in a minute ({top})")
+                fire("rejects", "rejects", value=recent, top=top)
         if cfg.position_pct is not None:
             for pos in self.positions():
                 used = pos["used_pct"]
                 if not math.isnan(used) and used >= cfg.position_pct:
                     fire(
                         f"position:{pos['instrument']}",
-                        f"{pos['instrument']} position {pos['quantity']} is {used:.0f}% of its "
-                        "limit",
+                        "position",
+                        instrument=pos["instrument"],
+                        quantity=pos["quantity"],
+                        value=f"{used:.0f}",
                     )
         if cfg.silence_s is not None:
             for instrument, age in self.silence_s(now).items():
                 if age > cfg.silence_s:
-                    fire(f"silence:{instrument}", f"no {instrument} data for {age:.0f} s")
+                    fire(
+                        f"silence:{instrument}",
+                        "silence",
+                        instrument=instrument,
+                        value=f"{age:.0f}",
+                    )
         return out
 
 

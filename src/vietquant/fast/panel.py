@@ -160,7 +160,11 @@ def rolling_mean(x: Any, window: int) -> Any:
 
 
 def rolling_var(x: Any, window: int) -> Any:
-    """Trailing sample variance (``ddof=1``) via centred sliding windows, chunked in time."""
+    """Trailing sample variance (``ddof=1``) via centred sliding windows, chunked in time.
+
+    A window of identical values has variance exactly ``0`` (the rounding of its float mean
+    would otherwise leave noise of about ``1e-34``, which a z-score turns into a spurious
+    ``|z| ~ 1`` on halted or flat prices; the event strategies compute it exactly)."""
     t, n = x.shape
     out = np.full(x.shape, np.nan)
     if t < window:
@@ -169,7 +173,9 @@ def rolling_var(x: Any, window: int) -> Any:
     rows = max(1, _CHUNK_ELEMENTS // max(1, n * window))
     for lo in range(0, view.shape[0], rows):
         chunk = view[lo : lo + rows]
-        out[window - 1 + lo : window - 1 + lo + chunk.shape[0]] = chunk.var(axis=2, ddof=1)
+        var = chunk.var(axis=2, ddof=1)
+        var[chunk.max(axis=2) == chunk.min(axis=2)] = 0.0
+        out[window - 1 + lo : window - 1 + lo + chunk.shape[0]] = var
     return out
 
 

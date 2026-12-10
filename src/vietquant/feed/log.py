@@ -170,13 +170,18 @@ def _parse_lines(text: str) -> tuple[list[dict[str, Any]], list[str]]:
     for n, line in enumerate(text.split("\n")[: -1 if text.endswith("\n") else None], 1):
         try:
             obj = json.loads(line)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             problems.append(f"line {n}: not valid JSON")
             continue
         if not isinstance(obj, dict):
             problems.append(f"line {n}: not a JSON object")
             continue
-        if canonical(obj) != line:
+        try:
+            canonical_form = canonical(obj)
+        except ValueError:  # NaN or Infinity: json.loads reads them, canonical JSON has none
+            problems.append(f"line {n}: contains NaN or Infinity, which is not valid JSON")
+            continue
+        if canonical_form != line:
             problems.append(f"line {n}: not in canonical form (edited or re-serialized)")
         obj["_line"] = n
         entries.append(obj)
@@ -577,7 +582,10 @@ def verify_signature(
     """Check ``<log>.head.json`` with ``ssh-keygen -Y verify``: ``(status, detail)``.
 
     ``status`` is ``valid``, ``invalid`` or ``skipped`` (no signature file, or ssh-keygen not
-    installed).  The signed head must be an entry of the chain at the recorded sequence number.
+    installed: nothing was checked, so a caller that asked for a signature must not accept it).
+    The chain is verified first, from the same read of the log: a signature over a head the
+    recorded entries no longer hash to would otherwise pass.  The signed head must be an entry
+    of the chain at the recorded sequence number.
     """
     sig_file = _sig_path(path)
     if not sig_file.exists():
@@ -587,11 +595,20 @@ def verify_signature(
     try:
         record = json.loads(sig_file.read_text(encoding="utf-8"))
         head, seq, armored = record["head_sha256"], record["seq"], record["signature"]
-        if record.get("namespace") != NAMESPACE or not isinstance(seq, int):
+        if (
+            record.get("namespace") != NAMESPACE
+            or not isinstance(seq, int)
+            or isinstance(seq, bool)
+            or not isinstance(head, str)
+            or not isinstance(armored, str)
+        ):
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError):
         return "invalid", "signature file is malformed"
-    entries = read_entries(path)
+    verification, parsed = _verify_text(_read(path))
+    if not verification.ok:
+        return "invalid", f"the log fails verification ({verification.problems[0]})"
+    entries = [{k: v for k, v in e.items() if k != "_line"} for e in parsed]
     if not (0 <= seq < len(entries)) or entries[seq].get("sha256") != head:
         return "invalid", "signed head is not in the chain at its recorded position"
     with tempfile.TemporaryDirectory() as tmp:

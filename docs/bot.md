@@ -49,7 +49,7 @@ The `bot` target of the repository's `Dockerfile` is an image for the bot alone,
 
 3. `docker compose -f docker-compose.bot.yml logs -f` follows the log (`Ctrl-C` leaves the bot running); `docker compose -f docker-compose.bot.yml down` stops it and keeps the data volume.
 
-Compose reads only `VQ_TELEGRAM_TOKEN` and `VQ_BOT_CONFIG_DIR` from `.env`; other secrets in that file do not reach the container. On Docker Swarm or Kubernetes, give the token as a secret file instead: `VQ_TELEGRAM_TOKEN_FILE=/run/secrets/telegram_token` (any `token_env` works the same way with `_FILE` appended).
+Compose reads only `VQ_TELEGRAM_TOKEN` and `VQ_BOT_CONFIG_DIR` from `.env`; other secrets in that file do not reach the container. The token is an environment variable of the container, so anyone who may run `docker inspect` on this machine can read it. To avoid that, keep the token in a file (mode 600) and mount it as a secret instead: set `VQ_TELEGRAM_TOKEN_FILE` to the file's path inside the container (any `token_env` works the same way with `_FILE` appended). Compose cannot create a secret from an environment variable for a read-only container, so this needs a token file on the host, or Docker Swarm or Kubernetes secrets.
 
 What the image and the compose file do:
 
@@ -57,7 +57,7 @@ What the image and the compose file do:
 - **Locked down.** Non-root user (uid 10001), read-only root filesystem, `/tmp` in memory, all capabilities dropped, `no-new-privileges`, at most 256 processes and 1 GB of memory, and no open port: the bot only makes outbound HTTPS and WebSocket connections. The config directory is mounted read-only, so its files must be readable by uid 10001 (`chmod 644`; `bot.json` holds user ids, not secrets).
 - **Clean stops.** `init: true` reaps the research jobs' processes, and `stop_grace_period: 60s` leaves time to cancel orders and close recordings (the bot needs at most 30 s for the sessions, 10 s for the jobs and 5 s to flush messages). With one paper session running, `docker stop` took 2.4 s and the container exited with code 0.
 - **Health.** `vietquant bot health /config/bot.json` is the image's health check: the bot writes `heartbeat.json` every 15 s, and the check fails when the heartbeat is older than 60 s (a stuck event loop) or no long poll has come back for two poll timeouts plus a minute (Telegram unreachable). A refused token ends the process with exit code 2, so `restart: unless-stopped` retries it and `docker ps` shows it.
-- **Bounded disk.** Recordings (about 30 MB an hour for the example session on two venues) are deleted oldest first once they pass `recordings_max_gb` (20 GB by default; running sessions are never touched); only the newest 100 research job folders are kept; logs rotate at 5 × 10 MB; the audit log keeps one old file of 20 MB.
+- **Bounded disk.** Recordings (about 30 MB an hour for the example session on two venues) are deleted oldest first once they pass `recordings_max_gb` (20 GB by default; running sessions are never touched); only the newest 100 research job folders are kept, a user may have 2 research jobs queued or running and the queue holds at most 20; logs rotate at 5 × 10 MB; the audit log rotates whenever it passes 20 MB and keeps one old file.
 - **Measured.** One paper session (Hyperliquid BTC and ETH quoted from Binance USD-M, about 1 000 to 1 700 market messages a second) used 52 to 56 MiB of memory and 18 to 30 % of one CPU core in the container (`docker stats`, Docker Desktop on an Apple M-series laptop, 2026-12-10).
 
 ## Commands
@@ -92,28 +92,32 @@ Every user has a role. A **viewer** reads, a **trader** also runs, stops, pauses
 
 The session argument may be left out when only one session is configured, or only one is running.
 
-Output captured on 2026-12-09 from the bot run against a loopback stand-in for the Bot API (`tests/fake_telegram.py`), with the example session on live mainnet feeds (the Telegram markup is shown as sent):
+## Screens and buttons
+
+Every monitoring command answers with a screen and a keyboard under it: Refresh, P&L, Positions, Latency, Markouts, Chart, Orders, Fills and Parameters, plus Run, Pause, Resume and Stop for traders. A screen button edits the same message in place, so one message serves as a small app; the Chart button sends the P&L curve as a new photo. `/start` and `/sessions` list the sessions as buttons. Screens use short lines with icons instead of wide tables, keep tables narrow enough for a phone, and fold explanations of the numbers into a collapsed quote that opens on a tap. Clock times are in the config's `timezone`.
+
+Output captured on 2026-12-10 from the bot run against a loopback stand-in for the Bot API (`tests/fake_telegram.py`), with the example session on live mainnet feeds and `"lang": "vi"` (the Telegram markup is shown as sent; buttons are not shown):
 
 ```text
 /status
-<b>xv</b> · paper · running · up 0m23s
-Net P&amp;L <b>−1.17</b> USD (−2.89 bps of turnover) · fees 0.61 · DD 1.17
-Fills 4 · turnover 4 042 · 947 msg/s (peak 3640)
-Feed delay p50/p99: BINANCE_USDM −63/−42 ms · HYPERLIQUID 148/652 ms
-Pos: ETH 2.8
+🟢 <b>xv</b> · paper · đang chạy · ⏱ 0m22s
+⚪ <b>0.00 USD</b> ròng · - bps/doanh số
+💸 phí 0.00 · 📉 sụt giảm 0.00 (tối đa 0.00)
+🔁 0 lệnh khớp · doanh số 0 USD
+📡 Độ trễ feed p50: Binance 28 ms · Hyperliquid 304 ms
+⚡ 242 tin/giây (đỉnh 2 150)
 
 /latency
-<b>xv latency (ms)</b>
-<pre>                   p50  p90  p99  max     n
-─────────────────  ───  ───  ───  ───  ────
-feed BINANCE_USDM  −61  −49  −42  −39  4096
-feed HYPERLIQUID   148  228  652  741   159
-order ack          201  202  202         32
-loop lag             1         1   68</pre>
-910 msg/s now, peak 3640/s · 34040 events · loop lag now 1 ms
+⏱ <b>xv</b> · Độ trễ (ms)
+<pre>               p50  p90  p99  max
+─────────────  ───  ───  ───  ───
+Binance         29   39   49  426
+Hyperliquid    304  439  466  466
+xác nhận lệnh  201  203  203    -
+vòng lặp         1    -    3    3</pre>⚡ 292 tin/giây (đỉnh 2 150) · 11 550 sự kiện · vòng lặp 1 ms<blockquote expandable>…</blockquote>
 ```
 
-The negative Binance delay is the offset between the laptop's clock and Binance's: feed delay is receipt time minus the venue's stamp. The paper venue of the example config answers orders after 100 ms each way, which is the 200 ms acknowledgement.
+Feed delay is receipt time minus the venue's stamp, so it includes the offset between the machine's clock and the venue's. The paper venue of the example config answers orders after 100 ms each way, which is the 200 ms acknowledgement.
 
 ## What the numbers mean
 
@@ -130,9 +134,11 @@ Jeff Yan describes the graphs he watched while running high-frequency trading in
 
 - **Who may talk to it.** Only user ids listed in `users` get an answer; a message from anyone else is ignored and logged. The bot answers in private chats, and in a group only if the group's id is in `group_chats` (a group lets everyone in it read the answers).
 - **Confirmation.** `/run` of a non-paper session, `/resume`, `/flatten`, `/set` and `/ab` reply with Confirm and Cancel buttons. Only the user who asked can press them, within `confirm_s` (60 s), and each button works once. Commands that reduce risk (`/pause`, `/killall`, `/stop`) act at once.
+- **Buttons are commands.** A control button under a screen (Run, Pause, Resume, Stop) runs the same command as typing it, with the same role check, rate limit, confirmation and audit row; a viewer's screens show no control buttons. A button press counts only from a listed user in a chat where that user may talk to the bot.
+- **Other bots' commands.** In a group, `/command@other_bot` is ignored; only commands without a name or with this bot's name run.
 - **Old commands.** A command that changes something and was sent more than `stale_command_s` (120 s) ago is refused, so messages queued while the bot was down do not run when it comes back. `--drop-pending` discards them at start.
-- **Bounds.** A chat can only change parameters named in the session's `tunable`, inside their `[min, max]`, and the strategy checks the value as its constructor would. A chat can never upload or edit a config: sessions are fixed in the config file.
-- **Live trading** needs three things: `allow_live: true` in the bot config, `--allow-live` on the command line and `VIETQUANT_ALLOW_MAINNET=1` in the environment; then only an admin can `/run` a live session, after confirming. The node's own [live guard](live.md#live-mode-and-its-guard) (the config acknowledgement and risk limits) still applies, and `autostart` never starts a live session.
+- **Bounds.** A chat can only change parameters named in the session's `tunable`, inside their `[min, max]`, and the strategy checks the value as its constructor would. A strategy's own `"strategy_id.param"` bounds hold also when the command names no strategy. Numbers with an exponent beyond ±18 are refused. A chat can never upload or edit a config: sessions are fixed in the config file.
+- **Live trading** needs three things: `allow_live: true` in the bot config, `--allow-live` on the command line and `VIETQUANT_ALLOW_MAINNET=1` in the environment; then only an admin can `/run`, `/flatten`, `/set` or `/ab` a live session, after confirming. The node's own [live guard](live.md#live-mode-and-its-guard) (the config acknowledgement and risk limits) still applies, and `autostart` never starts a live session.
 - **Pause is the kill switch.** `/pause` trips the node's kill switch, which cancels every open order at the broker and refuses new ones. For a testnet or live node the switch is also written to the node's state file and survives a restart: `/resume` re-arms it while the session runs, and `vietquant live kill CONFIG --reset` after it stopped.
 - **Records.** Every command, with its outcome (`ok`, `denied`, `stale`, `refused`, `confirmed`, `cancelled`, `ignored`, `error`), is appended to `state_dir/audit.jsonl`. Every session is recorded (`kinds: all`, gzip) under `state_dir/recordings/<session>/<start time>`.
 - **Secrets.** The token is read from the environment, sent only to the Bot API host, and replaced by `***` in every error and log line. Research jobs run as `python -m vietquant …` subprocesses without the token variable in their environment. `api_base` must be `https://` unless it is a loopback address.
@@ -147,6 +153,7 @@ A chat bot should never be the only way to stop a real trading system: keep `vie
   "telegram": {"token_env": "VQ_TELEGRAM_TOKEN"},
   "users": {"123456789": "admin"},
   "lang": "vi",
+  "timezone": "Asia/Ho_Chi_Minh",
   "state_dir": "~/.vietquant/bot",
   "sessions": {
     "xv": {
@@ -168,7 +175,8 @@ A chat bot should never be the only way to stop a real trading system: keep `vie
 | `users` | (required) | `{"user id": role}` with the role `viewer`, `trader` or `admin` |
 | `alert_chats` | traders and admins | Chats that get alerts, reports and session events |
 | `group_chats` | none | Groups where listed users may use the bot |
-| `lang` | `vi` | `vi` or `en` for messages and the command menu; tables keep English labels |
+| `lang` | `vi` | `vi` or `en` for messages, screens, buttons and the command menu |
+| `timezone` | `Asia/Ho_Chi_Minh` (`vi`), `UTC` (`en`) | IANA time zone of the clock times in screens and fill digests |
 | `state_dir` | `~/.vietquant/bot` | Audit log, muted chats, sessions to resume, heartbeat, recordings and job folders (relative to the config) |
 | `sessions.NAME.config` | (required) | A `paper`, `testnet` or `live` [node config](live.md#node-config-reference), relative to the bot config; `backtest` configs are refused |
 | `sessions.NAME.rules` | `provider` | `provider`: read each instrument's tick, lot and fees from the venue (`vietquant.adapters.rules.provider_rules`); `config`: use the node config's market profile |

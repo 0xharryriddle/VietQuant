@@ -1463,6 +1463,7 @@ impl Core {
                     }
                     if n > 0 {
                         self.x_fill(&mut o, p, n, true, ts);
+                        budget -= n;
                     }
                 }
             } else {

@@ -39,6 +39,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from typing import Any, Protocol
 from urllib import error, parse, request
 
@@ -128,13 +129,33 @@ def _check_url(url: str, what: str) -> str:
     raise ValueError(f"{what} must be https:// (http:// only for loopback hosts)")
 
 
+class _NoRedirect(request.HTTPRedirectHandler):
+    """A channel URL is vetted by :func:`_check_url` (https, or loopback http); following a
+    redirect would deliver the message and its signature to a URL nobody vetted (``http://``
+    included)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        raise error.HTTPError(req.full_url, code, f"redirect refused ({code})", headers, fp)
+
+
+_OPENER = request.build_opener(_NoRedirect)
+
+
 def _post(url: str, body: dict[str, Any], headers: Mapping[str, str], timeout: float) -> int:
     data = json.dumps(body, sort_keys=True, allow_nan=False).encode()
     req = request.Request(
         url, data=data, method="POST", headers={"Content-Type": "application/json", **headers}
     )
-    with request.urlopen(req, timeout=timeout) as response:  # noqa: S310 - scheme checked above
+    with _OPENER.open(req, timeout=timeout) as response:  # scheme checked above
         return response.status
+
+
+def _url_secrets(url: str) -> list[str]:
+    """The URL and the parts of it that carry a credential (path, query, user info); an error
+    message may quote only a part of the URL, for example ``InvalidURL`` quotes the path."""
+    parts = parse.urlsplit(url)
+    pieces = [url, parts.path, parts.query, parts.username or "", parts.password or ""]
+    return [p for p in pieces if len(p) > 1]
 
 
 class _Channel:
@@ -148,10 +169,11 @@ class _Channel:
             raise ValueError("timeout must be in (0, 120] seconds")
         self.timeout = float(timeout)
         self._secrets: list[str] = []
+        self._quoted: list[str] = []  # URL parts an error message may quote on their own
         self.last_error = ""
 
     def _fail(self, exc: BaseException) -> bool:
-        detail = redact(f"{type(exc).__name__}: {exc}", self._secrets)
+        detail = redact(f"{type(exc).__name__}: {exc}", [*self._secrets, *self._quoted])
         self.last_error = detail
         log.warning("notify channel %s failed: %s", self.name, detail)
         return False
@@ -181,6 +203,7 @@ class WebhookNotifier(_Channel):
         self._url = _check_url(url, f"{url_env}") if url else ""
         self._key = secret.encode()
         self._secrets = [s for s in (url, secret) if s]
+        self._quoted = _url_secrets(url)
 
     def _clean(self, value: Any) -> Any:
         value = _plain(value)
@@ -204,7 +227,7 @@ class WebhookNotifier(_Channel):
             )
         try:
             return 200 <= _post(self._url, body, headers, self.timeout) < 300
-        except (error.URLError, OSError, ValueError) as exc:
+        except (error.URLError, OSError, ValueError, HTTPException) as exc:
             return self._fail(exc)
 
 
@@ -246,7 +269,7 @@ class TelegramNotifier(_Channel):
         }
         try:
             return 200 <= _post(self._url, body, {}, self.timeout) < 300
-        except (error.URLError, OSError, ValueError) as exc:
+        except (error.URLError, OSError, ValueError, HTTPException) as exc:
             return self._fail(exc)
 
 

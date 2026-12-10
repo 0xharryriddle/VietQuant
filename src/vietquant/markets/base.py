@@ -233,7 +233,9 @@ class FeeSchedule:
     ) -> Decimal:
         notional = abs(quantity) * price * multiplier
         rate = self.maker_bps if maker and self.maker_bps is not None else self.commission_bps
-        commission = max(notional * rate / 10_000, self.min_commission)
+        commission = notional * rate / 10_000
+        if rate >= 0:  # a rebate (negative rate) is paid in full, not floored by the minimum
+            commission = max(commission, self.min_commission)
         tax = notional * self.sell_tax_bps / 10_000 if side is Side.SELL else Decimal(0)
         return commission + tax + abs(quantity) * self.per_contract
 

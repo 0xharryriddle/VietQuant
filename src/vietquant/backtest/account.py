@@ -349,10 +349,18 @@ class BarAccount:
                     instrument.multiplier,
                     position.quantity * (mark - position.avg_price) * instrument.multiplier,
                     maintenance,
-                    instrument.lot_size,
+                    self.lot_of(symbol),
                 )
             )
         return items
+
+    def lot_of(self, symbol: str) -> Decimal:
+        """Smallest forced-order step: the instrument's lot, or the venue's board lot if larger
+        (the engine rounds a ruled order down to board lots, so a plan in smaller steps would
+        under-liquidate)."""
+        lot = self._instruments[symbol].lot_size
+        rules = self._rules_of(symbol)
+        return lot if rules is None else max(lot, rules.lot_size)
 
     def initial_rate(self, symbol: str) -> Decimal:
         policy = self.margin

@@ -1,15 +1,19 @@
-"""Chat renderings of sessions, P&L, latency, markouts, lead-lag, A/B tests and market data.
+"""Chat screens: sessions, status, P&L, positions, orders, fills, markouts, latency, lead-lag,
+parameters, A/B tests and market snapshots, plus the buttons under them.
 
-Every function returns Telegram HTML (escaped text, tables in ``<pre>``).  Labels of numbers
-are the trading terms an operator reads in either language (P&L, fills, bps, p50); sentences
-come from :mod:`vietquant.bot.text`.
+Every function returns Telegram HTML: escaped text, aligned tables in ``<pre>`` kept narrow
+enough for a phone (about 36 characters), and explanations folded into an expandable
+quotation so a screen shows the numbers first.  Labels follow :class:`UI` (Vietnamese or
+English, and the operator's time zone).
 """
 
 from __future__ import annotations
 
 import math
 import time
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -17,22 +21,182 @@ from vietquant.bot.monitor import MARKOUTS_S
 from vietquant.bot.text import esc, num, pre, qty, table
 
 __all__ = [
+    "UI",
+    "VIEWS",
     "ab_view",
     "dashboard",
     "fills_view",
+    "home_view",
     "latency_view",
     "lead_view",
     "market_view",
     "markouts_view",
+    "note",
     "orders_view",
     "params_view",
     "pnl_view",
     "positions_view",
+    "session_buttons",
     "sessions_view",
     "status_view",
 ]
 
 _NS = 1_000_000_000
+Buttons = list[list[tuple[str, str]]]
+
+# label key -> (Vietnamese, English)
+_LABELS: dict[str, tuple[str, str]] = {
+    "running": ("đang chạy", "running"),
+    "paused": ("tạm dừng", "paused"),
+    "starting": ("đang khởi động", "starting"),
+    "stopping": ("đang dừng", "stopping"),
+    "finished": ("đã dừng", "stopped"),
+    "failed": ("lỗi", "failed"),
+    "idle": ("chưa chạy", "idle"),
+    "net": ("ròng", "net"),
+    "per_turnover": ("bps/doanh số", "bps of turnover"),
+    "fees": ("phí", "fees"),
+    "drawdown": ("sụt giảm", "drawdown"),
+    "max": ("tối đa", "max"),
+    "fills": ("lệnh khớp", "fills"),
+    "turnover": ("doanh số", "turnover"),
+    "msgs": ("tin/giây", "msg/s"),
+    "peak": ("đỉnh", "peak"),
+    "feed": ("Độ trễ feed", "Feed delay"),
+    "positions": ("Vị thế", "Positions"),
+    "flat": ("Không có vị thế.", "Flat."),
+    "last_run": ("Lần chạy trước", "Last run"),
+    "error": ("Lỗi", "Error"),
+    "kill": ("Kill switch", "Kill switch"),
+    "block": ("khối", "block"),
+    "sessions": ("Phiên giao dịch", "Sessions"),
+    "no_sessions": ("Chưa cấu hình phiên nào.", "No sessions are configured."),
+    "pnl": ("Lãi/lỗ", "P&L"),
+    "equity": ("vốn hiện tại", "equity"),
+    "start_equity": ("vốn ban đầu", "start"),
+    "gross": ("trước phí", "gross"),
+    "realized": ("đã chốt", "realized"),
+    "unrealized": ("chưa chốt", "unrealized"),
+    "bps": ("bps/doanh số", "bps/turnover"),
+    "dd_now": ("sụt giảm", "drawdown"),
+    "dd_max": ("sụt giảm max", "max drawdown"),
+    "orders": ("Lệnh đang chờ", "Open orders"),
+    "no_orders": ("Không có lệnh chờ.", "No open orders."),
+    "totals": ("Tổng", "Totals"),
+    "os_submitted": ("đã gửi", "submitted"),
+    "os_accepted": ("được nhận", "accepted"),
+    "os_canceled": ("đã huỷ", "canceled"),
+    "os_filled": ("đã khớp", "filled"),
+    "os_rejected": ("bị từ chối", "rejected"),
+    "os_expired": ("hết hạn", "expired"),
+    "rejects": ("Bị từ chối nhiều nhất", "Top rejections"),
+    "recent_fills": ("lệnh khớp gần nhất", "recent fills"),
+    "no_fills": ("Chưa có lệnh khớp.", "No fills yet."),
+    "buy": ("mua", "buy"),
+    "sell": ("bán", "sell"),
+    "markouts": ("Markout (bps)", "Markouts (bps)"),
+    "latency": ("Độ trễ (ms)", "Latency (ms)"),
+    "ack": ("xác nhận lệnh", "order ack"),
+    "loop": ("vòng lặp", "event loop"),
+    "now": ("hiện tại", "now"),
+    "events": ("sự kiện", "events"),
+    "lead": ("Sàn nào đi trước", "Lead-lag"),
+    "collecting": ("đang thu thập mẫu…", "collecting samples…"),
+    "strongest": ("mạnh nhất ở", "strongest at"),
+    "noise": ("dưới {x} là nhiễu", "below {x} is noise"),
+    "params": ("Tham số", "Parameters"),
+    "no_params": ("Không có chiến lược chỉnh được.", "No tunable strategy."),
+    "may_set": ("Được chỉnh qua chat", "Chat may set"),
+    "market": ("Thị trường", "Market"),
+    "unavailable": ("không lấy được", "unavailable"),
+    "basis": ("Chênh lệch Hyperliquid − Binance", "Hyperliquid − Binance"),
+    "next": ("kỳ sau", "next"),
+    "updated": ("cập nhật", "updated"),
+    "ab_sig": ("Khác biệt có ý nghĩa: {who} tốt hơn", "Significant: {who} is better"),
+    "ab_wait": ("Chưa đủ bằng chứng (|t| < 2)", "No clear difference yet (|t| < 2)"),
+    "per_block": ("USD mỗi khối", "USD per block"),
+    "of": ("trong", "of"),
+    "washout": ("bỏ qua đầu khối", "washout"),
+    "user_id": ("user id", "user id"),
+    "home_hint": (
+        "Chọn một phiên bên dưới, hoặc gõ /help.",
+        "Pick a session below, or send /help.",
+    ),
+}
+
+_NOTES: dict[str, tuple[str, str]] = {
+    "markouts": (
+        "Đơn vị bps của giá khớp, dấu + là có lợi cho bạn. Edge: giá giữa lúc nghe thấy lệnh "
+        "khớp trừ giá khớp. 1s/10s/60s: giá giữa sau chừng ấy giây. Edge trừ markout là phần "
+        "thị trường lấy lại (adverse selection). Dấu * là |t| ≥ 2.",
+        "Bps of the fill price, + is in your favour. Edge: the mid when the fill was heard "
+        "minus the fill price. 1s/10s/60s: the mid that long later. Edge minus a markout is "
+        "what the market took back (adverse selection). * marks |t| ≥ 2.",
+    ),
+    "latency": (
+        "Độ trễ feed = lúc nhận trừ dấu thời gian của sàn (gồm cả lệch đồng hồ, nên xem xu "
+        "hướng hơn là con số tuyệt đối). Nếu thời gian xác nhận lệnh tăng cùng số tin/giây thì "
+        "máy chạy bot đang quá tải; nếu nó tăng một mình thì sàn đang chậm.",
+        "Feed delay = receipt minus the venue's stamp (it includes the clock offset, so read "
+        "the trend). If order acks rise with the message rate, the bot's machine is too slow; "
+        "if they rise alone, the venue is.",
+    ),
+    "lead": (
+        "Tương quan giữa biến động giá giữa của sàn tham chiếu và của sàn giao dịch sau độ trễ "
+        "đó, lấy mẫu mỗi 250 ms trong tối đa 10 phút gần nhất.",
+        "Correlation of the reference venue's mid move with the traded venue's mid move that "
+        "lag later, sampled every 250 ms over the last 10 minutes at most.",
+    ),
+    "ab": (
+        "Tham số đổi qua lại giữa A và B theo từng khối, thứ tự ngẫu nhiên theo cặp; đầu mỗi "
+        "khối bị bỏ qua để vị thế cũ lắng xuống. Vị thế mang từ khối trước sang vẫn gây nhiễu.",
+        "The parameter alternates between A and B in blocks, in paired random order; the start "
+        "of each block is not measured so the previous inventory settles. Inventory carried "
+        "between blocks still adds noise.",
+    ),
+}
+
+_STATE_ICON = {
+    "running": "🟢",
+    "paused": "⏸",
+    "starting": "⏳",
+    "stopping": "⏳",
+    "finished": "⚪",
+    "failed": "🔴",
+    "idle": "⚪",
+}
+
+_VENUES = {
+    "BINANCE_USDM": "Binance",
+    "BINANCE": "Binance spot",
+    "HYPERLIQUID": "Hyperliquid",
+    "COINBASE": "Coinbase",
+    "KRAKEN": "Kraken",
+}
+
+
+@dataclass(frozen=True)
+class UI:
+    """Language and time zone of the screens."""
+
+    lang: str = "vi"
+    tz: tzinfo = field(default=UTC)
+
+    def __call__(self, key: str, **fields: Any) -> str:
+        """A label (escaped); ``fields`` fill its ``{placeholders}``."""
+        vi, en = _LABELS[key]
+        text = vi if self.lang == "vi" else en
+        return esc(text.format(**fields) if fields else text)
+
+    def clock(self, ns: int | None = None, *, seconds: bool = True) -> str:
+        moment = datetime.now(self.tz) if ns is None else datetime.fromtimestamp(ns / _NS, self.tz)
+        return moment.strftime("%H:%M:%S" if seconds else "%H:%M")
+
+
+def note(ui: UI, key: str) -> str:
+    """An explanation folded under the numbers (Telegram's expandable quotation)."""
+    vi, en = _NOTES[key]
+    return f"<blockquote expandable>{esc(vi if ui.lang == 'vi' else en)}</blockquote>"
 
 
 def _age(ns: int) -> str:
@@ -48,252 +212,330 @@ def _state(session: Any) -> str:
     return str(session.state)
 
 
-def sessions_view(manager: Any) -> str:
-    rows = []
+def _dot(value: Any) -> str:
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        return "⚪"
+    if math.isnan(x) or x == 0:
+        return "⚪"
+    return "🟢" if x > 0 else "🔴"
+
+
+def _sym(instrument: str) -> str:
+    return instrument.split(":")[-1]
+
+
+def _venue(code: str) -> str:
+    return _VENUES.get(code, code.title())
+
+
+def _px(value: Any) -> str:
+    """A price with as many decimals as its size needs (2 above 1, up to 6 below)."""
+    if value is None:
+        return "-"
+    x = float(value)
+    if not math.isfinite(x):
+        return "-"
+    digits = 2 if abs(x) >= 1 else 4 if abs(x) >= 0.01 else 6
+    return num(x, digits)
+
+
+def _size(value: Any) -> str:
+    """A size in at most five significant characters, for narrow book tables."""
+    if value is None:
+        return "-"
+    x = float(value)
+    if abs(x) >= 1000:
+        return num(x, 0)
+    if abs(x) >= 1:
+        return num(x, 2)
+    return f"{x:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def _signed_qty(value: Decimal) -> str:
+    text = qty(value)
+    return text if text.startswith("−") or value == 0 else "+" + text
+
+
+def _title(icon: str, name: str, what: str) -> str:
+    return f"{icon} <b>{esc(name)}</b> · {what}"
+
+
+# -- sessions -----------------------------------------------------------------------------------
+
+
+def sessions_view(manager: Any, ui: UI) -> str:
+    lines = [f"🗂 <b>{ui('sessions')}</b>"]
     for session in manager.sessions.values():
-        spec = session.spec
-        uptime = _age(session.started_ns) if session.running else "-"
-        net = "-"
+        state = _state(session)
+        parts = [
+            f"{_STATE_ICON.get(state, '⚪')} <b>{esc(session.name)}</b>",
+            esc(session.spec.mode),
+            ui(state) if state in _LABELS else esc(state),
+        ]
+        net = None
         if session.running and session.monitor is not None:
-            net = num(session.monitor.pnl()["net"], 2, sign=True)
+            parts.append(_age(session.started_ns))
+            net = session.monitor.pnl()["net"]
         elif session.summary:
-            net = num(session.summary["net"], 2, sign=True)
-        rows.append([spec.name, spec.mode, _state(session), uptime, net])
-    if not rows:
-        return "No sessions are configured."
-    return "<b>Sessions</b>\n" + pre(table(rows, ["name", "mode", "state", "up", "net USD"]))
+            net = session.summary["net"]
+        if net is not None:
+            parts.append(f"{num(net, 2, sign=True)} USD")
+        lines.append(" · ".join(parts))
+    if len(lines) == 1:
+        lines.append(ui("no_sessions"))
+    return "\n".join(lines)
 
 
-def status_view(session: Any) -> str:
+def home_view(manager: Any, ui: UI, role: str, welcome: str) -> str:
+    return welcome + "\n\n" + sessions_view(manager, ui) + "\n\n<i>" + ui("home_hint") + "</i>"
+
+
+def status_view(session: Any, ui: UI) -> str:
     monitor = session.monitor
-    head = f"<b>{esc(session.name)}</b> · {esc(session.spec.mode)} · {esc(_state(session))}"
+    state = _state(session)
+    head = (
+        f"{_STATE_ICON.get(state, '⚪')} <b>{esc(session.name)}</b> · {esc(session.spec.mode)} · "
+        + (ui(state) if state in _LABELS else esc(state))
+    )
     if not session.running or monitor is None:
-        text = head
+        lines = [head]
         if session.summary:
-            text += (
-                f"\nlast run: net {num(session.summary['net'], 2, sign=True)} USD, "
-                f"{session.summary['fills']} fills, fees {num(session.summary['fees'], 2)}"
+            s = session.summary
+            lines.append(
+                f"{_dot(s['net'])} {ui('last_run')}: <b>{num(s['net'], 2, sign=True)} USD</b> · "
+                f"{s['fills']} {ui('fills')} · {ui('fees')} {num(s['fees'], 2)}"
             )
         if session.error:
-            text += f"\nerror: {esc(session.error)}"
-        return text
+            lines.append(f"❗ {ui('error')}: {esc(session.error)}")
+        return "\n".join(lines)
     pnl = monitor.pnl()
     rate, peak = monitor.rate()
     lat = monitor.latency()
     lines = [
-        head + f" · up {_age(session.started_ns)}",
-        f"Net P&amp;L <b>{num(pnl['net'], 2, sign=True)}</b> USD "
-        f"({num(pnl['net_bps'], 2, sign=True)} bps of turnover) · fees {num(pnl['fees'], 2)} "
-        f"· DD {num(pnl['drawdown'], 2)}",
-        f"Fills {pnl['fills']} · turnover {num(pnl['turnover'], 0)} · "
-        f"{num(rate, 0)} msg/s (peak {peak})",
+        head + f" · ⏱ {_age(session.started_ns)}",
+        f"{_dot(pnl['net'])} <b>{num(pnl['net'], 2, sign=True)} USD</b> {ui('net')} · "
+        f"{num(pnl['net_bps'], 2, sign=True)} {ui('per_turnover')}",
+        f"💸 {ui('fees')} {num(pnl['fees'], 2)} · 📉 {ui('drawdown')} {num(pnl['drawdown'], 2)} "
+        f"({ui('max')} {num(pnl['max_drawdown'], 2)})",
+        f"🔁 {pnl['fills']} {ui('fills')} · {ui('turnover')} {num(pnl['turnover'], 0)} USD",
     ]
-    feeds = " · ".join(
-        f"{esc(v)} {num(s['p50'], 0)}/{num(s['p99'], 0)} ms" for v, s in lat["feeds"].items()
-    )
+    feeds = " · ".join(f"{esc(_venue(v))} {num(s['p50'], 0)} ms" for v, s in lat["feeds"].items())
     if feeds:
-        lines.append("Feed delay p50/p99: " + feeds)
-    risk = session.node.runtime.risk
-    if risk.killed:
-        lines.append(f"⛔ kill switch: {esc(risk.kill_reason)}")
+        lines.append(f"📡 {ui('feed')} p50: {feeds}")
+    lines.append(f"⚡ {num(rate, 0)} {ui('msgs')} ({ui('peak')} {num(peak, 0)})")
     positions = [p for p in monitor.positions() if p["quantity"] != 0]
     if positions:
         lines.append(
-            "Pos: "
-            + ", ".join(
-                f"{esc(p['instrument'].split(':')[-1])} {qty(p['quantity'])}" for p in positions
+            "📦 "
+            + " · ".join(
+                f"{esc(_sym(p['instrument']))} {_signed_qty(p['quantity'])}" for p in positions
             )
         )
+    risk = session.node.runtime.risk
+    if risk.killed:
+        lines.append(f"⛔ {ui('kill')}: {esc(risk.kill_reason)}")
     if session.ab is not None:
         test = session.ab
+        arm = "A" if test.schedule[min(test.index, test.blocks - 1)] == 0 else "B"
         lines.append(
-            f"A/B {esc(test.param)}: block {test.index + 1}/{test.blocks} "
-            f"({'A' if test.schedule[min(test.index, test.blocks - 1)] == 0 else 'B'})"
+            f"🧪 A/B {esc(test.param)}: {ui('block')} {test.index + 1}/{test.blocks} ({arm})"
         )
     return "\n".join(lines)
 
 
-def pnl_view(session: Any) -> str:
-    monitor = session.monitor
-    pnl = monitor.pnl()
+def dashboard(session: Any, ui: UI, loop_lag_ms: float) -> str:
+    text = status_view(session, ui)
+    if session.running and session.monitor is not None:
+        text += f"\n<i>🕒 {ui('updated')} {ui.clock()} · {ui('loop')} {num(loop_lag_ms, 0)} ms</i>"
+    return text
+
+
+# -- money, positions, orders, fills ------------------------------------------------------------
+
+
+def pnl_view(session: Any, ui: UI) -> str:
+    pnl = session.monitor.pnl()
     rows = [
-        ["equity", num(pnl["equity"], 2)],
-        ["start", num(pnl["start_equity"], 2)],
-        ["net", num(pnl["net"], 2, sign=True)],
-        ["gross (before fees)", num(pnl["gross"], 2, sign=True)],
-        ["realized", num(pnl["realized"], 2, sign=True)],
-        ["unrealized", num(pnl["unrealized"], 2, sign=True)],
-        ["fees", num(pnl["fees"], 2)],
-        ["turnover", num(pnl["turnover"], 0)],
-        ["net bps of turnover", num(pnl["net_bps"], 2, sign=True)],
-        ["drawdown now", num(pnl["drawdown"], 2)],
-        ["max drawdown", num(pnl["max_drawdown"], 2)],
-        ["fills", str(pnl["fills"])],
+        [ui("net"), num(pnl["net"], 2, sign=True)],
+        [ui("gross"), num(pnl["gross"], 2, sign=True)],
+        [ui("realized"), num(pnl["realized"], 2, sign=True)],
+        [ui("unrealized"), num(pnl["unrealized"], 2, sign=True)],
+        [ui("fees"), num(pnl["fees"], 2)],
+        [ui("dd_now"), num(pnl["drawdown"], 2)],
+        [ui("dd_max"), num(pnl["max_drawdown"], 2)],
+        [ui("equity"), num(pnl["equity"], 2)],
+        [ui("start_equity"), num(pnl["start_equity"], 2)],
+        [ui("turnover"), num(pnl["turnover"], 0)],
+        [ui("bps"), num(pnl["net_bps"], 2, sign=True)],
+        [ui("fills"), str(pnl["fills"])],
     ]
-    return f"<b>{esc(session.name)} P&amp;L (USD)</b>\n" + pre(table(rows))
+    head = _title(_dot(pnl["net"]), session.name, f"{ui('pnl')} (USD)")
+    return head + "\n" + pre(table(rows, escaped=True))
 
 
-def positions_view(session: Any) -> str:
+def positions_view(session: Any, ui: UI) -> str:
     rows = []
     for p in session.monitor.positions():
         if p["quantity"] == 0:
             continue
+        used = p["used_pct"]
         rows.append(
             [
-                p["instrument"],
-                qty(p["quantity"]),
-                num(p["average_price"], 2),
-                num(p["mark"], 2),
+                _sym(p["instrument"]),
+                _signed_qty(p["quantity"]),
+                _px(p["average_price"]),
                 num(p["unrealized"], 2, sign=True),
-                num(p["used_pct"], 0) + "%" if not math.isnan(p["used_pct"]) else "-",
+                "-" if math.isnan(used) else num(used, 0) + "%",
             ]
         )
+    head = _title("📦", session.name, ui("positions"))
     if not rows:
-        return f"<b>{esc(session.name)}</b>: flat."
-    return f"<b>{esc(session.name)} positions</b>\n" + pre(
-        table(rows, ["instrument", "qty", "avg", "mark", "uPnL", "limit"])
-    )
+        return head + "\n" + ui("flat")
+    return head + "\n" + pre(table(rows, ["", "qty", "avg", "uPnL", "lim"]))
 
 
-def orders_view(session: Any) -> str:
-    rt = session.node.runtime
+def orders_view(session: Any, ui: UI) -> str:
     rows = []
-    for order in rt.oms.open_orders():
+    for order in session.node.runtime.oms.open_orders():
+        side = getattr(order.side, "value", str(order.side))
         rows.append(
             [
-                order.instrument.split(":")[-1],
-                order.side.value,
+                _sym(order.instrument),
+                ui(side) if side in ("buy", "sell") else esc(side),
                 qty(order.quantity),
-                num(order.price, 2) if order.price is not None else "mkt",
-                order.state.value if hasattr(order.state, "value") else str(order.state),
+                _px(order.price) if order.price is not None else "mkt",
             ]
         )
+    text = _title("📋", session.name, ui("orders")) + "\n"
+    text += pre(table(rows, escaped=True)) if rows else ui("no_orders") + "\n"
     counts = session.monitor.order_counts
-    summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+    if counts:
+        text += f"\nΣ {ui('totals')}: " + " · ".join(
+            f"{ui('os_' + k) if 'os_' + k in _LABELS else esc(k)} {v}"
+            for k, v in sorted(counts.items())
+        )
     reasons = session.monitor.reject_reasons.most_common(3)
-    text = f"<b>{esc(session.name)} orders</b>\n"
-    text += (
-        pre(table(rows, ["sym", "side", "qty", "price", "state"])) if rows else "No open orders.\n"
-    )
-    text += f"\nTotals: {esc(summary) or '-'}"
     if reasons:
-        text += "\nTop rejections: " + "; ".join(f"{esc(r)} ×{n}" for r, n in reasons)
+        text += f"\n🚫 {ui('rejects')}: " + "; ".join(f"{esc(r)} ×{n}" for r, n in reasons)
     return text
 
 
-def fills_view(session: Any, n: int = 10) -> str:
+def fills_view(session: Any, ui: UI, n: int = 10) -> str:
     fills = list(session.monitor.recent_fills)[-n:]
+    head = _title("🔁", session.name, f"{len(fills)} {ui('recent_fills')}")
     if not fills:
-        return f"<b>{esc(session.name)}</b>: no fills yet."
+        return _title("🔁", session.name, ui("no_fills"))
     rows = []
     for f in reversed(fills):
-        when = datetime.fromtimestamp(f.ts_init / _NS, UTC).strftime("%H:%M:%S")
+        side = f.side.value
         rows.append(
             [
-                when,
-                f.instrument.split(":")[-1],
-                f.side.value,
+                ui.clock(f.ts_init),
+                _sym(f.instrument),
+                ui(side) if side in ("buy", "sell") else esc(side),
                 qty(f.quantity),
-                num(f.price, 2),
-                num(f.fee, 4),
-                f.liquidity or "-",
+                _px(f.price),
+                {"maker": "M", "taker": "T"}.get(f.liquidity, "-"),
             ]
         )
-    return f"<b>{esc(session.name)} last {len(rows)} fills (UTC)</b>\n" + pre(
-        table(rows, ["time", "sym", "side", "qty", "price", "fee", "liq"])
-    )
+    return head + "\n" + pre(table(rows, escaped=True))
 
 
-def markouts_view(session: Any) -> str:
+# -- edge and speed -----------------------------------------------------------------------------
+
+
+def markouts_view(session: Any, ui: UI) -> str:
     rows = []
     for row in session.monitor.fill_table():
-        line = [
-            row["instrument"].split(":")[-1],
-            str(row["fills"]),
-            num(row["capture_bps"], 2, sign=True),
-        ]
+        line = [_sym(row["instrument"]), str(row["fills"]), num(row["capture_bps"], 1, sign=True)]
         for h in MARKOUTS_S:
-            mean = row[f"markout_{h}s"]
-            t = row[f"markout_{h}s_t"]
-            line.append(f"{num(mean, 2, sign=True)} ({num(t, 1)})")
+            mean, t = row[f"markout_{h}s"], row[f"markout_{h}s_t"]
+            star = "*" if isinstance(t, float) and not math.isnan(t) and abs(t) >= 2 else ""
+            line.append(num(mean, 1, sign=True) + star)
         rows.append(line)
     if not rows:
-        return f"<b>{esc(session.name)}</b>: no fills yet."
-    header = ["sym", "fills", "edge@fill"] + [f"{h}s (t)" for h in MARKOUTS_S]
-    note = (
-        "\nbps of the fill price, sign = in your favour. edge@fill: mid when the fill was heard "
-        "minus price; markouts: the mid 1/10/60 s later. edge@fill − markout = adverse selection."
+        return _title("🎯", session.name, ui("no_fills"))
+    header = ["", "n", "edge"] + [f"{h}s" for h in MARKOUTS_S]
+    return (
+        _title("🎯", session.name, ui("markouts"))
+        + "\n"
+        + pre(table(rows, header))
+        + note(ui, "markouts")
     )
-    return f"<b>{esc(session.name)} markouts</b>\n" + pre(table(rows, header)) + esc(note)
 
 
-def latency_view(session: Any, loop_lag_ms: float) -> str:
+def latency_view(session: Any, ui: UI, loop_lag_ms: float) -> str:
     lat = session.monitor.latency()
     rows = []
     for venue, s in lat["feeds"].items():
         rows.append(
-            [
-                f"feed {venue}",
-                num(s["p50"], 0),
-                num(s["p90"], 0),
-                num(s["p99"], 0),
-                num(s["max"], 0),
-                str(s["n"]),
-            ]
+            [_venue(venue), num(s["p50"], 0), num(s["p90"], 0), num(s["p99"], 0), num(s["max"], 0)]
         )
     ack = lat["ack"]
-    rows.append(
-        ["order ack", num(ack["p50"], 0), num(ack["p90"], 0), num(ack["p99"], 0), "", str(ack["n"])]
-    )
+    rows.append([ui("ack"), num(ack["p50"], 0), num(ack["p90"], 0), num(ack["p99"], 0), "-"])
     lag = lat["loop_lag"]
-    rows.append(["loop lag", num(lag["p50"], 0), "", num(lag["p99"], 0), num(lag["max"], 0), ""])
-    text = f"<b>{esc(session.name)} latency (ms)</b>\n" + pre(
-        table(rows, ["", "p50", "p90", "p99", "max", "n"])
-    )
+    rows.append([ui("loop"), num(lag["p50"], 0), "-", num(lag["p99"], 0), num(lag["max"], 0)])
+    text = _title("⏱", session.name, ui("latency")) + "\n"
+    text += pre(table(rows, ["", "p50", "p90", "p99", "max"], escaped=True))
     text += (
-        f"\n{num(lat['rate'], 0)} msg/s now, peak {lat['peak_rate']}/s · "
-        f"{lat['events']} events · loop lag now {num(loop_lag_ms, 0)} ms"
+        f"⚡ {num(lat['rate'], 0)} {ui('msgs')} ({ui('peak')} {num(lat['peak_rate'], 0)}) · "
+        f"{num(lat['events'], 0)} {ui('events')} · {ui('loop')} {num(loop_lag_ms, 0)} ms"
     )
-    text += esc(
-        "\nFeed delay = receipt minus the venue's stamp (includes clock offset). If order acks "
-        "rise with the message rate, the node is too slow; if they rise alone, the venue is."
-    )
-    return text
+    return text + note(ui, "latency")
 
 
-def lead_view(session: Any) -> str:
+def _bar(value: float, scale: float, width: int = 8) -> str:
+    if math.isnan(value) or scale <= 0:
+        return ""
+    cells = round(abs(value) / scale * width)
+    return ("█" if value >= 0 else "░") * max(0, min(width, cells))
+
+
+def lead_view(session: Any, ui: UI) -> str:
     leads = session.monitor.lead()
+    parts = [_title("🧭", session.name, ui("lead"))]
     if not leads:
-        return f"<b>{esc(session.name)}</b>: no traded/reference pair to compare."
-    parts = [f"<b>{esc(session.name)} lead-lag</b> (mids every 250 ms, last ≤10 min)"]
+        return parts[0] + "\n-"
     for pair, rows in leads.items():
+        traded, _, ref = pair.partition(" vs ")
+        label = f"<b>{esc(_sym(traded))}</b> ({esc(_venue(traded.split(':')[0]))} ← "
+        label += f"{esc(_venue(ref.split(':')[0]))})"
         if not rows:
-            parts.append(f"{esc(pair)}: collecting samples…")
+            parts.append(f"{label}: {ui('collecting')}")
             continue
+        finite = [c for _, c in rows if not math.isnan(c)]
+        scale = max((abs(c) for c in finite), default=0.0)
         best = max(rows, key=lambda r: r[1] if not math.isnan(r[1]) else -9)
-        body = [[f"{lag} ms", num(c, 3)] for lag, c in rows]
+        body = [[f"{lag} ms", num(c, 3, sign=True), _bar(c, scale)] for lag, c in rows]
         n = session.monitor.lead_samples(pair)
         noise = 2 / math.sqrt(n) if n else math.nan
         parts.append(
-            f"{esc(pair)}: corr(reference move, traded move after lag)\n"
-            + pre(table(body, ["lag", "corr"]))
-            + f"strongest at {best[0]} ms; {n} steps, |corr| under {num(noise, 3)} is noise"
+            label
+            + "\n"
+            + pre(table(body))
+            + f"{ui('strongest')} <b>{best[0]} ms</b> · n={n} · "
+            + ui("noise", x=num(noise, 3))
         )
-    return "\n".join(parts)
+    return "\n".join(parts) + note(ui, "lead")
 
 
-def params_view(session: Any, params: dict[str, dict[str, Any]]) -> str:
+# -- parameters and experiments -----------------------------------------------------------------
+
+
+def params_view(session: Any, ui: UI, params: dict[str, dict[str, Any]]) -> str:
+    head = _title("⚙️", session.name, ui("params"))
     if not params:
-        return f"<b>{esc(session.name)}</b>: no tunable strategy."
+        return head + "\n" + ui("no_params")
     names = sorted({k for p in params.values() for k in p})
     ids = sorted(params)
     rows = [[n] + [_val(params[i].get(n)) for i in ids] for n in names]
+    text = head + "\n" + pre(table(rows, ["", *ids]))
     bounds = session.spec.tunable
-    text = f"<b>{esc(session.name)} parameters</b>\n" + pre(table(rows, ["param", *ids]))
     if bounds:
-        text += "Chat may set: " + esc(
-            ", ".join(f"{k} [{lo}, {hi}]" for k, (lo, hi) in sorted(bounds.items()))
-        )
+        listed = "\n".join(f"{k}: {lo} … {hi}" for k, (lo, hi) in sorted(bounds.items()))
+        text += f"<b>{ui('may_set')}</b>\n<blockquote expandable>{esc(listed)}</blockquote>"
     return text
 
 
@@ -307,7 +549,7 @@ def _val(value: Any) -> str:
     return str(value)
 
 
-def ab_view(test: Any) -> str:
+def ab_view(test: Any, ui: UI) -> str:
     s = test.summary()
     rows = []
     for label in ("A", "B"):
@@ -319,55 +561,64 @@ def ab_view(test: Any) -> str:
                 str(arm["n"]),
                 num(arm["mean_pnl"], 2, sign=True),
                 num(arm["sd"], 2),
-                str(arm["fills"]),
                 num(arm["bps"], 2, sign=True),
             ]
         )
+    head = _title("🧪", test.session, f"A/B {esc(test.param)}")
     text = (
-        f"<b>A/B {esc(test.session)} · {esc(test.param)}</b> · blocks {s['blocks_done']}/"
-        f"{s['blocks']} of {num(test.block_s / 60, 0)} min (washout {num(test.washout_s, 0)} s)\n"
+        head
+        + f"\n{ui('block')} {s['blocks_done']}/{s['blocks']} × {num(test.block_s / 60, 0)} min "
+        f"· {ui('washout')} {num(test.washout_s, 0)} s\n"
     )
-    text += pre(table(rows, ["arm", "value", "n", "USD/blk", "sd", "fills", "bps"]))
+    text += pre(table(rows, ["", "value", "n", "USD", "sd", "bps"]))
     text += (
-        f"A − B = {num(s['diff'], 2, sign=True)} USD per block (se {num(s['se'], 2)}, "
-        f"Welch t {num(s['t'], 2)})"
+        f"A − B = <b>{num(s['diff'], 2, sign=True)}</b> {ui('per_block')} "
+        f"(se {num(s['se'], 2)}, t {num(s['t'], 2)})\n"
     )
-    text += esc(
-        "\nInventory carried from one block into the next adds noise; read |t| < 2 as "
-        "no difference yet."
-    )
-    return text
+    t = s["t"]
+    if isinstance(t, float) and math.isfinite(t) and abs(t) >= 2:
+        text += "✅ " + ui("ab_sig", who="A" if t > 0 else "B")
+    else:
+        text += "⏳ " + ui("ab_wait")
+    return text + note(ui, "ab")
 
 
-def market_view(snap: dict[str, Any]) -> str:
-    coin = esc(snap["coin"])
-    parts = [f"<b>{coin}</b>"]
+# -- market --------------------------------------------------------------------------------------
+
+
+def market_view(snap: dict[str, Any], ui: UI) -> str:
+    parts = [f"🪙 <b>{esc(snap['coin'])}</b> · {ui('market')}"]
     hl = snap.get("hyperliquid")
     if hl:
-        rows = []
-        for (bp, bs), (ap, az) in zip(hl["bids"], hl["asks"], strict=False):
-            rows.append([qty(bs), num(bp, 2), num(ap, 2), qty(az)])
+        rows = [
+            [_size(bs), _px(bp), _px(ap), _size(az)]
+            for (bp, bs), (ap, az) in zip(hl["bids"], hl["asks"], strict=False)
+        ]
         parts.append(
-            "Hyperliquid book\n"
-            + pre(table(rows, ["bid size", "bid", "ask", "ask size"]))
-            + f"mid {num(hl['mid'], 2)} · funding {_rate(hl['funding'])}/"
+            "<b>Hyperliquid</b>\n"
+            + pre(table(rows, ["size", "bid", "ask", "size"]))
+            + f"mid {_px(hl['mid'])} · funding {_rate(hl['funding'])}/"
             f"{num(hl['funding_interval_h'], 0)}h · OI {num(hl['open_interest'], 0)}"
         )
     else:
-        parts.append("Hyperliquid: " + esc(snap.get("hyperliquid_error", "unavailable")))
+        parts.append(
+            f"<b>Hyperliquid</b>: {ui('unavailable')} ({esc(snap.get('hyperliquid_error', '-'))})"
+        )
     bn = snap.get("binance")
     if bn:
-        nxt = datetime.fromtimestamp(bn["next_funding_ns"] / _NS, UTC).strftime("%H:%M")
+        nxt = ui.clock(bn["next_funding_ns"], seconds=False)
         parts.append(
-            f"Binance USD-M: {num(bn['bid'], 2)} / {num(bn['ask'], 2)} "
-            f"(sizes {qty(bn['bid_size'])} / {qty(bn['ask_size'])}) · mark {num(bn['mark'], 2)} "
-            f"· funding {_rate(bn['funding'])}/8h, next {nxt} UTC"
+            f"<b>Binance USD-M</b>\n{_px(bn['bid'])} / {_px(bn['ask'])} "
+            f"({_size(bn['bid_size'])} / {_size(bn['ask_size'])}) · mark {_px(bn['mark'])}\n"
+            f"funding {_rate(bn['funding'])}/8h · {ui('next')} {nxt}"
         )
     else:
-        parts.append("Binance USD-M: " + esc(snap.get("binance_error", "unavailable")))
+        parts.append(
+            f"<b>Binance USD-M</b>: {ui('unavailable')} ({esc(snap.get('binance_error', '-'))})"
+        )
     if "basis_bps" in snap:
-        parts.append(f"Hyperliquid − Binance mid: {num(snap['basis_bps'], 2, sign=True)} bps")
-    return "\n".join(parts)
+        parts.append(f"↔️ {ui('basis')}: <b>{num(snap['basis_bps'], 2, sign=True)} bps</b>")
+    return "\n\n".join(parts)
 
 
 def _rate(rate: Any) -> str:
@@ -376,9 +627,75 @@ def _rate(rate: Any) -> str:
     return num(float(rate) * 10_000, 3, sign=True) + " bps"
 
 
-def dashboard(session: Any, loop_lag_ms: float) -> str:
-    text = status_view(session)
-    if session.running and session.monitor is not None:
-        stamp = datetime.now(UTC).strftime("%H:%M:%S")
-        text += f"\n<i>updated {stamp} UTC · loop lag {num(loop_lag_ms, 0)} ms</i>"
-    return text
+# -- buttons ------------------------------------------------------------------------------------
+
+#: screen code in a button's callback data -> (icon, Vietnamese label, English label)
+VIEWS: dict[str, tuple[str, str, str]] = {
+    "st": ("🔄", "Làm mới", "Refresh"),
+    "pnl": ("💰", "Lãi/lỗ", "P&L"),
+    "pos": ("📦", "Vị thế", "Positions"),
+    "lat": ("⏱", "Độ trễ", "Latency"),
+    "mk": ("🎯", "Markout", "Markouts"),
+    "ch": ("📈", "Biểu đồ", "Chart"),
+    "ord": ("📋", "Lệnh", "Orders"),
+    "fil": ("🔁", "Khớp", "Fills"),
+    "par": ("⚙️", "Tham số", "Params"),
+    "lead": ("🧭", "Dẫn dắt", "Lead"),
+}
+_ACTIONS: dict[str, tuple[str, str, str]] = {
+    "pause": ("⏸", "Tạm dừng", "Pause"),
+    "resume": ("▶️", "Chạy tiếp", "Resume"),
+    "stop": ("⏹", "Dừng", "Stop"),
+    "run": ("▶️", "Chạy", "Start"),
+}
+
+
+def _button(ui: UI, entry: tuple[str, str, str], data: str) -> tuple[str, str]:
+    icon, vi, en = entry
+    return (f"{icon} {vi if ui.lang == 'vi' else en}", data)
+
+
+def session_buttons(session: Any, ui: UI, *, can_trade: bool) -> Buttons:
+    """The navigation under a session screen: ``v:<screen>:<session>`` edits the message in
+    place, ``a:<action>:<session>`` runs the matching command (with its role check and its
+    confirmation)."""
+    name = session.name
+
+    def view(code: str) -> tuple[str, str]:
+        return _button(ui, VIEWS[code], f"v:{code}:{name}")
+
+    def act(code: str) -> tuple[str, str]:
+        return _button(ui, _ACTIONS[code], f"a:{code}:{name}")
+
+    if not session.running:
+        row = [view("st")]
+        if can_trade:
+            row.insert(0, act("run"))
+        return [row]
+    rows: Buttons = [
+        [view("st"), view("pnl"), view("pos")],
+        [view("lat"), view("mk"), view("ch")],
+        [view("ord"), view("fil"), view("par")],
+    ]
+    if can_trade:
+        rows.append([act("resume" if session.paused else "pause"), act("stop")])
+    return rows
+
+
+def home_buttons(manager: Any, ui: UI) -> Buttons:
+    rows: Buttons = []
+    row: list[tuple[str, str]] = []
+    for session in manager.sessions.values():
+        icon = _STATE_ICON.get(_state(session), "⚪")
+        row.append((f"{icon} {session.name}", f"v:st:{session.name}"))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    return rows
+
+
+def flatten(rows: Sequence[Sequence[tuple[str, str]]]) -> list[str]:
+    """Callback data of every button (tests and audits)."""
+    return [data for row in rows for _, data in row]

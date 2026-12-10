@@ -141,7 +141,8 @@ def _verify(args: argparse.Namespace) -> int:
         if not (args.allowed_signers and args.principal):
             return _fail("--allowed-signers and --principal go together")
         signature = verify_signature(args.log, args.allowed_signers, args.principal)
-    ok = result.ok and (signature is None or signature[0] != "invalid")
+    # "skipped" means nothing was checked; a caller that named the signers wants a verdict
+    ok = result.ok and (signature is None or signature[0] == "valid")
     if args.json:
         payload = result.to_dict()
         if signature:

@@ -13,6 +13,7 @@ working.
 
 from __future__ import annotations
 
+import http.client
 import json
 import ssl
 import time
@@ -123,10 +124,10 @@ def request(
     else:
         data = json.dumps(body).encode()
         all_headers.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(url, data=data, headers=all_headers, method=method)
     if limiter is not None:
         limiter.wait()
     try:
+        req = urllib.request.Request(url, data=data, headers=all_headers, method=method)
         context = _tls_context(extra_ca_pem)
         opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=context), _SafeRedirects()
@@ -145,6 +146,13 @@ def request(
         ) from None
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise AdapterError(f"{method} {_redacted(url)} failed: {exc}") from None
+    except (ValueError, http.client.HTTPException) as exc:
+        # their messages quote the whole request target (query: signature, token) or the
+        # offending header value (API key), so only the type is kept
+        raise AdapterError(
+            f"{method} {_redacted(url)} failed: malformed request or response "
+            f"({type(exc).__name__})"
+        ) from None
 
 
 def get_json(url: str, **kwargs: Any) -> Any:

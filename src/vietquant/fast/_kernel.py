@@ -120,6 +120,9 @@ def _fill(
     n = delta.shape[0]
     px = np.empty(n)
     for j in range(n):
+        if delta[j] == 0:  # cells without an order may carry a NaN price
+            px[j] = 0.0
+            continue
         eff = _g(gf[G_SLIP], s, t, j) * slipped[j]
         p = base[j] * (1.0 + eff * _sgn(delta[j]))
         if fl[F_HL] and eff != 0:
@@ -211,6 +214,9 @@ def _execute(
     for j in range(n):
         p = st[PEND, j]
         if np.isnan(p):
+            continue
+        if np.isnan(base[j]):  # no price to fill at on this bar: the order stays pending
+            blocked[j] = True
             continue
         d = p - st[HELD, j]
         if d > 0 and fl[F_BUY] and not _g(gb[B_BUY], s, t, j):

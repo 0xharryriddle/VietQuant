@@ -215,6 +215,10 @@ async def stream_lines(
         except (OSError, http.client.HTTPException) as exc:
             if not stop.is_set():
                 post(AdapterError(f"GET {where} stream failed: {exc}"))
+        except ValueError as exc:  # "Invalid header value b'Bearer <token>'" quotes the secret
+            post(
+                AdapterError(f"GET {where} stream failed: malformed request ({type(exc).__name__})")
+            )
         finally:
             if conn_box:
                 conn_box[0].close()

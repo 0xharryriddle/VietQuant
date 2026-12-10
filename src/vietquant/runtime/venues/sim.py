@@ -849,6 +849,19 @@ class SimulatedVenue:
         why = rules.check_order(req.side, new_total, new_price, self._reference.get(req.instrument))
         if why:
             return refuse(why)
+        market = self._markets.get(o.instrument)
+        live = (
+            o.kind == "limit"
+            and o.state == "working"
+            and not o.held
+            and market is not None
+            and market.has_price
+            and market.status is not InstrumentStatus.HALTED
+        )
+        if live and price is not None and o.spec is not None and o.spec.post_only:
+            assert market is not None
+            if self._would_cross(o, market, price):
+                return refuse("post-only order would take liquidity")
         old = (o.total, o.shown_price, None if o.spec is None else o.spec.trigger_price)
         self._report(o, OrderState.PENDING_UPDATE, "amendment pending")
         o.total, o.remaining, o.nominal = new_total, new_total - filled, new_total
@@ -869,7 +882,6 @@ class SimulatedVenue:
         o.seq = next(self._seq)  # back of the queue
         o.ready = self._now()
         o.checked = False
-        market = self._markets.get(o.instrument)
         if o.kind == "limit" and o.state == "working" and market is not None and market.has_price:
             self._rest(o, market)
         parts = [f"quantity {old[0]} -> {new_total}"] if new_total != old[0] else []
@@ -882,6 +894,13 @@ class SimulatedVenue:
             OrderState.ACCEPTED,
             "modified: " + (", ".join(parts) or "no change") + "; queue priority lost",
         )
+        if live and o.state == "working":
+            assert market is not None
+            self._take(
+                o, market
+            )  # an amendment to a marketable price takes liquidity like a new order
+            if o.state == "working":
+                self._rest(o, market)
 
     # -- arrival ----------------------------------------------------------------------
 
@@ -953,8 +972,8 @@ class SimulatedVenue:
             return
         self._match_arrival(o, market)
 
-    def _would_cross(self, o: _Order, market: _Market) -> bool:
-        limit = o.price
+    def _would_cross(self, o: _Order, market: _Market, limit: Decimal | None = None) -> bool:
+        limit = o.price if limit is None else limit
         assert limit is not None
         opposite = market.ask if o.request.side is Side.BUY else market.bid
         if opposite is None:
@@ -1514,7 +1533,13 @@ class SimulatedVenue:
                 elif o.kind in _AUCTION_TYPES:
                     self._auction_print(o, price, event.ts_init)
                 elif o.kind == "market" or o.kind == "MTL":
-                    self._fill(o, o.remaining, price, "taker")
+                    # a print better than the quoted opposite side went to someone else; the
+                    # next book update serves the order. A print at or through the quote (or
+                    # with no quote) is liquidity the order could have taken.
+                    buy = o.request.side is Side.BUY
+                    opposite = market.ask if buy else market.bid
+                    if opposite is None or (price >= opposite if buy else price <= opposite):
+                        self._fill(o, o.remaining, price, "taker")
                 elif o.kind in _TRIGGER_KINDS or o.kind in _TRAIL_KINDS:
                     self._check_trigger(o, market)
 

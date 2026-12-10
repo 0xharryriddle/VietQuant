@@ -64,7 +64,7 @@ def find_ssh_keygen() -> str | None:
 
 
 def check_principal(principal: object) -> str:
-    if not isinstance(principal, str) or not _PRINCIPAL.match(principal):
+    if not isinstance(principal, str) or not _PRINCIPAL.fullmatch(principal):
         raise ValueError(
             "signature.principal: letters, digits and . _ @ + - only, such as alice@example.org"
         )

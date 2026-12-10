@@ -16,6 +16,7 @@ import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, tzinfo
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -121,6 +122,7 @@ class BotConfig:
     alert_chats: tuple[int, ...] = ()
     group_chats: tuple[int, ...] = ()
     lang: str = "vi"
+    timezone: str = "Asia/Ho_Chi_Minh"
     state_dir: Path = Path("~/.vietquant/bot")
     report_every_min: float | None = 60.0
     dashboard_s: float = 15.0
@@ -141,7 +143,7 @@ class BotConfig:
     def load(cls, path: str | Path, *, setup: bool = False) -> BotConfig:
         """Read and validate a config file; relative paths resolve against its directory.
         ``setup`` accepts an empty ``users`` table (the bot then only answers /whoami)."""
-        file = Path(path).expanduser()
+        file = Path(path).expanduser().resolve()
         try:
             data = json.loads(file.read_text(encoding="utf-8"))
         except OSError as exc:
@@ -172,6 +174,7 @@ class BotConfig:
                 "alert_chats",
                 "group_chats",
                 "lang",
+                "timezone",
                 "state_dir",
                 "sessions",
                 "reports",
@@ -215,6 +218,13 @@ class BotConfig:
         lang = top.get("lang", "vi")
         if lang not in LANGS:
             raise BotConfigError(f"lang must be one of {', '.join(LANGS)}")
+        timezone = top.get("timezone", "Asia/Ho_Chi_Minh" if lang == "vi" else "UTC")
+        try:
+            zone(timezone)
+        except (ValueError, TypeError):
+            raise BotConfigError(
+                f"timezone {timezone!r} is not an IANA time zone (e.g. Asia/Ho_Chi_Minh, UTC)"
+            ) from None
         state_raw = top.get("state_dir", "~/.vietquant/bot")
         if not isinstance(state_raw, str) or not state_raw:
             raise BotConfigError("state_dir must be a path")
@@ -245,6 +255,7 @@ class BotConfig:
             alert_chats=alert_chats,
             group_chats=group_chats,
             lang=lang,
+            timezone=timezone,
             state_dir=state_dir,
             report_every_min=report_every,
             dashboard_s=dashboard_s,
@@ -262,6 +273,21 @@ class BotConfig:
             else _number(top.get("recordings_max_gb", 20), "recordings_max_gb", low=0.01),
             source=source,
         )
+
+
+def zone(name: str) -> tzinfo:
+    """The time zone ``name`` (``UTC`` needs no time-zone database); ``ValueError`` if
+    unknown."""
+    if name == "UTC":
+        return UTC
+    if not isinstance(name, str) or not name:
+        raise ValueError("empty time zone")
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(str(exc)) from None
 
 
 def _alerts(data: Any) -> AlertConfig:
@@ -350,6 +376,8 @@ def _session(name: str, spec: Any, base: Path) -> SessionSpec:
             raise BotConfigError(
                 f"sessions.{name}.tunable.{param}: bounds must be numbers"
             ) from None
+        if not (lo.is_finite() and hi.is_finite()):
+            raise BotConfigError(f"sessions.{name}.tunable.{param}: bounds must be finite")
         if not lo <= hi:
             raise BotConfigError(f"sessions.{name}.tunable.{param}: min is above max")
         tunable[param] = (lo, hi)

@@ -200,6 +200,8 @@ class Indicator:
         parts = []
         for name, value in zip(self.inputs, values, strict=True):
             if isinstance(value, Panel):
+                # the whole panel is an input: names pick symbols and timestamps may be used
+                parts.append((value.symbols, _digest(value.ts_ns)))
                 for field in _PANEL_FIELDS:
                     if getattr(value, field) is not None:
                         parts.append(self._panel_digest(value, field))

@@ -28,13 +28,36 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- **Telegram bot screens**: every monitoring command answers with a screen and buttons that switch screens in place (P&L, positions, latency, markouts, orders, fills, parameters, the chart) and, for traders, run, pause, resume and stop the session. Screens use short lines with icons and narrow tables, fold explanations into collapsed quotes, and are fully translated (`lang: vi` no longer keeps English table labels); alerts are localized too. Clock times follow the new `timezone` key (`Asia/Ho_Chi_Minh` for `vi`, `UTC` for `en`). `/chart` draws net P&L against minutes.
 - The Docker image installs the versions pinned in `uv.lock` (with `uv`), with dependencies in their own layer and bytecode compiled at build time.
 - The Hyperliquid and Binance USD-M adapters' `rules()` set the maker fee (1.5 bps and 2 bps) next to the taker fee (4.5 bps and 5 bps), so a resting order filled in the simulated or paper venue pays the maker rate instead of the taker rate.
 - `vietquant live run --mode` accepts `testnet`; a live-mode config must set per-instrument position limits, an order cap, a gross-exposure limit and a daily loss limit.
 - `events_from_runtime` orders a trade just before the book change at the same price and timestamp, so replays of recordings are deterministic.
 
+### Security
+
+- Local app: a refused `POST` closes its connection, so its unread body can no longer be parsed as a smuggled second request that dodged the Origin, Host and `X-VietQuant` checks (an unauthenticated CSV write from any web page).
+- Notifier: webhook and Telegram channels no longer follow redirects (no https→http downgrade, no signature header sent to an unvetted URL), and errors no longer quote a webhook URL's secret path.
+- LLM bearer keys (`ask`, `bench`/`evals`, `studio`) are no longer forwarded on a redirect to another host, and a malformed key no longer appears in an error.
+- HTTP adapter and OANDA stream errors no longer quote API keys or signed query strings; a bad header no longer kills the OANDA stream thread silently.
+- Marketplace index text fields refuse line breaks and control characters, so an entry cannot inject lines into `install-plan`; hash, entry-point and principal checks no longer accept a trailing newline.
+- `feed verify` checks the chain before trusting a signed head (an edited log with unchanged stored hashes was reported valid) and exits 1 when a requested signature file is missing.
+- XML from macro providers is parsed with a parser that refuses any DOCTYPE, whatever the encoding or position.
+- `BinanceTestnetBroker` refuses hosts other than the testnet's.
+- MCP HTTP: control characters in the request line are escaped in the log.
+- Telegram bot: a strategy's own `"id.param"` bounds hold when `/set` or `/ab` names no strategy; `/flatten` of a live session needs `admin`; setup mode runs no command; `/command@other_bot` is ignored; a user may have 2 research jobs queued or running and the queue holds 20; the audit log rotates while the bot runs; numbers with absurd exponents are refused; `tunable` bounds must be finite.
+
 ### Fixed
 
+- A negative `maker_bps` (rebate) is no longer floored by `min_commission`, so simulated maker fills receive the rebate.
+- Simulated venue: amending a resting limit to a marketable price takes liquidity at once (taker, at the book) instead of filling later as a maker at the limit; a post-only amend that would cross is refused. A trade print better than the quoted opposite side no longer fills the rest of a market order.
+- Risk: `max_gross_exposure`, `max_leverage` and `require_buying_power` count working orders, as `max_position` did.
+- Tick engine (Python and Rust): a capped partial-fill exchange no longer fills more than one print's size across orders at one price; a modify that crosses and fills no longer leaves a request pending.
+- Bar engine: participation-capped partial fills on a ruled symbol are cut to the board lot; AT_CLOSE orders with intrabar `detail` fill at the main bar's close; maker fills pay `maker_bps`; a reused `BacktestConfig` no longer carries `TouchFill("queue")` state between runs; margin-call orders are planned in board lots.
+- Fast engine: `sweep(tradable=…)` is applied when no stops are set; `zscore` gives exactly zero variance on flat windows, so `zscore_reversion` no longer trades on them; the numba kernel keeps the leverage cap when another symbol's array price is NaN; a due time or blocked stop waits for a priced bar instead of producing NaN equity; the indicator cache is keyed by symbol names and timeline; `slippage_bps >= 10000` is refused.
+- Webhook intake refuses an ISO `ts` outside the UTC range with `bad_timestamp` instead of raising; the API server answers more than 50 query parameters with 400 and the app a non-ASCII `Content-Length` with 411, instead of 500.
+- `feed verify` reports `NaN` or deeply nested lines as problems instead of raising.
+- Telegram bot: the current drawdown no longer exceeds the maximum between samples; `/audit` works with a bot config given by a relative path.
 - `TradingNode.request_stop()` called while `run_live` is still starting is kept and honoured once it runs; it used to be dropped, so a session stopped while connecting ran until its duration ended.
 - The bot confirms the updates it handled when it stops; Telegram would otherwise deliver the last batch again, and a restarted bot ran those commands a second time.
 - `vietquant hft study` and the tick-data loaders read only the market-data files of the instrument from a recorder directory. On a recording made with `kinds: "all"` they had also read the order files, whose events a paper node may write up to a millisecond out of order, and refused the recording.

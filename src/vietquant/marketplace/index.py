@@ -200,11 +200,19 @@ def read_artifact_metadata(path: Path | str) -> dict[str, Any]:
 # --------------------------------------------------------------------------------- entries
 
 
+def _printable(value: str, where: str) -> str:
+    """``value`` unchanged, or an error: line breaks and escape sequences in a field would end
+    up in the install plan (a text meant to be run) and in the user's terminal."""
+    if not value.isprintable():
+        raise MarketplaceError(f"{where}: printable characters only, no control characters")
+    return value
+
+
 def _text(raw: Mapping[str, Any], key: str, where: str, *, limit: int = 300) -> str:
     value = raw.get(key)
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
         raise MarketplaceError(f"{where}.{key}: required text up to {limit} characters")
-    return value.strip()
+    return _printable(value.strip(), f"{where}.{key}")
 
 
 def validate_entry(raw: Any, where: str = "entry") -> dict[str, Any]:
@@ -230,7 +238,7 @@ def validate_entry(raw: Any, where: str = "entry") -> dict[str, Any]:
         raise MarketplaceError(f"{where}.artifact.filename: a .whl or .tar.gz file name")
     if not _URL.match(url) or url.rsplit("?", 1)[0].rsplit("#", 1)[0].split("/")[-1] != filename:
         raise MarketplaceError(f"{where}.artifact.url: an https URL ending in {filename}")
-    if not isinstance(sha, str) or not _HASH.match(sha):
+    if not isinstance(sha, str) or not _HASH.fullmatch(sha):
         raise MarketplaceError(f"{where}.artifact.sha256: 64 lower-case hex digits")
     size = art.get("size")
     if isinstance(size, bool) or not isinstance(size, int) or size < 1:
@@ -255,7 +263,7 @@ def validate_entry(raw: Any, where: str = "entry") -> dict[str, Any]:
             raise MarketplaceError(f"{where}.entry_points.{group}: expected name: target pairs")
         clean_eps[group] = {}
         for ep_name, target in names.items():
-            if not _EP_NAME.match(str(ep_name)) or not isinstance(target, str) or not target:
+            if not _EP_NAME.fullmatch(str(ep_name)) or not isinstance(target, str) or not target:
                 raise MarketplaceError(
                     f"{where}.entry_points.{group}: names match {_EP_NAME.pattern}, "
                     "targets are 'module:object'"
@@ -264,10 +272,16 @@ def validate_entry(raw: Any, where: str = "entry") -> dict[str, Any]:
     requires = raw.get("requires_dist", [])
     if not isinstance(requires, list) or not all(isinstance(x, str) for x in requires):
         raise MarketplaceError(f"{where}.requires_dist: a list of requirement strings")
+    for requirement in requires:
+        _printable(requirement, f"{where}.requires_dist")
+    summary = _printable(str(raw.get("summary", "")).strip()[:300], f"{where}.summary")
+    requires_python = _printable(
+        str(raw.get("requires_python", "")).strip(), f"{where}.requires_python"
+    )
     out: dict[str, Any] = {
         "name": name,
         "version": version,
-        "summary": str(raw.get("summary", "")).strip()[:300],
+        "summary": summary,
         "author": _text(raw, "author", where, limit=200),
         "license": _text(raw, "license", where, limit=200),
         "source": source,
@@ -279,7 +293,7 @@ def validate_entry(raw: Any, where: str = "entry") -> dict[str, Any]:
             "size": size,
         },
         "entry_points": {g: dict(sorted(clean_eps[g].items())) for g in sorted(clean_eps)},
-        "requires_python": str(raw.get("requires_python", "")).strip(),
+        "requires_python": requires_python,
         "requires_dist": list(requires),
     }
     sig = raw.get("signature")

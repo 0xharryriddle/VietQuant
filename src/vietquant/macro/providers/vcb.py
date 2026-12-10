@@ -117,7 +117,7 @@ def parse_xml(body: bytes) -> tuple[datetime, dict[str, Decimal], dict[str, str]
     """
     common.check_size(body, f"{_NAME} feed", _MAX_BODY)
     try:
-        root = ET.fromstring(body)
+        root = common.parse_xml_no_dtd(body)
     except ET.ParseError as exc:
         raise AdapterError(f"{_NAME}: feed is not valid XML ({exc})") from None
     if root.tag != "ExrateList":

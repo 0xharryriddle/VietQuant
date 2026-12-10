@@ -756,6 +756,8 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self._security_headers(csp)
             for key, value in (headers or {}).items():
                 self.send_header(key, value)
@@ -798,7 +800,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
             if self.headers.get("X-VietQuant") != "1" or kind not in content_types:
                 raise ApiError(403, "forbidden", "Request rejected.")
             raw = self.headers.get("Content-Length")
-            if raw is None or not raw.isdigit():
+            if raw is None or not (raw.isascii() and raw.isdigit()):
                 self.close_connection = True
                 raise ApiError(411, "length_required", "Content-Length is required.")
             length = int(raw)
@@ -844,12 +846,25 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._post(unquote(url.path), query)
             except ApiError as exc:
+                self._refuse_unread_body(method)
                 self._fail(exc.status, exc.code, exc.message, exc.field, exc.details)
             except (BrokenPipeError, ConnectionResetError):
                 self.close_connection = True
             except Exception:
                 log.exception("request failed")
+                self._refuse_unread_body(method)
                 self._fail(500, "internal", "Internal error.")
+
+        def _refuse_unread_body(self, method: str) -> None:
+            """A refused ``POST`` may leave its body unread on the keep-alive connection; parsed
+            as the next request it would dodge the Origin, Host and ``X-VietQuant`` checks (a
+            cross-site page controls the body bytes of a simple ``POST``), so close it."""
+            if (
+                method != "GET"
+                or self.headers.get("Content-Length")
+                or self.headers.get("Transfer-Encoding")
+            ):
+                self.close_connection = True
 
         def _get(self, path: str, query: dict[str, list[str]]) -> None:
             if path == "/":
