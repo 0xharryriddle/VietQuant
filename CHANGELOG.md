@@ -29,7 +29,6 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - **Telegram bot screens**: every monitoring command answers with a screen and buttons that switch screens in place (P&L, positions, latency, markouts, orders, fills, parameters, the chart) and, for traders, run, pause, resume and stop the session. Screens use short lines with icons and narrow tables, fold explanations into collapsed quotes, and are fully translated (`lang: vi` no longer keeps English table labels); alerts are localized too. Clock times follow the new `timezone` key (`Asia/Ho_Chi_Minh` for `vi`, `UTC` for `en`). `/chart` draws net P&L against minutes.
-- The bot's Docker Compose file passes the token as a Compose secret file (`VQ_TELEGRAM_TOKEN_FILE`), so `docker inspect` no longer shows it.
 - The Docker image installs the versions pinned in `uv.lock` (with `uv`), with dependencies in their own layer and bytecode compiled at build time.
 - The Hyperliquid and Binance USD-M adapters' `rules()` set the maker fee (1.5 bps and 2 bps) next to the taker fee (4.5 bps and 5 bps), so a resting order filled in the simulated or paper venue pays the maker rate instead of the taker rate.
 - `vietquant live run --mode` accepts `testnet`; a live-mode config must set per-instrument position limits, an order cap, a gross-exposure limit and a daily loss limit.

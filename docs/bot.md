@@ -49,7 +49,7 @@ The `bot` target of the repository's `Dockerfile` is an image for the bot alone,
 
 3. `docker compose -f docker-compose.bot.yml logs -f` follows the log (`Ctrl-C` leaves the bot running); `docker compose -f docker-compose.bot.yml down` stops it and keeps the data volume.
 
-Compose reads only `VQ_TELEGRAM_TOKEN` and `VQ_BOT_CONFIG_DIR` from `.env`; other secrets in that file do not reach the container. The token reaches the bot as a Compose secret, a file at `/run/secrets/telegram_token` named by `VQ_TELEGRAM_TOKEN_FILE`, so `docker inspect` does not show it. On Docker Swarm or Kubernetes, mount your own secret file there (any `token_env` works the same way with `_FILE` appended).
+Compose reads only `VQ_TELEGRAM_TOKEN` and `VQ_BOT_CONFIG_DIR` from `.env`; other secrets in that file do not reach the container. The token is an environment variable of the container, so anyone who may run `docker inspect` on this machine can read it. To avoid that, keep the token in a file (mode 600) and mount it as a secret instead: set `VQ_TELEGRAM_TOKEN_FILE` to the file's path inside the container (any `token_env` works the same way with `_FILE` appended). Compose cannot create a secret from an environment variable for a read-only container, so this needs a token file on the host, or Docker Swarm or Kubernetes secrets.
 
 What the image and the compose file do:
 
