@@ -83,6 +83,37 @@ def _load_file(path: str) -> list[tuple[object, object, object]]:
         return [(r["symbol"], r["ts"], r["prediction"]) for r in reader]
 
 
+def _slots(best_first: Sequence[str], n: int, buffer: int, held: set[str]) -> list[str]:
+    """The ``n`` names to hold from a ranking (best first) with a hysteresis ``buffer``.
+
+    Names in ``held`` that still rank within ``n + buffer`` keep a slot (best first, at most
+    ``n``); the free slots go to the best ranked names not kept."""
+    if not buffer:
+        return list(best_first[:n])
+    kept = [s for s in best_first[: n + buffer] if s in held][:n]
+    chosen = set(kept)
+    return kept + [s for s in best_first if s not in chosen][: n - len(kept)]
+
+
+def _capped(
+    previous: Mapping[str, float], target: Mapping[str, float], cap: float
+) -> dict[str, float]:
+    """Move from ``previous`` toward ``target`` so that the bought and the sold weight are each
+    at most ``cap``.
+
+    Every weight covers the same fraction of its way; a weight that reaches zero is dropped."""
+    names = set(previous) | set(target)
+    deltas = [target.get(s, 0.0) - previous.get(s, 0.0) for s in names]
+    move = max(math.fsum(d for d in deltas if d > 0), -math.fsum(d for d in deltas if d < 0))
+    if move <= cap:
+        return dict(target)
+    k = cap / move
+    mixed = {
+        s: previous.get(s, 0.0) + k * (target.get(s, 0.0) - previous.get(s, 0.0)) for s in names
+    }
+    return {s: w for s, w in mixed.items() if w != 0.0}
+
+
 class MLSignalStrategy(Strategy):
     """Trade precomputed out-of-sample predictions (``symbol, ts, prediction``) bar by bar.
 
@@ -108,6 +139,19 @@ class MLSignalStrategy(Strategy):
     ``z = (p - 0.5) / sqrt(p (1 - p))``, rounded to ``size_step`` (a coarse grid avoids
     re-trading on tiny changes, ``|m| <= threshold`` is flat); ``topk_drop`` only buys names with
     ``p > 0.5`` and sizes each buy by ``m``.  ``rank`` mode just ranks.
+
+    Two optional turnover controls apply to ``mode="rank"`` (both off by default, which keeps the
+    plain behaviour).  ``buffer`` is a hysteresis band: a name already in the portfolio is kept
+    until its rank falls beyond ``top + buffer`` (``bottom + buffer`` for a short), the kept names
+    take the slots first (best rank first, at most ``top``), and the free slots go to the best
+    ranked names not kept.  ``max_turnover`` caps the one-way turnover of a rebalance: the
+    larger of the fraction of the book bought and the fraction sold (the sums of the positive and
+    of the negative weight changes), so replacing a fully invested book at once is 1.0 and so is
+    building one from cash (Qlib's ``TopkDropoutStrategy`` trades ``Drop / K`` each way).  When
+    the move to the new targets is larger, every weight moves the same fraction of the way, so
+    the book converges to the targets over several rebalances.
+    With either control on, only names whose target weight changed are traded (no drift
+    re-balancing of unchanged names), so the cap holds for the orders that are sent.
     """
 
     name = "ml_signal"
@@ -134,6 +178,8 @@ class MLSignalStrategy(Strategy):
         online: Any = None,
         prediction: str = "return",
         size_step: float = 0.1,
+        buffer: int = 0,
+        max_turnover: float | None = None,
     ) -> None:
         if signal_source not in ("table", "online"):
             raise ValueError("signal_source must be 'table' or 'online'")
@@ -165,6 +211,17 @@ class MLSignalStrategy(Strategy):
             raise ValueError("prediction must be 'return' or 'probability'")
         if not (math.isfinite(size_step) and 0 < size_step <= 1):
             raise ValueError("size_step must lie in (0, 1]")
+        if isinstance(buffer, bool) or not isinstance(buffer, int) or buffer < 0:
+            raise ValueError("buffer must be an integer >= 0")
+        if max_turnover is not None and not (
+            isinstance(max_turnover, int | float)
+            and not isinstance(max_turnover, bool)
+            and math.isfinite(max_turnover)
+            and max_turnover > 0
+        ):
+            raise ValueError("max_turnover must be a positive finite number or None")
+        if (buffer or max_turnover is not None) and mode != "rank":
+            raise ValueError("buffer and max_turnover apply to mode='rank'")
         self._online = online
         digest = ""
         self._by_ts: dict[int, dict[str, float]] = {}
@@ -208,6 +265,8 @@ class MLSignalStrategy(Strategy):
             signal_source=signal_source,
             prediction=prediction,
             size_step=size_step,
+            **({"buffer": buffer} if buffer else {}),
+            **({"max_turnover": float(max_turnover)} if max_turnover is not None else {}),
         )
         self._mode, self._threshold = mode, threshold
         self._top, self._bottom, self._gross, self._long_only = top, bottom, gross, long_only
@@ -215,6 +274,8 @@ class MLSignalStrategy(Strategy):
         self._method_buy, self._method_sell = method_buy, method_sell
         self._every, self._seed = rebalance_every, seed
         self._probability, self._size_step = prediction == "probability", size_step
+        self._buffer = buffer
+        self._cap = None if max_turnover is None else float(max_turnover)
         self._selection = None if symbols is None else tuple(symbols)
         self._universe: tuple[str, ...] = ()
         self._state: dict[str, float] = {}
@@ -302,12 +363,38 @@ class MLSignalStrategy(Strategy):
             return
         ranked = sorted(scores, key=lambda s: (scores[s], s))
         leg = self._gross / 2 if self._bottom else self._gross
-        weights = {s: leg / self._top for s in ranked[-self._top :]}
+        if not self._buffer and self._cap is None:
+            weights = {s: leg / self._top for s in ranked[-self._top :]}
+            if self._bottom:
+                weights |= {s: -leg / self._bottom for s in ranked[: self._bottom]}
+            if weights != self._last_weights:
+                self._last_weights = weights
+                ctx.rebalance(weights)
+            return
+        previous = self._last_weights or {}
+        longs = _slots(
+            ranked[::-1], self._top, self._buffer, {s for s, w in previous.items() if w > 0}
+        )
+        weights = {s: leg / self._top for s in longs}
         if self._bottom:
-            weights |= {s: -leg / self._bottom for s in ranked[: self._bottom]}
-        if weights != self._last_weights:
-            self._last_weights = weights
-            ctx.rebalance(weights)
+            shorts = _slots(
+                [s for s in ranked if s not in weights],
+                self._bottom,
+                self._buffer,
+                {s for s, w in previous.items() if w < 0},
+            )
+            weights |= {s: -leg / self._bottom for s in shorts}
+        if self._cap is not None:
+            weights = _capped(previous, weights, self._cap)
+        if weights == previous:
+            return
+        self._last_weights = weights
+        # sells first, so that the cash (and the leverage room) they free is there for the buys
+        changes = {
+            s: weights.get(s, 0.0) - previous.get(s, 0.0) for s in set(weights) | set(previous)
+        }
+        for symbol in sorted((s for s, d in changes.items() if d), key=lambda s: (changes[s], s)):
+            ctx.order_target_percent(symbol, weights.get(symbol, 0.0))
 
     def _locked(self, ctx: Context, symbol: str) -> int:
         """``+1`` if the current bar is locked up, ``-1`` locked down, else 0 (price band lock)."""

@@ -283,12 +283,14 @@ fills, no response latency: screen here, confirm with `HftBacktest`.
 ## CLI
 
 `vietquant hft run CONFIG [--json] [--out FILE]`, `vietquant hft synth OUT.csv`,
-`vietquant hft validate TAPE.csv` (the module is `vietquant.cli.hft`). Config keys: `data` (`source`
+`vietquant hft validate TAPE.csv`, `vietquant hft fees` (what fees do to a touch-joining maker; see
+[Market-making fees and the spread](market-making-fees.md)) (the module is `vietquant.cli.hft`). Config keys: `data` (`source`
 synthetic/lead_lag/csv/jsonl; `local_latency_ns` re-stamps a recording's local clock), `asset` (grid or `market` +
 `reference_price`), `latency` (`constant`, `intp`, `feed`, `cubic`), `queue`, `exchange`, `fees`
 (object or `"market"`), `funding`, `impact`, `refs` (reference feeds of other venues the strategy reads but does not
 trade; see [Cross-venue market making](cross-venue.md)), `initial_cash`, `record_interval_ns`, `strategy`
-(`{"name": "market_maker", ...}`, `{"name": "cross_maker", "ref": ..., ...}` or
+(`{"name": "market_maker", ...}`, `{"name": "touch_maker", "qty_lots": 1, "max_position": 5}` (post-only,
+joins the best bid and ask), `{"name": "cross_maker", "ref": ..., ...}` or
 `{"callable": "pkg.mod:fn", "params": {...}}`; see `vietquant.hft.strategies`). The
 synthetic generator makes the example run offline:
 
