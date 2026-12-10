@@ -218,7 +218,7 @@ A point-in-time news store: a query as of a time sees only what had been capture
 | `feed publish LOG --id ID --instrument I --exposure X --horizon-days N --rationale T --card CARD [--at ISO]` | Append a signal tied to a card. |
 | `feed close LOG --id ID --price P [--at ISO]` | Append the close of an open signal. |
 | `feed sign LOG --key KEY` | Sign the chain head with `ssh-keygen -Y sign`. |
-| `feed verify LOG [--expect-head HASH] [--allowed-signers F --principal P] [--json]` | Check the chain and the open and close rules. |
+| `feed verify LOG [--expect-head HASH] [--allowed-signers F --principal P] [--json]` | Check the chain and the open and close rules; with `--allowed-signers`, exit 1 unless the signature is valid (a missing signature file fails too). |
 | `feed track LOG --prices CSV [--out CARD]` | The realised track record as a card. |
 | `feed show LOG [--json]` | Print the signals and the state. |
 

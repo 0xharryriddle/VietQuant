@@ -381,17 +381,17 @@ class SessionManager:
         strategies = session.tunable_strategies(target)
         if not strategies:
             raise SessionError("no_strategy", name=name)
-        bounds = None
-        for key in ([f"{target}.{param}"] if target else []) + [param]:
-            if key in session.spec.tunable:
-                bounds = session.spec.tunable[key]
-                break
-        if bounds is None:
-            allowed = ", ".join(sorted(session.spec.tunable)) or "(none)"
-            raise SessionError("set_not_tunable", param=param, allowed=allowed)
-        lo, hi = bounds
-        if not lo <= value <= hi:
-            raise SessionError("set_bounds", param=param, lo=lo, hi=hi)
+        tunable = session.spec.tunable
+        for strategy in strategies:
+            # A strategy's own "<id>.<param>" limit wins over the session-wide one, also when
+            # the command names no strategy and so reaches every strategy at once.
+            bounds = tunable.get(f"{strategy.id}.{param}", tunable.get(param))
+            if bounds is None:
+                allowed = ", ".join(sorted(tunable)) or "(none)"
+                raise SessionError("set_not_tunable", param=param, allowed=allowed)
+            lo, hi = bounds
+            if not lo <= value <= hi:
+                raise SessionError("set_bounds", param=param, lo=lo, hi=hi)
         for strategy in strategies:
             if param not in strategy.TUNABLE:
                 raise SessionError(

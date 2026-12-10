@@ -123,11 +123,22 @@ class MarketFees:
         self.rules = rules
         self.fallback = fallback
 
-    def fee(self, instrument: Instrument, side: Side, quantity: Decimal, price: Decimal) -> Decimal:
+    liquidity_aware = True  # the bar model passes the fill's liquidity (maker_bps applies)
+
+    def fee(
+        self,
+        instrument: Instrument,
+        side: Side,
+        quantity: Decimal,
+        price: Decimal,
+        liquidity: Liquidity | None = None,
+    ) -> Decimal:
         rules = self.rules.get(instrument.symbol)
         if rules is None:
             return self.fallback.fee(instrument, side, quantity, price)
-        return rules.fees.fee(side, quantity, price, instrument.multiplier)
+        return rules.fees.fee(
+            side, quantity, price, instrument.multiplier, maker=liquidity is Liquidity.MAKER
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,16 +175,21 @@ class LadderInstrument(Instrument):
     """``instrument`` priced on a venue's tick ladder: ``round_price`` snaps to the ladder step in
     force at the price (HOSE: 10 / 50 / 100 VND by price band), not to the flat ``tick_size``
     that sizes orders.  The engine hands it to the fill models of symbols with market rules, so
-    slippage, trailing levels and ``TouchFill`` never produce an off-ladder price."""
+    slippage, trailing levels and ``TouchFill`` never produce an off-ladder price.  ``board_lot``
+    is the venue's board lot: a partial fill of an order of at least one board lot is cut to a
+    multiple of it (an odd-lot remainder below it trades in any size)."""
 
     ladder: TickLadder | None = None
+    board_lot: Decimal | None = None
 
     def round_price(self, price: Decimal, side: Side | None = None) -> Decimal:
         assert self.ladder is not None
         return self.ladder.round(price, side)
 
 
-def on_ladder(instrument: Instrument, ladder: TickLadder) -> LadderInstrument:
+def on_ladder(
+    instrument: Instrument, ladder: TickLadder, board_lot: Decimal | None = None
+) -> LadderInstrument:
     """``instrument`` with prices snapped to ``ladder`` (see :class:`LadderInstrument`)."""
     return LadderInstrument(
         instrument.symbol,
@@ -184,7 +200,18 @@ def on_ladder(instrument: Instrument, ladder: TickLadder) -> LadderInstrument:
         instrument.multiplier,
         instrument.venue,
         ladder,
+        board_lot,
     )
+
+
+def _partial(instrument: Instrument, room: Decimal, remaining: Decimal) -> Decimal:
+    """Largest fillable quantity within ``room``: whole instrument lots and, while ``remaining``
+    is at least one board lot, whole board lots."""
+    quantity = instrument.round_quantity(room)
+    lot = getattr(instrument, "board_lot", None)
+    if lot is not None and remaining >= lot:
+        quantity = (quantity / lot).to_integral_value(rounding=ROUND_FLOOR) * lot
+    return quantity
 
 
 def _adverse(instrument: Instrument, side: Side, raw: Decimal, bar: Bar) -> Decimal:
@@ -748,10 +775,13 @@ class BarExecutionModel:
                 return None
             price, liquidity, cap = quote
         if cap is not None:
-            quantity = min(quantity, instrument.round_quantity(cap))
+            quantity = min(quantity, _partial(instrument, cap, remaining))
             if quantity == 0 or (order.tif is TimeInForce.FOK and quantity < remaining):
                 return None
-        fee = self.cost.fee(instrument, order.side, quantity, price)
+        if getattr(self.cost, "liquidity_aware", False):
+            fee = self.cost.fee(instrument, order.side, quantity, price, liquidity)  # type: ignore[call-arg]
+        else:
+            fee = self.cost.fee(instrument, order.side, quantity, price)
         return Fill(order.id, order.symbol, order.side, quantity, price, bar.ts_ns, fee, liquidity)
 
     def _tradable(
@@ -766,7 +796,7 @@ class BarExecutionModel:
         if share is None:
             return remaining
         room = max(bar.volume * share - volume_used, _ZERO)
-        return min(remaining, instrument.round_quantity(room))
+        return min(remaining, _partial(instrument, room, remaining))
 
     def _slipped(
         self, order: Order, quantity: Decimal, ref: Decimal, bar: Bar, instrument: Instrument

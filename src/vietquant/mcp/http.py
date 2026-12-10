@@ -12,6 +12,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
+import re
 import secrets
 import socket
 import sys
@@ -37,6 +38,7 @@ MAX_CONNECTIONS = 64  # concurrent connections (one thread each); the rest are c
 REQUEST_TIMEOUT_S = 30.0  # a client may not hold a connection while sending nothing
 _DRAIN_LIMIT = 32 << 20
 _JSON = "application/json"
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 class HttpConfigError(ValueError):
@@ -139,9 +141,10 @@ class _Handler(BaseHTTPRequestHandler):
     timeout = REQUEST_TIMEOUT_S
 
     def log_message(self, format: str, *args: Any) -> None:
-        print(
-            f"vietquant-mcp: {self.address_string()} {format % args}", file=sys.stderr, flush=True
-        )
+        # the request line is client-controlled: escape control characters so it cannot rewrite
+        # the operator's terminal (the stdlib default does the same)
+        line = _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", format % args)
+        print(f"vietquant-mcp: {self.address_string()} {line}", file=sys.stderr, flush=True)
 
     # ------------------------------------------------------------------ replies
     def _reply(

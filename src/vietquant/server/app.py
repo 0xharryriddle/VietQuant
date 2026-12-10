@@ -665,11 +665,15 @@ class ApiServer:
                     raise ApiError(
                         415, "unsupported_media_type", "Content-Type must be application/json."
                     )
+            try:
+                fields = parse_qs(query, keep_blank_values=True, max_num_fields=50)
+            except ValueError:
+                raise ApiError(400, "invalid_query", "Too many query parameters.") from None
             request = Request(
                 method=method,
                 path=path,
                 params={k: unquote(v) for k, v in params.items()},
-                query=parse_qs(query, keep_blank_values=True, max_num_fields=50),
+                query=fields,
                 headers=headers,
                 body=body,
                 principal=principal,

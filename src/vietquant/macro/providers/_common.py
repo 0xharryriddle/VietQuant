@@ -51,6 +51,22 @@ _MULTIPLIER = re.compile(r"(?:\b(\d+)\s+)?\b(thousand|million|billion|trillion)\
 _WORD_POWER = {"thousand": 3, "million": 6, "billion": 9, "trillion": 12}
 
 
+class _RefusingBuilder(ET.TreeBuilder):
+    """Tree builder that refuses a DOCTYPE, hence every entity declaration."""
+
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise AdapterError("refusing XML with a DOCTYPE or entity declaration")
+
+
+def parse_xml_no_dtd(raw: bytes) -> ET.Element:
+    """The root element of ``raw`` (``ET.ParseError`` when it is not XML); a DOCTYPE raises
+    ``AdapterError``.  The parser reports the declaration whatever the encoding or position, which
+    a search of the leading bytes cannot (UTF-16 text, a long comment before the DOCTYPE)."""
+    parser = ET.XMLParser(target=_RefusingBuilder())
+    parser.feed(raw)
+    return parser.close()
+
+
 # -- periods and ranges -------------------------------------------------------------------
 
 
@@ -420,10 +436,12 @@ class Workbook:
             raise AdapterError(f"{self.what}: cannot read {name}: {exc}") from None
         if len(data) > self._max_part:
             raise AdapterError(f"{self.what}: workbook part {name} too large")
-        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:  # the usual case, named plainly
             raise AdapterError(f"{self.what}: {name} holds a DOCTYPE or entity; refused")
         try:
-            return ET.fromstring(data)
+            return parse_xml_no_dtd(data)
+        except AdapterError:
+            raise AdapterError(f"{self.what}: {name} holds a DOCTYPE or entity; refused") from None
         except ET.ParseError as exc:
             raise AdapterError(f"{self.what}: {name} is not valid XML: {exc}") from None
 

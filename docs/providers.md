@@ -20,7 +20,7 @@ Adapters import their optional dependencies only when used: streaming needs `vie
 | Provider | Markets | History | Stream | Trading | Key | Verified live |
 |---|---|---|---|---|---|---|
 | `binance` | crypto spot | yes | trades, quotes, book, bars | – | no | 2026-11-20: klines, exchange info, 80 s WebSocket with book sync |
-| `binance-testnet` | crypto spot | – | order and fill events | testnet | yes | signing and endpoints only; no orders placed |
+| `binance-testnet` | crypto spot | – | order and fill events | testnet | yes | signing and endpoints only; no orders placed; refuses any host but the testnet's |
 | `binance-usdm` | crypto perpetuals (Binance USD-M) | yes | trades, quotes, book, funding, bars | – | no | 2026-12-08: klines, funding history, exchange info, 99 s WebSocket with book sync (0 gaps) |
 | `binance-usdm-testnet` | crypto perpetuals (Binance USD-M) | – | order, fill, position and account events | testnet (mainnet behind `VIETQUANT_ALLOW_MAINNET=1` and an order cap) | yes | testnet public endpoints only; no orders placed |
 | `hyperliquid` | crypto perpetuals (Hyperliquid) | yes | trades, quotes, book, funding | – | no | 2026-12-08: meta, candles, funding history, 60 s WebSocket (`l2Book` and `l2`) |

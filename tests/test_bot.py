@@ -102,6 +102,8 @@ def test_example_config_loads_and_resolves_its_session() -> None:
         ({"users": {}}, "users is empty"),
         ({"surprise": 1}, "surprise"),
         ({"lang": "fr"}, "lang must be one of"),
+        ({"timezone": "Mars/Olympus_Mons"}, "timezone"),
+        ({"timezone": "../../etc/passwd"}, "timezone"),
         ({"alerts": {"fills": "loud"}}, "alerts.fills"),
         ({"telegram": {"token_env": "not a name"}}, "token_env"),
         ({"sessions": {"t": {"config": "node.json", "tunable": {"x": [5, 1]}}}}, "tunable.x"),
@@ -466,7 +468,9 @@ class Memory:
         return self._done({"message_id": self._ids})
 
     def edit(self, chat, message_id, text, *, buttons=None):
-        self.out.append({"op": "edit", "chat": chat, "id": message_id, "text": text})
+        self.out.append(
+            {"op": "edit", "chat": chat, "id": message_id, "text": text, "buttons": buttons}
+        )
         return self._done(True)
 
     def answer(self, callback_id, text="", *, alert=False):
@@ -487,7 +491,11 @@ class Memory:
         return self.texts()[-1]
 
     def nonce(self) -> str:
-        sent = [o for o in self.out if o["op"] == "send" and o["buttons"]]
+        sent = [
+            o
+            for o in self.out
+            if o["op"] == "send" and o["buttons"] and o["buttons"][0][0][1].startswith("y:")
+        ]
         return sent[-1]["buttons"][0][0][1]
 
 
@@ -509,7 +517,7 @@ def press(data: str, user: int = 42) -> dict:
         "callback_query": {
             "id": "cb",
             "from": {"id": user},
-            "message": {"message_id": 9, "chat": {"id": user}},
+            "message": {"message_id": 9, "chat": {"id": user, "type": "private"}},
             "data": data,
         }
     }
@@ -539,8 +547,8 @@ def test_core_guards_who_may_do_what(tmp_path: Path) -> None:
         await say(bot, message("/nope"))
         for _ in range(5):  # /whoami above was user 42's first of five a minute
             await say(bot, message("/ping"))
-        assert memory.last().startswith("Too many commands")
-        assert memory.texts()[-2].startswith("pong")
+        assert "Too many commands" in memory.last()
+        assert "pong" in memory.texts()[-2]
         audit = (config.state_dir / "audit.jsonl").read_text().splitlines()
         outcomes = [json.loads(row)["outcome"] for row in audit]
         assert {"ignored", "denied", "stale"} <= set(outcomes)

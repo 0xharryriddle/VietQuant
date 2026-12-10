@@ -45,7 +45,7 @@ One entry is one immutable release (a name and a version are never changed; publ
 
 This entry describes the repo's own [`examples/plugin_package`](../examples/plugin_package), shortened here to two entry points (the real entry lists five). The tests build that package into a wheel locally, index it, sign it with a key generated in a temporary directory and verify it. The `sha256`, `size` and signature above are an illustration: your build has its own.
 
-Rules the loader enforces: the artifact is a `.whl` or `.tar.gz` whose file name ends the https `url`; `sha256` is 64 hex digits; `source` is an https URL; each entry-point group is the group of a slot (`vietquant.` followed by a slot id of [the layer stack](layers.md), for example `vietquant.strategies` or `vietquant.covariance_estimators`) and each name is made of letters, digits and `_ . / : -` (the slot applies its own stricter rule when the plugin loads); unknown fields are refused. Entries are sorted and the file is byte-stable.
+Rules the loader enforces: the artifact is a `.whl` or `.tar.gz` whose file name ends the https `url`; `sha256` is 64 hex digits; `source` is an https URL; each entry-point group is the group of a slot (`vietquant.` followed by a slot id of [the layer stack](layers.md), for example `vietquant.strategies` or `vietquant.covariance_estimators`) and each name is made of letters, digits and `_ . / : -` (the slot applies its own stricter rule when the plugin loads); `author`, `license`, `summary`, `requires_python` and `requires_dist` may not hold line breaks or other control characters, so an entry cannot add lines to the printed install plan; unknown fields are refused. Entries are sorted and the file is byte-stable.
 
 ## Publish: `index`
 

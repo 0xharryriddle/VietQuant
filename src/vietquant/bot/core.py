@@ -38,16 +38,40 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from vietquant.bot import views
-from vietquant.bot.config import ROLES, BotConfig
+from vietquant.bot.config import ROLES, BotConfig, zone
 from vietquant.bot.research import Job, Jobs, market_snapshot
 from vietquant.bot.sessions import Session, SessionError, SessionManager
-from vietquant.bot.text import esc, num, pre, qty, split, t, table
+from vietquant.bot.text import Raw, esc, num, pre, qty, split, t, table
 
 __all__ = ["Bot", "Command", "Transport"]
 
 log = logging.getLogger("vietquant.bot")
 
 _RANK = {role: i for i, role in enumerate(ROLES)}
+_JOBS_PER_USER = 2  # research jobs one user may have queued or running
+_JOBS_QUEUED = 20  # research jobs queued or running in total
+# /help sections, in order
+_GROUPS = {
+    "help_watch": (
+        "status",
+        "sessions",
+        "dash",
+        "pnl",
+        "pos",
+        "orders",
+        "fills",
+        "markouts",
+        "latency",
+        "lead",
+        "params",
+        "chart",
+        "alerts",
+    ),
+    "help_control": ("run", "stop", "pause", "resume", "flatten", "killall", "set", "ab"),
+    "help_research": ("price", "ask", "recipes", "recipe", "audit", "study", "jobs", "cancel"),
+    "help_general": ("start", "help", "whoami", "ping"),
+}
+_GROUP_ICON = {"help_watch": "📊", "help_control": "🎛", "help_research": "🔬", "help_general": "ℹ️"}
 
 
 class Transport(Protocol):
@@ -141,6 +165,7 @@ class _Dashboard:
     message_id: int
     until: float
     last: str = ""
+    role: str = "viewer"
 
 
 @dataclass
@@ -166,6 +191,7 @@ class Bot:
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.config = config
+        self.ui = views.UI(config.lang, zone(config.timezone))
         self.transport = transport
         self.setup = setup
         self.clock = clock
@@ -185,7 +211,7 @@ class Bot:
         self._rate: dict[int, deque[float]] = {}
         self._muted: set[int] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
-        self._audit = _open_log(config.state_dir / "audit.jsonl")
+        self._audit = _AuditLog(config.state_dir / "audit.jsonl")
         self._stop = asyncio.Event()
         self._stopping = False
         self.stats = _Stats()
@@ -459,16 +485,20 @@ class Bot:
         if not text.startswith("/") or sender is None or chat_id is None:
             return
         head, _, rest = text.partition(" ")
-        command = head[1:].split("@", 1)[0].lower()
+        command, _, addressee = head[1:].partition("@")
+        command = command.lower()
+        me = (getattr(self.transport, "me", None) or {}).get("username")
+        if addressee and me and addressee.lower() != str(me).lower():
+            return  # /cmd@other_bot in a shared group is not for us
         role = self.config.role(int(sender))
-        if self.setup and command in ("whoami", "start"):
-            await self.transport.send(
-                chat_id, t(self.config.lang, "setup", user=sender, chat=chat_id)
-            )
+        if self.setup:
+            # Setup mode only tells ids: no alerts or heartbeat run, so no command may either.
+            if command in ("whoami", "start"):
+                await self.transport.send(
+                    chat_id, t(self.config.lang, "setup", user=sender, chat=chat_id)
+                )
             return
-        allowed_chat = chat_type == "private" and chat_id == sender
-        allowed_chat = allowed_chat or chat_id in self.config.group_chats
-        if role is None or not allowed_chat:
+        if role is None or not self._chat_allowed(int(sender), chat_id, chat_type):
             self.stats.strangers += 1
             self._log(int(sender), int(chat_id), command, "ignored", "")
             return
@@ -533,8 +563,7 @@ class Bot:
             "args": args[:200],
             "outcome": outcome,
         }
-        with contextlib.suppress(OSError, ValueError):
-            self._audit.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self._audit.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     # -- confirmations ------------------------------------------------------------------------
 
@@ -547,22 +576,34 @@ class Bot:
         for key in [k for k, p in self._pending.items() if p.expires < time.monotonic()]:
             del self._pending[key]
         await ctx.reply(
-            ctx.t("confirm", what=what, ttl=int(ttl)),
+            ctx.t("confirm", what=Raw(what), ttl=int(ttl)),
             buttons=[[(ctx.t("confirm_yes"), f"y:{nonce}"), (ctx.t("confirm_no"), f"n:{nonce}")]],
         )
+
+    def _chat_allowed(self, user: int, chat: Any, chat_type: Any) -> bool:
+        """Private chats with the user themself, and the configured groups."""
+        if chat is None:
+            return False
+        return (chat_type == "private" and chat == user) or chat in self.config.group_chats
 
     async def _on_callback(self, query: dict[str, Any]) -> None:
         data = str(query.get("data") or "")
         user = (query.get("from") or {}).get("id")
         message = query.get("message") or {}
-        chat = (message.get("chat") or {}).get("id")
+        chat_info = message.get("chat") or {}
+        chat = chat_info.get("id")
         message_id = message.get("message_id")
         callback_id = str(query.get("id") or "")
         lang = self.config.lang
-        if user is None or self.config.role(int(user)) is None:
+        role = None if user is None else self.config.role(int(user))
+        allowed = role is not None and self._chat_allowed(int(user), chat, chat_info.get("type"))
+        if self.setup or not allowed:
             self.stats.strangers += 1
             if callback_id:
                 self.transport.answer(callback_id)
+            return
+        if data[:2] in ("v:", "a:"):
+            await self._on_button(data, int(user), role, int(chat), message_id, callback_id)
             return
         kind, _, nonce = data.partition(":")
         pending = self._pending.get(nonce)
@@ -581,7 +622,10 @@ class Bot:
             self._log(pending.user, pending.chat, pending.command, "cancelled", pending.what)
             if message_id is not None:
                 self.transport.edit(
-                    pending.chat, message_id, t(lang, "cancelled", what=pending.what), buttons=[]
+                    pending.chat,
+                    message_id,
+                    t(lang, "cancelled", what=Raw(pending.what)),
+                    buttons=[],
                 )
             return
         self.transport.answer(callback_id, "…")
@@ -603,6 +647,45 @@ class Bot:
             self.transport.edit(pending.chat, message_id, result, buttons=[])
         else:
             await self.transport.send(pending.chat, result)
+
+    async def _on_button(
+        self, data: str, user: int, role: str, chat: int, message_id: Any, callback_id: str
+    ) -> None:
+        """A screen button edits its message in place; an action button runs the command it
+        names, with the same role check, rate limit, confirmation and audit as typing it."""
+        kind, _, rest = data.partition(":")
+        code, _, name = rest.partition(":")
+        if name not in self.sessions.sessions:
+            self.transport.answer(callback_id)
+            return
+        if kind == "a":
+            if code not in ("run", "pause", "resume", "stop"):
+                self.transport.answer(callback_id)
+                return
+            self.transport.answer(callback_id)
+            ctx = Context(self, user, role, chat, code, [name], name, int(self.clock()))
+            await self.dispatch(ctx)
+            return
+        if code == "ch":
+            self.transport.answer(callback_id)
+            try:
+                await self._chart(chat, name)
+            except SessionError as exc:
+                await self.transport.send(chat, t(self.config.lang, exc.key, **exc.fields))
+            return
+        if code not in views.VIEWS:
+            self.transport.answer(callback_id)
+            return
+        try:
+            text = self.render(code, name)
+        except SessionError as exc:  # the session stopped since the screen was drawn
+            text = t(self.config.lang, exc.key, **exc.fields)
+            code = "st"
+        self.transport.answer(callback_id)
+        if message_id is None:
+            await self.transport.send(chat, text, buttons=self.buttons(name, role))
+            return
+        self.transport.edit(chat, int(message_id), split(text)[0], buttons=self.buttons(name, role))
 
     # -- helpers --------------------------------------------------------------------------------
 
@@ -643,87 +726,151 @@ class Bot:
     # -- commands: general ---------------------------------------------------------------------
 
     async def cmd_start(self, ctx: Context) -> None:
-        await ctx.reply(ctx.t("welcome", role=ctx.role) + "\n" + ctx.t("simulated"))
+        welcome = ctx.t("welcome", role=ctx.role) + "\n" + ctx.t("simulated")
+        await ctx.reply(
+            views.home_view(self.sessions, self.ui, ctx.role, welcome),
+            buttons=views.home_buttons(self.sessions, self.ui),
+        )
 
     async def cmd_help(self, ctx: Context) -> None:
         lang = self.config.lang
-        rows = []
-        for c in self.commands.values():
-            if _RANK[ctx.role] >= _RANK[c.role]:
-                rows.append(f"{esc(c.usage)} — {esc(c.help_vi if lang == 'vi' else c.help_en)}")
-        await ctx.reply("<b>VietQuant</b>\n" + "\n".join(rows))
+        parts = [ctx.t("help_title")]
+        for group, names in _GROUPS.items():
+            lines = []
+            for name in names:
+                c = self.commands[name]
+                if _RANK[ctx.role] < _RANK[c.role]:
+                    continue
+                head, _, args = c.usage.partition(" ")
+                desc = c.help_vi if lang == "vi" else c.help_en
+                line = esc(head) + (f" <i>{esc(args)}</i>" if args else "") + f" — {esc(desc)}"
+                lines.append(line)
+            if lines:
+                parts.append(f"\n{_GROUP_ICON[group]} <b>{ctx.t(group)}</b>\n" + "\n".join(lines))
+        parts.append(f"<blockquote expandable>{ctx.t('help_hint')}</blockquote>")
+        await ctx.reply("\n".join(parts))
 
     async def cmd_whoami(self, ctx: Context) -> None:
-        await ctx.reply(f"user <code>{ctx.user}</code> · chat <code>{ctx.chat}</code> · {ctx.role}")
+        await ctx.reply(ctx.t("whoami", user=ctx.user, chat=ctx.chat, role=ctx.role))
 
     async def cmd_ping(self, ctx: Context) -> None:
         up = time.monotonic() - self.stats.started
         stats = getattr(self.transport, "stats", lambda: {})()
-        parts = [
-            f"pong · up {int(up // 3600)}h{int(up % 3600 // 60):02d}m",
-            f"loop lag {num(self.sessions.loop_lag_ms, 0)} ms",
-            f"commands {self.stats.commands}, denied {self.stats.denied}, "
-            f"strangers {self.stats.strangers}, errors {self.stats.errors}",
-        ]
-        if stats:
-            counters = {k: v for k, v in stats.items() if k not in ("started", "last_poll")}
-            parts.append(", ".join(f"{k} {v}" for k, v in counters.items()))
-        await ctx.reply("\n".join(esc(p) for p in parts))
+        await ctx.reply(
+            ctx.t(
+                "ping",
+                up=f"{int(up // 3600)}h{int(up % 3600 // 60):02d}m",
+                lag=num(self.sessions.loop_lag_ms, 0),
+                commands=self.stats.commands,
+                denied=self.stats.denied,
+                strangers=self.stats.strangers,
+                errors=self.stats.errors,
+                sent=stats.get("sent", 0),
+                failed=stats.get("failed", 0),
+                retried=stats.get("retried", 0),
+                queued=stats.get("queued", 0),
+            )
+        )
 
     async def cmd_sessions(self, ctx: Context) -> None:
-        await ctx.reply(views.sessions_view(self.sessions))
+        await ctx.reply(
+            views.sessions_view(self.sessions, self.ui),
+            buttons=views.home_buttons(self.sessions, self.ui),
+        )
 
     # -- commands: monitoring -------------------------------------------------------------------
 
     async def cmd_status(self, ctx: Context) -> None:
         if not ctx.args and len(self.sessions.sessions) > 1 and len(self.sessions.active()) != 1:
-            await ctx.reply(views.sessions_view(self.sessions))
+            await self.cmd_sessions(ctx)
             return
-        session = self.sessions.get(self._name(ctx))
-        await ctx.reply(views.status_view(session))
+        await self._screen(ctx, "st", self._name(ctx))
 
     async def cmd_pnl(self, ctx: Context) -> None:
-        await ctx.reply(views.pnl_view(self.sessions.running(self._name(ctx))))
+        await self._screen(ctx, "pnl", self._name(ctx))
 
     async def cmd_pos(self, ctx: Context) -> None:
-        await ctx.reply(views.positions_view(self.sessions.running(self._name(ctx))))
+        await self._screen(ctx, "pos", self._name(ctx))
 
     async def cmd_orders(self, ctx: Context) -> None:
-        await ctx.reply(views.orders_view(self.sessions.running(self._name(ctx))))
+        await self._screen(ctx, "ord", self._name(ctx))
 
     async def cmd_fills(self, ctx: Context) -> None:
-        session = self.sessions.running(self._name(ctx))
+        name = self._name(ctx)
         n = _int(ctx.args[0], 1, 50) if ctx.args else 10
-        await ctx.reply(views.fills_view(session, n))
+        await self._screen(ctx, "fil", name, n=n)
 
     async def cmd_markouts(self, ctx: Context) -> None:
-        await ctx.reply(views.markouts_view(self.sessions.running(self._name(ctx))))
+        await self._screen(ctx, "mk", self._name(ctx))
 
     async def cmd_latency(self, ctx: Context) -> None:
-        session = self.sessions.running(self._name(ctx))
-        await ctx.reply(views.latency_view(session, self.sessions.loop_lag_ms))
+        await self._screen(ctx, "lat", self._name(ctx))
 
     async def cmd_lead(self, ctx: Context) -> None:
-        await ctx.reply(views.lead_view(self.sessions.running(self._name(ctx))))
+        await self._screen(ctx, "lead", self._name(ctx))
 
     async def cmd_params(self, ctx: Context) -> None:
-        name = self._name(ctx)
+        await self._screen(ctx, "par", self._name(ctx))
+
+    def render(self, code: str, name: str, *, n: int = 10) -> str:
+        """The screen ``code`` (see :data:`views.VIEWS`) of session ``name``; the status
+        screen works for a stopped session, the others need it running."""
+        ui = self.ui
+        if code == "st":
+            return views.status_view(self.sessions.get(name), ui)
         session = self.sessions.running(name)
-        await ctx.reply(views.params_view(session, self.sessions.params(name)))
+        if code == "pnl":
+            return views.pnl_view(session, ui)
+        if code == "pos":
+            return views.positions_view(session, ui)
+        if code == "ord":
+            return views.orders_view(session, ui)
+        if code == "fil":
+            return views.fills_view(session, ui, n)
+        if code == "mk":
+            return views.markouts_view(session, ui)
+        if code == "lat":
+            return views.latency_view(session, ui, self.sessions.loop_lag_ms)
+        if code == "lead":
+            return views.lead_view(session, ui)
+        if code == "par":
+            return views.params_view(session, ui, self.sessions.params(name))
+        raise ValueError(f"unknown screen {code!r}")
+
+    def buttons(self, name: str, role: str) -> list[list[tuple[str, str]]]:
+        return views.session_buttons(
+            self.sessions.get(name), self.ui, can_trade=_RANK[role] >= _RANK["trader"]
+        )
+
+    async def _screen(self, ctx: Context, code: str, name: str, **kwargs: Any) -> None:
+        await ctx.reply(self.render(code, name, **kwargs), buttons=self.buttons(name, ctx.role))
 
     async def cmd_chart(self, ctx: Context) -> None:
-        session = self.sessions.running(self._name(ctx))
+        await self._chart(ctx.chat, self._name(ctx))
+
+    async def _chart(self, chat: int, name: str) -> None:
+        session = self.sessions.running(name)
         curve = list(session.monitor.equity_curve)
+        lang = self.config.lang
         if len(curve) < 2:
-            await ctx.reply(esc(f"{session.name}: the equity curve needs a few samples (10 s)."))
+            await self.transport.send(chat, t(lang, "chart_wait", name=name))
             return
-        png = await asyncio.to_thread(_equity_png, session.name, curve)
-        net = session.monitor.pnl()["net"]
+        start = float(session.monitor.start_equity)
+        title = t(lang, "chart_title", name=name).replace("&amp;", "&")
+        x_label = "phút" if lang == "vi" else "minutes"
+        png = await asyncio.to_thread(_pnl_png, title, curve, start, x_label)
+        pnl = session.monitor.pnl()
         await self.transport.send_file(
-            ctx.chat,
-            f"{session.name}-equity.png",
+            chat,
+            f"{name}-pnl.png",
             png,
-            caption=f"<b>{esc(session.name)}</b> equity · net {num(net, 2, sign=True)} USD",
+            caption=t(
+                lang,
+                "chart_caption",
+                name=name,
+                net=num(pnl["net"], 2, sign=True),
+                dd=num(pnl["max_drawdown"], 2),
+            ),
             photo=True,
         )
 
@@ -733,13 +880,15 @@ class Bot:
             await ctx.reply(ctx.t("dash_off"))
             return
         session = self.sessions.running(self._name(ctx))
-        text = views.dashboard(session, self.sessions.loop_lag_ms)
-        message = await self.transport.send(ctx.chat, text, silent=True)
+        text = views.dashboard(session, self.ui, self.sessions.loop_lag_ms)
+        message = await self.transport.send(
+            ctx.chat, text, silent=True, buttons=self.buttons(session.name, ctx.role)
+        )
         message_id = message.get("message_id") if isinstance(message, dict) else None
         if message_id is None:
             return
         self._dashboards[ctx.chat] = _Dashboard(
-            session.name, int(message_id), time.monotonic() + 6 * 3600, text
+            session.name, int(message_id), time.monotonic() + 6 * 3600, text, ctx.role
         )
         await ctx.reply(ctx.t("dash_on", name=session.name, seconds=int(self.config.dashboard_s)))
 
@@ -781,8 +930,11 @@ class Bot:
             )
             return text
 
-        what = f"/run {name} ({session.spec.mode}" + (
-            f", {num(minutes, 0)} min)" if minutes else ")"
+        what = ctx.t(
+            "what_run",
+            name=name,
+            mode=session.spec.mode,
+            minutes=f", {num(minutes, 0)} min" if minutes else "",
         )
         if session.spec.mode == "paper":
             await ctx.reply(await go())
@@ -811,17 +963,17 @@ class Bot:
             self.sessions.resume(name)
             return t(self.config.lang, "resumed", name=name)
 
-        await self.confirm(ctx, f"/resume {name}", go)
+        await self.confirm(ctx, ctx.t("what_resume", name=name), go)
 
     async def cmd_flatten(self, ctx: Context) -> None:
         name = self._name(ctx)
-        self.sessions.running(name)
+        self._require_admin_for_live(ctx, self.sessions.running(name))
 
         async def go() -> str:
             ids = self.sessions.flatten(name, by=self._who(ctx))
             return t(self.config.lang, "flattened", name=name, n=len(ids))
 
-        await self.confirm(ctx, f"/flatten {name}", go)
+        await self.confirm(ctx, ctx.t("what_flatten", name=name), go)
 
     async def cmd_killall(self, ctx: Context) -> None:
         names = self.sessions.pause_all(by=self._who(ctx))
@@ -856,7 +1008,9 @@ class Bot:
                 for sid, old, new in changes
             )
 
-        await self.confirm(ctx, f"{name}: {param} = {qty(value)} (now {olds})", go)
+        await self.confirm(
+            ctx, ctx.t("what_set", name=name, param=param, value=qty(value), old=olds), go
+        )
 
     async def cmd_ab(self, ctx: Context) -> None:
         sub = ctx.args[0].lower() if ctx.args else ""
@@ -867,7 +1021,7 @@ class Bot:
             if sub == "stop":
                 test = self.sessions.stop_ab(name)
                 await ctx.reply(
-                    views.ab_view(test)
+                    views.ab_view(test, self.ui)
                     + "\n"
                     + ctx.t(
                         "ab_stopped",
@@ -880,7 +1034,7 @@ class Bot:
             test = session.ab or session.last_ab
             if test is None:
                 raise SessionError("ab_none", name=name)
-            await ctx.reply(views.ab_view(test))
+            await ctx.reply(views.ab_view(test, self.ui))
             return
         target = None
         if ctx.args and ":" in ctx.args[0]:
@@ -925,11 +1079,17 @@ class Bot:
 
         total = block_min * blocks
         span = f"{num(total, 0)} min" if total < 120 else f"{num(total / 60, 1)} h"
-        await self.confirm(
-            ctx,
-            f"A/B {name} {param}: {qty(a)} vs {qty(b)}, {blocks}×{num(block_min, 0)} min (~{span})",
-            go,
+        what = ctx.t(
+            "what_ab",
+            name=name,
+            param=param,
+            a=qty(a),
+            b=qty(b),
+            blocks=blocks,
+            minutes=num(block_min, 0),
+            span=span,
         )
+        await self.confirm(ctx, what, go)
 
     # -- commands: research ---------------------------------------------------------------------
 
@@ -937,7 +1097,7 @@ class Bot:
         if len(ctx.args) != 1 or not ctx.args[0].replace("-", "").isalnum():
             raise _Usage()
         snap = await asyncio.wait_for(asyncio.to_thread(market_snapshot, ctx.args[0]), 20)
-        await ctx.reply(views.market_view(snap))
+        await ctx.reply(views.market_view(snap, self.ui))
 
     async def cmd_ask(self, ctx: Context) -> None:
         question = ctx.rest.strip()
@@ -1024,13 +1184,13 @@ class Bot:
 
     async def cmd_jobs(self, ctx: Context) -> None:
         rows = [
-            [str(j.id), j.what[:28], j.state, num(j.seconds, 0) + " s"]
+            [str(j.id), j.what[:22], j.state, num(j.seconds, 0)]
             for j in sorted(self.jobs.jobs.values(), key=lambda j: -j.id)[:10]
         ]
         if not rows:
             await ctx.reply(ctx.t("no_jobs"))
             return
-        await ctx.reply(pre(table(rows, ["#", "what", "state", "time"])))
+        await ctx.reply(ctx.t("jobs_title") + "\n" + pre(table(rows, ["#", "job", "state", "s"])))
 
     async def cmd_cancel(self, ctx: Context) -> None:
         if len(ctx.args) != 1:
@@ -1042,7 +1202,12 @@ class Bot:
             await ctx.reply(ctx.t("no_job", job=number))
 
     def _job(self, ctx: Context, what: str, argv: list[str], outputs: Sequence[str] = ()) -> None:
-        busy = len(self.jobs.running())
+        active = self.jobs.running()
+        busy = len(active)
+        mine = sum(1 for j in active if j.user == ctx.user)
+        if mine >= _JOBS_PER_USER or busy >= _JOBS_QUEUED:
+            self._spawn(ctx.reply(ctx.t("jobs_full", n=busy, per_user=_JOBS_PER_USER)))
+            return
         job = self.jobs.submit(what, argv, chat=ctx.chat, user=ctx.user, outputs=outputs)
         text = ctx.t("job_started", job=job.id, what=what)
         if busy >= self.config.research_jobs:
@@ -1093,7 +1258,11 @@ class Bot:
                     del self._dashboards[chat]
             self._spawn(self._broadcast(text, urgent=bool(fields.get("error"))))
         elif kind == "ab_finished":
-            text = t(lang, "ab_finished", name=session.name) + "\n" + views.ab_view(fields["test"])
+            text = (
+                t(lang, "ab_finished", name=session.name)
+                + "\n"
+                + views.ab_view(fields["test"], self.ui)
+            )
             self._spawn(self._broadcast(text))
 
     async def _alert_loop(self) -> None:
@@ -1112,9 +1281,9 @@ class Bot:
                     continue
                 for alert in alerts:
                     prefix = "⛔" if alert.urgent else "⚠️"
+                    text = t(self.config.lang, "alert_" + alert.key, **alert.fields)
                     await self._broadcast(
-                        f"{prefix} <b>{esc(session.name)}</b>: {esc(alert.text)}",
-                        urgent=alert.urgent,
+                        f"{prefix} <b>{esc(session.name)}</b> · {text}", urgent=alert.urgent
                     )
             if cfg.fills != "off" and time.monotonic() - last_fills >= 10:
                 last_fills = time.monotonic()
@@ -1122,7 +1291,8 @@ class Bot:
                     fills = session.monitor.take_fills() if session.monitor else []
                     if fills:
                         await self._broadcast(
-                            _fills_digest(session.name, fills), silent=cfg.fills == "silent"
+                            _fills_digest(self.config.lang, self.ui, session.name, fills),
+                            silent=cfg.fills == "silent",
                         )
             elif cfg.fills == "off":
                 for session in self.sessions.active():
@@ -1138,10 +1308,12 @@ class Bot:
                 if session is None or not session.running or now > dash.until:
                     self._dashboards.pop(chat, None)
                     continue
-                text = views.dashboard(session, self.sessions.loop_lag_ms)
+                text = views.dashboard(session, self.ui, self.sessions.loop_lag_ms)
                 if text != dash.last:
                     dash.last = text
-                    self.transport.edit(chat, dash.message_id, text)
+                    self.transport.edit(
+                        chat, dash.message_id, text, buttons=self.buttons(dash.session, dash.role)
+                    )
 
     async def _heartbeat_loop(self, every_s: float = 15.0) -> None:
         """Write ``heartbeat.json`` (see :func:`health`) while the loop and the poller live."""
@@ -1168,8 +1340,8 @@ class Bot:
             active = self.sessions.active()
             if not active:
                 continue
-            text = "\n\n".join(views.status_view(s) for s in active)
-            await self._broadcast("🕐 " + text, silent=True)
+            text = "\n\n".join(views.status_view(s, self.ui) for s in active)
+            await self._broadcast(t(self.config.lang, "report") + "\n\n" + text, silent=True)
 
 
 def health(config: BotConfig, *, max_age_s: float = 60.0, now: float | None = None) -> str | None:
@@ -1194,12 +1366,34 @@ def health(config: BotConfig, *, max_age_s: float = 60.0, now: float | None = No
     return None
 
 
-def _open_log(path: Path, max_bytes: int = 20 << 20) -> Any:
-    """Append to ``path``; past ``max_bytes`` it becomes ``path.1`` (one old file kept)."""
-    with contextlib.suppress(OSError):
-        if path.stat().st_size > max_bytes:
-            path.replace(path.with_name(path.name + ".1"))
-    return path.open("a", encoding="utf-8", buffering=1)
+class _AuditLog:
+    """Append-only JSON lines; past ``max_bytes`` the file becomes ``path.1`` (one old file
+    kept), checked on every write so strangers' messages cannot grow it without bound."""
+
+    def __init__(self, path: Path, max_bytes: int = 20 << 20) -> None:
+        self.path = path
+        self.max_bytes = max_bytes
+        self._file: Any = None
+        self._size = 0
+        self._open()
+
+    def _open(self) -> None:
+        with contextlib.suppress(OSError):
+            if self.path.stat().st_size > self.max_bytes:
+                self.path.replace(self.path.with_name(self.path.name + ".1"))
+        self._file = self.path.open("a", encoding="utf-8", buffering=1)
+        self._size = self._file.tell()
+
+    def write(self, line: str) -> None:
+        with contextlib.suppress(OSError, ValueError):
+            self._file.write(line)
+            self._size += len(line.encode("utf-8"))
+            if self._size > self.max_bytes:
+                self._file.close()
+                self._open()
+
+    def close(self) -> None:
+        self._file.close()
 
 
 class _Usage(Exception):
@@ -1211,7 +1405,10 @@ def _decimal(text: str) -> Decimal:
         value = Decimal(text.replace(",", "."))
     except InvalidOperation:
         raise _Usage() from None
-    if not value.is_finite():
+    # A finite but absurd exponent (1e-999999) would print as a million digits.
+    if not value.is_finite() or not -18 <= value.adjusted() <= 18:
+        if value.is_finite() and value.is_zero():
+            return Decimal(0)
         raise _Usage()
     return value
 
@@ -1246,19 +1443,32 @@ def _tick_of(rules: Any, session: Session) -> Decimal:
     return steps[-1][1] if len(steps) == 1 else steps[0][1]
 
 
-def _fills_digest(name: str, fills: list[Any]) -> str:
+def _fills_digest(lang: str, ui: views.UI, name: str, fills: list[Any]) -> str:
     rows = []
     for f in fills[-15:]:
-        rows.append([f.instrument.split(":")[-1], f.side.value, qty(f.quantity), num(f.price, 2)])
-    more = f" (+{len(fills) - 15} more)" if len(fills) > 15 else ""
-    return f"<b>{esc(name)}</b> {len(fills)} fills{more}\n" + pre(table(rows))
+        side = f.side.value
+        rows.append(
+            [
+                ui.clock(f.ts_init),
+                f.instrument.split(":")[-1],
+                ui(side) if side in ("buy", "sell") else esc(side),
+                qty(f.quantity),
+                num(f.price, 2),
+            ]
+        )
+    more = f" (+{len(fills) - 15})" if len(fills) > 15 else ""
+    head = t(lang, "fills_digest", name=name, n=len(fills), more=more)
+    return head + "\n" + pre(table(rows, escaped=True))
 
 
-def _equity_png(name: str, curve: list[tuple[int, float]]) -> bytes:
+def _pnl_png(title: str, curve: list[tuple[int, float]], start: float, x_label: str) -> bytes:
+    """The net P&L curve against minutes since the first sample, as a PNG twice the SVG size
+    so it stays sharp on a phone."""
     from vietquant.viz.raster import svg_to_png
-    from vietquant.viz.svg import line_chart
+    from vietquant.viz.svg import area_chart
 
-    xs = [datetime.fromtimestamp(ts / 1e9, UTC) for ts, _ in curve]
-    ys = [v for _, v in curve]
-    chart = line_chart({"equity": ys}, xs, title=f"{name} equity (USD)", width=720, height=360)
-    return svg_to_png(chart.svg)
+    t0 = curve[0][0]
+    xs = [(ts - t0) / 60e9 for ts, _ in curve]
+    ys = [v - start for _, v in curve]
+    chart = area_chart({"P&L": ys}, xs, title=title, width=640, height=360, x_label=x_label)
+    return svg_to_png(chart.svg, scale=2)

@@ -645,7 +645,7 @@ class _Simulation:
             cost,
             config.slippage,
             config.max_participation,
-            config.fill,
+            replace(config.fill),  # the queue policy keeps per-order state: one copy per run
             config.type_participation,
             config.slip_types,
             config.auction_bps,
@@ -786,10 +786,10 @@ class _Simulation:
         rules = None if clock is None else clock.rules
         if rules is None:
             return instrument
-        key = (instrument.symbol, rules.ticks)
+        key = (instrument.symbol, rules.ticks, rules.lot_size)
         found = self._ladders.get(key)
         if found is None:
-            found = self._ladders[key] = on_ladder(instrument, rules.ticks)
+            found = self._ladders[key] = on_ladder(instrument, rules.ticks, rules.lot_size)
         return found
 
     def _plan_rolls(self) -> None:
@@ -1462,6 +1462,10 @@ class _Simulation:
                 self._bars,
                 lambda s: None if (b := data.last_bar(s, ts - 1)) is None else b.ts_ns,
             )
+        closing_step: dict[str, int] = {}  # with detail: the step an at-close order trades in
+        if detail is not None:
+            for k, step in enumerate(steps):
+                closing_step.update(dict.fromkeys(step, k))
         for k, step in enumerate(steps):
             last = k == len(steps) - 1
             eligible = [t for t in self._pending.values() if t.ready_ts < ts and not t.held]
@@ -1478,7 +1482,11 @@ class _Simulation:
                         self._run_basket(link, step, volume_used, ts)
                 else:
                     bar = step.get(ticket.order.symbol)
-                    if bar is not None:
+                    if bar is not None and (
+                        ticket.order.type is not OrderType.AT_CLOSE
+                        or detail is None
+                        or closing_step[ticket.order.symbol] == k
+                    ):
                         self._attempt(ticket, bar, volume_used)
                 if last and ticket.order.id in self._pending and ticket.order.tif not in _RESTING:
                     self._finish(ticket, *self._lapse(ticket))
@@ -1579,7 +1587,7 @@ class _Simulation:
                             instrument.multiplier,
                             gain,
                             maintenance,
-                            instrument.lot_size,
+                            acct.lot_of(symbol),
                         )
                     )
         return items

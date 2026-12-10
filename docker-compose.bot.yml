@@ -18,8 +18,11 @@ services:
     init: true                  # reaps the research jobs' child processes
     stop_grace_period: 60s      # time to cancel orders and close recordings before SIGKILL
     environment:
-      VQ_TELEGRAM_TOKEN: ${VQ_TELEGRAM_TOKEN:?set VQ_TELEGRAM_TOKEN (the token from @BotFather)}
+      # The token arrives as a secret file, so `docker inspect` does not show it.
+      VQ_TELEGRAM_TOKEN_FILE: /run/secrets/telegram_token
       TZ: UTC
+    secrets:
+      - telegram_token
     volumes:
       - ${VQ_BOT_CONFIG_DIR:?set VQ_BOT_CONFIG_DIR (a directory with bot.json)}:/config:ro
       - vietquant-bot:/data
@@ -37,6 +40,10 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+
+secrets:
+  telegram_token:
+    environment: VQ_TELEGRAM_TOKEN
 
 volumes:
   vietquant-bot:

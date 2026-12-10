@@ -252,11 +252,8 @@ def _local(tag: str) -> str:
 
 
 def _safe_xml(raw: bytes) -> ET.Element:
-    head = raw[:4096].upper()
-    if b"<!DOCTYPE" in head or b"<!ENTITY" in raw[:65536].upper():
-        raise AdapterError("refusing XML with a DOCTYPE or entity declaration")
     try:
-        return ET.fromstring(raw)
+        return common.parse_xml_no_dtd(raw)
     except ET.ParseError as exc:
         raise AdapterError(f"invalid SDMX-ML response: {exc}") from None
 

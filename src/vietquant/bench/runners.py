@@ -187,6 +187,11 @@ class OpenAIConfig:
 def urllib_transport(timeout: float) -> Transport:
     def send(url: str, headers: dict[str, str], body: bytes) -> bytes:
         request = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
+        # urllib copies request headers to the target of a redirect, even on another host; an
+        # unredirected header stays with the host the user configured
+        auth = request.headers.pop("Authorization", None)
+        if auth is not None:
+            request.add_unredirected_header("Authorization", auth)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
                 return response.read()
@@ -196,7 +201,8 @@ def urllib_transport(timeout: float) -> Transport:
                 status=exc.code,
                 retryable=exc.code not in _NON_RETRYABLE,
             ) from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            # a ValueError ("Invalid header value b'Bearer ...'") quotes the key: the type only
             raise TransportError(f"request failed ({type(exc).__name__})") from None
 
     return send

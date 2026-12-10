@@ -71,6 +71,8 @@ def _check_costs(**values: float) -> None:
     for name, value in values.items():
         if not (np.isfinite(value) and value >= 0):
             raise ValueError(f"{name} must be a nonnegative finite number")
+    if values.get("slippage_bps", 0.0) >= 1e4:  # a sell would fill at a non-positive price
+        raise ValueError("slippage_bps must be below 10000 (100 %)")
 
 
 def check_weights(weights: Any, shape: tuple[int, int], *, batched: bool = False) -> Any:

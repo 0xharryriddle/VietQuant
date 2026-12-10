@@ -431,7 +431,10 @@ def _to_ns(value: Any) -> int:
         ) from None
     if moment.tzinfo is None:
         raise WebhookError(422, "bad_timestamp", "an ISO-8601 ts needs a UTC offset")
-    return to_ns(moment.astimezone(UTC))
+    try:
+        return to_ns(moment.astimezone(UTC))
+    except OverflowError:  # 0001-01-01T00:00:00+14:00 is before year 1 in UTC
+        raise WebhookError(422, "bad_timestamp", "ts is out of range") from None
 
 
 # -- strategy ----------------------------------------------------------------------------

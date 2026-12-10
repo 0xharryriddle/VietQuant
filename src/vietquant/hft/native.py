@@ -290,6 +290,8 @@ def _apply_responses(bt: HftBacktest, rec: list[int]) -> None:
             notional = last_price * last_qty * tlm
             fee = fees.fee(side, notional, last_qty, bool(maker))
             state.apply_fill(side, notional, last_qty, fee)
+            if local.status is Status.FILLED and local.req == Request.MODIFY:
+                local.req = Request.NONE  # a modify that crossed fills at once: no ack follows
         else:
             local.req = Request.NONE
 

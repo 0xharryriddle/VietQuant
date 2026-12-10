@@ -779,10 +779,9 @@ class _Sim:
         pend = self.pend
         has = ~np.isnan(pend)
         delta = np.where(has, pend - self.held, 0.0)
+        blocked = has & np.isnan(base)  # an array price of NaN: no price to fill at on this bar
         if self.can_buy is not None:
-            blocked = (delta > 0) & ~_at(self.can_buy, t)
-        else:
-            blocked = np.zeros(delta.shape, dtype=bool)
+            blocked = blocked | ((delta > 0) & ~_at(self.can_buy, t))
         if self.can_sell is not None:
             blocked |= (delta < 0) & ~_at(self.can_sell, t)
         go = np.where(blocked, 0.0, delta)

@@ -484,12 +484,13 @@ class RiskEngine:
     def _exit_like(self, request: OrderRequest) -> bool:
         return self._reducing(request) or request.order_type in CONDITIONAL_ORDER_TYPES
 
-    def _others(self, request: OrderRequest) -> list[ManagedOrder]:
-        """Open orders on the instrument other than the one being checked (it is already in
-        the OMS as SUBMITTED when the check runs); reduce-only exits are not counted."""
+    def _others(self, request: OrderRequest, *, everywhere: bool = False) -> list[ManagedOrder]:
+        """Open orders on the instrument (``everywhere``: on any instrument) other than the one
+        being checked (it is already in the OMS as SUBMITTED when the check runs); reduce-only
+        exits are not counted."""
         return [
             o
-            for o in self._oms.open_orders(request.instrument)
+            for o in self._oms.open_orders(None if everywhere else request.instrument)
             if o.client_order_id != request.client_order_id
             and not (
                 o.spec is not None
@@ -499,6 +500,34 @@ class RiskEngine:
                 )
             )
         ]
+
+    def _order_price(self, o: ManagedOrder) -> Decimal | None:
+        """What a working order is worth per unit: its limit, else its trigger, else the latest
+        price of its instrument."""
+        if o.price is not None:
+            return o.price
+        if o.trigger_price is not None:
+            return o.trigger_price
+        latest = self._cache.price(o.instrument)
+        return latest if latest is not None else self._accounting.mark_of(o.instrument)
+
+    def _pending_growth(self, request: OrderRequest) -> Decimal:
+        """Gross exposure the working orders of *other* instruments would add if they all filled
+        (per instrument, their net quantity on top of the position)."""
+        by_instrument: dict[str, list[ManagedOrder]] = {}
+        for o in self._others(request, everywhere=True):
+            if o.instrument != request.instrument:
+                by_instrument.setdefault(o.instrument, []).append(o)
+        total = _ZERO
+        for name, orders in by_instrument.items():
+            held = self._accounting.quantity(name)
+            net = sum((o.remaining * o.side.sign for o in orders), _ZERO)
+            price = self._order_price(orders[-1])
+            if price is None:
+                continue
+            mult = self._resolve(self._rules_of(name)).multiplier
+            total += max(abs(held + net) - abs(held), _ZERO) * price * mult
+        return total
 
     def _price(self, request: OrderRequest) -> Decimal | None:
         if request.price is not None:
@@ -565,6 +594,14 @@ class RiskEngine:
         if cfg.max_gross_exposure is not None or cfg.max_leverage is not None:
             if self._oms.hedging:  # an order that is not reduce-only always adds gross exposure
                 growth = request.quantity * price * mult  # type: ignore[operator]
+                for o in self._others(request, everywhere=True):  # working orders add gross too
+                    pending_price = self._order_price(o)
+                    if pending_price is not None:
+                        growth += (
+                            o.remaining
+                            * pending_price
+                            * self._resolve(self._rules_of(o.instrument)).multiplier
+                        )
                 hidden = _ZERO  # notional held on both sides, which the net exposure hides
                 for name in self._oms.hedged_instruments():
                     mark = self._accounting.mark_of(name)
@@ -574,8 +611,10 @@ class RiskEngine:
                 gross = self._accounting.gross_exposure + hidden + growth
             else:
                 held = self._accounting.quantity(request.instrument)
-                growth = max(abs(held + sign * request.quantity) - abs(held), _ZERO) * price * mult  # type: ignore[operator]
-                gross = self._accounting.gross_exposure + growth
+                working = sum((o.remaining * o.side.sign for o in self._others(request)), _ZERO)
+                added = max(abs(held + working + sign * request.quantity) - abs(held), _ZERO)
+                growth = added * price * mult  # type: ignore[operator]
+                gross = self._accounting.gross_exposure + growth + self._pending_growth(request)
             if cfg.max_gross_exposure is not None and gross > cfg.max_gross_exposure:
                 return (
                     f"gross exposure {gross} would exceed "
@@ -592,6 +631,14 @@ class RiskEngine:
                     )
         if cfg.require_buying_power and request.side is Side.BUY and rules.margin is None:
             cost = notional + rules.fees.fee(request.side, request.quantity, price, mult)  # type: ignore[operator,arg-type]
+            for o in self._others(request, everywhere=True):  # cash already promised to buys
+                other_rules = self._resolve(self._rules_of(o.instrument))
+                pending_price = self._order_price(o)
+                if o.side is Side.BUY and other_rules.margin is None and pending_price is not None:
+                    cost += o.remaining * pending_price * other_rules.multiplier
+                    cost += other_rules.fees.fee(
+                        o.side, o.remaining, pending_price, other_rules.multiplier
+                    )
             if cost > self._accounting.buying_power:
                 return f"order cost {cost} exceeds buying power {self._accounting.buying_power}"
         reason = self._open_orders(request)

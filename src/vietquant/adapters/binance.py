@@ -32,6 +32,7 @@ from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from vietquant.adapters import _http
 from vietquant.adapters._crypto import (
@@ -83,6 +84,9 @@ _KLINE_LIMIT = 1000
 _RETRY_SNAPSHOTS = 5
 _SYMBOL = re.compile(r"^[A-Z0-9]{2,20}$")
 _CLIENT_ID = re.compile(r"^[A-Za-z0-9_.:/-]{1,36}$")
+#: The only hosts ``BinanceTestnetBroker`` signs requests for: it has no mainnet gate, so a
+#: mainnet URL would trade real money without ``VIETQUANT_ALLOW_MAINNET`` or a notional cap.
+_TESTNET_HOSTS = frozenset({"testnet.binance.vision", "ws-api.testnet.binance.vision"})
 
 
 def _symbol(value: str) -> str:
@@ -610,6 +614,13 @@ class BinanceTestnetBroker:
     ) -> None:
         if not 1 <= recv_window_ms <= 60000:
             raise ValueError("recv_window_ms must be within 1..60000")
+        for url in (base_url, ws_api_url):
+            parts = urlsplit(url)
+            if parts.scheme not in ("https", "wss") or (parts.hostname or "") not in _TESTNET_HOSTS:
+                raise ValueError(
+                    f"BinanceTestnetBroker only talks to {sorted(_TESTNET_HOSTS)} over "
+                    f"https/wss, not {parts.scheme}://{parts.hostname}"
+                )
         self._base = base_url.rstrip("/")
         self._ws_url = ws_api_url
         self.quote_currency = quote_currency.upper()

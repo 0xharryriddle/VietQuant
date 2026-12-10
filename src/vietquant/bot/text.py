@@ -8,11 +8,12 @@ Telegram's HTML mode needs only ``&``, ``<`` and ``>`` escaped outside tags (Bot
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable, Sequence
 from decimal import Decimal
 from typing import Any
 
-__all__ = ["LANGS", "esc", "num", "pre", "split", "t", "table"]
+__all__ = ["LANGS", "Raw", "esc", "num", "pre", "split", "t", "table"]
 
 LANGS = ("vi", "en")
 
@@ -49,10 +50,16 @@ def qty(value: Decimal | float | int | None) -> str:
     return "−" + text[1:] if text.startswith("-") else text
 
 
-def table(rows: Sequence[Sequence[Any]], header: Sequence[str] | None = None) -> str:
-    """Rows as an aligned fixed-width block, already escaped.  A column whose cells are all
-    numbers or empty (``-``; ``+1.2 (3.4)`` counts by its first number) is right-aligned with
-    its header; every other column is left-aligned, and the first column always is."""
+def table(
+    rows: Sequence[Sequence[Any]],
+    header: Sequence[str] | None = None,
+    *,
+    escaped: bool = False,
+) -> str:
+    """Rows as an aligned fixed-width block, ready for ``<pre>``.  A column whose cells are
+    all numbers or empty (``-``; ``+1.2 (3.4)`` and ``+1.2*`` count by their number) is
+    right-aligned with its header; every other column is left-aligned, and the first column
+    always is.  The block is HTML-escaped unless ``escaped`` says the cells already are."""
     body = [[str(c) for c in r] for r in rows]
     cells = ([[str(c) for c in header]] if header else []) + body
     if not cells:
@@ -64,7 +71,7 @@ def table(rows: Sequence[Sequence[Any]], header: Sequence[str] | None = None) ->
 
     def numeric(text: str) -> bool | None:
         """True for a number, None for an empty cell, False for text."""
-        head = text.split(" (", 1)[0]
+        head = text.split(" (", 1)[0].rstrip("*")
         if head in ("", "-"):
             return None
         stripped = head.replace(" ", "").replace("−", "-").replace("+", "").rstrip("%")
@@ -89,49 +96,63 @@ def table(rows: Sequence[Sequence[Any]], header: Sequence[str] | None = None) ->
         )
         if index == 0 and header:
             lines.append("  ".join("─" * w for w in widths))
-    return esc("\n".join(lines))
+    block = "\n".join(lines)
+    return block if escaped else esc(block)
 
 
 def pre(block: str) -> str:
     return f"<pre>{block}</pre>" if block else ""
 
 
+# block tags that span lines; Telegram does not nest them, so at most one is open at a time
+_BLOCK = re.compile(r"<(/?)(pre|blockquote)(?: expandable)?>")
+
+
 def split(text: str, limit: int = 4000) -> list[str]:
-    """Pieces of at most ``limit`` characters, cut at line ends (a longer line is cut hard),
-    with every ``<pre>`` block closed at the end of a piece and reopened in the next."""
+    """Pieces of at most ``limit`` characters, cut at line ends (a longer line is cut hard,
+    never inside an ``&...;`` entity), with an open ``<pre>`` or ``<blockquote>`` closed at
+    the end of a piece and reopened in the next, so every piece parses on its own."""
     if len(text) <= limit:
         return [text]
-    room = limit - 16  # space kept for a closing and an opening tag
+    room = limit - 48  # space kept for a closing and an opening tag
     chunks: list[str] = []
     current: list[str] = []
     size = 0
-    in_pre = False
+    opened: str | None = None  # the opening tag of the block open after the last line
     for line in text.split("\n"):
-        pieces = [line[i : i + room] for i in range(0, len(line), room)] or [""]
-        for piece in pieces:
+        for piece in _hard_cut(line, room):
             if current and size + len(piece) + 1 > room:
-                chunks.append("\n".join(current) + ("</pre>" if in_pre else ""))
+                closing = "</" + opened[1:].split()[0].rstrip(">") + ">" if opened else ""
+                chunks.append("\n".join(current) + closing)
                 current, size = [], 0
-                if in_pre:
-                    piece = "<pre>" + piece
+                if opened:
+                    piece = opened + piece
             current.append(piece)
             size += len(piece) + 1
-            in_pre = _pre_state(in_pre, piece)
+            opened = _open_block(opened, piece)
     if current:
         chunks.append("\n".join(current))
     return chunks
 
 
-def _pre_state(open_now: bool, line: str) -> bool:
-    """Whether a ``<pre>`` block is open after ``line``."""
-    i = 0
-    while True:
-        tag = "</pre>" if open_now else "<pre>"
-        j = line.find(tag, i)
-        if j < 0:
-            return open_now
-        open_now = not open_now
-        i = j + len(tag)
+def _hard_cut(line: str, room: int) -> list[str]:
+    pieces = []
+    while len(line) > room:
+        cut = room
+        amp = line.rfind("&", max(0, cut - 8), cut)
+        if amp >= 0 and ";" not in line[amp:cut]:
+            cut = amp  # do not split an entity such as &amp;
+        pieces.append(line[:cut])
+        line = line[cut:]
+    pieces.append(line)
+    return pieces
+
+
+def _open_block(opened: str | None, line: str) -> str | None:
+    """The opening tag of the block still open after ``line`` (``None`` when none is)."""
+    for match in _BLOCK.finditer(line):
+        opened = None if match.group(1) else match.group(0)
+    return opened
 
 
 def bullets(items: Iterable[str]) -> str:
@@ -141,188 +162,306 @@ def bullets(items: Iterable[str]) -> str:
 # -- sentences ---------------------------------------------------------------------------------
 
 _TEXT: dict[str, dict[str, str]] = {
+    # -- greeting, help, identity
     "welcome": {
-        "vi": "<b>VietQuant</b> đã sẵn sàng. Vai trò của bạn: <b>{role}</b>. Gõ /help để xem lệnh.",
-        "en": "<b>VietQuant</b> is ready. Your role: <b>{role}</b>. Send /help for the commands.",
+        "vi": "👋 <b>VietQuant</b> sẵn sàng · vai trò <b>{role}</b>",
+        "en": "👋 <b>VietQuant</b> is ready · role <b>{role}</b>",
+    },
+    "simulated": {
+        "vi": "<i>Kết quả paper là mô phỏng khớp lệnh, không phải giao dịch thật.</i>",
+        "en": "<i>Paper results are simulated fills, not live execution.</i>",
+    },
+    "help_title": {"vi": "🤖 <b>Lệnh của VietQuant</b>", "en": "🤖 <b>VietQuant commands</b>"},
+    "help_general": {"vi": "Chung", "en": "General"},
+    "help_watch": {"vi": "Theo dõi", "en": "Watch"},
+    "help_control": {"vi": "Điều khiển", "en": "Control"},
+    "help_research": {"vi": "Nghiên cứu", "en": "Research"},
+    "help_hint": {
+        "vi": "[ngoặc vuông] là tuỳ chọn. Bỏ tên phiên khi chỉ có một phiên đang chạy. "
+        "Các nút dưới mỗi màn hình làm điều tương tự lệnh gõ tay.",
+        "en": "[brackets] are optional. Leave out the session when only one is running. "
+        "The buttons under each screen do what the typed commands do.",
     },
     "setup": {
-        "vi": "Chế độ cài đặt. user id: <code>{user}</code>, chat id: <code>{chat}</code>. "
-        'Thêm vào <code>"users"</code> trong cấu hình bot rồi khởi động lại.',
-        "en": "Setup mode. user id: <code>{user}</code>, chat id: <code>{chat}</code>. "
-        'Add it to <code>"users"</code> in the bot config and restart.',
+        "vi": "🔧 <b>Chế độ cài đặt</b>\nuser id: <code>{user}</code> · "
+        "chat id: <code>{chat}</code>"
+        '\nThêm user id vào <code>"users"</code> trong cấu hình bot rồi khởi động lại.',
+        "en": "🔧 <b>Setup mode</b>\nuser id: <code>{user}</code> · "
+        "chat id: <code>{chat}</code>"
+        '\nAdd the user id to <code>"users"</code> in the bot config and restart.',
     },
+    "whoami": {
+        "vi": "🪪 user id <code>{user}</code> · chat id <code>{chat}</code> · "
+        "vai trò <b>{role}</b>",
+        "en": "🪪 user id <code>{user}</code> · chat id <code>{chat}</code> · role <b>{role}</b>",
+    },
+    "ping": {
+        "vi": "🏓 <b>pong</b> · chạy được {up} · vòng lặp trễ {lag} ms\n"
+        "Lệnh {commands} · bị chặn {denied} · người lạ {strangers} · lỗi {errors}\n"
+        "Đã gửi {sent} · lỗi gửi {failed} · gửi lại {retried} · đang chờ {queued}",
+        "en": "🏓 <b>pong</b> · up {up} · loop lag {lag} ms\n"
+        "Commands {commands} · denied {denied} · strangers {strangers} · errors {errors}\n"
+        "Sent {sent} · failed {failed} · retried {retried} · queued {queued}",
+    },
+    # -- refusals and errors
     "denied": {
-        "vi": "Lệnh /{command} cần vai trò {need}; bạn là {role}.",
-        "en": "/{command} needs the {need} role; you are {role}.",
+        "vi": "🔒 /{command} cần vai trò <b>{need}</b>; bạn là {role}.",
+        "en": "🔒 /{command} needs the <b>{need}</b> role; you are {role}.",
     },
     "unknown": {
-        "vi": "Không có lệnh /{command}. Gõ /help.",
-        "en": "There is no /{command}. Send /help.",
+        "vi": "🤷 Không có lệnh /{command}. Gõ /help.",
+        "en": "🤷 There is no /{command}. Send /help.",
     },
-    "usage": {"vi": "Cách dùng: {usage}", "en": "Usage: {usage}"},
+    "usage": {"vi": "✍️ Cách dùng: <code>{usage}</code>", "en": "✍️ Usage: <code>{usage}</code>"},
     "stale": {
-        "vi": "Bỏ qua /{command}: lệnh được gửi {age} giây trước (bot đang tắt?). "
+        "vi": "⌛ Bỏ qua /{command}: lệnh gửi từ {age} giây trước (lúc bot tắt?). "
         "Gửi lại nếu vẫn cần.",
-        "en": "Ignored /{command}: it was sent {age} s ago (was the bot down?). Send it again "
-        "if you still want it.",
+        "en": "⌛ Ignored /{command}: it was sent {age} s ago (was the bot down?). Send it "
+        "again if you still want it.",
     },
     "slow_down": {
-        "vi": "Quá nhiều lệnh. Thử lại sau {wait} giây.",
-        "en": "Too many commands. Try again in {wait} s.",
+        "vi": "🐢 Quá nhiều lệnh. Thử lại sau {wait} giây.",
+        "en": "🐢 Too many commands. Try again in {wait} s.",
     },
-    "error": {
-        "vi": "Lỗi khi chạy /{command}: {error}",
-        "en": "/{command} failed: {error}",
-    },
+    "error": {"vi": "❗ /{command} lỗi: {error}", "en": "❗ /{command} failed: {error}"},
+    # -- confirmations
     "confirm": {
-        "vi": "Xác nhận: {what}?\nHết hạn sau {ttl} giây.",
-        "en": "Confirm: {what}?\nExpires in {ttl} s.",
+        "vi": "⚠️ <b>Xác nhận</b>\n{what}\n<i>Hết hạn sau {ttl} giây.</i>",
+        "en": "⚠️ <b>Confirm</b>\n{what}\n<i>Expires in {ttl} s.</i>",
     },
-    "confirm_yes": {"vi": "Xác nhận", "en": "Confirm"},
-    "confirm_no": {"vi": "Huỷ", "en": "Cancel"},
-    "confirm_expired": {"vi": "Yêu cầu xác nhận đã hết hạn.", "en": "This confirmation expired."},
+    "confirm_yes": {"vi": "✅ Xác nhận", "en": "✅ Confirm"},
+    "confirm_no": {"vi": "✖️ Huỷ", "en": "✖️ Cancel"},
+    "confirm_expired": {
+        "vi": "⌛ Yêu cầu xác nhận đã hết hạn.",
+        "en": "⌛ This confirmation expired.",
+    },
     "confirm_other": {
         "vi": "Chỉ người gửi lệnh mới xác nhận được.",
         "en": "Only the sender of the command can confirm it.",
     },
-    "cancelled": {"vi": "Đã huỷ: {what}.", "en": "Cancelled: {what}."},
-    "done": {"vi": "Xong: {what}.", "en": "Done: {what}."},
-    "no_session": {
-        "vi": "Không có phiên {name}. Các phiên: {names}.",
-        "en": "No session {name}. Sessions: {names}.",
+    "cancelled": {"vi": "✖️ Đã huỷ: {what}", "en": "✖️ Cancelled: {what}"},
+    "what_run": {
+        "vi": "Chạy phiên <b>{name}</b> ({mode}){minutes}?",
+        "en": "Start session <b>{name}</b> ({mode}){minutes}?",
     },
-    "not_running": {"vi": "Phiên {name} không chạy.", "en": "Session {name} is not running."},
+    "what_resume": {
+        "vi": "Cho <b>{name}</b> báo giá trở lại?",
+        "en": "Let <b>{name}</b> quote again?",
+    },
+    "what_flatten": {
+        "vi": "Tạm dừng <b>{name}</b> và đóng mọi vị thế bằng lệnh market reduce-only?",
+        "en": "Pause <b>{name}</b> and close every position with reduce-only market orders?",
+    },
+    "what_set": {
+        "vi": "<b>{name}</b>: đặt {param} = <b>{value}</b> (hiện tại {old})?",
+        "en": "<b>{name}</b>: set {param} = <b>{value}</b> (now {old})?",
+    },
+    "what_ab": {
+        "vi": "Thử A/B trên <b>{name}</b>: {param} = {a} và {b}, {blocks} khối × {minutes} phút "
+        "(khoảng {span})?",
+        "en": "A/B test on <b>{name}</b>: {param} = {a} against {b}, {blocks} blocks × "
+        "{minutes} min (about {span})?",
+    },
+    # -- sessions
+    "no_session": {
+        "vi": "🤷 Không có phiên {name}. Các phiên: {names}.",
+        "en": "🤷 No session {name}. Sessions: {names}.",
+    },
+    "not_running": {"vi": "⚪ Phiên {name} không chạy.", "en": "⚪ Session {name} is not running."},
     "already_running": {
-        "vi": "Phiên {name} đang chạy rồi.",
-        "en": "Session {name} is already running.",
+        "vi": "🟢 Phiên {name} đang chạy rồi.",
+        "en": "🟢 Session {name} is already running.",
     },
     "started": {
-        "vi": "Đã khởi động <b>{name}</b> ({mode}){until}. Ghi dữ liệu vào <code>{record}</code>.",
-        "en": "Started <b>{name}</b> ({mode}){until}. Recording to <code>{record}</code>.",
+        "vi": "🚀 Đã khởi động <b>{name}</b> ({mode}){until}.\n<i>Ghi dữ liệu vào</i> "
+        "<code>{record}</code>",
+        "en": "🚀 Started <b>{name}</b> ({mode}){until}.\n<i>Recording to</i> "
+        "<code>{record}</code>",
     },
     "start_failed": {
-        "vi": "Không khởi động được {name}: {error}",
-        "en": "{name} did not start: {error}",
+        "vi": "❗ Không khởi động được {name}: {error}",
+        "en": "❗ {name} did not start: {error}",
     },
     "ended": {
-        "vi": "Phiên <b>{name}</b> kết thúc ({state}). P&amp;L ròng {pnl} USD, {fills} fill, "
-        "phí {fees}.",
-        "en": "Session <b>{name}</b> ended ({state}). Net P&amp;L {pnl} USD, {fills} fills, "
-        "fees {fees}.",
+        "vi": "🏁 Phiên <b>{name}</b> kết thúc ({state})\nLãi/lỗ ròng <b>{pnl} USD</b> · "
+        "{fills} lệnh khớp · phí {fees}",
+        "en": "🏁 Session <b>{name}</b> ended ({state})\nNet P&amp;L <b>{pnl} USD</b> · "
+        "{fills} fills · fees {fees}",
     },
     "live_refused": {
-        "vi": "Phiên {name} là chế độ {mode}: cần khởi động bot với --allow-live, "
+        "vi": "🔒 Phiên {name} là chế độ {mode}: cần khởi động bot với --allow-live, "
         '"allow_live": true trong cấu hình bot và VIETQUANT_ALLOW_MAINNET=1.',
-        "en": "{name} runs in {mode} mode: start the bot with --allow-live, set "
+        "en": "🔒 {name} runs in {mode} mode: start the bot with --allow-live, set "
         '"allow_live": true in the bot config and VIETQUANT_ALLOW_MAINNET=1.',
     },
     "paused": {
-        "vi": "Đã tạm dừng {name}: huỷ mọi lệnh đang chờ, chặn lệnh mới. Vị thế giữ nguyên.",
-        "en": "Paused {name}: open orders cancelled, new orders blocked. Positions are kept.",
+        "vi": "⏸ Đã tạm dừng <b>{name}</b>: huỷ mọi lệnh chờ, chặn lệnh mới. Vị thế giữ nguyên.",
+        "en": "⏸ Paused <b>{name}</b>: open orders cancelled, new orders blocked. Positions "
+        "are kept.",
     },
-    "resumed": {"vi": "{name} báo giá trở lại.", "en": "{name} is quoting again."},
+    "resumed": {
+        "vi": "▶️ <b>{name}</b> báo giá trở lại.",
+        "en": "▶️ <b>{name}</b> is quoting again.",
+    },
     "not_paused": {"vi": "{name} không bị tạm dừng.", "en": "{name} is not paused."},
     "flattened": {
-        "vi": "Đã tạm dừng {name} và gửi {n} lệnh market reduce-only để đóng vị thế.",
-        "en": "Paused {name} and sent {n} reduce-only market orders to close the positions.",
+        "vi": "🧹 Đã tạm dừng <b>{name}</b> và gửi {n} lệnh market reduce-only để đóng vị thế.",
+        "en": "🧹 Paused <b>{name}</b> and sent {n} reduce-only market orders to close the "
+        "positions.",
     },
     "stopping": {
-        "vi": "Đang dừng {name}: huỷ lệnh, đóng feed, lưu bản ghi.",
-        "en": "Stopping {name}: cancelling orders, closing feeds, saving the recording.",
+        "vi": "⏹ Đang dừng <b>{name}</b>: huỷ lệnh, đóng feed, lưu bản ghi.",
+        "en": "⏹ Stopping <b>{name}</b>: cancelling orders, closing feeds, saving the recording.",
     },
     "killall": {
-        "vi": "Đã tạm dừng {n} phiên: {names}.",
-        "en": "Paused {n} sessions: {names}.",
+        "vi": "⛔ Đã tạm dừng {n} phiên: {names}.",
+        "en": "⛔ Paused {n} sessions: {names}.",
     },
     "set_ok": {
-        "vi": "{name}: {param} = {value} (trước đó {old}).",
-        "en": "{name}: {param} = {value} (was {old}).",
+        "vi": "⚙️ {name}: {param} = <b>{value}</b> (trước đó {old})",
+        "en": "⚙️ {name}: {param} = <b>{value}</b> (was {old})",
     },
     "set_bounds": {
-        "vi": "{param} phải nằm trong [{lo}, {hi}] theo cấu hình bot.",
-        "en": "{param} must be within [{lo}, {hi}] per the bot config.",
+        "vi": "📏 {param} phải nằm trong [{lo}, {hi}] theo cấu hình bot.",
+        "en": "📏 {param} must be within [{lo}, {hi}] per the bot config.",
     },
     "set_not_tunable": {
-        "vi": "{param} không được phép chỉnh qua chat. Được phép: {allowed}.",
-        "en": "{param} cannot be changed from chat. Allowed: {allowed}.",
+        "vi": "🔒 {param} không được phép chỉnh qua chat. Được phép: {allowed}.",
+        "en": "🔒 {param} cannot be changed from chat. Allowed: {allowed}.",
     },
     "no_strategy": {
         "vi": "Phiên {name} không có chiến lược chỉnh được.",
         "en": "{name} has no tunable strategy.",
     },
+    "chart_wait": {
+        "vi": "📈 {name}: cần thêm vài mẫu (mỗi 10 giây) để vẽ biểu đồ.",
+        "en": "📈 {name}: the chart needs a few more samples (one every 10 s).",
+    },
+    "chart_caption": {
+        "vi": "📈 <b>{name}</b> · lãi/lỗ ròng {net} USD · sụt giảm max {dd}",
+        "en": "📈 <b>{name}</b> · net P&amp;L {net} USD · max drawdown {dd}",
+    },
+    "chart_title": {"vi": "{name} · lãi/lỗ ròng (USD)", "en": "{name} · net P&L (USD)"},
+    # -- A/B tests
     "ab_started": {
-        "vi": "A/B trên <b>{name}</b>: {param} = {a} (A) và {b} (B), {blocks} khối × "
+        "vi": "🧪 A/B trên <b>{name}</b>: {param} = {a} (A) và {b} (B), {blocks} khối × "
         "{minutes} phút, thứ tự ngẫu nhiên theo cặp (seed {seed}).",
-        "en": "A/B on <b>{name}</b>: {param} = {a} (A) against {b} (B), {blocks} blocks × "
+        "en": "🧪 A/B on <b>{name}</b>: {param} = {a} (A) against {b} (B), {blocks} blocks × "
         "{minutes} min, paired random order (seed {seed}).",
     },
     "ab_none": {"vi": "Không có thử nghiệm A/B trên {name}.", "en": "No A/B test on {name}."},
     "ab_busy": {
-        "vi": "{name} đang có một thử nghiệm A/B.",
-        "en": "{name} already has an A/B test.",
+        "vi": "🧪 {name} đang có một thử nghiệm A/B.",
+        "en": "🧪 {name} already has an A/B test.",
     },
     "ab_finished": {
-        "vi": "A/B trên <b>{name}</b> đã xong.",
-        "en": "A/B on <b>{name}</b> finished.",
+        "vi": "🧪 A/B trên <b>{name}</b> đã xong.",
+        "en": "🧪 A/B on <b>{name}</b> finished.",
     },
     "ab_stopped": {
-        "vi": "Đã dừng A/B trên {name}; {param} trở về {value}.",
-        "en": "Stopped the A/B test on {name}; {param} is back to {value}.",
+        "vi": "🧪 Đã dừng A/B trên {name}; {param} trở về {value}.",
+        "en": "🧪 Stopped the A/B test on {name}; {param} is back to {value}.",
     },
-    "no_jobs": {"vi": "Chưa có job nào.", "en": "No jobs."},
+    # -- research jobs
+    "no_jobs": {"vi": "🔬 Chưa có job nào.", "en": "🔬 No jobs."},
+    "jobs_title": {"vi": "🔬 <b>Job nghiên cứu</b>", "en": "🔬 <b>Research jobs</b>"},
     "job_started": {
-        "vi": "Job #{job} đang chạy: {what}. Kết quả sẽ được gửi khi xong (/jobs để xem).",
-        "en": "Job #{job} running: {what}. The result follows when it is done (/jobs).",
+        "vi": "🔬 Job #{job} đang chạy: {what}. Kết quả sẽ được gửi khi xong.",
+        "en": "🔬 Job #{job} running: {what}. The result follows when it is done.",
+    },
+    "jobs_full": {
+        "vi": "🚦 Hàng đợi research đã đầy ({n} job, tối đa {per_user} job/người). "
+        "Đợi job cũ xong hoặc dùng /cancel.",
+        "en": "🚦 The research queue is full ({n} jobs, at most {per_user} per person). "
+        "Wait for a job to finish or use /cancel.",
     },
     "job_busy": {
-        "vi": "Đang có {n} job chạy; job mới phải đợi.",
-        "en": "{n} jobs are running; the new one waits.",
+        "vi": "⏳ Đang có {n} job chạy; job mới phải đợi.",
+        "en": "⏳ {n} jobs are running; the new one waits.",
     },
     "job_done": {
-        "vi": "Job #{job} ({what}) xong sau {seconds} giây.",
-        "en": "Job #{job} ({what}) finished in {seconds} s.",
+        "vi": "✅ Job #{job} ({what}) xong sau {seconds} giây.",
+        "en": "✅ Job #{job} ({what}) finished in {seconds} s.",
     },
     "job_failed": {
-        "vi": "Job #{job} ({what}) lỗi: {error}",
-        "en": "Job #{job} ({what}) failed: {error}",
+        "vi": "❗ Job #{job} ({what}) lỗi: {error}",
+        "en": "❗ Job #{job} ({what}) failed: {error}",
     },
-    "job_cancelled": {"vi": "Đã huỷ job #{job}.", "en": "Cancelled job #{job}."},
+    "job_cancelled": {"vi": "✖️ Đã huỷ job #{job}.", "en": "✖️ Cancelled job #{job}."},
     "no_job": {"vi": "Không có job #{job}.", "en": "No job #{job}."},
     "no_recording": {
-        "vi": "Phiên {name} chưa có bản ghi nào.",
-        "en": "{name} has no recording yet.",
+        "vi": "📼 Phiên {name} chưa có bản ghi nào.",
+        "en": "📼 {name} has no recording yet.",
     },
+    # -- dashboards, alerts, broadcasts
     "dash_on": {
-        "vi": "Bảng điều khiển {name} cập nhật mỗi {seconds} giây trong tin nhắn này.",
-        "en": "The {name} dashboard updates every {seconds} s in this message.",
+        "vi": "📟 Bảng điều khiển {name} tự cập nhật mỗi {seconds} giây ở tin nhắn trên.",
+        "en": "📟 The {name} dashboard above updates every {seconds} s.",
     },
-    "dash_off": {"vi": "Đã tắt bảng điều khiển.", "en": "Dashboard off."},
-    "alerts_on": {"vi": "Cảnh báo: bật.", "en": "Alerts: on."},
+    "dash_off": {"vi": "📟 Đã tắt bảng điều khiển.", "en": "📟 Dashboard off."},
+    "alerts_on": {"vi": "🔔 Cảnh báo: bật.", "en": "🔔 Alerts: on."},
     "alerts_off": {
-        "vi": "Cảnh báo: tắt (trừ kill switch).",
-        "en": "Alerts: off (except the kill switch).",
+        "vi": "🔕 Cảnh báo: tắt (trừ kill switch và lỗi).",
+        "en": "🔕 Alerts: off (except the kill switch and errors).",
     },
-    "simulated": {
-        "vi": "Kết quả paper là mô phỏng khớp lệnh, không phải giao dịch thật.",
-        "en": "Paper results are simulated fills, not live execution.",
+    "fills_digest": {
+        "vi": "🔁 <b>{name}</b> · {n} lệnh khớp mới{more}",
+        "en": "🔁 <b>{name}</b> · {n} new fills{more}",
     },
+    "report": {"vi": "🕐 <b>Báo cáo định kỳ</b>", "en": "🕐 <b>Periodic report</b>"},
     "shutdown": {
-        "vi": "Bot đang tắt: dừng {n} phiên.",
-        "en": "The bot is shutting down: stopping {n} sessions.",
+        "vi": "🛑 Bot đang tắt: dừng {n} phiên.",
+        "en": "🛑 The bot is shutting down: stopping {n} sessions.",
     },
     "restarted": {
-        "vi": "Đã chạy lại sau khi bot khởi động lại: {names}.",
-        "en": "Started again after the bot restarted: {names}.",
+        "vi": "🔄 Đã chạy lại sau khi bot khởi động lại: {names}.",
+        "en": "🔄 Started again after the bot restarted: {names}.",
     },
     "online": {
-        "vi": "Bot đã bật ({sessions} phiên cấu hình, chế độ live: {live}).",
-        "en": "The bot is up ({sessions} configured sessions, live allowed: {live}).",
+        "vi": "🤖 <b>Bot đã bật</b> · {sessions} phiên cấu hình · live: {live}",
+        "en": "🤖 <b>The bot is up</b> · {sessions} configured sessions · live: {live}",
+    },
+    "yes": {"vi": "có", "en": "yes"},
+    "no": {"vi": "không", "en": "no"},
+    "alert_kill": {"vi": "KILL SWITCH: {reason}", "en": "KILL SWITCH: {reason}"},
+    "alert_drawdown": {
+        "vi": "sụt giảm {value} USD từ đỉnh",
+        "en": "drawdown {value} USD from the peak",
+    },
+    "alert_drawdown_pct": {
+        "vi": "sụt giảm {value}% từ đỉnh",
+        "en": "drawdown {value}% from the peak",
+    },
+    "alert_delay": {
+        "vi": "độ trễ feed {venue} p90 {value} ms",
+        "en": "{venue} feed delay p90 {value} ms",
+    },
+    "alert_loop": {
+        "vi": "vòng lặp sự kiện trễ {value} ms (quá nhiều việc mỗi sự kiện?)",
+        "en": "event loop {value} ms late (too much work per event?)",
+    },
+    "alert_rejects": {
+        "vi": "{value} lệnh bị từ chối trong một phút ({top})",
+        "en": "{value} rejections in a minute ({top})",
+    },
+    "alert_position": {
+        "vi": "vị thế {instrument} {quantity} đã dùng {value}% hạn mức",
+        "en": "{instrument} position {quantity} is {value}% of its limit",
+    },
+    "alert_silence": {
+        "vi": "không có dữ liệu {instrument} trong {value} giây",
+        "en": "no {instrument} data for {value} s",
     },
 }
 
 
+class Raw(str):
+    """Text that is already Telegram HTML: :func:`t` inserts it without escaping."""
+
+
 def t(lang: str, key: str, **fields: Any) -> str:
-    """The sentence ``key`` in ``lang`` with ``fields`` filled in (values escaped)."""
+    """The sentence ``key`` in ``lang`` with ``fields`` filled in (values escaped, except
+    :class:`Raw` ones)."""
     entry = _TEXT[key]
     template = entry.get(lang) or entry["en"]
-    return template.format(**{k: esc(v) for k, v in fields.items()})
+    return template.format(**{k: v if isinstance(v, Raw) else esc(v) for k, v in fields.items()})
