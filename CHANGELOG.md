@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - **Diagnostics** (`vietquant.diagnostics`, `vietquant diag run|report|compare`, [guide](docs/diagnostics.md)): per-component timings, counters, gauges and errors, rolled up by layer. `vietquant layers doctor` imports every module of each layer, loads every component and runs its offline `selftest()`; `layers deps` and `layers extract` show and copy what a module needs into another project.
 
 - **Telegram bot** (`vietquant bot telegram|check`, `vietquant.bot`, [guide](docs/bot.md)): start, watch, pause, tune and stop paper and testnet sessions from a chat, with views of P&L, positions, orders, fills, markouts at 1, 10 and 60 s, feed and order latency, event-loop lag and lead-lag, a self-updating dashboard, an equity chart, alerts with cooldowns, live A/B tests of one parameter in randomised paired blocks, and research jobs (`ask`, recipes, the session audit, an order-flow study) run as subprocesses. Users have roles, risky commands ask for a button confirmation, old commands are refused, every command is logged, and a live session needs three separate gates. The Bot API client uses the standard library and paces messages per chat.
+- **The bot in Docker** ([guide](docs/bot.md#docker)): `docker build --target bot` (270 MB, only the `live` extra) and `docker-compose.bot.yml` (read-only, non-root, no capabilities, no port, memory and process limits, log rotation, a 60 s grace period). `vietquant bot health` is its health check, fed by a heartbeat file. Sessions stopped by a restart start again for the minutes they had left, unless paused or live. Old recordings are deleted beyond `recordings_max_gb` and old research folders beyond 100. The token may come from a file (`VQ_TELEGRAM_TOKEN_FILE`).
 - `vietquant live audit RECORDING… [--config] [--provider-rules]` and `vietquant.runtime.audit.options_from_config`: audit a recording with the limits of the config that made it.
 - `vietquant.adapters.rules.provider_rules(instruments)`: each instrument's tick, lot and fees from its venue's public API.
 - `BinanceUsdmData.book_ticker(symbol)` and `premium_index(symbol)`: best bid and ask, and mark, index and funding snapshots over REST.
@@ -27,12 +28,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The Docker image installs the versions pinned in `uv.lock` (with `uv`), with dependencies in their own layer and bytecode compiled at build time.
 - The Hyperliquid and Binance USD-M adapters' `rules()` set the maker fee (1.5 bps and 2 bps) next to the taker fee (4.5 bps and 5 bps), so a resting order filled in the simulated or paper venue pays the maker rate instead of the taker rate.
 - `vietquant live run --mode` accepts `testnet`; a live-mode config must set per-instrument position limits, an order cap, a gross-exposure limit and a daily loss limit.
 - `events_from_runtime` orders a trade just before the book change at the same price and timestamp, so replays of recordings are deterministic.
 
 ### Fixed
 
+- `TradingNode.request_stop()` called while `run_live` is still starting is kept and honoured once it runs; it used to be dropped, so a session stopped while connecting ran until its duration ended.
+- The bot confirms the updates it handled when it stops; Telegram would otherwise deliver the last batch again, and a restarted bot ran those commands a second time.
 - `vietquant hft study` and the tick-data loaders read only the market-data files of the instrument from a recorder directory. On a recording made with `kinds: "all"` they had also read the order files, whose events a paper node may write up to a millisecond out of order, and refused the recording.
 - The simulated venue stamps an order report that a wall clock delivers late (a paper node under load) with the time the runtime hears it, not the scheduled time. A four-hour paper session had recorded 623 of 68 117 order events up to 97 ms behind events already written, and replay refused the files as unsorted.
 - Data adapters stamp `ts_init` with a wall clock that never goes backwards (`vietquant.runtime.clock.wall_ns`). A system clock correction during a six-hour recording had moved stamps back by up to 143 ms, and replay refused the files as unsorted.

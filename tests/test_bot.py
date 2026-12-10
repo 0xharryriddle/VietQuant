@@ -712,3 +712,128 @@ def test_the_bot_process_stops_on_sigint_and_sigterm(tmp_path: Path) -> None:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+
+
+def test_jobs_run_children_without_the_token_and_keep_few_folders(tmp_path: Path) -> None:
+    import os
+
+    from vietquant.bot.research import Jobs
+
+    python = tmp_path / "python"  # stands in for the interpreter: echoes its argv and the token
+    python.write_text('#!/bin/sh\necho "$@" "${VQ_TELEGRAM_TOKEN:-hidden}"\n')
+    python.chmod(0o755)
+
+    async def scenario() -> None:
+        done: list[Any] = []
+        jobs = Jobs(
+            tmp_path / "jobs",
+            hide_env=("VQ_TELEGRAM_TOKEN",),
+            python=str(python),
+            on_done=done.append,
+            keep_dirs=2,
+        )
+        os.environ["VQ_TELEGRAM_TOKEN"] = "secret"
+        try:
+            for i in range(3):
+                job = jobs.submit(f"j{i}", ["ask", str(i)], chat=1, user=1)
+                await job.task
+        finally:
+            del os.environ["VQ_TELEGRAM_TOKEN"]
+        assert [j.state for j in done] == ["done"] * 3, done[0].stderr
+        assert done[-1].stdout.strip() == "-m vietquant ask 2 hidden"
+        assert len(list((tmp_path / "jobs").iterdir())) == 2
+
+    asyncio.run(scenario())
+
+
+def test_a_restarted_bot_does_not_get_the_last_batch_again() -> None:
+    async def scenario(fake: FakeTelegram) -> None:
+        got: list[dict] = []
+        transport = TelegramTransport(TOKEN, api_base=fake.base, poll_timeout_s=1)
+        await transport.start(got.extend)
+        await asyncio.sleep(0.3)  # the first long poll is waiting at the server
+        # the poll after /ping fails, so only the stop can tell Telegram /ping was handled
+        fake.fail_next["getUpdates"] = (502, "Bad Gateway", None)
+        fake.type("/ping")
+        await wait_until(lambda: got, timeout=5)
+        await transport.close()
+
+        again: list[dict] = []
+        restarted = TelegramTransport(TOKEN, api_base=fake.base, poll_timeout_s=1)
+        await restarted.start(again.extend)
+        fake.type("/status")
+        await wait_until(lambda: again, timeout=5)
+        await asyncio.sleep(0.3)
+        assert [u["message"]["text"] for u in again] == ["/status"]
+        await restarted.close()
+
+    with FakeTelegram() as fake:
+        asyncio.run(scenario(fake))
+
+
+def test_prune_recordings_drops_the_oldest_and_spares_running_ones(tmp_path: Path) -> None:
+    from vietquant.bot.sessions import prune_recordings
+
+    root = tmp_path / "recordings"
+    runs = []
+    for session, stamp in [
+        ("a", "20261201T000000Z"),
+        ("b", "20261202T000000Z"),
+        ("a", "20261203T000000Z"),
+        ("b", "20261204T000000Z"),
+    ]:
+        run = root / session / stamp / "2026-12-01"
+        run.mkdir(parents=True)
+        (run / "quote__X.jsonl.gz").write_bytes(b"x" * 1000)
+        runs.append(run.parent)
+    removed = prune_recordings(root, 2500, keep={runs[0]})  # the oldest is still running
+    assert removed == [runs[1], runs[2]]
+    assert sorted(p for p in runs if p.exists()) == [runs[0], runs[3]]
+    assert prune_recordings(root, 1e9) == []
+
+
+def test_a_restarted_bot_resumes_its_sessions_but_not_paused_or_finished_ones(
+    tmp_path: Path,
+) -> None:
+    config = bot_config(tmp_path)
+
+    async def scenario() -> None:
+        first = manager(config)
+        session = await first.start("t", minutes=30)
+        await first.shutdown()  # what SIGTERM does: the session stops, the entry stays
+        assert session.state == "finished"
+
+        second = manager(config)
+        resumed = await second.resume_saved()
+        assert [name for name, _ in resumed] == ["t"]
+        assert 29 < resumed[0][1] <= 30
+        second.pause("t", by="42")
+        await second.shutdown()
+
+        third = manager(config)
+        assert await third.resume_saved() == []  # paused stays paused
+        session = await third.start("t", minutes=5)
+        third.stop("t", reason="user")
+        await session.task
+        assert await manager(config).resume_saved() == []  # stopped by a user: forgotten
+
+    asyncio.run(scenario())
+
+
+def test_health_reads_the_heartbeat(tmp_path: Path) -> None:
+    from vietquant.bot.core import health
+
+    config = bot_config(tmp_path)
+    config.state_dir.mkdir(parents=True)
+    now = 1_000_000.0
+    assert "no heartbeat" in health(config, now=now)
+    beat = config.state_dir / "heartbeat.json"
+    beat.write_text(
+        json.dumps({"time": now - 5, "transport": {"started": now - 600, "last_poll": now - 20}})
+    )
+    assert health(config, now=now) is None
+    assert "old" in health(config, now=now + 120)
+    beat.write_text(
+        json.dumps({"time": now, "transport": {"started": now - 600, "last_poll": now - 400}})
+    )
+    assert "no answer from Telegram" in health(config, now=now)

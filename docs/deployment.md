@@ -181,7 +181,9 @@ vietquant serve --new-token            # keep the token, put the digest in the e
 VIETQUANT_SERVER_TOKENS="alice:trader:<sha256>" docker compose up --build
 ```
 
-The image is multi-stage on `python:3.11-slim`, installs `vietquant[live,data]`, runs as an unprivileged user (uid 10001) and has a health check on `/health`. Compose publishes the port on `127.0.0.1` only, mounts a `/data` volume (`workspace`, `experiments`, `lake`), runs with a read-only root filesystem and drops all capabilities. Compose refuses to start without `VIETQUANT_SERVER_TOKENS`.
+The image is multi-stage on `python:3.11-slim`, installs `vietquant[live,data]` with the versions of `uv.lock`, runs as an unprivileged user (uid 10001) and has a health check on `/health`. Compose publishes the port on `127.0.0.1` only, mounts a `/data` volume (`workspace`, `experiments`, `lake`), runs with a read-only root filesystem and drops all capabilities. Compose refuses to start without `VIETQUANT_SERVER_TOKENS`.
+
+The same `Dockerfile` builds the [Telegram bot](bot.md#docker) (`--target bot`, 270 MB, only the `live` extra); `docker-compose.bot.yml` runs it with the same hardening, a health check and a graceful stop.
 
 ## Docs site
 

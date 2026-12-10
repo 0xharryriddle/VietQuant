@@ -4,6 +4,11 @@
   ``telegram.token_env``, default ``VQ_TELEGRAM_TOKEN``).
 * ``bot check CONFIG``: validate the config and every session's node config; with ``--online``
   also check the token with ``getMe``.
+* ``bot health CONFIG``: exit 0 when the bot running with this config is alive (a container
+  health check), 1 otherwise.
+
+The token comes from the variable named by ``telegram.token_env``, or from the file named by
+the same variable with ``_FILE`` appended (``VQ_TELEGRAM_TOKEN_FILE=/run/secrets/...``).
 """
 
 from __future__ import annotations
@@ -51,6 +56,16 @@ def add_bot_parser(commands: argparse._SubParsersAction) -> None:
     check.add_argument("config", type=Path)
     check.add_argument("--env-file", type=Path, help="read KEY=VALUE lines into the environment")
     check.add_argument("--online", action="store_true", help="also check the token with getMe")
+    health = actions.add_parser(
+        "health", help="exit 0 if the bot running with this config is alive (health checks)"
+    )
+    health.add_argument("config", type=Path)
+    health.add_argument(
+        "--max-age",
+        type=float,
+        default=60.0,
+        help="oldest heartbeat accepted, in seconds (default 60; the bot writes one every 15)",
+    )
 
 
 def _fail(message: str) -> int:
@@ -81,21 +96,46 @@ def load_env_file(path: Path, environ: dict[str, str] | None = None) -> list[str
     return names
 
 
+def read_token(name: str, environ: dict[str, str] | None = None) -> str | None:
+    """The token in ``$name``, else in the file named by ``$name_FILE`` (a Docker or Kubernetes
+    secret); surrounding whitespace is dropped.  ``None`` when neither is set."""
+    env = os.environ if environ is None else environ
+    token = env.get(name)
+    if token:
+        return token.strip()
+    file = env.get(name + "_FILE")
+    if not file:
+        return None
+    try:
+        token = Path(file).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ValueError(f"${name}_FILE: cannot read {file}: {exc.strerror}") from None
+    return token or None
+
+
 def run_bot(args: argparse.Namespace) -> int:
     from vietquant.bot.config import BotConfig, BotConfigError
 
     try:
         if getattr(args, "env_file", None) is not None:
             load_env_file(args.env_file)
-        config = BotConfig.load(args.config, setup=getattr(args, "setup", False))
+        setup = getattr(args, "setup", False) or args.bot_command == "health"
+        config = BotConfig.load(args.config, setup=setup)
+        token = None if args.bot_command == "health" else read_token(config.token_env)
     except (BotConfigError, ValueError, OSError) as exc:
         return _fail(str(exc))
+    if args.bot_command == "health":
+        from vietquant.bot.core import health
+
+        problem = health(config, max_age_s=args.max_age)
+        print(problem or "ok")
+        return 1 if problem else 0
     if args.bot_command == "check":
-        return _check(config, args.online)
-    return _telegram(config, args)
+        return _check(config, token, args.online)
+    return _telegram(config, token, args)
 
 
-def _check(config: BotConfig, online: bool) -> int:
+def _check(config: BotConfig, token: str | None, online: bool) -> int:
     from vietquant.runtime.node import NodeConfigError, TradingNode
 
     problems = 0
@@ -108,7 +148,6 @@ def _check(config: BotConfig, online: bool) -> int:
             print(f"session {name}: {exc}")
     roles = ", ".join(f"{u}={r}" for u, r in sorted(config.users.items()))
     print(f"users: {roles or '(none)'}; alerts to {list(config.alert_chats)}")
-    token = os.environ.get(config.token_env)
     print(f"token: ${config.token_env} {'set' if token else 'NOT SET'}")
     if online:
         if not token:
@@ -123,7 +162,7 @@ def _check(config: BotConfig, online: bool) -> int:
     return 1 if problems else 0
 
 
-def _telegram(config: BotConfig, args: argparse.Namespace) -> int:
+def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) -> int:
     from vietquant.bot.core import Bot
     from vietquant.bot.sessions import SessionManager
     from vietquant.bot.telegram import TelegramError, TelegramTransport
@@ -132,11 +171,13 @@ def _telegram(config: BotConfig, args: argparse.Namespace) -> int:
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    token = os.environ.get(config.token_env)
     if not token:
-        return _fail(f"set the bot token in ${config.token_env} (or pass --env-file)")
+        return _fail(
+            f"set the bot token in ${config.token_env} or ${config.token_env}_FILE "
+            "(or pass --env-file)"
+        )
 
-    async def main() -> None:
+    async def main() -> str | None:
         transport = TelegramTransport(
             token,
             api_base=config.api_base,
@@ -152,9 +193,12 @@ def _telegram(config: BotConfig, args: argparse.Namespace) -> int:
             except (NotImplementedError, RuntimeError):
                 pass
         await bot.run()
+        return transport.fatal
 
     try:
-        asyncio.run(main())
+        fatal = asyncio.run(main())
     except TelegramError as exc:
         return _fail(f"Telegram refused the bot: {exc}")
+    if fatal:  # a supervisor sees a failure, not a clean stop
+        return _fail(fatal)
     return 0

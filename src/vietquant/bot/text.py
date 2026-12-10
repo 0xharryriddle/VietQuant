@@ -310,6 +310,10 @@ _TEXT: dict[str, dict[str, str]] = {
         "vi": "Bot đang tắt: dừng {n} phiên.",
         "en": "The bot is shutting down: stopping {n} sessions.",
     },
+    "restarted": {
+        "vi": "Đã chạy lại sau khi bot khởi động lại: {names}.",
+        "en": "Started again after the bot restarted: {names}.",
+    },
     "online": {
         "vi": "Bot đã bật ({sessions} phiên cấu hình, chế độ live: {live}).",
         "en": "The bot is up ({sessions} configured sessions, live allowed: {live}).",

@@ -30,7 +30,35 @@ Only Telegram is built. The command core (`vietquant.bot.core.Bot`) talks to a s
 
 `bot check` without `--online` makes no network call. The example session `xv` is the cross-venue maker of [paper trading on live feeds](cross-venue.md#paper-trading-on-live-feeds): Hyperliquid BTC and ETH quoted from Binance USD-M, with the venues' own tick, lot and fee rules.
 
-To keep the bot running after you log out, start it under a supervisor (`systemd`, `launchd`, `tmux`). `SIGINT` and `SIGTERM` stop it cleanly: every running session cancels its orders and closes its recording first.
+To keep the bot running after you log out, run it in [Docker](#docker) or under a supervisor (`systemd`, `launchd`). `SIGINT` and `SIGTERM` stop it cleanly: every running session cancels its orders and closes its recording first, and the updates already handled are confirmed to Telegram so that a restarted bot does not run them again.
+
+Sessions that were running when the bot stopped without being told to stop them (a `docker stop`, an image update, a crash, a reboot) start again when it comes back, for the minutes they had left, and the alert chats are told so. A session stopped from the chat, finished or paused stays that way, and a live session is never started again on its own.
+
+## Docker
+
+The `bot` target of the repository's `Dockerfile` is an image for the bot alone, and `docker-compose.bot.yml` runs it:
+
+1. Put the bot config in a directory of its own, for example `~/vq-bot/bot.json`. Set your user id in `users` and `"state_dir": "/data/bot"`. Name session configs by their path in the image (`/app/examples/live/paper_cross_venue_maker.json`) or put them next to `bot.json`. Make the files readable by the container (`chmod 644`).
+2. Add the token and the directory to the `.env` file next to `docker-compose.bot.yml`, then start the bot:
+
+    ```bash
+    echo 'VQ_TELEGRAM_TOKEN=123456:ABC…' >> .env
+    echo "VQ_BOT_CONFIG_DIR=$HOME/vq-bot" >> .env
+    docker compose -f docker-compose.bot.yml up -d --build
+    ```
+
+3. `docker compose -f docker-compose.bot.yml logs -f` follows the log (`Ctrl-C` leaves the bot running); `docker compose -f docker-compose.bot.yml down` stops it and keeps the data volume.
+
+Compose reads only `VQ_TELEGRAM_TOKEN` and `VQ_BOT_CONFIG_DIR` from `.env`; other secrets in that file do not reach the container. On Docker Swarm or Kubernetes, give the token as a secret file instead: `VQ_TELEGRAM_TOKEN_FILE=/run/secrets/telegram_token` (any `token_env` works the same way with `_FILE` appended).
+
+What the image and the compose file do:
+
+- **Small image.** The bot needs only the `live` extra (`websockets`, `msgpack`), so the image skips the data stack of the API server image: 270 MB against 1.01 GB, measured with `docker image ls` on 2026-12-10 (linux/arm64). Dependencies come from `uv.lock` in their own layer, so a code change rebuilds in seconds, and the bytecode is compiled at build time so imports stay fast on the read-only filesystem.
+- **Locked down.** Non-root user (uid 10001), read-only root filesystem, `/tmp` in memory, all capabilities dropped, `no-new-privileges`, at most 256 processes and 1 GB of memory, and no open port: the bot only makes outbound HTTPS and WebSocket connections. The config directory is mounted read-only, so its files must be readable by uid 10001 (`chmod 644`; `bot.json` holds user ids, not secrets).
+- **Clean stops.** `init: true` reaps the research jobs' processes, and `stop_grace_period: 60s` leaves time to cancel orders and close recordings (the bot needs at most 30 s for the sessions, 10 s for the jobs and 5 s to flush messages). With one paper session running, `docker stop` took 2.4 s and the container exited with code 0.
+- **Health.** `vietquant bot health /config/bot.json` is the image's health check: the bot writes `heartbeat.json` every 15 s, and the check fails when the heartbeat is older than 60 s (a stuck event loop) or no long poll has come back for two poll timeouts plus a minute (Telegram unreachable). A refused token ends the process with exit code 2, so `restart: unless-stopped` retries it and `docker ps` shows it.
+- **Bounded disk.** Recordings (about 30 MB an hour for the example session on two venues) are deleted oldest first once they pass `recordings_max_gb` (20 GB by default; running sessions are never touched); only the newest 100 research job folders are kept; logs rotate at 5 × 10 MB; the audit log keeps one old file of 20 MB.
+- **Measured.** One paper session (Hyperliquid BTC and ETH quoted from Binance USD-M, about 1 000 to 1 700 market messages a second) used 52 to 56 MiB of memory and 18 to 30 % of one CPU core in the container (`docker stats`, Docker Desktop on an Apple M-series laptop, 2026-12-10).
 
 ## Commands
 
@@ -141,7 +169,7 @@ A chat bot should never be the only way to stop a real trading system: keep `vie
 | `alert_chats` | traders and admins | Chats that get alerts, reports and session events |
 | `group_chats` | none | Groups where listed users may use the bot |
 | `lang` | `vi` | `vi` or `en` for messages and the command menu; tables keep English labels |
-| `state_dir` | `~/.vietquant/bot` | Audit log, muted chats, recordings and job folders (relative to the config) |
+| `state_dir` | `~/.vietquant/bot` | Audit log, muted chats, sessions to resume, heartbeat, recordings and job folders (relative to the config) |
 | `sessions.NAME.config` | (required) | A `paper`, `testnet` or `live` [node config](live.md#node-config-reference), relative to the bot config; `backtest` configs are refused |
 | `sessions.NAME.rules` | `provider` | `provider`: read each instrument's tick, lot and fees from the venue (`vietquant.adapters.rules.provider_rules`); `config`: use the node config's market profile |
 | `sessions.NAME.tunable` | none | `{"param": [min, max]}` for every strategy of the session, or `{"strategy_id.param": [min, max]}` for one |
@@ -158,6 +186,7 @@ A chat bot should never be the only way to stop a real trading system: keep `vie
 | `research.timeout_s`, `research.max_jobs` | 900, 1 | Research job time limit; jobs that run at once (the rest wait) |
 | `confirm_s`, `stale_command_s`, `commands_per_minute` | 60, 120, 30 | See Safety |
 | `allow_live` | false | One of the three live gates |
+| `recordings_max_gb` | 20 | Delete the oldest recordings under `state_dir/recordings` beyond this size (null: keep all) |
 
 Unknown keys are refused, so a typo fails at start rather than being ignored.
 
@@ -179,8 +208,8 @@ from vietquant.bot.telegram import TelegramTransport
 
 ## Limits
 
-- Tested against a loopback stand-in for the Bot API and live market feeds; the token was not available, so it has not yet been run against Telegram's servers.
-- One process, one machine: sessions run in the bot's process, so stopping the bot stops them. A crash of the bot ends its sessions too (testnet and live nodes leave their kill-switch state file).
+- The commands were exercised against a loopback stand-in for the Bot API with live market feeds, inside the container too; against Telegram's servers only the connection, the greeting and `getMe` were checked.
+- One process, one machine: sessions run in the bot's process, so stopping the bot stops them; they start again when it comes back, with fresh positions in paper mode (a paper account does not survive a restart). Testnet and live nodes keep their kill-switch state file.
 - The A/B test measures P&L per block in one market; inventory and market regimes carry over between blocks, and a few blocks give a wide standard error.
 - Markouts use the mid when the bot heard the fill; a paper fill is stamped by the paper venue, not by an exchange.
 - Discord is not built.

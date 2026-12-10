@@ -131,6 +131,7 @@ class BotConfig:
     stale_command_s: float = 120.0
     commands_per_minute: float = 30.0
     allow_live: bool = False
+    recordings_max_gb: float | None = 20.0
     source: Path | None = None
 
     def role(self, user_id: int) -> str | None:
@@ -180,6 +181,7 @@ class BotConfig:
                 "stale_command_s",
                 "commands_per_minute",
                 "allow_live",
+                "recordings_max_gb",
             },
         )
         tg = _keys(top.get("telegram", {}), "telegram", {"token_env", "api_base", "poll_timeout_s"})
@@ -255,6 +257,9 @@ class BotConfig:
                 top.get("commands_per_minute", 30), "commands_per_minute", low=1
             ),
             allow_live=_flag(top.get("allow_live", False), "allow_live"),
+            recordings_max_gb=None
+            if top.get("recordings_max_gb", 20) is None
+            else _number(top.get("recordings_max_gb", 20), "recordings_max_gb", low=0.01),
             source=source,
         )
 
