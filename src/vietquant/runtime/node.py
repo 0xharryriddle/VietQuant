@@ -1421,6 +1421,7 @@ class TradingNode:
         self._extra_sinks = tuple(sinks)
         self._providers: list[Any] = []
         self._queue: asyncio.Queue[Any] | None = None
+        self._stop_early = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake: asyncio.Event | None = None
         self._background: set[asyncio.Task[Any]] = set()
@@ -2116,9 +2117,13 @@ class TradingNode:
         self.request_stop()
 
     def request_stop(self) -> None:
-        """Ask a running ``run_live`` to shut down gracefully (event-loop thread only)."""
+        """Ask ``run_live`` to shut down gracefully (event-loop thread only).  A request made
+        while ``run_live`` is still starting (connecting its venue, before it reads events) is
+        kept and honoured as soon as it does."""
         if self._queue is not None:
             self._queue.put_nowait(_STOP)
+        else:
+            self._stop_early = True
 
     # -- kill switch: operator interface ----------------------------------------------
 
@@ -2479,6 +2484,8 @@ class TradingNode:
         clock.attach(loop)
         queue: asyncio.Queue[Any] = asyncio.Queue()
         self._queue = queue
+        if self._stop_early:
+            queue.put_nowait(_STOP)
         handlers_installed: list[int] = []
         if install_signal_handlers:
             try:
@@ -2525,6 +2532,7 @@ class TradingNode:
             await asyncio.gather(*tasks, return_exceptions=True)
             await self._shutdown()
             self._queue = None
+            self._stop_early = False
         return self._finish()
 
     def _feed_specs(self) -> list[dict[str, Any]]:

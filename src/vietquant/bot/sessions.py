@@ -21,11 +21,14 @@ each block's equity change after a washout, and reports the difference with a We
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
+import json
 import logging
 import math
 import os
 import random
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -44,6 +47,7 @@ log = logging.getLogger("vietquant.bot.sessions")
 _NS = 1_000_000_000
 _TICK_S = 0.25
 _BUSY = ("starting", "running", "stopping")
+_SHUTDOWN = "bot shutdown"
 
 
 class SessionError(Exception):
@@ -198,6 +202,7 @@ class SessionManager:
         self.sessions = {name: Session(spec) for name, spec in config.sessions.items()}
         self._ticker: asyncio.Task[None] | None = None
         self.loop_lag_ms = 0.0
+        self._saved_file = config.state_dir / "sessions.json"
 
     # -- lookup -------------------------------------------------------------------------------
 
@@ -241,6 +246,8 @@ class SessionManager:
             seconds = chosen * 60
             run["duration_s"] = seconds if current is None else min(float(current), seconds)
             cfg["run"] = run
+        duration = (cfg.get("run") or {}).get("duration_s")
+        until = None if duration is None else time.time() + float(duration)
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         record_dir: Path | None = None
         if spec.record:
@@ -287,6 +294,9 @@ class SessionManager:
         session.state = "running"
         session.task = asyncio.get_running_loop().create_task(self._run(session))
         self._ensure_ticker()
+        self._save(name, {"until": until, "by": by})
+        if record_dir is not None and self.config.recordings_max_gb is not None:
+            asyncio.get_running_loop().create_task(self._prune_recordings())
         return session
 
     async def _run(self, session: Session) -> None:
@@ -318,6 +328,10 @@ class SessionManager:
             session.recordings.append(session.record_dir)
         if session.ab is not None:
             self._finish_ab(session, stopped=True)
+        if session.stop_reason != _SHUTDOWN:  # a bot restart resumes the sessions it stopped
+            self._save(session.name, None)
+        elif node.runtime.risk.killed:  # tripped on its own (a loss limit): stays stopped
+            self._mark_paused(session.name, True)
         self.notify("ended", session, {"error": error})
 
     # -- controls -------------------------------------------------------------------------------
@@ -325,6 +339,7 @@ class SessionManager:
     def pause(self, name: str, *, by: str = "") -> Session:
         session = self.running(name)
         session.node.kill(f"paused from chat by {by}" if by else "paused from chat")
+        self._mark_paused(name, True)
         return session
 
     def resume(self, name: str) -> Session:
@@ -332,11 +347,13 @@ class SessionManager:
         if not session.node.runtime.risk.killed:
             raise SessionError("not_paused", name=name)
         session.node.reset_kill_switch()
+        self._mark_paused(name, False)
         return session
 
     def flatten(self, name: str, *, by: str = "") -> list[str]:
         session = self.running(name)
         session.node.kill(f"flatten from chat by {by}" if by else "flatten from chat")
+        self._mark_paused(name, True)
         return list(session.node.runtime.flatten())
 
     def stop(self, name: str, *, reason: str = "") -> Session:
@@ -352,6 +369,7 @@ class SessionManager:
         for session in self.active():
             if not session.node.runtime.risk.killed:
                 session.node.kill(f"kill-all from chat by {by}" if by else "kill-all from chat")
+                self._mark_paused(session.name, True)
                 names.append(session.name)
         return names
 
@@ -509,6 +527,81 @@ class SessionManager:
         if not stopped:
             self.notify("ab_finished", session, {"test": test})
 
+    # -- restarts and disk -------------------------------------------------------------------
+
+    def _load_saved(self) -> dict[str, Any]:
+        with contextlib.suppress(OSError, ValueError):
+            data = json.loads(self._saved_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        return {}
+
+    def _save(self, name: str, entry: dict[str, Any] | None) -> None:
+        """Remember (or forget) a running session in ``sessions.json`` so that a restarted bot,
+        after a crash, a host reboot or a new container, can start it again."""
+        data = self._load_saved()
+        if entry is None:
+            if data.pop(name, None) is None:
+                return
+        else:
+            data[name] = entry
+        try:
+            self._saved_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._saved_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            tmp.replace(self._saved_file)
+        except OSError as exc:  # a full disk must not stop trading; the restart is lost only
+            log.warning("cannot write %s: %s", self._saved_file, exc)
+
+    def _mark_paused(self, name: str, paused: bool) -> None:
+        """A paused session stays paused across a restart: it is not started again."""
+        entry = self._load_saved().get(name)
+        if isinstance(entry, dict):
+            self._save(name, {**entry, "paused": paused})
+
+    async def resume_saved(self) -> list[tuple[str, float | None]]:
+        """Start again every session that was running when the bot last stopped without being
+        told to stop it (a ``docker stop``, a crash, a reboot), for the minutes it had left.
+        Live sessions are never started again on their own.  Returns ``(name, minutes)``."""
+        resumed: list[tuple[str, float | None]] = []
+        now = time.time()
+        for name, entry in sorted(self._load_saved().items()):
+            session = self.sessions.get(name)
+            until = entry.get("until") if isinstance(entry, dict) else None
+            minutes = None if until is None else (float(until) - now) / 60
+            if (
+                session is None
+                or not isinstance(entry, dict)
+                or entry.get("paused")
+                or session.spec.mode == "live"
+                or session.state in _BUSY
+                or (minutes is not None and minutes < 1)
+            ):
+                self._save(name, None)
+                continue
+            try:
+                await self.start(name, minutes=minutes, by="restart")
+            except SessionError as exc:
+                log.warning("could not resume %s: %s %s", name, exc.key, exc.fields)
+                self._save(name, None)
+                continue
+            resumed.append((name, minutes))
+        return resumed
+
+    async def _prune_recordings(self) -> None:
+        limit = self.config.recordings_max_gb
+        if limit is None:
+            return
+        keep = {s.record_dir for s in self.sessions.values() if s.running}
+        removed = await asyncio.to_thread(
+            prune_recordings, self.config.state_dir / "recordings", limit * 1e9, keep
+        )
+        if removed:
+            gone = set(removed)
+            for session in self.sessions.values():
+                session.recordings = [p for p in session.recordings if p not in gone]
+            log.info("removed %d old recording(s) to stay under %g GB", len(removed), limit)
+
     # -- the ticker --------------------------------------------------------------------------
 
     def _ensure_ticker(self) -> None:
@@ -542,7 +635,7 @@ class SessionManager:
         for session in self.active():
             if session.state == "running":
                 session.state = "stopping"
-                session.stop_reason = "bot shutdown"
+                session.stop_reason = _SHUTDOWN
                 session.node.request_stop()
             if session.task is not None:
                 tasks.append(session.task)
@@ -552,6 +645,49 @@ class SessionManager:
                 task.cancel()
         if self._ticker is not None:
             self._ticker.cancel()
+
+
+def prune_recordings(
+    root: Path, max_bytes: float, keep: set[Path | None] = frozenset()
+) -> list[Path]:
+    """Delete the oldest recordings under ``root`` (``<session>/<UTC start>/``) until the rest
+    take at most ``max_bytes``; the directories in ``keep`` (running sessions) are never
+    touched.  Returns the directories removed, oldest first."""
+    if not root.is_dir():
+        return []
+    sized: list[tuple[str, Path, int]] = []
+    total = 0
+    for session_dir in root.iterdir():
+        if not session_dir.is_dir():
+            continue
+        for run in session_dir.iterdir():
+            if not run.is_dir():
+                continue
+            size = _tree_size(run)
+            total += size
+            if run not in keep:
+                sized.append((run.name, run, size))
+    removed = []
+    for _, run, size in sorted(sized):  # names are UTC stamps: oldest first
+        if total <= max_bytes:
+            break
+        shutil.rmtree(run, ignore_errors=True)
+        total -= size
+        removed.append(run)
+    return removed
+
+
+def _tree_size(path: Path) -> int:
+    size = 0
+    stack = [path]
+    while stack:
+        with os.scandir(stack.pop()) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    size += entry.stat(follow_symlinks=False).st_size
+    return size
 
 
 def _provider_rules(instruments: list[str]) -> dict[str, Any]:

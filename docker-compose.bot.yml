@@ -1,0 +1,42 @@
+# The Telegram bot (docs/bot.md#docker):
+#   docker compose -f docker-compose.bot.yml up -d --build
+#   docker compose -f docker-compose.bot.yml logs -f
+# Compose reads two variables from the environment or from the .env file next to this file
+# (it passes on only these two, nothing else in .env):
+#   VQ_TELEGRAM_TOKEN   the token from @BotFather
+#   VQ_BOT_CONFIG_DIR   a directory holding bot.json (and any session configs it names); it is
+#                       mounted read-only at /config, so its files must be readable by uid 10001
+# The bot opens no port. Sessions, recordings, research jobs and the audit log live in the
+# vietquant-bot volume (/data); point state_dir there, e.g. "state_dir": "/data/bot".
+services:
+  bot:
+    build:
+      context: .
+      target: bot
+    image: vietquant-bot:local
+    restart: unless-stopped
+    init: true                  # reaps the research jobs' child processes
+    stop_grace_period: 60s      # time to cancel orders and close recordings before SIGKILL
+    environment:
+      VQ_TELEGRAM_TOKEN: ${VQ_TELEGRAM_TOKEN:?set VQ_TELEGRAM_TOKEN (the token from @BotFather)}
+      TZ: UTC
+    volumes:
+      - ${VQ_BOT_CONFIG_DIR:?set VQ_BOT_CONFIG_DIR (a directory with bot.json)}:/config:ro
+      - vietquant-bot:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  vietquant-bot:

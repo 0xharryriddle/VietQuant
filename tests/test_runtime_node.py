@@ -589,6 +589,17 @@ def test_duration_and_request_stop_end_a_quiet_session():
 
     assert asyncio.run(stopper()) == 1
 
+    async def stopped_before_it_started() -> float:
+        node3 = TradingNode(
+            paper_config(run={}), rules={"*": RULES}, provider_factory=lambda n, **o: Quiet([])
+        )
+        node3.request_stop()  # e.g. a bot told to stop while the session is still connecting
+        began = time.monotonic()
+        await node3.run_live(install_signal_handlers=False)
+        return time.monotonic() - began
+
+    assert asyncio.run(stopped_before_it_started()) < 3 * _TIME_SCALE
+
 
 def test_feed_section_is_validated():
     for feeds, message in (

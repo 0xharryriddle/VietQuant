@@ -87,6 +87,7 @@ class TelegramApi:
         self._prefix = f"{parts.path.rstrip('/')}/bot{token}/"
         self._conn: http.client.HTTPConnection | None = None
         self._lock = threading.Lock()
+        self._closed = False
 
     def _connection(self, timeout: float) -> http.client.HTTPConnection:
         conn = self._conn
@@ -99,8 +100,10 @@ class TelegramApi:
         return conn
 
     def close(self) -> None:
-        """Drop the connection; a call blocked in another thread returns with an error."""
+        """Drop the connection for good; a call blocked in another thread returns with an
+        error instead of reconnecting."""
         with self._lock:
+            self._closed = True
             conn, self._conn = self._conn, None
         if conn is not None:
             sock = conn.sock
@@ -142,7 +145,7 @@ class TelegramApi:
                     if self._conn is not None:
                         self._conn.close()
                         self._conn = None
-                if attempt == 1 or isinstance(exc, TimeoutError | socket.timeout):
+                if attempt == 1 or self._closed or isinstance(exc, TimeoutError | socket.timeout):
                     raise TelegramError(
                         0, redact(f"{type(exc).__name__}: {exc}", self._token)
                     ) from None
@@ -372,6 +375,7 @@ class _Poller(threading.Thread):
         self._stop_event = threading.Event()
         self.polls = 0
         self.errors = 0
+        self.last_ok = 0.0  # wall time of the last answered poll
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -400,6 +404,7 @@ class _Poller(threading.Thread):
                 continue
             backoff = 1.0
             self.polls += 1
+            self.last_ok = time.time()
             if not isinstance(updates, list) or not updates:
                 continue
             last = max(int(u.get("update_id", 0)) for u in updates)
@@ -432,6 +437,7 @@ class TelegramTransport:
         self._poller: _Poller | None = None
         self.me: dict[str, Any] = {}
         self.fatal: str | None = None
+        self.started = 0.0
 
     # -- lifecycle -------------------------------------------------------------------------
 
@@ -457,18 +463,25 @@ class TelegramTransport:
 
         self._poller = _Poller(self._make(), deliver, fatal, timeout_s=self.poll_timeout_s)
         self._poller.start()
+        self.started = time.time()
         log.info("telegram: connected as @%s", self.me.get("username"))
         return self.me
 
     async def close(self) -> None:
         if self._poller is not None:
             self._poller.stop()
+            if self._poller.offset is not None:
+                await asyncio.to_thread(_confirm, self._make(), self._poller.offset)
         if self._sender is not None:
             await asyncio.to_thread(self._sender.stop)
 
-    def stats(self) -> dict[str, int]:
+    def stats(self) -> dict[str, float]:
+        """Message counters, plus ``started`` and ``last_poll`` (wall-clock seconds; 0 before
+        the first answer) for health checks."""
         s, p = self._sender, self._poller
         return {
+            "started": self.started,
+            "last_poll": p.last_ok if p else 0.0,
             "sent": s.sent if s else 0,
             "failed": s.failed if s else 0,
             "retried": s.retried if s else 0,
@@ -591,6 +604,18 @@ class TelegramTransport:
         """``setMyCommands``: the menu Telegram shows next to the input field."""
         items = [{"command": c, "description": d[:256]} for c, d in commands]
         return self._queue("setMyCommands", {"commands": items}, None, priority=9)
+
+
+def _confirm(api: TelegramApi, offset: int) -> None:
+    """Tell Telegram that every update before ``offset`` was handled.  Telegram confirms
+    updates only when the next ``getUpdates`` asks for a higher offset, so without this call
+    the last batch before a stop would be delivered again (and run twice) after a restart."""
+    try:
+        api.call("getUpdates", {"offset": offset, "timeout": 0, "limit": 1}, timeout=5.0)
+    except TelegramError as exc:
+        log.warning("could not confirm the last updates: %s", exc)
+    finally:
+        api.close()
 
 
 def _keyboard(rows: Sequence[Sequence[tuple[str, str]]]) -> dict[str, Any]:

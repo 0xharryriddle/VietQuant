@@ -14,10 +14,12 @@ import asyncio
 import contextlib
 import itertools
 import os
+import shutil
 import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,7 @@ from typing import Any
 __all__ = ["Job", "Jobs", "market_snapshot"]
 
 _OUTPUT_MAX = 1 << 20  # bytes of stdout kept per job
+_KEEP_DIRS = 100  # job folders kept on disk (newest first)
 
 
 @dataclass
@@ -65,8 +68,12 @@ class Jobs:
         hide_env: Sequence[str] = (),
         python: str = sys.executable,
         on_done: Callable[[Job], None] | None = None,
+        keep_dirs: int = _KEEP_DIRS,
     ) -> None:
         self.root = root
+        self.keep_dirs = keep_dirs
+        # job numbers restart with the bot; the run stamp keeps an old folder's files out
+        self._stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         self.timeout_s = timeout_s
         self.python = python
         self.hide_env = set(hide_env)
@@ -90,8 +97,9 @@ class Jobs:
         """Queue ``vietquant <argv>``; ``outputs`` are file names the job writes in its own
         directory (sent back when it succeeds).  ``argv`` is passed without a shell."""
         number = next(self._ids)
-        workdir = self.root / f"job-{number:05d}"
+        workdir = self.root / f"{self._stamp}-{number:05d}"
         workdir.mkdir(parents=True, exist_ok=True)
+        self._prune()
         job = Job(
             number,
             what,
@@ -108,6 +116,15 @@ class Jobs:
                 if self.jobs[key].state not in ("queued", "running"):
                     del self.jobs[key]
         return job
+
+    def _prune(self) -> None:
+        """Delete all but the newest ``keep_dirs`` job folders (never a running job's)."""
+        busy = {j.workdir for j in self.running()}
+        with contextlib.suppress(OSError):
+            folders = sorted(p for p in self.root.iterdir() if p.is_dir())
+            for path in folders[: max(0, len(folders) - self.keep_dirs)]:
+                if path not in busy:
+                    shutil.rmtree(path, ignore_errors=True)
 
     def cancel(self, number: int) -> bool:
         job = self.jobs.get(number)

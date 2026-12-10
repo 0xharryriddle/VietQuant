@@ -117,3 +117,15 @@ def test_bot_check_reports_a_bad_config(tmp_path: Path, capsys) -> None:
     bad.write_text(json.dumps({"users": {"1": "king"}}))
     assert main(["bot", "check", str(bad)]) == 2
     assert "role must be one of" in capsys.readouterr().err
+
+
+def test_read_token_prefers_the_variable_then_the_file(tmp_path: Path) -> None:
+    from vietquant.cli.bot import read_token
+
+    secret = tmp_path / "token"
+    secret.write_text("123:abc\n")
+    assert read_token("T", {"T": " 9:z "}) == "9:z"
+    assert read_token("T", {"T_FILE": str(secret)}) == "123:abc"
+    assert read_token("T", {}) is None
+    with pytest.raises(ValueError, match="T_FILE"):
+        read_token("T", {"T_FILE": str(tmp_path / "missing")})

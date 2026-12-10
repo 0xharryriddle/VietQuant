@@ -26,6 +26,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import secrets
 import time
 from collections import deque
@@ -176,7 +177,7 @@ class Bot:
             config.state_dir / "jobs",
             timeout_s=config.research_timeout_s,
             max_jobs=config.research_jobs,
-            hide_env=(config.token_env,),
+            hide_env=(config.token_env, config.token_env + "_FILE"),
         )
         self.jobs.on_done = self._on_job_done
         self._pending: dict[str, _Pending] = {}
@@ -184,7 +185,7 @@ class Bot:
         self._rate: dict[int, deque[float]] = {}
         self._muted: set[int] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
-        self._audit = (config.state_dir / "audit.jsonl").open("a", encoding="utf-8", buffering=1)
+        self._audit = _open_log(config.state_dir / "audit.jsonl")
         self._stop = asyncio.Event()
         self._stopping = False
         self.stats = _Stats()
@@ -360,23 +361,32 @@ class Bot:
             await self.transport.set_commands(self.menu())
         self._spawn(self._alert_loop())
         self._spawn(self._dashboard_loop())
+        self._spawn(self._heartbeat_loop())
         if self.config.report_every_min:
             self._spawn(self._report_loop())
+        resumed = await self.sessions.resume_saved()
         for session in self.sessions.sessions.values():
-            if session.spec.autostart and session.spec.mode != "live":
+            if session.spec.autostart and session.spec.mode != "live" and not session.running:
                 try:
                     await self.sessions.start(session.name, by="autostart")
                 except SessionError as exc:
                     log.warning("autostart %s failed: %s", session.name, exc.fields)
-        await self._broadcast(
-            t(
-                self.config.lang,
-                "online",
-                sessions=len(self.sessions.sessions),
-                live="yes" if self.sessions.live_allowed() else "no",
-            ),
-            silent=True,
+        lang = self.config.lang
+        text = t(
+            lang,
+            "online",
+            sessions=len(self.sessions.sessions),
+            live="yes" if self.sessions.live_allowed() else "no",
         )
+        if resumed:
+            text += "\n" + t(
+                lang,
+                "restarted",
+                names=", ".join(
+                    esc(n) + ("" if m is None else f" ({num(m, 0)} min)") for n, m in resumed
+                ),
+            )
+        await self._broadcast(text, silent=not resumed)
         await self._stop.wait()
 
     async def stop(self) -> None:
@@ -656,7 +666,8 @@ class Bot:
             f"strangers {self.stats.strangers}, errors {self.stats.errors}",
         ]
         if stats:
-            parts.append(", ".join(f"{k} {v}" for k, v in stats.items()))
+            counters = {k: v for k, v in stats.items() if k not in ("started", "last_poll")}
+            parts.append(", ".join(f"{k} {v}" for k, v in counters.items()))
         await ctx.reply("\n".join(esc(p) for p in parts))
 
     async def cmd_sessions(self, ctx: Context) -> None:
@@ -1132,6 +1143,24 @@ class Bot:
                     dash.last = text
                     self.transport.edit(chat, dash.message_id, text)
 
+    async def _heartbeat_loop(self, every_s: float = 15.0) -> None:
+        """Write ``heartbeat.json`` (see :func:`health`) while the loop and the poller live."""
+        path = self.config.state_dir / "heartbeat.json"
+        tmp = path.with_suffix(".tmp")
+        stats = getattr(self.transport, "stats", None)
+        while True:
+            beat = {
+                "time": time.time(),
+                "pid": os.getpid(),
+                "loop_lag_ms": round(self.sessions.loop_lag_ms, 1),
+                "sessions": {s.name: s.state for s in self.sessions.sessions.values()},
+                "transport": stats() if stats is not None else {},
+            }
+            with contextlib.suppress(OSError):
+                tmp.write_text(json.dumps(beat), encoding="utf-8")
+                tmp.replace(path)
+            await asyncio.sleep(every_s)
+
     async def _report_loop(self) -> None:
         every = (self.config.report_every_min or 60) * 60
         while True:
@@ -1141,6 +1170,36 @@ class Bot:
                 continue
             text = "\n\n".join(views.status_view(s) for s in active)
             await self._broadcast("🕐 " + text, silent=True)
+
+
+def health(config: BotConfig, *, max_age_s: float = 60.0, now: float | None = None) -> str | None:
+    """``None`` when the bot that uses ``config`` is healthy, else why not: its heartbeat file
+    is missing or older than ``max_age_s`` (the event loop is stuck or the process is gone), or
+    no long poll has come back for two poll timeouts plus a minute (Telegram unreachable or
+    the token refused)."""
+    path = config.state_dir / "heartbeat.json"
+    moment = time.time() if now is None else now
+    try:
+        beat = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"no heartbeat at {path}"
+    age = moment - float(beat.get("time", 0))
+    if age > max_age_s:
+        return f"heartbeat is {age:.0f} s old"
+    last = float((beat.get("transport") or {}).get("last_poll", 0) or 0)
+    limit = 2 * config.poll_timeout_s + 60
+    started = float((beat.get("transport") or {}).get("started", 0) or 0)
+    if moment - max(last, started) > limit:
+        return f"no answer from Telegram for {moment - max(last, started):.0f} s"
+    return None
+
+
+def _open_log(path: Path, max_bytes: int = 20 << 20) -> Any:
+    """Append to ``path``; past ``max_bytes`` it becomes ``path.1`` (one old file kept)."""
+    with contextlib.suppress(OSError):
+        if path.stat().st_size > max_bytes:
+            path.replace(path.with_name(path.name + ".1"))
+    return path.open("a", encoding="utf-8", buffering=1)
 
 
 class _Usage(Exception):

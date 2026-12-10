@@ -18,7 +18,7 @@ TOKEN = "123456:TEST-token"
 
 
 class FakeTelegram:
-    def __init__(self, token: str = TOKEN) -> None:
+    def __init__(self, token: str = TOKEN, *, host: str = "127.0.0.1", port: int = 0) -> None:
         self.token = token
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.updates: list[dict[str, Any]] = []
@@ -26,6 +26,7 @@ class FakeTelegram:
         self._message_ids = itertools.count(100)
         self._cond = threading.Condition()
         self.fail_next: dict[str, tuple[int, str, int | None]] = {}
+        self.confirmed = 0  # updates below this id were confirmed, as Telegram does
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -56,7 +57,7 @@ class FakeTelegram:
                 self.end_headers()
                 self.wfile.write(data)
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer((host, port), Handler)
         self.server.daemon_threads = True
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
@@ -144,12 +145,13 @@ class FakeTelegram:
         if method == "getMe":
             return 200, {"ok": True, "result": {"id": 1, "is_bot": True, "username": "vq_test_bot"}}
         if method == "getUpdates":
-            offset = int(params.get("offset") or 0)
             timeout = float(params.get("timeout") or 0)
             deadline = time.monotonic() + min(timeout, 2.0)
             with self._cond:
+                # "confirmed as soon as getUpdates is called with an offset higher than its id"
+                self.confirmed = max(self.confirmed, int(params.get("offset") or 0))
                 while True:
-                    ready = [u for u in self.updates if u["update_id"] >= offset]
+                    ready = [u for u in self.updates if u["update_id"] >= self.confirmed]
                     if ready or time.monotonic() >= deadline:
                         return 200, {"ok": True, "result": ready}
                     self._cond.wait(timeout=0.05)
