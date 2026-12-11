@@ -66,6 +66,8 @@ It does not quote during `warmup_ns` (10 s) after both books first have prices, 
 `max_position`, and pulls both quotes while the reference mid has not changed for `max_ref_age_ns` (5 s). That last
 rule matters on real data: a gap in the reference feed would otherwise leave quotes priced on an old fair value.
 After a run, `requotes` and `stale_pulls` count the replacements and the wake-ups spent with quotes pulled.
+Optional [regime controls](#regime-controls) (a volatility-scaled spread, a one-sided pull in a run, a breaker on
+fast moves, a fill-markout guard, a cap that counts working orders) are all off by default.
 
 On a seeded tape whose reference leads by 200 ms, and on the same tape with no lead (600 s, 5 ms order latency,
 risk-averse queue, no maker fee):
@@ -321,7 +323,9 @@ python examples/live/verify_paper_session.py examples/live/paper_cross_venue_mak
     --recording runs/paper1 --out runs/paper1/verify.json
 ```
 
-The config quotes Hyperliquid BTC and ETH (L2 books and trades) from Binance USD-M BTCUSDT and ETHUSDT quotes at
+The config reads Hyperliquid BTC and ETH at block rate (best bid and offer, the `l2` book and trades; the
+four-hour session below ran before this change, with the `l2Book` channel alone, a snapshot every ~12 s, see
+[regime controls](#regime-controls)) and quotes them from Binance USD-M BTCUSDT and ETHUSDT quotes at
 a 2 bps half spread, `requote_ticks` 3, about 1 000 USD a side (0.021 BTC, 0.7 ETH) and at most five quotes of
 inventory, with the risk-averse queue, 100 ms of order latency each way, a risk limit of 30 orders a second and
 `record.kinds: "all"`.
@@ -356,11 +360,13 @@ Two behaviours to know before reading more into it:
 * The reference counts as stale when its *mid has not changed* for 5 s, as in the tick simulator. On this quiet
   day Binance BTCUSDT's touch stood still for more than 5 s in 83 stretches totalling 642 s of the first 2 313 s
   (28%), and the maker pulled its quotes then. A rule on feed silence instead (no reference event for 5 s) would
-  quote more; it was not tested.
+  quote more; the [regime controls](#regime-controls) section tests it.
 * Inventory can briefly pass `max_position`: the strategy checks its filled position, and a fill that lands while a
   replacement is in flight adds to it. BTC peaked at 0.126 against a strategy limit of 0.105; the risk engine's
   0.147 held. Over the session it refused 65 orders for the position limit and 23 for the order rate, and the
   venue refused 23 post-only quotes that would have crossed after the book moved during their 100 ms.
+  `count_resting` (see [regime controls](#regime-controls)) closes this gap: on the six-hour recording the paper
+  settings reach 0.112 BTC against the 0.105 limit, and 3.5 bps with `count_resting` stays at 0.063.
 
 ### What the verification checked
 
@@ -394,6 +400,236 @@ quarter, so the paper session and the research engine agree on the sign and the 
 The audit also found a fault, fixed in the same change: the paper venue stamped a report that its clock delivered
 late with the scheduled time, so 623 of 68 117 order events were recorded up to 97 ms behind events already
 written, and replay refused the files as unsorted. Reports now carry the time the runtime heard them.
+
+## Regime controls
+
+The four-hour paper session above lost in one place. An autopsy of the session and of the six-hour recording (5-minute
+blocks labelled by their realised volatility, efficiency ratio and number of reversals of the Hyperliquid mid)
+found:
+
+* **Trending blocks lose, chaotic blocks do not.** Blocks with an efficiency ratio of at least 0.30 and a net move of
+  at least 15 bps lost in the paper session (−179 USD over 18 asset-blocks) and in the recording replay (−37 USD over
+  28); blocks with high volatility, low efficiency and many reversals ("chaotic": whipsaw) made money in both. The
+  maker is a market maker with a 0.4 bps net margin; what hurts it is a one-way run while its inventory is at the cap.
+  One 5-minute block of the session (07:03 to 07:08 UTC, BTC and ETH both +1.5%) held −126 of its −121 USD.
+* **The paper config fed the maker a Hyperliquid book that updates every ~12 s.** It subscribed to `book` (the
+  `l2Book` channel, a push every few seconds when quiet) and no `quotes`, so the touch and the basis were seconds old.
+  Replaying the six-hour recording with its Hyperliquid book thinned to that cadence turned +34 into −33 USD. The
+  example config now reads Hyperliquid at block rate: `"channels": ["book", "quotes", "trades"]` with
+  `"options": {"book_source": "l2"}`. The maker takes its touch from the best bid and offer when it has one
+  (`_touch` prefers the `QuoteTick`), so this needs no code change. The session above and the tapes called
+  `paper1` below ran with the old feed; their Hyperliquid book is a 12 s snapshot tape, so they are the stale-feed
+  case, not a test of the new config.
+
+### The controls
+
+Every control is off by default, and with all of them off the maker is the one described above (the replay of the
+paper session in backtest mode gives −117.86 USD, as before the change). They are implemented in both engines,
+`CrossVenueMaker` in `vietquant.hft.strategies` and `cross_venue_maker` in `vietquant.runtime.cross_venue`, with the
+same state machine in floats and nanoseconds, and `tests/test_regime_maker.py` feeds both the same synthetic tape (a
+calm start, a run up, a 15 bps spike, a run down, a chop) and asserts that they send the same orders at the same
+instants for the default, the volatility, the trend and the breaker settings. The runtime parameters, in seconds,
+are listed in `TUNABLE` and can be changed from the [bot](bot.md) with `/set`; the tick simulator's fields have the
+same names with `_ns` for `_s`.
+
+| Parameter | Default | Rule |
+|---|---|---|
+| `vol_k` | 0 | The half spread is `max(half_spread_bps, vol_k * sigma)`, with `sigma` (bps) the root of the exponentially weighted sum of squared reference-mid moves over `vol_window_s` (5 s): the realised volatility of the last few seconds. |
+| `trend_pull_bps`, `trend_halflife_s` | 0, 10 | `drift` is `log(ref_mid)` minus its exponential average with that half-life, in bps. The ask is pulled while `drift` is above `trend_pull_bps`, the bid while it is below minus that: the side a continuing move would run over is not quoted. |
+| `breaker_bps`, `breaker_window_s`, `breaker_pause_s` | 0, 1, 5 | When the high-to-low range of the reference mid over `breaker_window_s` (sampled at every wake-up) exceeds `breaker_bps`, both quotes are pulled until `breaker_pause_s` after the last wake-up that saw it. |
+| `tox_bps`, `tox_horizon_s`, `tox_fills`, `tox_pause_s` | 0, 2, 4, 30 | Each own fill is scored `tox_horizon_s` later as `side * (fair / fill price - 1)` in bps. When the mean of the last `tox_fills` scores is below `-tox_bps`, both quotes are pulled for `tox_pause_s`. |
+| `count_resting` | off | A quote is sent only if the position plus every working order of its side (including a replaced one whose cancel is still in flight) plus the new quote stays within `max_position`. It trades quoting time for a hard cap. |
+| `stale_on_silence` | off | The reference is stale when none of its best prices or sizes changed for `max_ref_age_s`, not when its mid alone stood still. Needs a reference that delivers every quote. |
+
+Counters: `breaker_trips`, `tox_trips`, `paused` (wake-ups spent paused) and `trend_pulls`; the runtime's status log
+line carries them. A session with `stale_on_silence` on will show `reference_age` violations in the
+[session audit](live.md#replay-and-recording) by design, because the audit still judges staleness by the mid.
+
+### How they were chosen, and on which data
+
+* **Round 1, tuned on the 2026-12-08 recording only** (six hours, `rec3fix`; `HftBacktest`, risk-averse queue, 100 ms of
+  order latency each way, 1.5 bps maker fee, quotes of the paper config, `requote_ticks` 3): 40 configurations, each
+  on BTC and ETH, a half spread grid (2, 2.5, 3, 3.5, 4, 5 bps) and each control at two to four levels, alone and
+  on top of the best spread. The half spread was the only lever that mattered. The best result was 3.5 bps with
+  `skew_bps` 3.5: +92.80 USD against +20.62 for the paper settings, positive in both halves and on both instruments.
+  None of the controls, on top of 3.5 bps, raised the net result or its *t*; they cut fills and with them the
+  profit (table below). The settings frozen after round 1: **3.5 bps, skew 3.5, `requote_ticks` 3, every control
+  off** ("F1").
+* **Round 2, after F1 had been run on the paper session's tape.** F1 did not hold up there (next section), so a second
+  round used the recording and the paper-session tape together as development data, 29 more configurations
+  (trend, breaker, volatility, basis half-life, a few combinations and two settings suggested by the autopsy), and
+  picked the one whose worse tape was best: a pull at 6 bps on top of F1 ("v2": `trend_pull_bps` 6,
+  `trend_halflife_s` 10). That choice rests on one event, the 07:03 jump, and is a hypothesis; the clean test of it
+  is the recording below. In all, **69 configurations were run on the 2026-12-08 recording and 43 on the paper tape**
+  (a configuration is one setting on both instruments).
+* **Tests, unchanged:** the paper-session tape (`paper1`, 2026-12-09, 4 h) and a fresh three-hour recording started at
+  07:11 UTC on 2026-12-10 (`rec4`) that nothing was tuned on. Same queue and latency as the paper venue; the tick simulator
+  reproduces the paper session's replay result for the old settings (−117.05 against −117.86 USD).
+
+In sample (2026-12-08 recording, six hours, USD):
+
+| Config | Fills BTC / ETH | Turnover (USD) | Gross | Fees | Net BTC | Net ETH | **Net total** | Max inventory BTC / ETH | Max drawdown BTC / ETH | *t* (10 min, both) |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|
+| paper settings: 2 bps | 776 / 342 | 766,263 | 135.56 | 114.94 | 37.93 | -17.31 | **20.62** | 0.112 / 3.37 | 25.7 / 28.0 | 0.45 |
+| 2.5 bps | 526 / 168 | 459,642 | 125.78 | 68.95 | 47.45 | 9.38 | **56.84** | 0.125 / 2.89 | 18.9 / 20.0 | 1.50 |
+| paper settings at 3 bps | 313 / 122 | 292,296 | 123.69 | 43.84 | 43.73 | 36.12 | **79.85** | 0.101 / 3.50 | 16.7 / 20.9 | 2.47 |
+| F1: 3.5 bps | 222 / 73 | 200,824 | 122.93 | 30.12 | 55.52 | 37.28 | **92.80** | 0.106 / 3.50 | 16.3 / 18.2 | 3.26 |
+| 4 bps | 173 / 51 | 135,101 | 80.20 | 20.27 | 43.39 | 16.54 | **59.93** | 0.084 / 3.50 | 21.0 / 23.3 | 1.55 |
+| 5 bps | 68 / 26 | 66,340 | 52.85 | 9.95 | 35.30 | 7.60 | **42.90** | 0.063 / 3.50 | 16.3 / 22.6 | 1.66 |
+| F1 + breaker 8 bps | 165 / 49 | 138,238 | 79.13 | 20.74 | 27.27 | 31.13 | **58.39** | 0.072 / 2.10 | 12.4 / 18.7 | 2.16 |
+| F1 + breaker 12 bps | 200 / 50 | 171,072 | 107.04 | 25.66 | 47.61 | 33.77 | **81.38** | 0.064 / 1.44 | 14.1 / 18.2 | 3.03 |
+| F1 + vol_k 0.3 | 210 / 61 | 180,823 | 113.85 | 27.12 | 50.05 | 36.68 | **86.73** | 0.063 / 2.10 | 15.1 / 19.6 | 2.77 |
+| F1 + vol_k 1 | 119 / 29 | 99,132 | 56.53 | 14.87 | 30.18 | 11.48 | **41.66** | 0.067 / 1.40 | 11.5 / 19.6 | 1.34 |
+| **v2**: F1 + trend pull 6 bps | 80 / 23 | 82,178 | 30.08 | 12.33 | 8.77 | 8.98 | **17.75** | 0.063 / 1.40 | 18.8 / 16.2 | 0.72 |
+| F1 + markout guard 1 bps | 210 / 60 | 177,404 | 108.97 | 26.61 | 46.22 | 36.13 | **82.36** | 0.068 / 2.10 | 20.2 / 18.2 | 2.59 |
+| F1 + count_resting | 207 / 64 | 172,431 | 109.53 | 25.86 | 41.79 | 41.87 | **83.67** | 0.063 / 3.50 | 13.7 / 18.7 | 2.52 |
+| F1 + breaker 12 + count_resting | 195 / 42 | 150,604 | 95.24 | 22.59 | 42.20 | 30.45 | **72.65** | 0.063 / 2.10 | 13.7 / 18.7 | 2.30 |
+
+Rows without a prefix are the paper settings at that half spread, `skew_bps` equal to it; the others are on top of F1.
+
+The paper settings made +20.62 there but with 1 118 fills for a gross margin of 1.8 bps of turnover and a 1.5 bps fee;
+at 3.5 bps the gross margin is 6.1 bps. Each control cuts fills, and with 222 and 73 fills a side the differences
+between them are within noise; only the half spread is a clear effect.
+
+### Out of sample
+
+Same queue (risk-averse), same latency (100 ms each way), 1.5 bps maker fee, BTC 0.021 and ETH 0.7 a side with at most
+five quotes. "Net" is marked to the last mid after fees; *t* is the mean over the standard error of the net result of
+10-minute blocks (both instruments added). Rows without a prefix are the paper settings at that half spread with
+`skew_bps` equal to it. **v2** is the setting chosen in round 2; F1 is the setting frozen after round 1.
+
+**Paper session tape (`paper1`, 4 h, 2026-12-09, stale 12 s Hyperliquid book; development data for round 2):**
+
+| Config | Fills BTC / ETH | Turnover (USD) | Gross | Fees | Net BTC | Net ETH | **Net total** | Max inventory BTC / ETH | Max drawdown BTC / ETH | *t* (10 min, both) |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|
+| paper settings: 2 bps | 383 / 198 | 493,444 | -43.03 | 74.02 | -43.14 | -73.91 | **-117.05** | 0.105 / 3.50 | 67.4 / 82.8 | -0.93 |
+| paper settings at 3 bps | 166 / 92 | 207,363 | -72.26 | 31.10 | -52.61 | -50.75 | **-103.36** | 0.105 / 3.50 | 73.8 / 73.1 | -0.91 |
+| F1: 3.5 bps | 108 / 72 | 151,983 | -102.99 | 22.80 | -68.00 | -57.79 | **-125.79** | 0.105 / 4.20 | 84.1 / 78.7 | -1.04 |
+| **v2**: F1 + trend pull 6 bps | 81 / 46 | 112,348 | 24.40 | 16.85 | -8.07 | 15.62 | **7.55** | 0.105 / 3.50 | 25.7 / 8.5 | 0.17 |
+| F1 + breaker 8 bps | 87 / 55 | 123,572 | -21.74 | 18.54 | -13.40 | -26.87 | **-40.28** | 0.105 / 3.50 | 27.1 / 39.9 | -1.03 |
+| F1 + breaker 12 bps | 104 / 69 | 149,972 | -82.04 | 22.50 | -58.08 | -46.45 | **-104.53** | 0.105 / 3.50 | 74.1 / 66.1 | -1.03 |
+| F1 + vol_k 1 | 105 / 63 | 122,591 | -27.44 | 18.39 | -7.30 | -38.53 | **-45.83** | 0.105 / 3.50 | 33.4 / 54.5 | -0.83 |
+| F1 + markout guard 1 bps | 108 / 72 | 151,983 | -102.99 | 22.80 | -68.00 | -57.79 | **-125.79** | 0.105 / 4.20 | 84.1 / 78.7 | -1.04 |
+| F1 + count_resting | 108 / 68 | 147,972 | -83.05 | 22.20 | -55.80 | -49.44 | **-105.24** | 0.105 / 3.50 | 79.2 / 67.0 | -1.00 |
+| F1 + breaker 12 + count_resting | 104 / 68 | 145,946 | -69.86 | 21.89 | -43.15 | -48.60 | **-91.75** | 0.105 / 3.50 | 66.6 / 66.1 | -0.99 |
+
+**`rec4` (3 h from 07:11 UTC on 2026-12-10, never used to choose anything; Hyperliquid book snapshots every ~12 s plus the
+best bid and offer at block rate):**
+
+| Config | Fills BTC / ETH | Turnover (USD) | Gross | Fees | Net BTC | Net ETH | **Net total** | Max inventory BTC / ETH | Max drawdown BTC / ETH | *t* (10 min, both) |
+|---|---|---:|---:|---:|---:|---:|---:|---|---|---:|
+| paper settings: 2 bps | 289 / 171 | 259,143 | -8.15 | 38.87 | -41.19 | -5.83 | **-47.02** | 0.120 / 3.05 | 51.5 / 19.1 | -1.40 |
+| paper settings at 3 bps | 130 / 55 | 110,500 | 2.17 | 16.58 | -2.39 | -12.01 | **-14.40** | 0.097 / 2.10 | 17.0 / 21.0 | -0.53 |
+| F1: 3.5 bps | 101 / 35 | 77,546 | -24.71 | 11.63 | -10.93 | -25.40 | **-36.34** | 0.101 / 2.10 | 24.8 / 30.0 | -1.58 |
+| **v2**: F1 + trend pull 6 bps | 74 / 20 | 54,123 | 1.11 | 8.12 | 16.06 | -23.07 | **-7.01** | 0.067 / 2.10 | 11.1 / 25.8 | -0.46 |
+| F1 + breaker 8 bps | 80 / 31 | 62,692 | -14.54 | 9.40 | -4.46 | -19.49 | **-23.94** | 0.105 / 2.10 | 19.3 / 24.1 | -1.37 |
+| F1 + breaker 12 bps | 85 / 30 | 68,926 | -30.05 | 10.34 | -12.34 | -28.05 | **-40.39** | 0.101 / 2.10 | 26.0 / 32.7 | -1.78 |
+| F1 + vol_k 1 | 77 / 25 | 62,830 | -23.51 | 9.42 | -6.33 | -26.60 | **-32.93** | 0.101 / 2.10 | 20.4 / 29.4 | -1.36 |
+| F1 + markout guard 1 bps | 75 / 31 | 64,938 | -12.06 | 9.74 | -5.73 | -16.07 | **-21.80** | 0.063 / 2.10 | 22.0 / 20.7 | -1.37 |
+| F1 + count_resting | 86 / 39 | 69,459 | -25.29 | 10.42 | -11.36 | -24.35 | **-35.71** | 0.091 / 2.10 | 24.9 / 29.0 | -1.80 |
+| F1 + breaker 12 + count_resting | 75 / 27 | 60,868 | -26.14 | 9.13 | -8.85 | -26.41 | **-35.27** | 0.101 / 2.10 | 22.5 / 31.0 | -1.72 |
+
+Plainly:
+
+* **F1 does not beat the paper settings out of sample.** On the paper tape it is worse (−125.79 against −117.05 USD).
+  On `rec4` it is better in total (−36.34 against −47.02) but only because of BTC (−10.93 against −41.19); ETH is
+  worse (−25.40 against −5.83) and both are negative. A wider spread alone does not stop a one-way run, and ETH
+  makes so few fills (35 in three hours) that its result is noise. The example config's quoting parameters were
+  therefore **not** changed. Only its Hyperliquid feed was.
+* **v2 is not shown to make money either, but it loses least.** On the paper tape it makes +7.55 USD (development
+  data, so not evidence); on `rec4` it loses −7.01 against −47.02 for the paper settings (BTC +16.06, ETH −23.07;
+  94 fills, *t* −0.46). The pull cut the BTC drawdown from 51.5 to 11.1 USD and the largest BTC inventory from
+  0.120 to 0.067. On `rec4` that is a smaller loss on a day when the paper settings lost 47 USD in three hours, not
+  a profit.
+* **The controls that fire often protect, and charge for it.** Net result in USD, both instruments (in sample is the
+  six-hour recording, the one all of round 1 was tuned on):
+
+  | | In sample | Paper tape | `rec4` |
+  |---|---:|---:|---:|
+  | paper settings: 2 bps | +20.62 | −117.05 | −47.02 |
+  | F1: 3.5 bps | +92.80 | −125.79 | −36.34 |
+  | F1 + breaker 8 bps | +58.39 | −40.28 | −23.94 |
+  | F1 + `vol_k` 1 | +41.66 | −45.83 | −32.93 |
+  | **v2**: F1 + trend pull 6 bps | +17.75 | +7.55 | −7.01 |
+
+  The breaker at 8 bps, the volatility spread at `vol_k` 1 and the trend pull each lose less than the paper
+  settings on both tapes and give up 35 to 80 USD of the in-sample result for it. The settings that hardly ever fire
+  (breaker 12 bps, `vol_k` 0.3, the markout guard at 1 bps, trend pulls of 15 and 25 bps with a 10 s half-life) change
+  little in either direction. Trend pulls of 4 to 10 bps with a half-life of 10 s, and of 6 to 10 bps with 20 or 30 s,
+  did better than F1 on `rec4` (up to +19.79 for 6 bps and 30 s), but they were not chosen and v2 was, so
+  that is not a result.
+* `count_resting` is the control that does what it says on inventory: BTC never passes its 0.105 limit with it, against
+  0.112 (recording), 0.126 (paper tape) and 0.120 (`rec4`) for the paper settings. It cost 9 USD of the in-sample result and is not
+  a protection against a run by itself.
+* **A wider spread did not stop the loss, and the gross margin per USD traded shows why.** The paper settings earn
+  1.8 / −0.9 / −0.3 bps gross (recording / paper tape / `rec4`) and 3.5 bps earns 6.1 / −6.8 / −3.2: fewer fills, and
+  when the market runs they lose more each. The only tape where 3.5 bps clearly pays is the one it was tuned on.
+
+By regime (5-minute blocks, both instruments, net USD; the labels are the ones of the autopsy: *trending* has
+an efficiency ratio of at least 0.30 and a net move of at least 15 bps, *chaotic* a 10 s realised volatility of at
+least 22 bps, at least 12 reversals and no trend, *quiet* a volatility below 12 bps):
+
+| Tape | Config | quiet | sideways | trending | chaotic | Total |
+|---|---|---:|---:|---:|---:|---:|
+| rec3 | asset-blocks | 17 | 62 | 28 | 35 | 142 |
+| rec3 | paper settings (2 bps) | +1.9 | +18.5 | -33.2 | +33.7 | **+20.9** |
+| rec3 | F1 (3.5 bps) | +3.8 | +38.9 | +16.1 | +34.9 | **+93.8** |
+| rec3 | v2 (F1 + trend pull 6 bps) | +0.1 | +16.1 | +6.4 | -3.4 | **+19.3** |
+| paper1 | asset-blocks | 24 | 50 | 18 | 4 | 96 |
+| paper1 | paper settings (2 bps) | +1.0 | +24.6 | -165.6 | +23.5 | **-116.5** |
+| paper1 | F1 (3.5 bps) | -3.0 | +10.6 | -141.6 | +8.5 | **-125.6** |
+| paper1 | v2 (F1 + trend pull 6 bps) | -1.1 | +6.2 | -1.3 | +4.1 | **+7.9** |
+| rec4 | asset-blocks | 10 | 31 | 18 | 11 | 70 |
+| rec4 | paper settings (2 bps) | +0.7 | -7.1 | -15.2 | -24.7 | **-46.2** |
+| rec4 | F1 (3.5 bps) | -2.4 | -5.9 | -7.1 | -20.2 | **-35.6** |
+| rec4 | v2 (F1 + trend pull 6 bps) | -2.4 | -12.2 | +1.1 | +5.7 | **-7.8** |
+
+The ordering of the autopsy, trending loses and chaotic does not, holds on the recording and the paper tape but
+not on `rec4`: there the paper settings lost in chaotic blocks (−24.7 USD over 11 asset-blocks) and in trending ones (−15.2
+over 18). The pull's gain on `rec4` is in the chaotic and trending blocks (+5.7 and +1.1 against −20.2 and −7.1
+for F1), at the price of the sideways ones (−12.2 against −5.9) where it quotes one side only. Whether a block is
+chaotic or trending is known only after it is over, so these rows say where the money was lost, not what a
+filter could have avoided.
+
+**The runtime engine.** The same three settings were replayed through the event runtime (`cross_venue_maker` in a
+backtest-mode node with the paper config's venue, risk limits and 100 ms latency; `verify_paper_session.py`) on the paper
+tape's recording. The session audit passes for all three.
+
+| Setting | Runtime replay: fills / net (USD) | Tick simulator: fills / net (USD) |
+|---|---|---|
+| paper settings: 2 bps | 654 / −117.86 | 581 / −117.05 |
+| F1: 3.5 bps | 204 / −109.63 | 180 / −125.79 |
+| v2: F1 + trend pull 6 bps | 158 / −2.27 | 127 / +7.55 |
+
+The old settings give the same −117.86 USD as before the change, so with the controls off the maker is unchanged. The
+two engines agree on the sign and rough size, as they did for the session itself. `rec4` could not be replayed through the
+runtime venue: its Hyperliquid book is a snapshot every ~12 s next to block-rate best bid and offer, which the paper
+venue sees as a crossed, inconsistent book (taker fills and 21 963 rejected post-only quotes for the paper settings),
+so the `rec4` numbers are the tick simulator's, which cuts the book back to the best bid and offer at every quote.
+
+### What this does not prove
+
+* The only tape with a real trending loss is the paper session, a single 5-minute event on a 12 s book, and v2 was
+  chosen on it. Treat v2 as a hypothesis whose clean test is `rec4`.
+* v2's gain in trending blocks costs most of the profit of calmer ones (on the six-hour recording it makes +17.75 where
+  F1 made +92.80 and the paper settings +20.62). It is insurance with a premium, not free edge. Its pull of 6 bps is
+  about two standard deviations of a 10 s move of BTC, so it fires often.
+* Efficiency is not persistent from one 5-minute block to the next (autocorrelation about 0 in both datasets), so a
+  rule that waits for a block to be labelled trending is too late; the controls above act on the first seconds of a
+  move.
+* A fill-markout guard (`tox_*`) hardly ever tripped (9 times for BTC and once for ETH in six hours at 3.5 bps) and a joint cap over BTC and ETH,
+  a passive unwind at the touch and an IOC flatten leg were not built.
+* `stale_on_silence`: on two hours of the recording with every Binance quote kept, BTC at 3.5 bps made 29 fills and
+  +17.74 USD with the mid rule and 30 fills and +18.93 with the silence rule. ETH made 9 fills with either rule and +13.60 against +11.15.
+  It is a small effect that was not tuned.
+* Everything here is a simulation or a paper session. The tick simulator's Hyperliquid queue is a model, and the
+  paper venue stamps Hyperliquid events with their local arrival.
+
+### Applying a setting from the chat
+
+The settings below are in the bot's `tunable` list of `examples/bot/telegram.json`; for instance
+`/set half_spread_bps 3.5`, `/set skew_bps 3.5` and `/set trend_pull_bps 6` on the `xv` session, and `/ab
+trend_pull_bps 0 6` to alternate them in blocks. `/set count_resting 1` turns the hard cap on.
 
 ## Diagnostics
 

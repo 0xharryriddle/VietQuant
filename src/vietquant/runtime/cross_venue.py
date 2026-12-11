@@ -20,6 +20,7 @@ Config name ``cross_venue_maker``::
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Sequence
 from decimal import Decimal
 
@@ -38,6 +39,142 @@ from vietquant.runtime.strategy import Strategy, to_decimal
 
 _POST_ONLY = OrderSpec(post_only=True)
 _NS = 1_000_000_000
+_POSITIVE_SECONDS = frozenset(
+    ("basis_halflife_s", "vol_window_s", "trend_halflife_s", "breaker_window_s")
+)
+_SECONDS = _POSITIVE_SECONDS | frozenset(
+    (
+        "max_ref_age_s",
+        "retry_s",
+        "breaker_pause_s",
+        "tox_horizon_s",
+        "tox_pause_s",
+    )
+)
+
+
+class _Regime:
+    """Regime state of :class:`CrossVenueMaker`: short-term volatility and drift of the reference
+    mid, the fast-move breaker and the fill-markout guard.
+
+    Plain floats and nanoseconds, the same arithmetic as ``_Regime`` of
+    :class:`vietquant.hft.strategies.CrossVenueMaker` (``tests/test_regime_maker.py`` holds the
+    two engines to the same quotes).  ``x`` is ``log(ref_mid)``.
+    """
+
+    __slots__ = (
+        "breaker_bps",
+        "breaker_ns",
+        "breaker_pause_ns",
+        "breaker_trips",
+        "hi",
+        "lo",
+        "pause_until",
+        "pending",
+        "recent",
+        "sig2",
+        "t_last",
+        "tox_bps",
+        "tox_horizon_ns",
+        "tox_n",
+        "tox_pause_ns",
+        "tox_trips",
+        "trend",
+        "trend_tau",
+        "vol_tau",
+        "x_last",
+    )
+
+    def __init__(
+        self,
+        vol_window_ns: float,
+        trend_halflife_ns: float,
+        breaker_bps: float,
+        breaker_ns: int,
+        breaker_pause_ns: int,
+        tox_bps: float,
+        tox_horizon_ns: int,
+        tox_n: int,
+        tox_pause_ns: int,
+    ) -> None:
+        self.vol_tau = vol_window_ns
+        self.trend_tau = trend_halflife_ns / math.log(2.0)
+        self.breaker_bps, self.breaker_ns, self.breaker_pause_ns = (
+            breaker_bps,
+            breaker_ns,
+            breaker_pause_ns,
+        )
+        self.tox_bps, self.tox_horizon_ns, self.tox_n = tox_bps, tox_horizon_ns, tox_n
+        self.tox_pause_ns = tox_pause_ns
+        self.sig2 = 0.0
+        self.trend = self.x_last = 0.0
+        self.t_last = -1
+        self.pause_until = 0
+        self.breaker_trips = self.tox_trips = 0
+        self.hi: deque[tuple[int, float]] = deque()
+        self.lo: deque[tuple[int, float]] = deque()
+        self.pending: deque[tuple[int, int, float]] = deque()
+        self.recent: deque[float] = deque(maxlen=max(1, tox_n))
+
+    def observe(self, now: int, x: float) -> None:
+        """Fold in the reference ``log(mid)`` seen at ``now``."""
+        if self.t_last < 0:
+            self.trend = self.x_last = x
+            self.t_last = now
+            return
+        dt = now - self.t_last
+        moved = x != self.x_last
+        if self.vol_tau > 0 and (moved or self.sig2 > 0.0):
+            self.sig2 *= math.exp(-dt / self.vol_tau)
+            if moved:
+                r = (x - self.x_last) * 1e4
+                self.sig2 += r * r
+        if self.trend_tau > 0 and dt > 0:
+            self.trend += (1.0 - math.exp(-dt / self.trend_tau)) * (x - self.trend)
+        if self.breaker_bps > 0:
+            hi, lo = self.hi, self.lo
+            while hi and hi[-1][1] <= x:
+                hi.pop()
+            hi.append((now, x))
+            while lo and lo[-1][1] >= x:
+                lo.pop()
+            lo.append((now, x))
+            cut = now - self.breaker_ns
+            while hi and hi[0][0] < cut:
+                hi.popleft()
+            while lo and lo[0][0] < cut:
+                lo.popleft()
+            if hi and (hi[0][1] - lo[0][1]) * 1e4 > self.breaker_bps:
+                if now >= self.pause_until:
+                    self.breaker_trips += 1
+                self.pause_until = max(self.pause_until, now + self.breaker_pause_ns)
+        self.x_last, self.t_last = x, now
+
+    @property
+    def sigma_bps(self) -> float:
+        return math.sqrt(self.sig2)
+
+    def drift_bps(self, x: float) -> float:
+        return (x - self.trend) * 1e4
+
+    def fill(self, now: int, side: int, price: float) -> None:
+        """Register an own fill the strategy learned of at ``now``."""
+        self.pending.append((now, side, price))
+
+    def mature(self, now: int, fair: float) -> None:
+        """Score fills older than the horizon against ``fair`` and pause on adverse markouts."""
+        pending = self.pending
+        scored = False
+        while pending and now - pending[0][0] >= self.tox_horizon_ns:
+            _, side, price = pending.popleft()
+            self.recent.append(side * (fair / price - 1.0) * 1e4)
+            scored = True
+        if scored and len(self.recent) >= self.tox_n:
+            if sum(self.recent) / len(self.recent) < -self.tox_bps:
+                if now >= self.pause_until:
+                    self.tox_trips += 1
+                self.pause_until = max(self.pause_until, now + self.tox_pause_ns)
+                self.recent.clear()
 
 
 class CrossVenueMaker(Strategy):
@@ -54,13 +191,27 @@ class CrossVenueMaker(Strategy):
     Nothing is quoted for ``warmup_s`` after both prices first exist, and both quotes are
     pulled while the reference mid has not changed for ``max_ref_age_s`` (0 turns this off).
 
+    Regime controls, all off by default and the same as in the tick simulator
+    (:class:`vietquant.hft.strategies.CrossVenueMaker`; ``docs/cross-venue.md`` explains each):
+    ``vol_k`` widens the half spread to ``vol_k`` times the realised volatility of the reference
+    mid over ``vol_window_s``; ``trend_pull_bps`` pulls the ask while the reference is that far
+    above its ``trend_halflife_s`` average and the bid while it is that far below; ``breaker_bps``
+    pulls both quotes when the reference mid's range over the last ``breaker_window_s`` is that
+    large, until ``breaker_pause_s`` after the last wake-up that saw it; ``tox_bps`` pulls
+    both quotes for ``tox_pause_s`` when the mean markout of the last ``tox_fills`` own fills,
+    scored ``tox_horizon_s`` after the fill against the fair value, is below ``-tox_bps``;
+    ``count_resting`` sends a quote only if the position plus every working order of its side
+    plus the new quote stays within ``max_position``; ``stale_on_silence`` calls the reference
+    stale when none of its best prices or sizes changed for ``max_ref_age_s``, not only its mid.
+
     Counters: ``quotes_sent``, ``replaced``, ``stale_pulls`` (wake-ups with quotes pulled for a
-    stale reference), ``fills``, ``rejected``.  After a rejection (a post-only quote that would
-    cross, a risk limit) that side waits ``retry_s`` seconds (default 1) before quoting again, so
-    a refusal cannot turn into an order storm.  Every ``report_s`` seconds (default 60; 0 turns
-    it off) and at stop it logs ``cross_venue_maker status`` with the position, equity, realized
-    and unrealized P&L, both mids, the basis and the counters, so a recording with
-    ``kinds: "all"`` keeps a P&L trail.
+    stale reference), ``fills``, ``rejected``, ``breaker_trips``, ``tox_trips``, ``paused``
+    (wake-ups spent paused by the breaker or the markout guard), ``trend_pulls``.  After a
+    rejection (a post-only quote that would cross, a risk limit) that side waits ``retry_s``
+    seconds (default 1) before quoting again, so a refusal cannot turn into an order storm.
+    Every ``report_s`` seconds (default 60; 0 turns it off) and at stop it logs
+    ``cross_venue_maker status`` with the position, equity, realized and unrealized P&L, both
+    mids, the basis and the counters, so a recording with ``kinds: "all"`` keeps a P&L trail.
     """
 
     name = "cross_venue_maker"
@@ -83,6 +234,19 @@ class CrossVenueMaker(Strategy):
         timer_ms: float = 100.0,
         report_s: float = 60.0,
         retry_s: float = 1.0,
+        vol_k: float = 0.0,
+        vol_window_s: float = 5.0,
+        trend_pull_bps: float = 0.0,
+        trend_halflife_s: float = 10.0,
+        breaker_bps: float = 0.0,
+        breaker_window_s: float = 1.0,
+        breaker_pause_s: float = 5.0,
+        tox_bps: float = 0.0,
+        tox_horizon_s: float = 2.0,
+        tox_fills: int = 4,
+        tox_pause_s: float = 30.0,
+        count_resting: bool = False,
+        stale_on_silence: bool = False,
     ) -> None:
         instrument = instrument or (instruments[0] if instruments else None)
         if instrument is None:
@@ -113,11 +277,31 @@ class CrossVenueMaker(Strategy):
             ("timer_ms", timer_ms),
             ("report_s", report_s),
             ("retry_s", retry_s),
+            ("vol_k", vol_k),
+            ("vol_window_s", vol_window_s),
+            ("trend_pull_bps", trend_pull_bps),
+            ("trend_halflife_s", trend_halflife_s),
+            ("breaker_bps", breaker_bps),
+            ("breaker_window_s", breaker_window_s),
+            ("breaker_pause_s", breaker_pause_s),
+            ("tox_bps", tox_bps),
+            ("tox_horizon_s", tox_horizon_s),
+            ("tox_pause_s", tox_pause_s),
         ):
             if not (isinstance(value, int | float) and math.isfinite(value) and value >= 0):
                 raise ValueError(f"{label} must be a finite number >= 0")
         if basis_halflife_s <= 0 or timer_ms <= 0:
             raise ValueError("basis_halflife_s and timer_ms must be positive")
+        if vol_window_s <= 0 or trend_halflife_s <= 0 or breaker_window_s <= 0:
+            raise ValueError("vol_window_s, trend_halflife_s and breaker_window_s must be positive")
+        if isinstance(tox_fills, bool) or not isinstance(tox_fills, int) or tox_fills < 1:
+            raise ValueError("tox_fills must be a positive integer")
+        for label, flag in (
+            ("count_resting", count_resting),
+            ("stale_on_silence", stale_on_silence),
+        ):
+            if not isinstance(flag, bool):
+                raise ValueError(f"{label} must be true or false")
         self.requote_ticks = requote_ticks
         self._tau_ns = basis_halflife_s * _NS / math.log(2.0)
         self._warmup_ns = int(warmup_s * _NS)
@@ -125,6 +309,24 @@ class CrossVenueMaker(Strategy):
         self._timer_ns = max(1, int(timer_ms * 1_000_000))
         self._report_ns = int(report_s * _NS)
         self._retry_ns = int(retry_s * _NS)
+        self.vol_k = float(vol_k)
+        self.trend_pull_bps = float(trend_pull_bps)
+        self.tox_bps = float(tox_bps)
+        self.tox_fills = tox_fills
+        self.count_resting = count_resting
+        self.stale_on_silence = stale_on_silence
+        self._regime = _Regime(
+            vol_window_s * _NS,
+            trend_halflife_s * _NS,
+            float(breaker_bps),
+            int(breaker_window_s * _NS),
+            int(breaker_pause_s * _NS),
+            float(tox_bps),
+            int(tox_horizon_s * _NS),
+            tox_fills,
+            int(tox_pause_s * _NS),
+        )
+        self._open: dict[str, list] = {}  # client order id -> [side, quantity still working]
         self._hold_until: dict[Side, int] = {}
         self._live: dict[Side, tuple[str, Decimal]] = {}
         self._basis: float | None = None
@@ -135,6 +337,16 @@ class CrossVenueMaker(Strategy):
         self.stale_pulls = 0
         self.fills = 0
         self.rejected = 0
+        self.paused = 0
+        self.trend_pulls = 0
+
+    @property
+    def breaker_trips(self) -> int:
+        return self._regime.breaker_trips
+
+    @property
+    def tox_trips(self) -> int:
+        return self._regime.tox_trips
 
     # -- live tuning ----------------------------------------------------------------------
 
@@ -148,6 +360,19 @@ class CrossVenueMaker(Strategy):
         "max_ref_age_s",
         "basis_halflife_s",
         "retry_s",
+        "vol_k",
+        "vol_window_s",
+        "trend_pull_bps",
+        "trend_halflife_s",
+        "breaker_bps",
+        "breaker_window_s",
+        "breaker_pause_s",
+        "tox_bps",
+        "tox_horizon_s",
+        "tox_fills",
+        "tox_pause_s",
+        "count_resting",
+        "stale_on_silence",
     )
 
     def params(self) -> dict[str, Decimal | int | float]:
@@ -161,6 +386,19 @@ class CrossVenueMaker(Strategy):
             "max_ref_age_s": self._max_age_ns / _NS,
             "basis_halflife_s": self._tau_ns * math.log(2.0) / _NS,
             "retry_s": self._retry_ns / _NS,
+            "vol_k": self.vol_k,
+            "vol_window_s": self._regime.vol_tau / _NS,
+            "trend_pull_bps": self.trend_pull_bps,
+            "trend_halflife_s": self._regime.trend_tau * math.log(2.0) / _NS,
+            "breaker_bps": self._regime.breaker_bps,
+            "breaker_window_s": self._regime.breaker_ns / _NS,
+            "breaker_pause_s": self._regime.breaker_pause_ns / _NS,
+            "tox_bps": self.tox_bps,
+            "tox_horizon_s": self._regime.tox_horizon_ns / _NS,
+            "tox_fills": self.tox_fills,
+            "tox_pause_s": self._regime.tox_pause_ns / _NS,
+            "count_resting": int(self.count_resting),
+            "stale_on_silence": int(self.stale_on_silence),
         }
 
     def set_param(self, name: str, value: Decimal | int | float | str) -> Decimal | int | float:
@@ -175,19 +413,56 @@ class CrossVenueMaker(Strategy):
                 raise ValueError("requote_ticks must be a positive integer")
             self.requote_ticks = ticks
             return ticks
-        if name in ("max_ref_age_s", "basis_halflife_s", "retry_s"):
+        if name == "tox_fills":
+            count = int(Decimal(str(value)))
+            if count < 1 or Decimal(str(value)) != count:
+                raise ValueError("tox_fills must be a positive integer")
+            self.tox_fills = self._regime.tox_n = count
+            self._regime.recent = deque(self._regime.recent, maxlen=count)
+            return count
+        if name in ("count_resting", "stale_on_silence"):
+            flag = Decimal(str(value))
+            if flag not in (0, 1):
+                raise ValueError(f"{name} must be 0 or 1")
+            setattr(self, name, bool(flag))
+            return int(flag)
+        if name in _SECONDS:
             seconds = float(value)
             if not (math.isfinite(seconds) and seconds >= 0):
                 raise ValueError(f"{name} must be a finite number >= 0")
+            if name in _POSITIVE_SECONDS and seconds <= 0:
+                raise ValueError(f"{name} must be positive")
+            regime = self._regime
             if name == "basis_halflife_s":
-                if seconds <= 0:
-                    raise ValueError("basis_halflife_s must be positive")
                 self._tau_ns = seconds * _NS / math.log(2.0)
             elif name == "max_ref_age_s":
                 self._max_age_ns = int(seconds * _NS)
-            else:
+            elif name == "retry_s":
                 self._retry_ns = int(seconds * _NS)
+            elif name == "vol_window_s":
+                regime.vol_tau = seconds * _NS
+            elif name == "trend_halflife_s":
+                regime.trend_tau = seconds * _NS / math.log(2.0)
+            elif name == "breaker_window_s":
+                regime.breaker_ns = int(seconds * _NS)
+            elif name == "breaker_pause_s":
+                regime.breaker_pause_ns = int(seconds * _NS)
+            elif name == "tox_horizon_s":
+                regime.tox_horizon_ns = int(seconds * _NS)
+            else:  # tox_pause_s
+                regime.tox_pause_ns = int(seconds * _NS)
             return seconds
+        if name in ("vol_k", "trend_pull_bps", "breaker_bps", "tox_bps"):
+            level = float(value)
+            if not (math.isfinite(level) and level >= 0):
+                raise ValueError(f"{name} must be a finite number >= 0")
+            if name == "breaker_bps":
+                self._regime.breaker_bps = level
+            elif name == "tox_bps":
+                self.tox_bps = self._regime.tox_bps = level
+            else:
+                setattr(self, name, level)
+            return level
         number = to_decimal(value, name)
         if name in ("half_spread_bps", "quote_size") and number <= 0:
             raise ValueError(f"{name} must be positive")
@@ -222,16 +497,26 @@ class CrossVenueMaker(Strategy):
     def on_fill(self, event: FillEvent) -> None:
         if event.instrument == self.instrument:
             self.fills += 1
+            if self.tox_bps > 0:
+                side = 1 if event.side is Side.BUY else -1
+                self._regime.fill(self.clock.now_ns, side, float(event.price))
+            working = self._open.get(event.client_order_id)
+            if working is not None:
+                working[1] -= event.quantity
             self._requote()
 
     def on_order(self, event: OrderEvent) -> None:
-        live = self._live.get(event.side)
-        if live is None or live[0] != event.client_order_id or not event.state.is_terminal:
+        if not event.state.is_terminal:
             return
-        del self._live[event.side]
-        if event.state is OrderState.REJECTED:
-            self.rejected += 1
-            self._hold_until[event.side] = self.clock.now_ns + self._retry_ns
+        freed = self._open.pop(event.client_order_id, None) is not None
+        live = self._live.get(event.side)
+        if live is not None and live[0] == event.client_order_id:
+            del self._live[event.side]
+            if event.state is OrderState.REJECTED:
+                self.rejected += 1
+                self._hold_until[event.side] = self.clock.now_ns + self._retry_ns
+        if freed and self.count_resting:
+            self._requote()  # a finished order frees room for the replacement
 
     def on_stop(self) -> None:
         self.cancel_timer("requote")
@@ -254,6 +539,10 @@ class CrossVenueMaker(Strategy):
             stale_pulls=self.stale_pulls,
             fills=self.fills,
             rejected=self.rejected,
+            breaker_trips=self.breaker_trips,
+            tox_trips=self.tox_trips,
+            paused=self.paused,
+            trend_pulls=self.trend_pulls,
         )
 
     # -- decisions ------------------------------------------------------------------------
@@ -278,25 +567,47 @@ class CrossVenueMaker(Strategy):
             return
         now = self.clock.now_ns
         x = math.log(float((best_bid + best_ask) / 2) / float(ref_mid))
+        alive: object = ref_mid
+        if self.stale_on_silence and (q := self.cache.quote(self.reference)) is not None:
+            alive = (q.bid, q.ask, q.bid_size, q.ask_size)
         if self._basis is None:
             self._basis, self._t_basis, self._start, self._ref_t = x, now, now, now
-            self._last_ref = ref_mid
+            self._last_ref = alive
         else:
             dt = max(0, now - self._t_basis)
             self._basis += (1.0 - math.exp(-dt / self._tau_ns)) * (x - self._basis)
             self._t_basis = now
-            if ref_mid != self._last_ref:
-                self._last_ref, self._ref_t = ref_mid, now
+            if alive != self._last_ref:
+                self._last_ref, self._ref_t = alive, now
+        ref = float(ref_mid)
+        regime = self._regime
+        regime.observe(now, math.log(ref))
         if now - self._start < self._warmup_ns:
             return
         stale = self._max_age_ns > 0 and now - self._ref_t > self._max_age_ns
         if stale:
             self.stale_pulls += 1
         position = self.portfolio.quantity(self.instrument)
+        pull_bid = pull_ask = False
+        vol_bps = 0.0
+        if self.vol_k > 0:
+            vol_bps = self.vol_k * regime.sigma_bps
+        if self.trend_pull_bps > 0:
+            drift = regime.drift_bps(math.log(ref))
+            pull_ask, pull_bid = drift > self.trend_pull_bps, drift < -self.trend_pull_bps
+            if pull_ask or pull_bid:
+                self.trend_pulls += 1
+        if self.tox_bps > 0:
+            regime.mature(now, ref * math.exp(self._basis))
+        if now < regime.pause_until:
+            stale = True
+            self.paused += 1
         skew = 1 - self.skew_bps / 10_000 * position / self.max_position
-        fair = Decimal(repr(float(ref_mid) * math.exp(self._basis))) * skew
+        fair = Decimal(repr(ref * math.exp(self._basis))) * skew
         rules = self.rules(self.instrument)
         hs = self.half_spread_bps / 10_000
+        if vol_bps > 0:
+            hs = max(hs, Decimal(repr(vol_bps * 1e-4)))
         bid = rules.ticks.round(fair * (1 - hs), Side.BUY)
         ask = rules.ticks.round(fair * (1 + hs), Side.SELL)
         bid = min(bid, best_ask - rules.ticks.tick(best_ask))
@@ -305,10 +616,14 @@ class CrossVenueMaker(Strategy):
         size = (self.quote_size // lot) * lot
         if size <= 0:
             return
-        self._place(Side.BUY, bid, size, not stale and position + size <= self.max_position)
-        self._place(Side.SELL, ask, size, not stale and position - size >= -self.max_position)
+        room_buy = position + size <= self.max_position
+        room_sell = position - size >= -self.max_position
+        self._place(Side.BUY, bid, size, not stale and not pull_bid and room_buy, position)
+        self._place(Side.SELL, ask, size, not stale and not pull_ask and room_sell, position)
 
-    def _place(self, side: Side, price: Decimal, size: Decimal, allowed: bool) -> None:
+    def _place(
+        self, side: Side, price: Decimal, size: Decimal, allowed: bool, position: Decimal
+    ) -> None:
         live = self._live.get(side)
         if live is not None:
             cid, working = live
@@ -321,6 +636,12 @@ class CrossVenueMaker(Strategy):
                 self.replaced += 1
         if not allowed or price <= 0 or self.clock.now_ns < self._hold_until.get(side, 0):
             return
+        if self.count_resting:
+            sign = 1 if side is Side.BUY else -1
+            working = sum(w[1] for w in self._open.values() if w[0] == sign)
+            if abs(position + sign * (working + size)) > self.max_position:
+                return
         cid = self.submit(self.instrument, side, size, "limit", price, "gtc", spec=_POST_ONLY)
         self._live[side] = (cid, price)
+        self._open[cid] = [1 if side is Side.BUY else -1, size]
         self.quotes_sent += 1

@@ -1,9 +1,10 @@
 {
-  "description": "Paper-trade cross_venue_maker on Hyperliquid BTC and ETH, priced off Binance USD-M quotes (keyless mainnet feeds, simulated fills, nothing is sent to an exchange). Needs provider rules, so run it with examples/live/paper_cross_venue.py.",
+  "description": "Paper-trade cross_venue_maker on Hyperliquid BTC and ETH, priced off Binance USD-M quotes (keyless mainnet feeds, simulated fills, nothing is sent to an exchange). Hyperliquid is read at block rate (best bid/offer plus the l2 book): the l2Book channel alone pushes a snapshot only every ~12 s and starves the maker of its touch. Needs provider rules, so run it with examples/live/paper_cross_venue.py.",
   "mode": "paper",
   "account": {"currency": "USD", "initial_cash": "20000"},
   "feeds": [
-    {"provider": "hyperliquid", "symbols": ["BTC", "ETH"], "channels": ["book", "trades"]},
+    {"provider": "hyperliquid", "symbols": ["BTC", "ETH"], "channels": ["book", "quotes", "trades"],
+     "options": {"book_source": "l2"}},
     {"provider": "binance-usdm", "symbols": ["BTCUSDT", "ETHUSDT"], "channels": ["quotes"]}
   ],
   "venue": {

@@ -1579,6 +1579,7 @@ TESTS_FILES = (
     "tests/test_hft_calibrate.py",
     "tests/test_hft_divergence.py",
     "tests/test_hft_fees.py",
+    "tests/test_regime_maker.py",
     "tests/test_ml_topn.py",
     "tests/test_hft_feestudy.py",
     "tests/test_hft_funding.py",
