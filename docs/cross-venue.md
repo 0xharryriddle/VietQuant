@@ -632,6 +632,80 @@ The settings below are in the bot's `tunable` list of `examples/bot/telegram.jso
 `/set half_spread_bps 3.5`, `/set skew_bps 3.5` and `/set trend_pull_bps 6` on the `xv` session, and `/ab
 trend_pull_bps 0 6` to alternate them in blocks. `/set count_resting 1` turns the hard cap on.
 
+## A small account
+
+Capital does not limit what the maker earns. Take the [Docker paper A/B](hft-kit.md#paper-ab-in-the-docker-bot)
+of 2026-12-11 (3.04 hours) on a $20,000 account:
+
+* v2 held $801 of exposure on average (4.0 % of the account) and $6,409 at most (32 %).
+* It held no position 40 % of the time.
+
+`quote_size`, `max_position` and the risk limits set the scale, so the same parameters on a bigger account make the
+same dollars. What a session earns is about:
+
+```text
+P&L ≈ fills × size of a fill × (edge per fill − fee per fill) + P&L of the inventory between fills
+```
+
+In that run, v2 had:
+
+* 7.6 fills an hour of about $970 each;
+* an edge at the fill, against Hyperliquid's mid, of 0.93 bps on average (median 0.11), below the 1.5 bps maker fee.
+
+So what it earned came after its fills: Hyperliquid's mid moved on in the direction of Binance's, with markouts of +4
+to +6 bps measured on only 23 fills. A $1,000 account has three levers, and each has a cost:
+
+* **Use more of the account.** A larger size relative to equity scales profits and losses alike. The paper venue does
+  not model the market impact of larger orders.
+* **Quote more coins that Binance leads.** That buys more fills from the same capital.
+* **Earn more edge per fill.** No setting has a measured edge yet, so this lever is still open.
+
+### Does Binance lead SOL as it leads BTC and ETH?
+
+`vietquant hft study` was run on the same 50.6 minutes for all three coins: 2026-12-11, 09:30 to 10:21 UTC,
+recorded by the Docker bot (Hyperliquid book, quotes and trades; Binance USD-M quotes). It used six folds and
+Hyperliquid's base taker fee of 4.5 bps:
+
+```bash
+vietquant hft study rec --instrument HYPERLIQUID:SOL --tick-size 0.001 --lot-size 0.01 \
+    --ref rec --ref-instrument BINANCE_USDM:SOLUSDT --ref-tick-size 0.01 --ref-lot-size 0.01 \
+    --venue hyperliquid --signal ref_lead,queue_imbalance,ofi --horizons 1s,5s,30s
+```
+
+Out-of-sample rank IC of `ref_lead`. The last column is the net, in bps, of taking the top 20 % of signals at the 1 s
+horizon:
+
+| Coin | 1 s | 5 s | 30 s | Taker net, 1 s |
+|---|---|---|---|---|
+| BTC | 0.395 | 0.268 | 0.130 | −3.94 |
+| ETH | 0.440 | 0.261 | 0.113 | −4.04 |
+| SOL | 0.378 | 0.194 | 0.083 | −3.61 |
+
+What this shows:
+
+* **Binance leads SOL too.** Every row passes the Bonferroni threshold (p < 0.05 / 9). At one second the lead is
+  about as strong as BTC's; at five and thirty seconds it is weaker.
+* **The lead only pays a maker.** Taking on it loses money for all three coins after the 4.5 bps fee, so it is worth
+  something only to a maker, which is how the cross-venue maker uses it.
+* **Tick sizes probably do not explain SOL's lead (inference).** For BTC, Binance quotes on a finer tick than
+  Hyperliquid, and that alone shows some lead ([`ref_lead`](#the-ref_lead-signal)). SOLUSDT's tick of 0.01
+  (about 1.75 bps at $57) is coarser than Hyperliquid's 0.001, so that effect should not explain SOL's IC.
+
+This is 51 minutes of one day, timed by a receive clock in Vietnam.
+
+### The small-account config
+
+`examples/live/paper_small_account.json` runs v2 on BTC, ETH and SOL for $1,000:
+
+* each quote is about $50, 5 % of equity, as v2's $1,000 quotes are of $20,000;
+* each coin is capped near $250;
+* the daily loss limit is $15.
+
+Hyperliquid refuses orders worth less than $10; the adapter decodes its error,
+`Order must have minimum value of $10.` The paper venue does not model that filter, so keep every quote above it.
+The config is a candidate, not a result. The Docker bot runs it as session `k1`, next to `xv` (v2), `kit` and `x5`
+(v2 at five times the size, on the same $20,000).
+
 ## Diagnostics
 
 With `VIETQUANT_DIAG=1` the engine counts `ref_events` next to `events`, and `vietquant.hft.alpha` times the study as

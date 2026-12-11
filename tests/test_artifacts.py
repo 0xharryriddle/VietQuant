@@ -864,6 +864,7 @@ SDIST_FILES = (
     "examples/live/backtest_sma.json",
     "examples/live/paper_binance_market_maker.json",
     "examples/live/paper_oanda_twap.json",
+    "examples/live/paper_small_account.json",
     "examples/macro/gate_pmi.json",
     "examples/macro/gate_pmi_strict.json",
     "examples/macro/gate_pmi_usd.json",
