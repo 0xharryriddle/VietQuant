@@ -256,6 +256,7 @@ SLOTS: dict[str, tuple[str, str]] = {
     "feature_processors": ("models", "vietquant.features.processors:processors"),
     "expr_operators": ("models", "vietquant.features.expr:operators"),
     "ml_models": ("models", "vietquant.ml.models:models"),
+    "quote_models": ("models", "vietquant.optimal.quote_models:quote_models"),
     "samplers": ("models", "vietquant.research.search:samplers"),
     # engines and connectivity
     "strategies": ("engines", "vietquant.plugins:strategies"),

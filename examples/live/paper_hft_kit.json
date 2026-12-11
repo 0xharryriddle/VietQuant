@@ -1,0 +1,123 @@
+{
+  "description": "Paper-trade cross_venue_maker with the HFT kit on Hyperliquid BTC and ETH, priced off Binance USD-M quotes (keyless mainnet feeds, simulated fills, nothing is sent to an exchange). Same feeds and venue as paper_cross_venue_maker.json; the maker is the 'v2' setting (half spread and skew 3.5 bps, requote_ticks 3, trend pull 6 bps) plus the kit's cancel-on-lead guard and the measured adverse-selection premium (docs/hft-kit.md). This setting was picked after the frozen kit config lost on the out-of-sample tapes, on one run of each tape: a three-hour paper A/B against v2 on 2026-12-11 measured no difference between them (docs/hft-kit.md), so it is not a result. No run.duration_s: stop it with the bot or a signal.",
+  "mode": "paper",
+  "account": {
+    "currency": "USD",
+    "initial_cash": "20000"
+  },
+  "feeds": [
+    {
+      "provider": "hyperliquid",
+      "symbols": [
+        "BTC",
+        "ETH"
+      ],
+      "channels": [
+        "book",
+        "quotes",
+        "trades"
+      ],
+      "options": {
+        "book_source": "l2"
+      }
+    },
+    {
+      "provider": "binance-usdm",
+      "symbols": [
+        "BTCUSDT",
+        "ETHUSDT"
+      ],
+      "channels": [
+        "quotes"
+      ]
+    }
+  ],
+  "venue": {
+    "type": "paper",
+    "queue": "risk_averse",
+    "latency": {
+      "model": "constant",
+      "entry_ns": 100000000,
+      "response_ns": 100000000
+    }
+  },
+  "strategies": [
+    {
+      "id": "xv-btc",
+      "name": "cross_venue_maker",
+      "instruments": [
+        "HYPERLIQUID:BTC",
+        "BINANCE_USDM:BTCUSDT"
+      ],
+      "params": {
+        "instrument": "HYPERLIQUID:BTC",
+        "reference": "BINANCE_USDM:BTCUSDT",
+        "half_spread_bps": "3.5",
+        "quote_size": "0.021",
+        "max_position": "0.105",
+        "requote_ticks": 3,
+        "skew_bps": "3.5",
+        "trend_pull_bps": 6,
+        "trend_halflife_s": 10,
+        "quote_model": {
+          "name": "fixed",
+          "params": {
+            "maker_fee_bps": 1.5
+          }
+        },
+        "as_premium": {
+          "horizon_s": 1.0
+        },
+        "cancel_on_lead_bps": 5.0,
+        "lead_window_ms": 100.0
+      }
+    },
+    {
+      "id": "xv-eth",
+      "name": "cross_venue_maker",
+      "instruments": [
+        "HYPERLIQUID:ETH",
+        "BINANCE_USDM:ETHUSDT"
+      ],
+      "params": {
+        "instrument": "HYPERLIQUID:ETH",
+        "reference": "BINANCE_USDM:ETHUSDT",
+        "half_spread_bps": "3.5",
+        "quote_size": "0.7",
+        "max_position": "3.5",
+        "requote_ticks": 3,
+        "skew_bps": "3.5",
+        "trend_pull_bps": 6,
+        "trend_halflife_s": 10,
+        "quote_model": {
+          "name": "fixed",
+          "params": {
+            "maker_fee_bps": 1.5
+          }
+        },
+        "as_premium": {
+          "horizon_s": 1.0
+        },
+        "cancel_on_lead_bps": 5.0,
+        "lead_window_ms": 100.0
+      }
+    }
+  ],
+  "risk": {
+    "max_order_notional": "1500",
+    "max_position_by_instrument": {
+      "HYPERLIQUID:BTC": "0.147",
+      "HYPERLIQUID:ETH": "4.9"
+    },
+    "max_orders_per_second": 30,
+    "daily_loss_limit": "300"
+  },
+  "record": {
+    "dir": "runs/recordings/paper_hft_kit",
+    "gzip": true,
+    "kinds": "all"
+  },
+  "run": {
+    "cancel_on_shutdown": true
+  }
+}

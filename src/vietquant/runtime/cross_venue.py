@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
+from typing import TYPE_CHECKING, Any
 
 from vietquant.backtest.orders import OrderSpec
 from vietquant.core.domain import Side
@@ -34,8 +35,12 @@ from vietquant.runtime.events import (
     OrderState,
     QuoteTick,
     TimerEvent,
+    TradeTick,
 )
 from vietquant.runtime.strategy import Strategy, to_decimal
+
+if TYPE_CHECKING:
+    from vietquant.optimal.mm_kit import MakerKit
 
 _POST_ONLY = OrderSpec(post_only=True)
 _NS = 1_000_000_000
@@ -51,6 +56,25 @@ _SECONDS = _POSITIVE_SECONDS | frozenset(
         "tox_pause_s",
     )
 )
+_KIT_TUNABLE = frozenset(
+    (
+        "cancel_on_lead_bps",
+        "lead_window_ms",
+        "pending_fence",
+        "alpha_cap_bps",
+        "as_prior_bps",
+        "as_half_life_fills",
+        "quote_min_margin_bps",
+        "quote_premium_weight",
+        "quote_gamma",
+    )
+)
+
+
+def _imbalance(bid_size: Decimal, ask_size: Decimal) -> float:
+    """``(Qb - Qa) / (Qb + Qa)`` of the touch, in ``[-1, 1]``."""
+    total = bid_size + ask_size
+    return float((bid_size - ask_size) / total) if total > 0 else 0.0
 
 
 class _Regime:
@@ -204,6 +228,18 @@ class CrossVenueMaker(Strategy):
     plus the new quote stays within ``max_position``; ``stale_on_silence`` calls the reference
     stale when none of its best prices or sizes changed for ``max_ref_age_s``, not only its mid.
 
+    Market-making kit, all off by default (``docs/hft-kit.md``; the maths lives in
+    :class:`vietquant.optimal.mm_kit.MakerKit`, shared with the tick simulator):
+    ``quote_model`` (a name or ``{"name", "params"}`` of the ``quote_models`` slot) replaces the
+    half spread and the linear skew by per-side depths from the model; ``alpha`` adds an
+    online-learned term (bps) to the fair value from causal signals of the traded touch, its
+    trades and the reference; ``as_premium`` adds the measured adverse selection of each side to
+    its half spread; ``intensity`` refits the fill intensity ``A, k`` from the maker's own
+    exposure for the model; ``cancel_on_lead_bps`` with ``lead_window_ms`` pulls the side a stale
+    quote would be hit on when the reference moves that far against the traded mid;
+    ``pending_fence`` sends no new quote on a side while an order of that side (a cancelled
+    quote still in flight) is unreconciled.
+
     Counters: ``quotes_sent``, ``replaced``, ``stale_pulls`` (wake-ups with quotes pulled for a
     stale reference), ``fills``, ``rejected``, ``breaker_trips``, ``tox_trips``, ``paused``
     (wake-ups spent paused by the breaker or the markout guard), ``trend_pulls``.  After a
@@ -247,6 +283,13 @@ class CrossVenueMaker(Strategy):
         tox_pause_s: float = 30.0,
         count_resting: bool = False,
         stale_on_silence: bool = False,
+        quote_model: str | Mapping[str, Any] | None = None,
+        alpha: Mapping[str, Any] | None = None,
+        as_premium: Mapping[str, Any] | None = None,
+        intensity: Mapping[str, Any] | None = None,
+        cancel_on_lead_bps: float = 0.0,
+        lead_window_ms: float = 50.0,
+        pending_fence: bool = False,
     ) -> None:
         instrument = instrument or (instruments[0] if instruments else None)
         if instrument is None:
@@ -339,6 +382,59 @@ class CrossVenueMaker(Strategy):
         self.rejected = 0
         self.paused = 0
         self.trend_pulls = 0
+        self._kit: MakerKit | None = None
+        self._feed: Any = None
+        self._trades: list[tuple[int, int]] = []
+        self._ticks: tuple[Decimal, Decimal, Decimal] | None = None  # traded tick, ref tick, lot
+        if (
+            quote_model is not None
+            or alpha
+            or as_premium
+            or intensity
+            or cancel_on_lead_bps
+            or pending_fence
+        ):
+            self._make_kit(
+                quote_model=quote_model,
+                alpha=alpha,
+                as_premium=as_premium,
+                intensity=intensity,
+                cancel_on_lead_bps=cancel_on_lead_bps,
+                lead_window_ms=lead_window_ms,
+                pending_fence=pending_fence,
+            )
+        else:
+            self._lead_window_ms = lead_window_ms
+
+    def _make_kit(self, **spec: Any) -> None:
+        from vietquant.optimal.mm_kit import MakerKit
+
+        self._kit = kit = MakerKit(
+            **spec,
+            engine_defaults={
+                "half_spread_bps": float(self.half_spread_bps),
+                "skew_bps": float(self.skew_bps),
+                "vol_k": self.vol_k,
+            },
+        )
+        if kit.alpha is not None:
+            from vietquant.hft.kit import SignalFeed
+
+            self._feed = SignalFeed(
+                kit.feed_signals, sample_ms=kit.sample_ms, window_ms=kit.window_ms
+            )
+
+    @property
+    def lead_pulls(self) -> int:
+        return 0 if self._kit is None else self._kit.lead_pulls
+
+    @property
+    def fence_blocks(self) -> int:
+        return 0 if self._kit is None else self._kit.fence.blocks
+
+    @property
+    def alpha_bps(self) -> float:
+        return 0.0 if self._kit is None else self._kit.alpha_bps
 
     @property
     def breaker_trips(self) -> int:
@@ -373,11 +469,20 @@ class CrossVenueMaker(Strategy):
         "tox_pause_s",
         "count_resting",
         "stale_on_silence",
+        "cancel_on_lead_bps",
+        "lead_window_ms",
+        "pending_fence",
+        "alpha_cap_bps",
+        "as_prior_bps",
+        "as_half_life_fills",
+        "quote_min_margin_bps",
+        "quote_premium_weight",
+        "quote_gamma",
     )
 
     def params(self) -> dict[str, Decimal | int | float]:
         """The tunable parameters as they are now."""
-        return {
+        out: dict[str, Decimal | int | float] = {
             "half_spread_bps": self.half_spread_bps,
             "quote_size": self.quote_size,
             "max_position": self.max_position,
@@ -400,6 +505,12 @@ class CrossVenueMaker(Strategy):
             "count_resting": int(self.count_resting),
             "stale_on_silence": int(self.stale_on_silence),
         }
+        if self._kit is not None:
+            out.update(self._kit.params())
+        else:
+            out.update(dict.fromkeys(sorted(_KIT_TUNABLE), 0.0))
+            out["lead_window_ms"] = self._lead_window_ms
+        return out
 
     def set_param(self, name: str, value: Decimal | int | float | str) -> Decimal | int | float:
         """Change one of :attr:`TUNABLE` with the constructor's checks; returns the value now
@@ -407,6 +518,8 @@ class CrossVenueMaker(Strategy):
         moves ``requote_ticks``)."""
         if name not in self.TUNABLE:
             raise ValueError(f"{name!r} is not tunable; choose from {', '.join(self.TUNABLE)}")
+        if name in _KIT_TUNABLE:
+            return self._set_kit_param(name, value)
         if name == "requote_ticks":
             ticks = int(Decimal(str(value)))
             if ticks < 1 or Decimal(str(value)) != ticks:
@@ -462,6 +575,8 @@ class CrossVenueMaker(Strategy):
                 self.tox_bps = self._regime.tox_bps = level
             else:
                 setattr(self, name, level)
+                if name == "vol_k" and self._kit is not None:
+                    self._kit.set_engine_param(name, level)
             return level
         number = to_decimal(value, name)
         if name in ("half_spread_bps", "quote_size") and number <= 0:
@@ -473,7 +588,15 @@ class CrossVenueMaker(Strategy):
         if cap < size:
             raise ValueError("max_position must be at least quote_size")
         setattr(self, name, number)
+        if self._kit is not None and name in ("half_spread_bps", "skew_bps"):
+            self._kit.set_engine_param(name, float(number))
         return number
+
+    def _set_kit_param(self, name: str, value: Decimal | int | float | str) -> float:
+        if self._kit is None:
+            self._make_kit(lead_window_ms=self._lead_window_ms)
+        assert self._kit is not None
+        return self._kit.set_param(name, float(value))
 
     # -- events ---------------------------------------------------------------------------
 
@@ -488,6 +611,13 @@ class CrossVenueMaker(Strategy):
     def on_book(self, event: BookSnapshot | BookDelta) -> None:
         self._requote()
 
+    def on_trade(self, event: TradeTick) -> None:
+        if self._feed is not None and event.instrument == self.instrument:
+            side = 0 if event.aggressor is None else 1 if event.aggressor is Side.BUY else -1
+            lot = self.rules(self.instrument).lot_size
+            self._trades.append((side, max(1, int(event.size / lot))))
+            self._requote()
+
     def on_timer(self, event: TimerEvent) -> None:
         if event.name == "requote":
             self._requote()
@@ -497,9 +627,15 @@ class CrossVenueMaker(Strategy):
     def on_fill(self, event: FillEvent) -> None:
         if event.instrument == self.instrument:
             self.fills += 1
+            side = 1 if event.side is Side.BUY else -1
             if self.tox_bps > 0:
-                side = 1 if event.side is Side.BUY else -1
                 self._regime.fill(self.clock.now_ns, side, float(event.price))
+            kit = self._kit
+            if kit is not None and (kit.book is not None or kit.intensity is not None):
+                touch = self._touch()
+                if touch is not None:
+                    mid = float((touch[0] + touch[1]) / 2)
+                    kit.on_fill(self.clock.now_ns, side, mid, _imbalance(touch[2], touch[3]))
             working = self._open.get(event.client_order_id)
             if working is not None:
                 working[1] -= event.quantity
@@ -515,7 +651,7 @@ class CrossVenueMaker(Strategy):
             if event.state is OrderState.REJECTED:
                 self.rejected += 1
                 self._hold_until[event.side] = self.clock.now_ns + self._retry_ns
-        if freed and self.count_resting:
+        if freed and (self.count_resting or (self._kit is not None and self._kit.fence.enabled)):
             self._requote()  # a finished order frees room for the replacement
 
     def on_stop(self) -> None:
@@ -543,26 +679,78 @@ class CrossVenueMaker(Strategy):
             tox_trips=self.tox_trips,
             paused=self.paused,
             trend_pulls=self.trend_pulls,
+            alpha_bps=round(self.alpha_bps, 4),
+            lead_pulls=self.lead_pulls,
+            fence_blocks=self.fence_blocks,
         )
 
     # -- decisions ------------------------------------------------------------------------
 
-    def _touch(self) -> tuple[Decimal, Decimal] | None:
+    def _touch(self) -> tuple[Decimal, Decimal, Decimal, Decimal] | None:
+        """``(bid, ask, bid size, ask size)`` of the traded touch."""
         quote = self.cache.quote(self.instrument)
         if quote is not None and quote.bid is not None and quote.ask is not None:
-            return quote.bid, quote.ask
+            return quote.bid, quote.ask, quote.bid_size, quote.ask_size
         book = self.cache.book(self.instrument)
         if book is None:
             return None
         bid, ask = book.best_bid(), book.best_ask()
-        return None if bid is None or ask is None else (bid.price, ask.price)
+        return None if bid is None or ask is None else (bid.price, ask.price, bid.size, ask.size)
+
+    def _kit_observe(
+        self,
+        kit: MakerKit,
+        now: int,
+        mid: float,
+        ref: float,
+        base: float,
+        touch: tuple[Decimal, Decimal, Decimal, Decimal],
+    ) -> None:
+        """Feed the kit's signal grid and models with this wake-up (the same order as the tick
+        simulator: the grid is sampled before this wake-up's events are applied)."""
+        values = None
+        feed = self._feed
+        if feed is not None:
+            values = feed.advance(now)
+            if self._ticks is None:
+                rules = self.rules(self.instrument)
+                self._ticks = (
+                    rules.ticks.tick(touch[0]),
+                    self.rules(self.reference).ticks.tick(self.cache.mid(self.reference)),
+                    rules.lot_size,
+                )
+            tick, ref_tick, lot = self._ticks
+            feed.touch(
+                now,
+                round(touch[0] / tick),
+                max(1, int(touch[2] / lot)),
+                round(touch[1] / tick),
+                max(1, int(touch[3] / lot)),
+            )
+            quote = self.cache.quote(self.reference)
+            if quote is not None and quote.bid is not None and quote.ask is not None:
+                feed.ref(now, round(quote.bid / ref_tick), round(quote.ask / ref_tick))
+            for side, qty in self._trades:
+                feed.trade(now, side, qty)
+            self._trades.clear()
+        kit.observe(now, mid, ref, base, values)
+
+    def _exposure(self, kit: MakerKit, now: int, mid: float) -> None:
+        def depth(side: Side) -> float | None:
+            live = self._live.get(side)
+            if live is None:
+                return None
+            price = float(live[1])
+            return (mid - price) / mid * 1e4 if side is Side.BUY else (price - mid) / mid * 1e4
+
+        kit.exposure(now, depth(Side.BUY), depth(Side.SELL))
 
     def _requote(self) -> None:
         touch = self._touch()
         ref_mid = self.cache.mid(self.reference)
         if touch is None or ref_mid is None or ref_mid <= 0:
             return
-        best_bid, best_ask = touch
+        best_bid, best_ask = touch[0], touch[1]
         if best_ask <= best_bid:
             return
         now = self.clock.now_ns
@@ -582,6 +770,10 @@ class CrossVenueMaker(Strategy):
         ref = float(ref_mid)
         regime = self._regime
         regime.observe(now, math.log(ref))
+        kit = self._kit
+        mid_f = float((best_bid + best_ask) / 2)
+        if kit is not None:
+            self._kit_observe(kit, now, mid_f, ref, ref * math.exp(self._basis), touch)
         if now - self._start < self._warmup_ns:
             return
         stale = self._max_age_ns > 0 and now - self._ref_t > self._max_age_ns
@@ -597,29 +789,76 @@ class CrossVenueMaker(Strategy):
             pull_ask, pull_bid = drift > self.trend_pull_bps, drift < -self.trend_pull_bps
             if pull_ask or pull_bid:
                 self.trend_pulls += 1
+        if kit is not None:
+            pull_bid, pull_ask = pull_bid or kit.pull_bid, pull_ask or kit.pull_ask
         if self.tox_bps > 0:
             regime.mature(now, ref * math.exp(self._basis))
         if now < regime.pause_until:
             stale = True
             self.paused += 1
-        skew = 1 - self.skew_bps / 10_000 * position / self.max_position
-        fair = Decimal(repr(ref * math.exp(self._basis))) * skew
         rules = self.rules(self.instrument)
-        hs = self.half_spread_bps / 10_000
-        if vol_bps > 0:
-            hs = max(hs, Decimal(repr(vol_bps * 1e-4)))
-        bid = rules.ticks.round(fair * (1 - hs), Side.BUY)
-        ask = rules.ticks.round(fair * (1 + hs), Side.SELL)
-        bid = min(bid, best_ask - rules.ticks.tick(best_ask))
-        ask = max(ask, best_bid + rules.ticks.tick(best_bid))
         lot = rules.lot_size
         size = (self.quote_size // lot) * lot
         if size <= 0:
             return
+        fair_f = ref * math.exp(self._basis)
+        if kit is not None and kit.alpha_bps != 0.0:
+            fair_f *= 1.0 + kit.alpha_bps * 1e-4
+        bid: Decimal | None
+        ask: Decimal | None
+        if kit is not None and kit.model is not None:
+            depths = kit.depths(
+                fair=fair_f,
+                sigma_bps=regime.sigma_bps / math.sqrt(regime.vol_tau / _NS),
+                vol_bps=regime.sigma_bps,
+                inventory=float(position),
+                max_inventory=float(self.max_position),
+                size=float(size),
+                tick=float(rules.ticks.tick(Decimal(repr(fair_f)))),
+                fee_bps=float(rules.fees.maker_bps),
+                imbalance=_imbalance(touch[2], touch[3]),
+            )
+            fair = Decimal(repr(fair_f))
+            bid = (
+                None
+                if depths.bid is None
+                else rules.ticks.round(fair * (1 - Decimal(repr(depths.bid * 1e-4))), Side.BUY)
+            )
+            ask = (
+                None
+                if depths.ask is None
+                else rules.ticks.round(fair * (1 + Decimal(repr(depths.ask * 1e-4))), Side.SELL)
+            )
+        else:
+            skew = 1 - self.skew_bps / 10_000 * position / self.max_position
+            fair = Decimal(repr(fair_f)) * skew
+            hs = self.half_spread_bps / 10_000
+            if vol_bps > 0:
+                hs = max(hs, Decimal(repr(vol_bps * 1e-4)))
+            bid = rules.ticks.round(fair * (1 - hs), Side.BUY)
+            ask = rules.ticks.round(fair * (1 + hs), Side.SELL)
+        if bid is not None:
+            bid = min(bid, best_ask - rules.ticks.tick(best_ask))
+        if ask is not None:
+            ask = max(ask, best_bid + rules.ticks.tick(best_bid))
         room_buy = position + size <= self.max_position
         room_sell = position - size >= -self.max_position
-        self._place(Side.BUY, bid, size, not stale and not pull_bid and room_buy, position)
-        self._place(Side.SELL, ask, size, not stale and not pull_ask and room_sell, position)
+        self._place(
+            Side.BUY,
+            bid or Decimal(0),
+            size,
+            bid is not None and not stale and not pull_bid and room_buy,
+            position,
+        )
+        self._place(
+            Side.SELL,
+            ask or Decimal(0),
+            size,
+            ask is not None and not stale and not pull_ask and room_sell,
+            position,
+        )
+        if kit is not None and kit.intensity is not None:
+            self._exposure(kit, now, mid_f)
 
     def _place(
         self, side: Side, price: Decimal, size: Decimal, allowed: bool, position: Decimal
@@ -636,6 +875,11 @@ class CrossVenueMaker(Strategy):
                 self.replaced += 1
         if not allowed or price <= 0 or self.clock.now_ns < self._hold_until.get(side, 0):
             return
+        kit = self._kit
+        if kit is not None and kit.fence.enabled:
+            sign = 1 if side is Side.BUY else -1
+            if kit.fence.blocked(sum(1 for w in self._open.values() if w[0] == sign)):
+                return
         if self.count_resting:
             sign = 1 if side is Side.BUY else -1
             working = sum(w[1] for w in self._open.values() if w[0] == sign)

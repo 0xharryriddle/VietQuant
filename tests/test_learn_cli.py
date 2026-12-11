@@ -29,10 +29,10 @@ def answer_of(lesson: str, number: int, student: str, lang: str) -> str:
     return re.findall(r"^(?:Final answer|Đáp án):\s*(.+)$", solution, re.M)[-1].strip()
 
 
-def test_list_shows_ten_lessons_in_vietnamese_by_default(tmp_path, capsys):
+def test_list_shows_every_lesson_in_vietnamese_by_default(tmp_path, capsys):
     assert run("list", "--dir", str(tmp_path)) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 10 and "Lợi suất và lãi kép" in lines[0] and "0/4" in lines[0]
+    assert len(lines) == 18 and "Lợi suất và lãi kép" in lines[0] and "0/4" in lines[0]
     assert run("list", "--dir", str(tmp_path), "--lang", "en") == 0
     assert "Returns and compounding" in capsys.readouterr().out
 

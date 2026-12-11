@@ -29,6 +29,7 @@ import math
 import os
 import random
 import shutil
+import statistics
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -38,7 +39,18 @@ from pathlib import Path
 from typing import Any
 
 from vietquant.bot.config import BotConfig, SessionSpec
-from vietquant.bot.monitor import SessionMonitor, welch
+from vietquant.bot.monitor import MARKOUTS_S, SessionMonitor, welch
+from vietquant.stats.sequential import (
+    SequentialPath,
+    cuped_predictable,
+    mde_paired,
+    msprt_sign,
+    msprt_t,
+    paired_differences,
+    sample_size_paired,
+    sequential_horizon,
+    trimmed_mean,
+)
 
 __all__ = ["ABTest", "Session", "SessionError", "SessionManager"]
 
@@ -60,9 +72,35 @@ class SessionError(Exception):
         self.fields = fields
 
 
+_OUTCOMES = ("pnl", "markout")
+_STATISTICS = ("mean", "median")
+_MAX_PLAN_PAIRS = 10_000  # beyond this the "pairs needed" forecast is reported as unknown
+
+
 @dataclass
 class ABTest:
-    """One parameter alternated between two values in randomised blocks."""
+    """One parameter alternated between two values in randomised blocks.
+
+    Blocks run in adjacent pairs, one of each value in a seeded random order.  The primary
+    outcome is the **paired difference** ``d_k = outcome(A) - outcome(B)`` of the two blocks of
+    pair ``k``: order randomisation makes drift (volatility, carried inventory) enter ``d`` with
+    both signs, so its mean is unbiased for the effect and its spread is smaller than the
+    spread of the blocks themselves.  After every complete pair the test reports an
+    **always-valid** p-value and confidence sequence for the mean of ``d`` (or its median), so
+    it may be read at any moment without inflating the false-positive rate, plus the minimum
+    detectable effect and a forecast of the blocks still needed (:mod:`vietquant.stats.sequential`).
+
+    ``outcome``: ``"pnl"`` (equity change per block, USD, the default) or ``"markout"``
+    (markout-adjusted P&L per block in bps of turnover: markouts after ``markout_s`` seconds
+    less fees; a pair in which one block did not trade has no value and is dropped).
+    ``statistic``: ``"mean"`` (Gaussian mSPRT with unknown variance) or ``"median"`` (a
+    distribution-free sign test, valid under the randomisation alone).  ``cuped`` adjusts each
+    pair with the difference of the blocks' *previous-block* realised volatility, a covariate the
+    treatment does not touch.  ``target`` is the smallest effect worth detecting in the outcome's
+    unit: it drives the forecast and lets the test report futility.  ``auto_stop`` ends the test
+    after the first complete pair (at least ``min_pairs``) whose sequence excludes zero, or
+    whose sequence lies inside ``(-target, target)``.
+    """
 
     session: str
     strategy_ids: tuple[str, ...]
@@ -83,8 +121,42 @@ class ABTest:
     results: list[dict[str, Any]] = field(default_factory=list)
     started_by: str = ""
     finished: bool = False
+    outcome: str = "pnl"
+    statistic: str = "mean"
+    alpha: float = 0.05
+    power: float = 0.8
+    tau: float = 0.5
+    target: float | None = None
+    auto_stop: bool = False
+    cuped: bool = False
+    trim: float = 0.1
+    markout_s: int = 10
+    min_pairs: int = 4
+    instruments: tuple[str, ...] = ()
+    markout0: float = 0.0
+    fees0: Decimal = Decimal(0)
+    rv_sum: float = 0.0
+    last_mids: dict[str, float] = field(default_factory=dict)
+    stop_reason: str = ""
+    ended: str = ""
+    recorded: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if self.outcome not in _OUTCOMES:
+            raise ValueError(f"outcome must be one of {', '.join(_OUTCOMES)}")
+        if self.statistic not in _STATISTICS:
+            raise ValueError(f"statistic must be one of {', '.join(_STATISTICS)}")
+        for name in ("alpha", "power"):
+            if not 0.0 < getattr(self, name) < 1.0:
+                raise ValueError(f"{name} must be strictly between 0 and 1")
+        if not (self.tau > 0 and math.isfinite(self.tau)):
+            raise ValueError("tau must be a positive number")
+        if self.target is not None and not (self.target > 0 and math.isfinite(self.target)):
+            raise ValueError("target must be a positive number")
+        if not 0.0 <= self.trim < 0.5:
+            raise ValueError("trim must be in [0, 0.5)")
+        if self.markout_s not in MARKOUTS_S:
+            raise ValueError(f"markout_s must be one of {MARKOUTS_S}")
         if not self.schedule:
             rng = random.Random(self.seed)
             pairs = (self.blocks + 1) // 2
@@ -95,6 +167,139 @@ class ABTest:
                 order += pair
             self.schedule = order[: self.blocks]
 
+    # -- block bookkeeping, driven by the session manager's ticker -----------------------------
+
+    def observe_mids(self, mids: dict[str, float]) -> None:
+        """Add the squared mid return (bps) since the last call to this block's realised
+        variance, the covariate CUPED uses for the *next* block."""
+        for instrument, mid in mids.items():
+            last = self.last_mids.get(instrument)
+            self.last_mids[instrument] = mid
+            if last is not None and last > 0 and mid > 0:
+                self.rv_sum += (math.log(mid / last) * 1e4) ** 2
+
+    def complete_pairs(self) -> int:
+        return len(self.results) // 2
+
+    # -- outcome and paired series ---------------------------------------------------------------
+
+    def _value(self, row: dict[str, Any]) -> float:
+        if self.outcome == "pnl":
+            return float(row["pnl"])
+        turnover = row.get("turnover") or 0.0
+        if turnover <= 0 or "markout_usd" not in row:
+            return math.nan
+        return (row["markout_usd"] - row.get("fees", 0.0)) / turnover * 1e4
+
+    def _series(self) -> tuple[list[float], list[float], int]:
+        """Paired differences of the outcome and of the covariate, the pairs with no value
+        dropped, and how many were dropped."""
+        rows = self.results[: 2 * self.complete_pairs()]
+        arms = [row["arm"] for row in rows]
+        d = paired_differences([self._value(r) for r in rows], arms)
+        covariate = ([math.nan] + [r.get("vol", math.nan) for r in rows[:-1]])[: len(rows)]
+        z = paired_differences(covariate, arms)
+        keep = [i for i, v in enumerate(d) if math.isfinite(v)]
+        z_kept = [z[i] if math.isfinite(z[i]) else 0.0 for i in keep]
+        return [d[i] for i in keep], z_kept, len(d) - len(keep)
+
+    def analyse(self, *, plan: bool = True) -> dict[str, Any]:
+        """Always-valid inference, robust statistics and (with ``plan``) the power forecast for
+        the pairs finished so far.  The forecast solves the noncentral-*t* equations, so the
+        per-pair stop check leaves it out."""
+        d, z, dropped = self._series()
+        n = len(d)
+        adjusted = d
+        cuped: dict[str, Any] | None = None
+        if self.cuped:
+            fit = cuped_predictable(d, z)
+            adjusted = list(fit.adjusted)
+            cuped = {"theta": fit.theta, "variance_ratio": fit.variance_ratio}
+        if self.statistic == "median":
+            path = msprt_sign(adjusted, alpha=self.alpha)
+        else:
+            path = msprt_t(adjusted, tau=self.tau, alpha=self.alpha)
+        mean = sum(adjusted) / n if n else math.nan
+        sd = statistics.stdev(adjusted) if n > 1 else math.nan
+        sign = msprt_sign(d, alpha=self.alpha)
+        last = path.last
+        excludes = n >= self.min_pairs and path.significant
+        futile = bool(
+            self.target is not None
+            and n >= self.min_pairs
+            and not path.significant
+            and last["lower"] > -self.target
+            and last["upper"] < self.target
+        )
+        winner = None
+        if excludes:
+            winner = "A" if last["estimate"] > 0 else "B"
+        decision = {
+            "stop": excludes or futile,
+            "reason": "excludes_zero" if excludes else "futility" if futile else "",
+            "winner": winner,
+        }
+        return {
+            "n": n,
+            "dropped": dropped,
+            "d": d,
+            "path": path,
+            "mean": mean,
+            "sd": sd,
+            "se": sd / math.sqrt(n) if n > 1 else math.nan,
+            "median": statistics.median(d) if n else math.nan,
+            "trimmed": trimmed_mean(d, self.trim) if n else math.nan,
+            "sign": sign,
+            "cuped": cuped,
+            "decision": decision,
+            "power": self._plan(n, sd, mean) if plan else {},
+        }
+
+    def _plan(self, n: int, sd: float, mean: float) -> dict[str, Any]:
+        """Minimum detectable effect now and at the planned length, and the pairs still needed
+        for ``target`` (or, without one, for the effect seen so far)."""
+        planned = self.blocks // 2
+        out: dict[str, Any] = {
+            "sd": sd,
+            "planned_pairs": planned,
+            "mde": math.nan,
+            "mde_planned": math.nan,
+            "effect": None,
+            "effect_is_target": self.target is not None,
+            "pairs_fixed": None,
+            "pairs_sequential": None,
+            "eta_s": None,
+        }
+        if n < 2 or not sd > 0:
+            return out
+        out["mde"] = mde_paired(n, sd, alpha=self.alpha, power=self.power, exact=True)
+        if planned >= 2:
+            out["mde_planned"] = mde_paired(
+                planned, sd, alpha=self.alpha, power=self.power, exact=True
+            )
+        effect = self.target if self.target is not None else abs(mean)
+        if not effect > 0:
+            return out
+        out["effect"] = effect
+        fixed = sample_size_paired(effect, sd, alpha=self.alpha, power=self.power, exact=False)
+        seq = sequential_horizon(
+            effect, sd, tau=self.tau, alpha=self.alpha, start=n, max_n=_MAX_PLAN_PAIRS
+        )
+        out["pairs_fixed"] = fixed if fixed <= _MAX_PLAN_PAIRS else None
+        out["pairs_sequential"] = seq
+        if seq is not None:
+            out["eta_s"] = max(0, 2 * seq - len(self.results)) * self.block_s
+        return out
+
+    def should_stop(self) -> bool:
+        """Whether ``auto_stop`` is on and the pairs so far call for stopping."""
+        if not self.auto_stop or len(self.results) % 2:
+            return False
+        decision = self.analyse(plan=False)["decision"]
+        if decision["stop"]:
+            self.stop_reason = decision["reason"]
+        return bool(decision["stop"])
+
     def summary(self) -> dict[str, Any]:
         arms: dict[int, list[float]] = {0: [], 1: []}
         fills: dict[int, int] = {0: 0, 1: 0}
@@ -104,6 +309,10 @@ class ABTest:
             fills[row["arm"]] += row["fills"]
             turnover[row["arm"]] += row["turnover"]
         diff, se, t = welch(arms[0], arms[1])
+        analysis = self.analyse()
+        path: SequentialPath = analysis["path"]
+        sign: SequentialPath = analysis["sign"]
+        last, sign_last = path.last, sign.last
         out: dict[str, Any] = {
             "param": self.param,
             "blocks_done": len(self.results),
@@ -111,6 +320,38 @@ class ABTest:
             "diff": diff,
             "se": se,
             "t": t,
+            "outcome": self.outcome,
+            "statistic": self.statistic,
+            "alpha": self.alpha,
+            "pairs": analysis["n"],
+            "pairs_dropped": analysis["dropped"],
+            "paired": {
+                "mean": analysis["mean"],
+                "sd": analysis["sd"],
+                "se": analysis["se"],
+            },
+            "sequential": {
+                "method": path.method,
+                "estimate": last["estimate"],
+                "p": last["p"],
+                "lower": last["lower"],
+                "upper": last["upper"],
+                "significant": analysis["decision"]["winner"] is not None,
+            },
+            "robust": {
+                "median": analysis["median"],
+                "trimmed": analysis["trimmed"],
+                "trim": self.trim,
+                "sign_p": sign_last["p"],
+                "sign_lower": sign_last["lower"],
+                "sign_upper": sign_last["upper"],
+            },
+            "decision": analysis["decision"],
+            "power": analysis["power"],
+            "cuped": analysis["cuped"],
+            "stop_reason": self.stop_reason,
+            "ended": self.ended,
+            "recorded": self.recorded,
         }
         for arm, label in ((0, "A"), (1, "B")):
             values = arms[arm]
@@ -120,6 +361,8 @@ class ABTest:
                 if len(values) > 1
                 else math.nan
             )
+            rows = [r for r in self.results if r["arm"] == arm and "markout_usd" in r]
+            traded = sum(r["turnover"] for r in rows)
             out[label] = {
                 "value": self.values[arm],
                 "n": len(values),
@@ -128,8 +371,63 @@ class ABTest:
                 "fills": fills[arm],
                 "turnover": turnover[arm],
                 "bps": (sum(values) / turnover[arm] * 1e4) if turnover[arm] else math.nan,
+                "markout_bps": (
+                    (sum(r["markout_usd"] - r.get("fees", 0.0) for r in rows) / traded * 1e4)
+                    if traded
+                    else math.nan
+                ),
             }
         return out
+
+    def ledger_row(self) -> dict[str, Any]:
+        """A JSON-safe record of the finished test: design, per-pair differences, the final
+        always-valid result and how it ended."""
+        s = self.summary()
+        analysis = self.analyse()
+        return _jsonable(
+            {
+                "session": self.session,
+                "param": self.param,
+                "values": list(self.values),
+                "seed": self.seed,
+                "block_s": self.block_s,
+                "washout_s": self.washout_s,
+                "blocks_planned": self.blocks,
+                "blocks_done": len(self.results),
+                "outcome": self.outcome,
+                "statistic": self.statistic,
+                "alpha": self.alpha,
+                "tau": self.tau,
+                "target": self.target,
+                "cuped": self.cuped,
+                "auto_stop": self.auto_stop,
+                "started_by": self.started_by,
+                "ended": self.ended,
+                "stop_reason": self.stop_reason,
+                "pairs": s["pairs"],
+                "pairs_dropped": s["pairs_dropped"],
+                "differences": analysis["d"],
+                "paired": s["paired"],
+                "sequential": s["sequential"],
+                "robust": s["robust"],
+                "power": s["power"],
+                "cuped_fit": s["cuped"],
+                "arms": {k: s[k] for k in ("A", "B")},
+            }
+        )
+
+
+def _jsonable(value: Any) -> Any:
+    """Decimals as strings, non-finite floats as ``None``, tuples as lists."""
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
 
 
 @dataclass
@@ -439,6 +737,12 @@ class SessionManager:
         target: str | None = None,
         seed: int | None = None,
         by: str = "",
+        outcome: str = "pnl",
+        statistic: str = "mean",
+        alpha: float = 0.05,
+        effect: float | None = None,
+        auto_stop: bool = False,
+        cuped: bool = False,
     ) -> ABTest:
         session = self.running(name)
         if session.ab is not None:
@@ -458,6 +762,17 @@ class SessionManager:
             blocks=blocks,
             seed=seed if seed is not None else random.SystemRandom().randrange(1, 1_000_000),
             started_by=by,
+            outcome=outcome,
+            statistic=statistic,
+            alpha=alpha,
+            target=effect,
+            auto_stop=auto_stop,
+            cuped=cuped,
+            instruments=tuple(
+                dict.fromkeys(
+                    i for s in strategies if isinstance(i := getattr(s, "instrument", None), str)
+                )
+            ),
         )
         session.ab = test
         self._next_block(session, time.time_ns())
@@ -469,7 +784,7 @@ class SessionManager:
         if session.ab is None:
             raise SessionError("ab_none", name=name)
         test = session.ab
-        self._finish_ab(session, stopped=True)
+        self._finish_ab(session, stopped=True, ended="stopped")
         return test
 
     def _apply(self, session: Session, test: ABTest, values: dict[str, Any]) -> None:
@@ -483,13 +798,15 @@ class SessionManager:
         assert test is not None
         test.index += 1
         if test.index >= test.blocks:
-            self._finish_ab(session, stopped=False)
+            self._finish_ab(session, stopped=False, ended="completed")
             return
         arm = test.schedule[test.index]
         self._apply(session, test, {sid: test.values[arm] for sid in test.strategy_ids})
         test.block_started_ns = now
         test.measure_from_ns = now + int(test.washout_s * _NS)
         test.equity0 = None
+        test.rv_sum = 0.0
+        test.last_mids.clear()
 
     def _step_ab(self, session: Session, now: int) -> None:
         test = session.ab
@@ -500,6 +817,15 @@ class SessionManager:
             test.equity0 = monitor.rt.accounting.equity
             test.fills0 = monitor.pnl()["fills"]
             test.turnover0 = monitor.turnover
+            test.markout0 = monitor.markout_value(test.markout_s)
+            test.fees0 = monitor.fees
+        if test.equity0 is not None:
+            mids = {}
+            for instrument in test.instruments:
+                mid = monitor.rt.cache.mid(instrument)
+                if mid is not None:
+                    mids[instrument] = float(mid)
+            test.observe_mids(mids)
         if now >= test.block_started_ns + int(test.block_s * _NS) and test.equity0 is not None:
             pnl = monitor.pnl()
             test.results.append(
@@ -508,15 +834,22 @@ class SessionManager:
                     "pnl": float(monitor.rt.accounting.equity - test.equity0),
                     "fills": pnl["fills"] - test.fills0,
                     "turnover": float(monitor.turnover - test.turnover0),
+                    "markout_usd": monitor.markout_value(test.markout_s) - test.markout0,
+                    "fees": float(monitor.fees - test.fees0),
+                    "vol": math.sqrt(test.rv_sum),
                 }
             )
+            if test.should_stop():
+                self._finish_ab(session, stopped=False, ended="auto_stop")
+                return
             self._next_block(session, now)
 
-    def _finish_ab(self, session: Session, *, stopped: bool) -> None:
+    def _finish_ab(self, session: Session, *, stopped: bool, ended: str = "stopped") -> None:
         test = session.ab
         if test is None:
             return
         test.finished = True
+        test.ended = ended
         session.ab = None
         session.last_ab = test
         if session.running:
@@ -524,8 +857,61 @@ class SessionManager:
                 self._apply(session, test, test.original)
             except Exception:  # the node is shutting down; nothing left to restore
                 log.debug("could not restore %s on %s", test.param, session.name)
+        self._record_ab(test)
         if not stopped:
             self.notify("ab_finished", session, {"test": test})
+
+    def _record_ab(self, test: ABTest) -> None:
+        """Append the finished test to ``ab_tests.jsonl`` in the state directory and count it as a
+        trial of the session's :class:`~vietquant.research.study.Study`, so that picking the best
+        of many A/B results is deflated like any other search.  A failure is logged and kept in
+        ``test.recorded``; it never touches the session."""
+        info: dict[str, Any] = {}
+        try:
+            row = test.ledger_row()
+            ledger = self.config.state_dir / "ab_tests.jsonl"
+            ledger.parent.mkdir(parents=True, exist_ok=True)
+            with ledger.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, sort_keys=True, allow_nan=False) + "\n")
+            info["ledger"] = str(ledger)
+        except Exception as exc:
+            log.warning("could not write the A/B ledger: %s", exc)
+            info["ledger_error"] = str(exc)
+        differences = test.analyse()["d"]
+        if len(differences) < 2:
+            info["study_error"] = "fewer than 2 complete pairs: not recorded as a study trial"
+        else:
+            try:
+                from vietquant.research.study import Study
+
+                study = Study.open(
+                    f"bot-ab-{test.session}",
+                    path=self.config.state_dir / "experiments.db",
+                    hypothesis=f"live A/B tests of {test.session} parameters",
+                )
+                trial = study.record(
+                    differences,
+                    config={
+                        "session": test.session,
+                        "param": test.param,
+                        "values": [str(v) for v in test.values],
+                        "outcome": test.outcome,
+                        "statistic": test.statistic,
+                        "block_s": test.block_s,
+                        "seed": test.seed,
+                    },
+                    kind="custom",
+                    source="bot-ab",
+                    label=f"{test.param} {test.values[0]} vs {test.values[1]}",
+                    periods_per_year=max(1, round(365 * 86400 / (2 * test.block_s))),
+                )
+                info["study"] = study.name
+                info["trial"] = trial.seq
+                info["study_trials"] = study.n_trials
+            except Exception as exc:
+                log.warning("could not record the A/B test as a study trial: %s", exc)
+                info["study_error"] = str(exc)
+        test.recorded = info
 
     # -- restarts and disk -------------------------------------------------------------------
 

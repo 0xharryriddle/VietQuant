@@ -452,6 +452,125 @@ print(round(s["performance"]["sharpe"], 2), round(s["trading"]["turnover"], 2))
 
 That run only shows that the options work together on a synthetic universe; the negative Sharpe ratio says nothing about CVaR optimisation.
 
+## 12. Dynamic trading with costs (Gârleanu–Pedersen)
+
+The optimisers above give the portfolio you would hold if trading were free. When trading costs and the signals decay at different speeds, the best policy is not to jump to that portfolio. Gârleanu and Pedersen (2013, *Journal of Finance*) solve it in closed form for a quadratic trading cost `½ Δx'ΛΔx`, a risk aversion `γ`, a discount rate `ρ` and expected price changes `B f_t` that load on mean-reverting signals `f_{t+1} = (1 − Φ) f_t + noise` (`Φ = diag(φ_k)`, the alpha decay per period). The optimal position **trades partially towards an aim**:
+
+```text
+x_t = x_{t−1} + M (aim_t − x_{t−1}),     aim_t = N f_t
+```
+
+The aim is a weighted average of today's and the expected future Markowitz portfolios, with more weight on persistent signals: *aim in front of the target*. `M` is a trading-rate matrix set by the cost `Λ`, the risk `Σ`, `γ` and `ρ`. With `Λ = λΣ` the rate is the scalar `a/λ`, `a` the positive root of `(1 − ρ) a² + (λρ + γ(1 − ρ)) a − λγ(1 − ρ) = 0` (the scalar closed form of the paper); for a general `Λ` the problem decouples in the basis that diagonalises `Σ` and `Λ` together, so the result is exact and needs only a Cholesky factor and a symmetric eigendecomposition. The matrix algebra here was derived and checked against an exact expected-payoff recursion (below), not against the paper's text or tables, which were not available. `vietquant.portfolio.dynamic`:
+
+| Function | Returns |
+|---|---|
+| `gp_trade_rate(risk_aversion, cost, rho)` | the scalar fraction of the gap traded each period when `Λ = cost · Σ` |
+| `gp_policy(cov, loadings, decay, risk_aversion=, cost=, rho=)` | a `GPPolicy`: `rate` (`M`), `aim_loadings` (`N`), `markowitz_loadings` (`(γΣ)⁻¹B`), `curvature`; methods `aim(signals)`, `markowitz(signals)`, `step(previous, signals)` |
+| `gp_aim_portfolio(signals, loadings, decay, cov, ...)` | the aim for the signal values |
+| `GPTrader(policy, initial=None)` | a position that follows the policy: `step(signals)`, `reset()` |
+| `partial_adjust(current, target, rate)` | `current + rate (target − current)` on weight dicts |
+
+`cost` is a number `λ` (`Λ = λΣ`) or a positive-definite matrix. Everything is per period of your rebalancing clock; positions are in the units of the price (or weights, when `cov` is the covariance of returns).
+
+```python
+from vietquant.portfolio.dynamic import GPTrader, gp_policy, gp_trade_rate
+
+# trading rate against the cost of trading (risk aversion 2, discount rate 2 % per period, Lambda = lambda Sigma)
+print({lam: round(gp_trade_rate(2.0, lam, 0.02), 4) for lam in (0.01, 0.5, 5.0, 50.0, 500.0)})
+
+# three signals with the same loading and different alpha decay (0 = random walk, 0.9 = nearly gone next period):
+# the aim loading of each, relative to the one-period Markowitz weight
+for cost in (0.5, 20.0):
+    p = gp_policy([[0.04]], [[0.02, 0.02, 0.02]], [0.0, 0.05, 0.9], risk_aversion=2.0, cost=cost, rho=0.02)
+    markowitz = p.markowitz_loadings[0][0]
+    print(cost, round(p.rate[0][0], 4), [round(v / markowitz, 4) for v in p.aim_loadings[0]])
+
+# two correlated assets, one signal, a full cost matrix: Markowitz, the aim, and the path of the position
+cov = [[0.04, 0.01], [0.01, 0.09]]
+p = gp_policy(cov, [[0.02], [0.03]], [0.1], risk_aversion=2.0, cost=[[2.0, 0.3], [0.3, 4.0]], rho=0.02)
+print("markowitz", [round(v, 3) for v in p.markowitz([1.0])], "aim", [round(v, 3) for v in p.aim([1.0])])
+trader = GPTrader(p)
+for t in range(1, 9):
+    x = trader.step([1.0])
+    if t in (1, 2, 4, 8):
+        print(t, [round(v, 3) for v in x])
+```
+
+```text
+{0.01: 0.9949, 0.5: 0.8254, 5.0: 0.4563, 50.0: 0.1721, 500.0: 0.0522}
+0.5 0.8254 [1.0, 0.9898, 0.8434]
+20.0 0.2617 [1.0, 0.8843, 0.298]
+markowitz [0.214, 0.143] aim [0.151, 0.103]
+1 [0.027, 0.019]
+2 [0.048, 0.035]
+4 [0.081, 0.058]
+8 [0.119, 0.083]
+```
+
+(Run on 2026-12-11 with `uv run --no-sync python`.) Free trading (`λ = 0.01`) trades 99 % of the gap at once, a heavy cost (`λ = 500`) 5 %. A signal that never decays (`φ = 0`) is worth exactly its Markowitz weight, a decaying one less, and the heavier the cost the less a fast signal is worth (0.84 of its Markowitz weight at `λ = 0.5`, 0.30 at `λ = 20`). The aim of the two-asset example is smaller than the Markowitz portfolio, and the position closes the gap geometrically; it has not reached the aim after eight periods.
+
+`tests/test_exec_sizing_kit.py` checks the algebra independently of it: for one asset and one AR(1) signal it computes the exact expected discounted payoff of every linear policy `x_t = x_{t−1} + k (c f_t − x_{t−1})` by a second-moment recursion and shows that the closed form `(k, c)` beats nearby policies, with a payoff gap that is second order in the perturbation; the scalar rate satisfies the paper's quadratic; a matrix `Λ = λΣ` gives the same policy as the number `λ`; for a random-walk signal the aim is the Markowitz portfolio for any cost matrix; and `λ → 0` gives the Markowitz portfolio in one step.
+
+**In a backtest.** The `pipeline` strategy's `limits.partial` ([rebalancing](rebalancing.md#partial-adjustment-limitspartial)) trades a fraction of the way from the held weights to the target at each rebalance, either a number or the Gârleanu–Pedersen rate of `gp_trade_rate`. That is the scalar-rate form of the policy with the optimiser's weights as the aim; it is not the full aim of the paper (the optimiser's weights come from the sample mean over a window, not from signals with known decay), and the rate must be computed for the rebalance period.
+
+## 13. Sizing on the evidence: fractional Kelly and the drawdown cushion
+
+Kelly sizing multiplies a Sharpe ratio estimated from a backtest by a large leverage, so an upward bias in the estimate is multiplied too. `vietquant.fund.sizing.kelly_fraction_from_evidence(sharpe, n_obs, sigma, ...)` builds the leverage in four steps; every input is per period (`sharpe` = mean / std of the excess returns, `sigma` = their standard deviation at unit leverage):
+
+1. **Shrink the edge for the search that found it.** Pure sampling error in the mean does not lower the growth-optimal leverage by itself (expected log growth is linear in the mean); the bias that matters is selection: the strategy was kept because its Sharpe was high. `shrink="deflated"` subtracts the expected maximum Sharpe of `n_trials` unskilled trials (`analytics.expected_max_sharpe`, the benchmark of the Deflated Sharpe Ratio of Bailey and López de Prado) and needs `sr_variance`, the variance of the per-period Sharpe across the trials (a `Study` records the trials). `"bonferroni"`, `"holm"` and `"bhy"` use the Harvey–Liu haircut (`analytics.haircut_sharpe`, which assumes normal returns); `"none"` is the naive Kelly. A negative edge keeps its sign.
+2. **Kelly leverage** `f* = SR_adj / σ` (= `μ/σ²`).
+3. **A fraction `c` of Kelly** (default 0.5; Thorp argues for a fraction, and Benter's rule of thumb is at most one half).
+4. **A drawdown-probability cap.** With `drawdown_x` and `drawdown_probability` the multiple is capped at `c` with `x^(2/c − 1) = p`, so the chance of wealth ever touching `x` of its start stays at or below `p` (MacLean, Thorp and Ziemba), exact for a continuous GBM whose drift is the adjusted edge: a model, not a guarantee.
+
+It returns a `KellyEvidence`: the adjusted Sharpe, the shrinkage, the DSR probability, the naive and adjusted Kelly, the multiple used, the leverage and what bound it (`binding`). `kelly_fraction_from_returns(returns, ...)` takes the excess-return series and computes the Sharpe, volatility, skew and kurtosis from it.
+
+```python
+import random
+import statistics
+
+from vietquant.fund.sizing import gz_cushion_scale, kelly_fraction_from_evidence
+
+# a strategy with a per-period Sharpe of 0.1 (about 1.6 a year on daily data) over 500 periods and 1 % volatility
+naive = kelly_fraction_from_evidence(0.1, 500, 0.01, shrink="none", fraction=0.5)
+print("naive half Kelly:", naive.leverage)
+e = kelly_fraction_from_evidence(0.1, 500, 0.01, n_trials=20, sr_variance=0.0004, fraction=0.5)
+print("deflated, 20 trials:", round(e.adjusted_sharpe, 4), round(e.leverage, 3), "DSR", round(e.dsr, 3))
+for method in ("bonferroni", "holm", "bhy"):
+    h = kelly_fraction_from_evidence(0.1, 500, 0.01, n_trials=20, shrink=method, fraction=0.5)
+    print(method, round(h.adjusted_sharpe, 4), round(h.leverage, 3))
+d = kelly_fraction_from_evidence(0.1, 500, 0.01, n_trials=20, sr_variance=0.0004, fraction=1.0, drawdown_x=0.5, drawdown_probability=0.1)
+print("capped for P(touch 50 %) <= 10 %:", round(d.fraction, 4), d.binding, round(d.leverage, 3))
+
+# the best of 50 zero-skill strategies (250 periods each, seed 7)
+rng = random.Random(7)
+sharpes = []
+for _ in range(50):
+    r = [rng.gauss(0, 0.01) for _ in range(250)]
+    sharpes.append(statistics.fmean(r) / statistics.stdev(r))
+best = max(sharpes)
+print("best Sharpe", round(best, 4),
+      "naive half Kelly", round(kelly_fraction_from_evidence(best, 250, 0.01, shrink="none").leverage, 2),
+      "deflated", kelly_fraction_from_evidence(best, 250, 0.01, n_trials=50, sr_variance=statistics.pvariance(sharpes)).leverage)
+print([round(gz_cushion_scale(w, 100, 0.8), 2) for w in (100, 95, 90, 85, 80)])
+```
+
+```text
+naive half Kelly: 5.0
+deflated, 20 trials: 0.062 3.099 DSR 0.916
+bonferroni 0.0297 1.484
+holm 0.0297 1.484
+bhy 0.0 0.0
+capped for P(touch 50 %) <= 10 %: 0.4628 drawdown 2.868
+best Sharpe 0.1151 naive half Kelly 5.76 deflated 0.0
+[1.0, 0.75, 0.5, 0.25, 0.0]
+```
+
+(Run on 2026-12-11 with `uv run --no-sync python`.) Twenty tried strategies cut the edge from 0.1 to 0.062 per period and the half-Kelly leverage from 5.0 to 3.1; the Bonferroni and Holm haircuts cut it to 0.030, and the BHY haircut removes it entirely (with `M = 20` tests its multiplier `M·c(M)` is about 72, so the adjusted p-value reaches 1). The best of 50 zero-skill strategies has a Sharpe of 0.115 per period; naive half Kelly bets 5.8 times equity on it and the deflated sizing bets nothing. The deflation uses the dispersion of the trials' own Sharpe ratios, so it needs an honest count and variance of the trials; a count that omits the strategies you tried and dropped returns the bias to the estimate.
+
+**Engine sizers.** `EvidenceKelly` is the same calculation as a `Sizer` (slot `sizers`, name `evidence_kelly`: `sizer_from_spec({"name": "evidence_kelly", "sharpe": 0.1, "n_obs": 500, "sigma": 0.01, "fraction": 0.5, "max_leverage": 1.0})`, or `EvidenceKelly.from_returns(returns, ...)`): it commits `leverage` of equity, capped at `max_leverage` (default 1) and sized to 0 when the adjusted edge is not positive. It is unsigned, like every sizer: give the Sharpe of the short side and `direction="short"` to short.
+
+**Drawdown cushion.** Grossman and Zhou (1993) hold a risky amount proportional to the cushion `W − αM` of wealth `W` over a floor `α` times its running maximum `M`, which keeps the drawdown from the maximum below `1 − α` under continuous rebalancing and continuous paths. `gz_cushion_scale(wealth, running_max, alpha)` is that cushion over its largest value, `(W − αM)⁺ / ((1 − α) M)`: 1 at the maximum, 0 at the floor (the last line above: `α = 0.8`, wealth 100, 95, 90, 85 and 80 against a maximum of 100). `DrawdownCushion(inner, alpha=0.8)` (slot `sizers`, name `drawdown_cushion`; `inner` is any sizer or spec) multiplies the inner size by it. With `normalise=False` the function returns `(W − αM)⁺ / W`, and `μ/σ²` times `W` times it is the exact Grossman–Zhou risky amount (`gz_risky_allocation`). `DrawdownCushion` is stateful: its running maximum is the highest equity it has seen, updated when it sizes and by `observe(ctx)`, so call `observe` on every bar (a strategy that sizes only at entries sees only the equity at those moments and its cushion lags), and use a new instance per backtest or `reset()`. Gaps, costs and sizes that are set only at entries break the guarantee; a hard `MaxDrawdown` protection stays the last resort.
+
 ## Limits
 
 - Estimation error dominates. Expected returns are plain sample means, which are noisy; prefer `min_variance`, `risk_parity` or `hrp` unless you supply a better forecast by overriding `OptimizedPortfolio.expected_returns` in a subclass.
@@ -461,9 +580,12 @@ That run only shows that the options work together on a synthetic universe; the 
 - The factor model is a plain OLS regression per asset, with no shrinkage and no cross-sectional estimation. It assumes factor and specific returns are uncorrelated.
 - Parametric VaR assumes normal returns.
 - Not modelled: transaction-cost-aware sizing beyond the L1 turnover penalty and the hard turnover limit, factor-exposure constraints, foreign-ownership room, and T+n cash rules in `discrete_allocation` (it allocates one cash amount; the engine still decides what settles). Cardinality and minimum position are non-convex and solved by branch-and-bound or a heuristic, always labelled in `Allocation.notes`.
+- `portfolio.dynamic` (section 12) solves the quadratic-cost problem for a constant `Σ`, `Λ`, `B`, Gaussian AR(1) signals and unconstrained positions; quadratic costs approximate a square-root impact only locally, and `optimized_portfolio` does not use it (the pipeline's `limits.partial` takes its rate).
+- `kelly_fraction_from_evidence` shrinks only for selection (the trial count and the dispersion of the trials' Sharpe ratios); it does not model regime change, fat tails or an unstable volatility, and its drawdown bound is the GBM one.
 - `mean_risk`: the LP measures are exact, but the dense simplex scales with the number of scenarios squared. Measured here (random one-factor data, NumPy installed): CVaR with 250 scenarios and 10 assets 0.07 s, 30 assets 0.3 s; CDaR 0.8 s; MAD 0.4 s. With `backend="python"` the 120-scenario, 10-asset CVaR took 0.12 s; expect minutes for thousands of scenarios and use fewer, more recent scenarios (`scenario_window`).
 - `evar`, `gmd`, `ulcer`, `slpm`, `semi_variance`, `variance`, `std` in `mean_risk`, and `l2` / `tracking_error` combined with a scenario measure, use cutting planes: the result is approximate (reported gap, usually below 1e-6 relative) and labelled so. Use `minimum_variance` for exact variance.
 - Scenario CVaR, MAD and drawdown optimisers fit the sample, so they inherit its noise: CVaR at 95% from 250 daily scenarios is decided by about twelve days. Risk budgeting on piecewise-linear measures may stall at a risk-contribution error around 1e-3 (reported in `info["rc_error"]`).
 - Drawdowns are on the uncompounded cumulative-return path, which is what makes them linear; `drawdown_path(r, compounded=True)` measures the compounded one but the optimisers do not.
 
 References: Ledoit and Wolf (2003, 2004), *Honey, I Shrunk the Sample Covariance Matrix*; Spinu (2013), *An Algorithm for Computing Risk Parity Weights*; López de Prado (2016), *Building Diversification Portfolios that Outperform Out of Sample*; He and Litterman (1999), *The Intuition Behind Black–Litterman Model Portfolios*.
+References (sections 12 and 13): Gârleanu and Pedersen (2013), *Dynamic Trading with Predictable Returns and Transaction Costs*, *Journal of Finance* 68(6); Grossman and Zhou (1993), *Optimal Investment Strategies for Controlling Drawdowns*, *Mathematical Finance* 3(3); Bailey and López de Prado (2014), *The Deflated Sharpe Ratio*; Harvey and Liu (2015), *Backtesting*; MacLean, Thorp and Ziemba (2011), *The Kelly Capital Growth Investment Criterion*; Thorp (2006), *The Kelly Criterion in Blackjack, Sports Betting and the Stock Market*.

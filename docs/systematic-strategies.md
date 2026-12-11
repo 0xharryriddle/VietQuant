@@ -1,9 +1,10 @@
 # Systematic strategies: signals, strategies, factors and relative value
 
-Four modules supply the research side of a fund:
+Five modules supply the research side of a fund:
 
 - `vietquant.fund.signals`: pure, causal functions from a **return panel** to per-date weights (time-series momentum, trend, cross-sectional momentum, carry, value, risk parity, volatility management) and a weight backtest.
 - `vietquant.fund.strategies`: the same maths wrapped as engine strategies, registered by name so a fund spec can use them.
+- `vietquant.fund.momentum`: the Daniel–Moskowitz momentum crash guard, residual momentum, and value-momentum and multi-factor blends ([below](#momentum-upgrades-and-blends)).
 - `vietquant.fund.factors`: Fama–French 2x3 factors, Carhart momentum, quality-minus-junk, betting-against-beta and generic sorts from a characteristics panel.
 - `vietquant.fund.relative_value`: variance swaps and the volatility risk premium, merger arbitrage, and crypto perpetual funding and basis trades.
 
@@ -64,21 +65,26 @@ Ten independent 20 %-volatility markets give about 10 % realised book volatility
 |---|---|---|
 | `tsmom` | `TimeSeriesMomentum` | sign of the trailing return per instrument at a volatility target (default 252 days, 40 %) |
 | `trend_following` | `TrendFollowing` | multi-lookback trend at a portfolio volatility target (default lookbacks 21, 63, 252; 10 %) |
-| `xs_momentum_ls` | `CrossSectionalMomentumLS` | dollar-neutral 12-1 rank-centred momentum (`skip=21`) |
+| `xs_momentum_ls` | `CrossSectionalMomentumLS` | dollar-neutral 12-1 rank-centred momentum (`skip=21`); `crash_guard` (off by default) scales it by the Daniel–Moskowitz dynamic weight |
 | `carry` | `CarryStrategy` | long high carry, short low carry from a supplied mapping, a dated mapping or a macro series |
 | `risk_parity_vol_target` | `RiskParityVolTarget` | inverse-vol or ERC long book at a volatility target with a leverage cap |
+| `residual_momentum_ls` | `ResidualMomentumLS` | dollar-neutral momentum of factor-model residual returns scaled by residual volatility (Blitz, Huij & Martens) |
+| `value_momentum_ls` | `ValueMomentumLS` | 50/50 blend of the 5-year value measure and 12-1 momentum (Asness, Moskowitz & Pedersen) |
+| `multi_factor_blend` | `MultiFactorBlend` | rank-weighted blend of momentum, residual momentum and value, optionally risk-equalised and scaled to a volatility target |
 
 They derive from one base that gathers a return panel from the bars, calls the pure signal function, and rebalances through `Context.rebalance` every `rebalance_every` bars. Use them from a fund spec (`"strategy": {"name": "tsmom", "params": {...}}`), a lab backtest config, or in Python:
 
 ```python
 from vietquant.backtest.strategy import build_strategy
 
-print(sorted(n for n in ("tsmom", "trend_following", "xs_momentum_ls", "carry", "risk_parity_vol_target")
+names = ("tsmom", "trend_following", "xs_momentum_ls", "carry", "risk_parity_vol_target",
+         "residual_momentum_ls", "value_momentum_ls", "multi_factor_blend")
+print(sorted(n for n in names
              if build_strategy(n, {"carry": {"ES": 0.01}} if n == "carry" else {}) is not None))
 ```
 
 ```text
-['carry', 'risk_parity_vol_target', 'trend_following', 'tsmom', 'xs_momentum_ls']
+['carry', 'multi_factor_blend', 'residual_momentum_ls', 'risk_parity_vol_target', 'trend_following', 'tsmom', 'value_momentum_ls', 'xs_momentum_ls']
 ```
 
 Pitfalls of the engine versions:
@@ -88,6 +94,169 @@ Pitfalls of the engine versions:
 - `rebalance_every > 1` lets positions drift between rebalances; `backtest_weights` models this with `None` entries (hold units).
 - Financing in `backtest_weights` is an annual rate on net exposure above 100 % of equity; leave 0 for margined futures, FX and perps, whose financing sits in the excess return.
 - The engine is single-currency: every instrument must be USD quoted. `USD/JPY` is refused in a USD account; use `6J`.
+
+## Momentum upgrades and blends
+
+`vietquant.fund.momentum` takes the same return panels as `signals`, with the same timing: element `t` uses data through `t`, weights decided at `t` earn the return of `t + 1`, and a date on which a signal is not yet defined gives `{}` (flat) or `None`. Each function has a perturbation test. The three tools are pure functions and registered strategies.
+
+### Momentum crash guard (Daniel and Moskowitz 2016)
+
+Momentum is long past winners and short past losers (WML). After a market decline the winners are low-beta stocks and the losers high-beta ones, so when the market rebounds WML behaves like a written call on the market. Daniel and Moskowitz find that the worst momentum months follow bear markets and come with high volatility. They size WML by a forecast of its own mean over its variance.
+
+```
+I_B[t]    = 1 if the market's cumulative return over the last 24 months < 0, else 0        (bear indicator)
+s2m[t]    = variance of daily market returns over the last 126 days
+mu[t]     = g0 + g_int * I_B[t] * s2m[t]       OLS of wml[s] on I_B[s-1] s2m[s-1], expanding window (Eq. 4, 9)
+sig2[t]   = variance of daily WML returns over the last 126 days                  (Table 7, "dyn, out-of-sample")
+scale[t]  = c * mu[t] / sig2[t]                                                      (Eq. 6, c = 1 / (2 lambda))
+weights   = scale[t] * cross_sectional_momentum weights                              c: expanding, so the book's volatility is vol_target
+```
+
+`dynamic_momentum_scale(wml, market, ...)` works on any WML series and returns the scale with its forecasts (`DynamicMomentum`). `dynamic_momentum_weights(returns, lookback, skip, gross, market=None, ...)` builds the base book, measures its WML returns, and scales it. The market defaults to the equal-weighted mean of the panel; pass `market=` for an index. The scale can be negative, as in the paper, where the dynamic weight is negative in 82 months; `min_scale=0` turns the guard into a pure exposure cut and `max_scale` caps the leverage. In the engine it is the opt-in `crash_guard` parameter of `xs_momentum_ls` (`True` for the defaults or a mapping of these options, plus `market_symbol` to take the market from a bar series):
+
+```json
+{"name": "xs_momentum_ls", "params": {"crash_guard": {"vol_target": 0.15, "min_scale": 0.0}, "market_symbol": "SPY"}}
+```
+
+What the code does on a planted crash, with two panics (a high-volatility bear market, then a sharp rebound) in which the WML mean is set to -0.3 % a day, and 1.2 bp a day outside them:
+
+```python
+import random
+import statistics
+
+from vietquant.fund.momentum import dynamic_momentum_scale
+
+rng = random.Random(5)
+episodes = [(400, 0.0004, 0.008, False), (100, -0.003, 0.02, True), (60, 0.008, 0.03, True),
+            (400, 0.0004, 0.008, False), (100, -0.003, 0.02, True), (60, 0.008, 0.03, True),
+            (300, 0.0004, 0.008, False)]
+market, wml, panic = [], [], []
+for length, drift, vol, stressed in episodes:
+    for _ in range(length):
+        market.append(rng.gauss(drift, vol))
+        wml.append(rng.gauss(-0.003 if stressed else 0.0012, 0.008))
+        panic.append(stressed)
+opts = dict(bear_window=120, variance_window=40, wml_variance_window=40, min_periods=60)
+paper = dynamic_momentum_scale(wml, market, **opts)
+floor = dynamic_momentum_scale(wml, market, min_scale=0.0, **opts)
+second = range(960, 1120)  # the second panic; the first one trained the forecast
+calm = [paper.scale[i] for i in range(700, len(wml)) if not panic[i]]
+print(f"median scale in calm periods {statistics.median(calm):.2f}; mean scale in the second panic "
+      f"{statistics.fmean(paper.scale[i] for i in second):.2f}")
+print(f"summed daily WML return over the second panic: static {sum(wml[i] for i in second):+.1%}, "
+      f"guard {sum(paper.returns[i] for i in second):+.1%}, guard with floor 0 "
+      f"{sum(floor.returns[i] for i in second):+.1%}")
+```
+
+```text
+median scale in calm periods 0.24; mean scale in the second panic -2.14
+summed daily WML return over the second panic: static -48.2%, guard +69.7%, guard with floor 0 -9.8%
+```
+
+The guard needs history: the bear window, then `min_periods` observations for the regression and again for the volatility calibration, about `max(bear_window, lookback) + 2 * min_periods` bars (756 with the defaults of 504, 252 and 126); the book is flat until then. The paper fits a GJR-GARCH(1,1) to WML for its in-sample variance forecast and sets `lambda` in sample. VietQuant implements the out-of-sample version the paper reports in Table 7, a 126-day variance and a causal `c`, and not the GARCH. `vol_target=0.19` is the volatility of the market in the paper's sample, not a recommendation.
+
+### Residual momentum (Blitz, Huij and Martens 2011)
+
+Total-return momentum loads on the factors that moved during the formation window. Residual momentum ranks stocks on what is left after a factor regression:
+
+```
+r[i,u] = a_i + sum_k b[i,k] F[k,u] + e[i,u]      OLS over the last `window` periods (36 months), intercept included
+score  = sum_{u in formation} e[i,u] / sd_u(e[i,u])      formation = the `lookback - skip` periods ending `skip` before t (12-1)
+weights = rank-centred weights of the scores (dollar neutral)
+```
+
+`residual_momentum_scores(returns, factors=None, window=756, lookback=252, skip=21)` returns the scores per symbol; `factors` is a panel of factor returns on the same timeline (market, SMB, HML from `fund.factors.fama_french_factors`, or index and size proxies) and the default is the equal-weighted market. Rolling sums make each date O(1) in `window`; a `None` return or factor inside the window gives a `None` score, and collinear or constant factors raise `ValueError`. The residuals have zero mean over the regression window, so a drift that spans the whole window is absorbed by the intercept and only a move inside the formation window scores. The strategy `residual_momentum_ls` takes `factor_symbols` (bar series used as factors and left out of the ranking). A planted example, with three low-beta winners and three high-beta losers in a market that rallies through the formation window:
+
+```python
+import random
+
+from vietquant.fund.momentum import residual_momentum_scores
+from vietquant.fund.signals import cross_sectional_momentum
+
+rng = random.Random(7)
+names = [f"S{i:02d}" for i in range(20)]
+winners, losers = names[:3], names[3:6]
+beta = {s: 0.8 + 0.4 * rng.random() for s in names}
+beta.update(dict.fromkeys(winners, 0.2))
+beta.update(dict.fromkeys(losers, 1.8))
+first, last = 200 - 40, 200 - 1 - 5  # the formation window of the last date
+market = [rng.gauss(0.008 if first <= t <= last else 0.0, 0.008) for t in range(200)]
+panel = {
+    s: [
+        beta[s] * market[t]
+        + (0.004 if s in winners else -0.004 if s in losers else 0.0) * (first <= t <= last)
+        + rng.gauss(0, 0.004)
+        for t in range(200)
+    ]
+    for s in names
+}
+scores = residual_momentum_scores(panel, {"mkt": market}, window=60, lookback=40, skip=5)
+residual = sorted(names, key=lambda s: scores[s][-1], reverse=True)
+total_w = cross_sectional_momentum(panel, lookback=40, skip=5)[-1]
+total = sorted(names, key=total_w.__getitem__, reverse=True)
+print("planted winners", winners, "planted losers", losers)
+print("residual momentum top 3 / bottom 3:", residual[:3], residual[-3:])
+print("total-return momentum top 3 / bottom 3:", total[:3], total[-3:])
+```
+
+```text
+planted winners ['S00', 'S01', 'S02'] planted losers ['S03', 'S04', 'S05']
+residual momentum top 3 / bottom 3: ['S01', 'S02', 'S00'] ['S05', 'S04', 'S03']
+total-return momentum top 3 / bottom 3: ['S05', 'S04', 'S03'] ['S02', 'S00', 'S01']
+```
+
+### Value and momentum, and the multi-factor blend (Asness, Moskowitz and Pedersen 2013)
+
+Value and momentum returns are negatively correlated, so a blend diversifies. `multi_factor_blend(returns, signals, coefficients=None, gross=2.0, scale="none", vol_target=None, groups=None, ...)` turns each score panel in `signals` (momentum, residual momentum, value, carry or your own) into rank-centred weights and sums them:
+
+```
+W_k[t] = rank_weights(score_k[t], gross)                        (with `groups`: ranked inside each class, equal gross per class)
+w[t]   = sum_k c_k m_k[t] W_k[t]                                 c_k = coefficients (default 1/K); VME = 1/2 value + 1/2 momentum
+m_k[t] = 1                                   scale="none"
+m_k[t] = mean_j(sigma_j[t]) / sigma_k[t]     scale="inverse_vol": each component carries equal risk; sigma_k is the EWMA volatility of book k
+w[t]  *= vol_target / sigma_blend[t]         optional; sigma_blend is the EWMA volatility of the unscaled blend; max_leverage caps sum |w|
+```
+
+The blend is `{}` until every component has a book, so a value-momentum blend is flat until the five-year value score exists rather than silently becoming momentum only. `value_momentum_weights(returns, lookback, skip, years, periods_per_year, weights=(0.5, 0.5), ...)` is the paper's 50/50 factor, and the strategies are `value_momentum_ls` (preset) and `multi_factor_blend` (`signals` from `momentum`, `residual_momentum`, `value`; `coefficients`, `scale`, `vol_target`, `max_leverage`). Without `scale` and `vol_target` a rebalance reads only as much history as the longest signal needs.
+
+### Measured on synthetic worlds
+
+`examples/fund/momentum_study.py` simulates seeded worlds: a market with calm, bear and rebound regimes, 30 stocks with market betas between 0.4 and 1.6, a slow idiosyncratic drift per stock (the planted momentum) and a weak pull of each stock's idiosyncratic level back to zero (the planted value). Each variant trades monthly at 10 bps per unit of turnover and is scored over the dates on which all six have weights (at least 5.5 years in, because of the value measure). The six variants are the only ones tried, and none was tuned (`vol_target=0.15`, the paper's windows). Run on 2026-12-11 on commit `536950d` plus this change's uncommitted files, Python 3.11 on macOS (about 21 s each):
+
+```text
+$ uv run python examples/fund/momentum_study.py --world moderate --seeds 20
+world=moderate, 20 seeds, 30 stocks, 2900 days, cost 10.0 bps
+variant                 net mean  median    >0  gross  turnover/yr
+momentum 12-1               0.87    0.96  20/20   0.98          8.7
+crash guard (paper)         0.65    0.82  18/20   0.77         16.1
+crash guard, floor 0        0.78    0.82  19/20   0.90         14.4
+residual momentum           1.08    1.20  20/20   1.22         10.1
+value (5y)                 -0.25   -0.10   8/20  -0.20          4.3
+value + momentum            0.51    0.51  16/20   0.61          4.8
+mean correlation of value and momentum returns: -0.35
+best of 6 variants per seed: median DSR 0.821, median BHY-haircut Sharpe 0.90
+
+$ uv run python examples/fund/momentum_study.py --world harsh --seeds 20
+world=harsh, 20 seeds, 30 stocks, 2900 days, cost 10.0 bps
+variant                 net mean  median    >0  gross  turnover/yr
+momentum 12-1               0.17    0.12  13/20   0.26          9.1
+crash guard (paper)         0.24    0.24  15/20   0.35         15.7
+crash guard, floor 0        0.28    0.23  15/20   0.38         11.3
+residual momentum           1.07    1.16  20/20   1.21         10.1
+value (5y)                 -0.09   -0.09   9/20  -0.04          4.6
+value + momentum            0.09    0.13  13/20   0.17          5.0
+mean correlation of value and momentum returns: -0.26
+best of 6 variants per seed: median DSR 0.898, median BHY-haircut Sharpe 0.79
+```
+
+The `moderate` world has bears of 60 to 100 days at -0.25 % a day and rebounds of 30 to 50 days at +0.6 %; the `harsh` world has bears of 80 to 140 days at -0.3 % and rebounds of 40 to 70 days at +0.7 %. Read the table for what it is: a planted world, so these are properties of the code on that world and not evidence about markets.
+
+- Residual momentum has the highest net Sharpe ratio in both worlds and is positive on 20 of 20 seeds, because the world plants idiosyncratic trends and the market betas contaminate total-return momentum. That is the Blitz et al. mechanism by construction.
+- The crash guard helps in the harsh world (0.17 to 0.24 net, 0.28 with `min_scale=0`) and does not in the moderate one (0.87 to 0.65, 0.78 with the floor). It raises turnover from about 9 to 14 to 16 times a year, which the 10 bps cost already includes. Daniel and Moskowitz report a doubling of the Sharpe ratio on 1927 to 2013 US equities; these worlds do not reproduce it, and the planted panics are far fewer than 87 years of them.
+- The value measure does not earn here (the planted pull of 1/1500 a day is weak next to the market betas in a price-only score), so the 50/50 blend is below momentum alone, and the value-momentum correlation is -0.35 and -0.26, not the -0.6 of the paper.
+- DSR deflates the best of the six variants of each seed by six trials, with the variance of the six Sharpe ratios as the trial variance. The median DSR of 0.82 and 0.90 and the BHY-haircut Sharpe ratios of 0.90 and 0.79 are the evidence left after trying six variants on one world; they say nothing about 2,900 days of real data. No real equity panel was used: the repository holds only synthetic fixtures, and no real data was available locally.
+
+Limits: the engine strategies recompute the signals over the history at each rebalance (as the other fund strategies do), the guard needs about three years of bars, residual momentum with the equal-weighted default factor includes each stock in its own market, `value` needs `years + 0.5` years of bars, the paper's GJR-GARCH variance and in-sample `lambda` are not implemented, and the world above is not calibrated to any market. French-library numbers are not reproducible exactly, and the same holds for any factor built here.
 
 ## Cross-sectional factors
 
@@ -192,6 +361,7 @@ Markets: variance swaps are OTC (VIX-style replication applies to SPX options; f
 ## Validation
 
 - `tests/test_fund_signals.py`, `test_fund_strategies.py`: hand-computed oracles (leverage 2.0 and 1.0, the sign of a negative return, `delta = 60/61`, rank weights, FX carry -0.95238 %, futures carry +2.0408 %, inverse-vol weights 2/3 and 1/3 at 9.428 % volatility, the volatility-managed identity); EWMA volatility against `pandas 2.3.3` `ewm(com=60).var(bias=True)`, rank weights against `scipy 1.17.1 rankdata`, covariance against `numpy 2.4.6 np.cov`, ERC against a SLSQP solve; `backtest_weights` against an independent dollar-position loop; engine strategies against `backtest_weights` (per-bar difference below 1e-6); perturbation tests for every signal. Those reference libraries are not dependencies; the literal values sit in the tests with a comment naming the call.
+- `tests/test_fund_momentum.py`: planted effects on seeded panels. The dynamic scale turns negative (and with `min_scale=0` flat) in a planted panic and the guarded book gains where the static one loses 48 %; the mean forecast equals an explicit expanding OLS and the calibration identity `c * sd(raw returns) = vol_target` holds to 1e-9; residual momentum ranks the planted winners first and the planted losers last (total-return momentum ranks them backwards), and its scores equal a window regression of `portfolio.risk.fit_factor_model`; blends equal the hand-weighted rank books, the value-momentum blend equals `0.5 value_weights + 0.5 cross_sectional_momentum`, groups split the gross, inverse-vol levers the quieter component by about the volatility ratio, and the engine strategies match `backtest_weights` to 2e-6 and use the same weights from a tail as from the whole history. Perturbation tests cover the guard, the residual scores and the blends.
 - `tests/test_fund_factors.py`: the shrunk beta (1.6 to 1.36), BAB weights (beta 0.7 and 1.4 give long 1.4286, short 0.7143), rank weights, an SMB/HML hand table, the 2x3 sort against a naive loop, and recovery of planted premia.
 - `tests/test_fund_relative_value.py`: the payoff 562,500, the flat-volatility strike (error about 8e-6), a Heston check against the closed-form expected variance, the implied probability 0.83333, the funding and basis arithmetic, and the Binance worked example.
 
@@ -201,6 +371,8 @@ Markets: variance swaps are OTC (VIX-style replication applies to SPX options; f
 - Jegadeesh, Titman (1993), *JF* 48(1):65-91. Frazzini, Pedersen (2014), "Betting against beta", *JFE* 111(1):1-25.
 - Koijen, Moskowitz, Pedersen, Vrugt (2018), "Carry", *JFE* 127(2):197-225. Asness, Moskowitz, Pedersen (2013), *JF* 68(3):929-985.
 - Maillard, Roncalli, Teiletche (2010), *JPM* 36(4):60-70. Moreira, Muir (2017), *JF* 72(4):1611-1644.
+- Daniel, Moskowitz (2016), "Momentum crashes", *JFE* 122(2):221-247. Blitz, Huij, Martens (2011), "Residual momentum", *Journal of Empirical Finance* 18(3):506-521.
+- Harvey, Liu, Zhu (2016), "... and the cross-section of expected returns", *RFS* 29(1):5-68. McLean, Pontiff (2016), "Does academic research destroy stock return predictability?", *JF* 71(1):5-32. Both are used by the haircut functions of [analytics](analytics.md).
 - Fama, French (1993) *JFE* 33(1):3-56; (2015) *JFE* 116(1):1-22. Carhart (1997), *JF* 52(1):57-82. Asness, Frazzini, Pedersen (2019), *Review of Accounting Studies* 24(1):34-112. Novy-Marx, Velikov (2022), *JFE* 143(1):80-106.
 - Demeterfi, Derman, Kamal, Zou (1999), *More than you ever wanted to know about volatility swaps*. Bollerslev, Tauchen, Zhou (2009), *RFS* 22(11):4463-4492. Mitchell, Pulvino (2001), *JF* 56(6):2135-2175. Schmeling, Schrimpf, Todorov (2023), *Crypto carry*, BIS Working Paper 1087.
 

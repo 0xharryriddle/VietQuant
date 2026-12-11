@@ -162,9 +162,12 @@ Registered fund strategies and their parameters (defaults in the guide for each)
 |---|---|
 | `tsmom` | `lookback`, `vol_target`, `center_of_mass`, `annualisation`, `max_leverage`, `rebalance_every` |
 | `trend_following` | `lookbacks`, `vol_target`, `center_of_mass`, `annualisation`, `max_leverage`, `target` (`portfolio` or `instrument`), `rebalance_every` |
-| `xs_momentum_ls` | `lookback`, `skip`, `gross`, `rebalance_every` |
+| `xs_momentum_ls` | `lookback`, `skip`, `gross`, `rebalance_every`, `crash_guard` (`true` or a mapping of the dynamic-momentum options), `market_symbol` |
 | `carry` | `carry` (`"universe"` takes the generator's carry panel, or a symbol mapping) or `carry_macro`, `mode` (`rank` or `sign`), `gross`, `rebalance_every` |
 | `risk_parity_vol_target` | `window`, `method` (`inverse_vol` or `erc`), `target_vol`, `max_leverage`, `periods_per_year`, `rebalance_every` |
+| `residual_momentum_ls` | `window`, `lookback`, `skip`, `gross`, `factor_symbols`, `rebalance_every` |
+| `value_momentum_ls` | `lookback`, `skip`, `value_years`, `periods_per_year`, `weights`, `scale`, `vol_target`, `max_leverage`, `gross`, `rebalance_every` |
+| `multi_factor_blend` | `signals` (from `momentum`, `residual_momentum`, `value`), `coefficients`, `lookback`, `skip`, `window`, `value_years`, `periods_per_year`, `factor_symbols`, `scale`, `vol_target`, `max_leverage`, `gross`, `rebalance_every` |
 
 Any other registered strategy name also works, including your own plugins. See [systematic strategies](systematic-strategies.md).
 

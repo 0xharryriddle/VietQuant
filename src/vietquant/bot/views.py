@@ -113,7 +113,40 @@ _LABELS: dict[str, tuple[str, str]] = {
     "next": ("kỳ sau", "next"),
     "updated": ("cập nhật", "updated"),
     "ab_sig": ("Khác biệt có ý nghĩa: {who} tốt hơn", "Significant: {who} is better"),
-    "ab_wait": ("Chưa đủ bằng chứng (|t| < 2)", "No clear difference yet (|t| < 2)"),
+    "ab_wait": (
+        "Chưa đủ bằng chứng: dãy tin cậy còn chứa 0",
+        "Not enough evidence yet: the sequence still contains 0",
+    ),
+    "ab_can_stop": ("có thể dừng", "may stop"),
+    "ab_futile": (
+        "Không có khác biệt ≥ {x}: nên dừng",
+        "No difference as large as {x}: consider stopping",
+    ),
+    "ab_paired": ("theo cặp", "paired"),
+    "ab_mean": ("trung bình", "mean"),
+    "ab_median": ("trung vị", "median"),
+    "ab_pairs": ("cặp", "pairs"),
+    "ab_p": ("p xem liên tục", "always-valid p"),
+    "ab_cs": ("dãy tin cậy {c}%", "{c}% sequence"),
+    "ab_unit_markout": ("bps doanh số (markout)", "bps of turnover (markout)"),
+    "ab_dropped": (
+        "{n} cặp bị bỏ vì một khối không khớp lệnh",
+        "{n} pair(s) dropped: a block had no turnover",
+    ),
+    "ab_robust": ("Trung vị", "Median"),
+    "ab_trimmed": ("TB cắt {p}%", "trimmed {p}%"),
+    "ab_sign_p": ("p dấu", "sign p"),
+    "ab_variance": ("phương sai", "variance"),
+    "ab_mde": ("MDE", "MDE"),
+    "ab_target": ("mục tiêu", "target"),
+    "ab_seen": ("mức đang thấy", "seen so far"),
+    "ab_eta": ("Để thấy {e} ({w})", "To see {e} ({w})"),
+    "ab_left": ("còn", "left"),
+    "ab_logged": (
+        "Đã ghi vào nghiên cứu {study} (lần thử #{trial})",
+        "Logged as trial #{trial} of study {study}",
+    ),
+    "ab_auto": ("tự dừng khi có kết luận", "auto-stop on a conclusion"),
     "per_block": ("USD mỗi khối", "USD per block"),
     "of": ("trong", "of"),
     "washout": ("bỏ qua đầu khối", "washout"),
@@ -148,11 +181,24 @@ _NOTES: dict[str, tuple[str, str]] = {
         "lag later, sampled every 250 ms over the last 10 minutes at most.",
     ),
     "ab": (
-        "Tham số đổi qua lại giữa A và B theo từng khối, thứ tự ngẫu nhiên theo cặp; đầu mỗi "
-        "khối bị bỏ qua để vị thế cũ lắng xuống. Vị thế mang từ khối trước sang vẫn gây nhiễu.",
-        "The parameter alternates between A and B in blocks, in paired random order; the start "
-        "of each block is not measured so the previous inventory settles. Inventory carried "
-        "between blocks still adds noise.",
+        "Tham số đổi qua lại giữa A và B theo từng cặp khối liền kề, thứ tự trong cặp ngẫu nhiên; "
+        "đầu mỗi khối bị bỏ qua để vị thế cũ lắng xuống. Kết quả chính là hiệu A − B của hai khối "
+        "trong mỗi cặp: trôi dạt của thị trường vào hiệu với hai dấu ngược nhau nên trung bình "
+        "không bị lệch. p xem liên tục và dãy tin cậy hợp lệ ở mọi thời điểm, nên nhìn bao lần "
+        "cũng không làm tăng báo động giả; dãy tin cậy không chứa 0 nghĩa là có thể dừng. "
+        "MDE là hiệu nhỏ nhất thấy được với xác suất 80% ở số cặp đó, tính từ độ lệch chuẩn "
+        "thật của hiệu; phần dự báo là số cặp cần nếu mức hiện tại là thật. Dãy dấu (trung vị) "
+        "không cần giả định phân phối. Vị thế mang từ khối trước sang vẫn gây nhiễu.",
+        "The parameter alternates between A and B in adjacent block pairs, the order inside a "
+        "pair random; the start of each block is not measured so the previous inventory settles. "
+        "The main result is A − B of the two blocks of each pair: market drift enters the "
+        "difference with both signs, so its mean is unbiased. The always-valid p and the "
+        "confidence sequence hold at every moment, so looking as often as you like does not "
+        "raise the false-alarm rate; a sequence that excludes 0 means you may stop. MDE is the "
+        "smallest difference seen with 80% probability at that many pairs, from the measured "
+        "sd of the differences; the forecast is the number of pairs needed if the effect "
+        "shown is real. The sign test (median) needs no distribution assumption. Inventory "
+        "carried between blocks still adds noise.",
     ),
 }
 
@@ -549,6 +595,22 @@ def _val(value: Any) -> str:
     return str(value)
 
 
+def _unit(test: Any, ui: UI) -> str:
+    return ui("ab_unit_markout") if test.outcome == "markout" else ui("per_block")
+
+
+def _pval(p: Any) -> str:
+    if not isinstance(p, float) or not math.isfinite(p):
+        return "-"
+    return "<0.001" if p < 0.001 else num(p, 3)
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 5400:
+        return f"{num(seconds / 60, 0)} min"
+    return f"{num(seconds / 3600, 1)} h"
+
+
 def ab_view(test: Any, ui: UI) -> str:
     s = test.summary()
     rows = []
@@ -571,15 +633,58 @@ def ab_view(test: Any, ui: UI) -> str:
         f"· {ui('washout')} {num(test.washout_s, 0)} s\n"
     )
     text += pre(table(rows, ["", "value", "n", "USD", "sd", "bps"]))
+    pairs, seq, power = s["pairs"], s["sequential"], s["power"]
+    est = "median" if s["statistic"] == "median" else "mean"
     text += (
-        f"A − B = <b>{num(s['diff'], 2, sign=True)}</b> {ui('per_block')} "
-        f"(se {num(s['se'], 2)}, t {num(s['t'], 2)})\n"
+        f"A − B = <b>{num(seq['estimate'], 2, sign=True)}</b> {_unit(test, ui)} "
+        f"({ui('ab_paired')}, {ui('ab_' + est)})\n"
+        f"{pairs} {ui('ab_pairs')} · {ui('ab_p')} <b>{_pval(seq['p'])}</b> · "
+        f"{ui('ab_cs', c=num((1 - s['alpha']) * 100, 0))} "
+        f"[{num(seq['lower'], 2, sign=True)}, {num(seq['upper'], 2, sign=True)}]\n"
     )
-    t = s["t"]
-    if isinstance(t, float) and math.isfinite(t) and abs(t) >= 2:
-        text += "✅ " + ui("ab_sig", who="A" if t > 0 else "B")
+    decision = s["decision"]
+    if decision["winner"]:
+        text += "✅ " + ui("ab_sig", who=decision["winner"]) + " · " + ui("ab_can_stop") + "\n"
+    elif decision["reason"] == "futility":
+        text += "🛑 " + ui("ab_futile", x=num(test.target, 2)) + "\n"
     else:
-        text += "⏳ " + ui("ab_wait")
+        text += "⏳ " + ui("ab_wait") + "\n"
+    if s["pairs_dropped"]:
+        text += f"⚠️ {ui('ab_dropped', n=s['pairs_dropped'])}\n"
+    robust = s["robust"]
+    if pairs:
+        text += (
+            f"{ui('ab_robust')}: {num(robust['median'], 2, sign=True)} · "
+            f"{ui('ab_trimmed', p=num(robust['trim'] * 100, 0))} "
+            f"{num(robust['trimmed'], 2, sign=True)}"
+            f" · {ui('ab_sign_p')} {_pval(robust['sign_p'])}\n"
+        )
+    if s["cuped"] is not None:
+        ratio = s["cuped"]["variance_ratio"]
+        text += f"CUPED: {ui('ab_variance')} ×{num(ratio, 2)}\n"
+    if power["mde"] == power["mde"]:  # not nan
+        text += f"{ui('ab_mde')} {num(power['mde'], 2)} ({pairs} {ui('ab_pairs')})"
+        if power["mde_planned"] == power["mde_planned"] and power["planned_pairs"] > pairs:
+            text += f" · {num(power['mde_planned'], 2)} ({power['planned_pairs']} {ui('ab_pairs')})"
+        text += "\n"
+    if power["effect"] is not None:
+        which = ui("ab_target") if power["effect_is_target"] else ui("ab_seen")
+        seq_pairs = power["pairs_sequential"]
+        if seq_pairs is None:
+            text += f"{ui('ab_eta', e=num(power['effect'], 2), w=which)}: ∞\n"
+        else:
+            left = _duration(power["eta_s"]) if power["eta_s"] is not None else "-"
+            text += (
+                f"{ui('ab_eta', e=num(power['effect'], 2), w=which)}: ≈{seq_pairs} "
+                f"{ui('ab_pairs')} ({ui('ab_left')} {left})\n"
+            )
+    recorded = s["recorded"]
+    if recorded.get("study"):
+        text += f"📒 {ui('ab_logged', study=recorded['study'], trial=recorded['trial'])}\n"
+    elif recorded.get("study_error"):
+        text += f"📒 {esc(recorded['study_error'])}\n"
+    if test.auto_stop and not test.finished:
+        text += f"⏹ {ui('ab_auto')}\n"
     return text + note(ui, "ab")
 
 

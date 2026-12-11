@@ -9,7 +9,10 @@ less than one lot.  ``Sizer.order`` sends the signed market (or limit) order.
 Sizers: :class:`FixedSize`, :class:`PercentOfEquity`, :class:`AllIn` (cash), :class:`FixedRisk`
 (a fraction of equity lost at the stop), :class:`KellyCapped` (Kelly fraction, scaled and capped)
 and :class:`VolatilityTarget` (notional such that the position's annualised volatility is the
-target).  ``max_fraction`` on any sizer caps the notional at that fraction of equity.
+target).  ``max_fraction`` on any sizer caps the notional at that fraction of equity.  The fund
+layer adds :class:`~vietquant.fund.sizing.EvidenceKelly` (Kelly on a Sharpe ratio shrunk for the
+search that found it) and :class:`~vietquant.fund.sizing.DrawdownCushion` (any sizer scaled by the
+Grossman-Zhou drawdown cushion), registered here by name and loaded on first use.
 
 Names are resolved by :data:`sizers` (slot ``sizers`` of :mod:`vietquant.layers`): a
 :class:`Sizer` subclass registered there, or installed under the entry-point group
@@ -26,9 +29,10 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from vietquant.backtest.strategy import Context
-from vietquant.plugins import Registry
+from vietquant.plugins import Registry, lazy
 
 __all__ = [
     "SIZERS",
@@ -359,6 +363,11 @@ SIZERS: Mapping[str, type[Sizer]] = {
     "vol_target": VolatilityTarget,
 }
 
+_FUND_SIZERS: Mapping[str, Any] = {
+    "evidence_kelly": lazy("vietquant.fund.sizing:EvidenceKelly"),
+    "drawdown_cushion": lazy("vietquant.fund.sizing:DrawdownCushion"),
+}
+
 
 def _is_sizer(value: object) -> bool:
     return isinstance(value, type) and issubclass(value, Sizer)
@@ -370,7 +379,7 @@ sizers: Registry[type[Sizer]] = Registry(
     _is_sizer,
     "a Sizer subclass that implements notional(ctx, symbol, price, stop) -> Decimal and is "
     "built as cls(**params)",
-    lambda: dict(SIZERS),
+    lambda: {**SIZERS, **_FUND_SIZERS},
     usage='sizer_from_spec(N) or sizer_from_spec({"name": N, **params})',
 )
 

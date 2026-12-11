@@ -15,7 +15,9 @@ are not complete yet, so nothing from today leaks into the decision).  Every mar
 order it submits becomes a *parent order* worked by the inner executor over the **remaining
 finer bars of that day**: an execution algorithm of :mod:`vietquant.backtest.algos`
 (:class:`~vietquant.backtest.algos.Twap`, :class:`~vietquant.backtest.algos.Vwap`,
-:class:`~vietquant.backtest.algos.Pov`, :class:`~vietquant.backtest.algos.SpreadGated`, or your
+:class:`~vietquant.backtest.algos.Pov`, :class:`~vietquant.backtest.algos.SpreadGated`,
+:class:`~vietquant.backtest.algos.ScheduleAlgo` (an Almgren-Chriss, Obizhaeva-Wang or
+Gatheral-Schied-Slynko schedule), or your
 own object with ``children(parent, view)``).  Children are ordinary engine orders, so costs,
 slippage, participation caps, lots, price limits and T+n settlement all apply.  Parents that are
 not finished at the end of the day are cancelled (``carry=True`` keeps them).
@@ -47,6 +49,7 @@ from vietquant.backtest.algos import (
     ExecAlgo,
     ParentOrder,
     Pov,
+    ScheduleAlgo,
     SpreadGated,
     Twap,
     Vwap,
@@ -63,7 +66,9 @@ def algo_from_spec(spec: object) -> ExecAlgo:
     """An execution algorithm from an object with ``children``, a name (defaults) or
     ``{"name": ..., **params}``: ``twap`` (``slices``, ``every``), ``vwap`` (``profile``,
     ``horizon``, ``period``, ``lookback``), ``pov`` (``rate``, ``max_slice``), ``spread_gated``
-    (``inner`` spec, ``max_spread_bps``, ``max_wait``)."""
+    (``inner`` spec, ``max_spread_bps``, ``max_wait``), ``schedule`` (``model`` ``ac`` / ``ow`` /
+    ``gss`` with its parameters, ``horizon``, ``slices``, ``every``, ``child_type``,
+    ``limit_ticks``; see :class:`~vietquant.backtest.algos.ScheduleAlgo`)."""
     if hasattr(spec, "children"):
         return spec  # type: ignore[return-value]
     params: dict[str, Any] = {}
@@ -87,14 +92,22 @@ def algo_from_spec(spec: object) -> ExecAlgo:
         if name == "spread_gated":
             inner = algo_from_spec(params.pop("inner", {"name": "twap", "slices": 1}))
             return SpreadGated(inner, **params)
+        if name == "schedule":
+            return ScheduleAlgo(**params)
     except TypeError as exc:
         raise ValueError(f"invalid parameters for algo {name}: {exc}") from None
-    raise ValueError(f"unknown algo {name!r}; choose from twap, vwap, pov, spread_gated")
+    raise ValueError(f"unknown algo {name!r}; choose from twap, vwap, pov, spread_gated, schedule")
 
 
 def _algo_spec(algo: object) -> object:
     """JSON-safe description of an algorithm (class name and fields for the built-ins)."""
-    names = {Twap: "twap", Vwap: "vwap", Pov: "pov", SpreadGated: "spread_gated"}
+    names = {
+        Twap: "twap",
+        Vwap: "vwap",
+        Pov: "pov",
+        SpreadGated: "spread_gated",
+        ScheduleAlgo: "schedule",
+    }
     name = names.get(type(algo))  # type: ignore[call-overload]
     if name is None or not dataclasses.is_dataclass(algo):
         return type(algo).__name__

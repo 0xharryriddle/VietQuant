@@ -19,6 +19,7 @@ quoted from Binance USD-M.
 | `examples/hft/cross_venue_grid.py` | Runs the maker and a reference-blind control over half spreads, queue models and latency scenarios, chosen on one half of a recording and judged on the other. |
 | `cross_venue_maker` (event runtime) | The same maker as a [runtime strategy](live.md#built-in-strategies), for paper, testnet and live nodes on real feeds. |
 | `examples/live/paper_cross_venue.py`, `verify_paper_session.py` | Run a paper session with the venues' own rules, then audit its recording, replay it in backtest mode and run the tick simulator on it. |
+| `vietquant.optimal.mm_kit.MakerKit` and its options on both makers | An alpha term on the fair value, a `quote_models` slot (`fixed`, `avellaneda_stoikov`, `glft`), measured adverse selection, cancel-on-lead and an in-flight fence, all off by default. See [the HFT kit](hft-kit.md), which also has the out-of-sample comparison with v2. |
 
 Everything here is a simulation. It never sends an order; [live crypto](live-crypto.md) covers that side.
 

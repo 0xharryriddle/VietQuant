@@ -1,4 +1,4 @@
-"""The ``vietquant learn`` course: ten lessons in Vietnamese and English with graded exercises.
+"""The ``vietquant learn`` course: eighteen lessons in Vietnamese and English with graded exercises.
 
 Lessons are Markdown files shipped as package data (``lessons/<lang>/NN-<slug>.md``) with a small
 front matter (``id``, ``title``, ``summary``, ``exercises``).  Their runnable code blocks are

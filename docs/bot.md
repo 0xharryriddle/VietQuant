@@ -83,7 +83,7 @@ Every user has a role. A **viewer** reads, a **trader** also runs, stops, pauses
 | `/resume [session]` | trader | Re-arm the kill switch (asks for confirmation) |
 | `/flatten [session]` | trader | Pause, then close every position with reduce-only IOC orders (asks for confirmation) |
 | `/set [session[:strategy]] param value` | trader | Change a parameter inside the bounds of the config (asks for confirmation) |
-| `/ab [session] param A B [block minutes] [blocks]`, `/ab status`, `/ab stop` | trader | Live A/B test of two values of one parameter (asks for confirmation) |
+| `/ab [session] param A B [block minutes] [blocks] [key=value …]`, `/ab status`, `/ab stop` | trader | Live A/B test of two values of one parameter, read with always-valid statistics (asks for confirmation); options and reading: [A/B testing](#ab-testing) |
 | `/price COIN` | viewer | Hyperliquid book, funding and open interest, Binance USD-M best bid and ask, mark and funding, and the mid difference in bps |
 | `/ask question`, `/recipes`, `/recipe name` | viewer | Research jobs: a [Research Card](ask.md) for a question (sent as text and HTML), the recipe list, one recipe |
 | `/audit [session]` | viewer | [Audit](live.md#replay-and-recording) the session's last recording against the venue rules and the config's limits |
@@ -128,7 +128,177 @@ Jeff Yan describes the graphs he watched while running high-frequency trading in
 - **Loop lag**: how late the bot's 250 ms timer fires. A busy event loop delays everything else; an alert fires above `alerts.loop_lag_ms`.
 - **Edge at the fill and markouts** (`/markouts`): for each fill, the mid when the fill was heard minus the fill price (for a buy; the opposite for a sell) in bps, and the same at 1, 10 and 60 s later. Edge at the fill minus a markout is what the market took back: adverse selection. The t-statistic says whether a mean is distinguishable from zero.
 - **Lead-lag** (`/lead`): from both mids sampled every 250 ms over the last 10 minutes, the correlation of the reference's move with the traded instrument's move 0 to 2 s later. The bot waits for a minute of samples and prints the level under which a correlation is noise (2/√n).
-- **A/B test** (`/ab`): the parameter alternates between A and B in blocks; each pair of blocks is in random order (a seeded shuffle), the first quarter of a block (at most 30 s) is a washout that is not measured, and each block's equity change, fills and turnover are kept. The result is the difference of the mean P&L per block with its standard error and Welch t. Inventory carried from one block into the next adds noise: read |t| < 2 as no difference yet. The parameter returns to its earlier value at the end.
+- **A/B test** (`/ab`): the parameter alternates between A and B in randomised pairs of adjacent blocks and the result is read with statistics that stay valid however often you look; see [A/B testing](#ab-testing).
+
+## A/B testing
+
+`/ab` follows Jeff Yan's case for live experiments next to simulation ([thread of 15 May 2023](https://threadreaderapp.com/thread/1658249121520832512.html), re-read 2026-12-11): "your result also includes your market impact", but "it's extremely easy to mess up the setup statistically and trick yourself". He asks for control and test groups kept as segregated as possible, for priors on the size of the effect, and for a meta-model fitted over a series of results. This section says how the bot designs the test, what it computes, what looking at the result early does to it, and how to read the screen.
+
+### Design
+
+- **Randomised pairs of adjacent blocks.** The two values of one parameter run in blocks of `block minutes`. Block `2k` and `2k+1` form pair `k`: one block of A and one of B, in an order drawn from the test's seed (shown when the test starts, so the schedule can be reproduced). The first quarter of each block (at most 30 s) is a washout and is not measured. With an odd number of blocks the last block has no partner and is left out of the analysis.
+- **What each block keeps.** The equity change, fills, turnover, the value of the markouts that matured after `markout_s` = 10 s (the mid then, minus the fill price, times the quantity, signed by side) and the fees. The bot's washout is at least 15 s, longer than the markout horizon, so the markouts counted in a block come from fills made while its own value was set. The block also keeps the realised volatility of the traded mid (square root of the sum of squared 250 ms returns), which only CUPED uses.
+- **Primary outcome: the paired difference** `d_k = y_A,k − y_B,k` of the two blocks of pair `k`. `y` is the block's equity change in USD (`outcome=pnl`, the default) or, with `outcome=markout`, the markout-adjusted P&L per notional, `(markout value − fees) / turnover × 10⁴` in bps. A pair in which a block has no turnover has no bps value: it is dropped, counted and shown on the screen. That conditions on trading, so an arm that fills less can look better per notional; the USD outcome sees the fill rate.
+- **Why pairs.** If the order inside a pair is random, drift (a trend in volatility, inventory carried over from the block before) enters `d_k` with the sign of the order, so it averages out: `E[d_k]` is the effect of A over B. A fixed A-then-B order would put the whole drift into the estimate. Under the sharp null, with no effect on any block, `d_k` is also symmetric around zero whatever the shape of the blocks' P&L, which is what makes the sign test below valid.
+- **Statistic.** `stat=mean` (default) tests the mean of `d`; `stat=median` tests its median with a sign test. Both report the median and the 10 % trimmed mean of `d` next to the main result, descriptively.
+- **CUPED** (`cuped=on`): each pair's `d_k` is adjusted with the difference of the two blocks' *previous-block* realised volatility `z_k`, a covariate the treatment of this block cannot touch. The coefficient is fitted only on earlier pairs and is 0 until 5 pairs exist.
+- **Stopping.** The test ends after its blocks, at `/ab stop`, or, with `auto=on`, after the first complete pair (at least 4) whose confidence sequence excludes 0, or, when `effect=` is given, lies inside `(−effect, +effect)`. The parameter returns to its earlier value whichever way it ends.
+
+### Statistics
+
+With `n` complete pairs, `d̄` and `s` the mean and sample sd of `d`:
+
+```text
+mixture likelihood ratio   Λ_n = (1 + n τ²)^(-1/2) · [ Q / (Q − τ² S² / (1 + n τ²)) ]^(n/2)
+                           Q = Σ d_k²,   S = Σ d_k,   τ = 0.5 (prior sd of the effect, in sd units)
+always-valid p-value       p_n = min( 1, min_{m ≤ n} 1 / Λ_m )
+confidence sequence        d̄_n ± r_n,  r_n² = v (K − 1) / (1 − K / c),  v = (n−1) s² / n,
+                           c = 1 + n τ²,  K = (√c / α)^(2/n)   (the whole line while K ≥ c)
+minimum detectable effect  MDE = (z_(1−α/2) + z_(1−β)) · s / √n        (exact t version also shown)
+pairs for effect δ         n = ((z_(1−α/2) + z_(1−β)) · s / δ)²        (fixed horizon, 80 % power)
+CUPED                      d_k − θ_k z_k,  θ_k = Σ_(j<k) z_j d_j / Σ_(j<k) z_j²
+```
+
+- **Where `Λ_n` comes from.** It is the mixture likelihood ratio of Johari, Pekelis & Walsh (their Eq. 7, mixing distribution on the effect) with the variance integrated out under the right Haar prior, the Bayes factor of Grünwald, de Heide & Koolen ("Safe testing", Sec. 4.3, who note that Lai 1976 proposed the same construction with other priors on the effect). Because it is the likelihood ratio of the data with the scale divided out, it is a nonnegative martingale under the null for every sd, and Ville's inequality gives `P(sup_n Λ_n ≥ 1/α) ≤ α` for Gaussian `d`. `msprt_gaussian` is the known-variance mixture of Johari et al.; its confidence sequence is Howard, Ramdas, McAuliffe & Sekhon's two-sided normal-mixture boundary (their Eq. 14). The code checks the closed form of `Λ_n` against numerical integration over the scale and the effect (`tests/test_ab_sequential.py`).
+- **Always-valid p-value** `p_n` is Johari et al.'s Theorem 1 for this test: reject at level `α` whenever you like, and the false-positive rate stays at most `α`. The **confidence sequence** is the running intersection of the sets of means the test has not rejected (their Proposition 1); it excludes 0 exactly when `p_n ≤ α`. It is the whole line for the first few pairs and narrows as pairs come in; with the default `τ` it is informative from about 7 pairs.
+- **Sign test** (`stat=median`, and the sign `p` shown on every screen): each pair is a trial that succeeds when `d_k > 0`; under the sharp null the success probability is ½ by the randomisation. A Beta(1, 1) mixture of the Bernoulli likelihood ratio gives `Λ_n = B(1 + k, 1 + n − k) · 2ⁿ`, the same running-minimum p-value, and a confidence sequence for the median from order statistics. It needs no shape assumption and costs power: see the table.
+- **MDE and forecast.** `MDE` is the smallest mean difference a fixed-horizon paired *t*-test with `n` pairs detects with 80 % power, from the observed sd of `d`; the screen shows it for the pairs so far and for the planned number of pairs. "To see δ" is `sequential_horizon`: the number of pairs at which the test above would stop if the mean and sd stayed at δ and the observed sd. `δ` is `effect=` when given, otherwise the mean seen so far (labelled "seen so far"; the mean of a few pairs is itself noisy, so read it as a scale and not as a promise). The time left is that many blocks times the block length.
+- **Selection counts.** Every finished test is also a trial of a [Study](studies.md#live-ab-tests-from-the-bot), so choosing the best of many tests is deflated like any other search; the always-valid `p` of one test says nothing about the best of fifty.
+
+Fixed-horizon planning on its own (`vietquant.stats.sequential`, run on 2026-12-11 with `uv run python -c …`):
+
+```text
+mde_paired(100, 1.0)                        0.2802   # (1.96 + 0.8416) / 10, the textbook value
+mde_paired(12, 1.0) / (…, exact=True)       0.8087 / 0.8887
+sample_size_paired(0.5, 1.0, exact=False)   32       # ceil((2.8016 / 0.5)²)
+sample_size_paired(0.5, 1.0)                34       # exact t; power at 34 pairs: 0.8078
+sample_size_paired(0.6, 1.0)                24
+```
+
+### What peeking does
+
+A fixed-horizon *t*-test read after every pair and stopped the first time `|t|` passes its 5 % critical value rejects a true null far more often than 5 %; the mixture test does not. Simulated pair differences with standard deviation 1, 60 pairs per run, 4 000 runs, seed 2026 (2026-12-11, `uv run python script.py` with the script below):
+
+```python
+import math, random, statistics
+from vietquant.stats.sequential import cuped_predictable, msprt_sign, msprt_t, t_quantile
+
+N, RUNS, rng = 60, 4000, random.Random(2026)
+crit = {n: t_quantile(0.975, n - 1) for n in range(2, N + 1)}
+
+def stop_naive(x):  # the fixed-horizon t-test, read after every pair from the fifth
+    s = q = 0.0
+    for n, v in enumerate(x, 1):
+        s += v
+        q += v * v
+        if n >= 5:
+            m = s / n
+            sd = math.sqrt((q - n * m * m) / (n - 1))
+            if sd > 0 and abs(m / (sd / math.sqrt(n))) > crit[n]:
+                return n
+
+for effect in (0.0, 0.6):  # true mean difference in units of the difference's sd
+    runs = [[rng.gauss(effect, 1.0) for _ in range(N)] for _ in range(RUNS)]
+    for name, rule in (("naive t, peeking", stop_naive),
+                       ("msprt_t", lambda x: msprt_t(x).rejected_at),
+                       ("msprt_sign", lambda x: msprt_sign(x).rejected_at)):
+        stops = [s for s in map(rule, runs) if s is not None]
+        print(f"effect {effect}: {name:17s} rejects {len(stops) / RUNS:.3f}, "
+              f"mean stop at pair {statistics.mean(stops):.1f}")
+
+# CUPED with a coefficient fitted on earlier pairs only; z is a randomised covariate difference
+hits, ratios = 0, []
+for _ in range(RUNS):
+    z = [rng.gauss(0, 1) for _ in range(N)]
+    d = [1.2 * zi + rng.gauss(0, 0.6) for zi in z]  # no treatment effect; rho^2 = 0.8
+    fit = cuped_predictable(d, z)
+    ratios.append(fit.variance_ratio)
+    hits += msprt_t(fit.adjusted).rejected_at is not None
+print(f"CUPED, no effect: rejects {hits / RUNS:.3f}, variance ratio {statistics.mean(ratios):.2f}")
+```
+
+```text
+effect 0.0: naive t, peeking  rejects 0.291, mean stop at pair 18.3
+effect 0.0: msprt_t           rejects 0.023, mean stop at pair 27.6
+effect 0.0: msprt_sign        rejects 0.022, mean stop at pair 19.5
+effect 0.6: naive t, peeking  rejects 0.998, mean stop at pair 13.5
+effect 0.6: msprt_t           rejects 0.954, mean stop at pair 27.7
+effect 0.6: msprt_sign        rejects 0.784, mean stop at pair 30.3
+CUPED, no effect: rejects 0.016, variance ratio 0.28
+```
+
+Read: with no effect, peeking at every pair from the fifth makes the ordinary test claim a difference in 29 % of tests; `msprt_t` and `msprt_sign` stay under 5 % (2.3 % and 2.2 %, conservative as a mixture test is). With a true effect of 0.6 sd, the peeking test and the mixture test both find it, but only the mixture test's answer is trustworthy. The price of validity: the mean stopping pair is 27.7 against 13.5 for the (invalid) peeking test, and the sign test finds the effect in 78 % of runs against 95 % for `msprt_t`. For comparison, a fixed-horizon test planned for 80 % power at 0.6 sd would have used 24 pairs and nothing else; it cannot stop earlier or later without losing its guarantee. CUPED with a coefficient learned from earlier pairs cut the variance of the differences to 28 % when 80 % of it came from the covariate (the ideal is 20 %), and kept the false-positive rate at 1.6 %.
+
+### Reading the screen
+
+Rendered on 2026-12-11 by `ab_view` from the script below (synthetic P&L: A is worth +9 USD a block over B, noise sd 6 USD, a drift of 0.5 USD a block; the Telegram markup is shown as sent, and the explanation under the numbers is folded):
+
+```python
+import random
+from decimal import Decimal as D
+from vietquant.bot.sessions import ABTest
+from vietquant.bot.views import UI, ab_view
+
+test = ABTest("xv", ("xv-btc",), "half_spread_bps", (D(2), D(4)), {}, 600, 30, 24, seed=7, target=2.0)
+rng = random.Random(3)
+for i, arm in enumerate(test.schedule):
+    pnl = 0.5 * i + (9.0 if arm == 0 else 0.0) + rng.gauss(0, 6.0)  # A is worth +9 USD per block
+    test.results.append({"arm": arm, "pnl": pnl, "fills": 12, "turnover": 3000.0})
+    if len(test.results) in (12, 24):
+        print(ab_view(test, UI("en")), "\n")
+```
+
+```text
+🧪 <b>xv</b> · A/B half_spread_bps
+block 24/24 × 10 min · washout 30 s
+<pre>   value   n     USD    sd     bps
+─  ─────  ──  ──────  ────  ──────
+A      2  12  +14.75  3.93  +49.17
+B      4  12   +4.28  5.58  +14.28</pre>A − B = <b>+10.47</b> USD per block (paired, mean)
+12 pairs · always-valid p <b>0.023</b> · 95% sequence [+1.87, +19.07]
+✅ Significant: A is better · may stop
+Median: +8.84 · trimmed 10% +10.55 · sign p 0.038
+MDE 6.35 (12 pairs)
+To see 2.00 (target): ≈129 pairs (left 39.0 h)
+<blockquote expandable>…</blockquote>
+```
+
+- The arm table is per block: the value, how many blocks, the mean P&L, its sd and the P&L per unit of turnover. It is descriptive; the test is on the line below it.
+- `A − B = +10.47 USD per block (paired, mean)` is `d̄`. Positive means A earned more (for `outcome=markout`, A has the higher markout-adjusted bps).
+- `always-valid p` and the `95% sequence` are valid at this very moment and at every earlier or later one, so you may open `/ab status` as often as you like. While the sequence still contains 0, the screen says `⏳ Not enough evidence yet`; when it excludes 0 it says `✅ Significant: A is better · may stop`. When `effect=` is set and the sequence lies inside `(−effect, +effect)`, it says `🛑 No difference as large as … : consider stopping`.
+- `Median`, `trimmed` and `sign p` are the robust view. If the mean is significant but the median and the sign `p` are not, a few large blocks drive the result.
+- `MDE 6.35 (12 pairs)` is what these pairs could have detected; a second figure appears while pairs remain in the plan. `To see 2.00 (target): ≈129 pairs (left 39.0 h)` is the forecast above.
+- `CUPED: variance ×r` appears when CUPED is on (`r` is the variance of the adjusted differences over that of the raw ones); `⚠️ n pair(s) dropped` when a markout pair had no turnover; the last line says which study trial the finished test became.
+
+### Options
+
+`/ab [session] param A B [block minutes] [blocks]` still works as before: 10-minute blocks, 12 blocks, pnl outcome, mean statistic, no auto-stop. Add `key=value` words anywhere after the command; the bot accepts only these keys, each once, with bounded values, and answers with the usage line otherwise. The confirmation message repeats the design and, when `effect=` is given and the session already ran an A/B test with the same outcome, the number of pairs that effect needs at that test's sd.
+
+| Key | Values | Meaning |
+|---|---|---|
+| `outcome` | `pnl` (default), `markout` | USD per block, or markout-adjusted bps per notional |
+| `stat` | `mean` (default), `median` | Gaussian mixture test of the mean, or the distribution-free sign test |
+| `alpha` | 0.001 … 0.2 (default 0.05) | Level of the always-valid p-value and the sequence |
+| `effect` | positive number, in the outcome's unit | The smallest effect worth detecting: drives the forecast and the futility stop |
+| `auto` | `on`, `off` (default) | End the test when the sequence excludes 0 (or, with `effect`, lies inside ±effect) |
+| `cuped` | `on`, `off` (default) | Adjust each pair with the previous blocks' realised volatility |
+
+### What is recorded
+
+Each finished test, whether it ran out, stopped early or was stopped with `/ab stop`, is appended as one JSON line to `ab_tests.jsonl` in the bot's `state_dir` (design, seed, the per-pair differences, the final p-value, sequence, robust and power figures, and how it ended). With at least two complete pairs it is also recorded as a trial of the [Study](studies.md#live-ab-tests-from-the-bot) `bot-ab-<session>` in `state_dir/experiments.db`. That makes the ledger a table to fit "a meta-model to a series of results" on, as Yan suggests, and the study counts how many tests were run when someone reports the best one.
+
+### Limits
+
+- The mixture test assumes Gaussian differences. In simulation, heavy tails (Student *t* with 3 d.f.) made it conservative, and random order inside the pairs keeps skewed blocks symmetric under the sharp null (`tests/test_ab_sequential.py`); but autocorrelation between pairs, or an arm that changes the *shape* of P&L without changing its mean, is not covered by the guarantee. The sign test needs none of that and is less powerful.
+- Pairs are adjacent in time in one market. Inventory carried across blocks and impact that outlasts a washout leak between arms; the washout and the random order reduce this and do not remove it. The two arms never run at the same time, so this is not the segregated design Yan prefers when it is available.
+- One test's `p` is valid for that test. Running many tests and acting on the best one needs the study's deflation.
+- CUPED's adjusted series has a data-dependent coefficient, so its guarantee is approximate (1.6 % false positives in the simulation above); the covariate is the previous block's volatility, which is only moderately predictive, and CUPED gains nothing when the volatility does not drive P&L.
+- Minimum detectable effects and forecasts use the sd measured so far; with a handful of pairs the sd, and so these figures, are themselves uncertain.
+- A paper session shows how the strategy behaves against simulated fills and live prices, not live execution; an A/B result in paper says nothing about fills on a venue.
+
+### Sources
+
+Pages read for this section (2026-12-11): Yan's thread above; Johari, Pekelis & Walsh, "Always valid inference: continuous monitoring of A/B tests" ([arXiv 1512.04922](https://arxiv.org/abs/1512.04922), Operations Research 70(3), 2022), the mSPRT, Theorem 1 and Proposition 1; Howard, Ramdas, McAuliffe & Sekhon, "Time-uniform, nonparametric, nonasymptotic confidence sequences" ([arXiv 1810.08240](https://arxiv.org/abs/1810.08240), Annals of Statistics 49(2), 2021), Eq. 14; Grünwald, de Heide & Koolen, "Safe testing" ([arXiv 1906.07801](https://arxiv.org/abs/1906.07801)), Sec. 4.3 (Lai 1976 is cited there and was not read); Deng, Xu, Kohavi & Walker, "Improving the sensitivity of online controlled experiments by utilizing pre-experiment data", WSDM 2013 ([PDF](https://exp-platform.com/Documents/2013-02-CUPED-ImprovingSensitivityOfControlledExperiments.pdf)), Eq. 3 to 5, and the condition that a covariate must not be affected by the treatment. The exact-*t* power and sample size are the standard noncentral *t* calculation, checked in the tests against a simulation and the normal formula.
 
 ## Safety
 
@@ -209,7 +379,7 @@ from vietquant.bot.telegram import TelegramTransport
 
 - `BotConfig.load(path, setup=False)` validates a config file.
 - `TelegramTransport(token, api_base=..., poll_timeout_s=50, drop_pending=False)`: the poller and sender threads; `send`, `edit`, `answer`, `send_file` and `set_commands` return futures on the event loop.
-- `SessionManager(config, allow_live=False, notify=None, node_factory=None, rules_factory=None, provider_factory=None)` owns the sessions: `start`, `stop`, `pause`, `resume`, `flatten`, `pause_all`, `set_param`, `params`, `start_ab`, `stop_ab`. Sessions run on the bot's event loop with `TradingNode.run_live`, so a command reads a session's state between two events without locks. The factories are injection points for tests.
+- `SessionManager(config, allow_live=False, notify=None, node_factory=None, rules_factory=None, provider_factory=None)` owns the sessions: `start`, `stop`, `pause`, `resume`, `flatten`, `pause_all`, `set_param`, `params`, `start_ab`, `stop_ab` (`start_ab` takes `outcome`, `statistic`, `alpha`, `effect`, `auto_stop` and `cuped`). Sessions run on the bot's event loop with `TradingNode.run_live`, so a command reads a session's state between two events without locks. The factories are injection points for tests.
 - `SessionMonitor(runtime, pairs=..., limits=...)` subscribes to a node's bus and keeps the statistics behind the views in bounded memory: `pnl()`, `positions()`, `fill_table()`, `latency()`, `lead()`, `alerts(cfg)`.
 - `Bot(config, transport, sessions=..., setup=False)`; `await bot.run()` until `await bot.stop()`.
 - `CrossVenueMaker.set_param(name, value)` and `params()` are what `/set` calls; another strategy becomes tunable from the chat by defining `TUNABLE`, `params()` and `set_param()`.
@@ -218,6 +388,6 @@ from vietquant.bot.telegram import TelegramTransport
 
 - The commands were exercised against a loopback stand-in for the Bot API with live market feeds, inside the container too; against Telegram's servers only the connection, the greeting and `getMe` were checked.
 - One process, one machine: sessions run in the bot's process, so stopping the bot stops them; they start again when it comes back, with fresh positions in paper mode (a paper account does not survive a restart). Testnet and live nodes keep their kill-switch state file.
-- The A/B test measures P&L per block in one market; inventory and market regimes carry over between blocks, and a few blocks give a wide standard error.
+- The A/B test measures one market's blocks one after another; inventory and market regimes carry over between blocks, and a few blocks give a wide confidence sequence ([limits](#ab-testing)).
 - Markouts use the mid when the bot heard the fill; a paper fill is stamped by the paper venue, not by an exchange.
 - Discord is not built.

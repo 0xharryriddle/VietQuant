@@ -120,6 +120,11 @@ def _load() -> dict[str, Generator]:
         _bank_tail,
     )
 
+    # isort: split
+    # after the original bank, so that the order of its generators (and with it the round-robin
+    # of ``generate_many``) is unchanged
+    from vietquant.training import _bank_foundations, _bank_hft  # noqa: F401
+
     return GENERATORS
 
 

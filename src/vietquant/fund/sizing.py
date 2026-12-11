@@ -24,30 +24,63 @@ unit, ``r`` the risk-free rate in the same unit; all functions are pure and use 
 * Capacity: net profit per trade ``Q (a - k sqrt(Q))`` with ``k = Y sigma / sqrt(V)`` (square-root
   impact, Torre 1997; Toth et al. 2011) is maximal at ``Q* = (2a / (3k))^2`` where the impact cost
   is ``2a/3`` and the net profit is ``Q* a / 3``.
+* Evidence-aware Kelly (:func:`kelly_fraction_from_evidence`): the edge is the Sharpe ratio
+  ``SR = mu / sigma`` *estimated* on ``n`` observations and, usually, picked as the best of ``N``
+  trials, so it is biased upwards.  Pure sampling error in ``mu`` does not by itself lower the
+  growth-optimal ``f`` (expected log growth is linear in ``mu``); the shrinkage comes from the
+  selection: ``SR`` is cut by the expected maximum Sharpe of ``N`` unskilled trials (the
+  benchmark of the Deflated Sharpe Ratio, Bailey and Lopez de Prado, *J. Portfolio Management*
+  40(5), 94-107, 2014) or by the multiple-testing haircut of Harvey and Liu (*J. Portfolio
+  Management* 42(1), 13-28, 2015), the Kelly leverage ``f* = SR_adj / sigma`` is scaled by a
+  fraction ``c`` (Thorp argues for a fraction; Benter's rule: at most one half) and ``c`` is
+  capped so that the probability of
+  ever losing a share ``1 - x`` of wealth is at most ``p`` (``x^(2/c - 1) <= p``).  The cap is
+  exact for the continuous GBM with known drift equal to the adjusted edge: a model, not a
+  guarantee.
+* Drawdown cushion (:func:`gz_cushion_scale`): ``(W - alpha M)^+ / ((1 - alpha) M)``, the Grossman-
+  Zhou cushion over its largest value, 1 at the running maximum and 0 at the floor ``alpha M``;
+  it scales a base leverage (:class:`DrawdownCushion`).  With ``normalise=False`` the scale is
+  ``(W - alpha M)^+ / W`` and ``(mu / sigma^2)`` times it is the exact Grossman-Zhou risky share.
 
 Causality: :func:`kelly_fraction_series` uses data through ``t`` for element ``t``.  Everything
-else is a function of the arguments only.  Estimated means are noisy: shrink them and use a
-fraction of Kelly.
+else is a function of the arguments only (the :class:`DrawdownCushion` sizer keeps the highest
+equity it has seen).  Estimated means are noisy: shrink them and use a fraction of Kelly.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 
+from vietquant.analytics import (
+    deflated_sharpe_ratio,
+    excess_kurtosis,
+    expected_max_sharpe,
+    haircut_sharpe,
+    skewness,
+)
+from vietquant.backtest.sizers import Sizer, sizer_from_spec
+from vietquant.backtest.strategy import Context
 from vietquant.optimal.impact import sqrt_impact
 from vietquant.portfolio._linalg import LinAlgError, check_covariance, dot, quad, solve
 
 __all__ = [
     "CapacityEstimate",
+    "DrawdownCushion",
+    "EvidenceKelly",
+    "KellyEvidence",
     "capacity_estimate",
     "fundamental_law_ir",
+    "gz_cushion_scale",
     "gz_floor",
     "gz_risky_allocation",
     "kelly_drawdown_probability",
     "kelly_fraction",
     "kelly_fraction_for_drawdown_probability",
+    "kelly_fraction_from_evidence",
+    "kelly_fraction_from_returns",
     "kelly_fraction_series",
     "kelly_growth_rate",
     "kelly_growth_ratio",
@@ -391,3 +424,331 @@ def capacity_estimate(alpha: float, sigma: float, adv: float, y: float = 1.0) ->
     q = (2.0 * a / (3.0 * k)) ** 2
     cost = sqrt_impact(q, v, s, yy)
     return CapacityEstimate(q, k, cost, a - cost, q * (a - cost))
+
+
+# ----------------------------------------------------------------------------------------
+# Evidence-aware Kelly
+# ----------------------------------------------------------------------------------------
+
+SHRINK_METHODS = ("none", "deflated", "bonferroni", "holm", "bhy")
+
+
+@dataclass(frozen=True, slots=True)
+class KellyEvidence:
+    """Result of :func:`kelly_fraction_from_evidence`.
+
+    ``sharpe`` is the estimate, ``adjusted_sharpe`` the one the leverage is built on (same sign,
+    never larger in magnitude), ``shrinkage = adjusted / sharpe`` (``None`` for a zero estimate),
+    ``dsr`` the Deflated Sharpe Ratio probability when it can be computed.  ``full_kelly`` is the
+    naive ``sharpe / sigma``, ``adjusted_kelly`` the same on the adjusted edge.  ``fraction`` is
+    the Kelly multiple actually used (``min`` of the requested one and ``drawdown_cap``),
+    ``leverage = fraction * adjusted_kelly`` (clipped to ``max_leverage``) and ``binding`` says
+    what set it: ``"fraction"``, ``"drawdown"`` or ``"max_leverage"``.
+    """
+
+    sharpe: float
+    adjusted_sharpe: float
+    shrinkage: float | None
+    method: str
+    dsr: float | None
+    sigma: float
+    full_kelly: float
+    adjusted_kelly: float
+    fraction: float
+    drawdown_cap: float | None
+    leverage: float
+    binding: str
+
+
+def kelly_fraction_from_evidence(
+    sharpe: float,
+    n_obs: int,
+    sigma: float,
+    *,
+    n_trials: int = 1,
+    shrink: str = "deflated",
+    sr_variance: float | None = None,
+    rank: int = 1,
+    skew: float = 0.0,
+    kurtosis: float = 3.0,
+    fraction: float = 0.5,
+    drawdown_x: float | None = None,
+    drawdown_probability: float | None = None,
+    max_leverage: float | None = None,
+) -> KellyEvidence:
+    """Fractional Kelly leverage on a Sharpe ratio shrunk for estimation and selection.
+
+    ``sharpe`` is the estimated Sharpe ratio per period (not annualised: ``mean / std`` of the
+    excess returns), ``n_obs`` the number of return observations behind it and ``sigma`` the
+    standard deviation of the strategy's period returns at unit leverage, so the full-Kelly
+    leverage is ``sharpe / sigma`` (= ``mu / sigma^2``).
+
+    ``shrink`` cuts the edge for the search that found it, using ``n_trials`` (the number of
+    strategies tried, from a :class:`~vietquant.research.study.Study` or your own count):
+
+    * ``"deflated"``: subtract the expected maximum Sharpe of ``n_trials`` unskilled trials
+      (:func:`vietquant.analytics.expected_max_sharpe`, the benchmark of the Deflated Sharpe
+      Ratio), floored at zero; needs ``sr_variance``, the variance of the per-period Sharpe
+      across the trials, when ``n_trials > 1``;
+    * ``"bonferroni"``, ``"holm"``, ``"bhy"``: the Harvey-Liu haircut
+      (:func:`vietquant.analytics.haircut_sharpe`) of the strategy ranked ``rank`` among
+      ``n_trials`` by p-value, which assumes normal returns;
+    * ``"none"``: no shrinkage (the naive Kelly).
+
+    A negative edge is shrunk in magnitude and keeps its sign (a short edge picked from many is as
+    exaggerated as a long one).  ``fraction`` in ``(0, 1]`` is the Kelly multiple.  Giving both
+    ``drawdown_x`` and ``drawdown_probability`` caps the multiple at ``c`` with
+    ``x^(2/c - 1) = drawdown_probability`` (:func:`kelly_fraction_for_drawdown_probability`):
+    the chance of wealth ever touching ``x`` of its start stays at or below the target if the
+    adjusted edge is the true one.  ``max_leverage`` clips ``|leverage|``.  ``skew`` and
+    ``kurtosis`` (not excess) only enter the reported ``dsr``.
+    """
+    sr = _finite("sharpe", sharpe)
+    if isinstance(n_obs, bool) or not isinstance(n_obs, int) or n_obs < 2:
+        raise ValueError("n_obs must be an integer >= 2")
+    sig = _positive("sigma", sigma)
+    if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 1:
+        raise ValueError("n_trials must be a positive integer")
+    if shrink not in SHRINK_METHODS:
+        raise ValueError(f"shrink must be one of {', '.join(SHRINK_METHODS)}")
+    c = _positive("fraction", fraction)
+    if c > 1.0:
+        raise ValueError("fraction must be in (0, 1]")
+    if (drawdown_x is None) != (drawdown_probability is None):
+        raise ValueError("give drawdown_x and drawdown_probability together")
+    magnitude = abs(sr)
+    sign = -1.0 if sr < 0 else 1.0
+    if sr_variance is not None:
+        sr_variance = _nonneg("sr_variance", sr_variance)
+    if shrink == "none":
+        adjusted = magnitude
+    elif shrink == "deflated":
+        if n_trials > 1 and sr_variance is None:
+            raise ValueError("shrink='deflated' with n_trials > 1 needs sr_variance")
+        adjusted = max(0.0, magnitude - expected_max_sharpe(n_trials, sr_variance or 0.0))
+    else:
+        haircut = haircut_sharpe(magnitude, n_obs, n_trials, method=shrink, rank=rank)
+        adjusted = float(haircut["adjusted_sharpe"] or 0.0)  # type: ignore[arg-type]
+    dsr = None
+    if n_trials == 1 or sr_variance is not None:
+        dsr = deflated_sharpe_ratio(sr, n_obs, skew, kurtosis, n_trials, sr_variance or 0.0)
+    cap = None
+    if drawdown_x is not None and drawdown_probability is not None:
+        cap = kelly_fraction_for_drawdown_probability(drawdown_x, drawdown_probability)
+    used, binding = c, "fraction"
+    if cap is not None and cap < c:
+        used, binding = cap, "drawdown"
+    adjusted_kelly = sign * adjusted / sig
+    leverage = used * adjusted_kelly
+    if max_leverage is not None:
+        limit = _positive("max_leverage", max_leverage)
+        if abs(leverage) > limit:
+            leverage, binding = math.copysign(limit, leverage), "max_leverage"
+    return KellyEvidence(
+        sharpe=sr,
+        adjusted_sharpe=sign * adjusted,
+        shrinkage=None if magnitude == 0.0 else adjusted / magnitude,
+        method=shrink,
+        dsr=dsr,
+        sigma=sig,
+        full_kelly=sr / sig,
+        adjusted_kelly=adjusted_kelly,
+        fraction=used,
+        drawdown_cap=cap,
+        leverage=leverage,
+        binding=binding,
+    )
+
+
+def _return_moments(returns: Sequence[float]) -> tuple[float, int, float, float, float]:
+    """``(sharpe, n_obs, sigma, skew, kurtosis)`` of period excess returns (sample std)."""
+    r = [_finite("returns", v) for v in returns]
+    n = len(r)
+    if n < 4:
+        raise ValueError("need at least 4 return observations")
+    mean = math.fsum(r) / n
+    var = math.fsum((v - mean) ** 2 for v in r) / (n - 1)
+    if var <= 0.0:
+        raise ValueError("the returns have zero variance")
+    sd = math.sqrt(var)
+    skew, ex_kurt = skewness(r), excess_kurtosis(r)
+    if skew is None or ex_kurt is None:
+        raise ValueError("returns are too short or constant for skewness and kurtosis")
+    return mean / sd, n, sd, skew, ex_kurt + 3.0
+
+
+def kelly_fraction_from_returns(returns: Sequence[float], **options: object) -> KellyEvidence:
+    """:func:`kelly_fraction_from_evidence` on the period *excess* returns of a strategy at unit
+    leverage: ``sharpe`` is ``mean / std``, ``n_obs`` their count, ``sigma`` the sample standard
+    deviation, ``skew`` and ``kurtosis`` the sample ones; ``options`` are the keyword arguments of
+    that function (``n_trials``, ``shrink``, ``sr_variance``, ``fraction``, ...).  In-sample: the
+    returns that produced the edge also size it, which is what the shrinkage is for."""
+    sharpe, n, sigma, skew, kurt = _return_moments(returns)
+    return kelly_fraction_from_evidence(
+        sharpe,
+        n,
+        sigma,
+        skew=options.pop("skew", skew),  # type: ignore[arg-type]
+        kurtosis=options.pop("kurtosis", kurt),  # type: ignore[arg-type]
+        **options,  # type: ignore[arg-type]
+    )
+
+
+class EvidenceKelly(Sizer):
+    """Engine sizer: commit ``leverage`` of equity, the evidence-aware fractional Kelly of
+    :func:`kelly_fraction_from_evidence` (slot ``sizers``, name ``evidence_kelly``).
+
+    Parameters are those of the function (``sharpe``, ``n_obs``, ``sigma`` and the keywords;
+    ``fraction`` defaults to 0.5, ``max_leverage`` to 1: at most the whole equity); the
+    leverage is computed once.  The sizer is unsigned: a non-positive adjusted edge sizes to 0
+    (give the Sharpe of the short side and ``direction="short"`` to short).  :meth:`from_returns`
+    builds one from a return series.  ``max_fraction`` caps the notional as for every sizer.
+    """
+
+    name = "evidence_kelly"
+
+    def __init__(
+        self,
+        sharpe: float,
+        n_obs: int,
+        sigma: float,
+        *,
+        n_trials: int = 1,
+        shrink: str = "deflated",
+        sr_variance: float | None = None,
+        rank: int = 1,
+        skew: float = 0.0,
+        kurtosis: float = 3.0,
+        fraction: float = 0.5,
+        drawdown_x: float | None = None,
+        drawdown_probability: float | None = None,
+        max_leverage: float | None = 1.0,
+        max_fraction: float | None = None,
+    ) -> None:
+        self.evidence = kelly_fraction_from_evidence(
+            sharpe,
+            n_obs,
+            sigma,
+            n_trials=n_trials,
+            shrink=shrink,
+            sr_variance=sr_variance,
+            rank=rank,
+            skew=skew,
+            kurtosis=kurtosis,
+            fraction=fraction,
+            drawdown_x=drawdown_x,
+            drawdown_probability=drawdown_probability,
+            max_leverage=max_leverage,
+        )
+        if max_fraction is not None:
+            _positive("max_fraction", max_fraction)
+        self.max_fraction = max_fraction
+
+    @classmethod
+    def from_returns(
+        cls, returns: Sequence[float], *, max_fraction: float | None = None, **options: object
+    ) -> EvidenceKelly:
+        """A sizer from the period excess returns of the strategy (see
+        :func:`kelly_fraction_from_returns`; ``options`` are the constructor's keywords)."""
+        sharpe, n, sigma, skew, kurt = _return_moments(returns)
+        options.setdefault("skew", skew)
+        options.setdefault("kurtosis", kurt)
+        return cls(sharpe, n, sigma, max_fraction=max_fraction, **options)  # type: ignore[arg-type]
+
+    @property
+    def leverage(self) -> float:
+        """Fraction of equity committed (0 for a non-positive adjusted edge)."""
+        return max(0.0, self.evidence.leverage)
+
+    def notional(self, ctx: Context, symbol: str, price: Decimal, stop: Decimal | None) -> Decimal:
+        return ctx.portfolio.equity * Decimal(str(self.leverage))
+
+
+# ----------------------------------------------------------------------------------------
+# Grossman-Zhou drawdown cushion
+# ----------------------------------------------------------------------------------------
+
+
+def gz_cushion_scale(
+    wealth: float, running_max: float, alpha: float, *, normalise: bool = True
+) -> float:
+    """Grossman-Zhou cushion as a position scale.
+
+    ``normalise=True``: ``(W - alpha M)^+ / ((1 - alpha) M)``, the cushion over the floor
+    ``alpha M`` relative to its largest value (reached at ``W = M``): 1 at the running maximum,
+    falling linearly to 0 at the floor, 0 below it.  ``normalise=False``: ``(W - alpha M)^+ / W``,
+    the share of the unconstrained risky holding ``f W`` that Grossman and Zhou allow, so that
+    ``(mu / sigma^2) * W * scale`` is their risky amount ``k (W - alpha M)``
+    (:func:`gz_risky_allocation`).  ``alpha`` in ``[0, 1)``; ``wealth`` must not exceed
+    ``running_max``.
+    """
+    w = _nonneg("wealth", wealth)
+    m = _positive("running_max", running_max)
+    if w > m * (1.0 + 1e-12):
+        raise ValueError("wealth must not exceed running_max")
+    cushion = max(0.0, w - gz_floor(m, alpha))
+    if normalise:
+        return min(1.0, cushion / ((1.0 - alpha) * m))
+    return cushion / w if w > 0.0 else 0.0
+
+
+class DrawdownCushion(Sizer):
+    """Scale another sizer by the Grossman-Zhou cushion (slot ``sizers``, name
+    ``drawdown_cushion``): ``inner`` (a sizer, a name or a ``{"name": ..., **params}`` spec) sets
+    the size and :func:`gz_cushion_scale` shrinks it as equity falls from its running maximum
+    towards the floor ``alpha`` times that maximum, where no new position is sized.
+
+    The sizer is **stateful**: the running maximum is the highest equity it has seen (``peak`` at
+    the start, if given), updated at every sizing call and by :meth:`observe`.  Call
+    :meth:`observe` on every bar to track the true maximum (a strategy that only sizes at entries
+    sees only the equity at those moments, so its maximum, and the cushion, lag); build a new
+    instance per backtest or call :meth:`reset`.  The continuous-time guarantee of the floor
+    does not hold for gaps or for sizes that are only set at entries.  ``max_fraction`` caps the
+    notional of the scaled size.
+    """
+
+    name = "drawdown_cushion"
+
+    def __init__(
+        self,
+        inner: Sizer | str | Mapping[str, object],
+        alpha: float = 0.8,
+        *,
+        peak: float | Decimal | None = None,
+        max_fraction: float | None = None,
+    ) -> None:
+        a = _finite("alpha", alpha)
+        if not 0.0 <= a < 1.0:
+            raise ValueError("alpha must be in [0, 1)")
+        self.inner = sizer_from_spec(inner)  # type: ignore[arg-type]
+        self.alpha = a
+        self._start = None if peak is None else Decimal(str(_positive("peak", float(peak))))
+        self.peak: Decimal | None = self._start
+        if max_fraction is not None:
+            _positive("max_fraction", max_fraction)
+        self.max_fraction = max_fraction
+
+    def reset(self) -> None:
+        """Forget the running maximum (back to ``peak``)."""
+        self.peak = self._start
+
+    def observe(self, ctx: Context) -> Decimal:
+        """Update the running maximum with the current equity and return it."""
+        equity = ctx.portfolio.equity
+        self.peak = equity if self.peak is None else max(self.peak, equity)
+        return self.peak
+
+    def scale(self, ctx: Context) -> float:
+        """The cushion scale at the current equity (updates the running maximum)."""
+        peak = self.observe(ctx)
+        equity = ctx.portfolio.equity
+        if peak <= 0 or equity <= 0:
+            return 0.0
+        return gz_cushion_scale(float(equity), float(peak), self.alpha)
+
+    def notional(self, ctx: Context, symbol: str, price: Decimal, stop: Decimal | None) -> Decimal:
+        factor = Decimal(str(self.scale(ctx)))
+        cash = self.inner.notional(ctx, symbol, price, stop)
+        if self.inner.max_fraction is not None:
+            cash = min(cash, ctx.portfolio.equity * Decimal(str(self.inner.max_fraction)))
+        return cash * factor

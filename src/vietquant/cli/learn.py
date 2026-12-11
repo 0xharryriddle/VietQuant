@@ -1,4 +1,4 @@
-"""``vietquant learn …``: a ten-lesson course with graded exercises, in Vietnamese or English."""
+"""``vietquant learn …``: an eighteen-lesson course with graded exercises, vi or en."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ def add_learn_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``learn`` and its subcommands on the top-level parser."""
     learn = commands.add_parser(
         "learn",
-        help="course: ten lessons on quant research and Vietnamese markets, with graded exercises",
+        help="course: eighteen lessons on quant research, market making and Vietnamese markets",
         description=(
             "Read a lesson, get exercises with numbers seeded from your student id, submit "
             "answers and see your progress. Progress is a local JSON file; with no --dir it is "

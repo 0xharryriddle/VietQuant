@@ -37,7 +37,7 @@ Built vietquant-quant-starter in quant-data
 
 ### The exercise bank
 
-`vietquant training list` prints the 49 generators across 12 domains: returns, risk, statistics, sizing, portfolio, Vietnamese market rules, VN30 futures, derivatives, research methods, fund fees, microstructure and execution. Each one draws inputs from its seed, calls the library (`analytics.sharpe_ratio`, `portfolio.risk.historical_var`, `markets.vn.price_limits`, `derivatives.pricing.bs_price`, `fund.accounting.performance_fee`, `optimal.execution.almgren_chriss` and others) and renders the question, numbered steps with intermediate values and a final line in Vietnamese or English. Market rules (bands, ticks, lots, fees, settlement, holidays) are read from `vietquant.markets`, so the bank follows the installed rulebook.
+`vietquant training list` prints the 75 generators across 17 domains: returns, risk, statistics, sizing, portfolio, Vietnamese market rules, VN30 futures, derivatives, research methods, fund fees, microstructure and execution, plus maths foundations, time series, stochastic calculus, market making and HFT engineering (the exercises of the later lessons of the [course](learn.md)). Each one draws inputs from its seed, calls the library (`analytics.sharpe_ratio`, `portfolio.risk.historical_var`, `markets.vn.price_limits`, `derivatives.pricing.bs_price`, `fund.accounting.performance_fee`, `optimal.execution.almgren_chriss` and others) and renders the question, numbered steps with intermediate values and a final line in Vietnamese or English. Market rules (bands, ticks, lots, fees, settlement, holidays) are read from `vietquant.markets`, so the bank follows the installed rulebook.
 
 ```bash
 vietquant training sample vn_band_hose --seed 1 --lang vi --format chat

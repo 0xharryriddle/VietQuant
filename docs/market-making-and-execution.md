@@ -15,6 +15,7 @@ All snippets below were run on this repository with `uv run --locked --no-sync p
 | `optimal.queue` | Cont–de Larrard next-move probabilities, a queue-reactive simulator, fill probability of a queue position. |
 | `optimal.execution` | Almgren–Chriss schedule and frontier, Obizhaeva–Wang schedule and cost, Gatheral–Schied–Slynko optimum for any decay kernel, Cartea–Jaimungal feedback liquidation, lot and band rounding for Vietnamese venues. |
 | `optimal.impact` | Square-root impact fit, propagator (power-law transient impact) fit, transient-impact path of a schedule. |
+| `optimal.tca` | Pre-trade cost from the square-root law (`pre_trade_cost`, `cost_curve`, `max_size_for_cost`) and post-trade TCA: Perold implementation shortfall split into delay, timing, impact, opportunity cost and fees, arrival / VWAP / TWAP benchmarks, cost per algorithm or venue. Import from `vietquant.optimal.tca`. |
 | `optimal.hjb` | A finite-difference solver for `h_t + source + max_u{reward + u h_q} = 0`, used to check the closed forms. |
 
 ## Conventions
@@ -447,6 +448,107 @@ print(round(p.speed(0.0, 1000.0), 2), round(p.value(0.0, 1000.0), 1))
 
 At `t = T` with `alpha = inf`, both `speed` and `order_flow_speed` return `0` for `q = 0` and `±inf` (the sign of `q`) otherwise. Methods: `chi`, `inventory`, `speed_path`, `speed`, `h1`, `order_flow_speed`, `value`, `path`; `ou_expected_flow(mu_t, t, theta, kappa)` gives an Ornstein–Uhlenbeck forecast of the flow. The two pieces of the paper's closed form that need a Markov-chain flow (the `mu±` flow and its stochastic `h0` term) are not implemented: flow enters as a deterministic expectation supplied by you.
 
+## Trading a schedule: `ScheduleAlgo`
+
+**When to use it.** The schedules above are arrays of numbers. `backtest.algos.ScheduleAlgo` turns one into an execution algorithm of the bar engine, so a parent order is worked as child orders against the engine's costs, slippage, price bands and participation caps and scored with the same `ParentReport.shortfall_bps` as `Twap`, `Vwap` and `Pov`. It is selected by name like them: `{"name": "schedule", "model": "ow", ...}` in `algo_from_spec` (`NestedStrategy`), `{"type": "schedule", ...}` in the runtime `AlgoExecutor` (`algo_from_config`), or built directly.
+
+| `model` | Schedule | Parameters (units of the model) |
+|---|---|---|
+| `"ac"` | Almgren–Chriss: `slices` equal periods of `horizon / slices`, one slice at the start of each | `sigma`, `eta` (required); `gamma` (default 0), `risk_aversion` (default 0 = TWAP) |
+| `"ow"` | Obizhaeva–Wang: `slices` (≥ 2) equally spaced times `0 … horizon`, blocks at both ends | `rho` |
+| `"gss"` | Gatheral–Schied–Slynko at the same times | `kernel` `"exponential"` (`rho`), `"power_law"` (`beta`, `t0` default 1) or `"linear"` (`t_max`) |
+
+`horizon`, `slices` and `every` (bars between slices, default 1) are common. A parameter that does not belong to the model is an error, as is a missing one. `weights()` returns the analytic fractions of the parent (they sum to 1); `plan(lots)` rounds them to whole lots with `round_schedule_to_lots` (largest remainder: the slices sum to the parent and each is within one lot of its analytic size). Each bar then targets the cumulative lots, as `Twap` does, so a slice the market did not fill is carried into the next one and the remainder keeps being sent after the last slice. `child_type` is `market` (default), `at_open`, `at_close` or `limit`; a limit child is priced at the parent's limit, else the last close moved `limit_ticks` ticks through the market, clipped into the daily band of the wrapper's `rules` / `band` and snapped to the tick grid passively. The rounding to lots and to the band is the engine's (`Instrument.lot_size`, `rules.limits`); `round_schedule_vn` above is for planning a schedule outside the engine.
+
+```python
+from vietquant.backtest.algos import ScheduleAlgo
+
+ac = ScheduleAlgo("ac", horizon=5, slices=5, sigma=0.95, eta=2.5e-6, gamma=2.5e-7, risk_aversion=2e-6)
+ow = ScheduleAlgo("ow", horizon=4, slices=5, rho=0.5)
+gss = ScheduleAlgo("gss", horizon=4, slices=5, kernel="exponential", rho=0.5)
+for name, algo in (("ac", ac), ("ow", ow), ("gss", gss)):
+    print(name, [round(w, 4) for w in algo.weights()], algo.plan(500))
+```
+
+```text
+ac [0.5714, 0.2457, 0.1066, 0.0487, 0.0276] [286, 123, 53, 24, 14]
+ow [0.3144, 0.1237, 0.1237, 0.1237, 0.3144] [157, 62, 62, 62, 157]
+gss [0.3144, 0.1237, 0.1237, 0.1237, 0.3144] [157, 62, 62, 62, 157]
+```
+
+The `ac` line is the paper's parameters at `lambda = 2e-6` (compare the holdings in the Almgren–Chriss section), and the exponential-kernel GSS schedule equals the Obizhaeva–Wang one, as the GSS section says. `tests/test_exec_sizing_kit.py` runs each model through the bar engine on a flat market with no costs and checks that the executed child orders equal `plan` and lie within one lot of the analytic schedule slice by slice and cumulatively, and that the runtime `AlgoExecutor` produces the same fills as the bar engine.
+
+**What a backtest of a schedule shows.** The market and its impact model, not the schedule, decide what a schedule costs. The run below buys 50,000 shares (10 % of the volume of five 100,000-share bars when spread evenly) through the engine with `SquareRootImpact(0.5)` slippage per child order, on synthetic bars (a ±0.2 % range, a constant drift per bar), and reports the implementation shortfall against the decision price:
+
+```python
+from decimal import Decimal as D
+
+from vietquant.backtest.algos import AlgoStrategy, ScheduleAlgo, Twap
+from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.execution import SquareRootImpact
+from vietquant.backtest.strategy import Strategy
+from vietquant.core.domain import NS_PER_DAY, Bar, Instrument
+from vietquant.data.bars import MarketData
+
+
+def bars(drift):  # 20 bars of 100,000 shares, a +-0.2 % range, a constant drift per bar
+    out, p = [], D(100)
+    for i in range(20):
+        c = p * (1 + D(str(drift)))
+        out.append(Bar("A", (i + 1) * NS_PER_DAY, p, max(p, c) * D("1.002"), min(p, c) * D("0.998"), c, D(100_000)))
+        p = c
+    return out
+
+
+class Buy(Strategy):  # one parent of 50,000 shares on the second bar
+    name = "buy"
+
+    def __init__(self):
+        super().__init__()
+        self.sent = False
+
+    def on_bar(self, ctx):
+        if ctx.ts_ns // NS_PER_DAY == 1 and not self.sent:
+            self.sent = True
+            ctx.order("A", D(50_000))
+
+
+algos = {
+    "twap, 5 slices": Twap(slices=5),
+    "ac, risk aversion 0": ScheduleAlgo("ac", horizon=5, slices=5, sigma=0.95, eta=2.5e-6, gamma=2.5e-7, risk_aversion=0.0),
+    "ac, risk aversion 2e-6": ScheduleAlgo("ac", horizon=5, slices=5, sigma=0.95, eta=2.5e-6, gamma=2.5e-7, risk_aversion=2e-6),
+    "ow, rho 0.5": ScheduleAlgo("ow", horizon=4, slices=5, rho=0.5),
+}
+for drift in (0.0, 0.004):
+    print("drift per bar", drift)
+    for name, algo in algos.items():
+        wrapper = AlgoStrategy(Buy(), algo)
+        result = run_backtest(
+            MarketData.from_bars(bars(drift)),
+            {"A": Instrument("A", lot_size=D(100))},
+            wrapper,
+            BacktestConfig(initial_cash=D(10**9), slippage=SquareRootImpact(D("0.5"))),
+        )
+        report = wrapper.reports()[0]
+        print(f"  {name:22s} {[int(f.quantity) for f in result.fills]} {float(report.shortfall_bps):6.2f} bps")
+```
+
+```text
+drift per bar 0.0
+  twap, 5 slices         [10000, 10000, 10000, 10000, 10000]   4.00 bps
+  ac, risk aversion 0    [10000, 10000, 10000, 10000, 10000]   4.00 bps
+  ac, risk aversion 2e-6 [28600, 12300, 5300, 2400, 1400]   5.70 bps
+  ow, rho 0.5            [15700, 6200, 6200, 6200, 15700]   4.26 bps
+drift per bar 0.004
+  twap, 5 slices         [10000, 10000, 10000, 10000, 10000]  88.45 bps
+  ac, risk aversion 0    [10000, 10000, 10000, 10000, 10000]  88.45 bps
+  ac, risk aversion 2e-6 [28600, 12300, 5300, 2400, 1400]  39.18 bps
+  ow, rho 0.5            [15700, 6200, 6200, 6200, 15700]  89.28 bps
+```
+
+(Run on 2026-12-11 with `uv run --no-sync python`.) With no drift the even schedule is the cheapest, because the engine's impact is concave in the size of each child and a front-loaded schedule pays for its big first child; `ac` with zero risk aversion is `Twap`, fill for fill. When the price drifts against the buyer, waiting costs far more than the impact and the front-loaded schedule wins by about 49 bps. The Obizhaeva–Wang schedule pays for its two large blocks here because the engine's slippage charges each child on its own and keeps no memory of earlier ones, so the resilience the model optimises against does not exist in this run. The point of `ScheduleAlgo` is to put such a schedule in front of the model you trust or the data you have; two synthetic paths prove nothing about a market.
+
+
 ## Impact calibration
 
 **Square-root law.** `I = Y · sigma · (Q/V)^delta`, with `Q` the metaorder size, `V` the daily volume and `sigma` the daily volatility. `fit_square_root_impact(sizes, daily_volumes, daily_vols, impacts, fixed_delta=None)` fits `ln(I/sigma) = ln Y + delta ln(Q/V)` by OLS (`fixed_delta=0.5` fits only `Y`); `sqrt_impact(...)` evaluates it. One entry per metaorder; `impacts` must be positive and in the units of `daily_vols`.
@@ -508,6 +610,73 @@ print([round(x, 4) for x in path.impact_before], [round(x, 4) for x in path.impa
 
 **Pitfalls.** The propagator fit truncates the `j` sum at the measured correlation lag: slowly decaying `C` biases `beta`, and `g0` and `l0` are weakly identified (on the seeded noisy simulation in the tests it gave `beta = 0.285` against a true `0.3`). Estimate on metaorder-free tick data with trade signs from a reliable classification. The round trip above only shows that the fit inverts the forward map; it is not evidence about any market.
 
+## Transaction cost analysis: `optimal.tca`
+
+Pure functions over fills and prices (floats, no look-ahead): `vietquant.optimal.tca`. A fill is a `TcaFill(quantity, price, mid=None, fee=0.0)`; `tca_fills(fills, mids=None)` converts engine or runtime `Fill` objects, `mids` being the market price at each fill from your market data.
+
+**Post-trade: implementation shortfall.** Perold (1988) measures an order against the paper portfolio that trades the whole quantity `X` at the decision price `P_d`. With `s = +1` for a buy and `−1` for a sell, `q` shares filled at `p_i`, the arrival price `P_a` (the market when the order reached it), the end price `P_T` and fees `f`:
+
+```text
+IS = s Σ q_i (p_i − P_d) + s (X − q) (P_T − P_d) + f
+```
+
+`implementation_shortfall(side, quantity, decision_price, fills, arrival_price=None, end_price=None)` splits it exactly into
+
+- **delay** `s q (P_a − P_d)`: the market moved between the decision and the order reaching the market (on the shares filled);
+- **timing** `s Σ q_i (M_i − P_a)`: the market's drift from arrival to each fill (`M_i` is the market price at fill `i`);
+- **impact** `s Σ q_i (p_i − M_i)`: the fill against the market price at that moment, that is half-spread plus temporary impact;
+- **opportunity** `s (X − q)(P_T − P_d)`: what the unfilled part cost or saved;
+- **fees**.
+
+`delay + timing + impact + opportunity + fees = total`, and `trading = timing + impact = s Σ q_i (p_i − P_a)`. Without `mid` on every fill only `trading` is known and `timing` / `impact` are `None`. This is a bookkeeping identity of the prices you pass in, not a causal estimate of impact: the market price at a fill already contains whatever the order did to the market before it (permanent impact), and that part is booked as timing. `arrival_price` omitted means no delay; `end_price` is required when the order is not completely filled.
+
+`benchmark_costs(side, avg_price, arrival_price=, interval_prices=, interval_volumes=, close_price=None)` compares the average fill with the arrival price, the interval VWAP (`interval_vwap`) and TWAP (`interval_twap`) and the close, in basis points of the benchmark (positive = worse). A VWAP is a moving target, and the interval volume contains the order's own, so a good VWAP slippage does not show a cheap execution; the shortfall and the arrival price measure cost. `summarize_costs(results, labels)` groups results by algorithm or venue and gives the notional-weighted cost of each in basis points.
+
+```python
+from vietquant.optimal.tca import TcaFill, benchmark_costs, implementation_shortfall
+
+# buy 1,000 decided at 100, reaching the market at 100.5; two fills with the market price at each
+fills = [TcaFill(600, 101.0, mid=100.8, fee=3.0), TcaFill(300, 101.4, mid=101.2, fee=2.0)]
+r = implementation_shortfall("buy", 1000, 100.0, fills, arrival_price=100.5, end_price=102.0)
+for name in ("delay", "timing", "impact", "opportunity", "fees", "total"):
+    print(f"{name:12s} {getattr(r, name):8.2f} {r.bps(name):7.2f} bps")
+b = benchmark_costs("buy", r.avg_price, arrival_price=100.5, interval_prices=[100.8, 101.0, 101.2], interval_volumes=[600, 0, 300])
+print(f"avg fill {b.avg_price:.4f}  vs arrival {b.arrival_bps:.2f} bps, VWAP {b.vwap_bps:.2f} bps, TWAP {b.twap_bps:.2f} bps")
+```
+
+```text
+delay          450.00   45.00 bps
+timing         390.00   39.00 bps
+impact         180.00   18.00 bps
+opportunity    200.00   20.00 bps
+fees             5.00    0.50 bps
+total         1225.00  122.50 bps
+avg fill 101.1333  vs arrival 63.02 bps, VWAP 19.82 bps, TWAP 13.20 bps
+```
+
+The total is Perold's formula by hand: `600 · 1.0 + 300 · 1.4 + 100 · 2.0 + 5 = 1225` (tested). Basis points are of the paper notional `1000 · 100`. The same decomposition on the drift run above (fills against each bar's open as the market price, arrival = decision) gave, for the buy of 50,000 shares: `twap` 88.45 bps (timing 80.32, impact 8.13), `ac` with `risk_aversion = 2e-6` 39.18 bps (timing 28.63, impact 10.55): the front-loaded schedule pays 2.4 bps more impact and saves 51.7 bps of timing.
+
+**Pre-trade: the square-root law.** `pre_trade_cost(shares, price, daily_volume, daily_vol, y=None, delta=None, fit=None, half_spread_bps=0, fee_bps=0, cost_factor=2/3, horizon_days=None)` uses `sqrt_impact` (`I = Y σ (Q/V)^δ`, the price move by the end of the metaorder). An order that trades at a constant rate along the concave path `I √u` pays on average `∫₀¹ I √u du = 2I/3` per share, so the expected execution cost is `cost_factor · I` (`2/3`; use `1` if `Y` was fitted on average slippage instead of end-of-order moves), plus the half-spread and fees. The coefficients default to `Y = 1`, `δ = 1/2`, an order-of-magnitude prior and not a calibration; pass `fit=` a `SqrtImpactFit` of your own orders (`fit_square_root_impact`) and the estimate also reports a one-standard-deviation band for a single order (`impact_cost_low_bps`, `impact_cost_high_bps`: the estimate times `exp(∓ residual_std)`), because the law is an average and individual orders scatter widely around it. `horizon_days` adds the one-standard-deviation timing risk of a uniform execution, `σ √(D/3)`. `cost_curve(sizes, ...)` evaluates a ladder of sizes and `max_size_for_cost(budget_bps, daily_volume, daily_vol, ...)` inverts the estimate: the largest order whose expected cost fits a budget.
+
+```python
+from vietquant.optimal.tca import max_size_for_cost, pre_trade_cost
+
+# a stock at 25,000 VND with 5 million shares a day, 2 % daily volatility, 5 bps half-spread, 3 bps fees
+for q in (50_000, 200_000, 800_000):
+    e = pre_trade_cost(q, 25_000, 5_000_000, 0.02, half_spread_bps=5, fee_bps=3, horizon_days=1)
+    print(f"{q:>8,} shares  {e.participation:5.1%} of volume  impact {e.impact_cost_bps:5.1f}  total {e.expected_cost_bps:5.1f} bps  = {e.expected_cost:>12,.0f} VND  1-sd timing risk {e.timing_risk_bps:.1f} bps")
+print(f"largest order within a 50 bps budget: {max_size_for_cost(50, 5_000_000, 0.02, half_spread_bps=5, fee_bps=3):,.0f} shares")
+```
+
+```text
+  50,000 shares   1.0% of volume  impact  13.3  total  21.3 bps  =    2,666,667 VND  1-sd timing risk 115.5 bps
+ 200,000 shares   4.0% of volume  impact  26.7  total  34.7 bps  =   17,333,333 VND  1-sd timing risk 115.5 bps
+ 800,000 shares  16.0% of volume  impact  53.3  total  61.3 bps  =  122,666,667 VND  1-sd timing risk 115.5 bps
+largest order within a 50 bps budget: 496,125 shares
+```
+
+(Run on 2026-12-11 with `uv run --no-sync python`.) Quadrupling the size doubles the impact; the timing risk, set by the horizon and the volatility, does not move. These figures are the model's answer for assumed `Y` and `δ`: none of this data is a measurement of any stock. The law fails for tiny orders and for very high participation, `Y` fitted on the fills it is later compared with is an in-sample fit, and no result here is a tradable-performance claim.
+
 ## The HJB solver
 
 `solve_inventory_hjb(*, grid, horizon, steps, reward, terminal, control_bounds, source=None, scheme="implicit")` solves `h_t + source(t, q) + max_u{reward(t, q, u) + u h_q} = 0`, `h(T, ·) = terminal`, backwards on an `InventoryGrid(q_min, q_max, step)`, with `u = dq/dt` bounded by `control_bounds = (u_min, u_max)`. It returns an `HJBSolution` with `times`, `nodes`, `values`, `controls`, and `.value(n, q)` / `.control(n, q)` interpolators. Its purpose is to check closed forms and to solve problems that have none: below, it reproduces the Cartea–Jaimungal value, whose reward in terms of `u = −nu` is `−k u² + b q u`.
@@ -559,6 +728,7 @@ The four values are the coarse solution, the fine solution, the Richardson estim
 | `rl/analytic.py` (`AvellanedaStoikov`, `as_quotes`, `CarteaJaimungalExecution`, `ac_continuous`; [rl](rl.md#analytic-baselines-and-exchange-latency)) | Closed-form baselines for the reinforcement-learning environments. They stay the dependency-light reference; `optimal` adds the inventory-bounded exact GLFT solution, the order-flow terms and the numerical checks. |
 | `backtest/execution.py` (`SquareRootImpact`, `AlmgrenChrissImpact`, `TransientImpact`; [orders](orders.md#slippage-and-impact)) | Slippage models applied to a fill inside the bar backtester. The functions here pick or calibrate the parameters (a schedule, `Y` and `delta`, a kernel); they do not feed back into the backtester. |
 | `hft/impact.py` (`ImpactModel`; [hft](hft.md#market-impact-overlay)) | The tick-level overlay is an Obizhaeva–Wang exponential kernel: `shift_ticks_per_lot` corresponds to `1/q` in ticks per lot and `decay_ns` to `1/rho`. `exponential_kernel` and `ow_*` give the model whose cost you can compare. |
+| `optimal/quote_models.py` and `optimal/mm_kit.py` ([the HFT kit](hft-kit.md)) | `fixed`, `avellaneda_stoikov` and `glft` as a `quote_models` slot called by the cross-venue makers of both engines, with a measured adverse-selection premium, a fee floor and an alpha term; `glft` calls `glft_asymptotic` in price units of one basis point. |
 | `market/micro.py` (`microprices`, `order_flow_imbalance`, `kyle_lambda`) | `microprices` is the size-weighted mid at the touch, identical to `weighted_mid`. The Stoikov micro-price here is the fitted version that also prices later moves. |
 
 Two checks that tie the code together, run on this repository:
@@ -671,6 +841,8 @@ The AC schedule delegates to `vietquant.rl.liquidation`, so the paper and statio
 - Calibration functions are in-sample; fit on the past, validate forward. The `queue-reactive` defaults are illustrative.
 - Cash-equity long-only market making is not solved: the market-making solvers are symmetric in inventory.
 - Synthetic data for the snippets above is generated inline and seeded; it checks the code, not any market. For path generators see [synthetic markets](synth.md).
+- `ScheduleAlgo` works a parent along a one-direction schedule with the engine's rounding and caps: it does not re-plan when the price moves (the schedule is open-loop; the feedback form is `CarteaJaimungalLiquidation`), a `gss` kernel whose optimum buys back part of the order is refused, and the Obizhaeva–Wang and Gatheral–Schied–Slynko models assume a resilience the bar engine's slippage does not have.
+- `optimal.tca` splits a shortfall by bookkeeping on the prices you supply; "impact" is the fill against the concurrent market price (spread and temporary impact), and permanent impact shows up as timing. The pre-trade estimate is the square-root law's average, not a bound.
 
 ## References
 
@@ -690,3 +862,4 @@ The AC schedule delegates to `vietquant.rl.liquidation`, so the paper and statio
 - Tóth, B., Lempérière, Y., Deremble, C., de Lataillade, J., Kockelkoren, J., Bouchaud, J.-P. (2011). Anomalous price impact and the critical nature of liquidity in financial markets. *Physical Review X* 1, 021006.
 - Almgren, R., Thum, C., Hauptmann, E., Li, H. (2005). Direct estimation of equity market impact. *Risk* 18, 2005.
 - Barles, G., Souganidis, P. E. (1991). Convergence of approximation schemes for fully nonlinear second order equations. *Asymptotic Analysis* 4, 271–283.
+- Perold, A. F. (1988). The implementation shortfall: paper versus reality. *Journal of Portfolio Management* 14(3), 4–9.

@@ -84,7 +84,7 @@ Config (`PipelineStrategy(**config)`, strategy name `pipeline`):
 | `schedule` | `{"every": 21}` (bars) or a calendar rule (`{"every": "M", "anchor": "last", "offset": 0}`, `{"on": [...]}`, `{"weekdays": [...]}`, `{"day_of_month": 15}`); `time` (`{"at": "14:00"}`, `{"after_open": 30}`, `{"before_close": 15}`, `{"every": 30}`), `calendar` (market id, default weekdays), `drift` (`{"threshold": 0.05, "metric": "max_abs"}`), `combine` (`or` default, `and`), `first` (default true) |
 | `select` | `{"top": 20, "by": "momentum"|"reversal"|"low_volatility"|"high_volatility", "lookback": n, "skip": k}`; omitted = whole universe |
 | `weigh` | `equal`, `inverse_volatility`, any of `portfolio.OPTIMIZERS`, `herc`, `nco`, `schur`; or `{"method", "lookback", "covariance", "covariance_options", "mu": "mean"|"ew_mean"|"james_stein", "options"}` |
-| `limits` | applied in order: `gross`, `target_vol` (+ `vol_lookback`, `max_leverage` default 1, `periods_per_year`), `cap`, `delta`, `turnover`, `over` |
+| `limits` | applied in order: `gross`, `target_vol` (+ `vol_lookback`, `max_leverage` default 1, `periods_per_year`), `cap`, `partial`, `delta`, `turnover`, `over` |
 | `gross`, `lookback`, `symbols`, `calendar` | defaults 0.95, 60, whole universe, weekdays |
 
 `inverse_volatility` uses the same arithmetic as the built-in strategy, so
@@ -121,6 +121,40 @@ print(len(result.fills) > 0)
 
 Limits / not modelled: decisions use closes only (no volume or fundamentals step); orders go through the
 engine like any strategy, so lots, bands, settlement and costs are the engine's.
+
+## Partial adjustment (`limits.partial`)
+
+`limits.partial` moves a fraction of the way from the held weights to the target at each rebalance: `w = held + r (target − held)`, `0 < r ≤ 1` (`portfolio.dynamic.partial_adjust`). It is the scalar-rate form of the Gârleanu–Pedersen policy ([portfolio](portfolio.md#12-dynamic-trading-with-costs-garleanupedersen)): with costs the right move is not all the way to the target, and the rate falls as trading gets dearer. Give a number, or `{"risk_aversion": γ, "cost": λ, "rho": ρ}` to use the closed-form rate `gp_trade_rate(γ, λ, ρ)` for a cost proportional to risk (`Λ = λΣ`). The rate is per rebalance, so `γ`, `λ`, `ρ` must be on the rebalance clock (a monthly pipeline needs monthly values). The step runs after `cap` and before `delta`, `turnover` and `over`, which then limit the already partial move; the weights it remembers as the last target (the reference of a drift trigger) are the partial ones.
+
+```python
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.pipeline import PipelineStrategy
+from vietquant.data.bars import MarketData, synthetic_universe
+from vietquant.portfolio.dynamic import gp_trade_rate
+
+instruments, bars = synthetic_universe(
+    [f"S{i}" for i in range(6)], start=datetime(2024, 1, 1, tzinfo=UTC), periods=250, seed=1
+)
+rate = gp_trade_rate(risk_aversion=2.0, cost=5.0, rho=0.02)
+print("GP trading rate per rebalance:", round(rate, 4))
+for label, limits in (("full", {}), ("partial 0.5", {"partial": 0.5}), ("GP rate", {"partial": {"risk_aversion": 2.0, "cost": 5.0, "rho": 0.02}})):
+    strategy = PipelineStrategy(schedule={"every": 10}, weigh={"method": "hrp", "lookback": 60}, limits=limits)
+    result = run_backtest(MarketData.from_bars(bars), instruments, strategy, BacktestConfig(initial_cash=Decimal(1_000_000)))
+    traded = sum(f.quantity * f.price for f in result.fills)
+    print(f"{label:12s} fills {len(result.fills):3d}  traded {float(traded):12,.0f}")
+```
+
+```text
+GP trading rate per rebalance: 0.4563
+full         fills 114  traded    4,391,054
+partial 0.5  fills 113  traded    2,326,886
+GP rate      fills 114  traded    2,172,865
+```
+
+(Run on 2026-12-11 with `uv run --no-sync python`.) On this synthetic universe and an HRP target recomputed every 10 bars, trading half the way cuts the traded notional from 4.4 million to 2.3 million, and the Gârleanu–Pedersen rate (0.456) to 2.2 million, with about as many orders (114, 113 and 114): the partial moves are smaller, not rarer. Whether that saves more in costs than it loses in tracking the target depends on your cost model; this run measures turnover only, not performance.
 
 ## Composition (`backtest/compose.py`)
 
