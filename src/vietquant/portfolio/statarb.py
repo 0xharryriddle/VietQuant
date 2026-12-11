@@ -48,7 +48,6 @@ from vietquant.numerics import LinAlgError, lstsq
 from vietquant.portfolio._linalg import jacobi_eigh
 from vietquant.stats.bootstrap import benjamini_hochberg
 from vietquant.stats.cointegration import engle_granger
-from vietquant.stats.kalman import dynamic_hedge
 from vietquant.stats.meanreversion import (
     OUFit,
     SScoreRules,
@@ -772,22 +771,36 @@ def formation_hedge(
     log_a: Sequence[float],
     log_b: Sequence[float],
     *,
-    em_iterations: int = 20,
+    beta_drift: float | None = None,
 ) -> OnlineHedge:
     """An :class:`OnlineHedge` for ``pair`` calibrated on its formation window (``log_a`` and
-    ``log_b`` are the formation log prices): the noise variances come from EM
-    (:func:`vietquant.stats.kalman.dynamic_hedge`), the prior is the formation OLS fit with its
-    sampling variance.  Everything it uses lies in the formation window."""
-    fit = dynamic_hedge(log_a, log_b, em_iterations=em_iterations)
+    ``log_b`` are the formation log prices).  Everything it uses lies in the formation window.
+
+    The prior is the formation OLS fit with its sampling variance and the observation noise is
+    the formation residual variance.  The intercept gets no random walk and ``beta`` a slow one:
+    a coefficient free to move absorbs the spread the strategy trades, so its z-score stays small
+    whatever the mispricing.  ``beta_drift`` is the standard deviation of ``beta``'s step per bar;
+    the default spreads ``beta``'s formation sampling variance over one formation window, so
+    ``beta`` can move by about its own estimation error in that time.  No variance is fitted by
+    EM: on a mean-reverting spread the likelihood is flat in them, and the fit lands on
+    different variances after rounding-level changes in the input.
+    """
     n = len(log_a)
     mean_x = math.fsum(log_b) / n
     sxx = math.fsum((v - mean_x) ** 2 for v in log_b)
     resid_var = pair.spread_std**2 * (n - 1) / max(n - 2, 1)
-    prior_var = max(resid_var / sxx, resid_var * (1.0 / n + mean_x**2 / sxx), 1e-12)
+    var_beta = resid_var / sxx
+    if beta_drift is None:
+        drift_var = var_beta / n
+    elif math.isfinite(beta_drift) and beta_drift >= 0.0:
+        drift_var = beta_drift**2
+    else:
+        raise ValueError("beta_drift must be a finite non-negative number")
+    prior_var = max(var_beta, resid_var * (1.0 / n + mean_x**2 / sxx), 1e-12)
     return OnlineHedge(
         prior_state=(pair.beta, pair.alpha),
-        state_var=fit.state_var,
-        obs_var=fit.obs_var,
+        state_var=(drift_var, 0.0),
+        obs_var=max(resid_var, 1e-12),
         prior_var=prior_var,
     )
 
