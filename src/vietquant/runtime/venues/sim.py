@@ -74,6 +74,8 @@ runtime; the event keeps the exchange time in ``ts_event`` and carries the deliv
 fill finds the order done (the race is real: the runtime may still see the order working).
 ``consume_liquidity=True`` removes what the venue's own taker fills take from the displayed
 size until the next book update, so two own orders cannot both take the same displayed size.
+``retain_orders`` bounds the finished orders the venue remembers, oldest forgotten first; a
+cancel of a forgotten order is ignored like one of a finished order.
 Conditional orders: an emulated stop released after ``stop_latency_ns`` (tick path); a
 triggered exit (stop / take-profit / reduce-only / contingent child) selling shares that are
 not yet settled (T+n) stays pending, trimmed to the settled quantity, until it can be sold; a
@@ -96,6 +98,7 @@ per-fill risk rules (a violating fill rejects the whole order).
 from __future__ import annotations
 
 import itertools
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -364,6 +367,7 @@ class SimulatedVenue:
         oms: str = "netting",
         reject_prob: float = 0.0,
         reject_seed: int = 0,
+        retain_orders: int | None = None,
     ) -> None:
         for label, value in (
             ("latency_ns", latency_ns),
@@ -381,6 +385,14 @@ class SimulatedVenue:
         check_faults(reject_prob, oms)
         if isinstance(reject_seed, bool) or not isinstance(reject_seed, int):
             raise ValueError("reject_seed must be an integer")
+        if retain_orders is not None and (
+            isinstance(retain_orders, bool)
+            or not isinstance(retain_orders, int)
+            or retain_orders < 1
+        ):
+            raise ValueError("retain_orders must be a positive integer or None")
+        self._retain = retain_orders
+        self._done: deque[str] = deque()
         if latency is not None and (latency_ns or response_latency_ns):
             raise ValueError("give either latency or latency_ns / response_latency_ns, not both")
         from vietquant.hft.queue import make_queue  # lazy: keeps ``import vietquant`` light
@@ -718,6 +730,11 @@ class SimulatedVenue:
         o.state = "done"
         o.label = state
         self._by_instrument[o.instrument].remove(o)
+        if self._retain is not None:  # forget the oldest finished orders past retain_orders
+            done = self._done
+            done.append(o.request.client_order_id)
+            while len(done) > self._retain:
+                self._orders.pop(done.popleft(), None)
         self._send(o, self._order_event(o, state, reason))
         actions = self._contingency.on_terminal(
             o.request.client_order_id, state.value, o.total - o.remaining

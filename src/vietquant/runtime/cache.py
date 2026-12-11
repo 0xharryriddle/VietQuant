@@ -83,11 +83,16 @@ class OrderBook:
 
 
 class Cache:
-    """Latest market and order state; ``bar_history`` bounds the bars kept per series."""
+    """Latest market and order state; ``bar_history`` bounds the bars kept per series and
+    ``retain_orders`` (``None``: all) the finished orders kept, oldest forgotten first."""
 
-    def __init__(self, bar_history: int = 1000, fill_history: int = 1000) -> None:
+    def __init__(
+        self, bar_history: int = 1000, fill_history: int = 1000, retain_orders: int | None = None
+    ) -> None:
         if bar_history < 1 or fill_history < 1:
             raise ValueError("bar_history and fill_history must be positive")
+        if retain_orders is not None and retain_orders < 1:
+            raise ValueError("retain_orders must be positive or None")
         self._bar_history = bar_history
         self._quotes: dict[str, QuoteTick] = {}
         self._trades: dict[str, TradeTick] = {}
@@ -95,6 +100,8 @@ class Cache:
         self._books: dict[str, OrderBook] = {}
         self._bars: dict[tuple[str, str], deque[BarEvent]] = {}
         self._orders: dict[str, OrderEvent] = {}
+        self._retain_orders = retain_orders
+        self._done_orders: deque[str] = deque()
         self._positions: dict[str, PositionEvent] = {}
         self._account: AccountEvent | None = None
         self._fills: deque[FillEvent] = deque(maxlen=fill_history)
@@ -125,7 +132,13 @@ class Cache:
         elif kind is StatusEvent:
             self._status[event.instrument] = event  # type: ignore[attr-defined]
         elif kind is OrderEvent:
-            self._orders[event.client_order_id] = event  # type: ignore[attr-defined]
+            cid = event.client_order_id  # type: ignore[attr-defined]
+            self._orders[cid] = event  # type: ignore[assignment]
+            if self._retain_orders is not None and event.state.is_terminal:  # type: ignore[attr-defined]
+                done = self._done_orders
+                done.append(cid)
+                while len(done) > self._retain_orders:
+                    self._orders.pop(done.popleft(), None)
         elif kind is FillEvent:
             self._fills.append(event)  # type: ignore[arg-type]
         elif kind is PositionEvent:
