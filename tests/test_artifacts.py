@@ -2196,6 +2196,7 @@ SDIST_FILES = (
     "tests/test_runtime_oms.py",
     "tests/test_runtime_parity.py",
     "tests/test_runtime_replay.py",
+    "tests/test_runtime_retention.py",
     "tests/test_runtime_risk.py",
     "tests/test_runtime_sim.py",
     "tests/test_runtime_strategies.py",

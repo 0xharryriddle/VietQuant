@@ -24,10 +24,16 @@ Fills drive the filled quantity and the PARTIALLY_FILLED / FILLED states.  A ven
 fills explain, :meth:`OrderManager.unexplained_fills` lists the order so it can be reconciled.
 Client order ids are ``<prefix>-<counter>``: deterministic for a given run, unique per run
 through the prefix (the live node includes a run stamp).
+
+Open orders are indexed apart from finished ones, so :meth:`OrderManager.open_orders` costs
+the number of open orders, not of every order of the run.  ``retain`` bounds the finished
+orders kept in memory: past it the oldest finished order is forgotten (a long paper or live
+session places hundreds of thousands); open orders are always kept.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -195,14 +201,23 @@ class ReconcileReport:
 class OrderManager:
     """Owns every order of a run; the single writer of order state."""
 
-    def __init__(self, prefix: str = "VQ", *, oms: str = "netting") -> None:
+    def __init__(
+        self, prefix: str = "VQ", *, oms: str = "netting", retain: int | None = None
+    ) -> None:
         if not prefix or "/" in prefix:
             raise ValueError("order id prefix must be nonempty and contain no '/'")
         if oms not in OMS_MODES:
             raise ValueError(f"oms must be one of {list(OMS_MODES)}")
+        if retain is not None and (
+            isinstance(retain, bool) or not isinstance(retain, int) or retain < 1
+        ):
+            raise ValueError("retain must be a positive integer or None")
         self._prefix = prefix
         self._counter = 0
         self._orders: dict[str, ManagedOrder] = {}
+        self._open: dict[str, ManagedOrder] = {}
+        self._retain = retain
+        self._done: deque[str] | None = None if retain is None else deque()
         self.oms = oms
         self._hedge = HedgeBook() if oms == "hedging" else None
 
@@ -273,6 +288,7 @@ class OrderManager:
                 raise ValueError(f"client order id {cid!r} already used for a different order")
             return existing, False
         self._orders[cid] = order
+        self._open[cid] = order
         return order, True
 
     # -- queries ----------------------------------------------------------------------
@@ -298,9 +314,8 @@ class OrderManager:
     ) -> list[ManagedOrder]:
         return [
             o
-            for o in self._orders.values()
-            if o.is_open
-            and (instrument is None or o.instrument == instrument)
+            for o in self._open.values()
+            if (instrument is None or o.instrument == instrument)
             and (strategy_id is None or o.strategy_id == strategy_id)
         ]
 
@@ -387,6 +402,18 @@ class OrderManager:
             )
         order.state = state
         order.ts_updated = ts
+        if state.is_terminal:
+            self._finished(order.client_order_id)
+
+    def _finished(self, cid: str) -> None:
+        """``cid`` reached a terminal state: drop it from the open index and, past ``retain``,
+        forget the oldest finished order."""
+        self._open.pop(cid, None)
+        done = self._done
+        if done is not None:
+            done.append(cid)
+            while len(done) > self._retain:  # type: ignore[operator]
+                self._orders.pop(done.popleft(), None)
 
     # -- reconciliation ---------------------------------------------------------------
 
@@ -433,6 +460,10 @@ class OrderManager:
                     external=True,
                 )
                 self._orders[cid] = order
+                if order.is_open:
+                    self._open[cid] = order
+                else:
+                    self._finished(cid)
                 adopted.append(cid)
                 continue
             if report.filled != order.filled:

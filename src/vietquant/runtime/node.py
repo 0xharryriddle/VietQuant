@@ -49,7 +49,8 @@ import asyncio
 import os
 import signal
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableSequence, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from decimal import Decimal
@@ -274,12 +275,13 @@ class Runtime:
         oms: str = "netting",
         killswitch: KillConfig | None = None,
         reconcile: ReconcileConfig | None = None,
+        retain_orders: int | None = None,
     ) -> None:
         self.rules_of = RulesRegistry(rules) if isinstance(rules, Mapping) else rules
         self.clock: Clock = clock or SimClock()
         self.bus = _TimedBus(on_error=on_handler_error)
-        self.cache = Cache(bar_history=bar_history)
-        self.oms = OrderManager(order_prefix, oms=oms)
+        self.cache = Cache(bar_history=bar_history, retain_orders=retain_orders)
+        self.oms = OrderManager(order_prefix, oms=oms, retain=retain_orders)
         self.accounting = Accounting(initial_cash, currency, self.rules_of)
         self.account_ops: AccountOps | None = (
             None
@@ -1291,15 +1293,64 @@ def _time(value: Any, path: str) -> int:
         raise NodeConfigError(f"{path} must be an ISO-8601 timestamp with a UTC offset") from None
 
 
+class _Tally:
+    """Running counts behind :meth:`NodeResult.summary`, exact however few events are kept.
+
+    An order's terminal event is its last one (the OMS accepts nothing after it), so only the
+    orders still open need their state remembered."""
+
+    __slots__ = ("errors", "fees", "fills", "finished", "open", "orders", "warnings")
+
+    def __init__(self) -> None:
+        self.orders = 0
+        self.open: dict[str, OrderState] = {}
+        self.finished: dict[str, int] = {}
+        self.fills = 0
+        self.fees = _ZERO
+        self.warnings = 0
+        self.errors = 0
+
+    def order(self, event: OrderEvent) -> None:
+        cid = event.client_order_id
+        if self.open.pop(cid, None) is None:
+            self.orders += 1
+        if event.state.is_terminal:
+            key = event.state.value
+            self.finished[key] = self.finished.get(key, 0) + 1
+        else:
+            self.open[cid] = event.state
+
+    def fill(self, event: FillEvent) -> None:
+        self.fills += 1
+        self.fees += event.fee
+
+    def log(self, event: LogEvent) -> None:
+        if event.level == "warning":
+            self.warnings += 1
+        elif event.level == "error":
+            self.errors += 1
+
+    def states(self) -> dict[str, int]:
+        out = dict(self.finished)
+        for state in self.open.values():
+            out[state.value] = out.get(state.value, 0) + 1
+        return dict(sorted(out.items()))
+
+
 @dataclass(slots=True)
 class NodeResult:
-    """What a run leaves behind; ``summary()`` is JSON-ready."""
+    """What a run leaves behind; ``summary()`` is JSON-ready.
+
+    ``orders``, ``fills`` and ``logs`` hold every event of the run, or with ``retain`` only the
+    last ``retain`` of each (a long paper or live session); ``summary()`` counts every event
+    either way.  Record events with :meth:`record_order`, :meth:`record_fill` and
+    :meth:`record_log`, which keep the counts."""
 
     mode: str
     events: int
-    orders: list[OrderEvent] = field(default_factory=list)
-    fills: list[FillEvent] = field(default_factory=list)
-    logs: list[LogEvent] = field(default_factory=list)
+    orders: MutableSequence[OrderEvent] = field(default_factory=list)
+    fills: MutableSequence[FillEvent] = field(default_factory=list)
+    logs: MutableSequence[LogEvent] = field(default_factory=list)
     equity_curve: list[tuple[int, Decimal]] = field(default_factory=list)
     account: AccountEvent | None = None
     positions: list[PositionEvent] = field(default_factory=list)
@@ -1309,26 +1360,50 @@ class NodeResult:
     financing_net: Decimal | None = None
     ledger: list[Any] = field(default_factory=list)
     margin_events: list[MarginEvent] = field(default_factory=list)
+    retain: int | None = None
+    _tally: _Tally = field(default_factory=_Tally, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        tally = self._tally
+        for event in self.orders:
+            tally.order(event)
+        for fill in self.fills:
+            tally.fill(fill)
+        for log in self.logs:
+            tally.log(log)
+        if self.retain is not None:
+            if isinstance(self.retain, bool) or not isinstance(self.retain, int) or self.retain < 1:
+                raise ValueError("retain must be a positive integer or None")
+            self.orders = deque(self.orders, maxlen=self.retain)
+            self.fills = deque(self.fills, maxlen=self.retain)
+            self.logs = deque(self.logs, maxlen=self.retain)
+
+    def record_order(self, event: OrderEvent) -> None:
+        self._tally.order(event)
+        self.orders.append(event)
+
+    def record_fill(self, event: FillEvent) -> None:
+        self._tally.fill(event)
+        self.fills.append(event)
+
+    def record_log(self, event: LogEvent) -> None:
+        self._tally.log(event)
+        self.logs.append(event)
 
     def summary(self) -> dict[str, Any]:
-        final: dict[str, OrderEvent] = {}
-        for event in self.orders:
-            final[event.client_order_id] = event
-        states: dict[str, int] = {}
-        for event in final.values():
-            states[event.state.value] = states.get(event.state.value, 0) + 1
+        tally = self._tally
         out: dict[str, Any] = {
             "mode": self.mode,
             "events": self.events,
-            "orders": len(final),
-            "order_states": dict(sorted(states.items())),
-            "fills": len(self.fills),
-            "fees": str(sum((f.fee for f in self.fills), _ZERO)),
+            "orders": tally.orders,
+            "order_states": tally.states(),
+            "fills": tally.fills,
+            "fees": str(tally.fees),
             "cash": None if self.account is None else str(self.account.cash),
             "equity": None if self.account is None else str(self.account.equity),
             "positions": {p.instrument: str(p.quantity) for p in self.positions},
-            "warnings": sum(1 for log in self.logs if log.level == "warning"),
-            "errors": sum(1 for log in self.logs if log.level == "error"),
+            "warnings": tally.warnings,
+            "errors": tally.errors,
             "killed": self.killed,
             "kill_reason": self.kill_reason,
         }
@@ -1341,6 +1416,8 @@ class NodeResult:
 _STATE_DEFAULT = "vietquant-killswitch.json"
 _TRIGGER_DEFAULT = "vietquant-kill"
 _MODES = ("backtest", "paper", "testnet", "live")
+# finished orders a paper, testnet or live node keeps in memory (``run.retain_orders``)
+_RETAIN_ORDERS = 10_000
 
 
 def killswitch_paths(
@@ -1431,7 +1508,6 @@ class TradingNode:
             cfg, base_dir=self.base_dir, mode=self.mode
         )
         self._accounts: dict[int, AccountEvent] = {}
-        self.result = NodeResult(self.mode, 0)
         self._build(rules)
 
     # -- construction -----------------------------------------------------------------
@@ -1445,9 +1521,18 @@ class TradingNode:
         run = _obj(
             cfg.get("run", {}),
             "run",
-            {"duration_s", "cancel_on_shutdown", "on_strategy_error", "max_events"},
+            {
+                "duration_s",
+                "cancel_on_shutdown",
+                "on_strategy_error",
+                "max_events",
+                "retain_orders",
+            },
         )
         self._run_cfg = run
+        retain = run.get("retain_orders", None if self.mode == "backtest" else _RETAIN_ORDERS)
+        self._retain = None if retain is None else _int(retain, "run.retain_orders", 1)
+        self.result = NodeResult(self.mode, 0, retain=self._retain)
         account = _obj(
             cfg.get("account", {}),
             "account",
@@ -1578,6 +1663,7 @@ class TradingNode:
             oms=self._oms_mode,
             killswitch=self._kill_cfg,
             reconcile=self._recon_cfg,
+            retain_orders=self._retain,
         )
         self.runtime.on_kill = self._on_kill
         for slot in self._slots:
@@ -1938,6 +2024,7 @@ class TradingNode:
                 ),
                 stop_latency_ns=_int(cfg.get("stop_latency_ns", 0), "venue.stop_latency_ns"),
                 **self._fault_options(cfg),
+                retain_orders=self._retain,
             )
         except ValueError as exc:
             raise NodeConfigError(f"venue: {exc}") from None
@@ -2051,9 +2138,9 @@ class TradingNode:
     def _capture(self) -> None:
         result = self.result
         bus = self.runtime.bus
-        bus.subscribe(OrderEvent, result.orders.append, priority=1_000_000)
-        bus.subscribe(FillEvent, result.fills.append, priority=1_000_000)
-        bus.subscribe(LogEvent, result.logs.append, priority=1_000_000)
+        bus.subscribe(OrderEvent, result.record_order, priority=1_000_000)
+        bus.subscribe(FillEvent, result.record_fill, priority=1_000_000)
+        bus.subscribe(LogEvent, result.record_log, priority=1_000_000)
 
     # -- backtest / replay ------------------------------------------------------------
 
