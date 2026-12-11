@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import math
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -66,6 +67,130 @@ class MarketMaker:
             bt.clear_inactive_orders()
 
 
+class _Regime:
+    """Regime state of :class:`CrossVenueMaker`: short-term volatility and drift of the reference
+    mid, the fast-move breaker and the fill-markout guard.
+
+    Everything is plain floats and nanoseconds so that :class:`vietquant.runtime.cross_venue.
+    CrossVenueMaker` can keep the same arithmetic (``tests/test_regime_maker.py`` holds the two
+    to the same quotes).  ``x`` is ``log(ref_mid)``.
+    """
+
+    __slots__ = (
+        "breaker_bps",
+        "breaker_ns",
+        "breaker_pause_ns",
+        "breaker_trips",
+        "hi",
+        "lo",
+        "pause_until",
+        "pending",
+        "recent",
+        "sig2",
+        "t_last",
+        "tox_bps",
+        "tox_horizon_ns",
+        "tox_n",
+        "tox_pause_ns",
+        "tox_trips",
+        "trend",
+        "trend_tau",
+        "vol_tau",
+        "x_last",
+    )
+
+    def __init__(
+        self,
+        vol_window_ns: float,
+        trend_halflife_ns: float,
+        breaker_bps: float,
+        breaker_ns: int,
+        breaker_pause_ns: int,
+        tox_bps: float,
+        tox_horizon_ns: int,
+        tox_n: int,
+        tox_pause_ns: int,
+    ) -> None:
+        self.vol_tau = vol_window_ns
+        self.trend_tau = trend_halflife_ns / math.log(2.0)
+        self.breaker_bps, self.breaker_ns, self.breaker_pause_ns = (
+            breaker_bps,
+            breaker_ns,
+            breaker_pause_ns,
+        )
+        self.tox_bps, self.tox_horizon_ns, self.tox_n = tox_bps, tox_horizon_ns, tox_n
+        self.tox_pause_ns = tox_pause_ns
+        self.sig2 = 0.0
+        self.trend = self.x_last = 0.0
+        self.t_last = -1
+        self.pause_until = 0
+        self.breaker_trips = self.tox_trips = 0
+        self.hi: deque[tuple[int, float]] = deque()
+        self.lo: deque[tuple[int, float]] = deque()
+        self.pending: deque[tuple[int, int, float]] = deque()
+        self.recent: deque[float] = deque(maxlen=max(1, tox_n))
+
+    def observe(self, now: int, x: float) -> None:
+        """Fold in the reference ``log(mid)`` seen at ``now``."""
+        if self.t_last < 0:
+            self.trend = self.x_last = x
+            self.t_last = now
+            return
+        dt = now - self.t_last
+        moved = x != self.x_last
+        if self.vol_tau > 0 and (moved or self.sig2 > 0.0):
+            self.sig2 *= math.exp(-dt / self.vol_tau)
+            if moved:
+                r = (x - self.x_last) * 1e4
+                self.sig2 += r * r
+        if self.trend_tau > 0 and dt > 0:
+            self.trend += (1.0 - math.exp(-dt / self.trend_tau)) * (x - self.trend)
+        if self.breaker_bps > 0:
+            hi, lo = self.hi, self.lo
+            while hi and hi[-1][1] <= x:
+                hi.pop()
+            hi.append((now, x))
+            while lo and lo[-1][1] >= x:
+                lo.pop()
+            lo.append((now, x))
+            cut = now - self.breaker_ns
+            while hi and hi[0][0] < cut:
+                hi.popleft()
+            while lo and lo[0][0] < cut:
+                lo.popleft()
+            if hi and (hi[0][1] - lo[0][1]) * 1e4 > self.breaker_bps:
+                if now >= self.pause_until:
+                    self.breaker_trips += 1
+                self.pause_until = max(self.pause_until, now + self.breaker_pause_ns)
+        self.x_last, self.t_last = x, now
+
+    @property
+    def sigma_bps(self) -> float:
+        return math.sqrt(self.sig2)
+
+    def drift_bps(self, x: float) -> float:
+        return (x - self.trend) * 1e4
+
+    def fill(self, now: int, side: int, price: float) -> None:
+        """Register an own fill the strategy learned of at ``now``."""
+        self.pending.append((now, side, price))
+
+    def mature(self, now: int, fair: float) -> None:
+        """Score fills older than the horizon against ``fair`` and pause on adverse markouts."""
+        pending = self.pending
+        scored = False
+        while pending and now - pending[0][0] >= self.tox_horizon_ns:
+            _, side, price = pending.popleft()
+            self.recent.append(side * (fair / price - 1.0) * 1e4)
+            scored = True
+        if scored and len(self.recent) >= self.tox_n:
+            if sum(self.recent) / len(self.recent) < -self.tox_bps:
+                if now >= self.pause_until:
+                    self.tox_trips += 1
+                self.pause_until = max(self.pause_until, now + self.tox_pause_ns)
+                self.recent.clear()
+
+
 @dataclass(slots=True)
 class CrossVenueMaker:
     """Two-sided quoter whose fair value comes from a reference feed (``HftBacktest(refs=...)``).
@@ -90,6 +215,32 @@ class CrossVenueMaker:
     The edge it is built for: when the reference leads, the quote moves out of the way before
     the traded book does, so fewer of its fills are the stale quotes informed takers pick off.
     Whether that pays after fees is an empirical question (``docs/cross-venue.md``).
+
+    Regime controls (all off by default, which is the behaviour above; ``docs/cross-venue.md``
+    explains each and how it was chosen):
+
+    * ``vol_k`` > 0: the half spread is ``max(half_spread_bps, vol_k * sigma)`` where ``sigma``
+      (bps) is the root of the exponentially weighted sum of squared reference-mid moves with time
+      constant ``vol_window_ns``, i.e. the realised volatility of the last few seconds;
+    * ``trend_pull_bps`` > 0: with ``drift`` the reference ``log(mid)`` minus its exponential
+      average (half-life ``trend_halflife_ns``) in bps, the ask is pulled while ``drift >
+      trend_pull_bps`` and the bid while ``drift < -trend_pull_bps``, the side a continuing move
+      would run over;
+    * ``breaker_bps`` > 0: when the reference mid's range (high to low, sampled at every wake-up)
+      over the last ``breaker_window_ns`` exceeds ``breaker_bps``, both quotes are pulled until
+      ``breaker_pause_ns`` after the last wake-up that saw it;
+    * ``tox_bps`` > 0: each own fill is scored ``tox_horizon_ns`` later against the fair value
+      (signed bps, negative when the fair value moved against the fill); when the mean of the last
+      ``tox_fills`` scores is below ``-tox_bps`` both quotes are pulled for ``tox_pause_ns``;
+    * ``count_resting``: a quote is sent only if the position plus every working order of that
+      side, including a replaced one whose cancel is still in flight, plus the new quote stays
+      within ``max_position``, so the position cannot pass the limit;
+    * ``stale_on_silence``: the reference counts as stale when none of its best prices or sizes
+      changed for ``max_ref_age_ns`` (feed silence), not when the mid alone stood still (needs a
+      reference tape that keeps quotes whose prices did not change).
+
+    ``breaker_trips``, ``tox_trips``, ``paused`` (wake-ups spent paused) and ``trend_pulls``
+    (wake-ups with a side pulled by the drift rule) count what the controls did.
     """
 
     ref: str = "ref"
@@ -103,12 +254,33 @@ class CrossVenueMaker:
     max_ref_age_ns: int = 5_000_000_000
     timer_ns: int = 100_000_000
     post_only: bool = True
+    vol_k: float = 0.0
+    vol_window_ns: int = 5_000_000_000
+    trend_pull_bps: float = 0.0
+    trend_halflife_ns: int = 10_000_000_000
+    breaker_bps: float = 0.0
+    breaker_window_ns: int = 1_000_000_000
+    breaker_pause_ns: int = 5_000_000_000
+    tox_bps: float = 0.0
+    tox_horizon_ns: int = 2_000_000_000
+    tox_fills: int = 4
+    tox_pause_ns: int = 30_000_000_000
+    count_resting: bool = False
+    stale_on_silence: bool = False
     stale_pulls: int = 0
     requotes: int = 0
+    breaker_trips: int = 0
+    tox_trips: int = 0
+    paused: int = 0
+    trend_pulls: int = 0
 
     def __call__(self, bt: HftBacktest) -> None:
         if self.max_position < self.qty_lots or self.qty_lots < 1:
             raise ValueError("need 1 <= qty_lots <= max_position")
+        if min(self.vol_k, self.trend_pull_bps, self.breaker_bps, self.tox_bps) < 0:
+            raise ValueError("vol_k, trend_pull_bps, breaker_bps and tox_bps must be >= 0")
+        if self.tox_fills < 1:
+            raise ValueError("tox_fills must be at least 1")
         tif = TimeInForce.GTX if self.post_only else TimeInForce.GTC
         asset = bt.asset
         tick = float(asset.tick_size)
@@ -116,11 +288,28 @@ class CrossVenueMaker:
         rtick = float(ref.tick_size) / 2.0  # (bid + ask) ticks * rtick = mid
         tau = self.basis_halflife_ns / math.log(2.0)
         hs = self.half_spread_bps * 1e-4
+        regime = (
+            _Regime(
+                self.vol_window_ns if self.vol_k > 0 else 0,
+                self.trend_halflife_ns if self.trend_pull_bps > 0 else 0,
+                self.breaker_bps,
+                self.breaker_window_ns,
+                self.breaker_pause_ns,
+                self.tox_bps,
+                self.tox_horizon_ns,
+                self.tox_fills,
+                self.tox_pause_ns,
+            )
+            if self.vol_k > 0 or self.trend_pull_bps > 0 or self.breaker_bps > 0 or self.tox_bps > 0
+            else None
+        )
+        watch_fills = self.tox_bps > 0
+        seen: dict[int, tuple[int, int]] = {}  # order id -> (exec_qty, traded_value) scored
         live: dict[int, int] = {}
         next_id = 1
         basis: float | None = None
         t_basis = start = ref_t = 0
-        last_ref = -1
+        last_ref: tuple[int, ...] | int = -1
         while not bt.done:
             bt.wait_next_feed(include_order_resp=True, timeout_ns=self.timer_ns)
             d = bt.depth
@@ -131,28 +320,57 @@ class CrossVenueMaker:
             ref_mid = ref_ticks * rtick
             mid = (d.best_bid_tick + d.best_ask_tick) * tick / 2.0
             x = math.log(mid / ref_mid)
+            alive: tuple[int, ...] | int = (
+                (ref.best_bid_tick, ref.best_ask_tick, ref.bids[ref.best_bid_tick],
+                 ref.asks[ref.best_ask_tick])
+                if self.stale_on_silence
+                else ref_ticks
+            )  # fmt: skip
             if basis is None:
-                basis, t_basis, start, ref_t, last_ref = x, now, now, now, ref_ticks
+                basis, t_basis, start, ref_t, last_ref = x, now, now, now, alive
             else:
                 basis += (1.0 - math.exp(-(now - t_basis) / tau)) * (x - basis)
                 t_basis = now
-                if ref_ticks != last_ref:
-                    last_ref, ref_t = ref_ticks, now
+                if alive != last_ref:
+                    last_ref, ref_t = alive, now
+            if regime is not None:
+                regime.observe(now, math.log(ref_mid))
+                if watch_fills:
+                    for oid, o in bt.orders.items():
+                        done_qty, done_val = seen.get(oid, (0, 0))
+                        if o.exec_qty > done_qty:
+                            px = (o.traded_value - done_val) / (o.exec_qty - done_qty) * tick
+                            regime.fill(now, o.side, px)
+                            seen[oid] = (o.exec_qty, o.traded_value)
             if now - start < self.warmup_ns:
                 continue
             pos = bt.position
             stale = self.max_ref_age_ns > 0 and now - ref_t > self.max_ref_age_ns
             if stale:
                 self.stale_pulls += 1
+            hs_now, pull_bid, pull_ask = hs, False, False
+            if regime is not None:
+                if self.vol_k > 0:
+                    hs_now = max(hs, self.vol_k * regime.sigma_bps * 1e-4)
+                if self.trend_pull_bps > 0:
+                    drift = regime.drift_bps(math.log(ref_mid))
+                    pull_ask, pull_bid = drift > self.trend_pull_bps, drift < -self.trend_pull_bps
+                    if pull_ask or pull_bid:
+                        self.trend_pulls += 1
+                if watch_fills:
+                    regime.mature(now, ref_mid * math.exp(basis))
+                if now < regime.pause_until:
+                    stale = True
+                    self.paused += 1
             skew = 1.0 - self.skew_bps * 1e-4 * pos / self.max_position
             fair = ref_mid * math.exp(basis) * skew
-            bid = math.floor(fair * (1.0 - hs) / tick)
-            ask = math.ceil(fair * (1.0 + hs) / tick)
+            bid = math.floor(fair * (1.0 - hs_now) / tick)
+            ask = math.ceil(fair * (1.0 + hs_now) / tick)
             bid = asset.snap(min(bid, asset.step(d.best_ask_tick, -1)), True)
             ask = asset.snap(max(ask, asset.step(d.best_bid_tick, 1)), False)
             for side, price, allowed in (
-                (1, bid, not stale and pos + self.qty_lots <= self.max_position),
-                (-1, ask, not stale and pos - self.qty_lots >= -self.max_position),
+                (1, bid, not stale and not pull_bid and pos + self.qty_lots <= self.max_position),
+                (-1, ask, not stale and not pull_ask and pos - self.qty_lots >= -self.max_position),
             ):
                 oid = live.get(side)
                 order = bt.orders.get(oid) if oid is not None else None
@@ -165,11 +383,21 @@ class CrossVenueMaker:
                         self.requotes += 1
                 if not allowed or price < 1:
                     continue
+                if self.count_resting:
+                    working = sum(
+                        o.leaves for o in bt.orders.values() if o.side == side and o.status.active
+                    )
+                    if abs(pos + side * (working + self.qty_lots)) > self.max_position:
+                        continue
                 live[side] = next_id
                 send = bt.submit_buy_ticks if side > 0 else bt.submit_sell_ticks
                 send(next_id, price, self.qty_lots, tif)
                 next_id += 1
+            if regime is not None:
+                self.breaker_trips, self.tox_trips = regime.breaker_trips, regime.tox_trips
             bt.clear_inactive_orders()
+            if watch_fills and len(seen) > 64:
+                seen = {k: v for k, v in seen.items() if k in bt.orders}
 
 
 @dataclass(slots=True)
