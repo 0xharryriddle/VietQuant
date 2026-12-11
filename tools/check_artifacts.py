@@ -865,6 +865,7 @@ EXAMPLES_FILES = (
     "examples/live/paper_cross_venue.py",
     "examples/live/paper_cross_venue_maker.json",
     "examples/live/paper_oanda_twap.json",
+    "examples/live/paper_small_account.json",
     "examples/live/verify_paper_session.py",
     "examples/macro/gate_pmi.json",
     "examples/macro/gate_pmi_strict.json",

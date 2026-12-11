@@ -1,0 +1,73 @@
+{
+  "description": "Paper-trade the v2 cross_venue_maker on a $1,000 account: Hyperliquid BTC, ETH and SOL priced off Binance USD-M quotes (keyless mainnet feeds, simulated fills, nothing is sent to an exchange). Each quote is about $50, 5% of equity as v2's $1,000 quotes are of $20,000, and each coin is capped near $250. Hyperliquid refuses orders worth less than $10 and the paper venue does not model that filter, so keep every quote above it. A candidate for a small account, not a result (docs/cross-venue.md#a-small-account). Needs provider rules, so run it with examples/live/paper_cross_venue.py.",
+  "mode": "paper",
+  "account": {"currency": "USD", "initial_cash": "1000"},
+  "feeds": [
+    {"provider": "hyperliquid", "symbols": ["BTC", "ETH", "SOL"], "channels": ["book", "quotes", "trades"],
+     "options": {"book_source": "l2"}},
+    {"provider": "binance-usdm", "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT"], "channels": ["quotes"]}
+  ],
+  "venue": {
+    "type": "paper",
+    "queue": "risk_averse",
+    "latency": {"model": "constant", "entry_ns": 100000000, "response_ns": 100000000}
+  },
+  "strategies": [
+    {
+      "id": "xv-btc",
+      "name": "cross_venue_maker",
+      "instruments": ["HYPERLIQUID:BTC", "BINANCE_USDM:BTCUSDT"],
+      "params": {
+        "instrument": "HYPERLIQUID:BTC",
+        "reference": "BINANCE_USDM:BTCUSDT",
+        "half_spread_bps": "3.5",
+        "quote_size": "0.00105",
+        "max_position": "0.00525",
+        "requote_ticks": 3,
+        "skew_bps": "3.5",
+        "trend_pull_bps": 6,
+        "count_resting": true
+      }
+    },
+    {
+      "id": "xv-eth",
+      "name": "cross_venue_maker",
+      "instruments": ["HYPERLIQUID:ETH", "BINANCE_USDM:ETHUSDT"],
+      "params": {
+        "instrument": "HYPERLIQUID:ETH",
+        "reference": "BINANCE_USDM:ETHUSDT",
+        "half_spread_bps": "3.5",
+        "quote_size": "0.035",
+        "max_position": "0.175",
+        "requote_ticks": 3,
+        "skew_bps": "3.5",
+        "trend_pull_bps": 6,
+        "count_resting": true
+      }
+    },
+    {
+      "id": "xv-sol",
+      "name": "cross_venue_maker",
+      "instruments": ["HYPERLIQUID:SOL", "BINANCE_USDM:SOLUSDT"],
+      "params": {
+        "instrument": "HYPERLIQUID:SOL",
+        "reference": "BINANCE_USDM:SOLUSDT",
+        "half_spread_bps": "3.5",
+        "quote_size": "0.88",
+        "max_position": "4.4",
+        "requote_ticks": 3,
+        "skew_bps": "3.5",
+        "trend_pull_bps": 6,
+        "count_resting": true
+      }
+    }
+  ],
+  "risk": {
+    "max_order_notional": "75",
+    "max_position_by_instrument": {"HYPERLIQUID:BTC": "0.00735", "HYPERLIQUID:ETH": "0.245", "HYPERLIQUID:SOL": "6.16"},
+    "max_orders_per_second": 45,
+    "daily_loss_limit": "15"
+  },
+  "record": {"dir": "runs/recordings/paper_small_account", "gzip": true, "kinds": "all"},
+  "run": {"cancel_on_shutdown": true}
+}
