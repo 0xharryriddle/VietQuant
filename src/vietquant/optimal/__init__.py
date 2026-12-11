@@ -8,6 +8,8 @@
 - :mod:`~vietquant.optimal.execution`: Almgren–Chriss, Obizhaeva–Wang, Gatheral–Schied–Slynko
   and Cartea–Jaimungal liquidation, with lot and price-band rounding.
 - :mod:`~vietquant.optimal.impact`: square-root impact and the propagator model.
+- :mod:`~vietquant.optimal.tca`: pre-trade cost from the square-root law and post-trade
+  implementation shortfall (delay, timing, impact, opportunity cost), with benchmarks.
 - :mod:`~vietquant.optimal.hjb`: a finite-difference inventory HJB solver.
 """
 

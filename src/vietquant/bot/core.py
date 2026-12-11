@@ -42,6 +42,7 @@ from vietquant.bot.config import ROLES, BotConfig, zone
 from vietquant.bot.research import Job, Jobs, market_snapshot
 from vietquant.bot.sessions import Session, SessionError, SessionManager
 from vietquant.bot.text import Raw, esc, num, pre, qty, split, t, table
+from vietquant.stats.sequential import sample_size_paired
 
 __all__ = ["Bot", "Command", "Transport"]
 
@@ -333,7 +334,9 @@ class Bot:
             "ab",
             self.cmd_ab,
             "trader",
-            "/ab [phiên] tham_số A B [phút_mỗi_khối] [số_khối] | /ab status | /ab stop",
+            "/ab [phiên] tham_số A B [phút_mỗi_khối] [số_khối] [outcome=pnl|markout] "
+            "[stat=mean|median] [alpha=0.05] [effect=x] [auto=on|off] [cuped=on|off] "
+            "| /ab status | /ab stop",
             "thử nghiệm A/B trực tiếp",
             "live A/B test",
             mutating=True,
@@ -1036,6 +1039,7 @@ class Bot:
                 raise SessionError("ab_none", name=name)
             await ctx.reply(views.ab_view(test, self.ui))
             return
+        options = _ab_options(ctx.args)
         target = None
         if ctx.args and ":" in ctx.args[0]:
             head, _, target = ctx.args[0].partition(":")
@@ -1064,6 +1068,7 @@ class Bot:
                 washout_s=washout,
                 target=target,
                 by=self._who(ctx),
+                **options,
             )
             return t(
                 self.config.lang,
@@ -1089,7 +1094,53 @@ class Bot:
             minutes=num(block_min, 0),
             span=span,
         )
+        what += "\n" + ctx.t(
+            "what_ab_plan",
+            plan=Raw(self._ab_plan(session, options, blocks, block_min)),
+            design=self._ab_design(options),
+        )
         await self.confirm(ctx, what, go)
+
+    @staticmethod
+    def _ab_design(options: dict[str, Any]) -> str:
+        outcome = options.get("outcome", "pnl")
+        stat = options.get("statistic", "mean")
+        alpha = options.get("alpha", 0.05)
+        parts = [f"outcome {outcome}", f"stat {stat}", f"alpha {alpha:g}"]
+        if options.get("effect") is not None:
+            parts.append(f"effect {options['effect']:g}")
+        parts.append("auto-stop" if options.get("auto_stop") else "no auto-stop")
+        if options.get("cuped"):
+            parts.append("CUPED")
+        return ", ".join(parts)
+
+    def _ab_plan(
+        self, session: Session, options: dict[str, Any], blocks: int, block_min: float
+    ) -> str:
+        """The power line of the confirmation: pairs and time for the wanted effect, from the
+        spread of the previous test's differences in this session (the spread of a block pair
+        is unknown until one is measured)."""
+        effect = options.get("effect")
+        previous = session.last_ab
+        sd = None
+        if previous is not None and previous.outcome == options.get("outcome", "pnl"):
+            found = previous.analyse()["sd"]
+            if found == found and found > 0:
+                sd = found
+        pairs = blocks // 2
+        if effect is None or sd is None:
+            return t(self.config.lang, "ab_plan_unknown", pairs=pairs)
+        alpha = options.get("alpha", 0.05)
+        need = sample_size_paired(effect, sd, alpha=alpha, power=0.8, exact=False)
+        return t(
+            self.config.lang,
+            "ab_plan",
+            pairs=pairs,
+            need=need,
+            effect=num(effect, 2),
+            sd=num(sd, 2),
+            span=num(2 * need * block_min / 60, 1),
+        )
 
     # -- commands: research ---------------------------------------------------------------------
 
@@ -1418,6 +1469,52 @@ def _number(text: str, low: float, high: float) -> float:
     if not low <= value <= high:
         raise _Usage()
     return value
+
+
+_AB_KEYS = ("outcome", "stat", "alpha", "effect", "auto", "cuped")
+_AB_VALUE_CHARS = 24
+
+
+def _ab_options(args: list[str]) -> dict[str, Any]:
+    """Take the ``key=value`` tokens of ``/ab`` out of ``args`` and return the keyword arguments
+    of ``start_ab``.  Only the keys in ``_AB_KEYS`` are accepted, each once, with a bounded
+    value; anything else is a usage error."""
+    found: dict[str, str] = {}
+    rest: list[str] = []
+    for token in args:
+        if "=" not in token:
+            rest.append(token)
+            continue
+        key, _, value = token.partition("=")
+        key = key.lower()
+        if key not in _AB_KEYS or key in found or not 0 < len(value) <= _AB_VALUE_CHARS:
+            raise _Usage()
+        found[key] = value.lower()
+    args[:] = rest
+    options: dict[str, Any] = {}
+    flags = {"on": True, "off": False}
+    for key, value in found.items():
+        if key == "outcome":
+            if value not in ("pnl", "markout"):
+                raise _Usage()
+            options["outcome"] = value
+        elif key == "stat":
+            if value not in ("mean", "median"):
+                raise _Usage()
+            options["statistic"] = value
+        elif key == "alpha":
+            options["alpha"] = _number(value, 0.001, 0.2)
+        elif key == "effect":
+            options["effect"] = _number(value, 1e-9, 1e9)
+        elif key == "auto":
+            if value not in flags:
+                raise _Usage()
+            options["auto_stop"] = flags[value]
+        else:
+            if value not in flags:
+                raise _Usage()
+            options["cuped"] = flags[value]
+    return options
 
 
 def _int(text: str, low: int, high: int) -> int:

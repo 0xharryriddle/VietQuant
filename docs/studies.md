@@ -138,6 +138,10 @@ True
 - Lab configs with a `study` key, and `lab.run_backtest_config(..., study=)`, run on the study's
   research view once it is sealed: the backtest and every sweep point end before the seal.
 
+## Live A/B tests from the bot
+
+The [Telegram bot](bot.md#ab-testing) records every finished `/ab` test with at least two complete block pairs as a trial of the study `bot-ab-<session>` in `<state_dir>/experiments.db` (not the default database): `source="bot-ab"`, `kind="custom"`, a config holding the session, parameter, the two values, outcome, statistic, block length and seed, and the **paired block differences** as the return series, so a trial's per-period Sharpe is the mean over the sd of the differences (`t/√n`). `periods_per_year` is the number of block pairs in a year. Because the study counts every test, the deflated Sharpe of the best parameter change is computed against the number of changes tried. A verdict needs at least 20 observations in the best trial (`MIN_OBS`), so a test of fewer than 20 pairs is recorded and counted but reports `insufficient`. Read the study with `vietquant study --db <state_dir>/experiments.db report bot-ab-<session>`.
+
 ## CLI
 
 ```

@@ -54,6 +54,12 @@ stamped at that instant) and is acknowledged (ACCEPTED) then:
   arrival to cover the whole order.  DAY orders expire on a ``StatusEvent`` of ``CLOSED``;
   matching pauses while an instrument is ``HALTED``.
 
+A feed with both quotes and depth (a venue's best bid/offer channel beside a slower depth
+channel) keeps one book: the newer of the two, by ``ts_event``, holds the touch.  A quote
+removes the depth levels through its prices and sets the touch sizes; a depth update older
+than the last quote is applied behind that quote.  Matching, queue sizes and the post-only
+check therefore read the same prices, and a stale depth level never fills.
+
 Pluggable models (tick path).  ``queue`` takes ``"back"`` (risk-averse, the default), ``"front"``
 or any :func:`vietquant.hft.queue.make_queue` spec (``"risk_averse"``, ``"front"``, ``"strict"``,
 ``"prob"``, ``{"model": "prob", "fn": "power2", "n": 2}`` or a ``QueueModel``); the queue models
@@ -288,7 +294,7 @@ class _Order:
 class _Market:
     """Tick-level state of one instrument."""
 
-    __slots__ = ("ask", "ask_size", "bid", "bid_size", "depth", "last", "status")
+    __slots__ = ("ask", "ask_size", "bid", "bid_size", "depth", "last", "quote_ts", "status")
 
     def __init__(self) -> None:
         self.bid: Decimal | None = None
@@ -298,6 +304,7 @@ class _Market:
         self.last: Decimal | None = None
         self.depth: OrderBook | None = None
         self.status = InstrumentStatus.TRADING
+        self.quote_ts = -1  # ts_event of the last quote; -1 = none yet
 
     @property
     def has_price(self) -> bool:
@@ -308,6 +315,24 @@ class _Market:
         bid, ask = self.depth.best_bid(), self.depth.best_ask()
         self.bid, self.bid_size = (bid.price, bid.size) if bid else (None, _ZERO)
         self.ask, self.ask_size = (ask.price, ask.size) if ask else (None, _ZERO)
+
+    def quote_onto_depth(self) -> None:
+        """Make the depth agree with the (newer) quote: levels through it go, the touch takes
+        the quoted size."""
+        depth = self.depth
+        assert depth is not None
+        for book, touch, size, through in (
+            (depth.bids, self.bid, self.bid_size, Decimal.__gt__),
+            (depth.asks, self.ask, self.ask_size, Decimal.__lt__),
+        ):
+            if touch is None:
+                continue
+            for price in [p for p in book if through(p, touch)]:
+                del book[price]
+            if size > 0:
+                book[touch] = size
+            else:
+                book.pop(touch, None)
 
 
 class SimulatedVenue:
@@ -1573,6 +1598,9 @@ class SimulatedVenue:
         market = self._market(event.instrument)
         market.bid, market.bid_size = event.bid, event.bid_size
         market.ask, market.ask_size = event.ask, event.ask_size
+        market.quote_ts = event.ts_event
+        if market.depth is not None:
+            market.quote_onto_depth()
         self._after_book_update(event.instrument, market)
 
     def _on_book(self, event: BookSnapshot | BookDelta) -> None:
@@ -1583,7 +1611,10 @@ class SimulatedVenue:
             market.depth.apply_snapshot(event)  # type: ignore[arg-type]
         else:
             market.depth.apply_delta(event)  # type: ignore[arg-type]
-        market.sync_from_depth()
+        if market.quote_ts > event.ts_event:  # the last quote is newer: it holds the touch
+            market.quote_onto_depth()
+        else:
+            market.sync_from_depth()
         self._after_book_update(event.instrument, market)
 
     def _after_book_update(self, instrument: str, market: _Market) -> None:

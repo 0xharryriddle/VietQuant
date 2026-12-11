@@ -214,6 +214,7 @@ nav:
           - Fees, funding, calibration and divergence: hft-calibration.md
           - Crypto order-flow alpha: crypto-alpha.md
           - Cross-venue market making: cross-venue.md
+          - The HFT market-making kit: hft-kit.md
           - Market-making fees and the spread: market-making-fees.md
           - Native hot path: hot-path.md
           - Performance: performance.md
@@ -235,6 +236,10 @@ nav:
           - Vietnamese and English app: app-vietnamese.md
           - Plugins: plugins.md
           - Plugin marketplace: marketplace.md
+  - Research map:
+      - Strategy and mathematics atlas: atlas.md
+      - Crypto HFT playbook: hft-playbook.md
+      - Curriculum: curriculum.md
   - Quant and funds:
       - Quant mathematics:
           - Overview: quant-math.md

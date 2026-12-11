@@ -150,7 +150,8 @@ Next: [Getting started](getting-started.md) installs the app and walks through t
 | Post-training and evals | 46 public quant, finance and business benchmarks with pass@k, paired checkpoint comparison and CI gates; one reward for TRL, verl, OpenRLHF and `verifiers`; rejection sampling; decontaminated RL data from benchmark train splits | [Post-training](post-training.md), [Evals](evals.md) |
 | Products from evidence | Threads, articles, video briefs, paper configs and pitches made from a card; a hash-chained signal feed with a track record; four one-person business playbooks | [Products](products.md), [Signal feed](signal-feed.md) |
 | Trust | A research registry with a static site, mechanical badges, a plugin index checked by hash and SSH signature | [Registry](registry.md), [Badges](badges.md), [Marketplace](marketplace.md) |
-| Learning | A ten-lesson course in Vietnamese and English with graded exercises; 30 tutorials that run end to end | [Course](learn.md), [Tutorials](tutorials/01-first-backtest.md) |
+| Learning | An eighteen-lesson course in Vietnamese and English with graded exercises; 30 tutorials that run end to end | [Course](learn.md), [Tutorials](tutorials/01-first-backtest.md) |
+| Strategy map and study path | Thirteen strategy families with formulas, sources, evidence on costs and decay, and where each lives in the layers; one practitioner's crypto HFT principles in his own words, mapped to tools; a seven-stage path from mathematics to production | [Atlas](atlas.md), [HFT playbook](hft-playbook.md), [Curriculum](curriculum.md) |
 | Interfaces | A local web app in Vietnamese and English, offline HTML dashboards, Studio reports, an R package | [App](app-vietnamese.md), [Visualization](visualization.md), [R](r.md) |
 
 ## Facts, and where they come from

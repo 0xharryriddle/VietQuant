@@ -122,7 +122,7 @@ VietQuant cần Python 3.11 trở lên. Gói chưa có trên PyPI; hãy cài b�
 === "Khóa học"
 
     ```bash
-    vietquant learn list                    # 10 bài, tiếng Việt và tiếng Anh
+    vietquant learn list                    # 18 bài, tiếng Việt và tiếng Anh
     vietquant learn lesson 1 --lang vi
     vietquant learn exercise 1 --lang vi    # bài tập có chấm điểm
     ```
@@ -145,7 +145,7 @@ VietQuant cần Python 3.11 trở lên. Gói chưa có trên PyPI; hãy cài b�
 | Post-training và eval | 46 benchmark công khai về quant, tài chính và kinh doanh, có pass@k, so sánh checkpoint theo cặp và gate cho CI; một hàm reward dùng chung cho TRL, verl, OpenRLHF và `verifiers`; rejection sampling; dữ liệu RL đã khử nhiễm từ tập train của benchmark | [Post-training](post-training.md), [Evals](evals.md) |
 | Sản phẩm từ bằng chứng | Thread, bài viết, brief video, cấu hình paper trading và pitch từ một thẻ; signal feed nối chuỗi băm kèm track record; bốn cẩm nang kinh doanh cho người làm một mình | [Products](products.md), [Signal feed](signal-feed.md) |
 | Tin cậy | Sổ đăng ký nghiên cứu có site tĩnh, huy hiệu cấp theo quy tắc kiểm tra tự động, chỉ mục plugin kiểm bằng mã băm và chữ ký SSH | [Registry](registry.md), [Badges](badges.md), [Marketplace](marketplace.md) |
-| Học | Khóa học mười bài tiếng Việt và tiếng Anh có bài tập chấm điểm; 30 hướng dẫn chạy từ đầu đến cuối | [Khóa học](learn.md), [Hướng dẫn](tutorials/01-first-backtest.md) |
+| Học | Khóa học mười tám bài tiếng Việt và tiếng Anh có bài tập chấm điểm; 30 hướng dẫn chạy từ đầu đến cuối | [Khóa học](learn.md), [Hướng dẫn](tutorials/01-first-backtest.md) |
 | Giao diện | App web cục bộ tiếng Việt và tiếng Anh, dashboard HTML offline, báo cáo Studio, gói R | [App](app-vietnamese.md), [Visualization](visualization.md), [R](r.md) |
 
 ## Số liệu và nguồn gốc

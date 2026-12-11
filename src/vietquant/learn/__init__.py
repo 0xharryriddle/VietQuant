@@ -1,4 +1,4 @@
-"""``vietquant learn``: a ten-lesson course in Vietnamese and English with graded exercises.
+"""``vietquant learn``: an eighteen-lesson course in Vietnamese and English with graded exercises.
 
 See ``docs/learn.md``.
 """

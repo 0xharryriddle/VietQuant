@@ -124,7 +124,7 @@ Step-by-step lessons that run end to end on synthetic data.
 | [Data packs](data-packs.md) | `vietquant data pack`: a content-hashed description of a dataset with a licence per file, cited by cards, that never redistributes licensed data. |
 | [Plugin marketplace](marketplace.md) | `vietquant marketplace`: a JSON index of plugin packages with hash and SSH-signature checks and hash-pinned install plans; nothing is downloaded or installed for you. |
 | [Publishing](publishing.md) | `vietquant publish`: push a training dataset or a model folder to the Hugging Face Hub with the standard library, as a dry run unless you pass `--yes`. |
-| [Course](learn.md) | `vietquant learn`: ten lessons in Vietnamese and English with exercises seeded from your student id and graded by VietQuant. |
+| [Course](learn.md) | `vietquant learn`: eighteen lessons in Vietnamese and English with exercises seeded from your student id and graded by VietQuant. |
 | [Evalbench](evalbench.md) | `vietquant evalbench`: a versioned benchmark of quant, research-method, trap and Vietnamese-rule questions whose keys VietQuant computes, with bootstrap intervals and a leaderboard. |
 | [Evals](evals.md) | `vietquant evals`: 46 public quant, finance and business benchmarks at pinned revisions, rule and LLM-judge scorers, pass@k, maj@n, cluster-bootstrap intervals, paired checkpoint comparison, sweeps and CI gates. |
 | [Agent skills](agent-skills.md) | `vietquant agent`: playbooks in the open Agent Skills format for Claude Code, Codex, Cursor and `AGENTS.md`, and the MCP configuration. |

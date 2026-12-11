@@ -286,13 +286,17 @@ def _builtin_strategies() -> dict[str, Any]:
     from vietquant.backtest.framework import FrameworkStrategy
     from vietquant.backtest.nested import NestedStrategy
     from vietquant.backtest.pipeline import PipelineStrategy
+    from vietquant.backtest.statarb import PairsTrading, StatArbPCA
     from vietquant.backtest.strategy import STRATEGIES
     from vietquant.fund.strategies import (
         CarryStrategy,
         CrossSectionalMomentumLS,
+        MultiFactorBlend,
+        ResidualMomentumLS,
         RiskParityVolTarget,
         TimeSeriesMomentum,
         TrendFollowing,
+        ValueMomentumLS,
     )
     from vietquant.macro.backtest import MacroFilterStrategy
     from vietquant.ml.strategy import MLSignalStrategy
@@ -311,6 +315,11 @@ def _builtin_strategies() -> dict[str, Any]:
     builtins["xs_momentum_ls"] = CrossSectionalMomentumLS
     builtins["carry"] = CarryStrategy
     builtins["risk_parity_vol_target"] = RiskParityVolTarget
+    builtins["residual_momentum_ls"] = ResidualMomentumLS
+    builtins["value_momentum_ls"] = ValueMomentumLS
+    builtins["stat_arb_pca"] = StatArbPCA
+    builtins["pairs_trading"] = PairsTrading
+    builtins["multi_factor_blend"] = MultiFactorBlend
     return builtins
 
 

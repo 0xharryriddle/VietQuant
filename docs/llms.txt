@@ -65,7 +65,7 @@ For AI agents: start the MCP server with `vietquant mcp --study NAME` (stdio) or
 
 ## Learn, benchmark and extend
 
-- [Course](https://0xharryriddle.github.io/VietQuant/learn/): `vietquant learn`: ten lessons in Vietnamese and English with seeded, graded exercises
+- [Course](https://0xharryriddle.github.io/VietQuant/learn/): `vietquant learn`: eighteen lessons in Vietnamese and English with seeded, graded exercises
 - [Evalbench](https://0xharryriddle.github.io/VietQuant/evalbench/): `vietquant evalbench`: a benchmark of computed answers on quant methods, traps and Vietnamese rules
 - [Agent skills](https://0xharryriddle.github.io/VietQuant/agent-skills/): `vietquant agent skills|show|install|mcp-config` for Claude Code, Codex and Cursor
 - [Plugin marketplace](https://0xharryriddle.github.io/VietQuant/marketplace/): a JSON index of plugins with hash and SSH-signature checks; no sandbox

@@ -34,8 +34,11 @@ Config (all JSON)::
   "james_stein", "options": {...}}`` sets the details (``covariance`` any of
   :data:`~vietquant.portfolio.estimators.COVARIANCE_METHODS_EXT`).
 * ``limits`` (applied in this order): ``gross`` scale (also a top-level key), ``target_vol`` with
-  ``vol_lookback`` / ``max_leverage`` (default 1), ``cap`` per-name limit, ``delta`` per-name and
-  ``turnover`` total change limits versus the held weights, ``over`` glide over N bars.
+  ``vol_lookback`` / ``max_leverage`` (default 1), ``cap`` per-name limit, ``partial`` (trade only
+  that fraction of the way from the held weights to the target: a number in ``(0, 1]``, or
+  ``{"risk_aversion": γ, "cost": λ, "rho": ρ}`` for the Gârleanu-Pedersen trading rate of
+  :func:`~vietquant.portfolio.dynamic.gp_trade_rate`, per rebalance period), ``delta`` per-name
+  and ``turnover`` total change limits versus the held weights, ``over`` glide over N bars.
 
 :func:`pipeline_to_weights` runs the same stack over price arrays and returns the ``NaN``-row
 weight matrix of :func:`vietquant.fast.backtest` (a row without ``NaN`` is a rebalance bar).  Its
@@ -65,6 +68,7 @@ from vietquant.core.schedule import (
     resolve_calendar,
 )
 from vietquant.portfolio.covariance import mean_returns
+from vietquant.portfolio.dynamic import gp_trade_rate, partial_adjust
 from vietquant.portfolio.estimators import (
     covariance_estimators,
     estimate_covariance_ext,
@@ -515,6 +519,28 @@ class Cap:
         return True
 
 
+class PartialAdjust:
+    """Trade ``rate`` of the way from the held weights to the target (partial adjustment)."""
+
+    def __init__(self, rate: float) -> None:
+        self.rate = rate
+
+    def __call__(self, state: State) -> bool:
+        state.weights = partial_adjust(state.data.current_weights(), state.weights, self.rate)
+        return True
+
+
+def _partial_rate(spec: object) -> float:
+    keys = {"risk_aversion", "cost", "rho"}
+    if isinstance(spec, Mapping):
+        if set(spec) != keys:
+            raise ValueError("limits.partial as a mapping needs exactly risk_aversion, cost, rho")
+        return gp_trade_rate(spec["risk_aversion"], spec["cost"], spec["rho"])
+    if isinstance(spec, bool) or not isinstance(spec, int | float) or not 0 < spec <= 1:
+        raise ValueError("limits.partial must be a number in (0, 1] or a gp_trade_rate mapping")
+    return float(spec)
+
+
 class LimitChange:
     """Limit the move from the held weights (``delta`` per name, ``turnover`` in total)."""
 
@@ -544,7 +570,7 @@ class Glide:
         return True
 
 
-_LIMIT_KEYS = {"cap", "delta", "turnover", "target_vol", "vol_lookback", "max_leverage",
+_LIMIT_KEYS = {"cap", "partial", "delta", "turnover", "target_vol", "vol_lookback", "max_leverage",
                "periods_per_year", "over", "gross"}  # fmt: skip
 
 
@@ -570,6 +596,8 @@ def build_transforms(limits: Mapping[str, Any] | None, gross: float, lookback: i
         if not (isinstance(cap, int | float) and math.isfinite(cap) and cap > 0):
             raise ValueError("limits.cap must be positive and finite")
         steps.append(Cap(float(cap)))
+    if cfg.get("partial") is not None:
+        steps.append(PartialAdjust(_partial_rate(cfg["partial"])))
     if cfg.get("delta") is not None or cfg.get("turnover") is not None:
         for key in ("delta", "turnover"):
             v = cfg.get(key)

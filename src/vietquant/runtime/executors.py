@@ -27,6 +27,7 @@ executors only need ``instrument -> rules``, orders and quotes.
 
 from __future__ import annotations
 
+import dataclasses
 from collections import deque
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ from vietquant.backtest.algos import (
     Iceberg,
     ParentReport,
     Pov,
+    ScheduleAlgo,
     SpreadGated,
     Twap,
     Vwap,
@@ -955,8 +957,11 @@ def algo_from_config(spec: Mapping[str, Any] | Any, path: str = "algo") -> Any:
     ``{"type": "twap", "slices": 10, "every": 1}``, ``{"type": "vwap", "profile": [..] |
     "historical", "horizon": n, "period": n, "lookback": n}``, ``{"type": "pov", "rate": "0.1",
     "max_slice": q}``, ``{"type": "iceberg", "display": q, "refresh": n, "offset_ticks": n,
-    "reprice": bool}`` or ``{"type": "spread_gated", "inner": {...}, "max_spread_bps": x,
-    "max_wait": n}``; every algorithm takes ``child_type`` (``market``, ``at_open``,
+    "reprice": bool}``, ``{"type": "spread_gated", "inner": {...}, "max_spread_bps": x,
+    "max_wait": n}`` or ``{"type": "schedule", "model": "ac" | "ow" | "gss", "horizon": T,
+    "slices": n, ...}`` (an Almgren-Chriss, Obizhaeva-Wang or Gatheral-Schied-Slynko schedule;
+    the model parameters are the fields of :class:`~vietquant.backtest.algos.ScheduleAlgo`);
+    every algorithm takes ``child_type`` (``market``, ``at_open``,
     ``at_close``) where the class does.  An algorithm object is returned unchanged.  Unknown
     keys and bad values raise ``ValueError`` naming the key."""
     if not isinstance(spec, Mapping):
@@ -969,6 +974,7 @@ def algo_from_config(spec: Mapping[str, Any] | Any, path: str = "algo") -> Any:
         "pov": (Pov, {"rate", "max_slice", "child_type"}),
         "iceberg": (Iceberg, {"display", "refresh", "offset_ticks", "reprice"}),
         "spread_gated": (SpreadGated, {"inner", "max_spread_bps", "max_wait"}),
+        "schedule": (ScheduleAlgo, {f.name for f in dataclasses.fields(ScheduleAlgo)}),
     }
     if kind not in kinds:
         raise ValueError(f"{path}.type must be one of {sorted(kinds)}")
@@ -991,7 +997,8 @@ def algo_from_config(spec: Mapping[str, Any] | Any, path: str = "algo") -> Any:
 
 class AlgoExecutor(Strategy):
     """Runtime counterpart of the bar engine's execution algorithms (VWAP, POV, iceberg,
-    spread-gated, TWAP): a parent order is worked as child orders, one decision per bar.
+    spread-gated, TWAP, optimal-execution schedules): a parent order is worked as child orders,
+    one decision per bar.
 
     The slicing is :mod:`vietquant.backtest.algos` itself: the executor wraps a real
     :class:`~vietquant.backtest.algos.AlgoStrategy` and gives it a runtime-backed ``Context``, so a

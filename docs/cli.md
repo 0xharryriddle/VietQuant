@@ -244,7 +244,7 @@ A point-in-time news store: a query as of a time sees only what had been capture
 | `evalbench score RESPONSES --model M [--out F] [--card F] …`, `evalbench leaderboard RESULT.json … [--json F] [--markdown F] [--html F] [--lang en\|vi] [--base-url URL] [--docs-url URL] [--registry-url URL]` | Grade a JSONL of `{id, response}` rows; merge results into a leaderboard. |
 | `marketplace index ARTIFACT --index F --url URL --source URL [--author A] [--license L] [--signature S] [--principal P]` | Add a built wheel or sdist to an index ([guide](marketplace.md)). |
 | `marketplace verify NAME --index F --artifact FILE [--version V] [--allowed-signers F] [--require-signature] [--json]`, `marketplace list --index F [--json]`, `marketplace show NAME --index F [--version V]`, `marketplace install-plan NAME --index F [--version V] [--installer uv\|pip\|both]` | Check a download against its entry; list and show entries; print the hash-pinned install commands. Nothing is downloaded or installed. |
-| `learn list`, `learn lesson LESSON`, `learn exercise LESSON [N] [--solution] [--student ID]`, `learn submit LESSON N --answer A`, `learn progress` | The ten-lesson course; the language defaults to Vietnamese (`--lang en`) and progress is a local JSON file ([guide](learn.md)). |
+| `learn list`, `learn lesson LESSON`, `learn exercise LESSON [N] [--solution] [--student ID]`, `learn submit LESSON N --answer A`, `learn progress` | The eighteen-lesson course; the language defaults to Vietnamese (`--lang en`) and progress is a local JSON file ([guide](learn.md)). |
 
 ## `vietquant evals` and post-training
 

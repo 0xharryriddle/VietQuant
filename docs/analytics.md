@@ -33,6 +33,34 @@ Every function takes a sequence of period returns unless noted. Add `extended=Tr
 | `min_track_record_length(sr, sr_benchmark=0.0, skew=0.0, kurtosis=3.0, confidence=0.95)` | Minimum number of observations for the PSR of `sr` against `sr_benchmark` to reach `confidence` (Bailey & López de Prado, 2012, eq. 13), rounded up. `sr` is per observation and `kurtosis` is non-excess. `None` when `sr <= sr_benchmark`. |
 | `min_backtest_length(n_trials, target_sharpe)` | Years after which the best of `n_trials` unskilled strategies is expected to stay below the annualised `target_sharpe`: `(E[max_N] / target)^2` (Bailey et al., 2014). The paper's bound `2 ln N / target^2` is a little larger. |
 | `haircut_sharpe(sr, n_obs, n_tests, method="bhy", rank=1)` | Harvey & Liu (2015) haircut: the single-test p-value of `sr * sqrt(n_obs)` multiplied by the Bonferroni, Holm or BHY factor for `n_tests` tries, mapped back to an adjusted Sharpe and a `haircut` fraction. Normal returns; `adjusted_sharpe` is 0 when the adjusted p-value reaches 1. Checked against the paper's six-strategy example and its 20-year monthly example (annual Sharpe 0.75, 200 tests, adjusted about 0.32). |
+| `haircut_t_stat(t_stat, n_tests, method="bhy", rank=1)` | The same adjustment for a t-statistic (Harvey & Liu, 2015; Harvey, Liu & Zhu, 2016): `adjusted_p_value`, `adjusted_t_stat` and `haircut`. `haircut_sharpe` is this function on `sr * sqrt(n_obs)`. |
+| `t_stat_hurdle(n_tests, method="bhy", alpha=0.05, rank=1)` | The two-sided t-statistic a result must clear among `n_tests`: `alpha / factor` mapped through the normal quantile. Bonferroni with the 316 factors of Harvey, Liu & Zhu gives 3.78; one test gives 1.96. |
+| `adjust_p_values(p_values, method="bhy")` | Adjusted p-values of a whole table, in input order: Bonferroni, Holm (running maximum, step-down) or BHY (running minimum, step-up). |
+| `multiple_testing_discoveries(p_values, alpha=0.05, method="bhy")` | `True` where a hypothesis is rejected at `alpha` after the adjustment. |
+| `post_publication_decay(estimate, stage="post_publication", decay=None)` | `estimate * (1 - decay)` with the McLean & Pontiff (2016) averages in `MCLEAN_PONTIFF_DECAY` (26 % lower out of sample, 58 % lower after publication, 97 US equity predictors). A prior to temper an expectation, never evidence; nothing applies it automatically. |
+
+Harvey, Liu and Zhu (2016) work one example with ten t-statistics (their Table 4). At 5 % a single test accepts all ten; Bonferroni accepts three, Holm four and BHY six, and the functions reproduce those sets from the paper's printed p-values:
+
+```python
+from vietquant.analytics import multiple_testing_discoveries, post_publication_decay, t_stat_hurdle
+
+p = [x / 100 for x in (4.66, 0.85, 2.71, 0.05, 3.00, 0.84, 0.00, 0.00, 0.60, 1.28)]  # tests 1..10, as printed
+for method in ("bonferroni", "holm", "bhy"):
+    flags = multiple_testing_discoveries(p, 0.05, method)
+    print(f"{method:10s} {sum(flags)} discoveries: tests {[i + 1 for i, f in enumerate(flags) if f]}")
+print("Bonferroni hurdle, 1 test and 316 factors:", round(t_stat_hurdle(1), 2), round(t_stat_hurdle(316, method="bonferroni"), 2))
+print("a published Sharpe of 1.0 after the McLean-Pontiff prior:", round(post_publication_decay(1.0), 2))
+```
+
+```text
+bonferroni 3 discoveries: tests [4, 7, 8]
+holm       4 discoveries: tests [4, 7, 8, 9]
+bhy        6 discoveries: tests [2, 4, 6, 7, 8, 9]
+Bonferroni hurdle, 1 test and 316 factors: 1.96 3.78
+a published Sharpe of 1.0 after the McLean-Pontiff prior: 0.42
+```
+
+The multiple-test hurdle of 2.78 that Hou, Xue and Zhang (2020) impose on their 452 anomalies is quoted from their abstract, not computed here. The BHY hurdles of Harvey, Liu and Zhu (3.39 at 1 % and 2.78 at 5 % in 2012) are implied by their sample of t-statistics, and `t_stat_hurdle(method="bhy")` is the closed form for one rank, which is stricter. `post_publication_decay` shrinks a number; it does not make a backtest out of sample.
 
 `Study.report()` computes all three for the best trial, and `vietquant.stats.overfitting` adds White's Reality Check, Hansen's SPA and Romano-Wolf StepM (`reality_check`, `spa_test`, `stepm_test`, `snooping_tests`); see [Studies](studies.md).
 

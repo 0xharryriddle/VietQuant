@@ -241,6 +241,25 @@ class CrossVenueMaker:
 
     ``breaker_trips``, ``tox_trips``, ``paused`` (wake-ups spent paused) and ``trend_pulls``
     (wake-ups with a side pulled by the drift rule) count what the controls did.
+
+    Market-making kit, all off by default (``docs/hft-kit.md``; the maths lives in
+    :class:`vietquant.optimal.mm_kit.MakerKit`, shared with the event runtime's maker, so the two
+    engines make the same decisions):
+
+    * ``quote_model``: a name or ``{"name", "params"}`` of the ``quote_models`` slot; the model's
+      per-side depths replace ``half_spread_bps``, ``skew_bps`` and ``vol_k``;
+    * ``alpha``: ``{"signals", "horizon_s", "forgetting", "ridge", "cap_bps", "warmup_s", ...}``,
+      an online ridge model on causal signals of the traded touch, its trades and the reference;
+      its prediction (bps) multiplies the fair value;
+    * ``as_premium``: ``{"horizon_s", "prior_bps", "half_life_fills", "buckets"}``, the measured
+      adverse selection of each side, added to that side's half spread;
+    * ``intensity``: rolling refit of the fill intensity ``A, k`` from the maker's own exposure;
+    * ``cancel_on_lead_bps`` > 0 with ``lead_window_ms``: pull the side a stale quote would be hit
+      on when the reference mid moves that far against the traded mid over the window;
+    * ``pending_fence``: no new quote on a side while an order of that side is unreconciled.
+
+    ``lead_pulls``, ``fence_blocks`` and ``alpha_zeroed`` (alpha set to zero by the flicker guard)
+    count what they did.
     """
 
     ref: str = "ref"
@@ -273,6 +292,16 @@ class CrossVenueMaker:
     tox_trips: int = 0
     paused: int = 0
     trend_pulls: int = 0
+    quote_model: Any = None
+    alpha: Any = None
+    as_premium: Any = None
+    intensity: Any = None
+    cancel_on_lead_bps: float = 0.0
+    lead_window_ms: float = 50.0
+    pending_fence: bool = False
+    lead_pulls: int = 0
+    fence_blocks: int = 0
+    alpha_zeroed: int = 0
 
     def __call__(self, bt: HftBacktest) -> None:
         if self.max_position < self.qty_lots or self.qty_lots < 1:
@@ -281,6 +310,38 @@ class CrossVenueMaker:
             raise ValueError("vol_k, trend_pull_bps, breaker_bps and tox_bps must be >= 0")
         if self.tox_fills < 1:
             raise ValueError("tox_fills must be at least 1")
+        kit = None
+        feed = None
+        if (
+            self.quote_model is not None
+            or self.alpha
+            or self.as_premium
+            or self.intensity
+            or self.cancel_on_lead_bps
+            or self.pending_fence
+        ):
+            from vietquant.optimal.mm_kit import MakerKit
+
+            kit = MakerKit(
+                quote_model=self.quote_model,
+                alpha=self.alpha,
+                as_premium=self.as_premium,
+                intensity=self.intensity,
+                cancel_on_lead_bps=self.cancel_on_lead_bps,
+                lead_window_ms=self.lead_window_ms,
+                pending_fence=self.pending_fence,
+                engine_defaults={
+                    "half_spread_bps": self.half_spread_bps,
+                    "skew_bps": self.skew_bps,
+                    "vol_k": self.vol_k,
+                },
+            )
+            if kit.alpha is not None:
+                from vietquant.hft.kit import SignalFeed
+
+                feed = SignalFeed(
+                    kit.feed_signals, sample_ms=kit.sample_ms, window_ms=kit.window_ms
+                )
         tif = TimeInForce.GTX if self.post_only else TimeInForce.GTC
         asset = bt.asset
         tick = float(asset.tick_size)
@@ -288,9 +349,10 @@ class CrossVenueMaker:
         rtick = float(ref.tick_size) / 2.0  # (bid + ask) ticks * rtick = mid
         tau = self.basis_halflife_ns / math.log(2.0)
         hs = self.half_spread_bps * 1e-4
+        needs_sigma = kit is not None and kit.needs_sigma
         regime = (
             _Regime(
-                self.vol_window_ns if self.vol_k > 0 else 0,
+                self.vol_window_ns if self.vol_k > 0 or needs_sigma else 0,
                 self.trend_halflife_ns if self.trend_pull_bps > 0 else 0,
                 self.breaker_bps,
                 self.breaker_window_ns,
@@ -300,10 +362,17 @@ class CrossVenueMaker:
                 self.tox_fills,
                 self.tox_pause_ns,
             )
-            if self.vol_k > 0 or self.trend_pull_bps > 0 or self.breaker_bps > 0 or self.tox_bps > 0
+            if self.vol_k > 0
+            or self.trend_pull_bps > 0
+            or self.breaker_bps > 0
+            or self.tox_bps > 0
+            or needs_sigma
             else None
         )
-        watch_fills = self.tox_bps > 0
+        watch_fills = self.tox_bps > 0 or (
+            kit is not None and (kit.book is not None or kit.intensity is not None)
+        )
+        fee_bps = float(bt.fees.maker_bps)
         seen: dict[int, tuple[int, int]] = {}  # order id -> (exec_qty, traded_value) scored
         live: dict[int, int] = {}
         next_id = 1
@@ -333,15 +402,30 @@ class CrossVenueMaker:
                 t_basis = now
                 if alive != last_ref:
                     last_ref, ref_t = alive, now
+            bid_q, ask_q = d.bids[d.best_bid_tick], d.asks[d.best_ask_tick]
+            imbalance = (bid_q - ask_q) / (bid_q + ask_q)
             if regime is not None:
                 regime.observe(now, math.log(ref_mid))
-                if watch_fills:
-                    for oid, o in bt.orders.items():
-                        done_qty, done_val = seen.get(oid, (0, 0))
-                        if o.exec_qty > done_qty:
-                            px = (o.traded_value - done_val) / (o.exec_qty - done_qty) * tick
+            if watch_fills:
+                for oid, o in bt.orders.items():
+                    done_qty, done_val = seen.get(oid, (0, 0))
+                    if o.exec_qty > done_qty:
+                        px = (o.traded_value - done_val) / (o.exec_qty - done_qty) * tick
+                        if self.tox_bps > 0 and regime is not None:
                             regime.fill(now, o.side, px)
-                            seen[oid] = (o.exec_qty, o.traded_value)
+                        if kit is not None:
+                            kit.on_fill(now, o.side, mid, imbalance)
+                        seen[oid] = (o.exec_qty, o.traded_value)
+            if kit is not None:
+                values = None
+                if feed is not None:
+                    values = feed.advance(now)
+                    feed.touch(now, d.best_bid_tick, bid_q, d.best_ask_tick, ask_q)
+                    feed.ref(now, ref.best_bid_tick, ref.best_ask_tick)
+                    for _, trade_side, _, trade_qty in bt.last_trades:
+                        feed.trade(now, trade_side, trade_qty)
+                    bt.clear_last_trades()
+                kit.observe(now, mid, ref_mid, ref_mid * math.exp(basis), values)
             if now - start < self.warmup_ns:
                 continue
             pos = bt.position
@@ -357,32 +441,85 @@ class CrossVenueMaker:
                     pull_ask, pull_bid = drift > self.trend_pull_bps, drift < -self.trend_pull_bps
                     if pull_ask or pull_bid:
                         self.trend_pulls += 1
-                if watch_fills:
+                if self.tox_bps > 0:
                     regime.mature(now, ref_mid * math.exp(basis))
                 if now < regime.pause_until:
                     stale = True
                     self.paused += 1
-            skew = 1.0 - self.skew_bps * 1e-4 * pos / self.max_position
-            fair = ref_mid * math.exp(basis) * skew
-            bid = math.floor(fair * (1.0 - hs_now) / tick)
-            ask = math.ceil(fair * (1.0 + hs_now) / tick)
-            bid = asset.snap(min(bid, asset.step(d.best_ask_tick, -1)), True)
-            ask = asset.snap(max(ask, asset.step(d.best_bid_tick, 1)), False)
+            if kit is not None:
+                pull_bid, pull_ask = pull_bid or kit.pull_bid, pull_ask or kit.pull_ask
+            fair_f = ref_mid * math.exp(basis)
+            if kit is not None and kit.alpha_bps != 0.0:
+                fair_f *= 1.0 + kit.alpha_bps * 1e-4
+            bid: int | None
+            ask: int | None
+            if kit is not None and kit.model is not None:
+                assert regime is not None
+                depths = kit.depths(
+                    fair=fair_f,
+                    sigma_bps=regime.sigma_bps / math.sqrt(regime.vol_tau / 1e9),
+                    vol_bps=regime.sigma_bps,
+                    inventory=float(pos),
+                    max_inventory=float(self.max_position),
+                    size=float(self.qty_lots),
+                    tick=tick,
+                    fee_bps=fee_bps,
+                    imbalance=imbalance,
+                )
+                bid = (
+                    None
+                    if depths.bid is None
+                    else math.floor(fair_f * (1.0 - depths.bid * 1e-4) / tick)
+                )
+                ask = (
+                    None
+                    if depths.ask is None
+                    else math.ceil(fair_f * (1.0 + depths.ask * 1e-4) / tick)
+                )
+            else:
+                skew = 1.0 - self.skew_bps * 1e-4 * pos / self.max_position
+                fair = fair_f * skew
+                bid = math.floor(fair * (1.0 - hs_now) / tick)
+                ask = math.ceil(fair * (1.0 + hs_now) / tick)
+            if bid is not None:
+                bid = asset.snap(min(bid, asset.step(d.best_ask_tick, -1)), True)
+            if ask is not None:
+                ask = asset.snap(max(ask, asset.step(d.best_bid_tick, 1)), False)
             for side, price, allowed in (
-                (1, bid, not stale and not pull_bid and pos + self.qty_lots <= self.max_position),
-                (-1, ask, not stale and not pull_ask and pos - self.qty_lots >= -self.max_position),
+                (
+                    1,
+                    bid,
+                    bid is not None
+                    and not stale
+                    and not pull_bid
+                    and pos + self.qty_lots <= self.max_position,
+                ),
+                (
+                    -1,
+                    ask,
+                    ask is not None
+                    and not stale
+                    and not pull_ask
+                    and pos - self.qty_lots >= -self.max_position,
+                ),
             ):
                 oid = live.get(side)
                 order = bt.orders.get(oid) if oid is not None else None
                 if order is not None and order.status.active:
-                    if allowed and abs(order.price - price) < self.requote_ticks:
+                    if allowed and abs(order.price - price) < self.requote_ticks:  # type: ignore[operator]
                         continue
                     if order.req.name != "CANCEL":
                         bt.cancel(oid)  # type: ignore[arg-type]
                     if allowed:
                         self.requotes += 1
-                if not allowed or price < 1:
+                if not allowed or price is None or price < 1:
                     continue
+                if kit is not None and kit.fence.enabled:
+                    working_orders = sum(
+                        1 for o in bt.orders.values() if o.side == side and o.status.active
+                    )
+                    if kit.fence.blocked(working_orders):
+                        continue
                 if self.count_resting:
                     working = sum(
                         o.leaves for o in bt.orders.values() if o.side == side and o.status.active
@@ -395,9 +532,29 @@ class CrossVenueMaker:
                 next_id += 1
             if regime is not None:
                 self.breaker_trips, self.tox_trips = regime.breaker_trips, regime.tox_trips
+            if kit is not None:
+                self.lead_pulls, self.fence_blocks = kit.lead_pulls, kit.fence.blocks
+                self.alpha_zeroed = kit.alpha_zeroed
+                if kit.intensity is not None:
+                    kit.exposure(
+                        now,
+                        self._depth_bps(bt, live.get(1), mid, tick, 1),
+                        self._depth_bps(bt, live.get(-1), mid, tick, -1),
+                    )
             bt.clear_inactive_orders()
             if watch_fills and len(seen) > 64:
                 seen = {k: v for k, v in seen.items() if k in bt.orders}
+
+    @staticmethod
+    def _depth_bps(
+        bt: HftBacktest, oid: int | None, mid: float, tick: float, side: int
+    ) -> float | None:
+        """Depth in bps from the traded mid of the live (not cancelling) order ``oid``."""
+        order = bt.orders.get(oid) if oid is not None else None
+        if order is None or not order.status.active or order.req.name == "CANCEL":
+            return None
+        price = order.price * tick
+        return (mid - price) / mid * 1e4 if side > 0 else (price - mid) / mid * 1e4
 
 
 @dataclass(slots=True)

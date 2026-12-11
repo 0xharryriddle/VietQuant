@@ -191,6 +191,23 @@ context the wrapper builds for it. Orders placed from those callbacks go through
 attaches its exits when the entry fills, whichever callback placed it. Reduce-only orders and bracket exit
 legs are never blocked by a protection or a regime gate, because their entry was already checked.
 
+## Statistical-arbitrage strategies
+
+Two registered strategies trade mean-reverting residuals and spreads. They keep their own streaming state, so a bar costs the same however long the run is, and they run in the runtime as `bar:stat_arb_pca` and `bar:pairs_trading`. The models are in `vietquant.portfolio.statarb` (models layer) and the strategies in `vietquant.backtest.statarb` (engines layer). Maths, parameters, the measured results and the limits are in [Statistical arbitrage](statistical-arbitrage.md#strategies-stat_arb_pca-and-pairs_trading).
+
+| Name | What it trades | Main parameters |
+| --- | --- | --- |
+| `stat_arb_pca` | Avellaneda–Lee: residuals of each stock against PCA eigenportfolios (or ETF factors) with out-of-sample loadings, s-score entries and exits, hedged and dollar neutral | `n_factors` or `factor_symbols`, `window`, `lookback`, `buy_open`, `sell_open`, `close_short`, `close_long`, `kappa_min`, `cost_bps`, `gross` |
+| `pairs_trading` | Formation window picks pairs (`ssd` distance or Engle–Granger under a Benjamini–Hochberg guard), the trading window trades the spread with z-score, Bertram or Leung–Li bands, a static or Kalman hedge, a divergence stop and a maximum holding time | `formation`, `trading`, `method`, `top`, `fdr`, `bands`, `hedge`, `entry_z`, `exit_z`, `stop_z`, `max_holding`, `cost_bps` |
+
+```python
+import vietquant as vq
+
+vq.plugins.strategies.get("pairs_trading")(formation=250, trading=125, top=3, bands="bertram", cost_bps=5)
+```
+
+In a lab config: `"strategy": {"name": "stat_arb_pca", "params": {"n_factors": 3, "lookback": 60}}`. Both need `allow_short` (the engine's default) and bars that are synchronous across symbols (forward-fill gaps first).
+
 ## Limits / not modelled
 
 - Declare features in `__init__` or `on_start`. Declarations made after the run started apply from that

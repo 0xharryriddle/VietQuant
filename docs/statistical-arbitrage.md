@@ -9,6 +9,8 @@ Tools for trading the spread between related instruments and for measuring how b
 | `vietquant.stats.meanreversion` | Ornstein–Uhlenbeck maximum likelihood, Bertram, Leung–Li and Avellaneda–Lee s-score rules |
 | `vietquant.stats.copulas` | six copula families with rotations, fitting, selection, copula pairs signals |
 | `vietquant.stats.evt` | generalised Pareto (peaks over threshold), Hill, GEV, conditional EVT |
+| `vietquant.portfolio.statarb` | out-of-sample PCA and ETF-factor residuals, the Avellaneda–Lee s-score model, `select_pairs`, pair bands, an online Kalman hedge |
+| `vietquant.backtest.statarb` | the `stat_arb_pca` and `pairs_trading` engine strategies, built on the models above |
 | `vietquant.features.signature` | path signatures and log-signatures as features |
 
 Most names are re-exported from `vietquant.stats` and `vietquant.features`; the snippets import from whichever place works, and names missing from the package namespace (`factor_residual_sscores`, `pot_var_ci`, `threshold_stability`, `levy_area`, `log_signature_dim`) come from their module. All snippets below were run on this repository with `uv run --locked --no-sync python`; the printed values are what they returned. Every random draw is seeded.
@@ -528,6 +530,211 @@ Pitfall: the compact log-signature is the coefficient of `log S` on Lyndon words
 
 Not matched: iisignature's default compact log-signature (Hall-basis coordinates), as noted above.
 
+## Strategies: `stat_arb_pca` and `pairs_trading`
+
+Two engine strategies turn the estimators above into orders. The models are pure functions and small streaming classes in `vietquant.portfolio.statarb` (models layer); the strategies are in `vietquant.backtest.statarb` (engines layer) and are registered in the `strategies` slot, so a lab config selects them by name (`"strategy": {"name": "stat_arb_pca", "params": {...}}`) and the runtime runs them as `bar:stat_arb_pca` and `bar:pairs_trading` (a test replays both through the runtime and gets the equity curve of the bar engine). Both keep their own state, so a bar costs the same however long the run is. They need `allow_short` and bars that are synchronous across symbols. Layers and slots: [layers.md](layers.md); the other registered strategies: [strategies.md](strategies.md).
+
+`cost_bps` in either strategy only feeds the entry filters and the optimal bands; the fees and slippage a run pays come from its `BacktestConfig`.
+
+### `stat_arb_pca` (Avellaneda and Lee)
+
+At each bar the correlation matrix of the last `window` returns gives `K` eigenvectors `v_k`. Eigenportfolio `k` holds `v_ik / sigma_i` of asset `i` (`sigma_i` the window volatility), so its return `F_k = Omega_k . r` and the loadings are `beta_ik = Cov(r_i, F_k) / Var(F_k)`. The composition `Phi = I - beta Omega` maps asset returns to residual returns, and the residual of bar `t + 1` is `Phi_t r_(t+1)`: it uses loadings estimated before that bar (out of sample). `Phi` is re-estimated every `refit_every` bars. With `factor_symbols` the factors are returns of ETFs in the universe instead and `beta` comes from OLS on them; the factor rows of `Phi` are zero, so the ETFs are hedge legs, not signals.
+
+The cumulative residual `X` of the last `lookback` bars is fitted `X_(l+1) = a + b X_l + zeta` (OLS, `0 < b < 1`). Then `kappa = -ln(b) * periods_per_year`, `m = a / (1 - b)`, `sigma_eq = sqrt(Var(zeta) / (1 - b^2))`, the s-score is `s = (X_last - m) / sigma_eq` and the half-life is `-ln 2 / ln b` bars. The state machine is the paper's (`SScoreRules`): open a long at `s < -buy_open` (1.25), a short at `s > sell_open` (1.25), close a short at `s < close_short` (0.75) and a long at `s > -close_long` (0.5). A fit with `b` outside `(0, 1)` has `s = 0`, which closes the position.
+
+Entry filters: the half-life must be at most `ln 2 * periods_per_year / kappa_min` bars (`kappa_min = 8.4`, the paper's mean-reversion time under 30 days), and the expected move to the exit level, `(|s| - exit level) * sigma_eq`, must cover `min_edge` times the round-trip cost `2 * cost_bps * 1e-4 * sum_j |Phi_ij|`, which counts the stock and its hedge legs. `cost_bps = 0` switches the cost filter off.
+
+Sizing: an open residual holds `gross / n_traded` of equity, mapped to assets with `Phi'`, so each stock is hedged by the factor portfolios as in the paper. `dollar_neutral` (default on) then scales the heavier side down until long and short exposure are equal. That last step is this implementation's choice, not the paper's. `trade_band` suppresses re-hedging trades smaller than that fraction of equity; closing a position always trades.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `n_factors` / `factor_symbols` | 3 / none | PCA factors, or ETF factors in the universe (give one) |
+| `window` | 252 | bars for the PCA and the loadings |
+| `refit_every` | 5 | bars between re-estimates of `Phi` |
+| `lookback` | 60 | bars of cumulative residual for the OU fit |
+| `buy_open`, `sell_open`, `close_short`, `close_long` | 1.25, 1.25, 0.75, 0.5 | s-score rules |
+| `kappa_min`, `periods_per_year` | 8.4, 252 | speed filter |
+| `cost_bps`, `min_edge` | 5, 1 | cost filter (5 bps is Avellaneda and Lee's assumption per trade) |
+| `gross`, `dollar_neutral`, `trade_band` | 1.0, true, 0.002 | sizing |
+| `symbols` | all | universe |
+
+`window = 252` and `lookback = 60` are this implementation's choices (the paper's estimation window is 60 days). Trading starts after `window + lookback` bars. Differences from the paper: no volume-weighted "trading time", no cross-sectional centring of `m` and no drift-adjusted s-score (`factor_residual_sscores` has the latter), one factor set shared by all stocks rather than a sector ETF per stock.
+
+### `pairs_trading` (Gatev, Goetzmann and Rouwenhorst; Bertram; Leung and Li)
+
+**Formation.** After `formation` bars, and again every `trading` bars on the last `formation` bars, `select_pairs` picks up to `top` pairs and every open pair is closed (the end of the trading interval in Gatev et al.). **Trading.** For the next `trading` bars each pair's spread `log P_a - alpha - beta log P_b` is standardised with its formation mean and standard deviation, `z = (spread - mean) / std`, and `pair_bands` gives the levels: `zscore` opens at `|z| >= entry_z` and closes at `|z| <= exit_z` (0 = at the mean); `bertram` and `leung_li` take the levels from the formation OU fit (`fit_ou_mle`) with `cost_bps` per side in spread units (`cost_bps * 1e-4 * (1 + beta)`; Bertram pays it twice per cycle) and, for Leung and Li, `discount_rate` per year. A pair whose formation spread has no OU fit (`b` outside `(0, 1)`) or no profitable entry is rejected before trading and listed in `strategy.rejected`.
+
+**Hedge.** `static` uses the formation `alpha`, `beta`, mean and standard deviation. `kalman` runs `OnlineHedge`, a causal filter for `y_t = alpha_t + beta_t x_t + e_t`, calibrated by `formation_hedge` on the formation window. The prior is the formation OLS fit with its sampling variance, and the observation noise is the formation residual variance. The intercept does not drift. `beta` drifts slowly: by default it can move by about its formation sampling error over one formation window, and `formation_hedge(..., beta_drift=...)` sets the standard deviation of its step per bar. `z_t` is the one-step prediction error over its standard deviation (z-score bands only). A coefficient left free to move absorbs the spread the strategy trades (see [the dynamic hedge](#state-space-and-dynamic-hedge-statskalman)). An EM fit of the variances is not stable here either: on the planted-pair test it gave different variances on Python 3.11 and 3.12, and on 3.12 no trades. With the same fixed variances and prior, `OnlineHedge` reproduces `dynamic_hedge`'s `predicted_beta` and `zscore` to 1e-7 (tested).
+
+**Stops.** A pair with `|z| >= stop_z` (divergence stop, default 4) or a trade older than `max_holding` bars (default 60) is closed and not traded again until the next formation; `strategy.stops` and `strategy.time_stops` count them. **Sizing.** Each pair holds `gross / top` of equity: `1 / (1 + beta)` in the long leg and `beta / (1 + beta)` in the short leg, with `beta` as at entry (a ratio of dollars, since the spread is in logs).
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `formation`, `trading` | 252, 126 | bars of the formation and the trading window (Gatev et al.: 12 and 6 months) |
+| `method`, `top` | `coint`, 5 | pair selection (below) and number of pairs |
+| `fdr`, `lags`, `groups`, `max_uses` | 0.05, 1, none, 1 | Benjamini–Hochberg level (`None` = off), ADF lags (`None` = AIC), symbol -> sector, pairs per symbol |
+| `min_half_life`, `max_half_life` | none | keep pairs whose formation half-life (bars) is in the range |
+| `bands`, `entry_z`, `exit_z` | `zscore`, 2, 0 | band rule |
+| `hedge` | `static` | `static` or `kalman` |
+| `stop_z`, `max_holding` | 4, 60 | divergence stop and maximum holding time (`None` = no limit) |
+| `cost_bps`, `discount_rate`, `periods_per_year` | 5, 0.05, 252 | optimal bands |
+| `gross`, `trade_band`, `symbols` | 1.0, 0.002, all | sizing and universe |
+
+### `select_pairs`
+
+`select_pairs(prices, method="coint", top=10, fdr=0.05, groups=None, max_uses=1, min_half_life=None, max_half_life=None, trend="c", lags=1)` takes the prices of **one formation window** and returns `Pair` records (`a`, `b`, `beta`, `alpha`, `spread_mean`, `spread_std`, the OU fit `ou`, `half_life`, `distance`, `pvalue`). Its statistics are in-sample; trading with them afterwards is the out-of-sample part.
+
+- `method="ssd"` (Gatev et al.): prices normalised to 1 at the window start, pairs ranked by `SSD_ij = sum_t (P~_i,t - P~_j,t)^2`. A distance has no null distribution, so any universe returns its `top` pairs, random walks included. The trading spread is the log-price difference (`beta = 1`) centred on its formation mean; Gatev et al. use the normalised price difference and open at two formation standard deviations.
+- `method="coint"`: Engle–Granger on log prices for every pair in both orderings. A pair's p-value is the smaller of the two, doubled (Bonferroni for the two orderings). `fdr` is the Benjamini–Hochberg false discovery rate over **all** pairs tested (`vietquant.stats.bootstrap.benjamini_hochberg`), so a universe of random walks returns no pairs at the usual rate. `fdr=None` ranks by p-value without the guard. Pairs with `beta <= 0` are dropped.
+
+BH controls the *expected share* of false pairs among those kept, not each draw: when one real pair makes the threshold generous, a false one can come with it, as in the first example below.
+
+### Example
+
+```python
+import math
+import random
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from vietquant import BacktestConfig, run_backtest
+from vietquant.backtest.execution import BpsCommission
+from vietquant.backtest.statarb import PairsTrading
+from vietquant.core.domain import NS_PER_DAY, AssetClass, Instrument
+from vietquant.portfolio.statarb import pair_bands, select_pairs
+from vietquant.synth import cointegrated_pair
+from vietquant.synth.scenarios import to_market_data
+
+rng = random.Random(7)
+a, b = cointegrated_pair(800, rng, beta=1.0, kappa=0.2, sigma_spread=0.02, sigma_common=0.012)
+paths = [a, b]
+for _ in range(6):  # six unrelated random walks
+    level, path = 100.0, [100.0]
+    for _ in range(800):
+        level *= math.exp(rng.gauss(0, 0.012))
+        path.append(level)
+    paths.append(path)
+symbols = ["AAA", "BBB", "C1", "C2", "C3", "C4", "C5", "C6"]
+
+prices = {s: p[:250] for s, p in zip(symbols, paths)}
+for p in select_pairs(prices, method="coint"):
+    print(p.a, p.b, f"beta={p.beta:.2f} p={p.pvalue:.1e} half-life={p.half_life:.1f} bars")
+print(len(select_pairs(prices, method="ssd", top=3)), "pairs by distance")
+print(pair_bands(select_pairs(prices)[0], "bertram", cost=0.001))
+
+data = to_market_data(paths, symbols, datetime(2024, 1, 1, tzinfo=UTC), NS_PER_DAY,
+                      gap_noise=0.0, wick=0.0, tick_size="0.000001")
+instruments = {s: Instrument(s, AssetClass.EQUITY, tick_size=Decimal("0.000001"),
+                             lot_size=Decimal("0.01")) for s in symbols}
+for bps in (0, 5):
+    strategy = PairsTrading(formation=250, trading=125, top=1, cost_bps=5)
+    result = run_backtest(data, instruments, strategy, BacktestConfig(
+        initial_cash=Decimal(1_000_000), max_leverage=Decimal(5), cost=BpsCommission(Decimal(bps))))
+    print(bps, "bps:", f"{float(result.equity[-1]) / 1e6 - 1:+.2%}", len(result.fills), "fills")
+print([(bar, [(p.a, p.b) for p in ps]) for bar, ps in strategy.formations])
+```
+
+```text
+AAA BBB beta=0.95 p=1.2e-03 half-life=3.2 bars
+C5 C2 beta=0.72 p=1.7e-03 half-life=3.8 bars
+3 pairs by distance
+PairBands(long_entry=-0.46650983268785884, long_exit=0.4566265923850237, short_entry=0.4566265923850237, short_exit=-0.46650983268785884, method='bertram')
+0 bps: +33.42% 36 fills
+5 bps: +32.27% 36 fills
+[(250, [('AAA', 'BBB')]), (375, [('AAA', 'BBB')]), (500, [('AAA', 'BBB')]), (625, [('AAA', 'BBB')]), (750, [])]
+```
+
+The Benjamini–Hochberg guard keeps the planted pair and lets one false pair (C5, C2) through at `fdr = 0.05`, as the note above says. The distance method returns three pairs whatever the data. With `top=1` the strategy trades the planted pair at each of the first four formations, and none at the fifth. The two runs differ only in the commission: 36 fills, +33.42 % before and +32.27 % after 5 bps per side. This is one seeded path on which a planted spread exists by construction; it shows the mechanics, not an expected return.
+
+### Measured results
+
+Command (2026-12-11, this repository, pure Python, several minutes on one core; every draw is seeded):
+
+```bash
+uv run --no-sync python examples/statarb/measure_statarb.py synthetic
+```
+
+**Setup.** Both worlds have a planted mean-reverting component and a control without it. `stat_arb_pca`: 20 stocks, 1,250 daily bars, two common factors (daily volatility 1.0 % and 0.6 %, loadings drawn per stock) plus white noise of 0.4 % a day, and an OU deviation per stock with stationary standard deviation 1.5 % and AR(1) coefficient 0.9 (half-life 6.6 bars) that the stock's returns undo. `pairs_trading`: 12 random-walk log prices (idiosyncratic 1.2 %, common 0.8 % a day), 1,500 bars, two planted pairs (`beta` 1 and 0.8) with a 3 % OU spread of AR(1) coefficient 0.8 (half-life 3.1 bars); `formation = 250`, `trading = 125`, `top = 2`. Fills are at the open of the bar after the decision and the synthetic bars open at the previous close (no gap noise), so a fill is at the decision close. Every fill pays a 5 bps commission (Avellaneda and Lee's assumption); there is no slippage, borrow cost or financing. Sharpe ratios are annualised from daily equity returns.
+
+**Grid, deflation and hold-out.** Each strategy runs a grid on seed 0 (`stat_arb_pca`: 3 factor counts x 3 opening thresholds x 2 lookbacks = 18 trials; `pairs_trading`: `coint` and `ssd` x (z-score at 1.5, 2 and 2.5, Bertram, Leung–Li, Kalman at 2) = 12 trials). The best trial's Sharpe ratio is deflated with `vietquant.analytics.deflated_sharpe_ratio`, with `n_trials` the size of the grid and `sr_variance` the variance of the trials' per-period Sharpe ratios. Development runs on other seeds, before the grid, are not counted. Then the selected and the default configuration run on seeds 1 to 5 with no further selection.
+
+| `stat_arb_pca` (seed 0, net of 5 bps) | Net Sharpe | Ann. return | Turnover (x/yr) | Max drawdown |
+|---|---|---|---|---|
+| `n_factors=1`, six (open, lookback) pairs | 0.49 to 0.85 | 0.7 % to 1.9 % | 12.4 to 29.3 | -2.4 % to -4.9 % |
+| `n_factors=2`, six (open, lookback) pairs | 2.40 to 3.15 | 2.5 % to 4.6 % | 15.4 to 37.0 | -0.8 % to -1.2 % |
+| `n_factors=3`, six (open, lookback) pairs | 2.48 to 3.16 | 2.6 % to 4.6 % | 16.0 to 37.2 | -0.6 % to -1.2 % |
+| best: `n_factors=3`, open 1.0, lookback 60 | 3.16 | 4.6 % | 30.8 | -0.7 % |
+| default (`n_factors=3`, open 1.25, lookback 60) | 3.00 | 3.8 % | 22.8 | -0.9 % |
+
+Deflated Sharpe ratio of the best trial: 0.998 (`n_trials = 18`, `sr_variance = 4.14e-03`). One factor against a two-factor world leaves the first factor's residual in the signal and the Sharpe ratio falls to 0.5 to 0.9.
+
+| `pairs_trading` (seed 0, net of 5 bps) | Net Sharpe | Ann. return | Turnover (x/yr) | Max drawdown |
+|---|---|---|---|---|
+| `coint`, z 1.5 / 2.0 / 2.5 | 3.89 / 3.15 / 2.08 | 24.5 % / 15.4 % / 6.8 % | 18.9 / 10.1 / 4.3 | -2.8 % / -2.6 % / -3.0 % |
+| `coint`, Bertram bands | 3.86 | 35.8 % | 40.4 | -2.9 % |
+| `coint`, Leung–Li bands | 0.42 | 1.0 % | 1.0 | -3.3 % |
+| `coint`, Kalman hedge, z 2 | 1.39 | 3.1 % | 3.4 | -1.8 % |
+| `ssd`, z 1.5 / 2.0 / 2.5 | 2.91 / 2.56 / 1.70 | 18.5 % / 12.8 % / 6.2 % | 14.2 / 8.2 / 3.9 | -3.4 % each |
+| `ssd`, Bertram / Leung–Li / Kalman | 3.07 / 0.50 / 0.69 | 27.0 % / 1.9 % / 0.8 % | 31.1 / 1.7 / 0.8 | -4.6 % / -4.2 % / -2.4 % |
+
+Deflated Sharpe ratio of the best trial (`coint`, z 1.5): 1.000 (`n_trials = 12`, `sr_variance = 6.19e-03`). The Leung–Li levels are wide at 5 bps per side and a 5 % discount rate, so it trades rarely. The Kalman hedge trades about a third as much as the static hedge at the same entry (turnover 3.4 against 10.1 a year) and earns less here, where the planted hedge ratio is constant.
+
+| Seeds 1 to 5, no further selection | Gross Sharpe (mean, range) | Net Sharpe (mean, range) | Control without the planted component, net (mean, range) |
+|---|---|---|---|
+| `stat_arb_pca`, selected | 4.15 (3.83 to 4.84) | 3.12 (2.79 to 3.78) | -1.49 (-1.77 to -1.15) |
+| `stat_arb_pca`, default | 3.79 (3.43 to 4.34) | 2.94 (2.61 to 3.46) | -1.16 (-1.46 to -1.00) |
+| `pairs_trading`, selected (`coint`, z 1.5) | 3.53 (3.06 to 4.40) | 3.42 (2.96 to 4.27) | -0.14 (-0.71 to 0.00) |
+| `pairs_trading`, default | 2.73 (1.93 to 3.64) | 2.66 (1.87 to 3.54) | -0.13 (-0.67 to 0.00) |
+
+The planted worlds are the best case by construction, so the point is the mechanics: costs take about 0.8 to 1 Sharpe point from `stat_arb_pca` (turnover 20 to 30 times the equity a year) and about 0.1 from `pairs_trading`; the control worlds, where nothing mean-reverts, earn nothing. `stat_arb_pca` loses there (net Sharpe -1.2 to -1.5): it trades noise and pays for it. `pairs_trading` has a net Sharpe of exactly 0.00 (no trades) in four of five control seeds, where the guard finds no pair, and loses in the fifth.
+
+**The guard.** 40 independent formation windows of 250 bars, 12 symbols, one planted pair (`beta` 1, 3 % spread), `fdr = 0.05`:
+
+| AR(1) coefficient of the spread | Half-life (bars) | Planted pair kept by the guard | Rank 1 of the unguarded p-values is the planted pair |
+|---|---|---|---|
+| 0.95 | 13.5 | 2 / 40 | 7 / 40 |
+| 0.9 | 6.6 | 6 / 40 | 21 / 40 |
+| 0.85 | 4.3 | 15 / 40 | 34 / 40 |
+| 0.8 | 3.1 | 30 / 40 | 37 / 40 |
+| 0.7 | 1.9 | 40 / 40 | 40 / 40 |
+
+On 40 universes of random walks (12 symbols, no planted pair) the guarded selection returned a pair in 3 of 40 windows (7.5 %; the nominal level is 5 %); the unguarded p-value ranking and the distance method returned three pairs in all 40. The price of the guard is power: with 66 pairs a pair must reach `p < 0.05 / 66` to be kept alone, so a spread with a half-life of 13 bars over 250 bars is kept in 2 of 40 windows.
+
+**Real prices, with the survivorship bias stated.** The repository's example data is synthetic and no local price lake or file was found on this machine, so a one-off download is used: Yahoo Finance adjusted closes through yfinance 1.8.0 (pandas 3.1.2) in a temporary virtual environment, fetched on 2026-12-11. The file is not part of the repository (Yahoo's terms) and is not redistributed; the figures below are a reproducibility record, not a data product. The universe is 48 US large caps, six in each of eight sectors (tech `AAPL MSFT INTC CSCO ORCL TXN`, financials `JPM BAC WFC C GS MS`, energy `XOM CVX COP SLB OXY EOG`, health `JNJ PFE MRK ABT LLY AMGN`, discretionary `HD MCD NKE LOW SBUX TJX`, staples `PG KO PEP WMT CL MDLZ`, industrials `CAT GE HON UPS MMM LMT`, utilities `DUK SO D AEP EXC XEL`) plus SPY, 4,023 daily bars from 2010-01-04 to 2025-12-30, no missing values.
+
+**The universe was chosen in 2026 from names that are large today, so it contains survivors only**: stocks that fell and were delisted or dropped from the large-cap set are absent. That is expected to flatter a reversal strategy, which buys past losers. Prices are adjusted closes, the bars open at the previous close and fills are at the decision close, only a 5 bps commission is charged, and the sectors are the groups for the within-sector pairs. In the pairs rows, the six symbols of a sector give 15 pairs, 120 pairs per formation. `stat_arb_pca` trades the 48 stocks (3 PCA factors, `refit_every = 10`; the ETF row uses SPY as the only factor).
+
+```bash
+# prices.csv: wide file, date,AAPL,...,SPY; sectors.json: {"AAPL": "tech", ...}
+uv run --no-sync python examples/statarb/measure_statarb.py csv prices.csv --sectors sectors.json --factor SPY
+```
+
+| Configuration (net of 5 bps per side) | Gross Sharpe | Net Sharpe | Net ann. return | Ann. vol | Turnover (x/yr) | Max drawdown | Net Sharpe, 2010 to 2017 | Net Sharpe, 2018 to 2025 |
+|---|---|---|---|---|---|---|---|---|
+| `stat_arb_pca` PCA, open 1.0, lookback 40 | 0.79 | -0.19 | -0.3 % | 1.5 % | 30.3 | -10.0 % | 0.29 | -0.50 |
+| `stat_arb_pca` PCA, open 1.25, lookback 40 | 0.71 | -0.13 | -0.2 % | 1.3 % | 22.3 | -7.9 % | 0.33 | -0.41 |
+| `stat_arb_pca` PCA, open 1.0, lookback 60 | -0.07 | -0.75 | -1.2 % | 1.6 % | 22.2 | -19.5 % | -0.36 | -1.01 |
+| `stat_arb_pca` PCA, open 1.25, lookback 60 | -0.04 | -0.63 | -0.9 % | 1.4 % | 16.4 | -15.0 % | -0.30 | -0.86 |
+| `stat_arb_pca` ETF factor (SPY) | -0.46 | -0.93 | -1.7 % | 1.8 % | 16.8 | -25.0 % | -0.98 | -0.95 |
+| `pairs_trading` `coint`, z 2 | -0.53 | -0.57 | -0.1 % | 0.2 % | 0.2 | -1.8 % | -0.65 | -0.51 |
+| `pairs_trading` `coint`, Bertram | 0.13 | 0.08 | 0.0 % | 0.5 % | 0.4 | -1.7 % | -0.14 | 0.35 |
+| `pairs_trading` `ssd`, z 2 | -0.06 | -0.18 | -0.3 % | 1.9 % | 4.3 | -8.6 % | -0.26 | -0.11 |
+| `pairs_trading` `ssd`, Bertram | 0.01 | -0.14 | -0.3 % | 2.4 % | 7.2 | -11.6 % | 0.16 | -0.39 |
+| `pairs_trading` `coint`, z 2, guard off | 0.07 | -0.02 | -0.1 % | 2.6 % | 4.8 | -12.5 % | -0.58 | 0.39 |
+
+The halves are the first and second 2,011 daily returns of each run, not a refit. Ten configurations were run (five per strategy), all fixed in advance from the paper's and Gatev et al.'s defaults and a small neighbourhood, with no tuning. The best net Sharpe ratio of `stat_arb_pca` is -0.13, with a deflated Sharpe ratio of 0.015 (`n_trials = 5`, `sr_variance = 4.87e-04`); that of `pairs_trading` is 0.08, with 0.197 (`n_trials = 5`, `sr_variance = 2.45e-04`). Neither comes near 0.95.
+
+What the rows show: the 40-day `stat_arb_pca` earns a gross Sharpe ratio of 0.7 to 0.8 and turns over 22 to 30 times its equity a year, which the 5 bps per side turns into a net Sharpe ratio of -0.1 to -0.2; the 60-day variants and the single-factor ETF variant do not earn even gross. The first half is better than the second for every PCA-factor row, the same direction as the decay Avellaneda and Lee report after 2002 (their sample ends in 2007). The within-sector cointegration guard found a pair in only 6 of 30 formations (6 pairs in all, 24 fills over 16 years), so the rows are almost flat; without the guard it picks 150 pairs, trades 764 times and ends at a net Sharpe ratio of -0.02. The distance method always finds pairs (150) and has a net Sharpe ratio of -0.18 and -0.14. On this survivors-only universe none of the ten configurations has a net-of-cost edge.
+
+### Limits
+
+- **Not live results.** Every number above is a backtest on seeded synthetic data or a replay of historical prices; none is a live or paper-trading result. The synthetic Sharpe ratios say the code finds a planted effect, not that a tradable one exists.
+- **Costs.** Only the commission is charged. Slippage, borrow and financing costs, market impact and the short-sale rules of a venue are not modelled; real stat arb is dominated by them. The fills are at the decision close.
+- **Selection.** The deflated Sharpe ratio counts the configurations of the grid it is computed from. It does not count the research that produced the strategy or the other seeds and data sets looked at before.
+- **Whole-formation parameters.** The pairs' mean, standard deviation, hedge ratio and optimal levels are fixed over a trading window; a pair that drifts out of cointegration is caught only by the divergence stop and the next formation.
+- **Data.** Bars must be synchronous, a gap is a zero return after forward-filling, and an asset with zero variance in the estimation window raises `ValueError`.
+- **Decay.** Avellaneda and Lee report a falling Sharpe ratio after 2002 and 2003 and a crowded trade; Gatev et al. note that a two-standard-deviation entry may not cover costs even when prices converge. Treat any positive result as needing a decay and a crowding check.
+
 ## Vietnam notes
 
 - **Short leg.** Cash short selling is restricted ([markets.md](markets.md) models short selling only as a scenario, never as law), so the short leg of a cointegrated or copula pair is in practice VN30F, or a covered-warrant or ETF proxy, not another stock. Single-stock s-score rules therefore map to long-only stocks plus a VN30F hedge.
@@ -545,4 +752,4 @@ Not matched: iisignature's default compact log-signature (Hall-basis coordinates
 
 ## References
 
-Engle and Granger, *Econometrica* 55(2), 1987; MacKinnon, *J. Business & Economic Statistics* 12(2), 1994, and Queen's Economics Department Working Paper 1227, 2010; Johansen, *Econometrica* 59(6), 1991; MacKinnon, Haug and Michelis, *J. Applied Econometrics* 14(5), 1999; Osterwald-Lenum, *Oxford Bulletin of Economics and Statistics* 54(3), 1992; Rauch, Tung and Striebel, *AIAA J.* 3(8), 1965; Shumway and Stoffer, *J. Time Series Analysis* 3(4), 1982; Bertram, *Physica A* 389(11), 2010; Leung and Li, *Int. J. Theoretical and Applied Finance* 18(3), 2015 (arXiv:1411.5062); Avellaneda and Lee, *Quantitative Finance* 10(7), 2010; Sklar (1959); Genest, Ghoudi and Rivest, *Biometrika* 82, 1995; Genz, *Statistics and Computing* 14, 2004; Demarta and McNeil, *Int. Statistical Review* 73, 2005; Liew and Wu, *J. Derivatives & Hedge Funds* 19, 2013; Xie, Liew, Wu and Zou, *J. Trading* 11(3), 2016; Pickands, 1975; Balkema and de Haan, 1974; Grimshaw, *Technometrics* 35, 1993; Hosking and Wallis, *Technometrics* 29, 1987; Smith, *Annals of Statistics* 15, 1987; Hill, *Annals of Statistics* 3, 1975; Coles, *An Introduction to Statistical Modeling of Extreme Values*, Springer, 2001; McNeil and Frey, *J. Empirical Finance* 7, 2000; Chen, *Annals of Mathematics*, 1957; Lyons, ICM 2014 (arXiv:1405.4537); Chevyrev and Kormilitzin (arXiv:1603.03788).
+Engle and Granger, *Econometrica* 55(2), 1987; MacKinnon, *J. Business & Economic Statistics* 12(2), 1994, and Queen's Economics Department Working Paper 1227, 2010; Johansen, *Econometrica* 59(6), 1991; MacKinnon, Haug and Michelis, *J. Applied Econometrics* 14(5), 1999; Osterwald-Lenum, *Oxford Bulletin of Economics and Statistics* 54(3), 1992; Rauch, Tung and Striebel, *AIAA J.* 3(8), 1965; Shumway and Stoffer, *J. Time Series Analysis* 3(4), 1982; Bertram, *Physica A* 389(11), 2010; Leung and Li, *Int. J. Theoretical and Applied Finance* 18(3), 2015 (arXiv:1411.5062); Avellaneda and Lee, *Quantitative Finance* 10(7), 2010; Gatev, Goetzmann and Rouwenhorst, *Review of Financial Studies* 19(3), 2006; Benjamini and Hochberg, *J. Royal Statistical Society B* 57(1), 1995; Bailey and López de Prado, *J. Portfolio Management* 40(5), 2014; Sklar (1959); Genest, Ghoudi and Rivest, *Biometrika* 82, 1995; Genz, *Statistics and Computing* 14, 2004; Demarta and McNeil, *Int. Statistical Review* 73, 2005; Liew and Wu, *J. Derivatives & Hedge Funds* 19, 2013; Xie, Liew, Wu and Zou, *J. Trading* 11(3), 2016; Pickands, 1975; Balkema and de Haan, 1974; Grimshaw, *Technometrics* 35, 1993; Hosking and Wallis, *Technometrics* 29, 1987; Smith, *Annals of Statistics* 15, 1987; Hill, *Annals of Statistics* 3, 1975; Coles, *An Introduction to Statistical Modeling of Extreme Values*, Springer, 2001; McNeil and Frey, *J. Empirical Finance* 7, 2000; Chen, *Annals of Mathematics*, 1957; Lyons, ICM 2014 (arXiv:1405.4537); Chevyrev and Kormilitzin (arXiv:1603.03788).

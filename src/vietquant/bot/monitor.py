@@ -121,6 +121,8 @@ class _Book:
     markouts: dict[int, _Moments] = field(
         default_factory=lambda: {h: _Moments() for h in MARKOUTS_S}
     )
+    # quote-currency value of the matured markouts, sum of side * (mid later - price) * quantity
+    markout_value: dict[int, float] = field(default_factory=lambda: {h: 0.0 for h in MARKOUTS_S})
 
 
 @dataclass(frozen=True)
@@ -173,8 +175,9 @@ class SessionMonitor:
         self.turnover = _ZERO
         self.recent_fills: deque[FillEvent] = deque(maxlen=200)
         self._unreported_fills: list[FillEvent] = []
-        # one queue per horizon, each in due order: (due ns, instrument, side sign, fill price)
-        self._pending_markouts: dict[int, deque[tuple[int, str, int, float]]] = {
+        # one queue per horizon, each in due order:
+        # (due ns, instrument, side sign, fill price, quantity)
+        self._pending_markouts: dict[int, deque[tuple[int, str, int, float, float]]] = {
             h: deque() for h in MARKOUTS_S
         }
         self.equity_curve: deque[tuple[int, float]] = deque(maxlen=8640)
@@ -259,11 +262,12 @@ class SessionMonitor:
         self._unreported_fills.append(fill)
         sign = 1 if fill.side is Side.BUY else -1
         price = float(fill.price)
+        size = float(fill.quantity)
         mid = self.rt.cache.mid(fill.instrument)
         if mid is not None and price > 0:
             book.capture.add(sign * (float(mid) - price) / price * 1e4)
         for h, queue in self._pending_markouts.items():
-            item = (fill.ts_init + h * _NS, fill.instrument, sign, price)
+            item = (fill.ts_init + h * _NS, fill.instrument, sign, price, size)
             if queue and item[0] < queue[-1][0]:  # a late-stamped fill: keep the queue sorted
                 queue.insert(bisect.bisect(queue, item), item)
             else:
@@ -285,11 +289,12 @@ class SessionMonitor:
         mid_of = self.rt.cache.mid
         for h, queue in self._pending_markouts.items():
             while queue and queue[0][0] <= now:
-                _, instrument, sign, price = queue.popleft()
+                _, instrument, sign, price, size = queue.popleft()
                 mid = mid_of(instrument)
                 book = self.books.get(instrument)
                 if mid is not None and book is not None:
                     book.markouts[h].add(sign * (float(mid) - price) / price * 1e4)
+                    book.markout_value[h] += sign * (float(mid) - price) * size
         equity = self.rt.accounting.equity
         if equity > self.peak_equity:
             self.peak_equity = equity
@@ -331,6 +336,14 @@ class SessionMonitor:
             "fills": sum(b.fills for b in self.books.values()),
             "gross": net + self.fees,
         }
+
+    def markout_value(self, horizon_s: int = 10) -> float:
+        """Value, in the quote currency, of every markout matured so far at ``horizon_s``: the
+        sum over fills of side * (mid after the horizon - fill price) * quantity.  The A/B test
+        differences it between block boundaries."""
+        if horizon_s not in MARKOUTS_S:
+            raise ValueError(f"markout horizon must be one of {MARKOUTS_S}, got {horizon_s!r}")
+        return sum(book.markout_value[horizon_s] for book in self.books.values())
 
     def positions(self) -> list[dict[str, Any]]:
         out = []

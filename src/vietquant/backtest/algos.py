@@ -13,8 +13,10 @@ execute in bar ``t + 1`` or later.  An algorithm therefore sizes a slice from wh
 engine's ``max_participation`` set to the same rate; the algorithm alone only targets it.
 
 Algorithms: :class:`Twap`, :class:`Vwap` (explicit or historical profile), :class:`Pov`,
-:class:`Iceberg`, :class:`SpreadGated` (gates another algorithm on an estimated spread).  Each
-implements ``children(parent, view) -> list[ChildSpec]``, called once per bar with a causal view.
+:class:`Iceberg`, :class:`SpreadGated` (gates another algorithm on an estimated spread) and
+:class:`ScheduleAlgo` (works the parent along an Almgren-Chriss, Obizhaeva-Wang or
+Gatheral-Schied-Slynko schedule of :mod:`vietquant.optimal.execution`).  Each implements
+``children(parent, view) -> list[ChildSpec]``, called once per bar with a causal view.
 
 Reports: :meth:`AlgoStrategy.reports` gives one :class:`ParentReport` per parent with the average
 fill price and the implementation shortfall against the decision price (the last close when the
@@ -33,6 +35,8 @@ which is never done unless asked.
 from __future__ import annotations
 
 import dataclasses
+import functools
+import itertools
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -51,6 +55,15 @@ from vietquant.core.domain import (
 )
 from vietquant.markets.base import MarketRules
 from vietquant.markets.rulebook import Rulebook
+from vietquant.optimal.execution import (
+    almgren_chriss,
+    exponential_kernel,
+    gss_optimal_strategy,
+    linear_kernel,
+    ow_discrete_schedule,
+    power_law_kernel,
+    round_schedule_to_lots,
+)
 
 _ZERO = Decimal(0)
 _CHILD_TYPES = {
@@ -165,6 +178,14 @@ class BarView:
         """Cancel the parent's open children (an iceberg re-quote)."""
         self._wrapper._cancel_children(self._ctx, self.parent)
         self.open_quantity = _ZERO
+
+    def band(self) -> tuple[Decimal, Decimal] | None:
+        """``(floor, ceiling)`` of the daily price band around the current close (the band the
+        next bar trades in), from the wrapper's ``rules`` or ``band``; ``None`` without either.
+        Tick-rounded inward, as the engine defines it."""
+        return self._wrapper._limits(
+            self.parent.symbol, self.bar, self.bar.close, self.instrument.tick_size
+        )
 
 
 class ExecAlgo(Protocol):
@@ -429,6 +450,191 @@ class SpreadGated:
                 return []
         parent.state["waited"] = 0
         return self.inner.children(parent, view)
+
+
+_SCHEDULE_MODELS = ("ac", "ow", "gss")
+_SCHEDULE_PARAMS = ("sigma", "eta", "gamma", "risk_aversion", "rho", "beta", "t0", "t_max")
+_SCHEDULE_KERNELS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    # kernel -> (required, optional) parameters
+    "exponential": (frozenset({"rho"}), frozenset()),
+    "power_law": (frozenset({"beta"}), frozenset({"t0"})),
+    "linear": (frozenset({"t_max"}), frozenset()),
+}
+_SCHEDULE_CHILD_TYPES = ("market", "limit", "at_open", "at_close")
+
+
+@functools.lru_cache(maxsize=256)
+def _schedule_weights(algo: ScheduleAlgo) -> tuple[float, ...]:
+    """Analytic fractions of the parent per slice (sum 1) for ``algo``'s model."""
+    n = algo.slices
+    if algo.model == "ac":
+        assert algo.sigma is not None and algo.eta is not None
+        raw = almgren_chriss(
+            1.0, n, algo.horizon, algo.sigma, algo.eta, algo.gamma or 0.0, algo.risk_aversion or 0.0
+        ).trades
+    else:
+        if n < 2:
+            raise ValueError(
+                f"{algo.model} trades at both ends of the horizon: slices must be >= 2"
+            )
+        if algo.model == "ow":
+            assert algo.rho is not None
+            raw = ow_discrete_schedule(1.0, n - 1, algo.horizon, algo.rho)
+        else:
+            if algo.kernel == "exponential":
+                assert algo.rho is not None
+                kernel = exponential_kernel(1.0, algo.rho)
+            elif algo.kernel == "power_law":
+                assert algo.beta is not None
+                kernel = power_law_kernel(1.0, algo.beta, 1.0 if algo.t0 is None else algo.t0)
+            else:
+                assert algo.t_max is not None
+                kernel = linear_kernel(1.0, algo.t_max)
+            times = [algo.horizon * i / (n - 1) for i in range(n)]
+            raw = gss_optimal_strategy(times, kernel, 1.0).trades
+    if min(raw) < -1e-9:
+        raise ValueError(
+            f"the {algo.model} schedule buys back part of the order (a negative slice); "
+            "a one-way parent cannot follow it: use a convex decaying kernel"
+        )
+    clean = [max(x, 0.0) for x in raw]
+    total = math.fsum(clean)
+    return tuple(x / total for x in clean)
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleAlgo:
+    """Work the parent along an analytic optimal-execution schedule of
+    :mod:`vietquant.optimal.execution`; a slice every ``every`` bars from the arrival bar.
+
+    ``model`` picks the schedule (every parameter below is in the model's own units; ``horizon``
+    is the model time ``T`` the ``slices`` slices span):
+
+    * ``"ac"``: Almgren-Chriss (2000).  ``slices`` equal periods of ``horizon / slices`` with one
+      slice at the start of each; ``sigma`` (price per sqrt(time)) and ``eta`` (temporary impact,
+      price per share per share/time) are required, ``gamma`` (permanent impact, default 0) and
+      ``risk_aversion`` (default 0 = TWAP) optional.  A trader that is more risk averse front-loads
+      (the ``sinh`` schedule).
+    * ``"ow"``: Obizhaeva-Wang (2013), resilience ``rho`` (1/time) required.  ``slices`` (>= 2)
+      equally spaced trade times ``0, T/(slices-1), ..., T``: a block at each end and equal slices
+      in between.
+    * ``"gss"``: Gatheral-Schied-Slynko (2012) for a transient-impact decay ``kernel``
+      (``"exponential"`` with ``rho``, ``"power_law"`` with ``beta`` and optional ``t0``,
+      ``"linear"`` with ``t_max``) at the same ``slices`` (>= 2) trade times; the minimiser must
+      not buy back, which convex decaying kernels guarantee.
+
+    A parameter that does not belong to the model is rejected.  The schedule is a fixed function
+    of the parameters (:meth:`weights`: fractions of the parent, sum 1); it is rounded to whole
+    lots once, when the parent arrives, with the largest-remainder rule of
+    :func:`~vietquant.optimal.execution.round_schedule_to_lots` (:meth:`plan`), so the lot
+    slices sum to the parent.  Like :class:`Twap`, each bar targets the cumulative quantity: a
+    slice that did not fill is carried forward, and after the last slice whatever remains keeps
+    being sent every bar.
+
+    ``child_type`` is ``market`` (default), ``at_open`` / ``at_close`` or ``limit``.  A limit
+    child is priced at the parent's limit, else at the last close moved ``limit_ticks`` ticks
+    through the market (buys up, sells down; ``0`` = the last close), clipped into the daily price
+    band of the wrapper's ``rules`` / ``band`` (:meth:`BarView.band`) and snapped to the tick grid
+    passively (buys down, sells up); a day limit order that does not fill lapses and is carried
+    into the next slice.
+    """
+
+    model: str
+    horizon: float
+    slices: int = 10
+    every: int = 1
+    sigma: float | None = None
+    eta: float | None = None
+    gamma: float | None = None
+    risk_aversion: float | None = None
+    rho: float | None = None
+    kernel: str | None = None
+    beta: float | None = None
+    t0: float | None = None
+    t_max: float | None = None
+    child_type: str = "market"
+    limit_ticks: int = 0
+
+    def __post_init__(self) -> None:
+        if self.model not in _SCHEDULE_MODELS:
+            raise ValueError(f"model must be one of {list(_SCHEDULE_MODELS)}")
+        _positive_int(self.slices, "slices")
+        _positive_int(self.every, "every")
+        if (
+            isinstance(self.horizon, bool)
+            or not isinstance(self.horizon, int | float)
+            or not math.isfinite(self.horizon)
+            or self.horizon <= 0
+        ):
+            raise ValueError("horizon must be a positive finite number")
+        if self.child_type not in _SCHEDULE_CHILD_TYPES:
+            raise ValueError(f"child_type must be one of {list(_SCHEDULE_CHILD_TYPES)}")
+        if isinstance(self.limit_ticks, bool) or not isinstance(self.limit_ticks, int):
+            raise ValueError("limit_ticks must be an integer")
+        if self.limit_ticks < 0 or (self.limit_ticks and self.child_type != "limit"):
+            raise ValueError("limit_ticks is a nonnegative offset of limit children")
+        required: frozenset[str]
+        optional: frozenset[str]
+        if self.model == "ac":
+            required, optional = frozenset({"sigma", "eta"}), frozenset({"gamma", "risk_aversion"})
+        elif self.model == "ow":
+            required, optional = frozenset({"rho"}), frozenset()
+        else:
+            if self.kernel not in _SCHEDULE_KERNELS:
+                raise ValueError(f"kernel must be one of {list(_SCHEDULE_KERNELS)} for model gss")
+            required, optional = _SCHEDULE_KERNELS[self.kernel]
+        if self.model != "gss" and self.kernel is not None:
+            raise ValueError("kernel belongs to model 'gss'")
+        given = {name for name in _SCHEDULE_PARAMS if getattr(self, name) is not None}
+        missing = sorted(required - given)
+        if missing:
+            raise ValueError(f"model {self.model!r} needs {', '.join(missing)}")
+        extra = sorted(given - required - optional)
+        if extra:
+            raise ValueError(f"{', '.join(extra)} do not belong to model {self.model!r}")
+        _schedule_weights(self)  # validate the numbers once, at construction
+
+    def weights(self) -> tuple[float, ...]:
+        """The analytic schedule: the fraction of the parent in each of the ``slices`` slices."""
+        return _schedule_weights(self)
+
+    def plan(self, lots: int) -> list[int]:
+        """Lots per slice for a parent of ``lots`` lots: the analytic weights rounded with the
+        largest-remainder rule (sums to ``lots``, each slice within one lot of its target)."""
+        if isinstance(lots, bool) or not isinstance(lots, int) or lots < 0:
+            raise ValueError("lots must be a nonnegative integer")
+        if lots == 0:
+            return [0] * self.slices
+        rounded, odd = round_schedule_to_lots([w * lots for w in self.weights()], 1)
+        assert odd == 0
+        return rounded
+
+    def _limit_price(self, parent: ParentOrder, view: BarView) -> Decimal:
+        instrument = view.instrument
+        if parent.limit is not None:
+            price = parent.limit
+        else:
+            price = view.bar.close + parent.side.sign * self.limit_ticks * instrument.tick_size
+        band = view.band()
+        if band is not None:
+            price = min(max(price, band[0]), band[1])
+        return instrument.round_price(price, parent.side)
+
+    def children(self, parent: ParentOrder, view: BarView) -> list[ChildSpec]:
+        state = parent.state
+        if "cum" not in state:
+            state["lots"] = _lots(parent, view.instrument)
+            state["cum"] = list(itertools.accumulate(self.plan(state["lots"])))
+        j = view.k // self.every
+        if view.k % self.every and j < self.slices:
+            return []
+        target = state["lots"] if j >= self.slices else state["cum"][j]
+        size = target * view.instrument.lot_size - parent.filled - view.open_quantity
+        if size <= 0:
+            return []
+        if self.child_type == "limit":
+            return [ChildSpec(size, "limit", self._limit_price(parent, view))]
+        return [ChildSpec(size, self.child_type)]
 
 
 class _AlgoSink:

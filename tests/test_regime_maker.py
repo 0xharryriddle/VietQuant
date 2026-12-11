@@ -3,6 +3,8 @@ simulator, and the two engines held to the same quotes on the same synthetic inp
 
 from __future__ import annotations
 
+import math
+import random
 from datetime import UTC
 from decimal import Decimal
 
@@ -384,21 +386,35 @@ def _touches() -> list[tuple[int, str, tuple[int, int] | None, list[tuple[int, i
     return out
 
 
-def _quote_tick(ts: int, inst: str, touch: tuple[int, int]) -> QuoteTick:
+def _const_size(_side: int, _price: int) -> int:
+    return SZ
+
+
+def _varying_size(side: int, price: int) -> int:
+    """A displayed size that depends on the level, so the queue signals move with the price."""
+    return 2 + (price * 7 + (1 if side > 0 else 0)) % 5
+
+
+def _quote_tick(ts: int, inst: str, touch: tuple[int, int], size=_const_size) -> QuoteTick:
     return QuoteTick(
         ts_event=ts,
         ts_init=ts,
         instrument=inst,
         bid=D(touch[0]) / 10,
-        bid_size=D(SZ),
+        bid_size=D(size(1, touch[0])) * D("0.001"),  # sizes are lots of the tick simulator
         ask=D(touch[1]) / 10,
-        ask_size=D(SZ),
+        ask_size=D(size(-1, touch[1])) * D("0.001"),
     )
 
 
-def _level_events(old: tuple[int, int] | None, new: tuple[int, int], ts: int) -> list[Event]:
+def _level_events(
+    old: tuple[int, int] | None, new: tuple[int, int], ts: int, size=_const_size
+) -> list[Event]:
     if old is None:
-        return [Event(ev.DEPTH, ts, ts, 1, new[0], SZ), Event(ev.DEPTH, ts, ts, -1, new[1], SZ)]
+        return [
+            Event(ev.DEPTH, ts, ts, 1, new[0], size(1, new[0])),
+            Event(ev.DEPTH, ts, ts, -1, new[1], size(-1, new[1])),
+        ]
     up = new[0] > old[0] or new[1] > old[1]
     sides = (
         ((-1, old[1], new[1]), (1, old[0], new[0]))
@@ -409,10 +425,24 @@ def _level_events(old: tuple[int, int] | None, new: tuple[int, int], ts: int) ->
     for side, was, now in sides:
         if was != now:
             # the side is empty between the two events: the maker skips that wake-up
-            out += [Event(ev.DEPTH, ts, ts, side, was, 0), Event(ev.DEPTH, ts, ts, side, now, SZ)]
+            out += [
+                Event(ev.DEPTH, ts, ts, side, was, 0),
+                Event(ev.DEPTH, ts, ts, side, now, size(side, now)),
+            ]
     return out
 
 
+_FEE0 = {"maker_fee_bps": 0.0}  # the runtime reads 1 bps from its rules, the simulator has 0
+_GLFT = {"name": "glft", "params": {"gamma": 0.4, "a": 0.5, "k_bps": 0.8, **_FEE0}}
+_ALPHA = {
+    "signals": ["ref_lead", "queue_imbalance", "ofi"],
+    "guard": False,
+    "horizon_s": 1.0,
+    "warmup_s": 2.0,
+    "min_obs": 20,
+    "cap_bps": 0.8,
+    "ridge": 2.0,
+}
 PARITY_CASES = {
     "default": {},
     "vol": {"vol_k": 0.8},
@@ -425,10 +455,35 @@ PARITY_CASES = {
         "breaker_pause_s": 2.0,
         "vol_window_s": 3.0,
     },
+    "kit_fixed": {"quote_model": "fixed"},
+    "kit_fixed_vol": {"quote_model": "fixed", "vol_k": 0.8},
+    "kit_glft": {"quote_model": _GLFT, "vol_window_s": 3.0},
+    "kit_as": {
+        "quote_model": {
+            "name": "avellaneda_stoikov",
+            "params": {"gamma": 0.3, "k_bps": 0.8, "horizon_s": 5.0, **_FEE0},
+        },
+        "vol_window_s": 3.0,
+    },
+    "lead": {"cancel_on_lead_bps": 2.0, "lead_window_ms": 300.0},
+    "alpha": {"alpha": _ALPHA},
+    "kit_all": {
+        "quote_model": _GLFT,
+        "alpha": {**_ALPHA, "guard": True},
+        "as_premium": {"horizon_s": 1.0, "prior_bps": 0.2},
+        "cancel_on_lead_bps": 3.0,
+        "lead_window_ms": 200.0,
+        # (pending_fence is not here: at zero latency the simulated venues acknowledge a cancel
+        # at different moments; the fence has its own tests with latency below)
+        "vol_window_s": 3.0,
+    },
 }
+VARYING_SIZES = {"alpha", "kit_all"}  # cases whose signals read the queue sizes
 
 
-def _runtime_orders(params: dict) -> tuple[list[tuple[int, int, int]], int]:
+def _runtime_run(
+    params: dict, size=_const_size
+) -> tuple[list[tuple[int, int, int]], CrossVenueMaker]:
     rt, sink = runtime()
     strat = CrossVenueMaker(
         "xv",
@@ -449,22 +504,30 @@ def _runtime_orders(params: dict) -> tuple[list[tuple[int, int, int]], int]:
     rt.start(0)
     for ts, inst, _old, states in _touches():
         for touch in states:
-            rt.process([_quote_tick(ts, inst, touch)])
+            rt.process([_quote_tick(ts, inst, touch, size if inst == T else _const_size)])
     sent = [
         (e.ts_event, 1 if e.side is Side.BUY else -1, round(e.price * 10))
         for e in sink.events
         if isinstance(e, OrderEvent) and e.state is OrderState.SUBMITTED
     ]
-    return sorted(sent), strat.paused
+    return sorted(sent), strat
 
 
-def _tick_orders(params: dict) -> tuple[list[tuple[int, int, int]], int]:
+def _runtime_orders(params: dict) -> tuple[list[tuple[int, int, int]], int]:
+    sent, strat = _runtime_run(params)
+    return sent, strat.paused
+
+
+def _tick_run(params: dict, size=_const_size) -> tuple[list[tuple[int, int, int]], TickMaker]:
     asset = HftAsset(symbol=T, tick_size=D("0.1"), lot_size=D("0.001"))
     ref_asset = HftAsset(symbol=R, tick_size=D("0.1"), lot_size=D("0.001"))
     tape: list[Event] = []
     ref: list[Event] = []
     for ts, inst, old, states in _touches():
-        (tape if inst == T else ref).extend(_level_events(old, states[-1], ts))
+        if inst == T:
+            tape.extend(_level_events(old, states[-1], ts, size))
+        else:
+            ref.extend(_level_events(old, states[-1], ts))
     bt = HftBacktest(
         tape,
         asset,
@@ -489,17 +552,26 @@ def _tick_orders(params: dict) -> tuple[list[tuple[int, int, int]], int]:
         **kw,
     )
     strat(bt)
-    return sorted((r[6], r[1], r[2]) for r in bt.finish().orders), strat.paused
+    return sorted((r[6], r[1], r[2]) for r in bt.finish().orders), strat
+
+
+def _tick_orders(params: dict) -> tuple[list[tuple[int, int, int]], int]:
+    sent, strat = _tick_run(params)
+    return sent, strat.paused
 
 
 @pytest.mark.parametrize("case", sorted(PARITY_CASES))
 def test_runtime_and_tick_simulator_send_the_same_quotes(case):
     params = PARITY_CASES[case]
-    runtime_orders, runtime_paused = _runtime_orders(params)
-    tick_orders, tick_paused = _tick_orders(params)
+    size = _varying_size if case in VARYING_SIZES else _const_size
+    runtime_orders, runtime_strat = _runtime_run(params, size)
+    tick_orders, tick_strat = _tick_run(params, size)
     assert len(runtime_orders) > 10
     assert tick_orders == runtime_orders
-    assert (tick_paused > 0) == (runtime_paused > 0)
+    assert (tick_strat.paused > 0) == (runtime_strat.paused > 0)
+    # the tick simulator also wakes on order responses, so the counters agree only in sign
+    assert (tick_strat.lead_pulls > 0) == (runtime_strat.lead_pulls > 0)
+    assert (tick_strat.fence_blocks > 0) == (runtime_strat.fence_blocks > 0)
 
 
 def test_the_parity_script_exercises_every_control():
@@ -508,6 +580,20 @@ def test_the_parity_script_exercises_every_control():
         tuned, paused = _runtime_orders(PARITY_CASES[case])
         assert tuned != plain, case
     assert _runtime_orders(PARITY_CASES["breaker"])[1] > 0
+    plain, _ = _runtime_run({})
+    for case in ("kit_glft", "kit_as", "lead", "alpha", "kit_all"):
+        size = _varying_size if case in VARYING_SIZES else _const_size
+        tuned, strat = _runtime_run(PARITY_CASES[case], size)
+        assert tuned != plain, case
+    assert _runtime_run(PARITY_CASES["lead"])[1].lead_pulls > 0
+    assert _runtime_run(PARITY_CASES["alpha"], _varying_size)[1].alpha_bps != 0.0
+
+
+def test_the_fixed_quote_model_is_the_old_maker_in_both_engines():
+    for engine in (_runtime_run, _tick_run):
+        assert engine({"quote_model": "fixed"})[0] == engine({})[0]
+        both = {"quote_model": "fixed", "vol_k": 0.8}
+        assert engine(both)[0] == engine({"vol_k": 0.8})[0]
 
 
 # -- the controls in the tick simulator --------------------------------------------------------
@@ -634,6 +720,60 @@ def test_tick_count_resting_never_lets_the_position_pass_the_cap():
     assert peak(True) <= 1
 
 
+def test_tick_pending_fence_sends_no_second_quote_while_a_cancel_is_in_flight():
+    tape = _tape(trades=[(2_050, 9990), (2_200, 10005)])
+    ref = _ref_jump([(2_000, 10020)])
+
+    def peak(pending_fence):
+        bt = _bt(tape, ref, latency_ms=100)
+        strat = TickMaker(
+            ref="ref",
+            half_spread_bps=5.0,
+            qty_lots=1,
+            max_position=1,
+            skew_bps=0.0,
+            warmup_ns=SEC,
+            requote_ticks=1,
+            max_ref_age_ns=0,
+            pending_fence=pending_fence,
+        )
+        strat(bt)
+        return bt.finish().stats["max_abs_position_lots"], strat.fence_blocks
+
+    assert peak(False) == (2, 0)
+    position, blocks = peak(True)
+    assert position <= 1 and blocks > 0
+
+
+def test_tick_cancel_on_lead_pulls_the_ask_when_the_reference_runs_up_and_not_before():
+    tape = _tape()
+    ref = _ref_jump([(3_000, 10040)])  # +40 bps at 3 s; the traded book does not move
+
+    def cancels(**kw):
+        bt = _bt(tape, ref)
+        strat = TickMaker(
+            ref="ref",
+            half_spread_bps=5.0,
+            qty_lots=1,
+            max_position=5,
+            skew_bps=0.0,
+            warmup_ns=SEC,
+            requote_ticks=1000,  # a quote is never replaced for a small move of the target
+            max_ref_age_ns=0,
+            **kw,
+        )
+        strat(bt)
+        rows = bt.finish().orders
+        return strat, [(r[1], r[10]) for r in rows if r[5] == 4]  # (side, final stamp) cancelled
+
+    plain, plain_cancels = cancels()
+    guarded, guarded_cancels = cancels(cancel_on_lead_bps=10.0, lead_window_ms=100.0)
+    assert plain_cancels == [] and plain.lead_pulls == 0
+    assert guarded.lead_pulls > 0
+    assert [side for side, _ in guarded_cancels] == [-1]  # the ask only: the stale side
+    assert 3_000 * MS <= guarded_cancels[0][1] < 3_300 * MS
+
+
 def test_tick_stale_on_silence_keeps_quoting_while_the_reference_sizes_change():
     tape = _tape()
     ref = [Event(ev.DEPTH, 0, 0, 1, 9999, 5), Event(ev.DEPTH, 0, 0, -1, 10001, 5)]
@@ -694,3 +834,161 @@ def test_the_runtime_maker_clamps_to_the_best_bid_offer_not_to_an_old_book_snaps
     rt.process([snap])  # the book of a feed that pushes a snapshot every ~12 s
     rt.process([quote(2.0, T, 999.95, half=0.05)])  # the block-rate touch has moved down
     assert working(rt)[Side.BUY] == D("999.9")  # target ~1000.9, held one tick under the 1000.0 ask
+
+
+# -- the market-making kit in the event runtime ---------------------------------------------
+
+
+def test_the_fixed_model_is_the_old_maker_with_inventory_and_a_skew():
+    def session(**kw):
+        rt, _ = runtime()
+        strat = maker(skew_bps="5", requote_ticks=1, **kw)
+        start(rt, strat)
+        step(rt, 1.2, 1000.0)
+        bid = working(rt)[Side.BUY]
+        rt.process([trade(1.4, str(bid - D("0.1")), "0.5")])  # a fill: the maker is long
+        assert rt.accounting.quantity(T) == D("0.5")
+        step(rt, 2.0, 1001.0)
+        return working(rt)
+
+    assert session(quote_model="fixed") == session()
+
+
+def test_cancel_on_lead_pulls_the_stale_side_in_the_runtime():
+    def session(**kw):
+        rt, _ = runtime()
+        strat = maker(requote_ticks=50, **kw)  # a quote is not replaced for a 5-tick move
+        start(rt, strat)
+        step(rt, 1.2, 1000.0)
+        rt.process([quote(1.5, R, 1000.5)])  # the reference jumps +5 bps, the traded touch lags
+        during = set(working(rt))
+        rt.process([quote(1.51, T, 1001.0)])  # the traded touch catches up
+        rt.process([quote(1.6, R, 1000.5)])
+        return during, set(working(rt)), strat
+
+    during, after, strat = session(cancel_on_lead_bps=3.0, lead_window_ms=300.0)
+    assert during == {Side.BUY}  # the ask a lagging touch would run into is gone
+    assert after == {Side.BUY, Side.SELL} and strat.lead_pulls > 0
+    plain_during, _, plain = session()
+    assert plain_during == {Side.BUY, Side.SELL} and plain.lead_pulls == 0
+    rt, _ = runtime()
+    start(rt, maker(requote_ticks=50, cancel_on_lead_bps=3.0, lead_window_ms=300.0))
+    step(rt, 1.2, 1000.0)
+    rt.process([quote(1.5, R, 999.5)])  # a fall pulls the bid
+    assert set(working(rt)) == {Side.SELL}
+
+
+def test_pending_fence_waits_for_the_cancel_acknowledgement_in_the_runtime():
+    def peak(pending_fence):
+        rt, _ = runtime(latency_ns=SEC // 10)  # a cancel takes 0.2 s to be acknowledged
+        strat = maker(
+            quote_size="0.5", max_position="3", requote_ticks=1, pending_fence=pending_fence
+        )
+        rt.add_strategy(strat)
+        rt.start(0)
+        rt.process([quote(0, R, 1000.0), quote(0, T, 1000.5)])
+        most = 0
+        for i in range(120):
+            step(rt, 1.2 + i * 0.05, 1000.0 + (0.6 if i % 2 else 0.0))
+            most = max(most, sum(1 for o in rt.oms.open_orders() if o.side is Side.BUY))
+        return most, strat
+
+    unfenced, _ = peak(False)
+    fenced, strat = peak(True)
+    assert unfenced > 1 and fenced == 1 and strat.fence_blocks > 0
+    # and it quotes again once the cancel is acknowledged
+    rt, _ = runtime(latency_ns=SEC // 10)
+    start(rt, maker(requote_ticks=1, pending_fence=True))
+    step(rt, 1.2, 1000.0)
+    step(rt, 1.5, 1001.0)
+    step(rt, 2.5, 1001.0)
+    assert set(working(rt)) == {Side.BUY, Side.SELL}
+
+
+def test_the_alpha_term_learns_a_planted_signal_through_the_runtime_feed():
+    rng = random.Random(5)
+    rt, _ = runtime()
+    strat = maker(
+        alpha={
+            "signals": ["queue_imbalance"],
+            "guard": False,
+            "target": "mid",
+            "horizon_s": 0.1,
+            "warmup_s": 3.0,
+            "min_obs": 30,
+            "cap_bps": 5.0,
+            "ridge": 1.0,
+            "forgetting": 0.9999,
+        },
+        warmup_s=1.0,
+        requote_ticks=1,
+    )
+    start(rt, strat)
+    # The touch shows ``imb`` at step k and the mid moves by 0.2 * imb at step k + 1.  The grid
+    # sample taken at the start of step k + 1 sees ``imb`` and is labelled by that move.
+    mid, prev, trail = 1000.5, 0.0, []
+    for k in range(1, 900):
+        t = k * 0.1 + 0.02
+        imb = rng.uniform(-0.9, 0.9)
+        rt.process([quote(t - 0.005, R, 1000.0)])
+        rt.process(
+            [
+                QuoteTick(
+                    ts_event=round(t * SEC),
+                    ts_init=round(t * SEC),
+                    instrument=T,
+                    bid=D(str(round(mid - 0.1, 1))),
+                    bid_size=D(str(round(100 * (1 + imb), 1))),
+                    ask=D(str(round(mid + 0.1, 1))),
+                    ask_size=D(str(round(100 * (1 - imb), 1))),
+                )
+            ]
+        )
+        trail.append((strat.alpha_bps, prev))  # alpha at step k comes from the touch of step k-1
+        prev = imb
+        mid += 0.2 * imb
+    late = trail[500:]
+    corr = sum(a * i for a, i in late) / math.sqrt(
+        sum(a * a for a, _ in late) * sum(i * i for _, i in late)
+    )
+    assert corr > 0.8
+    assert strat._kit is not None and strat._kit.alpha.model.coefficients[0] > 0.5  # type: ignore[union-attr]
+
+
+def test_kit_parameters_are_tunable_and_listed_the_same_in_both_engines():
+    from vietquant.optimal.mm_kit import MakerKit
+
+    assert set(MakerKit.TUNABLE) <= set(CrossVenueMaker.TUNABLE)
+    assert set(CrossVenueMaker.TUNABLE) - set(MakerKit.TUNABLE) <= set(maker().params())
+    rt, _ = runtime()
+    strat = maker()
+    assert strat.set_param("cancel_on_lead_bps", 4) == 4.0  # builds the kit on a plain maker
+    assert strat.params()["cancel_on_lead_bps"] == 4.0 and strat.lead_pulls == 0
+    assert strat.set_param("pending_fence", 1) == 1.0
+    with pytest.raises(ValueError, match="not enabled"):
+        strat.set_param("alpha_cap_bps", 2)
+    with pytest.raises(ValueError):
+        strat.set_param("lead_window_ms", 0)
+    modelled = maker(quote_model="glft")
+    assert modelled.set_param("quote_gamma", 0.3) == 0.3
+    assert modelled.params()["quote_gamma"] == 0.3
+    followed = maker(quote_model="fixed", half_spread_bps="2")
+    followed.set_param("half_spread_bps", "4")  # the model follows the engine's tuning
+    rt.add_strategy(followed)
+    rt.start(0)
+    rt.process([quote(0, R, 1000.0), quote(0, T, 1000.5)])
+    step(rt, 1.2, 1000.0)
+    assert spread(rt) >= D("0.7")  # about 8 bps of 1000, not 4
+
+
+def test_constructor_rejects_bad_kit_settings():
+    for kwargs in (
+        {"cancel_on_lead_bps": -1},
+        {"lead_window_ms": 0, "cancel_on_lead_bps": 1},
+        {"pending_fence": 1},
+        {"quote_model": "nope"},
+        {"alpha": {"signals": ["hawkes"]}},
+        {"as_premium": {"buckets": 0}},
+    ):
+        with pytest.raises(Exception):  # noqa: B017 - ValueError or PluginError
+            maker(**kwargs)

@@ -216,9 +216,14 @@ class HalfOfCash(Sizer):
 
 def test_sizers_slot_lists_the_built_ins():
     assert layers.slot("sizers") is sizers and sizers.group == "vietquant.sizers"
-    assert sizers.names() == sorted(SIZERS)
+    fund = {"evidence_kelly", "drawdown_cushion"}  # registered by the fund layer, loaded lazily
+    assert sizers.names() == sorted({*SIZERS, *fund})
     assert set(SIZERS) == {"fixed", "percent", "all_in", "fixed_risk", "kelly", "vol_target"}
     assert all(sizers.get(name) is cls for name, cls in SIZERS.items())
+    from vietquant.fund.sizing import DrawdownCushion, EvidenceKelly
+
+    assert sizers.get("evidence_kelly") is EvidenceKelly
+    assert sizers.get("drawdown_cushion") is DrawdownCushion
 
 
 def test_a_plugged_in_sizer_is_built_from_a_spec(monkeypatch):

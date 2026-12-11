@@ -7,6 +7,8 @@ Modules (all stdlib-only, imported lazily on first attribute access):
   global universe and a Kenneth French library parser.
 * ``signals`` / ``strategies``: time-series and cross-sectional momentum, trend following,
   carry, value, risk parity and volatility management; five registered engine strategies.
+* ``momentum``: the Daniel-Moskowitz crash guard, residual momentum, and value-momentum and
+  multi-factor blends; three more registered engine strategies live in ``strategies``.
 * ``factors``: Fama-French sorts, momentum, quality-minus-junk and betting-against-beta.
 * ``relative_value``: variance swaps, merger arbitrage and crypto funding/basis trades.
 * ``platform``: multi-manager pods, drawdown ladders, allocation, vol targeting and netting.
@@ -142,9 +144,22 @@ _MODULES: dict[str, tuple[str, ...]] = {
     "strategies": (
         "CarryStrategy",
         "CrossSectionalMomentumLS",
+        "MultiFactorBlend",
+        "ResidualMomentumLS",
         "RiskParityVolTarget",
         "TimeSeriesMomentum",
         "TrendFollowing",
+        "ValueMomentumLS",
+    ),
+    "momentum": (
+        "DynamicMomentum",
+        "dynamic_momentum_scale",
+        "dynamic_momentum_weights",
+        "momentum_scores",
+        "multi_factor_blend",
+        "residual_momentum_scores",
+        "residual_momentum_weights",
+        "value_momentum_weights",
     ),
     "factors": (
         "BABPortfolio",
@@ -281,13 +296,19 @@ _MODULES: dict[str, tuple[str, ...]] = {
     ),
     "sizing": (
         "CapacityEstimate",
+        "DrawdownCushion",
+        "EvidenceKelly",
+        "KellyEvidence",
         "capacity_estimate",
         "fundamental_law_ir",
+        "gz_cushion_scale",
         "gz_floor",
         "gz_risky_allocation",
         "kelly_drawdown_probability",
         "kelly_fraction",
         "kelly_fraction_for_drawdown_probability",
+        "kelly_fraction_from_evidence",
+        "kelly_fraction_from_returns",
         "kelly_fraction_series",
         "kelly_growth_rate",
         "kelly_growth_ratio",

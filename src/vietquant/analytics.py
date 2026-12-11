@@ -492,57 +492,190 @@ def min_backtest_length(n_trials: int, target_sharpe: float) -> float | None:
 
 HAIRCUT_METHODS = ("bonferroni", "holm", "bhy")
 
+#: McLean & Pontiff (2016) average decay of the long-short returns of 97 published US equity
+#: predictors, as a fraction of the in-sample return: lower after the original sample ends
+#: ("out_of_sample", the statistical-bias part) and lower after publication ("post_publication").
+MCLEAN_PONTIFF_DECAY = {"out_of_sample": 0.26, "post_publication": 0.58}
+
+
+def _check_method(method: str) -> None:
+    if method not in HAIRCUT_METHODS:
+        raise ValueError(f"method must be one of {', '.join(HAIRCUT_METHODS)}")
+
+
+def _p_factor(n_tests: int, method: str, rank: int) -> float:
+    """Multiplier of the single-test p-value of the ``rank``-th smallest of ``n_tests``."""
+    if method == "bonferroni":
+        return float(n_tests)
+    if method == "holm":
+        return float(n_tests - rank + 1)
+    return n_tests * math.fsum(1.0 / j for j in range(1, n_tests + 1)) / rank
+
+
+def _t_from_p(p: float, t: float) -> float:
+    """``t``-statistic of a two-sided normal p-value.  An underflowed p-value (|t| > ~38) cannot be
+    inverted; the multiplier is then immaterial next to the evidence, so ``t`` is kept."""
+    if p >= 1.0:
+        return 0.0
+    if p <= 0.0:
+        return t
+    return -_NORMAL.inv_cdf(p / 2.0)
+
+
+def haircut_t_stat(
+    t_stat: float, n_tests: int, *, method: str = "bhy", rank: int = 1
+) -> dict[str, float | str | None]:
+    """Multiple-testing haircut of a t-statistic (Harvey & Liu 2015; Harvey, Liu & Zhu 2016).
+
+    The single-test p-value ``2 * (1 - Phi(|t|))`` is multiplied for ``n_tests`` (``M``) tried
+    strategies or factors, where this one has the ``rank``-th smallest p-value (1 = best, the usual
+    case for a selected one): Bonferroni ``M p``, Holm ``(M - rank + 1) p`` and
+    Benjamini-Hochberg-Yekutieli ``M c(M) p / rank`` with ``c(M) = sum 1/j``, each capped at 1.
+    The adjusted p-value maps back to ``adjusted_t_stat`` and ``haircut = 1 - adjusted / t``.
+    ``adjusted_t_stat`` is 0 when the adjusted p-value reaches 1; the adjusted fields are ``None``
+    for ``t_stat <= 0``.  Normal test statistics are assumed.  For a whole table of p-values use
+    :func:`adjust_p_values`; for the hurdle a new factor must clear use :func:`t_stat_hurdle`.
+    """
+    _check_method(method)
+    if n_tests < 1 or not 1 <= rank <= n_tests:
+        raise ValueError("need n_tests >= 1 and 1 <= rank <= n_tests")
+    p = 2.0 * _NORMAL.cdf(-abs(t_stat))
+    adjusted_p = min(1.0, p * _p_factor(n_tests, method, rank))
+    out: dict[str, float | str | None] = {
+        "t_stat": t_stat,
+        "p_value": p,
+        "adjusted_p_value": adjusted_p,
+        "adjusted_t_stat": None,
+        "haircut": None,
+        "method": method,
+    }
+    if t_stat > 0.0:
+        t_adj = _t_from_p(adjusted_p, t_stat)
+        out["adjusted_t_stat"] = t_adj
+        out["haircut"] = 1.0 - t_adj / t_stat
+    return out
+
 
 def haircut_sharpe(
     sr: float, n_obs: int, n_tests: int, *, method: str = "bhy", rank: int = 1
 ) -> dict[str, float | str | None]:
     """Haircut Sharpe ratio (Harvey & Liu 2015, "Backtesting", *J. Portfolio Management* 42(1)).
 
-    The Sharpe ratio ``sr`` (non-annualised, per observation) has t-statistic ``sr * sqrt(n_obs)``
-    and single-test p-value ``2 * (1 - Phi(|t|))``.  The p-value is adjusted for ``n_tests``
-    tried strategies (``M``) where this one has the ``rank``-th smallest p-value (1 = best, the
-    usual case for a selected strategy): Bonferroni ``M p``, Holm ``(M - rank + 1) p`` and
-    Benjamini-Hochberg-Yekutieli ``M c(M) p / rank`` with ``c(M) = sum 1/j``, each capped at 1.
-    The adjusted p-value maps back to a t-statistic and the adjusted Sharpe ``t_adj / sqrt(n_obs)``;
+    The Sharpe ratio ``sr`` (non-annualised, per observation) has t-statistic ``sr * sqrt(n_obs)``;
+    :func:`haircut_t_stat` adjusts its p-value for ``n_tests`` tried strategies (Bonferroni, Holm or
+    BHY, ``rank`` = 1 for the best) and the adjusted Sharpe is ``t_adj / sqrt(n_obs)``;
     ``haircut = 1 - adjusted / sr``.  Normal returns are assumed (no skew/kurtosis correction),
     and the adjusted Sharpe is ``0`` when the adjusted p-value reaches 1.  Returns ``sharpe``,
     ``t_stat``, ``p_value``, ``adjusted_p_value``, ``adjusted_sharpe``, ``haircut``, ``method``;
     the Sharpe fields are ``None`` for ``sr <= 0``.
     """
-    if method not in HAIRCUT_METHODS:
-        raise ValueError(f"method must be one of {', '.join(HAIRCUT_METHODS)}")
+    _check_method(method)
     if n_obs < 2 or n_tests < 1 or not 1 <= rank <= n_tests:
         raise ValueError("need n_obs >= 2 and 1 <= rank <= n_tests")
-    t = sr * math.sqrt(n_obs)
-    p = 2.0 * _NORMAL.cdf(-abs(t))
-    if method == "bonferroni":
-        factor = float(n_tests)
-    elif method == "holm":
-        factor = float(n_tests - rank + 1)
-    else:
-        factor = n_tests * math.fsum(1.0 / j for j in range(1, n_tests + 1)) / rank
-    adjusted_p = min(1.0, p * factor)
-    out: dict[str, float | str | None] = {
+    root = math.sqrt(n_obs)
+    h = haircut_t_stat(sr * root, n_tests, method=method, rank=rank)
+    t_adj = h["adjusted_t_stat"]
+    return {
         "sharpe": sr,
-        "t_stat": t,
-        "p_value": p,
-        "adjusted_p_value": adjusted_p,
-        "adjusted_sharpe": None,
-        "haircut": None,
+        "t_stat": h["t_stat"],
+        "p_value": h["p_value"],
+        "adjusted_p_value": h["adjusted_p_value"],
+        "adjusted_sharpe": None if t_adj is None else t_adj / root,  # type: ignore[operator]
+        "haircut": h["haircut"],
         "method": method,
     }
-    if sr > 0.0:
-        # An underflowed p-value (|t| > ~38) cannot be inverted; the multiplier is then
-        # immaterial next to the evidence, so no haircut is applied.
-        if adjusted_p >= 1.0:
-            t_adj = 0.0
-        elif adjusted_p <= 0.0:
-            t_adj = t
-        else:
-            t_adj = -_NORMAL.inv_cdf(adjusted_p / 2.0)
-        out["adjusted_sharpe"] = t_adj / math.sqrt(n_obs)
-        out["haircut"] = 1.0 - t_adj / t
-    return out
+
+
+def t_stat_hurdle(
+    n_tests: int, *, method: str = "bhy", alpha: float = 0.05, rank: int = 1
+) -> float:
+    """Two-sided t-statistic a result must exceed at significance ``alpha`` among ``n_tests``.
+
+    The single-test p-value that the multiplier of :func:`haircut_t_stat` brings to ``alpha``,
+    ``alpha / factor``, mapped to a t-statistic with the normal quantile.  Bonferroni with
+    ``n_tests = 316`` published factors gives the 3.78 of Harvey, Liu & Zhu (2016, *Review of
+    Financial Studies* 29(1)); one test gives 1.96.  Holm and BHY depend on the ``rank`` of the
+    result (for BHY, the number of results that pass: ``rank = 1`` is the strictest hurdle, a
+    larger rank lowers it); the paper's own BHY hurdles are implied by its sample of t-statistics
+    and are not reproduced by this closed form.
+    """
+    _check_method(method)
+    _check_open_unit(alpha, "alpha")
+    if n_tests < 1 or not 1 <= rank <= n_tests:
+        raise ValueError("need n_tests >= 1 and 1 <= rank <= n_tests")
+    return -_NORMAL.inv_cdf(min(1.0, alpha / _p_factor(n_tests, method, rank)) / 2.0)
+
+
+def adjust_p_values(p_values: Sequence[float], method: str = "bhy") -> list[float]:
+    """Multiple-testing adjusted p-values in input order (Harvey, Liu & Zhu 2016, section 3.4).
+
+    ``bonferroni``: ``min(1, M p)``.  ``holm`` (step-down, family-wise error): the running maximum
+    over the ascending p-values of ``min(1, (M - b + 1) p_(b))``.  ``bhy`` (Benjamini-Hochberg-
+    Yekutieli step-up, false discovery rate under any dependence): the running minimum, from the
+    largest p-value down, of ``min(1, M c(M) p_(b) / b)`` with ``c(M) = sum 1/j``.  A hypothesis is
+    rejected at level ``alpha`` exactly when its adjusted p-value is at most ``alpha``
+    (:func:`multiple_testing_discoveries`).  Unlike the single-strategy ``rank`` option of
+    :func:`haircut_t_stat`, these are the monotone sequential adjustments of the whole table.
+    """
+    _check_method(method)
+    ps = [float(p) for p in p_values]
+    if any(not 0.0 <= p <= 1.0 for p in ps):
+        raise ValueError("p-values must lie in [0, 1]")
+    m = len(ps)
+    order = sorted(range(m), key=ps.__getitem__)
+    adjusted = [0.0] * m
+    if method == "bonferroni":
+        return [min(1.0, m * p) for p in ps]
+    if method == "holm":
+        running = 0.0
+        for b, i in enumerate(order, start=1):
+            running = max(running, min(1.0, (m - b + 1) * ps[i]))
+            adjusted[i] = running
+        return adjusted
+    c = math.fsum(1.0 / j for j in range(1, m + 1))
+    running = 1.0
+    for b in range(m, 0, -1):
+        i = order[b - 1]
+        running = min(running, min(1.0, m * c * ps[i] / b))
+        adjusted[i] = running
+    return adjusted
+
+
+def multiple_testing_discoveries(
+    p_values: Sequence[float], alpha: float = 0.05, method: str = "bhy"
+) -> list[bool]:
+    """``True`` where a hypothesis is rejected at ``alpha`` after the multiple-testing adjustment.
+
+    Harvey, Liu & Zhu (2016) apply Bonferroni (single step), Holm (step-down) and BHY (step-up) to
+    ten t-statistics and discover three, four and six of them at 5%; see :func:`adjust_p_values`.
+    """
+    _check_open_unit(alpha, "alpha")
+    return [p <= alpha for p in adjust_p_values(p_values, method)]
+
+
+def post_publication_decay(
+    estimate: float, stage: str = "post_publication", decay: float | None = None
+) -> float:
+    """A documented *prior* for how much of an in-sample anomaly return survives.
+
+    Returns ``estimate * (1 - decay)``.  McLean & Pontiff (2016, *Journal of Finance* 71(1),
+    "Does academic research destroy stock return predictability?") study 97 cross-sectional
+    predictors of US stock returns and find portfolio returns about 26% lower outside the original
+    sample (``stage="out_of_sample"``, the statistical-bias part) and about 58% lower after
+    publication (``stage="post_publication"``).  :data:`MCLEAN_PONTIFF_DECAY` holds those averages
+    as relayed by the CFA Institute digest of the paper.  They describe a sample of US equity
+    anomalies, not a forecast for any strategy, market or period: use the result to temper an
+    expectation (a Sharpe ratio or a mean return from a backtest or a paper), never as evidence,
+    and pass ``decay`` (a fraction in [0, 1]) when you have a better prior.  Nothing in VietQuant
+    applies it automatically.
+    """
+    if decay is None:
+        if stage not in MCLEAN_PONTIFF_DECAY:
+            raise ValueError(f"stage must be one of {', '.join(MCLEAN_PONTIFF_DECAY)}")
+        decay = MCLEAN_PONTIFF_DECAY[stage]
+    elif not 0.0 <= decay <= 1.0:
+        raise ValueError("decay must lie in [0, 1]")
+    return estimate * (1.0 - decay)
 
 
 def bootstrap_sharpe_interval(

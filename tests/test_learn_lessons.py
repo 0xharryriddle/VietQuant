@@ -25,14 +25,22 @@ IDS = [
     "portfolio",
     "options_basics",
     "product_compliance",
+    "math_foundations",
+    "time_series",
+    "stochastic_calculus",
+    "microstructure",
+    "market_making",
+    "optimal_execution",
+    "hft_engineering",
+    "ab_vs_simulation",
 ]
 
 
 @pytest.mark.parametrize("lang", LANGS)
-def test_ten_lessons_in_course_order_with_exercises(lang):
+def test_the_lessons_come_in_course_order_with_exercises(lang):
     lessons = list_lessons(lang)
     assert [lesson.id for lesson in lessons] == IDS
-    assert [lesson.number for lesson in lessons] == list(range(1, 11))
+    assert [lesson.number for lesson in lessons] == list(range(1, len(IDS) + 1))
     known = {g.name for g in list_generators()}
     for lesson in lessons:
         assert lesson.title and lesson.summary and len(lesson.exercises) >= 2, lesson.id
@@ -66,6 +74,13 @@ def test_the_course_covers_every_topic_in_the_brief():
         "portfolio",
         "options",
         "product",
+        "math",
+        "time_series",
+        "stochastic",
+        "microstructure",
+        "market_making",
+        "execution",
+        "hft",
     ):
         assert topic in text
 
@@ -122,6 +137,14 @@ def test_lesson_file_names_follow_course_order():
         "portfolio",
         "options-basics",
         "product-compliance",
+        "math-foundations",
+        "time-series",
+        "stochastic-calculus",
+        "microstructure",
+        "market-making",
+        "optimal-execution",
+        "hft-engineering",
+        "ab-vs-simulation",
     ]
     for lang in LANGS:
         names = sorted(p.name for p in (LESSON_DIR / lang).glob("*.md"))

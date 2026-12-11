@@ -262,6 +262,24 @@ _TEXT: dict[str, dict[str, str]] = {
         "en": "A/B test on <b>{name}</b>: {param} = {a} against {b}, {blocks} blocks × "
         "{minutes} min (about {span})?",
     },
+    "what_ab_plan": {
+        "vi": "{plan}\n<i>{design}</i>",
+        "en": "{plan}\n<i>{design}</i>",
+    },
+    "ab_plan": {
+        "vi": "Kế hoạch {pairs} cặp. Để thấy hiệu {effect} với độ lệch chuẩn {sd} của test "
+        "trước cần ≈ {need} cặp (≈ {span} giờ) nếu cố định cỡ mẫu; dừng sớm khi dãy tin cậy "
+        "loại trừ 0.",
+        "en": "Plan: {pairs} pairs. To see a difference of {effect} with the previous test's "
+        "sd {sd} needs ≈ {need} pairs (≈ {span} h) at a fixed horizon; the test may stop early "
+        "when the sequence excludes 0.",
+    },
+    "ab_plan_unknown": {
+        "vi": "Kế hoạch {pairs} cặp. Độ lệch chuẩn chưa biết: MDE và số cặp cần thiết hiện ra "
+        "khi đã đo được vài cặp.",
+        "en": "Plan: {pairs} pairs. The spread is not known yet: the MDE and the pairs needed "
+        "appear once a few pairs are measured.",
+    },
     # -- sessions
     "no_session": {
         "vi": "🤷 Không có phiên {name}. Các phiên: {names}.",
