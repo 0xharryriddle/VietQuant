@@ -1,0 +1,93 @@
+{
+  "artifacts": [],
+  "card_sha256": "657e8255bbd592a57794ce66d90a39d32b101d677d1b15575517e5b6c0e41538",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của lợi suất là −0,019 (p hai phía = 0,511), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.062,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.086
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ trừ khi p-value hai phía của hệ số tự tương quan (xấp xỉ chuẩn) nhỏ hơn 0,05.",
+    "trials": {
+      "budget": 0,
+      "n": 1
+    }
+  },
+  "hypothesis": "Lợi suất có tự tương quan khác 0 ở độ trễ 1 phiên.",
+  "id": "recipe-0e47a3ed2156",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "p-value dùng xấp xỉ chuẩn (t = ρ√n)."
+  ],
+  "metrics": [
+    {
+      "context": "lag 1",
+      "decimals": 3,
+      "headline": true,
+      "key": "rho",
+      "label": "Hệ số tự tương quan",
+      "unit": "number",
+      "value": -0.018536789929821287
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value hai phía",
+      "unit": "number",
+      "value": 0.5107118924345699
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": -0.6577296096087099
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_obs",
+      "label": "Số quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run return-autocorrelation --lang vi --seed 7",
+    "config_hash": "62316516550f00fe1cb9657a1b20d4ce6186400ca24f5dfe0597c4be5b087850",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Lợi suất ngày có tự tương quan với lợi suất hôm trước không?",
+  "result_sha256": "0e47a3ed2156e113a1c4e6bf79c82170d635c0401baf3a903091f5ed8c40fa05",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "autocorr",
+    "recipe:return-autocorrelation"
+  ],
+  "title": "Tự tương quan của lợi suất",
+  "verdict": "not_supported"
+}

@@ -1,0 +1,103 @@
+{
+  "artifacts": [],
+  "card_sha256": "fab38fc28b10e231dfd93c2f6740508dc6919b5d3cf7844754f7dec9a6be7eef",
+  "claim": "On seeded synthetic data (seed 7, 1260 days) with a ±10% band, there were 98 limit-up closes; the next 1-day return averaged 0.15% against 0.04% on other days (one-sided p = 0.425), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.1,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.129
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 98,
+    "pbo": null,
+    "rejection_rule": "A hit is a close-to-close move of at least 98% of the venue's price band. Reject unless the one-sided Welch p-value (after-event versus other days) is below 0.05; fewer than 10 events is inconclusive.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "After a stock closes limit-up (vn.hnx), its next 1-day return is higher than on other days (continuation).",
+  "id": "recipe-1b84af0e3f7b",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Synthetic prices are not clamped by the band: a hit is a close-to-close move of at least 98% of the band.",
+    "Events of several symbols on the same day are pooled, so they are not independent."
+  ],
+  "metrics": [
+    {
+      "context": "limit-up",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_events",
+      "label": "Limit hits",
+      "unit": "int",
+      "value": 98
+    },
+    {
+      "context": "1d",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_after",
+      "label": "Mean after event",
+      "unit": "pct",
+      "value": 0.001502245434913303
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_other",
+      "label": "Mean other days",
+      "unit": "pct",
+      "value": 0.0003875041142435132
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "One-sided p-value",
+      "unit": "number",
+      "value": 0.4250231599269658
+    },
+    {
+      "context": "vn.hnx",
+      "decimals": 0,
+      "headline": false,
+      "key": "band",
+      "label": "Price band",
+      "unit": "pct",
+      "value": 0.1
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run vn-hnx-limit-up --lang en --seed 7",
+    "config_hash": "126225b3dfbd98c2199a95b81ad0f46cd05b210d1b0d8b6108489082d4c98460",
+    "data": {
+      "fingerprint": "0d0b72189c58cf871f869002fe22f1e9b48bbd4893cc3178c6ddec852e311c52",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_0d0b72189c",
+    "seed": 7
+  },
+  "question": "Does a HNX limit-up close continue the next day?",
+  "result_sha256": "1b84af0e3f7b12d9a79b6ade48f085830a506289cd863f73a4bc4e4c2e5ef2d1",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "price_band",
+    "recipe:vn-hnx-limit-up"
+  ],
+  "title": "HNX limit-up continuation",
+  "verdict": "not_supported"
+}

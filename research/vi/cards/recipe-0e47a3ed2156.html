@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tự tương quan của lợi suất · Kho nghiên cứu VietQuant</title>
+<meta name="description" content="Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của lợi suất là −0,019 (p hai phía = 0,511), nên giả thuyết không được ủng hộ.">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-0e47a3ed2156.html">
+<link rel="alternate" hreflang="vi" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-0e47a3ed2156.html">
+<link rel="alternate" hreflang="en" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-5c35c4f5887c.html">
+<meta property="og:title" content="Tự tương quan của lợi suất · Kho nghiên cứu VietQuant">
+<meta property="og:description" content="Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của lợi suất là −0,019 (p hai phía = 0,511), nên giả thuyết không được ủng hộ.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="vi_VN">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-0e47a3ed2156.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 880px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
+  line-height: var(--lh-title); }
+.claim { margin: var(--sp-3) 0 0; font-size: var(--fs-2xl); line-height: var(--lh-title);
+  font-weight: 500; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
+  color: var(--text-3); }
+.prov li { min-width: 0; overflow-wrap: anywhere; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
+  padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
+  background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
+.verdict b { font-weight: 600; color: var(--text); }
+.rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+.rule b { font-weight: 600; color: var(--text); }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.qa { margin: var(--sp-5) 0 0; display: grid; grid-template-columns: max-content 1fr;
+  gap: var(--sp-2) var(--sp-4); }
+.qa dt { color: var(--text-3); font-size: var(--fs-sm); }
+.qa dd { margin: 0; max-width: 75ch; text-wrap: pretty; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--sp-4) var(--sp-5); margin-top: var(--sp-5); padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.head .lab { font-size: var(--fs-sm); color: var(--text-2); }
+.head .val { font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-title);
+  font-variant-numeric: tabular-nums; }
+.head .ctx { font-size: var(--fs-xs); color: var(--text-3); }
+.list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 var(--sp-6); margin: 0; }
+.row { display: flex; justify-content: space-between; gap: var(--sp-4);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.row dt { color: var(--text-2); min-width: 0; }
+.row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.row.long { flex-direction: column; gap: var(--sp-1); }
+.row.long dd { text-align: left; }
+.sev { margin-right: var(--sp-2); font-weight: 600; }
+.fix { display: block; color: var(--text-2); }
+.eq { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.eq .y { display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; }
+.eq svg { display: block; width: 100%; height: calc(var(--sp-7) * 3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-1); }
+.eq .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; }
+.eq .base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke; }
+.eq .x { grid-column: 2; display: flex; justify-content: space-between; gap: var(--sp-3); }
+ul.plain { margin: 0; padding-left: var(--sp-5); }
+ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
+pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
+  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+@media (max-width: 480px) { main { padding: var(--sp-5) var(--sp-4); }
+  .claim { font-size: var(--fs-xl); } .qa { grid-template-columns: 1fr; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+
+.vq-reg { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.vq-reg h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; }
+.vq-reg h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.vq-reg .badges { margin-bottom: var(--sp-2); }
+.vq-reg ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text-2); }
+.vq-reg li { margin: var(--sp-1) 0; max-width: 75ch; }
+.vq-reg table { margin-top: var(--sp-2); }
+.vq-crumb { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.vq-level { margin-top: var(--sp-3); }
+
+.vq-reg table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.vq-reg th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.vq-reg .badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.vq-reg .lead { margin: var(--sp-2) 0 0; color: var(--text-2); max-width: 75ch; }
+@media (max-width: 640px) { .vq-reg thead { position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip: rect(0 0 0 0); } .vq-reg table, .vq-reg tbody, .vq-reg tr,
+  .vq-reg td { display: block; } .vq-reg td { border: 0; padding: var(--sp-1) 0; }
+  .vq-reg td[data-label]::before { content: attr(data-label); display: block;
+  font-size: var(--fs-xs); color: var(--text-3); } .vq-reg tr { padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line); } }
+</style></head><body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Kho nghiên cứu</a></li><li class="cur" aria-current="page" title="Tự tương quan của lợi suất">Tự tương quan của lợi suất</li></ol><ul class="vq-links"><li><a href="../../../leaderboard/vi.html">Bảng xếp hạng</a></li><li><a href="../../cards/recipe-5c35c4f5887c.html" hreflang="en" lang="en">English</a></li></ul></nav></header>
+<h1>Tự tương quan của lợi suất</h1>
+<p class="claim">Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của lợi suất là −0,019 (p hai phía = 0,511), nên giả thuyết không được ủng hộ.</p>
+<ul class="prov"><li>Dữ liệu: mô phỏng, seed 7</li><li>mã băm dữ liệu 1fb1c4e41354</li><li>Tập dữ liệu: ds_1fb1c4e413</li><li>2019-01-01 đến 2022-06-13</li><li>VietQuant 0.3.1+gedda38b3d66a</li><li>cấu hình 62316516550f</li><li>kết quả 0e47a3ed2156</li></ul>
+<div class="verdict v-not_supported"><span class="dot" aria-hidden="true"></span>Kết luận: <b>Không được ủng hộ</b></div>
+<p class="rule"><b>Quy tắc kết luận:</b> Bác bỏ trừ khi p-value hai phía của hệ số tự tương quan (xấp xỉ chuẩn) nhỏ hơn 0,05.</p>
+<dl class="qa">
+<dt>Câu hỏi</dt><dd>Lợi suất ngày có tự tương quan với lợi suất hôm trước không?</dd>
+<dt>Giả thuyết</dt><dd>Lợi suất có tự tương quan khác 0 ở độ trễ 1 phiên.</dd>
+</dl>
+<section class="heads">
+<div class="head"><div class="lab">Hệ số tự tương quan</div><div class="val">−0,019</div><div class="ctx">lag 1</div></div>
+<div class="head"><div class="lab">p-value hai phía</div><div class="val">0,511</div><div class="ctx">ngưỡng 0,05</div></div>
+<div class="head"><div class="lab">Thống kê t</div><div class="val">−0,66</div><div class="ctx"></div></div>
+<div class="head"><div class="lab">Số quan sát</div><div class="val">1.259</div><div class="ctx"></div></div>
+</section>
+<h2>Bằng chứng</h2>
+<dl class="list">
+<div class="row"><dt>Số lần thử được đếm</dt><dd>1</dd></div>
+<div class="row"><dt>Xác suất Sharpe giảm phát</dt><dd>Chưa tính</dd></div>
+<div class="row"><dt>Xác suất backtest quá khớp</dt><dd>Chưa tính</dd></div>
+<div class="row"><dt>Kiểm tra nhìn trước</dt><dd>Chưa chạy</dd></div>
+<div class="row"><dt>Hộp khóa (lockbox)</dt><dd>Chưa dùng</dd></div>
+</dl>
+<h2>Giới hạn</h2><ul class="plain">
+<li>Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.</li>
+<li>p-value dùng xấp xỉ chuẩn (t = ρ√n).</li>
+</ul>
+<h2>Chi phí</h2><dl class="list">
+<div class="row"><dt>Thời gian thực</dt><dd>0,09 giây</dd></div>
+<div class="row"><dt>Thời gian CPU</dt><dd>0,06 giây</dd></div>
+<div class="row"><dt>Số lần thử</dt><dd>0</dd></div>
+<div class="row"><dt>Token mô hình ngôn ngữ</dt><dd>0</dd></div>
+</dl>
+<h2>Lệnh chạy lại</h2><pre>vietquant recipes run return-autocorrelation --lang vi --seed 7</pre>
+<section class="vq-reg"><h2>Kho nghiên cứu</h2><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="174" height="22" viewBox="0 0 174 22" role="img" aria-label="VietQuant: đã xác minh"><title>VietQuant: đã xác minh</title><rect x="0.5" y="0.5" width="173" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="98.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">đã xác minh</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="170" height="22" viewBox="0 0 170 22" role="img" aria-label="VietQuant: chưa tái lập"><title>VietQuant: chưa tái lập</title><rect x="0.5" y="0.5" width="169" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="94.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">chưa tái lập</text></g></svg><svg xmlns="http://www.w3.org/2000/svg" width="190" height="22" viewBox="0 0 190 22" role="img" aria-label="VietQuant: chưa mở lockbox"><title>VietQuant: chưa mở lockbox</title><rect x="0.5" y="0.5" width="189" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="114.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">chưa mở lockbox</text></g></svg></div><div class="vq-level"><b>Đã tái lập: Chưa đạt</b><ul><li>Có ít nhất một lần tái lập độc lập với mã băm kết quả trùng result_sha256 của thẻ; người tái lập có tên và khác người thêm thẻ.</li></ul></div><div class="vq-level"><b>Hộp khóa (lockbox): Chưa đạt</b><ul><li>evidence.lockbox là opened và provenance.config_hash có giá trị: lockbox chỉ mở một lần, trên cấu hình đã đóng băng.</li></ul></div><h3>Tái lập</h3><p class="lead">Chưa có lần tái lập nào được ghi lại.</p><p class="lead">Thêm bởi VietQuant maintainers ngày 2026-12-04</p><p class="lead"><a href="recipe-0e47a3ed2156.json">Thẻ dạng JSON</a></p></section>
+<p class="note">Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư. thẻ 657e8255bbd5 · kết quả 0e47a3ed2156</p>
+<script type="application/vnd.vietquant.card+json">{"artifacts": [], "card_sha256": "657e8255bbd592a57794ce66d90a39d32b101d677d1b15575517e5b6c0e41538", "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của lợi suất là −0,019 (p hai phía = 0,511), nên giả thuyết không được ủng hộ.", "cost": {"cpu_s": 0.062, "llm_calls": 0, "llm_tokens": 0, "trials": 0, "wall_s": 0.086}, "evidence": {"deflated_sharpe": null, "findings": [], "lockbox": "not_used", "lookahead_audit": "not_run", "n_obs": 1259, "pbo": null, "rejection_rule": "Bác bỏ trừ khi p-value hai phía của hệ số tự tương quan (xấp xỉ chuẩn) nhỏ hơn 0,05.", "trials": {"budget": 0, "n": 1}}, "hypothesis": "Lợi suất có tự tương quan khác 0 ở độ trễ 1 phiên.", "id": "recipe-0e47a3ed2156", "kind": "recipe", "lang": "vi", "limits": ["Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.", "p-value dùng xấp xỉ chuẩn (t = ρ√n)."], "metrics": [{"context": "lag 1", "decimals": 3, "headline": true, "key": "rho", "label": "Hệ số tự tương quan", "unit": "number", "value": -0.018536789929821287}, {"context": "ngưỡng 0,05", "decimals": 3, "headline": true, "key": "p_value", "label": "p-value hai phía", "unit": "number", "value": 0.5107118924345699}, {"context": "", "decimals": 2, "headline": true, "key": "t_stat", "label": "Thống kê t", "unit": "number", "value": -0.6577296096087099}, {"context": "", "decimals": 0, "headline": true, "key": "n_obs", "label": "Số quan sát", "unit": "int", "value": 1259}], "provenance": {"code_version": "0.3.1+gedda38b3d66a", "command": "vietquant recipes run return-autocorrelation --lang vi --seed 7", "config_hash": "62316516550f00fe1cb9657a1b20d4ce6186400ca24f5dfe0597c4be5b087850", "data": {"fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190", "period": "2019-01-01 to 2022-06-13", "source": "synthetic(seed=7)"}, "dataset": "ds_1fb1c4e413", "seed": 7}, "question": "Lợi suất ngày có tự tương quan với lợi suất hôm trước không?", "result_sha256": "0e47a3ed2156e113a1c4e6bf79c82170d635c0401baf3a903091f5ed8c40fa05", "schema": "vietquant.card/1", "sources": [], "tags": ["autocorr", "recipe:return-autocorrelation"], "title": "Tự tương quan của lợi suất", "verdict": "not_supported"}</script>
+</main></body></html>

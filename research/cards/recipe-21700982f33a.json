@@ -1,0 +1,112 @@
+{
+  "artifacts": [],
+  "card_sha256": "ecf5fb187b57de69966ea41afaa3ad2d55837a7abcadc5e6e7dd4cbd436babb8",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “quarter-end months (Mar, Jun, Sep, Dec)” was 0.055% against 0.055% on all other days (p = 0.499 after adjusting for 1 bucket), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.079,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.109
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Reject unless the one-sided Welch p-value (returns inside the bucket versus all other days) is below 0.05. Fewer than 10 observations in the bucket is inconclusive.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Mean daily return in quarter-end months (Mar, Jun, Sep, Dec) is higher than on all other days.",
+  "id": "recipe-21700982f33a",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "p-values use the normal approximation to Welch's t.",
+    "Returns are the equal-weight average of the symbols; synthetic bars are calendar days, so weekdays are labels, not exchange sessions."
+  ],
+  "metrics": [
+    {
+      "context": "quarter-end months (Mar, Jun, Sep, Dec)",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Mean return in bucket",
+      "unit": "pct",
+      "value": 0.0005496491493279628
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Mean return elsewhere",
+      "unit": "pct",
+      "value": 0.0005471793407347634
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "Adjusted p-value",
+      "unit": "number",
+      "value": 0.4987780980426053
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": 0.0030628587840586
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Observations in bucket",
+      "unit": "int",
+      "value": 410
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Total observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run quarter-end --lang en --seed 7",
+    "config_hash": "d427b802839f64fcc555903a656388d8d15ff3fe1f798141b6d3e7b05d8b15c1",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Are quarter-end months stronger than the rest of the year?",
+  "result_sha256": "21700982f33aaf2461eba0500038ce8bc7d878c3afa9b399c8c83a889d181b1f",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:quarter-end"
+  ],
+  "title": "Quarter-end effect",
+  "verdict": "not_supported"
+}

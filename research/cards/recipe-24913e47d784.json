@@ -1,0 +1,112 @@
+{
+  "artifacts": [],
+  "card_sha256": "49f9e3c98c83de0a945b5a35f6d6a1b1025d5a3a0edf9ed777c9cc55cad198a0",
+  "claim": "On seeded synthetic data (seed 7, 1260 days), the mean daily return of “Friday” was 0.252% against 0.022% on all other days (p = 0.015 after adjusting for 1 bucket), so the hypothesis is supported.",
+  "cost": {
+    "cpu_s": 0.074,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.113
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Reject unless the one-sided Welch p-value (returns inside the bucket versus all other days) is below 0.05. Fewer than 10 observations in the bucket is inconclusive.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Mean daily return in Friday is higher than on all other days.",
+  "id": "recipe-24913e47d784",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "p-values use the normal approximation to Welch's t.",
+    "Returns are the equal-weight average of the symbols; synthetic bars are calendar days, so weekdays are labels, not exchange sessions."
+  ],
+  "metrics": [
+    {
+      "context": "Friday",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_inside",
+      "label": "Mean return in bucket",
+      "unit": "pct",
+      "value": 0.0025246478749027593
+    },
+    {
+      "context": "",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_rest",
+      "label": "Mean return elsewhere",
+      "unit": "pct",
+      "value": 0.00021823428547338482
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_adjusted",
+      "label": "Adjusted p-value",
+      "unit": "number",
+      "value": 0.014950870891408452
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": 2.171389502165829
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_bucket",
+      "label": "Observations in bucket",
+      "unit": "int",
+      "value": 180
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Total observations",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run friday-effect --lang en --seed 7",
+    "config_hash": "6ee59ebcfd3adf95299d9705e7e3f38ef9f58544fa7f9d417a980c29197c4463",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Are Friday returns higher than on other days?",
+  "result_sha256": "24913e47d7844436eccb98870b81c8cfb90a63780f9d5a373bd4d8feaf82f6f0",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "seasonality",
+    "recipe:friday-effect"
+  ],
+  "title": "Friday effect",
+  "verdict": "supported"
+}

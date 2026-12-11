@@ -1,0 +1,93 @@
+{
+  "artifacts": [],
+  "card_sha256": "87de438d03eedceba0221e91f2436d0105a49b049e21dc154434955ad0c31d12",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), tự tương quan bậc 1 của độ lớn của lợi suất (biến động) là 0,109 (p hai phía = 0,000), nên giả thuyết được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.069,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.098
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ trừ khi p-value hai phía của hệ số tự tương quan (xấp xỉ chuẩn) nhỏ hơn 0,05.",
+    "trials": {
+      "budget": 0,
+      "n": 1
+    }
+  },
+  "hypothesis": "Độ lớn của lợi suất (biến động) có tự tương quan khác 0 ở độ trễ 1 phiên.",
+  "id": "recipe-430046fbc305",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "p-value dùng xấp xỉ chuẩn (t = ρ√n)."
+  ],
+  "metrics": [
+    {
+      "context": "lag 1",
+      "decimals": 3,
+      "headline": true,
+      "key": "rho",
+      "label": "Hệ số tự tương quan",
+      "unit": "number",
+      "value": 0.1092716125652668
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value hai phía",
+      "unit": "number",
+      "value": 0.00010565769295411975
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": 3.8772179727970855
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_obs",
+      "label": "Số quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run volatility-clustering --lang vi --seed 7",
+    "config_hash": "7a97386d59418e179d1348645dc1a72b068a59741f89deb9fed9bdaa6f1a0804",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Biến động có tụ lại không: những ngày biến động mạnh có kéo theo biến động mạnh?",
+  "result_sha256": "430046fbc305f43372ac71a18fb5a2161560e837da90426241ac0290c26be293",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "autocorr",
+    "recipe:volatility-clustering"
+  ],
+  "title": "Biến động có xu hướng tụ lại",
+  "verdict": "supported"
+}

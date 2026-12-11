@@ -1,0 +1,99 @@
+{
+  "artifacts": [],
+  "card_sha256": "c89f5fd2c1fba96cd32f5d9aba99ca54e9cdc05fb249302a33ccca3006fd07fc",
+  "claim": "According to the rulebook of HOSE (Ho Chi Minh Stock Exchange) stocks (vn.hose): lot size 100, settlement T+2, daily price band ±7%, no short selling.",
+  "cost": {
+    "cpu_s": 0.038,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.074
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 0,
+    "pbo": null,
+    "rejection_rule": "No test: the answer is read from the venue's rulebook as it is.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "A question about the rules of vn.hose; there is no hypothesis to test.",
+  "id": "recipe-66db0a503cfd",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The answer is read from the built-in, dated rulebook; check it with the venue before relying on it."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "lot_size",
+      "label": "Lot size",
+      "unit": "int",
+      "value": 100
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "settlement_days",
+      "label": "Settlement",
+      "unit": "text",
+      "value": "T+2"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "band",
+      "label": "Price band",
+      "unit": "pct",
+      "value": 0.07
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "allow_short",
+      "label": "Short selling",
+      "unit": "text",
+      "value": "no"
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run vn-settlement-rule --lang en --seed 7",
+    "config_hash": "bfa704db2dd0e4f89527d0e10ff42f80765dddbab5db7f72bd2de75ca7c53f8d",
+    "seed": 7
+  },
+  "question": "What is the settlement cycle on HOSE?",
+  "result_sha256": "66db0a503cfd68645ee17bf7c23f2f40f589bfaff1c4eeee700fd86f404ddc83",
+  "schema": "vietquant.card/1",
+  "sources": [
+    {
+      "title": "HOSE rulebook summary (Feb 2026)",
+      "url": "https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf"
+    },
+    {
+      "title": "ACBS",
+      "url": "https://acbs.com.vn/acbsmedia/2026/09/Giao-dich-chung-khoanco-phieu-Trai-phieu.pdf"
+    },
+    {
+      "title": "Intraday (T+0) trading is only under study",
+      "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
+    }
+  ],
+  "tags": [
+    "market_rules",
+    "recipe:vn-settlement-rule"
+  ],
+  "title": "HOSE settlement cycle",
+  "verdict": "descriptive"
+}

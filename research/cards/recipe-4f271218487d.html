@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Volatility targeting · VietQuant research registry</title>
+<meta name="description" content="On seeded synthetic data (seed 7, 756 days), the annualised volatility of volatility targeting was 9.9% against 18.7% for equal weight; the paired…">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-4f271218487d.html">
+<link rel="alternate" hreflang="en" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-4f271218487d.html">
+<link rel="alternate" hreflang="vi" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-a0afc3c51098.html">
+<meta property="og:title" content="Volatility targeting · VietQuant research registry">
+<meta property="og:description" content="On seeded synthetic data (seed 7, 756 days), the annualised volatility of volatility targeting was 9.9% against 18.7% for equal weight; the paired…">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-4f271218487d.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 880px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
+  line-height: var(--lh-title); }
+.claim { margin: var(--sp-3) 0 0; font-size: var(--fs-2xl); line-height: var(--lh-title);
+  font-weight: 500; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
+  color: var(--text-3); }
+.prov li { min-width: 0; overflow-wrap: anywhere; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
+  padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
+  background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
+.verdict b { font-weight: 600; color: var(--text); }
+.rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+.rule b { font-weight: 600; color: var(--text); }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.qa { margin: var(--sp-5) 0 0; display: grid; grid-template-columns: max-content 1fr;
+  gap: var(--sp-2) var(--sp-4); }
+.qa dt { color: var(--text-3); font-size: var(--fs-sm); }
+.qa dd { margin: 0; max-width: 75ch; text-wrap: pretty; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--sp-4) var(--sp-5); margin-top: var(--sp-5); padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.head .lab { font-size: var(--fs-sm); color: var(--text-2); }
+.head .val { font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-title);
+  font-variant-numeric: tabular-nums; }
+.head .ctx { font-size: var(--fs-xs); color: var(--text-3); }
+.list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 var(--sp-6); margin: 0; }
+.row { display: flex; justify-content: space-between; gap: var(--sp-4);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.row dt { color: var(--text-2); min-width: 0; }
+.row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.row.long { flex-direction: column; gap: var(--sp-1); }
+.row.long dd { text-align: left; }
+.sev { margin-right: var(--sp-2); font-weight: 600; }
+.fix { display: block; color: var(--text-2); }
+.eq { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.eq .y { display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; }
+.eq svg { display: block; width: 100%; height: calc(var(--sp-7) * 3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-1); }
+.eq .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; }
+.eq .base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke; }
+.eq .x { grid-column: 2; display: flex; justify-content: space-between; gap: var(--sp-3); }
+ul.plain { margin: 0; padding-left: var(--sp-5); }
+ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
+pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
+  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+@media (max-width: 480px) { main { padding: var(--sp-5) var(--sp-4); }
+  .claim { font-size: var(--fs-xl); } .qa { grid-template-columns: 1fr; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+
+.vq-reg { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.vq-reg h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; }
+.vq-reg h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.vq-reg .badges { margin-bottom: var(--sp-2); }
+.vq-reg ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text-2); }
+.vq-reg li { margin: var(--sp-1) 0; max-width: 75ch; }
+.vq-reg table { margin-top: var(--sp-2); }
+.vq-crumb { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.vq-level { margin-top: var(--sp-3); }
+
+.vq-reg table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.vq-reg th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.vq-reg .badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.vq-reg .lead { margin: var(--sp-2) 0 0; color: var(--text-2); max-width: 75ch; }
+@media (max-width: 640px) { .vq-reg thead { position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip: rect(0 0 0 0); } .vq-reg table, .vq-reg tbody, .vq-reg tr,
+  .vq-reg td { display: block; } .vq-reg td { border: 0; padding: var(--sp-1) 0; }
+  .vq-reg td[data-label]::before { content: attr(data-label); display: block;
+  font-size: var(--fs-xs); color: var(--text-3); } .vq-reg tr { padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line); } }
+</style></head><body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Research registry</a></li><li class="cur" aria-current="page" title="Volatility targeting">Volatility targeting</li></ol><ul class="vq-links"><li><a href="../../leaderboard/">Leaderboard</a></li><li><a href="../vi/cards/recipe-a0afc3c51098.html" hreflang="vi" lang="vi">Tiếng Việt</a></li></ul></nav></header>
+<h1>Volatility targeting</h1>
+<p class="claim">On seeded synthetic data (seed 7, 756 days), the annualised volatility of volatility targeting was 9.9% against 18.7% for equal weight; the paired block-bootstrap probability that volatility targeting is better is 100% (meeting the 95% bar), so the hypothesis is supported.</p>
+<ul class="prov"><li>Data: synthetic, seed 7</li><li>data hash f3337b3212bb</li><li>Dataset: ds_f3337b3212</li><li>2019-01-01 to 2021-01-25</li><li>VietQuant 0.3.1+gedda38b3d66a</li><li>config 14decd485890</li><li>result 4f271218487d</li></ul>
+<div class="verdict v-supported"><span class="dot" aria-hidden="true"></span>Verdict: <b>Supported</b></div>
+<p class="rule"><b>Decision rule:</b> Reject unless the paired block-bootstrap probability (400 resamples) that volatility targeting beats equal weight on volatility is at least 0.95 and the look-ahead audit passes. Fewer than 60 observations is inconclusive.</p>
+<dl class="qa">
+<dt>Question</dt><dd>Does volatility targeting reduce portfolio volatility?</dd>
+<dt>Hypothesis</dt><dd>Volatility targeting has a lower volatility than equal weight on the same data, and the difference is not noise.</dd>
+</dl>
+<section class="heads">
+<div class="head"><div class="lab">volatility targeting</div><div class="val">9.9%</div><div class="ctx">annualised volatility</div></div>
+<div class="head"><div class="lab">equal weight</div><div class="val">18.7%</div><div class="ctx">annualised volatility</div></div>
+<div class="head"><div class="lab">Probability better</div><div class="val">100%</div><div class="ctx">block bootstrap, 400 resamples; bar 95%</div></div>
+<div class="head"><div class="lab">Difference</div><div class="val">−8.8 pp</div><div class="ctx">−9.8% … −7.8% (95%)</div></div>
+</section>
+<h2>Equity curve</h2><figure class="eq"><div class="y" aria-hidden="true"><span>117.3</span><span>96.7</span></div><svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Equity curve: volatility targeting. 2019-01-01 100.0, 2021-01-25 107.7, low 96.7, high 117.3"><line class="base" x1="0" y1="131.6" x2="600" y2="131.6"/><path class="line" d="M0.0 131.6 L2.4 131.6 L4.8 131.6 L7.1 131.6 L9.5 131.6 L11.9 131.6 L14.3 131.6 L16.7 131.6 L19.0 131.6 L21.4 131.6 L23.8 131.6 L26.2 131.6 L28.6 131.6 L31.0 131.6 L33.3 131.6 L35.7 131.6 L38.1 131.6 L40.5 131.6 L42.9 131.6 L45.2 131.6 L47.6 131.6 L50.0 131.6 L52.4 131.6 L54.8 131.6 L57.1 131.6 L59.5 131.6 L61.9 131.6 L64.3 131.6 L66.7 131.6 L69.0 131.6 L71.4 131.6 L73.8 131.6 L76.2 131.6 L78.6 131.6 L81.0 131.6 L83.3 131.6 L85.7 131.6 L88.1 131.6 L90.5 131.6 L92.9 131.6 L95.2 131.6 L97.6 131.6 L100.0 131.6 L102.4 128.8 L104.8 125.9 L107.1 130.8 L109.5 130.8 L111.9 122.7 L114.3 108.1 L116.7 108.0 L119.0 112.9 L121.4 116.4 L123.8 102.2 L126.2 95.5 L128.6 97.6 L131.0 96.6 L133.3 106.8 L135.7 105.4 L138.1 108.9 L140.5 118.2 L142.9 118.9 L145.2 124.5 L147.6 117.9 L150.0 119.3 L152.4 141.3 L154.8 120.3 L157.1 117.3 L159.5 109.2 L161.9 116.2 L164.3 116.5 L166.7 111.6 L169.0 112.1 L171.4 119.5 L173.8 112.2 L176.2 118.4 L178.6 119.3 L181.0 110.7 L183.3 113.2 L185.7 115.5 L188.1 113.9 L190.5 123.1 L192.9 127.2 L195.2 129.5 L197.6 114.8 L200.0 125.2 L202.4 146.5 L204.8 150.9 L207.1 156.0 L209.5 149.5 L211.9 152.9 L214.3 139.3 L216.7 141.2 L219.0 141.2 L221.4 143.0 L223.8 135.6 L226.2 137.6 L228.6 125.5 L231.0 106.5 L233.3 92.0 L235.7 88.6 L238.1 87.6 L240.5 74.9 L242.9 62.1 L245.2 79.2 L247.6 80.9 L250.0 77.0 L252.4 77.1 L254.8 89.4 L257.1 85.3 L259.5 85.0 L261.9 90.9 L264.3 97.8 L266.7 97.9 L269.0 104.0 L271.4 106.0 L273.8 113.2 L276.2 120.9 L278.6 118.9 L281.0 105.7 L283.3 103.0 L285.7 96.2 L288.1 104.4 L290.5 104.3 L292.9 107.4 L295.2 111.0 L297.6 109.1 L300.0 113.4 L302.4 115.7 L304.8 111.3 L307.1 113.8 L309.5 114.0 L311.9 119.3 L314.3 115.7 L316.7 107.7 L319.0 100.9 L321.4 99.7 L323.8 89.7 L326.2 92.8 L328.6 92.9 L331.0 89.6 L333.3 77.2 L335.7 74.6 L338.1 77.3 L340.5 70.3 L342.9 73.0 L345.2 78.6 L347.6 76.0 L350.0 72.8 L352.4 65.8 L354.8 59.3 L357.1 51.4 L359.5 51.2 L361.9 38.4 L364.3 40.0 L366.7 40.1 L369.0 37.6 L371.4 32.8 L373.8 39.5 L376.2 31.4 L378.6 35.5 L381.0 17.7 L383.3 26.1 L385.7 17.6 L388.1 4.0 L390.5 21.2 L392.9 19.1 L395.2 28.8 L397.6 58.2 L400.0 67.7 L402.4 82.2 L404.8 76.9 L407.1 86.0 L409.5 95.5 L411.9 81.8 L414.3 85.4 L416.7 95.2 L419.0 90.6 L421.4 76.8 L423.8 74.3 L426.2 78.4 L428.6 82.5 L431.0 86.7 L433.3 99.0 L435.7 103.2 L438.1 112.6 L440.5 115.2 L442.9 102.2 L445.2 104.7 L447.6 105.7 L450.0 102.0 L452.4 103.9 L454.8 88.9 L457.1 83.5 L459.5 84.1 L461.9 83.8 L464.3 84.7 L466.7 79.2 L469.0 89.4 L471.4 90.4 L473.8 92.1 L476.2 98.2 L478.6 90.5 L481.0 90.4 L483.3 97.5 L485.7 97.3 L488.1 75.1 L490.5 71.8 L492.9 85.1 L495.2 91.9 L497.6 99.0 L500.0 103.3 L502.4 101.1 L504.8 110.5 L507.1 105.2 L509.5 113.4 L511.9 113.7 L514.3 111.3 L516.7 117.3 L519.0 103.9 L521.4 121.4 L523.8 131.9 L526.2 140.2 L528.6 141.5 L531.0 121.8 L533.3 111.3 L535.7 109.2 L538.1 105.8 L540.5 90.7 L542.9 86.3 L545.2 72.0 L547.6 65.2 L550.0 57.5 L552.4 57.5 L554.8 50.4 L557.1 49.0 L559.5 41.5 L561.9 35.7 L564.3 36.6 L566.7 42.6 L569.0 46.7 L571.4 49.3 L573.8 62.9 L576.2 66.9 L578.6 66.4 L581.0 69.3 L583.3 66.1 L585.7 56.8 L588.1 66.2 L590.5 75.9 L592.9 68.4 L595.2 72.8 L597.6 81.7 L600.0 75.0"/></svg><div class="x" aria-hidden="true"><span>2019-01-01</span><span>2021-01-25</span></div></figure>
+<h2>Figures</h2><dl class="list">
+<div class="row"><dt>Observations</dt><dd>755</dd></div>
+</dl>
+<h2>Evidence</h2>
+<dl class="list">
+<div class="row"><dt>Trials counted</dt><dd>2 / 2</dd></div>
+<div class="row"><dt>Deflated Sharpe probability</dt><dd>85%</dd></div>
+<div class="row"><dt>Probability of backtest overfitting</dt><dd>12%</dd></div>
+<div class="row"><dt>Look-ahead audit</dt><dd>Passed</dd></div>
+<div class="row"><dt>Lockbox</dt><dd>Not used</dd></div>
+</dl>
+<h2>Diagnostics</h2><ul class="plain">
+<li><b class="sev">Medium</b>28% of block-bootstrapped curves have a Sharpe of 0 or less<span class="fix">The positive Sharpe could be luck of the path. Lengthen the sample, test out of sample, and count every trial you ran (deflated Sharpe).</span></li>
+<li><b class="sev">Low</b>The run covers 1 named stress window<span class="fix">Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.</span></li>
+</ul>
+<h2>Limits</h2><ul class="plain">
+<li>The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.</li>
+<li>Cost model: commission 10 bps; no slippage or market impact is modelled.</li>
+<li>Both configurations are compared on the same sample; the bootstrap keeps dependence in 10-bar blocks.</li>
+</ul>
+<h2>Cost</h2><dl class="list">
+<div class="row"><dt>Wall time</dt><dd>0.99 s</dd></div>
+<div class="row"><dt>CPU time</dt><dd>0.91 s</dd></div>
+<div class="row"><dt>Trials</dt><dd>2</dd></div>
+<div class="row"><dt>Language-model tokens</dt><dd>0</dd></div>
+</dl>
+<h2>Rerun command</h2><pre>vietquant recipes run vol-targeting --lang en --seed 7</pre>
+<section class="vq-reg"><h2>Registry</h2><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="183" height="22" viewBox="0 0 183 22" role="img" aria-label="VietQuant: not reproduced"><title>VietQuant: not reproduced</title><rect x="0.5" y="0.5" width="182" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="107.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">not reproduced</text></g></svg><svg xmlns="http://www.w3.org/2000/svg" width="210" height="22" viewBox="0 0 210 22" role="img" aria-label="VietQuant: lockbox not opened"><title>VietQuant: lockbox not opened</title><rect x="0.5" y="0.5" width="209" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="134.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">lockbox not opened</text></g></svg></div><div class="vq-level"><b>Reproduced: Not met</b><ul><li>no independent reproduction with a matching result hash is on record (the reproducer must differ from the person who added the card)</li></ul></div><div class="vq-level"><b>Lockbox: Not met</b><ul><li>No lockbox was used for this card.</li></ul></div><h3>Reproductions</h3><p class="lead">No reproduction is on record.</p><p class="lead">Added by VietQuant maintainers on 2026-12-04</p><p class="lead"><a href="recipe-4f271218487d.json">Card as JSON</a></p></section>
+<p class="note">Statistics on historical or simulated data, not investment advice. card 884da3bc731e · result 4f271218487d</p>
+<script type="application/vnd.vietquant.card+json">{"artifacts": [{"id": "equity", "kind": "series", "name": "volatility targeting", "points": [["2019-01-01", 100.0], ["2019-01-04", 100.0], ["2019-01-07", 100.0], ["2019-01-10", 100.0], ["2019-01-13", 100.0], ["2019-01-16", 100.0], ["2019-01-19", 100.0], ["2019-01-22", 100.0], ["2019-01-25", 100.0], ["2019-01-28", 100.0], ["2019-01-31", 100.0], ["2019-02-03", 100.0], ["2019-02-06", 100.0], ["2019-02-09", 100.0], ["2019-02-12", 100.0], ["2019-02-15", 100.0], ["2019-02-18", 100.0], ["2019-02-21", 100.0], ["2019-02-24", 100.0], ["2019-02-27", 100.0], ["2019-03-02", 100.0], ["2019-03-05", 100.0], ["2019-03-08", 100.0], ["2019-03-11", 100.0], ["2019-03-14", 100.0], ["2019-03-17", 100.0], ["2019-03-20", 100.0], ["2019-03-23", 100.0], ["2019-03-26", 100.0], ["2019-03-29", 100.0], ["2019-04-01", 100.0], ["2019-04-04", 100.0], ["2019-04-07", 100.0], ["2019-04-10", 100.0], ["2019-04-13", 100.0], ["2019-04-16", 100.0], ["2019-04-19", 100.0], ["2019-04-22", 100.0], ["2019-04-25", 100.0], ["2019-04-28", 100.0], ["2019-05-01", 100.0], ["2019-05-04", 100.0], ["2019-05-07", 100.0], ["2019-05-10", 100.375], ["2019-05-13", 100.7666], ["2019-05-16", 100.1001], ["2019-05-19", 100.1058], ["2019-05-22", 101.197], ["2019-05-25", 103.1887], ["2019-05-28", 103.1908], ["2019-05-31", 102.5363], ["2019-06-03", 102.0522], ["2019-06-06", 103.9863], ["2019-06-09", 104.8951], ["2019-06-12", 104.6011], ["2019-06-15", 104.7489], ["2019-06-18", 103.3571], ["2019-06-21", 103.5432], ["2019-06-24", 103.0788], ["2019-06-27", 101.8145], ["2019-06-30", 101.7191], ["2019-07-03", 100.9554], ["2019-07-06", 101.861], ["2019-07-09", 101.6683], ["2019-07-12", 98.6797], ["2019-07-15", 101.523], ["2019-07-18", 101.9333], ["2019-07-21", 103.0351], ["2019-07-24", 102.079], ["2019-07-27", 102.0388], ["2019-07-30", 102.7118], ["2019-08-02", 102.6377], ["2019-08-05", 101.6432], ["2019-08-08", 102.6282], ["2019-08-11", 101.7829], ["2019-08-14", 101.6679], ["2019-08-17", 102.8308], ["2019-08-20", 102.4899], ["2019-08-23", 102.1852], ["2019-08-26", 102.4011], ["2019-08-29", 101.1436], ["2019-09-01", 100.5907], ["2019-09-04", 100.2793], ["2019-09-07", 102.27], ["2019-09-10", 100.8657], ["2019-09-13", 97.9738], ["2019-09-16", 97.3847], ["2019-09-19", 96.6886], ["2019-09-22", 97.5716], ["2019-09-25", 97.1043], ["2019-09-28", 98.959], ["2019-10-01", 98.7019], ["2019-10-04", 98.6954], ["2019-10-07", 98.4472], ["2019-10-10", 99.4501], ["2019-10-13", 99.188], ["2019-10-16", 100.8303], ["2019-10-19", 103.4032], ["2019-10-22", 105.3683], ["2019-10-25", 105.8308], ["2019-10-28", 105.968], ["2019-10-31", 107.6797], ["2019-11-03", 109.4204], ["2019-11-06", 107.1072], ["2019-11-09", 106.876], ["2019-11-12", 107.398], ["2019-11-15", 107.3903], ["2019-11-18", 105.7207], ["2019-11-21", 106.2808], ["2019-11-24", 106.3123], ["2019-11-27", 105.5181], ["2019-11-30", 104.5738], ["2019-12-03", 104.5671], ["2019-12-06", 103.7382], ["2019-12-09", 103.469], ["2019-12-12", 102.4858], ["2019-12-15", 101.4519], ["2019-12-18", 101.7201], ["2019-12-21", 103.5018], ["2019-12-24", 103.8687], ["2019-12-27", 104.7945], ["2019-12-30", 103.679], ["2020-01-02", 103.7023], ["2020-01-05", 103.2782], ["2020-01-08", 102.7939], ["2020-01-11", 103.0492], ["2020-01-14", 102.4601], ["2020-01-17", 102.1476], ["2020-01-20", 102.7533], ["2020-01-23", 102.4078], ["2020-01-26", 102.38], ["2020-01-29", 101.6657], ["2020-02-01", 102.1559], ["2020-02-04", 103.2307], ["2020-02-07", 104.1614], ["2020-02-10", 104.3221], ["2020-02-13", 105.6712], ["2020-02-16", 105.251], ["2020-02-19", 105.2447], ["2020-02-22", 105.6857], ["2020-02-25", 107.3791], ["2020-02-28", 107.7298], ["2020-03-02", 107.3628], ["2020-03-05", 108.3033], ["2020-03-08", 107.9453], ["2020-03-11", 107.1816], ["2020-03-14", 107.5305], ["2020-03-17", 107.9647], ["2020-03-20", 108.9188], ["2020-03-23", 109.8028], ["2020-03-26", 110.8741], ["2020-03-29", 110.8969], ["2020-04-01", 112.6286], ["2020-04-04", 112.4162], ["2020-04-07", 112.4049], ["2020-04-10", 112.7367], ["2020-04-13", 113.3919], ["2020-04-16", 112.4834], ["2020-04-19", 113.5827], ["2020-04-22", 113.0296], ["2020-04-25", 115.4401], ["2020-04-28", 114.3049], ["2020-05-01", 115.4534], ["2020-05-04", 117.2972], ["2020-05-07", 114.9666], ["2020-05-10", 115.2443], ["2020-05-13", 113.9372], ["2020-05-16", 109.9426], ["2020-05-19", 108.6564], ["2020-05-22", 106.6892], ["2020-05-25", 107.4123], ["2020-05-28", 106.1744], ["2020-05-31", 104.8912], ["2020-06-03", 106.7556], ["2020-06-06", 106.2582], ["2020-06-09", 104.9311], ["2020-06-12", 105.5545], ["2020-06-15", 107.4249], ["2020-06-18", 107.7593], ["2020-06-21", 107.2124], ["2020-06-24", 106.6488], ["2020-06-27", 106.085], ["2020-06-30", 104.42], ["2020-07-03", 103.8417], ["2020-07-06", 102.5706], ["2020-07-09", 102.2233], ["2020-07-12", 103.9851], ["2020-07-15", 103.6443], ["2020-07-18", 103.5075], ["2020-07-21", 104.004], ["2020-07-24", 103.7486], ["2020-07-27", 105.7827], ["2020-07-30", 106.5198], ["2020-08-02", 106.4381], ["2020-08-05", 106.4791], ["2020-08-08", 106.3615], ["2020-08-11", 107.1001], ["2020-08-14", 105.7227], ["2020-08-17", 105.5765], ["2020-08-20", 105.3561], ["2020-08-23", 104.5232], ["2020-08-26", 105.5725], ["2020-08-29", 105.5785], ["2020-09-01", 104.6239], ["2020-09-04", 104.6533], ["2020-09-07", 107.654], ["2020-09-10", 108.1017], ["2020-09-13", 106.2974], ["2020-09-16", 105.3856], ["2020-09-19", 104.4129], ["2020-09-22", 103.8365], ["2020-09-25", 104.1379], ["2020-09-28", 102.8524], ["2020-10-01", 103.5788], ["2020-10-04", 102.4704], ["2020-10-07", 102.4256], ["2020-10-10", 102.7487], ["2020-10-13", 101.9421], ["2020-10-16", 103.7581], ["2020-10-19", 101.385], ["2020-10-22", 99.9518], ["2020-10-25", 98.8244], ["2020-10-28", 98.6524], ["2020-10-31", 101.3197], ["2020-11-03", 102.7536], ["2020-11-06", 103.0404], ["2020-11-09", 103.4902], ["2020-11-12", 105.5408], ["2020-11-15", 106.145], ["2020-11-18", 108.0787], ["2020-11-21", 108.995], ["2020-11-24", 110.0406], ["2020-11-27", 110.0393], ["2020-11-30", 111.0016], ["2020-12-03", 111.1974], ["2020-12-06", 112.2149], ["2020-12-09", 112.9975], ["2020-12-12", 112.8819], ["2020-12-15", 112.0607], ["2020-12-18", 111.5033], ["2020-12-21", 111.157], ["2020-12-24", 109.307], ["2020-12-27", 108.7662], ["2020-12-30", 108.8387], ["2021-01-02", 108.4439], ["2021-01-05", 108.8804], ["2021-01-08", 110.1337], ["2021-01-11", 108.8704], ["2021-01-14", 107.5424], ["2021-01-17", 108.5708], ["2021-01-20", 107.9743], ["2021-01-23", 106.7626], ["2021-01-25", 107.6672]], "role": "equity", "source": "backtest", "unit": "index"}, {"id": "baseline", "kind": "series", "name": "equal weight", "points": [["2019-01-01", 100.0], ["2019-01-04", 102.7958], ["2019-01-07", 98.8578], ["2019-01-10", 98.2496], ["2019-01-13", 97.4112], ["2019-01-16", 99.1798], ["2019-01-19", 99.8832], ["2019-01-22", 103.6509], ["2019-01-25", 104.8651], ["2019-01-28", 108.8356], ["2019-01-31", 109.5843], ["2019-02-03", 108.7277], ["2019-02-06", 109.1461], ["2019-02-09", 110.0348], ["2019-02-12", 109.3655], ["2019-02-15", 112.7461], ["2019-02-18", 113.0676], ["2019-02-21", 112.2645], ["2019-02-24", 113.7755], ["2019-02-27", 113.747], ["2019-03-02", 111.2904], ["2019-03-05", 114.4548], ["2019-03-08", 112.6989], ["2019-03-11", 112.455], ["2019-03-14", 114.0658], ["2019-03-17", 114.0665], ["2019-03-20", 113.058], ["2019-03-23", 114.2698], ["2019-03-26", 121.7791], ["2019-03-29", 117.9134], ["2019-04-01", 116.6204], ["2019-04-04", 117.3833], ["2019-04-07", 115.5752], ["2019-04-10", 117.1795], ["2019-04-13", 119.6945], ["2019-04-16", 119.854], ["2019-04-19", 122.3845], ["2019-04-22", 122.6522], ["2019-04-25", 119.6504], ["2019-04-28", 123.7713], ["2019-05-01", 125.3956], ["2019-05-04", 126.8716], ["2019-05-07", 124.318], ["2019-05-10", 124.1985], ["2019-05-13", 125.3989], ["2019-05-16", 123.5599], ["2019-05-19", 123.8934], ["2019-05-22", 126.5146], ["2019-05-25", 130.8916], ["2019-05-28", 130.8936], ["2019-05-31", 129.641], ["2019-06-03", 128.7143], ["2019-06-06", 133.908], ["2019-06-09", 136.2462], ["2019-06-12", 135.9535], ["2019-06-15", 136.9268], ["2019-06-18", 133.6446], ["2019-06-21", 134.3166], ["2019-06-24", 132.8662], ["2019-06-27", 129.5692], ["2019-06-30", 128.839], ["2019-07-03", 127.5323], ["2019-07-06", 129.2042], ["2019-07-09", 128.3925], ["2019-07-12", 124.2585], ["2019-07-15", 127.7743], ["2019-07-18", 130.2464], ["2019-07-21", 132.3156], ["2019-07-24", 130.1213], ["2019-07-27", 130.3657], ["2019-07-30", 131.3374], ["2019-08-02", 131.8391], ["2019-08-05", 129.7565], ["2019-08-08", 131.717], ["2019-08-11", 128.6123], ["2019-08-14", 126.6047], ["2019-08-17", 127.7691], ["2019-08-20", 127.3788], ["2019-08-23", 127.0924], ["2019-08-26", 127.5761], ["2019-08-29", 125.4054], ["2019-09-01", 123.9054], ["2019-09-04", 123.2687], ["2019-09-07", 126.7207], ["2019-09-10", 123.7589], ["2019-09-13", 118.5287], ["2019-09-16", 117.4372], ["2019-09-19", 116.1387], ["2019-09-22", 118.5108], ["2019-09-25", 117.5931], ["2019-09-28", 121.2633], ["2019-10-01", 120.9615], ["2019-10-04", 120.651], ["2019-10-07", 120.1088], ["2019-10-10", 122.9387], ["2019-10-13", 121.6472], ["2019-10-16", 125.6437], ["2019-10-19", 131.5385], ["2019-10-22", 133.5334], ["2019-10-25", 134.3972], ["2019-10-28", 134.5093], ["2019-10-31", 138.5934], ["2019-11-03", 142.577], ["2019-11-06", 135.998], ["2019-11-09", 135.6407], ["2019-11-12", 136.5586], ["2019-11-15", 136.4237], ["2019-11-18", 131.216], ["2019-11-21", 132.8765], ["2019-11-24", 132.9794], ["2019-11-27", 130.7991], ["2019-11-30", 127.3559], ["2019-12-03", 127.5511], ["2019-12-06", 125.6219], ["2019-12-09", 124.9349], ["2019-12-12", 122.6218], ["2019-12-15", 119.6103], ["2019-12-18", 121.8962], ["2019-12-21", 126.7323], ["2019-12-24", 126.8856], ["2019-12-27", 129.7349], ["2019-12-30", 127.4029], ["2020-01-02", 127.5257], ["2020-01-05", 126.529], ["2020-01-08", 125.3492], ["2020-01-11", 126.6178], ["2020-01-14", 125.16], ["2020-01-17", 124.5001], ["2020-01-20", 126.1227], ["2020-01-23", 125.5561], ["2020-01-26", 125.3703], ["2020-01-29", 123.345], ["2020-02-01", 124.168], ["2020-02-04", 127.2294], ["2020-02-07", 129.3761], ["2020-02-10", 129.4464], ["2020-02-13", 132.5157], ["2020-02-16", 131.5299], ["2020-02-19", 131.7555], ["2020-02-22", 132.4251], ["2020-02-25", 136.369], ["2020-02-28", 137.0178], ["2020-03-02", 136.1266], ["2020-03-05", 138.5897], ["2020-03-08", 138.2676], ["2020-03-11", 137.0488], ["2020-03-14", 137.794], ["2020-03-17", 139.0763], ["2020-03-20", 140.7352], ["2020-03-23", 142.9028], ["2020-03-26", 144.5029], ["2020-03-29", 144.3692], ["2020-04-01", 148.122], ["2020-04-04", 147.2883], ["2020-04-07", 146.3438], ["2020-04-10", 147.0674], ["2020-04-13", 147.9658], ["2020-04-16", 145.4518], ["2020-04-19", 147.1103], ["2020-04-22", 145.7258], ["2020-04-25", 150.8592], ["2020-04-28", 148.3239], ["2020-05-01", 150.3228], ["2020-05-04", 152.7283], ["2020-05-07", 149.1793], ["2020-05-10", 150.2371], ["2020-05-13", 147.5508], ["2020-05-16", 139.2401], ["2020-05-19", 136.2389], ["2020-05-22", 132.9254], ["2020-05-25", 134.3105], ["2020-05-28", 132.4628], ["2020-05-31", 130.2024], ["2020-06-03", 133.2291], ["2020-06-06", 131.8998], ["2020-06-09", 130.1541], ["2020-06-12", 130.773], ["2020-06-15", 134.5125], ["2020-06-18", 134.9834], ["2020-06-21", 133.5646], ["2020-06-24", 132.1951], ["2020-06-27", 130.8376], ["2020-06-30", 127.6397], ["2020-07-03", 125.1473], ["2020-07-06", 122.4128], ["2020-07-09", 121.8877], ["2020-07-12", 124.441], ["2020-07-15", 124.1794], ["2020-07-18", 124.5108], ["2020-07-21", 125.5194], ["2020-07-24", 124.8971], ["2020-07-27", 128.7901], ["2020-07-30", 130.1132], ["2020-08-02", 130.2379], ["2020-08-05", 130.4797], ["2020-08-08", 130.7239], ["2020-08-11", 133.5155], ["2020-08-14", 130.7913], ["2020-08-17", 130.5969], ["2020-08-20", 130.0696], ["2020-08-23", 128.4847], ["2020-08-26", 129.9436], ["2020-08-29", 130.0093], ["2020-09-01", 127.479], ["2020-09-04", 127.6424], ["2020-09-07", 133.8715], ["2020-09-10", 134.8378], ["2020-09-13", 131.4197], ["2020-09-16", 129.8556], ["2020-09-19", 127.1726], ["2020-09-22", 126.7827], ["2020-09-25", 127.3012], ["2020-09-28", 124.6194], ["2020-10-01", 126.209], ["2020-10-04", 124.85], ["2020-10-07", 124.6953], ["2020-10-10", 126.1326], ["2020-10-13", 124.0558], ["2020-10-16", 128.8287], ["2020-10-19", 124.5521], ["2020-10-22", 122.8892], ["2020-10-25", 122.8761], ["2020-10-28", 124.0656], ["2020-10-31", 130.7213], ["2020-11-03", 134.6994], ["2020-11-06", 136.4218], ["2020-11-09", 138.6343], ["2020-11-12", 143.8273], ["2020-11-15", 147.1385], ["2020-11-18", 152.7027], ["2020-11-21", 151.4671], ["2020-11-24", 153.4771], ["2020-11-27", 154.2647], ["2020-11-30", 157.9956], ["2020-12-03", 158.6613], ["2020-12-06", 161.6746], ["2020-12-09", 165.0905], ["2020-12-12", 164.518], ["2020-12-15", 162.0886], ["2020-12-18", 160.2627], ["2020-12-21", 159.3018], ["2020-12-24", 153.7201], ["2020-12-27", 151.6454], ["2020-12-30", 152.4017], ["2021-01-02", 151.3324], ["2021-01-05", 151.38], ["2021-01-08", 158.1034], ["2021-01-11", 154.1107], ["2021-01-14", 147.9953], ["2021-01-17", 152.078], ["2021-01-20", 150.2807], ["2021-01-23", 145.0085], ["2021-01-25", 146.9298]], "role": "baseline", "source": "backtest", "unit": "index"}], "card_sha256": "884da3bc731e41411d4024077a01d4ce96ef576d0262349428017ef62c07d862", "claim": "On seeded synthetic data (seed 7, 756 days), the annualised volatility of volatility targeting was 9.9% against 18.7% for equal weight; the paired block-bootstrap probability that volatility targeting is better is 100% (meeting the 95% bar), so the hypothesis is supported.", "cost": {"cpu_s": 0.909, "llm_calls": 0, "llm_tokens": 0, "trials": 2, "wall_s": 0.988}, "evidence": {"bootstrap": {"ci_high": -0.0784576161853, "ci_low": -0.0979816859244, "diff": -0.0882622401053, "metric": "volatility", "n_boot": 400, "p_better": 1.0}, "deflated_sharpe": 0.853450720646, "findings": [{"fix": "The positive Sharpe could be luck of the path. Lengthen the sample, test out of sample, and count every trial you ran (deflated Sharpe).", "id": "lucky_curve", "severity": "medium", "title": "28% of block-bootstrapped curves have a Sharpe of 0 or less"}, {"fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.", "id": "crisis_periods", "severity": "low", "title": "The run covers 1 named stress window"}], "lockbox": "not_used", "lookahead_audit": "pass", "n_obs": 755, "pbo": 0.125, "rejection_rule": "Reject unless the paired block-bootstrap probability (400 resamples) that volatility targeting beats equal weight on volatility is at least 0.95 and the look-ahead audit passes. Fewer than 60 observations is inconclusive.", "trials": {"budget": 2, "n": 2}}, "hypothesis": "Volatility targeting has a lower volatility than equal weight on the same data, and the difference is not noise.", "id": "recipe-4f271218487d", "kind": "recipe", "lang": "en", "limits": ["The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.", "Cost model: commission 10 bps; no slippage or market impact is modelled.", "Both configurations are compared on the same sample; the bootstrap keeps dependence in 10-bar blocks."], "metrics": [{"context": "annualised volatility", "decimals": 1, "headline": true, "key": "treat", "label": "volatility targeting", "unit": "pct", "value": 0.09863976594812168}, {"context": "annualised volatility", "decimals": 1, "headline": true, "key": "base", "label": "equal weight", "unit": "pct", "value": 0.18690200605338367}, {"context": "block bootstrap, 400 resamples; bar 95%", "decimals": 0, "headline": true, "key": "p_better", "label": "Probability better", "unit": "pct", "value": 1.0}, {"context": "−9.8% … −7.8% (95%)", "decimals": 1, "headline": true, "key": "diff", "label": "Difference", "unit": "pp", "value": -8.826224010526198}, {"context": "", "decimals": 0, "headline": false, "key": "n_obs", "label": "Observations", "unit": "int", "value": 755}], "provenance": {"code_version": "0.3.1+gedda38b3d66a", "command": "vietquant recipes run vol-targeting --lang en --seed 7", "config": {"account": {"initial_cash": "1000000"}, "costs": {"commission_bps": 10}, "data": {"synthetic": {"periods": 756, "seed": 7, "start": "2019-01-01T00:00:00Z", "symbols": ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]}}, "strategy": {"name": "risk_parity_vol_target", "params": {"method": "inverse_vol", "target_vol": 0.1, "window": 126}}}, "config_hash": "14decd4858904c79e1c059c07df373b0fb0e1ce4391a293b087749e8ad50a14c", "data": {"fingerprint": "f3337b3212bb7d4bb26442dba6281ae5abb5f97e96beec158bf96eb2f5adedb7", "period": "2019-01-01 to 2021-01-25", "source": "synthetic(seed=7)"}, "dataset": "ds_f3337b3212", "seed": 7}, "question": "Does volatility targeting reduce portfolio volatility?", "result_sha256": "4f271218487d26a05fcd016636e55e107842fe9e956c4939422e554c621ae58e", "schema": "vietquant.card/1", "sources": [], "tags": ["volatility", "recipe:vol-targeting"], "title": "Volatility targeting", "verdict": "supported"}</script>
+</main></body></html>

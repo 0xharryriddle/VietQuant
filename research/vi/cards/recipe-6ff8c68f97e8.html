@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giao cắt SMA 10/30 · Kho nghiên cứu VietQuant</title>
+<meta name="description" content="Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 10/30 đạt tỷ lệ Sharpe 0,61 và sụt giảm tối đa −16,5%; sau khi đếm 3 lần thử, xác suất Sharpe giảm…">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-6ff8c68f97e8.html">
+<link rel="alternate" hreflang="vi" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-6ff8c68f97e8.html">
+<link rel="alternate" hreflang="en" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-a48d1e4f95b7.html">
+<meta property="og:title" content="Giao cắt SMA 10/30 · Kho nghiên cứu VietQuant">
+<meta property="og:description" content="Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 10/30 đạt tỷ lệ Sharpe 0,61 và sụt giảm tối đa −16,5%; sau khi đếm 3 lần thử, xác suất Sharpe giảm…">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="vi_VN">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-6ff8c68f97e8.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 880px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
+  line-height: var(--lh-title); }
+.claim { margin: var(--sp-3) 0 0; font-size: var(--fs-2xl); line-height: var(--lh-title);
+  font-weight: 500; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
+  color: var(--text-3); }
+.prov li { min-width: 0; overflow-wrap: anywhere; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
+  padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
+  background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
+.verdict b { font-weight: 600; color: var(--text); }
+.rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+.rule b { font-weight: 600; color: var(--text); }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.qa { margin: var(--sp-5) 0 0; display: grid; grid-template-columns: max-content 1fr;
+  gap: var(--sp-2) var(--sp-4); }
+.qa dt { color: var(--text-3); font-size: var(--fs-sm); }
+.qa dd { margin: 0; max-width: 75ch; text-wrap: pretty; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--sp-4) var(--sp-5); margin-top: var(--sp-5); padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.head .lab { font-size: var(--fs-sm); color: var(--text-2); }
+.head .val { font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-title);
+  font-variant-numeric: tabular-nums; }
+.head .ctx { font-size: var(--fs-xs); color: var(--text-3); }
+.list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 var(--sp-6); margin: 0; }
+.row { display: flex; justify-content: space-between; gap: var(--sp-4);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.row dt { color: var(--text-2); min-width: 0; }
+.row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.row.long { flex-direction: column; gap: var(--sp-1); }
+.row.long dd { text-align: left; }
+.sev { margin-right: var(--sp-2); font-weight: 600; }
+.fix { display: block; color: var(--text-2); }
+.eq { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.eq .y { display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; }
+.eq svg { display: block; width: 100%; height: calc(var(--sp-7) * 3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-1); }
+.eq .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; }
+.eq .base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke; }
+.eq .x { grid-column: 2; display: flex; justify-content: space-between; gap: var(--sp-3); }
+ul.plain { margin: 0; padding-left: var(--sp-5); }
+ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
+pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
+  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+@media (max-width: 480px) { main { padding: var(--sp-5) var(--sp-4); }
+  .claim { font-size: var(--fs-xl); } .qa { grid-template-columns: 1fr; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+
+.vq-reg { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.vq-reg h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; }
+.vq-reg h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.vq-reg .badges { margin-bottom: var(--sp-2); }
+.vq-reg ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text-2); }
+.vq-reg li { margin: var(--sp-1) 0; max-width: 75ch; }
+.vq-reg table { margin-top: var(--sp-2); }
+.vq-crumb { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.vq-level { margin-top: var(--sp-3); }
+
+.vq-reg table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.vq-reg th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.vq-reg .badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.vq-reg .lead { margin: var(--sp-2) 0 0; color: var(--text-2); max-width: 75ch; }
+@media (max-width: 640px) { .vq-reg thead { position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip: rect(0 0 0 0); } .vq-reg table, .vq-reg tbody, .vq-reg tr,
+  .vq-reg td { display: block; } .vq-reg td { border: 0; padding: var(--sp-1) 0; }
+  .vq-reg td[data-label]::before { content: attr(data-label); display: block;
+  font-size: var(--fs-xs); color: var(--text-3); } .vq-reg tr { padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line); } }
+</style></head><body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Kho nghiên cứu</a></li><li class="cur" aria-current="page" title="Giao cắt SMA 10/30">Giao cắt SMA 10/30</li></ol><ul class="vq-links"><li><a href="../../../leaderboard/vi.html">Bảng xếp hạng</a></li><li><a href="../../cards/recipe-a48d1e4f95b7.html" hreflang="en" lang="en">English</a></li></ul></nav></header>
+<h1>Giao cắt SMA 10/30</h1>
+<p class="claim">Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 10/30 đạt tỷ lệ Sharpe 0,61 và sụt giảm tối đa −16,5%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 96%, nên giả thuyết được ủng hộ.</p>
+<ul class="prov"><li>Dữ liệu: mô phỏng, seed 7</li><li>mã băm dữ liệu a16e5a8b9cba</li><li>Tập dữ liệu: ds_a16e5a8b9c</li><li>2019-01-01 đến 2021-01-25</li><li>VietQuant 0.3.1+gedda38b3d66a</li><li>cấu hình 0472713676d6</li><li>kết quả 6ff8c68f97e8</li></ul>
+<div class="verdict v-supported"><span class="dot" aria-hidden="true"></span>Kết luận: <b>Được ủng hộ</b></div>
+<p class="rule"><b>Quy tắc kết luận:</b> Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong 3 cấu hình đã thử dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu.</p>
+<dl class="qa">
+<dt>Câu hỏi</dt><dd>Chiến lược giao cắt SMA 10/30 có hiệu quả không?</dd>
+<dt>Giả thuyết</dt><dd>Giao cắt SMA 10/30 mang lại tỷ lệ Sharpe dương có ý nghĩa thống kê sau khi trừ phí và đếm mọi cấu hình đã thử.</dd>
+</dl>
+<section class="heads">
+<div class="head"><div class="lab">Tỷ lệ Sharpe</div><div class="val">0,61</div><div class="ctx">2019-01-01 → 2021-01-25</div></div>
+<div class="head"><div class="lab">CAGR</div><div class="val">7,4%</div><div class="ctx">lãi kép hằng năm</div></div>
+<div class="head"><div class="lab">Sụt giảm tối đa</div><div class="val">−16,5%</div><div class="ctx">dài nhất 441 phiên</div></div>
+<div class="head"><div class="lab">Xác suất Sharpe giảm phát</div><div class="val">96%</div><div class="ctx">tốt nhất trong 3 lần thử; ngưỡng 95%</div></div>
+</section>
+<h2>Đường vốn</h2><figure class="eq"><div class="y" aria-hidden="true"><span>141,7</span><span>92,5</span></div><svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Đường vốn: giao cắt SMA 10/30. 2019-01-01 100,0, 2021-01-25 124,0, thấp nhất 92,5, cao nhất 141,7"><line class="base" x1="0" y1="132.9" x2="600" y2="132.9"/><path class="line" d="M0.0 132.9 L2.4 132.9 L4.8 132.9 L7.1 132.9 L9.5 132.9 L11.9 132.9 L14.3 132.9 L16.7 132.9 L19.0 132.9 L21.4 132.9 L23.8 133.5 L26.2 141.1 L28.6 144.3 L31.0 145.4 L33.3 147.3 L35.7 147.5 L38.1 148.0 L40.5 150.1 L42.9 147.3 L45.2 149.1 L47.6 150.7 L50.0 147.7 L52.4 147.0 L54.8 148.9 L57.1 149.2 L59.5 156.0 L61.9 150.8 L64.3 150.1 L66.7 148.8 L69.0 143.9 L71.4 136.8 L73.8 134.8 L76.2 144.6 L78.6 140.1 L81.0 128.4 L83.3 133.6 L85.7 130.5 L88.1 124.6 L90.5 121.2 L92.9 116.2 L95.2 115.0 L97.6 119.8 L100.0 119.4 L102.4 118.8 L104.8 120.5 L107.1 112.3 L109.5 108.8 L111.9 104.9 L114.3 102.7 L116.7 93.8 L119.0 96.2 L121.4 89.0 L123.8 85.9 L126.2 76.3 L128.6 80.1 L131.0 75.8 L133.3 84.8 L135.7 85.1 L138.1 85.8 L140.5 88.6 L142.9 84.1 L145.2 86.4 L147.6 81.6 L150.0 84.0 L152.4 75.3 L154.8 71.1 L157.1 54.0 L159.5 45.9 L161.9 54.9 L164.3 66.5 L166.7 62.4 L169.0 72.8 L171.4 74.2 L173.8 69.8 L176.2 70.1 L178.6 75.7 L181.0 78.9 L183.3 79.4 L185.7 79.6 L188.1 82.1 L190.5 73.2 L192.9 71.0 L195.2 84.0 L197.6 82.9 L200.0 91.4 L202.4 90.2 L204.8 91.7 L207.1 95.3 L209.5 101.3 L211.9 103.7 L214.3 104.3 L216.7 108.3 L219.0 104.9 L221.4 98.3 L223.8 94.5 L226.2 78.1 L228.6 79.2 L231.0 75.9 L233.3 75.4 L235.7 71.9 L238.1 65.5 L240.5 65.2 L242.9 74.2 L245.2 73.6 L247.6 78.6 L250.0 78.2 L252.4 77.9 L254.8 77.8 L257.1 77.8 L259.5 77.8 L261.9 78.4 L264.3 76.0 L266.7 82.2 L269.0 85.4 L271.4 89.2 L273.8 87.4 L276.2 89.1 L278.6 87.1 L281.0 88.0 L283.3 90.3 L285.7 93.1 L288.1 94.4 L290.5 98.5 L292.9 103.5 L295.2 102.8 L297.6 102.0 L300.0 97.7 L302.4 92.6 L304.8 81.0 L307.1 79.2 L309.5 75.4 L311.9 76.2 L314.3 76.6 L316.7 78.9 L319.0 75.7 L321.4 74.1 L323.8 73.2 L326.2 73.9 L328.6 76.9 L331.0 76.8 L333.3 87.0 L335.7 89.6 L338.1 90.6 L340.5 96.4 L342.9 95.4 L345.2 96.0 L347.6 96.1 L350.0 94.3 L352.4 97.2 L354.8 97.1 L357.1 97.3 L359.5 98.8 L361.9 95.3 L364.3 95.6 L366.7 97.7 L369.0 100.3 L371.4 105.7 L373.8 109.1 L376.2 107.1 L378.6 104.3 L381.0 98.9 L383.3 102.0 L385.7 101.3 L388.1 98.1 L390.5 92.3 L392.9 86.8 L395.2 90.5 L397.6 85.4 L400.0 89.7 L402.4 94.3 L404.8 102.5 L407.1 92.5 L409.5 99.9 L411.9 99.9 L414.3 99.9 L416.7 99.9 L419.0 99.9 L421.4 100.4 L423.8 99.6 L426.2 103.4 L428.6 100.5 L431.0 102.5 L433.3 101.4 L435.7 102.5 L438.1 105.7 L440.5 100.9 L442.9 93.8 L445.2 92.9 L447.6 82.4 L450.0 65.6 L452.4 68.8 L454.8 64.9 L457.1 60.4 L459.5 61.7 L461.9 66.9 L464.3 69.1 L466.7 70.9 L469.0 72.1 L471.4 76.7 L473.8 86.9 L476.2 78.8 L478.6 78.8 L481.0 78.8 L483.3 78.8 L485.7 78.8 L488.1 78.8 L490.5 78.8 L492.9 78.8 L495.2 78.8 L497.6 82.4 L500.0 83.1 L502.4 75.5 L504.8 69.5 L507.1 57.0 L509.5 49.5 L511.9 35.0 L514.3 38.0 L516.7 26.8 L519.0 29.0 L521.4 19.8 L523.8 19.3 L526.2 24.8 L528.6 19.2 L531.0 30.0 L533.3 32.8 L535.7 25.2 L538.1 23.2 L540.5 8.6 L542.9 7.0 L545.2 10.9 L547.6 12.7 L550.0 4.0 L552.4 6.7 L554.8 13.3 L557.1 21.4 L559.5 14.7 L561.9 15.1 L564.3 27.3 L566.7 30.3 L569.0 27.8 L571.4 26.6 L573.8 28.7 L576.2 27.7 L578.6 35.8 L581.0 40.5 L583.3 41.7 L585.7 42.4 L588.1 38.2 L590.5 47.5 L592.9 56.1 L595.2 58.6 L597.6 58.9 L600.0 58.9"/></svg><div class="x" aria-hidden="true"><span>2019-01-01</span><span>2021-01-25</span></div></figure>
+<h2>Số liệu</h2><dl class="list">
+<div class="row"><dt>Xác suất quá khớp (PBO), ngưỡng 50%</dt><dd>2%</dd></div>
+<div class="row"><dt>Xác suất Sharpe &gt; 0 (PSR)</dt><dd>86%</dd></div>
+<div class="row"><dt>Số giao dịch</dt><dd>53</dd></div>
+<div class="row"><dt>Số quan sát</dt><dd>755</dd></div>
+</dl>
+<h2>Bằng chứng</h2>
+<dl class="list">
+<div class="row"><dt>Số lần thử được đếm</dt><dd>3 / 3</dd></div>
+<div class="row"><dt>Kiểm tra nhìn trước</dt><dd>Đạt</dd></div>
+<div class="row"><dt>Hộp khóa (lockbox)</dt><dd>Chưa dùng</dd></div>
+</dl>
+<h2>Chẩn đoán</h2><ul class="plain">
+<li><b class="sev">Cao</b>3 giao dịch lớn nhất tạo ra 122% tổng lợi nhuận<span class="fix">Lợi thế dựa vào vài giao dịch ngoại lệ. Hãy chạy lại khi bỏ các giao dịch tốt nhất; nếu kết quả biến mất, hãy mở rộng mẫu hoặc tìm xem điều gì làm những giao dịch đó đặc biệt.</span></li>
+<li><b class="sev">Trung bình</b>2 lệnh bị từ chối bởi giới hạn đòn bẩy<span class="fix">Hãy định cỡ vị thế theo max_leverage của tài khoản, hoặc chỉ nâng giới hạn này nếu nhà môi giới thật sự cho vay chừng đó.</span></li>
+<li><b class="sev">Thấp</b>Lần chạy bao gồm 1 giai đoạn căng thẳng có tên<span class="fix">Hãy so sánh các lợi suất này với số liệu cả giai đoạn; chiến lược chỉ hiệu quả ngoài giai đoạn căng thẳng thì có rủi ro đuôi bị che giấu.</span></li>
+</ul>
+<h2>Giới hạn</h2><ul class="plain">
+<li>Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.</li>
+<li>Mô hình chi phí: phí giao dịch 10 bps; không mô hình hoá trượt giá hay tác động giá.</li>
+<li>Chỉ các cấu hình nằm trong kế hoạch được đếm; mọi lần thử trước đó ngoài công cụ này không được biết.</li>
+</ul>
+<h2>Chi phí</h2><dl class="list">
+<div class="row"><dt>Thời gian thực</dt><dd>0,71 giây</dd></div>
+<div class="row"><dt>Thời gian CPU</dt><dd>0,67 giây</dd></div>
+<div class="row"><dt>Số lần thử</dt><dd>3</dd></div>
+<div class="row"><dt>Token mô hình ngôn ngữ</dt><dd>0</dd></div>
+</dl>
+<h2>Lệnh chạy lại</h2><pre>vietquant recipes run sma-10-30 --lang vi --seed 7</pre>
+<section class="vq-reg"><h2>Kho nghiên cứu</h2><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="174" height="22" viewBox="0 0 174 22" role="img" aria-label="VietQuant: đã xác minh"><title>VietQuant: đã xác minh</title><rect x="0.5" y="0.5" width="173" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="98.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">đã xác minh</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="170" height="22" viewBox="0 0 170 22" role="img" aria-label="VietQuant: chưa tái lập"><title>VietQuant: chưa tái lập</title><rect x="0.5" y="0.5" width="169" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="94.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">chưa tái lập</text></g></svg><svg xmlns="http://www.w3.org/2000/svg" width="190" height="22" viewBox="0 0 190 22" role="img" aria-label="VietQuant: chưa mở lockbox"><title>VietQuant: chưa mở lockbox</title><rect x="0.5" y="0.5" width="189" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="114.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">chưa mở lockbox</text></g></svg></div><div class="vq-level"><b>Đã tái lập: Chưa đạt</b><ul><li>Có ít nhất một lần tái lập độc lập với mã băm kết quả trùng result_sha256 của thẻ; người tái lập có tên và khác người thêm thẻ.</li></ul></div><div class="vq-level"><b>Hộp khóa (lockbox): Chưa đạt</b><ul><li>evidence.lockbox là opened và provenance.config_hash có giá trị: lockbox chỉ mở một lần, trên cấu hình đã đóng băng.</li></ul></div><h3>Tái lập</h3><p class="lead">Chưa có lần tái lập nào được ghi lại.</p><p class="lead">Thêm bởi VietQuant maintainers ngày 2026-12-04</p><p class="lead"><a href="recipe-6ff8c68f97e8.json">Thẻ dạng JSON</a></p></section>
+<p class="note">Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư. thẻ 1d6269d3f004 · kết quả 6ff8c68f97e8</p>
+<script type="application/vnd.vietquant.card+json">{"artifacts": [{"id": "equity", "kind": "series", "name": "giao cắt SMA 10/30", "points": [["2019-01-01", 100.0], ["2019-01-04", 100.0], ["2019-01-07", 100.0], ["2019-01-10", 100.0], ["2019-01-13", 100.0], ["2019-01-16", 100.0], ["2019-01-19", 100.0], ["2019-01-22", 100.0], ["2019-01-25", 100.0], ["2019-01-28", 100.0], ["2019-01-31", 99.7781], ["2019-02-03", 97.3341], ["2019-02-06", 96.2905], ["2019-02-09", 95.9258], ["2019-02-12", 95.306], ["2019-02-15", 95.2615], ["2019-02-18", 95.1024], ["2019-02-21", 94.4261], ["2019-02-24", 95.3304], ["2019-02-27", 94.7499], ["2019-03-02", 94.2226], ["2019-03-05", 95.1872], ["2019-03-08", 95.4214], ["2019-03-11", 94.8134], ["2019-03-14", 94.7116], ["2019-03-17", 92.5042], ["2019-03-20", 94.183], ["2019-03-23", 94.4028], ["2019-03-26", 94.8256], ["2019-03-29", 96.4158], ["2019-04-01", 98.7203], ["2019-04-04", 99.3793], ["2019-04-07", 96.1932], ["2019-04-10", 97.6378], ["2019-04-13", 101.436], ["2019-04-16", 99.7641], ["2019-04-19", 100.746], ["2019-04-22", 102.6578], ["2019-04-25", 103.7886], ["2019-04-28", 105.3936], ["2019-05-01", 105.7848], ["2019-05-04", 104.221], ["2019-05-07", 104.3584], ["2019-05-10", 104.5556], ["2019-05-13", 104.0065], ["2019-05-16", 106.6412], ["2019-05-19", 107.7904], ["2019-05-22", 109.0465], ["2019-05-25", 109.7784], ["2019-05-28", 112.6309], ["2019-05-31", 111.8794], ["2019-06-03", 114.2072], ["2019-06-06", 115.1989], ["2019-06-09", 118.3048], ["2019-06-12", 117.0706], ["2019-06-15", 118.4748], ["2019-06-18", 115.564], ["2019-06-21", 115.4614], ["2019-06-24", 115.2507], ["2019-06-27", 114.3361], ["2019-06-30", 115.7779], ["2019-07-03", 115.03], ["2019-07-06", 116.6065], ["2019-07-09", 115.8137], ["2019-07-12", 118.6284], ["2019-07-15", 119.9823], ["2019-07-18", 125.5448], ["2019-07-21", 128.1455], ["2019-07-24", 125.2274], ["2019-07-27", 121.4769], ["2019-07-30", 122.8031], ["2019-08-02", 119.4354], ["2019-08-05", 118.9959], ["2019-08-08", 120.4061], ["2019-08-11", 120.3089], ["2019-08-14", 118.4939], ["2019-08-17", 117.4774], ["2019-08-20", 117.3104], ["2019-08-23", 117.2296], ["2019-08-26", 116.4418], ["2019-08-29", 119.3064], ["2019-09-01", 120.031], ["2019-09-04", 115.8228], ["2019-09-07", 116.1813], ["2019-09-10", 113.4101], ["2019-09-13", 113.8193], ["2019-09-16", 113.3113], ["2019-09-19", 112.1684], ["2019-09-22", 110.2065], ["2019-09-25", 109.4272], ["2019-09-28", 109.2364], ["2019-10-01", 107.9509], ["2019-10-04", 109.0645], ["2019-10-07", 111.1779], ["2019-10-10", 112.4063], ["2019-10-13", 117.7439], ["2019-10-16", 117.379], ["2019-10-19", 118.4367], ["2019-10-22", 118.6013], ["2019-10-25", 119.7475], ["2019-10-28", 121.8001], ["2019-10-31", 121.9096], ["2019-11-03", 118.9911], ["2019-11-06", 119.1936], ["2019-11-09", 117.576], ["2019-11-12", 117.7102], ["2019-11-15", 117.7942], ["2019-11-18", 117.8343], ["2019-11-21", 117.8343], ["2019-11-24", 117.8343], ["2019-11-27", 117.6305], ["2019-11-30", 118.4231], ["2019-12-03", 116.388], ["2019-12-06", 115.374], ["2019-12-09", 114.1228], ["2019-12-12", 114.732], ["2019-12-15", 114.1755], ["2019-12-18", 114.8273], ["2019-12-21", 114.5134], ["2019-12-24", 113.7875], ["2019-12-27", 112.8869], ["2019-12-30", 112.4566], ["2020-01-02", 111.1276], ["2020-01-05", 109.5121], ["2020-01-08", 109.7196], ["2020-01-11", 109.9755], ["2020-01-14", 111.3676], ["2020-01-17", 113.0408], ["2020-01-20", 116.7854], ["2020-01-23", 117.374], ["2020-01-26", 118.6047], ["2020-01-29", 118.3421], ["2020-02-01", 118.2024], ["2020-02-04", 117.4748], ["2020-02-07", 118.496], ["2020-02-10", 119.0227], ["2020-02-13", 119.3152], ["2020-02-16", 119.0995], ["2020-02-19", 118.1219], ["2020-02-22", 118.1605], ["2020-02-25", 114.8585], ["2020-02-28", 114.0111], ["2020-03-02", 113.6956], ["2020-03-05", 111.802], ["2020-03-08", 112.1183], ["2020-03-11", 111.9177], ["2020-03-14", 111.9144], ["2020-03-17", 112.4797], ["2020-03-20", 111.5329], ["2020-03-23", 111.5829], ["2020-03-26", 111.5124], ["2020-03-29", 111.0321], ["2020-04-01", 112.1542], ["2020-04-04", 112.0633], ["2020-04-07", 111.3968], ["2020-04-10", 110.5327], ["2020-04-13", 108.7942], ["2020-04-16", 107.6866], ["2020-04-19", 108.3547], ["2020-04-22", 109.2381], ["2020-04-25", 110.9994], ["2020-04-28", 109.9915], ["2020-05-01", 110.2306], ["2020-05-04", 111.2505], ["2020-05-07", 113.1326], ["2020-05-10", 114.9257], ["2020-05-13", 113.7263], ["2020-05-16", 115.3734], ["2020-05-19", 113.9857], ["2020-05-22", 112.4963], ["2020-05-25", 109.8271], ["2020-05-28", 113.061], ["2020-05-31", 110.6683], ["2020-06-03", 110.6683], ["2020-06-06", 110.6683], ["2020-06-09", 110.6683], ["2020-06-12", 110.6683], ["2020-06-15", 110.5114], ["2020-06-18", 110.7594], ["2020-06-21", 109.5419], ["2020-06-24", 110.472], ["2020-06-27", 109.8375], ["2020-06-30", 110.1977], ["2020-07-03", 109.8396], ["2020-07-06", 108.8058], ["2020-07-09", 110.3334], ["2020-07-12", 112.6347], ["2020-07-15", 112.9462], ["2020-07-18", 116.3458], ["2020-07-21", 121.7725], ["2020-07-24", 120.7342], ["2020-07-27", 122.0084], ["2020-07-30", 123.477], ["2020-08-02", 123.0339], ["2020-08-05", 121.3639], ["2020-08-08", 120.6529], ["2020-08-11", 120.0524], ["2020-08-14", 119.6695], ["2020-08-17", 118.1803], ["2020-08-20", 114.8692], ["2020-08-23", 117.5109], ["2020-08-26", 117.5109], ["2020-08-29", 117.5109], ["2020-09-01", 117.5109], ["2020-09-04", 117.5109], ["2020-09-07", 117.5109], ["2020-09-10", 117.5109], ["2020-09-13", 117.5109], ["2020-09-16", 117.5109], ["2020-09-19", 116.3424], ["2020-09-22", 116.1008], ["2020-09-25", 118.5629], ["2020-09-28", 120.5265], ["2020-10-01", 124.5585], ["2020-10-04", 126.9992], ["2020-10-07", 131.6839], ["2020-10-10", 130.7085], ["2020-10-13", 134.3386], ["2020-10-16", 133.6379], ["2020-10-19", 136.6145], ["2020-10-22", 136.7827], ["2020-10-25", 134.9755], ["2020-10-28", 136.7942], ["2020-10-31", 133.3078], ["2020-11-03", 132.3978], ["2020-11-06", 134.8441], ["2020-11-09", 135.5162], ["2020-11-12", 140.2259], ["2020-11-15", 140.7675], ["2020-11-18", 139.5012], ["2020-11-21", 138.9105], ["2020-11-24", 141.7241], ["2020-11-27", 140.8591], ["2020-11-30", 138.7191], ["2020-12-03", 136.0775], ["2020-12-06", 138.2465], ["2020-12-09", 138.1413], ["2020-12-12", 134.1719], ["2020-12-15", 133.2121], ["2020-12-18", 134.0201], ["2020-12-21", 134.4161], ["2020-12-24", 133.7201], ["2020-12-27", 134.0338], ["2020-12-30", 131.4273], ["2021-01-02", 129.8948], ["2021-01-05", 129.5216], ["2021-01-08", 129.3023], ["2021-01-11", 130.6499], ["2021-01-14", 127.6273], ["2021-01-17", 124.8575], ["2021-01-20", 124.0516], ["2021-01-23", 123.9511], ["2021-01-25", 123.9511]], "role": "equity", "source": "backtest", "unit": "index"}], "card_sha256": "1d6269d3f00497a59c39b27140c36cac8dc2d8890d9423d71d16191112897a00", "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 10/30 đạt tỷ lệ Sharpe 0,61 và sụt giảm tối đa −16,5%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 96%, nên giả thuyết được ủng hộ.", "cost": {"cpu_s": 0.665, "llm_calls": 0, "llm_tokens": 0, "trials": 3, "wall_s": 0.714}, "evidence": {"deflated_sharpe": 0.959057112736, "findings": [{"fix": "The edge rests on a few outliers. Re-run without the best trades; if the result disappears, widen the sample or find what makes those trades special.", "id": "concentration", "severity": "high", "title": "The top 3 trades make 122% of the total profit"}, {"fix": "Size positions to the account's max_leverage, or raise it only if the broker really lends that much.", "id": "leverage_rejects", "severity": "medium", "title": "2 orders were rejected by the leverage limit"}, {"fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.", "id": "crisis_periods", "severity": "low", "title": "The run covers 1 named stress window"}], "lockbox": "not_used", "lookahead_audit": "pass", "n_obs": 755, "pbo": 0.0241935483871, "psr": 0.855165090883, "rejection_rule": "Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong 3 cấu hình đã thử dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu.", "trials": {"budget": 3, "n": 3}}, "hypothesis": "Giao cắt SMA 10/30 mang lại tỷ lệ Sharpe dương có ý nghĩa thống kê sau khi trừ phí và đếm mọi cấu hình đã thử.", "id": "recipe-6ff8c68f97e8", "kind": "recipe", "lang": "vi", "limits": ["Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.", "Mô hình chi phí: phí giao dịch 10 bps; không mô hình hoá trượt giá hay tác động giá.", "Chỉ các cấu hình nằm trong kế hoạch được đếm; mọi lần thử trước đó ngoài công cụ này không được biết."], "metrics": [{"context": "2019-01-01 → 2021-01-25", "decimals": 2, "headline": true, "key": "sharpe", "label": "Tỷ lệ Sharpe", "unit": "number", "value": 0.6101236676287047}, {"context": "lãi kép hằng năm", "decimals": 1, "headline": true, "key": "cagr", "label": "CAGR", "unit": "pct", "value": 0.07429773903151804}, {"context": "dài nhất 441 phiên", "decimals": 1, "headline": true, "key": "max_drawdown", "label": "Sụt giảm tối đa", "unit": "pct", "value": -0.16548326763372923}, {"context": "tốt nhất trong 3 lần thử; ngưỡng 95%", "decimals": 0, "headline": true, "key": "deflated_sharpe", "label": "Xác suất Sharpe giảm phát", "unit": "pct", "value": 0.959057112736081}, {"context": "ngưỡng 50%", "decimals": 0, "headline": false, "key": "pbo", "label": "Xác suất quá khớp (PBO)", "unit": "pct", "value": 0.024193548387096774}, {"context": "", "decimals": 0, "headline": false, "key": "psr", "label": "Xác suất Sharpe > 0 (PSR)", "unit": "pct", "value": 0.8551650908829371}, {"context": "", "decimals": 0, "headline": false, "key": "trades", "label": "Số giao dịch", "unit": "int", "value": 53}, {"context": "", "decimals": 0, "headline": false, "key": "n_obs", "label": "Số quan sát", "unit": "int", "value": 755}], "provenance": {"code_version": "0.3.1+gedda38b3d66a", "command": "vietquant recipes run sma-10-30 --lang vi --seed 7", "config": {"account": {"initial_cash": "1000000"}, "costs": {"commission_bps": 10}, "data": {"synthetic": {"periods": 756, "seed": 7, "start": "2019-01-01T00:00:00Z", "symbols": ["AAA", "BBB", "CCC", "DDD"]}}, "strategy": {"name": "sma_crossover", "params": {"fast": 10, "slow": 30}}}, "config_hash": "0472713676d679310c43150235e2594bab65074098fc9be4e6d9474626514d17", "data": {"fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a", "period": "2019-01-01 to 2021-01-25", "source": "synthetic(seed=7)"}, "dataset": "ds_a16e5a8b9c", "seed": 7}, "question": "Chiến lược giao cắt SMA 10/30 có hiệu quả không?", "result_sha256": "6ff8c68f97e8468126a1825bbf13e6d1bb530dd78b26f07ef59396f43c70e92e", "schema": "vietquant.card/1", "sources": [], "tags": ["trend", "recipe:sma-10-30"], "title": "Giao cắt SMA 10/30", "verdict": "supported"}</script>
+</main></body></html>

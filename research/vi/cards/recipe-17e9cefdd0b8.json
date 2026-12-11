@@ -1,0 +1,93 @@
+{
+  "artifacts": [],
+  "card_sha256": "97db1e17fc9afc2f42fc4cbee40e067b6df007370fcac6807125a4fb5035daef",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), kiểm tra nhìn trước của đảo chiều z-score 5 cắt dữ liệu tại 12 thời điểm mẫu và cho kết quả “đạt” (0 tín hiệu vào và 0 tín hiệu ra bị lệch), nên giả thuyết được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.576,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.617
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ nếu kiểm tra cắt cụt dữ liệu tại các thời điểm mẫu cho thấy bất kỳ quyết định nào thay đổi khi dữ liệu tương lai bị bỏ đi.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Quyết định của đảo chiều z-score 5 chỉ dùng dữ liệu đã biết tại thời điểm đó (không nhìn trước).",
+  "id": "recipe-17e9cefdd0b8",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Kiểm tra lấy mẫu một số thời điểm; qua kiểm tra không chứng minh không có nhìn trước ở mọi thời điểm."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "audit",
+      "label": "Kết quả kiểm tra",
+      "unit": "text",
+      "value": "đạt"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_sampled",
+      "label": "Thời điểm được kiểm",
+      "unit": "int",
+      "value": 12
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_entry",
+      "label": "Tín hiệu vào bị lệch",
+      "unit": "int",
+      "value": 0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_exit",
+      "label": "Tín hiệu ra bị lệch",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run lookahead-reversal --lang vi --seed 7",
+    "config_hash": "13cf4e61dbeac6462ee4efcd898d936fb6e5d25fcb8fed3b1ef6a497df902f67",
+    "data": {
+      "fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_a16e5a8b9c",
+    "seed": 7
+  },
+  "question": "Chiến lược đảo chiều (reversal) có nhìn trước dữ liệu tương lai (look-ahead) không?",
+  "result_sha256": "17e9cefdd0b8df0776e15fa60a6abec0241552a9bb963a626f740dc72dd167e2",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "lookahead",
+    "recipe:lookahead-reversal"
+  ],
+  "title": "Kiểm tra nhìn trước: đảo chiều",
+  "verdict": "supported"
+}

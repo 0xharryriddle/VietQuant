@@ -1,0 +1,103 @@
+{
+  "artifacts": [],
+  "card_sha256": "7ff55d6de38a92453588cff17b2a03834a666c562142feb87f0d25c9efc3c477",
+  "claim": "Theo hồ sơ quy định của HNX (Hanoi Stock Exchange) stocks (vn.hnx): lô giao dịch 100 cổ phiếu, thanh toán T+2, biên độ giá ±10%, không cho phép bán khống.",
+  "cost": {
+    "cpu_s": 0.028,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.057
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 0,
+    "pbo": null,
+    "rejection_rule": "Không kiểm định: câu trả lời lấy nguyên từ hồ sơ quy định của thị trường.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Câu hỏi về quy định của vn.hnx; không có giả thuyết để kiểm định.",
+  "id": "recipe-acc5d1721574",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Câu trả lời lấy từ hồ sơ quy định tích hợp sẵn và có ngày hiệu lực; kiểm tra lại với sàn trước khi dựa vào."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "lot_size",
+      "label": "Lô giao dịch",
+      "unit": "int",
+      "value": 100
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "settlement_days",
+      "label": "Thanh toán",
+      "unit": "text",
+      "value": "T+2"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "band",
+      "label": "Biên độ giá",
+      "unit": "pct",
+      "value": 0.1
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "allow_short",
+      "label": "Bán khống",
+      "unit": "text",
+      "value": "no"
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run vn-hnx-lot-size --lang vi --seed 7",
+    "config_hash": "5b232472a13cc7b073642a9736dbc7f76667c81fe79af30b316a1f6033eaa6a0",
+    "seed": 7
+  },
+  "question": "Lô giao dịch trên HNX là bao nhiêu?",
+  "result_sha256": "acc5d1721574e7a77102ac8217b14407e424d5ca2101cc7a3550dbc8a685be7e",
+  "schema": "vietquant.card/1",
+  "sources": [
+    {
+      "title": "HNX rules (SSI)",
+      "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-hnx"
+    },
+    {
+      "title": "",
+      "url": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich/quy-dinh-giao-dich-co-phieu"
+    },
+    {
+      "title": "All 299 HNX stocks move to HOSE on 2026-12-28 (last HNX session 2026-12-23)",
+      "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
+    },
+    {
+      "title": "Intraday (T+0) trading is only under study",
+      "url": "https://vietstock.vn/2026/11/co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
+    }
+  ],
+  "tags": [
+    "market_rules",
+    "recipe:vn-hnx-lot-size"
+  ],
+  "title": "Lô giao dịch HNX",
+  "verdict": "descriptive"
+}

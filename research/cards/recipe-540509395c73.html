@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reversal under HOSE T+2 · VietQuant research registry</title>
+<meta name="description" content="On seeded synthetic data (seed 7, 756 days), z-score reversal 5 had a Sharpe ratio of −2.65 and a maximum drawdown of −77.2%; after counting 3 trials…">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-540509395c73.html">
+<link rel="alternate" hreflang="en" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-540509395c73.html">
+<link rel="alternate" hreflang="vi" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-27219f3247db.html">
+<meta property="og:title" content="Reversal under HOSE T+2 · VietQuant research registry">
+<meta property="og:description" content="On seeded synthetic data (seed 7, 756 days), z-score reversal 5 had a Sharpe ratio of −2.65 and a maximum drawdown of −77.2%; after counting 3 trials…">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-540509395c73.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 880px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
+  line-height: var(--lh-title); }
+.claim { margin: var(--sp-3) 0 0; font-size: var(--fs-2xl); line-height: var(--lh-title);
+  font-weight: 500; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
+  color: var(--text-3); }
+.prov li { min-width: 0; overflow-wrap: anywhere; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
+  padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
+  background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
+.verdict b { font-weight: 600; color: var(--text); }
+.rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+.rule b { font-weight: 600; color: var(--text); }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.qa { margin: var(--sp-5) 0 0; display: grid; grid-template-columns: max-content 1fr;
+  gap: var(--sp-2) var(--sp-4); }
+.qa dt { color: var(--text-3); font-size: var(--fs-sm); }
+.qa dd { margin: 0; max-width: 75ch; text-wrap: pretty; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--sp-4) var(--sp-5); margin-top: var(--sp-5); padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.head .lab { font-size: var(--fs-sm); color: var(--text-2); }
+.head .val { font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-title);
+  font-variant-numeric: tabular-nums; }
+.head .ctx { font-size: var(--fs-xs); color: var(--text-3); }
+.list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 var(--sp-6); margin: 0; }
+.row { display: flex; justify-content: space-between; gap: var(--sp-4);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.row dt { color: var(--text-2); min-width: 0; }
+.row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.row.long { flex-direction: column; gap: var(--sp-1); }
+.row.long dd { text-align: left; }
+.sev { margin-right: var(--sp-2); font-weight: 600; }
+.fix { display: block; color: var(--text-2); }
+.eq { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.eq .y { display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; }
+.eq svg { display: block; width: 100%; height: calc(var(--sp-7) * 3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-1); }
+.eq .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; }
+.eq .base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke; }
+.eq .x { grid-column: 2; display: flex; justify-content: space-between; gap: var(--sp-3); }
+ul.plain { margin: 0; padding-left: var(--sp-5); }
+ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
+pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
+  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+@media (max-width: 480px) { main { padding: var(--sp-5) var(--sp-4); }
+  .claim { font-size: var(--fs-xl); } .qa { grid-template-columns: 1fr; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+
+.vq-reg { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.vq-reg h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; }
+.vq-reg h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.vq-reg .badges { margin-bottom: var(--sp-2); }
+.vq-reg ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text-2); }
+.vq-reg li { margin: var(--sp-1) 0; max-width: 75ch; }
+.vq-reg table { margin-top: var(--sp-2); }
+.vq-crumb { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.vq-level { margin-top: var(--sp-3); }
+
+.vq-reg table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.vq-reg th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.vq-reg .badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.vq-reg .lead { margin: var(--sp-2) 0 0; color: var(--text-2); max-width: 75ch; }
+@media (max-width: 640px) { .vq-reg thead { position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip: rect(0 0 0 0); } .vq-reg table, .vq-reg tbody, .vq-reg tr,
+  .vq-reg td { display: block; } .vq-reg td { border: 0; padding: var(--sp-1) 0; }
+  .vq-reg td[data-label]::before { content: attr(data-label); display: block;
+  font-size: var(--fs-xs); color: var(--text-3); } .vq-reg tr { padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line); } }
+</style></head><body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Research registry</a></li><li class="cur" aria-current="page" title="Reversal under HOSE T+2">Reversal under HOSE T+2</li></ol><ul class="vq-links"><li><a href="../../leaderboard/">Leaderboard</a></li><li><a href="../vi/cards/recipe-27219f3247db.html" hreflang="vi" lang="vi">Tiếng Việt</a></li></ul></nav></header>
+<h1>Reversal under HOSE T+2</h1>
+<p class="claim">On seeded synthetic data (seed 7, 756 days), z-score reversal 5 had a Sharpe ratio of −2.65 and a maximum drawdown of −77.2%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 0% and the Sharpe ratio is not positive, so the hypothesis is not supported.</p>
+<ul class="prov"><li>Data: synthetic, seed 7</li><li>data hash a16e5a8b9cba</li><li>Dataset: ds_a16e5a8b9c</li><li>2019-01-01 to 2021-01-25</li><li>VietQuant 0.3.1+gedda38b3d66a</li><li>config 942c3d10fcc9</li><li>result 540509395c73</li></ul>
+<div class="verdict v-not_supported"><span class="dot" aria-hidden="true"></span>Verdict: <b>Not supported</b></div>
+<p class="rule"><b>Decision rule:</b> Reject if the deflated Sharpe probability of the best of the 3 configurations tried is below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. Inconclusive if the sample is shorter than the minimum track record length.</p>
+<dl class="qa">
+<dt>Question</dt><dd>Does short-term reversal work under HOSE T+2 settlement and the price band?</dd>
+<dt>Hypothesis</dt><dd>The z-score reversal 5 strategy earns a positive Sharpe ratio that remains statistically significant after costs and after counting every configuration tried.</dd>
+</dl>
+<section class="heads">
+<div class="head"><div class="lab">Sharpe ratio</div><div class="val">−2.65</div><div class="ctx">2019-01-01 → 2021-01-25</div></div>
+<div class="head"><div class="lab">CAGR</div><div class="val">−38.2%</div><div class="ctx">compound annual growth</div></div>
+<div class="head"><div class="lab">Maximum drawdown</div><div class="val">−77.2%</div><div class="ctx">longest 747 bars</div></div>
+<div class="head"><div class="lab">Deflated Sharpe probability</div><div class="val">0%</div><div class="ctx">best of 3 trials; bar 95%</div></div>
+</section>
+<h2>Equity curve</h2><figure class="eq"><div class="y" aria-hidden="true"><span>100.0</span><span>23.2</span></div><svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Equity curve: z-score reversal 5. 2019-01-01 100.0, 2021-01-25 23.7, low 23.2, high 100.0"><line class="base" x1="0" y1="4.0" x2="600" y2="4.0"/><path class="line" d="M0.0 4.0 L2.4 4.0 L4.8 4.3 L7.1 4.6 L9.5 4.9 L11.9 15.5 L14.3 15.9 L16.7 17.6 L19.0 17.3 L21.4 16.2 L23.8 15.4 L26.2 16.8 L28.6 19.8 L31.0 20.5 L33.3 25.1 L35.7 32.6 L38.1 35.5 L40.5 39.7 L42.9 38.7 L45.2 40.7 L47.6 42.4 L50.0 40.7 L52.4 40.9 L54.8 40.2 L57.1 42.5 L59.5 44.3 L61.9 41.9 L64.3 41.1 L66.7 40.7 L69.0 40.3 L71.4 37.6 L73.8 39.9 L76.2 42.9 L78.6 41.9 L81.0 38.4 L83.3 46.8 L85.7 44.3 L88.1 43.5 L90.5 45.4 L92.9 44.3 L95.2 43.9 L97.6 46.4 L100.0 47.4 L102.4 48.6 L104.8 50.5 L107.1 49.0 L109.5 50.2 L111.9 50.2 L114.3 49.4 L116.7 46.3 L119.0 47.8 L121.4 47.4 L123.8 48.0 L126.2 48.9 L128.6 49.0 L131.0 47.3 L133.3 50.6 L135.7 51.5 L138.1 51.8 L140.5 52.1 L142.9 48.4 L145.2 51.3 L147.6 48.6 L150.0 49.5 L152.4 49.7 L154.8 50.2 L157.1 45.4 L159.5 42.6 L161.9 44.7 L164.3 48.6 L166.7 46.5 L169.0 50.5 L171.4 50.9 L173.8 45.3 L176.2 43.6 L178.6 52.2 L181.0 51.8 L183.3 53.5 L185.7 53.5 L188.1 59.8 L190.5 52.2 L192.9 49.5 L195.2 56.2 L197.6 53.4 L200.0 57.5 L202.4 57.4 L204.8 59.8 L207.1 62.2 L209.5 66.5 L211.9 70.9 L214.3 78.1 L216.7 80.9 L219.0 87.0 L221.4 86.1 L223.8 88.4 L226.2 88.5 L228.6 88.0 L231.0 86.9 L233.3 89.8 L235.7 89.0 L238.1 87.6 L240.5 88.0 L242.9 91.6 L245.2 92.9 L247.6 95.5 L250.0 97.2 L252.4 98.5 L254.8 98.7 L257.1 100.0 L259.5 98.2 L261.9 101.4 L264.3 100.9 L266.7 102.7 L269.0 104.0 L271.4 106.1 L273.8 108.0 L276.2 108.9 L278.6 109.6 L281.0 109.9 L283.3 112.9 L285.7 112.9 L288.1 112.5 L290.5 112.9 L292.9 114.4 L295.2 114.2 L297.6 112.9 L300.0 112.9 L302.4 114.0 L304.8 113.2 L307.1 112.7 L309.5 111.1 L311.9 110.9 L314.3 114.1 L316.7 116.8 L319.0 118.3 L321.4 118.2 L323.8 118.8 L326.2 119.2 L328.6 120.4 L331.0 121.1 L333.3 123.0 L335.7 123.7 L338.1 123.9 L340.5 125.3 L342.9 125.6 L345.2 125.6 L347.6 126.5 L350.0 130.0 L352.4 131.1 L354.8 133.0 L357.1 132.3 L359.5 133.2 L361.9 132.4 L364.3 131.8 L366.7 131.3 L369.0 132.6 L371.4 134.1 L373.8 134.7 L376.2 134.2 L378.6 134.7 L381.0 134.2 L383.3 133.7 L385.7 133.7 L388.1 134.2 L390.5 133.0 L392.9 131.2 L395.2 132.4 L397.6 132.1 L400.0 132.6 L402.4 134.5 L404.8 137.3 L407.1 134.1 L409.5 135.6 L411.9 137.1 L414.3 137.4 L416.7 137.6 L419.0 138.2 L421.4 138.8 L423.8 138.9 L426.2 139.7 L428.6 139.8 L431.0 140.2 L433.3 140.3 L435.7 140.4 L438.1 141.2 L440.5 139.9 L442.9 139.6 L445.2 139.6 L447.6 137.9 L450.0 135.0 L452.4 135.9 L454.8 135.7 L457.1 135.3 L459.5 133.9 L461.9 136.1 L464.3 136.1 L466.7 136.6 L469.0 136.4 L471.4 138.9 L473.8 141.6 L476.2 141.8 L478.6 144.1 L481.0 145.5 L483.3 146.6 L485.7 146.1 L488.1 148.3 L490.5 150.0 L492.9 150.0 L495.2 151.5 L497.6 152.7 L500.0 149.5 L502.4 147.6 L504.8 147.7 L507.1 147.2 L509.5 147.5 L511.9 146.6 L514.3 146.9 L516.7 147.0 L519.0 147.1 L521.4 146.7 L523.8 146.9 L526.2 147.1 L528.6 146.7 L531.0 148.2 L533.3 148.9 L535.7 148.4 L538.1 148.3 L540.5 147.6 L542.9 147.4 L545.2 147.8 L547.6 148.1 L550.0 147.9 L552.4 148.2 L554.8 149.2 L557.1 150.2 L559.5 148.7 L561.9 149.1 L564.3 150.7 L566.7 149.0 L569.0 149.1 L571.4 148.5 L573.8 149.2 L576.2 149.5 L578.6 153.2 L581.0 154.7 L583.3 151.5 L585.7 153.1 L588.1 153.3 L590.5 153.7 L592.9 155.0 L595.2 156.0 L597.6 155.7 L600.0 155.0"/></svg><div class="x" aria-hidden="true"><span>2019-01-01</span><span>2021-01-25</span></div></figure>
+<h2>Figures</h2><dl class="list">
+<div class="row"><dt>Probability of overfitting (PBO), bar 50%</dt><dd>74%</dd></div>
+<div class="row"><dt>Probabilistic Sharpe (PSR)</dt><dd>0%</dd></div>
+<div class="row"><dt>Trades</dt><dd>288</dd></div>
+<div class="row"><dt>Observations</dt><dd>755</dd></div>
+</dl>
+<h2>Evidence</h2>
+<dl class="list">
+<div class="row"><dt>Trials counted</dt><dd>3 / 3</dd></div>
+<div class="row"><dt>Look-ahead audit</dt><dd>Passed</dd></div>
+<div class="row"><dt>Lockbox</dt><dd>Not used</dd></div>
+</dl>
+<h2>Diagnostics</h2><ul class="plain">
+<li><b class="sev">Medium</b>156 sells were blocked because the shares were not settled<span class="fix">Hold positions at least the settlement period (T+n) before the exit, or size sells to the settled quantity; the strategy assumes it can turn over faster.</span></li>
+<li><b class="sev">Medium</b>5 orders were rejected on lot or odd-lot rules<span class="fix">Round order quantities down to a multiple of the lot size (100 on HOSE/HNX) before submitting.</span></li>
+<li><b class="sev">Low</b>The run covers 1 named stress window<span class="fix">Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.</span></li>
+</ul>
+<h2>Limits</h2><ul class="plain">
+<li>The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.</li>
+<li>Cost model: commission 10 bps; no slippage or market impact is modelled.</li>
+<li>Only the configurations in the plan are counted; earlier tries outside this tool are unknown.</li>
+</ul>
+<h2>Cost</h2><dl class="list">
+<div class="row"><dt>Wall time</dt><dd>1.20 s</dd></div>
+<div class="row"><dt>CPU time</dt><dd>1.10 s</dd></div>
+<div class="row"><dt>Trials</dt><dd>3</dd></div>
+<div class="row"><dt>Language-model tokens</dt><dd>0</dd></div>
+</dl>
+<h2>Rerun command</h2><pre>vietquant recipes run vn-t2-reversal --lang en --seed 7</pre>
+<section class="vq-reg"><h2>Registry</h2><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="183" height="22" viewBox="0 0 183 22" role="img" aria-label="VietQuant: not reproduced"><title>VietQuant: not reproduced</title><rect x="0.5" y="0.5" width="182" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="107.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">not reproduced</text></g></svg><svg xmlns="http://www.w3.org/2000/svg" width="210" height="22" viewBox="0 0 210 22" role="img" aria-label="VietQuant: lockbox not opened"><title>VietQuant: lockbox not opened</title><rect x="0.5" y="0.5" width="209" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="134.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">lockbox not opened</text></g></svg></div><div class="vq-level"><b>Reproduced: Not met</b><ul><li>no independent reproduction with a matching result hash is on record (the reproducer must differ from the person who added the card)</li></ul></div><div class="vq-level"><b>Lockbox: Not met</b><ul><li>No lockbox was used for this card.</li></ul></div><h3>Reproductions</h3><p class="lead">No reproduction is on record.</p><p class="lead">Added by VietQuant maintainers on 2026-12-04</p><p class="lead"><a href="recipe-540509395c73.json">Card as JSON</a></p></section>
+<p class="note">Statistics on historical or simulated data, not investment advice. card 8459643d1eb6 · result 540509395c73</p>
+<script type="application/vnd.vietquant.card+json">{"artifacts": [{"id": "equity", "kind": "series", "name": "z-score reversal 5", "points": [["2019-01-01", 100.0], ["2019-01-04", 100.0], ["2019-01-07", 99.8448], ["2019-01-10", 99.6746], ["2019-01-13", 99.5659], ["2019-01-16", 94.1651], ["2019-01-19", 93.9896], ["2019-01-22", 93.126], ["2019-01-25", 93.2951], ["2019-01-28", 93.8395], ["2019-01-31", 94.2489], ["2019-02-03", 93.5156], ["2019-02-06", 92.0187], ["2019-02-09", 91.6528], ["2019-02-12", 89.3429], ["2019-02-15", 85.5364], ["2019-02-18", 84.0632], ["2019-02-21", 81.9374], ["2019-02-24", 82.4384], ["2019-02-27", 81.4497], ["2019-03-02", 80.5826], ["2019-03-05", 81.4583], ["2019-03-08", 81.3533], ["2019-03-11", 81.7026], ["2019-03-14", 80.5531], ["2019-03-17", 79.6281], ["2019-03-20", 80.8381], ["2019-03-23", 81.239], ["2019-03-26", 81.4409], ["2019-03-29", 81.6618], ["2019-04-01", 83.0285], ["2019-04-04", 81.8601], ["2019-04-07", 80.3436], ["2019-04-10", 80.8525], ["2019-04-13", 82.633], ["2019-04-16", 78.3459], ["2019-04-19", 79.6276], ["2019-04-22", 80.0415], ["2019-04-25", 79.0918], ["2019-04-28", 79.6346], ["2019-05-01", 79.8306], ["2019-05-04", 78.566], ["2019-05-07", 78.0774], ["2019-05-10", 77.4452], ["2019-05-13", 76.4848], ["2019-05-16", 77.2448], ["2019-05-19", 76.6486], ["2019-05-22", 76.6389], ["2019-05-25", 77.0402], ["2019-05-28", 78.6432], ["2019-05-31", 77.8791], ["2019-06-03", 78.044], ["2019-06-06", 77.7679], ["2019-06-09", 77.2916], ["2019-06-12", 77.2627], ["2019-06-15", 78.0969], ["2019-06-18", 76.4295], ["2019-06-21", 76.0127], ["2019-06-24", 75.8405], ["2019-06-27", 75.6905], ["2019-06-30", 77.5427], ["2019-07-03", 76.098], ["2019-07-06", 77.4578], ["2019-07-09", 77.0129], ["2019-07-12", 76.8818], ["2019-07-15", 76.6375], ["2019-07-18", 79.0575], ["2019-07-21", 80.5137], ["2019-07-24", 79.4092], ["2019-07-27", 77.4391], ["2019-07-30", 78.5144], ["2019-08-02", 76.5101], ["2019-08-05", 76.3143], ["2019-08-08", 79.1385], ["2019-08-11", 79.9747], ["2019-08-14", 75.6309], ["2019-08-17", 75.8421], ["2019-08-20", 74.9826], ["2019-08-23", 74.9682], ["2019-08-26", 71.7888], ["2019-08-29", 75.6385], ["2019-09-01", 76.9994], ["2019-09-04", 73.6012], ["2019-09-07", 75.0111], ["2019-09-10", 72.9506], ["2019-09-13", 73.0183], ["2019-09-16", 71.804], ["2019-09-19", 70.5981], ["2019-09-22", 68.4193], ["2019-09-25", 66.1998], ["2019-09-28", 62.5504], ["2019-10-01", 61.1285], ["2019-10-04", 58.0627], ["2019-10-07", 58.5], ["2019-10-10", 57.3412], ["2019-10-13", 57.3049], ["2019-10-16", 57.5703], ["2019-10-19", 58.0824], ["2019-10-22", 56.6521], ["2019-10-25", 57.0265], ["2019-10-28", 57.7632], ["2019-10-31", 57.5264], ["2019-11-03", 55.7215], ["2019-11-06", 55.0527], ["2019-11-09", 53.758], ["2019-11-12", 52.8773], ["2019-11-15", 52.2615], ["2019-11-18", 52.1636], ["2019-11-21", 51.4964], ["2019-11-24", 52.3882], ["2019-11-27", 50.7936], ["2019-11-30", 51.008], ["2019-12-03", 50.121], ["2019-12-06", 49.4815], ["2019-12-09", 48.4125], ["2019-12-12", 47.4624], ["2019-12-15", 46.9969], ["2019-12-18", 46.6376], ["2019-12-21", 46.4965], ["2019-12-24", 44.9873], ["2019-12-27", 44.9493], ["2019-12-30", 45.1822], ["2020-01-02", 44.9411], ["2020-01-05", 44.2131], ["2020-01-08", 44.2876], ["2020-01-11", 44.9621], ["2020-01-14", 44.9666], ["2020-01-17", 44.4145], ["2020-01-20", 44.8264], ["2020-01-23", 45.0624], ["2020-01-26", 45.8932], ["2020-01-29", 45.9748], ["2020-02-01", 44.332], ["2020-02-04", 43.014], ["2020-02-07", 42.2163], ["2020-02-10", 42.2956], ["2020-02-13", 41.9596], ["2020-02-16", 41.7698], ["2020-02-19", 41.1871], ["2020-02-22", 40.8009], ["2020-02-25", 39.8584], ["2020-02-28", 39.4972], ["2020-03-02", 39.4009], ["2020-03-05", 38.6953], ["2020-03-08", 38.5691], ["2020-03-11", 38.5433], ["2020-03-14", 38.1108], ["2020-03-17", 36.3025], ["2020-03-20", 35.7848], ["2020-03-23", 34.7912], ["2020-03-26", 35.1583], ["2020-03-29", 34.7147], ["2020-04-01", 35.119], ["2020-04-04", 35.4221], ["2020-04-07", 35.66], ["2020-04-10", 35.0206], ["2020-04-13", 34.2312], ["2020-04-16", 33.9282], ["2020-04-19", 34.1966], ["2020-04-22", 33.9661], ["2020-04-25", 34.2067], ["2020-04-28", 34.4665], ["2020-05-01", 34.4356], ["2020-05-04", 34.1748], ["2020-05-07", 34.8005], ["2020-05-10", 35.7276], ["2020-05-13", 35.1307], ["2020-05-16", 35.2674], ["2020-05-19", 35.0069], ["2020-05-22", 34.0283], ["2020-05-25", 32.6525], ["2020-05-28", 34.2416], ["2020-05-31", 33.4994], ["2020-06-03", 32.7505], ["2020-06-06", 32.5652], ["2020-06-09", 32.477], ["2020-06-12", 32.1662], ["2020-06-15", 31.8868], ["2020-06-18", 31.8321], ["2020-06-21", 31.4297], ["2020-06-24", 31.3929], ["2020-06-27", 31.1571], ["2020-06-30", 31.1276], ["2020-07-03", 31.0716], ["2020-07-06", 30.6668], ["2020-07-09", 31.3068], ["2020-07-12", 31.4691], ["2020-07-15", 31.446], ["2020-07-18", 32.3148], ["2020-07-21", 33.8088], ["2020-07-24", 33.3556], ["2020-07-27", 33.4358], ["2020-07-30", 33.6173], ["2020-08-02", 34.3597], ["2020-08-05", 33.2205], ["2020-08-08", 33.2426], ["2020-08-11", 32.9874], ["2020-08-14", 33.0725], ["2020-08-17", 31.805], ["2020-08-20", 30.4824], ["2020-08-23", 30.3477], ["2020-08-26", 29.1895], ["2020-08-29", 28.4722], ["2020-09-01", 27.9206], ["2020-09-04", 28.2053], ["2020-09-07", 27.0931], ["2020-09-10", 26.2211], ["2020-09-13", 26.2078], ["2020-09-16", 25.4358], ["2020-09-19", 24.8411], ["2020-09-22", 26.4495], ["2020-09-25", 27.4476], ["2020-09-28", 27.3545], ["2020-10-01", 27.6198], ["2020-10-04", 27.4706], ["2020-10-07", 27.9492], ["2020-10-10", 27.7856], ["2020-10-13", 27.7043], ["2020-10-16", 27.6987], ["2020-10-19", 27.9054], ["2020-10-22", 27.7932], ["2020-10-25", 27.6747], ["2020-10-28", 27.8833], ["2020-10-31", 27.1395], ["2020-11-03", 26.7737], ["2020-11-06", 27.0228], ["2020-11-09", 27.0494], ["2020-11-12", 27.4317], ["2020-11-15", 27.5252], ["2020-11-18", 27.3432], ["2020-11-21", 27.187], ["2020-11-24", 27.2987], ["2020-11-27", 27.1025], ["2020-11-30", 26.593], ["2020-12-03", 26.0938], ["2020-12-06", 26.8807], ["2020-12-09", 26.6753], ["2020-12-12", 25.8827], ["2020-12-15", 26.7202], ["2020-12-18", 26.6535], ["2020-12-21", 26.9716], ["2020-12-24", 26.6314], ["2020-12-27", 26.4553], ["2020-12-30", 24.6192], ["2021-01-02", 23.8533], ["2021-01-05", 25.4748], ["2021-01-08", 24.6667], ["2021-01-11", 24.5403], ["2021-01-14", 24.3362], ["2021-01-17", 23.677], ["2021-01-20", 23.1809], ["2021-01-23", 23.3278], ["2021-01-25", 23.6708]], "role": "equity", "source": "backtest", "unit": "index"}], "card_sha256": "8459643d1eb68da63b512adf1bee79f4202ae163dc9a4f6143a7a6f2fe78e4eb", "claim": "On seeded synthetic data (seed 7, 756 days), z-score reversal 5 had a Sharpe ratio of −2.65 and a maximum drawdown of −77.2%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 0% and the Sharpe ratio is not positive, so the hypothesis is not supported.", "cost": {"cpu_s": 1.098, "llm_calls": 0, "llm_tokens": 0, "trials": 3, "wall_s": 1.204}, "evidence": {"deflated_sharpe": 1.54129394222e-05, "findings": [{"fix": "Hold positions at least the settlement period (T+n) before the exit, or size sells to the settled quantity; the strategy assumes it can turn over faster.", "id": "t2_blocked", "severity": "medium", "title": "156 sells were blocked because the shares were not settled"}, {"fix": "Round order quantities down to a multiple of the lot size (100 on HOSE/HNX) before submitting.", "id": "lot_rejections", "severity": "medium", "title": "5 orders were rejected on lot or odd-lot rules"}, {"fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.", "id": "crisis_periods", "severity": "low", "title": "The run covers 1 named stress window"}], "lockbox": "not_used", "lookahead_audit": "pass", "n_obs": 755, "pbo": 0.741935483871, "psr": 1.18815930572e-06, "rejection_rule": "Reject if the deflated Sharpe probability of the best of the 3 configurations tried is below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. Inconclusive if the sample is shorter than the minimum track record length.", "trials": {"budget": 3, "n": 3}}, "hypothesis": "The z-score reversal 5 strategy earns a positive Sharpe ratio that remains statistically significant after costs and after counting every configuration tried.", "id": "recipe-540509395c73", "kind": "recipe", "lang": "en", "limits": ["The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.", "Cost model: commission 10 bps; no slippage or market impact is modelled.", "Only the configurations in the plan are counted; earlier tries outside this tool are unknown."], "metrics": [{"context": "2019-01-01 → 2021-01-25", "decimals": 2, "headline": true, "key": "sharpe", "label": "Sharpe ratio", "unit": "number", "value": -2.6486785544649534}, {"context": "compound annual growth", "decimals": 1, "headline": true, "key": "cagr", "label": "CAGR", "unit": "pct", "value": -0.38180118165691557}, {"context": "longest 747 bars", "decimals": 1, "headline": true, "key": "max_drawdown", "label": "Maximum drawdown", "unit": "pct", "value": -0.7720515537316374}, {"context": "best of 3 trials; bar 95%", "decimals": 0, "headline": true, "key": "deflated_sharpe", "label": "Deflated Sharpe probability", "unit": "pct", "value": 1.5412939422199123e-05}, {"context": "bar 50%", "decimals": 0, "headline": false, "key": "pbo", "label": "Probability of overfitting (PBO)", "unit": "pct", "value": 0.7419354838709677}, {"context": "", "decimals": 0, "headline": false, "key": "psr", "label": "Probabilistic Sharpe (PSR)", "unit": "pct", "value": 1.188159305720582e-06}, {"context": "", "decimals": 0, "headline": false, "key": "trades", "label": "Trades", "unit": "int", "value": 288}, {"context": "", "decimals": 0, "headline": false, "key": "n_obs", "label": "Observations", "unit": "int", "value": 755}], "provenance": {"code_version": "0.3.1+gedda38b3d66a", "command": "vietquant recipes run vn-t2-reversal --lang en --seed 7", "config": {"account": {"allow_short": true, "initial_cash": "1000000", "max_leverage": 3}, "costs": {"commission_bps": 10}, "data": {"synthetic": {"periods": 756, "seed": 7, "start": "2019-01-01T00:00:00Z", "symbols": ["AAA", "BBB", "CCC", "DDD"]}}, "market": "vn.hose", "strategy": {"name": "zscore_reversion", "params": {"entry": 1.0, "window": 5}}}, "config_hash": "942c3d10fcc938272f80887231ff90a9bd270d60934f8c71ce126dcfecdff542", "data": {"fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a", "period": "2019-01-01 to 2021-01-25", "source": "synthetic(seed=7)"}, "dataset": "ds_a16e5a8b9c", "seed": 7}, "question": "Does short-term reversal work under HOSE T+2 settlement and the price band?", "result_sha256": "540509395c73360172c31d3cb1bacebff5ae1cc9c28c85a42f18db969c7493f7", "schema": "vietquant.card/1", "sources": [], "tags": ["reversal", "recipe:vn-t2-reversal"], "title": "Reversal under HOSE T+2", "verdict": "not_supported"}</script>
+</main></body></html>
