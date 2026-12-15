@@ -426,6 +426,7 @@ def live_config(**overrides):
             "max_gross_exposure": "50000",
             "daily_loss_limit": "500",
         },
+        "killswitch": {"stale_data_ms": 5000},
     }
     config.update(overrides)
     return config

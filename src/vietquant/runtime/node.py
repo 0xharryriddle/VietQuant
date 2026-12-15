@@ -1095,7 +1095,11 @@ class Runtime:
         for event in market:
             cache.update(event)
             if monitor is not None:
-                monitor.on_market(event.instrument, self.clock.now_ns)  # type: ignore[attr-defined]
+                monitor.on_market(
+                    event.instrument,  # type: ignore[attr-defined]
+                    self.clock.now_ns,  # type: ignore[attr-defined]
+                    event.ts_init - event.ts_event,
+                )
             kind = type(event)
             if kind is TradeTick:
                 acct.mark(event.instrument, event.price)  # type: ignore[attr-defined]
@@ -1267,6 +1271,12 @@ def _int(value: Any, path: str, minimum: int = 0) -> int:
     return value
 
 
+def _signed_int(value: Any, path: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise NodeConfigError(f"{path} must be an integer")
+    return value
+
+
 def _bool(value: Any, path: str) -> bool:
     if not isinstance(value, bool):
         raise NodeConfigError(f"{path} must be true or false")
@@ -1361,6 +1371,8 @@ class NodeResult:
     ledger: list[Any] = field(default_factory=list)
     margin_events: list[MarginEvent] = field(default_factory=list)
     retain: int | None = None
+    feed_lag: dict[str, dict[str, Any]] = field(default_factory=dict)
+    zero_volume: dict[str, Any] = field(default_factory=dict)
     _tally: _Tally = field(default_factory=_Tally, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -1410,6 +1422,10 @@ class NodeResult:
         if self.financing_net is not None:
             out["financing_net"] = str(self.financing_net)
             out["margin_events"] = len(self.margin_events)
+        if self.feed_lag:
+            out["feed_lag"] = self.feed_lag
+        if self.zero_volume:
+            out["zero_volume"] = self.zero_volume
         return out
 
 
@@ -1571,6 +1587,9 @@ class TradingNode:
                 "queue_unit",
                 "consume_liquidity",
                 "stop_latency_ns",
+                "match_clock",
+                "clock_offset_ns",
+                "fill_zero_volume",
                 *_VENUE_FAULT_KEYS,
             },
         )
@@ -1719,6 +1738,8 @@ class TradingNode:
             missing.append("risk.daily_loss_limit")
         elif not risk.auto_kill_on_daily_loss:
             missing.append("risk.auto_kill_on_daily_loss must not be false")
+        if self._parse_killswitch().stale_data_ms is None:
+            missing.append("killswitch.stale_data_ms (the stale or lagging market-data trigger)")
         brokers = venue_cfg.get("brokers")
         for entry in brokers if isinstance(brokers, list) else [venue_cfg]:
             options = entry.get("options") if isinstance(entry, dict) else None
@@ -1991,6 +2012,7 @@ class TradingNode:
             max_participation=None
             if participation is None
             else _dec(participation, "venue.max_participation", positive=True),
+            fill_zero_volume=_bool(cfg.get("fill_zero_volume", False), "venue.fill_zero_volume"),
         )
         leverage = cfg.get("max_leverage", "1" if derived else None)
         cls = SimulatedVenue if self._venue_type == "sim" else PaperVenue
@@ -2018,7 +2040,11 @@ class TradingNode:
                 response_latency_ns=_int(
                     cfg.get("response_latency_ns", 0), "venue.response_latency_ns"
                 ),
-                queue_unit=_dec(cfg.get("queue_unit", 1), "venue.queue_unit", positive=True),
+                queue_unit=None
+                if cfg.get("queue_unit") is None
+                else _dec(cfg["queue_unit"], "venue.queue_unit", positive=True),
+                match_clock=cfg.get("match_clock", "exchange"),
+                clock_offset_ns=_signed_int(cfg.get("clock_offset_ns", 0), "venue.clock_offset_ns"),
                 consume_liquidity=_bool(
                     cfg.get("consume_liquidity", False), "venue.consume_liquidity"
                 ),
@@ -2183,6 +2209,10 @@ class TradingNode:
             result.financing_net = rt.accounting.financing_net
             result.ledger = list(rt.account_ops.entries)
             result.margin_events = list(rt.account_ops.margin_events)
+        lag = getattr(rt.venue, "feed_lag", None)
+        result.feed_lag = lag() if lag is not None else {}
+        zero = getattr(rt.venue, "zero_volume", None)
+        result.zero_volume = zero() if zero is not None else {}
         result.killed = rt.risk.killed
         result.kill_reason = rt.risk.kill_reason
         result.kill_code = rt.kill_code

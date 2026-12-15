@@ -723,6 +723,7 @@ def test_live_mode_runs_through_the_broker_when_both_guards_are_given(monkeypatc
                 "max_gross_exposure": "50000",
                 "daily_loss_limit": "500",
             },
+            killswitch={"stale_data_ms": 5000},
         ),
         allow_live=True,
         rules={"*": RULES},

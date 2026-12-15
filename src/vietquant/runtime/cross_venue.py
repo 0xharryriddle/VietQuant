@@ -50,6 +50,7 @@ _POSITIVE_SECONDS = frozenset(
 _SECONDS = _POSITIVE_SECONDS | frozenset(
     (
         "max_ref_age_s",
+        "max_feed_lag_s",
         "retry_s",
         "breaker_pause_s",
         "tox_horizon_s",
@@ -214,6 +215,9 @@ class CrossVenueMaker(Strategy):
     from the target.  Quoting a side stops when the position would pass ``max_position``.
     Nothing is quoted for ``warmup_s`` after both prices first exist, and both quotes are
     pulled while the reference mid has not changed for ``max_ref_age_s`` (0 turns this off).
+    ``max_feed_lag_s`` (0 = off) also pulls both quotes at a wake-up when the receive delay
+    (``ts_init - ts_event``) of the latest quote or book event of the traded instrument, or of
+    the latest reference quote, is larger: a feed that arrives late is as stale as a silent one.
 
     Regime controls, all off by default and the same as in the tick simulator
     (:class:`vietquant.hft.strategies.CrossVenueMaker`; ``docs/cross-venue.md`` explains each):
@@ -241,8 +245,9 @@ class CrossVenueMaker(Strategy):
     quote still in flight) is unreconciled.
 
     Counters: ``quotes_sent``, ``replaced``, ``stale_pulls`` (wake-ups with quotes pulled for a
-    stale reference), ``fills``, ``rejected``, ``breaker_trips``, ``tox_trips``, ``paused``
-    (wake-ups spent paused by the breaker or the markout guard), ``trend_pulls``.  After a
+    stale reference), ``lag_pulls`` (wake-ups with quotes pulled for a late feed), ``fills``,
+    ``rejected``, ``breaker_trips``, ``tox_trips``, ``paused`` (wake-ups spent paused by the
+    breaker or the markout guard), ``trend_pulls``.  After a
     rejection (a post-only quote that would cross, a risk limit) that side waits ``retry_s``
     seconds (default 1) before quoting again, so a refusal cannot turn into an order storm.
     Every ``report_s`` seconds (default 60; 0 turns it off) and at stop it logs
@@ -267,6 +272,7 @@ class CrossVenueMaker(Strategy):
         warmup_s: float = 10.0,
         requote_ticks: int = 1,
         max_ref_age_s: float = 5.0,
+        max_feed_lag_s: float = 0.0,
         timer_ms: float = 100.0,
         report_s: float = 60.0,
         retry_s: float = 1.0,
@@ -317,6 +323,7 @@ class CrossVenueMaker(Strategy):
             ("basis_halflife_s", basis_halflife_s),
             ("warmup_s", warmup_s),
             ("max_ref_age_s", max_ref_age_s),
+            ("max_feed_lag_s", max_feed_lag_s),
             ("timer_ms", timer_ms),
             ("report_s", report_s),
             ("retry_s", retry_s),
@@ -349,6 +356,8 @@ class CrossVenueMaker(Strategy):
         self._tau_ns = basis_halflife_s * _NS / math.log(2.0)
         self._warmup_ns = int(warmup_s * _NS)
         self._max_age_ns = int(max_ref_age_s * _NS)
+        self._max_lag_ns = int(max_feed_lag_s * _NS)
+        self._lag_ns: dict[str, int] = {}  # instrument -> receive delay of its latest event
         self._timer_ns = max(1, int(timer_ms * 1_000_000))
         self._report_ns = int(report_s * _NS)
         self._retry_ns = int(retry_s * _NS)
@@ -378,6 +387,7 @@ class CrossVenueMaker(Strategy):
         self.quotes_sent = 0
         self.replaced = 0
         self.stale_pulls = 0
+        self.lag_pulls = 0
         self.fills = 0
         self.rejected = 0
         self.paused = 0
@@ -454,6 +464,7 @@ class CrossVenueMaker(Strategy):
         "skew_bps",
         "requote_ticks",
         "max_ref_age_s",
+        "max_feed_lag_s",
         "basis_halflife_s",
         "retry_s",
         "vol_k",
@@ -489,6 +500,7 @@ class CrossVenueMaker(Strategy):
             "skew_bps": self.skew_bps,
             "requote_ticks": self.requote_ticks,
             "max_ref_age_s": self._max_age_ns / _NS,
+            "max_feed_lag_s": self._max_lag_ns / _NS,
             "basis_halflife_s": self._tau_ns * math.log(2.0) / _NS,
             "retry_s": self._retry_ns / _NS,
             "vol_k": self.vol_k,
@@ -550,6 +562,8 @@ class CrossVenueMaker(Strategy):
                 self._tau_ns = seconds * _NS / math.log(2.0)
             elif name == "max_ref_age_s":
                 self._max_age_ns = int(seconds * _NS)
+            elif name == "max_feed_lag_s":
+                self._max_lag_ns = int(seconds * _NS)
             elif name == "retry_s":
                 self._retry_ns = int(seconds * _NS)
             elif name == "vol_window_s":
@@ -606,9 +620,13 @@ class CrossVenueMaker(Strategy):
             self.set_timer("report", self._report_ns)
 
     def on_quote(self, event: QuoteTick) -> None:
+        if event.instrument == self.instrument or event.instrument == self.reference:
+            self._lag_ns[event.instrument] = event.ts_init - event.ts_event
         self._requote()
 
     def on_book(self, event: BookSnapshot | BookDelta) -> None:
+        if event.instrument == self.instrument:
+            self._lag_ns[event.instrument] = event.ts_init - event.ts_event
         self._requote()
 
     def on_trade(self, event: TradeTick) -> None:
@@ -673,6 +691,7 @@ class CrossVenueMaker(Strategy):
             quotes_sent=self.quotes_sent,
             replaced=self.replaced,
             stale_pulls=self.stale_pulls,
+            lag_pulls=self.lag_pulls,
             fills=self.fills,
             rejected=self.rejected,
             breaker_trips=self.breaker_trips,
@@ -779,6 +798,13 @@ class CrossVenueMaker(Strategy):
         stale = self._max_age_ns > 0 and now - self._ref_t > self._max_age_ns
         if stale:
             self.stale_pulls += 1
+        limit = self._max_lag_ns
+        if limit > 0 and (
+            self._lag_ns.get(self.instrument, 0) > limit
+            or self._lag_ns.get(self.reference, 0) > limit
+        ):
+            self.lag_pulls += 1
+            stale = True
         position = self.portfolio.quantity(self.instrument)
         pull_bid = pull_ask = False
         vol_bps = 0.0

@@ -16,7 +16,10 @@ from vietquant.runtime.clock import SimClock
 from vietquant.runtime.cross_venue import CrossVenueMaker
 from vietquant.runtime.events import (
     EVENT_TYPES,
+    BookLevel,
+    BookSnapshot,
     FillEvent,
+    LogEvent,
     PositionEvent,
     QuoteTick,
     TradeTick,
@@ -157,6 +160,116 @@ def test_replaces_a_quote_only_past_requote_ticks_and_pulls_on_a_quiet_reference
     assert working(rt) == {} and strat.stale_pulls > 0  # reference mid unchanged for > 2 s
     rt.process([quote(3.6, R, "100.5", "100.7")])
     assert set(working(rt)) == {Side.BUY, Side.SELL}
+
+
+def lagged(ts: float, instrument: str, bid: str, ask: str, lag: float) -> QuoteTick:
+    """A quote that happened at ``ts`` and reached the node ``lag`` seconds later."""
+    event = quote(ts, instrument, bid, ask)
+    return replace(event, ts_init=event.ts_event + int(lag * SEC))
+
+
+def runtime_on_arrival() -> tuple[Runtime, MemorySink]:
+    """The strategy's rule alone: cancels reach an arrival-clock venue at once, where an
+    exchange-clock venue would hold them until its (lagging) feed catches up."""
+    market = rules()
+    rt = Runtime(
+        rules=lambda _i: market,
+        venue=SimulatedVenue(lambda _i: market, match_clock="arrival"),
+        initial_cash=D(100000),
+    )
+    sink = MemorySink()
+    Recorder(sink, list(EVENT_TYPES)).attach(rt.bus)
+    return rt, sink
+
+
+def _quoting(rt: Runtime) -> bool:
+    return set(working(rt)) == {Side.BUY, Side.SELL}
+
+
+def test_max_feed_lag_s_pulls_both_quotes_while_the_traded_feed_is_late():
+    rt, _ = runtime_on_arrival()
+    strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
+    start(rt, strat)
+    rt.process([lagged(1.2, T, "100.9", "101.1", 0.5)])  # exactly the limit: not late
+    assert _quoting(rt) and strat.lag_pulls == 0
+    rt.process([lagged(1.3, T, "100.9", "101.1", 0.6)])  # 600 ms old on arrival
+    assert working(rt) == {} and strat.lag_pulls >= 1
+    assert strat.stale_pulls == 0  # a late feed is not a stale reference
+    rt.process([lagged(1.95, T, "100.9", "101.1", 0.0)])  # the feed caught up
+    assert _quoting(rt)
+
+
+def test_max_feed_lag_s_also_watches_the_reference_quote():
+    rt, _ = runtime_on_arrival()
+    strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
+    start(rt, strat)
+    rt.process([lagged(1.2, T, "100.9", "101.1", 0.0)])
+    assert _quoting(rt) and strat.lag_pulls == 0
+    rt.process([lagged(1.3, R, "99.9", "100.1", 0.8)])
+    assert working(rt) == {} and strat.lag_pulls >= 1
+    rt.process([lagged(2.2, T, "100.9", "101.1", 0.0)])  # the traded feed is fine, the ref is not
+    assert working(rt) == {}
+    rt.process([lagged(2.3, R, "99.9", "100.1", 0.0)])
+    assert _quoting(rt)
+    pulls = strat.lag_pulls
+    rt.process([lagged(2.35, T, "100.9", "101.1", 0.0)])
+    assert _quoting(rt) and strat.lag_pulls == pulls
+
+
+def test_max_feed_lag_s_uses_the_traded_book_events_too():
+    rt, _ = runtime_on_arrival()
+    strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
+    start(rt, strat)
+    rt.process([lagged(1.2, T, "100.9", "101.1", 0.0)])
+    assert _quoting(rt)
+    t = int(1.3 * SEC)
+    snapshot = BookSnapshot(
+        ts_event=t,
+        ts_init=t + SEC,
+        instrument=T,
+        bids=(BookLevel(price=D("100.9"), size=D(5)),),
+        asks=(BookLevel(price=D("101.1"), size=D(5)),),
+    )
+    rt.process([snapshot])
+    assert working(rt) == {} and strat.lag_pulls >= 1
+
+
+def test_a_late_feed_is_ignored_unless_max_feed_lag_s_is_set():
+    rt, _ = runtime_on_arrival()
+    strat = maker(max_ref_age_s=0)
+    start(rt, strat)
+    rt.process([lagged(1.2, T, "100.9", "101.1", 5.0)])
+    rt.process([lagged(1.3, R, "99.9", "100.1", 5.0)])
+    assert _quoting(rt) and strat.lag_pulls == 0
+    assert strat.params()["max_feed_lag_s"] == 0.0
+
+
+def test_max_feed_lag_s_is_tunable_validated_and_in_the_status_line():
+    rt, _ = runtime_on_arrival()
+    logs: list[LogEvent] = []
+    rt.bus.subscribe(LogEvent, logs.append)
+    strat = maker(max_ref_age_s=0)
+    start(rt, strat)
+    rt.process([lagged(1.2, T, "100.9", "101.1", 0.3)])
+    assert _quoting(rt)
+    assert "max_feed_lag_s" in strat.TUNABLE
+    assert strat.set_param("max_feed_lag_s", "0.2") == 0.2
+    assert strat.params()["max_feed_lag_s"] == pytest.approx(0.2)
+    rt.process([lagged(1.3, T, "100.9", "101.1", 0.3)])
+    assert working(rt) == {} and strat.lag_pulls >= 1
+    assert strat.set_param("max_feed_lag_s", 0) == 0.0  # back off
+    rt.process([lagged(1.5, T, "100.9", "101.1", 0.3)])
+    assert _quoting(rt)
+    for bad in ("nan", "-1"):
+        with pytest.raises(ValueError, match=">= 0"):
+            strat.set_param("max_feed_lag_s", bad)
+    with pytest.raises(ValueError, match="max_feed_lag_s"):
+        maker(max_feed_lag_s=-1.0)
+    strat.on_stop()
+    status = [e for e in logs if e.message == "cross_venue_maker status"]
+    assert strat.lag_pulls >= 1
+    assert status[-1].data["lag_pulls"] == str(strat.lag_pulls)
+    assert status[-1].data["stale_pulls"] == "0"
 
 
 def test_stops_quoting_the_side_that_would_pass_max_position():
