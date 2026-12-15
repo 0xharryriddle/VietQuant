@@ -20,7 +20,8 @@ import stops_common as c
 from bench_stops_vietquant import bracket_strategy
 from bench_vietquant import DATA, EVENT_WORKLOADS
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.core.domain import Instrument
 from vietquant.data.bars import MarketData, load_bars_csv
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal as D
 
-from vietquant.backtest.engine import BacktestConfig
+from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.research.lookahead import audit_lookahead

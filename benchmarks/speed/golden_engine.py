@@ -12,7 +12,8 @@ from decimal import Decimal as D
 
 from vietquant import markets
 from vietquant.backtest import strategy as S
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import *  # noqa
 from vietquant.backtest.strategy import Strategy
 from vietquant.core.domain import Bar, Instrument, TimeInForce
@@ -213,7 +214,7 @@ def main():
                     try:
                         res = run_backtest(data, insts, mk_s(), cfg)
                         out[key] = digest(res) + (len(res.fills),)
-                    except Exception as e:  # noqa: BLE001
+                    except Exception as e:
                         out[key] = f"EXC {type(e).__name__}: {e}"[:200]
     json.dump(out, open(sys.argv[1], "w"), indent=0, sort_keys=True)
     nf = sum(1 for v in out.values() if isinstance(v, list) and v[2] > 0)

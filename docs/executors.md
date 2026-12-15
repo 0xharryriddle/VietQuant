@@ -14,7 +14,8 @@ All prices and quantities are `Decimal` (strings and ints are accepted in config
 ```python
 from decimal import Decimal as D
 import vietquant as vq
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.executors import (
     Barriers, CreateExecutor, ExecutorStrategy, PositionConfig, executor_report,
 )
@@ -78,7 +79,8 @@ the same touch (`tp` / `sl` / `vertical`), exit price and exit time, including g
 ```python
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.executors import Barriers, CreateExecutor, ExecutorStrategy, PositionConfig
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData

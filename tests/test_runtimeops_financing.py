@@ -8,7 +8,8 @@ from decimal import Decimal as D
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.financing import Financing, FundingSchedule, RateSeries
 from vietquant.backtest.margin import MarginPolicy
 from vietquant.backtest.strategy import Context, Strategy

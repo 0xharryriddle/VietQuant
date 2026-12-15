@@ -9,7 +9,8 @@ from decimal import Decimal
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.executors import (
     Barriers,
     CloseType,

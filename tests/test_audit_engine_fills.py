@@ -10,7 +10,8 @@ from decimal import Decimal as D
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission, FixedBpsSlippage, TouchFill
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import NS_PER_DAY, Bar, Instrument, Side, to_ns

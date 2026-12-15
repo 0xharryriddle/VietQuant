@@ -14,7 +14,8 @@ All three are ordinary bar-engine strategies and helpers. They use only the publ
 from datetime import datetime, timezone
 from decimal import Decimal as D
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.framework import (
     EqualWeighting, FrameworkStrategy, MaxDrawdownPerSecurity, MomentumAlpha, TrailingStop,
 )
@@ -185,7 +186,8 @@ A sizer answers "how many shares". `sizer.quantity(ctx, symbol, price=None, stop
 from datetime import datetime, timezone
 from decimal import Decimal as D
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.sizers import FixedRisk, PercentOfEquity
 from vietquant.backtest.strategy import Strategy
 from vietquant.core.domain import Instrument
@@ -227,7 +229,8 @@ from datetime import datetime, timezone
 from decimal import Decimal as D
 
 from vietquant.backtest.algos import Twap
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.nested import NestedStrategy
 from vietquant.backtest.strategy import Strategy
 from vietquant.core.domain import NS_PER_DAY

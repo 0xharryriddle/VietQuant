@@ -26,7 +26,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 import numpy as np
 import vietquant as vq
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission, FixedBpsSlippage
 from vietquant.backtest.strategy import SmaCrossover
 from vietquant.fast import Panel, backtest, signal

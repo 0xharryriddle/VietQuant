@@ -24,7 +24,8 @@ from typing import Any
 
 from vietquant import lab, plugins
 from vietquant import markets as market_registry
-from vietquant.backtest.engine import BacktestResult, run_backtest
+from vietquant.backtest.engine import run_backtest
+from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import Instrument
 from vietquant.data.bars import MarketData

@@ -13,7 +13,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant import layers
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.core.domain import from_ns, to_ns
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.features import compute_features

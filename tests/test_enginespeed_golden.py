@@ -20,7 +20,8 @@ import pytest
 from vietquant import markets
 from vietquant.backtest import strategy as S
 from vietquant.backtest.boards import Boards, NegotiatedBoard, OddLotBoard, PloBoard
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BarExecutionModel  # noqa: F401
 from vietquant.backtest.financing import Financing, RateSeries
 from vietquant.backtest.margin import MarginPolicy

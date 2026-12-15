@@ -17,7 +17,8 @@ from typing import Any
 import pytest
 
 from vietquant import diagnostics as diag
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import Strategy
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.lab import run_backtest_config

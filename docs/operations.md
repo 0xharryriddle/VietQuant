@@ -72,7 +72,8 @@ Fills happen before `on_bar` at the same timestamp, so a lock created by a fill 
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.protect import ProtectedStrategy
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import NS_PER_DAY

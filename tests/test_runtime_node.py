@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 from vietquant.adapters.base import AdapterError, OrderRequest, ProviderInfo
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import Side

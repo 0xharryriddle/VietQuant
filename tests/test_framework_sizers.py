@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from vietquant import layers
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.sizers import (
     SIZERS,
     AllIn,

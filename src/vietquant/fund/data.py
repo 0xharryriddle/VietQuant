@@ -78,7 +78,7 @@ from vietquant.markets.futures import (
 from vietquant.markets.holidays import WEDNESDAY, nth_weekday
 
 if TYPE_CHECKING:
-    from vietquant.backtest.engine import BacktestConfig
+    from vietquant.backtest.config import BacktestConfig
 
 Panel = dict[str, list[float | None]]
 D = Decimal
@@ -655,7 +655,7 @@ class GlobalUniverse:
     def backtest_config(self, **overrides: object) -> BacktestConfig:
         """``BacktestConfig`` with ``markets`` and the futures lifecycle (daily variation
         settlement of margined symbols); ``overrides`` replace any field."""
-        from vietquant.backtest.engine import BacktestConfig
+        from vietquant.backtest.config import BacktestConfig
         from vietquant.backtest.futures_lifecycle import FuturesConfig
 
         fields: dict[str, object] = {"markets": dict(self.markets), "futures": FuturesConfig()}

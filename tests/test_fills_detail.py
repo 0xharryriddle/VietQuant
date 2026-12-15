@@ -6,8 +6,9 @@ from decimal import Decimal
 
 import pytest
 
+from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.detail import IntrabarData
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import NS_PER_DAY, Bar, Instrument
 from vietquant.data.bars import MarketData

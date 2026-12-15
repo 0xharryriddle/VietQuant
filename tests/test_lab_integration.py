@@ -256,7 +256,8 @@ def test_review_regressions_factor_href_and_bind_host() -> None:
 
 
 def test_ruined_backtest_still_summarizes() -> None:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.strategy import Strategy
     from vietquant.core.domain import NS_PER_DAY, Bar, Instrument
     from vietquant.data.bars import MarketData

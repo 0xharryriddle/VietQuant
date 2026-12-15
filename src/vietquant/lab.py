@@ -32,8 +32,9 @@ from vietquant.backtest.boards import (
     OddLotBoard,
     PloBoard,
 )
+from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.detail import IntrabarData
-from vietquant.backtest.engine import BacktestConfig, BacktestResult, run_backtest
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import (
     BpsCommission,
     CompositeCost,
@@ -54,6 +55,7 @@ from vietquant.backtest.financing import CashSettlement, Financing, FundingSched
 from vietquant.backtest.futures_lifecycle import FuturesConfig, RollSpec
 from vietquant.backtest.margin import MarginPolicy
 from vietquant.backtest.orders import INTRABAR_POLICIES, TRAIL_UPDATES
+from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import Strategy, build_strategy
 from vietquant.core.domain import AssetClass, Fill, Instrument, OrderType, from_ns, to_ms, to_ns
 from vietquant.data.bars import MarketData, load_bars_csv, synthetic_universe

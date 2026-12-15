@@ -70,8 +70,10 @@ from typing import TYPE_CHECKING, Any
 
 from vietquant import plugins
 from vietquant.analytics import performance_summary
-from vietquant.backtest.engine import BacktestConfig, BacktestResult, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.futures_lifecycle import FuturesConfig
+from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import from_ns
 from vietquant.fund import administrator as _admin

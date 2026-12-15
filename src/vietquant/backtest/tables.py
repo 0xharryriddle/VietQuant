@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 
 from vietquant.analytics import round_trips
-from vietquant.backtest.engine import BacktestResult, OrderRecord
+from vietquant.backtest.result import BacktestResult, OrderRecord
 from vietquant.core.domain import Instrument, from_ns
 from vietquant.tables import Table
 

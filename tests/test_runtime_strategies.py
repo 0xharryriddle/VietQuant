@@ -10,7 +10,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant import layers
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission
 from vietquant.backtest.strategy import Context
 from vietquant.backtest.strategy import Strategy as BarStrategy

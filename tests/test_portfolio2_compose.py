@@ -9,7 +9,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant.backtest.compose import apply_weights, stack, strategy_correlation
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import BuyAndHold, InverseVolatility, SmaCrossover
 from vietquant.core.schedule import Schedule, month_end
 from vietquant.data.bars import MarketData, synthetic_universe

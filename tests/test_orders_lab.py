@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from vietquant import lab
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.exits import ExitRules, ExitStrategy
 from vietquant.backtest.strategy import Context, SmaCrossover, Strategy
 from vietquant.core.domain import Bar, Instrument, Side, to_ns

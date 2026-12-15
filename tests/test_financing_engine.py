@@ -12,9 +12,11 @@ from decimal import Decimal as D
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, BacktestResult, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.financing import CashSettlement, Financing, FundingSchedule, RateSeries
 from vietquant.backtest.margin import MarginPolicy, MarginRequest
+from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Bar, Instrument, OrderStatus, Side, to_ns
 from vietquant.data.bars import MarketData

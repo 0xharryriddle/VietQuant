@@ -22,7 +22,7 @@ from vietquant.data.fol import ForeignRoomRecord, RoomLedger, RoomRejected
 from vietquant.markets.base import MarketRules
 
 if TYPE_CHECKING:
-    from vietquant.backtest.engine import BacktestConfig
+    from vietquant.backtest.config import BacktestConfig
     from vietquant.backtest.portfolio import Portfolio
 
 _ZERO = Decimal(0)

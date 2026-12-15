@@ -18,9 +18,9 @@ import warnings
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-import stops_common as c  # noqa: E402
+import numpy as np
+import pandas as pd
+import stops_common as c
 
 
 def main(engine: str = "numpy") -> int:

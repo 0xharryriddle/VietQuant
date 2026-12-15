@@ -9,7 +9,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant.backtest.algos import Pov, Twap
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.framework import EqualWeighting, FrameworkStrategy, MomentumAlpha
 from vietquant.backtest.nested import NestedStrategy, algo_from_spec
 from vietquant.backtest.strategy import Strategy
