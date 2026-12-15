@@ -448,17 +448,19 @@ class _Sender(threading.Thread):
             error: TelegramError | None = exc
             if exc.code == 400 and "message is not modified" in exc.description:
                 error = None  # an identical frame: nothing to do
-            else:
+            # the outbox entry goes before the counters move, so a reader that sees the count
+            # also sees the outbox without the message
+            self._finish(job)
+            if error is not None:
                 self.failed += 1
                 log.warning("telegram %s to %s failed: %s", job.method, job.chat, exc)
-            self._finish(job)
             if job.done is not None:
                 job.done(None, error)
             return
-        self.sent += 1
         self._finish(job)
         if job.urgent and (job.tries > 0 or job.replayed):
             self._late.setdefault(job.chat, []).append(time.time() - job.created)
+        self.sent += 1
         if job.done is not None:
             job.done(result, None)
 

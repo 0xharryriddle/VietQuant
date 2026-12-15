@@ -144,7 +144,10 @@ def test_the_outbox_is_replayed_at_start_and_a_late_notice_follows(tmp_path: Pat
         )
         await transport.start(lambda updates: None)
         fake.wait_text("KILL xv")
-        fake.wait_text("late: 1 for 42, 10 min")
+        # the alert was queued 600 s before the start; a slow host adds to that, so the
+        # longest delay is at least 10 minutes rather than exactly 10
+        notice = fake.wait_text("late: 1 for 42, ")["text"]
+        assert int(notice.removeprefix("late: 1 for 42, ").removesuffix(" min")) >= 10
         await asyncio.sleep(0.1)
         assert _Outbox(path).items() == []  # delivered, so not replayed again
         await transport.close()
