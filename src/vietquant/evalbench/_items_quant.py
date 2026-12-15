@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from vietquant.bench._common import item_id
-from vietquant.bench.tasks import (
+from vietquant.evalbench._common import item_id
+from vietquant.evalbench.tasks import (
     EVAL_SEED_BASE,
     QUANT_GENERATORS,
     QUANT_SEEDS_PER_GENERATOR,

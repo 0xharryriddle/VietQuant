@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 from evalbench_support import oracle_reply, small_set
 
-from vietquant.bench import runners, score
-from vietquant.bench.tasks import BenchError, build
 from vietquant.card import load_card, verify_card
+from vietquant.evalbench import runners, score
+from vietquant.evalbench.tasks import BenchError, build
 from vietquant.studio.textcheck import compliance_issues
 
 FULL = build("v1")

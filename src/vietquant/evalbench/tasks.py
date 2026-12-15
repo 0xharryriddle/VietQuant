@@ -268,7 +268,7 @@ def build(version: str = "v1") -> TaskSet:
     """The task set of ``version`` (cached; items are immutable)."""
     if version not in VERSIONS:
         raise BenchError(f"unknown task-set version {version!r}; choose from {', '.join(VERSIONS)}")
-    from vietquant.bench import _items_methods, _items_quant, _items_traps, _items_vn
+    from vietquant.evalbench import _items_methods, _items_quant, _items_traps, _items_vn
 
     items: list[Item] = []
     for module in (_items_quant, _items_methods, _items_traps, _items_vn):

@@ -182,8 +182,8 @@ def _fail(message: str) -> int:
 
 def run_evals_command(args: argparse.Namespace) -> int:
     """Dispatch an evals subcommand; invalid input exits 2 with a short message."""
-    from vietquant.bench.tasks import BenchError
     from vietquant.card import CardError
+    from vietquant.evalbench.tasks import BenchError
     from vietquant.evals.core import EvalError
 
     try:

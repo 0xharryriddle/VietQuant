@@ -10,8 +10,8 @@ from importlib import import_module
 import pytest
 
 from vietquant import layers
-from vietquant.bench import tasks as evalbench
 from vietquant.cli.evals import add_evals_parser, run_evals_command
+from vietquant.evalbench import tasks as evalbench
 from vietquant.evals import core, fetch, registry
 from vietquant.evals.benchmarks import builtin, numeric, oracle_response
 from vietquant.evals.core import BenchmarkSpec, EvalError, EvalItem, Score, Target, score

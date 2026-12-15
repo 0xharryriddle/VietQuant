@@ -10,7 +10,7 @@ from pathlib import Path
 
 def add_bench_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``bench`` on the top-level parser."""
-    from vietquant.fast.bench import SUITES
+    from vietquant.fast.speedbench import SUITES
 
     bench = commands.add_parser(
         "bench", help="benchmark the engines (event, vectorised, sweep, book, RL, runtime)"
@@ -26,7 +26,7 @@ def add_bench_parser(commands: argparse._SubParsersAction) -> None:
 
 def write_report(report: dict, out: Path) -> tuple[Path, Path]:
     """Write ``bench-<mode>.json`` and ``bench-<mode>.md`` into ``out``."""
-    from vietquant.fast.bench import to_markdown
+    from vietquant.fast.speedbench import to_markdown
 
     out.mkdir(parents=True, exist_ok=True)
     stem = f"bench-{report['mode']}"
@@ -38,7 +38,7 @@ def write_report(report: dict, out: Path) -> tuple[Path, Path]:
 
 def run_bench(args: argparse.Namespace) -> int:
     """Run the suites; invalid input exits 2 with ``vietquant: error: ...``."""
-    from vietquant.fast.bench import run_suite, to_markdown
+    from vietquant.fast.speedbench import run_suite, to_markdown
 
     try:
         report = run_suite(quick=args.quick, only=args.only, repeats=args.repeats)

@@ -25,14 +25,14 @@ from vietquant.data import snapshot as snapshot_codec
 from vietquant.data import store as snapshot_store
 from vietquant.data import stream_journal, temporal_store
 from vietquant.data import temporal as temporal_data
+from vietquant.localtool import dispatch as tool_dispatch
+from vietquant.localtool import session as tool_session
 from vietquant.market import profile as market_profile
 from vietquant.research import decision as research_decision
 from vietquant.research import manifest as research_manifest
 from vietquant.sim import episode as sim_episode
 from vietquant.sim import ledger as sim_ledger
 from vietquant.sim import stream as sim_stream
-from vietquant.tools import dispatch as tool_dispatch
-from vietquant.tools import session as tool_session
 
 
 def test_package_layout_has_no_flat_top_level_modules() -> None:
@@ -77,7 +77,7 @@ def test_unknown_attribute_raises_attribute_error() -> None:
 def test_lazy_subpackages_resolve_as_attributes() -> None:
     import importlib
 
-    for name in ("core", "data", "market", "research", "sim", "backtest", "viz", "tools"):
+    for name in ("core", "data", "market", "research", "sim", "backtest", "viz", "localtool"):
         assert getattr(vietquant, name) is importlib.import_module(f"vietquant.{name}")
 
 

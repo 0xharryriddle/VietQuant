@@ -137,7 +137,6 @@ STACK: tuple[Layer, ...] = (
             "plugins",
             "layers",
             "diagnostics",
-            "layers_tools",
         ),
     ),
     Layer(
@@ -203,7 +202,18 @@ STACK: tuple[Layer, ...] = (
         "Runs, stores and reports",
         "Research runs from a config, the Trap Bench, the Parquet lake, reports, dashboards, "
         "the app and the API server",
-        ("lab", "trapbench", "lake", "studio", "viz", "app", "server", "live", "tools"),
+        (
+            "lab",
+            "trapbench",
+            "lake",
+            "studio",
+            "viz",
+            "app",
+            "server",
+            "live",
+            "localtool",
+            "devtools",
+        ),
         ("regimes.study", "research.optimize", "rl.experiment", "rl.offline_study"),
     ),
     Layer(
@@ -232,7 +242,7 @@ STACK: tuple[Layer, ...] = (
         "Agents, training and the command line",
         "Agent skills, training data and rewards, Evalbench, public benchmarks, the course, "
         "publishing and the CLI",
-        ("agents", "training", "bench", "evals", "learn", "publish", "cli", "__main__"),
+        ("agents", "training", "evalbench", "evals", "learn", "publish", "cli", "__main__"),
     ),
 )
 

@@ -1,9 +1,10 @@
 """Benchmarks VietQuant generates itself: no download, graded by the ``answer`` scorer.
 
-``vietquant-evalbench-v1`` wraps the items of :mod:`vietquant.bench.tasks` (quant, methods, traps
-and Vietnamese market rules; keys computed by VietQuant functions).  ``vietquant-bank-heldout``
-draws every generator of the exercise bank (:mod:`vietquant.training.tasks`) on a seed range of
-its own: ``BANK_SEED_BASE + k`` for ``k < BANK_SEEDS_PER_GENERATOR``.  Training recipes reach a
+``vietquant-evalbench-v1`` wraps the items of :mod:`vietquant.evalbench.tasks` (quant, methods,
+traps and Vietnamese market rules; keys computed by VietQuant functions).
+``vietquant-bank-heldout`` draws every generator of the exercise bank
+(:mod:`vietquant.training.tasks`) on a seed range of its own: ``BANK_SEED_BASE + k`` for
+``k < BANK_SEEDS_PER_GENERATOR``.  Training recipes reach a
 problem seed of ``seed * 1_000_003 + i`` (plus fixed offsets), so a recipe stays clear of this
 range for any ``seed`` below 4,999,000; the Evalbench range (``EVAL_SEED_BASE``) is a different one.
 Generators with a tiny input space (some concept questions) can repeat a training problem or
@@ -35,7 +36,7 @@ def _check(bench: str, split: str) -> None:
 
 
 def _evalbench(raw_dir: Path, split: str) -> Iterator[EvalItem]:
-    from vietquant.bench import tasks
+    from vietquant.evalbench import tasks
 
     _check(_EVALBENCH, split)
     for item in tasks.build("v1").items:

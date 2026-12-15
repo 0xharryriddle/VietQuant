@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import vietquant.tools.session as session_module
+import vietquant.localtool.session as session_module
 
 if not Path(session_module.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
     raise SystemExit("tool session did not come from installed wheel")

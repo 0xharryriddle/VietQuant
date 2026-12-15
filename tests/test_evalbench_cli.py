@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 from evalbench_support import FakeEndpoint, oracle_reply
 
-from vietquant.bench import runners
-from vietquant.bench.tasks import build, format_answer
 from vietquant.card import load_card, verify_card
 from vietquant.cli.evalbench import add_evalbench_parser, run_evalbench_command
+from vietquant.evalbench import runners
+from vietquant.evalbench.tasks import build, format_answer
 
 SECRET = "sk-cli-secret-777"
 
@@ -206,7 +206,7 @@ def test_openai_label_names_the_run_but_the_server_still_gets_the_model(
 def test_openai_run_with_failures_writes_the_result_and_exits_one(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], fake_endpoint: FakeEndpoint
 ) -> None:
-    from vietquant.bench.runners import TransportError
+    from vietquant.evalbench.runners import TransportError
 
     bad = build("v1").select(limit=2).items[1].id
     fake_endpoint.fail = lambda item, n: (

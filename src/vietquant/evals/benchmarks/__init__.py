@@ -74,7 +74,7 @@ def oracle_response(item: EvalItem) -> str:
     """
     target: Target = item.target
     if target.scorer == "answer":
-        from vietquant.bench.tasks import format_answer
+        from vietquant.evalbench.tasks import format_answer
         from vietquant.training.records import Answer
 
         return format_answer(Answer.from_dict(target.value), item.lang)

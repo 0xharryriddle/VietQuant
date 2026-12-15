@@ -198,7 +198,7 @@ vietquant layers doctor
 ```
 
 ```text
-1  foundation  ok     modules 49/49  components 0/0  selftests 0/0
+1  foundation  ok     modules 48/48  components 0/0  selftests 0/0
 2  data        ok     modules 37/37  components 17/17  selftests 0/0
 3  models      ok     modules 124/124  components 270/270  selftests 0/0
 4  engines     ok     modules 235/246 (11 skipped)  components 176/176  selftests 0/0
@@ -207,7 +207,7 @@ vietquant layers doctor
      [...]
      skip vietquant.rl.gym: needs gymnasium (extra drl/rl)
      skip vietquant.rl.tabular_q: needs numpy (extra fast/jit/ml)
-5  runs        ok     modules 60/60  components 0/0  selftests 0/0
+5  runs        ok     modules 61/61  components 0/0  selftests 0/0
 6  cards       ok     modules 66/66  components 90/90  selftests 0/0
 7  agents      ok     modules 119/119  components 107/107  selftests 0/0
 ok: every module imports, every component loads, every selftest passes

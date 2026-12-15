@@ -2,8 +2,8 @@
 
 Items whose target names the scorer ``judge`` cannot be graded by a pure function: the runner
 sends them to :func:`grade_many`, which asks a judge model (any OpenAI-compatible endpoint, over
-the transport of :mod:`vietquant.bench.runners`) and parses a verdict.  Called as a plain scorer,
-``judge`` raises :class:`~vietquant.evals.core.EvalError` saying that an endpoint is needed.
+the transport of :mod:`vietquant.evalbench.runners`) and parses a verdict.  Called as a plain
+scorer, ``judge`` raises :class:`~vietquant.evals.core.EvalError` saying that an endpoint is needed.
 
 What the judge reads comes from ``Target.meta``:
 
@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vietquant.bench.runners import (
+from vietquant.evalbench.runners import (
     OpenAIConfig,
     Transport,
     TransportError,
@@ -49,7 +49,7 @@ from vietquant.bench.runners import (
     _parse_reply,
     urllib_transport,
 )
-from vietquant.bench.tasks import BenchError
+from vietquant.evalbench.tasks import BenchError
 from vietquant.evals.core import (
     EvalError,
     EvalItem,
@@ -113,7 +113,7 @@ def _needs_endpoint(target: Target, response: str) -> Score:
 
 @dataclass(frozen=True)
 class JudgeConfig:
-    """The judge endpoint (an :class:`~vietquant.bench.runners.OpenAIConfig`, temperature 0 by
+    """The judge endpoint (an :class:`~vietquant.evalbench.runners.OpenAIConfig`, temperature 0 by
     default) and the number of votes ``n`` per item."""
 
     endpoint: OpenAIConfig

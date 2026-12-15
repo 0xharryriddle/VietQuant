@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from vietquant import lab
-from vietquant.tools.dispatch import invoke_local_tool
+from vietquant.localtool.dispatch import invoke_local_tool
 from vietquant.viz import dashboard
 
 ROOT = Path(__file__).resolve().parents[1]

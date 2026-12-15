@@ -17,8 +17,6 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
-from vietquant.bench.score import validate_result
-from vietquant.bench.tasks import CATEGORIES, BenchError
 from vietquant.card.page import (
     BOARD_CSS,
     BOARD_SCRIPT,
@@ -31,6 +29,8 @@ from vietquant.card.page import (
     tokens_css,
     top_nav,
 )
+from vietquant.evalbench.score import validate_result
+from vietquant.evalbench.tasks import CATEGORIES, BenchError
 from vietquant.training.records import LANGS
 
 __all__ = ["BOARD_SCHEMA", "build_board", "to_html", "to_json", "to_markdown"]

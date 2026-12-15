@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 
 from vietquant.analytics import deflated_sharpe_ratio
-from vietquant.bench import tasks
-from vietquant.bench.tasks import BenchError, Item, build, format_answer, load_items
+from vietquant.evalbench import tasks
+from vietquant.evalbench.tasks import BenchError, Item, build, format_answer, load_items
 from vietquant.markets import get_market
 from vietquant.training.records import Answer
 from vietquant.training.tasks import generate
@@ -48,7 +48,7 @@ def test_ids_are_unique_stable_and_content_derived(task_set: tasks.TaskSet) -> N
 
 def test_sha_is_independent_of_the_process(task_set: tasks.TaskSet) -> None:
     """Hash seeds and import order must not change a single byte of the task set."""
-    code = "from vietquant.bench.tasks import build; print(build('v1').sha256)"
+    code = "from vietquant.evalbench.tasks import build; print(build('v1').sha256)"
     out = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True,
@@ -155,7 +155,7 @@ def test_trap_keys_come_from_the_world_oracle(task_set: tasks.TaskSet) -> None:
 def test_trap_diagnosis_options_never_include_a_same_family_pitfall(
     task_set: tasks.TaskSet,
 ) -> None:
-    from vietquant.bench import _items_traps as t
+    from vietquant.evalbench import _items_traps as t
 
     seen = 0
     for item in task_set.items:

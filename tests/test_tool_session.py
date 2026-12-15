@@ -16,8 +16,8 @@ from threading import Lock
 import pytest
 
 from vietquant import invoke_local_tool
-from vietquant.tools import session as tool_session
-from vietquant.tools.session import LocalToolSession
+from vietquant.localtool import session as tool_session
+from vietquant.localtool.session import LocalToolSession
 
 ROOT = Path(__file__).resolve().parents[1]
 STREAM = json.loads((ROOT / "examples/synthetic_stream.json").read_text(encoding="utf-8"))

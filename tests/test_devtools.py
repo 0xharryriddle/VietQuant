@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from vietquant import layers, layers_tools, plugins
+from vietquant import devtools, layers, plugins
 from vietquant.cli.main import main
 
 
@@ -92,7 +92,7 @@ def small(tmp_path: Path) -> Path:
     return root
 
 
-def files(result: layers_tools.Closure) -> set[str]:
+def files(result: devtools.Closure) -> set[str]:
     return set(result.files)
 
 
@@ -100,48 +100,48 @@ def files(result: layers_tools.Closure) -> set[str]:
 
 
 def test_a_module_needs_its_parents_only_as_empty_packages(small: Path) -> None:
-    result = layers_tools.closure("vietquant.b.m", root=small)
+    result = devtools.closure("vietquant.b.m", root=small)
     assert files(result) == {"a.core", "b.m"}
     assert result.empty == ["", "a", "b"]  # importing a.core must not run a/__init__.py
 
 
 def test_a_name_taken_from_a_package_needs_its_real_init(small: Path) -> None:
-    result = layers_tools.closure("c", root=small)  # from vietquant.a import Thing
+    result = devtools.closure("c", root=small)  # from vietquant.a import Thing
     assert files(result) == {"c", "a", "a.core", "a.other"}
     assert result.empty == [""]
 
 
 def test_a_submodule_imported_by_name_does_not_need_the_package_init(small: Path) -> None:
-    result = layers_tools.closure("e", root=small)  # from vietquant.a import core
+    result = devtools.closure("e", root=small)  # from vietquant.a import core
     assert files(result) == {"e", "a.core"}
     assert result.empty == ["", "a"]
 
 
 def test_a_lazy_root_export_keeps_the_real_root_init_and_pulls_its_module(small: Path) -> None:
-    result = layers_tools.closure("d", root=small)  # from vietquant import Thing
+    result = devtools.closure("d", root=small)  # from vietquant import Thing
     assert files(result) == {"d", "", "a.core"}
     assert result.empty == ["a"]
 
 
 def test_relative_and_literal_import_module_imports_count(small: Path) -> None:
-    assert files(layers_tools.closure("h", root=small)) == {"h", "c", "a", "a.core", "a.other"}
-    assert files(layers_tools.closure("i", root=small)) == {"i", "a.other", "b.m", "a.core"}
+    assert files(devtools.closure("h", root=small)) == {"h", "c", "a", "a.core", "a.other"}
+    assert files(devtools.closure("i", root=small)) == {"i", "a.other", "b.m", "a.core"}
 
 
 def test_imports_inside_functions_are_listed_and_followed_only_on_request(small: Path) -> None:
-    now = layers_tools.closure("f", root=small)
+    now = devtools.closure("f", root=small)
     assert files(now) == {"f"} and now.deferred == ["b.m"]
     assert now.third_party == {"yaml": "deferred"}
-    assert files(layers_tools.closure("f", deferred=True, root=small)) == {"f", "b.m", "a.core"}
+    assert files(devtools.closure("f", deferred=True, root=small)) == {"f", "b.m", "a.core"}
 
 
 def test_third_party_imports_are_classified_and_type_checking_is_skipped(small: Path) -> None:
-    result = layers_tools.closure("g", root=small)
+    result = devtools.closure("g", root=small)
     assert result.third_party == {"numpy": "required", "sklearn": "guarded"}  # no pandas, no json
 
 
 def test_deps_names_the_extra_and_requirement_that_provides_each_package(small: Path) -> None:
-    result = layers_tools.deps("g", root=small)
+    result = devtools.deps("g", root=small)
     rows = {row["import"]: row for row in result["third_party"]}
     assert rows["numpy"]["extra"] == ["fast", "ml"]  # "all" is left out when others exist
     assert rows["numpy"]["requirement"] == "numpy>=1.26,<3"
@@ -150,12 +150,12 @@ def test_deps_names_the_extra_and_requirement_that_provides_each_package(small: 
     assert rows["sklearn"]["needed"] == "guarded"
     assert result["extras"] == ["fast", "ml"]
     assert result["lines"] == len(TREE["g.py"].splitlines())
-    assert layers_tools.deps("f", root=small)["third_party"][0]["extra"] == []  # yaml: no extra
+    assert devtools.deps("f", root=small)["third_party"][0]["extra"] == []  # yaml: no extra
 
 
 def test_an_unknown_module_is_refused(small: Path) -> None:
     with pytest.raises(layers.LayerError, match="no module vietquant.nope"):
-        layers_tools.closure("vietquant.nope", root=small)
+        devtools.closure("vietquant.nope", root=small)
 
 
 def test_the_closure_covers_every_import_the_layer_scanner_sees() -> None:
@@ -163,16 +163,16 @@ def test_the_closure_covers_every_import_the_layer_scanner_sees() -> None:
     what it misses (``from pkg import submodule``) but must never lose an edge."""
     edges = [e for e in layers.scan_imports() if not e.deferred]
     for module in ("vietquant.rates.bonds", "vietquant.stats.arima", "vietquant.diagnostics"):
-        result = layers_tools.closure(module)
+        result = devtools.closure(module)
         wanted = result.files.keys() | set(result.empty)
         for edge in edges:
             if edge.importer in result.files:
                 assert edge.imported in wanted, (module, edge)
 
 
-def test_layers_tools_itself_only_needs_the_layers_module() -> None:
-    result = layers_tools.closure("vietquant.layers_tools")
-    assert files(result) == {"layers_tools", "layers"}
+def test_devtools_itself_only_needs_the_layers_module() -> None:
+    result = devtools.closure("vietquant.devtools")
+    assert files(result) == {"devtools", "layers"}
     assert result.third_party == {}
 
 
@@ -195,7 +195,7 @@ def run_isolated(out: Path, code: str) -> str:
 
 def test_extracted_modules_run_in_a_clean_interpreter(tmp_path: Path) -> None:
     out = tmp_path / "copy"
-    result = layers_tools.extract(
+    result = devtools.extract(
         ["vietquant.diagnostics", "vietquant.stats.arima", "vietquant.rates.bonds"], out
     )
     assert result["ok"], result["verified"]
@@ -213,7 +213,7 @@ def test_extracted_modules_run_in_a_clean_interpreter(tmp_path: Path) -> None:
 
     # the manifest describes exactly what is on disk
     manifest = json.loads((out / "MANIFEST.json").read_text("utf-8"))
-    assert manifest["schema"] == layers_tools.MANIFEST_SCHEMA
+    assert manifest["schema"] == devtools.MANIFEST_SCHEMA
     assert manifest["modules"] == result["modules"]
     assert set(manifest["source"]) == {"version", "commit", "dirty"}
     for entry in manifest["files"]:
@@ -260,7 +260,7 @@ def test_extracted_modules_run_in_a_clean_interpreter(tmp_path: Path) -> None:
 
 def test_diagnostics_alone_extracts_without_the_layer_module(tmp_path: Path) -> None:
     out = tmp_path / "copy"
-    result = layers_tools.extract("vietquant.diagnostics", out)
+    result = devtools.extract("vietquant.diagnostics", out)
     assert result["ok"]
     assert {e["path"] for e in result["files"]} == {
         "vietquant/__init__.py",
@@ -285,7 +285,7 @@ def test_a_third_party_import_is_retried_with_the_environment_and_named(
     small: Path, tmp_path: Path
 ) -> None:
     out = tmp_path / "copy"
-    result = layers_tools.extract("pt", out, root=small)
+    result = devtools.extract("pt", out, root=small)
     assert result["ok"], result["verified"]
     (row,) = result["verified"]
     assert row["needs"] == ["pytest"]  # the clean pass failed on it, the retry found it
@@ -294,7 +294,7 @@ def test_a_third_party_import_is_retried_with_the_environment_and_named(
 
 def test_an_extraction_that_does_not_import_is_reported(small: Path, tmp_path: Path) -> None:
     (small / "broken.py").write_text("import vietquant.gone\n", "utf-8")
-    result = layers_tools.extract(["e", "broken"], tmp_path / "copy", root=small)
+    result = devtools.extract(["e", "broken"], tmp_path / "copy", root=small)
     assert result["ok"] is False
     rows = {row["module"]: row for row in result["verified"]}
     assert rows["vietquant.e"]["ok"] is True
@@ -304,24 +304,24 @@ def test_an_extraction_that_does_not_import_is_reported(small: Path, tmp_path: P
 
 def test_an_existing_extraction_is_replaced_only_with_force(small: Path, tmp_path: Path) -> None:
     out = tmp_path / "copy"
-    layers_tools.extract("e", out, root=small)
+    devtools.extract("e", out, root=small)
     with pytest.raises(layers.LayerError, match="--force"):
-        layers_tools.extract("c", out, root=small)
-    layers_tools.extract("c", out, root=small, force=True)
+        devtools.extract("c", out, root=small)
+    devtools.extract("c", out, root=small, force=True)
     assert (out / "vietquant" / "a" / "other.py").exists()
     assert not (out / "vietquant" / "e.py").exists()
     other = tmp_path / "mine"
     (other / "vietquant").mkdir(parents=True)
     with pytest.raises(layers.LayerError, match="will not delete|--force"):
-        layers_tools.extract("e", other, root=small, force=True)
+        devtools.extract("e", other, root=small, force=True)
     assert (other / "vietquant").is_dir()  # somebody else's directory is left alone
 
 
 def test_deferred_imports_are_copied_only_on_request(small: Path, tmp_path: Path) -> None:
-    plain = layers_tools.extract("f", tmp_path / "a", root=small, verify=False)
+    plain = devtools.extract("f", tmp_path / "a", root=small, verify=False)
     assert plain["deferred_not_copied"] == ["vietquant.b.m"]
     assert plain["optional_requirements"] == ["yaml"]
-    full = layers_tools.extract("f", tmp_path / "b", root=small, deferred=True, verify=False)
+    full = devtools.extract("f", tmp_path / "b", root=small, deferred=True, verify=False)
     assert (tmp_path / "b" / "vietquant" / "b" / "m.py").exists()
     assert full["deferred_not_copied"] == []
     assert full["verified"] == []
@@ -341,7 +341,7 @@ def fake_modules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "zz_extra.py").write_text("import sklearn\n", "utf-8")
     monkeypatch.setattr(stats, "__path__", [*stats.__path__, str(tmp_path)])
     names = [f"vietquant.stats.zz_{n}" for n in ("fine", "boom", "extra", "absent")]
-    monkeypatch.setattr(layers_tools, "module_names", lambda root=None: names)
+    monkeypatch.setattr(devtools, "module_names", lambda root=None: names)
     yield names
     for name in names:
         sys.modules.pop(name, None)
@@ -350,7 +350,7 @@ def fake_modules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.skipif(importlib.util.find_spec("sklearn") is not None, reason="sklearn is installed")
 def test_doctor_reports_each_failing_module_with_its_layer_and_first_line(fake_modules) -> None:
-    report = layers_tools.doctor("foundation")
+    report = devtools.doctor("foundation")
     (entry,) = report["layers"]
     assert report["ok"] is False and entry["status"] == "failed"
     assert entry["modules"] == {"total": 4, "ok": 1, "failed": 2, "skipped": 1}
@@ -362,7 +362,7 @@ def test_doctor_reports_each_failing_module_with_its_layer_and_first_line(fake_m
     (skipped,) = entry["skipped"]
     assert (skipped["module"], skipped["missing"]) == ("vietquant.stats.zz_extra", "sklearn")
     assert skipped["extras"][0] in {"ml"}  # an optional extra provides it: skipped, not failed
-    strict = layers_tools.doctor("foundation", strict=True)
+    strict = devtools.doctor("foundation", strict=True)
     assert strict["failed"] == report["failed"] + 1
 
 
@@ -416,7 +416,7 @@ def engines_components(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_doctor_calls_selftest_and_reports_what_it_finds(plugged) -> None:
-    report = layers_tools.doctor("engines")
+    report = devtools.doctor("engines")
     entry = engines_components(report)
     failures = {row["name"]: row for row in entry["failures"] if row["kind"] == "selftest"}
     assert set(failures) == {
@@ -441,7 +441,7 @@ def test_doctor_calls_selftest_and_reports_what_it_finds(plugged) -> None:
     assert entry["components"]["selftests"] == 4 + built_in
     assert entry["components"]["selftest_failed"] == 3
     assert report["ok"] is False
-    quiet = engines_components(layers_tools.doctor("engines", selftest=False))
+    quiet = engines_components(devtools.doctor("engines", selftest=False))
     assert quiet["components"]["selftests"] == 0
     assert not [row for row in quiet["failures"] if row["kind"] == "selftest"]
 
@@ -454,7 +454,7 @@ def test_doctor_reports_an_entry_point_that_does_not_load(monkeypatch) -> None:
     monkeypatch.setattr(plugins.cost_models, "_loaded", {})
     row = next(
         r
-        for r in engines_components(layers_tools.doctor("engines"))["failures"]
+        for r in engines_components(devtools.doctor("engines"))["failures"]
         if r["name"] == "cost_models:broken_cost"
     )
     assert row["kind"] == "component" and row["target"] == "no_such_module:factory"
@@ -465,7 +465,7 @@ def test_a_switched_off_component_is_off_not_failed(plugged) -> None:
     layers.disable("cost_models", "zz_sick")
     layers.disable("cost_models", "zz_crashing")
     layers.disable("cost_models", "zz_wrong")
-    entry = engines_components(layers_tools.doctor("engines"))
+    entry = engines_components(devtools.doctor("engines"))
     assert entry["components"]["off"] == 3
     assert not [row for row in entry["failures"] if row["kind"] == "selftest"]
     assert entry["status"] == "ok"
@@ -474,7 +474,7 @@ def test_a_switched_off_component_is_off_not_failed(plugged) -> None:
 def test_layers_above_the_top_layer_are_off_and_not_imported(monkeypatch) -> None:
     monkeypatch.setenv("VIETQUANT_TOP_LAYER", "data")
     monkeypatch.setattr(layers, "_profile", None)
-    report = layers_tools.doctor()
+    report = devtools.doctor()
     status = {e["id"]: e["status"] for e in report["layers"]}
     assert status["foundation"] == "ok" and status["data"] == "ok"
     assert {status[k] for k in ("models", "engines", "runs", "cards", "agents")} == {"off"}
@@ -485,11 +485,11 @@ def test_layers_above_the_top_layer_are_off_and_not_imported(monkeypatch) -> Non
 
 def test_an_unknown_layer_is_refused() -> None:
     with pytest.raises(layers.LayerError, match="unknown layer"):
-        layers_tools.doctor("basement")
+        devtools.doctor("basement")
 
 
 def test_doctor_passes_on_this_tree() -> None:
-    report = layers_tools.doctor()
+    report = devtools.doctor()
     assert [e["id"] for e in report["layers"]] == [item.id for item in layers.STACK]
     bad = [row for e in report["layers"] for row in e["failures"]]
     assert bad == [] and report["ok"] is True

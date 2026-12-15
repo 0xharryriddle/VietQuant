@@ -261,9 +261,9 @@ def _top(args: argparse.Namespace) -> int:
 
 
 def _doctor(args: argparse.Namespace) -> int:
-    from vietquant import layers_tools
+    from vietquant import devtools
 
-    report = layers_tools.doctor(args.layer, selftest=not args.no_selftest, strict=args.strict)
+    report = devtools.doctor(args.layer, selftest=not args.no_selftest, strict=args.strict)
     if args.json:
         _emit(report)
         return 0 if report["ok"] else 1
@@ -294,9 +294,9 @@ def _doctor(args: argparse.Namespace) -> int:
 
 
 def _deps(args: argparse.Namespace) -> int:
-    from vietquant import layers_tools
+    from vietquant import devtools
 
-    result = layers_tools.deps(args.module)
+    result = devtools.deps(args.module)
     if args.json:
         _emit(result)
         return 0
@@ -327,9 +327,9 @@ def _deps(args: argparse.Namespace) -> int:
 
 
 def _extract(args: argparse.Namespace) -> int:
-    from vietquant import layers_tools
+    from vietquant import devtools
 
-    result = layers_tools.extract(
+    result = devtools.extract(
         args.modules,
         args.out,
         deferred=args.deferred,

@@ -24,7 +24,6 @@ _SUBPACKAGES = frozenset(
         "app",
         "ask",
         "backtest",
-        "bench",
         "card",
         "cli",
         "core",
@@ -32,6 +31,7 @@ _SUBPACKAGES = frozenset(
         "diagnostics",
         "data",
         "derivatives",
+        "evalbench",
         "experiments",
         "fast",
         "features",
@@ -309,8 +309,8 @@ _EXPORTS: dict[str, str] = {
     "register_slippage_model": "vietquant.plugins",
     "register_strategy": "vietquant.plugins",
     # local tools and CLI
-    "LocalToolSession": "vietquant.tools.session",
-    "invoke_local_tool": "vietquant.tools.dispatch",
+    "LocalToolSession": "vietquant.localtool.session",
+    "invoke_local_tool": "vietquant.localtool.dispatch",
     "environment_info": "vietquant.cli.main",
     "main": "vietquant.cli.main",
     # orders and exits

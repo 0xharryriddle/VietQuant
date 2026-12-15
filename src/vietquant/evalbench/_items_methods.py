@@ -13,8 +13,8 @@ import random
 from typing import Any
 
 from vietquant.analytics import deflated_sharpe_ratio
-from vietquant.bench._common import LETTERS, choice_prompt, item_id, shuffled, t
-from vietquant.bench.tasks import Item
+from vietquant.evalbench._common import LETTERS, choice_prompt, item_id, shuffled, t
+from vietquant.evalbench.tasks import Item
 from vietquant.training.records import LANGS, Answer
 from vietquant.training.tasks import SYSTEM
 

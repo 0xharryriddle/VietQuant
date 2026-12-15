@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vietquant.bench.tasks import FINAL_PREFIX, BenchError, Item, format_answer
+from vietquant.evalbench.tasks import FINAL_PREFIX, BenchError, Item, format_answer
 
 __all__ = [
     "BASELINES",
