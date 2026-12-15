@@ -32,7 +32,9 @@ def mini_suite(tmp_path: Path) -> Path:
 
 def _collect(suite: Path, *args: str, shuffle: str | None = None) -> list[str]:
     env = {
-        k: v for k, v in os.environ.items() if k not in {"PYTEST_ADDOPTS", "VIETQUANT_TEST_SHUFFLE"}
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"PYTEST_ADDOPTS", "VIETQUANT_TEST_SHUFFLE", "VIETQUANT_TEST_SHARD"}
     }
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     if shuffle is not None:
