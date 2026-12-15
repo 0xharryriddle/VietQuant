@@ -717,7 +717,7 @@ def test_canonical_complete_agents_archive_is_accepted(
 
 @needs_git
 @pytest.mark.parametrize(
-    "stray", ["vietquant/__init__.py", "vietquant/viz/assets/dashboard.js", "vietquant/lab.py"]
+    "stray", ["vietquant/__init__.py", "vietquant/viz/assets/dashboard.js", "vietquant/lab/run.py"]
 )
 def test_agents_wheel_rejects_a_core_file(
     tmp_path: Path, checker: ModuleType, agents_wheel_files: tuple[str, ...], stray: str
@@ -788,7 +788,7 @@ def test_agents_sdist_rejects_a_core_file_and_the_core_sdist_rejects_a_moved_one
 ) -> None:
     agents = tmp_path / "agents.tar.gz"
     names = [f"{AGENTS_SDIST_ROOT}/{n}" for n in agents_sdist_files]
-    write_sdist(agents, [*names, f"{AGENTS_SDIST_ROOT}/src/vietquant/lab.py"])
+    write_sdist(agents, [*names, f"{AGENTS_SDIST_ROOT}/src/vietquant/lab/run.py"])
     with pytest.raises(ValueError, match="Unexpected sdist files"):
         checker.validate_sdist(agents, dist=AGENTS)
     core = tmp_path / "core.tar.gz"
@@ -811,7 +811,7 @@ def test_split_check_rejects_a_shared_and_a_missing_file(
     write_wheel(core, wheel_files)
     write_agents_wheel(agents, agents_wheel_files)
     assert checker.validate_split(core, agents) > 500
-    write_agents_wheel(agents, [*agents_wheel_files, "vietquant/lab.py"])
+    write_agents_wheel(agents, [*agents_wheel_files, "vietquant/lab/run.py"])
     with pytest.raises(ValueError, match="both wheels"):
         checker.validate_split(core, agents)
     write_agents_wheel(agents, [n for n in agents_wheel_files if n != "vietquant/card/model.py"])
@@ -821,7 +821,7 @@ def test_split_check_rejects_a_shared_and_a_missing_file(
 
 def test_the_hook_must_list_real_packages_and_modules(checker: ModuleType) -> None:
     with pytest.raises(ValueError, match="has no files"):
-        checker.expected_wheel_package_files(files=["src/vietquant/lab.py"], dist=AGENTS)
+        checker.expected_wheel_package_files(files=["src/vietquant/lab/run.py"], dist=AGENTS)
 
 
 def test_both_projects_carry_one_version_and_pin_each_other(

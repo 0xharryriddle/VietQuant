@@ -385,7 +385,7 @@ def test_the_import_rules_still_hold_in_a_tree_without_the_agents_modules(tmp_pa
     base = tmp_path / "vietquant"
     shutil.copytree(SRC, base, ignore=skip)
     assert not (base / "card").exists() and not (base / "cli" / "studio.py").exists()
-    assert (base / "cli" / "lab.py").exists() and (base / "lab.py").exists()
+    assert (base / "cli" / "lab.py").exists() and (base / "lab" / "run.py").exists()
     assert layers.check_imports(base) == []
 
 
