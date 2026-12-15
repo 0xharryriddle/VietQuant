@@ -8,8 +8,10 @@ and returns plain data plus a :class:`CalibratedHft` that builds the settings fo
 Feed latency
 ------------
 ``ts_init - ts_event`` of every market event, per instrument and event kind, with quantiles
-(:func:`feed_latency`).  A negative value is clock skew between the exchange stamp and the local
-clock; it is counted and reported, not hidden.
+(:func:`feed_latency`).  The minimum is reported next to the quantiles.  A negative value is clock
+skew between the exchange stamp and the local clock (the local clock runs behind the venue's); it
+is counted, flagged in :meth:`CalibratedHft.report` and noted in ``notes``, not hidden.
+``HftBacktest`` raises such local stamps to the exchange stamp (lookahead otherwise).
 
 Order latency
 -------------
@@ -1036,9 +1038,15 @@ class CalibratedHft:
             if "/" in key:
                 continue
             lines.append(
-                f"feed latency {key}: n={st.n} p50={st.q50 / 1e6:.3f} ms p90={st.q90 / 1e6:.3f} ms"
-                f" p99={st.q99 / 1e6:.3f} ms p99.9={st.q999 / 1e6:.3f} ms max={st.max / 1e6:.3f} ms"
-                + (f" ({st.negative} negative: clock skew)" if st.negative else "")
+                f"feed latency {key}: n={st.n} min={st.min / 1e6:.3f} ms p50={st.q50 / 1e6:.3f} ms"
+                f" p90={st.q90 / 1e6:.3f} ms p99={st.q99 / 1e6:.3f} ms p99.9={st.q999 / 1e6:.3f} ms"
+                f" max={st.max / 1e6:.3f} ms"
+                + (
+                    f" NEGATIVE LAG: {st.negative} events stamped after they arrived, the local"
+                    " clock is behind the venue's"
+                    if st.negative
+                    else ""
+                )
             )
         if self.order is not None:
             o = self.order
@@ -1142,6 +1150,14 @@ def calibrate(
             except ValueError as exc:
                 notes.append(f"queue model not fitted: {exc}")
         fees = fit_fees(orders, fee_schedules) if orders else None
+        skewed = {k: st for k, st in feed.items() if "/" not in k and st.negative}
+        for key, st in skewed.items():
+            notes.append(
+                f"feed latency {key}: the local clock is behind the venue's (minimum lag "
+                f"{st.min / 1e6:.3f} ms, {st.negative} of {st.n} events negative); a replay "
+                "raises those local stamps to the exchange stamp, so fix the clock (NTP/PTP) "
+                "before trusting latency-sensitive results"
+            )
         if order is not None and not order.venue_clock:
             notes.append(
                 "ts_event == ts_init on every order event: entry/response cannot be separated"
