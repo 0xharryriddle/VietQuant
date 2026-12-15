@@ -47,7 +47,6 @@ from vietquant.runtime.venues import BrokerVenue, is_reconnect
 
 D = Decimal
 S = OrderState
-NODE = "vietquant.runtime.node"
 
 
 class Idle(Strategy):
@@ -377,7 +376,9 @@ def dead_man_node(tmp_path, broker, feed=None, *, run=None, mode="testnet", **co
 def test_the_dead_man_switch_is_armed_at_start_rearmed_and_cleared_at_the_end(
     tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(f"{NODE}._DEAD_MAN_BEATS", 400.0)  # a beat every 25 ms for 10 s
+    monkeypatch.setattr(
+        "vietquant.runtime.nodekill._DEAD_MAN_BEATS", 400.0
+    )  # a beat every 25 ms for 10 s
     broker = DeadManBroker()
     node = dead_man_node(tmp_path, broker, run={"dead_man_s": 10})
 
@@ -408,14 +409,14 @@ def test_the_dead_man_switch_defaults_to_60_seconds_on_testnet_and_can_be_turned
 
 @pytest.mark.parametrize("bad", ["60", True, 5, -1])
 def test_dead_man_seconds_are_validated(tmp_path, bad):
-    from vietquant.runtime.node import NodeConfigError
+    from vietquant.runtime.nodeconfig import NodeConfigError
 
     with pytest.raises(NodeConfigError, match="dead_man_s"):
         dead_man_node(tmp_path, DeadManBroker(), run={"dead_man_s": bad})
 
 
 def test_the_heartbeat_stops_once_the_kill_switch_is_armed(tmp_path, monkeypatch):
-    monkeypatch.setattr(f"{NODE}._DEAD_MAN_BEATS", 400.0)
+    monkeypatch.setattr("vietquant.runtime.nodekill._DEAD_MAN_BEATS", 400.0)
     broker = DeadManBroker()
     node = dead_man_node(tmp_path, broker, run={"dead_man_s": 10})
 
@@ -431,7 +432,7 @@ def test_the_heartbeat_stops_once_the_kill_switch_is_armed(tmp_path, monkeypatch
 
 
 def test_a_failed_arm_is_logged_on_testnet_and_a_failed_heartbeat_is_retried(tmp_path, monkeypatch):
-    monkeypatch.setattr(f"{NODE}._DEAD_MAN_BEATS", 400.0)
+    monkeypatch.setattr("vietquant.runtime.nodekill._DEAD_MAN_BEATS", 400.0)
     broker = DeadManBroker()
     broker.fail_beats = True
     node = dead_man_node(tmp_path, broker, run={"dead_man_s": 10})
@@ -538,7 +539,7 @@ def consume_node(tmp_path, *, conflate: bool) -> tuple[TradingNode, list]:
 
 
 def test_the_consumer_yields_to_the_event_loop_through_a_backlog(tmp_path):
-    from vietquant.runtime.node import _STOP
+    from vietquant.runtime.nodekill import _STOP
 
     node, seen = consume_node(tmp_path, conflate=False)
     progress: list[int] = []
@@ -565,7 +566,8 @@ def test_the_consumer_yields_to_the_event_loop_through_a_backlog(tmp_path):
 
 
 def test_quote_conflation_keeps_the_newest_quote_per_instrument_and_counts_the_drops(tmp_path):
-    from vietquant.runtime.node import _CONFLATE_BACKLOG, _STOP
+    from vietquant.runtime.node import _CONFLATE_BACKLOG
+    from vietquant.runtime.nodekill import _STOP
 
     other = "BINANCE_USDM:BTCUSDT"
 
@@ -616,7 +618,7 @@ class ModifyVenue(StubVenue):
 
 def test_a_modify_refused_by_risk_arms_the_whole_kill_switch():
     venue = ModifyVenue()
-    from vietquant.runtime.node import Runtime
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.risk import RiskConfig
 
     rt = Runtime(

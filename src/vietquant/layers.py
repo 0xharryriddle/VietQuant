@@ -316,7 +316,7 @@ DEFERRED: dict[str, tuple[str, ...]] = {
     "rl.trading": ("lab",),
     "rl.tune": ("lab",),
     "rl.validation": ("lab", "rl.experiment"),
-    "runtime.node": ("lab", "lake"),
+    "runtime.nodebuild": ("lab", "lake"),
     "server.routes": ("cli",),
     "trapbench.runs": ("mcp",),
 }

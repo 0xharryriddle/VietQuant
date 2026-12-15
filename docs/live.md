@@ -100,7 +100,8 @@ from decimal import Decimal
 
 from vietquant.markets import get_market
 from vietquant.runtime.events import QuoteTick
-from vietquant.runtime.node import RulesRegistry, Runtime
+from vietquant.runtime.kernel import Runtime
+from vietquant.runtime.rules import RulesRegistry
 from vietquant.runtime.strategy import Strategy
 from vietquant.runtime.venues.sim import SimulatedVenue
 
@@ -299,7 +300,8 @@ from decimal import Decimal as D
 
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.runtime.executors import AlgoExecutor
-from vietquant.runtime.node import Runtime, rules_from_instrument
+from vietquant.runtime.kernel import Runtime
+from vietquant.runtime.rules import rules_from_instrument
 from vietquant.runtime.replay import bar_events
 from vietquant.runtime.venues.sim import SimulatedVenue
 
@@ -379,7 +381,7 @@ from vietquant.core.domain import Side
 from vietquant.hft.latency import ConstantLatency
 from vietquant.markets.base import FeeSchedule, MarketRules, TickLadder, TradingCalendar
 from vietquant.runtime.events import QuoteTick, TradeTick
-from vietquant.runtime.node import Runtime
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.strategy import Strategy
 from vietquant.runtime.venues.sim import SimulatedVenue
 

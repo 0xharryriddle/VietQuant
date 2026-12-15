@@ -6,7 +6,7 @@ gap, a restart), when somebody trades by hand, or when a bug books the wrong qua
 module is the sans-IO core of the check: it takes the local view and the venue's snapshot and
 returns the mismatches.  It does no network, no asyncio and reads no clock (the caller passes
 the time); :class:`~vietquant.runtime.node.TradingNode` fetches the snapshots from the brokers
-every ``interval_s`` and after a reconnect, and :class:`~vietquant.runtime.node.Runtime` applies
+every ``interval_s`` and after a reconnect, and :class:`~vietquant.runtime.kernel.Runtime` applies
 the policy.
 
 Mismatch kinds (:class:`Kind`) and the default policy (``log``, ``adopt`` the venue's state, or

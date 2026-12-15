@@ -53,7 +53,7 @@ from vietquant.runtime.events import (
 
 if TYPE_CHECKING:
     from vietquant.bot.config import AlertConfig
-    from vietquant.runtime.node import Runtime
+    from vietquant.runtime.kernel import Runtime
 
 __all__ = ["Alert", "SessionMonitor", "quantiles", "welch"]
 

@@ -148,7 +148,7 @@ def test_oracle_does_not_import_the_engine():
 def test_importing_trapbench_loads_no_engine():
     code = (
         "import sys, vietquant.trapbench as t; t.TRAPS; "
-        "bad = [m for m in ('vietquant.backtest.engine', 'vietquant.runtime.node', 'numpy') "
+        "bad = [m for m in ('vietquant.backtest.engine', 'vietquant.runtime.kernel', 'numpy') "
         "if m in sys.modules]; print(bad)"
     )
     out = subprocess.run(

@@ -11,7 +11,8 @@ import pytest
 from vietquant.backtest.engine import BacktestConfig, run_backtest
 from vietquant.backtest.strategy import build_strategy
 from vietquant.data.bars import MarketData, synthetic_universe
-from vietquant.runtime.node import NodeConfigError, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 
 START = datetime(2025, 1, 1, tzinfo=UTC)
 PARAMS = {"window": 10, "entry": 1.0, "exit": 0.3}

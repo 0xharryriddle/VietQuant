@@ -200,7 +200,7 @@ The cross-venue page is candid about the first plot he asks for: the difference 
 
 | Need | Tool |
 |---|---|
-| A single-threaded event runtime with callbacks, and a sans-IO core | `runtime.node`, `runtime.strategy`; `hft.alpha.SignalEngine`, `optimal.mm_kit.MakerKit` |
+| A single-threaded event runtime with callbacks, and a sans-IO core | `runtime.kernel`, `runtime.strategy`; `hft.alpha.SignalEngine`, `optimal.mm_kit.MakerKit` |
 | The same maker logic in the simulator and live, with a parity test | `hft.strategies.CrossVenueMaker` and `runtime.cross_venue.CrossVenueMaker` share the kit; [Cross-venue market making](cross-venue.md) |
 | A native hot path | `hft.hotpath` (`PyHotPath`, `NativeHotPath`), fixed-point; [Hot path](hot-path.md) |
 | Exact decimals for prices and sizes | `core.domain`: `Decimal`; venue-prefixed instrument ids such as `HYPERLIQUID:BTC` |

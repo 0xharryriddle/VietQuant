@@ -28,7 +28,7 @@ from vietquant.runtime.events import (
     StatusEvent,
     TradeTick,
 )
-from vietquant.runtime.node import Runtime
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.risk import RiskConfig
 from vietquant.runtime.strategy import Strategy
 from vietquant.runtime.venues.sim import SimulatedVenue

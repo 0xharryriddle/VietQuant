@@ -32,7 +32,8 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.runtime.node import NodeConfigError, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.recorder import MemorySink
 from vietquant.runtime.strategy import Strategy, register_strategy
 
@@ -296,7 +297,7 @@ def test_record_then_replay_reproduces_the_backtest(tmp_path):
     for key in ("commission_bps", "sell_tax_bps"):  # fees now come from the explicit rules
         del replay_cfg["venue"][key]
     replay_cfg["venue"]["max_leverage"] = "1"  # the synthetic default, stated explicitly here
-    from vietquant.runtime.node import rules_from_instrument
+    from vietquant.runtime.rules import rules_from_instrument
 
     instruments, _ = synthetic_universe(
         ["AAA", "BBB", "CCC"], start=datetime.fromisoformat(START), periods=150, seed=21
@@ -323,7 +324,7 @@ def test_record_to_the_lake_and_replay_from_it(tmp_path):
     pytest.importorskip("pyarrow")
     pytest.importorskip("duckdb")
     from vietquant.lake import Lake
-    from vietquant.runtime.node import rules_from_instrument
+    from vietquant.runtime.rules import rules_from_instrument
 
     root = tmp_path / "lake"
     original = TradingNode(
@@ -924,7 +925,7 @@ def test_sigint_shuts_a_live_session_down_gracefully():
 
 
 def test_venue_exceptions_reject_the_order_instead_of_losing_it():
-    from vietquant.runtime.node import Runtime
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.venues.sim import SimulatedVenue
 
     class Exploding(SimulatedVenue):
@@ -941,7 +942,7 @@ def test_venue_exceptions_reject_the_order_instead_of_losing_it():
 
 
 def test_venue_reports_for_unknown_orders_raise_in_backtests_and_are_logged_live():
-    from vietquant.runtime.node import Runtime
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.oms import UnknownOrder
     from vietquant.runtime.venues.sim import SimulatedVenue
 

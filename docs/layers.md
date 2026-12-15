@@ -41,7 +41,7 @@ ok: no module imports a higher layer at module level; 36 deferred upward imports
 Two kinds of upward import exist, and both are recorded in `vietquant.layers`:
 
 - **Bridge modules.** A module can live in a lower package and belong to a higher layer. `vietquant.ml.strategy` is a backtest strategy, so it belongs to `engines` although `ml` is a `models` package. The package does not import its bridge modules when you import it: `import vietquant.ml` does not load the backtest engine, and `vietquant.ml.MLSignalStrategy` loads it on first use.
-- **Deferred imports.** A function can import a higher layer when it runs. `vietquant.runtime.node` imports `vietquant.lake` only when a node records to the lake. Every such import is listed in `layers.DEFERRED`; it is a feature that stops when the higher layer is off.
+- **Deferred imports.** A function can import a higher layer when it runs. `vietquant.runtime.nodebuild` imports `vietquant.lake` only when a node records to the lake. Every such import is listed in `layers.DEFERRED`; it is a feature that stops when the higher layer is off.
 
 The check fails when an import is in neither list, and when a listed import no longer exists. It reads `import` statements and literal `import_module("vietquant....")` calls. A module name built at run time is not visible to it.
 

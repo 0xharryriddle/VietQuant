@@ -28,7 +28,7 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.runtime.node import Runtime
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.recorder import MemorySink, Recorder
 from vietquant.runtime.venues.sim import SimulatedVenue
 

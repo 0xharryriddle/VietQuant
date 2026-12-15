@@ -1,9 +1,10 @@
 """Kill switch policy: when to trip, what a trip leaves behind, and how to reset it.
 
 The kill switch itself (blocking orders, cancelling at every broker, optionally flattening)
-lives in :class:`~vietquant.runtime.node.Runtime` and :class:`~vietquant.runtime.node.TradingNode`;
-this module is the sans-IO core they share.  It does no network, no asyncio and reads no clock:
-every method takes the time (nanoseconds, any consistent clock) from its caller.
+lives in :class:`~vietquant.runtime.kernel.Runtime` and
+:class:`~vietquant.runtime.node.TradingNode`; this module is the sans-IO core they share.  It
+does no network, no asyncio and reads no clock: every method takes the time (nanoseconds, any
+consistent clock) from its caller.
 
 * :class:`KillConfig` -- the ``killswitch`` section of a node config (strict ``from_dict``).
 * :class:`KillMonitor` -- the *automatic* triggers that need observations over time: stale

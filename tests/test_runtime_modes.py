@@ -29,8 +29,10 @@ from vietquant import diagnostics as diag
 from vietquant.backtest.orders import OrderSpec
 from vietquant.core.domain import Side
 from vietquant.runtime.events import AccountEvent, FillEvent, OrderState, TimerEvent
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.killswitch import read_state
-from vietquant.runtime.node import NodeConfigError, Runtime, TradingNode, killswitch_paths
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError, killswitch_paths
 from vietquant.runtime.risk import RiskConfig
 from vietquant.runtime.strategy import Strategy, register_strategy
 

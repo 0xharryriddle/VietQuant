@@ -22,7 +22,9 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.runtime.node import NodeResult, Runtime, TradingNode
+from vietquant.runtime.kernel import Runtime
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.noderesult import NodeResult
 from vietquant.runtime.recorder import MemorySink, Recorder
 from vietquant.runtime.strategy import OrderSpec
 from vietquant.runtime.venues.sim import FeedLag, SimulatedVenue
@@ -625,7 +627,7 @@ def test_node_venue_options_reach_the_venue_and_are_validated():
     )
     assert default.runtime.venue.match_clock == "exchange"
     assert default.runtime.venue.clock_offset_ns == 0
-    from vietquant.runtime.node import NodeConfigError
+    from vietquant.runtime.nodeconfig import NodeConfigError
 
     for venue, message in (
         ({"match_clock": "wall"}, "match_clock"),

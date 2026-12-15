@@ -156,11 +156,12 @@ def node_extension(
     """Build the ``register_routes(table, server)`` extension for ``specs``.
 
     Every spec is built once here so configuration errors surface at startup (a
-    :class:`~vietquant.runtime.node.NodeConfigError`, also for a ``live`` node without
+    :class:`~vietquant.runtime.nodeconfig.NodeConfigError`, also for a ``live`` node without
     ``allow_live``).  ``factory(config, base_dir=..., allow_live=...)`` defaults to
     ``TradingNode``; tests pass a partial with ``provider_factory``/``events``/``rules``.
     """
-    from vietquant.runtime.node import NodeConfigError, TradingNode
+    from vietquant.runtime.node import TradingNode
+    from vietquant.runtime.nodeconfig import NodeConfigError
 
     if market_data_ms is not None and market_data_ms < 0:
         raise ValueError("market_data_ms must be non-negative")
@@ -509,7 +510,7 @@ class _Nodes:
         entry = self._entry(req)
         if entry.state in _BUSY:
             raise ApiError(409, "node_busy", f"Node {entry.name!r} is already {entry.state}.")
-        from vietquant.runtime.node import NodeConfigError
+        from vietquant.runtime.nodeconfig import NodeConfigError
 
         try:
             node = self.make(
@@ -554,7 +555,7 @@ class _Nodes:
             self._end(entry, job.error[2] if job.error else "job failed")
 
     async def _run_live(self, entry: _Entry, node: TradingNode) -> None:
-        from vietquant.runtime.node import NodeConfigError
+        from vietquant.runtime.nodeconfig import NodeConfigError
 
         error = None
         try:
