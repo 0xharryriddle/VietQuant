@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from vietquant import analytics
+from vietquant.core.spec import _object, _text
 from vietquant.data.bars import MarketData
 from vietquant.experiments.registry import (
     ExperimentStore,
@@ -535,6 +536,27 @@ class Study:
             elif hypothesis and not row["hypothesis"]:
                 conn.execute("UPDATE studies SET hypothesis = ? WHERE name = ?", (hypothesis, name))
         return cls(name, store)
+
+    @classmethod
+    def from_config(cls, value: object, base_dir: Path | None = None) -> Study:
+        """The study named by a config ``study`` value: a name, or
+        ``{"name": ..., "path": ..., "hypothesis": ...}`` (``path`` relative to ``base_dir``).
+
+        Raises :class:`~vietquant.core.spec.LabConfigError` on a malformed value.
+        """
+        if isinstance(value, str):
+            value = {"name": value}
+        value = _object(value, "study", required={"name"}, optional={"path", "hypothesis"})
+        path = value.get("path")
+        if path is not None:
+            path = Path(_text(path, "study.path"))
+            if base_dir is not None and not path.is_absolute():
+                path = base_dir / path
+        return cls.open(
+            _text(value["name"], "study.name"),
+            path=path,
+            hypothesis=_text(value.get("hypothesis"), "study.hypothesis"),
+        )
 
     @property
     def path(self) -> Path:

@@ -173,13 +173,14 @@ Freeze one configuration and score it on the sealed year, exactly once:
 import json
 
 from vietquant import lab
+from vietquant.data.spec import load_data
 from vietquant.research.study import LockboxSpent, Study, equity_returns
 
 study = Study.open("momentum", path="research.db")
 spec = json.load(open("momentum.json"))
 spec.pop("study"), spec.pop("sweep")
 spec["strategy"]["params"].update(lookback=189, top=6)  # the frozen choice
-data = lab.load_data(spec["data"]).data  # the full series, lockbox included
+data = load_data(spec["data"]).data  # the full series, lockbox included
 
 
 def evaluate(_full):

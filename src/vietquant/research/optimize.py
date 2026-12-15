@@ -269,12 +269,12 @@ class LabEvaluator(Evaluator):
         self.trading = objective.needs_trading
 
     def _loaded(self) -> Any:
-        from vietquant import lab
+        from vietquant.data.spec import load_data
 
         key = config_hash({"data": self.config["data"], "base": str(self.base_dir)})
         with _LAB_LOCK:
             if key not in _LAB_DATA:
-                _LAB_DATA[key] = lab.load_data(self.config["data"], base_dir=self.base_dir)
+                _LAB_DATA[key] = load_data(self.config["data"], base_dir=self.base_dir)
             return _LAB_DATA[key]
 
     def timeline(self) -> Sequence[int]:
@@ -335,6 +335,7 @@ class LabEvaluator(Evaluator):
         from vietquant import lab
         from vietquant.backtest.engine import run_backtest
         from vietquant.backtest.strategy import build_strategy
+        from vietquant.core.spec import resolve_file_params
         from vietquant.research.study import equity_returns
 
         loaded = self._loaded()
@@ -345,7 +346,7 @@ class LabEvaluator(Evaluator):
             if self.guard is not None:
                 spec = self.guard(spec) or spec
             name, strategy_params = lab.strategy_spec(spec["strategy"])
-            strategy_params = lab.resolve_file_params(strategy_params, self.base_dir)
+            strategy_params = resolve_file_params(strategy_params, self.base_dir)
             config = lab.backtest_config(spec, data.symbols, base_dir=self.base_dir)
             instruments = loaded.instruments
             if config.markets:

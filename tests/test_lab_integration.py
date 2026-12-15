@@ -14,7 +14,10 @@ from pathlib import Path
 import pytest
 
 from vietquant import lab
+from vietquant.data.spec import load_data
+from vietquant.lab.book import _bucket_trades
 from vietquant.localtool.dispatch import invoke_local_tool
+from vietquant.market.spec import book_spec
 from vietquant.viz import dashboard
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,7 +102,7 @@ def test_backtest_config_rejects_invalid_input(mutation, message: str) -> None:
 def test_csv_backtest_matches_synthetic_backtest(tmp_path: Path) -> None:
     from vietquant.data.bars import write_bars_csv
 
-    loaded = lab.load_data(SMALL_BACKTEST["data"])
+    loaded = load_data(SMALL_BACKTEST["data"])
     bars = [
         loaded.data.bar(symbol, ts)
         for symbol in loaded.data.symbols
@@ -116,13 +119,13 @@ def test_csv_backtest_matches_synthetic_backtest(tmp_path: Path) -> None:
 
 
 def test_book_payload_is_consistent_with_simulation() -> None:
-    spec = lab.book_spec(SMALL_BOOK)
+    spec = book_spec(SMALL_BOOK)
     simulation = lab.run_book(spec)
     payload = lab.book_payload(spec, simulation)
     dashboard.validate_payload(payload)
     assert len(payload["frames"]) == len(simulation.snapshots)
     assert len(payload["trades"]) == len(simulation.trades) > 0
-    bucketed = sum(len(b) for b in lab._bucket_trades(simulation.snapshots, simulation.trades))
+    bucketed = sum(len(b) for b in _bucket_trades(simulation.snapshots, simulation.trades))
     assert bucketed == len(simulation.trades)
     for frame in payload["frames"]:
         if frame["bids"] and frame["asks"]:
@@ -131,7 +134,7 @@ def test_book_payload_is_consistent_with_simulation() -> None:
 
 
 def test_stream_frames_match_batch_payload() -> None:
-    spec = lab.book_spec(SMALL_BOOK)
+    spec = book_spec(SMALL_BOOK)
     batch = lab.book_payload(spec, lab.run_book(spec))
     streamed = list(lab.stream_frames(spec))
     assert len(streamed) == len(batch["frames"])
@@ -143,11 +146,11 @@ def test_stream_frames_match_batch_payload() -> None:
 
 def test_book_spec_rejects_invalid_input() -> None:
     with pytest.raises(lab.LabConfigError, match="duration_s"):
-        lab.book_spec({**SMALL_BOOK, "duration_s": 10_000})
+        book_spec({**SMALL_BOOK, "duration_s": 10_000})
     with pytest.raises(lab.LabConfigError, match="agent.type"):
-        lab.book_spec({**SMALL_BOOK, "agent": {"type": "random"}})
+        book_spec({**SMALL_BOOK, "agent": {"type": "random"}})
     with pytest.raises(lab.LabConfigError, match="flow"):
-        lab.book_spec({**SMALL_BOOK, "flow": {"no_such_param": 1}})
+        book_spec({**SMALL_BOOK, "flow": {"no_such_param": 1}})
 
 
 def test_cli_backtest_book_demo_and_refusals(tmp_path: Path) -> None:
@@ -205,7 +208,7 @@ def test_tool_lab_methods_are_bounded_and_synthetic_only() -> None:
 def test_live_server_streams_frames_and_guards_host() -> None:
     from vietquant.live import LiveServer
 
-    spec = lab.book_spec(SMALL_BOOK)
+    spec = book_spec(SMALL_BOOK)
     with pytest.raises(ValueError, match="loopback"):
         LiveServer(spec, host="0.0.0.0", port=0)
     server = LiveServer(spec, port=0, speed=1000, max_frames=5).start()
@@ -252,7 +255,7 @@ def test_review_regressions_factor_href_and_bind_host() -> None:
     from vietquant.live import LiveServer
 
     with pytest.raises(ValueError, match="loopback"):
-        LiveServer(lab.book_spec(SMALL_BOOK), host="::1", port=0)
+        LiveServer(book_spec(SMALL_BOOK), host="::1", port=0)
 
 
 def test_ruined_backtest_still_summarizes() -> None:

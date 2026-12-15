@@ -17,7 +17,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from vietquant.core.net import BIND_HOSTS, is_loopback_host_header
-from vietquant.lab import BookSpec, stream_frames
+from vietquant.lab import stream_frames
+from vietquant.market.spec import BookSpec
 from vietquant.viz.dashboard import render_live_page
 
 MAX_STREAMS = 4  # concurrent /stream connections; each runs one simulation thread

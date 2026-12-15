@@ -105,7 +105,7 @@ def parse_time(value: object, name: str) -> int | None:
 
 def load_market(spec: object, symbols: Sequence[str]) -> MarketData:
     """Market data from a lab ``data`` config; ``None`` builds a seeded synthetic universe."""
-    from vietquant.lab import load_data
+    from vietquant.data.spec import load_data
 
     if spec is None:
         spec = {"synthetic": {"symbols": list(symbols), "periods": 1500, "seed": 0}}

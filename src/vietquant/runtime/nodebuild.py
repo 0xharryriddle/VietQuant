@@ -430,7 +430,8 @@ class NodeBuild:
         cfg = self.config
         if "financing" not in cfg and "margin" not in cfg:
             return None, None, None
-        from vietquant.lab import LabConfigError, _financing, _margin_policy
+        from vietquant.backtest.spec import _financing, _margin_policy
+        from vietquant.core.spec import LabConfigError
 
         known = self._known_instruments()
         by_symbol: dict[str, list[str]] = {}
@@ -504,7 +505,8 @@ class NodeBuild:
         """``account.oms`` (``netting`` default or ``hedging``), validated like the lab's."""
         if "oms" not in account:
             return "netting"
-        from vietquant.lab import LabConfigError, _oms
+        from vietquant.backtest.spec import _oms
+        from vietquant.core.spec import LabConfigError
 
         try:
             return _oms(account["oms"])
@@ -520,8 +522,9 @@ class NodeBuild:
             out["oms"] = self._oms_mode
         if not ({*_VENUE_FAULT_KEYS} & set(cfg)):
             return out
-        from vietquant.lab import LabConfigError, _boards, _number
-        from vietquant.lab import _int as lab_int
+        from vietquant.backtest.spec import _boards
+        from vietquant.core.spec import LabConfigError, _number
+        from vietquant.core.spec import _int as lab_int
 
         try:
             if "reject_prob" in cfg:

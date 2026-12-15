@@ -29,6 +29,7 @@ from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import Instrument
 from vietquant.data.bars import MarketData
+from vietquant.data.spec import load_data
 from vietquant.experiments.registry import canonical_json, code_version, fingerprint
 from vietquant.mcp.registry import (
     Registry,
@@ -555,7 +556,7 @@ class ResearchSession:
             if key in args:
                 synthetic[key] = args[key]
         try:
-            loaded = lab.load_data({"synthetic": synthetic})
+            loaded = load_data({"synthetic": synthetic})
         except lab.LabConfigError as exc:
             raise ToolError(str(exc)) from None
         return self._register(f"synthetic(seed={args['seed']})", loaded.data, loaded.instruments)
@@ -592,7 +593,7 @@ class ResearchSession:
     def _dataset_load_csv(self, args: dict[str, Any]) -> dict[str, Any]:
         path = self._resolve_csv(args["path"])
         try:
-            loaded = lab.load_data({"csv": str(path)})
+            loaded = load_data({"csv": str(path)})
         except (lab.LabConfigError, ValueError, OSError) as exc:
             raise ToolError(f"cannot load bars: {exc}") from None
         if len(loaded.data.symbols) > _MAX_SYMBOLS:

@@ -146,10 +146,10 @@ def book_config(config: Mapping[str, Any]) -> tuple[Instrument, FlowParams]:
     """Instrument and flow parameters from ``config["instrument"]`` / ``config["flow"]``.
 
     Parsed by the lab's order-book config parser, so the accepted fields (and the error
-    messages) match ``vietquant.lab.book_spec``.  Instrument fields default to the lab's
+    messages) match ``vietquant.market.spec.book_spec``.  Instrument fields default to the lab's
     synthetic ``SIM-PERP`` perpetual.
     """
-    from vietquant.lab import book_spec
+    from vietquant.market.spec import book_spec
 
     instrument = config.get("instrument", {})
     if isinstance(instrument, Mapping):

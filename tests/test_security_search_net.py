@@ -545,8 +545,8 @@ def test_live_and_app_servers_use_the_shared_host_guard(tmp_path):
     import socket
 
     from vietquant.app import AppServer
-    from vietquant.lab import book_spec
     from vietquant.live import LiveServer
+    from vietquant.market.spec import book_spec
 
     def status(port, host):
         with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:

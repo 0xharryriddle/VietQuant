@@ -590,9 +590,9 @@ def test_optimize_cli_writes_the_dashboard(tmp_path):
 
 
 def test_factor_cli_writes_eval_and_mining_dashboards(tmp_path):
-    from vietquant import lab
+    from vietquant.data.spec import load_data
 
-    data = lab.load_data(WIDE).data
+    data = load_data(WIDE).data
     rows = ["symbol,timestamp,open,high,low,close,volume"]
     from vietquant.core.domain import from_ns
 

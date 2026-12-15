@@ -54,8 +54,7 @@ from vietquant import lab, plugins
 from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import to_ms, to_ns
-from vietquant.data.bars import MarketData
-from vietquant.lab import (
+from vietquant.core.spec import (
     LabConfigError,
     _int,
     _number,
@@ -63,6 +62,8 @@ from vietquant.lab import (
     _text,
     _timestamp,
 )
+from vietquant.data.bars import MarketData
+from vietquant.data.spec import LoadedData, load_data
 from vietquant.regimes.classify import (
     DIRECTION_INDICATORS,
     REGIME_LABELS,
@@ -265,7 +266,7 @@ def _strategy_entry(key: str, value: object, symbols_ok: bool) -> dict[str, Any]
 
 def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
     spec = _object(config, "config", required={"data"}, optional=_KEYS)
-    loaded = lab.load_data(spec["data"], base_dir=base_dir)
+    loaded = load_data(spec["data"], base_dir=base_dir)
     symbols = loaded.data.symbols
     symbol = spec.get("symbol", symbols[0])
     if not isinstance(symbol, str) or symbol not in symbols:
@@ -808,7 +809,7 @@ class _Subject:
 
 def _run_one(
     single: MarketData,
-    loaded: lab.LoadedData,
+    loaded: LoadedData,
     symbol: str,
     key: str,
     name: str,
@@ -839,7 +840,7 @@ def _uses_section(
     spec: RegimeSpec,
     ts: list[datetime],
     single: MarketData,
-    loaded: lab.LoadedData,
+    loaded: LoadedData,
     symbol: str,
     ppy: int,
 ) -> tuple[dict[str, Table], dict[str, Any], list[dict[str, Any]]]:
@@ -1138,7 +1139,7 @@ def _trades_section(
     trades_cfg: Mapping[str, Any],
     subject: _Subject,
     single: MarketData,
-    loaded: lab.LoadedData,
+    loaded: LoadedData,
     labels: list[str | None],
     ts_ns: list[int],
     seed: int,
@@ -1655,7 +1656,7 @@ def _build_payload(ctx: dict[str, Any]) -> dict[str, Any]:
 def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None) -> RegimeStudy:
     """Run every section of the config and return summary, tables and dashboard payload."""
     cfg = _parse(config, base_dir)
-    loaded: lab.LoadedData = cfg["loaded"]
+    loaded: LoadedData = cfg["loaded"]
     symbol, spec, ppy, seed = cfg["symbol"], cfg["spec"], cfg["ppy"], cfg["seed"]
     data = loaded.data
     base = _classified(data, symbol, spec)

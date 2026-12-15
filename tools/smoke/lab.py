@@ -88,10 +88,10 @@ def main() -> None:
     trades = next(m["value"] for m in book["metrics"] if m["key"] == "trades")
     _require(trades > 0, "tool order book produced no trades")
 
-    from vietquant import lab
     from vietquant.live import LiveServer
+    from vietquant.market.spec import book_spec
 
-    server = LiveServer(lab.book_spec({"duration_s": 5}), port=0, speed=1000, max_frames=3)
+    server = LiveServer(book_spec({"duration_s": 5}), port=0, speed=1000, max_frames=3)
     server.start()
     try:
         with urllib.request.urlopen(server.url + "stream", timeout=30) as response:

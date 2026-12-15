@@ -35,7 +35,7 @@ vietquant layers check           # the import rules
 ```
 
 ```text
-ok: no module imports a higher layer at module level; 36 deferred upward imports in 23 modules, all listed
+ok: no module imports a higher layer at module level; 30 deferred upward imports in 19 modules, all listed
 ```
 
 Two kinds of upward import exist, and both are recorded in `vietquant.layers`:
