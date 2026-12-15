@@ -19,6 +19,7 @@ how the chosen parameters rank among all candidates on the test window and how s
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import hashlib
 import inspect
@@ -683,14 +684,21 @@ def _pool_eval(
     eid: str,
     blob: bytes,
     tasks: list[tuple[dict[str, Any], float, tuple[int, int] | None]],
+    untrusted: bool = False,
 ) -> list[Evaluation]:
     """Process-pool task: evaluate a group of tasks (the evaluator is unpickled once per worker
-    and search, then cached, so data loaded by a ``LabEvaluator`` stays warm)."""
+    and search, then cached, so data loaded by a ``LabEvaluator`` stays warm).  ``untrusted`` is
+    the caller's :func:`~vietquant.data.io.untrusted_sql` state, which workers do not inherit."""
     evaluator = _EVALUATORS.get(eid)
     if evaluator is None:
         _EVALUATORS.clear()
         evaluator = _EVALUATORS[eid] = pickle.loads(blob)  # noqa: S301 - our own evaluator
-    return [evaluator(*task) for task in tasks]
+    if not untrusted:
+        return [evaluator(*task) for task in tasks]
+    from vietquant.data.io import untrusted_sql
+
+    with untrusted_sql():
+        return [evaluator(*task) for task in tasks]
 
 
 class _Runner:
@@ -787,14 +795,22 @@ class _Runner:
         self.calls += len(tasks)
         if engine == "thread":
             assert self.pool is not None
-            return out + list(self.pool.map(lambda t: self.evaluator(*t), tasks))
+            # pool threads start with an empty context: run each task in a copy of the caller's,
+            # so context-bound locks (untrusted_sql) hold inside parallel trials
+            context = contextvars.copy_context()
+            return out + list(
+                self.pool.map(lambda t: context.copy().run(self.evaluator, *t), tasks)
+            )
         blob = self._pickled(True)
         assert blob is not None
         count = _pool.n_tasks((self.per_eval or 0.1) * len(tasks), self.workers)
         size = max(1, math.ceil(len(tasks) / count))
         pool = _pool.get_pool(self.workers)
+        from vietquant.data.io import sql_untrusted
+
+        untrusted = sql_untrusted()
         futures = [
-            pool.submit(_pool_eval, self.eid, blob, tasks[lo : lo + size])
+            pool.submit(_pool_eval, self.eid, blob, tasks[lo : lo + size], untrusted)
             for lo in range(0, len(tasks), size)
         ]
         try:
@@ -992,6 +1008,20 @@ class _Search:
         return int(self.study.record_batch(rows)) if rows else 0
 
     def run(
+        self,
+        space: Space,
+        sampler: Sampler,
+        n_trials: int,
+        seed: int,
+        window: tuple[int, int] | None,
+    ) -> tuple[list[SearchTrial], dict[str, Any]]:
+        previous, space.deadline = space.deadline, self.runner.deadline
+        try:
+            return self._run(space, sampler, n_trials, seed, window)
+        finally:
+            space.deadline = previous
+
+    def _run(
         self,
         space: Space,
         sampler: Sampler,

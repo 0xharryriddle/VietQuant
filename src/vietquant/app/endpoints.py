@@ -352,6 +352,12 @@ def _research_errors() -> tuple[type[Exception], ...]:
 def _space_names(space: object) -> list[str]:
     if not isinstance(space, dict) or not space:
         raise _invalid("space must list at least one parameter to search.", "space")
+    from vietquant.research.search import SearchError, check_untrusted_spec
+
+    try:
+        check_untrusted_spec(space)
+    except SearchError as exc:
+        raise _invalid(str(exc), "space") from None
     dims = space.get("params") if isinstance(space.get("params"), dict) else space
     if not 1 <= len(dims) <= MAX_OPT_DIMS:
         raise _invalid(f"Search 1 to {MAX_OPT_DIMS} parameters at a time.", "space")

@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from vietquant.core.net import is_loopback, is_loopback_host_header
 from vietquant.runtime.events import LogEvent
 from vietquant.server.auth import Principal, RateLimiter, TokenStore, role_allows
 from vietquant.server.routes import (
@@ -66,7 +67,6 @@ __all__ = [
 
 log = logging.getLogger("vietquant.server")
 
-LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 MAX_HEAD_BYTES = 16 * 1024
 MAX_HEADERS = 100
 MAX_REQUESTS_PER_CONNECTION = 100
@@ -112,7 +112,7 @@ class ServerConfig:
     research_timeout_s: float = 120.0  # soft wall-clock budget of one search (no new trials after)
 
     def validate(self) -> None:
-        if self.host not in LOOPBACK_HOSTS and not len(self.tokens):
+        if not is_loopback(self.host) and not len(self.tokens):
             raise ServerConfigError(
                 f"binding {self.host!r} exposes the server beyond this machine: configure "
                 "bearer tokens (VIETQUANT_SERVER_TOKENS or --tokens)"
@@ -136,6 +136,12 @@ class ServerConfig:
             raise ServerConfigError("rate_per_minute, ws_ping_s and read_timeout_s must be > 0")
         if self.research_timeout_s <= 0:
             raise ServerConfigError("research_timeout_s must be > 0")
+        if "*" in self.cors_origins and not len(self.tokens):
+            raise ServerConfigError(
+                "cors origin '*' needs bearer tokens: without them every principal is "
+                "'trader', and any web page could drive the server (name the dashboard's origin "
+                "instead, or configure VIETQUANT_SERVER_TOKENS / --tokens)"
+            )
         for origin in self.cors_origins:
             if origin != "*" and not re.fullmatch(r"https?://[^/\s]+", origin):
                 raise ServerConfigError(
@@ -160,16 +166,6 @@ class ServerConfig:
         if "*" in self.cors_origins:
             out.append("CORS allows any origin")
         return out
-
-
-def _loopback_host(header: str) -> bool:
-    """Whether a ``Host`` header names a loopback interface (any port)."""
-    header = header.strip()
-    if header.startswith("["):
-        name = header[1 : header.find("]")] if "]" in header else ""
-    else:
-        name = header.rsplit(":", 1)[0] if header.count(":") == 1 else header
-    return name in LOOPBACK_HOSTS
 
 
 # --------------------------------------------------------------------------------- hub and jobs
@@ -615,7 +611,7 @@ class ApiServer:
         if len(self.config.tokens):
             return
         host = headers.get("host")
-        if host is not None and not _loopback_host(host):
+        if host is not None and not is_loopback_host_header(host):
             raise ApiError(403, "forbidden_host", "Forbidden host.")
         origin = headers.get("origin")
         if origin is None or origin in self.config.cors_origins or "*" in self.config.cors_origins:

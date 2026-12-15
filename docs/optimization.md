@@ -25,7 +25,11 @@ space.grid(points=3)                     # feasible Cartesian product
 * `Int(low, high, step=1, log=False)`, `Float(low, high, log=False, step=None)`,
   `Categorical(choices)`; a plain list is categorical.
 * Conditions/derived expressions allow operators, comparisons and `abs min max round int float
-  sqrt log exp floor ceil` only. Infeasible draws are rejected (`max_tries`, default 1000).
+  sqrt log exp floor ceil` only (`%` and `*` refuse strings and lists). Infeasible draws are
+  rejected (`max_tries`, default 1000, clamped to 10,000).
+* A grid is sized before it is enumerated and refused above 100,000 points (a dimension with
+  `points` never builds its full range); inside `optimize` the search `timeout` also stops the
+  draw and grid loops.
 * `Space.from_spec(json)` accepts `{"fast": {"type": "int", "low": 3, "high": 30}, ...}` or
   `{"params": {...}, "conditions": [...], "pairs": [...], "derived": {...}}` (the CLI format).
 

@@ -44,6 +44,7 @@ from typing import Any, Protocol
 from urllib import error, parse, request
 
 from vietquant.core.domain import Fill, from_ns
+from vietquant.core.net import is_loopback
 
 log = logging.getLogger("vietquant.notify")
 
@@ -55,7 +56,6 @@ DEFAULT_TEMPLATES = {
     "reject": "Order rejected {symbol}: {reason}",
     "kill_switch": "KILL SWITCH armed: {reason}",
 }
-_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 def redact(text: str, secrets: Sequence[str]) -> str:
@@ -124,7 +124,7 @@ def _check_url(url: str, what: str) -> str:
     parts = parse.urlsplit(url)
     if parts.scheme == "https" and parts.hostname:
         return url
-    if parts.scheme == "http" and parts.hostname in _LOOPBACK:
+    if parts.scheme == "http" and is_loopback(parts.hostname):
         return url
     raise ValueError(f"{what} must be https:// (http:// only for loopback hosts)")
 

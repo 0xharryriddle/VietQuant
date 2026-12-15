@@ -286,6 +286,10 @@ Security:
 - The server binds to loopback unless told otherwise.
 - A request whose `Origin` is not a loopback origin, or one added with `--allow-origin`, is
   refused with `403`. This blocks DNS rebinding from web pages.
+- Without `--token-env` (loopback only) the `Host` header must also name a loopback address; a
+  DNS-rebound page that sends no `Origin` gets `403`.
+- Search dimensions are bounds-checked (finite numbers up to 1e15 in magnitude) and a grid above
+  100,000 points is refused.
 - Binding any other host needs `--token-env NAME`. Clients then send
   `Authorization: Bearer <token>`, and a wrong token gets `401`.
 - Bodies over 4 MiB get `413`.

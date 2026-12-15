@@ -55,7 +55,7 @@ def add_serve_parser(commands: argparse._SubParsersAction) -> None:
         action="append",
         default=[],
         metavar="ORIGIN",
-        help="allow this browser origin (repeatable; '*' for any); CORS is off by default",
+        help="allow this browser origin (repeatable; '*' needs tokens); CORS is off by default",
     )
     serve.add_argument(
         "--node",
@@ -142,9 +142,17 @@ def run_serve(args: argparse.Namespace) -> int:
         try:
             from vietquant.server.nodes import load_node_specs, node_extension
 
+            specs = load_node_specs(args.node)
+            live = sorted(s.name for s in specs if s.config.get("mode") == "live")
+            if args.allow_live and live and not len(config.tokens):
+                return _fail(
+                    f"--allow-live with live node(s) {', '.join(live)} needs bearer tokens "
+                    "(VIETQUANT_SERVER_TOKENS or --tokens): without them every local client "
+                    "and any web page could start a real-money node"
+                )
             extensions.append(
                 node_extension(
-                    load_node_specs(args.node),
+                    specs,
                     allow_live=args.allow_live,
                     market_data_ms=args.node_market_data_ms,
                 )

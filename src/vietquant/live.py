@@ -16,14 +16,9 @@ from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from vietquant.core.net import BIND_HOSTS, is_loopback_host_header
 from vietquant.lab import BookSpec, stream_frames
 from vietquant.viz.dashboard import render_live_page
-
-# IPv4 loopback only for binding (the stdlib server is AF_INET); browsers may still send
-# any loopback spelling in the Host header.
-BIND_HOSTS = frozenset({"127.0.0.1", "localhost"})
-LOOPBACK_HOSTS = frozenset({*BIND_HOSTS, "::1"})
-
 
 MAX_STREAMS = 4  # concurrent /stream connections; each runs one simulation thread
 
@@ -94,12 +89,7 @@ def _handler_for(server: LiveServer) -> type[BaseHTTPRequestHandler]:
             """Silence per-request logging; the CLI prints the URL once."""
 
         def _host_allowed(self) -> bool:
-            host = (self.headers.get("Host") or "").strip()
-            if host.startswith("["):
-                name = host[1 : host.find("]")] if "]" in host else ""
-            else:
-                name = host.rsplit(":", 1)[0] if host.count(":") <= 1 else host
-            return name in LOOPBACK_HOSTS
+            return is_loopback_host_header(self.headers.get("Host") or "")
 
         def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
             self.send_response(status)
