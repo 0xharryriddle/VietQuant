@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>20-day momentum breakout · VietQuant research registry</title>
+<meta name="description" content="On seeded synthetic data (seed 7, 756 days), N-day momentum breakout 20 had a Sharpe ratio of 0.42 and a maximum drawdown of −29.3%; after counting 3…">
+<link rel="icon" href="https://0xharryriddle.github.io/VietQuant/assets/logo.svg" type="image/svg+xml">
+<link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-c054a39dd695.html">
+<link rel="alternate" hreflang="en" href="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-c054a39dd695.html">
+<link rel="alternate" hreflang="vi" href="https://0xharryriddle.github.io/VietQuant/research/vi/cards/recipe-b7dfd014f331.html">
+<meta property="og:title" content="20-day momentum breakout · VietQuant research registry">
+<meta property="og:description" content="On seeded synthetic data (seed 7, 756 days), N-day momentum breakout 20 had a Sharpe ratio of 0.42 and a maximum drawdown of −29.3%; after counting 3…">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VietQuant">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/research/cards/recipe-c054a39dd695.html">
+<meta name="twitter:card" content="summary">
+<style>/* VietQuant design tokens, shared by the dashboards and the app shell (docs/design.md).
+   System fonts only, no external assets. Light and dark follow the system; [data-theme] overrides. */
+:root {
+  color-scheme: light dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 28px;
+  --lh-text: 1.45; --lh-title: 1.25;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px;
+  --dur-1: 120ms; --dur-2: 180ms; --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-overlay: 0 1px 2px rgba(16, 24, 20, 0.08), 0 12px 32px rgba(16, 24, 20, 0.16);
+  --bg: #f4f8f6; --surface: #fcfdfc; --sunken: #edf1ef; --line: #d9dedb; --line-strong: #878e8b;
+  --text: #19201d; --text-2: #4a524e; --text-3: #676e6a;
+  --accent: #155aa7; --accent-hover: #004893; --accent-soft: #e0ecfc; --accent-fg: #ffffff;
+  --up: #21763c; --up-soft: #e3f6e6; --down: #b6322b; --down-soft: #ffe9e5; --warn: #915c08; --warn-soft: #fdf1d8;
+  --bench: #818885;
+  --c1: #1666aa; --c2: #d27908; --c3: #178771; --c4: #a04c9a; --c5: #778a2d; --c6: #554a88; --c7: #ab3415;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+    --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+    --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+    --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+    --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+    --bench: #7b827f;
+    --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+  }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.5);
+  --bg: #141715; --surface: #1a1e1c; --sunken: #0f1211; --line: #2d322f; --line-strong: #676e6a;
+  --text: #e3eae6; --text-2: #b2b9b6; --text-3: #8d9491;
+  --accent: #73b0ee; --accent-hover: #8cc3fc; --accent-soft: #21374e; --accent-fg: #141715;
+  --up: #65c67d; --up-soft: #1c3121; --down: #f0796b; --down-soft: #3f221f; --warn: #e3b667; --warn-soft: #382c15;
+  --bench: #7b827f;
+  --c1: #73b0ee; --c2: #f3ae58; --c3: #64c6ad; --c4: #d991d2; --c5: #b4c96d; --c6: #a39bda; --c7: #ee8266;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: var(--fs-md)/var(--lh-text) var(--font-ui); -webkit-font-smoothing: antialiased; }
+main { max-width: 880px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-7); }
+h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: var(--lh-title);
+  text-wrap: balance; }
+h2 { margin: var(--sp-6) 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600;
+  line-height: var(--lh-title); }
+.claim { margin: var(--sp-3) 0 0; font-size: var(--fs-2xl); line-height: var(--lh-title);
+  font-weight: 500; text-wrap: balance; font-variant-numeric: tabular-nums; }
+.prov { margin: var(--sp-3) 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4); font: var(--fs-xs)/var(--lh-text) var(--font-mono);
+  color: var(--text-3); }
+.prov li { min-width: 0; overflow-wrap: anywhere; }
+.verdict { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
+  padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-1);
+  background: var(--surface); font-size: var(--fs-sm); color: var(--text-2); }
+.verdict b { font-weight: 600; color: var(--text); }
+.rule { margin: var(--sp-2) 0 0; max-width: 75ch; font-size: var(--fs-sm); color: var(--text-2);
+  text-wrap: pretty; }
+.rule b { font-weight: 600; color: var(--text); }
+.dot { width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--text-3); }
+.v-supported .dot { background: var(--up); }
+.v-not_supported .dot, .v-refused .dot { background: var(--down); }
+.v-inconclusive .dot { background: var(--warn); }
+.qa { margin: var(--sp-5) 0 0; display: grid; grid-template-columns: max-content 1fr;
+  gap: var(--sp-2) var(--sp-4); }
+.qa dt { color: var(--text-3); font-size: var(--fs-sm); }
+.qa dd { margin: 0; max-width: 75ch; text-wrap: pretty; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--sp-4) var(--sp-5); margin-top: var(--sp-5); padding: var(--sp-4) 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.head .lab { font-size: var(--fs-sm); color: var(--text-2); }
+.head .val { font-size: var(--fs-2xl); font-weight: 600; line-height: var(--lh-title);
+  font-variant-numeric: tabular-nums; }
+.head .ctx { font-size: var(--fs-xs); color: var(--text-3); }
+.list { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 var(--sp-6); margin: 0; }
+.row { display: flex; justify-content: space-between; gap: var(--sp-4);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.row dt { color: var(--text-2); min-width: 0; }
+.row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.row.long { flex-direction: column; gap: var(--sp-1); }
+.row.long dd { text-align: left; }
+.sev { margin-right: var(--sp-2); font-weight: 600; }
+.fix { display: block; color: var(--text-2); }
+.eq { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); color: var(--text-3);
+  font-variant-numeric: tabular-nums; }
+.eq .y { display: flex; flex-direction: column; justify-content: space-between;
+  text-align: right; }
+.eq svg { display: block; width: 100%; height: calc(var(--sp-7) * 3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-1); }
+.eq .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; }
+.eq .base { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke; }
+.eq .x { grid-column: 2; display: flex; justify-content: space-between; gap: var(--sp-3); }
+ul.plain { margin: 0; padding-left: var(--sp-5); }
+ul.plain li { margin: var(--sp-1) 0; max-width: 75ch; text-wrap: pretty; }
+pre { margin: 0; padding: var(--sp-3); background: var(--sunken); border: 1px solid var(--line);
+  border-radius: var(--r-2); overflow-x: auto; font: var(--fs-sm)/var(--lh-text) var(--font-mono); }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { margin-top: var(--sp-6); font-size: var(--fs-xs); color: var(--text-3); }
+@media (max-width: 480px) { main { padding: var(--sp-5) var(--sp-4); }
+  .claim { font-size: var(--fs-xl); } .qa { grid-template-columns: 1fr; } }
+
+.vq-top { margin: 0 0 var(--sp-5); padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.vq-top nav { display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: var(--sp-1) var(--sp-4); }
+.vq-top ol, .vq-top ul { display: flex; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.vq-trail { flex: 1 1 24ch; align-items: baseline; }
+.vq-trail li { min-width: 0; }
+.vq-trail li + li::before { content: "\203A"; margin: 0 var(--sp-2); color: var(--text-3); }
+.vq-trail li:first-child a { font-weight: 600; }
+.vq-trail .cur { color: var(--text-2); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.vq-links { flex: none; gap: var(--sp-4); }
+
+.vq-reg { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.vq-reg h2 { margin: 0 0 var(--sp-3); font-size: var(--fs-lg); font-weight: 600; }
+.vq-reg h3 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-md); font-weight: 600; }
+.vq-reg .badges { margin-bottom: var(--sp-2); }
+.vq-reg ul { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-sm); color: var(--text-2); }
+.vq-reg li { margin: var(--sp-1) 0; max-width: 75ch; }
+.vq-reg table { margin-top: var(--sp-2); }
+.vq-crumb { margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+.vq-level { margin-top: var(--sp-3); }
+
+.vq-reg table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.vq-reg th { text-align: left; font-weight: 500; color: var(--text-2); background: var(--sunken);
+  padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg td { padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.vq-reg .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.vq-reg .badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.vq-reg .lead { margin: var(--sp-2) 0 0; color: var(--text-2); max-width: 75ch; }
+@media (max-width: 640px) { .vq-reg thead { position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip: rect(0 0 0 0); } .vq-reg table, .vq-reg tbody, .vq-reg tr,
+  .vq-reg td { display: block; } .vq-reg td { border: 0; padding: var(--sp-1) 0; }
+  .vq-reg td[data-label]::before { content: attr(data-label); display: block;
+  font-size: var(--fs-xs); color: var(--text-3); } .vq-reg tr { padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line); } }
+</style></head><body><main>
+<header class="vq-top"><nav aria-label="VietQuant"><ol class="vq-trail"><li><a href="https://0xharryriddle.github.io/VietQuant/">VietQuant</a></li><li><a href="../index.html">Research registry</a></li><li class="cur" aria-current="page" title="20-day momentum breakout">20-day momentum breakout</li></ol><ul class="vq-links"><li><a href="../../leaderboard/">Leaderboard</a></li><li><a href="../vi/cards/recipe-b7dfd014f331.html" hreflang="vi" lang="vi">Tiếng Việt</a></li></ul></nav></header>
+<h1>20-day momentum breakout</h1>
+<p class="claim">On seeded synthetic data (seed 7, 756 days), N-day momentum breakout 20 had a Sharpe ratio of 0.42 and a maximum drawdown of −29.3%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 88% and the probability of backtest overfitting (PBO) is 79%, above the 50% bar, so the hypothesis is not supported.</p>
+<ul class="prov"><li>Data: synthetic, seed 7</li><li>data hash a16e5a8b9cba</li><li>Dataset: ds_a16e5a8b9c</li><li>2019-01-01 to 2021-01-25</li><li>VietQuant 0.3.1+gedda38b3d66a</li><li>config 1e4f7afe9de5</li><li>result c054a39dd695</li></ul>
+<div class="verdict v-not_supported"><span class="dot" aria-hidden="true"></span>Verdict: <b>Not supported</b></div>
+<p class="rule"><b>Decision rule:</b> Reject if the deflated Sharpe probability of the best of the 3 configurations tried is below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. Inconclusive if the sample is shorter than the minimum track record length.</p>
+<dl class="qa">
+<dt>Question</dt><dd>Does a 20-day momentum breakout work?</dd>
+<dt>Hypothesis</dt><dd>The N-day momentum breakout 20 strategy earns a positive Sharpe ratio that remains statistically significant after costs and after counting every configuration tried.</dd>
+</dl>
+<section class="heads">
+<div class="head"><div class="lab">Sharpe ratio</div><div class="val">0.42</div><div class="ctx">2019-01-01 → 2021-01-25</div></div>
+<div class="head"><div class="lab">CAGR</div><div class="val">7.7%</div><div class="ctx">compound annual growth</div></div>
+<div class="head"><div class="lab">Maximum drawdown</div><div class="val">−29.3%</div><div class="ctx">longest 266 bars</div></div>
+<div class="head"><div class="lab">Deflated Sharpe probability</div><div class="val">88%</div><div class="ctx">best of 3 trials; bar 95%</div></div>
+</section>
+<h2>Equity curve</h2><figure class="eq"><div class="y" aria-hidden="true"><span>174.0</span><span>90.9</span></div><svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="Equity curve: N-day momentum breakout 20. 2019-01-01 100.0, 2021-01-25 124.7, low 90.9, high 174.0"><line class="base" x1="0" y1="139.4" x2="600" y2="139.4"/><path class="line" d="M0.0 139.4 L2.4 139.4 L4.8 139.4 L7.1 139.4 L9.5 139.4 L11.9 139.4 L14.3 139.4 L16.7 136.3 L19.0 130.4 L21.4 125.3 L23.8 126.2 L26.2 131.0 L28.6 134.9 L31.0 141.8 L33.3 136.9 L35.7 142.0 L38.1 143.3 L40.5 148.7 L42.9 150.1 L45.2 152.2 L47.6 155.8 L50.0 147.6 L52.4 146.1 L54.8 151.5 L57.1 149.5 L59.5 156.0 L61.9 150.0 L64.3 149.2 L66.7 147.3 L69.0 143.1 L71.4 138.6 L73.8 134.0 L76.2 143.4 L78.6 138.6 L81.0 130.2 L83.3 134.0 L85.7 131.4 L88.1 126.6 L90.5 123.6 L92.9 119.5 L95.2 116.5 L97.6 119.5 L100.0 120.8 L102.4 120.4 L104.8 122.3 L107.1 114.1 L109.5 110.8 L111.9 107.1 L114.3 106.0 L116.7 98.6 L119.0 100.6 L121.4 94.7 L123.8 93.1 L126.2 87.6 L128.6 88.4 L131.0 86.9 L133.3 97.1 L135.7 96.9 L138.1 94.1 L140.5 95.2 L142.9 86.8 L145.2 93.5 L147.6 89.9 L150.0 95.1 L152.4 88.0 L154.8 84.5 L157.1 70.2 L159.5 63.6 L161.9 70.7 L164.3 80.2 L166.7 77.0 L169.0 81.0 L171.4 84.8 L173.8 78.3 L176.2 78.7 L178.6 86.0 L181.0 92.5 L183.3 94.7 L185.7 96.1 L188.1 100.7 L190.5 84.3 L192.9 78.7 L195.2 89.0 L197.6 84.3 L200.0 94.4 L202.4 92.1 L204.8 94.2 L207.1 97.4 L209.5 105.8 L211.9 106.6 L214.3 121.3 L216.7 121.2 L219.0 114.4 L221.4 96.8 L223.8 101.9 L226.2 63.9 L228.6 67.1 L231.0 64.5 L233.3 62.9 L235.7 58.2 L238.1 51.8 L240.5 50.6 L242.9 58.9 L245.2 58.8 L247.6 64.4 L250.0 62.9 L252.4 68.5 L254.8 70.8 L257.1 70.8 L259.5 70.0 L261.9 70.0 L264.3 67.2 L266.7 72.5 L269.0 73.1 L271.4 81.2 L273.8 73.2 L276.2 80.8 L278.6 77.7 L281.0 79.5 L283.3 75.0 L285.7 82.9 L288.1 81.6 L290.5 86.0 L292.9 85.7 L295.2 85.1 L297.6 84.0 L300.0 79.4 L302.4 74.6 L304.8 63.6 L307.1 61.7 L309.5 58.1 L311.9 59.3 L314.3 59.8 L316.7 62.5 L319.0 62.0 L321.4 58.3 L323.8 56.4 L326.2 54.2 L328.6 59.0 L331.0 61.0 L333.3 69.3 L335.7 72.7 L338.1 74.1 L340.5 84.0 L342.9 91.1 L345.2 88.9 L347.6 89.7 L350.0 83.5 L352.4 91.1 L354.8 90.7 L357.1 91.3 L359.5 96.6 L361.9 86.7 L364.3 90.0 L366.7 87.4 L369.0 89.4 L371.4 94.7 L373.8 101.7 L376.2 99.9 L378.6 98.5 L381.0 93.9 L383.3 97.2 L385.7 97.3 L388.1 91.2 L390.5 84.9 L392.9 78.8 L395.2 82.0 L397.6 73.6 L400.0 77.1 L402.4 87.4 L404.8 95.1 L407.1 82.8 L409.5 83.9 L411.9 77.2 L414.3 71.3 L416.7 64.3 L419.0 70.5 L421.4 76.5 L423.8 76.1 L426.2 85.4 L428.6 76.7 L431.0 79.8 L433.3 80.9 L435.7 76.1 L438.1 78.1 L440.5 74.9 L442.9 64.5 L445.2 63.8 L447.6 55.8 L450.0 43.1 L452.4 45.5 L454.8 42.4 L457.1 38.9 L459.5 40.2 L461.9 44.0 L464.3 43.9 L466.7 47.1 L469.0 49.7 L471.4 53.0 L473.8 69.4 L476.2 69.4 L478.6 69.4 L481.0 69.4 L483.3 69.4 L485.7 69.4 L488.1 69.4 L490.5 75.4 L492.9 76.4 L495.2 80.4 L497.6 87.7 L500.0 65.2 L502.4 54.6 L504.8 48.4 L507.1 36.9 L509.5 31.2 L511.9 20.2 L514.3 22.4 L516.7 13.8 L519.0 15.5 L521.4 8.5 L523.8 8.1 L526.2 12.3 L528.6 8.2 L531.0 17.2 L533.3 27.2 L535.7 16.5 L538.1 17.1 L540.5 4.0 L542.9 6.3 L545.2 11.5 L547.6 14.5 L550.0 7.8 L552.4 9.3 L554.8 13.3 L557.1 28.6 L559.5 27.1 L561.9 30.8 L564.3 46.6 L566.7 52.7 L569.0 48.1 L571.4 41.8 L573.8 44.8 L576.2 43.4 L578.6 54.1 L581.0 64.3 L583.3 67.0 L585.7 74.5 L588.1 70.6 L590.5 82.6 L592.9 86.7 L595.2 89.3 L597.6 96.2 L600.0 94.1"/></svg><div class="x" aria-hidden="true"><span>2019-01-01</span><span>2021-01-25</span></div></figure>
+<h2>Figures</h2><dl class="list">
+<div class="row"><dt>Probability of overfitting (PBO), bar 50%</dt><dd>79%</dd></div>
+<div class="row"><dt>Probabilistic Sharpe (PSR)</dt><dd>77%</dd></div>
+<div class="row"><dt>Trades</dt><dd>485</dd></div>
+<div class="row"><dt>Observations</dt><dd>755</dd></div>
+</dl>
+<h2>Evidence</h2>
+<dl class="list">
+<div class="row"><dt>Trials counted</dt><dd>3 / 3</dd></div>
+<div class="row"><dt>Look-ahead audit</dt><dd>Passed</dd></div>
+<div class="row"><dt>Lockbox</dt><dd>Not used</dd></div>
+</dl>
+<h2>Diagnostics</h2><ul class="plain">
+<li><b class="sev">High</b>The top 3 trades make 143% of the total profit<span class="fix">The edge rests on a few outliers. Re-run without the best trades; if the result disappears, widen the sample or find what makes those trades special.</span></li>
+<li><b class="sev">Medium</b>21% of block-bootstrapped curves have a Sharpe of 0 or less<span class="fix">The positive Sharpe could be luck of the path. Lengthen the sample, test out of sample, and count every trial you ran (deflated Sharpe).</span></li>
+<li><b class="sev">Medium</b>Fees and tax eat 51% of the gross profit<span class="fix">Trade less: widen the signal threshold, lengthen the holding period or rebalance less often, and re-test with the market&#x27;s real fees and sell tax.</span></li>
+<li><b class="sev">Medium</b>The benchmark returned more with less volatility<span class="fix">A buy-and-hold of the benchmark dominates this strategy; justify the extra risk or drop the idea.</span></li>
+<li><b class="sev">Low</b>The run covers 1 named stress window<span class="fix">Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.</span></li>
+</ul>
+<h2>Limits</h2><ul class="plain">
+<li>The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.</li>
+<li>Cost model: commission 10 bps; no slippage or market impact is modelled.</li>
+<li>The sample has 755 observations, fewer than the minimum track record (1452).</li>
+<li>Only the configurations in the plan are counted; earlier tries outside this tool are unknown.</li>
+</ul>
+<h2>Cost</h2><dl class="list">
+<div class="row"><dt>Wall time</dt><dd>1.17 s</dd></div>
+<div class="row"><dt>CPU time</dt><dd>1.12 s</dd></div>
+<div class="row"><dt>Trials</dt><dd>3</dd></div>
+<div class="row"><dt>Language-model tokens</dt><dd>0</dd></div>
+</dl>
+<h2>Rerun command</h2><pre>vietquant recipes run breakout-20 --lang en --seed 7</pre>
+<section class="vq-reg"><h2>Registry</h2><div class="badges"><svg xmlns="http://www.w3.org/2000/svg" width="154" height="22" viewBox="0 0 154 22" role="img" aria-label="VietQuant: verified"><title>VietQuant: verified</title><rect x="0.5" y="0.5" width="153" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="78.5" height="21" rx="4" fill="#155aa7" stroke="#155aa7"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="93" y="15" fill="#ffffff">verified</text></g><path d="M81 11.5l2.4 2.4L87 8.5" fill="none" stroke="#ffffff" stroke-width="1.6"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="183" height="22" viewBox="0 0 183 22" role="img" aria-label="VietQuant: not reproduced"><title>VietQuant: not reproduced</title><rect x="0.5" y="0.5" width="182" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="107.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">not reproduced</text></g></svg><svg xmlns="http://www.w3.org/2000/svg" width="210" height="22" viewBox="0 0 210 22" role="img" aria-label="VietQuant: lockbox not opened"><title>VietQuant: lockbox not opened</title><rect x="0.5" y="0.5" width="209" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><rect x="75" y="0.5" width="134.5" height="21" rx="4" fill="#fcfdfc" stroke="#878e8b"/><g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Arial,sans-serif" font-size="11"><text x="8" y="15" fill="#19201d">VietQuant</text><text x="83" y="15" fill="#19201d">lockbox not opened</text></g></svg></div><div class="vq-level"><b>Reproduced: Not met</b><ul><li>no independent reproduction with a matching result hash is on record (the reproducer must differ from the person who added the card)</li></ul></div><div class="vq-level"><b>Lockbox: Not met</b><ul><li>No lockbox was used for this card.</li></ul></div><h3>Reproductions</h3><p class="lead">No reproduction is on record.</p><p class="lead">Added by VietQuant maintainers on 2026-12-04</p><p class="lead"><a href="recipe-c054a39dd695.json">Card as JSON</a></p></section>
+<p class="note">Statistics on historical or simulated data, not investment advice. card a30d3c377ff7 · result c054a39dd695</p>
+<script type="application/vnd.vietquant.card+json">{"artifacts": [{"id": "equity", "kind": "series", "name": "N-day momentum breakout 20", "points": [["2019-01-01", 100.0], ["2019-01-04", 100.0], ["2019-01-07", 100.0], ["2019-01-10", 100.0], ["2019-01-13", 100.0], ["2019-01-16", 100.0], ["2019-01-19", 100.0], ["2019-01-22", 101.6933], ["2019-01-25", 104.8851], ["2019-01-28", 107.7063], ["2019-01-31", 107.2063], ["2019-02-03", 104.6027], ["2019-02-06", 102.4363], ["2019-02-09", 98.6745], ["2019-02-12", 101.3376], ["2019-02-15", 98.5467], ["2019-02-18", 97.8495], ["2019-02-21", 94.8843], ["2019-02-24", 94.1601], ["2019-02-27", 93.0219], ["2019-03-02", 91.0113], ["2019-03-05", 95.5055], ["2019-03-08", 96.3118], ["2019-03-11", 93.3646], ["2019-03-14", 94.4781], ["2019-03-17", 90.9228], ["2019-03-20", 94.1826], ["2019-03-23", 94.6154], ["2019-03-26", 95.672], ["2019-03-29", 97.9474], ["2019-04-01", 100.427], ["2019-04-04", 102.9204], ["2019-04-07", 97.8286], ["2019-04-10", 100.432], ["2019-04-13", 105.043], ["2019-04-16", 102.9253], ["2019-04-19", 104.3381], ["2019-04-22", 106.9913], ["2019-04-25", 108.645], ["2019-04-28", 110.8505], ["2019-05-01", 112.5292], ["2019-05-04", 110.84], ["2019-05-07", 110.1347], ["2019-05-10", 110.3868], ["2019-05-13", 109.3605], ["2019-05-16", 113.8127], ["2019-05-19", 115.6024], ["2019-05-22", 117.6516], ["2019-05-25", 118.2602], ["2019-05-28", 122.2647], ["2019-05-31", 121.215], ["2019-06-03", 124.401], ["2019-06-06", 125.2798], ["2019-06-09", 128.2918], ["2019-06-12", 127.8337], ["2019-06-15", 128.6978], ["2019-06-18", 123.0747], ["2019-06-21", 123.2043], ["2019-06-24", 124.7673], ["2019-06-27", 124.1646], ["2019-06-30", 128.7067], ["2019-07-03", 125.0524], ["2019-07-06", 127.047], ["2019-07-09", 124.177], ["2019-07-12", 128.0952], ["2019-07-15", 129.9863], ["2019-07-18", 137.8015], ["2019-07-21", 141.3811], ["2019-07-24", 137.5473], ["2019-07-27", 132.3106], ["2019-07-30", 134.0861], ["2019-08-02", 131.8995], ["2019-08-05", 129.8352], ["2019-08-08", 133.3958], ["2019-08-11", 133.1487], ["2019-08-14", 129.1829], ["2019-08-17", 125.6107], ["2019-08-20", 124.4148], ["2019-08-23", 123.6676], ["2019-08-26", 121.1242], ["2019-08-29", 130.0993], ["2019-09-01", 133.1536], ["2019-09-04", 127.525], ["2019-09-07", 130.0873], ["2019-09-10", 124.5829], ["2019-09-13", 125.8084], ["2019-09-16", 124.7007], ["2019-09-19", 122.9426], ["2019-09-22", 118.3699], ["2019-09-25", 117.9032], ["2019-09-28", 109.8551], ["2019-10-01", 109.9307], ["2019-10-04", 113.644], ["2019-10-07", 123.2624], ["2019-10-10", 120.4841], ["2019-10-13", 141.2573], ["2019-10-16", 139.5155], ["2019-10-19", 140.9101], ["2019-10-22", 141.8109], ["2019-10-25", 144.344], ["2019-10-28", 147.8593], ["2019-10-31", 148.5001], ["2019-11-03", 143.9692], ["2019-11-06", 144.0326], ["2019-11-09", 140.9666], ["2019-11-12", 141.7889], ["2019-11-15", 138.7039], ["2019-11-18", 137.4774], ["2019-11-21", 137.4774], ["2019-11-24", 137.9254], ["2019-11-27", 137.8917], ["2019-11-30", 139.4545], ["2019-12-03", 136.5305], ["2019-12-06", 136.1977], ["2019-12-09", 131.8077], ["2019-12-12", 136.1699], ["2019-12-15", 131.9912], ["2019-12-18", 133.6924], ["2019-12-21", 132.7329], ["2019-12-24", 135.198], ["2019-12-27", 130.8384], ["2019-12-30", 131.5945], ["2020-01-02", 129.1493], ["2020-01-05", 129.3111], ["2020-01-08", 129.6481], ["2020-01-11", 130.2752], ["2020-01-14", 132.7506], ["2020-01-17", 135.421], ["2020-01-20", 141.4063], ["2020-01-23", 142.4208], ["2020-01-26", 144.4088], ["2020-01-29", 143.7653], ["2020-02-01", 143.4595], ["2020-02-04", 141.9921], ["2020-02-07", 142.2949], ["2020-02-10", 144.3135], ["2020-02-13", 145.343], ["2020-02-16", 146.5275], ["2020-02-19", 143.9249], ["2020-02-22", 142.8121], ["2020-02-25", 138.2846], ["2020-02-28", 136.4181], ["2020-03-02", 135.6655], ["2020-03-05", 130.2681], ["2020-03-08", 126.3665], ["2020-03-11", 127.5609], ["2020-03-14", 127.1286], ["2020-03-17", 130.556], ["2020-03-20", 126.3772], ["2020-03-23", 126.5982], ["2020-03-26", 126.2868], ["2020-03-29", 123.379], ["2020-04-01", 128.7758], ["2020-04-04", 126.9928], ["2020-04-07", 128.4173], ["2020-04-10", 127.2822], ["2020-04-13", 124.436], ["2020-04-16", 120.6006], ["2020-04-19", 121.5813], ["2020-04-22", 122.3154], ["2020-04-25", 124.8434], ["2020-04-28", 123.0321], ["2020-05-01", 122.9894], ["2020-05-04", 126.3175], ["2020-05-07", 129.7417], ["2020-05-10", 133.0974], ["2020-05-13", 131.3699], ["2020-05-16", 135.9178], ["2020-05-19", 134.0157], ["2020-05-22", 128.4275], ["2020-05-25", 124.2158], ["2020-05-28", 130.9101], ["2020-05-31", 130.2954], ["2020-06-03", 133.9826], ["2020-06-06", 137.2187], ["2020-06-09", 141.0148], ["2020-06-12", 137.6261], ["2020-06-15", 134.3589], ["2020-06-18", 134.5841], ["2020-06-21", 129.4698], ["2020-06-24", 134.2615], ["2020-06-27", 132.5386], ["2020-06-30", 131.9484], ["2020-07-03", 134.584], ["2020-07-06", 133.4637], ["2020-07-09", 135.2396], ["2020-07-12", 140.9243], ["2020-07-15", 141.3066], ["2020-07-18", 145.6407], ["2020-07-21", 152.6156], ["2020-07-24", 151.3171], ["2020-07-27", 152.9744], ["2020-07-30", 154.8755], ["2020-08-02", 154.1767], ["2020-08-05", 152.1217], ["2020-08-08", 152.167], ["2020-08-11", 150.4056], ["2020-08-14", 148.9926], ["2020-08-17", 147.1702], ["2020-08-20", 138.2398], ["2020-08-23", 138.2398], ["2020-08-26", 138.2398], ["2020-08-29", 138.2398], ["2020-09-01", 138.2398], ["2020-09-04", 138.2398], ["2020-09-07", 138.2398], ["2020-09-10", 134.9652], ["2020-09-13", 134.4343], ["2020-09-16", 132.252], ["2020-09-19", 128.2628], ["2020-09-22", 140.5304], ["2020-09-25", 146.3457], ["2020-09-28", 149.7177], ["2020-10-01", 155.9972], ["2020-10-04", 159.0898], ["2020-10-07", 165.1207], ["2020-10-10", 163.8986], ["2020-10-13", 168.5874], ["2020-10-16", 167.6775], ["2020-10-19", 171.4911], ["2020-10-22", 171.7266], ["2020-10-25", 169.4533], ["2020-10-28", 171.6545], ["2020-10-31", 166.7334], ["2020-11-03", 161.2766], ["2020-11-06", 167.1322], ["2020-11-09", 166.781], ["2020-11-12", 173.9652], ["2020-11-15", 172.6817], ["2020-11-18", 169.8409], ["2020-11-21", 168.2397], ["2020-11-24", 171.8722], ["2020-11-27", 171.0955], ["2020-11-30", 168.8816], ["2020-12-03", 160.5431], ["2020-12-06", 161.3648], ["2020-12-09", 159.3165], ["2020-12-12", 150.6725], ["2020-12-15", 147.3662], ["2020-12-18", 149.8493], ["2020-12-21", 153.3304], ["2020-12-24", 151.6941], ["2020-12-27", 152.4282], ["2020-12-30", 146.5995], ["2021-01-02", 141.0161], ["2021-01-05", 139.5599], ["2021-01-08", 135.4732], ["2021-01-11", 137.5993], ["2021-01-14", 131.0236], ["2021-01-17", 128.7694], ["2021-01-20", 127.3756], ["2021-01-23", 123.5714], ["2021-01-25", 124.7184]], "role": "equity", "source": "backtest", "unit": "index"}], "card_sha256": "a30d3c377ff7e003dd4308d100041506392376854803f83109eb1f913357d7ba", "claim": "On seeded synthetic data (seed 7, 756 days), N-day momentum breakout 20 had a Sharpe ratio of 0.42 and a maximum drawdown of −29.3%; after counting 3 trials, the deflated Sharpe probability of the best configuration is 88% and the probability of backtest overfitting (PBO) is 79%, above the 50% bar, so the hypothesis is not supported.", "cost": {"cpu_s": 1.119, "llm_calls": 0, "llm_tokens": 0, "trials": 3, "wall_s": 1.167}, "evidence": {"deflated_sharpe": 0.882205141408, "findings": [{"fix": "The edge rests on a few outliers. Re-run without the best trades; if the result disappears, widen the sample or find what makes those trades special.", "id": "concentration", "severity": "high", "title": "The top 3 trades make 143% of the total profit"}, {"fix": "The positive Sharpe could be luck of the path. Lengthen the sample, test out of sample, and count every trial you ran (deflated Sharpe).", "id": "lucky_curve", "severity": "medium", "title": "21% of block-bootstrapped curves have a Sharpe of 0 or less"}, {"fix": "Trade less: widen the signal threshold, lengthen the holding period or rebalance less often, and re-test with the market's real fees and sell tax.", "id": "high_turnover", "severity": "medium", "title": "Fees and tax eat 51% of the gross profit"}, {"fix": "A buy-and-hold of the benchmark dominates this strategy; justify the extra risk or drop the idea.", "id": "benchmark_beats_strategy", "severity": "medium", "title": "The benchmark returned more with less volatility"}, {"fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.", "id": "crisis_periods", "severity": "low", "title": "The run covers 1 named stress window"}], "lockbox": "not_used", "lookahead_audit": "pass", "n_obs": 755, "pbo": 0.790322580645, "psr": 0.767335768909, "rejection_rule": "Reject if the deflated Sharpe probability of the best of the 3 configurations tried is below 0.95, or PBO exceeds 0.5, or the look-ahead audit fails. Inconclusive if the sample is shorter than the minimum track record length.", "trials": {"budget": 3, "n": 3}}, "hypothesis": "The N-day momentum breakout 20 strategy earns a positive Sharpe ratio that remains statistically significant after costs and after counting every configuration tried.", "id": "recipe-c054a39dd695", "kind": "recipe", "lang": "en", "limits": ["The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.", "Cost model: commission 10 bps; no slippage or market impact is modelled.", "The sample has 755 observations, fewer than the minimum track record (1452).", "Only the configurations in the plan are counted; earlier tries outside this tool are unknown."], "metrics": [{"context": "2019-01-01 → 2021-01-25", "decimals": 2, "headline": true, "key": "sharpe", "label": "Sharpe ratio", "unit": "number", "value": 0.4191919892060217}, {"context": "compound annual growth", "decimals": 1, "headline": true, "key": "cagr", "label": "CAGR", "unit": "pct", "value": 0.07651280274668726}, {"context": "longest 266 bars", "decimals": 1, "headline": true, "key": "max_drawdown", "label": "Maximum drawdown", "unit": "pct", "value": -0.29280074507008935}, {"context": "best of 3 trials; bar 95%", "decimals": 0, "headline": true, "key": "deflated_sharpe", "label": "Deflated Sharpe probability", "unit": "pct", "value": 0.8822051414084546}, {"context": "bar 50%", "decimals": 0, "headline": false, "key": "pbo", "label": "Probability of overfitting (PBO)", "unit": "pct", "value": 0.7903225806451613}, {"context": "", "decimals": 0, "headline": false, "key": "psr", "label": "Probabilistic Sharpe (PSR)", "unit": "pct", "value": 0.7673357689092845}, {"context": "", "decimals": 0, "headline": false, "key": "trades", "label": "Trades", "unit": "int", "value": 485}, {"context": "", "decimals": 0, "headline": false, "key": "n_obs", "label": "Observations", "unit": "int", "value": 755}], "provenance": {"code_version": "0.3.1+gedda38b3d66a", "command": "vietquant recipes run breakout-20 --lang en --seed 7", "config": {"account": {"initial_cash": "1000000", "max_leverage": 2}, "costs": {"commission_bps": 10}, "data": {"synthetic": {"periods": 756, "seed": 7, "start": "2019-01-01T00:00:00Z", "symbols": ["AAA", "BBB", "CCC", "DDD"]}}, "strategy": {"name": "framework", "params": {"alpha": {"lookback": 20, "name": "momentum", "period": 5}, "portfolio": "equal"}}}, "config_hash": "1e4f7afe9de5bcee2a90f91fadcbc262390b22109fd421afc22f580811376ee7", "data": {"fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a", "period": "2019-01-01 to 2021-01-25", "source": "synthetic(seed=7)"}, "dataset": "ds_a16e5a8b9c", "seed": 7}, "question": "Does a 20-day momentum breakout work?", "result_sha256": "c054a39dd6951266b8e06a6c0fbf9d686427fdaa83a0ce0e9c1de3197fc2dee2", "schema": "vietquant.card/1", "sources": [], "tags": ["trend", "recipe:breakout-20"], "title": "20-day momentum breakout", "verdict": "not_supported"}</script>
+</main></body></html>

@@ -1,0 +1,150 @@
+{
+  "artifacts": [],
+  "card_sha256": "66b64f4697a4a02e8138a9902e52bc95d323d7e9887f31bb366c5cd325e39d2e",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the mean daily return of SMA crossover 20/50 was 0.051% on low-volatility days and 0.023% on high-volatility days (one-sided p = 0.318), so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.311,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 1,
+    "wall_s": 0.354
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [
+      {
+        "fix": "The edge rests on a few outliers. Re-run without the best trades; if the result disappears, widen the sample or find what makes those trades special.",
+        "id": "concentration",
+        "severity": "high",
+        "title": "The top 3 trades make 179% of the total profit"
+      },
+      {
+        "fix": "Size positions to the account's max_leverage, or raise it only if the broker really lends that much.",
+        "id": "leverage_rejects",
+        "severity": "medium",
+        "title": "2 orders were rejected by the leverage limit"
+      },
+      {
+        "fix": "Compare these returns with the full-period numbers; a strategy that only works outside stress has hidden tail risk.",
+        "id": "crisis_periods",
+        "severity": "low",
+        "title": "The run covers 1 named stress window"
+      }
+    ],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Days are split by the trailing 20-day volatility against the sample median. Reject unless the one-sided Welch p-value is below 0.05; fewer than 10 observations in a group is inconclusive.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "The mean daily return of SMA crossover 20/50 is higher on low-volatility days than on high-volatility days.",
+  "id": "recipe-75ae413d3fd1",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "Days are split at the sample median: descriptive, not a tradable rule.",
+    "p-values use the normal approximation."
+  ],
+  "metrics": [
+    {
+      "context": "n = 368",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_low",
+      "label": "Mean, low-vol days",
+      "unit": "pct",
+      "value": 0.0005059970405875061
+    },
+    {
+      "context": "n = 367",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_high",
+      "label": "Mean, high-vol days",
+      "unit": "pct",
+      "value": 0.0002269742647519985
+    },
+    {
+      "context": "bar 0.05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "One-sided p-value",
+      "unit": "number",
+      "value": 0.31798584798955154
+    },
+    {
+      "context": "low",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "t statistic",
+      "unit": "number",
+      "value": 0.4733385039732388
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Observations",
+      "unit": "int",
+      "value": 755
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run trend-low-vol-regime --lang en --seed 7",
+    "config": {
+      "account": {
+        "initial_cash": "1000000"
+      },
+      "costs": {
+        "commission_bps": 10
+      },
+      "data": {
+        "synthetic": {
+          "periods": 756,
+          "seed": 7,
+          "start": "2019-01-01T00:00:00Z",
+          "symbols": [
+            "AAA",
+            "BBB",
+            "CCC",
+            "DDD"
+          ]
+        }
+      },
+      "strategy": {
+        "name": "sma_crossover",
+        "params": {
+          "fast": 20,
+          "slow": 50
+        }
+      }
+    },
+    "config_hash": "436021ee4f8e10fd8df8b9721bb5cc61aa0125b7146a9cadd8461ea6490d0252",
+    "data": {
+      "fingerprint": "a16e5a8b9cbaebbb8cfe0f8c3a726886709385dbd67d1fea42a0934e89dad55a",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_a16e5a8b9c",
+    "seed": 7
+  },
+  "question": "Does the SMA trend earn more in low-volatility regimes?",
+  "result_sha256": "75ae413d3fd15aee1682c9e959ae6c091f1a647789c2595aa87be1da581a3e5b",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "regime",
+    "recipe:trend-low-vol-regime"
+  ],
+  "title": "Trend in calm regimes",
+  "verdict": "not_supported"
+}

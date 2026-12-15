@@ -1,0 +1,93 @@
+{
+  "artifacts": [],
+  "card_sha256": "496ed3343899943d5bcfef99236070226ab39ac3483bb424cc2f4c24a791df7f",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), kiểm tra nhìn trước của động lượng chéo (mua-bán khống) 126 cắt dữ liệu tại 12 thời điểm mẫu và cho kết quả “đạt” (0 tín hiệu vào và 0 tín hiệu ra bị lệch), nên giả thuyết được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.842,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.868
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "pass",
+    "n_obs": 755,
+    "pbo": null,
+    "rejection_rule": "Bác bỏ nếu kiểm tra cắt cụt dữ liệu tại các thời điểm mẫu cho thấy bất kỳ quyết định nào thay đổi khi dữ liệu tương lai bị bỏ đi.",
+    "trials": {
+      "budget": 0,
+      "n": 0
+    }
+  },
+  "hypothesis": "Quyết định của động lượng chéo (mua-bán khống) 126 chỉ dùng dữ liệu đã biết tại thời điểm đó (không nhìn trước).",
+  "id": "recipe-8b4fb040ffa0",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Kiểm tra lấy mẫu một số thời điểm; qua kiểm tra không chứng minh không có nhìn trước ở mọi thời điểm."
+  ],
+  "metrics": [
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "audit",
+      "label": "Kết quả kiểm tra",
+      "unit": "text",
+      "value": "đạt"
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_sampled",
+      "label": "Thời điểm được kiểm",
+      "unit": "int",
+      "value": 12
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_entry",
+      "label": "Tín hiệu vào bị lệch",
+      "unit": "int",
+      "value": 0
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "biased_exit",
+      "label": "Tín hiệu ra bị lệch",
+      "unit": "int",
+      "value": 0
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run lookahead-momentum --lang vi --seed 7",
+    "config_hash": "c2a402e374fe4aa8ffd8d7f6edbace32921bbb09632fced269c71eaf10f86137",
+    "data": {
+      "fingerprint": "f2ab43468c823aaf4922e771120cae8420c38c7dbdad1613dff2c32a45f9bfba",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_f2ab43468c",
+    "seed": 7
+  },
+  "question": "Chiến lược động lượng (momentum) có nhìn trước dữ liệu tương lai (look-ahead) không?",
+  "result_sha256": "8b4fb040ffa0df1b9693d4fd2390393eb290d4fd40bdf75c3753876ed9639454",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "lookahead",
+    "recipe:lookahead-momentum"
+  ],
+  "title": "Kiểm tra nhìn trước: động lượng",
+  "verdict": "supported"
+}

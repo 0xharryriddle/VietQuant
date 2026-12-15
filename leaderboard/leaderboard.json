@@ -1,0 +1,190 @@
+{
+  "categories": [
+    "quant",
+    "methods",
+    "traps",
+    "vn_rules"
+  ],
+  "rows": [
+    {
+      "answered": 316,
+      "by_category": {
+        "methods": {
+          "ci_high": 0.722222,
+          "ci_low": 0.425926,
+          "mean": 0.574074,
+          "n": 54
+        },
+        "quant": {
+          "ci_high": 0.117647,
+          "ci_low": 0.014706,
+          "mean": 0.058824,
+          "n": 136
+        },
+        "traps": {
+          "ci_high": 0.466667,
+          "ci_low": 0.2,
+          "mean": 0.333333,
+          "n": 60
+        },
+        "vn_rules": {
+          "ci_high": 0.318182,
+          "ci_low": 0.090909,
+          "mean": 0.19697,
+          "n": 66
+        }
+      },
+      "by_language": {
+        "en": {
+          "ci_high": 0.322785,
+          "ci_low": 0.189873,
+          "mean": 0.253165,
+          "n": 158
+        },
+        "vi": {
+          "ci_high": 0.272152,
+          "ci_low": 0.139241,
+          "mean": 0.202532,
+          "n": 158
+        }
+      },
+      "config_hash": "fd1441ae19445ffdcfd03f721b4965a6e5810557252f5d29a977a393fb43f2c8",
+      "date": "2026-12-04",
+      "errors": 0,
+      "missing": 0,
+      "model": "Qwen2.5-0.5B-Instruct + VietQuant LoRA",
+      "n": 316,
+      "overall": {
+        "ci_high": 0.287975,
+        "ci_low": 0.174051,
+        "mean": 0.227848,
+        "n": 316
+      },
+      "rank": 1,
+      "runner": "openai",
+      "task_set_sha256": "baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00"
+    },
+    {
+      "answered": 316,
+      "by_category": {
+        "methods": {
+          "ci_high": 0.444444,
+          "ci_low": 0.111111,
+          "mean": 0.259259,
+          "n": 54
+        },
+        "quant": {
+          "ci_high": 0.0,
+          "ci_low": 0.0,
+          "mean": 0.0,
+          "n": 136
+        },
+        "traps": {
+          "ci_high": 0.366667,
+          "ci_low": 0.066667,
+          "mean": 0.2,
+          "n": 60
+        },
+        "vn_rules": {
+          "ci_high": 0.151515,
+          "ci_low": 0.0,
+          "mean": 0.060606,
+          "n": 66
+        }
+      },
+      "by_language": {
+        "en": {
+          "ci_high": 0.139241,
+          "ci_low": 0.050633,
+          "mean": 0.094937,
+          "n": 158
+        },
+        "vi": {
+          "ci_high": 0.139241,
+          "ci_low": 0.050633,
+          "mean": 0.094937,
+          "n": 158
+        }
+      },
+      "config_hash": "5c198d1cb1e2064c72b1b625a7f85bf30826bed0e57d23781d329141cc6002e1",
+      "date": "2026-12-04",
+      "errors": 0,
+      "missing": 0,
+      "model": "baseline-first-option",
+      "n": 316,
+      "overall": {
+        "ci_high": 0.139241,
+        "ci_low": 0.050633,
+        "mean": 0.094937,
+        "n": 316
+      },
+      "rank": 2,
+      "runner": "first-option",
+      "task_set_sha256": "baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00"
+    },
+    {
+      "answered": 316,
+      "by_category": {
+        "methods": {
+          "ci_high": 0.0,
+          "ci_low": 0.0,
+          "mean": 0.0,
+          "n": 54
+        },
+        "quant": {
+          "ci_high": 0.0,
+          "ci_low": 0.0,
+          "mean": 0.0,
+          "n": 136
+        },
+        "traps": {
+          "ci_high": 0.116667,
+          "ci_low": 0.0,
+          "mean": 0.05,
+          "n": 60
+        },
+        "vn_rules": {
+          "ci_high": 0.0,
+          "ci_low": 0.0,
+          "mean": 0.0,
+          "n": 66
+        }
+      },
+      "by_language": {
+        "en": {
+          "ci_high": 0.018987,
+          "ci_low": 0.0,
+          "mean": 0.006329,
+          "n": 158
+        },
+        "vi": {
+          "ci_high": 0.031646,
+          "ci_low": 0.0,
+          "mean": 0.012658,
+          "n": 158
+        }
+      },
+      "config_hash": "867591efd0fea1cd905eb08a44abe3e12a3027275dc71ef77a61806462f5bd4b",
+      "date": "2026-12-04",
+      "errors": 0,
+      "missing": 0,
+      "model": "Qwen2.5-0.5B-Instruct",
+      "n": 316,
+      "overall": {
+        "ci_high": 0.022152,
+        "ci_low": 0.0,
+        "mean": 0.009494,
+        "n": 316
+      },
+      "rank": 3,
+      "runner": "openai",
+      "task_set_sha256": "baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00"
+    }
+  ],
+  "schema": "vietquant.evalbench.leaderboard/1",
+  "task_set": {
+    "n": 316,
+    "sha256": "baa9f018b8edd807e0f41fe821dfa9b8e998f3626c9135cfca2cbf1a252b5e00",
+    "version": "v1"
+  }
+}

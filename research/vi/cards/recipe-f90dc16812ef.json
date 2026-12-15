@@ -1,0 +1,103 @@
+{
+  "artifacts": [],
+  "card_sha256": "a12c708f6249039d1f98b485a5e562d5a7c76b5baf608faaa3e7d26d9c4f4236",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày) với biên độ ±10%, có 98 lần kịch trần; lợi suất 1 phiên sau đó trung bình 0,15% so với 0,04% ở các phiên khác (p một phía = 0,425), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.117,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.15
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 98,
+    "pbo": null,
+    "rejection_rule": "Kịch biên độ là mức thay đổi giá đóng cửa ít nhất 98% biên độ của sàn. Bác bỏ trừ khi p-value một phía của kiểm định Welch (sau sự kiện so với các phiên còn lại) nhỏ hơn 0,05; dưới 10 sự kiện là chưa đủ bằng chứng.",
+    "trials": {
+      "budget": 1,
+      "n": 1
+    }
+  },
+  "hypothesis": "Sau khi một mã kịch trần (vn.hnx), lợi suất 1 phiên kế tiếp cao hơn các phiên còn lại (xu hướng tiếp diễn).",
+  "id": "recipe-f90dc16812ef",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Dữ liệu mô phỏng không bị chặn bởi biên độ: kịch biên độ là mức thay đổi đóng cửa đạt ≥98% biên độ.",
+    "Sự kiện của nhiều mã trong cùng một ngày được gộp, nên không độc lập."
+  ],
+  "metrics": [
+    {
+      "context": "trần",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_events",
+      "label": "Số lần kịch biên độ",
+      "unit": "int",
+      "value": 98
+    },
+    {
+      "context": "1d",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_after",
+      "label": "TB sau sự kiện",
+      "unit": "pct",
+      "value": 0.001502245434913303
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "mean_other",
+      "label": "TB các phiên khác",
+      "unit": "pct",
+      "value": 0.0003875041142435132
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value một phía",
+      "unit": "number",
+      "value": 0.4250231599269658
+    },
+    {
+      "context": "vn.hnx",
+      "decimals": 0,
+      "headline": false,
+      "key": "band",
+      "label": "Biên độ giá",
+      "unit": "pct",
+      "value": 0.1
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run vn-hnx-limit-up --lang vi --seed 7",
+    "config_hash": "184766843ddec4a942aa1c8c4ca541b12b7e075b865aefcfd3c3b743f4bb2fd1",
+    "data": {
+      "fingerprint": "0d0b72189c58cf871f869002fe22f1e9b48bbd4893cc3178c6ddec852e311c52",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_0d0b72189c",
+    "seed": 7
+  },
+  "question": "Mã kịch trần HNX có tiếp tục tăng ở phiên sau không?",
+  "result_sha256": "f90dc16812ef24a4646624a58e254491ee0bbdc7f88139ceee3ce24b00ea1173",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "price_band",
+    "recipe:vn-hnx-limit-up"
+  ],
+  "title": "Kịch trần HNX có tiếp diễn",
+  "verdict": "not_supported"
+}

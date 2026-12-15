@@ -1,0 +1,94 @@
+{
+  "artifacts": [],
+  "card_sha256": "a057b8240da50523c0112674940569256d0997a02785d9c73484407514b27743",
+  "claim": "On seeded synthetic data (seed 7, 756 days), the factor “momentum” had a mean rank IC of 0.050 (IC information ratio 0.14); after counting 3 candidates, its deflated probability is 88%, below the 95% bar, so the hypothesis is not supported.",
+  "cost": {
+    "cpu_s": 0.249,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.288
+  },
+  "evidence": {
+    "deflated_sharpe": 0.876786589563,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.717741935484,
+    "rejection_rule": "Reject if the deflated Sharpe probability of the best of the 3 candidate(s) is below 0.95 or its mean IC is not positive.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "The factor “momentum” has a positive rank IC with the next 5-day return that stays significant after counting every candidate tried.",
+  "id": "recipe-7565f9e14723",
+  "kind": "recipe",
+  "lang": "en",
+  "limits": [
+    "The data is simulated from a random factor model: the result shows how the method behaves, not how any real market behaves.",
+    "IC is measured on the whole research sample; no separate lockbox.",
+    "Canonical expression: Sub(Div($close,Ref($close,126)),1)"
+  ],
+  "metrics": [
+    {
+      "context": "momentum",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "Mean rank IC",
+      "unit": "number",
+      "value": 0.049522424242424236
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC information ratio",
+      "unit": "number",
+      "value": 0.1410183013355028
+    },
+    {
+      "context": "3 candidates; bar 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Deflated probability",
+      "unit": "pct",
+      "value": 0.8767865895626452
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Candidates",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run factor-momentum --lang en --seed 7",
+    "config_hash": "661d28e8b016e5f241819f2298f28dacd58d95d7115d90b030422fdbc6231c60",
+    "data": {
+      "fingerprint": "5e94fc5ccfa41c53bdde5f7ac33140826290e52271244034aa28d6c56e95787f",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5e94fc5ccf",
+    "seed": 7
+  },
+  "question": "Does the 6-month momentum factor predict next-week returns across stocks?",
+  "result_sha256": "7565f9e14723566e80cab166c929ef90165abdfb9c884c295be756c764b33776",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-momentum"
+  ],
+  "title": "Momentum factor",
+  "verdict": "not_supported"
+}

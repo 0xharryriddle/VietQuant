@@ -1,0 +1,103 @@
+{
+  "artifacts": [],
+  "card_sha256": "b04fb5532cc039a8be3d1ca5ea89314025ab54ec73c5ed9d9e5be2e50ab2b640",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 1260 ngày), lợi suất trung bình mỗi phiên của thị trường (trung bình các mã) là 0,062% ở ngày ít biến động và 0,061% ở ngày nhiều biến động (p một phía = 0,496), nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.113,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 0,
+    "wall_s": 0.147
+  },
+  "evidence": {
+    "deflated_sharpe": null,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 1259,
+    "pbo": null,
+    "rejection_rule": "Phiên được chia theo biến động 20 phiên trước đó so với trung vị mẫu. Bác bỏ trừ khi p-value một phía của kiểm định Welch nhỏ hơn 0,05; dưới 10 quan sát mỗi nhóm là chưa đủ bằng chứng.",
+    "trials": {
+      "budget": 0,
+      "n": 1
+    }
+  },
+  "hypothesis": "Lợi suất trung bình mỗi phiên của thị trường (trung bình các mã) trong các ngày ít biến động cao hơn các ngày nhiều biến động.",
+  "id": "recipe-ca16d9abb945",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "Ngày được chia theo trung vị của cả mẫu: mô tả, không phải quy tắc giao dịch được.",
+    "p-value dùng xấp xỉ chuẩn."
+  ],
+  "metrics": [
+    {
+      "context": "n = 620",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_low",
+      "label": "TB ngày ít biến động",
+      "unit": "pct",
+      "value": 0.0006217157667415892
+    },
+    {
+      "context": "n = 619",
+      "decimals": 3,
+      "headline": true,
+      "key": "mean_high",
+      "label": "TB ngày nhiều biến động",
+      "unit": "pct",
+      "value": 0.0006136766536861813
+    },
+    {
+      "context": "ngưỡng 0,05",
+      "decimals": 3,
+      "headline": true,
+      "key": "p_value",
+      "label": "p-value một phía",
+      "unit": "number",
+      "value": 0.4957219043819415
+    },
+    {
+      "context": "low",
+      "decimals": 2,
+      "headline": true,
+      "key": "t_stat",
+      "label": "Thống kê t",
+      "unit": "number",
+      "value": 0.010723800973607986
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": false,
+      "key": "n_obs",
+      "label": "Số quan sát",
+      "unit": "int",
+      "value": 1259
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run market-vol-regime --lang vi --seed 7",
+    "config_hash": "e8d218eb44a720c22d09d5933be9c9e7a21261cc3f0a6b28841087352412924d",
+    "data": {
+      "fingerprint": "1fb1c4e41354ab8807183010fc8007f5c3ab3a910fec0015c4e5d24da0db2190",
+      "period": "2019-01-01 to 2022-06-13",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_1fb1c4e413",
+    "seed": 7
+  },
+  "question": "Lợi suất thị trường có cao hơn vào những ngày biến động thấp không (chế độ biến động)?",
+  "result_sha256": "ca16d9abb94503a39eae6e6989eeff6f536d4559f8ccafcc52b120ca1a635e25",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "regime",
+    "recipe:market-vol-regime"
+  ],
+  "title": "Lợi suất theo chế độ biến động",
+  "verdict": "not_supported"
+}

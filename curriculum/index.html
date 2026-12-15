@@ -1,0 +1,6905 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  
+    
+  
+  
+    <meta name="description" content="A staged study path from mathematics to production high-frequency trading: books and courses to read, the formulas to master, the VietQuant modules, docs, tutorials and lessons that practise each stage, and where the vietquant learn course does and does not reach.">
+  
+  
+    <meta name="author" content="Thai Cong Nguyen (Harry Riddle)">
+  
+  
+    <link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/curriculum/">
+  
+  
+    <link rel="prev" href="../hft-playbook/">
+  
+  
+    <link rel="next" href="../quant-math/">
+  
+  
+  <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../assets/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../assets/icon-180.png" sizes="180x180">
+  <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+
+    
+      
+        <title>Curriculum - VietQuant</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  
+    
+  
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="VietQuant">
+  <meta property="og:title" content="Curriculum - VietQuant">
+  <meta property="og:description" content="">
+  <meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/curriculum/">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://0xharryriddle.github.io/VietQuant/assets/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="VietQuant: quantitative research you can check">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Curriculum - VietQuant">
+  <meta name="twitter:description" content="">
+  <meta name="twitter:image" content="https://0xharryriddle.github.io/VietQuant/assets/og.png">
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#curriculum-from-mathematics-to-production-hft" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="VietQuant" class="md-header__button md-logo" aria-label="VietQuant" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            VietQuant
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Curriculum
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+      <div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="Select language">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+          <li class="md-select__item">
+            <a href="https://0xharryriddle.github.io/VietQuant/" hreflang="en" class="md-select__link">
+              English
+            </a>
+          </li>
+        
+          <li class="md-select__item">
+            <a href="https://0xharryriddle.github.io/VietQuant/vi/" hreflang="vi" class="md-select__link">
+              Tiếng Việt
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/0xharryriddle/VietQuant" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    0xharryriddle/VietQuant
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+  Home
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/01-first-backtest/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../research-cards/" class="md-tabs__link">
+          
+  
+  
+  Research
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../data/" class="md-tabs__link">
+          
+  
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../atlas/" class="md-tabs__link">
+          
+  
+  
+  Research map
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../quant-math/" class="md-tabs__link">
+          
+  
+  
+  Quant and funds
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../post-training/" class="md-tabs__link">
+          
+  
+  
+  AI and media
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../products/" class="md-tabs__link">
+          
+  
+  
+  Products
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../configuration/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="VietQuant" class="md-nav__button md-logo" aria-label="VietQuant" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    VietQuant
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/0xharryriddle/VietQuant" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    0xharryriddle/VietQuant
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Home
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VietQuant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tiếng Việt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gallery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/01-first-backtest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first backtest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/02-your-own-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bring your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/03-write-a-strategy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a strategy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/04-feature-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature and factor research
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/05-market-regimes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market regimes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/06-order-books-and-market-making/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Order books and market making
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/07-r-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The R workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/08-reinforcement-learning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reinforcement learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/09-vietnamese-market/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Vietnamese market
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/10-portfolio-optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio optimization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/11-ml-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A machine-learning pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/12-paper-trading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From backtest to paper trading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/13-deep-hedging-and-derivatives/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deep hedging and derivatives
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/14-offline-rl-and-ope/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Offline RL and off-policy evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/15-validating-rl-strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validating RL strategies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/16-multi-agent-markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-agent markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/17-rl-execution-and-deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution, routing and deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/18-research-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research methods from the literature
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/19-studio-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishable market reports with Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/20-verifiable-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verifiable research end to end
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/21-stops-and-brackets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stops and brackets on HOSE
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/22-parameter-search-and-walk-forward/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter search and walk-forward optimisation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/23-labels-and-meta-labeling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Labels and meta-labelling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/24-portfolio-risk-measures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio risk measures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/25-tick-level-backtesting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tick-level backtesting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/26-factor-mining-with-expressions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Factor research with expressions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/27-world-macro-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World macro data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/28-ai-agents-data-and-charts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents, data and charts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/29-quant-mathematics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant mathematics on a VN30F day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/30-global-hedge-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A global multi-strategy hedge fund
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_1" id="__nav_3_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research Cards and asking
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research Cards and asking
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research Cards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../badges/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Badges
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ask a question
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Recipes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../registry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research registry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://0xharryriddle.github.io/VietQuant/research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browse the registry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verifiable research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Verifiable research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../trapbench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Trap Bench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../studies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Studies and the lockbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../strategy-audit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy audits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research methods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data and events
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Data and events
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data packs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../news-events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    News and event studies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learn and benchmark
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Learn and benchmark
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learn/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Course (Vietnamese and English)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evalbench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evalbench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://0xharryriddle.github.io/VietQuant/leaderboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evalbench leaderboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Data
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data engineering
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Providers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hyperliquid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hyperliquid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../binance-usdm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Binance USD-M futures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../macro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World macro and micro data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data lake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../synth/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Synthetic markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features and models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features and models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features and factors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../expressions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressions and factor mining
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../alpha158/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Alpha158 and Alpha360
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../labels-and-bars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bars, events and labels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analytics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analytics and robustness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../regimes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market regimes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experiments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experiments and ML
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topn-costs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Top-N picks after costs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backtesting and execution
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Backtesting and execution
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../orders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Orders and execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../financing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Financing, margin and settlement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy time features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../executors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Executors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Algorithm framework and sizers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter search and walk-forward
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tick-level (HFT) backtesting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft-calibration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fees, funding, calibration and divergence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../crypto-alpha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto order-flow alpha
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cross-venue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cross-venue market making
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft-kit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The HFT market-making kit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-making-fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market-making fees and the spread
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hot-path/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native hot path
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolios
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Portfolios
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../portfolio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio construction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../portfolio-estimators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio estimators
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rebalancing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rebalancing and composition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_5" id="__nav_4_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live and operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Live and operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live trading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../live-crypto/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto perpetuals live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations and protections
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telegram bot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reinforcement learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../derivatives/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Derivatives pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_8" id="__nav_4_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interfaces
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Interfaces
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../visualization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app-vietnamese/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vietnamese and English app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../marketplace/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin marketplace
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research map
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research map
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../atlas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy and mathematics atlas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft-playbook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto HFT playbook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curriculum
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curriculum
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-use-this-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to use this page
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-practitioner-compass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The practitioner compass
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-0-mathematics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 0: Mathematics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-1-statistics-and-time-series" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 1: Statistics and time series
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-2-derivatives-and-stochastic-calculus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 2: Derivatives and stochastic calculus
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-3-portfolio-construction-and-factors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 3: Portfolio construction and factors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-4-microstructure-execution-and-market-making" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 4: Microstructure, execution and market making
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-5-machine-learning-and-research-methodology" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 5: Machine learning and research methodology
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-6-production-hft-engineering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 6: Production HFT engineering
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-vietquant-learn-reaches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where vietquant learn reaches
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-tutorials-by-stage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The tutorials by stage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits-of-this-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits of this path
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant and funds
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Quant and funds
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_1" id="__nav_6_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant mathematics
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Quant mathematics
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quant-math/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../volatility-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Volatility models and option pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../high-frequency-econometrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High-frequency econometrics and order flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-making-and-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimal market making and execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../statistical-arbitrage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Statistical arbitrage, dependence and tail risk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed-income/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fixed income and interest rates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../credit-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credit risk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exotic-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Exotic options, FX options and forwards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../time-series/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Time-series econometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market risk validation and liquidity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Numerical core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hedge fund
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Hedge fund
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hedge-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview and quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global markets and data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../systematic-strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Systematic strategies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-platform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fund platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-accounting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fund accounting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Risk, performance and attribution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI and media
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI and media
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_1" id="__nav_7_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-training
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Post-training
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../post-training/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-training
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evals (public benchmarks)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../training-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM training data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../finetune/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fine-tuning on the exercise bank
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../publishing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishing to Hugging Face
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents (MCP)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../video/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video material for agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../video-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video design contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Products
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Products
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../products/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Products from a card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../signal-feed/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Signal feed and track record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_8_3" id="__nav_8_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One-person business playbooks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_8_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    One-person business playbooks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/newsletter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weekly newsletter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/video-channel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Finance video channel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/simulated-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulated fund and pitch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/research-service/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Paid research service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../r/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    R
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers and slots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interface design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/0xharryriddle/VietQuant/blob/main/CONTRIBUTING.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-use-this-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to use this page
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-practitioner-compass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The practitioner compass
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-0-mathematics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 0: Mathematics
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-1-statistics-and-time-series" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 1: Statistics and time series
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-2-derivatives-and-stochastic-calculus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 2: Derivatives and stochastic calculus
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-3-portfolio-construction-and-factors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 3: Portfolio construction and factors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-4-microstructure-execution-and-market-making" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 4: Microstructure, execution and market making
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-5-machine-learning-and-research-methodology" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 5: Machine learning and research methodology
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stage-6-production-hft-engineering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stage 6: Production HFT engineering
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-vietquant-learn-reaches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where vietquant learn reaches
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-tutorials-by-stage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The tutorials by stage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits-of-this-path" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits of this path
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/0xharryriddle/VietQuant/edit/main/docs/curriculum.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+    
+      
+    
+    <a href="https://github.com/0xharryriddle/VietQuant/raw/main/docs/curriculum.md" title="View source of this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 18c.56 0 1 .44 1 1s-.44 1-1 1-1-.44-1-1 .44-1 1-1m0-3c-2.73 0-5.06 1.66-6 4 .94 2.34 3.27 4 6 4s5.06-1.66 6-4c-.94-2.34-3.27-4-6-4m0 6.5a2.5 2.5 0 0 1-2.5-2.5 2.5 2.5 0 0 1 2.5-2.5 2.5 2.5 0 0 1 2.5 2.5 2.5 2.5 0 0 1-2.5 2.5M9.27 20H6V4h7v5h5v4.07c.7.08 1.36.25 2 .49V8l-6-6H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h4.5a8.2 8.2 0 0 1-1.23-2"/></svg>
+    </a>
+  
+
+
+<h1 id="curriculum-from-mathematics-to-production-hft">Curriculum: from mathematics to production HFT<a class="headerlink" href="#curriculum-from-mathematics-to-production-hft" title="Permanent link">&para;</a></h1>
+<p>This page is a reading and practice path in seven stages, written for someone who wants to get from a first course in probability to running and judging a market-making system. Each stage lists what to read, the concepts and formulas that stage needs, where VietQuant lets you practise them, and what the built-in <code>vietquant learn</code> course covers and does not.</p>
+<p>It is a map, not a promise of outcomes. The books are listed with what their publisher or author page says about them; the pages were read, not the chapters, so "covers X" means "the page says it covers X". Formulas are standard definitions with every symbol defined.</p>
+<p>The companion pages are the <a href="../atlas/">atlas</a> (strategies and their mathematics, with evidence), the <a href="../hft-playbook/">HFT playbook</a> (one practitioner's principles, quoted) and <a href="../learn/">Learn</a> (the course itself).</p>
+<h2 id="how-to-use-this-page">How to use this page<a class="headerlink" href="#how-to-use-this-page" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Start with the compass below</strong>, then pick the stage where you are weakest. The stages build on each other in order, but you do not have to finish one before touching the next.</li>
+<li><strong>Practise in the library.</strong> Each stage names modules you can import and tutorials you can run. Every snippet on this page was run with <code>uv run --no-sync python</code> against this repository.</li>
+<li><strong>Check yourself with <code>vietquant learn</code>.</strong> It has exercises with numbers seeded by a student id, graded by the library. The <a href="#where-vietquant-learn-reaches">coverage table</a> says which stages it reaches.</li>
+</ol>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>vietquant<span class="w"> </span>learn<span class="w"> </span>list<span class="w"> </span>--lang<span class="w"> </span>en<span class="w">                  </span><span class="c1"># the lessons with your progress</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>vietquant<span class="w"> </span>learn<span class="w"> </span>lesson<span class="w"> </span>market_making<span class="w"> </span>--lang<span class="w"> </span>en<span class="w">  </span><span class="c1"># read one, as Markdown</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>vietquant<span class="w"> </span>learn<span class="w"> </span>exercise<span class="w"> </span>market_making<span class="w"> </span>--student<span class="w"> </span>ann<span class="w"> </span>--lang<span class="w"> </span>en
+</code></pre></div>
+<h2 id="the-practitioner-compass">The practitioner compass<a class="headerlink" href="#the-practitioner-compass" title="Permanent link">&para;</a></h2>
+<p>Before the stages, one piece of advice from the HFT side. In his thread for people starting out (<a href="https://threadreaderapp.com/thread/1637986806749872128.html">21 March 2023</a>), Jeff Yan says: "Cast a wide net when exploring, but quickly focus in when you have a lead. The zero to one moment of live pnl should be your first goal." In his <a href="https://threadreaderapp.com/thread/1650868903114067968.html">mega-thread index</a>: "your edge is a service you are providing to make markets more efficient. Therefore it's important to deeply understand market microstructure." And on the language to start in (<a href="https://threadreaderapp.com/thread/1645071419724926976.html">9 April</a>): "If I had started with rust or C++ from day 1, there would've been no trading. Start where you're comfortable." These are one practitioner's opinions; the <a href="../hft-playbook/">playbook</a> puts them next to the tools.</p>
+<h2 id="stage-0-mathematics">Stage 0: Mathematics<a class="headerlink" href="#stage-0-mathematics" title="Permanent link">&para;</a></h2>
+<p>Probability, linear algebra, optimisation and numerics: the vocabulary of everything after.</p>
+<p><strong>Read.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What its page says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://www.routledge.com/Introduction-to-Probability-Second-Edition/Blitzstein-Hwang/p/book/9781138369917">Blitzstein and Hwang, <em>Introduction to Probability</em>, 2nd ed.</a></td>
+<td>"Developed from celebrated Harvard statistics lectures", ranging "from coincidences and paradoxes to Google PageRank and Markov chain Monte Carlo (MCMC)", with simulations in R at the end of each chapter</td>
+</tr>
+<tr>
+<td><a href="https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/">Strang, MIT OCW 18.06 Linear Algebra</a></td>
+<td>"a basic subject on matrix theory and linear algebra": systems of equations, vector spaces, determinants, eigenvalues, similarity, positive definite matrices</td>
+</tr>
+<tr>
+<td><a href="https://web.stanford.edu/~boyd/cvxbook/">Boyd and Vandenberghe, <em>Convex Optimization</em></a> and <a href="https://web.stanford.edu/class/ee364a/">Stanford EE364A</a></td>
+<td>The book is hosted by the authors, with lecture slides; the course is taught by Stephen Boyd; example code in CVX, CVXOPT and CVXPY</td>
+</tr>
+<tr>
+<td><a href="https://link.springer.com/book/10.1007/978-0-387-21617-1">Glasserman, <em>Monte Carlo Methods in Financial Engineering</em></a></td>
+<td>Monte Carlo for derivatives pricing, "techniques for improving simulation accuracy and efficiency", price sensitivities, American options, market and credit risk. The bridge to Stage 2</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Key concepts and formulas.</strong></p>
+<ul>
+<li>Law of large numbers and the central limit theorem: <code>√n(X̄_n - μ) ⇒ N(0,σ^2)</code> for <code>n</code> independent observations with mean <code>μ</code> and variance <code>σ^2</code>. The standard error <code>σ/√n</code> is why Monte Carlo needs variance reduction.</li>
+<li>Conditional expectation, with the tower property <code>E[X] = E[E[X|G]]</code> for a sub-σ-algebra <code>G</code> (an information set).</li>
+<li>Covariance matrix <code>Σ = QΛ Qᵀ</code> (<code>Q</code> orthonormal eigenvectors, <code>Λ</code> eigenvalues), correlated normals <code>X = μ + Lz</code> with <code>Σ = LLᵀ</code> (Cholesky) and <code>z ~ N(0,I)</code>; principal components keep the top <code>k</code> eigenpairs.</li>
+<li>Least squares <code>β̂ = (Xᵀ X)⁻¹ Xᵀ y</code> for regressor matrix <code>X</code> and response <code>y</code>.</li>
+<li>Mean–variance as a convex quadratic program: <code>min_w (1/2)wᵀ Σ w - γ⁻¹ μᵀ w</code> subject to <code>1ᵀ w = 1</code>, <code>w ≥ 0</code>, with expected returns <code>μ</code> and risk aversion <code>γ</code>.</li>
+<li>Newton's method <code>x_{k+1} = x_k - H(x_k)⁻¹∇f(x_k)</code> with Hessian <code>H</code>.</li>
+</ul>
+<p><strong>Practise in VietQuant.</strong></p>
+<ul>
+<li><code>vietquant.numerics</code> (Cholesky, LU, QR, Jacobi eigen, root finding, quadrature, Sobol sequences, reverse-mode differentiation, PDE solvers): <a href="../numerics/">Numerics</a>. It is pure Python, "sized for calibration, not bulk data" (<a href="../quant-math/">Quant math</a>), and does not have an SVD.</li>
+<li><code>vietquant.stats.distributions</code> and <code>stats.bootstrap</code>; <code>vietquant.synth</code> for simulation; <a href="../tutorials/29-quant-mathematics/">Tutorial 29</a> runs the numerics on a VN30F day.</li>
+<li>The quadratic and linear programs inside the optimisers are <code>portfolio._qp</code> and <code>portfolio.lp</code>. There is no general convex-optimisation front end: the optimisers are fixed problem families (<a href="../portfolio/">Portfolio</a>).</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">math</span><span class="o">,</span><span class="w"> </span><span class="nn">random</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">vietquant.derivatives.pricing</span><span class="w"> </span><span class="kn">import</span> <span class="n">bs_price</span><span class="p">,</span> <span class="n">implied_vol</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">vietquant.numerics.linalg</span><span class="w"> </span><span class="kn">import</span> <span class="n">cholesky</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">vietquant.stats.volatility</span><span class="w"> </span><span class="kn">import</span> <span class="n">fit_garch</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">random</span><span class="o">.</span><span class="n">Random</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="c1"># Stage 0: the error of an average falls as 1/sqrt(n). Monte Carlo price of a call vs Black-Scholes.</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="n">s0</span><span class="p">,</span> <span class="n">k</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">r</span><span class="p">,</span> <span class="n">sigma</span> <span class="o">=</span> <span class="mf">100.0</span><span class="p">,</span> <span class="mf">105.0</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.02</span><span class="p">,</span> <span class="mf">0.25</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">1_000</span><span class="p">,</span> <span class="mi">16_000</span><span class="p">):</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>    <span class="n">pay</span> <span class="o">=</span> <span class="p">[]</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">):</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>        <span class="n">z</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">gauss</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>        <span class="n">st</span> <span class="o">=</span> <span class="n">s0</span> <span class="o">*</span> <span class="n">math</span><span class="o">.</span><span class="n">exp</span><span class="p">((</span><span class="n">r</span> <span class="o">-</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="n">sigma</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="n">t</span> <span class="o">+</span> <span class="n">sigma</span> <span class="o">*</span> <span class="n">math</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="o">*</span> <span class="n">z</span><span class="p">)</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>        <span class="n">pay</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">r</span> <span class="o">*</span> <span class="n">t</span><span class="p">)</span> <span class="o">*</span> <span class="nb">max</span><span class="p">(</span><span class="n">st</span> <span class="o">-</span> <span class="n">k</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>    <span class="n">m</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">pay</span><span class="p">)</span> <span class="o">/</span> <span class="n">n</span>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>    <span class="n">se</span> <span class="o">=</span> <span class="p">(</span><span class="nb">sum</span><span class="p">((</span><span class="n">p</span> <span class="o">-</span> <span class="n">m</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">pay</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">n</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">n</span><span class="p">)</span> <span class="o">**</span> <span class="mf">0.5</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"n=</span><span class="si">{</span><span class="n">n</span><span class="si">:</span><span class="s2">6d</span><span class="si">}</span><span class="s2">  MC price </span><span class="si">{</span><span class="n">m</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> +- </span><span class="si">{</span><span class="n">se</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="n">exact</span> <span class="o">=</span> <span class="n">bs_price</span><span class="p">(</span><span class="n">s0</span><span class="p">,</span> <span class="n">k</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">r</span><span class="p">,</span> <span class="n">sigma</span><span class="p">)</span>
+<a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Black-Scholes </span><span class="si">{</span><span class="n">exact</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">; implied vol of that price </span><span class="si">{</span><span class="n">implied_vol</span><span class="p">(</span><span class="n">exact</span><span class="p">,</span><span class="w"> </span><span class="n">s0</span><span class="p">,</span><span class="w"> </span><span class="n">k</span><span class="p">,</span><span class="w"> </span><span class="n">t</span><span class="p">,</span><span class="w"> </span><span class="n">r</span><span class="p">)</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a>
+<a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a><span class="c1"># Stage 0: correlated normals from a covariance matrix with Cholesky, Sigma = L L^T</span>
+<a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a><span class="n">cov</span> <span class="o">=</span> <span class="p">[[</span><span class="mf">0.04</span><span class="p">,</span> <span class="mf">0.012</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.012</span><span class="p">,</span> <span class="mf">0.09</span><span class="p">,</span> <span class="mf">0.02</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.02</span><span class="p">,</span> <span class="mf">0.01</span><span class="p">]]</span>
+<a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a><span class="n">L</span> <span class="o">=</span> <span class="n">cholesky</span><span class="p">(</span><span class="n">cov</span><span class="p">)</span>
+<a id="__codelineno-1-25" name="__codelineno-1-25" href="#__codelineno-1-25"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"L[2] ="</span><span class="p">,</span> <span class="p">[</span><span class="nb">round</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">4</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">L</span><span class="p">[</span><span class="mi">2</span><span class="p">]])</span>
+<a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a>
+<a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a><span class="c1"># Stage 1: simulate GARCH(1,1) with known parameters, then recover them and the half-life</span>
+<a id="__codelineno-1-28" name="__codelineno-1-28" href="#__codelineno-1-28"></a><span class="n">omega</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">beta</span> <span class="o">=</span> <span class="mf">2e-6</span><span class="p">,</span> <span class="mf">0.08</span><span class="p">,</span> <span class="mf">0.90</span>
+<a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a><span class="n">v</span><span class="p">,</span> <span class="n">rets</span> <span class="o">=</span> <span class="n">omega</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">alpha</span> <span class="o">-</span> <span class="n">beta</span><span class="p">),</span> <span class="p">[]</span>
+<a id="__codelineno-1-30" name="__codelineno-1-30" href="#__codelineno-1-30"></a><span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3000</span><span class="p">):</span>
+<a id="__codelineno-1-31" name="__codelineno-1-31" href="#__codelineno-1-31"></a>    <span class="n">e</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="o">*</span> <span class="n">rng</span><span class="o">.</span><span class="n">gauss</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-1-32" name="__codelineno-1-32" href="#__codelineno-1-32"></a>    <span class="n">rets</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">e</span><span class="p">)</span>
+<a id="__codelineno-1-33" name="__codelineno-1-33" href="#__codelineno-1-33"></a>    <span class="n">v</span> <span class="o">=</span> <span class="n">omega</span> <span class="o">+</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">e</span> <span class="o">*</span> <span class="n">e</span> <span class="o">+</span> <span class="n">beta</span> <span class="o">*</span> <span class="n">v</span>
+<a id="__codelineno-1-34" name="__codelineno-1-34" href="#__codelineno-1-34"></a><span class="n">g</span> <span class="o">=</span> <span class="n">fit_garch</span><span class="p">(</span><span class="n">rets</span><span class="p">)</span>
+<a id="__codelineno-1-35" name="__codelineno-1-35" href="#__codelineno-1-35"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"alpha </span><span class="si">{</span><span class="n">g</span><span class="o">.</span><span class="n">alpha</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> beta </span><span class="si">{</span><span class="n">g</span><span class="o">.</span><span class="n">beta</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> persistence </span><span class="si">{</span><span class="n">g</span><span class="o">.</span><span class="n">persistence</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> half-life </span><span class="si">{</span><span class="n">g</span><span class="o">.</span><span class="n">half_life</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> days"</span>
+<a id="__codelineno-1-36" name="__codelineno-1-36" href="#__codelineno-1-36"></a>      <span class="sa">f</span><span class="s2">"  (true persistence </span><span class="si">{</span><span class="n">alpha</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">beta</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">, half-life </span><span class="si">{</span><span class="n">math</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mf">0.5</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">math</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">alpha</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">beta</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">)"</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>n=  1000  MC price 5.343 +- 0.314
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>n= 16000  MC price 5.384 +- 0.080
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>Black-Scholes 5.377; implied vol of that price 0.2500
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>L[2] = [0.0, 0.068, 0.0733]
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>alpha 0.087 beta 0.898 persistence 0.985 half-life 45.9 days  (true persistence 0.98, half-life 34.3)
+</code></pre></div>
+<p>Sixteen times the paths cut the standard error from 0.314 to 0.080, a factor of about four. The snippet also reaches into Stage 1: the GARCH fit recovers a persistence of 0.985 against a true 0.98, but the half-life is 45.9 days against 34.3 true, because the half-life depends sharply on the persistence and 3,000 observations pin it down loosely.</p>
+<p><strong><code>vietquant learn</code>.</strong> Lesson 11 (<code>math_foundations</code>): the error of an average and Monte Carlo sizing, covariance matrices and Cholesky, principal components, least squares, Newton's method and Kelly. It does not teach probability theory (conditional expectation, convergence modes) or convex optimisation.</p>
+<p><strong>Checkpoint.</strong> You can say why a Monte Carlo estimate with ten times the paths is only about three times as accurate, build correlated normals from a covariance matrix, and state when a quadratic program is convex.</p>
+<h2 id="stage-1-statistics-and-time-series">Stage 1: Statistics and time series<a class="headerlink" href="#stage-1-statistics-and-time-series" title="Permanent link">&para;</a></h2>
+<p>Estimation, tests, stationarity and the volatility and mean-reversion models used for returns.</p>
+<p><strong>Read.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What its page says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://www.cengage.com/c/statistical-inference-2e-casella-berger/9780534243128/">Casella and Berger, <em>Statistical Inference</em>, 2e</a></td>
+<td>Builds theoretical statistics "from the first principles of probability theory", for first-year graduate students</td>
+</tr>
+<tr>
+<td><a href="https://link.springer.com/book/10.1007/978-0-387-21736-9">Wasserman, <em>All of Statistics</em></a></td>
+<td>"for people who want to learn probability and statistics quickly", with non-parametric estimation, bootstrapping and classification</td>
+</tr>
+<tr>
+<td><a href="https://ocw.mit.edu/courses/18-650-statistics-for-applications-fall-2016/">MIT 18.650 Statistics for Applications</a></td>
+<td>"the theoretical foundations for statistical methods that are useful in many applications"; lecture notes, videos and problem sets</td>
+</tr>
+<tr>
+<td><a href="https://press.princeton.edu/books/hardcover/9780691042893/time-series-analysis">Hamilton, <em>Time Series Analysis</em></a></td>
+<td>Vector autoregressions, generalized method of moments, unit roots, time-varying variances, nonlinear time series</td>
+</tr>
+<tr>
+<td><a href="https://www.wiley.com/en-us/Analysis+of+Financial+Time+Series%2C+3rd+Edition-p-9780470414354">Tsay, <em>Analysis of Financial Time Series</em>, 3e</a></td>
+<td>Univariate and multiple-asset return series and Bayesian methods; adds "arbitrage, pair trading, realized volatility, and credit risk modeling"</td>
+</tr>
+<tr>
+<td><a href="https://link.springer.com/book/10.1007/978-3-319-29854-2">Brockwell and Davis, <em>Introduction to Time Series and Forecasting</em>, 3e</a></td>
+<td>"a working knowledge of time series and forecasting methods", assuming only basic calculus, matrix algebra and elementary statistics</td>
+</tr>
+<tr>
+<td><a href="https://ocw.mit.edu/courses/18-s096-topics-in-mathematics-with-applications-in-finance-fall-2013/pages/syllabus/">MIT 18.S096 Topics in Mathematics with Applications in Finance</a></td>
+<td>Linear algebra, probability, regression, value at risk, time series, volatility modelling, portfolio theory, Itô calculus, Black–Scholes</td>
+</tr>
+<tr>
+<td><a href="https://ocw.mit.edu/courses/15-450-analytics-of-finance-fall-2010/">MIT 15.450 Analytics of Finance</a></td>
+<td>"financial econometrics and statistical inference for financial applications; dynamic optimization; Monte Carlo simulation; stochastic (Itô) calculus"</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Key concepts and formulas.</strong></p>
+<ul>
+<li>Maximum likelihood <code>θ̂ = arg max_θΣ_t log f(x_t;θ)</code>, with asymptotic variance <code>I(θ)⁻¹</code> for Fisher information <code>I</code>.</li>
+<li>Sharpe ratio <code>SR̂ = r̄/s_r</code> per period (<code>r̄</code> the mean excess return, <code>s_r</code> the sample standard deviation); scaling by <code>√m</code> for <code>m</code> periods a year holds only for independent returns.</li>
+<li>Multiple testing: Benjamini–Hochberg rejects every <code>p_{(i)} ≤ (i/m) q</code> up to the largest such <code>i</code>, for <code>m</code> tests and a false-discovery-rate target <code>q</code>.</li>
+<li>ARMA<code>(p,q)</code>: <code>φ(B)x_t = θ(B)ε_t</code> with lag operator <code>B</code> and white noise <code>ε_t</code>; stationarity needs the roots of <code>φ</code> outside the unit circle. Augmented Dickey–Fuller: <code>Δ y_t = α + γ y_{t-1} + Σ_{i=1}^k δ_i Δ y_{t-i} + ε_t</code>, testing <code>H_0:γ = 0</code>.</li>
+<li>GARCH(1,1): <code>σ_t^2 = ω + αε_{t-1}^2 + βσ_{t-1}^2</code> with <code>ω &gt; 0</code>, <code>α,β ≥ 0</code> and <code>α + β &lt; 1</code>; shocks to the variance decay with half-life <code>ln(1/2)/ln(α + β)</code>.</li>
+<li>Ornstein–Uhlenbeck: <code>dX_t = κ(θ - X_t)dt + σ dW_t</code> with reversion speed <code>κ</code> and level <code>θ</code>; half-life <code>ln 2/κ</code>.</li>
+<li>Kalman filter: <code>x_t = Fx_{t-1} + w_t</code>, <code>y_t = Hx_t + v_t</code>, gain <code>K_t = P_{t|t-1} Hᵀ(HP_{t|t-1} Hᵀ + R)⁻¹</code>.</li>
+</ul>
+<p><strong>Practise in VietQuant.</strong></p>
+<ul>
+<li><code>vietquant.stats</code>: <code>acf</code>, <code>adf_test</code>, <code>arima</code>, <code>varmodel</code> (VAR, Granger, impulse responses), <code>unitroot</code> (KPSS, Phillips–Perron, Zivot–Andrews), <code>volatility</code> (<code>fit_garch</code>), <code>kalman</code>, <code>hmm</code>, <code>jump_model</code>, <code>breaks</code>, <code>bootstrap</code>, <code>lasso</code>, <code>conformal</code>, <code>forecast</code> (Diebold–Mariano), <code>cointegration</code>, <code>meanreversion</code>, <code>evt</code>, <code>copulas</code>, <code>realized</code>, <code>jumps</code>. Docs: <a href="../time-series/">Time series</a>, <a href="../high-frequency-econometrics/">High-frequency econometrics</a>, <a href="../statistical-arbitrage/">Statistical arbitrage</a>, <a href="../quant-math/">Quant math</a> (the validation oracles), <a href="../regimes/">Market regimes</a>; <a href="../tutorials/05-market-regimes/">Tutorial 5</a>.</li>
+<li>Regression with autocorrelation-robust errors is <code>fund.attribution.ols_hac</code> (<a href="../fund-risk/">Fund risk</a>), not in <code>stats</code>.</li>
+<li>Not built: generalised method of moments, multivariate GARCH (DCC, EGARCH, GJR), stochastic-volatility and particle filters, Bayesian MCMC, spectral analysis.</li>
+</ul>
+<p><strong><code>vietquant learn</code>.</strong> Lessons 1 to 3 (returns, risk and drawdown, the Sharpe ratio), lesson 5 (multiple testing and the deflated Sharpe ratio) and lesson 12 (<code>time_series</code>: returns, the autocorrelation function, ARMA and stationarity, GARCH(1,1) and its half-life). Not covered: hypothesis tests and regression inference, cointegration, state-space models.</p>
+<p><strong>Checkpoint.</strong> You can test a return series for a unit root, fit and forecast a GARCH(1,1), and explain why the half-life of its shocks is imprecise.</p>
+<h2 id="stage-2-derivatives-and-stochastic-calculus">Stage 2: Derivatives and stochastic calculus<a class="headerlink" href="#stage-2-derivatives-and-stochastic-calculus" title="Permanent link">&para;</a></h2>
+<p><strong>Read.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What its page says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://link.springer.com/book/10.1007/978-0-387-22527-2">Shreve, <em>Stochastic Calculus for Finance I</em></a></td>
+<td>Evolved from "the first ten years of the Carnegie Mellon Professional Master's program in Computational Finance"; the first volume presents the binomial asset-pricing model as a vehicle for the concepts</td>
+</tr>
+<tr>
+<td><a href="https://www.cambridge.org/gb/universitypress/subjects/mathematics/mathematical-finance/concepts-and-practice-mathematical-finance-2nd-edition">Joshi, <em>The Concepts and Practice of Mathematical Finance</em></a></td>
+<td>Strengths and weaknesses of Black–Scholes, stochastic volatility, jump-diffusion and variance gamma; implementation of the LIBOR market model</td>
+</tr>
+<tr>
+<td><a href="https://www.wiley.com/en-us/Paul+Wilmott+Introduces+Quantitative+Finance%2C+2nd+Edition-p-9780470319581">Wilmott, <em>Paul Wilmott Introduces Quantitative Finance</em>, 2e</a></td>
+<td>"an accessible introduction to the classical side of quantitative finance", futures, options and numerical methods</td>
+</tr>
+<tr>
+<td><a href="https://catdir.loc.gov/catdir/toc/ecip0611/2006009977.html">Gatheral, <em>The Volatility Surface</em></a> (contents)</td>
+<td>Stochastic and local volatility, Heston, the implied volatility surface, jumps, volatility asymptotics, barrier options, volatility derivatives (log contract, variance swaps, VIX)</td>
+</tr>
+<tr>
+<td><a href="https://www.routledge.com/Stochastic-Volatility-Modeling/Bergomi/p/book/9781482244069">Bergomi, <em>Stochastic Volatility Modeling</em></a></td>
+<td>Local, stochastic, local-stochastic and multi-asset stochastic volatility, "all originating in actual trading/hedging issues"</td>
+</tr>
+<tr>
+<td><a href="https://www.coursera.org/specializations/financialengineering">Coursera, Financial Engineering and Risk Management</a></td>
+<td>A five-course specialisation (Columbia): valuing derivatives with stochastic models, risk and optimal portfolios, back-testing trading models</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Key concepts and formulas.</strong></p>
+<ul>
+<li>Geometric Brownian motion <code>dS_t = μ S_t dt + σ S_t dW_t</code> for price <code>S</code>, drift <code>μ</code>, volatility <code>σ</code> and Brownian motion <code>W</code>. Itô's lemma: <code>df(t,S_t) = (f_t + μ Sf_S + (1/2)σ^2 S^2 f_{SS})dt + σ Sf_S dW_t</code>.</li>
+<li>Risk-neutral pricing <code>V_0 = E^Q[e^{-rT} Φ(S_T)]</code> for payoff <code>Φ</code> and rate <code>r</code>, with <code>Q</code> from Girsanov's theorem: <code>dW^Q_t = dW_t + ((μ - r)/σ)dt</code>.</li>
+<li>Black–Scholes call <code>C = S N(d_1) - Ke^{-rT} N(d_2)</code>, <code>d_{1,2} = (ln(S/K) + (r±(1/2)σ^2)T)/(σ√T)</code>, strike <code>K</code>, maturity <code>T</code>, normal CDF <code>N</code>; delta <code>N(d_1)</code>; put–call parity <code>C - P = S - Ke^{-rT}</code>.</li>
+<li>Dupire local volatility <code>σ_{loc}^2(K,T) = (∂_T C + (r - q)K∂_K C + qC)/((1/2)K^2∂_{KK} C)</code> for dividend yield <code>q</code>. Heston: <code>dv_t = κ(θ - v_t)dt + ξ√v_t dW^v_t</code> with <code>d⟨W^S,W^v⟩ = ρ dt</code>, variance <code>v</code>, reversion <code>κ</code>, long-run variance <code>θ</code>, volatility of volatility <code>ξ</code>.</li>
+<li>Raw SVI total variance <code>w(k) = a + b{ρ(k - m) + √((k - m)^2 + s^2)}</code> with <code>k = ln(K/F)</code> for forward <code>F</code>.</li>
+<li>Variance-swap fair strike with zero rates: <code>K_{var} = (2/T)[∫_0^F ((P(K))/K^2)dK + ∫_F^∞ ((C(K))/K^2)dK]</code> for out-of-the-money put and call prices <code>P,C</code>.</li>
+</ul>
+<p><strong>Practise in VietQuant.</strong></p>
+<ul>
+<li><code>vietquant.derivatives</code>: <code>pricing</code> (Black–Scholes, implied volatility, trees, Longstaff–Schwartz), <code>heston</code>, <code>fourier</code>, <code>smile</code> (SVI, SSVI with an arbitrage report), <code>sabr</code>, <code>localvol</code>, <code>rough_heston</code>, <code>montecarlo</code>, <code>exotics</code>, <code>fx</code>. <code>vietquant.rates</code>, <code>vietquant.credit</code>, <code>vietquant.risk</code>. Docs: <a href="../derivatives/">Derivatives</a>, <a href="../volatility-models/">Volatility models</a>, <a href="../exotic-options/">Exotic options</a>, <a href="../fixed-income/">Fixed income</a>, <a href="../credit-risk/">Credit risk</a>, <a href="../market-risk/">Market risk</a>. Variance swaps: <code>fund.relative_value.variance_swap_fair_strike</code>.</li>
+<li><a href="../tutorials/13-deep-hedging-and-derivatives/">Tutorial 13</a> and <a href="../tutorials/29-quant-mathematics/">Tutorial 29</a>.</li>
+<li>Not built: a LIBOR market model or HJM (short-rate models only), local-stochastic-volatility and forward-variance (Bergomi) models, stochastic-volatility filters. Vietnam has no listed options, so the option stack calibrates to covered warrants (<a href="../quant-math/">Quant math</a>).</li>
+</ul>
+<p><strong><code>vietquant learn</code>.</strong> Lesson 13 (<code>stochastic_calculus</code>: Brownian motion, Itô's lemma, geometric Brownian motion, why drift is hard to estimate, risk-neutral pricing) and lesson 9 (<code>options_basics</code>: Black–Scholes price and delta, parity, implied volatility, VN30 futures profit and loss). Not covered: binomial trees, Greeks beyond delta, smiles, Heston, Monte Carlo variance reduction (though lesson 11 sizes a Monte Carlo run), rates and credit.</p>
+<p><strong>Checkpoint.</strong> You can derive the Black–Scholes price by risk-neutral expectation, say what changes under <code>P</code> versus <code>Q</code>, and read an implied-volatility smile.</p>
+<h2 id="stage-3-portfolio-construction-and-factors">Stage 3: Portfolio construction and factors<a class="headerlink" href="#stage-3-portfolio-construction-and-factors" title="Permanent link">&para;</a></h2>
+<p><strong>Read.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What its page says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://www.wiley.com/en-us/Quantitative+Portfolio+Management%3A+The+Art+and+Science+of+Statistical+Arbitrage-p-9781119821328">Isichenko, <em>Quantitative Portfolio Management</em></a></td>
+<td>Sourcing data, "learn patterns of asset returns from historical data, generate and combine multiple forecasts, manage risk, build a stock portfolio optimized for risk and trading costs, and execute trades"</td>
+</tr>
+<tr>
+<td><a href="https://press.princeton.edu/books/hardcover/9780691166193/efficiently-inefficient">Pedersen, <em>Efficiently Inefficient</em></a></td>
+<td>The key hedge fund strategies, "and why they sometimes don't" make money</td>
+</tr>
+<tr>
+<td><a href="https://global.oup.com/us/companion.websites/9780199959327/summaries/?view=usa">Ang, <em>Asset Management</em></a> (chapter summaries)</td>
+<td>Factor theory: "Assets earn risk premiums because they are exposed to underlying factor risks"; alpha "tells us more about the set of factors used to construct that benchmark than about the skill involved in beating it"</td>
+</tr>
+<tr>
+<td><a href="https://www.aqr.com/Insights/Research/Book/Expected-Returns-An-Investors-Guide-to-Harvesting-Market-Rewards">Ilmanen, <em>Expected Returns</em></a></td>
+<td>Return sources across asset classes and strategy styles (value, carry, momentum), and risk factors</td>
+</tr>
+<tr>
+<td><a href="https://www.wiley.com/en-us/Quantitative+Trading%3A+How+to+Build+Your+Own+Algorithmic+Trading+Business%2C+2nd+Edition-p-9781119800064">Chan, <em>Quantitative Trading</em>, 2e</a> and <a href="https://www.wiley.com/en-us/Algorithmic+Trading%3A+Winning+Strategies+and+Their+Rationale-p-9781118460146"><em>Algorithmic Trading</em></a></td>
+<td>Back tests with Python and R code; mean-reversion and momentum strategies and how regime changes affect them</td>
+</tr>
+<tr>
+<td><a href="https://www.harriman-house.com/authors/robert-carver/systematic-trading/9780857194459">Carver, <em>Systematic Trading</em></a></td>
+<td>"A complete position management framework", trading rules and position sizing</td>
+</tr>
+<tr>
+<td><a href="https://www.followingthetrend.com/trading-evolved/">Clenow, <em>Trading Evolved</em></a></td>
+<td>Python-based backtesting of systematic strategies</td>
+</tr>
+<tr>
+<td><a href="https://www.wiley.com/en-us/inside-the-black-box-a-simple-guide-to-systematic-investing-3rd-edition-p-9781119931904">Narang, <em>Inside the Black Box</em>, 3e</a></td>
+<td>How quantitative and algorithmic strategies work "in non-mathematical terms", with new portfolio-optimisation approaches</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Key concepts and formulas.</strong></p>
+<ul>
+<li>Mean–variance: maximise <code>wᵀ μ - (γ/2)wᵀ Σ w</code>, so <code>w* = γ⁻¹ Σ⁻¹ μ</code> without constraints; minimum variance <code>w = (Σ⁻¹1)/(1ᵀ Σ⁻¹1)</code>. Estimation error in <code>μ</code> and <code>Σ⁻¹</code> dominates, hence shrinkage, denoising and hierarchical methods.</li>
+<li>Factor model <code>r_{i,t} - r_{f,t} = α_i + Σ_k β_{ik} f_{k,t} + ε_{i,t}</code> with loadings <code>β_{ik}</code>, factor returns <code>f_k</code> and intercept <code>α_i</code>.</li>
+<li>The fundamental law of active management, <code>IR = IC√(BR)</code>, for information ratio <code>IR</code>, information coefficient <code>IC</code> and breadth <code>BR</code> (independent bets a year); implemented as <code>fund.sizing.fundamental_law_ir</code>.</li>
+<li>Black–Litterman: <code>μ_{BL} = [(τΣ)⁻¹ + Pᵀ Ω⁻¹ P]⁻¹[(τΣ)⁻¹ π + Pᵀ Ω⁻¹ q]</code> for equilibrium returns <code>π</code>, views <code>P,q</code> with uncertainty <code>Ω</code> and scalar <code>τ</code>.</li>
+<li>Risk parity: equal risk contributions <code>RC_i = w_i(Σ w)_i/√(wᵀ Σ w)</code>. Hierarchical risk parity allocates by recursive bisection of a correlation-distance tree, with no matrix inversion.</li>
+<li>Kelly: <code>f* = μ/σ^2</code> for a continuous-return asset and <code>f* = p - (1 - p)/b</code> for a bet with win probability <code>p</code> and odds <code>b</code>. Volatility targeting: <code>w_t = σ*/σ̂_t</code>, capped by leverage.</li>
+<li>Cost-aware optimisation: <code>max_w μᵀ w - (γ/2)wᵀ Σ w - Σ_i c_i|w_i - w_i^0|</code> for per-unit trading costs <code>c_i</code> and current weights <code>w^0</code>.</li>
+</ul>
+<p><strong>Practise in VietQuant.</strong> The <a href="../atlas/#10-portfolio-construction">atlas, sections 5, 6 and 10</a> carry the formulas, evidence and runnable examples for these.</p>
+<ul>
+<li><code>vietquant.portfolio</code>: covariance estimators (<code>estimate_covariance_ext</code>), mean–variance and scenario optimisers, <code>black_litterman</code>, <code>entropy_pooling</code>, <code>hierarchical_risk_parity</code>, <code>herc</code>, <code>inverse_volatility</code>, whole-lot allocation, enhanced indexing, <code>factor_zoo</code>, <code>statarb</code>. Docs: <a href="../portfolio/">Portfolio</a>, <a href="../portfolio-estimators/">Portfolio estimators</a>, <a href="../rebalancing/">Rebalancing</a>, <a href="../topn-costs/">Top-N costs</a>; <a href="../tutorials/10-portfolio-optimization/">Tutorials 10, 24</a>.</li>
+<li><code>vietquant.fund</code> (factors, sizing, attribution, relative value): <a href="../hedge-fund/">Hedge fund</a>, <a href="../fund-risk/">Fund risk</a>, <a href="../tutorials/30-global-hedge-fund/">Tutorial 30</a>; <code>vietquant.fast</code> and <code>vietquant.backtest</code> for strategies: <a href="../framework/">Framework</a>, <a href="../systematic-strategies/">Systematic strategies</a>.</li>
+<li>Not built: Carver-style forecast scaling and instrument diversification multiplier, multi-period optimisation with explicit impact beyond what the atlas lists. Nested clustered optimisation exists as <code>portfolio.hierarchical.nco</code>.</li>
+</ul>
+<p><strong><code>vietquant learn</code>.</strong> Lesson 8 (<code>portfolio</code>) and lesson 3, entry level; Kelly sizing is in lesson 11. Not covered: factor models, covariance estimation error, Black–Litterman, the fundamental law, costs in optimisation.</p>
+<p><strong>Checkpoint.</strong> You can explain why the sample covariance matrix makes mean–variance weights unstable, name two fixes, and size a position with a fraction of Kelly.</p>
+<h2 id="stage-4-microstructure-execution-and-market-making">Stage 4: Microstructure, execution and market making<a class="headerlink" href="#stage-4-microstructure-execution-and-market-making" title="Permanent link">&para;</a></h2>
+<p><strong>Read.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What its page says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://www.wiley.com/en-us/Market+Microstructure+Theory-p-9780631207610">O'Hara, <em>Market Microstructure Theory</em></a></td>
+<td>"comprehensive guide to the theoretical work in this important area of finance"</td>
+</tr>
+<tr>
+<td><a href="https://library.wolfram.com/infocenter/Books/7146">Hasbrouck, <em>Empirical Market Microstructure</em></a></td>
+<td>The Roll model, sequential trade models, order flow and the probability of informed trading, limit order markets, depth, trading costs, execution strategies</td>
+</tr>
+<tr>
+<td><a href="https://global.oup.com/ushe/product/trading-and-exchanges-9780195144703">Harris, <em>Trading and Exchanges</em></a></td>
+<td>Trading, traders, marketplaces and rules: order types, order-driven mechanisms, order anticipators, dealers</td>
+</tr>
+<tr>
+<td><a href="https://www.cambridge.org/9781107156050">Bouchaud, Bonart, Donier and Gould, <em>Trades, Quotes and Prices</em></a></td>
+<td>Empirical facts of markets, "all models are calibrated and evaluated using recent data from Nasdaq", optimal trading, price impact, the fragile nature of liquidity</td>
+</tr>
+<tr>
+<td><a href="https://www.cambridge.org/9781107091146">Cartea, Jaimungal and Penalva, <em>Algorithmic and High-Frequency Trading</em></a></td>
+<td>Models for executing large orders, market making, VWAP and other schedules, pairs, dark pools, with adverse selection</td>
+</tr>
+<tr>
+<td><a href="https://www.routledge.com/The-Financial-Mathematics-of-Market-Liquidity-From-Optimal-Execution-to-Market-Making/Gueant/p/book/9781498725477">Guéant, <em>The Financial Mathematics of Market Liquidity</em></a></td>
+<td>"a general modeling framework for optimal execution problems", optimal execution and market making</td>
+</tr>
+<tr>
+<td><a href="https://www.wiley.com/en-us/High+Frequency+Trading%3A+A+Practical+Guide+to+Algorithmic+Strategies+and+Trading+Systems%2C+2nd+Edition-p-9781118343500">Aldridge, <em>High-Frequency Trading</em>, 2e</a></td>
+<td>A practical guide to HFT strategies and trading systems</td>
+</tr>
+<tr>
+<td><a href="https://shop.elsevier.com/books/the-science-of-algorithmic-trading-and-portfolio-management/kissell/978-0-12-401689-7">Kissell, <em>The Science of Algorithmic Trading and Portfolio Management</em></a></td>
+<td>Evaluating market impact models and assessing performance across algorithms, traders and brokers</td>
+</tr>
+<tr>
+<td>Jeff Yan's threads</td>
+<td>The <a href="../hft-playbook/">playbook</a>: making versus taking, markouts, latency, A/B tests</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Key concepts and formulas.</strong></p>
+<ul>
+<li>Roll's effective spread <code>s = 2√(-Cov(Δ p_t,Δ p_{t-1}))</code> for trade-price changes <code>Δ p_t</code>. Kyle-type impact regression <code>Δ p_t = λ q_t + ε_t</code> for signed volume <code>q_t</code>.</li>
+<li>Sequential trade: the ask is <code>E[V|buy]</code> and the bid <code>E[V|sell]</code> for asset value <code>V</code>, so the spread is adverse-selection compensation.</li>
+<li>Weighted mid <code>P^w = (Q^a P^b + Q^b P^a)/(Q^a + Q^b)</code> for best-quote sizes <code>Q</code> and prices <code>P</code>; the micro-price is the limit of the expected future mid given the imbalance and the spread.</li>
+<li>Square-root impact <code>Δ P/P ≈ Yσ√(Q/V)</code> for order size <code>Q</code>, daily volume <code>V</code>, daily volatility <code>σ</code> and a constant <code>Y</code> of order one.</li>
+<li>Almgren–Chriss liquidation of <code>X</code> shares over <code>[0,T]</code> with temporary impact <code>η</code>: holdings <code>x(t) = X((sinh κ(T - t))/(sinh κ T))</code> with <code>κ ≈ √(λσ^2/η)</code> for risk aversion <code>λ</code>.</li>
+<li>Avellaneda–Stoikov and GLFT quoting with fill intensity <code>Λ(δ) = Ae^{-kδ}</code> at depth <code>δ</code>: reservation price <code>r = s - qγσ^2(T - t)</code> for inventory <code>q</code>; see <a href="../atlas/#1-market-making-and-hft">atlas, section 1</a> for the formulas as implemented.</li>
+<li>Hawkes intensity <code>λ(t) = μ + Σ_{t_i&lt;t} α e^{-β(t-t_i)}</code>, stationary when the branching ratio <code>α/β &lt; 1</code>. Markout at horizon <code>h</code> of a fill at price <code>p</code> with side <code>s = ±1</code>: <code>m_h = s(mid_{t+h} - p)</code>.</li>
+</ul>
+<p><strong>Practise in VietQuant.</strong> The strongest part of the library; see <a href="../atlas/#1-market-making-and-hft">atlas sections 1 to 3</a>.</p>
+<ul>
+<li><code>vietquant.optimal</code> (Avellaneda–Stoikov and GLFT quotes, Cartea–Jaimungal–Penalva, Almgren–Chriss, Obizhaeva–Wang, Gatheral–Schied–Slynko, square-root impact fit, microprice, queue models), <code>vietquant.pointprocess</code>, <code>vietquant.features.microstructure</code>, <code>vietquant.market</code>, and <code>vietquant.hft</code> (tick, L2 and L3 simulator with queue, latency and fee models, <code>markouts</code>, <code>calibrate</code>, <code>divergence</code>). Docs: <a href="../market-making-and-execution/">Market making and execution</a>, <a href="../hft/">HFT</a>, <a href="../hft-calibration/">HFT calibration</a>, <a href="../market-making-fees/">Fees and market making</a>, <a href="../cross-venue/">Cross-venue market making</a>, <a href="../crypto-alpha/">Crypto alpha</a>, <a href="../hft-kit/">The HFT market-making kit</a>; <a href="../tutorials/25-tick-level-backtesting/">Tutorials 6, 16, 25</a>.</li>
+<li>Commands: <code>vietquant hft run</code>, <code>validate</code>, <code>synth</code>, <code>study</code>, <code>calibrate</code>, <code>divergence</code>, <code>fees</code>.</li>
+<li>Not built: sequential-trade or probability-of-informed-trading estimators, Hasbrouck information share, dark-pool execution models; the queue-reactive simulator is illustrative and uncalibrated.</li>
+</ul>
+<p><strong><code>vietquant learn</code>.</strong> Lessons 14 (<code>microstructure</code>: spread, weighted mid and micro-price, order-flow imbalance, the Roll spread), 15 (<code>market_making</code>: making versus taking, Avellaneda–Stoikov and GLFT quotes, markouts and adverse selection, fees against spread), 16 (<code>optimal_execution</code>: the square-root law and Almgren–Chriss) and 6 (the fees and rules of the Vietnamese market). Not covered: queue position and fill models, Hawkes processes, transaction-cost analysis, cross-venue making.</p>
+<p><strong>Checkpoint.</strong> You can compute a markout, say why a resting order at a wide spread can lose money, and size a quote spread for a given fee and volatility.</p>
+<h2 id="stage-5-machine-learning-and-research-methodology">Stage 5: Machine learning and research methodology<a class="headerlink" href="#stage-5-machine-learning-and-research-methodology" title="Permanent link">&para;</a></h2>
+<p><strong>Read.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What its page says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://www.wiley.com/en-us/Advances+in+Financial+Machine+Learning-p-9781119482086">López de Prado, <em>Advances in Financial Machine Learning</em></a></td>
+<td>Structure big data for ML, "conduct research with ML algorithms on big data", and back test while "avoiding false positives"</td>
+</tr>
+<tr>
+<td><a href="https://link.springer.com/book/10.1007/978-0-387-84858-7">Hastie, Tibshirani and Friedman, <em>The Elements of Statistical Learning</em>, 2e</a></td>
+<td>"from supervised learning (prediction) to unsupervised learning", across medicine, biology, finance and marketing</td>
+</tr>
+<tr>
+<td><a href="https://probml.github.io/pml-book/">Murphy, <em>Probabilistic Machine Learning</em></a></td>
+<td>A series: the 2012 perspective, "An Introduction" (2022) and "Advanced Topics" (2023)</td>
+</tr>
+<tr>
+<td><a href="https://web.stanford.edu/class/cme241/">Stanford CME 241, Foundations of Reinforcement Learning with Applications in Finance</a></td>
+<td>Markov decision processes, dynamic programming, reinforcement learning algorithms</td>
+</tr>
+<tr>
+<td>Jeff Yan's A/B testing thread</td>
+<td><a href="https://threadreaderapp.com/thread/1658249121520832512.html">15 May 2023</a>, and the <a href="../atlas/#13-live-experimentation-ab-tests-sequential-tests-and-bandits">atlas, section 13</a></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Key concepts and formulas.</strong></p>
+<ul>
+<li>Triple-barrier label for a bar <code>t_0</code>: the sign of the first barrier touched among take-profit <code>+uσ_{t_0}</code>, stop <code>-dσ_{t_0}</code> and the vertical barrier <code>t_0 + h</code>, with trailing volatility <code>σ_{t_0}</code>. Meta-labelling trains a second model to decide whether to act on a primary signal.</li>
+<li>Fractional differencing with weights <code>ω_0 = 1</code>, <code>ω_k = -ω_{k-1}((d - k + 1)/k)</code> for <code>d ∈ (0,1)</code>: stationarity with memory.</li>
+<li>Purged <code>k</code>-fold with an embargo: drop training samples whose label window overlaps a test window, plus <code>e</code> bars after each test block.</li>
+<li>Deflated Sharpe ratio, probability of backtest overfitting and the data-snooping tests: formulas and sources in the <a href="../atlas/#12-validation-and-overfitting">atlas, section 12</a>.</li>
+<li>Bias–variance <code>E[(y - f̂)^2] = bias^2 + variance + σ_ε^2</code>; lasso <code>min_β‖y - Xβ‖^2 + λ‖β‖_1</code>.</li>
+<li>Split-conformal interval <code>ŷ±q̂</code> with <code>q̂</code> the <code>⌈(n + 1)(1 - α)⌉/n</code> empirical quantile of calibration residuals: coverage at least <code>1 - α</code> under exchangeability.</li>
+</ul>
+<p><strong>Practise in VietQuant.</strong></p>
+<ul>
+<li><code>vietquant.features</code> (<code>triple_barrier</code>, <code>meta_labels</code>, <code>cusum_events</code>, <code>trend_scanning</code>, <code>frac_diff_ffd</code>, <code>alpha158</code>, the expression language): <a href="../labels-and-bars/">Labels and bars</a>, <a href="../features/">Features</a>, <a href="../alpha158/">Alpha158</a>, <a href="../expressions/">Expressions</a>; <a href="../tutorials/23-labels-and-meta-labeling/">Tutorials 4, 23, 26</a>.</li>
+<li><code>vietquant.ml</code> (<code>purged_kfold</code>, <code>combinatorial_purged</code>, <code>cpcv_evaluate</code>, sample weights, feature importance, conformal intervals, ensembles): <a href="../model-validation/">Model validation</a>; <a href="../tutorials/11-ml-pipeline/">Tutorial 11</a>.</li>
+<li><code>vietquant.research</code> (splitters, walk-forward, robustness, mining that counts its tries), <code>vietquant.stats.overfitting</code>, <code>vietquant.analytics</code> (deflated Sharpe ratio and minimum backtest length), the <code>Study</code> trial ledger, <code>vietquant trapbench</code>: <a href="../research-methods/">Research methods</a>, <a href="../studies/">Studies</a>, <a href="../methodology/">Methodology</a>, <a href="../optimization/">Parameter search and walk-forward</a>, <a href="../trapbench/">Trap Bench</a>; <a href="../tutorials/18-research-methods/">Tutorials 18, 20, 22</a>.</li>
+<li><code>vietquant.rl</code> mirrors the CME 241 syllabus: <a href="../rl/">Reinforcement learning</a>; <a href="../tutorials/08-reinforcement-learning/">Tutorials 8, 14, 15</a>. Live experiments: <code>bot</code> <code>/ab</code> and <code>stats.sequential</code> (<a href="../bot/">Telegram bot</a>).</li>
+<li>Not built: Gaussian processes, variational inference and MCMC beyond HMM, Kalman and conformal methods.</li>
+</ul>
+<p><strong><code>vietquant learn</code>.</strong> Lessons 4 (look-ahead and survivorship), 5 (multiple testing), 7 (a backtest and its Research Card) and 18 (<code>ab_vs_simulation</code>: when a simulation is enough, what only a live A/B test can measure, how many blocks a live test needs), at entry level. Not covered: labelling, purged cross-validation, feature importance, ML models, conformal prediction, reinforcement learning; tutorials 11, 18, 22 and 23 are the effective course for those.</p>
+<p><strong>Checkpoint.</strong> You can build a labelled dataset with a purged split, record every trial you try, and compute what the deflated Sharpe ratio says about the best of them.</p>
+<h2 id="stage-6-production-hft-engineering">Stage 6: Production HFT engineering<a class="headerlink" href="#stage-6-production-hft-engineering" title="Permanent link">&para;</a></h2>
+<p><strong>Read.</strong> There is no textbook in this list devoted to low-latency engineering, so the primary material is practitioner writing: Jeff Yan's threads on <a href="https://threadreaderapp.com/thread/1645071419724926976.html">Python first and a single-threaded loop</a> (9 April), <a href="https://threadreaderapp.com/thread/1649770610711580672.html">latency measurement</a> (22 April), <a href="https://threadreaderapp.com/thread/1652778366125129729.html">units</a> (30 April) and <a href="https://threadreaderapp.com/thread/1674922352860094465.html">strict versus loose problems</a> (30 June), all in the <a href="../hft-playbook/">playbook</a>, and the engineering chapters of the books in Stage 4.</p>
+<p><strong>Key concepts and formulas.</strong></p>
+<ul>
+<li>Round trip latency <code>L_{rt} = t_{ack} - t_{send} = L_{up} + L_{match} + L_{down}</code> and feed delay <code>Δ_t = t_{recv} - t_{exch}</code> using the matching-engine timestamp; a clock offset between your machine and the venue is inside <code>Δ_t</code>.</li>
+<li>Backlog of the strategy loop, <code>L = λ W</code> (Little's law) for message rate <code>λ</code> and time in system <code>W</code>: if the service time <code>s</code> per message satisfies <code>λ s &gt; 1</code>, the delay grows without bound.</li>
+<li>Typed units: <code>Price[quote/base]×Size[base] = Notional[quote]</code>. Integer ticks and lots to avoid rounding: <code>p = n_{tick} τ</code>, <code>q = n_{lot}ℓ</code> for tick size <code>τ</code> and lot size <code>ℓ</code>.</li>
+<li>The 80/20 order of work: model, strategy and latency first; inventory, sizing and hedging in a simple, conservative form until the strategy earns its keep.</li>
+</ul>
+<p><strong>Practise in VietQuant.</strong></p>
+<ul>
+<li><code>vietquant.hft.hotpath</code> (integer tick and lot arithmetic, a pure-Python reference and a Rust core tested on identical seeded tapes): <a href="../hot-path/">Hot path</a>. <code>vietquant.hft</code> latency, fee and queue models; <code>hft.calibrate</code>; <code>hft.divergence</code>.</li>
+<li><code>vietquant.runtime</code> (event bus, order management, kill switch, reconciliation, protections, recorder and replay, paper, simulated and multi-venue executors, the cross-venue maker) and <code>vietquant.adapters</code> (Hyperliquid, Binance USD-M, Coinbase, Kraken and Vietnamese brokers): <a href="../live/">Live</a>, <a href="../live-crypto/">Live crypto</a>, <a href="../hyperliquid/">Hyperliquid</a>, <a href="../binance-usdm/">Binance USD-M</a>, <a href="../operations/">Operations</a>, <a href="../executors/">Executors</a>, <a href="../orders/">Orders</a>; <a href="../tutorials/12-paper-trading/">Tutorials 12, 17, 21</a>.</li>
+<li>Not built: a units system with distinct price, size and notional types; a shared-memory feed-handler design; a live clock-delta plot against matching-engine timestamps.</li>
+</ul>
+<p><strong><code>vietquant learn</code>.</strong> Lesson 17 (<code>hft_engineering</code>: Python first, latency measurement with matching-engine timestamps, units, strict and loose problems) and lesson 18. Not covered: the hot path, reconciliation, the kill switch, exchange adapters, deployment; the docs above and tutorials 12 and 17 are the practical material and are not graded.</p>
+<p><strong>Checkpoint.</strong> You can run a paper session, read its markouts and latency, and say which of its problems are strict and which are loose.</p>
+<h2 id="where-vietquant-learn-reaches">Where <code>vietquant learn</code> reaches<a class="headerlink" href="#where-vietquant-learn-reaches" title="Permanent link">&para;</a></h2>
+<p><code>vietquant learn</code> has eighteen lessons, in Vietnamese and English (<a href="../learn/">Learn</a>): ten on research hygiene and the Vietnamese market, then eight that follow this staged path. Exercises are seeded by a student id and graded by the library.</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Lessons</th>
+<th>What they teach</th>
+<th>What is absent</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0 Mathematics</td>
+<td>11</td>
+<td>Error of an average, Monte Carlo sizing, covariance and Cholesky, principal components, least squares, Newton, Kelly</td>
+<td>Probability theory, convex optimisation</td>
+</tr>
+<tr>
+<td>1 Statistics and time series</td>
+<td>1, 2, 3, 5, 12</td>
+<td>Return statistics, drawdown, Sharpe, multiple testing, autocorrelation, ARMA, GARCH</td>
+<td>Tests and regression inference, cointegration, state space</td>
+</tr>
+<tr>
+<td>2 Derivatives and stochastic calculus</td>
+<td>9, 13</td>
+<td>Brownian motion, Itô, GBM, risk-neutral pricing, option basics</td>
+<td>Trees, smiles, Heston, rates, credit</td>
+</tr>
+<tr>
+<td>3 Portfolio and factors</td>
+<td>3, 8, 11</td>
+<td>Portfolio volatility, risk contribution, minimum variance, risk parity, volatility targeting, Kelly</td>
+<td>Factor models, covariance estimation error, Black–Litterman, costs</td>
+</tr>
+<tr>
+<td>4 Microstructure, execution and market making</td>
+<td>6, 14, 15, 16</td>
+<td>Fees and rules, micro-price, imbalance, quotes, markouts, impact, Almgren–Chriss</td>
+<td>Queues, Hawkes, TCA, cross-venue</td>
+</tr>
+<tr>
+<td>5 Machine learning and research methods</td>
+<td>4, 5, 7, 18</td>
+<td>Look-ahead, multiple testing, the Research Card, A/B versus simulation</td>
+<td>Labelling, purged validation, ML models, RL</td>
+</tr>
+<tr>
+<td>6 Production engineering</td>
+<td>10, 17, 18</td>
+<td>Compliance and fees, Python first, latency, units, strict and loose problems</td>
+<td>Hot path, reconciliation, kill switch, deployment</td>
+</tr>
+</tbody>
+</table>
+<p>The course is still an entry-level course in Stages 3 and 5, and the library under it is much deeper than the lessons.</p>
+<h2 id="the-tutorials-by-stage">The tutorials by stage<a class="headerlink" href="#the-tutorials-by-stage" title="Permanent link">&para;</a></h2>
+<p>The 30 <a href="../tutorials/01-first-backtest/">tutorials</a> are the effective advanced course.</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Tutorials</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Orientation</td>
+<td>1 (first backtest), 3 (write a strategy), 2 (your own data), 9 (the Vietnamese market)</td>
+</tr>
+<tr>
+<td>0 and 1</td>
+<td>29 (quant mathematics on a VN30F day), 5 (market regimes), 7 (an R workflow)</td>
+</tr>
+<tr>
+<td>2</td>
+<td>13 (deep hedging and derivatives), 29</td>
+</tr>
+<tr>
+<td>3</td>
+<td>10 (portfolio optimisation), 24 (portfolio risk, hierarchical allocation, whole lots), 26 (factor research with expressions), 27 (world macro data), 30 (a global hedge fund)</td>
+</tr>
+<tr>
+<td>4</td>
+<td>6 (order books and market making), 25 (tick-level backtesting of a market maker), 16 (multi-agent markets)</td>
+</tr>
+<tr>
+<td>5</td>
+<td>4 (feature and factor research), 11 (ML pipeline), 18 (research methods), 20 (verifiable research), 22 (parameter search and walk-forward), 23 (labels and meta-labelling), 8, 14, 15 (reinforcement learning), 19 (Studio reports), 28 (AI agents)</td>
+</tr>
+<tr>
+<td>6</td>
+<td>12 (paper trading), 17 (execution, routing and deployment), 21 (stops and brackets), 25</td>
+</tr>
+</tbody>
+</table>
+<h2 id="limits-of-this-path">Limits of this path<a class="headerlink" href="#limits-of-this-path" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The reading lists are built from the publisher, author and course pages. No chapter was read for this page, and a book's page can overstate or understate its content.</li>
+<li>The path stops at the edge of what was sourced: books and courses whose pages could not be read are not listed.</li>
+<li>The VietQuant statuses are as of the last edit of this page; the course and the library keep growing, so check <code>vietquant learn list</code> for the lessons you actually have.</li>
+<li>Mastering the stages does not make a strategy profitable. The <a href="../atlas/">atlas</a> shows how much of published performance decays, and the <a href="../hft-playbook/">HFT playbook</a> is explicit that its quotes are opinions.</li>
+</ul>
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../hft-playbook/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Crypto HFT playbook">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Crypto HFT playbook
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../quant-math/" class="md-footer__link md-footer__link--next" aria-label="Next: Overview">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Overview
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      VietQuant is Apache-2.0 licensed. Results are simulations on synthetic or user-supplied data, not investment advice.
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/0xharryriddle/VietQuant" target="_blank" rel="noopener" title="Source on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/0xharryriddle/VietQuant/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m21.41 11.58-9-9A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 .59 1.42l9 9A2 2 0 0 0 13 22a2 2 0 0 0 1.41-.59l7-7A2 2 0 0 0 22 13a2 2 0 0 0-.59-1.42M13 20l-9-9V4h7l9 9M6.5 5A1.5 1.5 0 1 1 5 6.5 1.5 1.5 0 0 1 6.5 5"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer", "navigation.tracking", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "content.action.edit", "content.action.view"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/javascripts/mermaid.min.js"></script>
+      
+    
+  </body>
+</html>

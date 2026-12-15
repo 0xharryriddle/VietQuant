@@ -1,0 +1,7400 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  
+    
+  
+  
+    <meta name="description" content="The HFT market-making kit: an alpha model, a quote-model slot (fixed, Avellaneda-Stoikov, GLFT), measured adverse selection, cancel-on-lead and an in-flight fence, shared by the event runtime&#39;s and the tick simulator&#39;s cross-venue makers, with a validation on recorded tapes that tuned on one tape and tested on three.">
+  
+  
+    <meta name="author" content="Thai Cong Nguyen (Harry Riddle)">
+  
+  
+    <link rel="canonical" href="https://0xharryriddle.github.io/VietQuant/hft-kit/">
+  
+  
+    <link rel="prev" href="../cross-venue/">
+  
+  
+    <link rel="next" href="../market-making-fees/">
+  
+  
+  <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+  <link rel="icon" href="../assets/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="../assets/icon-180.png" sizes="180x180">
+  <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+
+    
+      
+        <title>The HFT market-making kit - VietQuant</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  
+    
+  
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="VietQuant">
+  <meta property="og:title" content="The HFT market-making kit - VietQuant">
+  <meta property="og:description" content="">
+  <meta property="og:url" content="https://0xharryriddle.github.io/VietQuant/hft-kit/">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://0xharryriddle.github.io/VietQuant/assets/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="VietQuant: quantitative research you can check">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="The HFT market-making kit - VietQuant">
+  <meta name="twitter:description" content="">
+  <meta name="twitter:image" content="https://0xharryriddle.github.io/VietQuant/assets/og.png">
+
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#the-hft-market-making-kit" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="VietQuant" class="md-header__button md-logo" aria-label="VietQuant" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            VietQuant
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              The HFT market-making kit
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+      <div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="Select language">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+          <li class="md-select__item">
+            <a href="https://0xharryriddle.github.io/VietQuant/" hreflang="en" class="md-select__link">
+              English
+            </a>
+          </li>
+        
+          <li class="md-select__item">
+            <a href="https://0xharryriddle.github.io/VietQuant/vi/" hreflang="vi" class="md-select__link">
+              Tiếng Việt
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/0xharryriddle/VietQuant" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    0xharryriddle/VietQuant
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+  Home
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorials/01-first-backtest/" class="md-tabs__link">
+          
+  
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../research-cards/" class="md-tabs__link">
+          
+  
+  
+  Research
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../data/" class="md-tabs__link">
+          
+  
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../atlas/" class="md-tabs__link">
+          
+  
+  
+  Research map
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../quant-math/" class="md-tabs__link">
+          
+  
+  
+  Quant and funds
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../post-training/" class="md-tabs__link">
+          
+  
+  
+  AI and media
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../products/" class="md-tabs__link">
+          
+  
+  
+  Products
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../configuration/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="VietQuant" class="md-nav__button md-logo" aria-label="VietQuant" data-md-component="logo">
+      
+  <img src="../assets/logo.svg" alt="logo">
+
+    </a>
+    VietQuant
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/0xharryriddle/VietQuant" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    0xharryriddle/VietQuant
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Home
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VietQuant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tiếng Việt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gallery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gallery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/01-first-backtest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first backtest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/02-your-own-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bring your own data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/03-write-a-strategy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a strategy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/04-feature-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature and factor research
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/05-market-regimes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market regimes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/06-order-books-and-market-making/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Order books and market making
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/07-r-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The R workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/08-reinforcement-learning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reinforcement learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/09-vietnamese-market/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Vietnamese market
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/10-portfolio-optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio optimization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/11-ml-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A machine-learning pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/12-paper-trading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From backtest to paper trading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/13-deep-hedging-and-derivatives/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deep hedging and derivatives
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/14-offline-rl-and-ope/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Offline RL and off-policy evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/15-validating-rl-strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validating RL strategies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/16-multi-agent-markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-agent markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/17-rl-execution-and-deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution, routing and deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/18-research-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research methods from the literature
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/19-studio-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishable market reports with Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/20-verifiable-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verifiable research end to end
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/21-stops-and-brackets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stops and brackets on HOSE
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/22-parameter-search-and-walk-forward/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter search and walk-forward optimisation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/23-labels-and-meta-labeling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Labels and meta-labelling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/24-portfolio-risk-measures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio risk measures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/25-tick-level-backtesting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tick-level backtesting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/26-factor-mining-with-expressions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Factor research with expressions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/27-world-macro-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World macro data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/28-ai-agents-data-and-charts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents, data and charts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/29-quant-mathematics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant mathematics on a VN30F day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorials/30-global-hedge-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A global multi-strategy hedge fund
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_1" id="__nav_3_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research Cards and asking
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research Cards and asking
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research Cards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../badges/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Badges
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ask/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ask a question
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Recipes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../registry/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research registry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://0xharryriddle.github.io/VietQuant/research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browse the registry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verifiable research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Verifiable research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../trapbench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Trap Bench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../studies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Studies and the lockbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Methodology
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../strategy-audit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy audits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../research-methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research methods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data and events
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Data and events
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data packs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../news-events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    News and event studies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learn and benchmark
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Learn and benchmark
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../learn/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Course (Vietnamese and English)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evalbench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evalbench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://0xharryriddle.github.io/VietQuant/leaderboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evalbench leaderboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_1" id="__nav_4_1_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Data
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data engineering
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Providers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hyperliquid/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hyperliquid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../binance-usdm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Binance USD-M futures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../macro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World macro and micro data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data lake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../synth/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Synthetic markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_2" id="__nav_4_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features and models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features and models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features and factors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../expressions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressions and factor mining
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../alpha158/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Alpha158 and Alpha360
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../labels-and-bars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bars, events and labels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../model-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analytics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Analytics and robustness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../regimes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market regimes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experiments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experiments and ML
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../topn-costs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Top-N picks after costs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4_3" id="__nav_4_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backtesting and execution
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Backtesting and execution
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Markets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../orders/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Orders and execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../financing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Financing, margin and settlement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy time features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../executors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Executors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../framework/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Algorithm framework and sizers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter search and walk-forward
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tick-level (HFT) backtesting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft-calibration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fees, funding, calibration and divergence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../crypto-alpha/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto order-flow alpha
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cross-venue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cross-venue market making
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The HFT market-making kit
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The HFT market-making kit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#where-it-sits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where it sits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-decision-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The decision loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The decision loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-quote-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The quote models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#measured-adverse-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured adverse selection
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Parameters">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tunable-at-run-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tunable at run time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plug-in-your-own-quote-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plug in your own quote model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validation
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Validation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#protocol" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Protocol
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tuning-tape-23-kit-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tuning tape: 23 kit settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#out-of-sample" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Out of sample
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#paper-ab-in-the-docker-bot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Paper A/B in the Docker bot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#measurements-on-the-tuning-tape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measurements on the tuning tape
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-principles-say-and-what-the-kit-does-with-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the principles say, and what the kit does with them
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-making-fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market-making fees and the spread
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hot-path/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native hot path
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_4" id="__nav_4_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolios
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Portfolios
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../portfolio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio construction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../portfolio-estimators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Portfolio estimators
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rebalancing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Rebalancing and composition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_5" id="__nav_4_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live and operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Live and operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live trading
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../live-crypto/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto perpetuals live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations and protections
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bot/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telegram bot
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../rl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reinforcement learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../derivatives/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Derivatives pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_8" id="__nav_4_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interfaces
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Interfaces
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../visualization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visualization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app-vietnamese/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vietnamese and English app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../marketplace/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin marketplace
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research map
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research map
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../atlas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy and mathematics atlas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hft-playbook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crypto HFT playbook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../curriculum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Curriculum
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant and funds
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Quant and funds
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_1" id="__nav_6_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quant mathematics
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Quant mathematics
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quant-math/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../volatility-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Volatility models and option pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../high-frequency-econometrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    High-frequency econometrics and order flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-making-and-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimal market making and execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../statistical-arbitrage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Statistical arbitrage, dependence and tail risk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fixed-income/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fixed income and interest rates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../credit-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credit risk
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../exotic-options/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Exotic options, FX options and forwards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../time-series/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Time-series econometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../market-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Market risk validation and liquidity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../numerics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Numerical core
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hedge fund
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Hedge fund
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hedge-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview and quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-markets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global markets and data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../systematic-strategies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Systematic strategies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-platform/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fund platform
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-accounting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fund accounting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../fund-risk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Risk, performance and attribution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI and media
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI and media
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_7_1" id="__nav_7_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-training
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Post-training
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../post-training/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-training
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evals (public benchmarks)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../training-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM training data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../finetune/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fine-tuning on the exercise bank
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../publishing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Publishing to Hugging Face
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI agents (MCP)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../video/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video material for agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../video-design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video design contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Products
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Products
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../products/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Products from a card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../signal-feed/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Signal feed and track record
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_8_3" id="__nav_8_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    One-person business playbooks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_8_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    One-person business playbooks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/newsletter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weekly newsletter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/video-channel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Finance video channel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/simulated-fund/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulated fund and pitch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../playbooks/research-service/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Paid research service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../r/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    R
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Layers and slots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interface design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/0xharryriddle/VietQuant/blob/main/CONTRIBUTING.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#where-it-sits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where it sits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-decision-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The decision loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The decision loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-quote-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The quote models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#measured-adverse-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measured adverse selection
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Parameters">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tunable-at-run-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tunable at run time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plug-in-your-own-quote-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plug in your own quote model
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validation
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Validation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#protocol" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Protocol
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tuning-tape-23-kit-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tuning tape: 23 kit settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#out-of-sample" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Out of sample
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#paper-ab-in-the-docker-bot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Paper A/B in the Docker bot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#measurements-on-the-tuning-tape" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measurements on the tuning tape
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-principles-say-and-what-the-kit-does-with-them" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the principles say, and what the kit does with them
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/0xharryriddle/VietQuant/edit/main/docs/hft-kit.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+    
+      
+    
+    <a href="https://github.com/0xharryriddle/VietQuant/raw/main/docs/hft-kit.md" title="View source of this page" class="md-content__button md-icon">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M17 18c.56 0 1 .44 1 1s-.44 1-1 1-1-.44-1-1 .44-1 1-1m0-3c-2.73 0-5.06 1.66-6 4 .94 2.34 3.27 4 6 4s5.06-1.66 6-4c-.94-2.34-3.27-4-6-4m0 6.5a2.5 2.5 0 0 1-2.5-2.5 2.5 2.5 0 0 1 2.5-2.5 2.5 2.5 0 0 1 2.5 2.5 2.5 2.5 0 0 1-2.5 2.5M9.27 20H6V4h7v5h5v4.07c.7.08 1.36.25 2 .49V8l-6-6H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h4.5a8.2 8.2 0 0 1-1.23-2"/></svg>
+    </a>
+  
+
+
+<h1 id="the-hft-market-making-kit">The HFT market-making kit<a class="headerlink" href="#the-hft-market-making-kit" title="Permanent link">&para;</a></h1>
+<p>The <a href="../cross-venue/">cross-venue maker</a> quotes one venue around another venue's price. This page covers the parts
+that sit around that price: a learned <strong>alpha</strong> on top of the fair value, a <strong>quote model</strong> that turns the maker's state
+into the depth of each side, a measured <strong>adverse-selection premium</strong>, and two <strong>guards</strong>, cancel-on-lead and a fence
+on orders in flight. Each is off by default. With all of them off, both makers quote exactly as before.</p>
+<p><strong>What the validation shows, in one paragraph.</strong> The kit was tuned on one recording (<code>rec3fix</code>, six hours) and tested,
+with the setting frozen first, on three tapes it was not tuned on. The frozen kit setting <strong>did not beat v2</strong>, the
+current setting of the cross-venue page: it lost on all three test tapes. One kit setting built on top of v2 and
+run once on each test tape after those results were in beat v2 on two of them and was level on the third. A
+three-hour paper A/B of that setting against v2 in the Docker bot then measured no difference, and neither arm showed
+an edge. Nothing here has run live. <a href="#validation">The validation</a> has the protocol, the trial counts and every table.</p>
+<h2 id="where-it-sits">Where it sits<a class="headerlink" href="#where-it-sits" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a> runtime  (events)   cross_venue_maker ──┐                      engines can differ in how they get
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a> engines  (ticks)    hft CrossVenueMaker ┤ same config keys      prices and fills, never in arithmetic
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>                       hft.kit.SignalFeed ┘ touch, ref, trades -&gt; signal samples
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a> models   (sans-IO)  optimal.mm_kit.MakerKit
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>                       ├─ optimal.alpha_model     OnlineRidge, EmbargoedTarget, AlphaModel
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>                       ├─ optimal.quote_models    QuoteModel, fixed / avellaneda_stoikov / glft   (slot quote_models)
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>                       ├─ optimal.adverse         AdverseSelectionBook
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>                       ├─ optimal.online_intensity OnlineIntensity (A and k from own fills)
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>                       └─ optimal.mm_guards       LeadGuard, FlickerGuard, PendingFence
+</code></pre></div>
+<p>Everything arithmetic is in the <code>models</code> layer, standard library only, deterministic and sans-IO: it never reads a
+clock, a socket or a file. <code>MakerKit</code> is the one object both engines call, so the two cannot drift apart; the
+parity test in <code>tests/test_regime_maker.py</code> replays one tape through both with the kit on and
+compares the orders. The signal feed (<code>vietquant.hft.kit.SignalFeed</code>) is an engines-layer helper that turns touch,
+reference and trade events into the signals of the alpha. The runtime imports the kit lazily, so <code>import vietquant</code>
+and a maker with the kit off do not load it. <code>vietquant layers check</code> enforces that imports only point down.</p>
+<p><code>quote_models</code> is a <a href="../layers/">slot</a>: a registry that resolves a name to a class. Plug your own in
+<a href="#plug-in-your-own-quote-model">below</a>.</p>
+<h2 id="the-decision-loop">The decision loop<a class="headerlink" href="#the-decision-loop" title="Permanent link">&para;</a></h2>
+<p>Each time the maker wakes (a touch, reference or trade event), in this order. Notation: <code>R</code> is the reference mid, <code>M</code>
+the traded mid, <code>F0</code> and <code>F</code> the fair value before and after the alpha term, <code>q</code> the inventory and <code>Q</code> its limit,
+<code>sigma</code> the volatility in bps per square root of a second.</p>
+<ol>
+<li><strong>Fair value.</strong> <code>F0 = R * exp(b)</code>, with <code>b</code> a slow average of the log price difference (the
+   <a href="../cross-venue/#the-maker">basis</a>). With <code>alpha</code> on, <code>F = F0 * (1 + 1e-4 * alpha)</code>; otherwise <code>F = F0</code>.</li>
+<li><strong>Alpha</strong>, in bps, from signals <code>z</code> of the traded touch, its trades and the reference: <code>ofi</code>, <code>queue_imbalance</code>,
+   <code>trade_imbalance</code>, <code>ref_lead</code>. A recursive ridge regression with forgetting <code>lam</code> and penalty <code>rho</code> on standardised
+   signals learns <code>w</code> to minimise <code>sum_s lam^(t-s) * (y_s - w.z_s)^2 + rho * |w|^2</code>, and
+   <code>alpha = clip(w.z, -cap, +cap)</code>. The label is <code>y = 1e4 * (M[t+h] / F0[t] - 1)</code>: the move of the traded mid over the
+   horizon <code>h</code> beyond the fair value <em>before</em> the alpha term (<code>target: "residual"</code>; <code>"mid"</code> uses <code>M[t]</code> as the base).
+   A sample is <strong>embargoed</strong>: it joins the training set only once its horizon has elapsed, so the model never learns
+   from a label that overlaps the future of its own features. Until <code>warmup_s</code> and <code>min_obs</code> pass, <code>alpha = 0</code>.</li>
+<li><strong>Pulls.</strong> Cancel-on-lead: <code>lead = 1e4 * [(ln R[t] - ln R[t-w]) - (ln M[t] - ln M[t-w])]</code>, in bps, over the window
+   <code>w</code>. If <code>lead &gt; cancel_on_lead_bps</code> the ask is pulled; if <code>lead &lt; -cancel_on_lead_bps</code> the bid is pulled: the
+   reference moved first and a resting quote on that side is about to be run over.</li>
+<li><strong>Depths.</strong> The quote model returns <code>(d_bid, d_ask)</code> in bps of <code>F</code> from a <code>QuoteState</code>: fair value, volatility,
+   inventory and its limit, maker fee, alpha, the premiums <code>pi_bid</code> and <code>pi_ask</code>, tick and size. The maker posts
+   <code>F * (1 - 1e-4 * d_bid)</code> and <code>F * (1 + 1e-4 * d_ask)</code>, the bid rounded down and the ask up to the tick ladder, never
+   through the touch; a depth of <code>None</code> leaves that side off.</li>
+<li><strong>Hysteresis and fence.</strong> A working order is replaced only when its target is <code>requote_ticks</code> or more away. With
+   <code>pending_fence</code> on, a side that has an order in flight (placed or cancelled, answer not back) gets no new order.</li>
+<li><strong>Fills</strong> go back to the adverse-selection book.</li>
+</ol>
+<h3 id="the-quote-models">The quote models<a class="headerlink" href="#the-quote-models" title="Permanent link">&para;</a></h3>
+<p>Every model adds <code>quote_premium_weight * pi</code> to the half spread of each side and applies a <strong>fee floor</strong>: the half
+spread around the reservation price is never below <code>max(0, maker_fee_bps + min_margin_bps)</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Depths (bps of <code>F</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fixed</code></td>
+<td>The maker's own rule. Half spread <code>h = max(half_spread_bps, vol_k * vol)</code>; shifted fair value <code>F' = F * (1 - 1e-4 * skew_bps * q / Q)</code>; bid at <code>F' * (1 - 1e-4 * (h + w * pi_bid))</code>, ask at <code>F' * (1 + 1e-4 * (h + w * pi_ask))</code>, <code>w</code> the premium weight. With the floor not binding and no premium it is the default quote (a unit test checks it against the old formula).</td>
+</tr>
+<tr>
+<td><code>avellaneda_stoikov</code></td>
+<td>Avellaneda and Stoikov (2008): reservation price <code>F - q * gamma * sigma^2 * tau</code> (in bps), half spread <code>gamma * sigma^2 * tau / 2 + ln(1 + gamma / k) / gamma</code>, plus the premium, floor applied. <code>tau</code> is <code>horizon_s</code>.</td>
+</tr>
+<tr>
+<td><code>glft</code></td>
+<td>Guéant, Lehalle and Fernandez-Tapia, stationary closed form, by <code>vietquant.optimal.glft_asymptotic</code>, with one bp of price as the unit, order size as <code>Delta = 1</code> and <code>q</code> in orders.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="measured-adverse-selection">Measured adverse selection<a class="headerlink" href="#measured-adverse-selection" title="Permanent link">&para;</a></h3>
+<p><code>AdverseSelectionBook</code> scores every own fill <code>h</code> later (<code>horizon_s</code>):
+<code>drift = side * (M[t+h] / M[t] - 1) * 1e4</code> with <code>side = +1</code> for a buy, so a negative drift means the market moved
+against the fill. It keeps an exponentially weighted mean per side and per bucket of the traded touch's queue
+imbalance, shrunk from bucket to pooled side to <code>-prior_bps</code> with <code>prior_fills</code> pseudo-observations. The premium of a
+side is <code>pi = max(0, -drift_hat)</code>. This is the Glosten-Milgrom reading: the part of the spread that pays for trading
+against informed flow equals the expected post-fill drift.</p>
+<h2 id="parameters">Parameters<a class="headerlink" href="#parameters" title="Permanent link">&para;</a></h2>
+<p>Config of <code>cross_venue_maker</code> (event runtime) and of <code>CrossVenueMaker</code> in the tick simulator; the same names and
+shapes. Unknown keys are refused.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>quote_model</code></td>
+<td>none (the maker's inline rule)</td>
+<td>A name, or <code>{"name": N, "params": {...}}</code>, from the <code>quote_models</code> slot.</td>
+</tr>
+<tr>
+<td><code>alpha</code></td>
+<td>off</td>
+<td><code>{"signals", "horizon_s" 1.0, "forgetting" 0.9995, "ridge" 10, "cap_bps" 3, "warmup_s" 60, "min_obs" 30, "target" "residual", "guard" false, "sample_ms" 100, "window_ms" 1000}</code>. <code>signals</code> defaults to <code>["ref_lead", "queue_imbalance", "ofi"]</code>. <code>guard</code> turns on the flicker/disagreement guard, which zeroes the alpha term while it trips.</td>
+</tr>
+<tr>
+<td><code>as_premium</code></td>
+<td>off</td>
+<td><code>{"horizon_s" 1.0, "prior_bps" 0, "half_life_fills" 20, "buckets" 3, "prior_fills" 4}</code>. Acts through the <code>quote_model</code>, which adds the premium to the half spread.</td>
+</tr>
+<tr>
+<td><code>intensity</code></td>
+<td>off</td>
+<td><code>{"window_s" 3600, "block_s" 60, "bin_bps" 0.5, "min_fills" 30, "max_depth_bps" 30}</code>: fits <code>A</code> and <code>k</code> from the maker's own exposure and fills and hands them to <code>glft</code> and <code>avellaneda_stoikov</code>.</td>
+</tr>
+<tr>
+<td><code>cancel_on_lead_bps</code></td>
+<td>0 (off)</td>
+<td>Threshold of <code>lead</code> above.</td>
+</tr>
+<tr>
+<td><code>lead_window_ms</code></td>
+<td>50</td>
+<td>The window <code>w</code>.</td>
+</tr>
+<tr>
+<td><code>pending_fence</code></td>
+<td>false</td>
+<td>No new order on a side with one in flight.</td>
+</tr>
+</tbody>
+</table>
+<p>Parameters of the built-in quote models (all take <code>min_margin_bps</code> 0, <code>premium_weight</code> 1, <code>alpha_gate_bps</code> none,
+<code>max_premium_bps</code> none and <code>maker_fee_bps</code> none = the engine's own):</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Own parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fixed</code></td>
+<td><code>half_spread_bps</code> and <code>skew_bps</code> and <code>vol_k</code> (default: the maker's own)</td>
+</tr>
+<tr>
+<td><code>avellaneda_stoikov</code></td>
+<td><code>gamma</code> 0.05, <code>k_bps</code> 0.7, <code>horizon_s</code> 10</td>
+</tr>
+<tr>
+<td><code>glft</code></td>
+<td><code>gamma</code> 0.05, <code>a</code> 0.05, <code>k_bps</code> 0.7, <code>xi</code> none</td>
+</tr>
+</tbody>
+</table>
+<p><code>alpha_gate_bps</code> takes the bid off when <code>alpha &lt; -gate</code> and the ask off when <code>alpha &gt; gate</code>; <code>max_premium_bps</code> takes a
+side off when its premium is that large. The tick simulator's <code>bt.fees.maker_bps</code> is 0 in a replay, so
+set <code>maker_fee_bps</code> in the model's params when the floor should see the real fee.</p>
+<h3 id="tunable-at-run-time">Tunable at run time<a class="headerlink" href="#tunable-at-run-time" title="Permanent link">&para;</a></h3>
+<p><code>CrossVenueMaker.TUNABLE</code> has nine more names, reachable from <code>/set</code> and <code>/ab</code> of the <a href="../bot/">bot</a> (bounds in
+<code>examples/bot/telegram.json</code>, session <code>xv</code>): <code>cancel_on_lead_bps</code>, <code>lead_window_ms</code>, <code>pending_fence</code>, <code>alpha_cap_bps</code>,
+<code>as_prior_bps</code>, <code>as_half_life_fills</code>, <code>quote_min_margin_bps</code>, <code>quote_premium_weight</code>, <code>quote_gamma</code>. <code>params()</code> reports
+0 for a component that is off, and setting one of a component that is off is refused, except
+<code>cancel_on_lead_bps</code>, <code>lead_window_ms</code> and <code>pending_fence</code>, which switch their guards on.</p>
+<p>The config <code>examples/live/paper_hft_kit.json</code> has the same feeds as <code>paper_cross_venue_maker.json</code>, v2 and the two
+kit options of the last row of the <a href="#out-of-sample">out-of-sample table</a>, and no <code>run.duration_s</code>.</p>
+<h2 id="plug-in-your-own-quote-model">Plug in your own quote model<a class="headerlink" href="#plug-in-your-own-quote-model" title="Permanent link">&para;</a></h2>
+<p>A quote model is a class built as <code>cls(**params)</code> with <code>depths(state) -&gt; (bid_depth_bps | None, ask_depth_bps | None)</code>.
+Subclassing <code>QuoteModel</code> gives the premium, the fee floor and the side switches:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">vietquant</span><span class="w"> </span><span class="kn">import</span> <span class="n">layers</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">vietquant.optimal.quote_models</span><span class="w"> </span><span class="kn">import</span> <span class="n">QuoteModel</span><span class="p">,</span> <span class="n">QuoteState</span><span class="p">,</span> <span class="n">Depths</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">Widen</span><span class="p">(</span><span class="n">QuoteModel</span><span class="p">):</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">    </span><span class="sd">"""Fixed half spread, widened by k times the volatility; no inventory skew."""</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">half_bps</span><span class="o">=</span><span class="mf">3.0</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="o">**</span><span class="n">options</span><span class="p">):</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="o">**</span><span class="n">options</span><span class="p">)</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">half_bps</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">k</span> <span class="o">=</span> <span class="n">half_bps</span><span class="p">,</span> <span class="n">k</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">depths</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">state</span><span class="p">:</span> <span class="n">QuoteState</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Depths</span><span class="p">:</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>        <span class="n">half</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">half_bps</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">k</span> <span class="o">*</span> <span class="n">state</span><span class="o">.</span><span class="n">vol_bps</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>        <span class="n">hb</span><span class="p">,</span> <span class="n">ha</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">widths</span><span class="p">(</span><span class="n">state</span><span class="p">,</span> <span class="n">half</span><span class="p">,</span> <span class="n">half</span><span class="p">)</span>  <span class="c1"># premium added, fee floor applied</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>        <span class="k">return</span> <span class="n">Depths</span><span class="p">(</span><span class="n">hb</span><span class="p">,</span> <span class="n">ha</span><span class="p">)</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="n">layers</span><span class="o">.</span><span class="n">plug</span><span class="p">(</span><span class="s2">"quote_models"</span><span class="p">,</span> <span class="s2">"widen"</span><span class="p">,</span> <span class="n">Widen</span><span class="p">)</span>
+</code></pre></div>
+<p>Then <code>"quote_model": {"name": "widen", "params": {"half_bps": 3.0, "k": 0.5}}</code> in either maker's config. A package can
+register it under the entry-point group <code>vietquant.quote_models</code> instead. The slot refuses to replace a built-in.
+Run on 2026-12-11 with a state of volatility 2 bps and <code>maker_fee_bps</code> 1.5, the class above returns bid and ask depths
+of 4.0 bps each.</p>
+<h2 id="validation">Validation<a class="headerlink" href="#validation" title="Permanent link">&para;</a></h2>
+<h3 id="protocol">Protocol<a class="headerlink" href="#protocol" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Tuning data:</strong> one recording, <code>rec3fix</code>: 2026-12-08, six hours, Hyperliquid BTC and ETH with Binance USD-M as
+  reference. Nothing else was used to choose a kit setting.</li>
+<li><strong>Test data, run once each with the frozen settings:</strong> <code>paper1</code> (the paper session's tape, 2026-12-09, 4 h), <code>rec4</code>
+  (2026-12-10, 3 h) and <code>dockrec1/fixed/2026-12-11</code> (the recording of the Docker bot session of 2026-12-11, 1.19 h).
+  <code>rec4</code> and the last one were never used to choose anything. <code>paper1</code> was development data for v2 (see the
+  <a href="../cross-venue/#how-they-were-chosen-and-on-which-data">cross-venue page</a>), so v2 has seen it and the kit has not.</li>
+<li><strong>Simulator:</strong> <code>HftBacktest</code>, risk-averse queue, 100 ms of order latency each way, 1.5 bps maker fee charged on every
+  fill, quotes 0.021 BTC and 0.7 ETH, at most five quotes, <code>requote_ticks</code> 3.
+  The driver scripts ran outside the repository; with the settings below and the loaders of
+  <a href="../cross-venue/">Cross-venue market making</a> they reproduce the earlier page's numbers: old settings on <code>rec3fix</code>
+  +20.62, on <code>paper1</code> −117.05, on <code>rec4</code> −47.02 USD; v2 +17.75, +7.55, −7.01.</li>
+<li><strong>Rule, written before any kit run:</strong> the kit setting is the one with the highest <code>rec3fix</code> net among settings with at
+  least one kit component on. <strong>Trials: 23 kit settings</strong> (15 single components, 8 combinations), each on BTC and
+  ETH, plus the baselines. Then <strong>one frozen kit setting</strong> was run on each test tape, together with two other
+  declared settings and the baselines (six settings per tape, one run each).</li>
+</ul>
+<h3 id="tuning-tape-23-kit-settings">Tuning tape: 23 kit settings<a class="headerlink" href="#tuning-tape-23-kit-settings" title="Permanent link">&para;</a></h3>
+<p>All kit settings are on top of F1 (half spread 3.5 bps, skew 3.5, <code>requote_ticks</code> 3, no trend pull), <code>quote_model</code>
+<code>fixed</code> with <code>maker_fee_bps</code> 1.5, except the two marked v2. Alpha: <code>ref_lead</code>, <code>queue_imbalance</code>, <code>ofi</code>, 1 s horizon,
+cap 3 bps. <code>as1</code>: <code>as_premium</code> with a 1 s horizon. <code>lN</code>: <code>cancel_on_lead_bps</code> 5 with a 100 ms window (<code>l2</code>: 2 and 50 ms,
+<code>l3</code>: 3 and 100). Net in USD after fees, both instruments, six hours, 2026-12-11 runs.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Fills B / E</th>
+<th style="text-align: right;">Gross</th>
+<th style="text-align: right;">Fees</th>
+<th style="text-align: right;"><strong>Net</strong></th>
+<th style="text-align: right;"><em>t</em> (10 min)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>old (2 bps)</td>
+<td>776 / 342</td>
+<td style="text-align: right;">135.6</td>
+<td style="text-align: right;">114.9</td>
+<td style="text-align: right;">20.6</td>
+<td style="text-align: right;">0.45</td>
+</tr>
+<tr>
+<td>v2</td>
+<td>80 / 23</td>
+<td style="text-align: right;">30.1</td>
+<td style="text-align: right;">12.3</td>
+<td style="text-align: right;">17.8</td>
+<td style="text-align: right;">0.72</td>
+</tr>
+<tr>
+<td>F1 = <code>fixed</code> alone (the kit with nothing on is identical)</td>
+<td>222 / 73</td>
+<td style="text-align: right;">122.9</td>
+<td style="text-align: right;">30.1</td>
+<td style="text-align: right;">92.8</td>
+<td style="text-align: right;">3.26</td>
+</tr>
+<tr>
+<td>alpha</td>
+<td>280 / 84</td>
+<td style="text-align: right;">117.5</td>
+<td style="text-align: right;">35.4</td>
+<td style="text-align: right;">82.1</td>
+<td style="text-align: right;">2.63</td>
+</tr>
+<tr>
+<td><code>as1</code></td>
+<td>134 / 34</td>
+<td style="text-align: right;">100.2</td>
+<td style="text-align: right;">16.2</td>
+<td style="text-align: right;">84.1</td>
+<td style="text-align: right;">2.02</td>
+</tr>
+<tr>
+<td><code>as_premium</code> 10 s</td>
+<td>52 / 19</td>
+<td style="text-align: right;">39.9</td>
+<td style="text-align: right;">7.3</td>
+<td style="text-align: right;">32.6</td>
+<td style="text-align: right;">1.13</td>
+</tr>
+<tr>
+<td>lead 2 bps, 50 ms</td>
+<td>197 / 49</td>
+<td style="text-align: right;">106.1</td>
+<td style="text-align: right;">26.0</td>
+<td style="text-align: right;">80.2</td>
+<td style="text-align: right;">2.44</td>
+</tr>
+<tr>
+<td>lead 3 bps, 100 ms</td>
+<td>226 / 62</td>
+<td style="text-align: right;">107.0</td>
+<td style="text-align: right;">29.0</td>
+<td style="text-align: right;">78.1</td>
+<td style="text-align: right;">2.30</td>
+</tr>
+<tr>
+<td><strong>lead 5 bps, 100 ms (chosen)</strong></td>
+<td>222 / 71</td>
+<td style="text-align: right;">119.5</td>
+<td style="text-align: right;">29.8</td>
+<td style="text-align: right;"><strong>89.7</strong></td>
+<td style="text-align: right;">3.10</td>
+</tr>
+<tr>
+<td><code>pending_fence</code></td>
+<td>105 / 42</td>
+<td style="text-align: right;">47.6</td>
+<td style="text-align: right;">13.4</td>
+<td style="text-align: right;">34.1</td>
+<td style="text-align: right;">0.95</td>
+</tr>
+<tr>
+<td><code>glft</code> gamma 0.005</td>
+<td>235 / 89</td>
+<td style="text-align: right;">102.6</td>
+<td style="text-align: right;">31.7</td>
+<td style="text-align: right;">70.8</td>
+<td style="text-align: right;">2.57</td>
+</tr>
+<tr>
+<td><code>glft</code> gamma 0.01</td>
+<td>244 / 80</td>
+<td style="text-align: right;">57.4</td>
+<td style="text-align: right;">32.0</td>
+<td style="text-align: right;">25.4</td>
+<td style="text-align: right;">1.24</td>
+</tr>
+<tr>
+<td><code>glft</code> gamma 0.02</td>
+<td>269 / 83</td>
+<td style="text-align: right;">30.2</td>
+<td style="text-align: right;">34.6</td>
+<td style="text-align: right;">−4.3</td>
+<td style="text-align: right;">−0.12</td>
+</tr>
+<tr>
+<td><code>avellaneda_stoikov</code> gamma 0.02</td>
+<td>215 / 58</td>
+<td style="text-align: right;">66.3</td>
+<td style="text-align: right;">29.2</td>
+<td style="text-align: right;">37.1</td>
+<td style="text-align: right;">1.34</td>
+</tr>
+<tr>
+<td><code>avellaneda_stoikov</code> gamma 0.04</td>
+<td>237 / 73</td>
+<td style="text-align: right;">23.1</td>
+<td style="text-align: right;">30.0</td>
+<td style="text-align: right;">−6.9</td>
+<td style="text-align: right;">−0.32</td>
+</tr>
+<tr>
+<td>lead 5 + <code>as1</code></td>
+<td>145 / 26</td>
+<td style="text-align: right;">63.5</td>
+<td style="text-align: right;">16.8</td>
+<td style="text-align: right;">46.8</td>
+<td style="text-align: right;">1.01</td>
+</tr>
+<tr>
+<td>lead 5 + fence</td>
+<td>103 / 42</td>
+<td style="text-align: right;">47.6</td>
+<td style="text-align: right;">13.1</td>
+<td style="text-align: right;">34.5</td>
+<td style="text-align: right;">0.96</td>
+</tr>
+<tr>
+<td>lead 5 + alpha</td>
+<td>279 / 88</td>
+<td style="text-align: right;">122.4</td>
+<td style="text-align: right;">34.8</td>
+<td style="text-align: right;">87.6</td>
+<td style="text-align: right;">2.74</td>
+</tr>
+<tr>
+<td>lead 2 + <code>as1</code> + fence</td>
+<td>37 / 18</td>
+<td style="text-align: right;">−20.6</td>
+<td style="text-align: right;">5.4</td>
+<td style="text-align: right;">−26.0</td>
+<td style="text-align: right;">−0.47</td>
+</tr>
+<tr>
+<td>lead 5 + <code>as1</code> + alpha</td>
+<td>36 / 34</td>
+<td style="text-align: right;">65.0</td>
+<td style="text-align: right;">6.7</td>
+<td style="text-align: right;">58.2</td>
+<td style="text-align: right;">1.31</td>
+</tr>
+<tr>
+<td>lead 5 + <code>as1</code> + alpha + fence</td>
+<td>20 / 23</td>
+<td style="text-align: right;">50.7</td>
+<td style="text-align: right;">4.0</td>
+<td style="text-align: right;">46.7</td>
+<td style="text-align: right;">1.69</td>
+</tr>
+<tr>
+<td>v2 + lead 5 + <code>as1</code></td>
+<td>48 / 21</td>
+<td style="text-align: right;">49.5</td>
+<td style="text-align: right;">7.8</td>
+<td style="text-align: right;">41.7</td>
+<td style="text-align: right;">1.49</td>
+</tr>
+<tr>
+<td>v2 + lead 5 + <code>as1</code> + alpha + fence</td>
+<td>30 / 6</td>
+<td style="text-align: right;">14.7</td>
+<td style="text-align: right;">3.5</td>
+<td style="text-align: right;">11.2</td>
+<td style="text-align: right;">0.46</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>glft</code> settings use <code>a</code> 0.05, <code>k_bps</code> 0.7 and <code>min_margin_bps</code> 2.0; the <code>avellaneda_stoikov</code> ones <code>k_bps</code> 0.7,
+<code>horizon_s</code> 10 and the same margin. <code>glft</code> and <code>avellaneda_stoikov</code> take their <code>A</code>, <code>k</code> and <code>gamma</code> from the config;
+the <code>intensity</code> fit is not used (see <a href="#measurements-on-the-tuning-tape">below</a>). Alone, no kit component raised the net
+result above F1's 92.8, and by itself a lead guard at 5 bps, the best of the kit settings, left it about 3 USD lower.
+The <code>fixed</code> model on its own, with nothing else on, equals F1 in every column of the table, as the unit test of the
+old formula says it should.</p>
+<p>Frozen before any test run, 2026-12-11 04:25 UTC: <strong>the kit</strong> = F1 + <code>fixed</code> + <code>cancel_on_lead_bps</code> 5,
+<code>lead_window_ms</code> 100. Declared at the same time for the test tapes, not chosen on them: F1 alone, and <strong>kit_all</strong> =
+the kit + <code>as_premium</code> (1 s) + <code>alpha</code> + <code>pending_fence</code>.</p>
+<h3 id="out-of-sample">Out of sample<a class="headerlink" href="#out-of-sample" title="Permanent link">&para;</a></h3>
+<p>Net is in USD after fees, marked to the last mid. <em>t</em> is the mean over the standard error of the net result of
+10-minute blocks. Markouts are the mean signed move of the Hyperliquid mid after each fill, in bps, positive when the
+market moved in favour of the maker. Max inventory is in units of the instrument. "Fills" counts fill events, so a
+partial fill counts each time. Rows with <code>*</code> (kit on v2) were <strong>not frozen</strong>: that is one setting, picked from the
+two v2-based settings of the table above for having the higher tuning-tape net, and run once per test tape after the
+frozen results were known.</p>
+<table>
+<thead>
+<tr>
+<th>Tape</th>
+<th>Setting</th>
+<th>Fills B / E</th>
+<th style="text-align: right;">Turnover</th>
+<th style="text-align: right;">Gross</th>
+<th style="text-align: right;">Fees</th>
+<th style="text-align: right;">Net BTC</th>
+<th style="text-align: right;">Net ETH</th>
+<th style="text-align: right;"><strong>Net</strong></th>
+<th>Markout 1 s / 10 s (BTC; ETH)</th>
+<th>Max inv. BTC / ETH</th>
+<th>Max DD BTC / ETH</th>
+<th style="text-align: right;"><em>t</em></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>paper1</code> 4 h</td>
+<td>old</td>
+<td>383 / 198</td>
+<td style="text-align: right;">493,444</td>
+<td style="text-align: right;">−43.0</td>
+<td style="text-align: right;">74.0</td>
+<td style="text-align: right;">−43.1</td>
+<td style="text-align: right;">−73.9</td>
+<td style="text-align: right;"><strong>−117.0</strong></td>
+<td>3.55 / 0.83; 2.58 / 0.39</td>
+<td>0.105 / 3.5</td>
+<td>67.4 / 82.8</td>
+<td style="text-align: right;">−0.93</td>
+</tr>
+<tr>
+<td></td>
+<td>v2</td>
+<td>81 / 46</td>
+<td style="text-align: right;">112,348</td>
+<td style="text-align: right;">24.4</td>
+<td style="text-align: right;">16.9</td>
+<td style="text-align: right;">−8.1</td>
+<td style="text-align: right;">15.6</td>
+<td style="text-align: right;"><strong>7.6</strong></td>
+<td>3.12 / 1.65; 1.33 / 0.50</td>
+<td>0.105 / 3.5</td>
+<td>25.7 / 8.5</td>
+<td style="text-align: right;">0.17</td>
+</tr>
+<tr>
+<td></td>
+<td>F1</td>
+<td>108 / 72</td>
+<td style="text-align: right;">151,983</td>
+<td style="text-align: right;">−103.0</td>
+<td style="text-align: right;">22.8</td>
+<td style="text-align: right;">−68.0</td>
+<td style="text-align: right;">−57.8</td>
+<td style="text-align: right;"><strong>−125.8</strong></td>
+<td>4.86 / 1.58; 5.69 / 0.75</td>
+<td>0.105 / 4.2</td>
+<td>84.1 / 78.7</td>
+<td style="text-align: right;">−1.04</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>kit</strong></td>
+<td>108 / 71</td>
+<td style="text-align: right;">149,877</td>
+<td style="text-align: right;">−106.8</td>
+<td style="text-align: right;">22.5</td>
+<td style="text-align: right;">−68.0</td>
+<td style="text-align: right;">−61.3</td>
+<td style="text-align: right;"><strong>−129.3</strong></td>
+<td>4.86 / 1.58; 6.08 / 0.66</td>
+<td>0.105 / 4.2</td>
+<td>84.1 / 80.5</td>
+<td style="text-align: right;">−1.07</td>
+</tr>
+<tr>
+<td></td>
+<td>kit_all</td>
+<td>57 / 34</td>
+<td style="text-align: right;">69,935</td>
+<td style="text-align: right;">−22.8</td>
+<td style="text-align: right;">10.5</td>
+<td style="text-align: right;">−0.6</td>
+<td style="text-align: right;">−32.7</td>
+<td style="text-align: right;"><strong>−33.3</strong></td>
+<td>6.85 / −0.90; 7.37 / −1.67</td>
+<td>0.105 / 3.5</td>
+<td>50.6 / 62.5</td>
+<td style="text-align: right;">−0.87</td>
+</tr>
+<tr>
+<td></td>
+<td>v2 + lead 5 + <code>as1</code> *</td>
+<td>32 / 18</td>
+<td style="text-align: right;">40,392</td>
+<td style="text-align: right;">87.8</td>
+<td style="text-align: right;">6.1</td>
+<td style="text-align: right;">49.1</td>
+<td style="text-align: right;">32.7</td>
+<td style="text-align: right;"><strong>81.8</strong></td>
+<td>3.14 / 0.24; 0.78 / 0.38</td>
+<td>0.105 / 3.5</td>
+<td>48.2 / 12.8</td>
+<td style="text-align: right;">1.26</td>
+</tr>
+<tr>
+<td><code>rec4</code> 3 h</td>
+<td>old</td>
+<td>289 / 171</td>
+<td style="text-align: right;">259,143</td>
+<td style="text-align: right;">−8.1</td>
+<td style="text-align: right;">38.9</td>
+<td style="text-align: right;">−41.2</td>
+<td style="text-align: right;">−5.8</td>
+<td style="text-align: right;"><strong>−47.0</strong></td>
+<td>0.40 / −0.28; 0.29 / −0.91</td>
+<td>0.120 / 3.05</td>
+<td>51.5 / 19.1</td>
+<td style="text-align: right;">−1.40</td>
+</tr>
+<tr>
+<td></td>
+<td>v2</td>
+<td>74 / 20</td>
+<td style="text-align: right;">54,123</td>
+<td style="text-align: right;">1.1</td>
+<td style="text-align: right;">8.1</td>
+<td style="text-align: right;">16.1</td>
+<td style="text-align: right;">−23.1</td>
+<td style="text-align: right;"><strong>−7.0</strong></td>
+<td>0.89 / 1.86; 1.42 / −0.61</td>
+<td>0.067 / 2.1</td>
+<td>11.1 / 25.8</td>
+<td style="text-align: right;">−0.46</td>
+</tr>
+<tr>
+<td></td>
+<td>F1</td>
+<td>101 / 35</td>
+<td style="text-align: right;">77,546</td>
+<td style="text-align: right;">−24.7</td>
+<td style="text-align: right;">11.6</td>
+<td style="text-align: right;">−10.9</td>
+<td style="text-align: right;">−25.4</td>
+<td style="text-align: right;"><strong>−36.3</strong></td>
+<td>0.72 / −0.08; 1.20 / −1.94</td>
+<td>0.101 / 2.1</td>
+<td>24.8 / 30.0</td>
+<td style="text-align: right;">−1.58</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>kit</strong></td>
+<td>92 / 35</td>
+<td style="text-align: right;">75,521</td>
+<td style="text-align: right;">−23.8</td>
+<td style="text-align: right;">11.3</td>
+<td style="text-align: right;">−10.0</td>
+<td style="text-align: right;">−25.1</td>
+<td style="text-align: right;"><strong>−35.1</strong></td>
+<td>0.80 / −0.70; 1.18 / −1.61</td>
+<td>0.101 / 2.1</td>
+<td>23.9 / 29.7</td>
+<td style="text-align: right;">−1.59</td>
+</tr>
+<tr>
+<td></td>
+<td>kit_all</td>
+<td>25 / 13</td>
+<td style="text-align: right;">18,854</td>
+<td style="text-align: right;">15.5</td>
+<td style="text-align: right;">2.8</td>
+<td style="text-align: right;">15.0</td>
+<td style="text-align: right;">−2.3</td>
+<td style="text-align: right;"><strong>12.7</strong></td>
+<td>1.05 / 0.36; 0.52 / −0.81</td>
+<td>0.033 / 1.4</td>
+<td>14.5 / 11.2</td>
+<td style="text-align: right;">0.53</td>
+</tr>
+<tr>
+<td></td>
+<td>v2 + lead 5 + <code>as1</code> *</td>
+<td>16 / 10</td>
+<td style="text-align: right;">14,392</td>
+<td style="text-align: right;">38.1</td>
+<td style="text-align: right;">2.2</td>
+<td style="text-align: right;">36.2</td>
+<td style="text-align: right;">−0.2</td>
+<td style="text-align: right;"><strong>36.0</strong></td>
+<td>1.91 / 1.26; 0.84 / −0.13</td>
+<td>0.067 / 0.7</td>
+<td>16.4 / 2.6</td>
+<td style="text-align: right;">1.60</td>
+</tr>
+<tr>
+<td><code>dockrec1</code> 1.19 h</td>
+<td>old</td>
+<td>71 / 74</td>
+<td style="text-align: right;">99,226</td>
+<td style="text-align: right;">−23.4</td>
+<td style="text-align: right;">14.9</td>
+<td style="text-align: right;">−9.3</td>
+<td style="text-align: right;">−28.9</td>
+<td style="text-align: right;"><strong>−38.2</strong></td>
+<td>0.44 / −0.19; 1.03 / −0.33</td>
+<td>0.105 / 3.4</td>
+<td>18.0 / 32.0</td>
+<td style="text-align: right;">−1.51</td>
+</tr>
+<tr>
+<td></td>
+<td>v2</td>
+<td>16 / 6</td>
+<td style="text-align: right;">14,904</td>
+<td style="text-align: right;">7.0</td>
+<td style="text-align: right;">2.2</td>
+<td style="text-align: right;">−0.4</td>
+<td style="text-align: right;">5.2</td>
+<td style="text-align: right;"><strong>4.7</strong></td>
+<td>2.71 / 4.53; 0.63 / 0.69</td>
+<td>0.063 / 2.1</td>
+<td>12.2 / 12.7</td>
+<td style="text-align: right;">0.61</td>
+</tr>
+<tr>
+<td></td>
+<td>F1</td>
+<td>35 / 18</td>
+<td style="text-align: right;">35,780</td>
+<td style="text-align: right;">−6.2</td>
+<td style="text-align: right;">5.4</td>
+<td style="text-align: right;">−6.5</td>
+<td style="text-align: right;">−5.1</td>
+<td style="text-align: right;"><strong>−11.6</strong></td>
+<td>1.30 / 1.08; −0.15 / −3.73</td>
+<td>0.083 / 3.5</td>
+<td>14.6 / 16.9</td>
+<td style="text-align: right;">−0.61</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>kit</strong></td>
+<td>47 / 22</td>
+<td style="text-align: right;">35,780</td>
+<td style="text-align: right;">−3.6</td>
+<td style="text-align: right;">5.4</td>
+<td style="text-align: right;">−5.3</td>
+<td style="text-align: right;">−3.7</td>
+<td style="text-align: right;"><strong>−9.0</strong></td>
+<td>2.24 / 5.47; −1.09 / −2.01</td>
+<td>0.083 / 3.5</td>
+<td>13.4 / 16.1</td>
+<td style="text-align: right;">−0.49</td>
+</tr>
+<tr>
+<td></td>
+<td>kit_all</td>
+<td>13 / 16</td>
+<td style="text-align: right;">14,980</td>
+<td style="text-align: right;">−10.4</td>
+<td style="text-align: right;">2.2</td>
+<td style="text-align: right;">−4.2</td>
+<td style="text-align: right;">−8.5</td>
+<td style="text-align: right;"><strong>−12.7</strong></td>
+<td>−0.44 / 3.19; −1.42 / −4.19</td>
+<td>0.063 / 2.1</td>
+<td>16.3 / 15.9</td>
+<td style="text-align: right;">−0.55</td>
+</tr>
+<tr>
+<td></td>
+<td>v2 + lead 5 + <code>as1</code> *</td>
+<td>14 / 5</td>
+<td style="text-align: right;">12,906</td>
+<td style="text-align: right;">4.3</td>
+<td style="text-align: right;">1.9</td>
+<td style="text-align: right;">1.7</td>
+<td style="text-align: right;">0.7</td>
+<td style="text-align: right;"><strong>2.4</strong></td>
+<td>2.54 / 4.65; 0.76 / 0.76</td>
+<td>0.063 / 2.1</td>
+<td>15.2 / 12.7</td>
+<td style="text-align: right;">0.39</td>
+</tr>
+</tbody>
+</table>
+<p>Summed over the three test tapes (USD): old −202.3, F1 −173.7, <strong>kit −173.4</strong>, kit_all −33.3, <strong>v2 +5.3</strong>,
+v2 + lead 5 + <code>as1</code> * +120.1.</p>
+<p>What this says:</p>
+<ul>
+<li><strong>The frozen kit does not beat v2.</strong> Its net is within 3.5 USD of F1's on each tape (the guard pulled a side at 4,212
+  to 23,404 wake-ups a tape, and the fills moved by a few). Its failure is F1's failure: a plain 3.5 bps maker beat
+  v2 by 75 USD on the tuning tape and lost to it by 133 USD on <code>paper1</code> and 29 USD on <code>rec4</code>, where v2's trend pull
+  kept it out of the way. The tuning tape did not show that.</li>
+<li><strong>kit_all</strong> has 2 to 3 times fewer fills than F1. It lost less than F1 on <code>paper1</code> and <code>rec4</code> (where it was the only
+  frozen kit setting above zero, +12.7) and a little more on <code>dockrec1</code> (−12.7 against −11.6); it is below v2 on
+  <code>paper1</code> and <code>dockrec1</code> and above it on <code>rec4</code>.</li>
+<li><strong>v2 + lead 5 + <code>as1</code></strong> beat v2 on <code>paper1</code> (+81.8 against +7.6) and <code>rec4</code> (+36.0 against −7.0) and was
+  below it on <code>dockrec1</code> (+2.4 against +4.7), at 16 to 50 fills a tape. It was also higher than v2 on the tuning tape
+  (+41.7 against +17.8). No <em>t</em> of any test row exceeds 1.6, so none of these differences is significant, and it
+  was picked after the frozen results were known: it is the setting <code>examples/live/paper_hft_kit.json</code> runs, as a
+  candidate for a live A/B against v2, not as a finding.</li>
+<li>Markouts are positive at 1 s for most settings and tapes. At 10 s F1 and the kit are negative for ETH on <code>rec4</code> and
+  <code>dockrec1</code> (−1.94 and −1.61 on <code>rec4</code>, −3.73 and −2.01 on <code>dockrec1</code>), and kit_all is negative at 10 s on
+  <code>paper1</code>: those fills are adversely selected beyond the first second.</li>
+<li>The <code>dockrec1</code> rows are a replay in the tick simulator, with its own latency and queue model, not the Docker session's
+  own paper P&amp;L.</li>
+</ul>
+<h3 id="paper-ab-in-the-docker-bot">Paper A/B in the Docker bot<a class="headerlink" href="#paper-ab-in-the-docker-bot" title="Permanent link">&para;</a></h3>
+<p>Run on 2026-12-11 from 04:48 to 07:50 UTC (3.04 hours). Both sessions ran in one Docker bot process (<a href="../bot/">bot guide</a>)
+on the same feeds: Hyperliquid BTC and ETH book, quotes and trades, plus Binance USD-M quotes. They had the same paper
+venue (risk-averse queue, 100 ms each way), the same sizes and the same risk limits:</p>
+<ul>
+<li><strong>A, <code>xv</code>:</strong> v2 plus <code>count_resting</code>.</li>
+<li><strong>B, <code>kit</code>:</strong> <code>examples/live/paper_hft_kit.json</code> plus <code>count_resting</code>. That is v2, <code>cancel_on_lead_bps</code> 5 within
+  100 ms, and the adverse-selection premium at 1 s.</li>
+</ul>
+<p>Each recording was checked with <code>vietquant live audit --fill-window 0.25 --provider-rules</code>, which compares fees with
+the venue's schedule. Each session's equity was rebuilt from its fills and marked at the Hyperliquid mid every
+10 minutes. The paired blocks were tested with <code>msprt_t</code> (τ 0.5), the default test of <code>/ab</code>.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>A <code>xv</code> (v2)</th>
+<th>B <code>kit</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fills (all maker)</td>
+<td>23</td>
+<td>24</td>
+</tr>
+<tr>
+<td>Turnover, USD</td>
+<td>22,260</td>
+<td>23,342</td>
+</tr>
+<tr>
+<td>Fees, USD</td>
+<td>3.34</td>
+<td>3.50</td>
+</tr>
+<tr>
+<td>Net P&amp;L, USD</td>
+<td>+29.81</td>
+<td>+31.19</td>
+</tr>
+<tr>
+<td>Max drawdown of equity at fills, USD</td>
+<td>−2.54</td>
+<td>−2.16</td>
+</tr>
+<tr>
+<td>Markout 1 / 10 / 60 s, bps (<em>t</em>)</td>
+<td>4.09 (2.68) / 5.81 (3.34) / 4.91 (2.19)</td>
+<td>4.48 (2.42) / 5.45 (2.66) / 5.17 (2.16)</td>
+</tr>
+<tr>
+<td>Peak position BTC / ETH</td>
+<td>0.0736 / 2.1</td>
+<td>0.0526 / 3.5</td>
+</tr>
+<tr>
+<td>Audit</td>
+<td>every check passes</td>
+<td>one <code>reference_age</code> violation (below)</td>
+</tr>
+</tbody>
+</table>
+<p>There were 19 paired 10-minute blocks; the last one was 151 s. The arms differed in 3 of them. The mean difference B − A
+is +0.07 USD a block (sd 0.41, <em>t</em> 0.78). The always-valid p-value is 1.0, and the 95 % confidence sequence for the
+mean block difference is [−0.16, +0.13] USD.</p>
+<p>What this says:</p>
+<ul>
+<li><strong>No difference was measured.</strong> The two arms quoted the same prices almost all the time. The kit's cancel-on-lead
+  pulled a side at 6,315 (BTC) and 6,665 (ETH) wake-ups, and that changed three blocks. The 1.38 USD in B's favour is
+  noise at this sample size.</li>
+<li><strong>Neither arm shows an edge.</strong> Until 07:28 both arms were slightly negative (−2.12 and −2.35 USD). Most of the profit
+  came in the last 22 minutes:</li>
+<li>two fills at 07:30 and 07:34, which the market then moved in favour of (+16.5 USD marked);</li>
+<li>11 and 12 fills during one fast move between 07:48:31 and 07:49:25.</li>
+</ul>
+<p>About 24 fills, half of them inside one minute, cannot separate skill from one price swing. The markouts come from
+  fills bunched in time, so their <em>t</em> overstates the evidence.
+* <strong>The <code>reference_age</code> violation is a timing effect.</strong> One order was sent when the Binance reference mid had not
+  changed for 5.009 s, against a 5 s limit. The maker starts that clock when it processes the change; the audit starts
+  it when the quote arrived. The event loop took about 10 ms to process the change.</p>
+<p><strong>A first attempt was void.</strong> The first A/B, started at 04:35 UTC, ran on a paper venue that let post-only orders fill
+as taker against stale depth. So did the earlier Docker session of the same day (<code>dockrec1</code>, +42.17 USD paper).</p>
+<ul>
+<li><strong>Cause.</strong> The Hyperliquid feed sends the best bid and offer every block and the depth about every half second. The
+  post-only check read the quote, but matching read the older depth.</li>
+<li><strong>The audit flagged it.</strong> On <code>dockrec1</code>, <code>fill_liquidity</code> had 343 violations in 907 fills, and <code>fill_market</code> had 136.</li>
+<li><strong>The fix.</strong> The paper venue now keeps one book (<a href="../live/#simulated-and-paper-venue">live trading</a>).</li>
+<li><strong>Replay check.</strong> The <code>dockrec1</code> tape was replayed through the paper venue with v2, in backtest mode with the generic
+  <code>crypto.perp</code> rules. Before the fix it gave 805 fills, 480 of them taker. After the fix it gave 76, all maker. The
+  tick simulator gives 15 on the same tape.</li>
+</ul>
+<p>Paper results recorded with both channels before the fix are not evidence.</p>
+<h3 id="measurements-on-the-tuning-tape">Measurements on the tuning tape<a class="headerlink" href="#measurements-on-the-tuning-tape" title="Permanent link">&para;</a></h3>
+<p>Run on 2026-12-11 on <code>rec3fix</code> only, 1 s horizon, signals <code>ref_lead</code>, <code>queue_imbalance</code> and <code>ofi</code>, residual target:</p>
+<ul>
+<li><strong>The alpha predicts a little.</strong> Its correlation with the realised 1 s residual is 0.33 on BTC and 0.39 on ETH, with a
+  standard deviation of about 0.3 bps, so it is well under the 3 bps cap. The raw signals correlate <em>negatively</em> with the 1 s
+  residual (<code>ref_lead</code> −0.18 and −0.19, <code>queue_imbalance</code> −0.26 and −0.31 on BTC and ETH): the residual is the traded
+  mid's move beyond the fair value, so the fair value overshoots a little. Used as a quote shift
+  the alpha did not improve F1 (82.1 against 92.8).</li>
+<li><strong>The flicker and disagreement guard does not help here.</strong> It tripped on 30 to 78 % of samples, and the alpha's
+  correlation was the same inside and outside the tripped state (BTC 0.33 and 0.33; ETH 0.36 and 0.41). It is
+  therefore off by default (<code>"guard": false</code>). The tripping thresholds are a first guess, not tuned.</li>
+<li><strong><code>intensity</code> does not identify well.</strong> Fitting <code>A</code> and <code>k</code> to the maker's own exposure and fills on this tape gave a
+  fit that failed or an implausible one (BTC, 3.5 bps: <code>A</code> = 0.0045, <code>k</code> = 0.0037; ETH, 2 bps: <code>A</code> = 0.0076,
+  <code>k</code> = 0.028; BTC, 2 bps: no fit). The code is tested and shipped, but no setting here uses it.</li>
+<li><strong>The fence cuts fills by more than half</strong> on this tape (105 / 42 against 222 / 73) and the net with it
+  (34.1 against 92.8); with 100 ms each way a side is blocked for 200 ms or more after each order.</li>
+</ul>
+<h2 id="what-the-principles-say-and-what-the-kit-does-with-them">What the principles say, and what the kit does with them<a class="headerlink" href="#what-the-principles-say-and-what-the-kit-does-with-them" title="Permanent link">&para;</a></h2>
+<p>Jeff Yan's threads on running a crypto market maker are the design brief of the kit. Quoted from the unrolled
+threads, re-read on 2026-12-11:</p>
+<ul>
+<li><strong>Fair price first.</strong> "The spread is only so tight because of maker rebates. [...] So the spread is meaningless. All we
+  know is that the fair price is within 2bps of the BBO" (<a href="https://threadreaderapp.com/thread/1630593056612446208.html">thread</a>,
+  28 Feb 2023). The kit keeps the fair value (reference price plus basis, plus an optional alpha) apart from the
+  quote model, which only decides depths.</li>
+<li><strong>Keep the first problem small.</strong> "When getting started, only model, strategy, and latency should be part of the first
+  problem class", with inventory management, sizing and hedging at 80/20
+  (<a href="https://threadreaderapp.com/thread/1674922352860094465.html">thread</a>, 30 Jun 2023). The <code>fixed</code> model keeps the old
+  linear skew; <code>avellaneda_stoikov</code> and <code>glft</code> are options, and on the tuning tape they were worse.</li>
+<li><strong>Measure.</strong> "Compute markouts to determine if you have edge." (same thread). Every table above carries markouts, and
+  the adverse-selection book measures them online.</li>
+<li><strong>Manipulation.</strong> "The 80/20 when starting off is to detect it and then turn trading off automatically";
+  "resting orders predict future price returns"; "trade messages are more informative than book updates. Especially
+  when book and trade messages align" (<a href="https://threadreaderapp.com/thread/1640008280457248768.html">thread</a>,
+  26 Mar 2023). The <code>FlickerGuard</code> does that for the book-imbalance signal; here it did not help (above).</li>
+<li><strong>Test live.</strong> "In my experience there is real alpha in live testing well."
+  (<a href="https://threadreaderapp.com/thread/1658249121520832512.html">thread</a>, 15 May 2023). That is why the last
+  setting ran as a paper A/B against v2 (<a href="#paper-ab-in-the-docker-bot">above</a>) before anything else was claimed.</li>
+</ul>
+<h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
+<ul>
+<li>One tuning tape of six hours, three test tapes of 1.2 to 4 hours, one simulator. Every <code>t</code> of an out-of-sample row is
+  below 1.7; the comparison between the settings is not statistically established.</li>
+<li>The replay does not model market impact, the venue's real queue priority, or the venue's real ordering of
+  cancels; simulated latency is a constant 100 ms each way.</li>
+<li><code>paper1</code> was development data for v2, so it favours v2 against the frozen kit.</li>
+<li>The kit's setting that wins out of sample was chosen after the frozen one lost. Its number of trials on test tapes is
+  one setting, one run per tape, and the tuning-tape choice between the two v2-based settings is made from two runs.</li>
+<li><code>intensity</code> and the flicker guard are delivered and tested but not shown to help.</li>
+<li>Nothing in this page is a live result. The paper A/B is three hours and about 24 fills an arm; it rules out a large
+  difference between the arms, not a small one.</li>
+</ul>
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../cross-venue/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Cross-venue market making">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Cross-venue market making
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../market-making-fees/" class="md-footer__link md-footer__link--next" aria-label="Next: Market-making fees and the spread">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Market-making fees and the spread
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      VietQuant is Apache-2.0 licensed. Results are simulations on synthetic or user-supplied data, not investment advice.
+    </div>
+  
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/0xharryriddle/VietQuant" target="_blank" rel="noopener" title="Source on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/0xharryriddle/VietQuant/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m21.41 11.58-9-9A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 .59 1.42l9 9A2 2 0 0 0 13 22a2 2 0 0 0 1.41-.59l7-7A2 2 0 0 0 22 13a2 2 0 0 0-.59-1.42M13 20l-9-9V4h7l9 9M6.5 5A1.5 1.5 0 1 1 5 6.5 1.5 1.5 0 0 1 6.5 5"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer", "navigation.tracking", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link", "content.action.edit", "content.action.view"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../assets/javascripts/mermaid.min.js"></script>
+      
+    
+  </body>
+</html>

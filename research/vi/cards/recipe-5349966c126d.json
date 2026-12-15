@@ -1,0 +1,94 @@
+{
+  "artifacts": [],
+  "card_sha256": "1eac1cc43feecab8ba7a0801814cf0658ac9b407b58e0012351d85742c9a4bf3",
+  "claim": "Trên dữ liệu mô phỏng (seed 7, 756 ngày), yếu tố “khối lượng đột biến” có IC hạng trung bình 0,003 (IC/độ lệch 0,01); sau khi đếm 3 ứng viên, xác suất giảm phát là 4%, dưới ngưỡng 95%, nên giả thuyết không được ủng hộ.",
+  "cost": {
+    "cpu_s": 0.282,
+    "llm_calls": 0,
+    "llm_tokens": 0,
+    "trials": 3,
+    "wall_s": 0.328
+  },
+  "evidence": {
+    "deflated_sharpe": 0.0390271105514,
+    "findings": [],
+    "lockbox": "not_used",
+    "lookahead_audit": "not_run",
+    "n_obs": 756,
+    "pbo": 0.483870967742,
+    "rejection_rule": "Bác bỏ nếu xác suất Sharpe giảm phát của yếu tố tốt nhất trong 3 ứng viên dưới 0,95 hoặc IC trung bình không dương.",
+    "trials": {
+      "budget": 3,
+      "n": 3
+    }
+  },
+  "hypothesis": "Yếu tố “khối lượng đột biến” có hệ số tương quan hạng (rank IC) dương với lợi suất 5 phiên kế tiếp, vẫn có ý nghĩa sau khi đếm mọi ứng viên đã thử.",
+  "id": "recipe-5349966c126d",
+  "kind": "recipe",
+  "lang": "vi",
+  "limits": [
+    "Dữ liệu là mô phỏng từ mô hình nhân tố ngẫu nhiên: kết quả cho thấy phương pháp hoạt động thế nào, không nói gì về một thị trường thật.",
+    "IC đo trên toàn bộ mẫu nghiên cứu, không có lockbox riêng.",
+    "Biểu thức đã chuẩn hóa: Sub(Div($volume,Mean($volume,10)),1)"
+  ],
+  "metrics": [
+    {
+      "context": "khối lượng đột biến",
+      "decimals": 3,
+      "headline": true,
+      "key": "ic_mean",
+      "label": "IC hạng trung bình",
+      "unit": "number",
+      "value": 0.002682828282828283
+    },
+    {
+      "context": "",
+      "decimals": 2,
+      "headline": true,
+      "key": "ic_ir",
+      "label": "IC / độ lệch chuẩn",
+      "unit": "number",
+      "value": 0.008032607033901785
+    },
+    {
+      "context": "3 ứng viên; ngưỡng 95%",
+      "decimals": 0,
+      "headline": true,
+      "key": "deflated_sharpe",
+      "label": "Xác suất giảm phát",
+      "unit": "pct",
+      "value": 0.039027110551413335
+    },
+    {
+      "context": "",
+      "decimals": 0,
+      "headline": true,
+      "key": "n_candidates",
+      "label": "Số ứng viên",
+      "unit": "int",
+      "value": 3
+    }
+  ],
+  "provenance": {
+    "code_version": "0.3.1+gedda38b3d66a",
+    "command": "vietquant recipes run factor-volume-surge --lang vi --seed 7",
+    "config_hash": "10af1a4f9f75251d76eed8d205bc6400a6f88afab738d666e099de56777a2b7e",
+    "data": {
+      "fingerprint": "5e94fc5ccfa41c53bdde5f7ac33140826290e52271244034aa28d6c56e95787f",
+      "period": "2019-01-01 to 2021-01-25",
+      "source": "synthetic(seed=7)"
+    },
+    "dataset": "ds_5e94fc5ccf",
+    "seed": 7
+  },
+  "question": "Yếu tố khối lượng đột biến có dự báo lợi suất tuần sau không?",
+  "result_sha256": "5349966c126de1b3bcfce67831e6a7989241ff0ad34a3c56bd8d4b5761889a65",
+  "schema": "vietquant.card/1",
+  "sources": [],
+  "tags": [
+    "factor",
+    "recipe:factor-volume-surge"
+  ],
+  "title": "Yếu tố khối lượng đột biến",
+  "verdict": "not_supported"
+}
