@@ -4,6 +4,10 @@ The names listed in ``__all__`` are the curated public API.  They resolve lazily
 first access, so ``import vietquant`` stays cheap and never pulls in the simulators,
 the dashboard renderer or optional extras (``numpy``/``gymnasium`` for ``[rl]``).
 
+The agents packages (``card``, ``studio``, ``mcp``, ...) belong to the separate
+``vietquant-agents`` distribution (:mod:`vietquant.distribution`); without it,
+``vietquant.card`` raises a ``ModuleNotFoundError`` that names it and its install command.
+
 Stability: the project is pre-1.0 (``0.4.0``).  Top-level names are the
 *provisional* public API — changes are recorded in ``CHANGELOG.md``.  Subpackage
 modules (``vietquant.backtest.engine`` …) are importable for extension work but may
@@ -29,9 +33,11 @@ _SUBPACKAGES = frozenset(
         "core",
         "credit",
         "diagnostics",
+        "distribution",
         "data",
         "derivatives",
         "evalbench",
+        "evals",
         "experiments",
         "fast",
         "features",
@@ -46,6 +52,7 @@ _SUBPACKAGES = frozenset(
         "market",
         "marketplace",
         "markets",
+        "mcp",
         "ml",
         "news",
         "numerics",
@@ -65,7 +72,9 @@ _SUBPACKAGES = frozenset(
         "runtime",
         "server",
         "sim",
+        "sshsig",
         "stats",
+        "studio",
         "synth",
         "tables",
         "training",
@@ -375,7 +384,10 @@ def __getattr__(name: str) -> Any:
     if name in _EXPORTS:
         value = getattr(import_module(_EXPORTS[name]), name)
     elif name in _SUBPACKAGES:
-        value = import_module(f"{__name__}.{name}")
+        from vietquant.distribution import needs_agents
+
+        with needs_agents(f"{__name__}.{name}"):
+            value = import_module(f"{__name__}.{name}")
     elif name == "__version__":
         from importlib.metadata import version
 
@@ -387,7 +399,10 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *_EXPORTS, *_SUBPACKAGES, "__version__"})
+    from vietquant.distribution import AGENTS_PACKAGES, is_installed
+
+    missing = {n for n in AGENTS_PACKAGES if not is_installed(f"{__name__}.{n}")}
+    return sorted({*globals(), *_EXPORTS, *(_SUBPACKAGES - missing), "__version__"})
 
 
 if os.environ.get("VIETQUANT_TOP_LAYER") or os.environ.get("VIETQUANT_PROFILE"):

@@ -75,6 +75,7 @@ __all__ = [
     "slot",
     "slot_groups",
     "slot_ids",
+    "slot_installed",
     "slot_layer",
     "slots_markdown",
     "stack_markdown",
@@ -137,6 +138,7 @@ STACK: tuple[Layer, ...] = (
             "plugins",
             "layers",
             "diagnostics",
+            "distribution",
         ),
     ),
     Layer(
@@ -233,6 +235,7 @@ STACK: tuple[Layer, ...] = (
             "marketplace",
             "video",
             "mcp",
+            "sshsig",
             "bot",
         ),
     ),
@@ -367,10 +370,25 @@ def _slot_home(slot_id: str) -> tuple[str, str]:
         raise LayerError(f"unknown slot {slot_id!r}; choose from {choices}") from None
 
 
+def slot_installed(slot_id: str) -> bool:
+    """Whether the module that owns ``slot_id`` is installed: the slots of the cards and agents
+    packages are not in a core-only install (``vietquant-agents`` adds them)."""
+    from vietquant.distribution import is_installed
+
+    return is_installed(_slot_home(slot_id)[1].partition(":")[0])
+
+
 def slot(slot_id: str) -> Registry[Any]:
-    """The registry behind ``slot_id`` (imports the module that owns it)."""
+    """The registry behind ``slot_id`` (imports the module that owns it).
+
+    Raises :class:`vietquant.distribution.AgentsNotInstalled` when the slot belongs to a package
+    of the ``vietquant-agents`` distribution that is not installed.
+    """
+    from vietquant.distribution import needs_agents
+
     module, _, attribute = _slot_home(slot_id)[1].partition(":")
-    registry: Any = getattr(import_module(module), attribute, None)
+    with needs_agents(f"slot {slot_id!r}"):
+        registry: Any = getattr(import_module(module), attribute, None)
     if getattr(registry, "slot", None) != slot_id or registry.group != f"{_ROOT}.{slot_id}":
         raise LayerError(f"{module}:{attribute} is not the registry of slot {slot_id!r}")
     return registry
@@ -736,7 +754,12 @@ def check_imports(root: Path | str | None = None) -> list[str]:
                 f"{edge.imported} ({layer_of(edge.imported).id}) at module level"
             )
     found = deferred_table(edges)
+    from vietquant.distribution import is_agents_module
+
+    present = {_module_name(path, base) for path in base.rglob("*.py")}
     for module in sorted({*found, *DEFERRED}):
+        if module not in present and is_agents_module(f"{_ROOT}.{module}"):
+            continue  # a module of vietquant-agents, which is not installed: nothing to check
         have, want = set(found.get(module, ())), set(DEFERRED.get(module, ()))
         for package in sorted(have - want):
             problems.append(
@@ -760,7 +783,8 @@ def describe(*, components: bool = True) -> dict[str, Any]:
     """The whole stack as plain data: layers, their slots and (optionally) every component.
 
     Listing components imports the modules that own the slots and loads entry points; a slot
-    whose layer is switched off is listed without components.
+    whose layer is switched off, or whose package is not installed (``"installed": false``; the
+    ``vietquant-agents`` distribution adds it), is listed without components.
     """
     active = profile()
     layers: list[dict[str, Any]] = []
@@ -769,7 +793,9 @@ def describe(*, components: bool = True) -> dict[str, Any]:
         slots: list[dict[str, Any]] = []
         for slot_id in slot_ids(item.id):
             entry: dict[str, Any] = {"id": slot_id, "home": SLOTS[slot_id][1]}
-            if components and not off:
+            if not slot_installed(slot_id):
+                entry["installed"] = False
+            elif components and not off:
                 registry = slot(slot_id)
                 entry.update(group=registry.group, expects=registry.expected, usage=registry.usage)
                 entry["components"] = list(_components(slot_id))

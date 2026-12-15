@@ -8,17 +8,17 @@ from pathlib import Path
 import pytest
 from marketplace_support import build_wheel
 
+from vietquant import sshsig
 from vietquant.marketplace import (
     NAMESPACE,
     add_entry,
     allowed_signers_line,
-    find_ssh_keygen,
     make_entry,
     sign_file,
     verify_artifact,
     verify_signature,
 )
-from vietquant.marketplace import signing as signing_module
+from vietquant.sshsig import find_ssh_keygen
 
 needs_ssh = pytest.mark.skipif(find_ssh_keygen() is None, reason="ssh-keygen is not installed")
 URL = "https://example.org/releases/"
@@ -139,7 +139,7 @@ def test_without_ssh_keygen_the_signature_is_reported_unsigned(tmp_path, monkeyp
         "namespace": NAMESPACE,
         "ssh_signature": "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n",
     }
-    monkeypatch.setattr(signing_module, "find_ssh_keygen", lambda: None)
+    monkeypatch.setattr(sshsig, "find_ssh_keygen", lambda: None)
     allowed = tmp_path / "allowed"
     allowed.write_text("x", encoding="utf-8")
     result = verify_signature(wheel, sig, allowed)

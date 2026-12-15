@@ -31,8 +31,11 @@ jobs:
         run: |
           version="$(uv run --locked --no-sync python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
           test "v$version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != v$version" >&2; exit 1; }
-      - name: Build sdist and wheel
-        run: uv build --no-build-isolation --python .venv/bin/python --out-dir dist
+      - name: Build both distributions (vietquant and vietquant-agents)
+        run: |
+          uv build --no-build-isolation --python .venv/bin/python --package vietquant --out-dir dist
+          uv build --no-build-isolation --python .venv/bin/python --package vietquant-agents \
+            --out-dir dist
       - name: Check artifacts
         run: uv run --locked --no-sync python tools/check_artifacts.py dist
       - name: Upload distributions

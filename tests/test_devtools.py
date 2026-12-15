@@ -170,9 +170,9 @@ def test_the_closure_covers_every_import_the_layer_scanner_sees() -> None:
                 assert edge.imported in wanted, (module, edge)
 
 
-def test_devtools_itself_only_needs_the_layers_module() -> None:
+def test_devtools_itself_only_needs_the_layers_and_distribution_modules() -> None:
     result = devtools.closure("vietquant.devtools")
-    assert files(result) == {"devtools", "layers"}
+    assert files(result) == {"devtools", "distribution", "layers"}
     assert result.third_party == {}
 
 

@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import random
+import re
+from functools import cache
+from pathlib import Path
 from typing import Any
 
 import pytest
+
+from vietquant.distribution import (
+    AGENTS_CLI_MODULES,
+    AGENTS_DISTRIBUTION,
+    AGENTS_PACKAGES,
+    install_command,
+    is_agents_module,
+    is_installed,
+)
 
 # Files whose tests take a minute (a nested verification run).  They start first, so that under
 # pytest-xdist they overlap with the rest instead of ending the run alone.
@@ -63,6 +76,99 @@ _SLOW_TESTS = frozenset(
         "test_viz_research.py::test_portfolio_opt_frontiers_are_efficient",
     }
 )
+
+
+# --- tests of the agents distribution -------------------------------------------------------
+# The core sdist ships ``tests/``.  Without vietquant-agents installed, a test module that
+# reaches one of its packages (an import, or a module named in a string such as a monkeypatch
+# target; support modules of ``tests/`` count through the modules that import them) is reported
+# as one skipped test with one reason instead of failing at import.  An install of both costs one
+# ``find_spec`` per agents module, once.
+
+_HERE = Path(__file__).parent
+_MODULE_NAME = re.compile(r"vietquant(?:\.\w+)+")
+_SKIP_REASON = f"needs {AGENTS_DISTRIBUTION} (not installed): {install_command()}"
+
+
+@cache
+def _missing(name: str) -> bool:
+    """Whether ``name`` (``vietquant.<package>`` or ``vietquant.cli.<module>``) is an agents
+    module that is not installed."""
+    return is_agents_module(name) and not is_installed(name)
+
+
+@cache
+def _agents_incomplete() -> bool:
+    return any(_missing(f"vietquant.{n}") for n in AGENTS_PACKAGES) or any(
+        _missing(f"vietquant.cli.{n}") for n in AGENTS_CLI_MODULES
+    )
+
+
+def _short(name: str) -> str:
+    parts = name.split(".")
+    return ".".join(parts[: 3 if parts[1:2] == ["cli"] else 2])
+
+
+def _references(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """The VietQuant module names a module mentions, and the top-level names it imports."""
+    names: set[str] = set()
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names.add(alias.name)
+                imported.add(alias.name.partition(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module)
+            imported.add(node.module.partition(".")[0])
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names.update(_MODULE_NAME.findall(node.value))
+    return names, imported
+
+
+@cache
+def _reaches_missing_agents(path: Path) -> bool:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return False
+    names, imported = _references(tree)
+    if any(_missing(_short(n)) for n in names if n.startswith("vietquant.")):
+        return True
+    return any(
+        _reaches_missing_agents(_HERE / f"{module}.py")
+        for module in imported
+        if module != path.stem and (_HERE / f"{module}.py").is_file()
+    )
+
+
+class _AgentsModule(pytest.Module):
+    """A test module that needs vietquant-agents: one skipped test."""
+
+    def collect(self) -> Any:
+        yield _AgentsItem.from_parent(self, name=self.path.name)
+
+
+class _AgentsItem(pytest.Item):
+    def runtest(self) -> None:
+        pytest.skip(_SKIP_REASON)
+
+    def reportinfo(self) -> tuple[Path, None, str]:
+        return self.path, None, self.name
+
+
+def pytest_pycollect_makemodule(
+    module_path: Path, parent: pytest.Collector
+) -> pytest.Module | None:
+    if (
+        module_path.parent == _HERE
+        and _agents_incomplete()
+        and module_path.name.startswith("test_")
+        and _reaches_missing_agents(module_path)
+    ):
+        return _AgentsModule.from_parent(parent, path=module_path)  # type: ignore[return-value]
+    return None
 
 
 def _is_slow(item: pytest.Item) -> bool:

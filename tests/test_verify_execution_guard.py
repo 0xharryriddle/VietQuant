@@ -22,7 +22,7 @@ ROOT_FILES = (
     "verify.sh",
 )
 # Whole trees the real verify.sh builds, installs and smoke-tests; bytecode is not copied.
-TREES = ("src/vietquant", "examples", "tools")
+TREES = ("src/vietquant", "examples", "tools", "packages")
 GUARD = "tools/pytest_execution_guard.py"
 # The exit-0 controls stop after the test stage; one case (``pass``) runs the whole script, so
 # the build, the clean install and the smokes are exercised once, not once per control.
@@ -204,6 +204,7 @@ def test_runner_requires_at_least_one_successful_test(
     assert ("Local verification passed." in combined) is (suite == FULL_RUN)
     if suite == FULL_RUN:
         assert "Archive contents match the repository rules" in combined
+        assert "smoke core_only passed" in combined and "smoke agents passed" in combined
     if suite in {
         "skip",
         "xfail",

@@ -510,9 +510,12 @@ class _Client:
 def agent_search(world: World) -> dict[str, Any]:
     import random
 
-    from vietquant.mcp.server import McpServer
-    from vietquant.mcp.tools import ResearchSession
+    from vietquant.distribution import needs_agents
     from vietquant.research.study import Study
+
+    with needs_agents("the agent_search trap (it drives the MCP server)"):
+        from vietquant.mcp.server import McpServer
+        from vietquant.mcp.tools import ResearchSession
 
     calls = int(world.task["calls"])
     spec = world.task["dataset"]

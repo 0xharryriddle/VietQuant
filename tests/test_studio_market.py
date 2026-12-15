@@ -224,7 +224,7 @@ def test_article_checks_pass():
 
 def test_build_report_without_charts(tmp_path, monkeypatch):
     def boom(*a, **k):
-        raise ImportError("pip install 'vietquant[studio]'")
+        raise ImportError("pip install 'vietquant-agents[studio]'")
 
     monkeypatch.setattr(market, "market_charts", boom)
     out = market.build_market_report(demo_dataset(symbols=20, days=330), tmp_path / "m")

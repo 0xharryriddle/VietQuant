@@ -26,15 +26,13 @@ import hashlib
 import json
 import math
 import re
-import shutil
-import subprocess
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from vietquant import sshsig
 from vietquant.card.model import ResearchCard, verify_card
 from vietquant.studio.textcheck import DISCLAIMER, compliance_issues
 
@@ -529,13 +527,6 @@ def _head_message(head: str, seq: int) -> bytes:
     return f"{NAMESPACE}/1\nhead {head}\nseq {seq}\n".encode()
 
 
-def _ssh_keygen() -> str:
-    exe = shutil.which("ssh-keygen")
-    if exe is None:
-        raise FeedError("ssh-keygen was not found; install OpenSSH to sign or verify the head")
-    return exe
-
-
 def _sig_path(path: Path | str) -> Path:
     return Path(f"{path}.head.json")
 
@@ -548,22 +539,11 @@ def sign_head(path: Path | str, key: Path | str) -> Path:
     result = verify_feed(path)
     if not result.ok:
         raise FeedError(f"refusing to sign: {path} fails verification ({result.problems[0]})")
-    exe = _ssh_keygen()
     seq = result.entries - 1
-    with tempfile.TemporaryDirectory() as tmp:
-        msg = Path(tmp) / "head.txt"
-        msg.write_bytes(_head_message(result.head, seq))
-        proc = subprocess.run(
-            [exe, "-Y", "sign", "-f", str(key), "-n", NAMESPACE, str(msg)],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            stdin=subprocess.DEVNULL,
-        )
-        sig = Path(f"{msg}.sig")
-        if proc.returncode != 0 or not sig.exists():
-            raise FeedError(f"ssh-keygen could not sign: {proc.stderr.strip() or 'unknown error'}")
-        armored = sig.read_text(encoding="utf-8")
+    try:
+        armored = sshsig.sign(_head_message(result.head, seq), key, NAMESPACE)
+    except sshsig.SshSigError as exc:
+        raise FeedError(str(exc)) from None
     record = {
         "schema": f"{SCHEMA}.head",
         "namespace": NAMESPACE,
@@ -590,7 +570,7 @@ def verify_signature(
     sig_file = _sig_path(path)
     if not sig_file.exists():
         return "skipped", "no signature file"
-    if shutil.which("ssh-keygen") is None:
+    if sshsig.find_ssh_keygen() is None:
         return "skipped", "ssh-keygen not installed; signature not checked"
     try:
         record = json.loads(sig_file.read_text(encoding="utf-8"))
@@ -611,27 +591,9 @@ def verify_signature(
     entries = [{k: v for k, v in e.items() if k != "_line"} for e in parsed]
     if not (0 <= seq < len(entries)) or entries[seq].get("sha256") != head:
         return "invalid", "signed head is not in the chain at its recorded position"
-    with tempfile.TemporaryDirectory() as tmp:
-        sig = Path(tmp) / "head.sig"
-        sig.write_text(armored, encoding="utf-8")
-        proc = subprocess.run(
-            [
-                _ssh_keygen(),
-                "-Y",
-                "verify",
-                "-f",
-                str(allowed_signers),
-                "-I",
-                principal,
-                "-n",
-                NAMESPACE,
-                "-s",
-                str(sig),
-            ],  # fmt: skip
-            input=_head_message(head, seq),
-            capture_output=True,
-            timeout=60,
-        )
-    if proc.returncode == 0:
+    accepted, reason = sshsig.verify(
+        _head_message(head, seq), armored, allowed_signers, principal, NAMESPACE
+    )
+    if accepted:
         return "valid", f"head {head[:16]}… signed by {principal}"
-    return "invalid", (proc.stderr or proc.stdout).decode("utf-8", "replace").strip()
+    return "invalid", reason

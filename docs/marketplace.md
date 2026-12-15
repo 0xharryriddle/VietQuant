@@ -100,7 +100,7 @@ Signatures use OpenSSH with the namespace `vietquant-plugin`, so a key used to s
 alice@example.org namespaces="vietquant-plugin" ssh-ed25519 AAAAC3…
 ```
 
-(`vietquant.marketplace.allowed_signers_line(principal, public_key)` writes such a line.) `verify` runs `ssh-keygen -Y verify -f allowed_signers -I PRINCIPAL -n vietquant-plugin -s SIGNATURE < ARTIFACT` without a shell, and `ssh-keygen` alone decides. **Trust lives in your `allowed_signers` file, never in the index**: an index that carried its own keys would let whoever edits it approve itself. The result is one of:
+(`vietquant.marketplace.allowed_signers_line(principal, public_key)` writes such a line.) `verify` runs `ssh-keygen -Y verify -f allowed_signers -I PRINCIPAL -n vietquant-plugin -s SIGNATURE < ARTIFACT` without a shell, and `ssh-keygen` alone decides. The call is made by `vietquant.sshsig`, the one OpenSSH signature implementation that the [signal feed](signal-feed.md#detached-signature-optional) shares with the marketplace; each caller supplies its own namespace, so a feed signature is not a plugin signature. **Trust lives in your `allowed_signers` file, never in the index**: an index that carried its own keys would let whoever edits it approve itself. The result is one of:
 
 | Status | Meaning |
 |---|---|

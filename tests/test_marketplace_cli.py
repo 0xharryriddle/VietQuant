@@ -10,7 +10,8 @@ import pytest
 from marketplace_support import build_wheel
 
 from vietquant.cli.marketplace import add_marketplace_parser, run_marketplace_command
-from vietquant.marketplace import WARNING, allowed_signers_line, find_ssh_keygen, sign_file
+from vietquant.marketplace import WARNING, allowed_signers_line, sign_file
+from vietquant.sshsig import find_ssh_keygen
 
 URL = "https://example.org/releases/"
 SOURCE = "https://github.com/example/vietquant-plugins"

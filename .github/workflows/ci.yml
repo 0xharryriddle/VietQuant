@@ -47,9 +47,9 @@ jobs:
       - name: Install dev tools
         run: uv sync --locked --group dev
       - name: Ruff check
-        run: uv run --locked --no-sync ruff check src tests tools examples
+        run: uv run --locked --no-sync ruff check src tests tools examples packages
       - name: Ruff format
-        run: uv run --locked --no-sync ruff format --check src tests tools examples
+        run: uv run --locked --no-sync ruff format --check src tests tools examples packages
       - name: Restore the pinned pyright
         # the pyright version lives in tools/check_types.py, so the cache key is that file
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -88,10 +88,12 @@ jobs:
           uv run --locked --no-sync vietquant evalbench leaderboard public/evalbench/*.json \
             --json "$RUNNER_TEMP/leaderboard.json"
 
-  # Every cell builds the wheel and sdist, checks them, installs the wheel into a clean
-  # environment and runs the smoke scripts.  The full test suite runs on three cells: ubuntu
-  # with Python 3.11 (every optional extra installed, so the extras' tests run too), ubuntu with
-  # 3.13 and macOS with 3.13.  Ruff runs once, in the lint job.
+  # The packaging job and more.  Every cell builds both distributions (the quant core and
+  # vietquant-agents), checks both wheels and both sdists against the repository, installs the
+  # core wheel alone into a clean environment (the smoke scripts, the agents hint and its exit
+  # code 2) and then both wheels into another (the agents commands).  The full test suite runs
+  # on three cells: ubuntu with Python 3.11 (every optional extra installed, so the extras' tests
+  # run too), ubuntu with 3.13 and macOS with 3.13.  Ruff runs once, in the lint job.
   verify:
     name: verify (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
@@ -121,7 +123,7 @@ jobs:
         uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
         with:
           version: ${{ env.UV_VERSION }}
-      - name: Verify (default gate)
+      - name: Verify (default gate: tests, both builds, artifact check, clean-venv smokes)
         run: ./verify.sh
 
   # The Rust core, the [rl] and [data] wheel installs with their smokes and the notebooks.  Too
@@ -212,7 +214,9 @@ jobs:
         uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
         with:
           version: ${{ env.UV_VERSION }}
+      # the sources of vietquant-agents are in this tree, so its distribution is not installed;
+      # the studio group is its matplotlib extra
       - name: Install with every optional extra
-        run: uv sync --locked --group dev --all-extras
+        run: uv sync --locked --group dev --group studio --extra all --extra drl --extra jit
       - name: Offline test suite, shuffled within each file
         run: uv run --locked --no-sync pytest -q

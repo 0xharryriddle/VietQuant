@@ -9,6 +9,14 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import NamedTuple
 
+from vietquant.distribution import (
+    AGENTS_CLI_MODULES,
+    AGENTS_DISTRIBUTION,
+    AgentsNotInstalled,
+    agents_message,
+    is_installed,
+)
+
 
 class _Command(NamedTuple):
     """Where a command is defined, and the text ``vietquant --help`` shows for it."""
@@ -221,6 +229,9 @@ _COMMANDS: dict[str, _Command] = {
 }
 # Commands that a second function adds subcommands to once the first has created them.
 _EXTENSIONS: dict[str, _Command] = {"feed": _Command("feed", "add_feed_parser", None)}
+# The subcommands of ``feed`` that the signal feed adds (``cli/feed.py``, vietquant-agents);
+# ``feed record`` and ``feed tail`` are core.
+FEED_SIGNAL_COMMANDS = ("init", "publish", "close", "sign", "verify", "track", "show")
 
 
 def selected_command(argv: Sequence[str]) -> str | None:
@@ -228,25 +239,64 @@ def selected_command(argv: Sequence[str]) -> str | None:
     return next((arg for arg in argv if not arg.startswith("-")), None)
 
 
+def _missing(entry: _Command) -> bool:
+    """Whether the command's module belongs to vietquant-agents and that is not installed."""
+    return entry.module in AGENTS_CLI_MODULES and not is_installed(f"vietquant.cli.{entry.module}")
+
+
+def _marked(help_text: str | None) -> str | None:
+    """The help of a command that needs vietquant-agents, which is not installed."""
+    note = f"[needs {AGENTS_DISTRIBUTION}]"
+    return note if help_text is None else f"{help_text} {note}"
+
+
 def _add_lazy_commands(commands: argparse._SubParsersAction, argv: Sequence[str] | None) -> None:
-    """Add the commands of ``_COMMANDS``: all of them, or the selected one plus name-only stubs."""
+    """Add the commands of ``_COMMANDS``: all of them, or the selected one plus name-only stubs.
+
+    A command of vietquant-agents that is not installed is a name-only stub marked as such, and
+    selecting it raises :class:`~vietquant.distribution.AgentsNotInstalled`.
+    """
     chosen: set[str] = set()
     selected = None if argv is None else selected_command(argv)
     if argv is None:
         chosen = set(_COMMANDS)
     elif selected in _COMMANDS:
         entry = _COMMANDS[selected]
+        if _missing(entry):
+            raise AgentsNotInstalled(
+                agents_message(f"the {selected!r} command"), name=f"vietquant.cli.{entry.module}"
+            )
         chosen = {name for name, other in _COMMANDS.items() if other[:2] == entry[:2]}
     done: set[tuple[str, str]] = set()
     for name, entry in _COMMANDS.items():
-        if name not in chosen:
-            commands.add_parser(name, help=entry.help)
+        if name not in chosen or _missing(entry):
+            commands.add_parser(name, help=_marked(entry.help) if _missing(entry) else entry.help)
         elif entry[:2] not in done:
             done.add(entry[:2])
             getattr(import_module(f"vietquant.cli.{entry.module}"), entry.function)(commands)
     for name, entry in _EXTENSIONS.items():
-        if name in chosen:
+        if name not in chosen:
+            continue
+        if _missing(entry):
+            _add_signal_stubs(commands, name, argv)
+        else:
             getattr(import_module(f"vietquant.cli.{entry.module}"), entry.function)(commands)
+
+
+def _add_signal_stubs(
+    commands: argparse._SubParsersAction, name: str, argv: Sequence[str] | None
+) -> None:
+    """List the signal-feed subcommands on ``feed`` by name; running one needs vietquant-agents."""
+    words = [arg for arg in argv or () if not arg.startswith("-")]
+    if len(words) > 1 and words[0] == name and words[1] in FEED_SIGNAL_COMMANDS:
+        raise AgentsNotInstalled(
+            agents_message(f"'vietquant {name} {words[1]}'"), name="vietquant.cli.feed"
+        )
+    actions = next(
+        a for a in commands.choices[name]._actions if isinstance(a, argparse._SubParsersAction)
+    )
+    for command in FEED_SIGNAL_COMMANDS:
+        actions.add_parser(command, help=_marked("signal feed"))
 
 
 def _add_backtest_options(

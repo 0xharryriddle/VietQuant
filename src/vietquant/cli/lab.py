@@ -94,8 +94,11 @@ def run_lab(args: argparse.Namespace) -> int:
         if args.lab_command == "backtest":
             config = _read_config(args.config)
             if args.card is not None:
-                from vietquant.card import Meter
-                from vietquant.cli.card import lab_card_from_run
+                from vietquant.distribution import needs_agents
+
+                with needs_agents("--card"):
+                    from vietquant.card import Meter
+                    from vietquant.cli.card import lab_card_from_run
 
                 with Meter() as meter:
                     run = lab.run_backtest_config(config, base_dir=args.config.parent)

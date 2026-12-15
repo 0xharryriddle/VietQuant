@@ -121,7 +121,8 @@ def _list(args: argparse.Namespace) -> int:
         for entry in item["slots"]:
             rows = entry.get("components")
             if rows is None:
-                print(f"   slot {entry['id']}")
+                missing = "  (needs vietquant-agents)" if entry.get("installed") is False else ""
+                print(f"   slot {entry['id']}{missing}")
                 continue
             off = sum(not row["enabled"] for row in rows)
             extra = sum(row["source"] != "builtin" for row in rows)
@@ -156,7 +157,10 @@ def _show(args: argparse.Namespace) -> int:
         print(f"bridge modules: {', '.join(item.modules)}")
     for entry in document["slots"]:
         rows = entry.get("components")
-        print(f"slot {entry['id']}" + ("" if rows is None else f": {_count(len(rows))}"))
+        note = "" if rows is None else f": {_count(len(rows))}"
+        if entry.get("installed") is False:
+            note = " (needs vietquant-agents)"
+        print(f"slot {entry['id']}{note}")
     return 0
 
 

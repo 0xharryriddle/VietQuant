@@ -13,8 +13,13 @@ VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["
 SEMVER = r"(\d+\.\d+\.\d+(?:[a-z]+\d*)?)"
 
 # (file, regex with the version as group 1): each must match at least once
+AGENTS = ROOT / "packages" / "vietquant-agents"
 PLACES = [
     ("CITATION.cff", rf"^version: {SEMVER}$"),
+    ("packages/vietquant-agents/pyproject.toml", rf'^version = "{SEMVER}"$'),
+    ("packages/vietquant-agents/pyproject.toml", rf'^dependencies = \["vietquant=={SEMVER}"\]$'),
+    ("packages/vietquant-agents/README.md", rf"VietQuant\.git@v{SEMVER}"),
+    ("pyproject.toml", rf'^agents = \["vietquant-agents=={SEMVER}"\]$'),
     ("r/vietquant/DESCRIPTION", rf"^Version: {SEMVER}$"),
     ("r/vietquant/R/zzz.R", rf"VietQuant\.git@v{SEMVER}"),
     ("r/vietquant/man/vq_install.Rd", rf"VietQuant\.git@v{SEMVER}"),
@@ -53,6 +58,7 @@ def test_every_release_tag_or_asset_link_names_the_current_version() -> None:
     files = [
         *ROOT.glob("README*.md"),
         *ROOT.glob("*.md"),
+        AGENTS / "README.md",
         *(ROOT / "docs").rglob("*.md"),
         *(ROOT / "r").rglob("*"),
         ROOT / "CITATION.cff",

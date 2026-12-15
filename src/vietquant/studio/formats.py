@@ -2,8 +2,9 @@
 
 Takeaway-title frames (kicker, headline, subtitle, footer with source/date/sha/disclaimer) and
 nine templates - cover, annotated line, ranked bars, table card, treemap, small multiples, quilt,
-versus, closing - rendered with matplotlib (extra ``studio``) in *pixel coordinates*, so every
-canvas has an exact size and a safe zone (TikTok: nothing in the bottom 25 % or the right 12 %).
+versus, closing - rendered with matplotlib (extra ``studio`` of vietquant-agents) in *pixel
+coordinates*, so every canvas has an exact size and a safe zone (TikTok: nothing in the bottom
+25 % or the right 12 %).
 Output is deterministic: PNG without metadata, or JPEG via Pillow (quality 92, no EXIF).
 
 Helpers shared with :mod:`vietquant.studio.charts` (tick formatting, date axis, palette) are

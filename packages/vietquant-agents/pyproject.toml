@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vietquant-agents"
+version = "0.4.0"
+description = "Research Cards, ask, MCP server, agent skills, training data, evals and publishing for VietQuant"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Nguyen Thai Cong (Harry Riddle)", email = "ntconguit@gmail.com" }]
+keywords = ["quant", "research", "mcp", "agents", "llm-evaluation"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Financial and Insurance Industry",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Office/Business :: Financial :: Investment",
+  "Typing :: Typed",
+]
+dependencies = ["vietquant==0.4.0"]
+
+[project.urls]
+Homepage = "https://github.com/0xharryriddle/VietQuant"
+Documentation = "https://github.com/0xharryriddle/VietQuant/tree/main/docs"
+Issues = "https://github.com/0xharryriddle/VietQuant/issues"
+Changelog = "https://github.com/0xharryriddle/VietQuant/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+studio = ["matplotlib>=3.8,<4"]
+all = ["matplotlib>=3.8,<4"]
+
+# The sources stay in the monorepo's src/vietquant/ (one tree, one test suite); the build hook
+# copies the packages and CLI modules named here into this distribution.
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
+packages = [
+  "agents", "ask", "card", "evalbench", "evals", "feed", "learn", "marketplace", "mcp", "news",
+  "products", "publish", "recipes", "registry", "sshsig", "studio", "training", "video",
+]
+cli-modules = [
+  "agent", "ask", "card", "evalbench", "evals", "feed", "learn", "marketplace", "mcp", "news",
+  "product", "publish", "registry", "studio", "training", "video",
+]
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.sdist]
+include = ["/hatch_build.py", "/pyproject.toml", "/README.md", "/LICENSE", "/NOTICE"]
+
+# In the monorepo the core is the workspace's root project.
+[tool.uv.sources]
+vietquant = { workspace = true }
