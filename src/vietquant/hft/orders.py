@@ -113,8 +113,30 @@ class Order:
 
     def copy(self) -> Order:
         new = Order.__new__(Order)
-        for name in Order.__slots__:
-            setattr(new, name, getattr(self, name))
+        new.cum_trade = self.cum_trade
+        new.exec_qty = self.exec_qty
+        new.exch_ts = self.exch_ts
+        new.final_ts = self.final_ts
+        new.first_fill_ts = self.first_fill_ts
+        new.front = self.front
+        new.front0 = self.front0
+        new.last_maker = self.last_maker
+        new.last_price = self.last_price
+        new.last_qty = self.last_qty
+        new.leaves = self.leaves
+        new.local_ts = self.local_ts
+        new.order_id = self.order_id
+        new.otype = self.otype
+        new.price = self.price
+        new.qty = self.qty
+        new.reason = self.reason
+        new.req = self.req
+        new.rest_ts = self.rest_ts
+        new.seq = self.seq
+        new.side = self.side
+        new.status = self.status
+        new.tif = self.tif
+        new.traded_value = self.traded_value
         return new
 
     @property

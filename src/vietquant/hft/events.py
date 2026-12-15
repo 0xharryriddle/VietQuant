@@ -194,12 +194,27 @@ def with_feed_latency(events: Iterable[Event], latency_ns: int) -> list[Event]:
     return out
 
 
+def local_disorder(events: Sequence[Event]) -> int:
+    """Events (of those with a local stamp) whose local stamp is below the one before them.
+
+    A step back between two events with one exchange stamp is not counted: the exchange
+    processes such a batch in the order of the tape, not of arrival (see
+    :func:`vietquant.hft.data.events_from_runtime`), and the local clock is sorted anyway."""
+    lc = [e for e in events if e.local_ts >= 0]
+    return sum(
+        1
+        for a, b in zip(lc, lc[1:], strict=False)
+        if a.local_ts > b.local_ts and not (a.exch_ts == b.exch_ts >= 0)
+    )
+
+
 def split_timelines(
     events: Sequence[Event],
 ) -> tuple[list[Event], list[int], list[Event], list[int], int, int]:
     """Exchange and local timelines (events, timestamps) in stable time order.
 
-    Also returns how many events had to be moved on each clock.
+    Also returns how many events had to be moved on each clock (:func:`local_disorder` for the
+    local one).
     """
     ex = [e for e in events if e.exch_ts >= 0]
     lc = [e for e in events if e.local_ts >= 0]
@@ -208,6 +223,20 @@ def split_timelines(
         moved_x = sum(1 for a, b in zip(ex, ex[1:], strict=False) if a.exch_ts > b.exch_ts)
         ex.sort(key=lambda e: e.exch_ts)
     if any(a.local_ts > b.local_ts for a, b in zip(lc, lc[1:], strict=False)):
-        moved_l = sum(1 for a, b in zip(lc, lc[1:], strict=False) if a.local_ts > b.local_ts)
+        moved_l = local_disorder(lc)
         lc.sort(key=lambda e: e.local_ts)
     return ex, [e.exch_ts for e in ex], lc, [e.local_ts for e in lc], moved_x, moved_l
+
+
+def clamp_negative_latency(events: Sequence[Event]) -> tuple[list[Event], int]:
+    """``events`` with every ``local_ts`` below ``exch_ts`` raised to it, in the same order, and
+    how many were raised: the ``fix_negative_latency`` repair of :func:`correct_event_order`
+    without the sort and the monotone local clock (a packet cannot arrive before it was
+    produced)."""
+    out = list(events)
+    n = 0
+    for i, e in enumerate(out):
+        if e.exch_ts > e.local_ts >= 0:
+            out[i] = e._replace(local_ts=e.exch_ts)
+            n += 1
+    return out, n

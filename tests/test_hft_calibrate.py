@@ -496,3 +496,22 @@ def _tifs(tmp_path):
         w = world(seed=2, n_events=20_000, horizon_ns=6 * SEC)
         path.write_text(json.dumps({i.client_order_id: i.tif for i in w.intents}))
     return path
+
+
+def test_the_feed_latency_report_shows_the_minimum_and_flags_a_clock_behind_the_venue() -> None:
+    skewed = [
+        *_market("X:Y", 200, -500_000, kind="quote"),
+        *_market("X:Y", 200, -500_000, seed=1),
+    ]
+    asset = HftAsset(symbol="Y", tick_size=D(1), lot_size=D(1))
+    cal = calibrate(skewed, asset, instrument="X:Y", queue=False)
+    assert cal.feed["X:Y"].negative == 400 and cal.feed["X:Y"].max < 0
+    text = cal.report()
+    assert "feed latency X:Y: n=400 min=-0.500 ms" in text
+    assert "NEGATIVE LAG: 400 events stamped after they arrived" in text
+    assert any("local clock is behind the venue's" in n and "-0.500 ms" in n for n in cal.notes)
+    sound = calibrate(
+        [*_market("X:Y", 200, 500_000, kind="quote")], asset, instrument="X:Y", queue=False
+    )
+    assert "min=0.500 ms" in sound.report() and "NEGATIVE" not in sound.report()
+    assert not any("behind the venue" in n for n in sound.notes)
