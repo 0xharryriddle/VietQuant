@@ -88,6 +88,7 @@ def _print(report: object) -> None:
 def run_lab(args: argparse.Namespace) -> int:
     """Dispatch a lab subcommand; invalid input exits 2 with a fixed message."""
     from vietquant import lab
+    from vietquant.market.spec import book_spec
 
     try:
         if args.lab_command == "backtest":
@@ -111,7 +112,7 @@ def run_lab(args: argparse.Namespace) -> int:
                 config["seed"] = args.seed
             if args.duration is not None:
                 config["duration_s"] = args.duration
-            spec = lab.book_spec(config)
+            spec = book_spec(config)
             payload = lab.book_payload(spec, lab.run_book(spec))
             _emit(payload, args)
             _print({"title": payload["title"], "metrics": payload["metrics"]})
@@ -149,9 +150,10 @@ def run_lab(args: argparse.Namespace) -> int:
 def _serve_live(args: argparse.Namespace) -> int:
     from vietquant import lab
     from vietquant.live import LiveServer
+    from vietquant.market.spec import book_spec
 
     config = _read_config(args.config) or lab.DEMO_BOOK
-    spec = lab.book_spec(config)
+    spec = book_spec(config)
     server = LiveServer(spec, port=args.port, speed=args.speed)
     print(f"VietQuant live order book: {server.url}  (Ctrl+C to stop)", file=sys.stderr)
     if args.open:
@@ -166,11 +168,11 @@ def _serve_live(args: argparse.Namespace) -> int:
 
 
 def _write_synthetic(args: argparse.Namespace) -> None:
-    from vietquant import lab
     from vietquant.data.bars import write_bars_csv
+    from vietquant.data.spec import load_data
 
     symbols = [item for item in args.symbols.split(",") if item]
-    loaded = lab.load_data(
+    loaded = load_data(
         {
             "synthetic": {
                 "symbols": symbols,

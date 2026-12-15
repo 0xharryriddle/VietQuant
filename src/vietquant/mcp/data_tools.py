@@ -18,7 +18,10 @@ from typing import Any
 
 from vietquant import analytics as va
 from vietquant import lab
+from vietquant.data.spec import LoadedData
 from vietquant.experiments.registry import code_version
+from vietquant.lab.config import _analysis
+from vietquant.lab.summary import _pairwise_correlation
 from vietquant.mcp.registry import (
     Resource,
     ResourceContents,
@@ -146,8 +149,8 @@ def dashboard_payload(session: ResearchSession, record: RunRecord) -> dict[str, 
         del cache[stale]
     dataset = session.datasets.get(record.dataset)
     source = dataset.source if dataset is not None else record.dataset
-    loaded = lab.LoadedData(dict(record.instruments), record.view, source)
-    analysis = lab._analysis({"periods_per_year": record.periods_per_year})
+    loaded = LoadedData(dict(record.instruments), record.view, source)
+    analysis = _analysis({"periods_per_year": record.periods_per_year})
     payload = lab.backtest_payload(
         record.result, loaded, record.summary, analysis, title=record.label
     )
@@ -466,7 +469,7 @@ def _dataset_stats(session: ResearchSession, handle: str, periods_per_year: int)
             if len(bars) > 2:
                 values = va.simple_returns([float(b.close) for b in bars])
                 returns[symbol] = {b.ts_ns: r for b, r in zip(bars[1:], values, strict=True)}
-        names, matrix = lab._pairwise_correlation(returns)
+        names, matrix = _pairwise_correlation(returns)
         out["correlation"] = {"symbols": names, "matrix": matrix}
     if session.study.sealed_start_ns is not None:
         out["note"] = "statistics use research-view bars only; the sealed lockbox is hidden"

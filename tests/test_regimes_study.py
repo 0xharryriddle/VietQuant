@@ -11,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from vietquant import lab
+from vietquant.core.spec import _timestamp
 from vietquant.data.bars import write_bars_csv
+from vietquant.data.spec import load_data
 from vietquant.lab import LabConfigError
 from vietquant.regimes import REGIME_LABELS
 from vietquant.regimes.study import DEMO_REGIME_STUDY, RegimeStudy, run_regime_study
@@ -414,7 +415,7 @@ def test_validation_tables_and_holdout(study: RegimeStudy) -> None:
     folds = study.tables["walk_forward_folds"]
     assert len(folds) >= 2
     assert folds.columns[:5] == ("fold", "is_start", "is_end", "oos_start", "oos_end")
-    holdout_start = lab._timestamp("2020-07-01T00:00:00Z", "x")
+    holdout_start = _timestamp("2020-07-01T00:00:00Z", "x")
     assert all(end < holdout_start for end in folds["oos_end"])
     oos = study.tables["walk_forward_oos"]
     assert oos.columns == ("ts", "filtered_return", "unfiltered_return", "position")
@@ -478,7 +479,7 @@ def test_payload_validates_and_renders(study: RegimeStudy) -> None:
 
 
 def _perturbed_csv(tmp_path: Path, cut: int) -> tuple[Path, Path]:
-    bars = lab.load_data(copy.deepcopy(FULL["data"])).data
+    bars = load_data(copy.deepcopy(FULL["data"])).data
     rows = [bars.bar("IDX", t) for t in bars.series("IDX", "close")[0]]
     shocked = []
     for i, bar in enumerate(rows):

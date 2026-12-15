@@ -886,7 +886,7 @@ def run_tune(config: Mapping[str, Any]) -> TuneResult:
     or ``max_budget``), ``seed``, ``validation`` (``episodes``, ``seed``, ``n_boot``) and an
     optional ``title``.  Invalid configs raise ``ValueError`` naming the field.
     """
-    from vietquant.lab import _object
+    from vietquant.core.spec import _object
 
     spec = _object(
         config, "config",

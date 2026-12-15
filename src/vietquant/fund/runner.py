@@ -965,7 +965,7 @@ def _subset(universe: GlobalUniverse, data: Any, symbols: Sequence[str]) -> Any:
 
 def _pod_config(pod: PodSpec, universe: GlobalUniverse) -> BacktestConfig:
     from vietquant.backtest.financing import Financing
-    from vietquant.lab import _cost_model
+    from vietquant.backtest.spec import _cost_model
 
     fields: dict[str, Any] = {
         "initial_cash": Decimal(repr(pod.capital))
@@ -1347,9 +1347,9 @@ def run_fund(
     if fs.study is not None:
         if study is not None:
             raise FundConfigError("pass the study as an argument or as spec 'study', not both")
-        from vietquant.lab import _open_study
+        from vietquant.research.study import Study
 
-        study = _open_study(fs.study, base_dir)
+        study = Study.from_config(fs.study, base_dir)
 
     src = sources.get(fs.source)
     try:
@@ -1521,7 +1521,7 @@ def run_fund(
 def _resolve_params(
     pod: PodSpec, universe: GlobalUniverse, base_dir: Path | None, path: str
 ) -> dict[str, Any]:
-    from vietquant.lab import resolve_file_params
+    from vietquant.core.spec import resolve_file_params
 
     params = dict(pod.params)
     if params.get("carry") == "universe":

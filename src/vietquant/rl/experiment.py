@@ -59,7 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from vietquant import lab
-from vietquant.lab import LabConfigError, _int, _number, _object, _text, _timestamp
+from vietquant.core.spec import LabConfigError, _int, _number, _object, _text, _timestamp
 from vietquant.rl import book_policies, policies
 from vietquant.rl.agents import (
     SB3_AGENTS,

@@ -444,8 +444,9 @@ def _lab_backtest(params: dict[str, Any]) -> dict[str, Any]:
 def _lab_orderbook(params: dict[str, Any]) -> dict[str, Any]:
     """Simulate a bounded synthetic order book and return its microstructure metrics."""
     from vietquant import lab
+    from vietquant.market.spec import book_spec
 
-    spec = lab.book_spec(params, max_duration_s=_LAB_TOOL_MAX_BOOK_SECONDS)
+    spec = book_spec(params, max_duration_s=_LAB_TOOL_MAX_BOOK_SECONDS)
     payload = lab.book_payload(spec, lab.run_book(spec))
     return {
         "title": payload["title"],

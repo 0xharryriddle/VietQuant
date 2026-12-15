@@ -1241,10 +1241,11 @@ class MultiAgentResult:
         """
         from vietquant import lab
         from vietquant.market.flow import FlowParams
+        from vietquant.market.spec import BookSpec
 
         snaps = self.simulation.snapshots
         interval_ms = round((snaps[1].ts_ns - snaps[0].ts_ns) / 1e6)
-        spec = lab.BookSpec(
+        spec = BookSpec(
             title=title or f"{self.simulation.instrument.symbol} agent-based market",
             instrument=self.simulation.instrument,
             params=FlowParams(),

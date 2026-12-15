@@ -13,8 +13,8 @@ import pytest
 
 from vietquant.adapters import _http
 from vietquant.adapters.base import AdapterError
-from vietquant.lab import book_spec
 from vietquant.live import MAX_STREAMS, LiveServer
+from vietquant.market.spec import book_spec
 from vietquant.mcp import http as mcp_http
 from vietquant.mcp.http import make_server
 from vietquant.mcp.tools import ResearchSession

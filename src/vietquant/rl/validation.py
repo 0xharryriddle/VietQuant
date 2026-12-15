@@ -599,7 +599,7 @@ def run_walk_forward(config: Mapping[str, Any], base_dir: Any = None) -> WalkFor
     """
     from pathlib import Path
 
-    from vietquant.lab import _object
+    from vietquant.core.spec import _object
     from vietquant.rl.agents import make_agent
     from vietquant.rl.experiment import _resolve_paths
     from vietquant.rl.trading import load_market

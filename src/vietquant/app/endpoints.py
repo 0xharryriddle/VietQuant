@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from vietquant import lab
 from vietquant.app.errors import ApiError
+from vietquant.data.spec import load_data
 
 if TYPE_CHECKING:
     from vietquant.app.server import AppServer
@@ -329,7 +330,7 @@ def _check_data(app: AppServer, data: object, *, max_periods: int, max_symbols: 
 
 
 def _load(app: AppServer, spec: dict) -> Any:
-    return lab.load_data(spec, base_dir=app.workspace)
+    return load_data(spec, base_dir=app.workspace)
 
 
 def _expected(exc: Exception) -> ApiError:

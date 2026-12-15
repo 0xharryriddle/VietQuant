@@ -16,6 +16,8 @@ from vietquant.backtest.strategy import BuyAndHold, Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData
 from vietquant.data.provenance import Citation
+from vietquant.lab.config import _analysis
+from vietquant.lab.macro import _report_currency
 from vietquant.macro.backtest import MacroFeed, MacroFilterStrategy
 from vietquant.macro.model import FetchResult, MacroError, MacroPoint, SeriesMeta
 from vietquant.macro.regime import QUADRANTS, macro_quadrants, quadrant_labels
@@ -362,7 +364,7 @@ def test_report_currency_usd_on_synthetic_fx_path(tmp_path: Path) -> None:
         "quote": "VND per USD",
         "store": str(path),
     }
-    summary, payload = lab._report_currency(spec, result, "VND", None, {"periods_per_year": 252})
+    summary, payload = _report_currency(spec, result, "VND", None, {"periods_per_year": 252})
     # hand computed: 2.4e9 VND / 24000, / 24000, / 25000 (not the later 26000), / 26000
     assert summary["equity"] == pytest.approx([100000.0, 100000.0, 96000.0, 2.4e9 / 26000])
     assert summary["returns"] == pytest.approx([0.0, -0.04, 2.4e9 / 26000 / 96000 - 1.0])
@@ -374,7 +376,7 @@ def test_report_currency_usd_on_synthetic_fx_path(tmp_path: Path) -> None:
     assert payload["t"] == [t // 1_000_000 for t in data.timeline]
     flipped = {**spec, "currency": "VND"}
     with pytest.raises(lab.LabConfigError, match="do not convert"):
-        lab._report_currency(flipped, result, "VND", None, {"periods_per_year": 252})
+        _report_currency(flipped, result, "VND", None, {"periods_per_year": 252})
 
 
 def test_report_currency_config_validation() -> None:
@@ -386,11 +388,11 @@ def test_report_currency_config_validation() -> None:
         {**base, "extra": 1},
     ):
         with pytest.raises(lab.LabConfigError):
-            lab._analysis({"report_currency": bad})
+            _analysis({"report_currency": bad})
     with pytest.raises(lab.LabConfigError, match="unit"):
-        lab._analysis({"risk_free": {"series": "a:b", "store": "x", "unit": "bps"}})
+        _analysis({"risk_free": {"series": "a:b", "store": "x", "unit": "bps"}})
     with pytest.raises(lab.LabConfigError):
-        lab._analysis({"risk_free": True})
+        _analysis({"risk_free": True})
 
 
 def test_lab_report_currency_end_to_end(tmp_path: Path) -> None:

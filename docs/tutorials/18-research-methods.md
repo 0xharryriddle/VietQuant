@@ -15,10 +15,10 @@ A jump model (Aydınhan, Kolm, Mulvey and Shu, 2024) clusters exponentially weig
 ```python
 from datetime import datetime, UTC
 
-from vietquant import lab
+from vietquant.data.spec import load_data
 from vietquant.regimes import jump_regimes
 
-data = lab.load_data({"synthetic": {"symbols": ["IDX"], "periods": 3000, "seed": 21, "jump_intensity": 3}}).data
+data = load_data({"synthetic": {"symbols": ["IDX"], "periods": 3000, "seed": 21, "jump_intensity": 3}}).data
 cut = datetime(2022, 12, 31, tzinfo=UTC)
 online = jump_regimes(data, "IDX", jump_penalty=50, train_end=cut)
 back = jump_regimes(data, "IDX", jump_penalty=50, train_end=cut, online=False)

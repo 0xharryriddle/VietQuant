@@ -298,14 +298,13 @@ def test_parse_rule() -> None:
 # ------------------------------------------------------------------------------ lab data forms
 def test_lab_parquet_and_sql_sources_resolve_relative_paths(tmp_path: Path) -> None:
     from vietquant import lab
+    from vietquant.data.spec import load_data
 
     pytest.importorskip("pyarrow")
     duckdb = pytest.importorskip("duckdb")
     write_bars(sample(), tmp_path / "bars.parquet")
     instruments = {"AAA": {"tick_size": "0.05", "multiplier": "2"}}
-    loaded = lab.load_data(
-        {"parquet": "bars.parquet", "instruments": instruments}, base_dir=tmp_path
-    )
+    loaded = load_data({"parquet": "bars.parquet", "instruments": instruments}, base_dir=tmp_path)
     same(loaded.data, sample())
     assert loaded.source == "parquet:bars.parquet"
     assert loaded.instruments["AAA"].tick_size == Decimal("0.05")
@@ -316,10 +315,10 @@ def test_lab_parquet_and_sql_sources_resolve_relative_paths(tmp_path: Path) -> N
     con.execute(f"CREATE TABLE bars AS SELECT * FROM read_parquet('{tmp_path / 'bars.parquet'}')")
     con.close()
     sql = {"query": "SELECT * FROM bars WHERE symbol = 'AAA'", "database": "bars.duckdb"}
-    loaded = lab.load_data({"sql": sql}, base_dir=tmp_path)
+    loaded = load_data({"sql": sql}, base_dir=tmp_path)
     assert loaded.data.symbols == ("AAA",) and loaded.source == "sql:bars.duckdb"
     in_memory = {"query": f"SELECT * FROM read_parquet('{tmp_path / 'bars.parquet'}')"}
-    assert lab.load_data({"sql": in_memory}).source == "sql"
+    assert load_data({"sql": in_memory}).source == "sql"
 
     start = utc(2024, 1, 2, 21)
     full = MarketData.from_bars(
@@ -347,20 +346,22 @@ def test_lab_parquet_and_sql_sources_resolve_relative_paths(tmp_path: Path) -> N
 )
 def test_lab_rejects_bad_columnar_sources(spec: dict[str, object], message: str) -> None:
     from vietquant import lab
+    from vietquant.data.spec import load_data
 
     pytest.importorskip("pyarrow")
     pytest.importorskip("duckdb")
     with pytest.raises(lab.LabConfigError, match=message):
-        lab.load_data(spec)
+        load_data(spec)
 
 
 def test_lab_columnar_sources_without_extras_explain_the_install(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from vietquant import lab
+    from vietquant.data.spec import load_data
 
     for name in ("pandas", "polars", "pyarrow", "duckdb"):
         monkeypatch.setitem(sys.modules, name, None)
     for spec in ({"parquet": "x.parquet"}, {"sql": {"query": "SELECT 1"}}):
         with pytest.raises(lab.LabConfigError, match=r"vietquant\[data\]"):
-            lab.load_data(spec, base_dir=tmp_path)
+            load_data(spec, base_dir=tmp_path)

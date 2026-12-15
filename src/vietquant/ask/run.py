@@ -193,6 +193,7 @@ class _Run:
     def _load_pack(self, path: str) -> dict[str, Any]:
         """Register a verified data pack (the manifest must sit under an allowed root)."""
         from vietquant import lab
+        from vietquant.core.spec import _instrument
         from vietquant.data.pack import PackError, load_pack, pack_provenance
 
         manifest = Path(path)
@@ -209,7 +210,7 @@ class _Run:
             raise AskError(f"data pack: {exc}") from None
         if len(bars.symbols) > 64:
             raise AskError("data pack: more than 64 symbols")
-        instruments = {s: lab._instrument({}, s) for s in bars.symbols}
+        instruments = {s: _instrument({}, s) for s in bars.symbols}
         return self.session._register(f"pack:{self.pack['pack_name']}", bars, instruments)
 
     def _bind(self, args: Mapping[str, Any]) -> dict[str, Any]:

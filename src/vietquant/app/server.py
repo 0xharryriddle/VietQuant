@@ -46,6 +46,7 @@ from vietquant.core.net import BIND_HOSTS, is_loopback_host_header
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
 from vietquant.data.io import untrusted_sql
+from vietquant.market.spec import BookSpec, book_spec
 from vietquant.regimes.study import DEMO_REGIME_STUDY, run_regime_study
 from vietquant.rl.agents import agent_names
 from vietquant.rl.experiment import (
@@ -622,7 +623,7 @@ class AppServer:
 
     def book(self, config: object) -> dict[str, Any]:
         def build() -> dict[str, Any]:
-            spec = lab.book_spec(config, max_duration_s=MAX_BOOK_DURATION_S)
+            spec = book_spec(config, max_duration_s=MAX_BOOK_DURATION_S)
             return {"payload": lab.book_payload(spec, lab.run_book(spec))}
 
         return self.cached("book", config, lambda: self.run_heavy(build))
@@ -672,7 +673,7 @@ class AppServer:
     def hft(self, config: object) -> dict[str, Any]:
         return self.cached("hft", config, lambda: endpoints.hft_run(self, config))
 
-    def live_spec(self, query: dict[str, list[str]]) -> tuple[lab.BookSpec, float]:
+    def live_spec(self, query: dict[str, list[str]]) -> tuple[BookSpec, float]:
         def number(key: str, default: float, low: float, high: float) -> float:
             raw = query.get(key, [str(default)])[0]
             try:
@@ -691,7 +692,7 @@ class AppServer:
         if query.get("maker", ["1"])[0] == "0":
             config.pop("agent", None)
         try:
-            return lab.book_spec(config), speed
+            return book_spec(config), speed
         except lab.LabConfigError as exc:
             raise ApiError(400, "invalid_config", str(exc)) from None
 
@@ -1004,7 +1005,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
             finally:
                 app._streams.release()
 
-        def _pump(self, spec: lab.BookSpec, speed: float) -> None:
+        def _pump(self, spec: BookSpec, speed: float) -> None:
             """``meta`` then paced ``frame`` events, restarting on the next seed when a run ends;
             returns when the client disconnects (write fails) or the server shuts down."""
             interval = spec.snapshot_interval_ms / 1000 / speed
