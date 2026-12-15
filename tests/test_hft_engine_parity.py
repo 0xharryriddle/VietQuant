@@ -441,14 +441,28 @@ def test_a_delta_older_than_the_last_quote_cannot_open_a_phantom_touch(tmp_path)
     assert rt_exp == tick_exp
 
 
+@pytest.mark.parametrize("seed", [1, 2])
+@pytest.mark.parametrize("latency", [(5_300_000, 47_300_000), (210_300_000, 300_000_000)])
+def test_a_lagged_traded_feed_gives_the_same_fills_in_both_engines(tmp_path, seed, latency):
+    """The traded feed reaches the node 30 ms after its exchange stamps; both engines match on
+    the exchange clock, and a response slower than the feed reaches both strategies at the same
+    instant."""
+    events = market_tape(seed, lag_ns=30 * MS)
+    (rt_fills, rt_expired), (tick_fills, tick_expired) = both(events, tmp_path, latency=latency)
+    assert tick_fills
+    assert rt_fills == tick_fills
+    assert rt_expired == tick_expired
+
+
 @pytest.mark.xfail(
     strict=True,
-    reason="the runtime venue matches on the local clock (ts_init); the tick simulator on the "
-    "exchange clock.  With the runtime's exchange-clock matching (match_clock 'exchange') the "
-    "two agree on a lagged tape: flip this test then",
+    reason="a response faster than the feed: the tick simulator delivers a fill at its exchange "
+    "time plus the response latency, before the lagged feed shows the print; the runtime venue "
+    "learns of the print from the event the node receives, so its strategy hears of the fill "
+    "only then (SimulatedVenue reports at max(now, exchange time + response))",
 )
 @pytest.mark.parametrize("seed", [1, 2])
-def test_a_lagged_traded_feed_gives_the_same_fills_in_both_engines(tmp_path, seed):
+def test_a_response_faster_than_a_lagged_feed_reaches_the_runtime_strategy_later(tmp_path, seed):
     events = market_tape(seed, lag_ns=30 * MS)
     (rt_fills, rt_expired), (tick_fills, tick_expired) = both(events, tmp_path)
     assert tick_fills
