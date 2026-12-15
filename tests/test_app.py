@@ -215,7 +215,8 @@ def test_csv_upload_roundtrip_preview_and_backtest(server):
 
     status, _, raw = call(server, "GET", "/api/data")
     listing = json.loads(raw)
-    assert status == 200 and [f["name"] for f in listing["files"]] == ["bars.csv"]
+    # the workspace is shared with the other tests of this module, which add their own files
+    assert status == 200 and "bars.csv" in [f["name"] for f in listing["files"]]
 
     status, _, raw = call(server, "GET", "/api/data/bars.csv")
     preview = json.loads(raw)

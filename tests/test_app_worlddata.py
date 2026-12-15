@@ -504,9 +504,12 @@ def test_csv_cells_that_look_like_formulas_are_neutralised():
 
 
 def test_series_list_filters(server):
+    # the store is shared with the module's other tests, which seed series of their own
     seed(server, "listed", "THA")
+    seed(server, "unlisted", "VNM")
     found = get_json(server, "/api/world/series?area=THA")["series"]
-    assert [m["id"] for m in found] == ["wd-fake:listed"]
+    assert "wd-fake:listed" in [m["id"] for m in found]
+    assert {m["area"] for m in found} == {"THA"}
     assert get_json(server, "/api/world/series?query=listed%20title")["series"][0]["area"] == "THA"
 
 
@@ -616,15 +619,21 @@ def test_panel_export(server):
 # ---------------------------------------------------------------------------- sync job
 
 
-def test_sync_job_continues_past_a_country_without_data(server):
-    job = post(server, "/api/world/sync", {"concept": "gdp", "areas": ["VNM", "LAO", "THA"]}, 202)
-    done = wait_job(server, job["id"])
-    assert done["status"] == "done" and (done["ok"], done["failed"]) == (2, 1) and done["done"] == 3
-    failed = next(r for r in done["rows"] if r["status"] == "failed")
-    assert failed["label"].endswith("LAO") and failed["message"] == "Lao has no series"
-    assert (
-        get_json(server, "/api/world/panel?concept=gdp&areas=VNM,THA")["coverage"]["countries"] == 2
-    )
+def test_sync_job_continues_past_a_country_without_data(tmp_path):
+    # a store of its own: the sync writes the gdp series of VNM and THA that the panel tests seed
+    app = AppServer(port=0, workspace=tmp_path, macro_store=tmp_path / "macro.sqlite").start()
+    try:
+        body = {"concept": "gdp", "areas": ["VNM", "LAO", "THA"]}
+        job = post(app, "/api/world/sync", body, 202)
+        done = wait_job(app, job["id"])
+        assert done["status"] == "done" and (done["ok"], done["failed"]) == (2, 1)
+        assert done["done"] == 3
+        failed = next(r for r in done["rows"] if r["status"] == "failed")
+        assert failed["label"].endswith("LAO") and failed["message"] == "Lao has no series"
+        panel = get_json(app, "/api/world/panel?concept=gdp&areas=VNM,THA")
+        assert panel["coverage"]["countries"] == 2
+    finally:
+        app.shutdown()
 
 
 @pytest.mark.parametrize(
