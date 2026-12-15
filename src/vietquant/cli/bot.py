@@ -163,6 +163,7 @@ def _check(config: BotConfig, token: str | None, online: bool) -> int:
 
 
 def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) -> int:
+    from vietquant.adapters import _dns
     from vietquant.bot.core import Bot
     from vietquant.bot.sessions import SessionManager
     from vietquant.bot.telegram import TelegramError, TelegramTransport
@@ -176,6 +177,7 @@ def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) ->
             f"set the bot token in ${config.token_env} or ${config.token_env}_FILE "
             "(or pass --env-file)"
         )
+    _dns.install()  # feeds reconnect and alerts go out through a resolver outage
 
     async def main() -> str | None:
         transport = TelegramTransport(
