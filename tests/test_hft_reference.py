@@ -86,8 +86,11 @@ def test_load_ref_jsonl_reads_only_the_wanted_files(tmp_path: Path) -> None:
     (day / "quote__BINANCE_USDM_BTCUSDT.jsonl").write_text(
         "".join(json.dumps(r) + "\n" for r in rows)
     )
-    # a file that would fail to parse: it must not be opened for a quote-only reference
-    (day / "book_delta__BINANCE_USDM_BTCUSDT.jsonl").write_text("not json\n")
+    # a file that would fail to parse: it must not be opened for a quote-only reference (the
+    # malformed line is not the last one, so the reader cannot take it for crash damage)
+    (day / "book_delta__BINANCE_USDM_BTCUSDT.jsonl").write_text(
+        "not json\n" + json.dumps(rows[0]) + "\n"
+    )
     tape = load_ref_jsonl(tmp_path, REF_ASSET, instrument="BINANCE_USDM:BTCUSDT")
     assert {e.price for e in tape if e.side > 0} == {1000, 1002}
     with pytest.raises(ValueError, match="files of quote for BINANCE_USDM:ETHUSDT"):

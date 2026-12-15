@@ -577,7 +577,7 @@ def test_the_fallback_bound_covers_only_the_last_thousand_events_and_is_never_ne
 
 
 def test_the_node_summary_carries_the_feed_lag_of_every_instrument():
-    from test_runtime_node import RULES, BuyOnce  # noqa: F401  (registers nothing by itself)
+    from test_runtime_node import RULES, BuyOnce
 
     events = [
         QuoteTick(
