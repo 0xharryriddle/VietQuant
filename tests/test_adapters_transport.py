@@ -56,7 +56,7 @@ def keepalive_handler(stats: Stats, *, status: int = 200, close_after: bool = Fa
             if close_after:
                 self.close_connection = True
 
-        do_GET = do_POST = do_DELETE = _answer  # noqa: N815
+        do_GET = do_POST = do_DELETE = _answer
 
         def log_message(self, *args) -> None:
             pass
@@ -91,17 +91,20 @@ def test_concurrent_requests_are_thread_safe_and_the_idle_pool_is_bounded():
         try:
             for i in range(20):
                 assert _http.get_json(f"{url}/{n}/{i}") == {"path": f"/{n}/{i}"}
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             errors.append(exc)
 
+    # no more callers than idle slots: every finished request can park its connection, so the
+    # number of connections is bounded by the callers in flight, whatever the scheduling
+    callers = _http._MAX_IDLE
     try:
-        threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(callers)]
         for t in threads:
             t.start()
         for t in threads:
             t.join(10)
-        assert not errors and stats.requests == 160
-        assert stats.connections <= 8 + 2  # at most one per concurrent caller (plus races)
+        assert not errors and stats.requests == 20 * callers
+        assert stats.connections <= callers
         idle = sum(len(v) for v in _http._POOL.values())
         assert idle <= _http._MAX_IDLE
     finally:
@@ -152,7 +155,7 @@ def test_http_5xx_and_resets_are_transport_errors_but_4xx_is_not():
 
 def test_a_timeout_is_a_transport_error_and_the_connection_is_dropped():
     class Slow(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             time.sleep(1.0)
 
         def log_message(self, *args) -> None:

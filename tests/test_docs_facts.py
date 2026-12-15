@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -190,10 +193,29 @@ def _skill_rows() -> int:
     return len(re.findall(r"^\| `vietquant-[a-z-]+` \|", table, re.M))
 
 
+def _in_fresh_interpreter(compute: Callable[[Path], int], tmp_path: Path) -> int:
+    """Run a counter in a new interpreter: a test that ran earlier in this worker may have
+    registered plugins (providers, tools, environments) that a shared process would count."""
+    code = (
+        "import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+        "import test_docs_facts as facts; print(getattr(facts, sys.argv[2])(Path(sys.argv[3])))"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), *sys.path])}
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(ROOT / "tests"), compute.__name__, str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stderr
+    return int(done.stdout.split()[-1])
+
+
 @pytest.mark.parametrize("fact", list(FACTS))
 def test_stated_numbers_match_the_code(fact: str, tmp_path: Path) -> None:
     compute, places = FACTS[fact]
-    actual = compute(tmp_path)
+    actual = _in_fresh_interpreter(compute, tmp_path)
     problems = []
     for name, pattern in places:
         text = (ROOT / name).read_text(encoding="utf-8")

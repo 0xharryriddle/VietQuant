@@ -165,7 +165,7 @@ class Harness:
 async def settled(harness: Harness) -> None:
     """Let the submit task and the resolution task run to the end."""
     await harness.venue.settle(2)
-    while harness.venue._resolving:
+    while harness.venue._resolving:  # noqa: ASYNC110 - the venue exposes no event to await
         await asyncio.sleep(0)
 
 

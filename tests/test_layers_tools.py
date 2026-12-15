@@ -534,10 +534,14 @@ def test_deps_command(capsys) -> None:
     assert code == 0 and document["module"] == "vietquant.stats.arima"
     assert "vietquant.numerics.linalg" in document["imports"]
     assert document["layers"] == {"foundation": len(document["imports"])}
-    assert document["third_party"] == []
+    # numerics.linalg's opt-in numpy backend is the only third-party import: deferred and
+    # provided by an extra, so the module still runs on the standard library alone
+    assert [
+        (d["import"], d["needed"], d["provided_by_extra"]) for d in document["third_party"]
+    ] == [("numpy", "deferred", True)]
     assert "vietquant.tables" in document["deferred_direct"]
     code, out, _ = run_command(capsys, "deps", "stats.arima")
-    assert code == 0 and "third-party: none" in out and "layers touched: foundation" in out
+    assert code == 0 and "numpy            deferred" in out and "layers touched: foundation" in out
     code, _, err = run_command(capsys, "deps", "vietquant.nope")
     assert code == 2 and "no module" in err
 
