@@ -460,8 +460,12 @@ class ExecutorPort(Protocol):
     ``"limit"``, ``"stop"``, ``"stop_limit"``, ``"mit"``, ``"trailing_stop"``, ``"atc"``;
     ``submit`` returns a handle or ``None`` when nothing was sent (``last_error`` says why)."""
 
-    ts_ns: int
     last_error: str
+
+    @property
+    def ts_ns(self) -> int:
+        """The engine's current time; read-only, so a property on an engine satisfies it."""
+        ...
 
     def price(self, symbol: str) -> Decimal | None: ...
 

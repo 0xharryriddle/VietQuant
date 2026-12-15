@@ -203,17 +203,22 @@ def _rl_cap(node: object, key: str, limit: float, where: str) -> None:
         )
 
 
+def _dict_at(source: dict[str, Any], key: str) -> dict[str, Any]:
+    value = source.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def _check_rl_limits(config: object) -> None:
     """Bound the work one RL request may do; shape errors are left to the experiment parser."""
     if not isinstance(config, dict):
         return
-    env = config.get("env") if isinstance(config.get("env"), dict) else {}
+    env = _dict_at(config, "env")
     env_id = env.get("id")
-    env_cfg = env.get("config") if isinstance(env.get("config"), dict) else {}
-    train = config.get("train") if isinstance(config.get("train"), dict) else {}
-    evaluate = config.get("evaluate") if isinstance(config.get("evaluate"), dict) else {}
-    agent = config.get("agent") if isinstance(config.get("agent"), dict) else {}
-    params = agent.get("params") if isinstance(agent.get("params"), dict) else {}
+    env_cfg = _dict_at(env, "config")
+    train = _dict_at(config, "train")
+    evaluate = _dict_at(config, "evaluate")
+    agent = _dict_at(config, "agent")
+    params = _dict_at(agent, "params")
     data = env_cfg.get("data")
     if isinstance(data, dict):
         if set(data) - {"synthetic", "csv"}:
@@ -235,7 +240,9 @@ def _check_rl_limits(config: object) -> None:
     _rl_cap(params, "population", 64, "agent.params")
     _rl_cap(params, "rollouts_per_candidate", 5, "agent.params")
     _rl_cap(params, "bins", 20, "agent.params")
-    wrappers = config.get("wrappers") if isinstance(config.get("wrappers"), list) else []
+    wrappers: Any = config.get("wrappers")
+    if not isinstance(wrappers, list):
+        wrappers = []
     for i, wrapper in enumerate(wrappers):
         _rl_cap(wrapper, "k", 8, f"wrappers[{i}]")
         _rl_cap(wrapper, "episodes", 20, f"wrappers[{i}]")

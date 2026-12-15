@@ -50,6 +50,15 @@ jobs:
         run: uv run --locked --no-sync ruff check src tests tools examples
       - name: Ruff format
         run: uv run --locked --no-sync ruff format --check src tests tools examples
+      - name: Restore the pinned pyright
+        # the pyright version lives in tools/check_types.py, so the cache key is that file
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pyright-python
+          key: pyright-${{ runner.os }}-${{ hashFiles('tools/check_types.py') }}
+      - name: Type check against the baseline
+        # fails on a new pyright error; tools/types_baseline.json lists the known ones
+        run: uv run --locked --no-sync python tools/check_types.py
 
   # What the website publishes: a docs page, link, anchor or card that no longer builds or
   # verifies fails the pull request, not the deploy after the merge.

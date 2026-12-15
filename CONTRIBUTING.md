@@ -35,6 +35,15 @@ uv run ruff format --check src tests tools examples
 uv run pytest -q
 ```
 
+The type check compares [pyright](https://github.com/microsoft/pyright) (basic mode, configured in `[tool.pyright]`; the version is pinned in `tools/check_types.py`) with the known errors in `tools/types_baseline.json`. It needs `uvx` (shipped with uv) or `npx`, and takes about 30 s:
+
+```bash
+uv run python tools/check_types.py             # fails on a new error, lists the ones that are fixed
+uv run python tools/check_types.py --update    # rewrite the baseline after you fixed errors
+```
+
+The baseline is keyed on file, rule and message with a count, not on line numbers, so moving code does not change it. A new error, or a count above the baseline, fails; fix it rather than update the baseline. After you fix errors, run `--update` and commit the smaller `tools/types_baseline.json`. Warnings and unresolved imports of optional third-party libraries are not tracked, and pyright runs against an empty environment so the result does not depend on the extras you installed. To raise the pyright version, change `PYRIGHT_VERSION` in the script and run `--update`.
+
 While you iterate, leave out the slow tier: the tests that take more than about 5 s are marked `slow` (the list is in `tests/conftest.py`).
 
 ```bash
@@ -69,7 +78,7 @@ The artifact check (`tools/check_artifacts.py`) needs no list of files: it deriv
 
 `./verify.sh` must pass before a change is merged. GitHub Actions (`.github/workflows/ci.yml`) is not a substitute for a local run. On every pull request it runs:
 
-- `lint`: `ruff check` and `ruff format --check`, once;
+- `lint`: `ruff check`, `ruff format --check` and the pyright baseline check (`tools/check_types.py`), once;
 - `docs`: `mkdocs build --strict`, `vietquant registry verify --registry public/registry` and the Evalbench leaderboard build from `public/evalbench`;
 - `verify` on six cells (Ubuntu and macOS, Python 3.11 to 3.13): every cell builds, checks and installs the wheel and runs the smokes; the full test suite runs on Ubuntu 3.11 (with every optional extra), Ubuntu 3.13 and macOS 3.13.
 
