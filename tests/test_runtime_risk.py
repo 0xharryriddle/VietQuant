@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 
+from vietquant.backtest.orders import OrderSpec
 from vietquant.core.domain import NS_PER_SECOND, Side, to_ns
 from vietquant.markets.base import (
     FeeSchedule,
@@ -427,3 +428,56 @@ def test_risk_resolves_a_rulebook_by_the_event_date():
     assert engine.check(request(300)) is None
     now[0] = to_ns(datetime(2025, 6, 1, 12, tzinfo=UTC))  # before the book starts
     assert "no market rules" in (engine.check(request(300)) or "")
+
+
+# -- worst case of one side: opposite working orders do not offset each other ---------------------
+
+
+def test_alternating_orders_cannot_stack_one_side_past_max_position():
+    rt, probe = build(risk={"max_position": 1})
+    rt.process([quote(1)])
+    states = []
+    for i in range(10):
+        side = Side.BUY if i % 2 == 0 else Side.SELL
+        price = "9" if side is Side.BUY else "11"  # both rest, away from the touch
+        states.append(probe.last(send(rt, side, 1, price=price)).state)
+    # one resting bid and one resting ask fit (position +1 / -1 at worst); the rest is refused
+    assert states[:2] == [S.ACCEPTED, S.ACCEPTED]
+    assert states[2:] == [S.REJECTED] * 8
+    assert "max_position 1" in probe.orders[-1].reason
+    resting = rt.oms.open_orders()
+    assert sum(o.remaining for o in resting if o.side is Side.BUY) == 1
+    assert sum(o.remaining for o in resting if o.side is Side.SELL) == 1
+
+
+def test_a_sell_counts_the_working_sells_only_and_a_reducing_order_still_passes():
+    rt, probe = build(risk={"max_position": 5})
+    rt.process([quote(1)])
+    assert probe.last(send(rt, Side.BUY, 5, "market", None)).state is S.FILLED  # long 5
+    rejected(probe, send(rt, Side.BUY, 1, price="9"), "max_position 5")  # 5 + 1
+    assert ok(probe, send(rt, Side.SELL, 5, price="11"))  # reduces: 5 - 5 = 0
+    assert ok(probe, send(rt, Side.SELL, 5, price="11.5"))  # worst case -5 is inside the limit
+    rejected(probe, send(rt, Side.SELL, 1, price="11.6"), "max_position 5")  # 5 - 10 - 1 = -6
+
+
+def test_notional_and_gross_limits_use_the_same_worst_case():
+    rt, probe = build(risk={"max_position_notional": 150, "max_gross_exposure": 150})
+    rt.process([quote(1)])
+    assert ok(probe, send(rt, Side.BUY, 10, price="9"))  # 90 at 9 resting
+    assert ok(probe, send(rt, Side.SELL, 10, price="11"))  # 110 at 11: its own side only
+    rejected(probe, send(rt, Side.BUY, 8, price="9"), "max_position_notional")  # 18 * 9 = 162
+    rejected(probe, send(rt, Side.SELL, 6, price="11"), "max_position_notional")  # 16 * 11 = 176
+
+
+def test_daily_loss_limit_never_blocks_a_reduce_only_order():
+    rt, probe = build(
+        risk={"daily_loss_limit": 500, "auto_kill_on_daily_loss": False}, cash="10000"
+    )
+    rt.process([quote(1)])
+    assert probe.last(send(rt, Side.BUY, 100, "market", None)).state is S.FILLED
+    rt.process([TradeTick(ts_event=2, ts_init=2, instrument=A, price=D(4), size=D(1))])
+    rejected(probe, send(rt, Side.BUY, 1, price="3"), "daily loss limit 500 reached")
+    cid = rt.submit_order(
+        "probe", A, Side.SELL, D(100), "market", None, "gtc", spec=OrderSpec(reduce_only=True)
+    )
+    assert probe.last(cid).state is not S.REJECTED

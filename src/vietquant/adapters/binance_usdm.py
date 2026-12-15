@@ -33,6 +33,7 @@ import contextlib
 import json
 import os
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
@@ -56,6 +57,7 @@ from vietquant.adapters.base import (
     AdapterError,
     OrderRequest,
     ProviderInfo,
+    UnknownOutcome,
     credential,
 )
 from vietquant.adapters.binance import parse_error
@@ -73,6 +75,7 @@ from vietquant.core.domain import Side
 from vietquant.runtime.events import (
     AccountEvent,
     Event,
+    FillEvent,
     FundingEvent,
     OrderEvent,
     OrderState,
@@ -126,6 +129,21 @@ _ALLOW_MAINNET = "VIETQUANT_ALLOW_MAINNET"
 #: HTTP 4xx codes that mean "the request itself is wrong" and not "the order was refused".
 _NOT_REJECTIONS = {-1002, -1003, -1015, -1021, -1022, -1099, -2014, -2015}
 _CLOSED = object()
+_KEEP_FINISHED = 1000  # finished orders whose symbol the broker still remembers
+_KEEP_ORDER_IDS = 4096  # venue order id -> client order id pairs kept for missed-fill recovery
+_TRADES_LIMIT = 1000  # userTrades: default 500, max 1000
+_TRADES_PAGES = 10
+_ORDER_NOT_FOUND = -2013  # GET /fapi/v1/order: "Order does not exist."
+_MIN_DEAD_MAN_S = 10.0  # countdownCancelAll is checked on a coarse clock: no tight deadlines
+
+
+class _Failure:
+    """Queue item that makes ``events()`` raise: the user stream gave up."""
+
+    __slots__ = ("error",)
+
+    def __init__(self, error: AdapterError) -> None:
+        self.error = error
 
 
 def check_network(network: str, env: Mapping[str, str], max_order_notional: Decimal | None) -> None:
@@ -498,7 +516,9 @@ class BinanceUsdmData:
             )
             _SNAPSHOT_FETCH.observe(time.perf_counter_ns() - started)
             diag.count(__name__, "book_resyncs")
-            yield sync.load_snapshot(snapshot, now_ns())
+            # stamped with the diff that triggered the resync, not with the fetch time: replay
+            # orders recordings by ts_init and must apply this snapshot before that diff
+            yield sync.load_snapshot(snapshot, ts_init)
             events, status = sync.feed(diff, ts_init)
         retries[symbol] = 0
         for event in events:
@@ -616,7 +636,15 @@ class BinanceUsdmBroker:
         self._queue: asyncio.Queue[Any] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
         self._ready: asyncio.Future[None] | None = None
-        self._symbols: dict[str, str] = {}  # client_order_id -> symbol
+        self._symbols: dict[str, str] = {}  # client_order_id -> symbol, finished ones pruned
+        self._finished: OrderedDict[str, None] = OrderedDict()  # LRU of finished client ids
+        self._order_ids: OrderedDict[str, str] = OrderedDict()  # venue order id -> client id
+        self._traded: set[str] = set()  # symbols with an order or a fill (missed fills, countdown)
+        self._last_trade: dict[str, int] = {}  # symbol -> highest trade id seen
+        self._started_ms = 0
+        self._dead_man_ms = 0  # countdownCancelAll time; 0 = off
+        self._armed: set[str] = set()  # symbols with a running countdown
+        self._recovery: set[asyncio.Task[None]] = set()
         self._label = f"binance-usdm-{network}"
 
     # ------------------------------------------------------------------------------ signing
@@ -688,6 +716,7 @@ class BinanceUsdmBroker:
             _http.get_json, f"{self._base}/fapi/v1/time", limiter=self._limiter
         )
         self._offset_ms = int(server["serverTime"]) - int(time.time() * 1000)
+        self._started_ms = self._timestamp()
         mode = await self._get("/fapi/v1/positionSide/dual")
         if isinstance(mode, dict) and mode.get("dualSidePosition") is True:
             raise AdapterError(
@@ -709,6 +738,10 @@ class BinanceUsdmBroker:
 
     async def close(self) -> None:
         task, self._task = self._task, None
+        recovery = list(self._recovery)
+        for job in recovery:
+            job.cancel()
+        await asyncio.gather(*recovery, return_exceptions=True)
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -722,7 +755,91 @@ class BinanceUsdmBroker:
     # -------------------------------------------------------------------------- user stream
     def _put(self, *events: Event) -> None:
         for event in events:
+            self._track(event)
             self._queue.put_nowait(event)
+
+    def _track(self, event: Event) -> None:
+        """Bookkeeping per event: trade ids (missed-fill recovery), venue order ids, and the
+        pruning of an order's state once it finished."""
+        if isinstance(event, FillEvent):
+            symbol = split_instrument(event.instrument)[1]
+            self._traded.add(symbol)
+            if event.trade_id.isdigit():
+                self._last_trade[symbol] = max(self._last_trade.get(symbol, 0), int(event.trade_id))
+        elif isinstance(event, OrderEvent):
+            if event.venue_order_id:
+                self._order_ids[event.venue_order_id] = event.client_order_id
+                self._order_ids.move_to_end(event.venue_order_id)
+                while len(self._order_ids) > _KEEP_ORDER_IDS:
+                    self._order_ids.popitem(last=False)
+            if event.state.is_terminal:
+                self._finished[event.client_order_id] = None
+                self._finished.move_to_end(event.client_order_id)
+                while len(self._finished) > _KEEP_FINISHED:  # late fills carry their own symbol
+                    self._symbols.pop(self._finished.popitem(last=False)[0], None)
+
+    def _gap(self, text: str) -> None:
+        """Tell the runtime the user stream skipped time (it reconciles) and fetch the fills
+        that fell into the gap."""
+        self._put(log_event(self._label, "warning", text, state="reconnected"))
+        task = asyncio.get_running_loop().create_task(self._recover_fills())
+        self._recovery.add(task)
+        task.add_done_callback(self._recovery.discard)
+
+    async def _recover_fills(self) -> None:
+        """After a user-stream gap: ``GET /fapi/v1/userTrades`` of every traded symbol since its
+        last known trade id, emitted as fills (the OMS drops those it already booked)."""
+        try:
+            for symbol in sorted(self._traded | set(self._symbols.values())):
+                await self._recover_symbol(symbol)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # never let recovery end the stream: reconcile is the backstop
+            diag.record_error(__name__, "recover_fills", exc)
+            self._put(log_event(self._label, "error", f"missed fills not recovered: {exc}"))
+
+    async def _recover_symbol(self, symbol: str) -> None:
+        last = self._last_trade.get(symbol)
+        for _ in range(_TRADES_PAGES):
+            params = {"symbol": symbol, "limit": str(_TRADES_LIMIT)}
+            if last is None:
+                params["startTime"] = str(self._started_ms)
+            else:
+                params["fromId"] = str(last + 1)
+            rows = await self._get("/fapi/v1/userTrades", params) or []
+            ts = now_ns()
+            for row in sorted(rows, key=lambda r: int(r["id"])):
+                client = await self._client_id_of(symbol, row["orderId"])
+                if client is None:
+                    self._put(
+                        log_event(
+                            self._label,
+                            "warning",
+                            f"trade {row['id']} of {symbol} belongs to an order this process "
+                            "cannot name; reconciliation will adopt the position",
+                        )
+                    )
+                    last = max(last or 0, int(row["id"]))
+                    continue
+                fill = wire.decode_user_trade(row, ts, client)
+                self._put(fill)
+                last = max(last or 0, int(row["id"]))
+            diag.count(__name__, "recovered_fills", len(rows))
+            if len(rows) < _TRADES_LIMIT:
+                return
+
+    async def _client_id_of(self, symbol: str, order_id: Any) -> str | None:
+        client = self._order_ids.get(str(order_id))
+        if client is not None:
+            return client
+        try:
+            row = await self._get("/fapi/v1/order", {"symbol": symbol, "orderId": str(order_id)})
+        except AdapterError:
+            return None
+        client = str((row or {}).get("clientOrderId") or "") or None
+        if client is not None:
+            self._order_ids[str(order_id)] = client
+        return client
 
     async def _on_connect(self, ws: Any) -> None:
         if self._ready is not None and not self._ready.done():
@@ -741,13 +858,9 @@ class BinanceUsdmBroker:
                 for task in done:
                     task.result()  # raise what failed
                 attempts = 0
-                self._put(
-                    log_event(
-                        self._label,
-                        "warning",
-                        "user data stream restarted with a new listenKey; events in the gap are "
-                        "lost, reconcile with open_orders() and positions()",
-                    )
+                self._gap(
+                    "user data stream restarted with a new listenKey; events in the gap are "
+                    "lost, reconcile with open_orders() and positions()"
                 )
             except asyncio.CancelledError:
                 raise
@@ -760,6 +873,14 @@ class BinanceUsdmBroker:
                 self._put(log_event(self._label, "error", f"user stream error: {exc}"))
                 if attempts >= 5:
                     self._put(log_event(self._label, "error", "user stream stopped"))
+                    self._queue.put_nowait(
+                        _Failure(
+                            AdapterError(
+                                f"{self._label}: user data stream stopped after {attempts} "
+                                f"failed attempts (last: {exc})"
+                            )
+                        )
+                    )
                     return
                 await asyncio.sleep(min(30.0, 2.0**attempts))
             finally:
@@ -774,20 +895,20 @@ class BinanceUsdmBroker:
 
         url = f"{self._ws_base}/private/ws/{key}"
         stream = stream_messages(
-            url, decode=decode_decimal, on_connect=self._on_connect, max_reconnects=3
+            url,
+            decode=decode_decimal,
+            on_connect=self._on_connect,
+            max_reconnects=3,
+            label=f"{self._label} user data stream",  # the URL path is the listenKey
         )
         try:
             async with contextlib.aclosing(stream) as messages:
                 async for message in messages:
                     if message is RECONNECTED:
                         diag.count(__name__, "reconnects")
-                        self._put(
-                            log_event(
-                                self._label,
-                                "warning",
-                                "user data stream reconnected; events in the gap are lost, "
-                                "reconcile with open_orders() and positions()",
-                            )
+                        self._gap(
+                            "user data stream reconnected; events in the gap are lost, "
+                            "missed fills are fetched; reconcile open orders and positions"
                         )
                         continue
                     if self._handle(message):
@@ -828,6 +949,8 @@ class BinanceUsdmBroker:
             if item is _CLOSED:
                 self._queue.put_nowait(_CLOSED)  # let other consumers finish too
                 return
+            if isinstance(item, _Failure):
+                raise item.error
             yield item
 
     # -------------------------------------------------------------------------------- trading
@@ -907,7 +1030,11 @@ class BinanceUsdmBroker:
                     )
                 )
                 return
-        self._symbols[order.client_order_id] = params["symbol"]
+        symbol = params["symbol"]
+        if self._dead_man_ms and symbol not in self._armed:  # no order rests unprotected
+            await self._countdown(symbol, self._dead_man_ms)
+        self._symbols[order.client_order_id] = symbol
+        self._traded.add(symbol)
         started = time.perf_counter_ns()
         try:
             await asyncio.to_thread(self._signed, "POST", "/fapi/v1/order", params)
@@ -916,8 +1043,13 @@ class BinanceUsdmBroker:
             status, code, message = parse_error(exc)
             if status == 400 and code is not None and code not in _NOT_REJECTIONS:
                 diag.count(__name__, "rejects")
+                self._symbols.pop(order.client_order_id, None)
                 self._put(self._reject(order, f"{code}: {message}"))
                 return
+            if isinstance(exc, _http.TransportError):  # timeout, reset, HTTP 5xx
+                raise UnknownOutcome(
+                    f"{self._label}: execution status UNKNOWN (it may have succeeded): {exc}"
+                ) from None
             raise self._explain(exc) from None
         _SUBMIT_ACK.observe(time.perf_counter_ns() - started)
         diag.count(__name__, "orders_submitted")
@@ -930,6 +1062,67 @@ class BinanceUsdmBroker:
             if str(item["clientOrderId"]) == client_order_id:
                 return str(item["symbol"])
         raise AdapterError(f"cancel {client_order_id!r}: unknown order (not open on the venue)")
+
+    async def order_status(self, order: OrderRequest) -> OrderEvent | None:
+        """The venue's report of ``order`` (``GET /fapi/v1/order`` by ``origClientOrderId``), or
+        ``None`` when the venue has no such order.  What the runtime asks after a submit whose
+        outcome is unknown."""
+        self._require_connected()
+        symbol = self._symbols.get(order.client_order_id) or normalize_symbol(
+            split_instrument(order.instrument)[1]
+        )
+        try:
+            row = await self._get(
+                "/fapi/v1/order", {"symbol": symbol, "origClientOrderId": order.client_order_id}
+            )
+        except AdapterError as exc:
+            if parse_error(exc)[1] == _ORDER_NOT_FOUND:
+                return None
+            raise
+        event = wire.decode_open_order(row or {}, now_ns())
+        if event is None:
+            raise AdapterError(f"{self._label}: order {order.client_order_id}: unknown status")
+        return event
+
+    async def _countdown(self, symbol: str, millis: int) -> None:
+        """``POST /fapi/v1/countdownCancelAll``: cancel the open orders of ``symbol`` after
+        ``millis`` ms unless called again; 0 stops the countdown."""
+        try:
+            await asyncio.to_thread(
+                self._signed,
+                "POST",
+                "/fapi/v1/countdownCancelAll",
+                {"symbol": symbol, "countdownTime": str(millis)},
+            )
+        except AdapterError as exc:
+            raise self._explain(exc) from None
+        if millis:
+            self._armed.add(symbol)
+        else:
+            self._armed.discard(symbol)
+
+    async def dead_man(self, seconds: float | None, instruments: Sequence[str] = ()) -> None:
+        """Dead man's switch: Binance cancels the open orders of every traded symbol (and of
+        ``instruments``) ``seconds`` from now unless this is called again; ``None`` stops it.
+        Call it as a heartbeat (a third of ``seconds`` is a good interval).  A symbol first
+        traded later is covered by its first ``submit``."""
+        self._require_connected()
+        if seconds is not None and seconds < _MIN_DEAD_MAN_S:
+            raise ValueError(f"dead man countdown must be at least {_MIN_DEAD_MAN_S:g} seconds")
+        millis = 0 if seconds is None else int(seconds * 1000)
+        self._dead_man_ms = millis
+        symbols = {normalize_symbol(split_instrument(i)[1]) for i in instruments}
+        symbols |= self._traded | set(self._symbols.values())
+        if not millis:
+            symbols |= self._armed
+        failures: list[str] = []
+        for symbol in sorted(symbols):
+            try:
+                await self._countdown(symbol, millis)
+            except AdapterError as exc:
+                failures.append(f"{symbol}: {exc}")
+        if failures:
+            raise AdapterError(f"{self._label}: dead man switch not set: " + "; ".join(failures))
 
     async def cancel(self, client_order_id: str) -> None:
         self._require_connected()

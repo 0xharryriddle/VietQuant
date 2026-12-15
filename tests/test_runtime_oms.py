@@ -77,7 +77,7 @@ def test_happy_path_submitted_accepted_partial_filled_with_average_price():
 
 
 @pytest.mark.parametrize("terminal", [S.CANCELED, S.EXPIRED, S.REJECTED])
-def test_terminal_states_accept_nothing_further(terminal):
+def test_terminal_states_accept_no_new_state(terminal):
     oms = OrderManager()
     order = new_order(oms)
     if terminal is not S.REJECTED:
@@ -85,10 +85,59 @@ def test_terminal_states_accept_nothing_further(terminal):
     assert oms.on_order_event(report(order, terminal)).state is terminal
     with pytest.raises(InvalidTransition):
         oms.on_order_event(report(order, S.ACCEPTED))
-    with pytest.raises(InvalidTransition):
-        oms.on_fill(fill(order, "1"))
     # an exact repeat of the terminal report is a harmless duplicate
     assert oms.on_order_event(report(order, terminal)) is None
+
+
+def test_fill_on_a_never_accepted_rejected_order_is_refused():
+    oms = OrderManager()
+    order = new_order(oms)
+    oms.reject(order, "risk", 1)
+    with pytest.raises(InvalidTransition, match="fill on rejected"):
+        oms.on_fill(fill(order, "1", trade_id="t1"))
+
+
+@pytest.mark.parametrize("terminal", [S.CANCELED, S.EXPIRED, S.REJECTED])
+def test_a_fill_after_the_terminal_report_is_booked_and_the_state_kept(terminal):
+    warnings: list[str] = []
+    oms = OrderManager(on_warning=warnings.append)
+    order = new_order(oms)
+    oms.on_order_event(report(order, S.ACCEPTED))
+    oms.on_order_event(report(order, terminal, filled="4"))
+    assert [o.client_order_id for o in oms.unexplained_fills()] == [order.client_order_id]
+    late = oms.on_fill(fill(order, "4", trade_id="t1"))
+    assert late is not None and late.state is terminal and late.filled == D(4)
+    assert order.state is terminal and order.filled == D(4) and not order.is_open
+    assert order.average_price == D(5)
+    assert oms.unexplained_fills() == []  # the report is explained by the fill
+    assert oms.late_fills == 1 and len(warnings) == 1 and "t1" in warnings[0]
+    assert oms.on_fill(fill(order, "4", trade_id="t1")) is None  # a repeat is still a duplicate
+    assert order.filled == D(4)
+
+
+def test_late_fills_stop_at_the_order_quantity_and_at_filled_orders():
+    oms = OrderManager()
+    order = new_order(oms)
+    oms.on_order_event(report(order, S.ACCEPTED))
+    oms.on_order_event(report(order, S.CANCELED))
+    oms.on_fill(fill(order, "6", trade_id="t1"))
+    with pytest.raises(InvalidTransition, match="exceeds remaining"):
+        oms.on_fill(fill(order, "5", trade_id="t2"))
+    oms.on_fill(fill(order, "4", trade_id="t3"))
+    assert order.filled == D(10) and order.state is S.CANCELED
+    filled = new_order(oms)
+    oms.on_fill(fill(filled, "10", trade_id="u1"))
+    with pytest.raises(InvalidTransition, match="fill on filled"):
+        oms.on_fill(fill(filled, "1", trade_id="u2"))
+
+
+def test_a_late_fill_reaches_the_hedging_legs():
+    oms = OrderManager(oms="hedging")
+    order = new_order(oms)
+    oms.on_order_event(report(order, S.ACCEPTED))
+    oms.on_order_event(report(order, S.CANCELED))
+    oms.on_fill(fill(order, "3", trade_id="t1"))
+    assert oms.legs(INSTR) == (D(3), D(0))
 
 
 def test_invalid_transitions_raise():

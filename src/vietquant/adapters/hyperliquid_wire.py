@@ -33,7 +33,7 @@ import hashlib
 import json
 import re
 import zlib
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -1024,11 +1024,18 @@ class OrderIndex:
     ``cloid_for`` registers an id when an order is built; ``bind_oid`` records the ``oid`` the
     exchange assigned.  An event for an order this index does not know falls back to the
     ``cloid`` text (placed by another process) or the ``oid``.
+
+    :meth:`retire` is called when an order finished: its ids stay resolvable for the ``keep``
+    most recent finished orders (a fill can trail the cancel report), then they are forgotten,
+    so the maps do not grow for the life of the process.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, keep: int = 2000) -> None:
         self._client_by_cloid: dict[str, str] = {}
         self._client_by_oid: dict[int, str] = {}
+        self._oid_of: dict[str, int] = {}
+        self._finished: OrderedDict[str, None] = OrderedDict()
+        self._keep = keep
 
     def register(self, client_order_id: str) -> str:
         cloid = cloid_for(client_order_id)
@@ -1037,6 +1044,23 @@ class OrderIndex:
 
     def bind_oid(self, oid: int, client_order_id: str) -> None:
         self._client_by_oid[int(oid)] = client_order_id
+        self._oid_of[client_order_id] = int(oid)
+
+    def retire(self, client_order_id: str) -> None:
+        """The order finished: forget its ids once ``keep`` newer orders have finished."""
+        self._finished[client_order_id] = None
+        self._finished.move_to_end(client_order_id)
+        while len(self._finished) > self._keep:
+            old = self._finished.popitem(last=False)[0]
+            self._client_by_cloid.pop(cloid_for(old), None)
+            oid = self._oid_of.pop(old, None)
+            if oid is not None:
+                self._client_by_oid.pop(oid, None)
+
+    @property
+    def size(self) -> int:
+        """Ids currently remembered (cloid and oid entries)."""
+        return len(self._client_by_cloid) + len(self._client_by_oid)
 
     def resolve(self, cloid: str | None, oid: int | None) -> str | None:
         """The client order id of an order seen on the wire, or ``None`` if it is not known."""

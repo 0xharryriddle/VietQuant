@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import time
 from collections import Counter
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -1271,3 +1272,225 @@ def test_selftests_are_clean() -> None:
     assert hl.HyperliquidBroker.selftest() == []
     assert hl.HyperliquidData.selftest() == []
     assert json.dumps(hl.HyperliquidBroker.info.env).count("PRIVATE_KEY") == 1
+
+
+# ============================================================ live safety (RT-3/4/5/11/12)
+class StoppingSocket(LiveSocket):
+    """A user-stream socket that acknowledges the subscriptions and then fails."""
+
+    async def _run(self, subscribe: list[Any], on_connect: Any) -> Any:
+        ws = FakeWs()
+        self.sockets.append(ws)
+        if on_connect is not None:
+            on_connect(ws)
+        for sub in subscribe:
+            yield {"channel": "subscriptionResponse", "data": sub}
+        await asyncio.sleep(0.01)
+        raise RuntimeError("socket gave up")
+
+
+def test_a_submit_with_an_unknown_outcome_keeps_the_order_tracked(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vietquant.adapters.base import UnknownOutcome
+
+    ok = {"status": "ok", "response": {"type": "cancel", "data": {"statuses": ["success"]}}}
+    http.exchange_replies = [
+        _http.TransportError("POST https://x/exchange failed: timed out"),
+        _http.TransportError("POST https://x/exchange failed with HTTP 502: bad gateway"),
+        {"status": "ok", "response": {"type": "order"}},  # a reply nobody can read
+        ok,
+    ]
+    broker, _ = _connected(monkeypatch)
+
+    async def scenario() -> None:
+        for cid in ("c-1", "c-2", "c-3"):
+            with pytest.raises(UnknownOutcome):
+                await broker.submit(_request(cid))
+        assert set(broker._tracked) == {"c-1", "c-2", "c-3"}
+        await broker.cancel("c-1")  # still addressable: no "unknown order"
+
+    _run(_with(broker, scenario))
+    assert http.exchange_calls()[-1]["action"]["cancels"] == [
+        {"asset": 0, "cloid": w.cloid_for("c-1")}
+    ]
+
+
+def test_a_definite_refusal_untracks_the_order(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.exchange_replies = [
+        AdapterError("POST https://x/exchange failed with HTTP 400: bad"),
+        {"status": "err", "response": "User or API Wallet 0x0 does not exist."},
+    ]
+    broker, _ = _connected(monkeypatch)
+
+    async def scenario() -> None:
+        for cid in ("c-1", "c-2"):
+            with pytest.raises(AdapterError):
+                await broker.submit(_request(cid))
+        assert broker._tracked == {}
+        assert broker._index.resolve(w.cloid_for("c-1"), None) == "c-1"  # kept for a late report
+
+    _run(_with(broker, scenario))
+
+
+def test_order_status_by_cloid_reports_the_order_or_none(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broker, _ = _connected(monkeypatch)
+    cloid = w.cloid_for("c-1")
+    filled = copy.deepcopy(INFO["orderStatus_oid"])
+    filled["order"]["order"]["cloid"] = cloid
+
+    async def scenario() -> tuple[Any, Any]:
+        http.info_overrides["orderStatus"] = filled
+        found = await broker.order_status(_request("c-1"))
+        http.info_overrides["orderStatus"] = INFO["orderStatus_unknown"]
+        missing = await broker.order_status(_request("c-1"))
+        return found, missing
+
+    found, missing = _run(_with(broker, scenario))
+    assert found.client_order_id == "c-1" and found.state is OrderState.FILLED
+    assert missing is None
+    assert {c["oid"] for c in http.info_calls("orderStatus")} == {cloid}
+
+
+def test_a_stream_that_stops_makes_events_raise(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_socket(monkeypatch, StoppingSocket())
+    broker = hl.HyperliquidBroker()
+
+    async def scenario() -> list[Any]:
+        seen = []
+        with pytest.raises(AdapterError, match="user stream stopped: socket gave up"):
+            async for event in broker.events():
+                seen.append(event)
+        return seen
+
+    seen = _run(_with(broker, scenario))
+    assert any(isinstance(e, LogEvent) and "stopped" in e.message for e in seen)
+
+
+def test_the_reconnect_marker_is_machine_readable(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broker, live = _connected(monkeypatch)
+
+    async def scenario() -> Any:
+        live.queue.put_nowait(RECONNECTED)
+        return (await _drain(broker, 1))[0]
+
+    marker = _run(_with(broker, scenario))
+    assert isinstance(marker, LogEvent) and marker.data["state"] == "reconnected"
+
+
+def test_sells_and_market_orders_share_one_mid_price_request(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.exchange_replies = [RESTING, RESTING, RESTING]
+    broker, _ = _connected(monkeypatch, max_order_notional=5000)
+
+    async def scenario() -> None:
+        await broker.submit(
+            _request("s-1", side=Side.SELL, price=Decimal("47100"), quantity=Decimal("0.01"))
+        )
+        await broker.submit(
+            _request("s-2", side=Side.SELL, price=Decimal("47200"), quantity=Decimal("0.01"))
+        )
+        await broker.submit(
+            _request("m-1", order_type="market", price=None, quantity=Decimal("0.01"))
+        )
+
+    _run(_with(broker, scenario))
+    assert len(http.exchange_calls()) == 3 and len(http.info_calls("allMids")) == 1
+
+
+def test_the_mid_price_cache_expires(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.exchange_replies = [RESTING, RESTING]
+    broker, _ = _connected(monkeypatch, max_order_notional=5000, mid_ttl_s=0.0)
+
+    async def scenario() -> None:
+        for cid in ("s-1", "s-2"):
+            await broker.submit(
+                _request(cid, side=Side.SELL, price=Decimal("47100"), quantity=Decimal("0.01"))
+            )
+
+    _run(_with(broker, scenario))
+    assert len(http.info_calls("allMids")) == 2
+    with pytest.raises(ValueError, match="mid_ttl_s"):
+        hl.HyperliquidBroker(mid_ttl_s=-1)
+
+
+def test_dead_man_arms_a_deadline_ahead_and_clears_it(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ok = {"status": "ok", "response": {"type": "default"}}
+    http.exchange_replies = [ok, ok, ok]
+    broker, _ = _connected(monkeypatch)
+
+    async def scenario() -> None:
+        with pytest.raises(ValueError, match="at least"):
+            await broker.dead_man(5)
+        before = int(time.time() * 1000)
+        await broker.dead_man(60, ["HYPERLIQUID:BTC"])
+        await broker.dead_man(60)  # the heartbeat moves the deadline forward
+        await broker.dead_man(None)
+        assert before + 59_000 <= armed_time() <= int(time.time() * 1000) + 61_000
+
+    def armed_time() -> int:
+        return http.exchange_calls()[0]["action"]["time"]
+
+    _run(_with(broker, scenario))
+    first, second, cleared = http.exchange_calls()
+    assert (
+        first["action"]["type"] == "scheduleCancel"
+        and second["action"]["time"] >= first["action"]["time"]
+    )
+    assert cleared["action"] == {"type": "scheduleCancel"}
+
+
+def test_the_order_index_forgets_old_orders_but_keeps_recent_ones_for_late_fills() -> None:
+    index = w.OrderIndex(keep=3)
+    for i in range(10):
+        cid = f"c-{i}"
+        cloid = index.register(cid)
+        index.bind_oid(1000 + i, cid)
+        assert index.resolve(cloid, None) == cid
+        index.retire(cid)
+    assert index.size == 6  # three orders x (cloid, oid)
+    assert index.resolve(w.cloid_for("c-9"), None) == "c-9"  # a late fill still resolves
+    assert index.resolve(None, 1008) == "c-8"
+    assert index.resolve(w.cloid_for("c-0"), 1000) is None  # forgotten
+    # a never-retired (open) order is never forgotten
+    open_cloid = index.register("open")
+    for i in range(10, 20):
+        index.register(f"d-{i}")
+        index.retire(f"d-{i}")
+    assert index.resolve(open_cloid, None) == "open"
+
+
+def test_a_terminal_order_event_retires_its_ids(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.exchange_replies = [RESTING]
+    broker, live = _connected(monkeypatch)
+    broker._index._keep = 0  # forget at once, to see that the retirement happens
+
+    async def scenario() -> None:
+        await broker.submit(_request("c-1"))
+        cloid = w.cloid_for("c-1")
+        assert broker._index.resolve(cloid, 4242) == "c-1"
+        update = {
+            "order": {"coin": "BTC", "side": "B", "limitPx": "47000.0", "sz": "0.001", "oid": 4242,
+                      "timestamp": 5, "origSz": "0.001", "cloid": cloid},
+            "status": "canceled", "statusTimestamp": 6,
+        }  # fmt: skip
+        live.queue.put_nowait({"channel": "orderUpdates", "data": [update]})
+        await _drain(broker, 1)
+        assert broker._index.resolve(cloid, 4242) is None and broker._tracked == {}
+
+    _run(_with(broker, scenario))

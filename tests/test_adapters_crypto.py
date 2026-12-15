@@ -1213,3 +1213,36 @@ def test_live_websocket_streams_trades_quotes_and_book(factory, symbol) -> None:
     snapshot = next(e for e in events if isinstance(e, BookSnapshot))
     assert snapshot.bids[0].price < snapshot.asks[0].price
     assert not [e for e in events if isinstance(e, LogEvent) and e.level != "info"]
+
+
+def test_spot_broker_events_raise_when_the_user_stream_gives_up(monkeypatch) -> None:
+    monkeypatch.setenv("BINANCE_TESTNET_API_KEY", KEY)
+    monkeypatch.setenv("BINANCE_TESTNET_API_SECRET", SECRET)
+    monkeypatch.setattr(
+        _http, "get_json", lambda url, **kw: {"serverTime": int(time.time() * 1000)}
+    )
+    sent: list[dict[str, Any]] = []
+
+    class Socket:
+        async def send(self, text: str) -> None:
+            sent.append(json.loads(text))
+
+    async def stream(url, subscribe=(), *, decode=None, on_connect=None, **kwargs):
+        await on_connect(Socket())
+        yield wire({"id": sent[0]["id"], "status": 200, "result": {"subscriptionId": 0}})
+        raise AdapterError("websocket failed after 3 retries: boom")
+
+    monkeypatch.setattr("vietquant.adapters._ws.stream_messages", stream)
+
+    async def main() -> list[Any]:
+        broker = BinanceTestnetBroker()
+        await broker.connect()
+        seen: list[Any] = []
+        with pytest.raises(AdapterError, match="user stream stopped"):
+            async for event in broker.events():
+                seen.append(event)
+        await broker.close()
+        return seen
+
+    seen = asyncio.run(main())
+    assert any(isinstance(e, LogEvent) and "stopped" in e.message for e in seen)
