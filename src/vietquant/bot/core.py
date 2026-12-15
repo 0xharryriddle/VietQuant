@@ -18,6 +18,11 @@ Safety rules the code enforces:
   the bot was launched with ``--allow-live``, the config says ``"allow_live": true`` and
   ``VIETQUANT_ALLOW_MAINNET=1`` (the node then applies its own live checks);
 * every command, its outcome and who sent it go to ``audit.jsonl`` in the state directory.
+
+Operating rules (see ``docs/bot.md``): a session paused or stopped from the chat stays down
+across restarts and ``autostart`` until ``/run``; urgent alerts are retried for a day and kept
+on disk; a watchdog thread alerts when this loop stalls; a session that fails to start is
+reported and retried; recordings are pruned every ten minutes and free disk is watched.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
@@ -40,7 +46,7 @@ from typing import Any, Protocol
 from vietquant.bot import views
 from vietquant.bot.config import ROLES, BotConfig, zone
 from vietquant.bot.research import Job, Jobs, market_snapshot
-from vietquant.bot.sessions import Session, SessionError, SessionManager
+from vietquant.bot.sessions import Resumed, Session, SessionError, SessionManager
 from vietquant.bot.text import Raw, esc, num, pre, qty, split, t, table
 from vietquant.stats.sequential import sample_size_paired
 
@@ -51,6 +57,12 @@ log = logging.getLogger("vietquant.bot")
 _RANK = {role: i for i, role in enumerate(ROLES)}
 _JOBS_PER_USER = 2  # research jobs one user may have queued or running
 _JOBS_QUEUED = 20  # research jobs queued or running in total
+_MAINTENANCE_S = 60.0  # disk check; recordings are pruned every _PRUNE_EVERY of these
+_PRUNE_EVERY = 10
+_DISK_REPEAT_S = 3600.0  # a low-disk alert repeats this often while the disk stays low
+_RETRY_FIRST_S = 30.0  # a session that did not start is tried again after this, doubling
+_RETRY_MAX_S = 600.0
+_RETRY_REALERT = 6  # failed tries between two start_failed alerts
 # /help sections, in order
 _GROUPS = {
     "help_watch": (
@@ -192,7 +204,7 @@ class Bot:
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.config = config
-        self.ui = views.UI(config.lang, zone(config.timezone))
+        self.ui = views.UI(config.lang, zone(config.timezone), config.alerts.silence_s)
         self.transport = transport
         self.setup = setup
         self.clock = clock
@@ -205,6 +217,7 @@ class Bot:
             timeout_s=config.research_timeout_s,
             max_jobs=config.research_jobs,
             hide_env=(config.token_env, config.token_env + "_FILE"),
+            max_memory_mb=config.research_max_memory_mb,
         )
         self.jobs.on_done = self._on_job_done
         self._pending: dict[str, _Pending] = {}
@@ -215,6 +228,9 @@ class Bot:
         self._audit = _AuditLog(config.state_dir / "audit.jsonl")
         self._stop = asyncio.Event()
         self._stopping = False
+        self._bot_alerted: dict[str, float] = {}
+        self._disk_low = False
+        self._disk_alerted = 0.0
         self.stats = _Stats()
         self.commands: dict[str, Command] = {}
         self._register()
@@ -391,15 +407,37 @@ class Bot:
         self._spawn(self._alert_loop())
         self._spawn(self._dashboard_loop())
         self._spawn(self._heartbeat_loop())
+        self._spawn(self._maintenance_loop())
+        self._start_watchdog()
         if self.config.report_every_min:
             self._spawn(self._report_loop())
+        for spec in self.config.sessions.values():
+            for warning in spec.warnings:
+                log.warning("session %s: %s", spec.name, warning)
         resumed = await self.sessions.resume_saved()
+        failed = [r for r in resumed if r.error is not None]
+        for r in failed:
+            self._spawn(self._retry_start(r.name, "restart", r.error or "", first_alert=True))
+        tried = {r.name for r in resumed}
         for session in self.sessions.sessions.values():
-            if session.spec.autostart and session.spec.mode != "live" and not session.running:
+            if (
+                session.spec.autostart
+                and session.spec.mode != "live"
+                and not session.running
+                and session.name not in tried
+                and self.sessions.held(session.name) is None
+            ):
                 try:
                     await self.sessions.start(session.name, by="autostart")
                 except SessionError as exc:
                     log.warning("autostart %s failed: %s", session.name, exc.fields)
+                    failed.append(Resumed(session.name, None, error=str(exc.fields.get("error"))))
+                    self._spawn(
+                        self._retry_start(
+                            session.name, "autostart", str(exc.fields.get("error")), True
+                        )
+                    )
+        started = [r for r in resumed if r.error is None]
         lang = self.config.lang
         text = t(
             lang,
@@ -407,16 +445,104 @@ class Bot:
             sessions=len(self.sessions.sessions),
             live="yes" if self.sessions.live_allowed() else "no",
         )
-        if resumed:
-            text += "\n" + t(
+        if failed:
+            text += "\n" + t(lang, "online_failed", names=", ".join(esc(r.name) for r in failed))
+        held = [n for n in self.sessions.sessions if self.sessions.held(n)]
+        if held:
+            text += "\n" + t(lang, "online_held", names=", ".join(esc(n) for n in held))
+        if started:
+            text += "\n" + self._restarted_text(started)
+        await self._broadcast(text, silent=not (started or failed))
+        await self._stop.wait()
+
+    def _restarted_text(self, resumed: list[Resumed]) -> str:
+        """The "started again" message: which sessions, that paper accounts begin empty, the
+        ``/set`` values applied again or no longer allowed, and A/B tests that were cut."""
+        lang = self.config.lang
+        lines = [
+            t(
                 lang,
                 "restarted",
                 names=", ".join(
-                    esc(n) + ("" if m is None else f" ({num(m, 0)} min)") for n, m in resumed
+                    esc(r.name) + ("" if r.minutes is None else f" ({num(r.minutes, 0)} min)")
+                    for r in resumed
                 ),
             )
-        await self._broadcast(text, silent=not resumed)
-        await self._stop.wait()
+        ]
+        if any(self.sessions.sessions[r.name].spec.mode == "paper" for r in resumed):
+            lines.append(t(lang, "restarted_paper"))
+        for r in resumed:
+            if r.params:
+                lines.append(
+                    t(
+                        lang,
+                        "restarted_params",
+                        name=r.name,
+                        params=", ".join(f"{k} = {v}" for k, v in r.params.items()),
+                    )
+                )
+            if r.reset:
+                lines.append(t(lang, "restarted_reset", name=r.name, params=", ".join(r.reset)))
+            if r.ab:
+                lines.append(
+                    t(
+                        lang,
+                        "restarted_ab",
+                        name=r.name,
+                        param=r.ab.get("param", "?"),
+                        block=r.ab.get("block", "?"),
+                        blocks=r.ab.get("blocks", "?"),
+                    )
+                )
+        return "\n".join(lines)
+
+    async def _retry_start(self, name: str, by: str, error: str, first_alert: bool = False) -> None:
+        """A session that did not start (a venue or the resolver was down at boot): say so,
+        then try again after 30 s, 60 s, ... up to every 10 minutes, until it runs, someone
+        holds or starts it, or the bot stops.  A kill switch that is still armed is not
+        retried: it needs a person."""
+        lang = self.config.lang
+        delay = _RETRY_FIRST_S
+        tries = 1
+        if first_alert:
+            self._broadcast_nowait(t(lang, "start_failed", name=name, error=error), urgent=True)
+        while True:
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, _RETRY_MAX_S)
+            session = self.sessions.sessions[name]
+            if self._stopping or session.state in ("starting", "running", "stopping"):
+                return
+            if self.sessions.held(name) is not None:
+                return
+            tries += 1
+            try:
+                if by == "restart":
+                    result = await self.sessions.resume_one(name)
+                    if result is None:
+                        return  # nothing left to start (its time ran out, or the entry is gone)
+                    if result.error is not None:
+                        raise SessionError("start_failed", name=name, error=result.error)
+                    text = self._restarted_text([result])
+                else:
+                    await self.sessions.start(name, by=by)
+                    text = ""
+            except SessionError as exc:
+                error = str(exc.fields.get("error", exc.key))
+                if "kill switch is armed" in error:
+                    self.sessions.hold(name, "paused")
+                    self._broadcast_nowait(
+                        t(lang, "start_gave_up", name=name, error=error), urgent=True
+                    )
+                    return
+                if tries % _RETRY_REALERT == 0:
+                    self._broadcast_nowait(
+                        t(lang, "start_failed", name=name, error=error), urgent=True
+                    )
+                continue
+            await self._broadcast(
+                t(lang, "start_retry_ok", name=name, tries=tries) + ("\n" + text if text else "")
+            )
+            return
 
     async def stop(self) -> None:
         """Stop the sessions (orders cancelled, recordings flushed), the jobs and the transport.
@@ -425,10 +551,10 @@ class Bot:
             return
         self._stopping = True
         active = self.sessions.active()
-        if active:
+        await self.sessions.shutdown()  # orders cancelled and recordings closed come first
+        if active:  # queued, not awaited: the transport sends it while the jobs stop
             with contextlib.suppress(Exception):
-                await self._broadcast(t(self.config.lang, "shutdown", n=len(active)), urgent=True)
-        await self.sessions.shutdown()
+                self._broadcast_nowait(t(self.config.lang, "shutdown", n=len(active)), urgent=True)
         await self.jobs.shutdown()
         current = asyncio.current_task()
         for task in list(self._tasks):
@@ -717,6 +843,7 @@ class Bot:
         return f"{ctx.user}"
 
     async def _broadcast(self, text: str, *, silent: bool = False, urgent: bool = False) -> None:
+        """Send ``text`` to the alert chats and wait until the transport has delivered it."""
         for chat in self.config.alert_chats:
             if chat in self._muted and not urgent:
                 continue
@@ -724,6 +851,22 @@ class Bot:
                 for piece in split(text):
                     await self.transport.send(chat, piece, silent=silent, urgent=urgent)
             except Exception as exc:  # one unreachable chat must not silence the others
+                log.warning("cannot reach alert chat %s: %s", chat, exc)
+
+    def _broadcast_nowait(self, text: str, *, silent: bool = False, urgent: bool = False) -> None:
+        """Queue ``text`` for the alert chats and return at once: the alert loop must not wait
+        on Telegram, or one slow delivery would hold back every other session's alerts."""
+        for chat in self.config.alert_chats:
+            if chat in self._muted and not urgent:
+                continue
+            try:
+                for piece in split(text):
+                    sent = self.transport.send(chat, piece, silent=silent, urgent=urgent)
+                    if asyncio.iscoroutine(sent):
+                        self._spawn(_swallow(sent))
+                    elif isinstance(sent, asyncio.Future):
+                        sent.add_done_callback(_quiet)
+            except Exception as exc:
                 log.warning("cannot reach alert chat %s: %s", chat, exc)
 
     # -- commands: general ---------------------------------------------------------------------
@@ -820,7 +963,10 @@ class Bot:
         screen works for a stopped session, the others need it running."""
         ui = self.ui
         if code == "st":
-            return views.status_view(self.sessions.get(name), ui)
+            session = self.sessions.get(name)
+            text = views.status_view(session, ui)
+            held = None if session.running else self.sessions.held(name)
+            return text + (f"\n⏸ {ui('held_' + held)}" if held else "")
         session = self.sessions.running(name)
         if code == "pnl":
             return views.pnl_view(session, ui)
@@ -1171,9 +1317,10 @@ class Bot:
 
     def _last_recording(self, name: str) -> tuple[Session, Path]:
         session = self.sessions.get(name)
-        if not session.recordings:
+        recording = self.sessions.last_recording(name)
+        if recording is None:
             raise SessionError("no_recording", name=name)
-        return session, session.recordings[-1]
+        return session, recording
 
     async def cmd_audit(self, ctx: Context) -> None:
         name = self._name(ctx)
@@ -1307,14 +1454,14 @@ class Bot:
             for chat, dash in list(self._dashboards.items()):
                 if dash.session == session.name:
                     del self._dashboards[chat]
-            self._spawn(self._broadcast(text, urgent=bool(fields.get("error"))))
+            self._broadcast_nowait(text, urgent=bool(fields.get("error")))
         elif kind == "ab_finished":
             text = (
                 t(lang, "ab_finished", name=session.name)
                 + "\n"
                 + views.ab_view(fields["test"], self.ui)
             )
-            self._spawn(self._broadcast(text))
+            self._broadcast_nowait(text)
 
     async def _alert_loop(self) -> None:
         cfg = self.config.alerts
@@ -1331,17 +1478,14 @@ class Bot:
                     log.exception("alerts failed for %s", session.name)
                     continue
                 for alert in alerts:
-                    prefix = "⛔" if alert.urgent else "⚠️"
-                    text = t(self.config.lang, "alert_" + alert.key, **alert.fields)
-                    await self._broadcast(
-                        f"{prefix} <b>{esc(session.name)}</b> · {text}", urgent=alert.urgent
-                    )
+                    self._send_alert(session.name, alert)
+            self._loop_alert(cfg)
             if cfg.fills != "off" and time.monotonic() - last_fills >= 10:
                 last_fills = time.monotonic()
                 for session in self.sessions.active():
                     fills = session.monitor.take_fills() if session.monitor else []
                     if fills:
-                        await self._broadcast(
+                        self._broadcast_nowait(
                             _fills_digest(self.config.lang, self.ui, session.name, fills),
                             silent=cfg.fills == "silent",
                         )
@@ -1349,6 +1493,97 @@ class Bot:
                 for session in self.sessions.active():
                     if session.monitor is not None:
                         session.monitor.take_fills()
+
+    def _send_alert(self, session: str, alert: Any) -> None:
+        """Queue one monitor alert.  An alert about the bot as a whole (``dedupe_s``: a venue
+        down, the host clock) goes out once for all sessions, without a session name."""
+        text = t(self.config.lang, "alert_" + alert.key, **alert.fields)
+        if alert.dedupe_s > 0:
+            now = time.monotonic()
+            last = self._bot_alerted.get(alert.kind)
+            if last is not None and now - last < alert.dedupe_s:
+                return
+            self._bot_alerted[alert.kind] = now
+            self._broadcast_nowait(text, urgent=alert.urgent)
+            return
+        prefix = "⛔" if alert.urgent else "⚠️"
+        self._broadcast_nowait(f"{prefix} <b>{esc(session)}</b> · {text}", urgent=alert.urgent)
+
+    def _loop_alert(self, cfg: Any) -> None:
+        """One alert for the whole bot when the event loop ran late (every session shares it)."""
+        peak = self.sessions.take_lag_peak_ms()
+        if cfg.loop_lag_ms is None or peak <= cfg.loop_lag_ms:
+            return
+        now = time.monotonic()
+        last = self._bot_alerted.get("loop")
+        if last is not None and now - last < cfg.cooldown_s:
+            return
+        self._bot_alerted["loop"] = now
+        self._broadcast_nowait(t(self.config.lang, "alert_loop", value=f"{peak:.0f}"))
+
+    async def _maintenance_loop(self) -> None:
+        """Every minute look at the free disk space; every ten, prune the recordings."""
+        count = 0
+        while True:
+            try:
+                self._check_disk()
+                if count % _PRUNE_EVERY == 0:
+                    await self.sessions.prune_recordings()
+            except Exception:
+                log.exception("maintenance failed")
+            count += 1
+            await asyncio.sleep(_MAINTENANCE_S)
+
+    def _check_disk(self) -> None:
+        limit = self.config.alerts.min_free_gb
+        if limit is None:
+            return
+        try:
+            free = _free_gb(self.config.state_dir)
+        except OSError:
+            return
+        lang = self.config.lang
+        now = time.monotonic()
+        if free < limit:
+            if not self._disk_low or now - self._disk_alerted >= _DISK_REPEAT_S:
+                self._disk_low = True
+                self._disk_alerted = now
+                self._broadcast_nowait(
+                    t(
+                        lang,
+                        "alert_disk",
+                        free=f"{free:.1f}",
+                        path=str(self.config.state_dir),
+                        limit=f"{limit:g}",
+                    ),
+                    urgent=True,
+                )
+        elif self._disk_low:
+            self._disk_low = False
+            self._broadcast_nowait(t(lang, "alert_disk_back", free=f"{free:.1f}"))
+
+    def _start_watchdog(self) -> None:
+        """Start the out-of-loop watchdog (when the transport has one) and the task that
+        feeds it."""
+        beat = getattr(self.transport, "beat", None)
+        start = getattr(self.transport, "start_watchdog", None)
+        stall = self.config.alerts.stall_s
+        if beat is None or start is None or stall is None:
+            return
+        lang = self.config.lang
+        start(
+            stall,
+            self.config.alert_chats,
+            lambda age, where: t(lang, "stall_alert", seconds=f"{age:.0f}", where=where),
+            lambda away: t(lang, "stall_recovered", seconds=f"{away:.0f}"),
+        )
+
+        async def feed() -> None:
+            while True:
+                beat()
+                await asyncio.sleep(1.0)
+
+        self._spawn(feed())
 
     async def _dashboard_loop(self) -> None:
         while True:
@@ -1377,12 +1612,23 @@ class Bot:
                 "pid": os.getpid(),
                 "loop_lag_ms": round(self.sessions.loop_lag_ms, 1),
                 "sessions": {s.name: s.state for s in self.sessions.sessions.values()},
+                "feeds": self._feed_silence(),
                 "transport": stats() if stats is not None else {},
             }
             with contextlib.suppress(OSError):
                 tmp.write_text(json.dumps(beat), encoding="utf-8")
                 tmp.replace(path)
             await asyncio.sleep(every_s)
+
+    def _feed_silence(self) -> dict[str, float]:
+        """Per running session, the longest any of its instruments has been silent, in
+        seconds (the health check reads it)."""
+        out: dict[str, float] = {}
+        for session in self.sessions.active():
+            if session.monitor is not None:
+                with contextlib.suppress(Exception):
+                    out[session.name] = round(session.monitor.max_silence_s(), 1)
+        return out
 
     async def _report_loop(self) -> None:
         every = (self.config.report_every_min or 60) * 60
@@ -1395,11 +1641,18 @@ class Bot:
             await self._broadcast(t(self.config.lang, "report") + "\n\n" + text, silent=True)
 
 
-def health(config: BotConfig, *, max_age_s: float = 60.0, now: float | None = None) -> str | None:
+def health(
+    config: BotConfig,
+    *,
+    max_age_s: float = 60.0,
+    max_silence_s: float = 600.0,
+    now: float | None = None,
+) -> str | None:
     """``None`` when the bot that uses ``config`` is healthy, else why not: its heartbeat file
-    is missing or older than ``max_age_s`` (the event loop is stuck or the process is gone), or
-    no long poll has come back for two poll timeouts plus a minute (Telegram unreachable or
-    the token refused)."""
+    is missing or older than ``max_age_s`` (the event loop is stuck or the process is gone),
+    a running session's market data has been silent for more than ``max_silence_s`` (dead
+    feeds with a live loop), or no long poll has come back for two poll timeouts plus a
+    minute (Telegram unreachable or the token refused)."""
     path = config.state_dir / "heartbeat.json"
     moment = time.time() if now is None else now
     try:
@@ -1409,6 +1662,10 @@ def health(config: BotConfig, *, max_age_s: float = 60.0, now: float | None = No
     age = moment - float(beat.get("time", 0))
     if age > max_age_s:
         return f"heartbeat is {age:.0f} s old"
+    feeds = beat.get("feeds")
+    for name, silent in sorted(feeds.items()) if isinstance(feeds, dict) else []:
+        if isinstance(silent, int | float) and silent > max_silence_s:
+            return f"session {name}: no market data for {silent:.0f} s"
     last = float((beat.get("transport") or {}).get("last_poll", 0) or 0)
     limit = 2 * config.poll_timeout_s + 60
     started = float((beat.get("transport") or {}).get("started", 0) or 0)
@@ -1445,6 +1702,22 @@ class _AuditLog:
 
     def close(self) -> None:
         self._file.close()
+
+
+def _free_gb(path: Path) -> float:
+    """Free space on the disk that holds ``path``, in GB."""
+    return shutil.disk_usage(path).free / 1e9
+
+
+async def _swallow(awaitable: Awaitable[Any]) -> None:
+    """Run a send whose result nobody waits for; a failure is the transport's to log."""
+    with contextlib.suppress(Exception):
+        await awaitable
+
+
+def _quiet(future: asyncio.Future[Any]) -> None:
+    if not future.cancelled():
+        future.exception()
 
 
 class _Usage(Exception):

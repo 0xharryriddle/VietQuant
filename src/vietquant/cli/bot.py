@@ -4,8 +4,8 @@
   ``telegram.token_env``, default ``VQ_TELEGRAM_TOKEN``).
 * ``bot check CONFIG``: validate the config and every session's node config; with ``--online``
   also check the token with ``getMe``.
-* ``bot health CONFIG``: exit 0 when the bot running with this config is alive (a container
-  health check), 1 otherwise.
+* ``bot health CONFIG``: exit 0 when the bot running with this config is alive and its
+  sessions get market data (a container health check), 1 otherwise.
 
 The token comes from the variable named by ``telegram.token_env``, or from the file named by
 the same variable with ``_FILE`` appended (``VQ_TELEGRAM_TOKEN_FILE=/run/secrets/...``).
@@ -19,11 +19,12 @@ import logging
 import os
 import signal
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from vietquant.bot.config import BotConfig
+    from vietquant.bot.config import BotConfig, SessionSpec
 
 
 def add_bot_parser(commands: argparse._SubParsersAction) -> None:
@@ -65,6 +66,12 @@ def add_bot_parser(commands: argparse._SubParsersAction) -> None:
         type=float,
         default=60.0,
         help="oldest heartbeat accepted, in seconds (default 60; the bot writes one every 15)",
+    )
+    health.add_argument(
+        "--max-silence",
+        type=float,
+        default=600.0,
+        help="longest a running session's market data may be silent, in seconds (default 600)",
     )
 
 
@@ -127,7 +134,7 @@ def run_bot(args: argparse.Namespace) -> int:
     if args.bot_command == "health":
         from vietquant.bot.core import health
 
-        problem = health(config, max_age_s=args.max_age)
+        problem = health(config, max_age_s=args.max_age, max_silence_s=args.max_silence)
         print(problem or "ok")
         return 1 if problem else 0
     if args.bot_command == "check":
@@ -136,6 +143,7 @@ def run_bot(args: argparse.Namespace) -> int:
 
 
 def _check(config: BotConfig, token: str | None, online: bool) -> int:
+    from vietquant.bot.config import tunable_warnings
     from vietquant.runtime.node import NodeConfigError, TradingNode
 
     problems = 0
@@ -146,6 +154,15 @@ def _check(config: BotConfig, token: str | None, online: bool) -> int:
         except NodeConfigError as exc:
             problems += 1
             print(f"session {name}: {exc}")
+        warnings = list(spec.warnings)
+        if online:
+            warnings += [
+                w
+                for w in tunable_warnings(spec.config, spec.tunable, _mids(spec))
+                if w not in warnings
+            ]
+        for warning in warnings:
+            print(f"session {name}: warning: {warning}")
     roles = ", ".join(f"{u}={r}" for u, r in sorted(config.users.items()))
     print(f"users: {roles or '(none)'}; alerts to {list(config.alert_chats)}")
     print(f"token: ${config.token_env} {'set' if token else 'NOT SET'}")
@@ -162,11 +179,34 @@ def _check(config: BotConfig, token: str | None, online: bool) -> int:
     return 1 if problems else 0
 
 
+def _mids(spec: SessionSpec) -> dict[str, Decimal]:
+    """Mid prices of the session's instruments from one keyless REST call each (the notional
+    check of ``bot check --online``); an instrument whose quote cannot be read is left out."""
+    from vietquant.bot.research import market_snapshot
+
+    mids: dict[str, Decimal] = {}
+    venues = {"HYPERLIQUID": "hyperliquid", "BINANCE_USDM": "binance"}
+    for instrument in spec.instruments:
+        venue, _, symbol = instrument.partition(":")
+        key = venues.get(venue)
+        if key is None:
+            continue
+        try:
+            part = market_snapshot(symbol)[key]
+        except Exception:
+            continue
+        mid = (part or {}).get("mid")
+        if mid is not None:
+            mids[instrument] = Decimal(str(mid))
+    return mids
+
+
 def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) -> int:
     from vietquant.adapters import _dns
     from vietquant.bot.core import Bot
     from vietquant.bot.sessions import SessionManager
     from vietquant.bot.telegram import TelegramError, TelegramTransport
+    from vietquant.bot.text import t
 
     logging.basicConfig(
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),
@@ -180,11 +220,18 @@ def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) ->
     _dns.install()  # feeds reconnect and alerts go out through a resolver outage
 
     async def main() -> str | None:
+        lang = config.lang
+
+        def late_notice(chat: int | str, count: int, longest_s: float) -> str:
+            return t(lang, "alerts_delayed", count=count, minutes=max(1, round(longest_s / 60)))
+
         transport = TelegramTransport(
             token,
             api_base=config.api_base,
             poll_timeout_s=config.poll_timeout_s,
             drop_pending=args.drop_pending,
+            outbox=config.state_dir / "outbox.jsonl",
+            late_notice=late_notice,
         )
         sessions = SessionManager(config, allow_live=args.allow_live)
         bot = Bot(config, transport, sessions=sessions, setup=args.setup)

@@ -142,20 +142,20 @@ print(f"wrote {sink.written} events")
 ```bash
 python make_ticks.py
 find data -type f
-head -c 600 data/ticks/2026-01-05/quote__SIM_XYZ.jsonl
+head -c 600 data/ticks/2026-01-05/run-*/quote__SIM_XYZ.jsonl
 ```
 
 ```console
 wrote 14400 events
-data/ticks/2026-01-05/trade__SIM_XYZ.jsonl
-data/ticks/2026-01-05/quote__SIM_XYZ.jsonl
+data/ticks/2026-01-05/run-103910-b090/trade__SIM_XYZ.jsonl
+data/ticks/2026-01-05/run-103910-b090/quote__SIM_XYZ.jsonl
 {"kind":"quote","ts_event":1767603600000000000,"ts_init":1767603600000000000,"instrument":"SIM:XYZ","bid":"99.99","bid_size":"45","ask":"100.01","ask_size":"55"}
 {"kind":"quote","ts_event":1767603600100000000,"ts_init":1767603600100000000,"instrument":"SIM:XYZ","bid":"100.00","bid_size":"45","ask":"100.02","ask_size":"55"}
 {"kind":"quote","ts_event":1767603600200000000,"ts_init":1767603600200000000,"instrument":"SIM:XYZ","bid":"100.00","bid_size":"55","ask":"100.02","ask_size":"45"}
 {"kind":"quote","ts_event":1767603600300000000,"ts_init":1767603600300000000,"instrument":"SIM:XYZ","bid":"100.0
 ```
 
-This is the recorder's file layout: one file per UTC day, event kind and instrument, one JSON object per line, decimals as strings.
+This is the recorder's file layout: one file per UTC day, run, event kind and instrument, one JSON object per line, decimals as strings. The run folder (`run-<HHMMSS>-<id>`, here `run-103910-b090`; yours will differ) belongs to one process, so a restarted recorder never appends to a file an earlier process left unfinished. Readers such as `replay.files` and `read_jsonl` take the top directory and merge every run by time.
 
 Now the strategy, `imbalance.py`. It buys when the bid side holds at least `enter` of the top-of-book size, and sells everything when the share falls to `1 - enter` or lower. It only acts when none of its orders is still working:
 
@@ -389,7 +389,7 @@ find runs -type f | xargs ls -l
 -rw-r--r-- 1 sense wheel  25672 Nov 20 10:45 runs/binance/2026-11-20/trade__BINANCE_BTCUSDT.jsonl.gz
 ```
 
-(The `10:45` timestamps are local time on the machine that ran this.) Turn the paper config into a replay config: drop the feeds and the recorder, switch to a backtest on the simulated venue with the same 50 ms latency, and point `replay.files` at the recording directory. `jq` does it in one line:
+(The `10:45` timestamps are local time on the machine that ran this. This listing was captured before recordings got a per-run folder: with the current recorder the same files sit one level deeper, in `runs/binance/2026-11-20/run-<HHMMSS>-<id>/`. Everything below reads the directory, so it works with either layout.) Turn the paper config into a replay config: drop the feeds and the recorder, switch to a backtest on the simulated venue with the same 50 ms latency, and point `replay.files` at the recording directory. `jq` does it in one line:
 
 ```bash
 jq 'del(.feeds, .record) | .mode="backtest" | .venue={"type":"sim","latency_ns":50000000,"queue":"back"} | .replay={"files":["runs/binance"]}' paper.json > replay.json

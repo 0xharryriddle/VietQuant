@@ -13,9 +13,10 @@ raises ``ValueError`` (replaying it would break causality).  A Parquet reader on
 
 from __future__ import annotations
 
-import gzip
 import heapq
 import json
+import warnings
+import zlib
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import IO
@@ -27,10 +28,144 @@ from vietquant.runtime.events import BarEvent, Event, event_from_dict, instrumen
 Source = Iterable[Event] | str | Path
 
 
-def _open_text(path: Path) -> IO[str]:
-    if path.suffix == ".gz":
-        return gzip.open(path, "rt", encoding="utf-8")  # type: ignore[return-value]
-    return path.open("r", encoding="utf-8")
+_MAGIC = b"\x1f\x8b\x08"
+_CHUNK = 1 << 20
+_OK = object()  # a gzip member ended cleanly
+_BAD = object()  # damaged region: the lines around it cannot be trusted
+
+
+def _find_magic(handle: IO[bytes], offset: int) -> tuple[int | None, bool]:
+    """Offset of the next gzip member header at or after ``offset`` (``None`` at the end of
+    the file) and whether anything but zero padding lies before it."""
+    handle.seek(offset)
+    tail = b""
+    junk = False
+    while True:
+        block = handle.read(_CHUNK)
+        data = tail + block
+        at = data.find(_MAGIC)
+        if at >= 0:
+            return offset + at, junk or bool(data[:at].strip(b"\x00"))
+        if not block:
+            return None, junk or bool(data.strip(b"\x00"))
+        skipped = data[:-2]
+        junk = junk or bool(skipped.strip(b"\x00"))
+        tail = data[-2:]
+        offset += len(skipped)
+
+
+def _gz_stream(path: Path, notes: list[str]) -> Iterator[object]:
+    """Decompressed bytes of a gzip file member by member, ``_OK`` after each clean member.
+    A damaged or truncated member (an unterminated one from a crash, a zero-filled region)
+    ends with ``_BAD``; reading then resumes at the next member header after that member's
+    start, so a member appended behind the damage is still read.  ``notes`` describes damage."""
+    with path.open("rb") as handle:
+        pos = 0
+        resync = False
+        while True:
+            at, junk = _find_magic(handle, pos)
+            if junk and not resync:
+                notes.append(f"unreadable bytes before offset {pos if at is None else at}")
+                yield _BAD
+            if at is None:
+                return
+            resync = False
+            handle.seek(at)
+            dec = zlib.decompressobj(31)
+            end = at
+            failure = ""
+            while True:
+                data = handle.read(_CHUNK)
+                if not data:
+                    failure = "truncated"
+                    break
+                try:
+                    out = dec.decompress(data)
+                except zlib.error as exc:
+                    failure = f"damaged ({exc})"
+                    break
+                if out:
+                    yield out
+                if dec.eof:
+                    end += len(data) - len(dec.unused_data)
+                    break
+                end += len(data)
+            if failure:
+                notes.append(f"member at offset {at} is {failure}")
+                yield _BAD
+                pos, resync = at + 1, True
+            else:
+                yield _OK
+                pos = end
+
+
+def _plain_stream(path: Path) -> Iterator[object]:
+    with path.open("rb") as handle:
+        while block := handle.read(_CHUNK):
+            yield block
+
+
+def _read_file(target: Path) -> Iterator[Event]:
+    """Events of one ``.jsonl[.gz]`` file.  A malformed line inside a clean file raises
+    ``ValueError``; damage (a truncated or corrupt gzip member, a malformed last line) is
+    skipped with one warning naming the file and the number of events kept."""
+    gz = target.suffix == ".gz"
+    notes: list[str] = []
+    stream = _gz_stream(target, notes) if gz else _plain_stream(target)
+    kept = 0
+    number = 0
+    pending = b""
+    last: tuple[int, Exception] | None = None  # malformed, and maybe the last line
+    bad: tuple[int, Exception] | None = None  # malformed with lines after it
+    chunks = iter(stream)
+
+    def failure(item: tuple[int, Exception]) -> ValueError:
+        return ValueError(f"{target}:{item[0]}: {item[1]}")
+
+    def lines() -> Iterator[bytes]:
+        nonlocal pending
+        for chunk in chunks:
+            if chunk is _OK or chunk is _BAD:
+                yield chunk  # type: ignore[misc]
+                continue
+            *whole, pending = (pending + chunk).split(b"\n")  # type: ignore[operator]
+            yield from whole
+        yield pending
+
+    for raw in lines():
+        if raw is _BAD:
+            pending, last, bad = b"", None, None
+            continue
+        if raw is _OK:
+            if bad is not None:
+                raise failure(bad)
+            continue
+        number += 1
+        raw = raw.strip()
+        if not raw:
+            continue
+        if last is not None:  # that malformed line was not the last one
+            if gz:
+                bad = bad or last
+            else:
+                raise failure(last)
+            last = None
+        try:
+            event = event_from_dict(json.loads(raw.decode("utf-8")))
+        except (ValueError, TypeError, KeyError) as exc:
+            last = (number, exc)
+            continue
+        kept += 1
+        yield event
+    if bad is not None and not notes:
+        raise failure(bad)
+    if last is not None:
+        notes.append(f"malformed last line {last[0]} ({last[1]})")
+    if notes:
+        shown = "; ".join(notes[:3]) + (f"; and {len(notes) - 3} more" if len(notes) > 3 else "")
+        warnings.warn(
+            f"{target}: damaged recording, kept {kept} events ({shown})", RuntimeWarning, 2
+        )
 
 
 def read_jsonl(
@@ -40,7 +175,11 @@ def read_jsonl(
     instruments: Iterable[str] | None = None,
 ) -> Iterator[Event]:
     """Events from one JSONL(.gz) file, or from every ``*.jsonl[.gz]`` under a directory
-    (merged by time).  Malformed lines raise ``ValueError`` naming file and line.
+    (merged by time).  A malformed line raises ``ValueError`` naming file and line.  Damage
+    left by a crash is skipped instead, with one ``RuntimeWarning`` per file naming how many
+    events were kept: a gzip member that was never finished or is corrupt (reading resumes at
+    the next member header, so data appended after the damage is kept), and a malformed last
+    line.  The other files of a directory are still read.
 
     ``kinds`` and ``instruments`` keep only those events; in a directory the recorder's file
     names (``<kind>__<VENUE>_<SYMBOL>.jsonl[.gz]``) pick the files, so a recording made with
@@ -74,15 +213,7 @@ def read_jsonl(
             ):
                 yield event
         return
-    with _open_text(target) as handle:
-        for number, line in enumerate(handle, 1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                yield event_from_dict(json.loads(line))
-            except (ValueError, TypeError, KeyError) as exc:
-                raise ValueError(f"{target}:{number}: {exc}") from None
+    yield from _read_file(target)
 
 
 def _file_matches(path: Path, kinds: frozenset[str] | None, tags: set[str] | None) -> bool:

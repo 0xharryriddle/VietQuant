@@ -2531,6 +2531,12 @@ class TradingNode:
             except Exception as exc:
                 rt.log("error", f"supervision failed: {type(exc).__name__}: {exc}", "node")
                 diag.record_error(__name__, "supervise", exc)
+            if self._recorder is not None:
+                try:
+                    self._recorder.tick()  # bounded loss on a crash: finish gzip members, fsync
+                except Exception as exc:
+                    rt.log("error", f"recorder sync failed: {type(exc).__name__}: {exc}", "node")
+                    diag.record_error(__name__, "recorder_sync", exc)
 
     def _poll_trigger_file(self) -> None:
         path = self._trigger_path
