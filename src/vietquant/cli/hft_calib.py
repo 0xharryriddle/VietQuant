@@ -6,7 +6,7 @@ Wire into :mod:`vietquant.cli.hft`::
     add_hft_calib_parsers(actions)          # at the end of add_hft_parser
     _HANDLERS.update(HANDLERS)              # next to the other handlers
 
-A recording is a recorder JSONL(.gz) file or directory (``vietquant live record``), a hft CSV tape
+A recording is a recorder JSONL(.gz) file or directory (``vietquant feed record``), a hft CSV tape
 (``--tick-size`` and ``--lot-size`` then needed) or, with ``--lake``, the root of a lake.
 """
 

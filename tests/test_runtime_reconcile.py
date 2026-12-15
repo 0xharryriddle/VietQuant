@@ -298,7 +298,7 @@ def node_config(**overrides: object) -> dict[str, object]:
     return config
 
 
-async def until(predicate: Callable[[], object], timeout: float = 3.0) -> None:
+async def until(predicate: Callable[[], object], timeout: float = 3.0) -> None:  # noqa: ASYNC109
     deadline = time.monotonic() + timeout
     while not predicate():
         if time.monotonic() > deadline:
@@ -306,7 +306,7 @@ async def until(predicate: Callable[[], object], timeout: float = 3.0) -> None:
         await asyncio.sleep(0.005)
 
 
-async def drive(node: TradingNode, scenario: Callable[[], object], timeout: float = 5.0):
+async def drive(node: TradingNode, scenario: Callable[[], object], timeout: float = 5.0):  # noqa: ASYNC109
     """Run ``node`` as a task, wait until it is started, run ``scenario`` (a coroutine
     function) against it, stop the node and return its result."""
     task = asyncio.create_task(node.run_live(install_signal_handlers=False))

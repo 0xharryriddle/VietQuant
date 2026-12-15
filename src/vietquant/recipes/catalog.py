@@ -15,7 +15,7 @@ from typing import Any
 from vietquant.recipes.model import Recipe
 
 
-def R(  # noqa: N802 - table constructor, kept short on purpose
+def R(
     id: str,
     category: str,
     vi_title: str,

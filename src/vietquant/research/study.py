@@ -121,7 +121,7 @@ class StudyError(ValueError):
     """Invalid study operation (unknown study, bad series, sealing conflict, ...)."""
 
 
-class LockboxSpent(StudyError):  # noqa: N818 - public name fixed by the contract
+class LockboxSpent(StudyError):
     """The lockbox was already opened; ``force=True`` reopens it and contaminates the study."""
 
 
@@ -431,7 +431,7 @@ def _store(path: str | Path | None) -> ExperimentStore:
 
 @contextmanager
 def _connect(store: ExperimentStore) -> Iterator[Any]:
-    with store._connect() as conn:  # noqa: SLF001 - same package family, shared locking
+    with store._connect() as conn:
         conn.executescript(_SCHEMA)
         yield conn
 

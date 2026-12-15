@@ -114,7 +114,7 @@ def test_advance_uses_cheapest_lot_first_and_reports_the_uncovered_rest() -> Non
     fees = {date(2026, 3, 6): D("0.01"), date(2026, 3, 12): D("0.05")}
     draws, left = ledger.plan(D(150), lambda due: fees[due])
     assert [i for i, _, _ in draws] == [1, 0]  # the earlier due date first
-    covered = sum((d * (1 - fees[ledger._lots[i][0]]) for i, d, _ in draws), D(0))  # noqa: SLF001
+    covered = sum((d * (1 - fees[ledger._lots[i][0]]) for i, d, _ in draws), D(0))
     assert left == 0 and covered == pytest.approx(D(150), abs=D("1e-20"))
     draws, left = ledger.plan(D(1000), lambda due: fees[due])
     assert left > 0  # 100 * 0.99 + 100 * 0.95 = 194 is all there is

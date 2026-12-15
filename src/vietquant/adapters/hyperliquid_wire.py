@@ -237,7 +237,7 @@ def pack(value: Any) -> bytes:
     return bytes(out)
 
 
-def _pack(value: Any, out: bytearray) -> None:  # noqa: C901 - one flat dispatch
+def _pack(value: Any, out: bytearray) -> None:
     if value is None:
         out.append(0xC0)
     elif value is True:

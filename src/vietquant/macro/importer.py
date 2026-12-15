@@ -88,7 +88,7 @@ def read_csv(
     seasonal: str = "",
     scale: int = 0,
     source_url: str = "",
-    license: str = "",  # noqa: A002 - SeriesMeta field name
+    license: str = "",
     notes: Iterable[str] = (),
     dates_from: str | None = None,
     indicator: str | None = None,

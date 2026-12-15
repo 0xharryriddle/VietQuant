@@ -385,7 +385,7 @@ def test_ml_signal_validation_and_registration(tmp_path) -> None:  # type: ignor
         )
         assert run.summary["strategy"]["name"] == "ml_signal"
     finally:
-        if "ml_signal" in strategies._registered:  # noqa: SLF001
+        if "ml_signal" in strategies._registered:
             strategies.unregister("ml_signal")
 
 

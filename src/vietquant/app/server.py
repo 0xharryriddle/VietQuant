@@ -730,7 +730,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
         protocol_version = "HTTP/1.1"
         server_version = "VietQuantApp"
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: object) -> None:
             """Silence per-request logging."""
 
         # ---- responses
@@ -817,10 +817,10 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 raise ApiError(400, "invalid_json", "Request body is not valid JSON.") from None
 
         # ---- dispatch
-        def do_GET(self) -> None:  # noqa: N802 - http.server API
+        def do_GET(self) -> None:
             self._dispatch("GET")
 
-        def do_POST(self) -> None:  # noqa: N802 - http.server API
+        def do_POST(self) -> None:
             self._dispatch("POST")
 
         def _dispatch(self, method: str) -> None:

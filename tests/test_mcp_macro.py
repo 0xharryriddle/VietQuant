@@ -280,7 +280,7 @@ def test_reads_do_not_write(session: ResearchSession, store_path: Path) -> None:
     call(session, "macro_search")
     call(session, "macro_series", series=f"{FAKE}:UNRATE")
     assert store_path.stat().st_mtime_ns == before
-    with session.registry and pytest.raises(Exception):  # noqa: B017 - read-only connection
+    with session.registry and pytest.raises(Exception):
         from vietquant.mcp.macro_tools import _holder
 
         _holder(session).store._db.execute("DELETE FROM series")

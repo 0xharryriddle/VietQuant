@@ -215,7 +215,7 @@ def zscore_reversion(
     panel: Panel,
     window: Any = 20,
     entry: Any = 2.0,
-    exit: Any = 0.5,  # noqa: A002 - mirrors the strategy parameter
+    exit: Any = 0.5,
     symbols: Sequence[str] | None = None,
     gross: Any = 0.95,
     long_only: bool = False,

@@ -292,7 +292,7 @@ def oracle(
     sl=None,
     tp=None,
     tsl=None,
-    act=None,  # noqa: E741
+    act=None,
     time_bars=None,
     fee=0.0,
     slip=0.0,

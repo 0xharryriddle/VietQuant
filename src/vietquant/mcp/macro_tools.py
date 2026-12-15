@@ -183,9 +183,9 @@ def _chain_providers(concept_id: str) -> list[str]:
     """Providers of a concept's generic candidate chain, in order of preference."""
     from vietquant.macro import concepts as mod
 
-    patterns: list[str] = [t.pattern for t in mod._EUROSTAT.get(concept_id, ())]  # noqa: SLF001
-    patterns += list(mod._EURO_AREA.get(concept_id, ()))  # noqa: SLF001
-    patterns += [t.pattern for t in mod._GLOBAL.get(concept_id, ())]  # noqa: SLF001
+    patterns: list[str] = [t.pattern for t in mod._EUROSTAT.get(concept_id, ())]
+    patterns += list(mod._EURO_AREA.get(concept_id, ()))
+    patterns += [t.pattern for t in mod._GLOBAL.get(concept_id, ())]
     return list(dict.fromkeys(p.split(":", 1)[0] for p in patterns))
 
 
@@ -550,7 +550,7 @@ def _fetch(session: ResearchSession, args: dict[str, Any]) -> dict[str, Any]:
                             f"{provider} needs an API key: the operator must set "
                             f"{' or '.join(info.env) or 'its key'} in the server environment"
                         )
-                    ingested.append(cli._ingest_one(store, sid, start, end).to_dict())  # noqa: SLF001
+                    ingested.append(cli._ingest_one(store, sid, start, end).to_dict())
                 except (AdapterError, MacroError, ValueError, OSError, sqlite3.Error) as exc:
                     errors.append({"series": sid, "error": scrub(str(exc)) or type(exc).__name__})
             if concept_id:

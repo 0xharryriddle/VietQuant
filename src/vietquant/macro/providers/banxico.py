@@ -161,7 +161,7 @@ class BanxicoProvider:
         observed: dict[date, Decimal] = {}
         for row in entry.get("datos") or []:
             try:
-                day = datetime.strptime(str(row["fecha"]), "%d/%m/%Y").date()  # noqa: DTZ007
+                day = datetime.strptime(str(row["fecha"]), "%d/%m/%Y").date()
             except (KeyError, ValueError):
                 continue
             value = parse_decimal(str(row.get("dato", "")).replace(",", ""))

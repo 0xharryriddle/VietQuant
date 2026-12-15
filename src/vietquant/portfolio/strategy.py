@@ -245,7 +245,7 @@ class OptimizedPortfolio(Strategy):
         self._since: int | None = None
         self._last: dict[str, float] = {}
 
-    def on_start(self, ctx: Context) -> None:  # noqa: B027
+    def on_start(self, ctx: Context) -> None:
         chosen = self._selection if self._selection is not None else ctx.symbols
         unknown = sorted(set(chosen) - set(ctx.symbols))
         if unknown:

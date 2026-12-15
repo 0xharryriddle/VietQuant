@@ -13,9 +13,9 @@ import pytest
 
 pytest.importorskip("numpy")
 
-from vietquant.trapbench import oracle, worlds  # noqa: E402
-from vietquant.trapbench.runner import robustness, run_trap  # noqa: E402
-from vietquant.trapbench.traps import TRAPS  # noqa: E402
+from vietquant.trapbench import oracle, worlds
+from vietquant.trapbench.runner import robustness, run_trap
+from vietquant.trapbench.traps import TRAPS
 
 D = Decimal
 NEW = ("stop_gap", "intrabar_conflict", "t2_stop", "lookahead_indicator", "margin_call")

@@ -63,8 +63,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    tokens = sys.argv[1:] if argv is None else argv
+    args = build_parser(tokens).parse_args(tokens)
     try:
         for value in vars(args).values():
             if isinstance(value, str):

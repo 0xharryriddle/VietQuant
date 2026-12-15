@@ -536,7 +536,7 @@ class LeungLiThresholds:
     stop_entry_high: float | None
 
 
-def _fg(kappa: float, theta: float, sigma: float, rate: float):  # noqa: ANN202
+def _fg(kappa: float, theta: float, sigma: float, rate: float):
     def f(x: float, d: int = 0) -> float:
         return leung_li_f(x, kappa, theta, sigma, rate, d)
 
@@ -653,7 +653,7 @@ def _stop_loss_coefficients(
     stop: float,
     f,
     g,
-    cost: float,  # noqa: ANN001
+    cost: float,
 ) -> tuple[float, float]:
     det = f(b) * g(stop) - f(stop) * g(b)
     c_coef = ((b - cost) * g(stop) - (stop - cost) * g(b)) / det

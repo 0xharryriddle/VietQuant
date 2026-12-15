@@ -120,7 +120,7 @@ def _distribution(import_name: str) -> str:
         return _IMPORT_TO_DIST[import_name]
     try:
         owners = importlib.metadata.packages_distributions().get(import_name)
-    except Exception:  # noqa: BLE001 - broken metadata must not stop a dependency report
+    except Exception:
         owners = None
     return _norm(owners[0]) if owners else _norm(import_name)
 
@@ -184,7 +184,7 @@ def _import_modules(names: Iterable[str], extras: _Extras) -> tuple[int, list[di
         try:
             importlib.import_module(name)
             ok += 1
-        except (Exception, SystemExit) as exc:  # noqa: BLE001 - the report is the handler
+        except (Exception, SystemExit) as exc:
             missing = (
                 (exc.name or "").partition(".")[0] if isinstance(exc, ModuleNotFoundError) else ""
             )
@@ -203,7 +203,7 @@ def _check_slot(slot_id: str, layer_id: str, *, selftest: bool) -> tuple[dict, l
     try:
         registry = layers.slot(slot_id)
         infos = {info.name: info for info in registry.describe()}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return counts, [_failure(layer_id, "slot", slot_id, exc, slot=slot_id)]
     for name, info in infos.items():
         counts["total"] += 1
@@ -219,7 +219,7 @@ def _check_slot(slot_id: str, layer_id: str, *, selftest: bool) -> tuple[dict, l
             continue
         try:
             value = registry.get(name)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             if name in registry.reserved and "built into" in str(exc):
                 counts["ok"] += 1  # implemented by the code that owns the slot
             else:
@@ -237,7 +237,7 @@ def _check_slot(slot_id: str, layer_id: str, *, selftest: bool) -> tuple[dict, l
                 isinstance(p, str) for p in problems
             ):
                 problems = [f"selftest() returned {type(problems).__name__}, not a list of str"]
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             problems = [_first_line(exc)]
         if problems:
             counts["selftest_failed"] += 1

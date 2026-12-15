@@ -10,8 +10,8 @@ import pytest
 
 pytest.importorskip("matplotlib")
 
-from vietquant.studio import charts  # noqa: E402
-from vietquant.studio.charts import ChartMeta  # noqa: E402
+from vietquant.studio import charts
+from vietquant.studio.charts import ChartMeta
 
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
 

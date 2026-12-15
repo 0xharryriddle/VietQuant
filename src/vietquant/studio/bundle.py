@@ -99,9 +99,9 @@ def write_bundle(
     sheet: FactSheet,
     draft: Draft,
     *,
-    charts: Mapping[str, bytes] = {},  # noqa: B006
-    files: Mapping[str, bytes | str] = {},  # noqa: B006
-    carousels: Mapping[str, Carousel] = {},  # noqa: B006
+    charts: Mapping[str, bytes] = {},
+    files: Mapping[str, bytes | str] = {},
+    carousels: Mapping[str, Carousel] = {},
 ) -> Path:
     """Write the bundle into ``out_dir`` (created) and return it.
 

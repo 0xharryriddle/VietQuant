@@ -57,7 +57,7 @@ class Env:
         """For discrete actions: which ones are valid now.  ``None`` means all of them."""
         return None
 
-    def close(self) -> None:  # noqa: B027 - optional hook
+    def close(self) -> None:
         """Release resources.  The built-in environments hold none."""
 
     @classmethod

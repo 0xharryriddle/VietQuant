@@ -475,7 +475,7 @@ _DEDUP_MODES = ("near", "exact", "none")
 def prepare(
     docs: Iterable[Document],
     *,
-    policy: QualityPolicy = QualityPolicy(),  # noqa: B008 - frozen dataclass
+    policy: QualityPolicy = QualityPolicy(),
     dedup: str = "near",
     scrub: bool = True,
     dedup_threshold: float = 0.8,
@@ -757,7 +757,7 @@ def _collect(paths: Iterable[str | Path], kinds: tuple[str, ...]) -> list[tuple[
 def ingest(
     paths: str | Path | Iterable[str | Path],
     *,
-    license: str,  # noqa: A002 - mirrors Document.license
+    license: str,
     source: str | None = None,
     kinds: Sequence[str] = _INGEST_KINDS,
     keep_code: bool = False,
@@ -955,7 +955,7 @@ def _rulebook_text(rules: Any, lang: str, year: int) -> str:
             f"Biên độ giá: ±{band} quanh giá tham chiếu"
             if vi
             else f"Daily price band: ±{band} around the reference price"
-        )  # noqa: E501
+        )
         if rules.wide_band is not None and rules.wide_band.pct != rules.band.pct:
             wide = _percent(rules.wide_band.pct, lang)
             text += f"; ngày niêm yết đầu tiên ±{wide}" if vi else f"; first listing day ±{wide}"

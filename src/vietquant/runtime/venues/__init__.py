@@ -114,7 +114,7 @@ class BrokerVenue:
         """Submits created but not finished (queued or inside ``broker.submit``)."""
         return len(self._submits)
 
-    async def settle(self, timeout: float) -> int:
+    async def settle(self, timeout: float) -> int:  # noqa: ASYNC109 - a deadline argument
         """Wait up to ``timeout`` seconds for the submits in flight now to finish; returns how
         many there were.  What a kill switch needs before it cancels a second time."""
         pending = set(self._submits)

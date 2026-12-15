@@ -30,7 +30,7 @@ SPECS = {
 class Handler(BaseHTTPRequestHandler):
     """Item ``i`` (the number ``i + 1``) is answered right when ``i`` is even, else wrong."""
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         server = self.server
         server.requests.append({"auth": self.headers.get("Authorization"), "body": body})

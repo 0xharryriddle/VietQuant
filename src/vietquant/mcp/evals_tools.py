@@ -147,7 +147,7 @@ def _evals_compare(session: ResearchSession, args: dict[str, Any]) -> dict[str, 
     from vietquant.evals import compare, report
     from vietquant.evals.core import EvalError
 
-    paths = [session._resolve_csv(args[key]) for key in ("a_path", "b_path")]  # noqa: SLF001
+    paths = [session._resolve_csv(args[key]) for key in ("a_path", "b_path")]
     try:
         a, b = (report.load_result(p) for p in paths)
         outcome = compare.compare(a, b)

@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_factor_zoo import zoo  # noqa: E402
+from test_factor_zoo import zoo
 
-from vietquant.cli.main import main  # noqa: E402
+from vietquant.cli.main import main
 
 
 def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:

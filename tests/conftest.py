@@ -2,19 +2,106 @@
 
 from __future__ import annotations
 
+import os
+import random
 from typing import Any
 
 import pytest
 
-# Files whose tests take minutes (nested verification runs).  They start first, so that under
+# Files whose tests take a minute (a nested verification run).  They start first, so that under
 # pytest-xdist they overlap with the rest instead of ending the run alone.
 _SLOW_FIRST = ("test_verify_execution_guard.py",)
-# Files whose tests are independent of each other and take a minute or more each: under
+# Files whose tests are independent of each other and take a while each: under
 # ``--dist loadfile`` each of their tests may go to a different worker.
 _SPLIT = ("test_verify_execution_guard.py",)
 
+# Tests that take more than about 5 s on a developer machine, selected with ``-m slow`` and
+# deselected with ``-m "not slow"``.  Kept here, not on the tests, so one list shows the tier.
+# Entries are ``file::test`` (parametrisations included) or a ``file::prefix*`` pattern.
+_SLOW_FILES = frozenset({"test_verify_execution_guard.py"})
+_SLOW_TESTS = frozenset(
+    {
+        "test_audit_attack_network.py::test_l2_connection_cap_refuses_excess_connections",
+        "test_diag_cli.py::test_diag_is_a_top_level_command",
+        "test_diag_cli.py::test_run_returns_the_exit_code_of_the_command",
+        "test_expr_mining.py::test_dsr_rejects_best_of_noise",
+        "test_expr_mining.py::test_mutator_proposes_valid_new_variants_of_the_best",
+        "test_expr_mining.py::test_planted_factor_recovered_in_top3",
+        "test_fast_numba.py::test_signals_with_stops",
+        "test_layers.py::test_cli_lists_shows_and_checks",
+        "test_layers.py::test_every_package_has_a_layer_and_no_import_points_upward",
+        "test_layers_tools.py::test_the_closure_covers_every_import_the_layer_scanner_sees",
+        "test_macro_us_keyless.py::test_fed_errors",
+        "test_mcp_research.py::test_portfolio_optimize_records_one_trial_each",
+        "test_ml_topn.py::test_topn_study_end_to_end_with_a_light_model",
+        "test_portfolio1_meanrisk.py::"
+        "test_cutting_plane_measures_reach_the_grid_optimum_and_are_labelled_approximate",
+        "test_portfolio_opt.py::test_solver_accuracy_at_scale",
+        "test_recipes.py::test_recipes_run_part_a",
+        "test_regimes_cli.py::test_example_config_runs_within_budget",
+        "test_research_simulation.py::test_grouped_snapshot_backtest_selection_and_walk_forward",
+        "test_research_simulation.py::"
+        "test_grouped_snapshot_strategy_refuses_conflicts_without_store_changes",
+        "test_research_simulation.py::test_snapshot_group_rejects_conflicts_and_preserves_store",
+        "test_rl_catalog.py::test_rl_example_configs_run_from_the_cli",
+        "test_rl_cli.py::test_portfolio_example_runs_in_full_within_budget",
+        "test_rl_offline_study.py::test_example_config_runs",
+        "test_rl_offline_study.py::test_study_is_deterministic_for_a_seed",
+        "test_rl_offline_study.py::test_tables_and_summary_follow_the_contract",
+        "test_rl_pairs.py::test_baselines_beat_flat_net_of_costs_and_costs_matter",
+        "test_rl_pairs.py::test_tabular_q_learns_a_band_policy_that_beats_flat_net_of_costs",
+        "test_rl_torch_agents.py::"
+        "test_qr_quantiles_approximate_the_return_distribution_of_a_stochastic_reward",
+        "test_rl_wealth.py::test_goal_mode_browne_policy_reaches_analytic_probability",
+        "test_search_samplers.py::test_model_based_samplers_beat_random_on_a_quadratic",
+        "test_statarb_strategies.py::test_multiple_testing_guard_rejects_random_walks",
+        "test_studio_market.py::test_build_report_with_charts",
+        "test_synth.py::test_fit_merton_recovers_jump_parameters",
+        "test_trapbench_realism.py::"
+        "test_every_seed_1_to_20_vietquant_matches_the_oracle_and_naive_misses",
+        "test_tutorial_hedge_fund.py::test_every_block_prints_what_the_page_shows",
+        "test_viz_research.py::test_portfolio_opt_frontiers_are_efficient",
+    }
+)
+
+
+def _is_slow(item: pytest.Item) -> bool:
+    name = item.path.name
+    if name in _SLOW_FILES:
+        return True
+    test = getattr(item, "originalname", None) or item.name
+    return f"{name}::{test}" in _SLOW_TESTS or (
+        name == "test_recipes.py" and test.startswith("test_recipes_run_part_")
+    )
+
+
+def _shuffle_within_files(items: list[pytest.Item], seed: str) -> None:
+    """Shuffle the tests of each file among themselves, keeping the order of the files.
+
+    The order of one file depends only on the seed and the file name, so every xdist worker
+    computes the same one, and a file still runs on one worker under ``--dist loadfile``.
+    """
+    by_file: dict[Any, list[pytest.Item]] = {}
+    for item in items:
+        by_file.setdefault(item.path, []).append(item)
+    items.clear()
+    for path, group in by_file.items():
+        random.Random(f"{seed}|{path.name}").shuffle(group)
+        items.extend(group)
+
+
+def pytest_report_header(config: pytest.Config) -> str | None:
+    seed = os.environ.get("VIETQUANT_TEST_SHUFFLE")
+    return f"test order: shuffled within each file, seed {seed}" if seed else None
+
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        if _is_slow(item):
+            item.add_marker(pytest.mark.slow)
+    seed = os.environ.get("VIETQUANT_TEST_SHUFFLE")
+    if seed:
+        _shuffle_within_files(items, seed)
     items.sort(key=lambda item: item.path.name not in _SLOW_FIRST)
 
 

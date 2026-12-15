@@ -15,13 +15,13 @@ import pytest
 pytest.importorskip("pyarrow")
 pytest.importorskip("duckdb")
 
-from vietquant.adapters import register_provider  # noqa: E402
-from vietquant.adapters.base import AdapterError, ProviderInfo  # noqa: E402
-from vietquant.cli.lake import add_lake_parser, run_lake  # noqa: E402
-from vietquant.core.domain import Bar, Side, to_ns  # noqa: E402
-from vietquant.lake import Lake, LakeError, ParquetEventSink, ingest_bars  # noqa: E402
-from vietquant.lake.catalog import missing_ranges  # noqa: E402
-from vietquant.runtime.events import (  # noqa: E402
+from vietquant.adapters import register_provider
+from vietquant.adapters.base import AdapterError, ProviderInfo
+from vietquant.cli.lake import add_lake_parser, run_lake
+from vietquant.core.domain import Bar, Side, to_ns
+from vietquant.lake import Lake, LakeError, ParquetEventSink, ingest_bars
+from vietquant.lake.catalog import missing_ranges
+from vietquant.runtime.events import (
     AccountEvent,
     BarEvent,
     BookLevel,
@@ -35,7 +35,7 @@ from vietquant.runtime.events import (  # noqa: E402
     StatusEvent,
     TradeTick,
 )
-from vietquant.tables import Table  # noqa: E402
+from vietquant.tables import Table
 
 D = Decimal
 T0 = to_ns(datetime(2025, 1, 6, 9, 0, tzinfo=UTC))  # a Monday

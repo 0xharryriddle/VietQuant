@@ -457,7 +457,7 @@ def fetch_feed(
         method="GET",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             declared = response.headers.get("Content-Length")
             if declared is not None and declared.isdigit() and int(declared) > max_bytes:
                 raise NewsError(f"{shown}: response is {declared} bytes, over the {max_bytes} cap")
