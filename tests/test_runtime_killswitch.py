@@ -33,6 +33,7 @@ from test_runtime_reconcile import (
 from vietquant.adapters.base import AdapterError
 from vietquant.core.domain import Side
 from vietquant.runtime.events import AccountEvent, FillEvent, OrderState, QuoteTick, TradeTick
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.killswitch import (
     Code,
     KillConfig,
@@ -45,7 +46,8 @@ from vietquant.runtime.killswitch import (
     reset,
     write_state,
 )
-from vietquant.runtime.node import NodeConfigError, Runtime, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.strategy import Strategy, register_strategy
 
 D = Decimal

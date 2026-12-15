@@ -347,7 +347,7 @@ def parity(world: World, venue_rules: bool = True) -> dict[str, Any]:
     from vietquant.backtest.execution import SyntheticFill
     from vietquant.core.domain import Instrument
     from vietquant.markets import get_market
-    from vietquant.runtime.node import Runtime
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.replay import bar_events
     from vietquant.runtime.strategy import BarStrategyAdapter
     from vietquant.runtime.venues.sim import SimulatedVenue

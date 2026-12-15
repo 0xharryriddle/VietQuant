@@ -144,7 +144,7 @@ def run_live(args: argparse.Namespace) -> int:
     if getattr(args, "command", None) == "feed":
         return run_feed(args)
     from vietquant.adapters.base import AdapterError
-    from vietquant.runtime.node import NodeConfigError
+    from vietquant.runtime.nodeconfig import NodeConfigError
 
     try:
         return _LIVE_HANDLERS[args.live_command](args)
@@ -388,7 +388,7 @@ def _kill(args: argparse.Namespace) -> int:
     import time
 
     from vietquant.runtime.killswitch import read_state, request_kill, reset
-    from vietquant.runtime.node import killswitch_paths
+    from vietquant.runtime.nodeconfig import killswitch_paths
 
     config = _load_config(args.config)
     state_file, trigger_file = killswitch_paths(config, base_dir=args.config.parent, mode=args.mode)

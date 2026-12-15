@@ -350,8 +350,9 @@ def test_schedule_fire_times_equal_brute_force_over_the_vn_calendar(vn_world):
 
 
 def test_schedule_fires_identically_in_the_runtime(vn_world):
-    from vietquant.runtime.node import Runtime, rules_from_instrument
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.replay import bar_events
+    from vietquant.runtime.rules import rules_from_instrument
     from vietquant.runtime.strategy import BarStrategyAdapter
     from vietquant.runtime.venues.sim import SimulatedVenue
 
@@ -585,8 +586,9 @@ def test_lifecycle_events_follow_the_position():
 
 
 def test_lifecycle_events_match_in_the_runtime():
-    from vietquant.runtime.node import Runtime, rules_from_instrument
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.replay import bar_events
+    from vietquant.runtime.rules import rules_from_instrument
     from vietquant.runtime.strategy import BarStrategyAdapter
     from vietquant.runtime.venues.sim import SimulatedVenue
 

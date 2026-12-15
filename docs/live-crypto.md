@@ -46,7 +46,9 @@ A reduce-only order carries `tags={"reduce_only": "1"}`, and `time_in_force` is 
 ```python
 import os
 
-from vietquant.runtime.node import NodeConfigError, TradingNode
+from vietquant.runtime.node import TradingNode
+
+from vietquant.runtime.nodeconfig import NodeConfigError
 
 os.environ.pop("VIETQUANT_ALLOW_MAINNET", None)
 config = {
@@ -470,7 +472,7 @@ submit_ack:SIM     calls=11   errors=0
 
 ## Pulling the pieces out
 
-`vietquant.runtime.reconcile` and `vietquant.runtime.killswitch` import only the standard library, `vietquant.diagnostics`, `vietquant.core` and `vietquant.runtime.events`; `vietquant layers deps vietquant.runtime.reconcile` lists four modules (`core.domain`, `diagnostics`, `runtime.events` and itself) and no third-party package. Both define `selftest()` (offline, returns the list of problems): `vietquant.runtime.reconcile.selftest()` and `vietquant.runtime.killswitch.selftest()`. The node (`vietquant.runtime.node`), the router (`vietquant.runtime.venues.multi`) and `RiskConfig` are the shell that connects them to a broker.
+`vietquant.runtime.reconcile` and `vietquant.runtime.killswitch` import only the standard library, `vietquant.diagnostics`, `vietquant.core` and `vietquant.runtime.events`; `vietquant layers deps vietquant.runtime.reconcile` lists four modules (`core.domain`, `diagnostics`, `runtime.events` and itself) and no third-party package. Both define `selftest()` (offline, returns the list of problems): `vietquant.runtime.reconcile.selftest()` and `vietquant.runtime.killswitch.selftest()`. The node (`vietquant.runtime.node`, built from `vietquant.runtime.kernel`, `vietquant.runtime.nodebuild` and `vietquant.runtime.nodekill`), the router (`vietquant.runtime.venues.multi`) and `RiskConfig` are the shell that connects them to a broker.
 
 ## Limits
 

@@ -24,7 +24,7 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.runtime.node import Runtime
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.recorder import MemorySink, Recorder
 from vietquant.runtime.risk import RiskConfig
 from vietquant.runtime.strategy import Strategy, make_strategy

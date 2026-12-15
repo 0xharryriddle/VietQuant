@@ -24,7 +24,7 @@ from vietquant.runtime.events import (
     TradeTick,
     event_from_dict,
 )
-from vietquant.runtime.node import Runtime
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.oms import InvalidTransition, OrderManager
 from vietquant.runtime.risk import RiskConfig
 from vietquant.runtime.strategy import Strategy

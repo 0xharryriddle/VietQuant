@@ -144,7 +144,8 @@ def run_bot(args: argparse.Namespace) -> int:
 
 def _check(config: BotConfig, token: str | None, online: bool) -> int:
     from vietquant.bot.config import tunable_warnings
-    from vietquant.runtime.node import NodeConfigError, TradingNode
+    from vietquant.runtime.node import TradingNode
+    from vietquant.runtime.nodeconfig import NodeConfigError
 
     problems = 0
     for name, spec in config.sessions.items():

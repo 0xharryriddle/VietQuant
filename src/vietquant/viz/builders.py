@@ -4,7 +4,7 @@ Each function maps the result of another VietQuant module onto the plain-dict sc
 :func:`vietquant.viz.dashboard.validate_payload` checks and the dashboard script renders:
 
 * :func:`portfolio_payload`: ``kind = "portfolio"`` from asset returns and ``vietquant.portfolio``;
-* :func:`node_payload`: ``kind = "runtime"`` from a ``vietquant.runtime.node.NodeResult``;
+* :func:`node_payload`: ``kind = "runtime"`` from a ``vietquant.runtime.noderesult.NodeResult``;
 * :func:`market_payload`: ``kind = "markets"`` from ``vietquant.markets`` rules and a year;
 * :func:`agents_payload`: ``kind = "orderbook"`` from a ``MultiAgentResult`` plus a ``stylised``
   section (return distribution and autocorrelations).
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from vietquant.rl.offline_study import OfflineStudy
     from vietquant.rl.tune import TuneResult
     from vietquant.rl.validation import WalkForwardResult
-    from vietquant.runtime.node import NodeResult
+    from vietquant.runtime.noderesult import NodeResult
 
 __all__ = [
     "agents_payload",

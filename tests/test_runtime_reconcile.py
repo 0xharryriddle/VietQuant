@@ -25,8 +25,10 @@ from vietquant.runtime.events import (
     PositionEvent,
     QuoteTick,
 )
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.killswitch import read_state
-from vietquant.runtime.node import NodeConfigError, Runtime, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.reconcile import (
     Kind,
     LocalOrder,

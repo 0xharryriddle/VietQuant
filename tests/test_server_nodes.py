@@ -16,7 +16,8 @@ import pytest
 from vietquant.adapters.base import ProviderInfo
 from vietquant.markets.base import FeeSchedule, MarketRules, TickLadder, TradingCalendar
 from vietquant.runtime.events import QuoteTick, event_from_dict
-from vietquant.runtime.node import NodeConfigError, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.strategy import Strategy, register_strategy
 from vietquant.server import BackgroundServer, ServerConfig, TokenStore, hash_token
 from vietquant.server.nodes import NodeSpec, load_node_specs, node_extension

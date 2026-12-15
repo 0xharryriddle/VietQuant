@@ -13,7 +13,7 @@ from vietquant.hft.latency import ConstantLatency, CubicLatency
 from vietquant.hft.orders import Order as HftOrder
 from vietquant.hft.queue import RiskAverseQueue, make_queue
 from vietquant.runtime.events import BookLevel, BookSnapshot, LogEvent
-from vietquant.runtime.node import Runtime
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.strategy import OrderSpec
 from vietquant.runtime.venues.sim import SimulatedVenue
 

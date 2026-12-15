@@ -188,7 +188,8 @@ from datetime import datetime, timezone
 from vietquant.backtest.executors import Barriers, CreateExecutor, PositionConfig
 from vietquant.data.bars import synthetic_universe
 from vietquant.runtime.executors import RuntimeExecutorStrategy
-from vietquant.runtime.node import Runtime, rules_from_instrument
+from vietquant.runtime.kernel import Runtime
+from vietquant.runtime.rules import rules_from_instrument
 from vietquant.runtime.replay import bar_events
 from vietquant.runtime.venues.sim import SimulatedVenue
 
@@ -225,7 +226,8 @@ from vietquant.backtest.executors import CreateExecutor
 from vietquant.core.domain import Instrument
 from vietquant.runtime.events import QuoteTick
 from vietquant.runtime.executors import ArbitrageConfig, ArbitrageExecutor, RuntimeExecutorStrategy
-from vietquant.runtime.node import Runtime, rules_from_instrument
+from vietquant.runtime.kernel import Runtime
+from vietquant.runtime.rules import rules_from_instrument
 from vietquant.runtime.venues.sim import SimulatedVenue
 
 inst = Instrument("X", tick_size=D("0.01"))

@@ -653,7 +653,7 @@ class SessionManager:
         the failure is a ``start_failed`` and not a session that dies as it begins."""
         from vietquant.runtime.killswitch import KillStateError, read_state
         from vietquant.runtime.killswitch import reset as reset_kill_files
-        from vietquant.runtime.node import killswitch_paths
+        from vietquant.runtime.nodeconfig import killswitch_paths
 
         state_path, trigger = killswitch_paths(cfg, base_dir=spec.base_dir, mode=spec.mode)
         try:
