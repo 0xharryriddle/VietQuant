@@ -24,7 +24,7 @@ case "${VIETQUANT_VERIFY_R:-0}" in
 esac
 case "${VIETQUANT_VERIFY_EXTRAS:-0}" in
   0) all_extra=();;
-  1) all_extra=(--extra all --extra drl --extra jit);;
+  1) all_extra=(--extra all --extra drl --extra jit --group studio);;
   *) printf '%s\n' 'VIETQUANT_VERIFY_EXTRAS must be 0 or 1.' >&2; exit 1;;
 esac
 case "${VIETQUANT_VERIFY_NATIVE:-0}" in
@@ -63,8 +63,8 @@ fi
 uv sync --locked --group dev ${rl_extra[@]+"${rl_extra[@]}"} ${data_extra[@]+"${data_extra[@]}"} \
   ${all_extra[@]+"${all_extra[@]}"}
 if [[ "${VIETQUANT_VERIFY_SKIP_LINT:-0}" != "1" ]]; then
-  uv run --locked --no-sync ruff check src tests tools examples
-  uv run --locked --no-sync ruff format --check src tests tools examples
+  uv run --locked --no-sync ruff check src tests tools examples packages
+  uv run --locked --no-sync ruff format --check src tests tools examples packages
 fi
 if [[ "${VIETQUANT_VERIFY_SKIP_TESTS:-0}" != "1" ]]; then
   # A plain local run uses half the cores through pytest-xdist; set PYTEST_ADDOPTS to choose
@@ -85,24 +85,43 @@ fi
 
 scratch="$(mktemp -d "${scratch_root%/}/vietquant-verify.XXXXXXXX")"
 printf 'Build and clean-install workspace: %s\n' "$scratch"
-uv build --no-build-isolation --python .venv/bin/python --out-dir "$scratch/dist"
+# Two distributions from one source tree: vietquant (the quant core) and vietquant-agents (the
+# card, agent, media and product stack, built from packages/vietquant-agents).  The artifact
+# check compares both wheels and both sdists with the repository, exactly.
+uv build --no-build-isolation --python .venv/bin/python --package vietquant --out-dir "$scratch/dist"
+uv build --no-build-isolation --python .venv/bin/python --package vietquant-agents \
+  --out-dir "$scratch/dist"
 uv run --locked --no-sync python tools/check_artifacts.py "$scratch/dist"
+core_wheels=("$scratch"/dist/vietquant-*.whl)
+agents_wheels=("$scratch"/dist/vietquant_agents-*.whl)
+if [[ "${#core_wheels[@]}" != "1" || ! -f "${core_wheels[0]}" \
+    || "${#agents_wheels[@]}" != "1" || ! -f "${agents_wheels[0]}" ]]; then
+  printf '%s\n' 'Expected one built wheel per distribution.' >&2
+  exit 1
+fi
+core_wheel="${core_wheels[0]}"
+agents_wheel="${agents_wheels[0]}"
+# The core alone: what `pip install vietquant` gives.  Every smoke below runs against it.
 uv venv --python .venv/bin/python "$scratch/clean-venv"
-uv pip install --python "$scratch/clean-venv/bin/python" --no-deps --no-index "$scratch"/dist/*.whl
+uv pip install --python "$scratch/clean-venv/bin/python" --no-deps --no-index "$core_wheel"
 for example in declared_temporal_adapter plugin_package; do
   uv build "examples/$example" --wheel --no-build-isolation \
     --python .venv/bin/python --out-dir "$scratch/example-dist/$example"
   uv pip install --python "$scratch/clean-venv/bin/python" --no-deps --no-index \
     "$scratch"/example-dist/"$example"/*.whl
 done
+# The core plus the agents distribution, for the smoke of the agents commands.
+uv venv --python .venv/bin/python "$scratch/agents-venv"
+uv pip install --python "$scratch/agents-venv/bin/python" --no-deps --no-index \
+  "$core_wheel" "$agents_wheel"
 # One smoke script, in a fresh isolated interpreter and its own working directory (the scripts
 # write relative paths); a failing script prints its log.  The independent scripts run in
 # parallel; a failure (exit 255 for xargs) stops the ones not yet started.
 smoke_one() {
-  local name="$1" dir="$scratch/smoke/$1" status=0
+  local name="$1" venv="${2:-clean-venv}" dir="$scratch/smoke/$1" status=0
   mkdir -p "$dir"
   (cd "$dir" && unset PYTHONPATH \
-    && "$scratch/clean-venv/bin/python" -I "$project_root/tools/smoke/$name.py" "$project_root") \
+    && "$scratch/$venv/bin/python" -I "$project_root/tools/smoke/$name.py" "$project_root") \
     >"$scratch/smoke/$name.log" 2>&1 || status=$?
   if [[ "$status" != "0" ]]; then
     printf '=== smoke %s failed (exit %s) ===\n' "$name" "$status" >&2
@@ -114,29 +133,25 @@ smoke_one() {
 export -f smoke_one
 export scratch project_root
 mkdir -p "$scratch/smoke"
-smoke() { smoke_one "$1"; }
+smoke() { smoke_one "$@"; }
 (
   cd "$scratch"
   unset PYTHONPATH
+  # core_only runs in the core-only environment (the agents hint, exit code 2); agents runs in
+  # the environment with both distributions installed.
   printf '%s\n' install_metadata package_data wheel_api external_adapter plugins tool_session \
       asof research_manifest causal_research snapshot_store quality_policy temporal_backtest \
-      snapshot_group_strategy examples_cli stream simulate local_tool lab kit_stdlib \
+      snapshot_group_strategy examples_cli stream simulate local_tool lab kit_stdlib core_only \
     | xargs -P "${VIETQUANT_VERIFY_SMOKE_JOBS:-3}" -I{} bash -c 'smoke_one "$1" || exit 255' _ {}
-  wheel_files=("$scratch"/dist/*.whl)
-  if [[ "${VIETQUANT_VERIFY_RL:-0}" == "1" || "${VIETQUANT_VERIFY_DATA:-0}" == "1" ]]; then
-    if [[ "${#wheel_files[@]}" != "1" || ! -f "${wheel_files[0]}" ]]; then
-      printf '%s\n' 'Expected one built wheel for optional extra installation.' >&2
-      exit 1
-    fi
-  fi
+  smoke agents agents-venv
   if [[ "${VIETQUANT_VERIFY_RL:-0}" == "1" ]]; then
     uv pip install --python "$scratch/clean-venv/bin/python" \
-      "${wheel_files[0]}[rl]"
+      "${core_wheel}[rl]"
     smoke rl
   fi
   if [[ "${VIETQUANT_VERIFY_DATA:-0}" == "1" ]]; then
     uv pip install --python "$scratch/clean-venv/bin/python" \
-      "${wheel_files[0]}[data]"
+      "${core_wheel}[data]"
     smoke data
     smoke notebooks
   fi

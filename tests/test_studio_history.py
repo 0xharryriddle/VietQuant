@@ -178,7 +178,7 @@ def test_articles_pass_verification_via_report_without_images(
     demo: MarketDataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def boom(*a: object, **k: object) -> dict:
-        raise ImportError("pip install 'vietquant[studio]'")
+        raise ImportError("pip install 'vietquant-agents[studio]'")
 
     monkeypatch.setattr(history_mod, "history_charts", boom)
     root = build_history_report(demo, tmp_path / "h")

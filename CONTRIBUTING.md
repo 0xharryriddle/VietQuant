@@ -9,7 +9,7 @@ Requirements: Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/). Optional: No
 ```bash
 git clone https://github.com/0xharryriddle/VietQuant.git
 cd VietQuant
-uv sync --locked --group dev --extra all  # editable install + pytest, ruff, data and rl extras
+uv sync --locked --group dev --group studio --extra all  # editable install + pytest, ruff, the extras
 uv run vietquant --version
 ```
 
@@ -17,6 +17,8 @@ uv run vietquant --version
 
 ```text
 src/vietquant/       the package (stdlib-only at runtime; see docs/architecture.md)
+packages/vietquant-agents/  the second distribution: pyproject, README and the build hook that takes
+                     its packages and CLI modules from src/vietquant/ (one tree, two wheels)
 r/vietquant/         the R package (reticulate bindings)
 tests/               pytest suites, one file per module or workflow
 examples/            synthetic configs and data, notebooks, and two installable example packages
@@ -30,8 +32,8 @@ verify.sh            the full local gate
 Run these before you open a pull request:
 
 ```bash
-uv run ruff check src tests tools examples
-uv run ruff format --check src tests tools examples
+uv run ruff check src tests tools examples packages
+uv run ruff format --check src tests tools examples packages
 uv run pytest -q
 ```
 
@@ -43,7 +45,7 @@ uv run pytest -q -m slow                               # only the slow tier
 VIETQUANT_TEST_SHUFFLE=7 uv run pytest -q              # shuffle the tests within each file
 ```
 
-The full gate builds the wheel and sdist, checks their contents, installs the wheel into a clean virtualenv without network access, and runs end-to-end smokes against it:
+The full gate builds both distributions (`vietquant`, the quant core, and `vietquant-agents`; see [Distributions](docs/deployment.md#distributions)), checks their wheels and sdists, installs the core wheel alone into a clean virtualenv without network access and runs end-to-end smokes against it (including the hint that an agents command prints without `vietquant-agents`), then installs both wheels into a second virtualenv and smoke-tests the agents commands:
 
 ```bash
 ./verify.sh                                     # default gate; uninstalls the optional extras
@@ -65,18 +67,19 @@ Stage switches (`0` or `1`) and smoke parallelism:
 
 Unless `PYTEST_ADDOPTS` is set, `./verify.sh` runs the tests on half the cores when pytest-xdist is installed (nothing on a machine with fewer than four cores); set `PYTEST_ADDOPTS="-p no:xdist"` for a serial run.
 
-The artifact check (`tools/check_artifacts.py`) needs no list of files: it derives the expected wheel and sdist contents from `git ls-files` (tracked files, plus untracked files that are not ignored) filtered by `[tool.hatch.build]` in `pyproject.toml`, and compares them with the archives exactly. A new module, test or example needs no edit there. It also refuses non-regular members, duplicates, a second root, secret-looking or cache names (`.env`, `*.db`, `*.key`, `__pycache__`) and members over 2 MB.
+The artifact check (`tools/check_artifacts.py`) needs no list of files: it derives the expected contents of both wheels and both sdists from `git ls-files` (tracked files, plus untracked files that are not ignored) filtered by `[tool.hatch.build]` in `pyproject.toml` and by the package list of the build hook in `packages/vietquant-agents/pyproject.toml`, and compares them with the archives exactly. It also requires that the two wheels share no file and together hold every file of `src/vietquant`. A new module, test or example needs no edit there; a **new top-level package** or command module must be placed in a distribution: add it to the core's `exclude` rules and to the hook's lists in the agents `pyproject.toml` and `vietquant.distribution` if it belongs to the agents stack, otherwise leave it alone (`tests/test_distribution.py` fails when the three lists disagree). It also refuses non-regular members, duplicates, a second root, secret-looking or cache names (`.env`, `*.db`, `*.key`, `__pycache__`) and members over 2 MB.
 
 `./verify.sh` must pass before a change is merged. GitHub Actions (`.github/workflows/ci.yml`) is not a substitute for a local run. On every pull request it runs:
 
 - `lint`: `ruff check` and `ruff format --check`, once;
 - `docs`: `mkdocs build --strict`, `vietquant registry verify --registry public/registry` and the Evalbench leaderboard build from `public/evalbench`;
-- `verify` on six cells (Ubuntu and macOS, Python 3.11 to 3.13): every cell builds, checks and installs the wheel and runs the smokes; the full test suite runs on Ubuntu 3.11 (with every optional extra), Ubuntu 3.13 and macOS 3.13.
+- `verify` on six cells (Ubuntu and macOS, Python 3.11 to 3.13): every cell builds and checks both distributions, installs the core wheel alone and then both wheels, and runs the smokes; the full test suite runs on Ubuntu 3.11 (with every optional extra), Ubuntu 3.13 and macOS 3.13.
 
 Pushes to `main` and the weekly schedule add the Rust core with the `[rl]` and `[data]` wheel smokes and notebooks (`extended`) and the R package (`r-package`). The weekly run also runs the suite with each file's tests shuffled (`shuffle`; the seed is in the log header). CI runs the tests on all cores of the runner (`PYTEST_ADDOPTS="-n auto --dist loadfile"`; a test file stays on one worker, except the files named in `tests/conftest.py`). Hosted runners are slower than a laptop, so CI sets `VIETQUANT_TEST_TIME_SCALE=6`, which multiplies the few wall-clock budgets in the tests.
 
 ## Rules for code
 
+- **The core never needs the agents stack.** A module outside the packages of `vietquant-agents` (`vietquant.distribution.AGENTS_PACKAGES`) must not import one at module level. Where a core feature really needs one (a `--card` option), import it inside the function under `with needs_agents("--card"):`, so a core-only install prints one line naming the distribution instead of a traceback; `tests/test_distribution.py` fails on an unguarded import.
 - **Runtime stays dependency-free.** Only the standard library may be imported by `vietquant` at runtime. Optional dependencies live behind extras (`[data]`, `[rl]`) and are imported lazily, through `vietquant.tables.require` for the data libraries.
 - **Public API.** Names in `vietquant.__all__` are the public surface. Adding, renaming or removing one is a user-visible change, so record it in `CHANGELOG.md`.
 - **Determinism.** Simulations take explicit seeds, and equal inputs must produce equal outputs.

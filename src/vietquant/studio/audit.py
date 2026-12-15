@@ -1647,7 +1647,7 @@ def audit_charts(
 ) -> dict[str, bytes]:
     """PNG evidence charts named ``<stem>.<lang>`` (stems in :data:`CHART_STEMS`).
 
-    Needs matplotlib (extra ``studio``); raises ``ImportError`` otherwise.
+    Needs matplotlib (extra ``studio`` of vietquant-agents); raises ``ImportError`` otherwise.
     """
     from vietquant.studio import charts as ch
 
@@ -1790,7 +1790,7 @@ def build_audit_report(
         charts = audit_charts(sheet, brand=brand, langs=langs)
     except ImportError:
         sheet.notes.append(
-            "Charts skipped: matplotlib is not installed (pip install 'vietquant[studio]')."
+            "Charts skipped: matplotlib is not installed (pip install 'vietquant-agents[studio]')."
         )
     if client:
         sheet.add("client", client, "text", label_vi="Khách hàng", label_en="Client")

@@ -9,12 +9,12 @@ VietQuant is a pure-Python package with an optional Rust core, built in seven la
 <!-- stack:start -->
 | Layer | Packages | Role |
 |---|---|---|
-| 1. foundation | `core`, `tables`, `numerics`, `stats`, `analytics`, `_native`, `plugins`, `layers`, `diagnostics` | **Foundation.** Domain types, table interchange, numerics, statistics, metrics, and the plug board itself |
+| 1. foundation | `core`, `tables`, `numerics`, `stats`, `analytics`, `_native`, `plugins`, `layers`, `diagnostics`, `distribution` | **Foundation.** Domain types, table interchange, numerics, statistics, metrics, and the plug board itself |
 | 2. data | `data`, `markets`, `experiments` | **Data, markets and stores.** Bars, universes, fundamentals, venue rules and calendars, the experiment registry |
 | 3. models | `features`, `regimes`, `ml`, `portfolio`, `research`, `derivatives`, `pointprocess`, `optimal`, `synth`, `rates`, `credit`, `risk`; bridge modules `data.screen`, `markets.vn_cw` | **Models and research methods.** Features and factors, regimes, validated models, optimisers, pricing, optimal control, rates, credit and market-risk models |
 | 4. engines | `adapters`, `backtest`, `fast`, `market`, `rl`, `runtime`, `macro`, `fund`, `hft`, `sim`; bridge modules `data.stream_journal`, `ml.strategy`, `ml.topn`, `portfolio.strategy`, `regimes.gating`, `research.diagnostics`, `research.lookahead` | **Engines and connectivity.** Event and vectorised backtests, order books, reinforcement learning, the live runtime and its adapters, macro data, fund simulation |
 | 5. runs | `lab`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server`, `live`, `localtool`, `devtools`; bridge modules `regimes.study`, `research.optimize`, `rl.experiment`, `rl.offline_study` | **Runs, stores and reports.** Research runs from a config, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
-| 6. cards | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video`, `mcp`, `bot` | **Cards, products and the agent server.** Research Cards, questions and recipes, products made from a card, the signal feed, the registry, the marketplace, the MCP server and the chat bot |
+| 6. cards | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video`, `mcp`, `sshsig`, `bot` | **Cards, products and the agent server.** Research Cards, questions and recipes, products made from a card, the signal feed, the registry, the marketplace, the MCP server and the chat bot |
 | 7. agents | `agents`, `training`, `evalbench`, `evals`, `learn`, `publish`, `cli` | **Agents, training and the command line.** Agent skills, training data and rewards, Evalbench, public benchmarks, the course, publishing and the CLI |
 <!-- stack:end -->
 
@@ -33,6 +33,29 @@ flowchart BT
 ```
 
 An arrow points from a layer to the layer that may import it. The exact import edges between modules come from `vietquant.layers.scan_imports()` (or `vietquant layers check --json`).
+
+## Two distributions
+
+The seven layers ship as two distributions built from one source tree, `src/vietquant/`. Both install into the same `vietquant/` package directory, and no file belongs to both.
+
+| Layer | `vietquant` (the quant core) | `vietquant-agents` |
+|---|---|---|
+| 1. foundation, 2. data, 3. models, 4. engines | every package | none |
+| 5. runs | `lab`, `trapbench`, `lake`, `viz`, `app`, `server`, `live`, `localtool`, `devtools` | `studio` |
+| 6. cards | `bot` | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video`, `mcp`, `sshsig` |
+| 7. agents | `cli`, with the core commands | `agents`, `training`, `evalbench`, `evals`, `learn`, `publish`, and the command modules of `agent`, `ask`, `card`, `evalbench`, `evals`, `feed`, `learn`, `marketplace`, `mcp`, `news`, `product`, `publish`, `registry`, `studio`, `training` and `video` |
+
+`pip install vietquant` is the quant core: data, backtests, order books, models, the runtime, the app, the API server and the chat bot, with no third-party runtime dependency. `vietquant-agents` pins the same version of the core and adds the stack that builds on its results; its `studio` extra brings matplotlib. The split follows the import rule: a core module never imports `vietquant-agents` at module level, and the few places where it reaches into it are deferred imports wrapped in `needs_agents` from `vietquant.distribution` (`app.endpoints` for the Ask page, the card endpoint and the recipe list; `cli.lab`, `cli.fund` and `cli.hft_study` for their `--card` options; `trapbench.runs` for the MCP trap). A test fails on an unguarded one.
+
+What a core-only user sees:
+
+- `vietquant --help` lists every command and marks the ones that need `vietquant-agents` with `[needs vietquant-agents]`.
+- `vietquant studio --help` (or any other agents command, or `vietquant feed sign`) prints one line, `vietquant: error: the 'studio' command needs vietquant-agents, which is not installed; install it with: pip install "vietquant-agents @ git+…#subdirectory=packages/vietquant-agents"`, and exits 2. `vietquant feed record` and `feed tail` are core and keep working.
+- `lab backtest --card`, `fund --card` and `hft study --card` or `--json` print the same kind of line (the runs without a card do not need the distribution); the app answers `501` with it on the Ask page, the card endpoint and the recipe list; the Trap Bench's `agent_search` trap raises it.
+- `import vietquant` works; `vietquant.card` (or `from vietquant import studio`) raises `vietquant.distribution.AgentsNotInstalled`, a `ModuleNotFoundError` with the same message, and `dir(vietquant)` leaves the missing packages out.
+- `vietquant layers` marks the slots of the missing packages (`recipes`, `products`, `mcp_toolsets`, `benchmarks`, `scorers`, `task_generators`) as needing `vietquant-agents`, and `layers check` and `layers doctor` skip what is absent.
+
+`tools/check_artifacts.py` checks both wheels and both sdists against the repository, and `./verify.sh` smoke-tests a clean environment with the core alone and another with both ([deployment](deployment.md#distributions)).
 
 ## Packages
 
@@ -76,11 +99,13 @@ An arrow points from a layer to the layer that may import it. The exact import e
 | `evalbench` | The evaluation benchmark `vietquant evalbench`: versioned items with computed answer keys, a grader, bootstrap intervals, a leaderboard and a card per run. It is not the performance benchmark of `fast` ([evalbench](evalbench.md)). |
 | `evals` | Public benchmarks for post-training (`vietquant evals`): shared types and scorers (`core`), pinned fetching (`fetch`), the registry and suites (`registry`, `benchmarks/*`), generation with `n` samples (`run`), the LLM judge (`judge`), reports with pass@k and cluster-bootstrap intervals (`report`), paired comparison and gating (`compare`), sweeps (`sweep`), outside harnesses (`external`) and benchmark train splits as training data (`to_training`). Imports `evalbench`, `training` and `card`; only `cli`, `mcp` and `training.rewards` (lazily) import it ([evals](evals.md)). |
 | `products` | Thread, article, video brief, paper-trading config and pitch, each made from one card with the compliance lint ([products](products.md)). |
-| `feed` | The signal feed: a hash-chained JSONL log of pre-registered exposures, optional SSH signatures and a realised track record as a card. The live-event `feed record|tail` commands stay in `adapters` ([signal feed](signal-feed.md)). |
+| `feed` | The signal feed: a hash-chained JSONL log of pre-registered exposures, optional SSH signatures (`sshsig`, namespace `vietquant-feed`) and a realised track record as a card. The live-event `feed record|tail` commands stay in `adapters` ([signal feed](signal-feed.md)). |
 | `publish` | Hugging Face Hub publishing over `urllib`, a dry run unless `--yes` ([publishing](publishing.md)). |
 | `registry` | A directory of sealed cards with an index, an append-only reproduction record and a static site generator ([registry](registry.md)). |
-| `marketplace` | A JSON index of plugin packages with hash and SSH-signature checks and hash-pinned install plans. It never downloads or installs ([marketplace](marketplace.md)). |
+| `marketplace` | A JSON index of plugin packages with hash and SSH-signature checks (`sshsig`, namespace `vietquant-plugin`) and hash-pinned install plans. It never downloads or installs ([marketplace](marketplace.md)). |
+| `sshsig` | The one OpenSSH signature implementation (`ssh-keygen -Y sign` and `-Y verify`, with the caller's namespace) that the signal feed and the marketplace share. Nothing else in VietQuant runs `ssh-keygen`. |
 | `learn` | An eighteen-lesson course in Vietnamese and English with exercises seeded from a student id and graded by the training verifier ([learn](learn.md)). |
+| `distribution` | The split into the two distributions: the package and command-module lists of `vietquant-agents`, the `needs_agents` guard and the one-line message that a missing agents package produces ([two distributions](#two-distributions)). |
 | `diagnostics` | `diagnostics` records per-component timings, counters and errors and rolls them up by layer ([diagnostics](diagnostics.md)). |
 | `plugins`, `layers` | `plugins` holds the `Registry` type, which merges built-ins, in-process registrations and entry points. `layers` holds the stack as data: the layer of every package, the slots (one registry per component kind), the profile that switches components and upper layers off, and the import check ([layers](layers.md), [plugins](plugins.md)). |
 | `rates` | Fixed income and interest rates: bond pricing, yields, duration and convexity (`bonds`), zero curves, bootstrapping, Nelson–Siegel and Svensson (`curves`), Vasicek, CIR and Hull–White (`shortrate`), swaps (`swaps`), Black-76 and Bachelier, caps, floors and swaptions (`options`) ([fixed income](fixed-income.md)). |
@@ -99,8 +124,8 @@ An arrow points from a layer to the layer that may import it. The exact import e
 
 ## Invariants
 
-- **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`), NumPy and Gymnasium (`[rl]`, `[fast]`), scikit-learn and LightGBM (`[ml]`), websockets and msgpack (`[live]`), ccxt and yfinance (`[providers]`), matplotlib (`[studio]`), and PyTorch with Stable-Baselines3 (`[drl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it. The Rust core is optional; every native path has a pure-Python equivalent.
-- **Imports point downward.** No module imports a higher layer at module level. A function may import one when it runs; each such import is listed in `vietquant.layers.DEFERRED`, and the check fails on one that is not listed. The top layers (`card`, `ask`, `recipes`, `news`, `agents`, `evalbench`, `evals`, `products`, `feed`, `publish`, `registry`, `marketplace`, `learn`) are imported by `cli`; `mcp` loads `evals` and `training` inside its handlers. The packages use only the standard library: `feed sign` and `marketplace verify` call the system `ssh-keygen` only when you ask for a signature, and the optional fine-tune example `examples/training/finetune_mlx.py` ([finetune](finetune.md)) runs in its own virtual environment outside the package.
+- **Stdlib-only runtime.** pandas, polars, pyarrow and DuckDB (`[data]`), NumPy and Gymnasium (`[rl]`, `[fast]`), scikit-learn and LightGBM (`[ml]`), websockets and msgpack (`[live]`), ccxt and yfinance (`[providers]`), matplotlib (`[studio]` of `vietquant-agents`), and PyTorch with Stable-Baselines3 (`[drl]`) are imported lazily, only by the functions that need them. A missing extra raises an error that names it. The Rust core is optional; every native path has a pure-Python equivalent.
+- **Imports point downward.** No module imports a higher layer at module level. A function may import one when it runs; each such import is listed in `vietquant.layers.DEFERRED`, and the check fails on one that is not listed. The top layers (`card`, `ask`, `recipes`, `news`, `agents`, `evalbench`, `evals`, `products`, `feed`, `publish`, `registry`, `marketplace`, `learn`) are imported by `cli`; `mcp` loads `evals` and `training` inside its handlers. The packages use only the standard library: `feed sign` and `marketplace verify` call the system `ssh-keygen` only when you ask for a signature, both through the one implementation in `sshsig`, and the optional fine-tune example `examples/training/finetune_mlx.py` ([finetune](finetune.md)) runs in its own virtual environment outside the package.
 - **Light import.** `import vietquant` loads only `vietquant/__init__.py`. Public names resolve on first access.
 - **Exact money.** Backtest and runtime prices, quantities, cash and fees, order-book prices and sizes, and lake price columns are `Decimal` (or `decimal128` in Parquet). Floats are used in analytics, optimisation, the vectorised engine and the stochastic models of the simulators.
 - **One account currency, FX translation at the data layer.** The bar engine requires every instrument's currency to equal its rules' currency and the account's. The fund layer does not widen that: `fund.universe` catalogues only USD-quoted instruments, and `fund.data` translates local-currency series with `(1 + r_base) = (1 + r_local)(1 + r_fx)` before they reach the engine. A VND or EUR account is a separate run.

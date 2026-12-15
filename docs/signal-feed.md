@@ -96,7 +96,7 @@ head 2bbc813caf127127e2c974509394685704dfef3c9af8bf97347d05641f1347ca
 signature: valid (head 2bbc813caf127127… signed by vq-weekly)
 ```
 
-The signature (`ssh-keygen -Y sign`, namespace `vietquant-feed`) covers a small message with the head hash and its sequence number; it is stored in `<log>.head.json`. Verification (`-Y verify`) needs the `allowed_signers` file, checks that the signed head is an entry of the chain at that position (the log may have grown), and exits 1 on a bad signature. Without `ssh-keygen` the signature check is reported as `skipped` and the chain check still runs; `feed sign` then exits 2 saying why. Use a key without a passphrase or load it in `ssh-agent`: the command never prompts.
+The signature (`ssh-keygen -Y sign`, namespace `vietquant-feed`, made and checked by `vietquant.sshsig`, which the [marketplace](marketplace.md#signatures) uses too under its own namespace) covers a small message with the head hash and its sequence number; it is stored in `<log>.head.json`. Verification (`-Y verify`) needs the `allowed_signers` file, checks that the signed head is an entry of the chain at that position (the log may have grown), and exits 1 on a bad signature. Without `ssh-keygen` the signature check is reported as `skipped` and the chain check still runs; `feed sign` then exits 2 saying why. Use a key without a passphrase or load it in `ssh-agent`: the command never prompts.
 
 ## Track record
 

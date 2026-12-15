@@ -104,6 +104,16 @@ pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.4.0
 
 Drop `@v0.4.0` from the first command to install the latest `main` instead.
 
+VietQuant is two distributions built from one source tree. `vietquant` is the quant core: data, backtesting, order books, models, the runtime, the app, the API server and the chat bot. `vietquant-agents` adds what builds on it: Research Cards, `ask` and `recipes`, news, products, the signal feed, the registry and marketplace, Studio, video, the MCP server, agent skills, training data, Evalbench, evals, the course and Hugging Face publishing. Install both for everything in this README:
+
+```bash
+pip install \
+  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0" \
+  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
+```
+
+`vietquant-agents` requires the same version of `vietquant`. With the core alone, `vietquant --help` still lists every command and marks the ones that need `vietquant-agents` (`ask`, `card`, `studio`, `mcp`, `evals`, ...); running one prints one line that names the distribution and the install command, and exits 2. Core options that write a card (`vietquant lab backtest --card`, `fund --card`), the app's Ask page and the Trap Bench's MCP trap say the same. Both wheels install into the same `vietquant/` directory, and no file belongs to both ([architecture](docs/architecture.md#two-distributions)). The Docker bot image includes `vietquant-agents`; the API server image does not need it.
+
 | Extra | Adds | Install |
 |---|---|---|
 | `data` | pandas, polars, pyarrow, duckdb (file sources, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"` |
@@ -113,9 +123,10 @@ Drop `@v0.4.0` from the first command to install the latest `main` instead.
 | `jit` | numba (compiled vectorised engine, `engine="numba"`) | `pip install "vietquant[jit] @ git+…"` |
 | `ml` | numpy, scikit-learn, lightgbm | `pip install "vietquant[ml] @ git+…"` |
 | `rl` | gymnasium (Gymnasium adapters) | `pip install "vietquant[rl] @ git+…"` |
-| `studio` | matplotlib (PNG charts for Studio reports) | `pip install "vietquant[studio] @ git+…"` |
+| `studio` (of `vietquant-agents`) | matplotlib (PNG charts for Studio reports) | `pip install "vietquant-agents[studio] @ git+…#subdirectory=packages/vietquant-agents"` |
 | `drl` | PyTorch, Stable-Baselines3, sb3-contrib | `pip install "vietquant[drl] @ git+…"` |
-| `all` | every extra except `drl` and `jit` | `pip install "vietquant[all] @ git+…"` |
+| `agents` | the `vietquant-agents` distribution, pinned to this version (resolved from an index or `--find-links`; from GitHub use the two-requirement command above) | `pip install "vietquant[agents]"` |
+| `all` | every extra of the core except `agents`, `drl` and `jit` | `pip install "vietquant[all] @ git+…"` |
 
 The optional Rust core builds with `maturin develop --release -m rust/vietquant-core/Cargo.toml`; a Docker image runs the API server (see [deployment](docs/deployment.md)).
 

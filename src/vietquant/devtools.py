@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from vietquant import layers
+from vietquant.distribution import AGENTS_DISTRIBUTION, agents_message
 
 __all__ = [
     "MANIFEST_SCHEMA",
@@ -52,6 +53,7 @@ __all__ = [
 
 MANIFEST_SCHEMA = "vietquant.extract/1"
 _ROOT = "vietquant"
+_AGENTS_PYPROJECT = "packages/vietquant-agents/pyproject.toml"
 _IMPORT_TO_DIST = {
     "PIL": "pillow",
     "bs4": "beautifulsoup4",
@@ -91,20 +93,29 @@ def _requirement_name(spec: str) -> str:
 
 
 def _optional_dependencies(root: Path) -> dict[str, list[str]]:
-    """``{extra: [requirement, ...]}`` from ``pyproject.toml`` next to the source tree, or from
-    the installed distribution's metadata."""
-    pyproject = root.parent.parent / "pyproject.toml"
+    """``{extra: [requirement, ...]}`` of the quant core and of the agents distribution: from the
+    ``pyproject.toml`` files next to the source tree, or from the installed metadata."""
+    found: dict[str, list[str]] = {}
+    for project, relative in ((_ROOT, "pyproject.toml"), (AGENTS_DISTRIBUTION, _AGENTS_PYPROJECT)):
+        pyproject = root.parent.parent / relative
+        for extra, specs in _declared_extras(pyproject, project).items():
+            found.setdefault(extra, []).extend(specs)
+    return found
+
+
+def _declared_extras(pyproject: Path, project: str) -> dict[str, list[str]]:
     if pyproject.is_file():
         try:
             data = tomllib.loads(pyproject.read_text("utf-8"))
         except (OSError, ValueError):
             data = {}
-        found = data.get("project", {}).get("optional-dependencies")
-        if found:
-            return {extra: list(specs) for extra, specs in found.items()}
+        declared = data.get("project", {}).get("optional-dependencies")
+        if declared:
+            return {extra: list(specs) for extra, specs in declared.items()}
+        return {}
     extras: dict[str, list[str]] = {}
     try:
-        requires = importlib.metadata.requires(_ROOT) or []
+        requires = importlib.metadata.requires(project) or []
     except importlib.metadata.PackageNotFoundError:
         return extras
     for line in requires:
@@ -293,6 +304,17 @@ def doctor(
         entry["skipped"] = skipped
         totals = {"total": 0, "ok": 0, "failed": 0, "off": 0, "selftests": 0, "selftest_failed": 0}
         for slot_id in layers.slot_ids(item.id):
+            if not layers.slot_installed(slot_id):
+                owner = layers.SLOTS[slot_id][1].partition(":")[0]
+                skipped.append(
+                    {
+                        "module": owner,
+                        "missing": owner,
+                        "extras": [AGENTS_DISTRIBUTION],
+                        "message": agents_message(f"slot {slot_id!r}"),
+                    }
+                )
+                continue
             counts, bad = _check_slot(slot_id, item.id, selftest=selftest)
             failures.extend(bad)
             for key, value in counts.items():

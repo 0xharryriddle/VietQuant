@@ -13,8 +13,6 @@ import json
 import sys
 from pathlib import Path
 
-SIGNAL_COMMANDS = ("init", "publish", "close", "sign", "verify", "track", "show")
-
 
 def _actions(feed: argparse.ArgumentParser) -> argparse._SubParsersAction:
     for action in feed._actions:

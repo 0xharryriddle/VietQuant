@@ -22,6 +22,9 @@ REPO = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 SDIST_ROOT = f"vietquant-{VERSION}"
 INFO = f"vietquant-{VERSION}.dist-info"
+AGENTS = "vietquant-agents"
+AGENTS_SDIST_ROOT = f"vietquant_agents-{VERSION}"
+AGENTS_INFO = f"vietquant_agents-{VERSION}.dist-info"
 
 
 def _in_git_checkout() -> bool:
@@ -128,6 +131,9 @@ def test_derived_wheel_set_is_the_package_plus_dist_info(
     ):
         assert name in wheel_files
     assert not any(n.startswith(("tests/", "tools/", "examples/", "r/")) for n in wheel_files)
+    # the agents stack is the other distribution's
+    assert not any(n.startswith(("vietquant/card/", "vietquant/mcp/")) for n in wheel_files)
+    assert "vietquant/cli/studio.py" not in wheel_files and "vietquant/sshsig.py" not in wheel_files
 
 
 @needs_git
@@ -153,13 +159,22 @@ def test_derived_sdist_set_follows_the_hatch_rules(sdist_files: tuple[str, ...])
         "tests/test_verify_execution_guard.py",
     ):
         assert name not in sdist_files
-    assert not any(n.startswith(("r/", "docs/", "rust/", "public/")) for n in sdist_files)
+    assert not any(
+        n.startswith(("r/", "docs/", "rust/", "public/", "packages/")) for n in sdist_files
+    )
     assert not any("__pycache__" in n or n.endswith(".pyc") for n in sdist_files)
+    # the sources of the agents distribution ship in its own sdist
+    assert not any(n.startswith(("src/vietquant/card/", "src/vietquant/mcp/")) for n in sdist_files)
+    assert "src/vietquant/cli/card.py" not in sdist_files
+    assert "src/vietquant/cli/lab.py" in sdist_files
 
 
 def test_rules_select_by_include_and_exclude(checker: ModuleType) -> None:
     files = [
         "src/vietquant/a.py",
+        "src/vietquant/card/model.py",
+        "src/vietquant/cli/studio.py",
+        "src/vietquant/cli/lab.py",
         "src/other/b.py",
         "tests/test_x.py",
         "tests/test_verify_preflight.py",
@@ -171,11 +186,15 @@ def test_rules_select_by_include_and_exclude(checker: ModuleType) -> None:
     sdist = checker.expected_sdist_files(files=files)
     assert sdist == {
         "src/vietquant/a.py",
+        "src/vietquant/cli/lab.py",
         "tests/test_x.py",
         "pyproject.toml",
         *checker.SDIST_GENERATED_FILES,
     }
-    assert checker.expected_wheel_package_files(files=files) == {"vietquant/a.py"}
+    assert checker.expected_wheel_package_files(files=files) == {
+        "vietquant/a.py",
+        "vietquant/cli/lab.py",
+    }
 
 
 @pytest.mark.parametrize("pattern", ["a/**/b", "!x", "docs/x", "/"])
@@ -616,3 +635,221 @@ def test_archives_reject_a_member_over_the_size_cap(
             archive.addfile(item, io.BytesIO(b"x" * size))
     with pytest.raises(ValueError, match="byte cap"):
         checker.validate_sdist(sdist)
+
+
+# --- the second distribution, vietquant-agents ---------------------------------------------------
+
+
+def _agents_wheel_contents(names: list[str] | tuple[str, ...]) -> dict[str, bytes]:
+    data = {name: b"synthetic" for name in names}
+    if f"{AGENTS_INFO}/METADATA" in data:
+        data[f"{AGENTS_INFO}/METADATA"] = (
+            f"Metadata-Version: 2.4\nName: {AGENTS}\nVersion: {VERSION}\n"
+            f"Requires-Dist: vietquant=={VERSION}\n"
+            "Requires-Dist: matplotlib<4,>=3.8; extra == 'studio'\n"
+        ).encode()
+    return data
+
+
+def write_agents_wheel(path: Path, names: list[str] | tuple[str, ...]) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in _agents_wheel_contents(names).items():
+            archive.writestr(name, content)
+
+
+@pytest.fixture(scope="module")
+def agents_wheel_files(checker: ModuleType) -> tuple[str, ...]:
+    return tuple(sorted(checker.expected_wheel_files(dist=AGENTS)))
+
+
+@pytest.fixture(scope="module")
+def agents_sdist_files(checker: ModuleType) -> tuple[str, ...]:
+    return tuple(sorted(checker.expected_sdist_files(dist=AGENTS)))
+
+
+@needs_git
+def test_the_two_wheels_hold_disjoint_files_that_add_up_to_the_source_tree(
+    checker: ModuleType, wheel_files: tuple[str, ...], agents_wheel_files: tuple[str, ...]
+) -> None:
+    core = {n for n in wheel_files if n.startswith("vietquant/")}
+    agents = {n for n in agents_wheel_files if n.startswith("vietquant/")}
+    assert core and agents and not core & agents
+    source = {f[len("src/") :] for f in checker.tracked_files() if f.startswith("src/vietquant/")}
+    assert core | agents == source
+    assert "vietquant/__init__.py" in core and "vietquant/__init__.py" not in agents
+    for name in (
+        "vietquant/card/model.py",
+        "vietquant/sshsig.py",
+        "vietquant/cli/studio.py",
+        "vietquant/agents/skills/vietquant-cards/SKILL.md",
+        "vietquant/learn/lessons/en/01-returns.md",
+    ):
+        assert name in agents, name
+    assert not {n for n in agents if n.startswith("vietquant/cli/")} - {
+        f"vietquant/cli/{m}.py"
+        for m in tomllib.loads(
+            (REPO / "packages/vietquant-agents/pyproject.toml").read_text(encoding="utf-8")
+        )["tool"]["hatch"]["build"]["hooks"]["custom"]["cli-modules"]
+    }
+    assert f"{AGENTS_INFO}/licenses/LICENSE" in agents_wheel_files
+    assert not any(n.endswith("entry_points.txt") for n in agents_wheel_files)
+
+
+@needs_git
+@pytest.mark.parametrize("kind", ["wheel", "sdist"])
+def test_canonical_complete_agents_archive_is_accepted(
+    tmp_path: Path,
+    checker: ModuleType,
+    agents_wheel_files: tuple[str, ...],
+    agents_sdist_files: tuple[str, ...],
+    kind: str,
+) -> None:
+    if kind == "wheel":
+        path = tmp_path / "agents.whl"
+        write_agents_wheel(path, agents_wheel_files)
+        assert checker.validate_wheel(path, dist=AGENTS) == len(agents_wheel_files)
+    else:
+        path = tmp_path / "agents.tar.gz"
+        names = [f"{AGENTS_SDIST_ROOT}/{n}" for n in agents_sdist_files]
+        write_sdist(path, names)
+        assert checker.validate_sdist(path, dist=AGENTS) == len(names)
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "stray", ["vietquant/__init__.py", "vietquant/viz/assets/dashboard.js", "vietquant/lab.py"]
+)
+def test_agents_wheel_rejects_a_core_file(
+    tmp_path: Path, checker: ModuleType, agents_wheel_files: tuple[str, ...], stray: str
+) -> None:
+    path = tmp_path / "agents.whl"
+    write_agents_wheel(path, [*agents_wheel_files, stray])
+    with pytest.raises(ValueError, match="Unexpected wheel files"):
+        checker.validate_wheel(path, dist=AGENTS)
+
+
+@needs_git
+@pytest.mark.parametrize("moved", ["vietquant/card/model.py", "vietquant/cli/studio.py"])
+def test_core_wheel_rejects_a_file_of_the_agents_distribution(
+    tmp_path: Path, checker: ModuleType, wheel_files: tuple[str, ...], moved: str
+) -> None:
+    path = tmp_path / "core.whl"
+    write_wheel(path, [*wheel_files, moved])
+    with pytest.raises(ValueError, match="Unexpected wheel files"):
+        checker.validate_wheel(path)
+
+
+@needs_git
+def test_agents_wheel_rejects_a_missing_moved_file(
+    tmp_path: Path, checker: ModuleType, agents_wheel_files: tuple[str, ...]
+) -> None:
+    path = tmp_path / "agents.whl"
+    write_agents_wheel(path, [n for n in agents_wheel_files if n != "vietquant/card/model.py"])
+    with pytest.raises(ValueError, match="Unexpected wheel files"):
+        checker.validate_wheel(path, dist=AGENTS)
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("metadata", "match"),
+    [
+        (
+            f"Name: vietquant\nVersion: {VERSION}\nRequires-Dist: vietquant=={VERSION}\n",
+            "not the metadata",
+        ),
+        (f"Name: {AGENTS}\nVersion: {VERSION}\n", "dependencies"),
+        (f"Name: {AGENTS}\nVersion: {VERSION}\nRequires-Dist: vietquant>=0.1\n", "dependencies"),
+        (f"Name: {AGENTS}\nVersion: 9.9.9\nRequires-Dist: vietquant==9.9.9\n", "version"),
+    ],
+)
+def test_agents_wheel_metadata_must_name_it_and_pin_the_core(
+    tmp_path: Path,
+    checker: ModuleType,
+    agents_wheel_files: tuple[str, ...],
+    metadata: str,
+    match: str,
+) -> None:
+    path = tmp_path / "agents.whl"
+    contents = _agents_wheel_contents(agents_wheel_files)
+    contents[f"{AGENTS_INFO}/METADATA"] = f"Metadata-Version: 2.4\n{metadata}".encode()
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in contents.items():
+            archive.writestr(name, data)
+    with pytest.raises(ValueError, match=match):
+        checker.validate_wheel(path, dist=AGENTS)
+
+
+@needs_git
+def test_agents_sdist_rejects_a_core_file_and_the_core_sdist_rejects_a_moved_one(
+    tmp_path: Path,
+    checker: ModuleType,
+    agents_sdist_files: tuple[str, ...],
+    sdist_files: tuple[str, ...],
+) -> None:
+    agents = tmp_path / "agents.tar.gz"
+    names = [f"{AGENTS_SDIST_ROOT}/{n}" for n in agents_sdist_files]
+    write_sdist(agents, [*names, f"{AGENTS_SDIST_ROOT}/src/vietquant/lab.py"])
+    with pytest.raises(ValueError, match="Unexpected sdist files"):
+        checker.validate_sdist(agents, dist=AGENTS)
+    core = tmp_path / "core.tar.gz"
+    write_sdist(core, [*sdist_names(sdist_files), f"{SDIST_ROOT}/src/vietquant/card/model.py"])
+    with pytest.raises(ValueError, match="Unexpected sdist files"):
+        checker.validate_sdist(core)
+    # an sdist of the other distribution has the wrong root
+    with pytest.raises(ValueError, match="one sdist root"):
+        checker.validate_sdist(agents)
+
+
+@needs_git
+def test_split_check_rejects_a_shared_and_a_missing_file(
+    tmp_path: Path,
+    checker: ModuleType,
+    wheel_files: tuple[str, ...],
+    agents_wheel_files: tuple[str, ...],
+) -> None:
+    core, agents = tmp_path / "core.whl", tmp_path / "agents.whl"
+    write_wheel(core, wheel_files)
+    write_agents_wheel(agents, agents_wheel_files)
+    assert checker.validate_split(core, agents) > 500
+    write_agents_wheel(agents, [*agents_wheel_files, "vietquant/lab.py"])
+    with pytest.raises(ValueError, match="both wheels"):
+        checker.validate_split(core, agents)
+    write_agents_wheel(agents, [n for n in agents_wheel_files if n != "vietquant/card/model.py"])
+    with pytest.raises(ValueError, match="combined wheel"):
+        checker.validate_split(core, agents)
+
+
+def test_the_hook_must_list_real_packages_and_modules(checker: ModuleType) -> None:
+    with pytest.raises(ValueError, match="has no files"):
+        checker.expected_wheel_package_files(files=["src/vietquant/lab.py"], dist=AGENTS)
+
+
+def test_both_projects_carry_one_version_and_pin_each_other(
+    tmp_path: Path, checker: ModuleType
+) -> None:
+    assert checker.check_versions() == VERSION
+
+    def project(root: Path, version: str, extras: str, deps: str) -> None:
+        (root / "packages/vietquant-agents").mkdir(parents=True)
+        (root / "pyproject.toml").write_text(
+            f'[project]\nname = "vietquant"\nversion = "{VERSION}"\n'
+            f"[project.optional-dependencies]\nagents = {extras}\n",
+            encoding="utf-8",
+        )
+        (root / "packages/vietquant-agents/pyproject.toml").write_text(
+            f'[project]\nname = "vietquant-agents"\nversion = "{version}"\ndependencies = {deps}\n',
+            encoding="utf-8",
+        )
+
+    good = f'["vietquant-agents=={VERSION}"]'
+    pin = f'["vietquant=={VERSION}"]'
+    project(tmp_path / "ok", VERSION, good, pin)
+    assert checker.check_versions(tmp_path / "ok") == VERSION
+    for name, args, match in (
+        ("version", ("9.9.9", good, '["vietquant==9.9.9"]'), "is version"),
+        ("extra", (VERSION, '["vietquant-agents>=0"]', pin), "agents extra"),
+        ("dep", (VERSION, good, '["vietquant>=0"]'), "must depend"),
+    ):
+        project(tmp_path / name, *args)
+        with pytest.raises(ValueError, match=match):
+            checker.check_versions(tmp_path / name)

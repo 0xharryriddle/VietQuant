@@ -5,6 +5,10 @@
 #     docker run -p 8800:8800 -e VIETQUANT_SERVER_TOKENS=name:trader:<sha256> vietquant
 #     The server refuses a non-loopback bind without tokens, so the container exits without them.
 #   Telegram bot: docker build --target bot -t vietquant-bot .   (see docker-compose.bot.yml)
+# Two distributions come from one source tree (docs/deployment.md#distributions).  The API server
+# image runs the quant core (`vietquant`) alone: its routes import nothing from the agents stack.
+# The bot image adds `vietquant-agents` (no third-party dependencies, about 3 MB), because the
+# bot's /ask, /recipes, /recipe and /study commands run `vietquant ask|recipes|hft study --card`.
 
 ARG PYTHON=3.11
 
@@ -20,15 +24,18 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv
 WORKDIR /src
 COPY pyproject.toml uv.lock ./
+# uv.lock covers the workspace member vietquant-agents, so its project file must be there
+COPY packages/vietquant-agents/pyproject.toml ./packages/vietquant-agents/pyproject.toml
 
 FROM build AS build-bot
 # dependencies first, in their own layer: a code change does not reinstall them
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-default-groups --no-install-project --extra live
+    uv sync --locked --no-default-groups --no-install-workspace --extra live --extra agents
 COPY README.md LICENSE NOTICE ./
 COPY src ./src
+COPY packages ./packages
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-default-groups --no-editable --extra live
+    uv sync --locked --no-default-groups --no-editable --extra live --extra agents
 
 FROM build AS build-server
 RUN --mount=type=cache,target=/root/.cache/uv \

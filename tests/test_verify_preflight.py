@@ -127,6 +127,8 @@ SMOKES = [
     "local_tool",
     "lab",
     "kit_stdlib",
+    "core_only",  # still against the core wheel alone
+    "agents",  # against the core and agents wheels together
 ]
 RL_SMOKES = ["rl"]
 DATA_SMOKES = ["data", "notebooks"]
@@ -154,8 +156,11 @@ def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path]:
         "        os.environ.get('PYTEST_ADDOPTS', '<unset>'))\n"
         "if args[0] == 'build':\n"
         "    output = Path(args[args.index('--out-dir') + 1])\n"
-        "    output.mkdir(parents=True)\n"
-        "    (output / 'fixture.whl').write_bytes(b'fixture')\n"
+        "    output.mkdir(parents=True, exist_ok=True)\n"
+        "    package = args[args.index('--package') + 1] if '--package' in args else ''\n"
+        "    name = {'vietquant': 'vietquant-0.4.0-py3-none-any.whl',\n"
+        "            'vietquant-agents': 'vietquant_agents-0.4.0-py3-none-any.whl'}\n"
+        "    (output / name.get(package, 'fixture.whl')).write_bytes(b'fixture')\n"
         "elif args[0] == 'venv':\n"
         "    bindir = Path(args[-1]) / 'bin'\n"
         "    bindir.mkdir(parents=True)\n"
@@ -176,6 +181,8 @@ def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path]:
         "    raise SystemExit(92)\n"
         "with Path(os.environ['VQ_FAKE_CALLS']).open('a') as log:\n"
         "    log.write(script.stem + '\\n')\n"
+        "with Path(os.environ['VQ_FAKE_CALLS'] + '.venvs').open('a') as log:\n"
+        "    log.write(script.stem + ' ' + Path(sys.argv[0]).parent.parent.name + '\\n')\n"
         "if os.environ.get('VQ_FAKE_MODE') == 'fail_' + script.stem:\n"
         "    raise SystemExit(40 + smokes.index(script.stem))\n"
     )
@@ -247,6 +254,31 @@ def test_verify_runs_every_clean_wheel_smoke_in_parallel_by_default(
     assert "Local verification passed" in result.stdout
     uv_lines = (tmp_path / "uv.log").read_text().splitlines()
     assert not any("--extra" in line or "[rl]" in line or "[data]" in line for line in uv_lines)
+
+
+def test_verify_builds_both_distributions_and_smokes_each_in_its_own_environment(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
+) -> None:
+    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, "ok")
+    assert result.returncode == 0, result.stderr
+    lines = (tmp_path / "uv.log").read_text().splitlines()
+    builds = [line for line in lines if line.startswith("build ") and "--package" in line]
+    assert [line.split("--package ")[1].split()[0] for line in builds] == [
+        "vietquant",
+        "vietquant-agents",
+    ]
+    check = next(i for i, line in enumerate(lines) if "check_artifacts.py" in line)
+    assert check > max(lines.index(line) for line in builds)
+    installs = [line for line in lines if line.startswith("pip install --python")]
+    core = next(line for line in installs if "/clean-venv/" in line and "vietquant-0.4.0" in line)
+    assert "vietquant_agents" not in core
+    both = next(line for line in installs if "/agents-venv/" in line)
+    assert "vietquant-0.4.0" in both and "vietquant_agents-0.4.0" in both
+    venvs = dict(
+        line.split() for line in Path(str(fake_wheel_tools[2]) + ".venvs").read_text().splitlines()
+    )
+    assert venvs.pop("agents") == "agents-venv"
+    assert set(venvs.values()) == {"clean-venv"}
 
 
 SERIAL = {"VIETQUANT_VERIFY_SMOKE_JOBS": "1"}

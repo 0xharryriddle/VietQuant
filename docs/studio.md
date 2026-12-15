@@ -51,7 +51,7 @@ out/
 ├── thread.en.txt
 ├── article.vi.md          # long form, ends with a "Method and data" block
 ├── article.en.md
-├── charts/<name>.<lang>.png   # 16:9 images for X, needs the [studio] extra
+├── charts/<name>.<lang>.png   # 16:9 images for X, needs the `[studio]` extra of `vietquant-agents`
 ├── carousel/<lang>/NN-<name>.jpg  # 1080×1920 TikTok photo-mode slides, in posting order
 ├── carousel/<lang>/slides.json    # the text visible on each slide, re-checked by verify
 ├── caption.<lang>.txt     # TikTok title (first line) and description with hashtags
@@ -131,10 +131,10 @@ Lower-level pieces are reusable for your own report kinds: `facts.FactSheet` hol
 
 ## Installation
 
-The text, facts and checks are standard library only. Charts need matplotlib:
+Studio is part of the `vietquant-agents` distribution. The text, facts and checks are standard library only. Charts need matplotlib:
 
 ```bash
-pip install "vietquant[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"
+pip install "vietquant-agents[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
 ```
 
 Without it, reports are written without images and the bundle notes that charts were skipped.
