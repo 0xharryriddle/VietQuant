@@ -10,7 +10,6 @@ non-loopback bind needs a bearer token.  Not a sandbox: for trusted use.
 from __future__ import annotations
 
 import hmac
-import ipaddress
 import json
 import re
 import secrets
@@ -21,6 +20,7 @@ from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from vietquant.core.net import is_loopback, is_loopback_host_header
 from vietquant.mcp.server import (
     INVALID_REQUEST,
     PARSE_ERROR,
@@ -52,15 +52,6 @@ def parse_http_target(text: str) -> tuple[str, int]:
         raise HttpConfigError(f"--http expects HOST:PORT, got {text!r}")
     host = host.strip("[]") or "127.0.0.1"
     return host, int(port_text)
-
-
-def is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def resolve_token(host: str, token_env: str | None, environ: Mapping[str, str]) -> str | None:
@@ -175,11 +166,16 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path.split("?", 1)[0] != ENDPOINT:
             self._fail(404, INVALID_REQUEST, f"not found: only {ENDPOINT} is served")
             return False
+        token = self.server.token
+        if token is None and not is_loopback_host_header(self.headers.get("Host")):
+            # a no-token server is loopback only: a foreign Host is a DNS-rebinding page, which
+            # may omit Origin (same-origin GET) and so would pass the Origin check below
+            self._fail(403, INVALID_REQUEST, "host not allowed: this server is loopback only")
+            return False
         origin = self.headers.get("Origin")
         if origin is not None and _origin_key(origin) not in self.server.allowed_origins:
             self._fail(403, INVALID_REQUEST, f"origin not allowed: {origin} (see --allow-origin)")
             return False
-        token = self.server.token
         if token is not None:
             header = self.headers.get("Authorization", "")
             scheme, _, supplied = header.partition(" ")

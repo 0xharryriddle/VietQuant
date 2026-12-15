@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib import parse
 
+from vietquant.core.net import is_loopback
+
 __all__ = [
     "MAX_TEXT",
     "TelegramApi",
@@ -47,7 +49,6 @@ log = logging.getLogger("vietquant.bot.telegram")
 
 #: Characters of one message after entity parsing (``sendMessage``: 1-4096).
 MAX_TEXT = 4096
-_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _UPDATES = ("message", "callback_query")
 
 
@@ -77,7 +78,7 @@ class TelegramApi:
             raise ValueError("the bot token is empty or contains whitespace")
         parts = parse.urlsplit(api_base)
         if not parts.hostname or not (
-            parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in _LOOPBACK)
+            parts.scheme == "https" or (parts.scheme == "http" and is_loopback(parts.hostname))
         ):
             raise ValueError("api_base must be https:// (http:// only for loopback hosts)")
         self._token = token

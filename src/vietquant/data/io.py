@@ -126,6 +126,11 @@ def untrusted_sql() -> Iterator[None]:
         _UNTRUSTED_SQL.reset(token)
 
 
+def sql_untrusted() -> bool:
+    """Whether the current context runs SQL for an untrusted caller (see :func:`untrusted_sql`)."""
+    return _UNTRUSTED_SQL.get()
+
+
 def _query_arrow(
     query: str, database: str | Path | None, params: Sequence[object] | Mapping[str, object] | None
 ) -> Any:

@@ -42,6 +42,7 @@ from vietquant.app import endpoints
 from vietquant.app.errors import ApiError
 from vietquant.app.worlddata import CsvFile, WorldData
 from vietquant.core.domain import from_ns
+from vietquant.core.net import BIND_HOSTS, is_loopback_host_header
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
 from vietquant.data.io import untrusted_sql
@@ -61,8 +62,6 @@ __all__ = ["ApiError", "AppServer"]
 
 log = logging.getLogger("vietquant.app")
 
-BIND_HOSTS = frozenset({"127.0.0.1", "localhost"})
-LOOPBACK_HOSTS = frozenset({*BIND_HOSTS, "::1"})
 MAX_JSON_BYTES = 1 << 20
 MAX_CSV_BYTES = 20 << 20
 MAX_DRAIN_BYTES = 32 << 20
@@ -726,15 +725,6 @@ def _describe(bars: list) -> dict[str, Any]:
     }
 
 
-def _loopback_host(header: str) -> bool:
-    header = header.strip()
-    if header.startswith("["):
-        name = header[1 : header.find("]")] if "]" in header else ""
-    else:
-        name = header.rsplit(":", 1)[0] if header.count(":") == 1 else header
-    return name in LOOPBACK_HOSTS
-
-
 def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -835,7 +825,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
 
         def _dispatch(self, method: str) -> None:
             try:
-                if not _loopback_host(self.headers.get("Host") or ""):
+                if not is_loopback_host_header(self.headers.get("Host") or ""):
                     raise ApiError(403, "forbidden_host", "Forbidden host.")
                 if not self._origin_ok():
                     raise ApiError(403, "forbidden_origin", "Forbidden origin.")

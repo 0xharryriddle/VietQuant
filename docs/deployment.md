@@ -13,7 +13,7 @@ The server is stdlib-only asyncio: HTTP/1.1 REST and a WebSocket endpoint on one
 
 ### Authentication
 
-Without tokens (loopback only) every request must carry a loopback `Host` header and no browser `Origin` other than the server itself or `--cors-origin`; this blocks cross-site requests and DNS rebinding against the open server. With tokens, the bearer token authenticates from any origin.
+Without tokens (loopback only) every request must carry a loopback `Host` header and no browser `Origin` other than the server itself or `--cors-origin`; this blocks cross-site requests and DNS rebinding against the open server. With tokens, the bearer token authenticates from any origin. Parallel search trials keep the request's DuckDB lockdown (thread and process engines).
 
 Tokens are configured as sha256 digests, never in clear text, through `VIETQUANT_SERVER_TOKENS` or `--tokens` (comma-separated entries or a file path). An entry is `name:sha256` (role `read`) or `name:role:sha256` with role `read` or `trader`.
 
@@ -30,6 +30,7 @@ $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
 - `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
 - Digests are compared in constant time. Failed authentication is rate-limited per client address, and every token has a request rate limit (`--rate-limit`).
 - Binding to a non-loopback address without tokens is refused. `--host 0.0.0.0` prints a warning.
+- `--cors-origin '*'` without tokens is refused (without tokens every client is `trader`, so any web page could drive the server); name the dashboard's origin instead. `--allow-live` with a `live` node config also needs tokens.
 - The server speaks plain HTTP. Put it behind a TLS-terminating proxy before exposing it beyond the host.
 
 ### Endpoints
@@ -54,7 +55,7 @@ $ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" 
 {"job": …, "summary": {… "performance": {… "max_drawdown": -0.15582411920935957, … "sharpe": -0.5306845631488274, … "total_return": -0.08221680000000009, …}}}
 ```
 
-Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace` (the same holds for every file a config reads, in nested strategies too); `parquet`, `sql` and plugin sources are rejected, `study`, `macro` and store keys are refused, and any SQL that does run for a request executes with DuckDB external access disabled and without engine error text in the reply. Search spaces may only name bare strategy parameters or paths under the cost, execution, account and market sections, and every trial's config is re-checked after the search parameters are applied. Search expressions (`conditions`, `derived`) bound `*` and `**` (no string or list repetition, integer results of at most 4096 bits, exponent at most 64). Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
+Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace` (the same holds for every file a config reads, in nested strategies too); `parquet`, `sql` and plugin sources are rejected, `study`, `macro` and store keys are refused, and any SQL that does run for a request executes with DuckDB external access disabled and without engine error text in the reply. Search spaces may only name bare strategy parameters or paths under the cost, execution, account and market sections, and every trial's config is re-checked after the search parameters are applied. Search spaces are size-checked before they run: at most 32 `conditions`, `pairs` and `derived` entries of at most 1,000 characters each, `max_tries` at most 10,000, a grid of at most 100,000 points (refused before it is enumerated) and a search deadline that also stops the sampling loops. Search expressions (`conditions`, `derived`) bound `*`, `**` and `%` (no string or list repetition or `%` string formatting, integer results of at most 4096 bits, exponent at most 64). Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
 
 ### Research endpoints
 

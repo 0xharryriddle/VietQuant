@@ -45,6 +45,7 @@ from vietquant.mcp.tools import (
     fingerprint_config,
     sanitize,
 )
+from vietquant.research import search
 from vietquant.research.study import StudyError
 
 if TYPE_CHECKING:
@@ -57,6 +58,7 @@ MAX_EXPRESSIONS = 50
 MAX_EXPRESSION_CHARS = 500
 MAX_DIMENSIONS = 16
 MAX_CHOICES = 200
+MAX_BOUND = 1e15  # magnitude of a dimension's low, high or step
 MAX_FOLDS = 60
 MAX_PORTFOLIO_ASSETS = 40
 MAX_PORTFOLIO_BARS = 1000
@@ -236,11 +238,28 @@ def _clean_space(raw: Mapping[str, Any]) -> dict[str, Any]:
             if extra:
                 raise ToolError(f"space[{name!r}] has unknown keys {sorted(extra)}")
             body = dict(spec)
+            for key in ("low", "high", "min", "max", "step"):
+                if key in body:
+                    value = body[key]
+                    if (
+                        isinstance(value, bool)
+                        or not isinstance(value, int | float)
+                        or not math.isfinite(value)
+                        or abs(value) > MAX_BOUND
+                    ):
+                        raise ToolError(
+                            f"space[{name!r}].{key} must be a finite number of at most "
+                            f"{MAX_BOUND:g} in magnitude"
+                        )
             if "choices" in body:
                 body["choices"] = _choices(name, body["choices"])
             dims[name] = body
         else:
             raise ToolError(f"space[{name!r}] must be a list of choices or an object")
+    try:
+        search.Space.from_spec({"params": dims})  # dimension errors are the caller's, not a crash
+    except (search.SearchError, TypeError) as exc:
+        raise ToolError(f"invalid space: {exc}") from None
     return dims
 
 

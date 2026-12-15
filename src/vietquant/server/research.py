@@ -185,8 +185,13 @@ def _evaluator(config: dict[str, Any], req: Request) -> Any:
 def _space(value: object) -> dict[str, Any]:
     """A search space whose parameter and derived names pass the shared allowlist."""
     from vietquant import lab
+    from vietquant.research.search import SearchError, check_untrusted_spec
 
     space = _object(value, "space")
+    try:
+        check_untrusted_spec(space)
+    except SearchError as exc:
+        raise _bad(str(exc)) from None
     params = space.get("params") if isinstance(space.get("params"), dict) else space
     if not 1 <= len(params) <= MAX_SPACE_PARAMS:
         raise _bad(f"space needs 1 to {MAX_SPACE_PARAMS} parameters.")
