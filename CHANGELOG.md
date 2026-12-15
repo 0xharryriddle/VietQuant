@@ -217,6 +217,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Fast engine: `sweep(tradable=…)` is applied when no stops are set; `zscore` gives exactly zero variance on flat windows, so `zscore_reversion` no longer trades on them; the numba kernel keeps the leverage cap when another symbol's array price is NaN; a due time or blocked stop waits for a priced bar instead of producing NaN equity; the indicator cache is keyed by symbol names and timeline; `slippage_bps >= 10000` is refused.
 - Webhook intake refuses an ISO `ts` outside the UTC range with `bad_timestamp` instead of raising; the API server answers more than 50 query parameters with 400 and the app a non-ASCII `Content-Length` with 411, instead of 500.
 - `feed verify` reports `NaN` or deeply nested lines as problems instead of raising.
+- App: a field hint wraps a long word, such as the `vietquant-agents` install command that the Ask page shows when the package is missing, instead of running past its panel.
 - Telegram bot: the current drawdown no longer exceeds the maximum between samples; `/audit` works with a bot config given by a relative path.
 - `TradingNode.request_stop()` called while `run_live` is still starting is kept and honoured once it runs; it used to be dropped, so a session stopped while connecting ran until its duration ended.
 - The bot confirms the updates it handled when it stops; Telegram would otherwise deliver the last batch again, and a restarted bot ran those commands a second time.
