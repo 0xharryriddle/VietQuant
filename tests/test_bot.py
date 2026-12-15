@@ -748,7 +748,7 @@ def test_jobs_run_children_without_the_token_and_keep_few_folders(tmp_path: Path
         finally:
             del os.environ["VQ_TELEGRAM_TOKEN"]
         assert [j.state for j in done] == ["done"] * 3, done[0].stderr
-        assert done[-1].stdout.strip() == "-m vietquant ask 2 hidden"
+        assert done[-1].stdout.strip() == "-m vietquant.bot._child 0 ask 2 hidden"
         assert len(list((tmp_path / "jobs").iterdir())) == 2
 
     asyncio.run(scenario())
@@ -800,9 +800,7 @@ def test_prune_recordings_drops_the_oldest_and_spares_running_ones(tmp_path: Pat
     assert prune_recordings(root, 1e9) == []
 
 
-def test_a_restarted_bot_resumes_its_sessions_but_not_paused_or_finished_ones(
-    tmp_path: Path,
-) -> None:
+def test_a_restarted_bot_resumes_its_sessions_but_not_held_ones(tmp_path: Path) -> None:
     config = bot_config(tmp_path)
 
     async def scenario() -> None:
@@ -813,17 +811,27 @@ def test_a_restarted_bot_resumes_its_sessions_but_not_paused_or_finished_ones(
 
         second = manager(config)
         resumed = await second.resume_saved()
-        assert [name for name, _ in resumed] == ["t"]
-        assert 29 < resumed[0][1] <= 30
+        assert [r.name for r in resumed] == ["t"] and resumed[0].error is None
+        assert 29 < resumed[0].minutes <= 30
         second.pause("t", by="42")
         await second.shutdown()
 
         third = manager(config)
+        assert third.held("t") == "paused"
         assert await third.resume_saved() == []  # paused stays paused
-        session = await third.start("t", minutes=5)
-        third.stop("t", reason="user")
+        assert third.held("t") == "paused"  # and is remembered, not forgotten
+        session = await third.start("t", minutes=5)  # /run: a person's decision
+        assert third.held("t") is None
+        third.stop("t", reason="/stop by 42")
         await session.task
-        assert await manager(config).resume_saved() == []  # stopped by a user: forgotten
+        fourth = manager(config)
+        assert fourth.held("t") == "stopped"
+        assert await fourth.resume_saved() == []  # stopped from the chat: stays stopped
+
+        session = await fourth.start("t", minutes=5)  # /run
+        fourth.stop("t", reason="test")  # not a chat stop (a duration, an error)
+        await session.task
+        assert fourth.held("t") is None and await manager(config).resume_saved() == []
 
     asyncio.run(scenario())
 

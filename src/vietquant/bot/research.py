@@ -5,7 +5,9 @@ thread with a deadline, so the event loop that runs the trading sessions never w
 network.  Anything that computes for longer (a Research Card from ``vietquant ask``, an
 order-flow study, a session audit, a recipe) runs as ``python -m vietquant ...`` in a child
 process: it cannot hold the trading loop's GIL, a crash stays in the child, and a deadline
-kills it.  The child gets the bot's environment without the chat token.
+kills it.  The child gets the bot's environment without the chat token, runs at a lower
+priority with its memory capped (:mod:`vietquant.bot._child`), and leads its own process group,
+so a timeout or a cancel kills it together with anything it started.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import contextlib
 import itertools
 import os
 import shutil
+import signal
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -69,8 +72,10 @@ class Jobs:
         python: str = sys.executable,
         on_done: Callable[[Job], None] | None = None,
         keep_dirs: int = _KEEP_DIRS,
+        max_memory_mb: float | None = None,
     ) -> None:
         self.root = root
+        self.max_memory_mb = max_memory_mb
         self.keep_dirs = keep_dirs
         # job numbers restart with the bot; the run stamp keeps an old folder's files out
         self._stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -144,13 +149,15 @@ class Jobs:
                 proc = await asyncio.create_subprocess_exec(
                     self.python,
                     "-m",
-                    "vietquant",
+                    "vietquant.bot._child",
+                    str(self.max_memory_mb or 0),
                     *job.argv,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     stdin=asyncio.subprocess.DEVNULL,
                     cwd=str(job.workdir),
                     env=env,
+                    start_new_session=True,  # own process group: killpg reaches its children
                 )
                 job.process = proc
                 try:
@@ -190,8 +197,12 @@ class Jobs:
 
 
 def _kill(proc: asyncio.subprocess.Process) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        proc.kill()
+    """Kill the job's whole process group (the child leads one)."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
 
 
 # -- quick market queries ------------------------------------------------------------------------

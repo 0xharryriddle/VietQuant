@@ -428,16 +428,71 @@ _TEXT: dict[str, dict[str, str]] = {
     },
     "report": {"vi": "🕐 <b>Báo cáo định kỳ</b>", "en": "🕐 <b>Periodic report</b>"},
     "shutdown": {
-        "vi": "🛑 Bot đang tắt: dừng {n} phiên.",
-        "en": "🛑 The bot is shutting down: stopping {n} sessions.",
+        "vi": "🛑 Bot đã tắt: đã dừng {n} phiên (lệnh đã huỷ, bản ghi đã đóng).",
+        "en": "🛑 The bot is shut down: {n} sessions stopped (orders cancelled, recordings "
+        "closed).",
     },
     "restarted": {
         "vi": "🔄 Đã chạy lại sau khi bot khởi động lại: {names}.",
         "en": "🔄 Started again after the bot restarted: {names}.",
     },
+    "restarted_paper": {
+        "vi": "ℹ️ Tài khoản paper bắt đầu lại từ đầu: vị thế và lãi lỗ cũ không được giữ "
+        "(xem runs.jsonl).",
+        "en": "ℹ️ Paper accounts start from scratch: earlier positions and P&amp;L are not "
+        "kept (see runs.jsonl).",
+    },
+    "restarted_params": {
+        "vi": "🎛 {name}: đặt lại {params}.",
+        "en": "🎛 {name}: set again {params}.",
+    },
+    "restarted_reset": {
+        "vi": "⚠️ {name}: giá trị /set không áp dụng lại được (vượt giới hạn hiện tại), dùng "
+        "giá trị cấu hình: {params}.",
+        "en": "⚠️ {name}: /set values that can no longer be applied (outside today's bounds), "
+        "so the config values run: {params}.",
+    },
+    "restarted_ab": {
+        "vi": "🧪 {name}: thử nghiệm A/B {param} bị cắt ngang ở khối {block}/{blocks} và không "
+        "được chạy lại.",
+        "en": "🧪 {name}: the A/B test of {param} was cut short at block {block}/{blocks} and is "
+        "not resumed.",
+    },
     "online": {
         "vi": "🤖 <b>Bot đã bật</b> · {sessions} phiên cấu hình · live: {live}",
         "en": "🤖 <b>The bot is up</b> · {sessions} configured sessions · live: {live}",
+    },
+    "online_failed": {
+        "vi": "❗ Chưa khởi động được: {names} (bot sẽ thử lại).",
+        "en": "❗ Not started yet: {names} (the bot keeps trying).",
+    },
+    "online_held": {
+        "vi": "⏸ Đang giữ nguyên (đã tạm dừng hoặc dừng từ chat): {names}. Dùng /run để chạy.",
+        "en": "⏸ Held (paused or stopped from the chat): {names}. /run starts them.",
+    },
+    "start_retry_ok": {
+        "vi": "✅ {name} đã khởi động được sau {tries} lần thử.",
+        "en": "✅ {name} started after {tries} tries.",
+    },
+    "start_gave_up": {
+        "vi": "⛔ {name} không tự khởi động lại được: {error}. Kiểm tra rồi dùng /run.",
+        "en": "⛔ {name} will not start on its own: {error}. Check it, then /run.",
+    },
+    "alerts_delayed": {
+        "vi": "ℹ️ {count} cảnh báo khẩn đến trễ (Telegram không liên lạc được, trễ nhất "
+        "{minutes} phút).",
+        "en": "ℹ️ {count} urgent alert(s) reached you late (Telegram was unreachable, the "
+        "longest by {minutes} min).",
+    },
+    "stall_alert": {
+        "vi": "⛔ <b>Vòng lặp sự kiện của bot bị treo {seconds} giây</b> (tại <code>{where}</code>)"
+        ". Phiên không được giám sát và không đặt/huỷ lệnh trong lúc này.",
+        "en": "⛔ <b>The bot's event loop has been stuck for {seconds} s</b> (at "
+        "<code>{where}</code>). Sessions are not watched and place or cancel nothing meanwhile.",
+    },
+    "stall_recovered": {
+        "vi": "✅ Vòng lặp sự kiện chạy lại sau {seconds} giây.",
+        "en": "✅ The event loop is running again after {seconds} s.",
     },
     "yes": {"vi": "có", "en": "yes"},
     "no": {"vi": "không", "en": "no"},
@@ -454,10 +509,6 @@ _TEXT: dict[str, dict[str, str]] = {
         "vi": "độ trễ feed {venue} p90 {value} ms",
         "en": "{venue} feed delay p90 {value} ms",
     },
-    "alert_loop": {
-        "vi": "vòng lặp sự kiện trễ {value} ms (quá nhiều việc mỗi sự kiện?)",
-        "en": "event loop {value} ms late (too much work per event?)",
-    },
     "alert_rejects": {
         "vi": "{value} lệnh bị từ chối trong một phút ({top})",
         "en": "{value} rejections in a minute ({top})",
@@ -467,8 +518,47 @@ _TEXT: dict[str, dict[str, str]] = {
         "en": "{instrument} position {quantity} is {value}% of its limit",
     },
     "alert_silence": {
-        "vi": "không có dữ liệu {instrument} trong {value} giây",
-        "en": "no {instrument} data for {value} s",
+        "vi": "không có dữ liệu {instrument} trong {value}",
+        "en": "no {instrument} data for {value}",
+    },
+    "alert_silence_venue": {
+        "vi": "⚠️ <b>{venue}</b> không gửi dữ liệu nào trong {value}",
+        "en": "⚠️ <b>{venue}</b> has sent no data for {value}",
+    },
+    "alert_silence_back": {
+        "vi": "✅ dữ liệu {name} đã có lại sau {value}",
+        "en": "✅ {name} data is back after {value}",
+    },
+    "alert_idle": {
+        "vi": "không đặt lệnh và không khớp lệnh nào trong {value} phút dù feed vẫn chạy "
+        "(chiến lược bị chặn?)",
+        "en": "no order and no fill for {value} min although the feeds are alive (strategy gated?)",
+    },
+    "alert_clock": {
+        "vi": "⏰ <b>Đồng hồ máy chậm hơn {venue} ít nhất {value} ms</b>: độ trễ nhận tin "
+        "phân vị 5% là −{value} ms, điều không thể xảy ra về mặt vật lý. Số đo độ trễ, tuổi dữ "
+        "liệu và markout sẽ sai. Đồng bộ lại: macOS <code>sudo sntp -sS time.apple.com</code>; "
+        "Linux <code>chronyc makestep</code> hoặc <code>timedatectl set-ntp true</code>; "
+        "Docker dùng đồng hồ của máy chủ.",
+        "en": "⏰ <b>This machine's clock is behind {venue} by at least {value} ms</b>: the 5th "
+        "percentile of the receive delay is −{value} ms, which is physically impossible. "
+        "Feed delay, data age and markouts are off by that much. Sync it: macOS "
+        "<code>sudo sntp -sS time.apple.com</code>; Linux <code>chronyc makestep</code> or "
+        "<code>timedatectl set-ntp true</code>; Docker uses the host's clock.",
+    },
+    "alert_loop": {
+        "vi": "⚠️ vòng lặp sự kiện trễ {value} ms (quá nhiều việc mỗi sự kiện?)",
+        "en": "⚠️ event loop {value} ms late (too much work per event?)",
+    },
+    "alert_disk": {
+        "vi": "⛔ <b>Ổ đĩa sắp đầy</b>: còn {free} GB trống ở {path} (ngưỡng {limit} GB). Bản "
+        "ghi sẽ lỗi và kill switch sẽ bật.",
+        "en": "⛔ <b>The disk is nearly full</b>: {free} GB free at {path} (limit {limit} GB). "
+        "Recordings will fail and trip the kill switches.",
+    },
+    "alert_disk_back": {
+        "vi": "✅ Ổ đĩa đã có {free} GB trống.",
+        "en": "✅ The disk has {free} GB free again.",
     },
 }
 

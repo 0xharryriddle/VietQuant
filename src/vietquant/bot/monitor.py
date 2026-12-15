@@ -16,8 +16,12 @@ constant work per event, what a high-frequency operator looks at all day:
   strategy that cannot keep up);
 * **lead-lag** - for each traded instrument quoted from a reference, the correlation between the
   reference's mid move and the traded mid's move a lag later, from mids sampled every 250 ms;
-* **alerts** - kill switch, drawdown, feed delay, loop lag, rejection bursts, position near its
-  limit and silent feeds, each with a cooldown.
+* **alerts** - kill switch, drawdown, feed delay, a slow local clock, rejection bursts, position
+  near its limit, silent feeds (one alert per venue and outage, escalating, with a recovery
+  message) and a session that neither orders nor fills, each with a cooldown.
+
+Rates, feed-delay quantiles and silence are measured to *now*, not to the last event, so a dead
+feed shows as a dead feed.
 
 Every handler runs on the node's event loop; nothing here blocks or allocates per event beyond
 appending to bounded deques.
@@ -58,6 +62,11 @@ _MS = 1_000_000
 MARKOUTS_S = (1, 10, 60)
 _MARKET = (TradeTick, QuoteTick, BookSnapshot, BookDelta)
 _ZERO = Decimal(0)
+_DELAY_WINDOW_NS = 300 * _NS  # feed-delay statistics cover the last five minutes
+_SILENCE_STEPS_S = (300.0, 1800.0, 7200.0)  # escalation after the first silence alert
+_CLOCK_BEHIND_MS = 20.0  # a 5th-percentile receive delay below minus this is not physical
+_CLOCK_MIN_SAMPLES = 50
+_DAY_S = 86_400.0
 
 
 def quantiles(values: Iterable[float], qs: Sequence[float] = (0.5, 0.9, 0.99)) -> list[float]:
@@ -128,19 +137,23 @@ class _Book:
 @dataclass(frozen=True)
 class Alert:
     """``kind`` is unique per condition (cooldowns key on it); ``key`` and ``fields`` name the
-    sentence that describes it (``alert_<key>`` in :mod:`vietquant.bot.text`)."""
+    sentence that describes it (``alert_<key>`` in :mod:`vietquant.bot.text`).  ``dedupe_s`` > 0
+    marks a condition of the whole bot (a venue outage, the host clock): the bot sends one alert
+    of that ``kind`` for all sessions within that many seconds, without a session name."""
 
     kind: str
     key: str
     fields: dict[str, Any] = field(default_factory=dict)
     urgent: bool = False
+    dedupe_s: float = 0.0
 
 
 class SessionMonitor:
     """Bus subscriber that keeps a running session's statistics (see the module docstring).
 
     ``pairs`` are ``(traded, reference)`` instruments for the lead-lag view; ``limits`` the
-    position limit per instrument for the position alert."""
+    position limit per instrument for the position alert; ``instruments`` every instrument the
+    session subscribes to: one that never sends data counts as silent from the start."""
 
     def __init__(
         self,
@@ -148,6 +161,7 @@ class SessionMonitor:
         *,
         pairs: Sequence[tuple[str, str]] = (),
         limits: dict[str, Decimal] | None = None,
+        instruments: Sequence[str] = (),
         equity_every_s: float = 10.0,
         lead_samples: int = 2400,
         wall: Callable[[], int] = time.time_ns,
@@ -164,7 +178,12 @@ class SessionMonitor:
         self.market_events = 0
         self._per_second: deque[list[int]] = deque(maxlen=600)
         self._delays: dict[str, deque[float]] = {}
-        self._last_seen: dict[str, int] = {}
+        self._delay_ts: dict[str, deque[int]] = {}
+        self._last_seen: dict[str, int] = {i: self.started_ns for i in instruments}
+        self._silence_fired: dict[str, int] = {}
+        self._silence_peak: dict[str, float] = {}
+        self.last_order_ns = 0
+        self.last_fill_ns = 0
         self._pending_ack: dict[str, int] = {}
         self._acks: deque[float] = deque(maxlen=2048)
         self.order_counts: Counter[str] = Counter()
@@ -222,7 +241,9 @@ class SessionMonitor:
             ring = self._delays.get(venue)
             if ring is None:
                 ring = self._delays[venue] = deque(maxlen=4096)
+                self._delay_ts[venue] = deque(maxlen=4096)
             ring.append((ts - event.ts_event) / _MS)
+            self._delay_ts[venue].append(ts)
 
     def _on_order(self, event: OrderEvent) -> None:
         self._count(event.ts_init)
@@ -231,6 +252,7 @@ class SessionMonitor:
         cid = event.client_order_id
         if state is OrderState.SUBMITTED:
             self._pending_ack[cid] = event.ts_init
+            self.last_order_ns = event.ts_init
             return
         sent = self._pending_ack.pop(cid, None)
         if sent is not None and state is not OrderState.REJECTED:
@@ -244,6 +266,7 @@ class SessionMonitor:
 
     def _on_fill(self, fill: FillEvent) -> None:
         self._count(fill.ts_init)
+        self.last_fill_ns = fill.ts_init
         book = self.books.get(fill.instrument)
         if book is None:
             book = self.books[fill.instrument] = _Book()
@@ -382,22 +405,44 @@ class SessionMonitor:
             rows.append(row)
         return rows
 
-    def rate(self, window_s: int = 10) -> tuple[float, int]:
-        """(messages a second over the last ``window_s`` whole seconds, peak second in 10 min)."""
+    def rate(self, window_s: int = 10, now_ns: int | None = None) -> tuple[float, int]:
+        """(messages a second over the ``window_s`` whole seconds before now, peak second in
+        10 min).  The window ends now, so a feed that died reads 0."""
         if not self._per_second:
             return 0.0, 0
-        last = self._per_second[-1][0]
-        recent = [c for s, c in self._per_second if last - window_s < s <= last]
+        now = (self.rt.clock.now_ns if now_ns is None else now_ns) // _NS
+        recent = [c for s, c in self._per_second if now - window_s < s <= now]
         peak = max(c for _, c in self._per_second)
         return sum(recent) / window_s, peak
 
-    def latency(self) -> dict[str, Any]:
+    def _recent_delays(self, venue: str, now: int) -> list[float]:
+        """Feed delays (ms) of ``venue`` seen in the last five minutes, newest first."""
+        cut = now - _DELAY_WINDOW_NS
+        out: list[float] = []
+        for ts, delay in zip(
+            reversed(self._delay_ts[venue]), reversed(self._delays[venue]), strict=True
+        ):
+            if ts < cut:
+                break
+            out.append(delay)
+        return out
+
+    def latency(self, now_ns: int | None = None) -> dict[str, Any]:
+        now = self.rt.clock.now_ns if now_ns is None else now_ns
         feeds = {}
-        for venue, ring in sorted(self._delays.items()):
-            p50, p90, p99 = quantiles(ring)
-            feeds[venue] = {"p50": p50, "p90": p90, "p99": p99, "max": max(ring), "n": len(ring)}
+        for venue in sorted(self._delays):
+            recent = self._recent_delays(venue, now)
+            p50, p90, p99 = quantiles(recent)
+            feeds[venue] = {
+                "p50": p50,
+                "p90": p90,
+                "p99": p99,
+                "max": max(recent) if recent else math.nan,
+                "n": len(recent),
+                "age_s": self.data_age_s(venue, now),
+            }
         a50, a90, a99 = quantiles(self._acks)
-        rate, peak = self.rate()
+        rate, peak = self.rate(now_ns=now)
         lags = list(self.loop_lag_ms)
         l50, l99 = quantiles(lags, (0.5, 0.99))
         return {
@@ -407,7 +452,29 @@ class SessionMonitor:
             "peak_rate": peak,
             "loop_lag": {"p50": l50, "p99": l99, "max": max(lags) if lags else math.nan},
             "events": self.events,
+            "clock_behind_ms": self.clock_behind(now),
         }
+
+    def data_age_s(self, venue: str, now_ns: int | None = None) -> float:
+        """Seconds since any instrument of ``venue`` last sent data (``nan``: none known)."""
+        now = self.rt.clock.now_ns if now_ns is None else now_ns
+        seen = [ts for i, ts in self._last_seen.items() if i.split(":", 1)[0] == venue]
+        return (now - max(seen)) / _NS if seen else math.nan
+
+    def clock_behind(self, now_ns: int | None = None) -> dict[str, float]:
+        """Venues whose receive delay says the local clock is slow: the 5th percentile of
+        ``ts_init - ts_event`` over the last five minutes is below ``-20 ms``, which no network
+        can do (a message cannot arrive before it was sent).  Maps the venue to the least the
+        clock is behind, in ms (minus that percentile)."""
+        now = self.rt.clock.now_ns if now_ns is None else now_ns
+        out: dict[str, float] = {}
+        for venue in self._delays:
+            recent = self._recent_delays(venue, now)
+            if len(recent) >= _CLOCK_MIN_SAMPLES:
+                p5 = quantiles(recent, (0.05,))[0]
+                if p5 < -_CLOCK_BEHIND_MS:
+                    out[venue] = -p5
+        return out
 
     def lead(
         self, max_lag: int = 8, step_ms: int = 250, min_samples: int = 240
@@ -443,11 +510,31 @@ class SessionMonitor:
     def silence_s(self, now_ns: int) -> dict[str, float]:
         return {i: (now_ns - ts) / _NS for i, ts in sorted(self._last_seen.items())}
 
+    def max_silence_s(self, now_ns: int | None = None) -> float:
+        """The longest any subscribed instrument has been silent (0 when none is known)."""
+        now = self.rt.clock.now_ns if now_ns is None else now_ns
+        return max(self.silence_s(now).values(), default=0.0)
+
+    def last_fill_age_s(self, now_ns: int | None = None) -> float | None:
+        """Seconds since the last fill, ``None`` before the first one."""
+        now = self.rt.clock.now_ns if now_ns is None else now_ns
+        return (now - self.last_fill_ns) / _NS if self.last_fill_ns else None
+
     def take_fills(self) -> list[FillEvent]:
         out, self._unreported_fills = self._unreported_fills, []
         return out
 
     # -- alerts -----------------------------------------------------------------------------------
+
+    def _kill_reason(self) -> str:
+        """The kill switch's reason, with the error text of the handler that tripped it (the
+        node's own reason names only the exception class, which hides a full disk)."""
+        reason = str(self.rt.risk.kill_reason)
+        if reason.startswith("handler error"):
+            for log in reversed(self.logs):
+                if log.message.startswith("handler failed"):
+                    return f"{reason} ({log.message})"
+        return reason
 
     def alerts(self, cfg: AlertConfig, now_ns: int | None = None) -> list[Alert]:
         now = self.rt.clock.now_ns if now_ns is None else now_ns
@@ -455,16 +542,24 @@ class SessionMonitor:
         risk = self.rt.risk
         if risk.killed and not self._kill_reported:
             self._kill_reported = True
-            out.append(Alert("kill", "kill", {"reason": risk.kill_reason}, urgent=True))
+            out.append(Alert("kill", "kill", {"reason": self._kill_reason()}, urgent=True))
         elif not risk.killed:
             self._kill_reported = False
 
-        def fire(kind: str, key: str, **fields: Any) -> None:
+        def fire(
+            kind: str,
+            key: str,
+            *,
+            cooldown_s: float | None = None,
+            dedupe_s: float = 0.0,
+            **fields: Any,
+        ) -> None:
             last = self._alerted.get(kind)
-            if last is not None and now - last < cfg.cooldown_s * _NS:
+            wait = cfg.cooldown_s if cooldown_s is None else cooldown_s
+            if last is not None and now - last < wait * _NS:
                 return
             self._alerted[kind] = now
-            out.append(Alert(kind, key, fields))
+            out.append(Alert(kind, key, fields, dedupe_s=dedupe_s))
 
         dd = self.peak_equity - self.rt.accounting.equity
         if cfg.drawdown_usd is not None and dd >= Decimal(str(cfg.drawdown_usd)):
@@ -474,21 +569,26 @@ class SessionMonitor:
             if pct >= cfg.drawdown_pct:
                 fire("drawdown_pct", "drawdown_pct", value=f"{pct:.2f}")
         if cfg.feed_delay_ms is not None:
-            for venue, ring in self._delays.items():
-                recent = list(ring)[-200:]
+            for venue in self._delays:
+                recent = self._recent_delays(venue, now)[:200]
                 if len(recent) >= 50:
                     p90 = quantiles(recent, (0.9,))[0]
                     if p90 > cfg.feed_delay_ms:
                         fire(f"delay:{venue}", "delay", venue=venue, value=f"{p90:.0f}")
-        if cfg.loop_lag_ms is not None and self.loop_lag_ms:
-            lag = self.loop_lag_ms[-1]
-            if lag > cfg.loop_lag_ms:
-                fire("loop", "loop", value=f"{lag:.0f}")
+        for venue, behind in self.clock_behind(now).items():
+            fire(
+                f"clock:{venue}",
+                "clock",
+                cooldown_s=_DAY_S,
+                dedupe_s=_DAY_S,
+                venue=venue,
+                value=f"{behind:.0f}",
+            )
         if cfg.rejects_per_min is not None:
-            recent = sum(1 for ts in self._rejects if ts > now - 60 * _NS)
-            if recent >= cfg.rejects_per_min:
+            recent_rejects = sum(1 for ts in self._rejects if ts > now - 60 * _NS)
+            if recent_rejects >= cfg.rejects_per_min:
                 top = ", ".join(f"{r} ×{n}" for r, n in self.reject_reasons.most_common(2))
-                fire("rejects", "rejects", value=recent, top=top)
+                fire("rejects", "rejects", value=recent_rejects, top=top)
         if cfg.position_pct is not None:
             for pos in self.positions():
                 used = pos["used_pct"]
@@ -500,16 +600,76 @@ class SessionMonitor:
                         quantity=pos["quantity"],
                         value=f"{used:.0f}",
                     )
+        ages = self.silence_s(now)
         if cfg.silence_s is not None:
-            for instrument, age in self.silence_s(now).items():
-                if age > cfg.silence_s:
-                    fire(
-                        f"silence:{instrument}",
-                        "silence",
-                        instrument=instrument,
-                        value=f"{age:.0f}",
-                    )
+            out.extend(self._silence_alerts(ages, cfg.silence_s))
+        if cfg.idle_min is not None and not risk.killed:
+            limit = cfg.silence_s if cfg.silence_s is not None else 30.0
+            fresh = all(age <= limit for age in ages.values())
+            idle_s = (now - max(self.started_ns, self.last_order_ns, self.last_fill_ns)) / _NS
+            if fresh and idle_s >= cfg.idle_min * 60:
+                fire(
+                    "idle",
+                    "idle",
+                    cooldown_s=max(cfg.cooldown_s, cfg.idle_min * 60),
+                    value=f"{idle_s / 60:.0f}",
+                )
         return out
+
+    def _silence_alerts(self, ages: dict[str, float], first_s: float) -> list[Alert]:
+        """One alert per venue (every instrument of it silent) or per instrument (its venue
+        still talks) and outage, at ``first_s`` and again at 5 min, 30 min and 2 h; a message
+        when the data is back."""
+        steps = [first_s] + [x for x in _SILENCE_STEPS_S if x > first_s]
+        venues: dict[str, list[tuple[str, float]]] = {}
+        for instrument, age in ages.items():
+            venues.setdefault(instrument.split(":", 1)[0], []).append((instrument, age))
+        silent: dict[str, tuple[float, dict[str, Any]]] = {}
+        for venue, items in venues.items():
+            down = [(i, a) for i, a in items if a > first_s]
+            if len(down) == len(items):
+                silent[f"venue:{venue}"] = (min(a for _, a in items), {"venue": venue})
+            else:
+                for instrument, age in down:
+                    silent[f"instrument:{instrument}"] = (age, {"instrument": instrument})
+        out: list[Alert] = []
+        for key, (age, fields) in silent.items():
+            self._silence_peak[key] = age
+            level = sum(1 for step in steps if age >= step)
+            if level > self._silence_fired.get(key, 0):
+                self._silence_fired[key] = level
+                scope = key.split(":", 1)[0]
+                out.append(
+                    Alert(
+                        f"silence:{key}:{level}",
+                        "silence_venue" if scope == "venue" else "silence",
+                        {**fields, "value": _span(age)},
+                        urgent=level >= 3,
+                        dedupe_s=600.0 if scope == "venue" else 0.0,
+                    )
+                )
+        for key in [k for k in self._silence_fired if k not in silent]:
+            del self._silence_fired[key]
+            peak = self._silence_peak.pop(key, 0.0)
+            scope, _, name = key.partition(":")
+            out.append(
+                Alert(
+                    f"silence_back:{key}",
+                    "silence_back",
+                    {"name": name, "value": _span(peak)},
+                    dedupe_s=600.0 if scope == "venue" else 0.0,
+                )
+            )
+        return out
+
+
+def _span(seconds: float) -> str:
+    """``45 s``, ``12 min`` or ``3.5 h``."""
+    if seconds < 120:
+        return f"{seconds:.0f} s"
+    if seconds < 7200:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.1f} h"
 
 
 def _corr(a: Sequence[float], b: Sequence[float]) -> float:

@@ -23,7 +23,14 @@ from typing import Any
 
 from vietquant.bot.text import LANGS
 
-__all__ = ["ROLES", "AlertConfig", "BotConfig", "BotConfigError", "SessionSpec"]
+__all__ = [
+    "ROLES",
+    "AlertConfig",
+    "BotConfig",
+    "BotConfigError",
+    "SessionSpec",
+    "tunable_warnings",
+]
 
 ROLES = ("viewer", "trader", "admin")
 _FILL_MODES = ("off", "silent", "on")
@@ -79,6 +86,7 @@ class SessionSpec:
     autostart: bool = False
     record: bool = True
     max_minutes: float | None = None
+    warnings: tuple[str, ...] = ()
 
     @property
     def mode(self) -> str:
@@ -99,7 +107,12 @@ class AlertConfig:
     """Thresholds of the alerts the bot sends to ``alert_chats`` (``None``: that alert is off).
 
     ``cooldown_s`` is the shortest time between two alerts of one kind for one session; the
-    kill switch and the end of a session always go through."""
+    kill switch and the end of a session always go through.  ``silence_s`` is how long a venue
+    (or an instrument whose venue still talks) may be silent before the first alert, which then
+    escalates at 5 min, 30 min and 2 h and is followed by a recovery message.  ``idle_min``:
+    minutes without an order or a fill while the feeds are fresh.  ``stall_s``: seconds the
+    event loop may stall before the watchdog thread alerts.  ``min_free_gb``: free disk space
+    under the state directory."""
 
     drawdown_usd: float | None = None
     drawdown_pct: float | None = None
@@ -108,6 +121,9 @@ class AlertConfig:
     rejects_per_min: float | None = 20.0
     position_pct: float | None = 90.0
     silence_s: float | None = 30.0
+    idle_min: float | None = 30.0
+    stall_s: float | None = 30.0
+    min_free_gb: float | None = 2.0
     cooldown_s: float = 300.0
     fills: str = "off"
 
@@ -129,6 +145,7 @@ class BotConfig:
     alerts: AlertConfig = AlertConfig()
     research_timeout_s: float = 900.0
     research_jobs: int = 1
+    research_max_memory_mb: float | None = 768.0
     confirm_s: float = 60.0
     stale_command_s: float = 120.0
     commands_per_minute: float = 30.0
@@ -238,9 +255,13 @@ class BotConfig:
         dashboard_s = _number(reports.get("dashboard_s", 15), "reports.dashboard_s", low=5)
 
         alerts = _alerts(top.get("alerts", {}))
-        research = _keys(top.get("research", {}), "research", {"timeout_s", "max_jobs"})
+        research = _keys(
+            top.get("research", {}), "research", {"timeout_s", "max_jobs", "max_memory_mb"}
+        )
         timeout = _number(research.get("timeout_s", 900), "research.timeout_s", low=1)
         jobs = int(_number(research.get("max_jobs", 1), "research.max_jobs", low=1, integer=True))
+        memory = research.get("max_memory_mb", 768)
+        max_memory = None if memory is None else _number(memory, "research.max_memory_mb", low=64)
 
         sessions_raw = top.get("sessions", {})
         if not isinstance(sessions_raw, dict):
@@ -262,6 +283,7 @@ class BotConfig:
             alerts=alerts,
             research_timeout_s=timeout,
             research_jobs=jobs,
+            research_max_memory_mb=max_memory,
             confirm_s=_number(top.get("confirm_s", 60), "confirm_s", low=5),
             stale_command_s=_number(top.get("stale_command_s", 120), "stale_command_s", low=5),
             commands_per_minute=_number(
@@ -302,6 +324,9 @@ def _alerts(data: Any) -> AlertConfig:
             "rejects_per_min",
             "position_pct",
             "silence_s",
+            "idle_min",
+            "stall_s",
+            "min_free_gb",
             "cooldown_s",
             "fills",
         },
@@ -316,6 +341,9 @@ def _alerts(data: Any) -> AlertConfig:
         "rejects_per_min",
         "position_pct",
         "silence_s",
+        "idle_min",
+        "stall_s",
+        "min_free_gb",
     ):
         if name in raw:
             value = raw[name]
@@ -327,6 +355,67 @@ def _alerts(data: Any) -> AlertConfig:
         raise BotConfigError(f"alerts.fills must be one of {', '.join(_FILL_MODES)}")
     values["fills"] = fills
     return AlertConfig(**{**defaults.__dict__, **values})
+
+
+def _dec(value: Any) -> Decimal | None:
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number.is_finite() else None
+
+
+def tunable_warnings(
+    node: Mapping[str, Any],
+    tunable: Mapping[str, tuple[Decimal, Decimal]],
+    mids: Mapping[str, Decimal] | None = None,
+) -> list[str]:
+    """Places where a chat may set a parameter beyond the node config's own risk limits, so
+    that a ``/set`` inside the tunable bounds makes the risk engine refuse every order.
+
+    A ``max_position`` upper bound above the cap of the strategy's instrument
+    (``risk.max_position_by_instrument``, else ``risk.max_position``) is reported.  With
+    ``mids`` (instrument -> price, from a live quote) a ``quote_size`` upper bound whose
+    notional exceeds ``risk.max_order_notional`` is reported too."""
+    risk = node.get("risk")
+    risk = risk if isinstance(risk, dict) else {}
+    per = risk.get("max_position_by_instrument")
+    per = per if isinstance(per, dict) else {}
+    general_cap = _dec(risk["max_position"]) if risk.get("max_position") is not None else None
+    notional_cap = (
+        _dec(risk["max_order_notional"]) if risk.get("max_order_notional") is not None else None
+    )
+    out: list[str] = []
+    for entry in node.get("strategies", []):
+        if not isinstance(entry, dict):
+            continue
+        sid = entry.get("id")
+        params = entry.get("params") if isinstance(entry.get("params"), dict) else {}
+        instruments = entry.get("instruments")
+        instrument = params.get("instrument")
+        if instrument is None and isinstance(instruments, list) and len(instruments) == 1:
+            instrument = instruments[0]
+        if not isinstance(instrument, str):
+            continue
+        for key, (_, hi) in tunable.items():
+            owner, _, param = key.rpartition(".")
+            if owner and owner != sid:
+                continue
+            if param == "max_position":
+                cap = _dec(per[instrument]) if instrument in per else general_cap
+                if cap is not None and hi > cap:
+                    out.append(
+                        f"tunable {key} may be set up to {hi:f} but the risk limit of "
+                        f"{instrument} is {cap:f}: a /set above it gets every order refused"
+                    )
+            elif param == "quote_size" and notional_cap is not None and mids:
+                mid = mids.get(instrument)
+                if mid is not None and hi * mid > notional_cap:
+                    out.append(
+                        f"tunable {key} may be set up to {hi:f}, about {hi * mid:.0f} USD at "
+                        f"{instrument} {mid:f}, above risk.max_order_notional {notional_cap:f}"
+                    )
+    return list(dict.fromkeys(out))
 
 
 def _session(name: str, spec: Any, base: Path) -> SessionSpec:
@@ -394,4 +483,5 @@ def _session(name: str, spec: Any, base: Path) -> SessionSpec:
         max_minutes=None
         if minutes is None
         else _number(minutes, f"sessions.{name}.max_minutes", low=1),
+        warnings=tuple(tunable_warnings(node, tunable)),
     )

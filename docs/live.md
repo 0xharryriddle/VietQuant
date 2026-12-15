@@ -417,12 +417,16 @@ A zero-latency `risk_averse` queue reproduces the older `back` behaviour exactly
 
 The recorder subscribes to the bus and writes events of the chosen kinds to an `EventSink`. Two sinks ship:
 
-**JSONL** (`record.dir`): one file per UTC day (of `ts_init`), event kind and instrument, appended to so a restart continues the day's files; `gzip` writes `.jsonl.gz`.
+**JSONL** (`record.dir`): one file per UTC day (of `ts_init`), run, event kind and instrument; `gzip` writes `.jsonl.gz`. Every process writes into its own `run-<HHMMSS>-<id>` folder, so a restarted node never appends to a file that a crashed one left unfinished. Readers walk the directory and merge every run by time.
 
 ```text
-runs/binance/2026-11-20/quote__BINANCE_BTCUSDT.jsonl.gz
-runs/binance/2026-11-20/trade__BINANCE_BTCUSDT.jsonl.gz
+runs/binance/2026-11-20/run-143015-a3f9/quote__BINANCE_BTCUSDT.jsonl.gz
+runs/binance/2026-11-20/run-143015-a3f9/trade__BINANCE_BTCUSDT.jsonl.gz
 ```
+
+*Crash safety.* While the node runs, its supervisor ends every open gzip member (with its checksum) and `fsync`s the files about every 5 seconds, so a crash, a `SIGKILL` or a host reset costs the last few seconds of events, not the file. A file's handles are closed when the first event of the next UTC day arrives, so a finished day is complete on disk. The `fsync` runs on the event-loop thread. Recordings made by older versions (one file per day, appended to across restarts) are still read.
+
+*Damaged files.* `read_jsonl` (and so `merge_events`, replay, `live audit`, the calibration and divergence tools) does not stop at damage: for a truncated or corrupt gzip member it warns once per file (`RuntimeWarning`, with the file and the number of events kept), skips to the next gzip member header, which also recovers a member appended after an unfinished one or after a zero-filled region, and goes on with the other files. A malformed last line (a write cut in the middle) is dropped with the same warning. A malformed line in the middle of an undamaged file still raises `ValueError` naming the file and line. Plain `.jsonl` files have no member headers to find, so only their last line is forgiven.
 
 **Parquet** (`record.lake`): the events go into a [data lake](lake.md) through `vietquant.lake.ParquetEventSink`, partitioned by kind, venue, symbol and day, queryable with DuckDB. It needs `vietquant[data]`; a config that asks for it without `pyarrow` fails at start-up with an error naming the extra. The Parquet writer stores exact decimals but not their trailing zeros (`75.00` is read back as `75`), and the lake returns events of one timestamp in its canonical order rather than emission order.
 
@@ -450,7 +454,7 @@ vietquant live audit runs/recordings/paper_cross_venue --config examples/live/pa
     --provider-rules --fill-window 0.25
 ```
 
-`vietquant feed record PROVIDER --symbols … --out DIR` records a provider's stream without running strategies (`--gzip`, `--kinds`, `--duration`); `vietquant feed tail PROVIDER --symbols … --limit N` prints events as JSON lines.
+`vietquant feed record PROVIDER --symbols … --out DIR` records a provider's stream without running strategies (`--gzip`, `--kinds`, `--duration`); it writes the same run-folder layout, ends gzip members and `fsync`s every 5 seconds also while the feed is quiet, and `SIGINT`/`SIGTERM` stop it and close the files cleanly; `vietquant feed tail PROVIDER --symbols … --limit N` prints events as JSON lines.
 
 ## Live mode and its guard
 

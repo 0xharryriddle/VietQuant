@@ -51,8 +51,11 @@
     "rejects_per_min": 20,
     "position_pct": 90,
     "silence_s": 30,
+    "idle_min": 30,
+    "stall_s": 30,
+    "min_free_gb": 2,
     "cooldown_s": 300,
     "fills": "off"
   },
-  "research": {"timeout_s": 900, "max_jobs": 1}
+  "research": {"timeout_s": 900, "max_jobs": 1, "max_memory_mb": 768}
 }
