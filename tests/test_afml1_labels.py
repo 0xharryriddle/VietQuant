@@ -111,6 +111,19 @@ def test_ewm_std_matches_direct_weights_and_pandas():
         assert (math.isnan(a) and math.isnan(b)) or a == pytest.approx(b, rel=1e-9)
 
 
+def test_ewm_std_is_exact_for_a_large_level_and_unaffected_by_an_offset():
+    rng = random.Random(4)
+    x = [rng.gauss(0, 1e-3) for _ in range(300)]
+    x[50] = 1e4  # an outlier, then quiet values
+    base = ewm_std(x, 30)
+    shifted = ewm_std([v + 1e3 for v in x], 30)
+    for a, b in zip(base, shifted, strict=True):
+        assert (math.isnan(a) and math.isnan(b)) or a == pytest.approx(b, rel=1e-6)
+    want = naive_ewm_std(x, 30)
+    for a, b in zip(base, want, strict=True):
+        assert (math.isnan(a) and math.isnan(b)) or a == pytest.approx(b, rel=1e-9)
+
+
 def test_daily_vol_bar_returns_and_calendar_lookback():
     close = [100.0, 101.0, 100.0, 103.0, 104.0, 103.0]
     vol = daily_vol(close, span=3)

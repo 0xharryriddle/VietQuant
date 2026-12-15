@@ -555,7 +555,8 @@ def svi_fit(
     best: tuple[float, SVIParams] | None = None
     for m0 in (m_min, 0.5 * (k_lo + k_hi)):
         for s0 in (0.05 * span, 0.2 * span, 0.6 * span):
-            x, fx = nelder_mead(outer, [m0, math.log(s0)], step=0.3, tol=1e-14, max_iter=400)
+            res = nelder_mead(outer, [m0, math.log(s0)], step=0.3, tol=1e-14, max_iter=400)
+            x, fx = res.x, res.fun
             if math.isfinite(fx) and (best is None or fx < best[0]):
                 _, p = inner(x[0], math.exp(max(min(x[1], 5.0), -12.0)))
                 if p is not None:

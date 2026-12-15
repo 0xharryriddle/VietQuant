@@ -24,22 +24,28 @@ from dataclasses import dataclass, field, replace
 from functools import cache
 from typing import Any
 
-from vietquant.plugins import Registry
-from vietquant.portfolio._cardinality import clean_zero, solve_cardinality
-from vietquant.portfolio._linalg import (
+from vietquant.numerics.linalg import (
     Matrix,
     check_covariance,
     check_psd,
     check_square,
-    chol_solve,
     cholesky,
     dot,
-    inverse,
     matmul,
     matvec,
-    quad,
     transpose,
 )
+from vietquant.numerics.linalg import (
+    cho_solve as chol_solve,
+)
+from vietquant.numerics.linalg import (
+    inv_spd as inverse,
+)
+from vietquant.numerics.linalg import (
+    quad_form as quad,
+)
+from vietquant.plugins import Registry
+from vietquant.portfolio._cardinality import clean_zero, solve_cardinality
 from vietquant.portfolio._qp import QPResult, solve_qp, solve_qp_general
 from vietquant.portfolio.covariance import cov_to_corr
 

@@ -227,16 +227,17 @@ def fit_glo(returns: Sequence[float], order: int = 2, *, estimate_mean: bool = T
 
     best_u: list[float] | None = None
     best_f = math.inf
+    converged = False
     for scale in (0.05, 0.3, 0.7):
         start = [math.sqrt(scale * 0.6**i) for i in range(order)]
-        u, f = nelder_mead(objective, start, step=0.2, tol=1e-12, max_iter=1500)
-        u2, f2 = nelder_mead(objective, u, step=0.05, tol=1e-14, max_iter=1500)
-        if f2 < f:
-            u, f = u2, f2
-        if f < best_f - 1e-10:
-            best_u, best_f = u, f
+        first = nelder_mead(objective, start, step=0.2, tol=1e-12, max_iter=1500)
+        second = nelder_mead(objective, first.x, step=0.05, tol=1e-14, max_iter=1500)
+        run = second if second.fun < first.fun else first
+        if run.fun < best_f - 1e-10:
+            best_u, best_f, converged = run.x, run.fun, run.converged
     assert best_u is not None
-    converged = best_f < 1e299
+    # the simplex of the retained start closed within its budget, at a feasible point
+    converged = converged and best_f < 1e299
     a = [v * v for v in best_u]
     nll, mean, sigma2 = _ma_profile_nll(series, a, est)
     if not estimate_mean:

@@ -6,6 +6,7 @@ import statistics
 
 import pytest
 
+from vietquant.numerics.linalg import eigh
 from vietquant.rl.core import check_env
 from vietquant.rl.liquidation import (
     LiquidationEnv,
@@ -15,7 +16,6 @@ from vietquant.rl.liquidation import (
     ac_multi_trajectory,
     ac_trajectory,
     baseline_policies,
-    eigh,
 )
 
 PAPER = dict(shares=1e6, steps=10, horizon=5.0, sigma=0.95, eta=2.5e-6, gamma=2.5e-7)

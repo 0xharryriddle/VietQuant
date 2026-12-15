@@ -17,10 +17,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 
-from vietquant.portfolio._linalg import (
+from vietquant.numerics.linalg import (
     check_covariance,
-    inverse,
-    jacobi_eigh,
+    eigh,
+    inv_spd,
     matmul,
     transpose,
 )
@@ -395,12 +395,19 @@ def _resolve_k(
 
 
 def seriation(
-    dist: Sequence[Sequence[float]], method: str = "leaf", *, linkage_method: str = "average"
+    dist: Sequence[Sequence[float]],
+    method: str = "leaf",
+    *,
+    linkage_method: str = "average",
+    backend: str = "python",
 ) -> list[int]:
     """Order assets so that similar ones are adjacent.
 
     ``leaf``: leaf order of the dendrogram.  ``spectral``: sort by the Fiedler vector (second
-    smallest eigenvector of the Laplacian of the similarity ``1 - d / max d``), Atkins et al.
+    smallest eigenvector of the Laplacian of the similarity ``1 - d / max d``), Atkins et al.;
+    the sign of that vector is arbitrary, so the order may come out reversed.  ``backend="numpy"``
+    computes the eigenvectors with NumPy (``fast`` extra) for large ``n``; the default
+    ``"python"`` is dependency-free.
     """
     n = _check_distance(dist)
     if n < 3:
@@ -411,7 +418,7 @@ def seriation(
         top = max(max(r) for r in dist) or 1.0
         sim = [[1.0 - dist[i][j] / top if i != j else 0.0 for j in range(n)] for i in range(n)]
         lap = [[(sum(sim[i]) if i == j else 0.0) - sim[i][j] for j in range(n)] for i in range(n)]
-        _, vectors = jacobi_eigh(lap)
+        _, vectors = eigh(lap, backend=backend)
         fiedler = [vectors[i][1] for i in range(n)]
         return sorted(range(n), key=lambda i: (fiedler[i], i))
     raise ValueError("method must be 'leaf' or 'spectral'")
@@ -702,6 +709,7 @@ def schur_complementary(
     order: str | Sequence[int] = "leaf",
     linkage_method: str = "single",
     names: Sequence[str] | None = None,
+    backend: str = "python",
 ) -> Allocation:
     """Recursive bisection on Schur-complement augmented covariance blocks.
 
@@ -714,7 +722,7 @@ def schur_complementary(
     minimum-variance step would.  With a diagonal covariance every ``γ`` gives inverse-variance
     weights.  [Own recursive variant after Cottonet & Cardinal 2023; the exact paper recursion
     was not verified, and ``γ = 1`` is not exactly the minimum-variance portfolio.]
-    Long-only, fully invested.
+    Long-only, fully invested.  ``backend`` is passed to :func:`seriation` (spectral order only).
     """
     n = check_covariance(cov)
     if not (math.isfinite(gamma) and 0.0 <= gamma <= 1.0):
@@ -726,7 +734,7 @@ def schur_complementary(
     if isinstance(order, str):
         corr, _ = cov_to_corr(sigma)
         dist = [[math.sqrt(max(0.0, 0.5 * (1.0 - corr[i][j]))) for j in range(n)] for i in range(n)]
-        idx = seriation(dist, order, linkage_method=linkage_method)
+        idx = seriation(dist, order, linkage_method=linkage_method, backend=backend)
     else:
         idx = [int(i) for i in order]
         if sorted(idx) != list(range(n)):
@@ -744,9 +752,9 @@ def schur_complementary(
         bt = transpose(b)
         if gamma > 0:
             a_aug = [[a[i][j] - gamma * x for j, x in enumerate(row)]
-                     for i, row in enumerate(matmul(b, matmul(inverse(d), bt)))]  # fmt: skip
+                     for i, row in enumerate(matmul(b, matmul(inv_spd(d), bt)))]  # fmt: skip
             d_aug = [[d[i][j] - gamma * x for j, x in enumerate(row)]
-                     for i, row in enumerate(matmul(bt, matmul(inverse(a), b)))]  # fmt: skip
+                     for i, row in enumerate(matmul(bt, matmul(inv_spd(a), b)))]  # fmt: skip
         else:
             a_aug, d_aug = a, d
         wl = rec(items[:half], a_aug)

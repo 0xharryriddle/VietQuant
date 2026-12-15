@@ -237,6 +237,9 @@ def becker_parkinson_vol(
 # --------------------------------------------------------------------------- generation 2
 
 
+_RESUM_RATIO = 1e3  # a popped square above 1000x the remaining sum triggers an exact rebuild
+
+
 def _rolling_slope(
     y: Sequence[float | None], x: Sequence[float | None], window: int, *, intercept: bool
 ) -> Out:
@@ -262,6 +265,13 @@ def _rolling_slope(
             sy -= oy
             sxx -= ox * ox
             sxy -= ox * oy
+            # Subtracting a value that dwarfs what is left leaves its rounding error (about
+            # 1e-16 * ox^2) in the sums; rebuild them exactly from the window instead.
+            if max(ox * ox, abs(ox * oy)) > _RESUM_RATIO * max(sxx, abs(sxy)):
+                sx = math.fsum(p[0] for p in buf)
+                sy = math.fsum(p[1] for p in buf)
+                sxx = math.fsum(p[0] * p[0] for p in buf)
+                sxy = math.fsum(p[0] * p[1] for p in buf)
         if len(buf) < window:
             continue
         if intercept:

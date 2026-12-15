@@ -128,8 +128,10 @@ def test_three_year_bond_continuous_yield_hand_calculation():
     # compounded.  Present values 5 e^(-0.12 t) for t = 0.5 .. 2.5 and 105 e^(-0.36):
     #   4.709 + 4.435 + 4.176 + 3.933 + 3.704 + 73.256 = 94.213
     # duration = sum(t * PV) / price = 2.653, convexity = sum(t^2 * PV) / price = 7.570.
-    # (Agrees with the values I recall from Hull, Options, Futures, and Other Derivatives;
-    # not checked against the text.)
+    # (Price 94.213 and duration 2.653 are the worked example of Hull, Options, Futures, and
+    # Other Derivatives, 5th ed., Table 5.7, checked against that text; the first-order change
+    # -0.250 is its Example 5.6.  The convexity 7.570 is our own hand calculation: that
+    # edition prints no number for this bond's convexity.)
     times = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
     pvs = [c * math.exp(-0.12 * t) for t, c in zip(times, [5, 5, 5, 5, 5, 105], strict=True)]
     assert [round(v, 3) for v in pvs] == [4.709, 4.435, 4.176, 3.933, 3.704, 73.256]
@@ -157,7 +159,9 @@ def test_bond_price_and_yield_from_zero_rates_match_quantlib():
     # DiscountingBondEngine on ZeroCurve(zero rates 5.0%, 5.8%, 6.4%, 6.8% continuous at
     # 0.5, 1, 1.5, 2 years, Linear) -> NPV 98.3850627729396; BondFunctions.bondYield of that
     # price, Continuous -> 0.06762438716028797.
-    # (98.39 and 6.76% agree with the values I recall from Hull; not checked against the text.)
+    # (98.39 and 6.76% are the bond-pricing and bond-yield examples built on these zero rates
+    # in Hull, Options, Futures, and Other Derivatives, 5th ed., Table 5.1; checked against that
+    # text.)
     curve = ZeroCurve((0.5, 1.0, 1.5, 2.0), (0.05, 0.058, 0.064, 0.068))
     bond = FixedCouponBond(0.06, 2.0, 2, 100.0)
     price = price_from_curve(bond, curve)
@@ -174,8 +178,9 @@ def test_price_from_curve_reprices_a_hand_bootstrap():
     # and 90.0; an 8% semi-annual bond at 1.5 years priced 96.0; a 12% semi-annual bond at
     # 2 years priced 101.6.  Zero rates: z = -ln(price / 100) / t for the zeros, then each
     # coupon bond is solved for its last discount factor.
-    # (The resulting 10.127%, 10.469%, 10.536%, 10.681%, 10.808% agree with the table I
-    # recall from Hull; not checked against the text.)
+    # (The resulting 10.127%, 10.469%, 10.536%, 10.681%, 10.808% are the zero rates of the
+    # bootstrap example in Hull, Options, Futures, and Other Derivatives, 5th ed.; checked
+    # against that text.)
     d025, d05, d1 = 0.975, 0.949, 0.900
     d15 = (96.0 - 4.0 * d05 - 4.0 * d1) / 104.0
     d2 = (101.6 - 6.0 * (d05 + d1 + d15)) / 106.0
@@ -193,9 +198,7 @@ def test_price_duration_convexity_match_quantlib():
     # BondFunctions.cleanPrice / duration(Macaulay) / duration(Modified) / convexity at an
     # InterestRate(y, Compounded, Semiannual).  Rows: coupon, years, yield, then the four
     # outputs per 100 face.
-    # (919.77 and 1347.04 per 1000, durations 4.13 / 3.96 and convexity 19.45 agree with the
-    # values I recall from Fabozzi, Bond Markets, Analysis, and Strategies; not checked
-    # against the text.)
+    # (The expected values are QuantLib's; no textbook figure was used as an oracle here.)
     rows = [
         (0.09, 5, 0.09, 100.0, 4.134395247540063, 3.9563590885550846, 19.452564325142994),
         (
@@ -345,7 +348,8 @@ def test_bill_quotations():
     # Hand calculation: a 91-day bill at a discount yield of 8% costs
     # 100 - 8 * 91 / 360 = 97.9778, so the interest is 2.0222 and the return over the 91
     # days is 2.0222 / 97.9778 = 2.064%.
-    # (Agrees with the example I recall from Hull; not checked against the text.)
+    # (A hand calculation of the quote conventions, not a textbook figure: Hull's own bill
+    # example uses a cash price of 98 for 91 days.)
     price = bill_price(0.08, 91)
     assert price == pytest.approx(97.9778, abs=5e-5)
     assert discount_yield(price, 91) == pytest.approx(0.08, abs=1e-15)

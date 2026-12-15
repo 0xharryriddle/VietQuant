@@ -177,7 +177,8 @@ class RegimeResult:
     def mask(self, allow: Sequence[str], *, shift: int | None = None) -> list[bool | None]:
         """``True`` where the regime known ``shift`` bars earlier is in ``allow``.
 
-        ``shift`` defaults to ``spec.shift``; the first ``shift`` entries are ``None``.
+        ``shift`` defaults to ``spec.shift``; the first ``shift`` entries are ``None`` (all of them
+        when ``shift`` is at least the number of bars).
         """
         unknown = sorted(set(allow) - set(REGIME_LABELS))
         if unknown:
@@ -186,7 +187,8 @@ class RegimeResult:
         if not _is_int(lag) or lag < 0:
             raise ValueError("shift must be an integer >= 0")
         labels = self.labels
-        shifted = [None] * lag + labels[: len(labels) - lag] if lag else labels
+        # a shift past the end leaves every bar without a known regime: all None, same length
+        shifted = [None] * min(lag, len(labels)) + labels[: max(len(labels) - lag, 0)]
         return [None if x is None else x in allow for x in shifted]
 
     def to_dict(self) -> dict[str, Any]:

@@ -129,3 +129,53 @@ def test_fit_rejects_bad_input(call):
 def test_forecast_rejects_bad_horizon(model):
     with pytest.raises(ValueError):
         model.forecast(0, last_returns=[0.01])
+
+
+# Reference log-likelihoods at fixed parameters.  Frozen from arch 9.0.0 (numpy 2.5.5):
+#   ConstantMean(r, volatility=GARCH(p=1, o=0, q=1), distribution=Normal()/StudentsT())
+#   .volatility.compute_variance(params, r - mu, sigma2, backcast, bounds) with backcast set to the
+#   unconditional variance omega / (1 - alpha - beta), then distribution.loglikelihood(...).
+# The data are simulate_garch(400, seed=11) and simulate_garch(400, seed=12, t_df=5).
+ARCH_NORMAL = (
+    (3e-4, 2e-6, 0.08, 0.90), 1262.0067672592647
+)  # fmt: skip
+ARCH_T5 = ((2e-4, 3e-6, 0.10, 0.85), 5.0, 1397.8022042566117)
+
+
+def test_log_likelihood_matches_arch_at_fixed_parameters():
+    (mu, omega, alpha, beta), want = ARCH_NORMAL
+    r = simulate_garch(400, seed=11)
+    got = GarchModel(mu, omega, alpha, beta, 0.0, 400).log_likelihood(r)
+    assert got == pytest.approx(want, rel=1e-12)
+    (mu, omega, alpha, beta), nu, want_t = ARCH_T5
+    rt = simulate_garch(400, seed=12, t_df=5)
+    heavy = GarchModel(mu, omega, alpha, beta, 0.0, 400, dist="t", nu=nu)
+    assert heavy.log_likelihood(rt) == pytest.approx(want_t, rel=1e-12)
+
+
+def test_fit_maximises_the_arch_verified_likelihood(returns, model):
+    assert model.log_likelihood(returns) == pytest.approx(model.loglik, rel=1e-12)
+    assert model.converged
+    for dmu, k, da, db in ((1e-4, 1, 0, 0), (0, 1.2, 0, 0), (0, 1, 0.01, 0), (0, 1, 0, -0.01)):
+        other = GarchModel(
+            model.mu + dmu, model.omega * k, model.alpha + da, model.beta + db, 0.0, len(returns)
+        )
+        assert other.log_likelihood(returns) < model.loglik
+
+
+def test_t_fit_is_consistent_with_its_own_likelihood():
+    r = simulate_garch(1500, seed=4, t_df=5)
+    fit = fit_garch(r, dist="t")
+    assert fit.log_likelihood(r) == pytest.approx(fit.loglik, rel=1e-12)
+    assert fit.converged and 3.0 < fit.nu < 12.0
+
+
+def test_converged_flag_reports_an_exhausted_optimiser(monkeypatch, returns):
+    from vietquant.numerics import optimize
+    from vietquant.stats import volatility
+
+    real = optimize.nelder_mead
+    monkeypatch.setattr(
+        volatility, "nelder_mead", lambda f, x0, **kw: real(f, x0, **{**kw, "max_iter": 5})
+    )
+    assert not fit_garch(returns).converged

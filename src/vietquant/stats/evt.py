@@ -510,9 +510,11 @@ def fit_gev(block_maxima_values: Sequence[float]) -> GEVFit:
         return -v if math.isfinite(v) else 1e300
 
     start = [mu0, math.log(sg0), max(min(xi0, 1.0), -0.9)]
-    best, fb = nelder_mead(nll, start, step=0.1, tol=1e-14, max_iter=3000)
+    first = nelder_mead(nll, start, step=0.1, tol=1e-14, max_iter=3000)
+    best, fb = first.x, first.fun
     for _ in range(2):
-        cand, fc = nelder_mead(nll, best, step=0.05, tol=1e-14, max_iter=3000)
+        res = nelder_mead(nll, best, step=0.05, tol=1e-14, max_iter=3000)
+        cand, fc = res.x, res.fun
         if fc < fb - 1e-12:
             best, fb = cand, fc
     mu = m + s * best[0]

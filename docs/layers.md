@@ -126,7 +126,7 @@ entry-point group: vietquant.covariance_estimators
   oas                        on   builtin      vietquant.portfolio.estimators:_oas
   regime_adjusted            on   builtin      vietquant.portfolio.estimators:_regime_adjusted
   sample                     on   builtin      vietquant.portfolio.covariance:sample_covariance
-  semicovariance             on   builtin      vietquant.portfolio.estimators:semicovariance
+  semicovariance             on   builtin      vietquant.portfolio.estimators:_semicovariance
 ```
 
 ## Plug a component in

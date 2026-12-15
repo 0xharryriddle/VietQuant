@@ -18,17 +18,21 @@ from dataclasses import dataclass
 from statistics import NormalDist
 
 from vietquant.analytics import conditional_value_at_risk, value_at_risk
-from vietquant.portfolio._linalg import (
+from vietquant.numerics.linalg import (
     Matrix,
     check_covariance,
-    chol_solve,
     cholesky,
     dot,
     matmul,
     matvec,
-    quad,
     solve,
     transpose,
+)
+from vietquant.numerics.linalg import (
+    cho_solve as chol_solve,
+)
+from vietquant.numerics.linalg import (
+    quad_form as quad,
 )
 from vietquant.portfolio.covariance import as_returns, sample_covariance
 

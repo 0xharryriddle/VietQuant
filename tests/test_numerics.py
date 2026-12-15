@@ -28,6 +28,7 @@ from vietquant.numerics import (
     lstsq,
     matmul,
     matvec,
+    nelder_mead,
     newton,
     quad,
     solve,
@@ -224,3 +225,69 @@ def test_badly_scaled_rows_are_not_singular() -> None:
     assert lstsq([[1e20, 0.0], [0.0, 1.0], [0.0, 0.0]], [1e20, 2.0, 0.0]) == pytest.approx(
         [1.0, 2.0]
     )
+
+
+def test_nelder_mead_reports_convergence() -> None:
+    def bowl(x: list[float]) -> float:
+        return (x[0] - 1.0) ** 2 + 3.0 * (x[1] + 2.0) ** 2
+
+    done = nelder_mead(bowl, [0.0, 0.0], tol=1e-14)
+    assert done.converged and done.iterations < 2000
+    assert done.x == pytest.approx([1.0, -2.0], abs=1e-6)
+    assert done.fun == pytest.approx(0.0, abs=1e-12)
+    # a budget of three iterations cannot close the simplex: the flag says so
+    short = nelder_mead(bowl, [0.0, 0.0], tol=1e-14, max_iter=3)
+    assert not short.converged and short.iterations == 3
+    assert short.fun > 1e-3
+
+
+def test_linalg_helpers_moved_from_portfolio() -> None:
+    from vietquant.numerics.linalg import check_psd, inv_spd, power_iteration_max, quad_form
+
+    a = [[4.0, 1.0], [1.0, 3.0]]
+    assert quad_form(a, [1.0, 2.0]) == pytest.approx(4.0 + 2 * 2.0 + 12.0)
+    ident = matmul(a, inv_spd(a))
+    assert ident[0][0] == pytest.approx(1.0) and ident[0][1] == pytest.approx(0.0, abs=1e-12)
+    assert power_iteration_max(a, iterations=200, tol=1e-12) == pytest.approx(
+        max(eigh(a)[0]), rel=1e-8
+    )
+    with pytest.raises(ValueError, match="positive semi-definite"):
+        check_psd([[1.0, 2.0], [2.0, 1.0]])
+    # a rank-deficient matrix is refused by the LU fallback instead of inverted
+    with pytest.raises(LinAlgError):
+        inv_spd([[1.0, 1.0], [1.0, 1.0]])
+
+
+def _spd(n: int, seed: int) -> list[list[float]]:
+    rng = random.Random(seed)
+    b = [[rng.gauss(0, 1) for _ in range(n)] for _ in range(n)]
+    return [[sum(b[i][k] * b[j][k] for k in range(n)) + (n if i == j else 0) for j in range(n)]
+            for i in range(n)]  # fmt: skip
+
+
+def test_eigh_numpy_backend_matches_jacobi() -> None:
+    pytest.importorskip("numpy")
+    a = _spd(30, 4)
+    pv, pu = eigh(a)
+    nv, nu = eigh(a, backend="numpy")
+    assert nv == pytest.approx(pv, rel=1e-10)
+    for k in range(30):  # distinct eigenvalues: vectors agree up to sign
+        dot = sum(pu[i][k] * nu[i][k] for i in range(30))
+        assert abs(dot) == pytest.approx(1.0, abs=1e-8)
+        # the numpy path fixes the sign: its largest component is positive
+        col = [nu[i][k] for i in range(30)]
+        assert col[max(range(30), key=lambda i: abs(col[i]))] > 0
+    av = matvec(a, [nu[i][5] for i in range(30)])
+    assert av == pytest.approx([nv[5] * nu[i][5] for i in range(30)], abs=1e-9)
+
+
+def test_eigh_backend_validation_and_missing_numpy(monkeypatch: pytest.MonkeyPatch) -> None:
+    a = [[2.0, 1.0], [1.0, 2.0]]
+    with pytest.raises(ValueError, match="backend"):
+        eigh(a, backend="gpu")
+    with pytest.raises(LinAlgError, match="symmetric"):
+        eigh([[1.0, 2.0], [0.0, 1.0]], backend="numpy")
+    monkeypatch.setitem(__import__("sys").modules, "numpy", None)
+    with pytest.raises(ImportError, match="'fast' extra"):
+        eigh(a, backend="numpy")
+    assert eigh(a)[0] == pytest.approx([1.0, 3.0])  # the default needs no numpy

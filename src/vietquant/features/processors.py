@@ -13,7 +13,7 @@ They follow Qlib's ``qlib.data.dataset.processor`` (main, read 2026-11): ``CSZSc
   ``fit(train)`` and apply them unchanged in ``transform``; fitting on the test table is the
   leak this API exists to prevent, so ``transform`` before ``fit`` raises.
 * ``columns=None`` selects every column except ``symbol``, ``ts`` and the label columns (names
-  starting with ``LABEL`` or ``fwd_ret_``); pass ``columns=[...]`` to be explicit.
+  starting with ``LABEL``, ``fwd_ret_`` or ``label_end_``); pass ``columns=[...]`` to be explicit.
 * Missing values are ``None`` or NaN and stay missing unless the processor fills them.
 * ``DropnaLabel`` changes the row set and is ``train_only``: ``Pipeline.transform(infer=True)``
   skips such steps, as Qlib's ``is_for_infer`` does.
@@ -52,7 +52,7 @@ __all__ = [
 EPS = 1e-12
 _MAD_SCALE = 1.4826
 _RANK_SCALE = 3.46
-_LABEL_PREFIXES = ("LABEL", "fwd_ret_")
+_LABEL_PREFIXES = ("LABEL", "fwd_ret_", "label_end_")
 
 
 class NotFittedError(RuntimeError):
@@ -293,8 +293,8 @@ class Fillna(Processor):
 
 class DropnaLabel(Processor):
     """Drop rows whose label is missing.  ``label_columns=None`` uses every ``LABEL*`` /
-    ``fwd_ret_*`` column.  Training only: the newest rows have no label and must stay when you
-    score them, so ``Pipeline.transform(infer=True)`` skips this step."""
+    ``fwd_ret_*`` / ``label_end_*`` column.  Training only: the newest rows have no label and
+    must stay when you score them, so ``Pipeline.transform(infer=True)`` skips this step."""
 
     train_only = True
 

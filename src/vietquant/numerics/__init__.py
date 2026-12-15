@@ -28,6 +28,7 @@ from vietquant.numerics.linalg import (
 from vietquant.numerics.optimize import (
     LeastSquaresResult,
     MinimizeResult,
+    NelderMeadResult,
     bfgs_minimize,
     levenberg_marquardt,
     nelder_mead,
@@ -57,6 +58,7 @@ __all__ = [
     "LeastSquaresResult",
     "LinAlgError",
     "MinimizeResult",
+    "NelderMeadResult",
     "PDEResult",
     "QuadratureError",
     "RootError",
