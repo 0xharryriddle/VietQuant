@@ -45,7 +45,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from vietquant.portfolio._linalg import LinAlgError, solve
+from vietquant.numerics.linalg import LinAlgError, solve
 from vietquant.portfolio.covariance import as_returns
 from vietquant.stats._validate import int_at_least
 from vietquant.stats.distributions import normal_ppf, normal_sf

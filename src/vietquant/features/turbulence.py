@@ -53,7 +53,7 @@ def mahalanobis_sq(
     ``ridge >= 0`` shrinks towards a scaled identity for (nearly) singular covariances; with
     ``ridge = 0`` a singular ``cov`` raises ``ValueError``.
     """
-    from vietquant.portfolio._linalg import LinAlgError, chol_solve, cholesky
+    from vietquant.numerics.linalg import LinAlgError, cho_solve, cholesky
 
     n = len(x)
     if len(mean) != n or len(cov) != n or any(len(r) != n for r in cov):
@@ -67,7 +67,7 @@ def mahalanobis_sq(
             matrix[i][i] += bump
     d = [float(a) - float(b) for a, b in zip(x, mean, strict=True)]
     try:
-        solved = chol_solve(cholesky(matrix), d)
+        solved = cho_solve(cholesky(matrix), d)
     except LinAlgError:
         raise ValueError(
             "covariance is singular or not positive definite; pass ridge > 0"
@@ -161,7 +161,7 @@ def absorption_ratio(
     solver, ``O(N^3)`` per evaluation: with ``step > 1`` it is evaluated every ``step`` bars and
     carried forward in between.  ``None`` until ``window`` rows exist.
     """
-    from vietquant.portfolio._linalg import jacobi_eigh
+    from vietquant.numerics.linalg import eigh
 
     _int(window, "window", 2)
     _int(step, "step", 1)
@@ -190,7 +190,7 @@ def absorption_ratio(
             if total <= 0.0:
                 last = None
             else:
-                values, _ = jacobi_eigh(cov)
+                values, _ = eigh(cov)
                 last = max(0.0, min(1.0, sum(values[-n_top:]) / total))
         out[t] = last
     return out

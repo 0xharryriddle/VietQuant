@@ -121,7 +121,7 @@ class QuoteState:
         self.fair = fair
         self.sigma_bps = sigma_bps
         self.inventory = inventory
-        self.max_inventory = max_inventory
+        self.max_inventory = _positive("max_inventory", max_inventory)
         self.maker_fee_bps = maker_fee_bps
         self.alpha_bps = alpha_bps
         self.premium_bid_bps = premium_bid_bps

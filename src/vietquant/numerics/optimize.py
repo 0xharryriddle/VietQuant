@@ -17,6 +17,7 @@ from vietquant.numerics.linalg import LinAlgError, solve
 __all__ = [
     "LeastSquaresResult",
     "MinimizeResult",
+    "NelderMeadResult",
     "bfgs_minimize",
     "levenberg_marquardt",
     "nelder_mead",
@@ -170,13 +171,28 @@ def levenberg_marquardt(
     return LeastSquaresResult(tuple(x), cost, tuple(r), it, evals, converged, message)
 
 
+@dataclass(frozen=True, slots=True)
+class NelderMeadResult:
+    """Outcome of :func:`nelder_mead`: the best vertex and its value.
+
+    ``converged`` is ``True`` when the simplex values agreed to ``tol`` before ``max_iter``
+    iterations ran out; ``False`` means the iteration budget was spent first and ``x`` is only
+    the best vertex found.
+    """
+
+    x: list[float]
+    fun: float
+    iterations: int
+    converged: bool
+
+
 def nelder_mead(
     f: Callable[[list[float]], float],
     x0: Sequence[float],
     step: float = 0.3,
     tol: float = 1e-10,
     max_iter: int = 2000,
-) -> tuple[list[float], float]:
+) -> NelderMeadResult:
     """Minimise ``f`` with the Nelder–Mead simplex (standard coefficients 1, 2, 0.5, 0.5)."""
     n = len(x0)
     pts = [list(x0)]
@@ -185,10 +201,14 @@ def nelder_mead(
         p[i] += step
         pts.append(p)
     vals = [f(p) for p in pts]
-    for _ in range(max_iter):
+    converged = False
+    iterations = 0
+    for iterations in range(1, max_iter + 1):
         order = sorted(range(n + 1), key=vals.__getitem__)
         pts, vals = [pts[i] for i in order], [vals[i] for i in order]
         if abs(vals[-1] - vals[0]) <= tol * (1.0 + abs(vals[0])):
+            converged = True
+            iterations -= 1
             break
         cen = [sum(p[j] for p in pts[:-1]) / n for j in range(n)]
 
@@ -214,8 +234,11 @@ def nelder_mead(
                     [best[j] + 0.5 * (p[j] - best[j]) for j in range(n)] for p in pts[1:]
                 ]
                 vals = [vals[0]] + [f(p) for p in pts[1:]]
+    else:
+        # the loop spent its budget; the last update may have closed the simplex
+        converged = abs(max(vals) - min(vals)) <= tol * (1.0 + abs(min(vals)))
     i = min(range(n + 1), key=vals.__getitem__)
-    return pts[i], vals[i]
+    return NelderMeadResult(pts[i], vals[i], iterations, converged)
 
 
 @dataclass(frozen=True, slots=True)

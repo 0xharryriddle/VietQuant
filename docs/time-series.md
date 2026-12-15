@@ -283,7 +283,7 @@ These exist already and are not repeated on this page.
 | Augmented Dickey-Fuller test, MacKinnon p-values | `vietquant.stats.adf` | `adf_test`, `mackinnon_pvalue`, `mackinnon_critical_values` |
 | Sample ACF, PACF, Ljung-Box (use on `ARIMAResult.residuals` with `model_df=p + q`) | `vietquant.stats.acf` | `acf`, `pacf`, `ljung_box` |
 | Cointegration and vector error-correction models | `vietquant.stats.cointegration` | `engle_granger`, `johansen`, `johansen_vecm`; see [Statistical arbitrage](statistical-arbitrage.md) |
-| GARCH conditional variance (fit it to ARIMA residuals when their variance clusters) | `vietquant.stats.volatility` | `fit_garch` |
+| GARCH conditional variance (fit it to ARIMA residuals when their variance clusters) | `vietquant.stats.volatility` | `fit_garch`; check `GarchModel.converged`, and `GarchModel.log_likelihood(returns)` scores any returns at the fitted parameters |
 | General linear Gaussian state-space models, smoothing, EM, time-varying hedge ratios | `vietquant.stats.kalman` | `kalman_filter`, `kalman_smoother`, `em_state_space`, `dynamic_hedge` |
 | Comparing two forecast series | `vietquant.stats.forecast` | `diebold_mariano`, `oos_r2` |
 

@@ -469,6 +469,26 @@ def test_signal_feed_ref_lead_moves_with_the_reference_beyond_the_traded_mid():
     assert sample is not None and sample[1]["ref_lead"] == pytest.approx(10.0, abs=0.2)
 
 
+def test_quote_state_requires_a_positive_inventory_limit():
+    for bad in (0.0, -1.0, float("nan"), float("inf"), None):
+        with pytest.raises(ValueError, match="max_inventory"):
+            state(max_inventory=bad)
+    # a zero limit used to surface as a ZeroDivisionError inside the skew of the model
+    model = FixedQuotes(half_spread_bps=3.0, skew_bps=3.0)
+    assert model.depths(state(inventory=1.0, max_inventory=2.0)).bid is not None
+
+
+def test_maker_kit_rejects_a_zero_inventory_limit_with_a_clear_error():
+    kit = MakerKit(quote_model="fixed")
+    kwargs = dict(
+        fair=50_000.0, sigma_bps=2.0, vol_bps=0.0, inventory=0.0, size=1.0, tick=1.0, fee_bps=0.0,
+        imbalance=0.0,
+    )  # fmt: skip
+    assert kit.depths(max_inventory=5.0, **kwargs).bid is not None
+    with pytest.raises(ValueError, match="max_inventory must be positive"):
+        kit.depths(max_inventory=0.0, **kwargs)
+
+
 # -- the kit ----------------------------------------------------------------------------------
 
 

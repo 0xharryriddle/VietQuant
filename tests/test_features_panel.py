@@ -57,6 +57,8 @@ def test_panel_shape_columns_and_ordering(data):
         "macd_hist",
         "fwd_ret_1",
         "fwd_ret_5",
+        "label_end_1",
+        "label_end_5",
     )
     assert len(table) == 3 * 80
     assert table["symbol"][:80] == ("AAA",) * 80
@@ -90,6 +92,39 @@ def test_forward_returns_use_only_later_closes(data):
                 assert fwd[i] == pytest.approx(c[i + h] / c[i] - 1.0)
 
 
+def test_label_end_columns_mark_the_closing_bar_of_each_label(data):
+    table = compute_features(data, ["sma:5"], horizons=(1, 5))
+    for symbol in data.symbols:
+        ts_ns, _ = data.series(symbol, "close")
+        stamps = [from_ns(t) for t in ts_ns]
+        for h in (1, 5):
+            ends = column_for(table, symbol, f"label_end_{h}")
+            assert ends[:-h] == stamps[h:]
+            assert ends[-h:] == [None] * h
+            labels = column_for(table, symbol, f"fwd_ret_{h}")
+            assert [e is None for e in ends] == [v is None for v in labels]
+
+
+def test_label_end_lets_purged_kfold_work_without_a_manual_horizon(data):
+    from vietquant.ml.cv import purged_kfold
+
+    panel = compute_features(data, ["sma:5"], horizons=(1, 5), dropna=True)
+    by_label_end = purged_kfold(panel, 4, label_end="label_end_5")
+    by_horizon = purged_kfold(panel, 4, horizon=5)
+    assert [(f.train, f.test) for f in by_label_end] == [(f.train, f.test) for f in by_horizon]
+    assert all(f.purged > 0 for f in by_label_end[1:])
+    # a purged training label never reaches the first test timestamp
+    for fold in by_label_end[1:]:
+        first_test = min(panel["ts"][i] for i in fold.test)
+        before = [i for i in fold.train if panel["ts"][i] < first_test]
+        assert all(panel["label_end_5"][i] < first_test for i in before)
+
+
+def test_feature_columns_cannot_collide_with_label_end_names(data):
+    with pytest.raises(ValueError, match="unique"):
+        compute_features(data, [{"function": "sma", "window": 5, "name": "label_end_1"}])
+
+
 def test_features_unchanged_by_future_bars_but_labels_change(bars):
     cut = 50
     ts_cut = sorted({b.ts_ns for b in bars})[cut]
@@ -111,7 +146,9 @@ def test_features_unchanged_by_future_bars_but_labels_change(bars):
     changed = compute_features(
         MarketData.from_bars([scale_future(b) for b in bars]), specs, horizons=(1, 3)
     )
-    feature_cols = [c for c in base.columns if not c.startswith("fwd_ret_") and c != "ts"]
+    feature_cols = [
+        c for c in base.columns if not c.startswith(("fwd_ret_", "label_end_")) and c != "ts"
+    ]
     ts = base["ts"]
     cutoff = from_ns(ts_cut)
     early = [i for i, t in enumerate(ts) if t <= cutoff]
@@ -225,6 +262,21 @@ def test_winsorize_pooled_and_grouped():
     assert table["v"][4] == 100.0
 
 
+def test_winsorize_by_time_ignores_other_dates_but_pooled_does_not():
+    days = [datetime(2024, 1, d, tzinfo=UTC) for d in (1, 2)]
+    ts = [d for d in days for _ in range(5)]
+    base = [1.0, 2.0, 3.0, 4.0, 5.0] * 2
+    table = Table({"ts": ts, "x": base})
+    shocked = Table({"ts": ts, "x": [*base[:5], 0.0, 0.0, 0.0, 0.0, 0.0]})  # a calm day 2
+    first_day = slice(0, 5)
+    per_date_a = winsorize(table, "x", 0.0, 0.8, by="ts")["x"][first_day]
+    per_date_b = winsorize(shocked, "x", 0.0, 0.8, by="ts")["x"][first_day]
+    assert per_date_a == per_date_b  # the later date sets no threshold on the earlier one
+    pooled_a = winsorize(table, "x", 0.0, 0.8)["x"][first_day]
+    pooled_b = winsorize(shocked, "x", 0.0, 0.8)["x"][first_day]
+    assert pooled_a != pooled_b  # the default pools time: day 2 moves day 1's clip level
+
+
 @pytest.mark.parametrize("lo,hi", [(0.5, 0.5), (0.9, 0.1), (-0.1, 0.9), (0.1, 1.1)])
 def test_winsorize_rejects_bad_quantiles(lo, hi):
     with pytest.raises(ValueError):
@@ -258,6 +310,39 @@ def test_split_embargo_is_chronological_and_disjoint():
 def test_split_int_test_size_and_no_gap():
     train, test = train_test_split_time(make_time_table(10), test_size=2)
     assert len(set(train["ts"])) == 8 and len(set(test["ts"])) == 2
+
+
+def labelled_time_table(n=30, horizons=(1, 5)):
+    table = make_time_table(n)
+    cols = {c: list(table[c]) for c in table.columns}
+    for h in horizons:
+        cols[f"fwd_ret_{h}"] = [0.0] * len(table)
+    return Table(cols)
+
+
+def test_split_gap_defaults_to_the_largest_label_horizon():
+    table = labelled_time_table(30, (1, 5, 21 // 3))
+    train, test = train_test_split_time(table, test_size=5)
+    stamps = sorted(set(table["ts"]))
+    assert max(train["ts"]) == stamps[30 - 5 - 7 - 1]  # gap = max horizon = 7
+    assert min(test["ts"]) == stamps[25]
+    explicit, _ = train_test_split_time(table, test_size=5, gap=7)
+    assert list(explicit["v"]) == list(train["v"])
+    # no label column: no embargo is implied
+    plain_train, _ = train_test_split_time(make_time_table(30), test_size=5)
+    assert len(set(plain_train["ts"])) == 25
+
+
+def test_split_warns_when_an_explicit_gap_is_below_the_label_horizon():
+    table = labelled_time_table(30, (10,))
+    with pytest.warns(UserWarning, match="overlap the test period"):
+        train_test_split_time(table, test_size=5, gap=3)
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        train_test_split_time(table, test_size=5, gap=10)
+        train_test_split_time(table, test_size=5, gap=12)
 
 
 @pytest.mark.parametrize(

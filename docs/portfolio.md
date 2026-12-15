@@ -40,8 +40,8 @@ The output lists the daily volatility of each asset under each estimator. The la
 | `mean_returns(rows)` | Sample mean of each column. |
 | `sample_covariance(rows, ddof=1)` | Sample covariance. |
 | `ewma_covariance(rows, lam=0.94, demean=False)` | RiskMetrics exponentially weighted covariance, newest row last. |
-| `ledoit_wolf(rows, target="constant_correlation")` | Shrinkage covariance and its intensity `delta`. The target `"identity"` shrinks towards a scaled identity matrix. |
-| `estimate_covariance(rows, method, **options)` | Dispatch by name: `sample`, `ewma`, `ledoit_wolf`, `ledoit_wolf_identity`. |
+| `ledoit_wolf(rows, target="constant_correlation", *, ddof=0)` | Shrinkage covariance and its intensity `delta` on the `1/T` scale of the papers (`ddof=1` multiplies by `T/(T-1)`). The target `"identity"` shrinks towards a scaled identity matrix (scikit-learn's `LedoitWolf`). |
+| `estimate_covariance(rows, method, **options)` | Dispatch by name: `sample`, `ewma`, `ledoit_wolf` (constant-correlation target), `ledoit_wolf_identity` (scaled-identity target). All but `ewma` are on the unbiased `1/(T-1)` scale; `ledoit_wolf*` accept `ddof=0` for the `1/T` scale. |
 | `cov_to_corr(cov)`, `corr_to_cov(corr, vols)`, `correlation(rows)` | Convert between covariance and correlation. |
 
 Use shrinkage when the number of assets is large compared with the number of observations. The sample covariance of a wide matrix is noisy and often singular, and optimisers exploit that noise. The Ledoit–Wolf intensity is the share of the sample estimate replaced by the target. In the example above it is 0.49. The shrinkage assumes independent observations; the EWMA estimator instead weights recent observations more.

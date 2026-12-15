@@ -13,7 +13,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from vietquant.portfolio._linalg import LinAlgError, check_covariance, matvec, solve
+from vietquant.numerics.linalg import LinAlgError, check_covariance, matvec, solve
 from vietquant.portfolio.optimize import BlackLittermanResult, black_litterman
 
 Matrix = list[list[float]]

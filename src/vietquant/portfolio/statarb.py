@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from vietquant.numerics import LinAlgError, lstsq
-from vietquant.portfolio._linalg import jacobi_eigh
+from vietquant.numerics.linalg import eigh
 from vietquant.stats.bootstrap import benjamini_hochberg
 from vietquant.stats.cointegration import engle_granger
 from vietquant.stats.meanreversion import (
@@ -95,7 +95,7 @@ def _composition(window: Sequence[Sequence[float]], n_factors: int) -> Matrix:
         [math.fsum(d[i] * d[j] for d in dev) / ((t - 1) * sds[i] * sds[j]) for j in range(n)]
         for i in range(n)
     ]
-    _, vectors = jacobi_eigh(corr)
+    _, vectors = eigh(corr)
     top = list(range(n - 1, n - 1 - n_factors, -1))  # eigenvalues ascend
     omega = [[vectors[i][k] / sds[i] for i in range(n)] for k in top]
     factors = [

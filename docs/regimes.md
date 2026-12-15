@@ -56,7 +56,7 @@ hmm = vq.hmm_regimes(data, "IDX", n_states=2, features=("ret", "vol"),
 
 Use `vol` (20-bar return volatility) as a feature rather than `abs_ret`. A single bar's absolute return is too noisy: a model built on it flips state almost every bar.
 
-The model is fitted only on data up to `train_end`. States are ordered by variance, so state 0 is always the calm one. `vq.GaussianHMM` is the underlying model, with `fit`, `filter`, `smooth`, `viterbi` and `score`.
+The model is fitted only on data up to `train_end`. States are ordered by variance, so state 0 is always the calm one. `vq.GaussianHMM` is the underlying model, with `fit`, `filter`, `smooth`, `viterbi` and `score`. After `fit`, `converged` says whether EM stopped on its tolerance (`False`: it used all `n_iter` iterations) and `loglik_trace` holds the log-likelihood per iteration, which never decreases.
 
 A **statistical jump model** (Aydınhan, Kolm, Mulvey and Shu 2024) clusters return features and penalises every switch, so its regimes persist by construction:
 

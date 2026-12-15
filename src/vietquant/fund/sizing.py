@@ -63,8 +63,8 @@ from vietquant.analytics import (
 )
 from vietquant.backtest.sizers import Sizer, sizer_from_spec
 from vietquant.backtest.strategy import Context
+from vietquant.numerics.linalg import LinAlgError, check_covariance, dot, quad_form, solve
 from vietquant.optimal.impact import sqrt_impact
-from vietquant.portfolio._linalg import LinAlgError, check_covariance, dot, quad, solve
 
 __all__ = [
     "CapacityEstimate",
@@ -197,7 +197,7 @@ def kelly_multi_growth(
     mu = [_finite("excess_means", v) for v in excess_means]
     if len(f) != n or len(mu) != n:
         raise ValueError(f"weights and excess_means must have {n} entries to match cov")
-    return _finite("rf", rf) + dot(f, mu) - 0.5 * quad(cov, f)
+    return _finite("rf", rf) + dot(f, mu) - 0.5 * quad_form(cov, f)
 
 
 def wealth_drawdown_probability(
@@ -379,7 +379,7 @@ def transfer_coefficient(
     except LinAlgError:
         raise ValueError("cov is singular") from None
     ir_max_sq = dot(a, x)
-    var_w = quad(cov, w)
+    var_w = quad_form(cov, w)
     if ir_max_sq <= 0.0:
         raise ValueError("alpha must be nonzero")
     if var_w <= 0.0:

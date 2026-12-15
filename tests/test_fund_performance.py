@@ -166,6 +166,19 @@ def test_glo_matches_r_arima_and_smoothing_index() -> None:
     assert ml.true_sigma == pytest.approx(ml.sigma_eta / ml.thetas[0], abs=1e-15)
 
 
+def test_glo_converged_flag_reflects_the_optimiser_not_the_objective(monkeypatch) -> None:
+    from vietquant.fund import performance
+    from vietquant.numerics.optimize import nelder_mead
+
+    _, obs = _smoothed(11, 180, (0.55, 0.30, 0.15), mu=0.008)
+    assert fit_glo(obs).converged
+    # a three-iteration budget leaves every simplex open although the objective is finite
+    monkeypatch.setattr(
+        performance, "nelder_mead", lambda f, x0, **kw: nelder_mead(f, x0, **{**kw, "max_iter": 3})
+    )
+    assert not fit_glo(obs).converged
+
+
 def test_glo_recovers_theta_on_seeded_smoothed_series() -> None:
     true, obs = _smoothed(5, 600, (0.6, 0.3, 0.1))
     fit = fit_glo(obs)

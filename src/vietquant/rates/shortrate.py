@@ -670,7 +670,8 @@ def cir_calibrate(
         raise ValueError("rates give a non-finite likelihood at the starting parameters")
     converged = False
     for step in (0.2, 0.1, 0.05, 0.05, 0.05):
-        cand, cand_value = nelder_mead(objective, best, step=step, tol=1e-13, max_iter=600)
+        res = nelder_mead(objective, best, step=step, tol=1e-13, max_iter=600)
+        cand, cand_value = res.x, res.fun
         improved = value - cand_value
         if cand_value < value:
             best, value = cand, cand_value

@@ -278,6 +278,17 @@ def test_result_mask_lags_by_shift() -> None:
         result.mask(["sideways"])
 
 
+def test_result_mask_with_a_shift_beyond_the_series_is_all_unknown() -> None:
+    result = classify_regimes(switching_market(SEGMENTS), "IDX", FAST)
+    labels = result.labels
+    n = len(labels)
+    for shift in (n, n + 1, 10 * n):
+        assert result.mask(["trend_quiet"], shift=shift) == [None] * n
+    last = result.mask(["trend_quiet"], shift=n - 1)
+    assert len(last) == n and last[:-1] == [None] * (n - 1)
+    assert last[-1] == (None if labels[0] is None else labels[0] == "trend_quiet")
+
+
 def test_result_to_dict_is_json_safe() -> None:
     import json
 

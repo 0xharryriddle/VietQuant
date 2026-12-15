@@ -78,7 +78,9 @@ def test_panel_columns_equal_direct_calls_and_are_causal():
     assert column(table, "BBB", "cdl_engulfing") == patterns.cdl_engulfing(o, h, low, c)
     # truncating the future leaves every feature column unchanged
     short = compute_features(market(120), specs, horizons=(1,))
-    feature_cols = [col for col in table.columns if col not in ("symbol", "ts", "fwd_ret_1")]
+    feature_cols = [
+        col for col in table.columns if col not in ("symbol", "ts", "fwd_ret_1", "label_end_1")
+    ]
     for col in feature_cols:
         assert column(table, "AAA", col)[:120] == column(short, "AAA", col), col
 
@@ -96,7 +98,7 @@ def test_microstructure_and_entropy_features_are_registered_and_causal():
     ]
     long = compute_features(market(160), specs, horizons=(1,))
     short = compute_features(market(120), specs, horizons=(1,))
-    cols = [c for c in long.columns if c not in ("symbol", "ts", "fwd_ret_1")]
+    cols = [c for c in long.columns if c not in ("symbol", "ts", "fwd_ret_1", "label_end_1")]
     assert len(cols) == len(specs)
     for col in cols:
         got = column(long, "AAA", col)

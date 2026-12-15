@@ -69,6 +69,7 @@ import random
 from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 
+from vietquant.numerics.linalg import eigh
 from vietquant.optimal.almgren_chriss import ac_cost_variance, ac_trajectory
 from vietquant.optimal.almgren_chriss import ac_eta_tilde as _eta_tilde
 from vietquant.optimal.almgren_chriss import ac_kappa as _kappa
@@ -149,36 +150,6 @@ def _cholesky(a: Matrix) -> Matrix:
             else:
                 low[i][j] = s / low[j][j]
     return low
-
-
-def eigh(matrix: Sequence[Sequence[float]]) -> tuple[list[float], Matrix]:
-    """Eigenvalues and eigenvectors (columns) of a symmetric matrix by cyclic Jacobi rotations."""
-    n = len(matrix)
-    a = [[float(v) for v in row] for row in matrix]
-    v = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
-    scale = sum(a[i][j] ** 2 for i in range(n) for j in range(n)) or 1.0
-    for _ in range(100):
-        off = sum(a[i][j] ** 2 for i in range(n) for j in range(n) if i != j)
-        if off <= 1e-28 * scale:
-            break
-        for p in range(n - 1):
-            for q in range(p + 1, n):
-                if a[p][q] == 0.0:
-                    continue
-                theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q])
-                t = math.copysign(1.0, theta) / (abs(theta) + math.sqrt(theta * theta + 1.0))
-                c = 1.0 / math.sqrt(t * t + 1.0)
-                s = t * c
-                for k in range(n):
-                    akp, akq = a[k][p], a[k][q]
-                    a[k][p], a[k][q] = c * akp - s * akq, s * akp + c * akq
-                for k in range(n):
-                    apk, aqk = a[p][k], a[q][k]
-                    a[p][k], a[q][k] = c * apk - s * aqk, s * apk + c * aqk
-                for k in range(n):
-                    vkp, vkq = v[k][p], v[k][q]
-                    v[k][p], v[k][q] = c * vkp - s * vkq, s * vkp + c * vkq
-    return [a[i][i] for i in range(n)], v
 
 
 # ---------------------------------------------------------------------------- closed forms
@@ -642,5 +613,4 @@ __all__ = [
     "ac_multi_trajectory",
     "ac_trajectory",
     "baseline_policies",
-    "eigh",
 ]

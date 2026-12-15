@@ -297,7 +297,7 @@ def test_l2_regularisation_pulls_towards_equal_weights():
     spread = lambda w: max(w) - min(w)  # noqa: E731
     assert spread(reg) < spread(base)
     # closed form for an unconstrained-by-bounds problem: (S + 2 l2 I) w = nu 1
-    from vietquant.portfolio._linalg import solve
+    from vietquant.numerics.linalg import solve
 
     h = [[cov[i][j] + (2.0 if i == j else 0.0) for j in range(3)] for i in range(3)]
     y = solve(h, [1.0] * 3)

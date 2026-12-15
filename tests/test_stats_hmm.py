@@ -119,3 +119,25 @@ def test_min_variance_floor_is_respected():
     m = GaussianHMM(seed=0, min_variance=1e-4).fit(xs)
     assert all(v[0] >= 1e-4 for v in m.variances)
     assert math.isfinite(m.loglik)
+
+
+def test_em_log_likelihood_never_decreases(data):
+    rows = [[x, abs(x) * 3.0 + 0.001 * math.sin(i)] for i, x in enumerate(data[0][:800])]
+    for features, k in ((data[0][:800], 2), (rows, 2), (rows, 3)):
+        for seed in (0, 1, 2):
+            # n_iter <= 15 keeps the whole run in one EM stage, so the trace is complete
+            model = GaussianHMM(k, seed=seed, restarts=1, n_iter=15, tol=1e-14).fit(features)
+            trace = model.loglik_trace
+            assert len(trace) == 16
+            gaps = [b - a for a, b in zip(trace, trace[1:], strict=False)]
+            assert min(gaps) >= -1e-9 * (1.0 + abs(trace[0]))
+            assert trace[-1] > trace[0]
+            assert trace[-1] == pytest.approx(model.loglik, rel=1e-12)
+            assert model.loglik == pytest.approx(model.score(features), rel=1e-9)
+
+
+def test_converged_flag_distinguishes_a_spent_budget(data):
+    assert GaussianHMM(seed=1).fit(data[0]).converged
+    capped = GaussianHMM(n_iter=2, restarts=1, tol=1e-12, seed=1).fit(data[0])
+    assert not capped.converged
+    assert len(capped.loglik_trace) == 3  # two EM steps plus the score of the returned parameters

@@ -432,3 +432,17 @@ def test_market_data_feeds_trading_and_portfolio_envs():
     md = to_market_data(paths, ["S1", "S2"], datetime(2021, 1, 4, tzinfo=UTC))
     check_env(TradingEnv(md, "S1", episode_length=40), seed=1, steps=60)
     check_env(PortfolioEnv(md, ["S1", "S2"], episode_length=40), seed=1, steps=60)
+
+
+def test_synth_fit_garch_is_the_stats_fitter():
+    from vietquant.stats import fit_garch as stats_fit
+
+    rets, _ = garch_returns(2e-6, 0.08, 0.90, 1500, 1, random.Random(5))
+    fit = fit_garch(rets[0])
+    ref = stats_fit(rets[0], mean=True, dist="normal")
+    assert (fit.omega, fit.alpha, fit.beta, fit.mu, fit.loglik) == (
+        ref.omega, ref.alpha, ref.beta, ref.mu, ref.loglik
+    )  # fmt: skip
+    assert fit.converged == ref.converged
+    flat_mean = fit_garch(rets[0], demean=False)
+    assert flat_mean.mu == 0.0
