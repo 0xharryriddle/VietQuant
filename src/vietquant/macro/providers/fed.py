@@ -351,7 +351,7 @@ def _identifier(code: str) -> tuple[str, str, str]:
         raise AdapterError(f"{_NAME}: unknown release {parts[0]!r}; known: {', '.join(_RELEASES)}")
     name = parts[-1]
     dataset = parts[1] if len(parts) == 3 else _DATASET.get(name, rel)
-    if not _IDENT.match(name) or not _IDENT.match(dataset):
+    if any(not _IDENT.match(part) or ".." in part for part in (name, dataset)):
         raise AdapterError(f"{_NAME}: bad characters in series code {code!r}")
     return rel, dataset, name
 

@@ -274,6 +274,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The RL agent count in the docs (47, in the RL guide, the docs home, the Python API page and the layers page) is checked against the full agent catalogue, including the `sb3:*` and `torch:*` agents that need the `drl` extra, so it can no longer drift; the docs home's environment count is checked too.
 - The rolling regression behind `kyle_lambda_bars`, `amihud_lambda` and `hasbrouck_lambda` rebuilds its running sums exactly once every `window` bars, as well as when a very large print leaves the window. Before, moderate spikes left rounding error that grew over long series (about 1e-11 relative after 20,000 bars); it now stays below 1e-12.
 - Dashboards: the playback bar (follow, pause, the time slider, the readout and the clock) wraps on a narrow screen instead of running off it; at 390 px the live order book page scrolled sideways.
+- The Federal Reserve provider refuses a series code with a `..` segment (`H15/../x`) before it sends any request; it used to send it to the Fed's download page.
 
 ## [0.4.0] - 2026-12-07
 
