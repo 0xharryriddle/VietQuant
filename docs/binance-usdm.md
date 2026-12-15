@@ -248,7 +248,7 @@ The second line is the signature printed on Binance's General info page for the 
 
 - A venue refusal (HTTP 400 with a code such as `-2019` insufficient margin, or a filter failure) becomes an `OrderEvent` `REJECTED` with reason `"<code>: <message>"`.
 - Request problems raise `AdapterError` with a hint: `-1021` clock, `-1022` signature, `-2014` / `-2015` key, `-1003` / `-1015` / HTTP 418 / 429 rate limits.
-- **HTTP 503 "Unknown error" (or `-1006` / `-1007`) means the execution status is unknown.** The page says it may have succeeded; the error says so and tells you to check `open_orders()` or the user stream before retrying.
+- **A timeout, a connection reset or any HTTP 5xx (for example 503 "Unknown error", `-1006` / `-1007`) means the execution status is unknown.** `submit` raises `UnknownOutcome` and keeps the order known (so `cancel` works). The node then asks `order_status(order)` (`GET /fapi/v1/order` by `origClientOrderId`; `-2013` means the venue has no such order) after 0.5, 1, 2 and 4 seconds and rejects the order only when the venue still does not know it.
 - `connect` refuses an account in **Hedge Mode** (`GET /fapi/v1/positionSide/dual`): `reduceOnly` cannot be sent there and positions are per side.
 
 ### Cancel, open orders, positions, account
@@ -260,11 +260,13 @@ The second line is the signature printed on Binance's General info page for the 
 | `open_orders(instrument=None)` | `GET /fapi/v1/openOrders`, as `OrderEvent` snapshots |
 | `positions()` | `GET /fapi/v3/positionRisk`, signed `PositionEvent`s (positive long, negative short), flat rows skipped |
 | `account()` | `GET /fapi/v3/account`: `cash` = `totalWalletBalance`, `equity` = `totalMarginBalance`, `buying_power` = `availableBalance`, `margin_used` = `totalInitialMargin` |
+| `order_status(order)` | `GET /fapi/v1/order` by `origClientOrderId`; `None` for `-2013` |
+| `dead_man(seconds, instruments=())` | `POST /fapi/v1/countdownCancelAll` (weight 10) per traded symbol and per listed instrument, as a heartbeat (`run.dead_man_s`, default 60 s on testnet and live, a beat every `seconds / 3`; at least 10 s); a symbol traded for the first time is armed before its first order is sent, and `None` stops every countdown |
 | `reconcile_open_orders(ids)` | compares your tracked client ids with `open_orders()` and returns readable differences (counted as `reconcile_mismatches`) |
 
 ### User data stream
 
-`connect` starts a user data stream: `POST /fapi/v1/listenKey`, then a WebSocket to `<ws>/private/ws/<listenKey>`. A keepalive `PUT` runs every 30 minutes (the key lives 60 minutes). If the key is lost (`-1125`, a failed ping twice, or a `listenKeyExpired` event) the broker takes a new key, reconnects and emits a `LogEvent`; after any reconnect events in the gap are lost, which the `LogEvent` says: reconcile with `open_orders()` and `positions()`.
+`connect` starts a user data stream: `POST /fapi/v1/listenKey`, then a WebSocket to `<ws>/private/ws/<listenKey>`. A keepalive `PUT` runs every 30 minutes (the key lives 60 minutes). If the key is lost (`-1125`, a failed ping twice, or a `listenKeyExpired` event) the broker takes a new key, reconnects and emits a `LogEvent`; after any reconnect events in the gap are lost, which the `LogEvent` (data `state` = `reconnected`) says. The broker fetches the missed fills itself: `GET /fapi/v1/userTrades` per traded symbol from the last trade id it saw (from the connect time when it saw none), mapped to client order ids through the order ids of the stream (or `GET /fapi/v1/order` by `orderId`) and emitted as fills; the OMS drops a trade it already booked. A node answers the marker with a reconcile pass for orders and positions. If the stream fails 5 times in a row the broker emits an error `LogEvent` and `events()` raises `AdapterError`, which arms the kill switch of a node. The WebSocket URL carries the `listenKey` in its path, so error text and events name the stream (`binance-usdm-testnet user data stream`) and never the URL.
 
 | Event | Result |
 |---|---|

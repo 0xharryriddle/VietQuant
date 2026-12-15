@@ -443,6 +443,15 @@ _HTTP_ERROR = re.compile(r"HTTP (\d+): (.*)$", re.DOTALL)
 _CLOSED = object()
 
 
+class _Failure:
+    """Queue item that makes ``events()`` raise: the user stream gave up."""
+
+    __slots__ = ("error",)
+
+    def __init__(self, error: AdapterError) -> None:
+        self.error = error
+
+
 def parse_error(exc: AdapterError) -> tuple[int | None, int | None, str]:
     """``(http_status, binance_code, message)`` from an ``AdapterError`` raised by ``_http``."""
     match = _HTTP_ERROR.search(str(exc))
@@ -739,6 +748,9 @@ class BinanceTestnetBroker:
             self._queue.put_nowait(
                 log_event("binance-testnet", "error", f"user stream stopped: {exc}")
             )
+            self._queue.put_nowait(
+                _Failure(AdapterError(f"binance-testnet: user stream stopped: {exc}"))
+            )
 
     def _handle(self, message: Any) -> None:
         if not isinstance(message, dict):
@@ -774,6 +786,8 @@ class BinanceTestnetBroker:
             if item is _CLOSED:
                 self._queue.put_nowait(_CLOSED)  # let other consumers finish too
                 return
+            if isinstance(item, _Failure):
+                raise item.error
             yield item
 
     # -------------------------------------------------------------------------------- trading

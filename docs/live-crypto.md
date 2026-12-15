@@ -17,6 +17,10 @@ A broker is an object with the methods of `vietquant.adapters.base.Broker` (`con
 | `open_orders() -> list[OrderEvent]` | Reconciliation: the orders open at the venue. Without it the order half of the comparison is skipped and only positions are checked |
 | `cancel_all(instrument=None)` | The kill switch: one call cancels everything at that broker. Without it the node cancels the orders it knows one by one |
 | `positions()` / `account()` | Reconciliation and the ledger at start; `AccountEvent.margin_used` feeds the margin limit |
+| `order_status(order) -> OrderEvent \| None` | A submit whose outcome is unknown (the broker raised `UnknownOutcome`): the venue's report of the order, `None` when it has none. Without it the order stays `SUBMITTED` for reconciliation to decide |
+| `dead_man(seconds, instruments=())` | The exchange-side dead man's switch: cancel this account's open orders `seconds` from now unless called again; `None` clears it. `run.dead_man_s` drives it |
+
+A broker that cannot deliver reports any more raises from `events()` (or lets it end): the node then arms the kill switch and stops. A user-stream reconnect is a `LogEvent` whose data has `state` = `reconnected`; the node answers it with a reconcile pass, like a feed's.
 
 A reduce-only order carries `tags={"reduce_only": "1"}`, and `time_in_force` is `"gtc"`, `"ioc"` or `"post_only"`.
 
@@ -96,7 +100,7 @@ An order goes to the broker whose `venues` list contains the venue code of its i
 
 ## Reconciliation
 
-The OMS and the ledger are rebuilt from the events the node heard. A lost report, a restart or a hand-placed order makes them differ from the venue. The node therefore compares, every `interval_s` seconds and whenever a feed reports that its websocket reconnected, what each broker says (`open_orders()`, `positions()`, `account()`) with what it believes.
+The OMS and the ledger are rebuilt from the events the node heard. A lost report, a restart or a hand-placed order makes them differ from the venue. The node therefore compares, every `interval_s` seconds and whenever a feed reports that its websocket reconnected, what each broker says (`open_orders()`, `positions()`, `account()`) with what it believes. A reconnect of a broker's own user stream (Hyperliquid, Binance USD-M) also asks for a pass; the Binance broker, whose stream does not replay, first fetches the fills of the gap with `GET /fapi/v1/userTrades` (from the last trade id it saw, per traded symbol) and emits them, so the ledger is usually right before the pass compares it (the OMS drops a trade it already booked).
 
 | Mismatch | Meaning | Default policy |
 |---|---|---|
@@ -169,11 +173,12 @@ pass 2: confirmed=['unknown_order', 'missing_order', 'position_drift'] pending=[
 
 Tripping the switch does these things, in this order; steps 1 to 3 start within the event-loop turn of the trigger:
 
+0. **Before any trigger: the exchange-side backstop.** `run.dead_man_s` (default 60 in `live` and `testnet`) makes the exchange cancel the resting orders by itself when the node stops re-arming it (a crash, an out-of-memory kill, a lost VM); it is not re-armed once the switch is armed. `SIGTERM` stops `live run` like `Ctrl-C`: orders are cancelled and the dead man's switch cleared.
 1. **No strategy can send.** The risk engine rejects every order with `kill switch active: <reason>`; cancels still work. A broker venue checks the switch again immediately before it hands an order to the broker, so an order that was created before the trip (queued, or waiting behind a slow broker) is refused with a `REJECTED` event whose reason starts with `kill switch active`.
 2. **Writes a state file** (`armed`, `code`, `reason`, time) and logs one `error` event.
 3. **Cancels.** `cancel_all` runs on every broker that has it, one task per broker, started at once, so a slow or failing broker does not delay the others; a broker whose `cancel_all` fails (or times out after `cancel_timeout_s`) falls back to per-order cancels, and a broker without `cancel_all` gets per-order cancels from the start.
 4. **Waits for the submits that were already inside a broker** (at most `cancel_timeout_s`) and, if there were any, runs the cancels a second time: an order that reached the venue after the first `cancel_all` listed its open orders would otherwise survive the kill.
-5. **Flattens, only with `"flatten": true`.** After the cancels finished, reduce-only IOC market orders against every nonzero position (the venue's own figures when the broker answers, else the ledger's). Flattening bypasses the risk engine on purpose: such orders can only shrink exposure. A position worth more than one order may carry (`risk.max_order_notional`, and the broker's own `max_order_notional`, which `live` mode requires) is cut into lot-rounded pieces, each worth at most 90% of the smaller cap at the last mark (the margin is for the slippage an IOC market order is priced with). The pieces go out one after the other, each after the previous one finished. A piece the venue rejects, or that does not finish within `cancel_timeout_s`, stops that instrument and logs an `error` (`flatten of <instrument> stopped at <quantity>: <reason>`); other instruments go on. The venue may still refuse or partly fill an IOC order; check the positions afterwards. With no price or no cap known the position is one order and the venue decides.
+5. **Flattens, only with `"flatten": true`.** After the cancels finished, reduce-only IOC market orders against every nonzero position (the venue's own figures when the broker answers, else the ledger's). Flattening bypasses the risk engine on purpose: such orders can only shrink exposure, and so do the forced reductions of a margin call, which go out while the switch is armed. A refused amendment (`modify_order`) that arms the switch runs the whole procedure as a refused order does; the daily loss rule never blocks a reduce-only order. A position worth more than one order may carry (`risk.max_order_notional`, and the broker's own `max_order_notional`, which `live` mode requires) is cut into lot-rounded pieces, each worth at most 90% of the smaller cap at the last mark (the margin is for the slippage an IOC market order is priced with). The pieces go out one after the other, each after the previous one finished. A piece the venue rejects, or that does not finish within `cancel_timeout_s`, stops that instrument and logs an `error` (`flatten of <instrument> stopped at <quantity>: <reason>`); other instruments go on. The venue may still refuse or partly fill an IOC order; check the positions afterwards. With no price or no cap known the position is one order and the venue decides.
 
 | Trigger | Code | Config |
 |---|---|---|
@@ -467,10 +472,12 @@ submit_ack:SIM     calls=11   errors=0
 
 ## Limits
 
-- **Fake brokers only.** No order, cancel or signed request was sent to any exchange or testnet for this work. The brokers' behaviour under `cancel_all`, IOC reduce-only orders and rate limits is that of the adapter you use.
+- **Fake brokers and local servers only.** No order, cancel or signed request was sent to any exchange or testnet for this work; the dead man's switch heartbeat, the unknown-outcome query and the Binance missed-fill recovery were run against fakes, so check them on a testnet before relying on them. The brokers' behaviour under `cancel_all`, IOC reduce-only orders and rate limits is that of the adapter you use.
 - **Reconciliation is eventual.** It compares snapshots, needs two sightings by default and runs every `interval_s`; a fill that the websocket lost is found at the next pass, not at once. An adopted venue position is a synthetic fill: its PnL starts at the venue's average price.
 - **An adopted order with no client id of ours cannot be cancelled one by one**; only a broker-level `cancel_all` cancels it. A normal shutdown cancels the orders of this run only, never `cancel_all`.
 - **Several brokers share one ledger** and one currency; amendments and OCO links are not routed.
+- **Transport.** REST calls reuse an idle HTTPS connection per host (up to 4, dropped after 10 s idle or when the server closed it), so an order does not pay a new TCP and TLS handshake; calls through a proxy use `urllib` without reuse. A websocket that connects and delivers nothing (the server closes it at once) is retried with a growing, jittered delay (0.5 s doubling to 30 s) instead of at once; the delay restarts after a connection that carried a message or lived 30 s.
+- **A stalled event loop.** A live timer that missed intervals fires once and then continues on its grid, not once per missed interval; the feed consumer yields to the loop every 256 events; with `run.conflate_quotes` a backlog keeps only the newest quote per instrument (`TradingNode.quotes_conflated` counts the drops).
 - **The trigger file and the state file are local files.** A node on another machine needs its own, or a shared path.
 - **A killed node keeps running** (feeds, reconciliation, marks) until stopped; it only stops sending. Positions stay open unless `flatten` is on.
 - **Flatten is best effort**: IOC orders can fail to fill, and a position that changes while the cancels run is flattened at the size read after them.

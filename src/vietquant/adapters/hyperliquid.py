@@ -28,7 +28,7 @@ import os
 import threading
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import datetime
 from decimal import ROUND_HALF_EVEN, Context, Decimal
 from typing import TYPE_CHECKING, Any
@@ -48,6 +48,7 @@ from vietquant.adapters.base import (
     AdapterError,
     OrderRequest,
     ProviderInfo,
+    UnknownOutcome,
     credential,
     is_reduce_only,
 )
@@ -92,6 +93,8 @@ _HEARTBEAT_SECONDS = 25.0  # the server closes a connection quiet for 60 s
 _FILL_PARK_NS = 3_000_000_000  # how long a fill waits for the response that names its order
 _PARK_CHECK_SECONDS = 1.0
 _MAX_RESYNCS = 5  # book resyncs allowed within a minute before the stream gives up
+_MID_TTL_S = 1.0  # how long an ``allMids`` answer serves the notional checks and market prices
+_MIN_DEAD_MAN_S = 10.0  # scheduleCancel needs 5 s of lead; leave room for a late heartbeat
 
 _INFO = diag.probe(_MODULE, "info_request")
 _SUBMIT = diag.probe(_MODULE, "submit")  # order request -> exchange acknowledgement
@@ -564,6 +567,15 @@ _CLOSED = object()
 _ONE = Decimal(1)
 
 
+class _Failure:
+    """Queue item that makes ``events()`` raise: the user stream gave up."""
+
+    __slots__ = ("error",)
+
+    def __init__(self, error: AdapterError) -> None:
+        self.error = error
+
+
 def _already_gone(error: str) -> bool:
     """The documented cancel error for an order that no longer rests (error-responses page)."""
     text = error.lower()
@@ -649,12 +661,15 @@ class HyperliquidBroker:
         weight_per_minute: int = 1000,
         base_url: str | None = None,
         ws_url: str | None = None,
+        mid_ttl_s: float = _MID_TTL_S,
     ) -> None:
         if network not in wire.API_URL:
             raise ValueError(f"network must be one of {tuple(wire.API_URL)}")
         cap = None if max_order_notional is None else Decimal(str(max_order_notional))
         if cap is not None and not cap > 0:
             raise ValueError("max_order_notional must be positive")
+        if mid_ttl_s < 0:
+            raise ValueError("mid_ttl_s must not be negative")
         if network == "mainnet":
             if os.environ.get("VIETQUANT_ALLOW_MAINNET") != "1":
                 raise AdapterError(
@@ -674,6 +689,8 @@ class HyperliquidBroker:
         if not Decimal(0) < self._slippage < 1:
             raise ValueError("slippage must be in (0, 1)")
         self._ttl_ms = expires_after_ms
+        self._mid_ttl_s = mid_ttl_s
+        self._mids: tuple[float, Mapping[str, Any]] | None = None  # (monotonic time, allMids)
         self._api = _Api(base_url or wire.API_URL[network], weight_per_minute)
         self._ws_url = ws_url or wire.WS_URL[network]
         self._mainnet = network == "mainnet"
@@ -778,6 +795,7 @@ class HyperliquidBroker:
                             "warning",
                             "user stream reconnected; fills are replayed from the snapshot and "
                             "open orders are re-checked",
+                            state="reconnected",
                         )
                     )
                     await self._resync_orders()
@@ -790,6 +808,9 @@ class HyperliquidBroker:
             if self._ready is not None and not self._ready.done():
                 self._ready.set_exception(exc)
             self._queue.put_nowait(log_event("hyperliquid", "error", f"user stream stopped: {exc}"))
+            self._queue.put_nowait(
+                _Failure(AdapterError(f"hyperliquid: user stream stopped: {exc}"))
+            )
         finally:
             for task in beat:
                 task.cancel()
@@ -821,6 +842,8 @@ class HyperliquidBroker:
                     tracked.oid = int(event.venue_order_id)
                 if event.state.is_terminal:
                     del self._tracked[event.client_order_id]
+            if event.state.is_terminal:
+                self._index.retire(event.client_order_id)
             if event.state is OrderState.REJECTED:
                 diag.count(_MODULE, "rejects")
         self._queue.put_nowait(event)
@@ -859,6 +882,8 @@ class HyperliquidBroker:
             if item is _CLOSED:
                 self._queue.put_nowait(_CLOSED)
                 return
+            if isinstance(item, _Failure):
+                raise item.error
             yield item
 
     # ------------------------------------------------------------------------ requests
@@ -926,9 +951,21 @@ class HyperliquidBroker:
             reason=reason,
         )
 
+    async def _all_mids(self) -> Mapping[str, Any]:
+        """``allMids``, reused for ``mid_ttl_s`` seconds: every sell, reduce-only and market order
+        needs a mid, and one request per order would delay the quote that follows it."""
+        cached = self._mids
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < self._mid_ttl_s:
+            return cached[1]
+        mids = await self._post_info({"type": "allMids"}, weight=_INFO_WEIGHT_LIGHT)
+        if isinstance(mids, Mapping):
+            self._mids = (now, mids)
+        return mids
+
     async def _mid(self, item: wire.AssetInfo) -> Decimal:
         """Current mid price from ``allMids``; ``AdapterError`` when none is known."""
-        mids = await self._post_info({"type": "allMids"}, weight=_INFO_WEIGHT_LIGHT)
+        mids = await self._all_mids()
         try:
             mid = Decimal(str(mids[item.coin]))
         except (KeyError, TypeError, ArithmeticError):
@@ -999,15 +1036,22 @@ class HyperliquidBroker:
         try:
             with _SUBMIT:
                 reply = await self._post_action(action)
-        except AdapterError:
+        except _http.TransportError as exc:  # timeout, reset, HTTP 5xx: the order may be live
+            raise UnknownOutcome(
+                f"hyperliquid: submit of {order.client_order_id} has an unknown outcome (it may "
+                f"have been accepted): {exc}"
+            ) from None
+        except AdapterError:  # the exchange refused it, or it was never sent
             self._tracked.pop(order.client_order_id, None)
+            self._index.retire(order.client_order_id)
             raise
         try:
             (result,) = wire.parse_order_response(reply, 1)
-        except wire.WireError as exc:
-            raise _wrap(exc) from None
+        except wire.WireError as exc:  # an answer we cannot read: the order may be live
+            raise UnknownOutcome(f"{_wrap(exc)} (the order may have been accepted)") from None
         if result.kind == "error":
             self._tracked.pop(order.client_order_id, None)
+            self._index.retire(order.client_order_id)
             diag.count(_MODULE, "rejects")
             self._queue.put_nowait(self._reject(order, result.error))
             return
@@ -1089,11 +1133,47 @@ class HyperliquidBroker:
                 f"(first: {failed[0]})"
             )
 
+    async def order_status(self, order: OrderRequest) -> OrderEvent | None:
+        """The exchange's report of ``order`` (``orderStatus`` by ``cloid``), or ``None`` when
+        it has no such order.  What the runtime asks after a submit whose outcome is unknown."""
+        self._require_connected()
+        cloid = self._index.register(order.client_order_id)
+        reply = await self._post_info(
+            {"type": "orderStatus", "user": self._account, "oid": cloid},
+            weight=_INFO_WEIGHT_LIGHT,
+        )
+        if not isinstance(reply, dict):
+            raise AdapterError("hyperliquid orderStatus: unexpected payload")
+        if reply.get("status") != "order":
+            return None
+        try:
+            event = wire.decode_order_update(reply["order"], now_ns(), self._index)
+        except (wire.WireError, KeyError) as exc:
+            raise AdapterError(f"hyperliquid orderStatus: unexpected order ({exc!r})") from None
+        if not isinstance(event, OrderEvent):
+            raise AdapterError(
+                f"hyperliquid orderStatus of {order.client_order_id}: {event.message}"
+            )
+        return event
+
     async def schedule_cancel(self, at_ms: int | None) -> None:
-        """Dead man's switch: cancel all orders at ``at_ms`` (epoch ms, at least 5 s ahead);
-        ``None`` clears it.  The exchange allows 10 triggers a UTC day."""
+        """Cancel all orders at ``at_ms`` (epoch ms, at least 5 s ahead); ``None`` clears it.  The
+        exchange allows 10 *triggers* a UTC day (a deadline that passed and cancelled); moving
+        the deadline forward does not count."""
         self._require_connected()
         await self._post_action(wire.schedule_cancel_action(at_ms))
+
+    async def dead_man(self, seconds: float | None, instruments: Sequence[str] = ()) -> None:
+        """Dead man's switch: the exchange cancels every open order of the account ``seconds``
+        from now unless this is called again; ``None`` clears it.  Call it as a heartbeat (a third
+        of ``seconds`` is a good interval).  ``instruments`` is unused: the switch is per
+        account."""
+        if seconds is None:
+            await self.schedule_cancel(None)
+            return
+        if seconds < _MIN_DEAD_MAN_S:
+            raise ValueError(f"dead man countdown must be at least {_MIN_DEAD_MAN_S:g} seconds")
+        await self.schedule_cancel(int(time.time() * 1000 + seconds * 1000))
 
     # --------------------------------------------------------------------------- reads
     async def open_orders(self) -> list[OrderEvent]:

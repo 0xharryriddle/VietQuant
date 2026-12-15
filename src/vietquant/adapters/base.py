@@ -34,6 +34,12 @@ class AdapterError(RuntimeError):
     """A provider request failed (network, HTTP status, protocol or payload error)."""
 
 
+class UnknownOutcome(AdapterError):
+    """A write whose result is not known: the request may have reached the venue and the answer
+    was lost (timeout, connection reset, HTTP 5xx).  The order may be live: the runtime keeps it
+    and asks the broker's ``order_status`` instead of treating it as refused."""
+
+
 class MissingCredentials(AdapterError):
     """A required credential is absent; the message names the environment variable."""
 

@@ -5,7 +5,7 @@ runtime turns a reason into an ``OrderEvent(REJECTED, reason=...)`` plus a ``Log
 in order:
 
 1. kill switch armed; 1b. a protection lock (``protection`` hook) blocks the entry; 2. daily loss
-limit reached; 3. order well-formed and its type allowed
+limit reached (reduce-only orders pass); 3. order well-formed and its type allowed
 by the market; 4. market rules (lot, tick, order cap, daily price band from the instrument's
 latest ``StatusEvent`` floor/ceiling or reference); 4b. ``price_collar_bps``: a limit / trigger
 price within that many bps of the last price (else the status reference); 5. trading session and
@@ -13,8 +13,12 @@ instrument status
 (only when ``check_sessions``; backtests on bars leave it off); 6. selling: no unsettled
 quantity under T+n, no shorting where the market forbids it; 7. ``max_order_notional``;
 8. ``max_position`` (quantity; ``max_position_by_instrument`` overrides it per instrument) and
-``max_position_notional`` projected with open orders;
-9. ``max_gross_exposure`` and ``max_leverage`` (projected gross exposure over equity);
+``max_position_notional`` projected with open orders: each side is checked on its own worst
+case (a buy: position + every working buy + the order; a sell: position - every working sell -
+the order), because working orders of opposite sides never offset each other when a market
+moves one way;
+9. ``max_gross_exposure`` and ``max_leverage`` (projected gross exposure over equity, same
+per-side worst case);
 8b. ``max_margin_ratio`` (margin used over equity, the venue's own ``AccountEvent`` figures
 when a broker reported them, else the ledger's): no new exposure at or above it, reduce-only
 orders always pass; 10. ``require_buying_power`` (cash accounts); 11.
@@ -287,7 +291,11 @@ class RiskEngine:
             )
             if reason:
                 return f"protection: {reason}"
-        if cfg.daily_loss_limit is not None and self.daily_pnl() <= -cfg.daily_loss_limit:
+        if (
+            cfg.daily_loss_limit is not None
+            and not self._reducing(request)
+            and self.daily_pnl() <= -cfg.daily_loss_limit
+        ):
             return f"daily loss limit {cfg.daily_loss_limit} reached"
         try:
             source = self._rules_of(request.instrument)
@@ -511,9 +519,21 @@ class RiskEngine:
         latest = self._cache.price(o.instrument)
         return latest if latest is not None else self._accounting.mark_of(o.instrument)
 
+    def _worst_case(self, request: OrderRequest) -> tuple[Decimal, Decimal, Decimal]:
+        """``(held, base, projected)`` of the request's side: the position, the position if
+        every working order on the request's side filled, and the same with the request on top.
+        Opposite working orders never offset it: a one-sided move can fill every resting bid
+        (or ask) while the other side stays unfilled."""
+        sign = request.side.sign
+        held = self._accounting.quantity(request.instrument)
+        same = sum((o.remaining for o in self._others(request) if o.side is request.side), _ZERO)
+        base = held + sign * same
+        return held, base, base + sign * request.quantity
+
     def _pending_growth(self, request: OrderRequest) -> Decimal:
         """Gross exposure the working orders of *other* instruments would add if they all filled
-        (per instrument, their net quantity on top of the position)."""
+        (per instrument, the worse of their buys alone and their sells alone on top of the
+        position)."""
         by_instrument: dict[str, list[ManagedOrder]] = {}
         for o in self._others(request, everywhere=True):
             if o.instrument != request.instrument:
@@ -521,12 +541,14 @@ class RiskEngine:
         total = _ZERO
         for name, orders in by_instrument.items():
             held = self._accounting.quantity(name)
-            net = sum((o.remaining * o.side.sign for o in orders), _ZERO)
+            buys = sum((o.remaining for o in orders if o.side is Side.BUY), _ZERO)
+            sells = sum((o.remaining for o in orders if o.side is Side.SELL), _ZERO)
             price = self._order_price(orders[-1])
             if price is None:
                 continue
             mult = self._resolve(self._rules_of(name)).multiplier
-            total += max(abs(held + net) - abs(held), _ZERO) * price * mult
+            worst = max(abs(held + buys), abs(held - sells))
+            total += max(worst - abs(held), _ZERO) * price * mult
         return total
 
     def _price(self, request: OrderRequest) -> Decimal | None:
@@ -540,7 +562,6 @@ class RiskEngine:
     def _limits(self, request: OrderRequest, rules: MarketRules) -> str | None:
         cfg = self.config
         mult = rules.multiplier
-        sign = request.side.sign
         needs_price = (
             cfg.max_order_notional is not None
             or cfg.max_position_notional is not None
@@ -571,17 +592,13 @@ class RiskEngine:
             if self._oms.hedging:  # gross: both legs count, whatever the net
                 held = sum(self._oms.legs(request.instrument), _ZERO)
                 working = sum((o.remaining for o in self._others(request)), _ZERO)
-                projected = held + working + request.quantity
+                base = held + working
+                projected = base + request.quantity
             else:
-                held = self._accounting.quantity(request.instrument)
-                working = sum(
-                    (o.remaining * o.side.sign for o in self._others(request)),
-                    _ZERO,
-                )
-                projected = held + working + sign * request.quantity
+                _, base, projected = self._worst_case(request)
             # an order that does not grow the projected position only reduces risk: it stays
             # allowed while the book is already above a (lowered) limit
-            if abs(projected) > abs(held + working):
+            if abs(projected) > abs(base):
                 if max_position is not None and abs(projected) > max_position:
                     return f"projected position {projected} exceeds max_position {max_position}"
                 if cfg.max_position_notional is not None:
@@ -610,9 +627,8 @@ class RiskEngine:
                         hidden += both * mark * self._resolve(self._rules_of(name)).multiplier
                 gross = self._accounting.gross_exposure + hidden + growth
             else:
-                held = self._accounting.quantity(request.instrument)
-                working = sum((o.remaining * o.side.sign for o in self._others(request)), _ZERO)
-                added = max(abs(held + working + sign * request.quantity) - abs(held), _ZERO)
+                held, _, projected = self._worst_case(request)
+                added = max(abs(projected) - abs(held), _ZERO)
                 growth = added * price * mult  # type: ignore[operator]
                 gross = self._accounting.gross_exposure + growth + self._pending_growth(request)
             if cfg.max_gross_exposure is not None and gross > cfg.max_gross_exposure:
