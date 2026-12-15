@@ -136,7 +136,13 @@ def _sma_grid(panel: Any, base: Mapping[str, Any], sets: Sequence[Mapping[str, A
 
 
 def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
-    """Vectorised twins of the :mod:`vietquant.analytics` formulas for ``(P, T)`` equity."""
+    """Vectorised twins of the :mod:`vietquant.analytics` formulas for ``(P, T)`` equity.
+
+    Sample (``ddof=1``) standard deviation, the analytics flat-series rule and ``NaN`` where
+    analytics returns ``None`` (reported as ``None`` by :func:`_opt`); a path that touches zero
+    equity is additionally marked undefined.  ``tests/test_metrics_conventions.py`` pins the
+    parity with :func:`vietquant.analytics.sharpe_ratio` and ``max_drawdown``.
+    """
     periods = equity.shape[1] - 1
     ruined = equity.min(axis=1) <= 0
     with np.errstate(all="ignore"):

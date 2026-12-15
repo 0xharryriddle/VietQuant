@@ -6,7 +6,11 @@ positive loss numbers at coverage level ``level`` (0.99 means a loss beyond ``va
 on 1% of the periods), in the units of ``returns``.  A violation (also called exception, hit) is
 ``-return > var``.  ``var[t]`` must be the forecast made *before* period ``t`` for ``returns[t]``;
 :func:`vietquant.fund.risk.var_series` puts the forecast made with data through ``t`` at index
-``t``, so pair ``var_series(...)[:-1]`` with ``returns[1:]``.  ``None`` entries of ``var`` (the
+``t``, so it must be shifted by one period before it is scored: :func:`align_forecasts` does it
+(``var_series(...)[:-1]`` with ``returns[1:]``), and ``violation_series``,
+``count_violations`` and ``backtest_report`` take ``forecasts_through_t=True`` to do it
+themselves.  Scoring ``var_series(...)`` against ``returns`` directly lets the forecast see the
+return it is judging, which flatters every test below.  ``None`` entries of ``var`` (the
 warm-up convention of ``var_series``), of ``es`` or of ``returns`` are skipped and the remaining
 periods are treated as consecutive.  With ``p = 1 - level``, ``x`` violations in ``n`` scored
 periods and ``0 log 0 = 0`` throughout:
@@ -41,6 +45,7 @@ periods and ``0 log 0 = 0`` throughout:
 
 Public functions:
 
+* :func:`align_forecasts` -- pair forecasts made through ``t`` with the return of ``t + 1``.
 * :func:`violation_series` -- the 0/1 hit series of the scored periods.
 * :func:`count_violations` -- counts, rate and expected count.
 * :func:`kupiec_pof` -- proportion-of-failures test (wraps
@@ -116,6 +121,7 @@ __all__ = [
     "acerbi_szekely_test",
     "acerbi_szekely_z1",
     "acerbi_szekely_z2",
+    "align_forecasts",
     "backtest_report",
     "basel_traffic_light",
     "basel_traffic_light_table",
@@ -222,22 +228,54 @@ class ViolationCount:
     expected: float
 
 
-def violation_series(returns: Sequence[float | None], var: Sequence[float | None]) -> list[int]:
+def align_forecasts(
+    returns: Sequence[float | None], forecasts: Sequence[float | None]
+) -> tuple[list[float | None], list[float | None]]:
+    """``(returns[1:], forecasts[:-1])``: forecast ``t`` is paired with the return of ``t + 1``.
+
+    Use it for forecasts stamped with the last data they used, such as
+    :func:`vietquant.fund.risk.var_series`, whose element ``t`` is made with data through period
+    ``t``.  Call it once per forecast series (``var``, ``es``, ``sigma``); the returns half is
+    the same each time.  The inputs must have equal length and at least two periods.
+    """
+    same_length(returns=returns, forecasts=forecasts)
+    if len(returns) < 2:
+        raise ValueError("need at least two periods to pair a forecast with the next return")
+    return list(returns[1:]), list(forecasts[:-1])
+
+
+def violation_series(
+    returns: Sequence[float | None],
+    var: Sequence[float | None],
+    *,
+    forecasts_through_t: bool = False,
+) -> list[int]:
     """Hit series of the scored periods: 1 where ``-return > var``, else 0.
 
     Periods where ``var`` or the return is ``None`` are skipped, so the result can be shorter
-    than the inputs.  A loss exactly equal to ``var`` is not a violation.
+    than the inputs.  A loss exactly equal to ``var`` is not a violation.  With
+    ``forecasts_through_t=True`` element ``t`` of ``var`` is a forecast made with data through
+    period ``t`` and is scored against ``returns[t + 1]`` (see :func:`align_forecasts`).
     """
+    if forecasts_through_t:
+        returns, var = align_forecasts(returns, var)
     rets, f = _aligned(returns, var=var)
     return [1 if -r > v else 0 for r, v in zip(rets, f["var"], strict=True)]
 
 
 def count_violations(
-    returns: Sequence[float | None], var: Sequence[float | None], level: float
+    returns: Sequence[float | None],
+    var: Sequence[float | None],
+    level: float,
+    *,
+    forecasts_through_t: bool = False,
 ) -> ViolationCount:
-    """Number of scored periods and violations, with the rate expected at ``level``."""
+    """Number of scored periods and violations, with the rate expected at ``level``.
+
+    ``forecasts_through_t`` is as in :func:`violation_series`.
+    """
     p = 1.0 - _check_level(level)
-    hits = violation_series(returns, var)
+    hits = violation_series(returns, var, forecasts_through_t=forecasts_through_t)
     n, x = len(hits), sum(hits)
     return ViolationCount(n, x, x / n, p, n * p)
 
@@ -1004,8 +1042,13 @@ def backtest_report(
     n_sims: int = 1000,
     n_boot: int = 2000,
     seed: int = 0,
+    forecasts_through_t: bool = False,
 ) -> BacktestReport:
     """Run every backtest that applies to the sample and collect the results.
+
+    With ``forecasts_through_t=True`` every forecast series (``var``, ``es``, ``sigma``) was
+    made with data through its own index and is paired with the next period's return (see
+    :func:`align_forecasts`); the default expects forecasts made before the period they score.
 
     Always: violation counts, the Basel traffic light, Kupiec POF and Christoffersen
     conditional coverage (``pof="transitions"``).  With at least one violation: Kupiec TUFF.
@@ -1024,6 +1067,11 @@ def backtest_report(
     if es is None and sampler is not None:
         raise ValueError("sampler is only used with es")
     int_at_least(dq_lags, "dq_lags", 0)
+    if forecasts_through_t:
+        scored, var = align_forecasts(returns, var)
+        es = None if es is None else align_forecasts(returns, es)[1]
+        sigma = None if sigma is None else align_forecasts(returns, sigma)[1]
+        returns = scored
     rets, f = _aligned(returns, 2, var=var, es=es, sigma=sigma)
     v = f["var"]
     e, s = f.get("es"), f.get("sigma")

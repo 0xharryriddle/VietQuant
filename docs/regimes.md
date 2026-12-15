@@ -130,7 +130,8 @@ vq.random_filter_benchmark(oos_returns, oos_position, n=1000, preserve="spells")
 vq.Holdout(returns, score, ts, start=holdout_start).evaluate(sign=..., q=...)          # one evaluation, then HoldoutUsedError
 ```
 
-- The metric is the Sharpe ratio of the filtered daily returns, with time out of the market counted as zero return. A filter therefore cannot win just by trading less.
+- The metric is the Sharpe ratio of the filtered daily returns (`analytics.sharpe_ratio`, sample standard deviation), with time out of the market counted as zero return. A filter therefore cannot win just by trading less. A filter that never trades has no Sharpe: it is `None` in the results, and ranks as 0.0 when thresholds are smoothed or compared with random timing.
+- `Holdout` is single use per process by default. Pass `store=` (a file path, or a `Study`, whose sibling file `<db>.holdout.sqlite` is used) and the single use is also remembered by every later process: the file keeps the SHA-256 key of the data and start and the one result, and a second `evaluate` raises `HoldoutUsedError` even after a restart. `Study.seal` / `open_lockbox` keep their own record in the study database.
 - Select from a plateau, not a peak.
 - If the filter does not sit in the right tail of the random-filter distribution, it adds no edge beyond reducing exposure.
 

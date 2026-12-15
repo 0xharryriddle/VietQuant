@@ -157,7 +157,12 @@ class DifferentialSharpe(Shaper):
         self.a = self.b = 0.0
 
     def sharpe(self) -> float:
-        """The current exponentially weighted Sharpe ratio estimate (0 if degenerate)."""
+        """The current exponentially weighted Sharpe ratio estimate (0 if degenerate).
+
+        An online, per-step estimate for reward shaping (decay ``eta``), not the Sharpe of a
+        return series: that is :func:`vietquant.analytics.sharpe_ratio` (``None`` when flat).
+        A reward has to be a number at every step, so the degenerate case is 0.0 here.
+        """
         var = self.b - self.a * self.a
         return self.a / math.sqrt(var) if var > _EPS else 0.0
 

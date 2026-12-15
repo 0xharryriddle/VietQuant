@@ -20,6 +20,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from statistics import NormalDist
 
+from vietquant import analytics
 from vietquant.data.bars import MarketData
 
 _N = NormalDist()
@@ -262,8 +263,8 @@ def limit_hits(data: MarketData, *, band: float, side: str, horizon: int) -> dic
 # ------------------------------------------------------------------------- kelly
 
 
-def kelly(rets: Sequence[float]) -> dict:
-    """Kelly fraction of a return series and the log growth at fractions of it."""
+def kelly(rets: Sequence[float], periods_per_year: int) -> dict:
+    """Kelly fraction of a return series and the annualised log growth at fractions of it."""
     mu = statistics.fmean(rets)
     var = statistics.pvariance(rets)
     f_star = mu / var if var > 0 else 0.0
@@ -271,41 +272,37 @@ def kelly(rets: Sequence[float]) -> dict:
     for mult in (0.5, 1.0, 2.0):
         f = f_star * mult
         growth = [math.log(max(1e-12, 1 + f * r)) for r in rets]
-        rows.append({"multiple": mult, "fraction": f, "growth": statistics.fmean(growth) * 252})
+        rows.append(
+            {"multiple": mult, "fraction": f, "growth": statistics.fmean(growth) * periods_per_year}
+        )
     return {"f_star": f_star, "mean": mu, "variance": var, "rows": rows, "n_obs": len(rets)}
 
 
 # ------------------------------------------------------------------------- bootstrap compare
 
 
-def sharpe(r: Sequence[float]) -> float:
-    sd = statistics.pstdev(r)
-    return statistics.fmean(r) / sd * math.sqrt(252) if sd > 0 else 0.0
+def sharpe(r: Sequence[float], periods_per_year: int) -> float | None:
+    """Annualised Sharpe of :func:`vietquant.analytics.sharpe_ratio` (``None`` if undefined)."""
+    return analytics.sharpe_ratio(r, periods_per_year)
 
 
-def volatility(r: Sequence[float]) -> float:
-    return statistics.pstdev(r) * math.sqrt(252)
+def volatility(r: Sequence[float], periods_per_year: int) -> float | None:
+    """Annualised sample volatility (``None`` if undefined or flat)."""
+    return analytics.annualized_volatility(r, periods_per_year)
 
 
-def max_drawdown(r: Sequence[float]) -> float:
-    peak = level = 1.0
-    worst = 0.0
-    for x in r:
-        level *= 1 + x
-        peak = max(peak, level)
-        worst = min(worst, level / peak - 1)
-    return worst
+def max_drawdown(r: Sequence[float], periods_per_year: int = 1) -> float:
+    """Depth of the compounded path (non-positive fraction); ``periods_per_year`` is unused."""
+    return analytics.max_drawdown(analytics.equity_from_returns(r))[0]
 
 
-def total_return(r: Sequence[float]) -> float:
-    level = 1.0
-    for x in r:
-        level *= 1 + x
-    return level - 1
+def total_return(r: Sequence[float], periods_per_year: int = 1) -> float:
+    return analytics.equity_from_returns(r)[-1] - 1.0
 
 
-# metric -> (function, higher_is_better)
-METRICS: dict[str, tuple[Callable[[Sequence[float]], float], bool]] = {
+# metric -> (function(returns, periods_per_year), higher_is_better).  A statistic that is
+# undefined on a bootstrap resample (a flat series) counts as 0.0 in the comparison only.
+METRICS: dict[str, tuple[Callable[[Sequence[float], int], float | None], bool]] = {
     "sharpe": (sharpe, True),
     "volatility": (volatility, False),
     "max_drawdown": (max_drawdown, True),  # negative numbers: closer to zero is better
@@ -319,11 +316,21 @@ def paired_bootstrap(
     *,
     metric: str,
     seed: int,
+    periods_per_year: int,
     n_boot: int = 400,
     block: int = 10,
 ) -> dict:
-    """Probability that ``treat`` beats ``base`` on ``metric`` under a paired block bootstrap."""
-    fn, higher = METRICS[metric]
+    """Probability that ``treat`` beats ``base`` on ``metric`` under a paired block bootstrap.
+
+    ``periods_per_year`` annualises Sharpe and volatility; take it from the trials being
+    compared (:func:`vietquant.analytics.infer_periods_per_year`), not from a constant.
+    """
+    metric_fn, higher = METRICS[metric]
+
+    def fn(r: Sequence[float]) -> float:
+        value = metric_fn(r, periods_per_year)
+        return 0.0 if value is None else value
+
     n = len(base)
     rng = random.Random(seed)
     wins = 0

@@ -24,6 +24,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, tzinfo
 from typing import Any
 
+from vietquant.analytics import equity_from_returns, max_drawdown
 from vietquant.core.domain import to_ns
 from vietquant.data.bars import MarketData
 from vietquant.features import indicators as ind
@@ -752,13 +753,8 @@ def _trade_returns(trades: Table | Sequence[float], column: str) -> list[float]:
 
 
 def _max_drawdown(returns: Sequence[float]) -> float:
-    level = peak = 1.0
-    worst = 0.0
-    for r in returns:
-        level *= 1.0 + r
-        peak = max(peak, level)
-        worst = min(worst, level / peak - 1.0)
-    return worst
+    """Depth of the compounded trade path (non-positive fraction), from analytics."""
+    return max_drawdown(equity_from_returns(returns))[0]
 
 
 def shuffle_trades(

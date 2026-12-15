@@ -344,13 +344,13 @@ def _cost_trial(cid: int, rng: random.Random, edge: float, n: int = 60) -> Trial
 
 
 def test_sharpe_statistics_use_the_excess_over_the_reference_when_available() -> None:
-    from vietquant.rl.tune import _sharpe_stats
+    from vietquant.analytics import sharpe_ratio
 
     rng = random.Random(3)
     trials = [_cost_trial(i, rng, 0.0) for i in range(5)] + [_cost_trial(5, rng, 1.0)]
     best = max(trials, key=lambda t: t.score)
     assert best.config == 5
-    assert _sharpe_stats(best.returns)[0] < -3  # raw returns: hugely negative Sharpe
+    assert sharpe_ratio(best.returns, 1) < -3  # raw returns: hugely negative Sharpe
     report = selection_report(trials, best, n_boot=50)
     assert report["sharpe_basis"] == "excess_over_reference"
     assert report["sharpe"] > 0.5 and report["psr_zero"] > 0.95

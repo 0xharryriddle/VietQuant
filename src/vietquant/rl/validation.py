@@ -45,8 +45,10 @@ from typing import Any
 from vietquant.analytics import (
     deflated_sharpe_ratio,
     expected_max_sharpe,
+    kurtosis,
     max_drawdown,
     sharpe_ratio,
+    skewness,
 )
 from vietquant.core.domain import from_ns
 from vietquant.data.bars import MarketData
@@ -534,15 +536,11 @@ class OverfittingReport:
 
 def _moments(values: Sequence[float]) -> tuple[float, float, float]:
     """Sharpe (non-annualised), skewness and non-excess kurtosis of ``values``."""
-    n = len(values)
-    mean = statistics.fmean(values)
-    std = statistics.stdev(values)
-    if std <= 1e-12:
+    sharpe = sharpe_ratio(values, 1)
+    if sharpe is None:
         return 0.0, 0.0, 3.0
-    m2 = math.fsum((x - mean) ** 2 for x in values) / n
-    m3 = math.fsum((x - mean) ** 3 for x in values) / n
-    m4 = math.fsum((x - mean) ** 4 for x in values) / n
-    return mean / std, m3 / m2**1.5, m4 / (m2 * m2)
+    skew, kurt = skewness(values), kurtosis(values)
+    return sharpe, 0.0 if skew is None else skew, 3.0 if kurt is None else kurt
 
 
 def overfitting_report(

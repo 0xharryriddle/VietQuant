@@ -174,16 +174,14 @@ def _iso(ts_ns: int) -> str:
 
 
 def _moments(values: Sequence[float]) -> tuple[float, float, float]:
-    """Per-period Sharpe (mean / sample std), skewness and non-excess kurtosis."""
-    n = len(values)
-    mean = math.fsum(values) / n
-    std = statistics.stdev(values)
-    if std <= 1e-12 * max(abs(mean), 1e-12):
+    """Per-period Sharpe (mean / sample std), skewness and non-excess kurtosis, from
+    :mod:`vietquant.analytics`.  The trial table stores numbers, so a flat series (or one too
+    short for a moment) is stored as the normal-flat values ``0.0, 0.0, 3.0``."""
+    sharpe = analytics.sharpe_ratio(values, 1)
+    if sharpe is None:
         return 0.0, 0.0, 3.0
-    m2 = math.fsum((x - mean) ** 2 for x in values) / n
-    m3 = math.fsum((x - mean) ** 3 for x in values) / n
-    m4 = math.fsum((x - mean) ** 4 for x in values) / n
-    return mean / std, m3 / m2**1.5, m4 / (m2 * m2)
+    skew, kurt = analytics.skewness(values), analytics.kurtosis(values)
+    return sharpe, 0.0 if skew is None else skew, 3.0 if kurt is None else kurt
 
 
 def _clean(value: Any) -> Any:
@@ -678,7 +676,9 @@ class Study:
         """Record a :class:`~vietquant.backtest.BacktestResult` as a ``backtest`` trial.
 
         Returns are the per-period simple returns of ``result.equity``, stamped with the
-        result's timestamps.  ``periods_per_year`` is inferred from the median bar spacing.
+        result's timestamps.  ``periods_per_year`` is
+        :func:`vietquant.analytics.infer_periods_per_year` of the timestamps (bar spacing; weekend
+        stamps tell a 24/7 market from a 5-day one).
         """
         returns, stamps = equity_returns(result.equity, result.timestamps)
         return self.record(
@@ -687,7 +687,7 @@ class Study:
             kind="backtest",
             source=source,
             label=label,
-            periods_per_year=_infer_periods_per_year(result.timestamps),
+            periods_per_year=analytics.infer_periods_per_year(result.timestamps),
             timestamps=stamps,
         )
 
@@ -1096,29 +1096,6 @@ class Study:
 
 
 # ---------------------------------------------------------------------- internals
-
-
-def _infer_periods_per_year(timestamps: Sequence[int]) -> int:
-    """Bars per year: 12/52/252 from the median spacing of daily-or-slower bars, the observed
-    bars per calendar year for intraday bars; 252 when it cannot be told."""
-    gaps = sorted(b - a for a, b in zip(timestamps, timestamps[1:], strict=False) if b > a)
-    if not gaps:
-        return 252
-    median = gaps[len(gaps) // 2]
-    day = 86_400 * 1_000_000_000
-    if median >= 28 * day:
-        return 12
-    if median >= 5 * day:
-        return 52
-    if median >= day - 1:
-        return 252
-    span = timestamps[-1] - timestamps[0]
-    if span >= 2 * day:
-        # Intraday bars: count what the data really holds per calendar year.  Scaling a day of
-        # 252 by 24 h / spacing would assume a round-the-clock market and overstate a session
-        # market (e.g. 5 h of trading) several times, inflating every annualised Sharpe.
-        return max(1, round((len(timestamps) - 1) * 365.25 * day / span))
-    return max(1, round(252 * day / median))
 
 
 def _lockbox_returns(
