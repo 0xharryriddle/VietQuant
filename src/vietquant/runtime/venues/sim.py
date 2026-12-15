@@ -32,8 +32,9 @@ everything and stops, while the runtime keeps running and merely stops calling t
 ``tests/test_runtime_parity.py`` pins the rest.
 
 **Ticks** (trades, quotes, book events).  An order reaches the venue ``latency_ns`` after it
-was submitted (a clock alarm, so it is evaluated against the book as of just before any event
-stamped at that instant) and is acknowledged (ACCEPTED) then:
+was submitted (on the exchange clock by default, see "Matching clock" below; it is evaluated
+against the book as of just before the first event stamped at that instant) and is acknowledged
+(ACCEPTED) then:
 
 * *market*: takes liquidity at the best opposing prices.  With book depth it walks levels;
   with quotes it takes the top level (limited to its displayed size when
@@ -60,10 +61,31 @@ removes the depth levels through its prices and sets the touch sizes; a depth up
 than the last quote is applied behind that quote.  Matching, queue sizes and the post-only
 check therefore read the same prices, and a stale depth level never fills.
 
+Matching clock (tick path).  ``match_clock="exchange"`` (the default) matches on the exchange's
+clock, like :mod:`vietquant.hft`: an order sent at local time ``t`` with entry latency ``e``
+reaches the exchange at ``X = t + e + clock_offset_ns`` (``clock_offset_ns`` = exchange clock
+minus local clock) and joins the book, with its queue position, when the venue processes the
+first market event of its instrument with ``ts_event >= X``, before applying that event.  An
+order is never filled by an event with ``ts_event < X`` even if that event is delivered later
+(a feed that lags the exchange).  A cancel or modify takes effect the same way at its own
+``Xc``; until then the order stays fillable by earlier events.  If no such event arrives, the
+request takes effect at the local time ``t + e + lag`` where ``lag`` is the largest receive delay
+(``ts_init - ts_event + clock_offset_ns``) among the instrument's last 1,000 events, so
+acknowledgements keep flowing in a quiet market.  A report about a change that happened at
+exchange time ``Xs`` (ack at ``X``, fill at the triggering event's ``ts_event``, cancel at
+``Xc``) carries ``ts_event = Xs`` and is delivered at ``max(now, Xs - clock_offset_ns +
+response latency)``: never before the venue could know it.  ``match_clock="arrival"`` matches on
+the local arrival clock (``ts_init``) as older versions did; on a lagging feed that lets a
+strategy trade against exchange events that happened before its order could have arrived.
+Bar events have ``ts_event == ts_init`` and are not affected.  ``feed_lag()`` reports each
+instrument's receive-delay statistics (count, min, median, p99, negative count).
+
 Pluggable models (tick path).  ``queue`` takes ``"back"`` (risk-averse, the default), ``"front"``
 or any :func:`vietquant.hft.queue.make_queue` spec (``"risk_averse"``, ``"front"``, ``"strict"``,
 ``"prob"``, ``{"model": "prob", "fn": "power2", "n": 2}`` or a ``QueueModel``); the queue models
-run on sizes divided by ``queue_unit`` (default 1 share; finer sizes round to the unit).
+run on sizes divided by ``queue_unit`` (default per instrument: ``min(1, lot_size)``, so a
+fractional crypto lot counts the queue in lots and share markets keep 1; finer sizes round to
+the unit).
 ``latency`` takes a :mod:`vietquant.hft.latency` model (or ``{"model": "constant" | "intp" |
 "cubic", ...}``) answering separately for *entry* (how long a new / cancel / modify request
 takes to reach the matching engine; a negative value rejects the request after ``-entry``) and
@@ -98,10 +120,12 @@ per-fill risk rules (a violating fill rejects the whole order).
 from __future__ import annotations
 
 import itertools
+import random
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from typing import Any
 
 from vietquant.adapters.base import OrderRequest
 from vietquant.backtest import orders as ord_
@@ -197,6 +221,8 @@ _STATE_OF = {
     OrderStatus.EMULATED: OrderState.EMULATED,
 }
 _TRIGGER_SOURCES = ("last", "bid_ask", "mid")
+_MATCH_CLOCKS = ("exchange", "arrival")
+_LAG_WARN_NS = 10 * NS_PER_SECOND  # a feed lag this large usually means a wrong host clock
 
 FeeModel = Callable[[str, Side, Decimal, Decimal], Decimal]
 RulesOf = Callable[[str], MarketRules | Rulebook]
@@ -227,6 +253,69 @@ class RulesCost:
     def fee(self, instrument: Instrument, side: Side, quantity: Decimal, price: Decimal) -> Decimal:
         rules = latest_rules(self._rules_of(f"{instrument.venue}:{instrument.symbol}"))
         return rules.fees.fee(side, quantity, price, rules.multiplier)
+
+
+_LAG_WINDOW = 1000  # events the fallback bound of the exchange clock covers
+_LAG_SAMPLES = 4096  # events the median and the 99th percentile are estimated from (exact below)
+
+
+class FeedLag:
+    """Receive-delay statistics of one instrument's tick feed.  The lag of an event is
+    ``ts_init - (ts_event - offset)``: when it arrived minus when it happened, on the local clock.
+    A negative lag means the local clock is behind the exchange's by more than the true delay.
+    Keeps the run totals (count, minimum, negatives), a deterministic sample for the median and
+    the 99th percentile, and the maximum of the last ``_LAG_WINDOW`` events (:attr:`bound`)."""
+
+    __slots__ = ("_recent", "_rng", "_sample", "count", "minimum", "negative")
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.minimum = 0
+        self.negative = 0
+        self._recent: deque[tuple[int, int]] = deque()  # (index, lag), lags strictly decreasing
+        self._sample: list[int] = []
+        self._rng = random.Random(0)
+
+    def add(self, lag: int) -> None:
+        index = self.count
+        self.count = index + 1
+        if index == 0 or lag < self.minimum:
+            self.minimum = lag
+        if lag < 0:
+            self.negative += 1
+        recent = self._recent
+        while recent and recent[-1][1] <= lag:
+            recent.pop()
+        recent.append((index, lag))
+        if recent[0][0] <= index - _LAG_WINDOW:
+            recent.popleft()
+        sample = self._sample
+        if index < _LAG_SAMPLES:
+            sample.append(lag)
+        else:
+            slot = self._rng.randrange(index + 1)
+            if slot < _LAG_SAMPLES:
+                sample[slot] = lag
+
+    @property
+    def bound(self) -> int:
+        """Largest lag of the last ``_LAG_WINDOW`` events, never below zero."""
+        return max(0, self._recent[0][1]) if self._recent else 0
+
+    def summary(self) -> dict[str, Any]:
+        ordered = sorted(self._sample)
+        n = len(ordered)
+        if n == 0:
+            return {"count": 0, "negative": 0, "min_ns": None, "median_ns": None, "p99_ns": None}
+        median = ordered[n // 2] if n % 2 else (ordered[n // 2 - 1] + ordered[n // 2]) // 2
+        rank = -((-99 * n) // 100)  # ceil(0.99 * n), nearest rank
+        return {
+            "count": self.count,
+            "negative": self.negative,
+            "min_ns": self.minimum,
+            "median_ns": median,
+            "p99_ns": ordered[rank - 1],
+        }
 
 
 class _QState:
@@ -272,6 +361,7 @@ class _Order:
     nominal: Decimal = _ZERO
     shown_price: Decimal | None = None  # the price reported to the OMS (follows amendments)
     cond: ord_.CondState = field(default_factory=ord_.CondState)
+    x_arrive: int = 0  # exchange-clock mode: exchange time it reached the book (0 = unguarded)
 
     def __post_init__(self) -> None:
         self.total = self.nominal = self.remaining
@@ -292,6 +382,15 @@ class _Order:
     @property
     def price(self) -> Decimal | None:
         return self.eff_price
+
+
+class _Pending:
+    """A request (arrival, cancel, modify) waiting for the exchange clock to reach ``x``."""
+
+    __slots__ = ("alarm", "fn", "seq", "x")
+
+    def __init__(self, x: int, seq: int, fn: Callable[[], None], alarm: str) -> None:
+        self.x, self.seq, self.fn, self.alarm = x, seq, fn, alarm
 
 
 class _Market:
@@ -360,7 +459,7 @@ class SimulatedVenue:
         trigger_source: str = "last",
         latency: object | dict | None = None,
         response_latency_ns: int = 0,
-        queue_unit: Decimal = Decimal(1),
+        queue_unit: Decimal | None = None,
         consume_liquidity: bool = False,
         stop_latency_ns: int = 0,
         boards: Boards | None = None,
@@ -368,6 +467,8 @@ class SimulatedVenue:
         reject_prob: float = 0.0,
         reject_seed: int = 0,
         retain_orders: int | None = None,
+        match_clock: str = "exchange",
+        clock_offset_ns: int = 0,
     ) -> None:
         for label, value in (
             ("latency_ns", latency_ns),
@@ -380,8 +481,12 @@ class SimulatedVenue:
             raise ValueError("max_leverage must be positive")
         if trigger_source not in _TRIGGER_SOURCES:
             raise ValueError(f"trigger_source must be one of {list(_TRIGGER_SOURCES)}")
-        if not queue_unit > 0:
+        if queue_unit is not None and not queue_unit > 0:
             raise ValueError("queue_unit must be positive")
+        if match_clock not in _MATCH_CLOCKS:
+            raise ValueError(f"match_clock must be one of {list(_MATCH_CLOCKS)}")
+        if isinstance(clock_offset_ns, bool) or not isinstance(clock_offset_ns, int):
+            raise ValueError("clock_offset_ns must be an integer")
         check_faults(reject_prob, oms)
         if isinstance(reject_seed, bool) or not isinstance(reject_seed, int):
             raise ValueError("reject_seed must be an integer")
@@ -403,7 +508,16 @@ class SimulatedVenue:
         if self._queue.l3:
             raise ValueError("an L3 (market-by-order) queue model needs an order-level feed")
         self.queue = queue
-        self._unit = Decimal(queue_unit)
+        self._unit = None if queue_unit is None else Decimal(queue_unit)
+        self._units: dict[str, Decimal] = {}
+        self.match_clock = match_clock
+        self.clock_offset_ns = clock_offset_ns
+        self._exchange = match_clock == "exchange"
+        self._lag: dict[str, FeedLag] = {}
+        self._lag_warned: set[str] = set()
+        self._zv_warned = [False, False]  # zero-volume warnings sent: refused, volume unknown
+        self._pending: dict[str, list[_Pending]] = {}
+        self._xs: int | None = None  # exchange time of the state change being processed
         self.consume_liquidity = bool(consume_liquidity)
         self.stop_latency_ns = stop_latency_ns
         self._latency: object | None = None
@@ -547,6 +661,16 @@ class SimulatedVenue:
                 )
         delay = self._entry(order)
         order.entry_ns = max(delay, 0)
+        if delay >= 0 and self._exchange:
+            order.x_arrive = now + delay + self.clock_offset_ns
+            self._at_exchange(
+                order.instrument,
+                order.x_arrive,
+                delay,
+                lambda o=order: self._activate(o),
+                f"{self.name}/arrive/{request.client_order_id}",
+            )
+            return
         if delay == 0:
             self._activate(order)
             return
@@ -576,12 +700,17 @@ class SimulatedVenue:
         """Run a cancel / modify after its entry latency (a negative latency refuses it)."""
         o = self._orders.get(client_order_id)
         delay = self._entry(o)
+        name = f"{self.name}/{kind}/{client_order_id}/{next(self._seq)}"
+        if o is not None and delay >= 0 and self._exchange:
+            self._at_exchange(
+                o.instrument, self._now() + delay + self.clock_offset_ns, delay, action, name
+            )
+            return
         if delay == 0:
             action()
             return
         assert self._clock is not None
         now = self._now()
-        name = f"{self.name}/{kind}/{client_order_id}/{next(self._seq)}"
         if delay < 0:
             self._clock.set_alarm(
                 name,
@@ -642,16 +771,116 @@ class SimulatedVenue:
             else:
                 o.bo.order = self._domain_order(o)
 
+    def feed_lag(self) -> dict[str, dict[str, object]]:
+        """Receive-delay statistics per instrument: ``count``, ``min_ns``, ``median_ns``,
+        ``p99_ns`` (median and p99 estimated from up to 4,096 sampled events) and ``negative``
+        (events whose lag was below zero: the local clock is behind the exchange's).  The lag is
+        ``ts_init - ts_event + clock_offset_ns``; bar events are not counted."""
+        return {name: lag.summary() for name, lag in sorted(self._lag.items())}
+
+    def _unit_of(self, instrument: str) -> Decimal:
+        """Queue size unit: ``queue_unit`` if configured, else ``min(1, lot_size)``."""
+        if self._unit is not None:
+            return self._unit
+        unit = self._units.get(instrument)
+        if unit is None:
+            unit = self._units[instrument] = min(Decimal(1), self._resolve(instrument).lot_size)
+        return unit
+
+    def _bound(self, instrument: str) -> int:
+        lag = self._lag.get(instrument)
+        return 0 if lag is None else lag.bound
+
+    def _at_exchange(
+        self, instrument: str, x: int, entry: int, fn: Callable[[], None], alarm: str
+    ) -> None:
+        """Run ``fn`` (an arrival, cancel or modify) when the exchange clock reaches ``x``: before
+        the first market event of ``instrument`` stamped at or after ``x``, or at the fallback
+        ``now + entry + feed lag`` of a quiet feed."""
+        now = self._now()
+        fallback = now + entry + self._bound(instrument)
+        if fallback <= now:
+            self._run_at(x, fn)
+            return
+        assert self._clock is not None
+        self._pending.setdefault(instrument, []).append(_Pending(x, next(self._seq), fn, alarm))
+        self._clock.set_alarm(
+            alarm, fallback, lambda _ev, i=instrument, at=x: self._drain(i, upto=at)
+        )
+
+    def _run_at(self, x: int, fn: Callable[[], None]) -> None:
+        previous, self._xs = self._xs, x
+        try:
+            fn()
+        finally:
+            self._xs = previous
+
+    def _drain(self, instrument: str, upto: int) -> None:
+        """Run the pending requests of ``instrument`` due at exchange time ``upto``, in order."""
+        items = self._pending.get(instrument)
+        if not items:
+            return
+        due = [i for i in items if i.x <= upto]
+        if not due:
+            return
+        if len(due) == len(items):
+            del self._pending[instrument]
+        else:
+            self._pending[instrument] = [i for i in items if i.x > upto]
+        due.sort(key=lambda i: (i.x, i.seq))
+        assert self._clock is not None
+        for item in due:
+            self._clock.cancel_timer(item.alarm)
+        for item in due:
+            self._run_at(item.x, item.fn)
+
+    def _tick(self, event: Event, handler: Callable[[Any], None]) -> None:
+        """One tick-path market event: record its feed lag, run the requests that reached the
+        exchange before it, then apply it (reports it causes carry its exchange time)."""
+        instrument = event.instrument  # type: ignore[attr-defined]
+        lag = self._lag.get(instrument)
+        if lag is None:
+            lag = self._lag[instrument] = FeedLag()
+        delay = event.ts_init - event.ts_event + self.clock_offset_ns
+        lag.add(delay)
+        if delay > _LAG_WARN_NS and instrument not in self._lag_warned:
+            self._lag_warned.add(instrument)
+            now = self._now()
+            self._emit(
+                LogEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    level="warning",
+                    message=(
+                        f"{instrument}: market data arrives {delay / NS_PER_SECOND:.1f} s after "
+                        "its exchange time; check the host clock (venue.clock_offset_ns)"
+                    ),
+                    source=self.name,
+                    data={"instrument": instrument},
+                )
+            )
+        if not self._exchange:
+            handler(event)
+            return
+        ts = event.ts_event
+        if instrument in self._pending:
+            self._drain(instrument, upto=ts)
+        self._xs = ts
+        try:
+            handler(event)
+        finally:
+            self._xs = None
+
     def on_market_events(self, events: Sequence[Event]) -> None:
         bars: list[BarEvent] = []
         for event in events:
             kind = type(event)
             if kind is TradeTick:
-                self._on_trade(event)  # type: ignore[arg-type]
+                self._tick(event, self._on_trade)
             elif kind is QuoteTick:
-                self._on_quote(event)  # type: ignore[arg-type]
+                self._tick(event, self._on_quote)
             elif kind is BookSnapshot or kind is BookDelta:
-                self._on_book(event)  # type: ignore[arg-type]
+                self._tick(event, self._on_book)
             elif kind is StatusEvent:
                 self._on_status(event)  # type: ignore[arg-type]
             elif kind is BarEvent:
@@ -684,7 +913,9 @@ class SimulatedVenue:
         """Deliver an order / fill report to the runtime after the response latency, keeping one
         order's reports in order."""
         now = self._now()
-        at = max(now + self._response(o), o.last_delivery)
+        xs = self._xs  # the change happened at exchange time xs: nobody hears of it sooner
+        base = now if xs is None else xs - self.clock_offset_ns
+        at = max(base + self._response(o), now, o.last_delivery)
         if at <= now and o.pending_resp == 0:
             self._emit(event)
             return
@@ -707,11 +938,19 @@ class SimulatedVenue:
             event = replace(event, ts_init=now)
         self._emit(event)
 
+    def _stamp(self, now: int) -> int:
+        """``ts_event`` of a report: the exchange time of the change it describes (the local
+        time in ``match_clock="arrival"`` mode)."""
+        if not self._exchange:
+            return now
+        xs = self._xs
+        return now + self.clock_offset_ns if xs is None else xs
+
     def _order_event(self, o: _Order, state: OrderState, reason: str = "") -> OrderEvent:
         now = self._now()
         req = o.request
         return OrderEvent(
-            ts_event=now,
+            ts_event=self._stamp(now),
             ts_init=now,
             client_order_id=req.client_order_id,
             instrument=req.instrument,
@@ -923,6 +1162,8 @@ class SimulatedVenue:
                 o.bo.work = replace(work, quantity=new_total, limit_price=limit)
         o.seq = next(self._seq)  # back of the queue
         o.ready = self._now()
+        if self._exchange:
+            o.x_arrive = self._xs if self._xs is not None else o.ready + self.clock_offset_ns
         o.checked = False
         if o.kind == "limit" and o.state == "working" and market is not None and market.has_price:
             self._rest(o, market)
@@ -1310,7 +1551,7 @@ class SimulatedVenue:
     def _rest(self, o: _Order, market: _Market) -> None:
         level = self._level_size(o, market)
         o.q = _QState()
-        self._queue.new_order(o.q, float(level / self._unit))  # type: ignore[arg-type]
+        self._queue.new_order(o.q, float(level / self._unit_of(o.instrument)))  # type: ignore[arg-type]
         o.level_seen = level
 
     def _qstate(self, o: _Order) -> _QState:
@@ -1532,7 +1773,7 @@ class SimulatedVenue:
         self._send(
             o,
             FillEvent(
-                ts_event=now,
+                ts_event=self._stamp(now),
                 ts_init=now,
                 client_order_id=req.client_order_id,
                 instrument=req.instrument,
@@ -1567,13 +1808,14 @@ class SimulatedVenue:
         price, size = event.price, event.size
         market.last = price
         if market.status is not InstrumentStatus.HALTED:
+            ts = event.ts_event
             for o in self._working(event.instrument):
-                if o.state != "working":
-                    continue
+                if o.state != "working" or o.x_arrive > ts:
+                    continue  # (an order is never filled by an event older than its arrival)
                 if o.kind == "limit":
                     self._trade_vs_limit(o, price, size)
                 elif o.kind in _AUCTION_TYPES:
-                    self._auction_print(o, price, event.ts_init)
+                    self._auction_print(o, price, ts if self._exchange else event.ts_init)
                 elif o.kind == "market" or o.kind == "MTL":
                     # a print better than the quoted opposite side went to someone else; the
                     # next book update serves the order. A print at or through the quote (or
@@ -1595,11 +1837,12 @@ class SimulatedVenue:
         elif price == limit:
             q = self._qstate(o)
             queue = self._queue
-            queue.on_trade(q, float(size / self._unit))  # type: ignore[arg-type]
+            unit = self._unit_of(o.instrument)
+            queue.on_trade(q, float(size / unit))  # type: ignore[arg-type]
             executable = queue.filled_lots(q)  # type: ignore[arg-type]
             if executable > 0:
                 q.front = 0.0  # hftbacktest ``is_filled``: the queue is exhausted on execution
-                self._fill(o, min(o.remaining, executable * self._unit), limit, "maker")
+                self._fill(o, min(o.remaining, executable * unit), limit, "maker")
 
     def _auction_print(self, o: _Order, price: Decimal, ts: int) -> None:
         phase = self._resolve(o.instrument).calendar.phase_at(from_ns(ts))
@@ -1618,7 +1861,7 @@ class SimulatedVenue:
         market.quote_ts = event.ts_event
         if market.depth is not None:
             market.quote_onto_depth()
-        self._after_book_update(event.instrument, market)
+        self._after_book_update(event.instrument, market, event.ts_event)
 
     def _on_book(self, event: BookSnapshot | BookDelta) -> None:
         market = self._market(event.instrument)
@@ -1632,13 +1875,13 @@ class SimulatedVenue:
             market.quote_onto_depth()
         else:
             market.sync_from_depth()
-        self._after_book_update(event.instrument, market)
+        self._after_book_update(event.instrument, market, event.ts_event)
 
-    def _after_book_update(self, instrument: str, market: _Market) -> None:
+    def _after_book_update(self, instrument: str, market: _Market, ts: int) -> None:
         if market.status is InstrumentStatus.HALTED:
             return
         for o in self._working(instrument):
-            if o.state != "working":
+            if o.state != "working" or o.x_arrive > ts:
                 continue
             if o.kind == "market":
                 self._take(o, market)
@@ -1676,10 +1919,11 @@ class SimulatedVenue:
         else:
             shown = touch_size if touch == limit else None
         if shown is not None and shown != o.level_seen:
+            unit = self._unit_of(o.instrument)
             self._queue.on_depth(  # type: ignore[arg-type]
                 self._qstate(o),
-                float(o.level_seen / self._unit),
-                float(shown / self._unit),
+                float(o.level_seen / unit),
+                float(shown / unit),
             )
             o.level_seen = shown
 
@@ -1728,8 +1972,10 @@ class SimulatedVenue:
     def _on_bars(self, bars: list[BarEvent]) -> None:
         ts = bars[0].ts_init
         by_instrument = {b.instrument: b for b in bars}
+        guard = self._bar_model.guard
         for event in bars:  # venue state follows every bar, orders or not
             bar = self._bar_of(event)
+            guard.observe(bar.symbol, bar.volume)
             clock = self._clock_for(event)
             clock.advance(bar)
             clock.finish(bar)
@@ -1776,6 +2022,38 @@ class SimulatedVenue:
                         o, OrderState.CANCELED, f"{o.request.time_in_force} remainder cancelled"
                     )
         self._fold_trailing(ts, by_instrument)
+        self._warn_zero_volume()
+
+    def zero_volume(self) -> dict[str, object]:
+        """Fill attempts refused on zero-volume bars per symbol (``refused``) and the symbols
+        whose bars never showed volume and were filled anyway (``volume_unknown``); empty if
+        neither happened."""
+        guard = self._bar_model.guard
+        if not guard.refused and not guard.unknown:
+            return {}
+        return {"refused": dict(guard.refused), "volume_unknown": sorted(guard.unknown)}
+
+    def _warn_zero_volume(self) -> None:
+        """One warning per run for each zero-volume case (see ``ZeroVolumeGuard``)."""
+        guard = self._bar_model.guard
+        for index, found, note in (
+            (0, guard.refused, guard.refused_note),
+            (1, guard.unknown, guard.unknown_note),
+        ):
+            if self._zv_warned[index] or not found:
+                continue
+            self._zv_warned[index] = True
+            now = self._now()
+            self._emit(
+                LogEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    level="warning",
+                    message=note(),
+                    source=self.name,
+                    data={"symbols": ",".join(sorted(found))},
+                )
+            )
 
     def _ranked(self, eligible: list[_Order], by_instrument: dict[str, BarEvent]) -> list[_Order]:
         """Position-reducing orders first, then by creation order; the members of a linked group

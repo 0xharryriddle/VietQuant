@@ -219,6 +219,7 @@ class BacktestConfig:
     type_participation: Mapping[str, Decimal] = field(default_factory=dict)
     slip_types: tuple[str, ...] | None = None
     auction_bps: Decimal = _ZERO
+    fill_zero_volume: bool = False
     detail: IntrabarData | None = None
     financing: Financing | None = None
     cash_settlement: CashSettlement | None = None
@@ -318,7 +319,9 @@ class BacktestResult:
     """Result of one run.  ``flows`` (net external cash flow booked at each timestamp),
     ``unsettled`` (sale proceeds not yet settled), ``ledger`` (every financing / funding /
     variation / flow cash entry) and ``margin_events`` are empty unless the matching option is
-    on."""
+    on.  ``zero_volume_refused`` counts, per symbol, the fill attempts refused on bars with volume
+    0 and ``volume_unknown`` lists the symbols whose bars never showed any volume (their
+    zero-volume bars were filled); see :class:`~vietquant.backtest.execution.ZeroVolumeGuard`."""
 
     timestamps: tuple[int, ...]
     equity: tuple[Decimal, ...]
@@ -340,6 +343,8 @@ class BacktestResult:
     margin_events: tuple[MarginEvent, ...] = ()
     baskets: tuple[BasketReport, ...] = ()
     hedge_legs: tuple[tuple[str, Decimal, Decimal], ...] = ()
+    zero_volume_refused: Mapping[str, int] = field(default_factory=dict)
+    volume_unknown: tuple[str, ...] = ()
 
     def returns(self) -> list[float]:
         """Per-bar returns of the equity curve.  Without external cash flows these are simple
@@ -380,6 +385,10 @@ class BacktestResult:
                 for p in self.final_positions
             ],
         }
+        if self.zero_volume_refused:
+            out["zero_volume_refused"] = dict(self.zero_volume_refused)
+        if self.volume_unknown:
+            out["volume_unknown"] = list(self.volume_unknown)
         if self.flows:
             out["flows"] = _strs(self.flows)
         if self.unsettled:
@@ -649,6 +658,7 @@ class _Simulation:
             config.type_participation,
             config.slip_types,
             config.auction_bps,
+            config.fill_zero_volume,
         )
         margined = (
             frozenset()
@@ -1345,6 +1355,8 @@ class _Simulation:
             margin_events=() if acct is None else tuple(acct.margin_events),
             baskets=self._basket_reports(),
             hedge_legs=self._hedge_legs(),
+            zero_volume_refused=dict(self._exchange.guard.refused),
+            volume_unknown=tuple(sorted(self._exchange.guard.unknown)),
         )
 
     def release(self) -> None:
@@ -1362,6 +1374,7 @@ class _Simulation:
         their closes by symbol."""
         bars: dict[str, Bar] = {}
         closes: dict[str, Decimal] = {}
+        observe = self._exchange.guard.observe
         for walk in self._walk:
             i = walk[3]
             if i < walk[2]:
@@ -1370,6 +1383,7 @@ class _Simulation:
                     symbol = walk[0]
                     bars[symbol] = bar
                     closes[symbol] = bar.close
+                    observe(symbol, bar.volume)
                     walk[3] = i + 1
         self._bars = bars
         return closes
@@ -2362,6 +2376,7 @@ class _Simulation:
         warnings.extend(self._delist_warnings)
         warnings.extend(self._rights_warnings)
         warnings.extend(self._futures_warnings)
+        warnings.extend(self._exchange.guard.notes())
         acct = self._acct
         if acct is not None:
             warnings.extend(acct.warnings)

@@ -949,6 +949,7 @@ def backtest_config(
             "type_participation",
             "slip_types",
             "auction_bps",
+            "fill_zero_volume",
             "detail",
             "reject_prob",
             "reject_seed",
@@ -990,6 +991,9 @@ def backtest_config(
     type_participation = _type_participation(execution.get("type_participation"))
     slip_types = _slip_types(execution.get("slip_types"))
     auction_bps = _decimal(execution.get("auction_bps", "0"), "execution.auction_bps")
+    fill_zero_volume = execution.get("fill_zero_volume", False)
+    if not isinstance(fill_zero_volume, bool):
+        raise LabConfigError("execution.fill_zero_volume must be a boolean")
     if execution.get("detail") is not None and spec.get("detail") is not None:
         raise LabConfigError("give detail at the top level or in execution, not both")
     detail = _detail(execution.get("detail", spec.get("detail")), base_dir)
@@ -1024,6 +1028,7 @@ def backtest_config(
             type_participation=type_participation,
             slip_types=slip_types,
             auction_bps=auction_bps,
+            fill_zero_volume=fill_zero_volume,
             detail=detail,
             financing=financing,
             cash_settlement=cash_settlement,
@@ -2040,7 +2045,7 @@ def summarize(
     trading["fees"] = sum(fill["fee"] for fill in fills)
     trading["turnover"] = va.turnover(fills, equity)
     stamps = list(result.timestamps)
-    return {
+    out: dict[str, Any] = {
         "strategy": {"name": result.strategy_name, "params": result.strategy_params},
         "performance": performance,
         "significance": significance,
@@ -2052,6 +2057,12 @@ def summarize(
         "warnings": [SIMULATION_WARNING, *result.warnings],
         "diagnostics": diagnose(result, instruments),
     }
+    if result.zero_volume_refused or result.volume_unknown:
+        out["zero_volume"] = {
+            "refused": dict(result.zero_volume_refused),
+            "volume_unknown": list(result.volume_unknown),
+        }
+    return out
 
 
 def _fill_dict(fill: Fill, instrument: Instrument) -> dict[str, Any]:

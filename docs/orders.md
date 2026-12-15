@@ -205,6 +205,8 @@ for fill in (TouchFill("touch"), TouchFill("through"), TouchFill("queue")):
 
 `type_participation` (lab: `execution.type_participation`) caps the filled quantity per order type as a fraction of bar volume, overriding `max_participation` for that type: `{"market": "0.1", "limit": "0.25"}`. The cap is shared by all fills of a symbol in the bar.
 
+**Zero-volume bars.** A bar with volume 0 is a halted or suspended ticker that a vendor carries forward, so it fills nothing: orders wait for a traded bar, and day, IOC and FOK orders lapse. The rule applies only to an instrument that has shown positive volume in the data seen so far, because `Bar` cannot tell "no volume data" from "zero volume": an instrument whose bars never showed volume (a CSV without a volume column, bars built without one) keeps filling, as in earlier versions. Both cases are reported, never silent: `BacktestResult.zero_volume_refused` counts the refused fill attempts per symbol (an order that waits through three halted bars counts three) and `BacktestResult.volume_unknown` lists the symbols filled without volume data; `warnings` carries one line for each case that names the symbols and `fill_zero_volume`; `lab.summarize` adds a `zero_volume` entry and the node summary a `zero_volume` entry (the runtime venue also logs one `warning` event per case and run). `BacktestConfig(fill_zero_volume=True)` (lab: `execution.fill_zero_volume`, runtime venue: `venue.fill_zero_volume`) fills zero-volume bars of every instrument and silences both reports. `docs/data.md` flags such bars as a data issue.
+
 Lab JSON:
 
 ```json

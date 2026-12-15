@@ -39,6 +39,7 @@ A reduce-only order carries `tags={"reduce_only": "1"}`, and `time_in_force` is 
 - `VIETQUANT_ALLOW_MAINNET` is exactly `1` in the environment (`true` or `yes` do not count);
 - `risk.max_position_by_instrument` has an entry for every instrument the strategies trade (a global `max_position` does not replace it, and with no strategy instruments the mapping must still be non-empty);
 - `risk.max_order_notional`, `risk.max_gross_exposure` and `risk.daily_loss_limit` are set, and `auto_kill_on_daily_loss` is not `false`;
+- `killswitch.stale_data_ms` is set: the stale-data trigger trips on silent market data and on data that arrives later than that after its `ts_event`;
 - for a broker option `"network": "mainnet"`, the broker's own `max_order_notional` (the broker enforces its cap before signing);
 - the venue does not already hold a position beyond the limit (checked after connecting, before any strategy runs).
 
@@ -73,6 +74,7 @@ missing: environment variable VIETQUANT_ALLOW_MAINNET=1
 risk.max_position_by_instrument['HYPERLIQUID:BTC']
 risk.max_gross_exposure
 risk.daily_loss_limit
+killswitch.stale_data_ms (the stale or lagging market-data trigger)
 venue options.max_order_notional for 'hyperliquid-testnet' (the broker's own cap, required on mainnet)
 ```
 
@@ -187,7 +189,7 @@ Tripping the switch does these things, in this order; steps 1 to 3 start within 
 | `SIGUSR1` where the platform has it | `signal` | `killswitch.handle_signal` (default `true`) |
 | Daily loss limit | `daily_loss` | `risk.daily_loss_limit` |
 | Consecutive risk rejections | `consecutive_rejects` | `risk.max_consecutive_rejects` |
-| A watched instrument has had no market data for X ms | `stale_data` | `killswitch.stale_data_ms` |
+| A watched instrument has had no market data for X ms, or its latest market event reached the node more than X ms after its `ts_event` | `stale_data` | `killswitch.stale_data_ms` |
 | The venue rejected at least a share of the orders sent in a window | `reject_rate` | `killswitch.reject_rate`, `reject_window_s`, `reject_min_orders` |
 | A feed was silent, or away before it reconnected, for more than X s | `disconnected` | `killswitch.disconnect_s` |
 | Reconciliation mismatch with policy `kill` | `reconcile` | `reconcile.policy` |

@@ -130,7 +130,8 @@ def test_native_stop_skips_the_emulated_and_released_states():
     rt, probe = build(order_types=("STOP", "MTL"))
     cid = send(rt, Side.BUY, 2, "STOP", trigger_price=D("10.5"))
     assert probe.states(cid) == [S.SUBMITTED, S.ACCEPTED]
-    rt.process([trade(1, "10"), trade(2, "10.6")])
+    rt.process([trade(1, "10")])
+    rt.process([trade(2, "10.6")])
     assert probe.states(cid)[2:] == [S.TRIGGERED, S.FILLED]
 
 
@@ -147,7 +148,8 @@ def test_trailing_stop_follows_the_extreme_and_fires_when_price_falls_back():
 def test_stop_limit_becomes_a_marketable_limit_on_trigger():
     rt, probe = build()
     cid = send(rt, Side.SELL, 4, "STOP_LIMIT", "9.4", trigger_price=D("9.5"))
-    rt.process([trade(1, "10"), trade(2, "9.45")])
+    rt.process([trade(1, "10")])
+    rt.process([trade(2, "9.45")])
     assert [(f.price, f.liquidity) for f in probe.fills] == [(D("9.45"), "taker")]
     assert probe.states(cid)[-1] is S.FILLED
 
@@ -155,7 +157,8 @@ def test_stop_limit_becomes_a_marketable_limit_on_trigger():
 def test_market_if_touched_buys_on_a_dip():
     rt, probe = build()
     send(rt, Side.BUY, 1, "MIT", trigger_price=D("9.5"))
-    rt.process([trade(1, "10"), trade(2, "9.5")])
+    rt.process([trade(1, "10")])
+    rt.process([trade(2, "9.5")])
     assert [f.price for f in probe.fills] == [D("9.5")]
 
 
@@ -264,7 +267,8 @@ def test_modify_trigger_moves_a_pending_stop():
     cid = send(rt, Side.SELL, 1, "STOP", trigger_price=D(9))
     assert rt.modify_order(cid, "probe", trigger_price=D("9.5")) is True
     assert rt.oms.get(cid).trigger_price == D("9.5")
-    rt.process([trade(1, "10"), trade(2, "9.4")])
+    rt.process([trade(1, "10")])
+    rt.process([trade(2, "9.4")])
     assert probe.fills and probe.fills[0].price == D("9.4")
 
 

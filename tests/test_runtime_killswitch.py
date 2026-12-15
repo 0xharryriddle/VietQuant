@@ -113,6 +113,54 @@ def test_monitor_trips_on_stale_market_data_per_instrument():
     assert m.check(160 * MS).details["instrument"] == HL  # type: ignore[union-attr]
 
 
+def test_monitor_trips_on_market_data_that_arrives_late_not_only_on_silence():
+    m = KillMonitor(KillConfig(stale_data_ms=100))
+    m.start(0, [HL])
+    m.on_market(HL, 500 * MS, 80 * MS)  # received just now, 80 ms after it happened
+    assert m.check(510 * MS) is None
+    m.on_market(HL, 520 * MS, 100 * MS)  # exactly the limit is still fresh
+    assert m.check(530 * MS) is None
+    m.on_market(HL, 540 * MS, 101 * MS)
+    trigger = m.check(541 * MS)
+    assert trigger is not None and trigger.code == Code.STALE_DATA
+    assert (
+        trigger.details == {"instrument": HL, "lag_ms": "101"} and "101 ms after" in trigger.reason
+    )
+    m.on_market(HL, 550 * MS, 5 * MS)  # the feed caught up: the latest event decides
+    assert m.check(551 * MS) is None
+    m.on_market(HL, 560 * MS, 400 * MS)
+    m.rearm(570 * MS)  # a reset forgets the lag of the event that tripped it
+    assert m.check(571 * MS) is None
+
+
+def test_a_lagging_event_trips_the_switch_through_the_runtime_even_when_it_just_arrived():
+    rt = Runtime(
+        rules={"*": RULES},
+        venue=StubVenue(),
+        initial_cash=D(10_000),
+        killswitch=KillConfig(stale_data_ms=100),
+    )
+    rt.add_strategy(Strategy("watcher", [HL]))
+    rt.start(T0)
+    rt.process([tick(T0 + 10 * MS)])
+    rt.clock.advance_to(T0 + 20 * MS)
+    rt.check_kill_triggers()
+    assert not rt.risk.killed
+    now = T0 + 30 * MS
+    late = QuoteTick(
+        ts_event=now - 250 * MS,  # stamped 250 ms before it reached the node
+        ts_init=now,
+        instrument=HL,
+        bid=D(99),
+        bid_size=D(1),
+        ask=D(101),
+        ask_size=D(1),
+    )
+    rt.process([late])
+    rt.check_kill_triggers()  # 0 ms of silence, but the data is 250 ms old
+    assert rt.risk.killed and rt.kill_code == Code.STALE_DATA
+
+
 def test_monitor_trips_on_the_share_of_orders_the_venue_rejected_in_a_window():
     cfg = KillConfig(reject_rate=0.5, reject_window_s=10, reject_min_orders=4)
     m = KillMonitor(cfg)
