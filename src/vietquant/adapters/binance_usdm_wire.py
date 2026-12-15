@@ -740,6 +740,35 @@ def decode_open_order(row: Mapping[str, Any], ts_init: int) -> OrderEvent | None
         raise AdapterError(f"openOrders: unexpected row ({exc!r})") from None
 
 
+def decode_user_trade(row: Mapping[str, Any], ts_init: int, client_order_id: str) -> FillEvent:
+    """One ``GET /fapi/v1/userTrades`` row -> ``FillEvent`` of the order ``client_order_id``.
+
+    The REST row has no client order id (the caller maps ``orderId``); ``id`` is the trade id the
+    user stream calls ``t``, so the OMS drops a trade it already booked.  The commission is
+    converted as in :func:`decode_order_trade_update` (an unconvertible asset gives fee 0).
+    """
+    try:
+        symbol = str(row["symbol"])
+        price = dec(row["price"], "price")
+        fee = _fee(
+            symbol, row.get("commissionAsset"), dec(row.get("commission", "0"), "commission"), price
+        )
+        return FillEvent(
+            ts_event=int(row["time"]) * NS_PER_MS,
+            ts_init=ts_init,
+            client_order_id=client_order_id,
+            instrument=instrument_id(VENUE, symbol),
+            side=Side.BUY if row["side"] == "BUY" else Side.SELL,
+            price=price,
+            quantity=dec(row["qty"], "qty"),
+            fee=Decimal(0) if fee is None else fee,
+            liquidity="maker" if row["maker"] else "taker",
+            trade_id=str(row["id"]),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AdapterError(f"userTrades: unexpected row ({exc!r})") from None
+
+
 def decode_position_risk(rows: Iterable[Mapping[str, Any]], ts_init: int) -> list[PositionEvent]:
     """``GET /fapi/v3/positionRisk`` rows -> ``PositionEvent`` for non-zero ``positionAmt``.
 

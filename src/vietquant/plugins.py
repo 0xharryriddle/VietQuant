@@ -120,6 +120,7 @@ class Registry(Generic[T]):
         builtins: Callable[[], dict[str, T]] = dict,
         *,
         reserved: tuple[str, ...] = (),
+        reserved_in: str = "vietquant",
         slot: str | None = None,
         usage: str = "",
         name_pattern: str | None = None,
@@ -130,6 +131,7 @@ class Registry(Generic[T]):
         self.expected = expected
         self.usage = usage
         self.reserved = frozenset(reserved)
+        self.reserved_in = reserved_in  # the module that builds the reserved names
         self._builtins = builtins
         self._check = check
         self._expected = expected
@@ -216,7 +218,7 @@ class Registry(Generic[T]):
         self._validate(point.name)
         try:
             value = point.load()
-        except Exception as exc:  # noqa: BLE001 - any import failure is a plugin failure
+        except Exception as exc:
             raise PluginError(
                 f"{self.kind} plugin {point.name!r} failed to load ({type(exc).__name__})"
             ) from exc
@@ -254,7 +256,7 @@ class Registry(Generic[T]):
         not imported, and a name that is switched off is reported as such, not loaded."""
         builtins = self._builtins()
         for name in sorted(self._builtin_names()):
-            target = _target(builtins[name]) if name in builtins else "vietquant.lab"
+            target = _target(builtins[name]) if name in builtins else self.reserved_in
             yield PluginInfo(self.kind, name, "builtin", target, None, self._on(name))
         for name, value in sorted(self._registered.items()):
             yield PluginInfo(self.kind, name, "registered", _target(value), None, self._on(name))
@@ -366,6 +368,7 @@ slippage_models: Registry[Callable[..., Any]] = Registry(
         "almgren_chriss",
         "transient",
     ),
+    reserved_in="vietquant.backtest.spec",
 )
 market_makers: Registry[Callable[..., Any]] = Registry(
     "market maker",
@@ -374,6 +377,7 @@ market_makers: Registry[Callable[..., Any]] = Registry(
     "a callable factory(params, *, instrument, flow) -> MarketMaker",
     usage='order-book config: "agent": {"type": N, "params": {...}}',
     reserved=("avellaneda_stoikov",),
+    reserved_in="vietquant.market.spec",
 )
 
 REGISTRIES: tuple[Registry[Any], ...] = (

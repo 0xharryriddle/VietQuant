@@ -240,16 +240,20 @@ class LiveClock(Clock):
         if timer is None or timer.generation != generation:
             return
         when = timer.next_ns
+        now = self.now_ns
         if timer.interval_ns is None:
             del self._timers[name]
         else:
-            nxt = when + timer.interval_ns
+            # after a stall the intervals that passed are skipped, not replayed in a burst: the
+            # timer fires once now and its next fire is the next grid point in the future
+            interval = timer.interval_ns
+            nxt = when + interval * ((max(now - when, 0)) // interval + 1)
             if timer.stop_ns is not None and nxt > timer.stop_ns:
                 del self._timers[name]
             else:
                 timer.next_ns = nxt
                 self._schedule(timer)
-        timer.callback(TimerEvent(ts_event=when, ts_init=self.now_ns, name=name))
+        timer.callback(TimerEvent(ts_event=when, ts_init=now, name=name))
 
     def cancel_timer(self, name: str) -> bool:
         timer = self._timers.pop(name, None)

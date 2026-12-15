@@ -26,13 +26,13 @@ import vietquant.data.store as store
 import vietquant.data.stream_journal as stream_journal
 import vietquant.data.temporal as temporal
 import vietquant.data.temporal_store as temporal_store
+import vietquant.localtool.dispatch as dispatch
 import vietquant.market.profile as profile_module
 import vietquant.research.decision as decision
 import vietquant.research.manifest as manifest
 import vietquant.sim.episode as episode
 import vietquant.sim.ledger as ledger
 import vietquant.sim.temporal_backtest as temporal_backtest
-import vietquant.tools.dispatch as dispatch
 from vietquant import (
     Capability,
     CapabilityStatus,

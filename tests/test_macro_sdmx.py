@@ -9,8 +9,8 @@ network: ``vietquant.macro.sdmx.request`` is monkeypatched.  Live checks run onl
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
-import urllib.error
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -287,10 +287,12 @@ def test_size_cap_refuses_large_bodies(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_http_errors_do_not_leak_query_strings(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(self: Any, req: Any, data: Any = None, timeout: float | None = None) -> Any:
-        raise urllib.error.URLError("connection refused")
+    # refuse at the socket, under both transports (the kept-alive pool and urllib behind a proxy)
+    def refuse(self: Any) -> None:
+        raise ConnectionRefusedError("connection refused")
 
-    monkeypatch.setattr("vietquant.adapters._http.urllib.request.OpenerDirector.open", refuse)
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", refuse)
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", refuse)
     provider = EcbProvider()
     with pytest.raises(AdapterError) as info:
         provider.fetch("EXR/D.USD.EUR.SP00.A", start="2025-01-01")

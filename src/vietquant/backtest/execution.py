@@ -706,6 +706,58 @@ def _slip_kinds(slip_types: Iterable[str] | None) -> frozenset[str] | None:
     return kinds
 
 
+class ZeroVolumeGuard:
+    """Per-run state of the zero-volume rule of :class:`BarExecutionModel`.
+
+    A bar with volume 0 is refused only for an instrument that has shown positive volume before
+    (a halted or suspended ticker carried forward by a vendor).  An instrument that never showed
+    volume in the data seen so far carries no volume data at all (``Bar`` cannot tell "unknown"
+    from "zero"): its bars keep filling and the symbol is listed in :attr:`unknown`.  The owner
+    calls :meth:`observe` for every bar it sees; :attr:`refused` counts the refused attempts per
+    symbol."""
+
+    __slots__ = ("positive", "refused", "unknown")
+
+    def __init__(self) -> None:
+        self.positive: set[str] = set()
+        self.refused: dict[str, int] = {}
+        self.unknown: dict[str, int] = {}  # symbol -> fills attempted on a zero-volume bar
+
+    def observe(self, symbol: str, volume: Decimal) -> None:
+        if volume > 0:
+            self.positive.add(symbol)
+
+    def refuse(self, symbol: str) -> bool:
+        """Record a fill attempt on a zero-volume bar; ``True`` = refuse it."""
+        if symbol in self.positive:
+            self.refused[symbol] = self.refused.get(symbol, 0) + 1
+            return True
+        self.unknown[symbol] = self.unknown.get(symbol, 0) + 1
+        return False
+
+    def refused_note(self) -> str:
+        names = ", ".join(f"{s}: {n}" for s, n in sorted(self.refused.items()))
+        return (
+            f"{sum(self.refused.values())} fill attempt(s) refused on bars with volume 0 "
+            f"({names}); a halted instrument does not trade, set fill_zero_volume to fill them"
+        )
+
+    def unknown_note(self) -> str:
+        names = ", ".join(sorted(self.unknown))
+        return (
+            f"no bar of {names} has shown volume so far: its zero-volume bars were filled as "
+            "if volume were unknown; give the bars a volume, or set fill_zero_volume to "
+            "silence this"
+        )
+
+    def notes(self) -> tuple[str, ...]:
+        """One line for the refusals and one for the volume-unknown instruments (empty if none)."""
+        return (
+            *((self.refused_note(),) if self.refused else ()),
+            *((self.unknown_note(),) if self.unknown else ()),
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class BarExecutionModel:
     """Fill rules for an order against one bar.
@@ -722,6 +774,10 @@ class BarExecutionModel:
       ``market``, ``at_open``, ``at_close``, ``mtl``; ``None`` = all); the others fill at the
       reference price snapped to the tick grid.  ``auction_bps`` adds an adverse auction
       imbalance term to ``at_open`` / ``at_close`` fills.
+    * A bar with volume 0 (a suspended or halted ticker carried forward by a vendor) is not
+      fillable unless ``fill_zero_volume`` is set, but only for an instrument that has shown
+      positive volume before; one that never did has no volume data and keeps filling
+      (:class:`ZeroVolumeGuard`).
     * FOK orders fill completely or not at all.
     * Market-to-limit orders quote like market orders (their remainder is the engine's concern).
     * Conditional orders (stop, MIT, trailing, ...) are resolved first by
@@ -737,6 +793,8 @@ class BarExecutionModel:
     type_participation: Mapping[str, Decimal] = field(default_factory=dict)
     slip_types: Iterable[str] | None = None
     auction_bps: Decimal = _ZERO
+    fill_zero_volume: bool = False
+    guard: ZeroVolumeGuard = field(default_factory=ZeroVolumeGuard, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.max_participation is not None and not _ZERO < self.max_participation <= 1:
@@ -763,6 +821,8 @@ class BarExecutionModel:
     ) -> Fill | None:
         if remaining <= 0:
             raise ValueError("remaining must be positive")
+        if bar.volume == 0 and not self.fill_zero_volume and self.guard.refuse(bar.symbol):
+            return None
         quantity = self._tradable(order, remaining, bar, instrument, volume_used)
         if quantity == 0 or (order.tif is TimeInForce.FOK and quantity < remaining):
             return None

@@ -16,6 +16,7 @@ import math
 import shlex
 import struct
 import sys
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -399,7 +400,7 @@ def run_study(args: argparse.Namespace) -> int:
 
 def _study(args: argparse.Namespace) -> int:
     from vietquant import diagnostics as diag
-    from vietquant.card import Meter
+    from vietquant.distribution import needs_agents
     from vietquant.hft.alpha import (
         SignalConfig,
         audit_causality,
@@ -408,10 +409,19 @@ def _study(args: argparse.Namespace) -> int:
     )
     from vietquant.hft.markout import MidPath, executions_from_trades, markouts
 
+    # The Research Card is built only when something asks for it: --card, or --json (which
+    # records its id).  Without vietquant-agents the plain study still runs.
+    wants_card = args.card is not None or args.json is not None
+    metering: AbstractContextManager[Any] = nullcontext()
+    if wants_card:
+        with needs_agents("--card and --json (they record a Research Card)"):
+            from vietquant.card import Meter
+        metering = Meter()
+
     probe = diag.probe(__name__, "study")
     horizons = parse_horizons(args.horizons)
     fee_bps, fee_source = _taker_fee(args)
-    with Meter() as meter, probe:
+    with metering as meter, probe:
         asset, events, source, ref = load_tape(args)
         signals = parse_signals(args.signal, with_ref=ref is not None)
         ref_events = None if ref is None else ref[0]
@@ -446,18 +456,20 @@ def _study(args: argparse.Namespace) -> int:
         fill_marks = None
         if args.fills is not None:
             fill_marks = _fill_markouts(args, asset, path, horizons)
-    card = study_card(
-        args,
-        events=events,
-        source=source,
-        panel=panel,
-        study=study,
-        audit=audit,
-        fee_bps=fee_bps,
-        fee_source=fee_source,
-        meter=meter,
-        ref=ref,
-    )
+    card = None
+    if wants_card:
+        card = study_card(
+            args,
+            events=events,
+            source=source,
+            panel=panel,
+            study=study,
+            audit=audit,
+            fee_bps=fee_bps,
+            fee_source=fee_source,
+            meter=meter,
+            ref=ref,
+        )
     _print_report(source, panel, study, audit, trade_marks, fill_marks, fee_bps, fee_source)
     if args.json is not None:
         payload = {
@@ -480,12 +492,12 @@ def _study(args: argparse.Namespace) -> int:
             "study": study.to_dict(),
             "trade_markouts": trade_marks.to_dict(),
             "fill_markouts": fill_marks.to_dict() if fill_marks is not None else None,
-            "card_id": card.id,
+            "card_id": None if card is None else card.id,
         }
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(_clean(payload), indent=2, allow_nan=False) + "\n")
         print(f"wrote {args.json}")
-    if args.card is not None:
+    if card is not None and args.card is not None:
         card.write(args.card)
         print(f"wrote {args.card}")
     return 0
@@ -625,9 +637,12 @@ def study_card(
     ref: tuple[list[Event], str] | None = None,
 ) -> ResearchCard:
     """The Research Card of a finished study."""
-    from vietquant.card import Metric, ResearchCard
+    from vietquant.distribution import needs_agents
     from vietquant.experiments.registry import code_version
-    from vietquant.mcp.tools import fingerprint_config
+
+    with needs_agents("an hft study card"):
+        from vietquant.card import Metric, ResearchCard
+        from vietquant.mcp.tools import fingerprint_config
 
     signals = panel.config.signals
     horizons = sorted({r.horizon_ms for r in study.results})

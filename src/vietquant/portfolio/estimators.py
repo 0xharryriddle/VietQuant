@@ -20,17 +20,19 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from vietquant.plugins import PluginError, Registry
-from vietquant.portfolio._linalg import (
+from vietquant.numerics.linalg import (
     LinAlgError,
     check_square,
-    inverse,
-    jacobi_eigh,
+    eigh,
+    inv_spd,
     matvec,
+    require_numpy,
 )
+from vietquant.plugins import PluginError, Registry
 from vietquant.portfolio.covariance import (
     corr_to_cov,
     cov_to_corr,
+    ddof_scale,
     estimate_covariance,
     ewma_covariance,
     ledoit_wolf,
@@ -116,7 +118,14 @@ def _symmetrize(a: Sequence[Sequence[float]]) -> Matrix:
     return [[0.5 * (a[i][j] + a[j][i]) for j in range(n)] for i in range(n)]
 
 
-def _recompose(values: Sequence[float], vectors: Sequence[Sequence[float]]) -> Matrix:
+def _recompose(
+    values: Sequence[float], vectors: Sequence[Sequence[float]], backend: str = "python"
+) -> Matrix:
+    """``V diag(values) V'``."""
+    if backend == "numpy":
+        np = require_numpy()
+        v = np.asarray(vectors, dtype=float)
+        return ((v * np.asarray(values, dtype=float)) @ v.T).tolist()
     n = len(values)
     out = [[0.0] * n for _ in range(n)]
     for k in range(n):
@@ -139,14 +148,18 @@ def _recompose(values: Sequence[float], vectors: Sequence[Sequence[float]]) -> M
 
 
 def semicovariance(
-    returns: Sequence[Sequence[float]], benchmark: float | Sequence[float] = 0.0
+    returns: Sequence[Sequence[float]],
+    benchmark: float | Sequence[float] = 0.0,
+    *,
+    ddof: int = 0,
 ) -> Matrix:
     """Downside semicovariance ``(1/T) Σ_t min(r_ti - b_i, 0) · min(r_tj - b_j, 0)``.
 
     ``benchmark`` is a scalar or per-asset return below which a period counts as downside
     (``0`` by default; pass the sample mean for the classic below-mean semivariance).  The divisor
-    is ``T`` (as in PyPortfolioOpt), so a return set with no value below the benchmark has a zero
-    matrix.  The result is positive semi-definite (a Gram matrix).
+    is ``T`` (as in PyPortfolioOpt; ``ddof=1`` divides by ``T - 1``, the registry's scale), so a
+    return set with no value below the benchmark has a zero matrix.  The result is positive
+    semi-definite (a Gram matrix).
     """
     rows = _rows(returns, 1)
     n = len(rows[0])
@@ -158,17 +171,18 @@ def semicovariance(
     if len(b) != n:
         raise ValueError("benchmark must be a scalar or one value per asset")
     down = [[min(v - b[i], 0.0) for i, v in enumerate(r)] for r in rows]
-    return _gram(_cols(down), 1.0 / len(rows))
+    return _gram(_cols(down), ddof_scale(len(rows), ddof) / len(rows))
 
 
-def oas_covariance(returns: Sequence[Sequence[float]]) -> tuple[Matrix, float]:
+def oas_covariance(returns: Sequence[Sequence[float]], *, ddof: int = 0) -> tuple[Matrix, float]:
     """Oracle Approximating Shrinkage (Chen, Wiesel, Eldar, Hero 2010) and its intensity.
 
     ``S`` is the ``1/T`` sample covariance, ``μ = tr S / N``, ``α = tr(S²)/N²`` (mean squared
     entry); ``δ = min(1, (α + μ²) / ((T + 1)(α - μ²/N)))`` (the form scikit-learn uses, which
     drops the paper's ``2/N`` terms) and the estimate is ``(1 - δ) S + δ μ I``.  ``δ`` falls to 0
     as ``T`` grows when the true covariance is not spherical, so the estimate tends to ``S``.
-    Returns ``(cov, delta)``.
+    ``ddof=1`` multiplies the matrix by ``T / (T - 1)`` (the registry's scale; ``δ`` is
+    unchanged).  Returns ``(cov, delta)``.
     """
     rows = _rows(returns)
     t, n = len(rows), len(rows[0])
@@ -178,7 +192,8 @@ def oas_covariance(returns: Sequence[Sequence[float]]) -> tuple[Matrix, float]:
     num = alpha + mu * mu
     den = (t + 1.0) * (alpha - mu * mu / n)
     delta = 1.0 if den <= 0.0 else min(num / den, 1.0)
-    out = [[(1.0 - delta) * s[i][j] + (delta * mu if i == j else 0.0) for j in range(n)]
+    scale = ddof_scale(t, ddof)
+    out = [[scale * ((1.0 - delta) * s[i][j] + (delta * mu if i == j else 0.0)) for j in range(n)]
            for i in range(n)]  # fmt: skip
     return out, delta
 
@@ -188,6 +203,7 @@ def ledoit_wolf_shrinkage(
     target: str = "single_factor",
     *,
     market: Sequence[float] | None = None,
+    ddof: int = 0,
 ) -> tuple[Matrix, float]:
     """Ledoit-Wolf shrinkage towards ``single_factor``, ``constant_correlation`` or ``identity``.
 
@@ -195,16 +211,18 @@ def ledoit_wolf_shrinkage(
     with the optimal intensity of their ``covMarket`` estimator; the market return is the
     cross-sectional mean of the assets unless ``market`` (a length-``T`` series) is given.  The
     other two targets forward to :func:`~vietquant.portfolio.covariance.ledoit_wolf`.  Returns
-    ``((1-δ) S + δ F, δ)`` with ``S`` the ``1/T`` sample covariance.
+    ``((1-δ) S + δ F, δ)`` with ``S`` the ``1/T`` sample covariance; ``ddof=1`` multiplies the
+    matrix by ``T / (T - 1)`` (the registry's scale; ``δ`` is unchanged).
     """
     if target in ("identity", "constant_correlation"):
         if market is not None:
             raise ValueError("market is only used by the single_factor target")
-        return ledoit_wolf(returns, target)
+        return ledoit_wolf(returns, target, ddof=ddof)
     if target != "single_factor":
         raise ValueError("target must be 'single_factor', 'constant_correlation' or 'identity'")
     rows = _rows(returns)
     t, n = len(rows), len(rows[0])
+    scale = ddof_scale(t, ddof)
     cols = _centered_cols(rows)
     if market is None:
         xm = [math.fsum(cols[i][k] for i in range(n)) / n for k in range(t)]
@@ -223,7 +241,7 @@ def ledoit_wolf_shrinkage(
         prior[i][i] = s[i][i]
     c = sum((s[i][j] - prior[i][j]) ** 2 for i in range(n) for j in range(n))
     if c <= 0.0:
-        return prior, 1.0
+        return [[scale * v for v in row] for row in prior], 1.0
     y = [[cols[i][k] ** 2 for i in range(n)] for k in range(t)]  # t x n
     z = [[cols[i][k] * xm[k] for i in range(n)] for k in range(t)]
     p_ = sum(sum(r) ** 2 for r in y) / t - sum(s[i][j] ** 2 for i in range(n) for j in range(n))
@@ -242,12 +260,19 @@ def ledoit_wolf_shrinkage(
     )
     r = rdiag + 2.0 * roff1 - roff3
     delta = max(0.0, min(1.0, (p_ - r) / c / t))
-    out = [[(1.0 - delta) * s[i][j] + delta * prior[i][j] for j in range(n)] for i in range(n)]
+    out = [
+        [scale * ((1.0 - delta) * s[i][j] + delta * prior[i][j]) for j in range(n)]
+        for i in range(n)
+    ]
     return out, delta
 
 
 def nearest_psd(
-    cov: Sequence[Sequence[float]], method: str = "spectral", *, epsilon: float = 0.0
+    cov: Sequence[Sequence[float]],
+    method: str = "spectral",
+    *,
+    epsilon: float = 0.0,
+    backend: str = "python",
 ) -> Matrix:
     """Nearest positive semi-definite matrix.
 
@@ -256,7 +281,9 @@ def nearest_psd(
     to the diagonal when ``λ_min < epsilon`` (PyPortfolioOpt's fix; not Frobenius-nearest, keeps
     the off-diagonals).  ``higham``: Higham's (2002) nearest *correlation* matrix of the implied
     correlation, rescaled by the original volatilities (unit-diagonal projection, so the
-    variances survive).  ``epsilon`` must be nonnegative.
+    variances survive).  ``epsilon`` must be nonnegative.  ``backend="numpy"`` runs the
+    eigen-decomposition and the recomposition with NumPy (``fast`` extra) for large matrices; the
+    default ``"python"`` is dependency-free and deterministic.
     """
     n = check_square(cov, "cov")
     if not (math.isfinite(epsilon) and epsilon >= 0):
@@ -267,10 +294,10 @@ def nearest_psd(
         if any(v <= 0 for v in vols):
             raise ValueError("higham needs positive diagonal entries")
         corr = [[a[i][j] / (vols[i] * vols[j]) for j in range(n)] for i in range(n)]
-        return corr_to_cov(nearest_correlation(corr, epsilon=epsilon), vols)
-    values, vectors = jacobi_eigh(a)
+        return corr_to_cov(nearest_correlation(corr, epsilon=epsilon, backend=backend), vols)
+    values, vectors = eigh(a, backend=backend)
     if method == "spectral":
-        return _recompose([max(v, epsilon) for v in values], vectors)
+        return _recompose([max(v, epsilon) for v in values], vectors, backend)
     if method == "diag":
         shift = max(0.0, epsilon - values[0])
         return [[a[i][j] + (shift if i == j else 0.0) for j in range(n)] for i in range(n)]
@@ -283,16 +310,18 @@ def nearest_correlation(
     epsilon: float = 0.0,
     tol: float = 1e-12,
     max_iter: int = 500,
+    backend: str = "python",
 ) -> Matrix:
     """Higham's alternating projections (with Dykstra's correction) to the nearest correlation
-    matrix: unit diagonal, eigenvalues at least ``epsilon``, Frobenius distance minimal."""
+    matrix: unit diagonal, eigenvalues at least ``epsilon``, Frobenius distance minimal.
+    ``backend="numpy"`` uses NumPy for the eigen-decompositions (``fast`` extra)."""
     n = check_square(corr, "corr")
     y = _symmetrize(corr)
     ds = [[0.0] * n for _ in range(n)]
     for _ in range(max_iter):
         r = [[y[i][j] - ds[i][j] for j in range(n)] for i in range(n)]
-        values, vectors = jacobi_eigh(r)
-        x = _recompose([max(v, epsilon) for v in values], vectors)
+        values, vectors = eigh(r, backend=backend)
+        x = _recompose([max(v, epsilon) for v in values], vectors, backend)
         ds = [[x[i][j] - r[i][j] for j in range(n)] for i in range(n)]
         new = [row[:] for row in x]
         for i in range(n):
@@ -349,6 +378,7 @@ def denoise_covariance(
     method: str = "constant",
     alpha: float = 0.5,
     sigma2: float | None = None,
+    backend: str = "python",
 ) -> DenoisedCovariance:
     """Marchenko-Pastur denoising of the correlation matrix (López de Prado 2018).
 
@@ -362,7 +392,8 @@ def denoise_covariance(
     ``C = C_s + α C_n + (1 - α) diag(C_n)`` from the noise part ``C_n`` (``alpha`` in ``[0, 1]``).
     The correlation is renormalised to a unit diagonal and rescaled by the original volatilities.
     For iid data no eigenvalue exceeds the edge, so ``constant`` returns (almost surely) the
-    identity correlation.
+    identity correlation.  ``backend="numpy"`` runs the eigen-decomposition and recomposition
+    with NumPy (``fast`` extra) for large ``N``; ``"python"`` (default) is dependency-free.
     """
     if method not in ("constant", "target_shrink"):
         raise ValueError("method must be 'constant' or 'target_shrink'")
@@ -379,7 +410,7 @@ def denoise_covariance(
     assert cov is not None
     n = check_square(cov, "cov")
     corr, vols = cov_to_corr(cov)
-    values, vectors = jacobi_eigh(corr)
+    values, vectors = eigh(corr, backend=backend)
     order = list(range(n - 1, -1, -1))
     lam = [values[k] for k in order]
     vec = [[vectors[i][k] for k in order] for i in range(n)]
@@ -404,10 +435,10 @@ def denoise_covariance(
     if method == "constant":
         noise = sum(lam[k:]) / (n - k)
         new_lam = lam[:k] + [noise] * (n - k)
-        denoised = _recompose(new_lam, vec)
+        denoised = _recompose(new_lam, vec, backend)
     else:
-        signal = _recompose(lam[:k] + [0.0] * (n - k), vec)
-        noise_part = _recompose([0.0] * k + lam[k:], vec)
+        signal = _recompose(lam[:k] + [0.0] * (n - k), vec, backend)
+        noise_part = _recompose([0.0] * k + lam[k:], vec, backend)
         denoised = [
             [
                 signal[i][j] + (alpha * noise_part[i][j] if i != j else noise_part[i][i])
@@ -420,7 +451,11 @@ def denoise_covariance(
 
 
 def detone_covariance(
-    cov: Sequence[Sequence[float]], n_components: int = 1, *, rescale: bool = True
+    cov: Sequence[Sequence[float]],
+    n_components: int = 1,
+    *,
+    rescale: bool = True,
+    backend: str = "python",
 ) -> Matrix:
     """Remove the market component(s): subtract the ``n_components`` largest eigen-components
     from the correlation matrix (López de Prado 2020, "detoning") and rescale by the volatilities.
@@ -428,15 +463,15 @@ def detone_covariance(
     With ``rescale=True`` (default) the detoned correlation is renormalised to a unit diagonal;
     with ``False`` the diagonal keeps what is left of the variance.  The result is singular
     (rank ``N - n_components``), meant for clustering and the hierarchical allocators, not for
-    inversion.
+    inversion.  ``backend="numpy"`` uses NumPy for the eigen-decomposition (``fast`` extra).
     """
     n = check_square(cov, "cov")
     if isinstance(n_components, bool) or not (1 <= n_components < n):
         raise ValueError("n_components must satisfy 1 <= n_components < N")
     corr, vols = cov_to_corr(cov)
-    values, vectors = jacobi_eigh(corr)
+    values, vectors = eigh(corr, backend=backend)
     keep = [0.0] * (n - n_components) + list(values[n - n_components :])
-    market = _recompose(keep, vectors)
+    market = _recompose(keep, vectors, backend)
     detoned = [[corr[i][j] - market[i][j] for j in range(n)] for i in range(n)]
     if rescale:
         detoned, _ = cov_to_corr(detoned)
@@ -444,7 +479,11 @@ def detone_covariance(
 
 
 def gerber_covariance(
-    returns: Sequence[Sequence[float]], threshold: float = 0.5, *, psd: bool = True
+    returns: Sequence[Sequence[float]],
+    threshold: float = 0.5,
+    *,
+    psd: bool = True,
+    backend: str = "python",
 ) -> Matrix:
     """Gerber statistic covariance (Gerber, Markowitz, Ernst, Miao 2022, the original variant).
 
@@ -454,7 +493,7 @@ def gerber_covariance(
     occurs) and ``Σ = diag(σ) G diag(σ)``.  Periods inside the thresholds carry no information
     and are ignored, which damps outliers.  ``threshold = 0`` makes ``g`` the average product of
     signs.  ``G`` is not guaranteed positive semi-definite; ``psd=True`` replaces it by the
-    nearest correlation matrix (Higham).
+    nearest correlation matrix (Higham; ``backend`` as in :func:`nearest_correlation`).
     """
     if not (math.isfinite(threshold) and threshold >= 0):
         raise ValueError("threshold must be nonnegative and finite")
@@ -480,7 +519,7 @@ def gerber_covariance(
                         down += 1
             g[i][j] = g[j][i] = (up - down) / (up + down) if up + down else 0.0
     if psd:
-        g = nearest_correlation(g)
+        g = nearest_correlation(g, backend=backend)
     return corr_to_cov(g, vols)
 
 
@@ -604,12 +643,20 @@ def _ledoit_wolf_identity(returns: Sequence[Sequence[float]], **options: Any) ->
 
 
 def _ledoit_wolf_single_factor(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    options.setdefault("ddof", 1)
     return ledoit_wolf_shrinkage(returns, "single_factor", **options)[0]
 
 
 def _oas(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
-    _no_options("oas", options)
-    return oas_covariance(returns)[0]
+    extra = sorted(set(options) - {"ddof"})
+    if extra:
+        raise ValueError(f"oas takes only the option ddof, got {extra}")
+    return oas_covariance(returns, ddof=options.get("ddof", 1))[0]
+
+
+def _semicovariance(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
+    options.setdefault("ddof", 1)
+    return semicovariance(returns, **options)
 
 
 def _denoised(returns: Sequence[Sequence[float]], **options: Any) -> Matrix:
@@ -639,7 +686,7 @@ _BUILTIN_ESTIMATORS: dict[str, Estimator] = {
     "ledoit_wolf_identity": _ledoit_wolf_identity,
     "ledoit_wolf_single_factor": _ledoit_wolf_single_factor,
     "oas": _oas,
-    "semicovariance": semicovariance,
+    "semicovariance": _semicovariance,
     "denoised": _denoised,
     "detoned": _detoned,
     "gerber": gerber_covariance,
@@ -666,7 +713,15 @@ def estimate_covariance_ext(
     :data:`COVARIANCE_METHODS_EXT`); ``options`` go to the estimator
     (``lam`` for ``ewma``, ``benchmark`` for ``semicovariance``, ``threshold`` for ``gerber``,
     ``alpha`` for ``graphical_lasso``, ``halflife`` for ``regime_adjusted``, ``n_components``
-    for ``detoned``, ``method`` is not forwarded to ``denoised`` — use ``denoise_method``)."""
+    for ``detoned``, ``method`` is not forwarded to ``denoised`` — use ``denoise_method``).
+
+    Names: ``ledoit_wolf`` shrinks towards the **constant-correlation** target,
+    ``ledoit_wolf_identity`` towards a scaled identity (scikit-learn's ``LedoitWolf`` at
+    ``ddof=0``) and ``ledoit_wolf_single_factor`` towards the single-index target.  Scale: the
+    built-ins are on the unbiased ``1/(T - 1)`` scale of ``sample`` (``sample``, ``gerber``,
+    ``denoised``, ``detoned``, ``graphical_lasso`` natively; ``ledoit_wolf*``, ``oas`` and
+    ``semicovariance`` default their ``ddof`` option to 1, ``ddof=0`` gives the ``1/T`` scale of
+    the papers).  ``ewma`` and ``regime_adjusted`` are normalised weighted averages."""
     try:
         estimator = covariance_estimators.get(method)
     except PluginError:
@@ -761,7 +816,7 @@ def james_stein_mean(
         scale = (t - 1.0) / (t - n - 2.0)
         cov = [[scale * v for v in r] for r in cov]
     try:
-        inv = inverse(cov)
+        inv = inv_spd(cov)
     except LinAlgError:
         raise ValueError("sample covariance is singular; need more rows than assets") from None
     if isinstance(target, str):

@@ -235,3 +235,37 @@ def test_same_run_is_deterministic() -> None:
         return [(f.exch_ts, f.order_id, f.price, f.qty) for f in r.fills], r.stats["pnl"]
 
     assert run() == run()
+
+
+def test_a_cancel_sent_before_the_new_ack_arrives_stays_pending_until_it_is_answered() -> None:
+    tape = [
+        depth_event(0, 0, 1, 99, 5),
+        depth_event(0, 0, -1, 101, 5),
+        depth_event(1_000, 1_000, 1, 98, 5),  # keeps the tape alive
+    ]
+    bt = HftBacktest(tape, ASSET, latency=ConstantLatency(100, 100))
+    bt.submit_buy_ticks(1, 99, 1, TimeInForce.GTX)  # arrives at 100, its ack is back at 200
+    bt.elapse(50)
+    bt.cancel(1)  # arrives at 150 (the order rests), its answer is back at 250
+    assert bt.orders[1].req.name == "CANCEL"
+    bt.elapse(170)  # t = 220: the NEW ack is in, the cancel is not answered yet
+    order = bt.orders[1]
+    assert order.status.name == "NEW" and order.req.name == "CANCEL"
+    assert bt.orders[1].status.active
+    bt.elapse(50)  # t = 270: the CANCELED ack
+    assert order.status.name == "CANCELED" and order.req.name == "NONE"
+    bt.clear_inactive_orders()
+    assert 1 not in bt.orders
+
+
+def test_a_cancel_of_an_order_that_expired_on_arrival_is_answered_by_its_reject() -> None:
+    tape = [depth_event(0, 0, 1, 99, 5), depth_event(0, 0, -1, 101, 5)]
+    bt = HftBacktest(tape, ASSET, latency=ConstantLatency(100, 100))
+    bt.submit_buy_ticks(1, 101, 1, TimeInForce.GTX)  # crosses: expires at 100, response at 200
+    bt.elapse(50)
+    bt.cancel(1)  # arrives at 150, after the expiry: rejected, the reject is back at 250
+    bt.elapse(170)
+    order = bt.orders[1]
+    assert order.status.name == "EXPIRED" and order.req.name == "CANCEL"  # the cancel is open
+    bt.elapse(50)
+    assert order.status.name == "EXPIRED" and order.req.name == "NONE"

@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -143,7 +144,7 @@ def run_live(args: argparse.Namespace) -> int:
     if getattr(args, "command", None) == "feed":
         return run_feed(args)
     from vietquant.adapters.base import AdapterError
-    from vietquant.runtime.node import NodeConfigError
+    from vietquant.runtime.nodeconfig import NodeConfigError
 
     try:
         return _LIVE_HANDLERS[args.live_command](args)
@@ -291,7 +292,14 @@ async def _stream(
     duration: float | None,
     sink: Any,
     limit: int | None = None,
+    *,
+    tick: Any = None,
+    tick_s: float = 5.0,
 ) -> int:
+    """Feed ``provider``'s events to ``sink`` until ``duration``, ``limit``, SIGINT or SIGTERM.
+
+    ``tick`` (if given) is called every ``tick_s`` seconds by a timer of its own, so it also
+    runs while the feed is quiet."""
     count = 0
 
     async def consume() -> None:
@@ -303,18 +311,37 @@ async def _stream(
                 if limit is not None and count >= limit:
                     return
 
+    async def ticker() -> None:
+        while True:
+            await asyncio.sleep(tick_s)
+            tick()
+
+    loop = asyncio.get_running_loop()
+    main = asyncio.ensure_future(asyncio.wait_for(consume(), timeout=duration))
+    handled = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, main.cancel)
+            handled.append(sig)
+        except (NotImplementedError, RuntimeError, ValueError):
+            pass  # not the main thread, or a platform without signal handlers
+    timer = asyncio.ensure_future(ticker()) if tick is not None else None
     try:
-        await asyncio.wait_for(consume(), timeout=duration)
+        await main
     except (TimeoutError, KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
+        for sig in handled:
+            loop.remove_signal_handler(sig)
+        if timer is not None:
+            timer.cancel()
         await provider.close()
     return count
 
 
 def _record(args: argparse.Namespace) -> int:
     from vietquant.runtime.events import EVENT_TYPES, MARKET_DATA
-    from vietquant.runtime.recorder import JsonlSink
+    from vietquant.runtime.recorder import SYNC_INTERVAL_S, JsonlSink
 
     provider, symbols, channels = _feed_args(args)
     kinds = {c.kind for c in MARKET_DATA} if not args.kinds else set(args.kinds.split(","))
@@ -328,7 +355,19 @@ def _record(args: argparse.Namespace) -> int:
             sink.write(event)
 
     try:
-        asyncio.run(_stream(provider, symbols, channels, args.duration, write))
+        # end the gzip members and fsync every few seconds, as a node's recorder does, so a
+        # crash costs seconds of events; SIGINT and SIGTERM end the stream and close the sink
+        asyncio.run(
+            _stream(
+                provider,
+                symbols,
+                channels,
+                args.duration,
+                write,
+                tick=sink.sync,
+                tick_s=SYNC_INTERVAL_S,
+            )
+        )
     finally:
         sink.close()
     print(f"recorded {sink.written} events to {args.out}")
@@ -349,7 +388,7 @@ def _kill(args: argparse.Namespace) -> int:
     import time
 
     from vietquant.runtime.killswitch import read_state, request_kill, reset
-    from vietquant.runtime.node import killswitch_paths
+    from vietquant.runtime.nodeconfig import killswitch_paths
 
     config = _load_config(args.config)
     state_file, trigger_file = killswitch_paths(config, base_dir=args.config.parent, mode=args.mode)

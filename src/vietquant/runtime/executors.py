@@ -918,7 +918,7 @@ class _RuntimeCtx:
         limit: Decimal | None = None,
         tif: TimeInForce = TimeInForce.DAY,
         tag: str = "",
-        type: str = "market",  # noqa: A002 (the Context.order keyword)
+        type: str = "market",
     ) -> str:
         owner = self._owner
         side = Side.BUY if quantity > 0 else Side.SELL

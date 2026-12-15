@@ -7,13 +7,14 @@ import vietquant as vq
 
 panel = vq.compute_features(data, ["momentum:126:21", "rsi:14", "realized_volatility:21"],
                             horizons=(5, 21))
-panel.columns   # symbol, ts, momentum_126_21, rsi_14, realized_volatility_21, fwd_ret_5, fwd_ret_21
+panel.columns   # symbol, ts, momentum_126_21, rsi_14, realized_volatility_21, fwd_ret_5, fwd_ret_21,
+                # label_end_5, label_end_21
 
 report = vq.factor_report(panel, "momentum_126_21", horizons=(5, 21), quantiles=5)
 report.ic_summary.to_pandas()        # horizon, mean_ic, std_ic, ic_ir, t_stat, hit_rate, n_dates
 report.quantile_returns.to_pandas()  # horizon, quantile, mean_return, count
 
-train, test = vq.train_test_split_time(panel, test_size=0.2, gap=21)
+train, test = vq.train_test_split_time(panel, test_size=0.2)   # gap defaults to 21
 X = train.to_pandas()
 ```
 
@@ -21,7 +22,9 @@ X = train.to_pandas()
 
 - A feature at time `ts` uses only bars at or before `ts`.
 - `fwd_ret_h` is the symbol's return from the close at `ts` to the close `h` bars later. It is a **label**: never use it as a feature.
-- `train_test_split_time` splits by timestamp without shuffling and leaves `gap` timestamps out between the two sets. Set `gap` to at least your longest horizon, so that training labels cannot overlap the test period.
+- `label_end_h` is the timestamp of the bar that closes the label `fwd_ret_h` (`None` where the label is). Build the panel with `dropna=True` (or drop unlabelled rows) and pass `label_end="label_end_21"` to `vietquant.ml.cv.purged_kfold` or `walk_forward_splits`, so training rows whose label window reaches into a test fold are purged without a hand-set `horizon`.
+- `train_test_split_time` splits by timestamp without shuffling and leaves `gap` timestamps out between the two sets. `gap` defaults to the largest `fwd_ret_<h>` horizon in the table (0 for a table without labels), so training labels cannot overlap the test period. A smaller explicit `gap` raises a `UserWarning`; give one only if you purge by `label_end` instead.
+- `winsorize(table, column, lower, upper)` pools **all rows over all time** by default, so the clip levels include the test period if you run it before the split. Split first, or pass `by="ts"` to clip each date by its own quantiles.
 
 ## Feature specs
 

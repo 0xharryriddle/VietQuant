@@ -10,7 +10,7 @@ The backtest engine is causal: a strategy sees bars up to `ctx.ts_ns` and its or
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from vietquant.backtest.engine import BacktestConfig
+from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.strategy import Context, Strategy, build_strategy
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.research.lookahead import audit_lookahead

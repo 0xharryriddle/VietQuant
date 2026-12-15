@@ -49,11 +49,14 @@ The SABR alpha-from-ATM-volatility solver, the EVT quantile solvers and the Bert
 | Function | Method |
 |---|---|
 | `solve(a, b)`, `inv(a)`, `det(a)` | LU with scaled partial pivoting: pivots are compared relative to each row's largest original entry, so badly scaled but well-conditioned matrices work (`solve([[1e20, 0], [0, 1]], [1e20, 1])` returns `[1.0, 1.0]` and `det` returns `1e+20`). `det` returns `0.0` for a numerically singular matrix; `solve` and `inv` raise `LinAlgError`. |
-| `cholesky(a)`, `cho_solve(low, b)` | Lower-triangular factor of a symmetric positive-definite matrix; raises `LinAlgError` if it is not positive definite. |
+| `cholesky(a)`, `cho_solve(low, b)` | Lower-triangular factor of a symmetric positive-definite matrix; raises `LinAlgError` if it is not positive definite. `inv_spd(a)` inverts by Cholesky and falls back to the LU `inv`, so a rank-deficient covariance raises `LinAlgError` instead of returning huge values. |
 | `lstsq(a, b)` | Householder QR; needs `rows >= columns` and full column rank. The rank test is relative to each column's norm, so columns of very different scale are not misread as rank deficient. |
-| `eigh(a)` | Cyclic Jacobi rotations for symmetric matrices. Returns ascending eigenvalues and a matrix whose column `j` is the unit eigenvector of value `j`. Raises on an asymmetric input. |
+| `eigh(a, backend="python")` | Cyclic Jacobi rotations for symmetric matrices. Returns ascending eigenvalues and a matrix whose column `j` is the unit eigenvector of value `j`. Raises `LinAlgError` on an asymmetric input and when the sweeps do not converge, never returning unconverged eigenpairs. `backend="numpy"` computes the same decomposition with NumPy/LAPACK for matrices of hundreds of rows: NumPy is imported only then (a missing install raises `ImportError` naming the `fast` extra), the symmetry check is the same, `tol` and `max_sweeps` are ignored, and each eigenvector's sign is fixed so its largest component is positive. Eigenvalues agree with the default to about `1e-10`; the default stays pure Python and deterministic. |
 | `solve_tridiagonal(lower, diag, upper, rhs)` | Thomas algorithm; `lower[0]` and `upper[-1]` are unused. Stable for diagonally dominant systems, which is what the PDE solver produces. |
-| `identity`, `transpose`, `matvec`, `matmul`, `outer` | Plain helpers. |
+| `identity`, `transpose`, `matvec`, `matmul`, `outer`, `dot`, `quad_form(a, x)` (`x'Ax`), `submatrix`, `power_iteration_max` | Plain helpers. |
+| `check_square`, `check_covariance`, `check_psd` | Argument validation for portfolio code: finite and square, symmetric with a non-negative diagonal, and positive semi-definite up to `1e-8` of the largest variance. They raise `ValueError`. |
+
+`vietquant.portfolio` uses these functions; it has no linear algebra of its own.
 
 Inputs are never modified.
 
@@ -128,6 +131,10 @@ print(quad(math.sin, 0.0, math.pi))
 1.5707963267948966 1.5707963267948966
 2.0
 ```
+
+## Nelder–Mead
+
+`nelder_mead(f, x0, step=0.3, tol=1e-10, max_iter=2000)` is the derivative-free simplex search (coefficients 1, 2, 0.5, 0.5). It returns a frozen `NelderMeadResult` with `x`, `fun`, `iterations` and `converged`: `converged` is `True` when the simplex values agree to `tol * (1 + |f|)` before `max_iter` iterations run out, and `False` when the budget was spent first, in which case `x` is only the best vertex found.
 
 ## Levenberg–Marquardt
 

@@ -17,7 +17,7 @@ class _Hits:
         target = redirect_to
 
         class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):  # noqa: N802
+            def do_POST(self):
                 self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 hits.append((self.path, dict(self.headers)))
                 if target is not None:
@@ -30,7 +30,7 @@ class _Hits:
                     self.send_header("Content-Length", "0")
                     self.end_headers()
 
-            do_GET = do_POST  # noqa: N815
+            do_GET = do_POST
 
             def log_message(self, *args):
                 pass

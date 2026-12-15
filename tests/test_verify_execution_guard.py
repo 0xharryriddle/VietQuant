@@ -22,25 +22,12 @@ ROOT_FILES = (
     "verify.sh",
 )
 # Whole trees the real verify.sh builds, installs and smoke-tests; bytecode is not copied.
-TREES = ("src/vietquant", "examples", "tools")
+TREES = ("src/vietquant", "examples", "tools", "packages")
 GUARD = "tools/pytest_execution_guard.py"
-
-
-def _control_tests() -> tuple[str, ...]:
-    """The sdist allowlist names every test file, so each gets an empty stand-in module."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "_check_artifacts", PROJECT / "tools/check_artifacts.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    names = (path.removeprefix("tests/") for path in module.TESTS_FILES)
-    return tuple(n for n in names if "/" not in n and n.endswith(".py") and n != "test_cli.py")
-
-
-CONTROL_TESTS = _control_tests()
+# The exit-0 controls stop after the test stage; one case (``pass``) runs the whole script, so
+# the build, the clean install and the smokes are exercised once, not once per control.
+FULL_RUN = "pass"
+STOP_AFTER_TESTS = {"mixed", "teardown_subtest_pass", "call_subtest_pass"}
 TEARDOWN_SUBTEST_FIXTURE = """import pytest
 
 
@@ -168,9 +155,6 @@ def test_runner_requires_at_least_one_successful_test(
         )
     tests = target / "tests"
     tests.mkdir()
-    shutil.copytree(PROJECT / "tests/fixtures", tests / "fixtures")
-    for name in CONTROL_TESTS:
-        (tests / name).write_text('"""Synthetic control."""\n', encoding="utf-8")
     (tests / "test_cli.py").write_text(test_content, encoding="utf-8")
     if suite == "runxfail_config":
         config = target / "pyproject.toml"
@@ -194,10 +178,15 @@ def test_runner_requires_at_least_one_successful_test(
         PYTHONDONTWRITEBYTECODE="1",
         PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
     )
+    if suite in STOP_AFTER_TESTS:
+        env["VIETQUANT_VERIFY_STOP_AFTER_TESTS"] = "1"
     if suite == "collect_only":
         env["PYTEST_ADDOPTS"] = "--collect-only"
     elif suite in {"runxfail_env", "runxfail_marked"}:
         env["PYTEST_ADDOPTS"] = "--runxfail"
+    # the artifact check derives the expected archive contents from the files git knows about
+    subprocess.run(["git", "init", "-q"], cwd=target, check=True, env=env)
+    subprocess.run(["git", "add", "-A"], cwd=target, check=True, env=env)
     result = subprocess.run(
         [str(target / "verify.sh")],
         cwd=target,
@@ -212,7 +201,10 @@ def test_runner_requires_at_least_one_successful_test(
         f"{suite}: expected {expected_exit}, got {result.returncode}\n{combined}"
     )
     assert expected_summary in combined
-    assert ("Local verification passed." in combined) is (expected_exit == 0)
+    assert ("Local verification passed." in combined) is (suite == FULL_RUN)
+    if suite == FULL_RUN:
+        assert "Archive contents match the repository rules" in combined
+        assert "smoke core_only passed" in combined and "smoke agents passed" in combined
     if suite in {
         "skip",
         "xfail",

@@ -205,10 +205,10 @@ Open `ic.svg` in a browser, or embed it in a Markdown report. In a notebook, eva
 
 ## 7. Split in time and hand off to pandas
 
-`vq.train_test_split_time` splits by timestamp without shuffling. `gap` removes that many timestamps between the two sets, so a training label that looks 21 bars ahead cannot reach into the test period:
+`vq.train_test_split_time` splits by timestamp without shuffling. `gap` removes that many timestamps between the two sets, so a training label that looks 21 bars ahead cannot reach into the test period. It defaults to the largest `fwd_ret_<h>` horizon in the table, so the call below embargoes 21 timestamps; the panel also carries `label_end_<h>` columns for `vietquant.ml.cv`:
 
 ```python
-train, test = vq.train_test_split_time(panel, test_size=0.2, gap=21)
+train, test = vq.train_test_split_time(panel, test_size=0.2)
 train_df, test_df = train.to_pandas(), test.to_pandas()
 print("train", train_df["ts"].min().date(), "to", train_df["ts"].max().date(), train_df["ts"].nunique(), "dates")
 print("test ", test_df["ts"].min().date(), "to", test_df["ts"].max().date(), test_df["ts"].nunique(), "dates")

@@ -5,10 +5,12 @@ from __future__ import annotations
 import importlib
 import math
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
+from vietquant.hft.asset import HftAsset
 from vietquant.hft.engine import HftBacktest
 from vietquant.hft.orders import Request, TimeInForce
 
@@ -53,11 +55,10 @@ class MarketMaker:
             ):
                 oid = live.get(side)
                 order = bt.orders.get(oid) if oid is not None else None
-                if order is not None and order.status.active:
+                if order is not None and order.status.active and order.req.name != "CANCEL":
                     if order.price == price and allowed:
                         continue
-                    if order.req.name != "CANCEL":
-                        bt.cancel(oid)  # type: ignore[arg-type]
+                    bt.cancel(oid)  # type: ignore[arg-type]
                 if not allowed or price < 1:
                     continue
                 live[side] = next_id
@@ -237,7 +238,12 @@ class CrossVenueMaker:
       within ``max_position``, so the position cannot pass the limit;
     * ``stale_on_silence``: the reference counts as stale when none of its best prices or sizes
       changed for ``max_ref_age_ns`` (feed silence), not when the mid alone stood still (needs a
-      reference tape that keeps quotes whose prices did not change).
+      reference tape that keeps quotes whose prices did not change);
+    * ``max_feed_lag_ns`` > 0 (default 2 s, the runtime maker's 2.0 s): both quotes are pulled at
+      a wake-up while the latest depth event of the traded book or of the reference that the
+      maker has been given is older than that, ``local clock - exch_ts``: a feed that arrives
+      late, queues up behind a busy event loop or has gone silent leaves old news in the book,
+      counted in ``lag_pulls``.
 
     ``breaker_trips``, ``tox_trips``, ``paused`` (wake-ups spent paused) and ``trend_pulls``
     (wake-ups with a side pulled by the drift rule) count what the controls did.
@@ -286,6 +292,7 @@ class CrossVenueMaker:
     tox_pause_ns: int = 30_000_000_000
     count_resting: bool = False
     stale_on_silence: bool = False
+    max_feed_lag_ns: int = 2_000_000_000
     stale_pulls: int = 0
     requotes: int = 0
     breaker_trips: int = 0
@@ -302,6 +309,7 @@ class CrossVenueMaker:
     lead_pulls: int = 0
     fence_blocks: int = 0
     alpha_zeroed: int = 0
+    lag_pulls: int = 0
 
     def __call__(self, bt: HftBacktest) -> None:
         if self.max_position < self.qty_lots or self.qty_lots < 1:
@@ -310,6 +318,8 @@ class CrossVenueMaker:
             raise ValueError("vol_k, trend_pull_bps, breaker_bps and tox_bps must be >= 0")
         if self.tox_fills < 1:
             raise ValueError("tox_fills must be at least 1")
+        if self.max_feed_lag_ns < 0:
+            raise ValueError("max_feed_lag_ns must be >= 0")
         kit = None
         feed = None
         if (
@@ -432,6 +442,13 @@ class CrossVenueMaker:
             stale = self.max_ref_age_ns > 0 and now - ref_t > self.max_ref_age_ns
             if stale:
                 self.stale_pulls += 1
+            if self.max_feed_lag_ns > 0:
+                seen_x, seen_r = bt.feed_ts_ns, bt.ref_feed_ts_ns(self.ref)
+                if (seen_x is not None and now - seen_x > self.max_feed_lag_ns) or (
+                    seen_r is not None and now - seen_r > self.max_feed_lag_ns
+                ):
+                    self.lag_pulls += 1
+                    stale = True
             hs_now, pull_bid, pull_ask = hs, False, False
             if regime is not None:
                 if self.vol_k > 0:
@@ -505,11 +522,11 @@ class CrossVenueMaker:
             ):
                 oid = live.get(side)
                 order = bt.orders.get(oid) if oid is not None else None
-                if order is not None and order.status.active:
+                if order is not None and order.status.active and order.req.name != "CANCEL":
+                    # (an order whose cancel is in flight is as good as gone: it is not kept)
                     if allowed and abs(order.price - price) < self.requote_ticks:  # type: ignore[operator]
                         continue
-                    if order.req.name != "CANCEL":
-                        bt.cancel(oid)  # type: ignore[arg-type]
+                    bt.cancel(oid)  # type: ignore[arg-type]
                     if allowed:
                         self.requotes += 1
                 if not allowed or price is None or price < 1:
@@ -600,11 +617,10 @@ class TouchMaker:
             ):
                 oid = live.get(side)
                 order = bt.orders.get(oid) if oid is not None else None
-                if order is not None and order.status.active:
+                if order is not None and order.status.active and order.req != Request.CANCEL:
                     if order.price == price and allowed:
                         continue
-                    if order.req != Request.CANCEL:
-                        bt.cancel(oid)  # type: ignore[arg-type]
+                    bt.cancel(oid)  # type: ignore[arg-type]
                 if not allowed:
                     continue
                 live[side] = next_id
@@ -612,6 +628,59 @@ class TouchMaker:
                 send(next_id, price, self.qty_lots, TimeInForce.GTX)
                 next_id += 1
             bt.clear_inactive_orders()
+
+
+#: ``vietquant.runtime.cross_venue.CrossVenueMaker`` parameters that only exist in the runtime
+#: (identity, wiring, reporting and the retry after a rejection); the tick simulator has no use
+#: for them.
+_RUNTIME_ONLY = frozenset({"strategy_id", "instrument", "instruments", "reference", "report_s",
+                           "retry_s"})  # fmt: skip
+#: parameters with the same name and unit in both engines
+_SAME = frozenset({
+    "requote_ticks", "vol_k", "trend_pull_bps", "breaker_bps", "tox_bps", "tox_fills",
+    "count_resting", "stale_on_silence", "quote_model", "alpha", "as_premium", "intensity",
+    "cancel_on_lead_bps", "lead_window_ms", "pending_fence",
+})  # fmt: skip
+#: seconds in the runtime, nanoseconds here
+_SECONDS = frozenset({
+    "basis_halflife_s", "warmup_s", "max_ref_age_s", "vol_window_s", "trend_halflife_s",
+    "breaker_window_s", "breaker_pause_s", "tox_horizon_s", "tox_pause_s", "max_feed_lag_s",
+})  # fmt: skip
+
+
+def cross_maker_params(
+    params: Mapping[str, Any], asset: HftAsset, *, ref: str = "ref"
+) -> dict[str, Any]:
+    """Keyword arguments of :class:`CrossVenueMaker` for the parameters of the runtime
+    :class:`vietquant.runtime.cross_venue.CrossVenueMaker` (a node config's ``params``).
+
+    The runtime counts in seconds and ``Decimal`` sizes of the instrument, the tick simulator in
+    nanoseconds and lots of ``asset``: ``*_s`` and ``timer_ms`` become ``*_ns``, ``quote_size``
+    and ``max_position`` become ``qty_lots`` and ``max_position`` in lots (they must be whole
+    lots), ``skew_bps`` defaults to ``half_spread_bps`` as in the runtime.  Everything the runtime
+    maker reads and the tick maker has too (regime and kit controls, ``count_resting``,
+    ``stale_on_silence``, ``max_feed_lag_s``) is passed on; what is not set keeps the shared
+    default.  Wiring-only parameters (``instrument``, ``reference``, ``report_s``, ``retry_s``,
+    ...) are dropped, and an unknown name raises, so a new runtime parameter cannot silently stay
+    out of a tick-simulator run."""
+    out: dict[str, Any] = {"ref": ref}
+    for name, value in params.items():
+        if name in _RUNTIME_ONLY:
+            continue
+        if name in _SAME:
+            out[name] = value
+        elif name in _SECONDS:
+            out[name[:-2] + "_ns"] = round(float(value) * 1e9)
+        elif name == "timer_ms":
+            out["timer_ns"] = round(float(value) * 1e6)
+        elif name in ("half_spread_bps", "skew_bps"):
+            out[name] = float(value)
+        elif name in ("quote_size", "max_position"):
+            out["qty_lots" if name == "quote_size" else name] = asset.to_lots(Decimal(str(value)))
+        else:
+            raise ValueError(f"unknown cross_venue_maker parameter {name!r}")
+    out.setdefault("skew_bps", out.get("half_spread_bps", 2.0))  # 2: the shared default spread
+    return out
 
 
 STRATEGIES: dict[str, Callable[..., Callable[[HftBacktest], None]]] = {

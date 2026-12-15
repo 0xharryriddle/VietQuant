@@ -28,7 +28,7 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.runtime.node import Runtime
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.recorder import MemorySink, Recorder
 from vietquant.runtime.venues.sim import SimulatedVenue
 
@@ -655,6 +655,7 @@ def test_tick_breaker_pauses_and_resumes():
         warmup_ns=SEC,
         requote_ticks=1,
         max_ref_age_ns=0,
+        max_feed_lag_ns=0,
         breaker_bps=20.0,
         breaker_pause_ns=2 * SEC,
     )
@@ -680,6 +681,7 @@ def test_tick_markout_guard_pauses_after_an_adverse_fill():
         warmup_ns=SEC,
         requote_ticks=1,
         max_ref_age_ns=0,
+        max_feed_lag_ns=0,
         tox_bps=5.0,
         tox_horizon_ns=SEC,
         tox_fills=1,
@@ -711,6 +713,7 @@ def test_tick_count_resting_never_lets_the_position_pass_the_cap():
             warmup_ns=SEC,
             requote_ticks=1,
             max_ref_age_ns=0,
+            max_feed_lag_ns=0,
             count_resting=count_resting,
         )
         strat(bt)
@@ -735,6 +738,7 @@ def test_tick_pending_fence_sends_no_second_quote_while_a_cancel_is_in_flight():
             warmup_ns=SEC,
             requote_ticks=1,
             max_ref_age_ns=0,
+            max_feed_lag_ns=0,
             pending_fence=pending_fence,
         )
         strat(bt)
@@ -760,6 +764,7 @@ def test_tick_cancel_on_lead_pulls_the_ask_when_the_reference_runs_up_and_not_be
             warmup_ns=SEC,
             requote_ticks=1000,  # a quote is never replaced for a small move of the target
             max_ref_age_ns=0,
+            max_feed_lag_ns=0,
             **kw,
         )
         strat(bt)
@@ -792,6 +797,7 @@ def test_tick_stale_on_silence_keeps_quoting_while_the_reference_sizes_change():
             warmup_ns=SEC,
             requote_ticks=1,
             max_ref_age_ns=2 * SEC,
+            max_feed_lag_ns=0,
             **kw,
         )
         strat(bt)
@@ -801,6 +807,118 @@ def test_tick_stale_on_silence_keeps_quoting_while_the_reference_sizes_change():
 
     assert last_cancel() < 3_000 * MS  # the mid never changed: pulled after 2 s
     assert last_cancel(stale_on_silence=True) > 7_000 * MS  # pulled 2 s after the last size
+
+
+def _lag_tape(lagged=(), skip=()):
+    """Traded book bid 9990 / ask 10010 with a size change every 500 ms to 8 s, except at the
+    exchange times in ``skip`` (ms); the events at the times in ``lagged`` reach the strategy
+    1.5 s late."""
+    tape = [Event(ev.DEPTH, 0, 0, 1, 9990, 10), Event(ev.DEPTH, 0, 0, -1, 10010, 10)]
+    for k in range(1, 17):
+        t = k * 500
+        late = 1_500 if t in lagged else 0
+        if t not in skip:
+            tape.append(Event(ev.DEPTH, t * MS, (t + late) * MS, 1, 9990, 10 + k))
+    return tape
+
+
+def _zigzag_ref(late_from_ms=None):
+    """Reference mid alternating 10000 / 10004 every 250 ms, so the target quote moves at every
+    event; from ``late_from_ms`` on, the events reach the strategy 1.5 s late."""
+    out, prev = [Event(ev.DEPTH, 0, 0, 1, 9999, 5), Event(ev.DEPTH, 0, 0, -1, 10001, 5)], 10000
+    for k in range(1, 33):
+        t = k * 250
+        mid = 10004 if k % 2 else 10000
+        loc = (t + 1_500 if late_from_ms is not None and t >= late_from_ms else t) * MS
+        out += [
+            Event(ev.DEPTH, t * MS, loc, 1, prev - 1, 0),
+            Event(ev.DEPTH, t * MS, loc, -1, prev + 1, 0),
+            Event(ev.DEPTH, t * MS, loc, 1, mid - 1, 5),
+            Event(ev.DEPTH, t * MS, loc, -1, mid + 1, 5),
+        ]
+        prev = mid
+    return out
+
+
+def _lag_run(tape, ref, **kw):
+    """The guard is off unless ``kw`` sets ``max_feed_lag_ns``."""
+    bt = _bt(tape, ref)
+    strat = TickMaker(
+        ref="ref",
+        half_spread_bps=5.0,
+        qty_lots=1,
+        max_position=5,
+        skew_bps=0.0,
+        warmup_ns=SEC,
+        requote_ticks=1,
+        max_ref_age_ns=0,
+        **{"max_feed_lag_ns": 0, **kw},
+    )
+    strat(bt)
+    return strat, sorted(r[6] for r in bt.finish().orders)  # local stamps of the submissions
+
+
+def test_tick_max_feed_lag_pulls_both_quotes_while_the_traded_feed_is_late():
+    # the traded events stamped 3.0, 3.5 and 4.0 s arrive at 4.5, 5.0 and 5.5 s and none follows
+    # until the one stamped (and received) at 7.0 s, which ends the lag
+    tape = _lag_tape(lagged={3_000, 3_500, 4_000}, skip=range(4_500, 7_000, 500))
+    ref = _zigzag_ref()
+    off, off_sent = _lag_run(tape, ref)
+    on, sent = _lag_run(tape, ref, max_feed_lag_ns=SEC)
+    assert off.lag_pulls == 0 and any(4_600 * MS <= t < 7_000 * MS for t in off_sent)
+    assert on.lag_pulls > 0
+    assert any(t < 4_500 * MS for t in sent)  # quoting before the lag shows
+    assert not any(4_500 * MS <= t < 7_000 * MS for t in sent)  # nothing while it lasts
+    assert any(t >= 7_000 * MS for t in sent)  # and it came back
+    assert on.stale_pulls == 0  # counted on its own
+
+
+def test_tick_max_feed_lag_pulls_both_quotes_while_the_reference_is_late():
+    tape = _lag_tape()
+    ref = _zigzag_ref(late_from_ms=3_000)  # nothing arrives from ~2.75 s to 4.5 s, then 1.5 s late
+    off, off_sent = _lag_run(tape, ref)
+    on, sent = _lag_run(tape, ref, max_feed_lag_ns=SEC)
+    assert off.lag_pulls == 0 and any(t >= 4_600 * MS for t in off_sent)
+    assert on.lag_pulls > 0
+    assert any(t < 4_500 * MS for t in sent) and not any(t >= 4_500 * MS for t in sent)
+
+
+def _silent_ref_run(**kw):
+    """Traded feed fresh to 8 s, the reference silent after 3 s: the stamps (ms) at which the
+    maker's quotes were cancelled (row field 5 == 4 is a cancel, field 10 its final stamp)."""
+    ref = [e for e in _zigzag_ref() if e[1] <= 3_000 * MS]
+    bt = _bt(_lag_tape(), ref)
+    strat = TickMaker(
+        ref="ref", half_spread_bps=5.0, qty_lots=1, max_position=5, skew_bps=0.0,
+        warmup_ns=SEC, requote_ticks=1, max_ref_age_ns=0, **kw,
+    )  # fmt: skip
+    strat(bt)
+    rows = bt.finish().orders
+    return strat, sorted(r[10] // MS for r in rows if r[5] == 4)
+
+
+def test_tick_max_feed_lag_pulls_both_quotes_when_the_reference_goes_silent():
+    off, off_cancels = _silent_ref_run(max_feed_lag_ns=0)
+    on, cancels = _silent_ref_run(max_feed_lag_ns=SEC)
+    assert off.lag_pulls == 0 and not any(t >= 3_500 for t in off_cancels)  # quotes just rest
+    assert on.lag_pulls > 0
+    assert any(4_000 <= t < 4_300 for t in cancels)  # the last event is a second old at ~4 s
+
+
+def test_tick_max_feed_lag_defaults_to_two_seconds_like_the_runtime_maker():
+    strat, cancels = _silent_ref_run()
+    assert strat.max_feed_lag_ns == 2 * SEC and strat.lag_pulls > 0
+    assert any(5_000 <= t < 5_300 for t in cancels) and not any(3_500 <= t < 4_900 for t in cancels)
+
+
+def test_tick_max_feed_lag_below_the_threshold_changes_nothing_and_a_negative_one_is_refused():
+    tape = _lag_tape(lagged={3_000, 3_500, 4_000})
+    ref = _zigzag_ref()
+    plain, plain_sent = _lag_run(tape, ref)
+    loose, loose_sent = _lag_run(tape, ref, max_feed_lag_ns=2 * SEC)
+    assert loose.lag_pulls == 0 and loose_sent == plain_sent
+    with pytest.raises(ValueError, match="max_feed_lag_ns"):
+        _lag_run(tape, ref, max_feed_lag_ns=-1)
 
 
 def test_every_regime_parameter_of_the_bot_example_is_tunable():

@@ -7,7 +7,7 @@ import random
 
 import pytest
 
-from vietquant.portfolio._linalg import solve
+from vietquant.numerics.linalg import solve
 from vietquant.portfolio.hierarchical import (
     choose_n_clusters,
     cluster,
@@ -245,3 +245,26 @@ def test_seriation_makes_blocks_contiguous() -> None:
         assert changes == 2, (method, block)
     with pytest.raises(ValueError):
         seriation(dist, "bogus")
+
+
+def test_spectral_seriation_numpy_backend_matches_up_to_direction() -> None:
+    pytest.importorskip("numpy")
+    rows = _blocks(200, [3, 3, 4], [1.5, 1.0, 2.0])
+    n = len(rows[0])
+    cols = list(zip(*rows, strict=True))
+    mean = [sum(c) / len(c) for c in cols]
+    corr = [
+        [
+            sum((a - mean[i]) * (b - mean[j]) for a, b in zip(cols[i], cols[j], strict=True))
+            / math.sqrt(
+                sum((a - mean[i]) ** 2 for a in cols[i]) * sum((b - mean[j]) ** 2 for b in cols[j])
+            )
+            for j in range(n)
+        ]
+        for i in range(n)
+    ]
+    dist = [[math.sqrt(max(0.0, 0.5 * (1.0 - corr[i][j]))) for j in range(n)] for i in range(n)]
+    python = seriation(dist, "spectral")
+    fast = seriation(dist, "spectral", backend="numpy")
+    assert fast in (python, python[::-1])
+    assert seriation(dist, "spectral", backend="python") == python

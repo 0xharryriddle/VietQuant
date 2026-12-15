@@ -26,18 +26,22 @@ print(round(shrinkage, 3), clean.n_signal)  # iid data: no signal eigenvalue sur
 
 | Function | What it does |
 |---|---|
-| `semicovariance(rows, benchmark=0.0)` | Downside semicovariance `(1/T) Σ min(r-b,0)·min(r'-b',0)`; `benchmark` scalar or per asset (pass the mean for below-mean). |
-| `oas_covariance(rows) -> (cov, delta)` | Oracle Approximating Shrinkage toward `μI`; scikit-learn's form (the paper's `2/N` terms dropped). `delta` falls to 0 as `T` grows when the true covariance is not spherical. |
-| `ledoit_wolf_shrinkage(rows, target="single_factor", market=None) -> (cov, delta)` | Ledoit-Wolf 2003 single-index target with the optimal intensity (market = cross-sectional mean unless `market` is given); `constant_correlation` and `identity` forward to `portfolio.ledoit_wolf`. |
-| `nearest_psd(cov, method="spectral", epsilon=0.0)` | `spectral`: eigenvalue clipping (Frobenius-nearest PSD); `diag`: add `epsilon - λmin` to the diagonal; `higham`: nearest correlation matrix rescaled by the volatilities. |
-| `nearest_correlation(corr, ...)` | Higham alternating projections with Dykstra correction: unit diagonal, PSD. |
+| `semicovariance(rows, benchmark=0.0, *, ddof=0)` | Downside semicovariance `(1/T) Σ min(r-b,0)·min(r'-b',0)`; `benchmark` scalar or per asset (pass the mean for below-mean); `ddof=1` divides by `T-1`. |
+| `oas_covariance(rows, *, ddof=0) -> (cov, delta)` | Oracle Approximating Shrinkage toward `μI`; scikit-learn's form (the paper's `2/N` terms dropped). `delta` falls to 0 as `T` grows when the true covariance is not spherical. |
+| `ledoit_wolf_shrinkage(rows, target="single_factor", market=None, ddof=0) -> (cov, delta)` | Ledoit-Wolf 2003 single-index target with the optimal intensity (market = cross-sectional mean unless `market` is given); `constant_correlation` and `identity` forward to `portfolio.ledoit_wolf`. `ddof=1` multiplies the matrix by `T/(T-1)` (the intensity is unchanged). |
+| `nearest_psd(cov, method="spectral", epsilon=0.0, backend="python")` | `spectral`: eigenvalue clipping (Frobenius-nearest PSD); `diag`: add `epsilon - λmin` to the diagonal; `higham`: nearest correlation matrix rescaled by the volatilities. |
+| `nearest_correlation(corr, ..., backend="python")` | Higham alternating projections with Dykstra correction: unit diagonal, PSD. |
 | `marchenko_pastur_edges(n_assets, n_obs, sigma2=1)`, `marchenko_pastur_pdf(x, ...)` | Edges `σ²(1∓√(N/T))²` and density of the sample-correlation eigenvalues of iid data. |
-| `denoise_covariance(rows=None, *, cov=None, n_obs=None, method="constant", alpha=0.5, sigma2=None) -> DenoisedCovariance` | Marchenko-Pastur denoising. The noise variance is fitted by Laloux's iteration unless `sigma2` is given. `constant` flattens noise eigenvalues to their mean; `target_shrink` rebuilds `C_s + α C_n + (1-α) diag(C_n)`. Result fields: `cov`, `corr`, `n_signal`, `sigma2`, `lambda_max`, `eigenvalues`. |
-| `detone_covariance(cov, n_components=1, rescale=True)` | Removes the market component(s) from the correlation matrix. The result is singular: use it for clustering, not inversion. |
-| `gerber_covariance(rows, threshold=0.5, psd=True)` | Gerber statistic (original variant): concordant vs discordant threshold exceedances; `psd=True` projects to the nearest correlation matrix. |
+| `denoise_covariance(rows=None, *, cov=None, n_obs=None, method="constant", alpha=0.5, sigma2=None, backend="python") -> DenoisedCovariance` | Marchenko-Pastur denoising. The noise variance is fitted by Laloux's iteration unless `sigma2` is given. `constant` flattens noise eigenvalues to their mean; `target_shrink` rebuilds `C_s + α C_n + (1-α) diag(C_n)`. Result fields: `cov`, `corr`, `n_signal`, `sigma2`, `lambda_max`, `eigenvalues`. |
+| `detone_covariance(cov, n_components=1, rescale=True, backend="python")` | Removes the market component(s) from the correlation matrix. The result is singular: use it for clustering, not inversion. |
+| `gerber_covariance(rows, threshold=0.5, psd=True, backend="python")` | Gerber statistic (original variant): concordant vs discordant threshold exceedances; `psd=True` projects to the nearest correlation matrix. |
 | `graphical_lasso(cov, alpha, max_iter=200, tol=1e-8) -> (W, Θ)` | Sparse inverse covariance by block coordinate descent; stdlib, `O(N⁴)` per sweep, intended for tens of assets. |
 | `regime_adjusted_covariance(rows, halflife=30, regime_halflife=None, warmup=None) -> (cov, m²)` | EW covariance times the EW-averaged bias statistic of its own one-step forecasts (volatility-regime multiplier). |
-| `estimate_covariance_ext(rows, method, **options)` | Dispatch over `COVARIANCE_METHODS_EXT`: `sample, ewma, ledoit_wolf, ledoit_wolf_identity, ledoit_wolf_single_factor, oas, semicovariance, denoised, detoned, gerber, graphical_lasso, regime_adjusted`. |
+| `estimate_covariance_ext(rows, method, **options)` | Dispatch over `COVARIANCE_METHODS_EXT`: `sample, ewma, ledoit_wolf, ledoit_wolf_identity, ledoit_wolf_single_factor, oas, semicovariance, denoised, detoned, gerber, graphical_lasso, regime_adjusted`.
+
+**Names and scale.** `ledoit_wolf` shrinks towards the **constant-correlation** target, `ledoit_wolf_identity` towards a scaled identity (scikit-learn's `LedoitWolf` at `ddof=0`) and `ledoit_wolf_single_factor` towards the single-index target. Every built-in except `ewma` and `regime_adjusted` (normalised weighted averages) is on the unbiased `1/(T-1)` scale of `sample`: `ledoit_wolf*`, `oas` and `semicovariance` default their `ddof` option to 1 here, while the direct functions default to `ddof=0` (the `1/T` scale of the papers and of scikit-learn). Pass `ddof=0` through `options` to get the paper scale from the registry. |
+
+**Eigen backend.** The eigen-cleaning functions (`nearest_psd`, `nearest_correlation`, `denoise_covariance`, `detone_covariance`, `gerber_covariance` with `psd=True`, and the spectral `seriation` / `schur_complementary`) take `backend="python"` (default) or `"numpy"`. The default is the standard-library Jacobi solver: deterministic and dependency-free, but `O(n^3)` per sweep and meant for up to about 100 assets. `backend="numpy"` runs the eigen-decomposition and the matrix recomposition through NumPy/LAPACK (imported lazily; `ImportError` names the `fast` extra if it is missing) and is the choice for hundreds of assets. Results agree with the Python path to about `1e-8`; an eigenvector's sign is arbitrary, so a spectral `seriation` order can come out reversed. `backend` is also accepted as an option by the `denoised` and `detoned` registry estimators.
 
 Expected returns: `ew_mean(rows, span=None, halflife=None)` (pandas `ewm(adjust=True)` weights),
 `capm_returns(rows, market, risk_free=0.0)` (per period, `rf + β(mean(m) - rf)`),
@@ -118,7 +122,7 @@ the number of views.
   size)` steps (ids `>= N` are earlier merges); Ward on Euclidean input matches scipy.
   `cut_tree(merges, n, k)`, `leaf_order(merges, n)`, `choose_n_clusters(dist, merges, "gap"|"silhouette",
   max_clusters)` (the gap rule is the largest jump between consecutive merge heights, our own
-  definition), `cluster(rows, ...)` labels, `seriation(dist, "leaf"|"spectral")`.
+  definition), `cluster(rows, ...)` labels, `seriation(dist, "leaf"|"spectral", backend="python")`.
 * `herc(rows, *, cov=None, measure="variance"|"cvar"|"mad", linkage_method="ward", distance="pearson",
   n_clusters="gap", max_clusters=None, clusters=None, alpha=0.05, names=None) -> Allocation`:
   naive risk parity `w ∝ 1/risk` inside clusters, then bottom-up over the dendrogram a node's children
@@ -130,7 +134,7 @@ the number of views.
   López de Prado's NCO with hierarchical clusters; `inner`/`outer` are any name of
   `portfolio.OPTIMIZERS`. On a block-diagonal covariance whose blocks are the clusters it equals the
   exact global minimum-variance portfolio.
-* `schur_complementary(cov, gamma=0.5, *, order="leaf"|"spectral"|permutation, ...) -> Allocation`:
+* `schur_complementary(cov, gamma=0.5, *, order="leaf"|"spectral"|permutation, ..., backend="python") -> Allocation`:
   recursive bisection on blocks augmented by `A - γ B D⁻¹ B'`. `γ = 0` is inverse-variance (HRP-like)
   bisection; any `γ` gives inverse-variance weights for a diagonal covariance. This is our own
   recursion after Cottonet and Cardinal (not verified against the source); `γ = 1` is not exactly minimum variance.

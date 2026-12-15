@@ -7,7 +7,7 @@ import random
 
 import pytest
 
-from vietquant.portfolio._linalg import inverse, jacobi_eigh
+from vietquant.numerics.linalg import eigh, inv_spd
 from vietquant.portfolio.covariance import cov_to_corr, sample_covariance
 from vietquant.portfolio.estimators import (
     capm_returns,
@@ -57,7 +57,7 @@ def test_marchenko_pastur_edges_and_density_integrates_to_one() -> None:
 def test_sample_eigenvalues_of_iid_data_sit_inside_mp_edges() -> None:
     n, t = 20, 2000
     corr, _ = cov_to_corr(sample_covariance(_iid(t, n)))
-    values, _ = jacobi_eigh(corr)
+    values, _ = eigh(corr)
     lo, hi = marchenko_pastur_edges(n, t)
     assert hi * 0.9 < values[-1] < hi * 1.12
     assert lo * 0.8 < values[0] < lo * 1.3 + 0.02
@@ -78,8 +78,8 @@ def test_denoise_keeps_the_signal_and_flattens_the_noise() -> None:
     out = denoise_covariance(rows)
     assert out.n_signal == 1
     corr0, _ = cov_to_corr(sample_covariance(rows))
-    top = jacobi_eigh(corr0)[0][-1]
-    values = jacobi_eigh(out.corr)[0]
+    top = eigh(corr0)[0][-1]
+    values = eigh(out.corr)[0]
     assert values[-1] == pytest.approx(top, rel=1e-3)  # unit-diagonal renormalisation
     assert max(values[:-1]) - min(values[:-1]) < 6e-2
     assert sum(values) == pytest.approx(n)
@@ -107,7 +107,7 @@ def test_detone_removes_the_market_component() -> None:
     base, _ = cov_to_corr(cov)
     mean_base = sum(base[i][j] for i in range(n) for j in range(n) if i != j) / (n * (n - 1))
     assert mean_base > 0.4 and abs(mean_off) < 0.1
-    values = jacobi_eigh(corr)[0]
+    values = eigh(corr)[0]
     assert min(abs(v) for v in values) < 1e-6  # singular: rank N-1
     with pytest.raises(ValueError):
         detone_covariance(cov, n)
@@ -198,9 +198,9 @@ def _frob(a: list[list[float]], b: list[list[float]]) -> float:
 
 def test_nearest_psd_is_psd_and_frobenius_minimal() -> None:
     a = _random_symmetric(3, 4)
-    assert jacobi_eigh(a)[0][0] < 0
+    assert eigh(a)[0][0] < 0
     out = nearest_psd(a)
-    assert jacobi_eigh(out)[0][0] >= -1e-12
+    assert eigh(out)[0][0] >= -1e-12
     best = _frob(a, out)
     rng = random.Random(0)
     for _ in range(3000):  # no PSD matrix found by random search is closer
@@ -212,20 +212,20 @@ def test_nearest_psd_is_psd_and_frobenius_minimal() -> None:
     psd = [[2.0, 0.5], [0.5, 1.0]]
     assert _flat(nearest_psd(psd)) == pytest.approx(_flat(psd))
     diag = nearest_psd(a, "diag", epsilon=1e-6)
-    assert jacobi_eigh(diag)[0][0] >= 1e-6 - 1e-12
+    assert eigh(diag)[0][0] >= 1e-6 - 1e-12
     with pytest.raises(ValueError):
         nearest_psd(a, "bogus")
 
 
 def test_nearest_correlation_has_unit_diagonal_and_psd() -> None:
     bad = [[1.0, 0.9, -0.9], [0.9, 1.0, 0.9], [-0.9, 0.9, 1.0]]
-    assert jacobi_eigh(bad)[0][0] < 0
+    assert eigh(bad)[0][0] < 0
     out = nearest_correlation(bad)
     assert all(out[i][i] == pytest.approx(1.0) for i in range(3))
-    assert jacobi_eigh(out)[0][0] >= -1e-9
+    assert eigh(out)[0][0] >= -1e-9
     cov = nearest_psd([[4.0, 3.9, -3.9], [3.9, 4.0, 3.9], [-3.9, 3.9, 4.0]], "higham")
     assert [cov[i][i] for i in range(3)] == pytest.approx([4.0, 4.0, 4.0])
-    assert jacobi_eigh(cov)[0][0] >= -1e-8
+    assert eigh(cov)[0][0] >= -1e-8
 
 
 def test_gerber_zero_threshold_is_average_sign_product() -> None:
@@ -249,14 +249,14 @@ def test_gerber_zero_threshold_is_average_sign_product() -> None:
     cov = gerber_covariance(comonotone, threshold=0.0)
     assert cov[0][1] == pytest.approx(math.sqrt(cov[0][0] * cov[1][1]))
     out = gerber_covariance(_iid(300, 6), 0.5)
-    assert jacobi_eigh(out)[0][0] >= -1e-8
+    assert eigh(out)[0][0] >= -1e-8
 
 
 def test_graphical_lasso_kkt_and_limits() -> None:
     s = sample_covariance(_factor(400, 5, load=0.7, seed=11))
     alpha = 0.15
     w, theta = graphical_lasso(s, alpha, tol=1e-12, max_iter=500)
-    inv_w = inverse(w)
+    inv_w = inv_spd(w)
     for i in range(5):
         assert w[i][i] == pytest.approx(s[i][i], abs=1e-8)
         for j in range(5):
@@ -268,7 +268,7 @@ def test_graphical_lasso_kkt_and_limits() -> None:
                 else:
                     assert abs(gap) <= alpha + 1e-6
     exact, prec0 = graphical_lasso(s, 0.0, tol=1e-12, max_iter=500)
-    assert _flat(prec0) == pytest.approx(_flat(inverse(s)), rel=1e-5, abs=1e-6)
+    assert _flat(prec0) == pytest.approx(_flat(inv_spd(s)), rel=1e-5, abs=1e-6)
     _, sparse = graphical_lasso(s, 10.0)
     assert all(abs(sparse[i][j]) < 1e-9 for i in range(5) for j in range(5) if i != j)
     with pytest.raises(ValueError):
@@ -329,13 +329,79 @@ def test_ew_mean_capm_and_james_stein() -> None:
 def test_estimate_covariance_ext_dispatch() -> None:
     rows = _iid(80, 4, seed=21)
     assert estimate_covariance_ext(rows, "sample") == sample_covariance(rows)
-    assert _flat(estimate_covariance_ext(rows, "oas")) == _flat(oas_covariance(rows)[0])
-    assert estimate_covariance_ext(rows, "semicovariance") == semicovariance(rows)
+    assert _flat(estimate_covariance_ext(rows, "oas")) == _flat(oas_covariance(rows, ddof=1)[0])
+    assert estimate_covariance_ext(rows, "semicovariance") == semicovariance(rows, ddof=1)
     for name in ("ledoit_wolf_single_factor", "denoised", "detoned", "gerber", "graphical_lasso"):
         out = estimate_covariance_ext(rows, name)
         assert len(out) == 4
     assert estimate_covariance_ext(rows, "regime_adjusted", halflife=10)[0][0] > 0
     with pytest.raises(ValueError, match="unknown covariance"):
         estimate_covariance_ext(rows, "nope")
-    with pytest.raises(ValueError, match="no options"):
+    with pytest.raises(ValueError, match="only the option ddof"):
         estimate_covariance_ext(rows, "oas", x=1)
+
+
+def test_registry_shrinkers_share_the_unbiased_scale_of_sample() -> None:
+    rows = _iid(40, 3, seed=5)
+    t = len(rows)
+    factor = t / (t - 1.0)
+    for name in ("ledoit_wolf", "ledoit_wolf_identity", "ledoit_wolf_single_factor", "oas",
+                 "semicovariance"):  # fmt: skip
+        default = _flat(estimate_covariance_ext(rows, name))
+        papers = _flat(estimate_covariance_ext(rows, name, ddof=0))
+        assert default == pytest.approx([v * factor for v in papers], rel=1e-12), name
+    # the intensity does not depend on the divisor
+    assert (
+        ledoit_wolf_shrinkage(rows, "single_factor", ddof=1)[1]
+        == ledoit_wolf_shrinkage(rows, "single_factor")[1]
+    )
+    assert oas_covariance(rows, ddof=1)[1] == oas_covariance(rows)[1]
+    with pytest.raises(ValueError, match="ddof"):
+        estimate_covariance_ext(rows, "ledoit_wolf", ddof=2)
+
+
+# --------------------------------------------------------------- opt-in NumPy backend
+
+
+def _close(a: list[list[float]], b: list[list[float]], tol: float = 1e-8) -> bool:
+    return all(abs(x - y) <= tol * (1.0 + abs(y)) for ra, rb in zip(a, b, strict=True)
+               for x, y in zip(ra, rb, strict=True))  # fmt: skip
+
+
+def test_numpy_backend_matches_the_pure_python_eigen_cleaning() -> None:
+    pytest.importorskip("numpy")
+    rows = _iid(60, 12, seed=7)
+    cov = sample_covariance(rows)
+    for method in ("spectral", "diag", "higham"):
+        assert _close(
+            nearest_psd(cov, method, epsilon=1e-6, backend="numpy"),
+            nearest_psd(cov, method, epsilon=1e-6),
+        ), method
+    indefinite = [[1.0, 0.9, 0.1], [0.9, 1.0, 0.9], [0.1, 0.9, 1.0]]
+    indefinite[0][2] = indefinite[2][0] = -0.9
+    assert _close(nearest_correlation(indefinite, backend="numpy"), nearest_correlation(indefinite))
+    for method in ("constant", "target_shrink"):
+        a = denoise_covariance(rows, method=method)
+        b = denoise_covariance(rows, method=method, backend="numpy")
+        assert a.n_signal == b.n_signal
+        assert b.eigenvalues == pytest.approx(a.eigenvalues, rel=1e-9, abs=1e-12)
+        assert _close(b.cov, a.cov) and _close(b.corr, a.corr)
+    assert _close(detone_covariance(cov, 2, backend="numpy"), detone_covariance(cov, 2))
+    assert _close(gerber_covariance(rows, backend="numpy"), gerber_covariance(rows), tol=1e-7)
+    # options reach the registry estimators
+    assert _close(
+        estimate_covariance_ext(rows, "denoised", backend="numpy"),
+        estimate_covariance_ext(rows, "denoised"),
+    )
+    assert _close(
+        estimate_covariance_ext(rows, "detoned", backend="numpy"),
+        estimate_covariance_ext(rows, "detoned"),
+    )
+
+
+def test_unknown_eigen_backend_is_refused() -> None:
+    cov = sample_covariance(_iid(30, 4))
+    with pytest.raises(ValueError, match="backend"):
+        nearest_psd(cov, backend="cuda")
+    with pytest.raises(ValueError, match="backend"):
+        detone_covariance(cov, backend="auto")

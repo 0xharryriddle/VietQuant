@@ -44,6 +44,16 @@ print(validate_event_order(fixed).ok)                        # True
 first and prefer fixing clock synchronisation at the source. `HftBacktest` itself sorts each clock
 stably (`on_disorder="sort"`) or refuses disordered input (`on_disorder="raise"`).
 
+A `local_ts` below its `exch_ts` (the local clock runs behind the venue's) would show the strategy
+an event before it happened: a bid-sweeping print stamped 200 ns early lets the strategy cancel
+ahead of it. `HftBacktest` therefore counts such events (`bt.disorder["negative_latency"]`,
+`bt.negative_latency`), and with `on_disorder="sort"` raises their local stamp to the exchange stamp
+(the `fix_negative_latency` repair of `correct_event_order`, without its sort; the count is in
+`result.stats["negative_latency_events"]`). With `on_disorder="raise"` it refuses the tape. A
+local clock stepping back between two events *of one exchange stamp* is not counted as disorder
+(see the order of a block below). `vietquant hft calibrate` reports the minimum feed lag and flags a
+negative one ([calibration](hft-calibration.md)).
+
 ### Loading data
 
 | function | source |
@@ -60,6 +70,22 @@ Snapshots become *differences* against the previous snapshot, so a periodic snap
 like a mass cancellation to a queue model. Trades without an aggressor get one inferred from the
 shadow book (above mid buy, below sell, at mid the previous direction). Off-grid prices or sizes
 raise `ValueError`.
+
+`events_from_runtime` follows the runtime venue's book rules, so both engines see one book:
+
+* **Block order.** A print and the depth change it caused carry one exchange stamp (a block time)
+  but arrive as separate messages with different local stamps. In a run of events with the same
+  `exch_ts` the print goes just before the depth change at its price on the resting side, whichever
+  arrived first, so a print that exactly empties the queue ahead of an order is not counted twice
+  (once by the clamp to the new size, once as a trade).
+* **Old news.** A snapshot or delta stamped *before* the last quote is clipped to the touch the
+  runtime venue holds (`quote_onto_depth`): it cannot put a level through that touch, and the
+  touch keeps its size. A late delta no longer leaves a better-than-touch level on the book.
+* **Empty side.** A `QuoteTick` without a bid (or ask) clears that side.
+
+Converting 120 000 runtime events (20-level snapshots, quotes, deltas and prints; 1.35 million tape
+events) takes 0.82 s instead of 1.38 s, and `Order.copy` takes 0.18 µs instead of 0.70 µs (best of
+four runs on one synthetic tape, same machine).
 
 `HftAsset(symbol, tick_size, lot_size, multiplier, ladder=None)` defines the grid
 (`HftAsset.from_instrument(instrument)`, `HftAsset.from_rules(rules)` for a market profile).
@@ -133,7 +159,7 @@ on_disorder)`
 | `wait_order_response(order_id, timeout_ns=-1)` | run until any response for the order reaches you; `True` if it did |
 | `wait_next_feed(include_order_resp=False, timeout_ns=-1)` | run to the next local feed event |
 | `submit_buy_order` / `submit_sell_order(order_id, price, qty, tif, otype, wait)` | `Decimal` price/size (floats are refused); `*_ticks` variants take integers |
-| `cancel(order_id, wait=False)` | request cancel; rejected if the order already filled |
+| `cancel(order_id, wait=False)` | request cancel; rejected if the order already filled. `order.req` stays `CANCEL` until the cancel is answered (`CANCELED` or a reject): the ack of the NEW it overtook, or of an expiry, does not clear it |
 | `modify(order_id, price, qty, wait=False)` | `qty` is the new total size; same price and smaller size keeps priority, otherwise priority is lost |
 | `depth` | the book **as you currently see it** (`best_bid_tick`, `best_bid_price`, `bid_qty_at_tick`, `bid_levels(n)`, `mid_price`, ...) |
 | `last_trades`, `clear_last_trades()` | local trade prints `(ts, aggressor, tick, lots)` |
@@ -269,7 +295,9 @@ that executed anything), `qty_fill_ratio`, `orders_by_status`, queue stats (`res
 `cancel_races_lost`, mean entry/response latency. Sharpe/Sortino use equity *increments* per
 `record_interval_ns` bucket annualised with `sqrt(365 days / interval)`; the default assumes
 continuous time, so for a venue open a few hours a day pass your own `periods_per_year` to
-`vietquant.hft.stats.build_result`.
+`vietquant.hft.stats.build_result`. They are `vietquant.analytics.sharpe_ratio` and `sortino_ratio` of
+the increments (sample standard deviation, `None` for fewer than two increments or a flat series);
+`max_drawdown` is in currency units (`analytics.max_drawdown_amount`), not a fraction.
 
 ## Accelerated screening (needs NumPy)
 
@@ -291,7 +319,13 @@ synthetic/lead_lag/csv/jsonl; `local_latency_ns` re-stamps a recording's local c
 trade; see [Cross-venue market making](cross-venue.md)), `initial_cash`, `record_interval_ns`, `strategy`
 (`{"name": "market_maker", ...}`, `{"name": "touch_maker", "qty_lots": 1, "max_position": 5}` (post-only,
 joins the best bid and ask), `{"name": "cross_maker", "ref": ..., ...}` or
-`{"callable": "pkg.mod:fn", "params": {...}}`; see `vietquant.hft.strategies`). The
+`{"callable": "pkg.mod:fn", "params": {...}}`; see `vietquant.hft.strategies`;
+`cross_maker_params(params, asset)` turns the parameters of the runtime `cross_venue_maker` (seconds,
+`Decimal` sizes) into those of the tick maker (nanoseconds, lots), so a config runs in both engines
+with every control, and `max_feed_lag_ns` (default 2 s) pulls both quotes at a wake-up while the
+latest depth event of the traded book or of the reference is older than that on the local clock
+(`bt.current_timestamp` minus its exchange stamp), counted in `lag_pulls`; `bt.feed_ts_ns` and
+`bt.ref_feed_ts_ns(name)` are those stamps). The
 synthetic generator makes the example run offline:
 
 ```python

@@ -121,7 +121,8 @@ def _list(args: argparse.Namespace) -> int:
         for entry in item["slots"]:
             rows = entry.get("components")
             if rows is None:
-                print(f"   slot {entry['id']}")
+                missing = "  (needs vietquant-agents)" if entry.get("installed") is False else ""
+                print(f"   slot {entry['id']}{missing}")
                 continue
             off = sum(not row["enabled"] for row in rows)
             extra = sum(row["source"] != "builtin" for row in rows)
@@ -156,7 +157,10 @@ def _show(args: argparse.Namespace) -> int:
         print(f"bridge modules: {', '.join(item.modules)}")
     for entry in document["slots"]:
         rows = entry.get("components")
-        print(f"slot {entry['id']}" + ("" if rows is None else f": {_count(len(rows))}"))
+        note = "" if rows is None else f": {_count(len(rows))}"
+        if entry.get("installed") is False:
+            note = " (needs vietquant-agents)"
+        print(f"slot {entry['id']}{note}")
     return 0
 
 
@@ -261,9 +265,9 @@ def _top(args: argparse.Namespace) -> int:
 
 
 def _doctor(args: argparse.Namespace) -> int:
-    from vietquant import layers_tools
+    from vietquant import devtools
 
-    report = layers_tools.doctor(args.layer, selftest=not args.no_selftest, strict=args.strict)
+    report = devtools.doctor(args.layer, selftest=not args.no_selftest, strict=args.strict)
     if args.json:
         _emit(report)
         return 0 if report["ok"] else 1
@@ -294,9 +298,9 @@ def _doctor(args: argparse.Namespace) -> int:
 
 
 def _deps(args: argparse.Namespace) -> int:
-    from vietquant import layers_tools
+    from vietquant import devtools
 
-    result = layers_tools.deps(args.module)
+    result = devtools.deps(args.module)
     if args.json:
         _emit(result)
         return 0
@@ -327,9 +331,9 @@ def _deps(args: argparse.Namespace) -> int:
 
 
 def _extract(args: argparse.Namespace) -> int:
-    from vietquant import layers_tools
+    from vietquant import devtools
 
-    result = layers_tools.extract(
+    result = devtools.extract(
         args.modules,
         args.out,
         deferred=args.deferred,

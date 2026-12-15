@@ -49,7 +49,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from vietquant.lab import LabConfigError, _int, _number, _object, _text, _timestamp
+from vietquant.core.spec import LabConfigError, _int, _number, _object, _text, _timestamp
 from vietquant.plugins import PluginError
 from vietquant.rl import ope
 from vietquant.rl.agents import Agent, agent_class, make_agent

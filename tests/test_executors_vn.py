@@ -9,7 +9,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant import markets
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.executors import (
     Barriers,
     CloseType,
@@ -23,7 +24,7 @@ from vietquant.backtest.executors import (
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData
 from vietquant.runtime.executors import RuntimeExecutorStrategy
-from vietquant.runtime.node import Runtime
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.replay import bar_events
 from vietquant.runtime.venues.sim import SimulatedVenue
 

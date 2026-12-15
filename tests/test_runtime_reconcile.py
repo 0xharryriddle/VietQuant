@@ -25,8 +25,10 @@ from vietquant.runtime.events import (
     PositionEvent,
     QuoteTick,
 )
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.killswitch import read_state
-from vietquant.runtime.node import NodeConfigError, Runtime, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.reconcile import (
     Kind,
     LocalOrder,
@@ -298,7 +300,7 @@ def node_config(**overrides: object) -> dict[str, object]:
     return config
 
 
-async def until(predicate: Callable[[], object], timeout: float = 3.0) -> None:
+async def until(predicate: Callable[[], object], timeout: float = 3.0) -> None:  # noqa: ASYNC109
     deadline = time.monotonic() + timeout
     while not predicate():
         if time.monotonic() > deadline:
@@ -306,7 +308,7 @@ async def until(predicate: Callable[[], object], timeout: float = 3.0) -> None:
         await asyncio.sleep(0.005)
 
 
-async def drive(node: TradingNode, scenario: Callable[[], object], timeout: float = 5.0):
+async def drive(node: TradingNode, scenario: Callable[[], object], timeout: float = 5.0):  # noqa: ASYNC109
     """Run ``node`` as a task, wait until it is started, run ``scenario`` (a coroutine
     function) against it, stop the node and return its result."""
     task = asyncio.create_task(node.run_live(install_signal_handlers=False))

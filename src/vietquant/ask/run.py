@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from vietquant import analytics
 from vietquant import markets as market_registry
 from vietquant.ask import analyses
 from vietquant.ask.plan import AskError, ResearchPlan, plan_command, plan_question
@@ -192,6 +193,7 @@ class _Run:
     def _load_pack(self, path: str) -> dict[str, Any]:
         """Register a verified data pack (the manifest must sit under an allowed root)."""
         from vietquant import lab
+        from vietquant.core.spec import _instrument
         from vietquant.data.pack import PackError, load_pack, pack_provenance
 
         manifest = Path(path)
@@ -208,8 +210,8 @@ class _Run:
             raise AskError(f"data pack: {exc}") from None
         if len(bars.symbols) > 64:
             raise AskError("data pack: more than 64 symbols")
-        instruments = {s: lab._instrument({}, s) for s in bars.symbols}  # noqa: SLF001
-        return self.session._register(f"pack:{self.pack['pack_name']}", bars, instruments)  # noqa: SLF001
+        instruments = {s: _instrument({}, s) for s in bars.symbols}
+        return self.session._register(f"pack:{self.pack['pack_name']}", bars, instruments)
 
     def _bind(self, args: Mapping[str, Any]) -> dict[str, Any]:
         out = {k: (self.handle if v == "$data" else v) for k, v in args.items()}
@@ -250,7 +252,7 @@ class _Run:
     # -- statistical steps
     def _data(self) -> Any:
         """The bars the research may see (a sealed lockbox stays hidden)."""
-        return self.session._visible(self.session.datasets[self.handle].data)  # noqa: SLF001
+        return self.session._visible(self.session.datasets[self.handle].data)
 
     def _market_series(self) -> tuple[list[int], list[float]]:
         return analyses.market_returns(self._data())
@@ -316,8 +318,8 @@ class _Run:
                 data, band=float(rules.band.pct), side=args["side"], horizon=args["horizon"]
             )
         if tool == "stat_kelly":
-            _, rets = self._market_series()
-            return analyses.kelly(rets)
+            stamps, rets = self._market_series()
+            return analyses.kelly(rets, analytics.infer_periods_per_year(stamps))
         raise _StepError(f"unknown analysis {tool!r}")
 
 
@@ -638,7 +640,9 @@ def _compare(run: _Run) -> _Outcome:
     base = [tb_map[t] for t in common]
     treat = [tt_map[t] for t in common]
     metric = meta["metric"]
-    boot = analyses.paired_bootstrap(base, treat, metric=metric, seed=plan.seed)
+    boot = analyses.paired_bootstrap(
+        base, treat, metric=metric, seed=plan.seed, periods_per_year=tb.periods_per_year
+    )
     audit = _audit_state(run, meta.get("audit_step"))
     p = boot["p_better"]
     if boot["n_obs"] < MIN_COMPARE_OBS:
@@ -984,7 +988,7 @@ def _factor(run: _Run) -> _Outcome:
         "trials": {"n": n, "budget": plan.budget},
         "deflated_sharpe": dsr, "pbo": report["pbo"],
         "lookahead_audit": "not_run", "lockbox": "not_used",
-        "n_obs": len(run._data().timeline),  # noqa: SLF001
+        "n_obs": len(run._data().timeline),
     }  # fmt: skip
     return _Outcome(verdict, claim, metrics, evidence, limits)
 

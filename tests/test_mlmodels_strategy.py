@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 from mlmodels_support import START, H
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.core.domain import Side, from_ns
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.features import compute_features
@@ -122,7 +123,7 @@ class _Ctx:
 
 def _step(strategy: MLSignalStrategy, ctx: _Ctx, scores: dict[str, float], ts: int) -> None:
     ctx.ts_ns = ts
-    strategy._by_ts[ts] = scores  # noqa: SLF001
+    strategy._by_ts[ts] = scores
     strategy.on_bar(ctx)  # type: ignore[arg-type]
 
 
@@ -189,17 +190,17 @@ def test_probability_sizing_follows_the_bet_size_formula() -> None:
     strategy = MLSignalStrategy(base, prediction="probability", size_step=0.01, long_only=False)
     for p in (0.55, 0.7, 0.9, 0.3):
         z = (p - 0.5) / math.sqrt(p * (1 - p))
-        assert strategy._bet(p) == pytest.approx(2 * NormalDist().cdf(z) - 1)  # noqa: SLF001
-    assert strategy._bet(0.5) == pytest.approx(0.0)  # noqa: SLF001
+        assert strategy._bet(p) == pytest.approx(2 * NormalDist().cdf(z) - 1)
+    assert strategy._bet(0.5) == pytest.approx(0.0)
     from vietquant.ml.sizing import bet_size_probability, discretize_signal
 
     for p in (0.0, 0.2, 0.55, 0.93, 1.0):  # the strategy delegates to the sizing module
-        assert strategy._bet(p) == bet_size_probability(p)  # noqa: SLF001
-    assert strategy._discrete(0.337) == discretize_signal(0.337, 0.01)  # noqa: SLF001
+        assert strategy._bet(p) == bet_size_probability(p)
+    assert strategy._discrete(0.337) == discretize_signal(0.337, 0.01)
     ctx = _Ctx(["A", "B"], {})
     strategy.on_start(ctx)  # type: ignore[arg-type]
     _step(strategy, ctx, {"A": 0.9, "B": 0.3}, 1)
-    m_a, m_b = strategy._bet(0.9), strategy._bet(0.3)  # noqa: SLF001
+    m_a, m_b = strategy._bet(0.9), strategy._bet(0.3)
     assert dict(ctx.orders) == pytest.approx(
         {"A": round(m_a, 2) * 0.95 / 2, "B": round(m_b, 2) * 0.95 / 2}
     )

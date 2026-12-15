@@ -237,6 +237,9 @@ def becker_parkinson_vol(
 # --------------------------------------------------------------------------- generation 2
 
 
+_RESUM_RATIO = 1e3  # a popped square above 1000x the remaining sum triggers an exact rebuild
+
+
 def _rolling_slope(
     y: Sequence[float | None], x: Sequence[float | None], window: int, *, intercept: bool
 ) -> Out:
@@ -245,11 +248,13 @@ def _rolling_slope(
     out: Out = [None] * n
     buf: deque[tuple[float, float]] = deque()
     sx = sy = sxx = sxy = 0.0
+    updates = 0  # slides since the sums were last exact
     for t in range(n):
         yt, xt = y[t], x[t]
         if yt is None or xt is None:
             buf.clear()
             sx = sy = sxx = sxy = 0.0
+            updates = 0
             continue
         buf.append((xt, yt))
         sx += xt
@@ -262,6 +267,19 @@ def _rolling_slope(
             sy -= oy
             sxx -= ox * ox
             sxy -= ox * oy
+            # Subtracting a value that dwarfs what is left leaves its rounding error (about
+            # 1e-16 * ox^2) in the sums; rebuild them exactly from the window instead.  Smaller
+            # errors add up over a long series, so the sums are also rebuilt once every
+            # ``window`` slides (amortised O(1) a bar).
+            updates += 1
+            if updates >= window or (
+                max(ox * ox, abs(ox * oy)) > _RESUM_RATIO * max(sxx, abs(sxy))
+            ):
+                updates = 0
+                sx = math.fsum(p[0] for p in buf)
+                sy = math.fsum(p[1] for p in buf)
+                sxx = math.fsum(p[0] * p[0] for p in buf)
+                sxy = math.fsum(p[0] * p[1] for p in buf)
         if len(buf) < window:
             continue
         if intercept:

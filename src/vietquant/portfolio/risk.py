@@ -17,17 +17,22 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from statistics import NormalDist
 
-from vietquant.portfolio._linalg import (
+from vietquant.analytics import conditional_value_at_risk, value_at_risk
+from vietquant.numerics.linalg import (
     Matrix,
     check_covariance,
-    chol_solve,
     cholesky,
     dot,
     matmul,
     matvec,
-    quad,
     solve,
     transpose,
+)
+from vietquant.numerics.linalg import (
+    cho_solve as chol_solve,
+)
+from vietquant.numerics.linalg import (
+    quad_form as quad,
 )
 from vietquant.portfolio.covariance import as_returns, sample_covariance
 
@@ -109,33 +114,36 @@ def _level(level: float) -> float:
     return float(level)
 
 
-def _losses(series: Sequence[float]) -> list[float]:
-    out = sorted(-float(v) for v in series)
+def _returns(series: Sequence[float]) -> list[float]:
+    out = [float(v) for v in series]
     if len(out) < 2 or not all(math.isfinite(v) for v in out):
         raise ValueError("need at least two finite returns")
     return out
 
 
 def historical_var(series: Sequence[float], level: float = 0.95) -> float:
-    """Empirical VaR: the ``ceil(level · T)``-th smallest loss (a loss, so ``-return``)."""
+    """Empirical VaR: the ``ceil(level · T)``-th smallest loss (a loss, so ``-return``).
+
+    The one library-wide definition, :func:`vietquant.analytics.value_at_risk`, which explains
+    the quantile convention (not the interpolated type-7 quantile).
+    """
     level = _level(level)
-    losses = _losses(series)
-    k = max(1, math.ceil(level * len(losses) - 1e-12))
-    return losses[k - 1]
+    return _defined(value_at_risk(_returns(series), level))
 
 
 def historical_cvar(series: Sequence[float], level: float = 0.95) -> float:
     """Expected shortfall (Rockafellar–Uryasev): ``VaR + E[(L − VaR)+] / (1 − level)``.
 
-    With ``level·T`` an integer this is the mean of the worst ``(1 − level)·T`` losses.
+    With ``level·T`` an integer this is the mean of the worst ``(1 − level)·T`` losses.  The one
+    library-wide definition, :func:`vietquant.analytics.conditional_value_at_risk`.
     """
     level = _level(level)
-    losses = _losses(series)
-    t = len(losses)
-    k = max(1, math.ceil(level * t - 1e-12))
-    var = losses[k - 1]
-    tail = math.fsum(max(v - var, 0.0) for v in losses)
-    return var + tail / ((1.0 - level) * t)
+    return _defined(conditional_value_at_risk(_returns(series), level))
+
+
+def _defined(value: float | None) -> float:
+    assert value is not None  # the series is non-empty
+    return value
 
 
 def parametric_var(

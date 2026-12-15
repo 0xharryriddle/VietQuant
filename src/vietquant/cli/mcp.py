@@ -7,7 +7,7 @@ import argparse
 
 def add_mcp_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``mcp`` on the top-level parser."""
-    from vietquant.mcp.server import add_arguments
+    from vietquant.mcp._args import add_arguments
 
     mcp = commands.add_parser(
         "mcp",

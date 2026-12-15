@@ -6,7 +6,6 @@ import argparse
 import http.server
 import json
 import threading
-import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -263,8 +262,9 @@ def test_language_heuristic() -> None:
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     seen: list[dict[str, str]] = []
+    release = threading.Event()  # set when the test ends: lets a held ``/slow.xml`` handler go
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         type(self).seen.append({"path": self.path, "agent": self.headers.get("User-Agent", "")})
         if self.path.startswith("/feed.xml"):
             body = RSS.encode("utf-8")
@@ -279,8 +279,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
             return
         elif self.path == "/slow.xml":
-            time.sleep(1.5)
-            body = RSS.encode("utf-8")
+            # Never answers until the test is over, so any client timeout fires first.
+            type(self).release.wait(30)
+            self.close_connection = True
+            return
         else:
             self.send_error(404)
             return
@@ -297,12 +299,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def server() -> Iterator[str]:
     _Handler.seen = []
+    _Handler.release = threading.Event()
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     try:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"
     finally:
+        _Handler.release.set()
         httpd.shutdown()
         httpd.server_close()
 
@@ -329,7 +335,7 @@ def test_fetch_errors_hide_the_query_string(server: str) -> None:
         fetch_feed(f"{server}/missing.xml?key=SECRET")
     assert "SECRET" not in str(excinfo.value)
     with pytest.raises(NewsError, match="request failed"):
-        fetch_feed(f"{server}/slow.xml", timeout=0.2)
+        fetch_feed(f"{server}/slow.xml", timeout=0.05)
     with pytest.raises(NewsError, match="only http"):
         fetch_feed("file:///etc/passwd")
     with pytest.raises(NewsError, match="only http"):

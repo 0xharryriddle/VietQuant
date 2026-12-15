@@ -275,20 +275,6 @@ class TuneResult:
 
 
 # ---------------------------------------------------------------------------- selection
-def _sharpe_stats(returns: Sequence[float]) -> tuple[float, float, float, int] | None:
-    n = len(returns)
-    if n < 4:
-        return None
-    mean = statistics.fmean(returns)
-    std = statistics.pstdev(returns)
-    if std <= 0:
-        return None
-    z = [(r - mean) / std for r in returns]
-    skew = sum(v**3 for v in z) / n
-    kurt = sum(v**4 for v in z) / n
-    return mean / std, skew, kurt, n
-
-
 def selection_report(
     trials: Sequence[Trial],
     best: Trial,
@@ -338,15 +324,19 @@ def selection_report(
         return None if values is None else [sign * v for v in values]
 
     wseries = basis(winner)
-    stats = None if wseries is None else _sharpe_stats(wseries)
-    if stats is not None:
-        sr, skew, kurt, obs = stats
+    sr = None if wseries is None or len(wseries) < 4 else analytics.sharpe_ratio(wseries, 1)
+    if wseries is not None and sr is not None:
         report["sharpe"] = sr
         report["sharpe_basis"] = "excess_over_reference" if use_excess else "returns"
-        report["psr_zero"] = analytics.probabilistic_sharpe_ratio(sr, 0.0, obs, skew, kurt)
-        srs = [s[0] for t in reps if (b := basis(t)) is not None and (s := _sharpe_stats(b))]
+        report["psr_zero"] = analytics.psr(wseries)
+        srs = [
+            v
+            for t in reps
+            if (b := basis(t)) is not None and len(b) >= 4
+            if (v := analytics.sharpe_ratio(b, 1)) is not None
+        ]
         variance = statistics.variance(srs) if len(srs) > 1 else 0.0
-        report["dsr"] = analytics.deflated_sharpe_ratio(sr, obs, skew, kurt, max(n, 1), variance)
+        report["dsr"] = analytics.dsr(wseries, max(n, 1), variance)
     with_returns = [t for t in reps if t.returns is not None]
     lengths = {len(t.returns or ()) for t in with_returns}
     if n > 1 and len(with_returns) == n and len(lengths) == 1 and next(iter(lengths)) >= 4:
@@ -896,7 +886,7 @@ def run_tune(config: Mapping[str, Any]) -> TuneResult:
     or ``max_budget``), ``seed``, ``validation`` (``episodes``, ``seed``, ``n_boot``) and an
     optional ``title``.  Invalid configs raise ``ValueError`` naming the field.
     """
-    from vietquant.lab import _object
+    from vietquant.core.spec import _object
 
     spec = _object(
         config, "config",

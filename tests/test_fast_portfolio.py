@@ -9,7 +9,8 @@ import pytest
 
 np = pytest.importorskip("numpy", reason="install the optional fast extra")
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest  # noqa: E402
+from vietquant.backtest.config import BacktestConfig  # noqa: E402
+from vietquant.backtest.engine import run_backtest  # noqa: E402
 from vietquant.backtest.execution import BpsCommission, CompositeCost, FixedBpsSlippage, SellTax  # noqa: E402
 from vietquant.backtest.strategy import Strategy  # noqa: E402
 from vietquant.data.bars import MarketData, synthetic_universe  # noqa: E402
@@ -292,7 +293,7 @@ def oracle(
     sl=None,
     tp=None,
     tsl=None,
-    act=None,  # noqa: E741
+    act=None,
     time_bars=None,
     fee=0.0,
     slip=0.0,

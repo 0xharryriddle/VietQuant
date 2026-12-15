@@ -14,7 +14,11 @@ from pathlib import Path
 import pytest
 
 from vietquant import lab
-from vietquant.tools.dispatch import invoke_local_tool
+from vietquant.app import AppServer
+from vietquant.data.spec import load_data
+from vietquant.localtool.dispatch import invoke_local_tool
+from vietquant.market.payload import _bucket_trades
+from vietquant.market.spec import book_spec
 from vietquant.viz import dashboard
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,7 +103,7 @@ def test_backtest_config_rejects_invalid_input(mutation, message: str) -> None:
 def test_csv_backtest_matches_synthetic_backtest(tmp_path: Path) -> None:
     from vietquant.data.bars import write_bars_csv
 
-    loaded = lab.load_data(SMALL_BACKTEST["data"])
+    loaded = load_data(SMALL_BACKTEST["data"])
     bars = [
         loaded.data.bar(symbol, ts)
         for symbol in loaded.data.symbols
@@ -116,13 +120,13 @@ def test_csv_backtest_matches_synthetic_backtest(tmp_path: Path) -> None:
 
 
 def test_book_payload_is_consistent_with_simulation() -> None:
-    spec = lab.book_spec(SMALL_BOOK)
+    spec = book_spec(SMALL_BOOK)
     simulation = lab.run_book(spec)
     payload = lab.book_payload(spec, simulation)
     dashboard.validate_payload(payload)
     assert len(payload["frames"]) == len(simulation.snapshots)
     assert len(payload["trades"]) == len(simulation.trades) > 0
-    bucketed = sum(len(b) for b in lab._bucket_trades(simulation.snapshots, simulation.trades))
+    bucketed = sum(len(b) for b in _bucket_trades(simulation.snapshots, simulation.trades))
     assert bucketed == len(simulation.trades)
     for frame in payload["frames"]:
         if frame["bids"] and frame["asks"]:
@@ -131,7 +135,7 @@ def test_book_payload_is_consistent_with_simulation() -> None:
 
 
 def test_stream_frames_match_batch_payload() -> None:
-    spec = lab.book_spec(SMALL_BOOK)
+    spec = book_spec(SMALL_BOOK)
     batch = lab.book_payload(spec, lab.run_book(spec))
     streamed = list(lab.stream_frames(spec))
     assert len(streamed) == len(batch["frames"])
@@ -143,11 +147,11 @@ def test_stream_frames_match_batch_payload() -> None:
 
 def test_book_spec_rejects_invalid_input() -> None:
     with pytest.raises(lab.LabConfigError, match="duration_s"):
-        lab.book_spec({**SMALL_BOOK, "duration_s": 10_000})
+        book_spec({**SMALL_BOOK, "duration_s": 10_000})
     with pytest.raises(lab.LabConfigError, match="agent.type"):
-        lab.book_spec({**SMALL_BOOK, "agent": {"type": "random"}})
+        book_spec({**SMALL_BOOK, "agent": {"type": "random"}})
     with pytest.raises(lab.LabConfigError, match="flow"):
-        lab.book_spec({**SMALL_BOOK, "flow": {"no_such_param": 1}})
+        book_spec({**SMALL_BOOK, "flow": {"no_such_param": 1}})
 
 
 def test_cli_backtest_book_demo_and_refusals(tmp_path: Path) -> None:
@@ -202,27 +206,27 @@ def test_tool_lab_methods_are_bounded_and_synthetic_only() -> None:
     assert any(metric["key"] == "trades" and metric["value"] > 0 for metric in book["metrics"])
 
 
-def test_live_server_streams_frames_and_guards_host() -> None:
-    from vietquant.live import LiveServer
-
-    spec = lab.book_spec(SMALL_BOOK)
+def test_live_page_streams_frames_and_guards_host(tmp_path: Path) -> None:
+    spec = book_spec(SMALL_BOOK)
     with pytest.raises(ValueError, match="loopback"):
-        LiveServer(spec, host="0.0.0.0", port=0)
-    server = LiveServer(spec, port=0, speed=1000, max_frames=5).start()
+        AppServer(host="0.0.0.0", port=0, workspace=tmp_path, live=(spec, 1.0))
+    server = AppServer(port=0, workspace=tmp_path, live=(spec, 1000.0), max_frames=5).start()
     try:
-        with urllib.request.urlopen(server.url, timeout=10) as response:
-            assert b"/stream" in response.read()
-        with urllib.request.urlopen(server.url + "stream", timeout=10) as response:
+        with urllib.request.urlopen(server.url + "live", timeout=10) as response:
+            assert b"/api/live" in response.read()
+            assert "connect-src 'self'" in response.headers["Content-Security-Policy"]
+        with urllib.request.urlopen(server.url + "api/live?speed=0.1", timeout=10) as response:
             assert response.headers["Content-Type"] == "text/event-stream"
             events = response.read().decode().strip().split("\n\n")
         names = [event.split("\n", 1)[0] for event in events]
-        assert names == ["event: meta"] + ["event: frame"] * 5
+        assert names == ["event: meta"] + ["event: frame"] * 5  # pinned speed ignores the query
         frame = json.loads(events[1].split("data: ", 1)[1])
         assert {"t", "bids", "asks", "trades", "agent"} <= set(frame)
-        forged = urllib.request.Request(server.url, headers={"Host": "evil.example"})
-        with pytest.raises(urllib.error.HTTPError) as denied:
-            urllib.request.urlopen(forged, timeout=10)
-        assert denied.value.code == 403
+        for path in ("live", "api/live"):
+            forged = urllib.request.Request(server.url + path, headers={"Host": "evil.example"})
+            with pytest.raises(urllib.error.HTTPError) as denied:
+                urllib.request.urlopen(forged, timeout=10)
+            assert denied.value.code == 403
     finally:
         server.shutdown()
 
@@ -238,7 +242,7 @@ def test_market_making_baselines_rank_inventory_control_first() -> None:
         lab.evaluate_market_making(episodes=0)
 
 
-def test_review_regressions_factor_href_and_bind_host() -> None:
+def test_review_regressions_factor_href_and_bind_host(tmp_path: Path) -> None:
     config = deepcopy(SMALL_BACKTEST)
     config["analysis"]["factor"] = {"type": "momentum", "lookback": 2, "skip": 3}
     with pytest.raises(lab.LabConfigError, match="skip must be smaller"):
@@ -249,14 +253,16 @@ def test_review_regressions_factor_href_and_bind_host() -> None:
     assert "orderbook.html" in dashboard.render_index(
         [{"title": "x", "href": "orderbook.html"}], title="t"
     )
-    from vietquant.live import LiveServer
-
     with pytest.raises(ValueError, match="loopback"):
-        LiveServer(lab.book_spec(SMALL_BOOK), host="::1", port=0)
+        AppServer(host="::1", port=0, workspace=tmp_path, live=(book_spec(SMALL_BOOK), 1.0))
+    for speed in (0.0, 1000.5):
+        with pytest.raises(ValueError, match="speed"):
+            AppServer(port=0, workspace=tmp_path, live=(book_spec(SMALL_BOOK), speed))
 
 
 def test_ruined_backtest_still_summarizes() -> None:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.strategy import Strategy
     from vietquant.core.domain import NS_PER_DAY, Bar, Instrument
     from vietquant.data.bars import MarketData

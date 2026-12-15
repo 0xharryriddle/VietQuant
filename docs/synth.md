@@ -52,7 +52,7 @@ The regime chain spends 71% of its time in the calm state and has expected regim
 
 ## Calibration
 
-`fit_gbm`, `fit_ou`, `fit_garch` and `fit_merton` take a series (a list of floats, a `Table`-like or `MarketData` with `symbol=` and `field=`) and return frozen parameter dataclasses. Each has `.simulate(...)` and `.to_dict()`, so a fit can be turned straight back into scenarios. The fits are small implementations (MLE, AR(1) regression, quasi-MLE with Nelder–Mead, EM), not production calibrators.
+`fit_gbm`, `fit_ou`, `fit_garch` and `fit_merton` take a series (a list of floats, a `Table`-like or `MarketData` with `symbol=` and `field=`) and return frozen parameter dataclasses. Each has `.simulate(...)` and `.to_dict()`, so a fit can be turned straight back into scenarios. The fits are small implementations (MLE, AR(1) regression, quasi-MLE with Nelder–Mead, EM; `fit_garch` is `vietquant.stats.fit_garch` and its result carries `converged`), not production calibrators.
 
 ```python
 import math

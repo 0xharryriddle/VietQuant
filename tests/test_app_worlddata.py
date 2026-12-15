@@ -6,7 +6,6 @@ import http.client
 import json
 import sys
 import threading
-import time
 import types
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,9 +13,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from waiting_support import Changes
 
 from vietquant.adapters.base import AdapterError
 from vietquant.app import server as server_module
+from vietquant.app import worlddata
 from vietquant.app.server import AppServer
 from vietquant.data.provenance import Citation
 from vietquant.macro import regions
@@ -28,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JSON_HEADERS = {"Content-Type": "application/json", "X-VietQuant": "1"}
 SECRET = "s3cret-key-value"
 GATE = threading.Event()
+JOBS = Changes()
 
 
 def _cite(name: str, code: str) -> Citation:
@@ -182,6 +184,7 @@ def server(tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
+    JOBS.tap(monkeypatch, worlddata._Job, "finish")
     monkeypatch.delenv("WD_FAKE_KEY", raising=False)
     monkeypatch.setitem(sys.modules, "vietquant.macro.concepts", _fake_concepts())
     GATE.set()
@@ -239,14 +242,14 @@ def seed(server, code="seeded", area="VNM", frequency="A"):
     return f"wd-fake:{code}"
 
 
-def wait_job(server, job_id, timeout=15):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+def wait_job(server, job_id):
+    """The job once it left ``running``; woken by ``_Job.finish``, not by polling the clock."""
+
+    def finished():
         job = get_json(server, f"/api/world/job?id={job_id}")
-        if job["status"] != "running":
-            return job
-        time.sleep(0.05)
-    raise AssertionError("job did not finish")
+        return job if job["status"] != "running" else None
+
+    return JOBS.wait_for(finished, "the job to finish")
 
 
 # ---------------------------------------------------------------------------- store path
@@ -501,9 +504,12 @@ def test_csv_cells_that_look_like_formulas_are_neutralised():
 
 
 def test_series_list_filters(server):
+    # the store is shared with the module's other tests, which seed series of their own
     seed(server, "listed", "THA")
+    seed(server, "unlisted", "VNM")
     found = get_json(server, "/api/world/series?area=THA")["series"]
-    assert [m["id"] for m in found] == ["wd-fake:listed"]
+    assert "wd-fake:listed" in [m["id"] for m in found]
+    assert {m["area"] for m in found} == {"THA"}
     assert get_json(server, "/api/world/series?query=listed%20title")["series"][0]["area"] == "THA"
 
 
@@ -613,15 +619,21 @@ def test_panel_export(server):
 # ---------------------------------------------------------------------------- sync job
 
 
-def test_sync_job_continues_past_a_country_without_data(server):
-    job = post(server, "/api/world/sync", {"concept": "gdp", "areas": ["VNM", "LAO", "THA"]}, 202)
-    done = wait_job(server, job["id"])
-    assert done["status"] == "done" and (done["ok"], done["failed"]) == (2, 1) and done["done"] == 3
-    failed = next(r for r in done["rows"] if r["status"] == "failed")
-    assert failed["label"].endswith("LAO") and failed["message"] == "Lao has no series"
-    assert (
-        get_json(server, "/api/world/panel?concept=gdp&areas=VNM,THA")["coverage"]["countries"] == 2
-    )
+def test_sync_job_continues_past_a_country_without_data(tmp_path):
+    # a store of its own: the sync writes the gdp series of VNM and THA that the panel tests seed
+    app = AppServer(port=0, workspace=tmp_path, macro_store=tmp_path / "macro.sqlite").start()
+    try:
+        body = {"concept": "gdp", "areas": ["VNM", "LAO", "THA"]}
+        job = post(app, "/api/world/sync", body, 202)
+        done = wait_job(app, job["id"])
+        assert done["status"] == "done" and (done["ok"], done["failed"]) == (2, 1)
+        assert done["done"] == 3
+        failed = next(r for r in done["rows"] if r["status"] == "failed")
+        assert failed["label"].endswith("LAO") and failed["message"] == "Lao has no series"
+        panel = get_json(app, "/api/world/panel?concept=gdp&areas=VNM,THA")
+        assert panel["coverage"]["countries"] == 2
+    finally:
+        app.shutdown()
 
 
 @pytest.mark.parametrize(

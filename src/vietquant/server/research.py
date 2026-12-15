@@ -154,9 +154,9 @@ def _data_spec(value: object, req: Request, where: str = "data") -> dict[str, An
 
 def _load(spec: dict[str, Any], req: Request) -> Any:
     """Load a (guarded) data spec through the lab and enforce the size cap."""
-    from vietquant import lab
+    from vietquant.data.spec import load_data
 
-    loaded = lab.load_data(spec, base_dir=_base_dir(req))
+    loaded = load_data(spec, base_dir=_base_dir(req))
     data = loaded.data
     if len(data.symbols) > MAX_SYMBOLS or len(data.symbols) * len(data.timeline) > MAX_BARS:
         raise _bad(f"the data is limited to {MAX_SYMBOLS} symbols and {MAX_BARS} bars in total.")
@@ -185,8 +185,13 @@ def _evaluator(config: dict[str, Any], req: Request) -> Any:
 def _space(value: object) -> dict[str, Any]:
     """A search space whose parameter and derived names pass the shared allowlist."""
     from vietquant import lab
+    from vietquant.research.search import SearchError, check_untrusted_spec
 
     space = _object(value, "space")
+    try:
+        check_untrusted_spec(space)
+    except SearchError as exc:
+        raise _bad(str(exc)) from None
     params = space.get("params") if isinstance(space.get("params"), dict) else space
     if not 1 <= len(params) <= MAX_SPACE_PARAMS:
         raise _bad(f"space needs 1 to {MAX_SPACE_PARAMS} parameters.")
@@ -828,24 +833,28 @@ async def _audit_lookahead(req: Request) -> dict | Response:
     def job() -> dict[str, Any]:
         from vietquant import lab
         from vietquant.backtest.strategy import build_strategy
+        from vietquant.core.spec import resolve_file_params
+        from vietquant.lab.config import _BACKTEST_KEYS, _exit_rules
         from vietquant.research.lookahead import audit_lookahead
 
         with _invalid():
-            unknown = sorted(set(config) - lab._BACKTEST_KEYS)
+            unknown = sorted(set(config) - _BACKTEST_KEYS)
             if unknown:
                 raise _bad(f"config has unknown keys {unknown}.")
             loaded = _load(config["data"], req)
             base = _base_dir(req)
             name, params = lab.strategy_spec(config["strategy"])
-            params = lab.resolve_file_params(params, base)
+            params = resolve_file_params(params, base)
             bt_config = lab.backtest_config(config, loaded.data.symbols, base_dir=base)
             instruments = loaded.instruments
             if bt_config.markets:
                 instruments = lab.with_market_instruments(instruments, bt_config.markets)
-            exits = lab._exit_rules(config.get("exits"))
+            exits = _exit_rules(config.get("exits"))
 
             def factory(_data: Any) -> Any:
-                return lab._with_exits(build_strategy(name, params), exits)
+                from vietquant.lab.config import _with_exits
+
+                return _with_exits(build_strategy(name, params), exits)
 
             report = audit_lookahead(
                 factory,

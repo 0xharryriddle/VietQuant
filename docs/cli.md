@@ -1,6 +1,10 @@
 # CLI reference
 
-Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`, `markets`, `providers` and `live` print readable text and accept `--json`. A command exits with `0` on success and `2` on invalid input. Run `vietquant <command> --help` for the full list of options. All files named below are synthetic examples under [`examples/`](../examples).
+Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`, `markets`, `providers` and `live` print readable text and accept `--json`. A command exits with `0` on success and `2` on invalid input. Run `vietquant <command> --help` for the full list of options. `vietquant --help` lists every command from a table in `vietquant/cli/parser.py` without importing the commands' modules; running a command imports only that command's module. `vietquant mcp --help` shows the tool groups as a pointer: an unknown name for `--toolsets` lists the valid ones. All files named below are synthetic examples under [`examples/`](../examples).
+
+## Two distributions
+
+The commands `agent`, `ask`, `card`, `evalbench`, `evals`, `learn`, `marketplace`, `mcp`, `news`, `product`, `publish`, `quickstart`, `recipes`, `registry`, `research-auto`, `studio`, `training` and `video`, and the signal-feed subcommands of `feed` (`init`, `publish`, `close`, `sign`, `verify`, `track`, `show`), belong to the `vietquant-agents` distribution ([install](getting-started.md#install)). `vietquant --help` lists them all; with the core alone it marks them `[needs vietquant-agents]`, and running one prints a single line with the install command and exits 2. The options that write a Research Card from a core command (`lab backtest --card`, `fund … --card`, `hft study --card` and `--json`) do the same. `feed record` and `feed tail` are core commands.
 
 ## Kit
 
@@ -18,7 +22,7 @@ Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`,
 | `vietquant doctor [--json]` | Report runtime information for bug reports. |
 | `vietquant lab backtest CONFIG [--html F] [--payload F] [--card OUT] [--lang vi\|en]` | Run a backtest config ([reference](configuration.md#backtest-config)). |
 | `vietquant lab book [CONFIG] [--seed N] [--duration S] [--html F] [--payload F]` | Simulate an order book ([reference](configuration.md#order-book-config)). |
-| `vietquant lab live [CONFIG] [--port 8765] [--speed X] [--open]` | Stream a simulated book live in the browser. |
+| `vietquant lab live [CONFIG] [--port 8765] [--speed X] [--open]` | Stream a simulated book live in the browser; served by the `vietquant app` server on `127.0.0.1`. |
 | `vietquant lab demo --out DIR [--open]` | Write the demo dashboards and an index page. |
 | `vietquant lab synth --symbols A,B --out F [--periods N] [--seed N]` | Write a synthetic OHLCV CSV. |
 | `vietquant lab strategies` | List strategies with their default parameters. |

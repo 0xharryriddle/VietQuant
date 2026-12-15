@@ -24,7 +24,7 @@ LAB_MODULES = (
     "vietquant.core.domain",
     "vietquant.data.bars",
     "vietquant.lab",
-    "vietquant.live",
+    "vietquant.app.server",
     "vietquant.market.book",
     "vietquant.market.flow",
     "vietquant.market.micro",
@@ -80,7 +80,7 @@ def main() -> None:
         refused = _cli("lab", "backtest", str(root / "examples/lab/orderbook.json"))
         _require(refused.returncode == 2 and not refused.stdout, "invalid config accepted")
 
-    from vietquant.tools.dispatch import invoke_local_tool
+    from vietquant.localtool.dispatch import invoke_local_tool
 
     book = invoke_local_tool(
         {"method": "lab_orderbook", "params": {"duration_s": 5, "seed": 3, "depth": 5}}
@@ -88,16 +88,23 @@ def main() -> None:
     trades = next(m["value"] for m in book["metrics"] if m["key"] == "trades")
     _require(trades > 0, "tool order book produced no trades")
 
-    from vietquant import lab
-    from vietquant.live import LiveServer
+    from vietquant.app import AppServer
+    from vietquant.market.spec import book_spec
 
-    server = LiveServer(lab.book_spec({"duration_s": 5}), port=0, speed=1000, max_frames=3)
-    server.start()
-    try:
-        with urllib.request.urlopen(server.url + "stream", timeout=30) as response:
-            events = response.read().decode().strip().split("\n\n")
-    finally:
-        server.shutdown()
+    with tempfile.TemporaryDirectory() as workspace:
+        server = AppServer(
+            port=0,
+            workspace=Path(workspace),
+            live=(book_spec({"duration_s": 5}), 1000.0),
+            max_frames=3,
+        ).start()
+        try:
+            with urllib.request.urlopen(server.url + "api/live", timeout=30) as response:
+                events = response.read().decode().strip().split("\n\n")
+            with urllib.request.urlopen(server.url + "live", timeout=30) as response:
+                _require(b"api/live" in response.read(), "live page")
+        finally:
+            server.shutdown()
     _require(len(events) == 4 and events[0].startswith("event: meta"), "live stream framing")
     print("Wheel lab: demo dashboards, CSV backtest, refusal, tool and live stream: OK")
 

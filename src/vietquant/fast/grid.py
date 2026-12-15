@@ -136,7 +136,13 @@ def _sma_grid(panel: Any, base: Mapping[str, Any], sets: Sequence[Mapping[str, A
 
 
 def _metrics(equity: Any, turnover: Any, ppy: int) -> dict[str, Any]:
-    """Vectorised twins of the :mod:`vietquant.analytics` formulas for ``(P, T)`` equity."""
+    """Vectorised twins of the :mod:`vietquant.analytics` formulas for ``(P, T)`` equity.
+
+    Sample (``ddof=1``) standard deviation, the analytics flat-series rule and ``NaN`` where
+    analytics returns ``None`` (reported as ``None`` by :func:`_opt`); a path that touches zero
+    equity is additionally marked undefined.  ``tests/test_metrics_conventions.py`` pins the
+    parity with :func:`vietquant.analytics.sharpe_ratio` and ``max_drawdown``.
+    """
     periods = equity.shape[1] - 1
     ruined = equity.min(axis=1) <= 0
     with np.errstate(all="ignore"):
@@ -309,7 +315,7 @@ def _simulate_stops(
 
     sim = ctx["sim"]
     spec = make_stop_spec(ctx["stops"], stop_sets)
-    common = portfolio._common(  # noqa: SLF001 - shared validation of the order-driven core
+    common = portfolio._common(
         ctx["panel"],
         fees=sim["costs_bps"] / 1e4,
         slippage=sim["slippage_bps"] / 1e4,
@@ -320,7 +326,7 @@ def _simulate_stops(
         stops=spec,
         leverage=None,
     )
-    run = portfolio._build_spec(  # noqa: SLF001
+    run = portfolio._build_spec(
         "weights",
         ctx["panel"],
         common,
@@ -329,9 +335,9 @@ def _simulate_stops(
         stops=spec,
         weights=w,
     )
-    result = portfolio._run(  # noqa: SLF001
+    result = portfolio._run(
         run, max_chunk_mb=ctx["max_chunk_mb"], keep_weights=False, engine=ctx["sim_engine"]
-    )  # noqa: SLF001
+    )
     return result.equity, result.turnover
 
 
@@ -430,7 +436,7 @@ def _parallel(
     if engine == "process" and not isinstance(signal_fn, str):
         try:
             pickle.dumps(signal_fn)
-        except Exception as exc:  # noqa: BLE001 - any pickling failure
+        except Exception as exc:
             raise ValueError(
                 f"engine='process' needs a picklable signal function ({exc}); "
                 "use a module-level function or engine='thread'"
@@ -589,9 +595,9 @@ def sweep(
     if sim_engine != "numpy":
         from vietquant.fast import portfolio
 
-        sim_engine = portfolio._resolve_engine(sim_engine)  # noqa: SLF001 - "auto" -> numba/numpy
+        sim_engine = portfolio._resolve_engine(sim_engine)
         if sim_engine == "numba":
-            portfolio._numba_kernel()  # noqa: SLF001 - fail early, naming the extra
+            portfolio._numba_kernel()
     if isinstance(signal_fn, str):
         if signal_fn not in SIGNALS:
             raise ValueError(f"unknown signal {signal_fn!r}; choose from {sorted(SIGNALS)}")

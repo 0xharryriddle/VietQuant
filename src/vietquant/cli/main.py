@@ -10,12 +10,20 @@ from importlib.metadata import version
 from typing import Any
 
 from vietquant.cli.common import _MAX_CLI_INPUT_CHARS
-from vietquant.cli.parser import build_parser
+from vietquant.cli.parser import FEED_SIGNAL_COMMANDS, build_parser
 from vietquant.cli.research import run_csv_research, run_manifest
 from vietquant.cli.store import run_store, run_stream_journal
 from vietquant.cli.strategy import run_temporal_strategy
 from vietquant.core.identity import _require_valid_unicode
 from vietquant.core.jsonio import _load_strict_json
+from vietquant.distribution import AgentsNotInstalled
+from vietquant.localtool.dispatch import _walk_forward_request, invoke_local_tool
+from vietquant.localtool.session import (
+    LocalToolSession,
+    _AsciiJsonlWriter,
+    _InputWouldBlock,
+    run_tool_session,
+)
 from vietquant.research.decision import _UnsupportedResearchOptions
 from vietquant.sim.episode import replay_policy_tape
 from vietquant.sim.ledger import simulate_scenario
@@ -29,13 +37,6 @@ from vietquant.sim.stream import (
     replay_numeric_stream,
     replay_numeric_stream_chunk,
     replay_stream_episode,
-)
-from vietquant.tools.dispatch import _walk_forward_request, invoke_local_tool
-from vietquant.tools.session import (
-    LocalToolSession,
-    _AsciiJsonlWriter,
-    _InputWouldBlock,
-    run_tool_session,
 )
 
 
@@ -52,19 +53,23 @@ def environment_info() -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run one ``vietquant`` command; a command of a layer that is switched off exits 2."""
+    """Run one ``vietquant`` command.
+
+    A command of a layer that is switched off, or one that needs the ``vietquant-agents``
+    distribution when that is not installed, prints one line and exits 2.
+    """
     from vietquant.layers import LayerOffError
 
     try:
         return _run(argv)
-    except LayerOffError as exc:
+    except (LayerOffError, AgentsNotInstalled) as exc:
         print(f"vietquant: error: {exc}", file=sys.stderr)
         return 2
 
 
 def _run(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    tokens = sys.argv[1:] if argv is None else argv
+    args = build_parser(tokens).parse_args(tokens)
     try:
         for value in vars(args).values():
             if isinstance(value, str):
@@ -339,11 +344,10 @@ def _run(argv: list[str] | None = None) -> int:
 
         return run_serve(args)
 
-    if args.command == "feed":
-        from vietquant.cli.feed import SIGNAL_COMMANDS, run_feed_command
+    if args.command == "feed" and getattr(args, "feed_command", None) in FEED_SIGNAL_COMMANDS:
+        from vietquant.cli.feed import run_feed_command
 
-        if getattr(args, "feed_command", None) in SIGNAL_COMMANDS:
-            return run_feed_command(args)
+        return run_feed_command(args)
 
     if args.command in {"live", "feed"}:
         from vietquant.cli.live import run_live

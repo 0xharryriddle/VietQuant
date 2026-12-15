@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 from vietquant.adapters.base import AdapterError, OrderRequest, ProviderInfo
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import Side
@@ -32,7 +33,8 @@ from vietquant.runtime.events import (
     QuoteTick,
     TradeTick,
 )
-from vietquant.runtime.node import NodeConfigError, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.recorder import MemorySink
 from vietquant.runtime.strategy import Strategy, register_strategy
 
@@ -296,7 +298,7 @@ def test_record_then_replay_reproduces_the_backtest(tmp_path):
     for key in ("commission_bps", "sell_tax_bps"):  # fees now come from the explicit rules
         del replay_cfg["venue"][key]
     replay_cfg["venue"]["max_leverage"] = "1"  # the synthetic default, stated explicitly here
-    from vietquant.runtime.node import rules_from_instrument
+    from vietquant.runtime.rules import rules_from_instrument
 
     instruments, _ = synthetic_universe(
         ["AAA", "BBB", "CCC"], start=datetime.fromisoformat(START), periods=150, seed=21
@@ -323,7 +325,7 @@ def test_record_to_the_lake_and_replay_from_it(tmp_path):
     pytest.importorskip("pyarrow")
     pytest.importorskip("duckdb")
     from vietquant.lake import Lake
-    from vietquant.runtime.node import rules_from_instrument
+    from vietquant.runtime.rules import rules_from_instrument
 
     root = tmp_path / "lake"
     original = TradingNode(
@@ -662,6 +664,66 @@ def test_broker_venue_forwards_orders_routes_events_and_seeds_the_ledger():
     assert any("ledger seeded from broker" in log.message for log in result.logs)
 
 
+@pytest.mark.parametrize("terminal", [OrderState.CANCELED, OrderState.EXPIRED])
+def test_a_fill_that_arrives_after_the_cancel_report_still_reaches_the_ledger(terminal):
+    class LateFill(FakeBroker):
+        """Accepts the order, reports it ``terminal`` with 2 of 3 filled, then sends the fill."""
+
+        async def submit(self, order):
+            self.submitted.append(order)
+            now = time.time_ns()
+            common = dict(
+                ts_event=now,
+                ts_init=now,
+                client_order_id=order.client_order_id,
+                instrument=order.instrument,
+                side=order.side,
+                quantity=order.quantity,
+                order_type=order.order_type,
+                price=order.price,
+            )
+            self._out.put_nowait(
+                OrderEvent(state=OrderState.ACCEPTED, venue_order_id="B1", **common)
+            )
+            self._out.put_nowait(OrderEvent(state=terminal, filled=D(2), **common))
+            self._out.put_nowait(
+                FillEvent(
+                    ts_event=now,
+                    ts_init=now,
+                    client_order_id=order.client_order_id,
+                    instrument=order.instrument,
+                    side=order.side,
+                    price=D(95),
+                    quantity=D(2),
+                    fee=D("0.5"),
+                    trade_id="LATE-1",
+                )
+            )
+
+    broker = LateFill(paper=True, cash="5000")
+    feed = FakeFeed([quote(0), 0.2])
+    cfg = broker_config(
+        "paper",
+        strategies=[
+            {
+                "name": "buy_once",
+                "params": {"qty": "3", "kind": "limit", "price": "95"},
+                "instruments": ["FAKE:A"],
+                "id": "buyer",
+            }
+        ],
+    )
+    node = TradingNode(cfg, rules={"*": RULES}, provider_factory=factory_for(feed, broker))
+    result = asyncio.run(node.run_live(install_signal_handlers=False))
+    assert [(f.quantity, f.price) for f in result.fills] == [(D(2), D(95))]
+    (position,) = result.positions
+    assert (position.quantity, position.average_price) == (D(2), D(95))
+    assert result.account.cash == D(5000) - D(2) * 95 - D("0.5")
+    assert result.orders[-1].state is terminal  # the late fill did not reopen the order
+    assert result.summary()["order_states"] == {terminal.value: 1}
+    assert not result.killed
+
+
 def test_broker_submit_failure_becomes_a_rejected_order():
     class Broken(FakeBroker):
         async def submit(self, order):
@@ -723,6 +785,7 @@ def test_live_mode_runs_through_the_broker_when_both_guards_are_given(monkeypatc
                 "max_gross_exposure": "50000",
                 "daily_loss_limit": "500",
             },
+            killswitch={"stale_data_ms": 5000},
         ),
         allow_live=True,
         rules={"*": RULES},
@@ -923,7 +986,7 @@ def test_sigint_shuts_a_live_session_down_gracefully():
 
 
 def test_venue_exceptions_reject_the_order_instead_of_losing_it():
-    from vietquant.runtime.node import Runtime
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.venues.sim import SimulatedVenue
 
     class Exploding(SimulatedVenue):
@@ -940,7 +1003,7 @@ def test_venue_exceptions_reject_the_order_instead_of_losing_it():
 
 
 def test_venue_reports_for_unknown_orders_raise_in_backtests_and_are_logged_live():
-    from vietquant.runtime.node import Runtime
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.oms import UnknownOrder
     from vietquant.runtime.venues.sim import SimulatedVenue
 

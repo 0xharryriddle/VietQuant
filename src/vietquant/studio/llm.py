@@ -59,14 +59,14 @@ def _urllib_transport(timeout: float) -> Transport:
     def send(url: str, headers: dict[str, str], body: bytes) -> bytes:
         if not url.lower().startswith(("http://", "https://")):
             raise LLMError("LLM base_url must start with http:// or https://")
-        request = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
         # urllib copies request headers to the target of a redirect, even on another host; an
         # unredirected header stays with the host the user configured
         auth = request.headers.pop("Authorization", None)
         if auth is not None:
             request.add_unredirected_header("Authorization", auth)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
             raise LLMError(f"LLM endpoint answered HTTP {exc.code}") from None

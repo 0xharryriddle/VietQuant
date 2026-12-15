@@ -10,7 +10,10 @@
    simulated clock instead of the wall clock.  The replay is recorded and audited as well, and its
    orders, fills and P&L are set against the paper session's.
 3. **Tick simulator.**  :class:`vietquant.hft.strategies.CrossVenueMaker` runs on the same
-   recording in :class:`~vietquant.hft.engine.HftBacktest` with the matching parameters and the
+   recording in :class:`~vietquant.hft.engine.HftBacktest`, fed what the replay is fed (the
+   traded instrument's books, best bid/offer and trades, the reference's quotes) and given every
+   parameter of the config (:func:`~vietquant.hft.strategies.cross_maker_params`: the regime and
+   kit controls, ``count_resting``, ``stale_on_silence``, the feed-lag limit, ...), with the
    risk-averse queue, the setup of ``examples/hft/cross_venue_grid.py``.
 
     python examples/live/verify_paper_session.py examples/live/paper_cross_venue_maker.json \\
@@ -33,7 +36,7 @@ from vietquant.hft.asset import FeeModel, HftAsset
 from vietquant.hft.engine import HftBacktest
 from vietquant.hft.latency import ConstantLatency
 from vietquant.hft.reference import ref_from_runtime
-from vietquant.hft.strategies import CrossVenueMaker
+from vietquant.hft.strategies import CrossVenueMaker, cross_maker_params
 from vietquant.runtime.audit import audit_recording, options_from_config
 from vietquant.runtime.node import TradingNode
 from vietquant.runtime.replay import merge_events
@@ -95,12 +98,17 @@ def tick_sim(config: dict[str, Any], recording: Path, rules: dict) -> dict[str, 
         p = entry_cfg["params"]
         traded, ref = p["instrument"], p["reference"]
         r, rr = rules[traded], rules[ref]
-        traded_files = instrument_files(recording, traded, ("book", "book_delta", "trade"))
+        traded_files = instrument_files(recording, traded, MARKET_KINDS)
         ref_files = instrument_files(recording, ref, ("quote",))
         asset = HftAsset(symbol=traded, tick_size=tick_at(r, traded_files), lot_size=r.lot_size)
         ref_asset = HftAsset(symbol=ref, tick_size=tick_at(rr, ref_files), lot_size=rr.lot_size)
         tape = hd.events_from_runtime(merge_events(*traded_files), asset, instrument=traded)
-        ref_events = ref_from_runtime(merge_events(*ref_files), ref_asset, instrument=ref)
+        ref_events = ref_from_runtime(
+            merge_events(*ref_files),
+            ref_asset,
+            instrument=ref,
+            prices_only=not p.get("stale_on_silence", False),  # silence needs the size updates
+        )
         bt = HftBacktest(
             tape,
             asset,
@@ -113,16 +121,8 @@ def tick_sim(config: dict[str, Any], recording: Path, rules: dict) -> dict[str, 
             record_interval_ns=1_000_000_000,
             refs={"ref": (ref_asset, ref_events)},
         )
-        qty = int(Decimal(p["quote_size"]) / r.lot_size)
-        hs = float(p.get("half_spread_bps", 2))
-        CrossVenueMaker(
-            ref="ref",
-            half_spread_bps=hs,
-            qty_lots=qty,
-            max_position=int(Decimal(p["max_position"]) / r.lot_size),
-            skew_bps=float(p.get("skew_bps", hs)),
-            requote_ticks=int(p.get("requote_ticks", 1)),
-        )(bt)
+        maker = CrossVenueMaker(**cross_maker_params(p, asset))
+        maker(bt)
         st = bt.finish().stats
         out[traded] = {
             "events": len(tape),
@@ -132,12 +132,17 @@ def tick_sim(config: dict[str, Any], recording: Path, rules: dict) -> dict[str, 
             "turnover": float(st["traded_value"]),
             "fees": float(st["fees"]),
             "net_pnl": float(st["pnl"]),
+            "requotes": maker.requotes,
+            "stale_pulls": maker.stale_pulls,
+            "lag_pulls": maker.lag_pulls,
+            "paused": maker.paused,
+            "feed_disorder": bt.disorder,
         }
         print(f"tick simulator {traded}: {out[traded]}", flush=True)
     return out
 
 
-def tick_at(rules, files: list[Path]) -> Decimal:  # noqa: ANN001
+def tick_at(rules, files: list[Path]) -> Decimal:
     """The tick simulator needs one flat tick: the ladder's tick at the first recorded price."""
     for event in merge_events(*files):
         price = getattr(event, "price", None) or getattr(event, "bid", None)

@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("matplotlib")
 
-from vietquant.studio import formats as F  # noqa: E402
+from vietquant.studio import formats as F
 
 CANVASES = (F.X_WIDE, F.PORTRAIT, F.STORY)
 FRAME = F.Frame(

@@ -132,11 +132,12 @@ def run_backtest(config_json: str, base_dir: str | None) -> dict[str, Any]:
 
     from vietquant import lab
     from vietquant.backtest.tables import result_tables
+    from vietquant.data.spec import load_data
 
     config = json.loads(config_json)
     base = None if base_dir is None else Path(base_dir)
     run = lab.run_backtest_config(config, base_dir=base)
-    loaded = lab.load_data(config["data"], base_dir=base)
+    loaded = load_data(config["data"], base_dir=base)
     return {"run": run, "tables": result_tables(run.result, loaded.instruments)}
 
 
@@ -185,13 +186,14 @@ def book_tables(payload: dict[str, Any]) -> dict[str, Any]:
 
 def run_book(config_json: str, seed: int | None, duration: float | None) -> dict[str, Any]:
     from vietquant import lab
+    from vietquant.market.spec import book_spec
 
     config = json.loads(config_json) or {}
     if seed is not None:
         config["seed"] = seed
     if duration is not None:
         config["duration_s"] = duration
-    spec = lab.book_spec(config)
+    spec = book_spec(config)
     payload = lab.book_payload(spec, lab.run_book(spec))
     return {"payload": payload, "tables": book_tables(payload)}
 
@@ -1464,15 +1466,17 @@ def audit_lookahead(config_json: str, base_dir: str | None, options_json: str) -
 
     from vietquant import lab
     from vietquant.backtest.strategy import build_strategy
+    from vietquant.core.spec import resolve_file_params
+    from vietquant.data.spec import load_data
     from vietquant.research.lookahead import audit_lookahead as run
 
     spec = json.loads(config_json)
     if not isinstance(spec, dict) or "data" not in spec or "strategy" not in spec:
         raise ValueError("config must be an object with 'data' and 'strategy'")
     base = None if base_dir is None else Path(base_dir)
-    loaded = lab.load_data(spec["data"], base_dir=base)
-    name, params = lab._strategy_spec(spec["strategy"])
-    params = lab._resolve_file_params(params, base)
+    loaded = load_data(spec["data"], base_dir=base)
+    name, params = lab.strategy_spec(spec["strategy"])
+    params = resolve_file_params(params, base)
     config = lab.backtest_config(spec, loaded.data.symbols, base_dir=base)
     instruments = loaded.instruments
     if config.markets:

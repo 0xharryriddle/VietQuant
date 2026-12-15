@@ -309,7 +309,7 @@ def test_concurrent_writers_do_not_corrupt(tmp_path: Path) -> None:
                         lag=LAG,
                         fetched_at=utc(2025, 1, 1) + timedelta(days=worker * 10 + i),
                     )
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=work, args=(n,)) for n in range(4)]

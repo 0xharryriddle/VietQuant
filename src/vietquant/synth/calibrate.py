@@ -24,7 +24,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from vietquant.numerics.optimize import nelder_mead
+from vietquant.stats.volatility import fit_garch as _stats_fit_garch
 from vietquant.synth import models
 
 MAX_JUMPS = 6
@@ -156,6 +156,7 @@ class GARCHParams:
     beta: float
     mu: float = 0.0
     loglik: float = float("nan")
+    converged: bool = True
 
     @property
     def unconditional_variance(self) -> float:
@@ -173,26 +174,6 @@ class GARCHParams:
         return asdict(self)
 
 
-def _sigmoid(u: float) -> float:
-    return 1.0 / (1.0 + math.exp(-u)) if u >= 0 else math.exp(u) / (1.0 + math.exp(u))
-
-
-def _garch_theta(u: Sequence[float]) -> tuple[float, float, float]:
-    persistence, share = _sigmoid(u[1]) * 0.9999, _sigmoid(u[2])
-    return math.exp(u[0]), persistence * share, persistence * (1.0 - share)
-
-
-def _garch_nll(u: list[float], z: Sequence[float]) -> float:
-    if max(abs(v) for v in u) > 30:
-        return 1e18
-    omega, alpha, beta = _garch_theta(u)
-    h, nll = 1.0, 0.0
-    for v in z:
-        nll += math.log(h) + v * v / h
-        h = omega + alpha * v * v + beta * h
-    return 0.5 * nll
-
-
 def fit_garch(
     data: Any,
     *,
@@ -203,32 +184,16 @@ def fit_garch(
 ) -> GARCHParams:
     """Gaussian quasi-MLE for GARCH(1,1) (consistent under non-normal innovations).
 
-    Returns are standardised by their sample sd for conditioning, the recursion starts
-    at the sample variance, and the optimiser is run from several starting points
-    keeping the best likelihood.  ``loglik`` is the Gaussian log-likelihood in original units.
+    A thin wrapper over :func:`vietquant.stats.fit_garch` (the library's single GARCH fitter):
+    the recursion starts at the unconditional variance, the optimiser runs from several starting
+    points and ``converged`` reports whether its last polish closed the simplex.  ``loglik`` is
+    the Gaussian log-likelihood in original units.
     """
     r = _log_returns(data, kind, symbol, field, minimum=50)
-    mu = sum(r) / len(r) if demean else 0.0
-    x = [v - mu for v in r]
-    var = sum(v * v for v in x) / len(x)
-    if var <= 0:
-        raise ValueError("series has zero variance")
-    sd = math.sqrt(var)
-    z = [v / sd for v in x]
-    best_u, best_f = None, float("inf")
-    for persistence, share, omega in ((0.95, 0.1, 0.05), (0.8, 0.3, 0.2), (0.98, 0.05, 0.02)):
-        u0 = [
-            math.log(omega),
-            math.log(persistence / (1 - persistence)),
-            math.log(share / (1 - share)),
-        ]
-        u, fv = nelder_mead(lambda p: _garch_nll(p, z), u0)
-        if fv < best_f:
-            best_u, best_f = u, fv
-    assert best_u is not None
-    omega, alpha, beta = _garch_theta(best_u)
-    loglik = -best_f - 0.5 * len(z) * math.log(2 * math.pi) - len(z) * math.log(sd)
-    return GARCHParams(omega * var, alpha, beta, mu, loglik)
+    model = _stats_fit_garch(r, mean=demean, dist="normal")
+    return GARCHParams(
+        model.omega, model.alpha, model.beta, model.mu, model.loglik, model.converged
+    )
 
 
 @dataclass(frozen=True, slots=True)

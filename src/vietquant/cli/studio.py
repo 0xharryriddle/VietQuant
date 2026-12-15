@@ -2,7 +2,8 @@
 
 Every report is a bundle directory: ``thread.vi.txt`` / ``thread.en.txt`` (copy-ready X posts
 with their weighted lengths), ``article.<lang>.md``, ``charts/*.png`` (with the ``[studio]``
-extra), ``facts.json`` and a ``manifest.json`` of sha256 hashes that ``studio verify`` checks.
+extra of vietquant-agents), ``facts.json`` and a ``manifest.json`` of sha256 hashes that
+``studio verify`` checks.
 Nothing is posted anywhere: the owner reviews and publishes by hand.
 """
 

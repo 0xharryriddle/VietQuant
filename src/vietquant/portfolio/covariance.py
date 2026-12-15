@@ -4,6 +4,14 @@ Inputs are ``(names, rows)`` pairs (see :func:`as_returns`): ``rows[t][i]`` is t
 asset ``i`` in period ``t``.  All estimators are per-period covariances; scale by the number
 of periods per year yourself.
 
+Divisor convention.  The estimators registered in ``covariance_estimators`` share one scale:
+sums of cross-products are divided by ``T - 1`` (``ddof=1``, what :func:`sample_covariance`
+does).  The shrinkage and semicovariance functions follow their papers and default to ``ddof=0``
+(``1/T``, the scikit-learn and PyPortfolioOpt scale) when called directly; ``ddof=1`` multiplies
+the whole result by ``T / (T - 1)`` and leaves the shrinkage intensity unchanged, and the
+registry passes ``ddof=1`` unless the caller says otherwise.  :func:`ewma_covariance` is a
+normalised weighted average and has no divisor.
+
 * :func:`sample_covariance` – unbiased (``ddof=1``) sample covariance.
 * :func:`ewma_covariance` – RiskMetrics exponentially weighted moving covariance,
   ``S = sum_t w_t r_t r_t'`` with ``w_t ∝ λ^(T-1-t)`` normalised to one (zero-mean convention
@@ -13,6 +21,11 @@ of periods per year yourself.
   ``S`` is the ``1/n`` sample covariance used in those papers.  Limits: assumes i.i.d.
   observations; the constant-correlation intensity is the plug-in estimate and may be clipped
   to ``[0, 1]``.
+
+Registry names and their shrinkage targets: ``ledoit_wolf`` is the **constant-correlation**
+target (Ledoit & Wolf 2003); ``ledoit_wolf_identity`` is the scaled-identity target of
+``sklearn.covariance.LedoitWolf`` (equal to it at ``ddof=0``); ``ledoit_wolf_single_factor`` is
+the single-index target.  The name ``ledoit_wolf`` is kept because stored configurations use it.
 """
 
 from __future__ import annotations
@@ -22,7 +35,7 @@ from collections.abc import Mapping, Sequence
 from operator import mul
 from typing import Any
 
-from vietquant.portfolio._linalg import Matrix, check_covariance, check_square
+from vietquant.numerics.linalg import Matrix, check_covariance, check_square
 from vietquant.tables import Table
 
 __all__ = [
@@ -155,8 +168,7 @@ def _gram(cols: list[list[float]], scale: float) -> Matrix:
 def sample_covariance(returns: Sequence[Sequence[float]], *, ddof: int = 1) -> Matrix:
     """Sample covariance with divisor ``T - ddof`` (default unbiased)."""
     rows = _rows(returns)
-    if ddof not in (0, 1):
-        raise ValueError("ddof must be 0 or 1")
+    check_ddof(ddof)
     return _gram(_centered(_columns(rows)), 1.0 / (len(rows) - ddof))
 
 
@@ -191,26 +203,48 @@ def ewma_covariance(
     return out
 
 
+def check_ddof(ddof: int) -> int:
+    """Validate the divisor offset (0: ``1/T``, 1: ``1/(T-1)``)."""
+    if isinstance(ddof, bool) or ddof not in (0, 1):
+        raise ValueError("ddof must be 0 or 1")
+    return ddof
+
+
+def ddof_scale(n: int, ddof: int) -> float:
+    """Factor turning a ``1/n`` covariance into a ``1/(n - ddof)`` one."""
+    check_ddof(ddof)
+    if ddof and n < 2:
+        raise ValueError("ddof=1 needs at least 2 observations")
+    return n / (n - ddof)
+
+
 def ledoit_wolf(
-    returns: Sequence[Sequence[float]], target: str = "constant_correlation"
+    returns: Sequence[Sequence[float]], target: str = "constant_correlation", *, ddof: int = 0
 ) -> tuple[Matrix, float]:
     """Ledoit–Wolf shrinkage covariance and its intensity ``δ``.
 
-    ``target="identity"``: ``F = (tr S / p) I`` (Ledoit & Wolf 2004).
+    ``target="identity"``: ``F = (tr S / p) I`` (Ledoit & Wolf 2004; the target of
+    ``sklearn.covariance.LedoitWolf``).
     ``target="constant_correlation"``: ``F`` keeps the sample variances and replaces every
     correlation by the average sample correlation (Ledoit & Wolf 2003).
-    Returns ``((1-δ) S + δ F, δ)`` with ``S`` the ``1/T`` sample covariance.
+    Returns ``((1-δ) S + δ F, δ)`` with ``S`` the ``1/T`` sample covariance; ``ddof=1`` scales
+    the matrix by ``T / (T - 1)`` (the scale of :func:`sample_covariance`; ``δ`` is unchanged).
     """
     if target not in ("identity", "constant_correlation"):
         raise ValueError("target must be 'identity' or 'constant_correlation'")
     rows = _rows(returns)
     n = len(rows)
+    scale = ddof_scale(n, ddof)
     cols = _centered(_columns(rows))
     p = len(cols)
     s = _gram(cols, 1.0 / n)
-    if target == "identity":
-        return _lw_identity(rows, s, n, p)
-    return _lw_constant_correlation(cols, s, n, p)
+    out, delta = (
+        _lw_identity(rows, s, n, p) if target == "identity"
+        else _lw_constant_correlation(cols, s, n, p)
+    )  # fmt: skip
+    if scale != 1.0:
+        out = [[v * scale for v in row] for row in out]
+    return out, delta
 
 
 def _lw_identity(rows: list[list[float]], s: Matrix, n: int, p: int) -> tuple[Matrix, float]:
@@ -269,9 +303,11 @@ def _lw_constant_correlation(
 def estimate_covariance(
     returns: Sequence[Sequence[float]], method: str = "sample", **options: float | str
 ) -> Matrix:
-    """Dispatch by name: ``sample`` (ddof), ``ewma`` (lam, demean), ``ledoit_wolf``
-    (constant correlation, no options) and ``ledoit_wolf_identity`` (no options).  A name
-    switched off in the ``covariance_estimators`` slot is refused."""
+    """Dispatch by name: ``sample`` (``ddof``, default 1), ``ewma`` (``lam``, ``demean``),
+    ``ledoit_wolf`` (**constant-correlation** target; ``ddof``, default 1) and
+    ``ledoit_wolf_identity`` (scaled-identity target, the one scikit-learn's ``LedoitWolf``
+    uses at ``ddof=0``; ``ddof``, default 1).  A name switched off in the
+    ``covariance_estimators`` slot is refused."""
     if method in COVARIANCE_METHODS:
         from vietquant.portfolio.estimators import covariance_estimators
 
@@ -281,10 +317,11 @@ def estimate_covariance(
     if method == "ewma":
         return ewma_covariance(returns, **options)  # type: ignore[arg-type]
     if method in ("ledoit_wolf", "ledoit_wolf_identity"):
-        if options:
-            raise ValueError(f"{method} takes no options, got {sorted(options)}")
+        extra = sorted(set(options) - {"ddof"})
+        if extra:
+            raise ValueError(f"{method} takes only the option ddof, got {extra}")
         target = "constant_correlation" if method == "ledoit_wolf" else "identity"
-        return ledoit_wolf(returns, target)[0]
+        return ledoit_wolf(returns, target, ddof=options.get("ddof", 1))[0]  # type: ignore[arg-type]
     raise ValueError(f"unknown covariance method {method!r}; choose from {COVARIANCE_METHODS}")
 
 

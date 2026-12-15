@@ -17,6 +17,10 @@ A broker is an object with the methods of `vietquant.adapters.base.Broker` (`con
 | `open_orders() -> list[OrderEvent]` | Reconciliation: the orders open at the venue. Without it the order half of the comparison is skipped and only positions are checked |
 | `cancel_all(instrument=None)` | The kill switch: one call cancels everything at that broker. Without it the node cancels the orders it knows one by one |
 | `positions()` / `account()` | Reconciliation and the ledger at start; `AccountEvent.margin_used` feeds the margin limit |
+| `order_status(order) -> OrderEvent \| None` | A submit whose outcome is unknown (the broker raised `UnknownOutcome`): the venue's report of the order, `None` when it has none. Without it the order stays `SUBMITTED` for reconciliation to decide |
+| `dead_man(seconds, instruments=())` | The exchange-side dead man's switch: cancel this account's open orders `seconds` from now unless called again; `None` clears it. `run.dead_man_s` drives it |
+
+A broker that cannot deliver reports any more raises from `events()` (or lets it end): the node then arms the kill switch and stops. A user-stream reconnect is a `LogEvent` whose data has `state` = `reconnected`; the node answers it with a reconcile pass, like a feed's.
 
 A reduce-only order carries `tags={"reduce_only": "1"}`, and `time_in_force` is `"gtc"`, `"ioc"` or `"post_only"`.
 
@@ -35,13 +39,16 @@ A reduce-only order carries `tags={"reduce_only": "1"}`, and `time_in_force` is 
 - `VIETQUANT_ALLOW_MAINNET` is exactly `1` in the environment (`true` or `yes` do not count);
 - `risk.max_position_by_instrument` has an entry for every instrument the strategies trade (a global `max_position` does not replace it, and with no strategy instruments the mapping must still be non-empty);
 - `risk.max_order_notional`, `risk.max_gross_exposure` and `risk.daily_loss_limit` are set, and `auto_kill_on_daily_loss` is not `false`;
+- `killswitch.stale_data_ms` is set: the stale-data trigger trips when the latest market event of a watched instrument is older than that on the node clock (`now - ts_event`: silence, lagged data and data that waited in the node's queue all count);
 - for a broker option `"network": "mainnet"`, the broker's own `max_order_notional` (the broker enforces its cap before signing);
 - the venue does not already hold a position beyond the limit (checked after connecting, before any strategy runs).
 
 ```python
 import os
 
-from vietquant.runtime.node import NodeConfigError, TradingNode
+from vietquant.runtime.node import TradingNode
+
+from vietquant.runtime.nodeconfig import NodeConfigError
 
 os.environ.pop("VIETQUANT_ALLOW_MAINNET", None)
 config = {
@@ -69,6 +76,7 @@ missing: environment variable VIETQUANT_ALLOW_MAINNET=1
 risk.max_position_by_instrument['HYPERLIQUID:BTC']
 risk.max_gross_exposure
 risk.daily_loss_limit
+killswitch.stale_data_ms (the stale or lagging market-data trigger)
 venue options.max_order_notional for 'hyperliquid-testnet' (the broker's own cap, required on mainnet)
 ```
 
@@ -96,7 +104,7 @@ An order goes to the broker whose `venues` list contains the venue code of its i
 
 ## Reconciliation
 
-The OMS and the ledger are rebuilt from the events the node heard. A lost report, a restart or a hand-placed order makes them differ from the venue. The node therefore compares, every `interval_s` seconds and whenever a feed reports that its websocket reconnected, what each broker says (`open_orders()`, `positions()`, `account()`) with what it believes.
+The OMS and the ledger are rebuilt from the events the node heard. A lost report, a restart or a hand-placed order makes them differ from the venue. The node therefore compares, every `interval_s` seconds and whenever a feed reports that its websocket reconnected, what each broker says (`open_orders()`, `positions()`, `account()`) with what it believes. A reconnect of a broker's own user stream (Hyperliquid, Binance USD-M) also asks for a pass; the Binance broker, whose stream does not replay, first fetches the fills of the gap with `GET /fapi/v1/userTrades` (from the last trade id it saw, per traded symbol) and emits them, so the ledger is usually right before the pass compares it (the OMS drops a trade it already booked).
 
 | Mismatch | Meaning | Default policy |
 |---|---|---|
@@ -169,11 +177,12 @@ pass 2: confirmed=['unknown_order', 'missing_order', 'position_drift'] pending=[
 
 Tripping the switch does these things, in this order; steps 1 to 3 start within the event-loop turn of the trigger:
 
+0. **Before any trigger: the exchange-side backstop.** `run.dead_man_s` (default 60 in `live` and `testnet`) makes the exchange cancel the resting orders by itself when the node stops re-arming it (a crash, an out-of-memory kill, a lost VM); it is not re-armed once the switch is armed. `SIGTERM` stops `live run` like `Ctrl-C`: orders are cancelled and the dead man's switch cleared.
 1. **No strategy can send.** The risk engine rejects every order with `kill switch active: <reason>`; cancels still work. A broker venue checks the switch again immediately before it hands an order to the broker, so an order that was created before the trip (queued, or waiting behind a slow broker) is refused with a `REJECTED` event whose reason starts with `kill switch active`.
 2. **Writes a state file** (`armed`, `code`, `reason`, time) and logs one `error` event.
 3. **Cancels.** `cancel_all` runs on every broker that has it, one task per broker, started at once, so a slow or failing broker does not delay the others; a broker whose `cancel_all` fails (or times out after `cancel_timeout_s`) falls back to per-order cancels, and a broker without `cancel_all` gets per-order cancels from the start.
 4. **Waits for the submits that were already inside a broker** (at most `cancel_timeout_s`) and, if there were any, runs the cancels a second time: an order that reached the venue after the first `cancel_all` listed its open orders would otherwise survive the kill.
-5. **Flattens, only with `"flatten": true`.** After the cancels finished, reduce-only IOC market orders against every nonzero position (the venue's own figures when the broker answers, else the ledger's). Flattening bypasses the risk engine on purpose: such orders can only shrink exposure. A position worth more than one order may carry (`risk.max_order_notional`, and the broker's own `max_order_notional`, which `live` mode requires) is cut into lot-rounded pieces, each worth at most 90% of the smaller cap at the last mark (the margin is for the slippage an IOC market order is priced with). The pieces go out one after the other, each after the previous one finished. A piece the venue rejects, or that does not finish within `cancel_timeout_s`, stops that instrument and logs an `error` (`flatten of <instrument> stopped at <quantity>: <reason>`); other instruments go on. The venue may still refuse or partly fill an IOC order; check the positions afterwards. With no price or no cap known the position is one order and the venue decides.
+5. **Flattens, only with `"flatten": true`.** After the cancels finished, reduce-only IOC market orders against every nonzero position (the venue's own figures when the broker answers, else the ledger's). Flattening bypasses the risk engine on purpose: such orders can only shrink exposure, and so do the forced reductions of a margin call, which go out while the switch is armed. A refused amendment (`modify_order`) that arms the switch runs the whole procedure as a refused order does; the daily loss rule never blocks a reduce-only order. A position worth more than one order may carry (`risk.max_order_notional`, and the broker's own `max_order_notional`, which `live` mode requires) is cut into lot-rounded pieces, each worth at most 90% of the smaller cap at the last mark (the margin is for the slippage an IOC market order is priced with). The pieces go out one after the other, each after the previous one finished. A piece the venue rejects, or that does not finish within `cancel_timeout_s`, stops that instrument and logs an `error` (`flatten of <instrument> stopped at <quantity>: <reason>`); other instruments go on. The venue may still refuse or partly fill an IOC order; check the positions afterwards. With no price or no cap known the position is one order and the venue decides.
 
 | Trigger | Code | Config |
 |---|---|---|
@@ -182,14 +191,14 @@ Tripping the switch does these things, in this order; steps 1 to 3 start within 
 | `SIGUSR1` where the platform has it | `signal` | `killswitch.handle_signal` (default `true`) |
 | Daily loss limit | `daily_loss` | `risk.daily_loss_limit` |
 | Consecutive risk rejections | `consecutive_rejects` | `risk.max_consecutive_rejects` |
-| A watched instrument has had no market data for X ms | `stale_data` | `killswitch.stale_data_ms` |
+| The latest market event of a watched instrument is more than X ms old on the node clock (`now - ts_event`; an instrument that never delivered counts from the start) | `stale_data` | `killswitch.stale_data_ms` |
 | The venue rejected at least a share of the orders sent in a window | `reject_rate` | `killswitch.reject_rate`, `reject_window_s`, `reject_min_orders` |
 | A feed was silent, or away before it reconnected, for more than X s | `disconnected` | `killswitch.disconnect_s` |
 | Reconciliation mismatch with policy `kill` | `reconcile` | `reconcile.policy` |
 | A venue position beyond its limit (reconciliation, or a `PositionEvent` from the broker) | `position_limit` | `risk.max_position`, `max_position_by_instrument` |
 | A feed raised, event processing raised, a broker stream died, a handler raised | `feed_failed`, `processing_error`, `broker_failed`, `handler_error` | `run.on_strategy_error` |
 
-The reject rate counts what the **venue** refused, against orders that reached it; refusals by the risk engine never leave the node and do not count (`max_consecutive_rejects` covers those). Stale data watches the instruments the strategies name. A feed's reconnect is the `LogEvent` an adapter emits after its websocket came back (its message says "reconnected", or its data has `state` = `reconnected`); the gap since the feed's last event is the time it was away.
+The reject rate counts what the **venue** refused, against orders that reached it; refusals by the risk engine never leave the node and do not count (`max_consecutive_rejects` covers those). Stale data watches the instruments the strategies name. The age is measured against the exchange's own stamp, so it includes the feed's normal lag and any offset of the host clock from the exchange (Hyperliquid's feed lags 0.2 to 0.9 s, see [hyperliquid](hyperliquid.md)): set `stale_data_ms` well above both, and keep the maker's `max_feed_lag_s` (default 2 s) below it, so the strategy pulls its quotes before the node stops. A feed's reconnect is the `LogEvent` an adapter emits after its websocket came back (its message says "reconnected", or its data has `state` = `reconnected`); the gap since the feed's last event is the time it was away.
 
 ```json
 "killswitch": {
@@ -463,14 +472,16 @@ submit_ack:SIM     calls=11   errors=0
 
 ## Pulling the pieces out
 
-`vietquant.runtime.reconcile` and `vietquant.runtime.killswitch` import only the standard library, `vietquant.diagnostics`, `vietquant.core` and `vietquant.runtime.events`; `vietquant layers deps vietquant.runtime.reconcile` lists four modules (`core.domain`, `diagnostics`, `runtime.events` and itself) and no third-party package. Both define `selftest()` (offline, returns the list of problems): `vietquant.runtime.reconcile.selftest()` and `vietquant.runtime.killswitch.selftest()`. The node (`vietquant.runtime.node`), the router (`vietquant.runtime.venues.multi`) and `RiskConfig` are the shell that connects them to a broker.
+`vietquant.runtime.reconcile` and `vietquant.runtime.killswitch` import only the standard library, `vietquant.diagnostics`, `vietquant.core` and `vietquant.runtime.events`; `vietquant layers deps vietquant.runtime.reconcile` lists four modules (`core.domain`, `diagnostics`, `runtime.events` and itself) and no third-party package. Both define `selftest()` (offline, returns the list of problems): `vietquant.runtime.reconcile.selftest()` and `vietquant.runtime.killswitch.selftest()`. The node (`vietquant.runtime.node`, built from `vietquant.runtime.kernel`, `vietquant.runtime.nodebuild` and `vietquant.runtime.nodekill`), the router (`vietquant.runtime.venues.multi`) and `RiskConfig` are the shell that connects them to a broker.
 
 ## Limits
 
-- **Fake brokers only.** No order, cancel or signed request was sent to any exchange or testnet for this work. The brokers' behaviour under `cancel_all`, IOC reduce-only orders and rate limits is that of the adapter you use.
+- **Fake brokers and local servers only.** No order, cancel or signed request was sent to any exchange or testnet for this work; the dead man's switch heartbeat, the unknown-outcome query and the Binance missed-fill recovery were run against fakes, so check them on a testnet before relying on them. The brokers' behaviour under `cancel_all`, IOC reduce-only orders and rate limits is that of the adapter you use.
 - **Reconciliation is eventual.** It compares snapshots, needs two sightings by default and runs every `interval_s`; a fill that the websocket lost is found at the next pass, not at once. An adopted venue position is a synthetic fill: its PnL starts at the venue's average price.
 - **An adopted order with no client id of ours cannot be cancelled one by one**; only a broker-level `cancel_all` cancels it. A normal shutdown cancels the orders of this run only, never `cancel_all`.
 - **Several brokers share one ledger** and one currency; amendments and OCO links are not routed.
+- **Transport.** REST calls reuse an idle HTTPS connection per host (up to 4, dropped after 10 s idle or when the server closed it), so an order does not pay a new TCP and TLS handshake; calls through a proxy use `urllib` without reuse. A websocket that connects and delivers nothing (the server closes it at once) is retried with a growing, jittered delay (0.5 s doubling to 30 s) instead of at once; the delay restarts after a connection that carried a message or lived 30 s.
+- **A stalled event loop.** A live timer that missed intervals fires once and then continues on its grid, not once per missed interval; the feed consumer yields to the loop every 256 events; with `run.conflate_quotes` (on by default) a backlog of 64 items or more keeps only the newest quote and the newest book snapshot per instrument (the summary's `conflated` entry counts the drops per kind; recordings keep every event).
 - **The trigger file and the state file are local files.** A node on another machine needs its own, or a shared path.
 - **A killed node keeps running** (feeds, reconciliation, marks) until stopped; it only stops sending. Positions stay open unless `flatten` is on.
 - **Flatten is best effort**: IOC orders can fail to fill, and a position that changes while the cancels run is flattened at the size read after them.

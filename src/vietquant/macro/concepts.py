@@ -377,7 +377,7 @@ def list_concepts() -> tuple[Concept, ...]:
     return _CONCEPTS
 
 
-def concept(id: str) -> Concept:  # noqa: A002 - the contract names the parameter ``id``
+def concept(id: str) -> Concept:
     """The concept ``id``; unknown ids raise ``MacroError`` listing the known ones."""
     try:
         return _BY_ID[id]

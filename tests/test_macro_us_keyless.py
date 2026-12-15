@@ -209,7 +209,7 @@ def test_fed_weekly_range_filter_and_code_forms(monkeypatch: pytest.MonkeyPatch)
 def test_fed_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = fed.FedProvider()
     for bad in ("H15", "ZZ/NAME", "H15/a b", "H15/x/y/z", "H15/../x"):
-        with pytest.raises(AdapterError, match="fed"):
+        with pytest.raises(AdapterError, match="^fed: "):  # refused before any request
             provider.fetch(bad)
     with pytest.raises(AdapterError, match="vintage"):
         provider.fetch("H15/RIFSPFF_N.D", vintage=NOW)

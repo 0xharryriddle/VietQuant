@@ -8,7 +8,7 @@ import pytest
 np = pytest.importorskip("numpy", reason="install the optional fast extra")
 
 from vietquant.fast import INDICATORS, Panel, StopSpec, backtest, from_orders, sweep  # noqa: E402
-from vietquant.fast import signals as _signals  # noqa: E402, F401  (registers the indicators)
+from vietquant.fast import signals as _signals  # noqa: E402  (registers the indicators)
 from vietquant.fast.panel import rolling_var, zscore  # noqa: E402
 from vietquant.fast.signals import zscore_reversion  # noqa: E402
 

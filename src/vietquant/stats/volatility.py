@@ -2,7 +2,9 @@
 
 ``sigma2[t] = omega + alpha * eps[t-1]**2 + beta * sigma2[t-1]`` with ``eps = r - mu``.
 Constraints ``omega > 0``, ``alpha, beta >= 0``, ``alpha + beta < 1`` are enforced by a smooth
-re-parameterization and the likelihood is maximised with Nelder-Mead from several starts.
+re-parameterization and the likelihood is maximised with :func:`vietquant.numerics.nelder_mead`
+from several starts; :attr:`GarchModel.converged` reports whether the last polish converged.
+This is the only GARCH(1,1) fitter (``vietquant.synth.fit_garch`` calls it).
 
 Causality: a *fitted* model uses the whole sample it was fit on (parameters are look-ahead
 for in-sample dates).  For decisions fit on past data only (see ``features`` ``garch_vol``,
@@ -13,12 +15,15 @@ uses returns up to ``t - 1``.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+from vietquant.numerics.optimize import nelder_mead
 from vietquant.stats._validate import finite_series
 
 _LOG_2PI = math.log(2.0 * math.pi)
+_NM_TOL = 1e-13
+_NM_MAX_ITER = 1000
 
 
 def _sigmoid(v: float) -> float:
@@ -30,64 +35,15 @@ def _logit(p: float) -> float:
     return math.log(p / (1.0 - p))
 
 
-def _nelder_mead(
-    f: Callable[[Sequence[float]], float],
-    x0: Sequence[float],
-    *,
-    step: float = 0.4,
-    max_iter: int = 500,
-    tol: float = 1e-9,
-) -> tuple[list[float], float]:
-    n = len(x0)
-    simplex = [list(x0)]
-    for i in range(n):
-        p = list(x0)
-        p[i] += step
-        simplex.append(p)
-    values = [f(p) for p in simplex]
-    for _ in range(max_iter):
-        order = sorted(range(n + 1), key=values.__getitem__)
-        simplex = [simplex[i] for i in order]
-        values = [values[i] for i in order]
-        best0 = simplex[0]
-        spread = max(abs(q[j] - best0[j]) for q in simplex[1:] for j in range(n))
-        if abs(values[-1] - values[0]) < tol and spread < 1e-6:
-            break
-        centroid = [sum(p[j] for p in simplex[:-1]) / n for j in range(n)]
-
-        worst = simplex[-1]
-
-        def point(
-            t: float, centroid: list[float] = centroid, worst: list[float] = worst
-        ) -> list[float]:
-            return [c + t * (w - c) for c, w in zip(centroid, worst, strict=True)]
-
-        xr = point(-1.0)
-        fr = f(xr)
-        if fr < values[0]:
-            xe = point(-2.0)
-            fe = f(xe)
-            simplex[-1], values[-1] = (xe, fe) if fe < fr else (xr, fr)
-        elif fr < values[-2]:
-            simplex[-1], values[-1] = xr, fr
-        else:
-            xc = point(-0.5) if fr < values[-1] else point(0.5)
-            fc = f(xc)
-            if fc < min(fr, values[-1]):
-                simplex[-1], values[-1] = xc, fc
-            else:
-                best = simplex[0]
-                simplex = [best] + [
-                    [b + 0.5 * (p - b) for b, p in zip(best, q, strict=True)] for q in simplex[1:]
-                ]
-                values = [values[0]] + [f(p) for p in simplex[1:]]
-    best_i = min(range(n + 1), key=values.__getitem__)
-    return simplex[best_i], values[best_i]
-
-
 @dataclass(frozen=True, slots=True)
 class GarchModel:
-    """A fitted GARCH(1,1) (``dist`` ``"normal"`` or Student-t with ``nu`` degrees of freedom)."""
+    """A fitted GARCH(1,1) (``dist`` ``"normal"`` or Student-t with ``nu`` degrees of freedom).
+
+    ``converged`` is ``False`` when the final Nelder–Mead polish stopped at its iteration budget
+    instead of closing its simplex: the parameters are then the best point found, not a verified
+    optimum.  Check it before trusting a fit (an expanding-window refit can warm-start from one
+    that did not converge).
+    """
 
     mu: float
     omega: float
@@ -97,6 +53,7 @@ class GarchModel:
     n_obs: int
     dist: str = "normal"
     nu: float | None = None
+    converged: bool = True
 
     @property
     def persistence(self) -> float:
@@ -113,6 +70,17 @@ class GarchModel:
     def unconditional_vol(self) -> float:
         """Long-run per-bar volatility ``sqrt(omega / (1 - alpha - beta))``."""
         return math.sqrt(self.omega / (1.0 - self.persistence))
+
+    def log_likelihood(self, returns: Sequence[float]) -> float:
+        """Log-likelihood of ``returns`` at these parameters (normal or standardised Student-t).
+
+        The variance recursion starts from the unconditional variance, as in :meth:`sigma_path`.
+        For the fitted sample this equals ``loglik``.
+        """
+        r = finite_series(returns, "returns", minimum=1)
+        p = self.persistence
+        share = self.alpha / p if p > 0.0 else 0.5
+        return -_neg_loglik(r, self.mu, self.omega, p, share, self.nu if self.dist == "t" else None)
 
     def sigma_path(self, returns: Sequence[float]) -> list[float]:
         """One-step-ahead sigma for each of ``len(returns) + 1`` bars.
@@ -233,15 +201,13 @@ def fit_garch(
                     math.log(6.0),
                 ]
             )
-    best: tuple[list[float], float] | None = None
-    for x0 in starts:
-        theta, val = _nelder_mead(objective, x0, max_iter=400)
-        if best is None or val < best[1]:
-            best = (theta, val)
-    assert best is not None
-    theta, val = _nelder_mead(objective, best[0], step=0.05, max_iter=300)
-    if val > best[1]:
-        theta, val = best
+    runs = [
+        nelder_mead(objective, x0, step=0.4, tol=_NM_TOL, max_iter=_NM_MAX_ITER) for x0 in starts
+    ]
+    best = min(runs, key=lambda run: run.fun)
+    polish = nelder_mead(objective, best.x, step=0.05, tol=_NM_TOL, max_iter=_NM_MAX_ITER)
+    final = polish if polish.fun <= best.fun else best
+    theta, val = final.x, final.fun
     mu, omega, p, share, nu = unpack(theta)
     return GarchModel(
         mu=mu * scale,
@@ -252,4 +218,5 @@ def fit_garch(
         n_obs=n,
         dist=dist,
         nu=nu,
+        converged=final.converged,
     )

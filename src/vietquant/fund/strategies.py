@@ -84,7 +84,7 @@ class _FundStrategy(Strategy):
         self._every = rebalance_every
         self._bar = 0
 
-    def on_start(self, ctx: Context) -> None:  # noqa: B027
+    def on_start(self, ctx: Context) -> None:
         self._bar = 0
 
     def on_bar(self, ctx: Context) -> None:

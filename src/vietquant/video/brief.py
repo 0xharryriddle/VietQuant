@@ -680,7 +680,7 @@ _EXAMPLE_TEXT = {
 }
 
 
-def _uniform(seed: int):  # noqa: ANN202
+def _uniform(seed: int):
     """Deterministic uniform(0,1) stream (LCG; pure integer arithmetic, same everywhere)."""
     state = seed & 0xFFFFFFFF
 

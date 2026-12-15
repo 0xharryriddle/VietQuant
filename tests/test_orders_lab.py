@@ -10,11 +10,13 @@ from pathlib import Path
 import pytest
 
 from vietquant import lab
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.exits import ExitRules, ExitStrategy
 from vietquant.backtest.strategy import Context, SmaCrossover, Strategy
 from vietquant.core.domain import Bar, Instrument, Side, to_ns
 from vietquant.data.bars import MarketData
+from vietquant.data.spec import load_data
 
 D = Decimal
 
@@ -58,7 +60,7 @@ class HandCoded(SmaCrossover):
 
 def test_lab_exits_give_the_same_result_as_a_hand_coded_bracket_strategy():
     run = lab.run_backtest_config(SPEC)
-    loaded = lab.load_data(SPEC["data"])
+    loaded = load_data(SPEC["data"])
     config = lab.backtest_config(SPEC, loaded.data.symbols)
     hand = run_backtest(
         loaded.data, loaded.instruments, HandCoded(D("0.03"), D("0.05"), fast=5, slow=20), config

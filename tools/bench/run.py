@@ -2,7 +2,7 @@
 
     uv run --locked --no-sync python tools/bench/run.py [--quick] [--only SUITE ...]
 
-The suite lives in ``vietquant.fast.bench`` (also behind ``vietquant bench``); this script
+The suite lives in ``vietquant.fast.speedbench`` (also behind ``vietquant bench``); this script
 adds the default report folder next to it.  Numbers depend on the machine; the report records it.
 """
 
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from vietquant.cli.bench import write_report
-from vietquant.fast.bench import SUITES, run_suite, to_markdown
+from vietquant.fast.speedbench import SUITES, run_suite, to_markdown
 
 HERE = Path(__file__).resolve().parent
 

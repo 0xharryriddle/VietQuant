@@ -31,7 +31,7 @@ def _resolve(statistic: Statistic) -> Callable[[Sequence[float]], float]:
     return _NAMED[statistic]
 
 
-def _resamples(values: list[float], n_boot: int, seed: int, block: int | None):  # noqa: ANN202
+def _resamples(values: list[float], n_boot: int, seed: int, block: int | None):
     n = len(values)
     rng = random.Random(seed)
     if block is None:

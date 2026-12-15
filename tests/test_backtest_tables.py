@@ -7,10 +7,11 @@ from decimal import Decimal
 import pytest
 
 from vietquant import lab
-from vietquant.backtest.engine import BacktestResult
 from vietquant.backtest.portfolio import Position
+from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.tables import result_tables
 from vietquant.core.domain import Fill, Instrument, Side, to_ns
+from vietquant.data.spec import load_data
 from vietquant.tables import Table
 
 CONFIG = {
@@ -26,7 +27,7 @@ def run() -> lab.BacktestRun:
 
 
 def test_table_set_and_columns(run: lab.BacktestRun) -> None:
-    loaded = lab.load_data(CONFIG["data"])
+    loaded = load_data(CONFIG["data"])
     tables = result_tables(run.result, loaded.instruments)
     assert list(tables) == ["equity", "weights", "orders", "fills", "trades", "positions"]
     assert all(isinstance(t, Table) for t in tables.values())
@@ -40,7 +41,7 @@ def test_table_set_and_columns(run: lab.BacktestRun) -> None:
 
 
 def test_equity_table_matches_result(run: lab.BacktestRun) -> None:
-    equity = result_tables(run.result, lab.load_data(CONFIG["data"]).instruments)["equity"]
+    equity = result_tables(run.result, load_data(CONFIG["data"]).instruments)["equity"]
     result = run.result
     assert len(equity) == len(result.timestamps) == 120
     assert equity["ts"][0] == datetime(2019, 1, 1, tzinfo=UTC)
@@ -59,7 +60,7 @@ def test_equity_table_matches_result(run: lab.BacktestRun) -> None:
 
 def test_orders_fills_trades_positions_are_consistent(run: lab.BacktestRun) -> None:
     result = run.result
-    tables = result_tables(result, lab.load_data(CONFIG["data"]).instruments)
+    tables = result_tables(result, load_data(CONFIG["data"]).instruments)
     assert len(tables["orders"]) == len(result.orders) > 0
     assert len(tables["fills"]) == len(result.fills) > 0
     assert set(tables["orders"]["status"]) <= {s.value for s in type(result.orders[0].status)}
@@ -85,7 +86,7 @@ def test_orders_fills_trades_positions_are_consistent(run: lab.BacktestRun) -> N
 
 
 def test_weights_are_long_format(run: lab.BacktestRun) -> None:
-    weights = result_tables(run.result, lab.load_data(CONFIG["data"]).instruments)["weights"]
+    weights = result_tables(run.result, load_data(CONFIG["data"]).instruments)["weights"]
     assert set(weights["symbol"]) <= {"AAA", "BBB"}
     expected = sum(len(w) for w in run.result.weights)
     assert len(weights) == expected
@@ -137,7 +138,7 @@ def test_tables_export_without_optional_packages(
 ) -> None:
     for name in ("pandas", "polars", "pyarrow", "duckdb"):
         monkeypatch.setitem(sys.modules, name, None)
-    tables = result_tables(run.result, lab.load_data(CONFIG["data"]).instruments)
+    tables = result_tables(run.result, load_data(CONFIG["data"]).instruments)
     csv_text = tables["equity"].to_csv()
     assert csv_text and csv_text.splitlines()[0].startswith("ts,equity,cash")
     assert tables["fills"].to_dict()["symbol"]

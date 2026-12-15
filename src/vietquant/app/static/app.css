@@ -108,7 +108,7 @@ select option { background: var(--surface); color: var(--text); }
 .field.check { flex-direction: row; align-items: flex-start; gap: var(--sp-2); cursor: pointer; }
 .field.check input { margin-top: 2px; }
 .field.check .lab { color: var(--text); font-weight: 400; font-size: var(--fs-md); }
-.field .hint { color: var(--text-3); font-size: var(--fs-xs); }
+.field .hint { color: var(--text-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .field .err { display: flex; gap: 6px; align-items: flex-start; color: var(--down); font-size: var(--fs-xs); }
 .field .err svg.ic { width: 14px; height: 14px; margin-top: 1px; }
 .unit-wrap { position: relative; display: flex; }

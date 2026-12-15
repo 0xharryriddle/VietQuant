@@ -150,7 +150,7 @@ gamma=1.0: pnl=1.435  fills=164  final inventory=13  peak |inventory|=13
 vietquant lab live book.json --speed 4 --open
 ```
 
-It prints `VietQuant live order book: http://127.0.0.1:8765/  (Ctrl+C to stop)`. `--speed` is a replay speed multiplier, `--port` changes the port and `--open` opens the page in your browser. Without a config it streams the demo book. Press Ctrl+C to stop the server. Use the dashboard from step 3 for a saved, shareable run, and the live viewer to watch a config evolve.
+It starts the app server and prints `VietQuant live order book: http://127.0.0.1:8765/live  (Ctrl+C to stop)`. `--speed` is a replay speed multiplier, `--port` changes the port and `--open` opens the page in your browser. Without a config it streams the demo book. Press Ctrl+C to stop the server. Use the dashboard from step 3 for a saved, shareable run, and the live viewer to watch a config evolve.
 
 ## 7. Score baseline policies
 

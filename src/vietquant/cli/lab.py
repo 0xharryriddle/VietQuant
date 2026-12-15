@@ -36,7 +36,7 @@ def add_lab_parser(commands: argparse._SubParsersAction) -> None:
     demo.add_argument("--out", type=Path, required=True, help="output directory")
     demo.add_argument("--open", action="store_true", help="open the index in a browser")
 
-    live = actions.add_parser("live", help="serve a live order book on 127.0.0.1")
+    live = actions.add_parser("live", help="serve a live order book on 127.0.0.1 (app server)")
     live.add_argument("config", type=Path, nargs="?", help="JSON config (default: demo book)")
     live.add_argument("--port", type=int, default=8765)
     live.add_argument("--speed", type=float, default=1.0, help="replay speed multiplier")
@@ -88,13 +88,17 @@ def _print(report: object) -> None:
 def run_lab(args: argparse.Namespace) -> int:
     """Dispatch a lab subcommand; invalid input exits 2 with a fixed message."""
     from vietquant import lab
+    from vietquant.market.spec import book_spec
 
     try:
         if args.lab_command == "backtest":
             config = _read_config(args.config)
             if args.card is not None:
-                from vietquant.card import Meter
-                from vietquant.cli.card import lab_card_from_run
+                from vietquant.distribution import needs_agents
+
+                with needs_agents("--card"):
+                    from vietquant.card import Meter
+                    from vietquant.cli.card import lab_card_from_run
 
                 with Meter() as meter:
                     run = lab.run_backtest_config(config, base_dir=args.config.parent)
@@ -111,7 +115,7 @@ def run_lab(args: argparse.Namespace) -> int:
                 config["seed"] = args.seed
             if args.duration is not None:
                 config["duration_s"] = args.duration
-            spec = lab.book_spec(config)
+            spec = book_spec(config)
             payload = lab.book_payload(spec, lab.run_book(spec))
             _emit(payload, args)
             _print({"title": payload["title"], "metrics": payload["metrics"]})
@@ -147,30 +151,34 @@ def run_lab(args: argparse.Namespace) -> int:
 
 
 def _serve_live(args: argparse.Namespace) -> int:
+    import tempfile
+
     from vietquant import lab
-    from vietquant.live import LiveServer
+    from vietquant.app import AppServer
+    from vietquant.market.spec import book_spec
 
     config = _read_config(args.config) or lab.DEMO_BOOK
-    spec = lab.book_spec(config)
-    server = LiveServer(spec, port=args.port, speed=args.speed)
-    print(f"VietQuant live order book: {server.url}  (Ctrl+C to stop)", file=sys.stderr)
-    if args.open:
-        webbrowser.open(server.url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.shutdown()
+    spec = book_spec(config)
+    # The page needs no workspace; a scratch one keeps ~/.vietquant untouched.
+    with tempfile.TemporaryDirectory(prefix="vietquant-live-") as workspace:
+        server = AppServer(port=args.port, workspace=Path(workspace), live=(spec, args.speed))
+        url = f"{server.url}live"
+        print(f"VietQuant live order book: {url}  (Ctrl+C to stop)", file=sys.stderr)
+        if args.open:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        finally:
+            server.shutdown()
     return 0
 
 
 def _write_synthetic(args: argparse.Namespace) -> None:
-    from vietquant import lab
     from vietquant.data.bars import write_bars_csv
+    from vietquant.data.spec import load_data
 
     symbols = [item for item in args.symbols.split(",") if item]
-    loaded = lab.load_data(
+    loaded = load_data(
         {
             "synthetic": {
                 "symbols": symbols,

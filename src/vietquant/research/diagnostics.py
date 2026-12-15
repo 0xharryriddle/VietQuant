@@ -1,6 +1,6 @@
 """Automatic backtest diagnostics: ranked, capped, structured findings.
 
-:func:`diagnose` reads one :class:`~vietquant.backtest.engine.BacktestResult` and returns what is
+:func:`diagnose` reads one :class:`~vietquant.backtest.result.BacktestResult` and returns what is
 wrong or fragile in it, as findings an agent or a dashboard can act on.  Each finding is a plain
 dict ``{id, severity, title, evidence: {count, samples}, fix}``; ``severity`` is ``info``,
 ``warn`` or ``high``; ``samples`` holds at most five short strings.  The list is sorted by
@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from vietquant import analytics as va
-from vietquant.backtest.engine import BacktestResult
+from vietquant.backtest.result import BacktestResult
 from vietquant.core.domain import Instrument, OrderStatus
 
 
@@ -136,7 +136,7 @@ def _few_trades(ctx: _Ctx) -> list[dict]:
     sr = va.sharpe_ratio(returns, periods_per_year=1) if len(returns) > 3 else None
     if sr is not None and sr > 0:
         need = va.min_track_record_length(
-            sr, 0.0, va.skewness(returns) or 0.0, (va.excess_kurtosis(returns) or 0.0) + 3.0
+            sr, 0.0, va.skewness(returns) or 0.0, va.kurtosis(returns) or 3.0
         )
         if need is not None:
             hint = f" At this Sharpe the minimum track record is about {need} observations."

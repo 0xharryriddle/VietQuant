@@ -13,7 +13,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant import layers
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.core.domain import from_ns, to_ns
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.features import compute_features
@@ -385,7 +386,7 @@ def test_ml_signal_validation_and_registration(tmp_path) -> None:  # type: ignor
         )
         assert run.summary["strategy"]["name"] == "ml_signal"
     finally:
-        if "ml_signal" in strategies._registered:  # noqa: SLF001
+        if "ml_signal" in strategies._registered:
             strategies.unregister("ml_signal")
 
 

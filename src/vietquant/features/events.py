@@ -76,25 +76,25 @@ def ewm_std(values: Sequence[float], span: int) -> list[float]:
         raise ValueError("span must be a positive integer")
     alpha = 2.0 / (span + 1.0)
     decay = 1.0 - alpha
-    s_w = s_w2 = s_x = s_xx = 0.0
+    # West's (1979) weighted update of the mean and the sum of squared deviations ``m2``: no
+    # difference of large raw sums, so a large level or an outlier does not leave a residual.
+    s_w = s_w2 = mean = m2 = 0.0
     out: list[float] = []
     for v in values:
         s_w *= decay
         s_w2 *= decay * decay
-        s_x *= decay
-        s_xx *= decay
+        m2 *= decay
         if not math.isnan(v):
             s_w += 1.0
             s_w2 += 1.0
-            s_x += v
-            s_xx += v * v
+            delta = v - mean
+            mean += delta / s_w
+            m2 += delta * (v - mean)
         denom = s_w * s_w - s_w2
         if s_w <= 0 or denom <= 1e-15 * s_w * s_w:
             out.append(_NAN)
             continue
-        mean = s_x / s_w
-        var = (s_xx / s_w - mean * mean) * s_w * s_w / denom
-        out.append(math.sqrt(max(var, 0.0)))
+        out.append(math.sqrt(max(m2 * s_w / denom, 0.0)))
     return out
 
 

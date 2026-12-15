@@ -208,7 +208,7 @@ vietquant hft study --synthetic planted --seed 7 --duration-s 600 --signal ofi,q
     --horizons 100ms,1s,5s --taker-fee-bps 2 --card planted.json
 ```
 
-`TAPE` is a recorder JSONL file or directory (`vietquant live record`), a lake root (needs `--instrument
+`TAPE` is a recorder JSONL file or directory (`vietquant feed record`), a lake root (needs `--instrument
 VENUE:SYMBOL`) or an hft CSV (`vietquant hft synth`, `save_csv`); `--format` forces one, and `--tick-size` /
 `--lot-size` (the instrument's, from its venue rules) convert prices and sizes to ticks and lots. Without `TAPE`,
 `--synthetic planted|null|flow|lead_lag` builds a seeded tape (`lead_lag` also brings a reference that leads it by

@@ -13,8 +13,8 @@ from vietquant.adapters import _http
 from vietquant.adapters.base import AdapterError
 from vietquant.adapters.oanda import stream_lines
 from vietquant.ask.llm import _urllib_transport as ask_transport
-from vietquant.bench.runners import TransportError
-from vietquant.bench.runners import urllib_transport as bench_transport
+from vietquant.evalbench.runners import TransportError
+from vietquant.evalbench.runners import urllib_transport as bench_transport
 from vietquant.studio.llm import _urllib_transport as studio_transport
 
 SECRET = "SUPERSECRETKEY123"
@@ -134,7 +134,7 @@ def test_studio_transport_does_not_forward_the_bearer_key_on_a_redirect(servers:
 def test_llm_transports_do_not_quote_a_malformed_key(send: str) -> None:
     headers = {"Authorization": f"Bearer {SECRET}\n"}
     url = "http://127.0.0.1:9/v1/chat/completions"
-    with pytest.raises(Exception) as caught:  # noqa: PT011 - each transport has its own error
+    with pytest.raises(Exception) as caught:
         if send == "bench":
             bench_transport(5)(url, headers, b"{}")
         elif send == "ask":

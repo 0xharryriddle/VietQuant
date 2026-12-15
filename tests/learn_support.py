@@ -46,7 +46,7 @@ def execute(block: Block, namespace: dict, cwd: Path) -> str:
     try:
         with contextlib.redirect_stdout(out):
             if block.lang == "python":
-                exec(compile(block.code, "<lesson>", "exec"), namespace)  # noqa: S102
+                exec(compile(block.code, "<lesson>", "exec"), namespace)
             elif block.lang == "bash":
                 from vietquant.cli.main import main
 

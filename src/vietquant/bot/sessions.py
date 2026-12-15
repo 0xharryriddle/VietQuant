@@ -13,6 +13,13 @@ Controls map onto the node's own mechanisms, so the bot adds no second path for 
 * flatten = pause, then reduce-only market orders that close every position;
 * stop = ``request_stop`` (cancel on shutdown, recorder flushed).
 
+What survives a restart of the bot lives in ``state_dir``: ``sessions.json`` (which sessions
+were running, the parameters set from the chat, an interrupted A/B test, and whether a session
+is *held*: paused or stopped from the chat, so no restart or autostart brings it back until
+``/run``), ``killswitch/<session>.json`` (the node's kill-switch state), ``rules.json`` (the
+last venue rules read, used when the venue cannot be reached) and ``runs.jsonl`` (a summary of
+every session at its end and every hour).
+
 An A/B test follows Jeff Yan's case for live experiments over pure simulation: it alternates
 one parameter between two values in time blocks whose order is randomised in pairs, measures
 each block's equity change after a washout, and reports the difference with a Welch *t*.
@@ -40,6 +47,7 @@ from typing import Any
 
 from vietquant.bot.config import BotConfig, SessionSpec
 from vietquant.bot.monitor import MARKOUTS_S, SessionMonitor, welch
+from vietquant.bot.rulescache import load_rules, save_rules
 from vietquant.stats.sequential import (
     SequentialPath,
     cuped_predictable,
@@ -60,6 +68,25 @@ _NS = 1_000_000_000
 _TICK_S = 0.25
 _BUSY = ("starting", "running", "stopping")
 _SHUTDOWN = "bot shutdown"
+_STOP_FROM_CHAT = "/stop"
+_SUMMARY_EVERY_S = 3600.0  # runs.jsonl gets a line per running session this often
+_HELD = ("paused", "stopped")
+_PRUNE_PERIOD_S = 600.0
+
+
+@dataclass
+class Resumed:
+    """One session that :meth:`SessionManager.resume_saved` tried to start again: the minutes
+    it had left, the ``/set`` values applied again (``params``) or no longer allowed
+    (``reset``), the A/B test the restart cut short (``ab``) and, when it did not start, the
+    ``error``."""
+
+    name: str
+    minutes: float | None
+    params: dict[str, str] = field(default_factory=dict)
+    reset: list[str] = field(default_factory=list)
+    ab: dict[str, Any] | None = None
+    error: str | None = None
 
 
 class SessionError(Exception):
@@ -417,6 +444,15 @@ class ABTest:
         )
 
 
+def _ab_entry(test: ABTest) -> dict[str, Any]:
+    return {
+        "param": test.param,
+        "values": [str(v) for v in test.values],
+        "block": min(max(test.index, 0) + 1, test.blocks),
+        "blocks": test.blocks,
+    }
+
+
 def _jsonable(value: Any) -> Any:
     """Decimals as strings, non-finite floats as ``None``, tuples as lists."""
     if isinstance(value, dict):
@@ -448,6 +484,8 @@ class Session:
     ab: ABTest | None = None
     last_ab: ABTest | None = None
     stop_reason: str = ""
+    rules_cached: bool = False
+    next_summary: float = 0.0
 
     @property
     def name(self) -> str:
@@ -500,6 +538,7 @@ class SessionManager:
         self.sessions = {name: Session(spec) for name, spec in config.sessions.items()}
         self._ticker: asyncio.Task[None] | None = None
         self.loop_lag_ms = 0.0
+        self._lag_peak_ms = 0.0
         self._saved_file = config.state_dir / "sessions.json"
 
     # -- lookup -------------------------------------------------------------------------------
@@ -536,6 +575,10 @@ class SessionManager:
         if spec.mode == "live" and not self.live_allowed():
             raise SessionError("live_refused", name=name, mode=spec.mode)
         cfg = copy.deepcopy(spec.config)
+        kill = dict(cfg.get("killswitch") or {})
+        if "state_file" not in kill:  # the config's own directory may be read-only (Docker)
+            kill["state_file"] = str(self.config.state_dir / "killswitch" / f"{name}.json")
+            cfg["killswitch"] = kill
         limit = spec.max_minutes
         if minutes is not None or limit is not None:
             chosen = min(x for x in (minutes, limit) if x is not None)
@@ -561,11 +604,12 @@ class SessionManager:
         session.summary = None
         session.started_by = by
         session.stop_reason = ""
+        session.rules_cached = False
         try:
+            self._check_kill_state(cfg, spec, rearm=by not in ("restart", "autostart"))
             rules: dict[str, Any] = {}
             if spec.rules == "provider" and spec.instruments:
-                make_rules = self._rules_factory or _provider_rules
-                rules = await asyncio.to_thread(make_rules, spec.instruments)
+                rules = await self._read_rules(session)
             factory = self._node_factory or _trading_node
             node = factory(
                 cfg,
@@ -582,6 +626,7 @@ class SessionManager:
             node.runtime,
             pairs=_pairs(node.runtime.strategies),
             limits=_limits(node),
+            instruments=spec.instruments,
         )
         monitor.attach()
         session.node = node
@@ -590,12 +635,65 @@ class SessionManager:
         session.record_dir = record_dir
         session.started_ns = time.time_ns()
         session.state = "running"
+        session.next_summary = time.monotonic() + _SUMMARY_EVERY_S
         session.task = asyncio.get_running_loop().create_task(self._run(session))
         self._ensure_ticker()
-        self._save(name, {"until": until, "by": by})
+        previous = self._load_saved().get(name)
+        entry: dict[str, Any] = {"until": until, "by": by}
+        if by == "restart" and isinstance(previous, dict) and previous.get("params"):
+            entry["params"] = previous["params"]  # /set values come back with the restart
+        self._save(name, entry)
         if record_dir is not None and self.config.recordings_max_gb is not None:
             asyncio.get_running_loop().create_task(self._prune_recordings())
         return session
+
+    def _check_kill_state(self, cfg: dict[str, Any], spec: SessionSpec, *, rearm: bool) -> None:
+        """Before a start: an armed kill-switch file is cleared when a person asked for the
+        start (``/run`` is the decision that re-arms) and otherwise refuses it, here, so that
+        the failure is a ``start_failed`` and not a session that dies as it begins."""
+        from vietquant.runtime.killswitch import KillStateError, read_state
+        from vietquant.runtime.killswitch import reset as reset_kill_files
+        from vietquant.runtime.nodeconfig import killswitch_paths
+
+        state_path, trigger = killswitch_paths(cfg, base_dir=spec.base_dir, mode=spec.mode)
+        try:
+            if rearm:
+                reset_kill_files(state_path, trigger, time.time_ns())
+                return
+            state = read_state(state_path) if state_path is not None else None
+        except KillStateError:
+            return  # the node reports an unreadable file itself
+        if state is not None and state.armed:
+            raise RuntimeError(
+                f"kill switch is armed ({state.code}: {state.reason}); check the account, "
+                "then /run the session"
+            )
+
+    async def _read_rules(self, session: Session) -> dict[str, Any]:
+        """The venues' rules for the session's instruments; the rules read last time when the
+        venues cannot be reached (``session.rules_cached``)."""
+        instruments = session.spec.instruments
+        cache = self.config.state_dir / "rules.json"
+        make_rules = self._rules_factory or _provider_rules
+        try:
+            rules = await asyncio.to_thread(make_rules, instruments)
+        except Exception as exc:
+            cached = await asyncio.to_thread(load_rules, cache, instruments)
+            if cached is None:
+                raise
+            log.warning(
+                "%s: cannot read the venue rules (%s: %s); starting on the saved ones",
+                session.name,
+                type(exc).__name__,
+                exc,
+            )
+            session.rules_cached = True
+            return cached
+        try:
+            await asyncio.to_thread(save_rules, cache, rules)
+        except OSError as exc:
+            log.warning("cannot write %s: %s", cache, exc)
+        return rules
 
     async def _run(self, session: Session) -> None:
         node = session.node
@@ -613,31 +711,72 @@ class SessionManager:
         monitor = session.monitor
         if monitor is not None:
             monitor.tick()
-            pnl = monitor.pnl()
-            session.summary = {
-                "net": pnl["net"],
-                "fees": pnl["fees"],
-                "fills": pnl["fills"],
-                "turnover": pnl["turnover"],
-                "killed": node.runtime.risk.killed,
-                "kill_reason": node.runtime.risk.kill_reason,
-            }
+            session.summary = self._summary(session)
         if session.record_dir is not None and session.record_dir.exists():
             session.recordings.append(session.record_dir)
+        interrupted = _ab_entry(session.ab) if session.ab is not None else None
         if session.ab is not None:
             self._finish_ab(session, stopped=True)
-        if session.stop_reason != _SHUTDOWN:  # a bot restart resumes the sessions it stopped
+        killed = bool(node.runtime.risk.killed)
+        if session.stop_reason.startswith(_STOP_FROM_CHAT):  # told to stop: stays stopped
+            self.hold(session.name, "stopped")
+        elif killed:  # paused, or tripped on its own (a loss limit): stays paused
+            self.hold(session.name, "paused")
+        elif session.stop_reason != _SHUTDOWN:  # ended by itself: autostart may start it again
             self._save(session.name, None)
-        elif node.runtime.risk.killed:  # tripped on its own (a loss limit): stays stopped
-            self._mark_paused(session.name, True)
+        if session.stop_reason == _SHUTDOWN and interrupted is not None:
+            self._update_entry(session.name, ab=interrupted)  # a restart reports it was cut
+        self._append_run(session, "end")
         self.notify("ended", session, {"error": error})
+
+    def _summary(self, session: Session) -> dict[str, Any]:
+        monitor = session.monitor
+        assert monitor is not None and session.node is not None
+        pnl = monitor.pnl()
+        return {
+            "net": pnl["net"],
+            "fees": pnl["fees"],
+            "fills": pnl["fills"],
+            "turnover": pnl["turnover"],
+            "killed": session.node.runtime.risk.killed,
+            "kill_reason": session.node.runtime.risk.kill_reason,
+        }
+
+    def _append_run(self, session: Session, event: str) -> None:
+        """One line of ``runs.jsonl`` per session at its end and every hour while it runs: the
+        record that outlives the bot's memory, for comparing sessions over days."""
+        summary = session.summary if event == "end" else self._summary(session)
+        if summary is None:
+            return
+        row = _jsonable(
+            {
+                "time": datetime.now(UTC).isoformat(timespec="seconds"),
+                "event": event,
+                "session": session.name,
+                "mode": session.spec.mode,
+                "started": datetime.fromtimestamp(session.started_ns / _NS, UTC).isoformat(
+                    timespec="seconds"
+                ),
+                "state": session.state,
+                "error": session.error,
+                "started_by": session.started_by,
+                **summary,
+            }
+        )
+        try:
+            path = self.config.state_dir / "runs.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, sort_keys=True, allow_nan=False) + "\n")
+        except (OSError, ValueError) as exc:
+            log.warning("cannot append to runs.jsonl: %s", exc)
 
     # -- controls -------------------------------------------------------------------------------
 
     def pause(self, name: str, *, by: str = "") -> Session:
         session = self.running(name)
         session.node.kill(f"paused from chat by {by}" if by else "paused from chat")
-        self._mark_paused(name, True)
+        self.hold(name, "paused")
         return session
 
     def resume(self, name: str) -> Session:
@@ -645,13 +784,13 @@ class SessionManager:
         if not session.node.runtime.risk.killed:
             raise SessionError("not_paused", name=name)
         session.node.reset_kill_switch()
-        self._mark_paused(name, False)
+        self.hold(name, None)
         return session
 
     def flatten(self, name: str, *, by: str = "") -> list[str]:
         session = self.running(name)
         session.node.kill(f"flatten from chat by {by}" if by else "flatten from chat")
-        self._mark_paused(name, True)
+        self.hold(name, "paused")
         return list(session.node.runtime.flatten())
 
     def stop(self, name: str, *, reason: str = "") -> Session:
@@ -660,6 +799,8 @@ class SessionManager:
             session.state = "stopping"
             session.stop_reason = reason
             session.node.request_stop()
+        if reason.startswith(_STOP_FROM_CHAT):
+            self.hold(name, "stopped")
         return session
 
     def pause_all(self, *, by: str = "") -> list[str]:
@@ -667,7 +808,7 @@ class SessionManager:
         for session in self.active():
             if not session.node.runtime.risk.killed:
                 session.node.kill(f"kill-all from chat by {by}" if by else "kill-all from chat")
-                self._mark_paused(session.name, True)
+                self.hold(session.name, "paused")
                 names.append(session.name)
         return names
 
@@ -698,10 +839,17 @@ class SessionManager:
         return strategies
 
     def set_param(
-        self, name: str, param: str, value: Decimal, target: str | None = None
+        self,
+        name: str,
+        param: str,
+        value: Decimal,
+        target: str | None = None,
+        *,
+        persist: bool = True,
     ) -> list[tuple[str, Any, Any]]:
         """Apply ``param = value`` to the session's tunable strategies (or ``target``); returns
-        ``(strategy id, old, new)`` per strategy."""
+        ``(strategy id, old, new)`` per strategy.  The value is saved with the session, and a
+        restart of the bot applies it again (``persist=False``: that restart itself)."""
         test = self.get(name).ab
         if test is not None and test.param == param:
             raise SessionError("ab_busy", name=name)
@@ -711,6 +859,12 @@ class SessionManager:
             new = strategy.set_param(param, value)
             changes.append((strategy.id, old, new))
         self._refresh_limits(self.get(name))
+        if persist:
+            entry = self._load_saved().get(name)
+            params = dict(entry.get("params") or {}) if isinstance(entry, dict) else {}
+            for sid, _, new in changes:
+                params[f"{sid}.{param}"] = str(new)
+            self._update_entry(name, params=params)
         return changes
 
     def _refresh_limits(self, session: Session) -> None:
@@ -807,6 +961,7 @@ class SessionManager:
         test.equity0 = None
         test.rv_sum = 0.0
         test.last_mids.clear()
+        self._update_entry(session.name, ab=_ab_entry(test))  # a restart reports it was cut
 
     def _step_ab(self, session: Session, now: int) -> None:
         test = session.ab
@@ -852,6 +1007,7 @@ class SessionManager:
         test.ended = ended
         session.ab = None
         session.last_ab = test
+        self._update_entry(session.name, ab=None)
         if session.running:
             try:
                 self._apply(session, test, test.original)
@@ -939,45 +1095,107 @@ class SessionManager:
         except OSError as exc:  # a full disk must not stop trading; the restart is lost only
             log.warning("cannot write %s: %s", self._saved_file, exc)
 
-    def _mark_paused(self, name: str, paused: bool) -> None:
-        """A paused session stays paused across a restart: it is not started again."""
+    def _update_entry(self, name: str, **fields: Any) -> None:
+        """Change fields of a saved session entry (``None`` drops a field); a session with no
+        entry is left alone."""
         entry = self._load_saved().get(name)
-        if isinstance(entry, dict):
-            self._save(name, {**entry, "paused": paused})
+        if not isinstance(entry, dict):
+            return
+        entry = dict(entry)
+        for key, value in fields.items():
+            if value is None:
+                entry.pop(key, None)
+            else:
+                entry[key] = value
+        self._save(name, entry)
 
-    async def resume_saved(self) -> list[tuple[str, float | None]]:
+    def held(self, name: str) -> str | None:
+        """``"paused"`` or ``"stopped"`` when the session was paused or stopped from the chat
+        (or tripped its kill switch) and so is not started again, by a restart or by
+        ``autostart``, until someone runs it; else ``None``."""
+        entry = self._load_saved().get(name)
+        held = entry.get("held") if isinstance(entry, dict) else None
+        return held if held in _HELD else None
+
+    def hold(self, name: str, kind: str | None) -> None:
+        """Mark the session held (``"paused"``, ``"stopped"``) or release it (``None``)."""
+        data = self._load_saved()
+        entry = data.get(name)
+        entry = dict(entry) if isinstance(entry, dict) else {}
+        if kind is None:
+            if "held" not in entry:
+                return
+            del entry["held"]
+        else:
+            entry["held"] = kind
+        self._save(name, entry or None)
+
+    async def resume_saved(self) -> list[Resumed]:
         """Start again every session that was running when the bot last stopped without being
-        told to stop it (a ``docker stop``, a crash, a reboot), for the minutes it had left.
-        Live sessions are never started again on their own.  Returns ``(name, minutes)``."""
-        resumed: list[tuple[str, float | None]] = []
-        now = time.time()
-        for name, entry in sorted(self._load_saved().items()):
-            session = self.sessions.get(name)
-            until = entry.get("until") if isinstance(entry, dict) else None
-            minutes = None if until is None else (float(until) - now) / 60
-            if (
-                session is None
-                or not isinstance(entry, dict)
-                or entry.get("paused")
-                or session.spec.mode == "live"
-                or session.state in _BUSY
-                or (minutes is not None and minutes < 1)
-            ):
-                self._save(name, None)
-                continue
-            try:
-                await self.start(name, minutes=minutes, by="restart")
-            except SessionError as exc:
-                log.warning("could not resume %s: %s %s", name, exc.key, exc.fields)
-                self._save(name, None)
-                continue
-            resumed.append((name, minutes))
+        told to stop it (a ``docker stop``, a crash, a reboot), for the minutes it had left,
+        with the parameters that were set from the chat.  Held sessions (paused or stopped
+        from the chat) and live sessions are never started on their own.  A session that
+        fails to start keeps its entry, so that a later try (the bot's retry) can start it."""
+        resumed = []
+        for name in sorted(self._load_saved()):
+            one = await self.resume_one(name)
+            if one is not None:
+                resumed.append(one)
         return resumed
 
-    async def _prune_recordings(self) -> None:
+    async def resume_one(self, name: str) -> Resumed | None:
+        """:meth:`resume_saved` for one session; ``None`` when there is nothing to start."""
+        entry = self._load_saved().get(name)
+        session = self.sessions.get(name)
+        if session is None or not isinstance(entry, dict):
+            self._save(name, None)
+            return None
+        if entry.get("held") in _HELD:
+            return None  # stays held; /run starts it
+        until = entry.get("until")
+        minutes = None if until is None else (float(until) - time.time()) / 60
+        if (
+            session.spec.mode == "live"
+            or session.state in _BUSY
+            or (minutes is not None and minutes < 1)
+        ):
+            self._save(name, None)
+            return None
+        try:
+            await self.start(name, minutes=minutes, by="restart")
+        except SessionError as exc:
+            log.warning("could not resume %s: %s %s", name, exc.key, exc.fields)
+            return Resumed(name, minutes, error=str(exc.fields.get("error", exc.key)))
+        return self._reapply(name, minutes, entry)
+
+    def _reapply(self, name: str, minutes: float | None, entry: dict[str, Any]) -> Resumed:
+        """Set the parameters the entry says were set from the chat (checked against today's
+        bounds); the ones that no longer pass, or fail, are reported as reset."""
+        applied: dict[str, str] = {}
+        reset: list[str] = []
+        params = entry.get("params")
+        for key, raw in sorted(params.items()) if isinstance(params, dict) else []:
+            sid, _, param = str(key).rpartition(".")
+            try:
+                self.set_param(name, param, Decimal(str(raw)), sid or None, persist=False)
+                applied[str(key)] = str(raw)
+            except (SessionError, ValueError, ArithmeticError) as exc:
+                log.warning("%s: %s = %s not applied again: %s", name, key, raw, exc)
+                reset.append(f"{key} = {raw}")
+        if reset:  # keep only what was applied, so the next restart does not retry it
+            self._update_entry(name, params=applied or None)
+        ab = entry.get("ab")
+        if ab is not None:
+            self._update_entry(name, ab=None)
+        return Resumed(name, minutes, params=applied, reset=reset, ab=ab if ab else None)
+
+    async def prune_recordings(self) -> list[Path]:
+        """Delete the oldest recordings until the rest fit ``recordings_max_gb``: whole runs of
+        sessions that are not running first, then the finished UTC-day folders of the running
+        ones.  Returns what was removed."""
         limit = self.config.recordings_max_gb
         if limit is None:
-            return
+            return []
         keep = {s.record_dir for s in self.sessions.values() if s.running}
         removed = await asyncio.to_thread(
             prune_recordings, self.config.state_dir / "recordings", limit * 1e9, keep
@@ -987,6 +1205,23 @@ class SessionManager:
             for session in self.sessions.values():
                 session.recordings = [p for p in session.recordings if p not in gone]
             log.info("removed %d old recording(s) to stay under %g GB", len(removed), limit)
+        return removed
+
+    async def _prune_recordings(self) -> None:
+        with contextlib.suppress(Exception):
+            await self.prune_recordings()
+
+    def last_recording(self, name: str) -> Path | None:
+        """The newest recording folder of a session that is not being written now: from this
+        run or, after a restart, from disk."""
+        self.get(name)
+        root = self.config.state_dir / "recordings" / name
+        live = {s.record_dir for s in self.sessions.values() if s.running}
+        try:
+            runs = [p for p in root.iterdir() if p.is_dir() and p not in live]
+        except OSError:
+            return None
+        return max(runs, key=lambda p: p.name, default=None)
 
     # -- the ticker --------------------------------------------------------------------------
 
@@ -1002,6 +1237,7 @@ class SessionManager:
             now_loop = loop.time()
             lag_ms = max(0.0, (now_loop - expected) * 1000)
             self.loop_lag_ms = lag_ms
+            self._lag_peak_ms = max(self._lag_peak_ms, lag_ms)
             expected = now_loop + _TICK_S
             now = time.time_ns()
             for session in self.active():
@@ -1012,8 +1248,16 @@ class SessionManager:
                     monitor.tick(loop_lag_ms=lag_ms)
                     if session.ab is not None:
                         self._step_ab(session, now)
+                    if time.monotonic() >= session.next_summary:
+                        session.next_summary = time.monotonic() + _SUMMARY_EVERY_S
+                        self._append_run(session, "hour")
                 except Exception:
                     log.exception("monitor tick failed for %s", session.name)
+
+    def take_lag_peak_ms(self) -> float:
+        """The worst event-loop lag since the last call (the bot's one loop alert reads it)."""
+        peak, self._lag_peak_ms = self._lag_peak_ms, 0.0
+        return peak
 
     async def shutdown(self, timeout_s: float = 30.0) -> None:
         """Stop every running session and wait for them to finish."""
@@ -1034,11 +1278,16 @@ class SessionManager:
 
 
 def prune_recordings(
-    root: Path, max_bytes: float, keep: set[Path | None] = frozenset()
+    root: Path,
+    max_bytes: float,
+    keep: set[Path | None] = frozenset(),
+    today: str | None = None,
 ) -> list[Path]:
     """Delete the oldest recordings under ``root`` (``<session>/<UTC start>/``) until the rest
-    take at most ``max_bytes``; the directories in ``keep`` (running sessions) are never
-    touched.  Returns the directories removed, oldest first."""
+    take at most ``max_bytes``.  Runs in ``keep`` (running sessions) are not removed whole; when
+    that is not enough, their day folders (``YYYY-MM-DD``) before ``today`` (default: the UTC
+    date) are, oldest first, because the recorder has closed them.  Returns the directories
+    removed, in that order."""
     if not root.is_dir():
         return []
     sized: list[tuple[str, Path, int]] = []
@@ -1056,11 +1305,34 @@ def prune_recordings(
     removed = []
     for _, run, size in sorted(sized):  # names are UTC stamps: oldest first
         if total <= max_bytes:
-            break
+            return removed
         shutil.rmtree(run, ignore_errors=True)
         total -= size
         removed.append(run)
+    if total > max_bytes:
+        cutoff = today or datetime.now(UTC).date().isoformat()
+        days = sorted(
+            (day.name, day, _tree_size(day))
+            for run in keep
+            if run is not None and run.is_dir()
+            for day in run.iterdir()
+            if day.is_dir() and _is_day(day.name) and day.name < cutoff
+        )
+        for _, day, size in days:
+            if total <= max_bytes:
+                break
+            shutil.rmtree(day, ignore_errors=True)
+            total -= size
+            removed.append(day)
     return removed
+
+
+def _is_day(name: str) -> bool:
+    try:
+        datetime.strptime(name, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
 
 
 def _tree_size(path: Path) -> int:

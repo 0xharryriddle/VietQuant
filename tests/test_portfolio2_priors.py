@@ -7,7 +7,7 @@ import random
 
 import pytest
 
-from vietquant.portfolio._linalg import matvec, solve
+from vietquant.numerics.linalg import matvec, solve
 from vietquant.portfolio.optimize import black_litterman
 from vietquant.portfolio.priors import (
     black_litterman_idzorek,

@@ -125,7 +125,6 @@ def test_par_swap_rate_hand_calculation():
     # years give discount factors d_i = exp(-z_i t_i).  The semi-annual par coupon c solves
     # (c / 2) (d_1 + d_2 + d_3 + d_4) + d_4 = 1, so c = 2 (1 - d_4) / sum(d) = 6.87%.
     # On one curve the par swap rate is that par yield.
-    # (6.87% agrees with the value I recall from Hull; not checked against the text.)
     zeros = (0.05, 0.058, 0.064, 0.068)
     times = (0.5, 1.0, 1.5, 2.0)
     d = [math.exp(-z * t) for z, t in zip(zeros, times, strict=True)]

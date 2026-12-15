@@ -144,7 +144,7 @@ def _rows(raw: bytes, code: str) -> list[tuple[date, Decimal]]:
     out: list[tuple[date, Decimal]] = []
     for row in data:
         try:
-            day = datetime.strptime(str(row["data"]), "%d/%m/%Y").date()  # noqa: DTZ007
+            day = datetime.strptime(str(row["data"]), "%d/%m/%Y").date()
         except (KeyError, ValueError):
             continue
         value = parse_decimal(row.get("valor"))

@@ -11,7 +11,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant import layers, plugins
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission
 from vietquant.backtest.statarb import PairsTrading, StatArbPCA
 from vietquant.core.domain import NS_PER_DAY, AssetClass, Instrument
@@ -454,8 +455,9 @@ LIVE_CASES = [
 @pytest.mark.parametrize(("name", "params"), LIVE_CASES)
 def test_runs_in_the_runtime_as_bar_strategy_with_the_same_fills(name, params):
     from vietquant.data.bars import MarketData, synthetic_universe
-    from vietquant.runtime.node import Runtime, rules_from_instrument
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.replay import bar_events
+    from vietquant.runtime.rules import rules_from_instrument
     from vietquant.runtime.strategy import make_strategy
     from vietquant.runtime.venues.sim import SimulatedVenue
 

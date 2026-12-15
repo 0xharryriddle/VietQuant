@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from vietquant.bench.runners import OpenAIConfig, TransportError
+from vietquant.evalbench.runners import OpenAIConfig, TransportError
 from vietquant.evals.core import EvalError, EvalItem, Target, score
 from vietquant.evals.judge import (
     JudgeConfig,

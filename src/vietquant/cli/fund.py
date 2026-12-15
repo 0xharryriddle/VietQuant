@@ -87,9 +87,7 @@ def fund_card(spec_path: Path | None, *, seed: int | None = None, lang: str = "e
     return _run(args)[1]
 
 
-def _run(args: argparse.Namespace) -> tuple[Any, Any]:
-    from vietquant.card import Meter
-    from vietquant.card.adapters import card_from_fund_report
+def _run(args: argparse.Namespace, *, with_card: bool = True) -> tuple[Any, Any]:
     from vietquant.cli.lab import _read_config
     from vietquant.fund.runner import demo_spec, run_fund
 
@@ -98,6 +96,14 @@ def _run(args: argparse.Namespace) -> tuple[Any, Any]:
         base_dir: Path | None = args.spec.parent
     else:
         spec, base_dir = demo_spec(), None
+    if not with_card:
+        return run_fund(spec, base_dir=base_dir, seed=args.seed).report(), None
+
+    from vietquant.distribution import needs_agents
+
+    with needs_agents("--card"):
+        from vietquant.card import Meter
+        from vietquant.card.adapters import card_from_fund_report
     with Meter() as meter:
         run = run_fund(spec, base_dir=base_dir, seed=args.seed)
         report = run.report()
@@ -109,7 +115,7 @@ def _run(args: argparse.Namespace) -> tuple[Any, Any]:
 
 
 def _execute(args: argparse.Namespace) -> int:
-    report, card = _run(args)
+    report, card = _run(args, with_card=args.card is not None)
     written: list[Path] = []
     for target, render in (
         (args.json, lambda: json.dumps(report.to_dict(), indent=2, allow_nan=False) + "\n"),

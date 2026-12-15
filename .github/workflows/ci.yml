@@ -1,17 +1,24 @@
 name: CI
 
 # A branch with an open pull request is tested once, by the pull request.
+#
+# Pull requests run: lint, docs, and `verify` on seven OS/Python cells (the full test suite on
+# three of them, the macOS one as two shards, build + clean-wheel smokes on the rest).  Pushes to
+# main and the weekly schedule add the native Rust core, the [rl] and [data] wheel smokes and
+# the R package; the weekly run also runs the suite in a shuffled order.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '23 3 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -20,7 +27,8 @@ env:
   # wall-clock budget scale it by this
   VIETQUANT_TEST_TIME_SCALE: '6'
   # one worker per core; a test file stays on one worker, so its tests keep their order
-  # (tests/conftest.py names the exceptions); the slowest tests are listed in the log
+  # (tests/conftest.py names the exceptions); the slowest tests are listed in the log.  A cell
+  # that sets VIETQUANT_TEST_SHARD=i/n runs the i-th of n parts of the suite (whole files).
   PYTEST_ADDOPTS: '-n auto --dist loadfile --durations=25'
 
 jobs:
@@ -40,12 +48,22 @@ jobs:
       - name: Install dev tools
         run: uv sync --locked --group dev
       - name: Ruff check
-        run: uv run --locked --no-sync ruff check src tests tools examples
+        run: uv run --locked --no-sync ruff check src tests tools examples packages
       - name: Ruff format
-        run: uv run --locked --no-sync ruff format --check src tests tools examples
+        run: uv run --locked --no-sync ruff format --check src tests tools examples packages
+      - name: Restore the pinned pyright
+        # the pyright version lives in tools/check_types.py, so the cache key is that file
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pyright-python
+          key: pyright-${{ runner.os }}-${{ hashFiles('tools/check_types.py') }}
+      - name: Type check against the baseline
+        # fails on a new pyright error; tools/types_baseline.json lists the known ones
+        run: uv run --locked --no-sync python tools/check_types.py
 
-  tests:
-    name: tests (all extras)
+  # What the website publishes: a docs page, link, anchor or card that no longer builds or
+  # verifies fails the pull request, not the deploy after the merge.
+  docs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -58,21 +76,48 @@ jobs:
         uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
         with:
           version: ${{ env.UV_VERSION }}
-      - name: Install with every optional extra
-        run: uv sync --locked --group dev --all-extras
-      - name: Offline test suite (live-network tests stay opt-in)
-        run: uv run --locked --no-sync pytest -q
+      - name: Install the docs tools
+        run: uv sync --locked --group dev --group docs
+      - name: Build the docs (strict)
+        env:
+          NO_MKDOCS_2_WARNING: '1'
+        run: uv run --locked --no-sync mkdocs build --strict -d "$RUNNER_TEMP/site"
+      - name: Verify the public research registry
+        run: uv run --locked --no-sync vietquant registry verify --registry public/registry
+      - name: Build the Evalbench leaderboard from the published results
+        run: |
+          uv run --locked --no-sync vietquant evalbench leaderboard public/evalbench/*.json \
+            --json "$RUNNER_TEMP/leaderboard.json"
 
+  # The packaging job and more.  Every cell builds both distributions (the quant core and
+  # vietquant-agents), checks both wheels and both sdists against the repository, installs the
+  # core wheel alone into a clean environment (the smoke scripts, the agents hint and its exit
+  # code 2) and then both wheels into another (the agents commands).  The full test suite runs
+  # on three platforms: ubuntu with Python 3.11 (every optional extra installed, so the extras'
+  # tests run too), ubuntu with 3.13 and macOS with 3.13.  The macOS suite is the slowest, so it
+  # is split into two shards on two cells (`shard`: i/n); shard 1 also does the build and the
+  # smokes, shard 2 stops after its tests (`build: '0'`).  Ruff runs once, in the lint job.
   verify:
-    name: verify (${{ matrix.os }}, py${{ matrix.python }})
+    name: verify (${{ matrix.os }}, py${{ matrix.python }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python: ['3.11', '3.12', '3.13']
+        include:
+          - {os: ubuntu-latest, python: '3.11', tests: '1', extras: '1', build: '1', shard: ''}
+          - {os: ubuntu-latest, python: '3.12', tests: '0', extras: '0', build: '1', shard: ''}
+          - {os: ubuntu-latest, python: '3.13', tests: '1', extras: '0', build: '1', shard: ''}
+          - {os: macos-latest, python: '3.11', tests: '0', extras: '0', build: '1', shard: ''}
+          - {os: macos-latest, python: '3.12', tests: '0', extras: '0', build: '1', shard: ''}
+          - {os: macos-latest, python: '3.13', tests: '1', extras: '0', build: '1', shard: '1/2'}
+          - {os: macos-latest, python: '3.13', tests: '1', extras: '0', build: '0', shard: '2/2'}
     env:
       UV_PYTHON: ${{ matrix.python }}
+      VIETQUANT_VERIFY_SKIP_LINT: '1'
+      VIETQUANT_VERIFY_SKIP_TESTS: ${{ matrix.tests == '1' && '0' || '1' }}
+      VIETQUANT_VERIFY_STOP_AFTER_TESTS: ${{ matrix.build == '1' && '0' || '1' }}
+      VIETQUANT_TEST_SHARD: ${{ matrix.shard }}
+      VIETQUANT_VERIFY_EXTRAS: ${{ matrix.extras }}
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -84,5 +129,100 @@ jobs:
         uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
         with:
           version: ${{ env.UV_VERSION }}
-      - name: Verify (default gate)
+      - name: 'Verify (default gate: tests, both builds, artifact check, clean-venv smokes)'
         run: ./verify.sh
+
+  # The Rust core, the [rl] and [data] wheel installs with their smokes and the notebooks.  Too
+  # slow for every pull request; they run on main and weekly.
+  extended:
+    name: native core and optional extras
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      UV_PYTHON: '3.12'
+      VIETQUANT_VERIFY_NATIVE: '1'
+      VIETQUANT_VERIFY_DATA: '1'
+      VIETQUANT_VERIFY_RL: '1'
+      # the full suite runs in the verify job; this one adds what that cannot reach
+      VIETQUANT_VERIFY_SKIP_LINT: '1'
+      VIETQUANT_VERIFY_SKIP_TESTS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Rust toolchain
+        # rustup ships on the hosted runners; this adds the two components verify.sh runs
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+          rustup default stable
+          cargo --version
+      - name: Verify with the native core, [rl] and [data]
+        run: ./verify.sh
+
+  # The R package: R CMD check, its tests and its vignette against a clean wheel install.
+  r-package:
+    name: R package
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      UV_PYTHON: '3.12'
+      VIETQUANT_VERIFY_DATA: '1'
+      VIETQUANT_VERIFY_R: '1'
+      VIETQUANT_VERIFY_SKIP_LINT: '1'
+      VIETQUANT_VERIFY_SKIP_TESTS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install R
+        uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2
+        with:
+          use-public-rspm: true
+      - name: Install the R packages the check needs
+        run: |
+          Rscript -e 'install.packages(c("reticulate", "jsonlite", "testthat", "knitr", "tibble"))'
+      - name: Verify the R package
+        run: ./verify.sh
+
+  # Test-order dependence: the suite again, with the tests of each file shuffled (the seed is in
+  # the log header; rerun locally with VIETQUANT_TEST_SHUFFLE=<seed> pytest).
+  shuffle:
+    name: shuffled test order
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VIETQUANT_TEST_SHUFFLE: ${{ github.run_number }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      # the sources of vietquant-agents are in this tree, so its distribution is not installed;
+      # the studio group is its matplotlib extra
+      - name: Install with every optional extra
+        run: uv sync --locked --group dev --group studio --extra all --extra drl --extra jit
+      - name: Offline test suite, shuffled within each file
+        run: uv run --locked --no-sync pytest -q

@@ -56,15 +56,16 @@ from decimal import Decimal
 
 from vietquant.analytics import (
     deflated_sharpe_ratio,
-    excess_kurtosis,
     expected_max_sharpe,
     haircut_sharpe,
+    sharpe_ratio,
     skewness,
 )
+from vietquant.analytics import kurtosis as sample_kurtosis
 from vietquant.backtest.sizers import Sizer, sizer_from_spec
 from vietquant.backtest.strategy import Context
+from vietquant.numerics.linalg import LinAlgError, check_covariance, dot, quad_form, solve
 from vietquant.optimal.impact import sqrt_impact
-from vietquant.portfolio._linalg import LinAlgError, check_covariance, dot, quad, solve
 
 __all__ = [
     "CapacityEstimate",
@@ -197,7 +198,7 @@ def kelly_multi_growth(
     mu = [_finite("excess_means", v) for v in excess_means]
     if len(f) != n or len(mu) != n:
         raise ValueError(f"weights and excess_means must have {n} entries to match cov")
-    return _finite("rf", rf) + dot(f, mu) - 0.5 * quad(cov, f)
+    return _finite("rf", rf) + dot(f, mu) - 0.5 * quad_form(cov, f)
 
 
 def wealth_drawdown_probability(
@@ -379,7 +380,7 @@ def transfer_coefficient(
     except LinAlgError:
         raise ValueError("cov is singular") from None
     ir_max_sq = dot(a, x)
-    var_w = quad(cov, w)
+    var_w = quad_form(cov, w)
     if ir_max_sq <= 0.0:
         raise ValueError("alpha must be nonzero")
     if var_w <= 0.0:
@@ -566,15 +567,15 @@ def _return_moments(returns: Sequence[float]) -> tuple[float, int, float, float,
     n = len(r)
     if n < 4:
         raise ValueError("need at least 4 return observations")
-    mean = math.fsum(r) / n
-    var = math.fsum((v - mean) ** 2 for v in r) / (n - 1)
-    if var <= 0.0:
+    sharpe = sharpe_ratio(r, 1)
+    if sharpe is None:
         raise ValueError("the returns have zero variance")
-    sd = math.sqrt(var)
-    skew, ex_kurt = skewness(r), excess_kurtosis(r)
-    if skew is None or ex_kurt is None:
+    mean = math.fsum(r) / n
+    sd = math.sqrt(math.fsum((v - mean) ** 2 for v in r) / (n - 1))
+    skew, kurt = skewness(r), sample_kurtosis(r)
+    if skew is None or kurt is None:
         raise ValueError("returns are too short or constant for skewness and kurtosis")
-    return mean / sd, n, sd, skew, ex_kurt + 3.0
+    return sharpe, n, sd, skew, kurt
 
 
 def kelly_fraction_from_returns(returns: Sequence[float], **options: object) -> KellyEvidence:

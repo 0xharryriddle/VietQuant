@@ -1,6 +1,6 @@
 """Train and trade through the same execution path: an RL environment on the event runtime.
 
-``RuntimeTradingEnv`` drives a :class:`vietquant.runtime.node.Runtime` (clock, bus, cache, OMS,
+``RuntimeTradingEnv`` drives a :class:`vietquant.runtime.kernel.Runtime` (clock, bus, cache, OMS,
 :class:`~vietquant.runtime.risk.RiskEngine`, ledger and the
 :class:`~vietquant.runtime.venues.sim.SimulatedVenue` with market rules, latency and fees) over
 a replayed event stream, one *decision interval* per step.  ``PolicyStrategy`` is the same
@@ -93,7 +93,8 @@ from vietquant.runtime.events import (
     instrument_id,
     split_instrument,
 )
-from vietquant.runtime.node import TradingNode, rules_from_instrument
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.rules import rules_from_instrument
 from vietquant.runtime.strategy import Strategy
 
 _POSITION_CLIP = 5.0
@@ -642,7 +643,7 @@ class RuntimeTradingEnv(Env):
         rt.bus.subscribe(FillEvent, self._on_fill)
         rt.bus.subscribe(OrderEvent, self._on_order)
         self._core = DecisionCore(self.spec)
-        self._batches = _batches(node._event_stream())  # noqa: SLF001 - same stream as run()
+        self._batches = _batches(node._event_stream())
         self._first = next(self._batches, None)
         if self._first is None:
             raise ValueError("the replay holds no events")

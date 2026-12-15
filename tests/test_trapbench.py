@@ -18,9 +18,9 @@ import pytest
 
 pytest.importorskip("numpy")  # the search trap sweeps with vietquant.fast
 
-from vietquant.trapbench import oracle, worlds  # noqa: E402
-from vietquant.trapbench.runner import run_all, run_trap  # noqa: E402
-from vietquant.trapbench.traps import TRAP_IDS, TRAPS  # noqa: E402
+from vietquant.trapbench import oracle, worlds
+from vietquant.trapbench.runner import run_all, run_trap
+from vietquant.trapbench.traps import TRAP_IDS, TRAPS
 
 D = Decimal
 # the traps take 0.1-2 s each; the bound only catches a runaway.  Slow CI runners scale it.
@@ -148,7 +148,7 @@ def test_oracle_does_not_import_the_engine():
 def test_importing_trapbench_loads_no_engine():
     code = (
         "import sys, vietquant.trapbench as t; t.TRAPS; "
-        "bad = [m for m in ('vietquant.backtest.engine', 'vietquant.runtime.node', 'numpy') "
+        "bad = [m for m in ('vietquant.backtest.engine', 'vietquant.runtime.kernel', 'numpy') "
         "if m in sys.modules]; print(bad)"
     )
     out = subprocess.run(

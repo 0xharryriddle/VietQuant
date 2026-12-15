@@ -16,8 +16,8 @@ JSON objects, one per line.  The datasets-server always serves the current conve
 
 Only the standard library is used.  The transport is injectable: a callable
 ``(url, headers) -> bytes | Iterable[bytes]`` that raises
-:class:`~vietquant.bench.runners.TransportError` (with ``status``) on failure.  429 and 5xx answers
-and dropped connections are retried with exponential backoff; 401/403 become an
+:class:`~vietquant.evalbench.runners.TransportError` (with ``status``) on failure.  429 and 5xx
+answers and dropped connections are retried with exponential backoff; 401/403 become an
 :class:`~vietquant.evals.core.EvalError` that names the dataset page where the terms are accepted.
 """
 
@@ -37,7 +37,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from vietquant.bench.runners import TransportError
+from vietquant.evalbench.runners import TransportError
 from vietquant.evals.core import BenchmarkSpec, EvalError, EvalItem, Source
 
 __all__ = [
@@ -83,7 +83,7 @@ def cache_root() -> Path:
 class _KeepAuthOnSameHost(urllib.request.HTTPRedirectHandler):
     """Drop the bearer token when a redirect leaves the original host (HF -> its CDN)."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if (
             new is not None
@@ -112,7 +112,7 @@ def urllib_get(timeout: float = 60.0) -> Transport:
     opener = urllib.request.build_opener(_KeepAuthOnSameHost)
 
     def get(url: str, headers: Mapping[str, str]) -> Iterator[bytes]:
-        request = urllib.request.Request(url, headers=dict(headers), method="GET")  # noqa: S310
+        request = urllib.request.Request(url, headers=dict(headers), method="GET")
         try:
             response = opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as exc:

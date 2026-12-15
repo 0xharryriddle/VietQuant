@@ -175,7 +175,7 @@ def compute_metrics(
     seed: int = BOOTSTRAP_SEED,
 ) -> dict[str, Any]:
     """Metrics of one result; every item needs the same number of samples (pad missing ones)."""
-    from vietquant.bench.score import bootstrap_ci
+    from vietquant.evalbench.score import bootstrap_ci
 
     if not items:
         raise EvalError("cannot score zero items")

@@ -13,7 +13,8 @@ name               definition (``T`` scenarios, ``r̄`` the scenario mean)
                    ``target`` (default the mean)
 ``slpm``           ``sqrt(Σ max(target − r, 0)²/T)`` (downside deviation);
                    ``semi_variance`` is its square
-``cvar``           Rockafellar–Uryasev expected shortfall at ``level`` (fractional tail weight)
+``cvar``           Rockafellar–Uryasev expected shortfall at ``level`` (fractional tail weight;
+                   :func:`vietquant.analytics.conditional_value_at_risk`)
 ``evar``           entropic VaR ``inf_{z>0} z·ln(mean(exp(−r/z))/(1 − level))``
 ``worst``          worst realisation ``−min r``
 ``gmd``            Gini mean difference, mean of ``|r_s − r_t|`` over pairs
@@ -37,6 +38,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 
+from vietquant import analytics
 from vietquant.plugins import Registry
 from vietquant.portfolio.risk import _level, historical_cvar
 
@@ -184,19 +186,16 @@ def evar_with_z(r: Sequence[float], level: float = 0.95) -> tuple[float, float]:
 
 
 def drawdown_path(r: Sequence[float], compounded: bool = False) -> list[float]:
-    """Drawdown ``DD_t ≥ 0`` after each period.
+    """Drawdown ``DD_t ≥ 0`` after each period, as a positive number (a risk).
 
-    Uncompounded (default): ``max(0, max_{s≤t} C_s) − C_t`` with ``C_t = Σ_{s≤t} r_s``.
-    Compounded: ``1 − W_t / max(1, max_{s≤t} W_s)`` with ``W_t = Π(1 + r_s)``."""
+    Uncompounded (default, in return units): ``max(0, max_{s≤t} C_s) − C_t`` with
+    ``C_t = Σ_{s≤t} r_s``; this additive path is linear in the weights.  Compounded: the
+    negated :func:`vietquant.analytics.drawdown_series` of the wealth path
+    ``W_t = Π(1 + r_s)`` started at 1, ``1 − W_t / max(1, max_{s≤t} W_s)``."""
     x = _series(r, 1)
-    out: list[float] = []
     if compounded:
-        wealth = peak = 1.0
-        for v in x:
-            wealth *= 1.0 + v
-            peak = max(peak, wealth)
-            out.append(1.0 - wealth / peak)
-        return out
+        return [0.0 - d for d in analytics.drawdown_series(analytics.equity_from_returns(x))[1:]]
+    out: list[float] = []
     c = peak = 0.0
     for v in x:
         c += v
@@ -259,14 +258,11 @@ def omega_ratio(r: Sequence[float], target: float = 0.0) -> float:
     return math.inf if down == 0.0 else up / down
 
 
-def sortino_ratio(r: Sequence[float], target: float = 0.0) -> float:
-    """``(mean − target) / downside deviation about target``."""
-    x = _series(r)
-    dd = slpm(x, target)
-    excess = _mean(x) - target
-    if dd == 0.0:
-        return math.inf if excess > 0 else (-math.inf if excess < 0 else math.nan)
-    return excess / dd
+def sortino_ratio(r: Sequence[float], target: float = 0.0) -> float | None:
+    """Per-period ``(mean − target) / downside deviation about target``, from
+    :func:`vietquant.analytics.sortino_ratio`; ``None`` when there is no downside (undefined,
+    never ``inf``/``nan``)."""
+    return analytics.sortino_ratio(_series(r), 1, target)
 
 
 def _variance(x: list[float]) -> float:

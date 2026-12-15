@@ -517,6 +517,8 @@ class Venue:
             "GET /fapi/v1/openOrders": USER["rest"]["open_orders"],
             "GET /fapi/v3/positionRisk": USER["rest"]["position_risk_v3"],
             "GET /fapi/v3/account": USER["rest"]["account_v3"],
+            "GET /fapi/v1/userTrades": [],
+            "POST /fapi/v1/countdownCancelAll": {"symbol": "BTCUSDT", "countdownTime": "60000"},
         }
         return json.dumps(defaults[f"{method} {parts.path}"], default=str).encode()
 
@@ -1026,3 +1028,302 @@ def test_cancel_all_attempts_every_symbol_and_reports_failures_once(monkeypatch)
     asyncio.run(main())
     calls = venue.calls("DELETE", "/fapi/v1/allOpenOrders")
     assert [c["query"]["symbol"] for c in calls] == ["BTCUSDT", "ETHUSDT"]  # ETH still attempted
+
+
+# ============================================================ live safety (RT-3/4/5/7/12/13, SEC-3)
+def http_error(status: int, body: str = "") -> _http.TransportError | AdapterError:
+    text = f"POST https://demo-fapi.binance.com/fapi/v1/order failed with HTTP {status}: {body}"
+    return _http.TransportError(text) if status >= 500 else AdapterError(text)
+
+
+def test_a_submit_timeout_or_5xx_is_an_unknown_outcome_and_the_order_stays_known(
+    monkeypatch,
+) -> None:
+    from vietquant.adapters.base import UnknownOutcome
+
+    venue = Venue(monkeypatch)
+    venue.queue(
+        "POST",
+        "/fapi/v1/order",
+        _http.TransportError("POST https://demo-fapi.binance.com/fapi/v1/order failed: timed out"),
+        http_error(503, '{"code":-1007,"msg":"Timeout waiting for response from backend server."}'),
+        http_error(400, '{"code":-2019,"msg":"Margin is insufficient."}'),
+    )
+
+    async def main() -> list[Any]:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        events = broker.events()
+        for cid in ("u-1", "u-2"):
+            with pytest.raises(UnknownOutcome, match="UNKNOWN"):
+                await broker.submit(order(client_order_id=cid))
+        assert {"u-1", "u-2"} <= set(broker._symbols)  # still known: cancel() can address them
+        await broker.submit(order(client_order_id="u-3"))  # a definite refusal
+        refused = await asyncio.wait_for(anext(events), 2)
+        await broker.close()
+        return [refused]
+
+    (refused,) = asyncio.run(main())
+    assert refused.state is OrderState.REJECTED and "-2019" in refused.reason
+
+
+def test_order_status_reports_the_order_or_none(monkeypatch) -> None:
+    venue = Venue(monkeypatch)
+    row = dict(USER["rest"]["open_orders"][0])
+    venue.queue(
+        "GET",
+        "/fapi/v1/order",
+        row,
+        AdapterError(
+            "GET https://demo-fapi.binance.com/fapi/v1/order failed with HTTP 400: "
+            '{"code":-2013,"msg":"Order does not exist."}'
+        ),
+    )
+
+    async def main() -> tuple[Any, Any]:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        found = await broker.order_status(order(client_order_id="vq-0001"))
+        missing = await broker.order_status(order(client_order_id="nope"))
+        await broker.close()
+        return found, missing
+
+    found, missing = asyncio.run(main())
+    assert found.state is OrderState.ACCEPTED and found.client_order_id == "vq-0001"
+    assert missing is None
+    first, _ = venue.calls("GET", "/fapi/v1/order")
+    assert (
+        first["query"]["origClientOrderId"] == "vq-0001" and first["query"]["symbol"] == "BTCUSDT"
+    )
+
+
+def test_a_user_stream_that_gives_up_makes_events_raise_without_the_listen_key(
+    monkeypatch,
+) -> None:
+    Venue(monkeypatch)
+
+    async def failing(url, subscribe=(), *, decode=None, on_connect=None, **kwargs):
+        await on_connect(None)
+        raise AdapterError(f"websocket {url} failed after 3 retries: boom")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr("vietquant.adapters._ws.stream_messages", failing)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: real_sleep(0))
+
+    async def main() -> str:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        seen: list[Any] = []
+        with pytest.raises(AdapterError) as caught:
+            async for event in broker.events():
+                seen.append(event)
+        await broker.close()
+        assert any(isinstance(e, LogEvent) and "stopped" in e.message for e in seen)
+        return str(caught.value)
+
+    text = asyncio.run(main())
+    assert "user data stream stopped" in text and "LISTEN-KEY-1" not in text
+
+
+def test_the_user_stream_label_hides_the_listen_key(monkeypatch) -> None:
+    seen: dict[str, Any] = {}
+
+    async def stream(url, subscribe=(), *, decode=None, on_connect=None, **kwargs):
+        seen.update(kwargs)
+        await on_connect(None)
+        await asyncio.Event().wait()
+        yield  # pragma: no cover
+
+    venue = Venue(monkeypatch)
+    monkeypatch.setattr("vietquant.adapters._ws.stream_messages", stream)
+
+    async def main() -> None:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        await broker.close()
+
+    asyncio.run(main())
+    assert "LISTEN-KEY-1" not in seen["label"] and seen["max_reconnects"] == 3
+    assert venue.calls("POST", "/fapi/v1/listenKey")
+
+
+def trade_row(trade_id: int, order_id: int, qty: str = "0.004") -> dict[str, Any]:
+    return {
+        "symbol": "BTCUSDT", "id": trade_id, "orderId": order_id, "side": "BUY",
+        "price": "47000.00", "qty": qty, "quoteQty": "188.0", "commission": "0.0376",
+        "commissionAsset": "USDT", "time": 1796702901000, "buyer": True, "maker": True,
+    }  # fmt: skip
+
+
+def test_a_reconnect_fetches_the_fills_missed_in_the_gap(monkeypatch) -> None:
+    updates = USER["order_trade_update"]
+    venue = Venue(
+        monkeypatch,
+        [updates["new"], updates["partial_fill_maker"], RECONNECTED],
+    )
+    # the stream saw trade 109100866 (order 8886774); the gap held 109100867 and 109100868
+    venue.queue(
+        "GET",
+        "/fapi/v1/userTrades",
+        [trade_row(109100867, 8886774, "0.003"), trade_row(109100868, 8886774, "0.003")],
+    )
+
+    async def main() -> list[Any]:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        events = broker.events()
+        got = [await asyncio.wait_for(anext(events), 2) for _ in range(5)]
+        got.append(await asyncio.wait_for(anext(events), 2))
+        await broker.close()
+        return got
+
+    got = asyncio.run(main())
+    marker = next(e for e in got if isinstance(e, LogEvent))
+    assert marker.data["state"] == "reconnected"
+    fills = [e for e in got if isinstance(e, FillEvent)]
+    assert [f.trade_id for f in fills] == ["109100866", "109100867", "109100868"]
+    assert all(f.client_order_id == "vq-0001" for f in fills)  # mapped through the order id
+    (call,) = venue.calls("GET", "/fapi/v1/userTrades")
+    assert call["query"]["symbol"] == "BTCUSDT" and call["query"]["fromId"] == "109100867"
+
+
+def test_missed_fill_recovery_without_a_known_trade_starts_at_connect_time(monkeypatch) -> None:
+    updates = USER["order_trade_update"]
+    venue = Venue(monkeypatch, [updates["new"], RECONNECTED])
+    venue.queue("GET", "/fapi/v1/userTrades", [trade_row(5, 8886774)])
+
+    async def main() -> Any:
+        broker = BinanceUsdmBroker()
+        broker._traded.add("BTCUSDT")  # a symbol this process traded
+        await broker.connect()
+        events = broker.events()
+        got = [await asyncio.wait_for(anext(events), 2) for _ in range(3)]
+        await broker.close()
+        return got, broker._started_ms
+
+    got, started = asyncio.run(main())
+    assert any(isinstance(e, FillEvent) and e.trade_id == "5" for e in got)
+    (call,) = venue.calls("GET", "/fapi/v1/userTrades")
+    assert call["query"]["startTime"] == str(started) and "fromId" not in call["query"]
+
+
+def test_a_missed_fill_of_an_unseen_order_asks_the_venue_for_its_client_id(monkeypatch) -> None:
+    venue = Venue(monkeypatch, [RECONNECTED])
+    venue.queue("GET", "/fapi/v1/userTrades", [trade_row(7, 555)])
+    venue.queue("GET", "/fapi/v1/order", {"clientOrderId": "vq-late", "symbol": "BTCUSDT"})
+
+    async def main() -> Any:
+        broker = BinanceUsdmBroker()
+        broker._traded.add("BTCUSDT")
+        await broker.connect()
+        events = broker.events()
+        got = [await asyncio.wait_for(anext(events), 2) for _ in range(2)]
+        await broker.close()
+        return got
+
+    got = asyncio.run(main())
+    fill = next(e for e in got if isinstance(e, FillEvent))
+    assert fill.client_order_id == "vq-late"
+    (lookup,) = venue.calls("GET", "/fapi/v1/order")
+    assert lookup["query"]["orderId"] == "555"
+
+
+def test_dead_man_countdown_covers_every_traded_symbol_and_new_ones_on_first_submit(
+    monkeypatch,
+) -> None:
+    venue = Venue(monkeypatch)
+
+    async def main() -> None:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        with pytest.raises(ValueError, match="at least"):
+            await broker.dead_man(5)
+        await broker.dead_man(60, ["BINANCE_USDM:BTCUSDT"])
+        await broker.dead_man(60, ["BINANCE_USDM:BTCUSDT"])  # the heartbeat
+        await broker.submit(order(client_order_id="e-1", instrument="BINANCE_USDM:ETHUSDT"))
+        await broker.dead_man(60, [])  # ETHUSDT is traded now: both are re-armed
+        await broker.dead_man(None)
+        await broker.close()
+
+    asyncio.run(main())
+    calls = [
+        (c["query"]["symbol"], c["query"]["countdownTime"])
+        for c in venue.calls("POST", "/fapi/v1/countdownCancelAll")
+    ]
+    order_at = [i for i, r in enumerate(venue.requests) if r["path"] == "/fapi/v1/order"][0]
+    assert calls[:2] == [("BTCUSDT", "60000"), ("BTCUSDT", "60000")]
+    # ETHUSDT's countdown was set before its first order went out
+    eth_first = next(
+        i for i, r in enumerate(venue.requests) if r["query"].get("symbol") == "ETHUSDT"
+    )
+    assert eth_first < order_at
+    assert ("ETHUSDT", "60000") in calls and calls[-2:] == [("BTCUSDT", "0"), ("ETHUSDT", "0")]
+
+
+def test_a_failed_countdown_stops_the_first_order_of_a_symbol(monkeypatch) -> None:
+    venue = Venue(monkeypatch)
+
+    async def main() -> None:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        await broker.dead_man(60, [])
+        venue.queue(
+            "POST",
+            "/fapi/v1/countdownCancelAll",
+            _http.TransportError("POST /fapi/v1/countdownCancelAll failed: timed out"),
+        )
+        with pytest.raises(AdapterError, match="countdownCancelAll"):
+            await broker.submit(order(client_order_id="x-1"))
+        await broker.close()
+
+    asyncio.run(main())
+    assert venue.calls("POST", "/fapi/v1/order") == []  # no order rests unprotected
+
+
+def test_finished_orders_are_pruned_from_the_symbol_map(monkeypatch) -> None:
+    import vietquant.adapters.binance_usdm as module
+
+    Venue(monkeypatch)
+    monkeypatch.setattr(module, "_KEEP_FINISHED", 5)
+
+    async def main() -> BinanceUsdmBroker:
+        broker = BinanceUsdmBroker()
+        await broker.connect()
+        for i in range(20):
+            await broker.submit(order(client_order_id=f"p-{i}"))
+            broker._put(
+                OrderEvent(
+                    ts_event=1, ts_init=1, client_order_id=f"p-{i}",
+                    instrument="BINANCE_USDM:BTCUSDT", state=OrderState.CANCELED, side=Side.BUY,
+                    quantity=Decimal(1), order_type="limit", venue_order_id=str(i),
+                )
+            )  # fmt: skip
+        await broker.close()
+        return broker
+
+    broker = asyncio.run(main())
+    assert sorted(broker._symbols) == [f"p-{i}" for i in range(15, 20)]  # the 5 newest finished
+
+
+def test_the_book_resync_snapshot_carries_the_ts_init_of_the_diff_that_triggered_it(
+    monkeypatch,
+) -> None:
+    clock = iter(range(1000, 10**6, 7))
+    monkeypatch.setattr("vietquant.adapters.binance_usdm.now_ns", lambda: next(clock))
+    requested: list[dict[str, Any]] = []
+    snapshot = DEPTH["BTCUSDT"]["snapshot"]
+    diffs = DEPTH["BTCUSDT"]["diffs"]
+    first = next(
+        i for i, d in enumerate(diffs) if d["U"] <= snapshot["lastUpdateId"] <= d["u"]
+    )  # the diff that both triggers the resync and bridges the snapshot
+    monkeypatch.setattr(_http, "get_json", fake_snapshots([snapshot], requested))
+    script = [diff_message("BTCUSDT", d) for d in diffs[first : first + 3]]
+    monkeypatch.setattr("vietquant.adapters._ws.stream_messages", fake_sockets({"public": script}))
+    events = collect(BinanceUsdmData().stream(["BTCUSDT"], ["book"]))
+    (snap,) = [e for e in events if isinstance(e, BookSnapshot)]
+    deltas = [e for e in events if isinstance(e, BookDelta)]
+    # the bridging diff keeps its parse-time stamp, so the snapshot must carry the same one:
+    # replay orders recordings by ts_init and has to apply the snapshot before that diff
+    assert deltas and snap.ts_init == deltas[0].ts_init == 1000
+    assert events[0] is snap

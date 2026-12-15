@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.cli.main import main
 from vietquant.core.domain import Side, from_ns, to_ns
 from vietquant.ml.strategy import MLSignalStrategy
@@ -65,7 +66,7 @@ def _step(strategy: MLSignalStrategy, ctx: _Ctx, order: list[str]) -> None:
     """One scoring bar; ``order`` lists the symbols best first."""
     ctx.ts_ns += 1
     n = len(order)
-    strategy._by_ts[ctx.ts_ns] = {s: float(n - i) for i, s in enumerate(order)}  # noqa: SLF001
+    strategy._by_ts[ctx.ts_ns] = {s: float(n - i) for i, s in enumerate(order)}
     ctx.orders.clear()
     strategy.on_bar(ctx)  # type: ignore[arg-type]
 

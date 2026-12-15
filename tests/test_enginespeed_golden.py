@@ -20,7 +20,8 @@ import pytest
 from vietquant import markets
 from vietquant.backtest import strategy as S
 from vietquant.backtest.boards import Boards, NegotiatedBoard, OddLotBoard, PloBoard
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BarExecutionModel  # noqa: F401
 from vietquant.backtest.financing import Financing, RateSeries
 from vietquant.backtest.margin import MarginPolicy
@@ -125,7 +126,12 @@ def make(seed, n, periods, vn=False):
 
 
 def digest(res):
-    blob = "\n".join(f"{f.name}={getattr(res, f.name)!r}" for f in fields(res))
+    # the zero-volume report fields came after the digests were taken (empty on these runs)
+    skip = {"zero_volume_refused", "volume_unknown"}
+    assert not any(getattr(res, name) for name in skip)
+    blob = "\n".join(
+        f"{f.name}={getattr(res, f.name)!r}" for f in fields(res) if f.name not in skip
+    )
     return hashlib.sha256(blob.encode()).hexdigest()[:16], len(res.fills)
 
 

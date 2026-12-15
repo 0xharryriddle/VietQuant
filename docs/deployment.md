@@ -13,7 +13,7 @@ The server is stdlib-only asyncio: HTTP/1.1 REST and a WebSocket endpoint on one
 
 ### Authentication
 
-Without tokens (loopback only) every request must carry a loopback `Host` header and no browser `Origin` other than the server itself or `--cors-origin`; this blocks cross-site requests and DNS rebinding against the open server. With tokens, the bearer token authenticates from any origin.
+Without tokens (loopback only) every request must carry a loopback `Host` header and no browser `Origin` other than the server itself or `--cors-origin`; this blocks cross-site requests and DNS rebinding against the open server. With tokens, the bearer token authenticates from any origin. Parallel search trials keep the request's DuckDB lockdown (thread and process engines).
 
 Tokens are configured as sha256 digests, never in clear text, through `VIETQUANT_SERVER_TOKENS` or `--tokens` (comma-separated entries or a file path). An entry is `name:sha256` (role `read`) or `name:role:sha256` with role `read` or `trader`.
 
@@ -30,6 +30,7 @@ $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
 - `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
 - Digests are compared in constant time. Failed authentication is rate-limited per client address, and every token has a request rate limit (`--rate-limit`).
 - Binding to a non-loopback address without tokens is refused. `--host 0.0.0.0` prints a warning.
+- `--cors-origin '*'` without tokens is refused (without tokens every client is `trader`, so any web page could drive the server); name the dashboard's origin instead. `--allow-live` with a `live` node config also needs tokens.
 - The server speaks plain HTTP. Put it behind a TLS-terminating proxy before exposing it beyond the host.
 
 ### Endpoints
@@ -54,7 +55,7 @@ $ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" 
 {"job": …, "summary": {… "performance": {… "max_drawdown": -0.15582411920935957, … "sharpe": -0.5306845631488274, … "total_return": -0.08221680000000009, …}}}
 ```
 
-Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace` (the same holds for every file a config reads, in nested strategies too); `parquet`, `sql` and plugin sources are rejected, `study`, `macro` and store keys are refused, and any SQL that does run for a request executes with DuckDB external access disabled and without engine error text in the reply. Search spaces may only name bare strategy parameters or paths under the cost, execution, account and market sections, and every trial's config is re-checked after the search parameters are applied. Search expressions (`conditions`, `derived`) bound `*` and `**` (no string or list repetition, integer results of at most 4096 bits, exponent at most 64). Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
+Configs sent to the server may only use `synthetic` data or a `csv` path inside `--workspace` (the same holds for every file a config reads, in nested strategies too); `parquet`, `sql` and plugin sources are rejected, `study`, `macro` and store keys are refused, and any SQL that does run for a request executes with DuckDB external access disabled and without engine error text in the reply. Search spaces may only name bare strategy parameters or paths under the cost, execution, account and market sections, and every trial's config is re-checked after the search parameters are applied. Search spaces are size-checked before they run: at most 32 `conditions`, `pairs` and `derived` entries of at most 1,000 characters each, `max_tries` at most 10,000, a grid of at most 100,000 points (refused before it is enumerated) and a search deadline that also stops the sampling loops. Search expressions (`conditions`, `derived`) bound `*`, `**` and `%` (no string or list repetition or `%` string formatting, integer results of at most 4096 bits, exponent at most 64). Jobs run on a bounded thread pool (`--max-jobs`, `--max-queue`): the limits cap admission, not the run time of an admitted job.
 
 ### Research endpoints
 
@@ -181,9 +182,9 @@ vietquant serve --new-token            # keep the token, put the digest in the e
 VIETQUANT_SERVER_TOKENS="alice:trader:<sha256>" docker compose up --build
 ```
 
-The image is multi-stage on `python:3.11-slim`, installs `vietquant[live,data]` with the versions of `uv.lock`, runs as an unprivileged user (uid 10001) and has a health check on `/health`. Compose publishes the port on `127.0.0.1` only, mounts a `/data` volume (`workspace`, `experiments`, `lake`), runs with a read-only root filesystem and drops all capabilities. Compose refuses to start without `VIETQUANT_SERVER_TOKENS`.
+The image is multi-stage on `python:3.11-slim`, installs `vietquant[live,data]` (the quant core alone: the server's routes import nothing from `vietquant-agents`) with the versions of `uv.lock`, runs as an unprivileged user (uid 10001) and has a health check on `/health`. Compose publishes the port on `127.0.0.1` only, mounts a `/data` volume (`workspace`, `experiments`, `lake`), runs with a read-only root filesystem and drops all capabilities. Compose refuses to start without `VIETQUANT_SERVER_TOKENS`.
 
-The same `Dockerfile` builds the [Telegram bot](bot.md#docker) (`--target bot`, 270 MB, only the `live` extra); `docker-compose.bot.yml` runs it with the same hardening, a health check and a graceful stop.
+The same `Dockerfile` builds the [Telegram bot](bot.md#docker) (`--target bot`, 273 MB, the `live` extra and `vietquant-agents`, because the bot's `/ask`, `/recipes`, `/recipe` and `/study` commands run `vietquant ask`, `recipes` and `hft study --card` as jobs; the agents distribution has no third-party dependencies); `docker-compose.bot.yml` runs it with the same hardening, a health check and a graceful stop.
 
 ## Docs site
 
@@ -209,16 +210,37 @@ git -C /tmp/site push --force https://github.com/0xharryriddle/VietQuant.git gh-
 
 Crawlers read `robots.txt` only at the domain root, which a project site cannot serve. The repository [0xharryriddle/0xharryriddle.github.io](https://github.com/0xharryriddle/0xharryriddle.github.io) holds it, with the `Sitemap:` line pointing at this site's `sitemap.xml`, and redirects `/` to `/VietQuant/`.
 
+## Distributions
+
+One source tree, `src/vietquant/`, ships as two distributions that install into the same `vietquant/` package directory:
+
+| Distribution | Project | Contents |
+|---|---|---|
+| `vietquant` | `pyproject.toml` | The quant core: everything except the packages below, with the `vietquant` command and its core commands. |
+| `vietquant-agents` | `packages/vietquant-agents/pyproject.toml` | The packages `studio`, `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `sshsig`, `video`, `mcp`, `agents`, `training`, `evalbench`, `evals`, `learn` and `publish`, and the command modules that serve only those commands (`cli/agent.py`, `ask`, `card`, `evalbench`, `evals`, `feed`, `learn`, `marketplace`, `mcp`, `news`, `product`, `publish`, `registry`, `studio`, `training`, `video`), with their data files (agent skills, lessons). |
+
+Both have the same version, and each pins the other: `vietquant-agents` requires `vietquant==X.Y.Z`, and the core's `agents` extra is `vietquant-agents==X.Y.Z`. The core wheel and sdist exclude the agents files (`exclude` rules in `pyproject.toml`); the agents project has a small build hook (`packages/vietquant-agents/hatch_build.py`) that copies the packages and command modules listed in its `pyproject.toml` from `../../src/vietquant`, or from `src/vietquant` inside its own sdist, so a wheel built from the sdist equals one built from the checkout. `src/vietquant/distribution.py` names the same lists, and `tests/test_distribution.py` keeps the three equal.
+
+```bash
+uv build --package vietquant --out-dir dist
+uv build --package vietquant-agents --out-dir dist
+uv run --locked --no-sync python tools/check_artifacts.py dist
+```
+
+`tools/check_artifacts.py` derives the expected files of both wheels and both sdists from `git ls-files` and the two project files and compares them exactly. It also requires that the wheels share no file, that together they hold every file of `src/vietquant`, and that the versions and pins agree. `./verify.sh` builds both, runs the check, installs the core wheel alone into a clean environment (the smoke scripts, plus `tools/smoke/core_only.py`: `vietquant --help` lists every command and marks the agents ones, an agents command prints one line and exits 2) and then both wheels into another (`tools/smoke/agents.py`). In a development checkout the agents distribution is not installed, because its sources are the tree itself; the `studio` dependency group provides matplotlib for the Studio chart tests.
+
+A core-only install keeps working: `vietquant layers` marks the slots that belong to `vietquant-agents` as not installed, `layers check` skips the deferred imports of modules that are absent, and a core feature that needs an agents module (`lab backtest --card`, `fund --card`, `hft study --card`, the app's Ask page and recipe list, the Trap Bench's `agent_search` trap) fails with the same one-line message.
+
 ## Continuous integration and releases
 
-GitHub Actions runs two workflows from `.github/workflows/`: `ci.yml` (lint, the offline test suite with every extra, and the verification gate on Linux and macOS, Python 3.11–3.13) on every pull request and every push to `main`, with the tests spread over the cores of the runner, and `docs.yml` (the website, above). `release.yml` (build the sdist and wheel on a tag and publish through PyPI trusted publishing) stays in `.github/workflows-disabled/`: publishing to PyPI is the owner's decision and needs a trusted publisher and a `pypi` environment first. The local gate is still `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)); CI does not replace it.
+GitHub Actions runs two workflows from `.github/workflows/`: `ci.yml` (lint, the offline test suite with every extra, and the verification gate, which builds and checks both distributions and smoke-tests a core-only and a core-plus-agents install, on Linux and macOS, Python 3.11–3.13) on every pull request and every push to `main`, with the tests spread over the cores of the runner, and `docs.yml` (the website, above). `release.yml` (build both distributions on a tag and publish them through PyPI trusted publishing) stays in `.github/workflows-disabled/`: publishing to PyPI is the owner's decision and needs a trusted publisher and a `pypi` environment first. The local gate is still `./verify.sh` (see [CONTRIBUTING](../CONTRIBUTING.md)); CI does not replace it.
 
 Releases are cut locally until PyPI publishing is enabled. For version `X.Y.Z`:
 
-1. **Set the version.** Update `pyproject.toml` (and `uv lock`), `CITATION.cff`, `r/vietquant/DESCRIPTION` and the `vq_install()` default source.
+1. **Set the version.** Update `pyproject.toml` (the `agents` extra pin too), `packages/vietquant-agents/pyproject.toml` (its version, its `vietquant==X.Y.Z` dependency and the tag in its README), then `uv lock`; also `CITATION.cff`, `r/vietquant/DESCRIPTION` and the `vq_install()` default source.
 2. **Update the changelog.** Move `Unreleased` in `CHANGELOG.md` to `[X.Y.Z] - date`.
 3. **Run the full gate.** `VIETQUANT_VERIFY_RL=1 VIETQUANT_VERIFY_DATA=1 VIETQUANT_VERIFY_R=1 ./verify.sh`.
-4. **Build and check the artifacts.** `uv build --out-dir dist` and `uv run --locked --no-sync python tools/check_artifacts.py dist`.
-5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach the wheel and sdist to a GitHub release (`gh release create vX.Y.Z dist/*`).
+4. **Build and check the artifacts.** Build both distributions into one directory, `uv build --package vietquant --out-dir dist` and `uv build --package vietquant-agents --out-dir dist`, then `uv run --locked --no-sync python tools/check_artifacts.py dist`.
+5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach both wheels and both sdists to a GitHub release (`gh release create vX.Y.Z dist/*`). `vietquant-agents` installs from GitHub with `#subdirectory=packages/vietquant-agents` (see [Getting started](getting-started.md#install)).
 
 0.1.0, 0.2.0, 0.3.0, 0.3.1, 0.3.2 and 0.4.0 were released this way, on GitHub only, not on PyPI.

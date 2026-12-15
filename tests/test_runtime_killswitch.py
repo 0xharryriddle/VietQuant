@@ -33,6 +33,7 @@ from test_runtime_reconcile import (
 from vietquant.adapters.base import AdapterError
 from vietquant.core.domain import Side
 from vietquant.runtime.events import AccountEvent, FillEvent, OrderState, QuoteTick, TradeTick
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.killswitch import (
     Code,
     KillConfig,
@@ -45,7 +46,8 @@ from vietquant.runtime.killswitch import (
     reset,
     write_state,
 )
-from vietquant.runtime.node import NodeConfigError, Runtime, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.strategy import Strategy, register_strategy
 
 D = Decimal
@@ -108,9 +110,55 @@ def test_monitor_trips_on_stale_market_data_per_instrument():
     trigger = m.check(101 * MS)  # BN never delivered anything
     assert trigger is not None and trigger.code == Code.STALE_DATA
     assert trigger.details["instrument"] == BN and "101 ms" in trigger.reason
+    assert "no market data" in trigger.reason
     m.on_market(BN, 120 * MS)
     assert m.check(140 * MS) is None  # HL is 90 ms old, BN 20 ms
     assert m.check(160 * MS).details["instrument"] == HL  # type: ignore[union-attr]
+
+
+def test_monitor_ages_market_data_by_its_exchange_time_not_by_its_arrival():
+    m = KillMonitor(KillConfig(stale_data_ms=100))
+    m.start(0, [HL])
+    m.on_market(HL, 400 * MS)  # stamped at 400 ms ...
+    assert m.check(500 * MS) is None  # ... exactly the limit is still fresh
+    m.on_market(HL, 450 * MS)  # one more event keeps arriving, but it is stamped 101 ms back
+    trigger = m.check(551 * MS)
+    assert trigger is not None and trigger.code == Code.STALE_DATA
+    assert trigger.details == {"instrument": HL, "age_ms": "101"}
+    assert "latest market data" in trigger.reason and "101 ms old" in trigger.reason
+    m.on_market(HL, 560 * MS)  # the feed caught up: the latest event decides
+    assert m.check(561 * MS) is None
+    m.on_market(HL, 300 * MS)
+    m.rearm(570 * MS)  # a reset forgets the age of the event that tripped it
+    assert m.check(571 * MS) is None
+
+
+def test_a_lagging_event_trips_the_switch_through_the_runtime_even_when_it_just_arrived():
+    rt = Runtime(
+        rules={"*": RULES},
+        venue=StubVenue(),
+        initial_cash=D(10_000),
+        killswitch=KillConfig(stale_data_ms=100),
+    )
+    rt.add_strategy(Strategy("watcher", [HL]))
+    rt.start(T0)
+    rt.process([tick(T0 + 10 * MS)])
+    rt.clock.advance_to(T0 + 20 * MS)
+    rt.check_kill_triggers()
+    assert not rt.risk.killed
+    now = T0 + 30 * MS
+    late = QuoteTick(
+        ts_event=now - 250 * MS,  # stamped 250 ms before it reached the node
+        ts_init=now,
+        instrument=HL,
+        bid=D(99),
+        bid_size=D(1),
+        ask=D(101),
+        ask_size=D(1),
+    )
+    rt.process([late])
+    rt.check_kill_triggers()  # 0 ms of silence, but the data is 250 ms old
+    assert rt.risk.killed and rt.kill_code == Code.STALE_DATA
 
 
 def test_monitor_trips_on_the_share_of_orders_the_venue_rejected_in_a_window():

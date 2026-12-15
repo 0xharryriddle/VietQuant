@@ -16,7 +16,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant.backtest.compose import stack
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import BuyAndHold, InverseVolatility, SmaCrossover
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.fund.platform import (

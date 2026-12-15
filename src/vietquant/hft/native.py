@@ -292,8 +292,8 @@ def _apply_responses(bt: HftBacktest, rec: list[int]) -> None:
             state.apply_fill(side, notional, last_qty, fee)
             if local.status is Status.FILLED and local.req == Request.MODIFY:
                 local.req = Request.NONE  # a modify that crossed fills at once: no ack follows
-        else:
-            local.req = Request.NONE
+        elif local.req != Request.CANCEL or local.status is Status.CANCELED:
+            local.req = Request.NONE  # (see HftBacktest._l_response)
 
 
 __all__ = ["NativeDepth", "build_core", "resting_orders", "run", "unsupported"]

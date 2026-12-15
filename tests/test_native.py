@@ -10,6 +10,7 @@ import os
 import random
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -18,7 +19,13 @@ from vietquant import _native as nat
 
 if os.environ.get("VIETQUANT_REQUIRE_NATIVE") == "1" and not nat.available():
     raise RuntimeError("VIETQUANT_REQUIRE_NATIVE=1 but vietquant_core cannot be imported")
-needs_native = pytest.mark.skipif(not nat.available(), reason="vietquant_core is not built")
+_needs_core = pytest.mark.skipif(not nat.available(), reason="vietquant_core is not built")
+
+
+def needs_native(test: Callable[..., Any]) -> Callable[..., Any]:
+    """Mark a test that needs the Rust core: ``native`` tier, skipped when it is not built."""
+    return pytest.mark.native(_needs_core(test))
+
 
 BAND = "price is outside the daily price band"
 

@@ -40,6 +40,7 @@ from vietquant.runtime.events import (
 from vietquant.runtime.strategy import Strategy, to_decimal
 
 if TYPE_CHECKING:
+    from vietquant.markets.base import TickLadder
     from vietquant.optimal.mm_kit import MakerKit
 
 _POST_ONLY = OrderSpec(post_only=True)
@@ -50,6 +51,7 @@ _POSITIVE_SECONDS = frozenset(
 _SECONDS = _POSITIVE_SECONDS | frozenset(
     (
         "max_ref_age_s",
+        "max_feed_lag_s",
         "retry_s",
         "breaker_pause_s",
         "tox_horizon_s",
@@ -214,6 +216,10 @@ class CrossVenueMaker(Strategy):
     from the target.  Quoting a side stops when the position would pass ``max_position``.
     Nothing is quoted for ``warmup_s`` after both prices first exist, and both quotes are
     pulled while the reference mid has not changed for ``max_ref_age_s`` (0 turns this off).
+    ``max_feed_lag_s`` (default 2; 0 = off) also pulls both quotes at a wake-up when the age of
+    the traded touch or of the reference, ``now - ts_event`` of the latest quote or book event of
+    each on the node clock, is larger: a feed that arrives late, waits in the node's queue or
+    went silent is as stale as one whose mid stood still.
 
     Regime controls, all off by default and the same as in the tick simulator
     (:class:`vietquant.hft.strategies.CrossVenueMaker`; ``docs/cross-venue.md`` explains each):
@@ -241,8 +247,9 @@ class CrossVenueMaker(Strategy):
     quote still in flight) is unreconciled.
 
     Counters: ``quotes_sent``, ``replaced``, ``stale_pulls`` (wake-ups with quotes pulled for a
-    stale reference), ``fills``, ``rejected``, ``breaker_trips``, ``tox_trips``, ``paused``
-    (wake-ups spent paused by the breaker or the markout guard), ``trend_pulls``.  After a
+    stale reference), ``lag_pulls`` (wake-ups with quotes pulled for a late feed), ``fills``,
+    ``rejected``, ``breaker_trips``, ``tox_trips``, ``paused`` (wake-ups spent paused by the
+    breaker or the markout guard), ``trend_pulls``.  After a
     rejection (a post-only quote that would cross, a risk limit) that side waits ``retry_s``
     seconds (default 1) before quoting again, so a refusal cannot turn into an order storm.
     Every ``report_s`` seconds (default 60; 0 turns it off) and at stop it logs
@@ -267,6 +274,7 @@ class CrossVenueMaker(Strategy):
         warmup_s: float = 10.0,
         requote_ticks: int = 1,
         max_ref_age_s: float = 5.0,
+        max_feed_lag_s: float = 2.0,
         timer_ms: float = 100.0,
         report_s: float = 60.0,
         retry_s: float = 1.0,
@@ -317,6 +325,7 @@ class CrossVenueMaker(Strategy):
             ("basis_halflife_s", basis_halflife_s),
             ("warmup_s", warmup_s),
             ("max_ref_age_s", max_ref_age_s),
+            ("max_feed_lag_s", max_feed_lag_s),
             ("timer_ms", timer_ms),
             ("report_s", report_s),
             ("retry_s", retry_s),
@@ -349,6 +358,8 @@ class CrossVenueMaker(Strategy):
         self._tau_ns = basis_halflife_s * _NS / math.log(2.0)
         self._warmup_ns = int(warmup_s * _NS)
         self._max_age_ns = int(max_ref_age_s * _NS)
+        self._max_lag_ns = int(max_feed_lag_s * _NS)
+        self._seen_ns: dict[str, int] = {}  # instrument -> ts_event of its latest touch event
         self._timer_ns = max(1, int(timer_ms * 1_000_000))
         self._report_ns = int(report_s * _NS)
         self._retry_ns = int(retry_s * _NS)
@@ -378,6 +389,7 @@ class CrossVenueMaker(Strategy):
         self.quotes_sent = 0
         self.replaced = 0
         self.stale_pulls = 0
+        self.lag_pulls = 0
         self.fills = 0
         self.rejected = 0
         self.paused = 0
@@ -454,6 +466,7 @@ class CrossVenueMaker(Strategy):
         "skew_bps",
         "requote_ticks",
         "max_ref_age_s",
+        "max_feed_lag_s",
         "basis_halflife_s",
         "retry_s",
         "vol_k",
@@ -489,6 +502,7 @@ class CrossVenueMaker(Strategy):
             "skew_bps": self.skew_bps,
             "requote_ticks": self.requote_ticks,
             "max_ref_age_s": self._max_age_ns / _NS,
+            "max_feed_lag_s": self._max_lag_ns / _NS,
             "basis_halflife_s": self._tau_ns * math.log(2.0) / _NS,
             "retry_s": self._retry_ns / _NS,
             "vol_k": self.vol_k,
@@ -550,6 +564,8 @@ class CrossVenueMaker(Strategy):
                 self._tau_ns = seconds * _NS / math.log(2.0)
             elif name == "max_ref_age_s":
                 self._max_age_ns = int(seconds * _NS)
+            elif name == "max_feed_lag_s":
+                self._max_lag_ns = int(seconds * _NS)
             elif name == "retry_s":
                 self._retry_ns = int(seconds * _NS)
             elif name == "vol_window_s":
@@ -606,10 +622,17 @@ class CrossVenueMaker(Strategy):
             self.set_timer("report", self._report_ns)
 
     def on_quote(self, event: QuoteTick) -> None:
+        self._seen(event)
         self._requote()
 
     def on_book(self, event: BookSnapshot | BookDelta) -> None:
+        self._seen(event)
         self._requote()
+
+    def _seen(self, event: QuoteTick | BookSnapshot | BookDelta) -> None:
+        """Remember the exchange time of the latest touch event of either instrument."""
+        if event.instrument == self.instrument or event.instrument == self.reference:
+            self._seen_ns[event.instrument] = event.ts_event or event.ts_init
 
     def on_trade(self, event: TradeTick) -> None:
         if self._feed is not None and event.instrument == self.instrument:
@@ -673,6 +696,7 @@ class CrossVenueMaker(Strategy):
             quotes_sent=self.quotes_sent,
             replaced=self.replaced,
             stale_pulls=self.stale_pulls,
+            lag_pulls=self.lag_pulls,
             fills=self.fills,
             rejected=self.rejected,
             breaker_trips=self.breaker_trips,
@@ -754,7 +778,8 @@ class CrossVenueMaker(Strategy):
         if best_ask <= best_bid:
             return
         now = self.clock.now_ns
-        x = math.log(float((best_bid + best_ask) / 2) / float(ref_mid))
+        mid_f = float((best_bid + best_ask) / 2)
+        x = math.log(mid_f / float(ref_mid))
         alive: object = ref_mid
         if self.stale_on_silence and (q := self.cache.quote(self.reference)) is not None:
             alive = (q.bid, q.ask, q.bid_size, q.ask_size)
@@ -768,31 +793,41 @@ class CrossVenueMaker(Strategy):
             if alive != self._last_ref:
                 self._last_ref, self._ref_t = alive, now
         ref = float(ref_mid)
+        log_ref = math.log(ref)
         regime = self._regime
-        regime.observe(now, math.log(ref))
+        regime.observe(now, log_ref)
         kit = self._kit
-        mid_f = float((best_bid + best_ask) / 2)
+        base = ref * math.exp(self._basis)
         if kit is not None:
-            self._kit_observe(kit, now, mid_f, ref, ref * math.exp(self._basis), touch)
+            self._kit_observe(kit, now, mid_f, ref, base, touch)
         if now - self._start < self._warmup_ns:
             return
         stale = self._max_age_ns > 0 and now - self._ref_t > self._max_age_ns
         if stale:
             self.stale_pulls += 1
+        limit = self._max_lag_ns
+        if limit > 0:
+            seen = self._seen_ns
+            if (
+                now - seen.get(self.instrument, now) > limit
+                or now - seen.get(self.reference, now) > limit
+            ):
+                self.lag_pulls += 1
+                stale = True
         position = self.portfolio.quantity(self.instrument)
         pull_bid = pull_ask = False
         vol_bps = 0.0
         if self.vol_k > 0:
             vol_bps = self.vol_k * regime.sigma_bps
         if self.trend_pull_bps > 0:
-            drift = regime.drift_bps(math.log(ref))
+            drift = regime.drift_bps(log_ref)
             pull_ask, pull_bid = drift > self.trend_pull_bps, drift < -self.trend_pull_bps
             if pull_ask or pull_bid:
                 self.trend_pulls += 1
         if kit is not None:
             pull_bid, pull_ask = pull_bid or kit.pull_bid, pull_ask or kit.pull_ask
         if self.tox_bps > 0:
-            regime.mature(now, ref * math.exp(self._basis))
+            regime.mature(now, base)
         if now < regime.pause_until:
             stale = True
             self.paused += 1
@@ -801,7 +836,7 @@ class CrossVenueMaker(Strategy):
         size = (self.quote_size // lot) * lot
         if size <= 0:
             return
-        fair_f = ref * math.exp(self._basis)
+        fair_f = base
         if kit is not None and kit.alpha_bps != 0.0:
             fair_f *= 1.0 + kit.alpha_bps * 1e-4
         bid: Decimal | None
@@ -849,6 +884,7 @@ class CrossVenueMaker(Strategy):
             size,
             bid is not None and not stale and not pull_bid and room_buy,
             position,
+            rules.ticks,
         )
         self._place(
             Side.SELL,
@@ -856,17 +892,24 @@ class CrossVenueMaker(Strategy):
             size,
             ask is not None and not stale and not pull_ask and room_sell,
             position,
+            rules.ticks,
         )
         if kit is not None and kit.intensity is not None:
             self._exposure(kit, now, mid_f)
 
     def _place(
-        self, side: Side, price: Decimal, size: Decimal, allowed: bool, position: Decimal
+        self,
+        side: Side,
+        price: Decimal,
+        size: Decimal,
+        allowed: bool,
+        position: Decimal,
+        ticks: TickLadder,
     ) -> None:
         live = self._live.get(side)
         if live is not None:
             cid, working = live
-            tick = self.rules(self.instrument).ticks.tick(working)
+            tick = ticks.tick(working)
             if allowed and abs(working - price) < tick * self.requote_ticks:
                 return
             self.cancel(cid)

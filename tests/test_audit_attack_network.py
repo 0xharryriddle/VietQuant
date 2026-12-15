@@ -13,8 +13,9 @@ import pytest
 
 from vietquant.adapters import _http
 from vietquant.adapters.base import AdapterError
-from vietquant.lab import book_spec
-from vietquant.live import MAX_STREAMS, LiveServer
+from vietquant.app import AppServer
+from vietquant.app.server import MAX_LIVE_STREAMS
+from vietquant.market.spec import book_spec
 from vietquant.mcp import http as mcp_http
 from vietquant.mcp.http import make_server
 from vietquant.mcp.tools import ResearchSession
@@ -188,19 +189,19 @@ def test_l3_response_size_is_capped(monkeypatch):
 # ------------------------------------------------------------------------------------ L4
 
 
-def test_l4_fifth_stream_gets_429():
+def test_l4_fifth_stream_gets_429(tmp_path):
     spec = book_spec({"duration_s": 5, "seed": 1})
-    live = LiveServer(spec, port=0, speed=1.0).start()
+    live = AppServer(port=0, workspace=tmp_path, live=(spec, 1.0)).start()
     port = live._httpd.server_address[1]
     socks = []
     try:
-        for _ in range(MAX_STREAMS):
+        for _ in range(MAX_LIVE_STREAMS):
             sock = socket.create_connection(("127.0.0.1", port), timeout=5)
-            sock.sendall(b"GET /stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            sock.sendall(b"GET /api/live HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
             assert b"200" in sock.recv(200).split(b"\r\n")[0]
             socks.append(sock)
         extra = socket.create_connection(("127.0.0.1", port), timeout=5)
-        extra.sendall(b"GET /stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        extra.sendall(b"GET /api/live HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
         assert b"429" in extra.recv(200).split(b"\r\n")[0]
         extra.close()
     finally:

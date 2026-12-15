@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from vietquant.backtest.engine import BacktestResult
+from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.tables import result_tables
 from vietquant.core.domain import Bar, Fill, Instrument, Side, to_ns
 from vietquant.data.bars import MarketData

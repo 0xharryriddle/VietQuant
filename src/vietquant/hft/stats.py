@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+from vietquant import analytics
 from vietquant.hft.orders import Fill, Status
 
 if TYPE_CHECKING:
@@ -69,33 +70,23 @@ def _plain(value: Any) -> Any:
 
 
 def sharpe(increments: list[float], periods_per_year: float) -> float | None:
-    """Mean over sample standard deviation of increments times ``sqrt(periods_per_year)``;
-    ``None`` with fewer than two increments or zero variance."""
-    if len(increments) < 2:
-        return None
-    sd = statistics.stdev(increments)
-    if sd == 0.0:
-        return None
-    return statistics.fmean(increments) / sd * math.sqrt(periods_per_year)
+    """:func:`vietquant.analytics.sharpe_ratio` of equity increments (currency per sample):
+    ``None`` with fewer than two increments or a flat series."""
+    return analytics.sharpe_ratio(increments, periods_per_year)  # type: ignore[arg-type]
 
 
 def sortino(increments: list[float], periods_per_year: float) -> float | None:
-    if len(increments) < 2:
-        return None
-    downside = math.sqrt(sum(min(x, 0.0) ** 2 for x in increments) / len(increments))
-    if downside == 0.0:
-        return None
-    return statistics.fmean(increments) / downside * math.sqrt(periods_per_year)
+    """:func:`vietquant.analytics.sortino_ratio` of equity increments."""
+    return analytics.sortino_ratio(increments, periods_per_year)  # type: ignore[arg-type]
 
 
 def max_drawdown(equity: list[float]) -> float:
-    """Largest peak-to-trough fall of the equity curve, in currency units (>= 0)."""
-    peak = -math.inf
-    worst = 0.0
-    for value in equity:
-        peak = max(peak, value)
-        worst = max(worst, peak - value)
-    return worst
+    """Largest peak-to-trough fall of the equity curve, in currency units (>= 0).
+
+    The fraction of the peak is :func:`vietquant.analytics.max_drawdown`; the equity of a
+    market maker starts near zero, so this result is in the units of ``equity``.
+    """
+    return analytics.max_drawdown_amount(equity)
 
 
 def build_result(bt: HftBacktest, *, periods_per_year: float | None = None) -> HftResult:

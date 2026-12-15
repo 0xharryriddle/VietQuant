@@ -201,6 +201,7 @@ def test_repriced_fees_and_net_equal_a_real_run(
     assert study.final_position_lots == zero.stats["final_position_lots"]
 
 
+@pytest.mark.native
 @pytest.mark.skipif(not nat.hft_available(), reason="vietquant_core is not built")
 @pytest.mark.parametrize("strategy", [TouchMaker(max_position=4), _mixed], ids=["touch", "mixed"])
 def test_native_core_gives_the_same_study(

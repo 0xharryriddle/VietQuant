@@ -12,7 +12,11 @@ Conventions
   which any needed symbol is missing.  VaR and ES are *positive losses* as a fraction of NAV
   (and in currency); multi-period horizons scale by ``sqrt(h)`` (i.i.d. assumption).
 * VaR/ES reuse :mod:`vietquant.portfolio.risk` (``historical_var``, ``historical_cvar``,
-  ``parametric_var``, ``parametric_cvar``, ``component_risk``, ``FactorModel``) and
+  ``parametric_var``, ``parametric_cvar``, ``component_risk``, ``FactorModel``); the historical
+  pair is the library-wide definition of :func:`vietquant.analytics.value_at_risk` (the
+  ``ceil(level T)``-th smallest loss) and
+  :func:`vietquant.analytics.conditional_value_at_risk` (Rockafellar-Uryasev), so ``fund``,
+  ``portfolio`` and ``risk.backtest`` count the same violations.  The EWMA covariance is
   :func:`vietquant.portfolio.covariance.ewma_covariance`.  Methods: ``historical`` (sample as
   given), ``parametric`` (zero-mean normal, sample covariance), ``ewma`` (zero-mean normal,
   RiskMetrics EWMA covariance, JP Morgan/Reuters 1996) and ``fhs`` (filtered historical

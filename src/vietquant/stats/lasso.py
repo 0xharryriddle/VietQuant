@@ -22,12 +22,18 @@ Matrix = list[list[float]]
 
 @dataclass(frozen=True, slots=True)
 class LassoFit:
-    """``intercept`` and ``coef`` on the original scale, the ``penalty`` used and the support."""
+    """``intercept`` and ``coef`` on the original scale, the ``penalty`` used and the support.
+
+    ``converged`` is ``False`` when coordinate descent used all ``max_iter`` sweeps with the
+    largest coefficient change still at or above ``tol``: the coefficients are then not a
+    verified optimum.
+    """
 
     intercept: float
     coef: tuple[float, ...]
     penalty: float
     n_iter: int
+    converged: bool = True
 
     @property
     def selected(self) -> tuple[int, ...]:
@@ -73,7 +79,7 @@ class _Standardised:
 
     def solve(
         self, lam: float, beta: list[float], max_iter: int, tol: float
-    ) -> tuple[list[float], int]:
+    ) -> tuple[list[float], int, bool]:
         n = self.n
         resid = list(self.y)
         for j, b in enumerate(beta):
@@ -83,6 +89,7 @@ class _Standardised:
                     resid[i] -= col[i] * b
         live = [j for j in range(self.p) if self.scales[j] > 1e-12]
         n_iter = 0
+        converged = False
         while n_iter < max_iter:
             n_iter += 1
             largest = 0.0
@@ -97,13 +104,14 @@ class _Standardised:
                     beta[j] = new
                     largest = max(largest, abs(delta))
             if largest < tol:
+                converged = True
                 break
-        return beta, n_iter
+        return beta, n_iter, converged
 
-    def unscale(self, beta: Sequence[float], lam: float, n_iter: int) -> LassoFit:
+    def unscale(self, beta: Sequence[float], lam: float, n_iter: int, converged: bool) -> LassoFit:
         coef = [b / s if s > 1e-12 else 0.0 for b, s in zip(beta, self.scales, strict=True)]
         intercept = self.y_mean - math.fsum(c * m for c, m in zip(coef, self.means, strict=True))
-        return LassoFit(intercept, tuple(coef), lam, n_iter)
+        return LassoFit(intercept, tuple(coef), lam, n_iter, converged)
 
 
 def lasso(
@@ -119,8 +127,8 @@ def lasso(
         raise ValueError("penalty must be a number >= 0")
     rows, target = _check(X, y)
     design = _Standardised(rows, target)
-    beta, n_iter = design.solve(float(penalty), [0.0] * design.p, max_iter, tol)
-    return design.unscale(beta, float(penalty), n_iter)
+    beta, n_iter, converged = design.solve(float(penalty), [0.0] * design.p, max_iter, tol)
+    return design.unscale(beta, float(penalty), n_iter, converged)
 
 
 def lambda_grid(
@@ -152,8 +160,8 @@ def lasso_path(
     beta = [0.0] * design.p
     out = []
     for lam in sorted((float(v) for v in penalties), reverse=True):
-        beta, n_iter = design.solve(lam, list(beta), max_iter, tol)
-        out.append(design.unscale(beta, lam, n_iter))
+        beta, n_iter, converged = design.solve(lam, list(beta), max_iter, tol)
+        out.append(design.unscale(beta, lam, n_iter, converged))
     return out
 
 

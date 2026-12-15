@@ -10,21 +10,33 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from operator import mul
+from typing import Any
 
 __all__ = [
     "LinAlgError",
-    "cholesky",
+    "Matrix",
+    "Vector",
     "cho_solve",
+    "check_covariance",
+    "check_psd",
+    "check_square",
+    "cholesky",
     "det",
+    "dot",
     "eigh",
     "identity",
     "inv",
+    "inv_spd",
     "lstsq",
     "matmul",
     "matvec",
     "outer",
+    "power_iteration_max",
+    "quad_form",
+    "require_numpy",
     "solve",
     "solve_tridiagonal",
+    "submatrix",
     "transpose",
 ]
 
@@ -51,8 +63,21 @@ def transpose(a: Sequence[Sequence[float]]) -> Matrix:
     return [list(col) for col in zip(*a, strict=True)]
 
 
+def dot(a: Sequence[float], b: Sequence[float]) -> float:
+    return sum(map(mul, a, b))
+
+
 def matvec(a: Sequence[Sequence[float]], x: Sequence[float]) -> Vector:
     return [sum(map(mul, row, x)) for row in a]
+
+
+def quad_form(a: Sequence[Sequence[float]], x: Sequence[float]) -> float:
+    """``x' A x``."""
+    return dot(x, matvec(a, x))
+
+
+def submatrix(a: Sequence[Sequence[float]], rows: Sequence[int], cols: Sequence[int]) -> Matrix:
+    return [[a[i][j] for j in cols] for i in rows]
 
 
 def matmul(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> Matrix:
@@ -124,6 +149,20 @@ def inv(a: Sequence[Sequence[float]]) -> Matrix:
     n = len(lu)
     cols = [_lu_solve(lu, perm, [1.0 if i == j else 0.0 for i in range(n)]) for j in range(n)]
     return transpose(cols)
+
+
+def inv_spd(a: Sequence[Sequence[float]]) -> Matrix:
+    """Inverse of a symmetric positive-definite matrix by Cholesky.
+
+    A matrix that is not positive definite falls back to the LU inverse, which raises
+    :class:`LinAlgError` when the matrix is numerically singular instead of returning huge values.
+    """
+    try:
+        low = cholesky(a)
+    except LinAlgError:
+        return inv(a)
+    n = len(low)
+    return transpose([cho_solve(low, [1.0 if i == j else 0.0 for i in range(n)]) for j in range(n)])
 
 
 def det(a: Sequence[Sequence[float]]) -> float:
@@ -199,20 +238,58 @@ def lstsq(a: Sequence[Sequence[float]], b: Sequence[float]) -> Vector:
     return x
 
 
+def require_numpy() -> Any:
+    """The ``numpy`` module, imported lazily; ``ImportError`` names the ``fast`` extra."""
+    try:
+        import numpy
+    except ImportError:
+        raise ImportError("backend='numpy' needs NumPy; install the 'fast' extra") from None
+    return numpy
+
+
+def _eigh_numpy(m: Matrix) -> tuple[Vector, Matrix]:
+    np = require_numpy()
+    arr = np.asarray(m, dtype=float)
+    if not np.isfinite(arr).all():
+        raise LinAlgError("eigh: matrix is not finite")
+    try:
+        values, vectors = np.linalg.eigh(0.5 * (arr + arr.T))
+    except np.linalg.LinAlgError:
+        raise LinAlgError("eigh: LAPACK did not converge") from None
+    # LAPACK fixes each eigenvector only up to sign; make the largest component positive
+    flip = np.where(vectors[np.abs(vectors).argmax(axis=0), np.arange(len(values))] < 0, -1.0, 1.0)
+    return values.tolist(), (vectors * flip).tolist()
+
+
 def eigh(
-    a: Sequence[Sequence[float]], *, tol: float = 1e-14, max_sweeps: int = 100
+    a: Sequence[Sequence[float]],
+    *,
+    tol: float = 1e-14,
+    max_sweeps: int = 100,
+    backend: str = "python",
 ) -> tuple[Vector, Matrix]:
-    """Eigen-decomposition of a symmetric matrix by cyclic Jacobi rotations.
+    """Eigen-decomposition of a symmetric matrix.
 
     Returns ``(values, vectors)`` with values ascending and ``vectors[:, j]`` (column ``j``) the
-    unit eigenvector of ``values[j]``.
+    unit eigenvector of ``values[j]``; the sign of an eigenvector is arbitrary.
+
+    ``backend="python"`` (default) uses cyclic Jacobi rotations: pure standard library,
+    deterministic, ``O(n^3)`` per sweep and meant for matrices up to about 100 rows; it raises
+    :class:`LinAlgError` when ``max_sweeps`` do not converge.  ``backend="numpy"`` calls LAPACK
+    through NumPy (imported lazily; ``ImportError`` naming the ``fast`` extra when missing) and
+    suits hundreds of rows; it ignores ``tol`` and ``max_sweeps`` and fixes each eigenvector's
+    sign so its largest component is positive.  Both check symmetry the same way.
     """
+    if backend not in ("python", "numpy"):
+        raise ValueError("backend must be 'python' or 'numpy'")
     n = _square(a, "eigh")
     m = [list(map(float, row)) for row in a]
     for i in range(n):
         for j in range(i):
             if abs(m[i][j] - m[j][i]) > 1e-10 * (1.0 + abs(m[i][j])):
                 raise LinAlgError("eigh: matrix is not symmetric")
+    if backend == "numpy":
+        return _eigh_numpy(m)
     v = identity(n)
     for _ in range(max_sweeps):
         off = sum(m[i][j] ** 2 for i in range(n) for j in range(i + 1, n))
@@ -246,6 +323,66 @@ def eigh(
     values = [m[i][i] for i in order]
     vectors = [[v[k][i] for i in order] for k in range(n)]
     return values, vectors
+
+
+def power_iteration_max(
+    a: Sequence[Sequence[float]], *, iterations: int = 60, tol: float = 1e-6
+) -> float:
+    """Largest eigenvalue of a symmetric PSD matrix (deterministic start)."""
+    n = len(a)
+    x = [1.0 + 0.01 * ((i * 7919) % 13) for i in range(n)]
+    lam = 0.0
+    for _ in range(iterations):
+        y = matvec(a, x)
+        norm = math.sqrt(dot(y, y))
+        if norm == 0.0:
+            return 0.0
+        x = [v / norm for v in y]
+        if abs(norm - lam) <= tol * norm:
+            return norm
+        lam = norm
+    return lam
+
+
+def check_square(a: Sequence[Sequence[float]], name: str = "matrix") -> int:
+    """Validate a finite, square matrix and return its size."""
+    n = len(a)
+    if n == 0:
+        raise ValueError(f"{name} must be nonempty")
+    for i, row in enumerate(a):
+        if len(row) != n:
+            raise ValueError(f"{name} must be square: row {i} has {len(row)} entries, expected {n}")
+        for v in row:
+            if not math.isfinite(v):
+                raise ValueError(f"{name} contains a non-finite entry in row {i}")
+    return n
+
+
+def check_covariance(a: Sequence[Sequence[float]], name: str = "cov") -> int:
+    """Validate a symmetric matrix with a nonnegative diagonal; return its size."""
+    n = check_square(a, name)
+    scale = max(abs(a[i][i]) for i in range(n)) or 1.0
+    for i in range(n):
+        if a[i][i] < 0:
+            raise ValueError(f"{name} has a negative variance at index {i}")
+        for j in range(i):
+            if abs(a[i][j] - a[j][i]) > 1e-8 * scale:
+                raise ValueError(f"{name} is not symmetric at ({i}, {j})")
+    return n
+
+
+def check_psd(a: Sequence[Sequence[float]], name: str = "cov") -> int:
+    """:func:`check_covariance` plus positive semi-definiteness (eigenvalues above
+    ``-1e-8 · max diag``: a Cholesky of the matrix shifted by that amount must succeed)."""
+    n = check_covariance(a, name)
+    scale = max(abs(a[i][i]) for i in range(n)) or 1.0
+    shift = 1e-8 * scale
+    try:
+        cholesky([[0.5 * (a[i][j] + a[j][i]) + (shift if i == j else 0.0) for j in range(n)]
+                  for i in range(n)])  # fmt: skip
+    except LinAlgError:
+        raise ValueError(f"{name} is not positive semi-definite") from None
+    return n
 
 
 def solve_tridiagonal(

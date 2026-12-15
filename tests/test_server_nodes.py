@@ -12,11 +12,13 @@ from datetime import UTC
 from decimal import Decimal
 
 import pytest
+from waiting_support import Changes
 
 from vietquant.adapters.base import ProviderInfo
 from vietquant.markets.base import FeeSchedule, MarketRules, TickLadder, TradingCalendar
 from vietquant.runtime.events import QuoteTick, event_from_dict
-from vietquant.runtime.node import NodeConfigError, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.strategy import Strategy, register_strategy
 from vietquant.server import BackgroundServer, ServerConfig, TokenStore, hash_token
 from vietquant.server.nodes import NodeSpec, load_node_specs, node_extension
@@ -112,6 +114,7 @@ def _strategy():
 
 
 FEEDS: dict[str, ScriptedFeed] = {}
+CHANGES = Changes()
 
 
 def factory(config, **kwargs):
@@ -163,11 +166,17 @@ def srv(tmp_path_factory):
             paper_config("paper_ws"),
             paper_config("paper_halt"),
             paper_config("paper_roles"),
+            paper_config("paper_viewer"),
         )
     ]
     extension = node_extension(specs, factory=factory)
     config = ServerConfig(port=0, tokens=TokenStore.parse(TOKENS), rate_per_minute=100_000)
-    with BackgroundServer(config, extensions=[extension]) as running:
+    with (
+        BackgroundServer(config, extensions=[extension]) as running,
+        pytest.MonkeyPatch.context() as mp,
+    ):
+        # Every event a node publishes (fills, orders, "node finished") wakes ``wait_for``.
+        CHANGES.tap(mp, running.server.hub, "publish")
         yield running
 
 
@@ -186,14 +195,8 @@ def call(srv, method, path, body=None, token=TRADER):
         conn.close()
 
 
-def wait_for(predicate, what, timeout=20.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(0.01)
-    raise AssertionError(f"timed out waiting for {what}")
+def wait_for(predicate, what):
+    return CHANGES.wait_for(predicate, what)
 
 
 def node(srv, name):
@@ -217,16 +220,16 @@ def subscribe(ws, topic):
 
 
 def collect(ws, until, timeout=30.0):
-    """Events (as ``runtime.events`` objects) up to and including the first ``until`` match."""
+    """Events (as ``runtime.events`` objects) up to and including the first ``until`` match.
+
+    ``timeout`` only bounds one wait for the next message (a hang raises ``TimeoutError``)."""
     seen = []
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    while True:
         message = json.loads(ws.recv(timeout=timeout))
         event = event_from_dict(message["event"])
         seen.append((message["topic"], event))
         if until(event):
             return seen
-    raise AssertionError("stream ended without the expected event")
 
 
 # ------------------------------------------------------------------------------------ backtest
@@ -370,10 +373,16 @@ def test_roles_and_errors(srv):
     assert call(srv, "GET", "/nodes", token="wrong")[0] == 401
     for path in ("/nodes", "/nodes/bt", "/nodes/bt/orders", "/nodes/bt/fills"):
         assert call(srv, "GET", path, token=VIEWER)[0] == 200, path
+    # A running node of this test's own, so the result does not depend on which tests ran before
+    # (under ``-n`` the tests of this file are spread over workers).
+    feed = FEEDS["paper_viewer"] = ScriptedFeed()
+    assert call(srv, "POST", "/nodes/paper_viewer/start")[0] == 202
     for action in ("start", "stop", "halt", "rearm"):
-        status, body = call(srv, "POST", f"/nodes/paper_roles/{action}", token=VIEWER)
+        status, body = call(srv, "POST", f"/nodes/paper_viewer/{action}", token=VIEWER)
         assert status == 403, action
-    assert node(srv, "paper_roles")["state"] == "finished"  # the viewer changed nothing
+    assert node(srv, "paper_viewer")["state"] == "running"  # the viewer changed nothing
+    feed.push(None)
+    wait_for(lambda: node(srv, "paper_viewer")["state"] == "finished", "feed end")
 
     for path in ("", "/orders", "/fills", "/positions"):
         assert call(srv, "GET", f"/nodes/nope{path}")[0] == 404, path
@@ -426,6 +435,7 @@ def live_config(**overrides):
             "max_gross_exposure": "50000",
             "daily_loss_limit": "500",
         },
+        "killswitch": {"stale_data_ms": 5000},
     }
     config.update(overrides)
     return config

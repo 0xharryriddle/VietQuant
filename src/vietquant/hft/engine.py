@@ -11,6 +11,14 @@ time-ordered sources and always advances to the earliest one:
 4. **responses in flight** to the strategy (acks, fills, cancels, rejects; arrival = exchange
    time + response latency).
 
+A local stamp below its exchange stamp (the local clock runs behind the venue's) would show the
+strategy an event before it happened.  ``HftBacktest`` counts such events
+(``disorder["negative_latency"]``) and, with ``on_disorder="sort"``, raises their local stamp to
+the exchange stamp (the ``fix_negative_latency`` repair of
+:func:`~vietquant.hft.events.correct_event_order`; ``result.stats["negative_latency_events"]``);
+with ``on_disorder="raise"`` it refuses the tape.  A step back of the local clock between two
+events with one exchange stamp is not disorder.
+
 Ties at the same nanosecond are resolved in that order (exchange feed before an arriving order,
 so an order never benefits from a trade stamped at its own arrival; local feed before responses).
 Everything is causal: nothing the strategy does at local time ``t`` is seen by the exchange before
@@ -48,6 +56,7 @@ import math
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
+from operator import itemgetter
 
 from vietquant import diagnostics as diag
 from vietquant.hft import events as ev
@@ -61,6 +70,7 @@ from vietquant.hft.latency import ConstantLatency, LatencyModel
 from vietquant.hft.orders import Fill, Order, OrderType, Request, Status, TimeInForce
 from vietquant.hft.queue import L3FifoQueue, QueueModel, make_queue
 
+_CLOCKS = itemgetter(1, 2)  # (exch_ts, local_ts) of an event
 A_NEW, A_CANCEL, A_MODIFY = 0, 1, 2
 R_ACK, R_FILL, R_REQ_REJECT = 0, 1, 2
 _INF = 1 << 62
@@ -102,6 +112,19 @@ class HftBacktest:
         self._l3q: L3FifoQueue | None = self.queue if getattr(self.queue, "l3", False) else None  # type: ignore[assignment]
 
         tape = events if isinstance(events, list) else list(events)
+        negative = sum(1 for x, loc in map(_CLOCKS, tape) if x > loc >= 0)
+        if negative:
+            if on_disorder == "raise":
+                raise ValueError(
+                    f"{negative} events arrive before the exchange produced them (local_ts < "
+                    "exch_ts: the local clock runs behind the venue's, which is lookahead); "
+                    "run correct_event_order(fix_negative_latency=True) or pass "
+                    "on_disorder='sort'"
+                )
+            tape, _ = ev.clamp_negative_latency(tape)
+        self.negative_latency = negative
+        """Events whose local stamp was below the exchange stamp and was raised to it
+        (``on_disorder="sort"``); a venue clock ahead of the local one shows up here."""
         self._imp = ImpactModel.coerce(impact)
         if self._imp is not None and (self._l3 or any(e[0] > ev.TRADE for e in tape)):
             raise ValueError(
@@ -145,11 +168,13 @@ class HftBacktest:
             raise ValueError(f"native=True but {python_only} the Python engine")
         if self._core is not None:
             moved_x, moved_l = self._core.moved
+            if moved_l:
+                moved_l = ev.local_disorder(tape)
         else:
             (self._ex, self._ex_ts, self._lc, self._lc_ts, moved_x, moved_l) = ev.split_timelines(
                 tape
             )
-        self.disorder = {"exch": moved_x, "local": moved_l}
+        self.disorder = {"exch": moved_x, "local": moved_l, "negative_latency": negative}
         if on_disorder == "raise" and (moved_x or moved_l):
             raise ValueError(
                 f"events are not time-ordered ({moved_x} exchange / {moved_l} local inversions); "
@@ -175,6 +200,10 @@ class HftBacktest:
         self.initial_cash = Decimal(initial_cash)
         self._tlm = asset.tick_size * asset.lot_size * asset.multiplier
 
+        self.feed_ts_ns: int | None = None
+        """Exchange time (ns) of the latest depth event of the traded feed the strategy has been
+        given (its local time when it carries none; ``None`` before the first one; the Python
+        loop only).  ``current_timestamp - feed_ts_ns`` is how old the strategy's touch is."""
         self.orders: dict[int, Order] = {}  # strategy's view
         self.last_trades: list[tuple[int, int, int, int]] = []  # (local_ts, aggressor, tick, lots)
         self._x_orders: dict[int, Order] = {}  # resting on the exchange
@@ -221,7 +250,8 @@ class HftBacktest:
         self.ref_trades: dict[str, list[tuple[int, int, int, int]]] = {}
         """Prints of every reference feed seen so far ``(local_ts, aggressor, tick, lots)``;
         :meth:`clear_last_trades` clears them."""
-        slots: list[tuple[Depth, list[tuple[int, int, int, int]]]] = []
+        self._ref_ts: dict[str, list[int | None]] = {}
+        slots: list[tuple[Depth, list[tuple[int, int, int, int]], list[int | None]]] = []
         merged: list[tuple[int, int, ev.Event]] = []
         for i, (name, feed) in enumerate(refs.items()):
             asset, tape = feed
@@ -229,7 +259,9 @@ class HftBacktest:
             trades: list[tuple[int, int, int, int]] = []
             self.ref_depths[name] = depth
             self.ref_trades[name] = trades
-            slots.append((depth, trades))
+            stamp: list[int | None] = [None]
+            self._ref_ts[name] = stamp
+            slots.append((depth, trades, stamp))
             for e in tape:
                 if e.kind not in (ev.DEPTH, ev.SNAPSHOT, ev.CLEAR, ev.TRADE):
                     raise ValueError(f"reference feed {name!r} must be market-by-price")
@@ -261,6 +293,14 @@ class HftBacktest:
             return self.ref_depths[name]
         except KeyError:
             raise KeyError(f"no reference feed {name!r}; have {sorted(self.ref_depths)}") from None
+
+    def ref_feed_ts_ns(self, name: str) -> int | None:
+        """Exchange time (ns) of the latest depth event of reference feed ``name`` the strategy
+        has been given (its local time when it carries none; ``None`` before the first one)."""
+        try:
+            return self._ref_ts[name][0]
+        except KeyError:
+            raise KeyError(f"no reference feed {name!r}; have {sorted(self._ref_ts)}") from None
 
     @property
     def position(self) -> int:
@@ -464,6 +504,7 @@ class HftBacktest:
         result = build_result(self)
         result.stats["funding_pnl"] = self.x_state.funding
         result.stats["funding_settlements"] = len(self.funding_log)
+        result.stats["negative_latency_events"] = self.negative_latency
         if diag.enabled():
             diag.count(__name__, "orders", self.counters["submitted"])
             diag.count(__name__, "fills", len(self.fills))
@@ -668,28 +709,34 @@ class HftBacktest:
 
     @staticmethod
     def _ref_event(
-        slot: tuple[Depth, list[tuple[int, int, int, int]]], e: ev.Event, ts: int
+        slot: tuple[Depth, list[tuple[int, int, int, int]], list[int | None]],
+        e: ev.Event,
+        ts: int,
     ) -> None:
-        depth, trades = slot
-        kind, _, _, side, px, qty, _ = e
+        depth, trades, stamp = slot
+        kind, tx, _, side, px, qty, _ = e
         if kind == ev.DEPTH or kind == ev.SNAPSHOT:
             depth.set_level(side, px, qty)
+            stamp[0] = tx if tx >= 0 else ts
         elif kind == ev.TRADE:
             trades.append((ts, side, px, qty))
         else:
             depth.clear(side)
+            stamp[0] = tx if tx >= 0 else ts
 
     def _l_event(self, e: ev.Event, ts: int) -> None:
         kind, tx, _, side, px, qty, oid = e
         d = self.l_depth
         if kind == ev.DEPTH or kind == ev.SNAPSHOT:
             d.set_level(side, px, qty)
+            self.feed_ts_ns = tx if tx >= 0 else ts
             if self._vis:
                 self._vis_feed(side, px, tx, qty)
         elif kind == ev.TRADE:
             self.last_trades.append((ts, side, px, qty))
         elif kind == ev.CLEAR:
             d.clear(side)
+            self.feed_ts_ns = tx if tx >= 0 else ts
             if self._vis:
                 self._vis_clear(side, tx)
         else:
@@ -775,7 +822,9 @@ class HftBacktest:
             self.l_state.apply_fill(snap.side, notional, snap.last_qty, fee)
             if snap.status is Status.FILLED and local.req == Request.MODIFY:
                 local.req = Request.NONE  # a modify that crossed fills at once: no ack follows
-        else:
+        elif local.req != Request.CANCEL or snap.status is Status.CANCELED:
+            # a cancel is answered by its own CANCELED ack or by a reject, never by the ack of the
+            # NEW or MODIFY it overtook (it was sent before that ack arrived)
             local.req = Request.NONE
 
     # ===================================================================================

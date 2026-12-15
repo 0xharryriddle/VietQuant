@@ -156,12 +156,16 @@ and, when the run had orders, `OrderEvent` / `FillEvent`) and returns a `Calibra
 ### Feed latency
 
 `ts_init - ts_event` of every market event, with quantiles, per instrument and per event kind
-(`"BINANCE_USDM:BTCUSDT/trade"`), per instrument and per venue. A negative value is clock skew
-between the exchange stamp and the local clock; it is counted in `negative`, not hidden. The
+(`"BINANCE_USDM:BTCUSDT/trade"`), per instrument and per venue; the report shows the minimum next to
+the quantiles. A negative value means the local clock runs behind the venue's: it is counted in
+`negative`, flagged in the report (`NEGATIVE LAG: ... events stamped after they arrived`) and
+noted in `cal.notes` with the minimum lag. Such a recording shows the strategy events before they
+happened, so `HftBacktest` raises those local stamps to the exchange stamp (see
+[HFT backtester](hft.md)): fix the clock (NTP/PTP) before trusting latency-sensitive results. The
 synthetic tape has a constant 0.5 ms, and the quantiles say so:
 
 ```text
-feed latency SIM:X: n=26151 p50=0.500 ms p90=0.500 ms p99=0.500 ms p99.9=0.500 ms max=0.500 ms
+feed latency SIM:X: n=26151 min=0.500 ms p50=0.500 ms p90=0.500 ms p99=0.500 ms p99.9=0.500 ms max=0.500 ms
 ```
 
 ### Order latency
@@ -251,8 +255,8 @@ bt = HftBacktest(tape, asset, **kw)
 
 ```text
 calibration of SIM:X
-feed latency SIM: n=26151 p50=0.500 ms p90=0.500 ms p99=0.500 ms p99.9=0.500 ms max=0.500 ms
-feed latency SIM:X: n=26151 p50=0.500 ms p90=0.500 ms p99=0.500 ms p99.9=0.500 ms max=0.500 ms
+feed latency SIM: n=26151 min=0.500 ms p50=0.500 ms p90=0.500 ms p99=0.500 ms p99.9=0.500 ms max=0.500 ms
+feed latency SIM:X: n=26151 min=0.500 ms p50=0.500 ms p90=0.500 ms p99=0.500 ms p99.9=0.500 ms max=0.500 ms
 order latency: 325 answered orders, entry p50=0.300 ms response p50=0.200 ms round trip p99=0.500 ms
 latency model: {"model": "intp", "table": "latency.csv"}  [325 answered orders (empirical table)]
 queue model: prob:power(2)  [fills, identified, 325 probes]
@@ -334,7 +338,7 @@ when the fills are the same; funding of two different position paths differs.
 
 `vietquant hft calibrate` and `vietquant hft divergence` live in `vietquant.cli.hft_calib` (wiring:
 `add_hft_calib_parsers(actions)` and `HANDLERS`). A recording is a recorder JSONL(.gz) file or
-directory (`vietquant live record`), a hft CSV tape, or, with `--lake`, a lake root.
+directory (`vietquant feed record`), a hft CSV tape, or, with `--lake`, a lake root.
 
 ```text
 $ vietquant hft calibrate REC --instrument SIM:X --venue binance-usdm --horizon-ms 6000 --out CAL

@@ -10,7 +10,8 @@ The Python blocks on this page share one setup (the first block) and run top to 
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal as D
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import ZeroCost
 from vietquant.backtest.financing import CashSettlement, Financing, FundingSchedule, RateSeries
 from vietquant.backtest.margin import MarginPolicy

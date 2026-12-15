@@ -42,7 +42,7 @@ def main() -> None:
                 namespace: dict[str, object] = {"__name__": "__main__"}
                 for number, source in enumerate(_code_cells(notebook), start=1):
                     try:
-                        exec(compile(source, f"{notebook.name}[cell {number}]", "exec"), namespace)  # noqa: S102
+                        exec(compile(source, f"{notebook.name}[cell {number}]", "exec"), namespace)
                     except Exception as error:
                         traceback.print_exc()
                         raise SystemExit(

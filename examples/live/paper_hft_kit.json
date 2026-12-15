@@ -112,6 +112,7 @@
     "max_orders_per_second": 30,
     "daily_loss_limit": "300"
   },
+  "killswitch": {"stale_data_ms": 15000},
   "record": {
     "dir": "runs/recordings/paper_hft_kit",
     "gzip": true,

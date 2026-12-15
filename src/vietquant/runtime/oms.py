@@ -20,8 +20,12 @@ Anything else raises :class:`InvalidTransition`; an exact repeat of what was alr
 replayed or duplicated venue reports harmless.
 
 Fills drive the filled quantity and the PARTIALLY_FILLED / FILLED states.  A venue's own
-``OrderEvent`` with a fill state is only recorded as ``reported_filled``; if it exceeds what
-fills explain, :meth:`OrderManager.unexplained_fills` lists the order so it can be reconciled.
+``OrderEvent`` only records its ``filled`` as ``reported_filled`` (whatever its state); if it
+exceeds what fills explain, :meth:`OrderManager.unexplained_fills` lists the order so it can be
+reconciled.  A fill with a new trade id that arrives after the order's CANCELED / EXPIRED report
+(or its REJECTED report once the venue had accepted it) is still booked, while it fits the
+order's quantity: venues send order updates and executions on separate channels, so a fill may
+trail the cancel.  The order keeps its terminal state.
 Client order ids are ``<prefix>-<counter>``: deterministic for a given run, unique per run
 through the prefix (the live node includes a run stamp).
 
@@ -34,7 +38,7 @@ session places hundreds of thousands); open orders are always kept.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
@@ -104,6 +108,7 @@ class ManagedOrder:
     external: bool = False
     trade_ids: set[str] = field(default_factory=set)
     spec: OrderSpec | None = None
+    accepted: bool = False  # the venue took the order at some point (it left SUBMITTED)
 
     @property
     def trigger_price(self) -> Decimal | None:
@@ -202,7 +207,12 @@ class OrderManager:
     """Owns every order of a run; the single writer of order state."""
 
     def __init__(
-        self, prefix: str = "VQ", *, oms: str = "netting", retain: int | None = None
+        self,
+        prefix: str = "VQ",
+        *,
+        oms: str = "netting",
+        retain: int | None = None,
+        on_warning: Callable[[str], None] | None = None,
     ) -> None:
         if not prefix or "/" in prefix:
             raise ValueError("order id prefix must be nonempty and contain no '/'")
@@ -220,6 +230,9 @@ class OrderManager:
         self._done: deque[str] | None = None if retain is None else deque()
         self.oms = oms
         self._hedge = HedgeBook() if oms == "hedging" else None
+        # called with a text for anomalies the OMS repairs (a fill after a cancel report)
+        self.on_warning = on_warning
+        self.late_fills = 0
 
     # -- hedging legs -----------------------------------------------------------------
 
@@ -348,8 +361,8 @@ class OrderManager:
             ):
                 order.spec = replace(order.spec, trigger_price=event.trigger_price)
         state = event.state
+        order.reported_filled = max(order.reported_filled, event.filled)
         if state in _FILL_STATES:
-            order.reported_filled = max(order.reported_filled, event.filled)
             if state is _S.FILLED and event.filled > order.quantity:
                 raise InvalidTransition(f"{order.client_order_id}: reported fill exceeds quantity")
             return None
@@ -367,7 +380,8 @@ class OrderManager:
         order = self.get(fill.client_order_id)
         if fill.trade_id and fill.trade_id in order.trade_ids:
             return None
-        if order.state.is_terminal:
+        late = order.state.is_terminal
+        if late and not self._late_fill_allowed(order):
             raise InvalidTransition(f"{order.client_order_id}: fill on {order.state.value} order")
         if not fill.quantity > 0:
             raise InvalidTransition(f"{order.client_order_id}: fill quantity must be positive")
@@ -377,8 +391,18 @@ class OrderManager:
             raise InvalidTransition(
                 f"{order.client_order_id}: fill {fill.quantity} exceeds remaining {order.remaining}"
             )
-        new_state = _S.FILLED if fill.quantity == order.remaining else _S.PARTIALLY_FILLED
-        self._move(order, new_state, fill.ts_init)
+        if late:
+            order.ts_updated = fill.ts_init
+            self.late_fills += 1
+            if self.on_warning is not None:
+                self.on_warning(
+                    f"{order.client_order_id}: fill {fill.quantity} (trade {fill.trade_id or '-'}) "
+                    f"after the {order.state.value} report was booked; the order stays "
+                    f"{order.state.value}"
+                )
+        else:
+            new_state = _S.FILLED if fill.quantity == order.remaining else _S.PARTIALLY_FILLED
+            self._move(order, new_state, fill.ts_init)
         order.filled += fill.quantity
         order.notional += fill.quantity * fill.price
         if self._hedge is not None:
@@ -395,11 +419,22 @@ class OrderManager:
             order.trade_ids.add(fill.trade_id)
         return order.event(fill.ts_event, fill.ts_init)
 
+    @staticmethod
+    def _late_fill_allowed(order: ManagedOrder) -> bool:
+        """Whether a fill may still be booked on a finished order: canceled and expired orders
+        always, a rejected one only if the venue had accepted it."""
+        state = order.state
+        return (
+            state is _S.CANCELED or state is _S.EXPIRED or (state is _S.REJECTED and order.accepted)
+        )
+
     def _move(self, order: ManagedOrder, state: OrderState, ts: int) -> None:
         if state not in _ALLOWED.get(order.state, frozenset()):
             raise InvalidTransition(
                 f"{order.client_order_id}: {order.state.value} -> {state.value} is not allowed"
             )
+        if order.state is not _S.SUBMITTED:
+            order.accepted = True
         order.state = state
         order.ts_updated = ts
         if state.is_terminal:
@@ -458,6 +493,7 @@ class OrderManager:
                     ts_updated=ts or report.ts_init,
                     reported_filled=report.filled,
                     external=True,
+                    accepted=True,
                 )
                 self._orders[cid] = order
                 if order.is_open:

@@ -9,7 +9,8 @@ from decimal import Decimal
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.pipeline import PipelineStrategy, pipeline_to_weights
 from vietquant.backtest.strategy import InverseVolatility
 from vietquant.core.domain import Bar, from_ns

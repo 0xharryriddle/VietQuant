@@ -63,6 +63,23 @@ _LABELS: dict[str, tuple[str, str]] = {
     "msgs": ("tin/giây", "msg/s"),
     "peak": ("đỉnh", "peak"),
     "feed": ("Độ trễ feed", "Feed delay"),
+    "data_ago": ("dữ liệu cách đây {age}", "data {age} ago"),
+    "data_age": ("tuổi dữ liệu", "data age"),
+    "held_paused": (
+        "đang giữ ở trạng thái tạm dừng: khởi động lại bot không chạy phiên này, dùng /run",
+        "held paused: a bot restart does not start it, /run does",
+    ),
+    "held_stopped": (
+        "đã dừng từ chat: khởi động lại bot không chạy phiên này, dùng /run",
+        "stopped from the chat: a bot restart does not start it, /run does",
+    ),
+    "no_data": ("chưa có dữ liệu", "no data"),
+    "last_fill": ("khớp lần cuối cách đây {age}", "last fill {age} ago"),
+    "no_fill": ("chưa khớp lệnh nào", "no fill yet"),
+    "clock_slow": (
+        "đồng hồ máy chậm hơn {venue} ≥ {ms} ms (đồng bộ lại giờ)",
+        "clock behind {venue} by ≥ {ms} ms (sync the time)",
+    ),
     "positions": ("Vị thế", "Positions"),
     "flat": ("Không có vị thế.", "Flat."),
     "last_run": ("Lần chạy trước", "Last run"),
@@ -227,6 +244,7 @@ class UI:
 
     lang: str = "vi"
     tz: tzinfo = field(default=UTC)
+    silence_s: float | None = 30.0  # a venue silent this long gets a warning sign
 
     def __call__(self, key: str, **fields: Any) -> str:
         """A label (escaped); ``fields`` fill its ``{placeholders}``."""
@@ -243,6 +261,33 @@ def note(ui: UI, key: str) -> str:
     """An explanation folded under the numbers (Telegram's expandable quotation)."""
     vi, en = _NOTES[key]
     return f"<blockquote expandable>{esc(vi if ui.lang == 'vi' else en)}</blockquote>"
+
+
+def _ago(seconds: float) -> str:
+    """``12 s``, ``5 min``, ``3.5 h`` for an elapsed time."""
+    if seconds < 120:
+        return f"{seconds:.0f} s"
+    if seconds < 7200:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def _feed_part(venue: str, stats: dict[str, Any], ui: UI) -> str:
+    """``Binance 28 ms`` for a venue with data in the window, and how old its data is."""
+    age = stats.get("age_s", math.nan)
+    name = esc(_venue(venue))
+    stale = ui.silence_s is not None and age == age and age > ui.silence_s
+    if stats["n"] == 0:
+        return f"{name} ⚠️ {ui('no_data') if age != age else ui('data_ago', age=_ago(age))}"
+    out = f"{name} {num(stats['p50'], 0)} ms"
+    if stale:
+        out += f" ⚠️ {ui('data_ago', age=_ago(age))}"
+    return out
+
+
+def _last_fill(monitor: Any, ui: UI) -> str:
+    age = monitor.last_fill_age_s()
+    return ui("no_fill") if age is None else ui("last_fill", age=_ago(age))
 
 
 def _age(ns: int) -> str:
@@ -365,11 +410,14 @@ def status_view(session: Any, ui: UI) -> str:
         f"{num(pnl['net_bps'], 2, sign=True)} {ui('per_turnover')}",
         f"💸 {ui('fees')} {num(pnl['fees'], 2)} · 📉 {ui('drawdown')} {num(pnl['drawdown'], 2)} "
         f"({ui('max')} {num(pnl['max_drawdown'], 2)})",
-        f"🔁 {pnl['fills']} {ui('fills')} · {ui('turnover')} {num(pnl['turnover'], 0)} USD",
+        f"🔁 {pnl['fills']} {ui('fills')} · {ui('turnover')} {num(pnl['turnover'], 0)} USD · "
+        + _last_fill(monitor, ui),
     ]
-    feeds = " · ".join(f"{esc(_venue(v))} {num(s['p50'], 0)} ms" for v, s in lat["feeds"].items())
+    feeds = " · ".join(_feed_part(v, s, ui) for v, s in lat["feeds"].items())
     if feeds:
         lines.append(f"📡 {ui('feed')} p50: {feeds}")
+    for venue, behind in lat["clock_behind_ms"].items():
+        lines.append(f"⏰ {ui('clock_slow', venue=_venue(venue), ms=f'{behind:.0f}')}")
     lines.append(f"⚡ {num(rate, 0)} {ui('msgs')} ({ui('peak')} {num(peak, 0)})")
     positions = [p for p in monitor.positions() if p["quantity"] != 0]
     if positions:
@@ -525,6 +573,16 @@ def latency_view(session: Any, ui: UI, loop_lag_ms: float) -> str:
     rows.append([ui("loop"), num(lag["p50"], 0), "-", num(lag["p99"], 0), num(lag["max"], 0)])
     text = _title("⏱", session.name, ui("latency")) + "\n"
     text += pre(table(rows, ["", "p50", "p90", "p99", "max"], escaped=True))
+    ages = " · ".join(
+        f"{esc(_venue(v))} {_ago(s['age_s'])}"
+        + (" ⚠️" if ui.silence_s is not None and s["age_s"] > ui.silence_s else "")
+        for v, s in lat["feeds"].items()
+        if s["age_s"] == s["age_s"]
+    )
+    if ages:
+        text += f"📡 {ui('data_age')}: {ages}\n"
+    for venue, behind in lat["clock_behind_ms"].items():
+        text += f"⏰ {ui('clock_slow', venue=_venue(venue), ms=f'{behind:.0f}')}\n"
     text += (
         f"⚡ {num(lat['rate'], 0)} {ui('msgs')} ({ui('peak')} {num(lat['peak_rate'], 0)}) · "
         f"{num(lat['events'], 0)} {ui('events')} · {ui('loop')} {num(loop_lag_ms, 0)} ms"

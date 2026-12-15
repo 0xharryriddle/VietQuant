@@ -23,10 +23,11 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from vietquant.portfolio._linalg import (
+from vietquant.numerics.linalg import (
     LinAlgError,
-    chol_solve,
+    cho_solve,
     cholesky,
     dot,
     matvec,
@@ -422,9 +423,9 @@ def _polish_mode(p: _Problem, x0: Sequence[float], mode: str) -> list[float] | N
                     )
                 except LinAlgError:
                     return None
-            u = chol_solve(lower, rhs)
+            u = cho_solve(lower, rhs)
             if mode == "eq":
-                v = chol_solve(lower, [1.0] * len(free))
+                v = cho_solve(lower, [1.0] * len(free))
                 target = p.budget - sum(xs[j] for j in fixed)
                 denom = sum(v)
                 if denom <= 0.0:
@@ -603,7 +604,8 @@ def solve_qp_general(
             else:
                 del fixed[drop[1]]
             continue
-        alpha, block = 1.0, None
+        alpha = 1.0
+        block: tuple[Any, ...] | None = None
         for i in range(len(ain)):
             if i in working:
                 continue

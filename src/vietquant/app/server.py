@@ -8,6 +8,9 @@ Security model (the server runs on the user's machine, next to files and credent
   cross-origin page cannot send without a CORS preflight this server never approves;
 * bodies are length-limited, static files come from a fixed allowlist, CSV paths in configs are
   resolved inside the workspace only, and error responses never carry tracebacks.
+
+``GET /live`` serves the standalone live order-book page, fed by the ``/api/live`` stream; ``live=``
+pins that stream to one book and speed (what ``vietquant lab live`` does).
 """
 
 from __future__ import annotations
@@ -35,16 +38,18 @@ from importlib import metadata
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 from vietquant import lab
 from vietquant.app import endpoints
 from vietquant.app.errors import ApiError
 from vietquant.app.worlddata import CsvFile, WorldData
 from vietquant.core.domain import from_ns
+from vietquant.core.net import BIND_HOSTS, is_loopback_host_header
 from vietquant.data.bars import MarketData, load_bars_csv
 from vietquant.data.inspect import inspect_bars
 from vietquant.data.io import untrusted_sql
+from vietquant.market.spec import BookSpec, book_spec
 from vietquant.regimes.study import DEMO_REGIME_STUDY, run_regime_study
 from vietquant.rl.agents import agent_names
 from vietquant.rl.experiment import (
@@ -54,15 +59,13 @@ from vietquant.rl.experiment import (
     run_rl_experiment,
 )
 from vietquant.rl.registry import list_envs
-from vietquant.viz import render_dashboard, validate_payload
+from vietquant.viz import render_dashboard, render_live_page, validate_payload
 from vietquant.viz.svg import tearsheet
 
 __all__ = ["ApiError", "AppServer"]
 
 log = logging.getLogger("vietquant.app")
 
-BIND_HOSTS = frozenset({"127.0.0.1", "localhost"})
-LOOPBACK_HOSTS = frozenset({*BIND_HOSTS, "::1"})
 MAX_JSON_BYTES = 1 << 20
 MAX_CSV_BYTES = 20 << 20
 MAX_DRAIN_BYTES = 32 << 20
@@ -90,6 +93,11 @@ _CSP = (
 )
 # Standalone exports are downloads (``attachment``); this policy only matters if one is opened.
 _EXPORT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+# The standalone live page is inline like an export but opens one same-origin EventSource.
+_LIVE_PAGE_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
 _NAME_RE = re.compile(r"[A-Za-z0-9._-]+\.csv")
 _STATIC: dict[str, tuple[str, str, str]] = {
     "index.html": ("vietquant.app", "static", "text/html; charset=utf-8"),
@@ -203,17 +211,22 @@ def _rl_cap(node: object, key: str, limit: float, where: str) -> None:
         )
 
 
+def _dict_at(source: dict[str, Any], key: str) -> dict[str, Any]:
+    value = source.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def _check_rl_limits(config: object) -> None:
     """Bound the work one RL request may do; shape errors are left to the experiment parser."""
     if not isinstance(config, dict):
         return
-    env = config.get("env") if isinstance(config.get("env"), dict) else {}
+    env = _dict_at(config, "env")
     env_id = env.get("id")
-    env_cfg = env.get("config") if isinstance(env.get("config"), dict) else {}
-    train = config.get("train") if isinstance(config.get("train"), dict) else {}
-    evaluate = config.get("evaluate") if isinstance(config.get("evaluate"), dict) else {}
-    agent = config.get("agent") if isinstance(config.get("agent"), dict) else {}
-    params = agent.get("params") if isinstance(agent.get("params"), dict) else {}
+    env_cfg = _dict_at(env, "config")
+    train = _dict_at(config, "train")
+    evaluate = _dict_at(config, "evaluate")
+    agent = _dict_at(config, "agent")
+    params = _dict_at(agent, "params")
     data = env_cfg.get("data")
     if isinstance(data, dict):
         if set(data) - {"synthetic", "csv"}:
@@ -235,7 +248,9 @@ def _check_rl_limits(config: object) -> None:
     _rl_cap(params, "population", 64, "agent.params")
     _rl_cap(params, "rollouts_per_candidate", 5, "agent.params")
     _rl_cap(params, "bins", 20, "agent.params")
-    wrappers = config.get("wrappers") if isinstance(config.get("wrappers"), list) else []
+    wrappers: Any = config.get("wrappers")
+    if not isinstance(wrappers, list):
+        wrappers = []
     for i, wrapper in enumerate(wrappers):
         _rl_cap(wrapper, "k", 8, f"wrappers[{i}]")
         _rl_cap(wrapper, "episodes", 20, f"wrappers[{i}]")
@@ -296,7 +311,11 @@ def _macro_path(explicit: Path | None, has_workspace: bool, workspace: Path) -> 
 
 
 class AppServer:
-    """The ``vietquant app`` server. ``workspace`` holds uploaded/local CSV bars."""
+    """The ``vietquant app`` server. ``workspace`` holds uploaded/local CSV bars.
+
+    ``live`` pins the ``/api/live`` stream to one ``(book spec, speed)`` and ignores the query;
+    ``max_frames`` bounds the frames each stream sends (a test hook).
+    """
 
     def __init__(
         self,
@@ -305,9 +324,15 @@ class AppServer:
         port: int = 8700,
         workspace: Path | None = None,
         macro_store: Path | None = None,
+        live: tuple[BookSpec, float] | None = None,
+        max_frames: int | None = None,
     ) -> None:
         if host not in BIND_HOSTS:
             raise ValueError("the app server binds loopback addresses only")
+        if live is not None and not 0 < live[1] <= MAX_LIVE_SPEED:
+            raise ValueError(f"speed must be in (0, {MAX_LIVE_SPEED:g}]")
+        self._live_pin = live
+        self.max_frames = max_frames
         root = Path(workspace) if workspace is not None else Path.home() / ".vietquant/workspace"
         root.mkdir(parents=True, exist_ok=True)
         self.workspace = root.resolve()
@@ -623,7 +648,7 @@ class AppServer:
 
     def book(self, config: object) -> dict[str, Any]:
         def build() -> dict[str, Any]:
-            spec = lab.book_spec(config, max_duration_s=MAX_BOOK_DURATION_S)
+            spec = book_spec(config, max_duration_s=MAX_BOOK_DURATION_S)
             return {"payload": lab.book_payload(spec, lab.run_book(spec))}
 
         return self.cached("book", config, lambda: self.run_heavy(build))
@@ -673,7 +698,10 @@ class AppServer:
     def hft(self, config: object) -> dict[str, Any]:
         return self.cached("hft", config, lambda: endpoints.hft_run(self, config))
 
-    def live_spec(self, query: dict[str, list[str]]) -> tuple[lab.BookSpec, float]:
+    def live_spec(self, query: dict[str, list[str]]) -> tuple[BookSpec, float]:
+        if self._live_pin is not None:
+            return self._live_pin
+
         def number(key: str, default: float, low: float, high: float) -> float:
             raw = query.get(key, [str(default)])[0]
             try:
@@ -692,7 +720,7 @@ class AppServer:
         if query.get("maker", ["1"])[0] == "0":
             config.pop("agent", None)
         try:
-            return lab.book_spec(config), speed
+            return book_spec(config), speed
         except lab.LabConfigError as exc:
             raise ApiError(400, "invalid_config", str(exc)) from None
 
@@ -726,21 +754,12 @@ def _describe(bars: list) -> dict[str, Any]:
     }
 
 
-def _loopback_host(header: str) -> bool:
-    header = header.strip()
-    if header.startswith("["):
-        name = header[1 : header.find("]")] if "]" in header else ""
-    else:
-        name = header.rsplit(":", 1)[0] if header.count(":") == 1 else header
-    return name in LOOPBACK_HOSTS
-
-
 def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "VietQuantApp"
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: object) -> None:
             """Silence per-request logging."""
 
         # ---- responses
@@ -827,15 +846,15 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 raise ApiError(400, "invalid_json", "Request body is not valid JSON.") from None
 
         # ---- dispatch
-        def do_GET(self) -> None:  # noqa: N802 - http.server API
+        def do_GET(self) -> None:
             self._dispatch("GET")
 
-        def do_POST(self) -> None:  # noqa: N802 - http.server API
+        def do_POST(self) -> None:
             self._dispatch("POST")
 
         def _dispatch(self, method: str) -> None:
             try:
-                if not _loopback_host(self.headers.get("Host") or ""):
+                if not is_loopback_host_header(self.headers.get("Host") or ""):
                     raise ApiError(403, "forbidden_host", "Forbidden host.")
                 if not self._origin_ok():
                     raise ApiError(403, "forbidden_origin", "Forbidden origin.")
@@ -876,6 +895,16 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._send(200, _static_bytes(name), _STATIC[name][2])
             elif path == "/healthz":
                 self._send(200, b"ok\n", "text/plain; charset=utf-8")
+            elif path == "/live":
+                spec, _ = app.live_spec(query)
+                pinned = app._live_pin is not None
+                stream = "/api/live" + (
+                    f"?{urlencode(query, doseq=True)}" if query and not pinned else ""
+                )
+                page = render_live_page(title=spec.title, stream_path=stream)
+                self._send(
+                    200, page.encode("utf-8"), "text/html; charset=utf-8", csp=_LIVE_PAGE_CSP
+                )
             elif path.startswith("/api/world/"):
                 result = app.world.get(path, query)
                 if isinstance(result, CsvFile):
@@ -1014,7 +1043,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
             finally:
                 app._streams.release()
 
-        def _pump(self, spec: lab.BookSpec, speed: float) -> None:
+        def _pump(self, spec: BookSpec, speed: float) -> None:
             """``meta`` then paced ``frame`` events, restarting on the next seed when a run ends;
             returns when the client disconnects (write fails) or the server shuts down."""
             interval = spec.snapshot_interval_ms / 1000 / speed
@@ -1032,6 +1061,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 },
             )
             next_at = time.monotonic()
+            sent = 0
             while not app._closing.is_set():
                 for frame in lab.stream_frames(spec):
                     next_at += interval
@@ -1042,6 +1072,9 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                     else:
                         next_at = time.monotonic()
                     self._event("frame", frame)
+                    sent += 1
+                    if sent == app.max_frames:
+                        return
                 spec = replace(spec, seed=(spec.seed + 1) % 2**32)
 
     return Handler

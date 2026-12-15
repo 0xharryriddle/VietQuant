@@ -29,8 +29,10 @@ from vietquant import diagnostics as diag
 from vietquant.backtest.orders import OrderSpec
 from vietquant.core.domain import Side
 from vietquant.runtime.events import AccountEvent, FillEvent, OrderState, TimerEvent
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.killswitch import read_state
-from vietquant.runtime.node import NodeConfigError, Runtime, TradingNode, killswitch_paths
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError, killswitch_paths
 from vietquant.runtime.risk import RiskConfig
 from vietquant.runtime.strategy import Strategy, register_strategy
 
@@ -97,6 +99,7 @@ def live_config(**risk):
         i_understand_this_sends_real_orders=True,
         strategies=[{"name": "idle", "instruments": [HL]}],
         risk={k: v for k, v in section.items() if v is not None},
+        killswitch={"stale_data_ms": 5000},
     )
 
 
@@ -174,6 +177,7 @@ def test_live_mode_lists_everything_that_is_missing(tmp_path, monkeypatch):
         "risk.max_order_notional",
         "risk.max_gross_exposure",
         "risk.daily_loss_limit",
+        "killswitch.stale_data_ms",
     ):
         assert item in message, item
 
@@ -198,6 +202,17 @@ def test_live_mode_reports_the_one_limit_that_is_missing(tmp_path, monkeypatch, 
     with pytest.raises(NodeConfigError) as raised:
         build(live_config(**risk), tmp_path, allow_live=True)
     assert str(raised.value) == f"mode 'live' refuses to start; missing: {missing}"
+
+
+def test_live_mode_needs_the_stale_data_trigger(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")
+    config = live_config()
+    del config["killswitch"]
+    with pytest.raises(NodeConfigError, match=r"missing: killswitch\.stale_data_ms"):
+        build(config, tmp_path, allow_live=True)
+    config["killswitch"] = {"disconnect_s": 5}  # another trigger does not stand in for it
+    with pytest.raises(NodeConfigError, match=r"missing: killswitch\.stale_data_ms"):
+        build(config, tmp_path, allow_live=True)
 
 
 @pytest.mark.parametrize("value", ["true", "0", "", "yes"])

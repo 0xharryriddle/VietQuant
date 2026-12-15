@@ -30,7 +30,13 @@ from vietquant.adapters._crypto import (
     parse_interval,
 )
 from vietquant.adapters._ws import RECONNECTED
-from vietquant.adapters.base import AdapterError, MissingCredentials, OrderRequest, ProviderInfo
+from vietquant.adapters.base import (
+    AdapterError,
+    MissingCredentials,
+    OrderRequest,
+    ProviderInfo,
+    UnknownOutcome,
+)
 from vietquant.adapters.binance import (
     BinanceBookSync,
     BinanceData,
@@ -582,8 +588,8 @@ def test_broker_signed_requests_and_error_handling(monkeypatch) -> None:
         outcomes.append(AdapterError("POST https://x/api/v3/order failed with HTTP 429: {}"))
         with pytest.raises(AdapterError, match="rate limit"):
             await broker.submit(request(client_order_id="vq-4"))
-        outcomes.append(AdapterError("POST https://x/api/v3/order failed: timed out"))
-        with pytest.raises(AdapterError, match="timed out"):
+        outcomes.append(_http.TransportError("POST https://x/api/v3/order failed: timed out"))
+        with pytest.raises(UnknownOutcome, match="UNKNOWN.*timed out"):
             await broker.submit(request(client_order_id="vq-5"))
 
         with pytest.raises(AdapterError, match="unknown order"):
@@ -610,6 +616,112 @@ def test_broker_signed_requests_and_error_handling(monkeypatch) -> None:
     assert (
         cancel["params"]["origClientOrderId"] == "vq-1" and cancel["params"]["symbol"] == "BTCUSDT"
     )
+
+
+def _spot_order_row(client_order_id: str, status: str = "NEW") -> bytes:
+    return json.dumps(
+        {
+            "symbol": "BTCUSDT",
+            "orderId": 4711,
+            "clientOrderId": client_order_id,
+            "price": "60000.10",
+            "origQty": "0.5",
+            "executedQty": "0.0",
+            "status": status,
+            "type": "LIMIT",
+            "side": "BUY",
+            "updateTime": 1_700_000_000_000,
+        }
+    ).encode()
+
+
+_NO_SUCH_ORDER = AdapterError(
+    "GET https://testnet.binance.vision/api/v3/order failed with HTTP 400: "
+    '{"code":-2013,"msg":"Order does not exist."}'
+)
+
+
+def _submit_through_venue(monkeypatch, outcomes_after_connect: list[Any], cid: str = "vq-9"):
+    """Run one submit through ``BrokerVenue`` over the spot broker; returns (events, requests)."""
+    from vietquant.runtime.clock import LiveClock
+    from vietquant.runtime.venues import BrokerVenue
+
+    requests: list[dict[str, Any]] = []
+    events: list[Any] = []
+
+    async def main() -> None:
+        _, outcomes = connected_broker(monkeypatch, [], requests)
+        outcomes.extend(outcomes_after_connect)
+        venue = BrokerVenue(BinanceTestnetBroker(), name="spot", unknown_outcome_delays=(0, 0))
+        venue.connect(events.append, LiveClock(), None)  # type: ignore[arg-type]
+        await venue.start()
+        venue.submit(request(client_order_id=cid))
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if any(isinstance(e, OrderEvent) for e in events):
+                break
+        await venue.stop()
+
+    asyncio.run(main())
+    return [e for e in events if isinstance(e, OrderEvent)], requests
+
+
+def test_a_spot_submit_timeout_resolves_to_accepted_when_the_venue_has_the_order(
+    monkeypatch,
+) -> None:
+    timeout = _http.TransportError("POST https://x/api/v3/order failed: timed out")
+    orders, requests = _submit_through_venue(monkeypatch, [timeout, _spot_order_row("vq-9")])
+    assert [(o.client_order_id, o.state) for o in orders] == [("vq-9", OrderState.ACCEPTED)]
+    assert orders[0].venue_order_id == "4711" and orders[0].quantity == Decimal("0.5")
+    query = requests[-1]
+    assert query["method"] == "GET" and query["url"].endswith("/api/v3/order")
+    params = dict(query["params"])
+    signature = params.pop("signature")
+    assert params["origClientOrderId"] == "vq-9" and params["symbol"] == "BTCUSDT"
+    assert signature == sign(SECRET, "&".join(f"{k}={v}" for k, v in params.items()))
+    assert query["headers"] == {"X-MBX-APIKEY": KEY}
+
+
+def test_a_spot_submit_timeout_is_rejected_only_when_the_venue_denies_the_order(
+    monkeypatch,
+) -> None:
+    timeout = _http.TransportError("POST https://x/api/v3/order failed: timed out")
+    orders, requests = _submit_through_venue(monkeypatch, [timeout, _NO_SUCH_ORDER, _NO_SUCH_ORDER])
+    assert [o.state for o in orders] == [OrderState.REJECTED]
+    assert "no such order" in orders[0].reason
+    assert [r["method"] for r in requests if r["url"].endswith("/api/v3/order")] == [
+        "POST",
+        "GET",
+        "GET",
+    ]
+
+
+def test_a_spot_http_5xx_is_unknown_but_a_4xx_refusal_stays_rejected(monkeypatch) -> None:
+    refusal = AdapterError(
+        "POST https://x/api/v3/order failed with HTTP 400: "
+        '{"code":-2010,"msg":"Account has insufficient balance for requested action."}'
+    )
+    orders, requests = _submit_through_venue(monkeypatch, [refusal])
+    assert [o.state for o in orders] == [OrderState.REJECTED]
+    assert orders[0].reason.startswith("-2010:")
+    assert not any(r["method"] == "GET" for r in requests)  # no status query for a refusal
+
+    async def main() -> None:
+        connected_broker(monkeypatch, [], [])
+        broker = BinanceTestnetBroker()
+        await broker.connect()
+        monkeypatch.setattr(
+            _http,
+            "request",
+            lambda *a, **k: (_ for _ in ()).throw(
+                _http.TransportError("POST https://x/api/v3/order failed with HTTP 503: {}")
+            ),
+        )
+        with pytest.raises(UnknownOutcome):
+            await broker.submit(request())
+        await broker.close()
+
+    asyncio.run(main())
 
 
 def test_broker_account_and_positions(monkeypatch) -> None:
@@ -1213,3 +1325,36 @@ def test_live_websocket_streams_trades_quotes_and_book(factory, symbol) -> None:
     snapshot = next(e for e in events if isinstance(e, BookSnapshot))
     assert snapshot.bids[0].price < snapshot.asks[0].price
     assert not [e for e in events if isinstance(e, LogEvent) and e.level != "info"]
+
+
+def test_spot_broker_events_raise_when_the_user_stream_gives_up(monkeypatch) -> None:
+    monkeypatch.setenv("BINANCE_TESTNET_API_KEY", KEY)
+    monkeypatch.setenv("BINANCE_TESTNET_API_SECRET", SECRET)
+    monkeypatch.setattr(
+        _http, "get_json", lambda url, **kw: {"serverTime": int(time.time() * 1000)}
+    )
+    sent: list[dict[str, Any]] = []
+
+    class Socket:
+        async def send(self, text: str) -> None:
+            sent.append(json.loads(text))
+
+    async def stream(url, subscribe=(), *, decode=None, on_connect=None, **kwargs):
+        await on_connect(Socket())
+        yield wire({"id": sent[0]["id"], "status": 200, "result": {"subscriptionId": 0}})
+        raise AdapterError("websocket failed after 3 retries: boom")
+
+    monkeypatch.setattr("vietquant.adapters._ws.stream_messages", stream)
+
+    async def main() -> list[Any]:
+        broker = BinanceTestnetBroker()
+        await broker.connect()
+        seen: list[Any] = []
+        with pytest.raises(AdapterError, match="user stream stopped"):
+            async for event in broker.events():
+                seen.append(event)
+        await broker.close()
+        return seen
+
+    seen = asyncio.run(main())
+    assert any(isinstance(e, LogEvent) and "stopped" in e.message for e in seen)

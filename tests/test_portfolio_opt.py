@@ -11,9 +11,20 @@ from decimal import Decimal
 import pytest
 
 from vietquant import layers
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.core.domain import Bar
 from vietquant.data.bars import MarketData, synthetic_universe
+from vietquant.numerics.linalg import (
+    LinAlgError,
+    cho_solve,
+    cholesky,
+    eigh,
+    inv_spd,
+    matmul,
+    matvec,
+    solve,
+)
 from vietquant.plugins import PluginError
 from vietquant.portfolio import (
     COVARIANCE_METHODS_EXT,
@@ -36,14 +47,6 @@ from vietquant.portfolio import (
     risk_contributions,
     risk_parity,
     sample_covariance,
-)
-from vietquant.portfolio._linalg import (
-    inverse,
-    jacobi_eigh,
-    matmul,
-    matvec,
-    solve,
-    solve_spd,
 )
 from vietquant.portfolio.estimators import covariance_estimators, estimate_covariance_ext
 from vietquant.portfolio.optimize import optimizers
@@ -73,20 +76,33 @@ def close(a, b, tol=1e-9):
 # --- linear algebra ----------------------------------------------------------------
 
 
-def test_linalg_solve_inverse_and_jacobi():
+def test_linalg_solve_inverse_and_eigh():
     a = spd(6, 1)
     b = [1.0, -2.0, 0.5, 3.0, 0.0, 1.0]
-    x = solve_spd(a, b)
+    x = cho_solve(cholesky(a), b)
     assert close(matvec(a, x), b, 1e-9)
     assert close(solve(a, b), x, 1e-8)
-    eye = matmul(a, inverse(a))
+    eye = matmul(a, inv_spd(a))
     assert all(abs(eye[i][j] - (i == j)) < 1e-8 for i in range(6) for j in range(6))
-    vals, vecs = jacobi_eigh(a)
+    vals, vecs = eigh(a)
     assert vals == sorted(vals) and vals[0] > 0
     for k in range(6):
         v = [vecs[r][k] for r in range(6)]
         av = matvec(a, v)
         assert close(av, [vals[k] * c for c in v], 1e-10)
+
+
+def test_rank_deficient_covariance_raises_instead_of_returning_huge_values():
+    # more assets than observations: the sample covariance has rank T - 1 = 2 < 6
+    cov = sample_covariance(factor_returns(6, 3, 7))
+    ones = [1.0] * 6
+    with pytest.raises(LinAlgError):
+        solve(cov, ones)
+    with pytest.raises(LinAlgError):
+        inv_spd(cov)
+    # the Jacobi eigensolver refuses to return unconverged eigenpairs
+    with pytest.raises(LinAlgError):
+        eigh(spd(6, 3), max_sweeps=1)
 
 
 # --- covariance --------------------------------------------------------------------
@@ -160,8 +176,8 @@ def test_ledoit_wolf_is_better_conditioned_and_sane(target):
     sample = sample_covariance(rows)
     shrunk, delta = ledoit_wolf(rows, target)
     assert 0.0 <= delta <= 1.0
-    low = min(jacobi_eigh(sample)[0])
-    assert min(jacobi_eigh(shrunk)[0]) > low
+    low = min(eigh(sample)[0])
+    assert min(eigh(shrunk)[0]) > low
     assert all(abs(shrunk[i][j] - shrunk[j][i]) < 1e-18 for i in range(20) for j in range(20))
     # many observations: almost no shrinkage
     big, d_big = ledoit_wolf(factor_returns(4, 4000, 1), target)
@@ -237,8 +253,8 @@ def test_unconstrained_mean_variance_matches_analytic_solution():
     mu = [0.0004, 0.0010, -0.0002, 0.0006]
     gamma = 6.0
     ones = [1.0] * 4
-    a = solve_spd(cov, mu)
-    b = solve_spd(cov, ones)
+    a = solve(cov, mu)
+    b = solve(cov, ones)
     nu = (sum(a) - gamma) / sum(b)  # budget multiplier
     expected = [(x - nu * y) / gamma for x, y in zip(a, b, strict=True)]
     wide = Constraints(long_only=False, lower=-1e4, upper=1e4)
@@ -277,7 +293,7 @@ def test_max_sharpe_unconstrained_is_tangency_and_transform_matches_frontier():
     cov = spd(4, 9)
     mu = [0.0006, 0.0009, 0.0004, 0.0012]
     rf = 0.0001
-    tang = solve_spd(cov, [m - rf for m in mu])
+    tang = solve(cov, [m - rf for m in mu])
     expected = [v / sum(tang) for v in tang]
     assert min(expected) > 0, "test premise: interior long-only tangency"
     cone = max_sharpe(cov, mu, risk_free=rf)
@@ -593,8 +609,8 @@ def test_black_litterman_posterior_matches_precision_form():
     ts = [[tau * v for v in r] for r in cov]
     pi = bl.equilibrium
     # master formula: [ (τΣ)^-1 + P'Ω^-1 P ]^-1 [ (τΣ)^-1 π + P'Ω^-1 Q ]
-    ts_inv = inverse(ts)
-    om_inv = inverse(omega)
+    ts_inv = inv_spd(ts)
+    om_inv = inv_spd(omega)
     pt = [list(c) for c in zip(*p, strict=True)]
     prec = [
         [ts_inv[i][j] + matmul(pt, matmul(om_inv, p))[i][j] for j in range(4)] for i in range(4)
@@ -602,7 +618,7 @@ def test_black_litterman_posterior_matches_precision_form():
     rhs = [a + b for a, b in zip(matvec(ts_inv, pi), matvec(pt, matvec(om_inv, q)), strict=True)]
     assert bl.mu == pytest.approx(solve(prec, rhs), abs=1e-12)
     # posterior mean covariance equals the inverse precision; predictive cov adds Σ
-    post = inverse(prec)
+    post = inv_spd(prec)
     for i in range(4):
         for j in range(4):
             assert bl.cov[i][j] == pytest.approx(cov[i][j] + post[i][j], abs=1e-12)

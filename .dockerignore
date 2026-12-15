@@ -6,6 +6,7 @@
 !LICENSE
 !NOTICE
 !src/
+!packages/vietquant-agents/
 !examples/live/*.json
 !examples/bot/telegram.json
 **/__pycache__

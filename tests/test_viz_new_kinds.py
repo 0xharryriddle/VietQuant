@@ -16,7 +16,8 @@ import pytest
 from vietquant.market.multiagent import simulate_agents
 from vietquant.markets import get_market
 from vietquant.runtime.events import BarEvent
-from vietquant.runtime.node import NodeResult, TradingNode
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.noderesult import NodeResult
 from vietquant.runtime.recorder import MemorySink
 from vietquant.viz import (
     agents_payload,

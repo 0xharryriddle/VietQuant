@@ -5,12 +5,14 @@ from __future__ import annotations
 import http.client
 import json
 import queue
+import threading
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC
 from decimal import Decimal
 
 import pytest
+from waiting_support import Changes
 
 from vietquant.adapters.base import ProviderInfo
 from vietquant.markets.base import FeeSchedule, MarketRules, TickLadder, TradingCalendar
@@ -72,6 +74,7 @@ class Feed:
 
 
 FEED = Feed()
+CHANGES = Changes()
 
 
 def paper(name, strategies):
@@ -100,6 +103,7 @@ def srv(tmp_path_factory):
     base = tmp_path_factory.mktemp("hook")
     specs = [
         NodeSpec("hooked", paper("hooked", [HOOK]), base),
+        NodeSpec("idle", paper("idle", [HOOK]), base),  # never started
         NodeSpec("plain", paper("plain", []), base),
     ]
     config = ServerConfig(
@@ -107,7 +111,9 @@ def srv(tmp_path_factory):
         rate_per_minute=100_000,
     )  # fmt: skip
     with BackgroundServer(config, extensions=[node_extension(specs, factory=factory)]) as running:
-        yield running
+        with pytest.MonkeyPatch.context() as mp:  # every published node event wakes ``wait_for``
+            CHANGES.tap(mp, running.server.hub, "publish")
+            yield running
 
 
 def request(srv, method, path, body=None, headers=None):
@@ -137,29 +143,45 @@ def bearer(srv, method, path):
     return request(srv, method, path, None, {"Authorization": f"Bearer {TRADER}"})
 
 
-def wait_for(predicate, what, timeout=20.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(0.01)
-    raise AssertionError(f"timed out waiting for {what}")
+def wait_for(predicate, what):
+    return CHANGES.wait_for(predicate, what)
+
+
+def started(srv):
+    """The ``hooked`` node running: whichever test runs first starts it (the order is shuffled
+    weekly, and the module shares one server)."""
+    if bearer(srv, "GET", "/nodes/hooked")[1]["state"] != "running":
+        assert bearer(srv, "POST", "/nodes/hooked/start")[0] == 202
+    return srv
 
 
 def test_alerts_are_accepted_only_while_the_node_runs_and_become_orders(srv):
     raw = alert(id="before")
-    status, body = post(srv, "hooked", raw, "sha256=" + sign(SECRET, raw))
+    status, body = post(srv, "idle", raw, "sha256=" + sign(SECRET, raw))
     assert status == 503 and body["error"]["code"] == "node_not_running"
 
-    assert bearer(srv, "POST", "/nodes/hooked/start")[0] == 202
-    FEED.push()  # a first quote gives the paper venue a price to fill against
-    raw = alert(id="a1")
-    status, body = post(srv, "hooked", raw, "sha256=" + sign(SECRET, raw))
-    assert status == 200 and body["code"] == "accepted" and body["key"] == "a1"
-    summary = wait_for(
-        lambda: (s := bearer(srv, "GET", "/nodes/hooked")[1])["fills"] >= 1 and s, "fill"
-    )
+    started(srv)
+    # quotes keep coming: the paper venue matches on the exchange clock, so the order fills
+    # against a quote stamped after it reached the venue, not one from before
+    stop = threading.Event()
+
+    def tick() -> None:
+        FEED.push()
+        while not stop.wait(0.02):
+            FEED.push()
+
+    ticker = threading.Thread(target=tick, daemon=True)
+    ticker.start()
+    try:
+        raw = alert(id="a1")
+        status, body = post(srv, "hooked", raw, "sha256=" + sign(SECRET, raw))
+        assert status == 200 and body["code"] == "accepted" and body["key"] == "a1"
+        summary = wait_for(
+            lambda: (s := bearer(srv, "GET", "/nodes/hooked")[1])["fills"] >= 1 and s, "fill"
+        )
+    finally:
+        stop.set()
+        ticker.join()
     assert summary["order_states"].get("filled", 0) >= 1
 
     status, again = post(srv, "hooked", raw, sign(SECRET, raw))  # bare hex, replayed key
@@ -167,6 +189,7 @@ def test_alerts_are_accepted_only_while_the_node_runs_and_become_orders(srv):
 
 
 def test_bad_or_missing_signature_is_refused(srv):
+    started(srv)
     raw = alert(id="x1")
     for signature in (None, "sha256=" + "0" * 64, sign("another-secret-value-1", raw)):
         status, body = post(srv, "hooked", raw, signature)
@@ -176,6 +199,7 @@ def test_bad_or_missing_signature_is_refused(srv):
 
 
 def test_content_type_and_size_limits(srv):
+    started(srv)
     raw = alert(id="ct")
     assert post(srv, "hooked", raw, sign(SECRET, raw), content_type="text/plain")[0] == 415
     big = b'{"symbol": "A", "pad": "' + b"x" * 17_000 + b'"}'

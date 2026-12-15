@@ -26,10 +26,10 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import numpy as np  # noqa: E402
-import stops_common as c  # noqa: E402
-from bench_stops_vietquant import FS_CASES, FS_SHAPES  # noqa: E402
-from bench_vietquant import EVENT_WORKLOADS, RESULTS, read_csv, time_runs  # noqa: E402
+import numpy as np
+import stops_common as c
+from bench_stops_vietquant import FS_CASES, FS_SHAPES
+from bench_vietquant import EVENT_WORKLOADS, RESULTS, read_csv, time_runs
 
 PNL_TOLERANCE = 0.01  # currency units on 1e9 of capital: float rounding only
 

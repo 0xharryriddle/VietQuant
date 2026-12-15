@@ -176,7 +176,7 @@ def triple_barrier(
     vertical_sessions: int | None = None,
     min_ret: float = 0.0,
     side: float | Sequence[float] | None = None,
-    open: Sequence[float] | None = None,  # noqa: A002
+    open: Sequence[float] | None = None,
     high: Sequence[float] | None = None,
     low: Sequence[float] | None = None,
     rules: MarketRules | None = None,

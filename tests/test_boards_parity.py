@@ -10,13 +10,15 @@ import pytest
 
 from vietquant import markets
 from vietquant.backtest.boards import BlockFill, Boards, NegotiatedBoard, OddLotBoard, PloBoard
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BarExecutionModel, BpsCommission
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData, synthetic_universe
-from vietquant.runtime.node import Runtime, rules_from_instrument
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.replay import bar_events
+from vietquant.runtime.rules import rules_from_instrument
 from vietquant.runtime.strategy import BarStrategyAdapter
 from vietquant.runtime.venues.sim import RulesCost, SimulatedVenue
 

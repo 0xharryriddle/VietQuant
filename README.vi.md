@@ -104,6 +104,16 @@ pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.4.0
 
 Bỏ `@v0.4.0` ở lệnh đầu để cài bản mới nhất trên `main`.
 
+VietQuant gồm hai distribution build từ một cây mã nguồn. `vietquant` là lõi định lượng: dữ liệu, backtest, sổ lệnh, mô hình, runtime, app, API server và chat bot. `vietquant-agents` thêm những gì xây trên lõi đó: Research Card, `ask` và `recipes`, tin tức, sản phẩm, signal feed, registry và marketplace, Studio, video, MCP server, agent skills, dữ liệu huấn luyện, Evalbench, evals, khóa học và đăng lên Hugging Face. Cài cả hai để có mọi thứ trong README này:
+
+```bash
+pip install \
+  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0" \
+  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
+```
+
+`vietquant-agents` yêu cầu đúng cùng phiên bản `vietquant`. Chỉ cài lõi thì `vietquant --help` vẫn liệt kê mọi lệnh và đánh dấu những lệnh cần `vietquant-agents` (`ask`, `card`, `studio`, `mcp`, `evals`, ...); chạy một lệnh như vậy sẽ in một dòng nêu tên distribution và lệnh cài, rồi thoát với mã 2. Các tùy chọn của lõi có ghi card (`vietquant lab backtest --card`, `fund --card`), trang Ask của app và bẫy MCP của Trap Bench cũng báo như vậy. Hai wheel cài vào cùng thư mục `vietquant/`, không file nào thuộc cả hai ([kiến trúc](docs/architecture.md#two-distributions)). Image Docker của bot gồm `vietquant-agents`; image API server không cần nó.
+
 | Extra | Bổ sung | Lệnh cài |
 |---|---|---|
 | `data` | pandas, polars, pyarrow, duckdb (nguồn file, data lake) | `pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"` |
@@ -113,9 +123,10 @@ Bỏ `@v0.4.0` ở lệnh đầu để cài bản mới nhất trên `main`.
 | `jit` | numba (engine vector hóa được biên dịch, `engine="numba"`) | `pip install "vietquant[jit] @ git+…"` |
 | `ml` | numpy, scikit-learn, lightgbm | `pip install "vietquant[ml] @ git+…"` |
 | `rl` | gymnasium (adapter Gymnasium) | `pip install "vietquant[rl] @ git+…"` |
-| `studio` | matplotlib (biểu đồ PNG cho báo cáo Studio) | `pip install "vietquant[studio] @ git+…"` |
+| `studio` (của `vietquant-agents`) | matplotlib (biểu đồ PNG cho báo cáo Studio) | `pip install "vietquant-agents[studio] @ git+…#subdirectory=packages/vietquant-agents"` |
 | `drl` | PyTorch, Stable-Baselines3, sb3-contrib | `pip install "vietquant[drl] @ git+…"` |
-| `all` | mọi extra trừ `drl` và `jit` | `pip install "vietquant[all] @ git+…"` |
+| `agents` | distribution `vietquant-agents`, ghim đúng phiên bản này (cài từ index hoặc `--find-links`; từ GitHub dùng lệnh hai gói ở trên) | `pip install "vietquant[agents]"` |
+| `all` | mọi extra của lõi trừ `agents`, `drl` và `jit` | `pip install "vietquant[all] @ git+…"` |
 
 Lõi Rust tùy chọn được build bằng `maturin develop --release -m rust/vietquant-core/Cargo.toml`; image Docker chạy API server (xem [deployment](docs/deployment.md)).
 

@@ -10,7 +10,12 @@ connection (``http.client`` keep-alive, one TLS handshake per connection rather 
   guidance (bots FAQ, "My bot is hitting limits"): about one message a second per chat with
   short bursts, 20 a minute in a group, 30 a second in total; a ``429`` answer parks that chat
   for ``retry_after`` seconds and the call is retried.  Edits that replace a pending edit of the
-  same message are merged, so a dashboard never queues stale frames.
+  same message are merged, so a dashboard never queues stale frames.  Urgent messages (kill
+  switch, session crash, stalled loop) are retried with a capped backoff for up to a day and
+  kept in an outbox file until Telegram has taken them, so an outage of any length delays
+  them and a restart still delivers them; one summary line tells how many arrived late;
+* a **watchdog** thread alerts through the sender when the event loop stops beating, which the
+  loop itself could not do, and says when it recovered.
 
 Nothing here knows about trading; :class:`TelegramTransport` adapts the two threads to the
 transport interface the bot core uses (:mod:`vietquant.bot.core`).  The token is only ever in
@@ -28,12 +33,17 @@ import logging
 import random
 import secrets
 import socket
+import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib import parse
+
+from vietquant.core.net import is_loopback
 
 __all__ = [
     "MAX_TEXT",
@@ -47,8 +57,10 @@ log = logging.getLogger("vietquant.bot.telegram")
 
 #: Characters of one message after entity parsing (``sendMessage``: 1-4096).
 MAX_TEXT = 4096
-_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _UPDATES = ("message", "callback_query")
+URGENT_DEADLINE_S = 24 * 3600.0  # an urgent message is retried this long
+_URGENT_BACKOFF_S = 60.0
+_OUTBOX_MAX = 200
 
 
 class TelegramError(Exception):
@@ -77,7 +89,7 @@ class TelegramApi:
             raise ValueError("the bot token is empty or contains whitespace")
         parts = parse.urlsplit(api_base)
         if not parts.hostname or not (
-            parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in _LOOPBACK)
+            parts.scheme == "https" or (parts.scheme == "http" and is_loopback(parts.hostname))
         ):
             raise ValueError("api_base must be https:// (http:// only for loopback hosts)")
         self._token = token
@@ -204,6 +216,55 @@ class _Job:
     files: Mapping[str, tuple[str, bytes, str]] | None = field(compare=False, default=None)
     key: tuple[Any, ...] | None = field(compare=False, default=None)
     tries: int = field(compare=False, default=0)
+    urgent: bool = field(compare=False, default=False)
+    created: float = field(compare=False, default_factory=time.time)
+    outbox_id: str | None = field(compare=False, default=None)
+    replayed: bool = field(compare=False, default=False)
+
+
+class _Outbox:
+    """Urgent messages not yet delivered, in a JSON-lines file that is rewritten on every
+    change (a handful of lines at most): what a restart replays."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        self._items: dict[str, dict[str, Any]] = {}
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                item = json.loads(line)
+                if isinstance(item, dict) and isinstance(item.get("id"), str):
+                    self._items[item["id"]] = item
+        except (OSError, ValueError):
+            pass
+
+    def items(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self._items.values())
+
+    def add(self, item: dict[str, Any]) -> None:
+        with self._lock:
+            self._items[item["id"]] = item
+            while len(self._items) > _OUTBOX_MAX:  # the oldest go first
+                del self._items[next(iter(self._items))]
+            self._write()
+
+    def remove(self, outbox_id: str) -> None:
+        with self._lock:
+            if self._items.pop(outbox_id, None) is not None:
+                self._write()
+
+    def _write(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(
+                "".join(json.dumps(i, separators=(",", ":")) + "\n" for i in self._items.values()),
+                encoding="utf-8",
+            )
+            tmp.replace(self.path)
+        except OSError as exc:
+            log.warning("cannot write the alert outbox %s: %s", self.path, exc)
 
 
 class _Bucket:
@@ -233,11 +294,26 @@ class _Bucket:
 class _Sender(threading.Thread):
     """Delivers queued calls in priority order within the per-chat and global limits."""
 
-    def __init__(self, api: TelegramApi, *, burst: int = 3, max_tries: int = 5) -> None:
+    def __init__(
+        self,
+        api: TelegramApi,
+        *,
+        burst: int = 3,
+        max_tries: int = 5,
+        outbox: _Outbox | None = None,
+        urgent_deadline_s: float = URGENT_DEADLINE_S,
+        late_notice: Callable[[int | str, int, float], str] | None = None,
+        retry_scale: float = 1.0,
+    ) -> None:
         super().__init__(name="vq-telegram-sender", daemon=True)
+        self.retry_scale = retry_scale  # tests shrink the backoff
         self.api = api
         self.burst = burst
         self.max_tries = max_tries
+        self.outbox = outbox
+        self.urgent_deadline_s = urgent_deadline_s
+        self.late_notice = late_notice
+        self._late: dict[int | str, list[float]] = {}
         self._heap: list[_Job] = []
         self._keys: dict[tuple[Any, ...], _Job] = {}
         self._cond = threading.Condition()
@@ -250,10 +326,25 @@ class _Sender(threading.Thread):
         self.retried = 0
 
     def submit(self, job: _Job) -> None:
+        if job.urgent and self.outbox is not None and job.outbox_id is None:
+            job.outbox_id = secrets.token_hex(6)
+            self.outbox.add(
+                {
+                    "id": job.outbox_id,
+                    "chat": job.chat,
+                    "params": job.params,
+                    "created": job.created,
+                }
+            )
         with self._cond:
             if job.key is not None:
                 old = self._keys.get(job.key)
-                if old is not None:  # a newer frame of the same message replaces the old one
+                if old is not None:
+                    if job.tries > 0:  # a retry of an older frame: the queued one is newer
+                        if job.done is not None:
+                            job.done(None, None)
+                        return
+                    # a newer frame of the same message replaces the old one
                     replaced = old.done
                     old.params, old.done = job.params, job.done
                     if replaced is not None:
@@ -317,9 +408,14 @@ class _Sender(threading.Thread):
                 self._global.take()
             try:
                 self._deliver(pick)
+                self._flush_late()
             except Exception:  # never let one call stop every later message
                 self.failed += 1
                 log.exception("telegram %s: unexpected failure", pick.method)
+
+    def _finish(self, job: _Job) -> None:
+        if job.outbox_id is not None and self.outbox is not None:
+            self.outbox.remove(job.outbox_id)
 
     def _deliver(self, job: _Job) -> None:
         result: Any = None
@@ -328,8 +424,18 @@ class _Sender(threading.Thread):
         except TelegramError as exc:
             if exc.code == 429 or exc.code == 0 or exc.code >= 500:
                 job.tries += 1
-                wait = exc.retry_after if exc.retry_after is not None else min(2**job.tries, 30)
-                if job.tries < self.max_tries:
+                if job.urgent:
+                    cap = _URGENT_BACKOFF_S
+                    keep_trying = time.time() - job.created < self.urgent_deadline_s
+                else:
+                    cap = 30.0
+                    keep_trying = job.tries < self.max_tries
+                wait = (
+                    exc.retry_after
+                    if exc.retry_after is not None
+                    else min(2**job.tries, cap) * self.retry_scale
+                )
+                if keep_trying:
                     self.retried += 1
                     bucket = self._bucket(job.chat)
                     with self._cond:
@@ -342,15 +448,34 @@ class _Sender(threading.Thread):
             error: TelegramError | None = exc
             if exc.code == 400 and "message is not modified" in exc.description:
                 error = None  # an identical frame: nothing to do
-            else:
+            # the outbox entry goes before the counters move, so a reader that sees the count
+            # also sees the outbox without the message
+            self._finish(job)
+            if error is not None:
                 self.failed += 1
                 log.warning("telegram %s to %s failed: %s", job.method, job.chat, exc)
             if job.done is not None:
                 job.done(None, error)
             return
+        self._finish(job)
+        if job.urgent and (job.tries > 0 or job.replayed):
+            self._late.setdefault(job.chat, []).append(time.time() - job.created)
         self.sent += 1
         if job.done is not None:
             job.done(result, None)
+
+    def _flush_late(self) -> None:
+        """One summary line per chat once the urgent queue is empty: how many alerts reached
+        it late, and the longest delay."""
+        if not self._late or self.late_notice is None:
+            return
+        with self._cond:
+            if any(j.urgent for j in self._heap):
+                return
+        late, self._late = self._late, {}
+        for chat, delays in late.items():
+            text = self.late_notice(chat, len(delays), max(delays))
+            self.submit(_Job(1, 0, "sendMessage", _text_params(chat, text, silent=True), chat))
 
 
 class _Poller(threading.Thread):
@@ -412,9 +537,98 @@ class _Poller(threading.Thread):
             self.on_updates(updates)
 
 
+class _Watchdog(threading.Thread):
+    """Alerts when the event loop stops calling :meth:`beat` for ``stall_s`` seconds, from
+    outside the loop (a stalled loop cannot report itself), and again when it beats once more.
+
+    ``on_stall(seconds, where)`` gets the seconds since the last beat and the frame the loop
+    thread is in; ``on_recover(seconds)`` how long the loop was away.  The full stack of the
+    loop thread goes to the log."""
+
+    def __init__(
+        self,
+        loop_thread: int,
+        stall_s: float,
+        on_stall: Callable[[float, str], None],
+        on_recover: Callable[[float], None],
+        *,
+        poll_s: float = 1.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__(name="vq-watchdog", daemon=True)
+        self._loop_thread = loop_thread
+        self._stall_s = stall_s
+        self._on_stall = on_stall
+        self._on_recover = on_recover
+        self._poll_s = poll_s
+        self._clock = clock
+        self._stamp = clock()
+        self._stop_event = threading.Event()
+        self._stalled_since: float | None = None
+
+    def beat(self) -> None:
+        self._stamp = self._clock()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def run(self) -> None:
+        while not self._stop_event.wait(self._poll_s):
+            stamp = self._stamp
+            age = self._clock() - stamp
+            if self._stalled_since is None:
+                if age >= self._stall_s:
+                    self._stalled_since = stamp
+                    self._fire(self._on_stall, age, self._where())
+            elif stamp != self._stalled_since:
+                away = stamp - self._stalled_since
+                self._stalled_since = None
+                self._fire(self._on_recover, away)
+
+    @staticmethod
+    def _fire(callback: Callable[..., None], *args: Any) -> None:
+        try:
+            callback(*args)
+        except Exception:  # the watchdog must outlive a failed notification
+            log.exception("watchdog notification failed")
+
+    def _where(self) -> str:
+        frame = sys._current_frames().get(self._loop_thread)
+        if frame is None:
+            return "?"
+        stack = traceback.format_stack(frame)
+        log.error("event loop stalled; its thread is at:\n%s", "".join(stack))
+        top = traceback.extract_stack(frame)[-1]
+        return f"{Path(top.filename).name}:{top.lineno} in {top.name}"
+
+
+def _text_params(
+    chat: int | str,
+    text: str,
+    *,
+    silent: bool = False,
+    buttons: Sequence[Sequence[tuple[str, str]]] | None = None,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "chat_id": chat,
+        "text": text,
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+    if silent:
+        params["disable_notification"] = True
+    if buttons:
+        params["reply_markup"] = _keyboard(buttons)
+    return params
+
+
 class TelegramTransport:
     """The bot core's transport on Telegram: incoming updates on the asyncio loop, outgoing
-    calls through the rate-limited sender.  ``token`` comes from the environment."""
+    calls through the rate-limited sender.  ``token`` comes from the environment.
+
+    ``outbox`` is a file that keeps urgent messages until Telegram took them (replayed at
+    start); ``late_notice(chat, count, longest_s)`` words the line that says some of them
+    arrived late."""
 
     name = "telegram"
 
@@ -426,8 +640,13 @@ class TelegramTransport:
         poll_timeout_s: int = 50,
         api_factory: Callable[[], TelegramApi] | None = None,
         drop_pending: bool = False,
+        outbox: Path | None = None,
+        late_notice: Callable[[int | str, int, float], str] | None = None,
     ) -> None:
         self.drop_pending = drop_pending
+        self._outbox_path = outbox
+        self._late_notice = late_notice
+        self._watchdog: _Watchdog | None = None
         make = api_factory or (lambda: TelegramApi(token, api_base=api_base))
         self._make = make
         self._token = token
@@ -451,8 +670,25 @@ class TelegramTransport:
         await asyncio.to_thread(
             api.call, "deleteWebhook", {"drop_pending_updates": self.drop_pending}
         )
-        self._sender = _Sender(api)
+        outbox = _Outbox(self._outbox_path) if self._outbox_path is not None else None
+        self._sender = _Sender(api, outbox=outbox, late_notice=self._late_notice)
         self._sender.start()
+        for item in outbox.items() if outbox is not None else []:
+            params = item.get("params")
+            if isinstance(params, dict) and item.get("chat") is not None:
+                self._sender.submit(
+                    _Job(
+                        0,
+                        0,
+                        "sendMessage",
+                        params,
+                        item["chat"],
+                        urgent=True,
+                        created=float(item.get("created") or time.time()),
+                        outbox_id=item["id"],
+                        replayed=True,
+                    )
+                )
 
         def deliver(batch: list[dict[str, Any]]) -> None:
             loop.call_soon_threadsafe(on_updates, batch)
@@ -467,7 +703,44 @@ class TelegramTransport:
         log.info("telegram: connected as @%s", self.me.get("username"))
         return self.me
 
+    def start_watchdog(
+        self,
+        stall_s: float,
+        chats: Sequence[int | str],
+        stalled_text: Callable[[float, str], str],
+        recovered_text: Callable[[float], str],
+        *,
+        poll_s: float = 1.0,
+    ) -> None:
+        """Start the watchdog thread (call it on the event loop's thread, after
+        :meth:`start`); the loop must then call :meth:`beat` more often than ``stall_s``."""
+
+        def tell(text: str) -> None:
+            for chat in chats:
+                self.notify_urgent(chat, text)
+
+        self._watchdog = _Watchdog(
+            threading.get_ident(),
+            stall_s,
+            lambda age, where: tell(stalled_text(age, where)),
+            lambda away: tell(recovered_text(away)),
+            poll_s=poll_s,
+        )
+        self._watchdog.start()
+
+    def beat(self) -> None:
+        """The event loop is alive (feeds the watchdog)."""
+        if self._watchdog is not None:
+            self._watchdog.beat()
+
+    def notify_urgent(self, chat: int | str, text: str) -> None:
+        """Queue an urgent message from any thread, without a future to wait on."""
+        assert self._sender is not None, "transport not started"
+        self._sender.submit(_Job(0, 0, "sendMessage", _text_params(chat, text), chat, urgent=True))
+
     async def close(self) -> None:
+        if self._watchdog is not None:
+            self._watchdog.stop()
         if self._poller is not None:
             self._poller.stop()
             if self._poller.offset is not None:
@@ -501,6 +774,7 @@ class TelegramTransport:
         priority: int = 5,
         files: Mapping[str, tuple[str, bytes, str]] | None = None,
         key: tuple[Any, ...] | None = None,
+        urgent: bool = False,
     ) -> asyncio.Future[Any]:
         assert self._loop is not None and self._sender is not None, "transport not started"
         loop = self._loop
@@ -517,7 +791,9 @@ class TelegramTransport:
 
             loop.call_soon_threadsafe(settle)
 
-        self._sender.submit(_Job(priority, 0, method, params, chat, done, files=files, key=key))
+        self._sender.submit(
+            _Job(priority, 0, method, params, chat, done, files=files, key=key, urgent=urgent)
+        )
         future.add_done_callback(_quiet)
         return future
 
@@ -532,17 +808,8 @@ class TelegramTransport:
     ) -> asyncio.Future[Any]:
         """``sendMessage`` with HTML formatting; ``buttons`` are rows of (label, callback data).
         The future resolves to the sent ``Message``."""
-        params: dict[str, Any] = {
-            "chat_id": chat,
-            "text": text,
-            "parse_mode": "HTML",
-            "link_preview_options": {"is_disabled": True},
-        }
-        if silent:
-            params["disable_notification"] = True
-        if buttons:
-            params["reply_markup"] = _keyboard(buttons)
-        return self._queue("sendMessage", params, chat, priority=0 if urgent else 5)
+        params = _text_params(chat, text, silent=silent, buttons=buttons)
+        return self._queue("sendMessage", params, chat, priority=0 if urgent else 5, urgent=urgent)
 
     def edit(
         self,

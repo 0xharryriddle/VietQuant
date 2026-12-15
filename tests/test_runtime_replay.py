@@ -65,6 +65,32 @@ def test_window_bounds_are_inclusive():
     assert tags(window(events, 6)) == ["6", "7"]
 
 
+def test_start_skips_earlier_lines_without_changing_what_the_window_keeps(tmp_path):
+    book = BookSnapshot(
+        ts_event=4,
+        ts_init=4,
+        instrument="X:A",
+        bids=(BookLevel(price=D("10"), size=D("1")),),
+        asks=(BookLevel(price=D("11"), size=D("1")),),
+    )
+    lines = [json.dumps(trade(t, str(t)).to_dict(), separators=(",", ":")) for t in (1, 2, 3)]
+    # key orders and spacing other writers use: ts_init after a list, and after a space
+    nested = {"bids": book.to_dict()["bids"], **book.to_dict()}
+    lines += [json.dumps(nested), json.dumps(trade(5, "5").to_dict())]
+    lines += [json.dumps(trade(t, str(t)).to_dict(), separators=(",", ":")) for t in (6, 7)]
+    path = tmp_path / "mixed.jsonl"
+    path.write_text("\n".join(lines) + "\n")
+    for start in (0, 2, 4, 5, 6, 8):
+        expected = list(window(read_jsonl(path), start))
+        assert list(window(read_jsonl(path, start_ns=start), start)) == expected
+        assert list(window(merge_events(path, start_ns=start), start)) == expected
+    # the skipped lines are not decoded: damage before the start no longer stops the read
+    path.write_text(lines[0] + "\n" + lines[1].replace("10.5", "ten") + "\n" + "\n".join(lines[2:]))
+    with pytest.raises(ValueError, match="mixed.jsonl:2"):
+        list(read_jsonl(path))
+    assert [e.ts_init for e in read_jsonl(path, start_ns=3)] == [3, 4, 5, 6, 7]
+
+
 def test_bar_events_follow_the_bar_engine_clock_and_order():
     from datetime import UTC, datetime
 
@@ -158,14 +184,16 @@ def test_jsonl_round_trip_is_lossless_and_files_are_per_day_kind_and_instrument(
     sink.close()
     suffix = ".jsonl.gz" if compress else ".jsonl"
     files = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*" + suffix))
+    (run,) = {p.parent.name for p in tmp_path.rglob("*" + suffix)}
+    assert run.startswith("run-")  # one run folder per sink instance
     assert files == [
-        f"2023-11-14/book__X_B{suffix}",
-        f"2023-11-14/quote__X_A{suffix}",
-        f"2023-11-14/trade__X_A{suffix}",
-        f"2023-11-15/bar__X_A{suffix}",
-        f"2023-11-15/fill__X_A{suffix}",
-        f"2023-11-15/log{suffix}",
-        f"2023-11-15/order__X_A{suffix}",
+        f"2023-11-14/{run}/book__X_B{suffix}",
+        f"2023-11-14/{run}/quote__X_A{suffix}",
+        f"2023-11-14/{run}/trade__X_A{suffix}",
+        f"2023-11-15/{run}/bar__X_A{suffix}",
+        f"2023-11-15/{run}/fill__X_A{suffix}",
+        f"2023-11-15/{run}/log{suffix}",
+        f"2023-11-15/{run}/order__X_A{suffix}",
     ]
     assert sink.written == len(events)
     back = list(read_jsonl(tmp_path))
@@ -183,7 +211,7 @@ def test_recorded_lines_are_plain_json_that_event_from_dict_accepts(tmp_path):
     assert event_from_dict(json.loads(line)).price == D("10.5")
 
 
-def test_sink_appends_across_restarts_and_bounds_open_files(tmp_path):
+def test_sink_bounds_open_files_and_a_restart_writes_its_own_run_folder(tmp_path):
     first = JsonlSink(tmp_path, compress=True, max_open_files=2)
     for i in range(6):  # six instruments with two open files at a time
         first.write(trade(1_700_000_000_000_000_000 + i, f"a{i}", instrument=f"X:S{i}"))
@@ -194,8 +222,11 @@ def test_sink_appends_across_restarts_and_bounds_open_files(tmp_path):
     second.close()
     got = tags(read_jsonl(tmp_path))
     assert sorted(got) == sorted(["a0", "a1", "a2", "a3", "a4", "a5", "again", "restart"])
-    s0 = [t for t in tags(read_jsonl(next(tmp_path.rglob("trade__X_S0*")))) if t]
-    assert s0 == ["a0", "again", "restart"]
+    s0_files = sorted(tmp_path.rglob("trade__X_S0*"))
+    assert len(s0_files) == 2 and s0_files[0].parent != s0_files[1].parent
+    # the restart never appends to the first run's file
+    assert sorted(tags(read_jsonl(f)) for f in s0_files) == [["a0", "again"], ["restart"]]
+    assert tags(read_jsonl(tmp_path, instruments=["X:S0"])) == ["a0", "again", "restart"]
 
 
 def test_recorder_attaches_to_the_bus_with_kind_filter(tmp_path):
@@ -235,7 +266,7 @@ def test_recorded_session_replays_into_the_same_stream(tmp_path):
     (tmp_path / "empty").mkdir()
     with pytest.raises(ValueError, match="no .jsonl"):
         list(read_jsonl(tmp_path / "empty"))
-    (tmp_path / "bad.jsonl").write_text('{"kind":"trade"}\n')
+    (tmp_path / "bad.jsonl").write_text('{"kind":"trade"}\n{"kind":"trade"}\n')
     with pytest.raises(ValueError, match="bad.jsonl:1"):
         list(read_jsonl(tmp_path / "bad.jsonl"))
     with pytest.raises(ValueError, match="does not exist"):
@@ -269,7 +300,7 @@ def test_read_jsonl_picks_files_by_kind_and_instrument(tmp_path) -> None:
             )
         )
     sink.close()
-    day = next(tmp_path.iterdir())
+    day = next(tmp_path.glob("*/run-*"))
     (day / "order__HL_BTC.jsonl").write_text("not json\n")  # outputs are never opened
     got = list(read_jsonl(tmp_path, kinds=["quote"], instruments=["HL:BTC", "BN:BTC/USD"]))
     assert [e.instrument for e in got] == ["HL:BTC", "BN:BTC/USD"]

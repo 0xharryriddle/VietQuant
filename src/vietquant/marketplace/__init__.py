@@ -1,7 +1,8 @@
 """Index of third-party VietQuant plugin packages: verified downloads, never auto-installed.
 
 ``index`` builds and checks the JSON index and prints hash-pinned install plans; ``signing``
-verifies publisher signatures with OpenSSH.  See ``docs/marketplace.md``.
+verifies publisher signatures with OpenSSH, through :mod:`vietquant.sshsig`.  See
+``docs/marketplace.md``.
 """
 
 from vietquant.marketplace.index import (
@@ -25,7 +26,6 @@ from vietquant.marketplace.signing import (
     NAMESPACE,
     SignatureResult,
     allowed_signers_line,
-    find_ssh_keygen,
     sign_file,
     verify_signature,
 )
@@ -41,7 +41,6 @@ __all__ = [
     "allowed_signers_line",
     "entry_points_of",
     "find_entry",
-    "find_ssh_keygen",
     "install_plan",
     "load_index",
     "make_entry",

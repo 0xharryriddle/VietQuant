@@ -176,7 +176,7 @@ def test_stats_match_analytics(panel: Panel) -> None:
         (lambda p: signal("sma_crossover", p, symbols=["ZZZ"]), "unknown symbols"),
     ],
 )
-def test_rejected_input(call, match: str, panel: Panel) -> None:  # noqa: ANN001
+def test_rejected_input(call, match: str, panel: Panel) -> None:
     with pytest.raises(ValueError, match=match):
         call(panel)
 

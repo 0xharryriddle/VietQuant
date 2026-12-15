@@ -27,7 +27,7 @@ from vietquant.hft.config import run_config
 from vietquant.hft.impact import exp_neg
 
 ASSET = HftAsset(tick_size=Decimal(1))
-NATIVE = [False, True] if nat.hft_available() else [False]
+NATIVE = [False, pytest.param(True, marks=pytest.mark.native)] if nat.hft_available() else [False]
 
 
 def _book(extra=()):

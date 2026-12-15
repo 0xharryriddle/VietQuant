@@ -697,8 +697,8 @@ def _episode_table(sheet: FactSheet, lang: str, limit: int = 12, *, compact: boo
     """Newest-first rows; ``compact`` drops the trough date for narrow (story) canvases."""
     from vietquant.studio.formats import Column
 
-    head = _COMPACT_HEAD[lang] if compact else _HEAD[lang]
     if compact:
+        head = _COMPACT_HEAD[lang]
         columns = [
             Column(head[0], "date"),
             Column(head[1], "pct", heat=True, decimals=1),
@@ -706,6 +706,7 @@ def _episode_table(sheet: FactSheet, lang: str, limit: int = 12, *, compact: boo
             Column(head[3], "text"),
         ]
     else:
+        head = _HEAD[lang]
         columns = [
             Column(head[0], "date"),
             Column(head[1], "date"),

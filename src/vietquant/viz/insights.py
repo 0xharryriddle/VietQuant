@@ -9,7 +9,7 @@ backtest engine, so every function can be checked against hand-built inputs.
 from __future__ import annotations
 
 import math
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from statistics import NormalDist
@@ -21,13 +21,10 @@ __all__ = [
     "allocation",
     "annual_returns",
     "cost_series",
-    "maker_decomposition",
     "qq_points",
     "rolling_beta_correlation",
-    "spread_histogram",
     "symbol_contribution",
     "trade_table",
-    "volume_profile",
     "worst_drawdowns",
 ]
 
@@ -318,92 +315,3 @@ def qq_points(returns: Sequence[float], max_points: int = 200) -> dict[str, list
         "theoretical": [normal.inv_cdf((i + 0.5) / n) for i in picks],
         "sample": [(ordered[i] - mean) / sd for i in picks],
     }
-
-
-# --------------------------------------------------------------------------- order book
-
-
-def volume_profile(
-    trades: Sequence[Mapping[str, Any]], tick: float, max_bins: int = 80
-) -> dict[str, list[float]]:
-    """Traded quantity by price bucket, split by aggressor side.
-
-    Buckets are whole multiples of ``tick`` (widened to keep at most ``max_bins``); the
-    reported ``price`` is the bucket's lower edge.
-    """
-    if not tick > 0.0:
-        raise ValueError("tick must be positive")
-    if not trades:
-        return {"price": [], "buy": [], "sell": []}
-    lo = min(float(t["price"]) for t in trades)
-    hi = max(float(t["price"]) for t in trades)
-    span = round((hi - lo) / tick) + 1
-    width = max(1, math.ceil(span / max_bins))
-    origin = math.floor(lo / tick + 1e-9)
-    buy: dict[int, float] = {}
-    sell: dict[int, float] = {}
-    for trade in trades:
-        bucket = (math.floor(float(trade["price"]) / tick + 1e-9) - origin) // width
-        side = buy if trade["side"] == "buy" else sell
-        side[bucket] = side.get(bucket, 0.0) + float(trade["qty"])
-    last = max([*buy, *sell])
-    return {
-        "price": [round((origin + k * width) * tick, 10) for k in range(last + 1)],
-        "buy": [buy.get(k, 0.0) for k in range(last + 1)],
-        "sell": [sell.get(k, 0.0) for k in range(last + 1)],
-    }
-
-
-def spread_histogram(spreads: Sequence[float | None], tick: float) -> dict[str, list]:
-    """Distribution of the quoted spread in whole ticks (the top bucket is open ended)."""
-    if not tick > 0.0:
-        raise ValueError("tick must be positive")
-    counts: dict[int, int] = {}
-    for spread in spreads:
-        if spread is None or not math.isfinite(spread) or spread < 0.0:
-            continue
-        key = max(1, round(spread / tick))
-        counts[min(key, 20)] = counts.get(min(key, 20), 0) + 1
-    if not counts:
-        return {"ticks": [], "count": []}
-    ticks = list(range(1, max(counts) + 1))
-    return {"ticks": ticks, "count": [counts.get(k, 0) for k in ticks]}
-
-
-def maker_decomposition(
-    report_ns: Sequence[int],
-    pnl: Sequence[float],
-    fills: Sequence[Mapping[str, Any]],
-    snapshot_ns: Sequence[int],
-    snapshot_mid: Sequence[float | None],
-) -> tuple[list[float], list[float]]:
-    """Cumulative spread capture and the inventory / mark-to-market remainder.
-
-    Each fill earns ``±(mid - price) * qty`` (``+`` for a maker buy) against the mid of the
-    latest snapshot at or before it; the remainder ``pnl - spread capture`` is what
-    inventory carried through price moves earned.  Both are aligned to ``report_ns``.
-    """
-    if len(report_ns) != len(pnl) or len(snapshot_ns) != len(snapshot_mid):
-        raise ValueError("report and snapshot columns must have equal length")
-    events: list[tuple[int, float]] = []
-    for fill in fills:
-        stamp = int(fill["ts_ns"])
-        index = bisect_right(snapshot_ns, stamp) - 1
-        mid = None
-        while index >= 0 and mid is None:
-            mid = snapshot_mid[index]
-            index -= 1
-        if mid is None:
-            continue
-        sign = 1.0 if fill["side"] == "buy" else -1.0
-        events.append((stamp, sign * (mid - float(fill["price"])) * float(fill["qty"])))
-    events.sort()
-    capture: list[float] = []
-    total = 0.0
-    cursor = 0
-    for stamp in report_ns:
-        while cursor < len(events) and events[cursor][0] <= stamp:
-            total += events[cursor][1]
-            cursor += 1
-        capture.append(total)
-    return capture, [p - c for p, c in zip(pnl, capture, strict=True)]

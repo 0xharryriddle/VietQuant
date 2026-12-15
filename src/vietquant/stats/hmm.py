@@ -51,8 +51,11 @@ class GaussianHMM:
     """``n_states`` Gaussian regimes with diagonal covariance, fit by Baum-Welch.
 
     Attributes after :meth:`fit`: ``means`` / ``variances`` (``n_states x n_features``),
-    ``transmat`` (row-stochastic), ``startprob``, ``loglik`` (of the training data) and
-    ``n_features``.
+    ``transmat`` (row-stochastic), ``startprob``, ``loglik`` (of the training data, at the
+    returned parameters), ``n_features``, ``converged`` (``False`` when the final EM stage used
+    all ``n_iter`` iterations before the log-likelihood gain fell below ``tol``) and
+    ``loglik_trace`` (the log-likelihood at the start of every iteration of that stage, then at
+    the returned parameters; EM never decreases it).
     """
 
     def __init__(
@@ -80,6 +83,8 @@ class GaussianHMM:
         self.transmat: Rows = []
         self.startprob: list[float] = []
         self.loglik = float("nan")
+        self.converged = False
+        self.loglik_trace: list[float] = []
         self.n_features = 0
 
     # ----------------------------------------------------------------- internals
@@ -211,7 +216,7 @@ class GaussianHMM:
         trans: Rows | None = None,
         pi: list[float] | None = None,
         n_iter: int | None = None,
-    ) -> tuple[float, Rows, Rows, Rows, list[float]]:
+    ) -> tuple[float, Rows, Rows, Rows, list[float], bool, list[float]]:
         k, d, n = self.n_states, len(rows[0]), len(rows)
         stay = 0.9
         if trans is None or pi is None:
@@ -221,11 +226,15 @@ class GaussianHMM:
             pi = [1.0 / k] * k
         previous = -math.inf
         ll = -math.inf
+        converged = False
+        trace: list[float] = []
         for _ in range(self.n_iter if n_iter is None else n_iter):
             dens, scale = self._emissions(rows, (means, variances))
             alphas, cs = self._forward(dens, pi, trans)
             ll = sum(math.log(c) for c in cs) + sum(scale)
+            trace.append(ll)
             if ll - previous < self.tol * (1.0 + abs(ll)) and previous > -math.inf:
+                converged = True
                 break
             previous = ll
             betas = self._backward(dens, cs, trans)
@@ -274,7 +283,13 @@ class GaussianHMM:
                     v = sum([g * (x - m) ** 2 for g, x in zip(gj, cols[f], strict=True)]) / w
                     means[j][f] = m
                     variances[j][f] = max(v, self.min_variance)
-        return ll, means, variances, trans, pi
+        else:
+            # the last M-step ran after the last evaluation: score the parameters returned
+            dens, scale = self._emissions(rows, (means, variances))
+            _, cs = self._forward(dens, pi, trans)
+            ll = sum(math.log(c) for c in cs) + sum(scale)
+            trace.append(ll)
+        return ll, means, variances, trans, pi, converged, trace
 
     # ----------------------------------------------------------------- public API
     def fit(self, X: Sequence[float] | Sequence[Sequence[float]]) -> GaussianHMM:
@@ -283,7 +298,7 @@ class GaussianHMM:
         if len(rows) < 10 * self.n_states:
             raise ValueError(f"need at least {10 * self.n_states} observations to fit")
         rng = random.Random(self.seed)
-        best: tuple[float, Rows, Rows, Rows, list[float]] | None = None
+        best: tuple[float, Rows, Rows, Rows, list[float], bool, list[float]] | None = None
         for attempt in range(self.restarts):
             means, variances = self._initial(rows, attempt, rng)
             try:
@@ -296,13 +311,15 @@ class GaussianHMM:
             raise ValueError("EM failed from every restart")
         if self.n_iter > 15:
             best = self._run_em(rows, best[1], best[2], best[3], best[4])
-        ll, means, variances, trans, pi = best
+        ll, means, variances, trans, pi, converged, trace = best
         order = sorted(range(self.n_states), key=lambda j: variances[j][0])
         self.means = [means[j] for j in order]
         self.variances = [variances[j] for j in order]
         self.transmat = [[trans[i][j] for j in order] for i in order]
         self.startprob = [pi[j] for j in order]
         self.loglik = ll
+        self.converged = converged
+        self.loglik_trace = trace
         self.n_features = len(rows[0])
         return self
 

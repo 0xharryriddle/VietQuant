@@ -70,8 +70,10 @@ from typing import TYPE_CHECKING, Any
 
 from vietquant import plugins
 from vietquant.analytics import performance_summary
-from vietquant.backtest.engine import BacktestConfig, BacktestResult, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.futures_lifecycle import FuturesConfig
+from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import from_ns
 from vietquant.fund import administrator as _admin
@@ -249,19 +251,19 @@ def _fields(
     return {k: schema[k](v, f"{path}.{k}") for k, v in d.items()}
 
 
-def _I(lo: int | None = None, hi: int | None = None) -> Callable[[object, str], Any]:  # noqa: N802
+def _I(lo: int | None = None, hi: int | None = None) -> Callable[[object, str], Any]:
     return lambda v, p: _int(v, p, lo, hi)
 
 
-def _N(lo: float = -math.inf, hi: float = math.inf) -> Callable[[object, str], Any]:  # noqa: N802
+def _N(lo: float = -math.inf, hi: float = math.inf) -> Callable[[object, str], Any]:
     return lambda v, p: _num(v, p, lo, hi)
 
 
-def _C(*choices: str) -> Callable[[object, str], Any]:  # noqa: N802
+def _C(*choices: str) -> Callable[[object, str], Any]:
     return lambda v, p: _str(v, p, choices)
 
 
-def _D(minimum: Decimal | None = Decimal(0)) -> Callable[[object, str], Any]:  # noqa: N802
+def _D(minimum: Decimal | None = Decimal(0)) -> Callable[[object, str], Any]:
     return lambda v, p: _dec(v, p, minimum)
 
 
@@ -965,7 +967,7 @@ def _subset(universe: GlobalUniverse, data: Any, symbols: Sequence[str]) -> Any:
 
 def _pod_config(pod: PodSpec, universe: GlobalUniverse) -> BacktestConfig:
     from vietquant.backtest.financing import Financing
-    from vietquant.lab import _cost_model
+    from vietquant.backtest.spec import _cost_model
 
     fields: dict[str, Any] = {
         "initial_cash": Decimal(repr(pod.capital))
@@ -1347,9 +1349,9 @@ def run_fund(
     if fs.study is not None:
         if study is not None:
             raise FundConfigError("pass the study as an argument or as spec 'study', not both")
-        from vietquant.lab import _open_study
+        from vietquant.research.study import Study
 
-        study = _open_study(fs.study, base_dir)
+        study = Study.from_config(fs.study, base_dir)
 
     src = sources.get(fs.source)
     try:
@@ -1521,7 +1523,7 @@ def run_fund(
 def _resolve_params(
     pod: PodSpec, universe: GlobalUniverse, base_dir: Path | None, path: str
 ) -> dict[str, Any]:
-    from vietquant.lab import resolve_file_params
+    from vietquant.core.spec import resolve_file_params
 
     params = dict(pod.params)
     if params.get("carry") == "universe":

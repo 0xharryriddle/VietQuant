@@ -8,8 +8,9 @@ from decimal import Decimal as D
 
 from test_audit_engine_fills import SYM, Script, flat, hose_like, vn_daily
 
+from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.detail import IntrabarData
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import TouchFill
 from vietquant.backtest.margin import MarginPolicy
 from vietquant.core.domain import Bar, Instrument, Side, to_ns

@@ -32,9 +32,9 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import numpy as np  # noqa: E402
-import stops_common as c  # noqa: E402
-from bench_vietquant import RESULTS, machine_info  # noqa: E402
+import numpy as np
+import stops_common as c
+from bench_vietquant import RESULTS, machine_info
 
 VQ_VERSION = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text())["project"][
     "version"

@@ -1,54 +1,302 @@
-"""Argument definitions for VietQuant's local command-line interface."""
+"""The ``vietquant`` argument parser, with command modules imported only when selected."""
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
+from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
+from typing import NamedTuple
 
-from vietquant.cli.agent import add_agent_parser
-from vietquant.cli.ask import add_ask_parsers
-from vietquant.cli.audit import add_audit_parser
-from vietquant.cli.bench import add_bench_parser
-from vietquant.cli.bot import add_bot_parser
-from vietquant.cli.calibrate import add_calibrate_parser
-from vietquant.cli.card import add_card_parser
-from vietquant.cli.catalog import add_catalog_parsers
-from vietquant.cli.chart import add_chart_parser
-from vietquant.cli.data import add_data_parser
-from vietquant.cli.diag import add_diag_parser
-from vietquant.cli.evalbench import add_evalbench_parser
-from vietquant.cli.evals import add_evals_parser
-from vietquant.cli.exp import add_exp_parser
-from vietquant.cli.factor import add_factor_parser
-from vietquant.cli.feed import add_feed_parser as add_signal_feed_parser
-from vietquant.cli.filings import add_filings_parser
-from vietquant.cli.fund import add_fund_parser
-from vietquant.cli.hft import add_hft_parser
-from vietquant.cli.kit import add_kit_parsers
-from vietquant.cli.lab import add_lab_parser
-from vietquant.cli.lake import add_lake_parser
-from vietquant.cli.layers import add_layers_parser
-from vietquant.cli.learn import add_learn_parser
-from vietquant.cli.live import add_feed_parser, add_live_parser
-from vietquant.cli.macro import add_macro_parser
-from vietquant.cli.marketplace import add_marketplace_parser
-from vietquant.cli.mcp import add_mcp_parser
-from vietquant.cli.methods import add_methods_parser
-from vietquant.cli.news import add_news_parser
-from vietquant.cli.optimize import add_optimize_parser
-from vietquant.cli.product import add_product_parser
-from vietquant.cli.publish import add_publish_parser
-from vietquant.cli.regime import add_regime_parser
-from vietquant.cli.registry import add_registry_parser
-from vietquant.cli.rl import add_rl_parser
-from vietquant.cli.serve import add_serve_parser
-from vietquant.cli.studio import add_studio_parser
-from vietquant.cli.study import add_study_parser
-from vietquant.cli.training import add_training_parser
-from vietquant.cli.trapbench import add_trapbench_parser
-from vietquant.cli.video import add_video_parser
-from vietquant.cli.vndata import add_vndata_parser
+from vietquant.distribution import (
+    AGENTS_CLI_MODULES,
+    AGENTS_DISTRIBUTION,
+    AgentsNotInstalled,
+    agents_message,
+    is_installed,
+)
+
+
+class _Command(NamedTuple):
+    """Where a command is defined, and the text ``vietquant --help`` shows for it."""
+
+    module: str  # under ``vietquant.cli``
+    function: str  # ``function(commands)`` registers the command on the sub-parsers action
+    help: str | None
+
+
+# Every command defined in a module of ``vietquant.cli``, in the order ``--help`` lists them.
+# tests/test_cli_lazy.py checks the table against the fully built parser.  A function that
+# registers several commands appears once per command.
+_COMMANDS: dict[str, _Command] = {
+    "lab": _Command("lab", "add_lab_parser", "multi-asset backtests, order books and dashboards"),
+    "app": _Command("kit", "add_kit_parsers", "open the local VietQuant app on 127.0.0.1"),
+    "plugins": _Command("kit", "add_kit_parsers", "list strategies, models and data plugins"),
+    "layers": _Command(
+        "layers",
+        "add_layers_parser",
+        "the layer stack: slots, components, import rules, what is switched off",
+    ),
+    "diag": _Command(
+        "diag", "add_diag_parser", "timings, counters and errors per layer and component"
+    ),
+    "data": _Command(
+        "data",
+        "add_data_parser",
+        "inspect, convert, resample and query bar data (CSV, Parquet, DuckDB)",
+    ),
+    "regime": _Command(
+        "regime", "add_regime_parser", "classify market regimes and run the one-config regime study"
+    ),
+    "fund": _Command(
+        "fund",
+        "add_fund_parser",
+        "simulate a hedge fund: pods, platform, fees, investors, risk (synthetic data)",
+    ),
+    "methods": _Command(
+        "methods",
+        "add_methods_parser",
+        "conformal VaR, forecast tests, factor tests, learned portfolios, rough vol",
+    ),
+    "rl": _Command(
+        "rl",
+        "add_rl_parser",
+        "reinforcement-learning environments: list, check, run and evaluate agents",
+    ),
+    "studio": _Command(
+        "studio",
+        "add_studio_parser",
+        "VN market datasets and publishable reports (threads, articles, charts)",
+    ),
+    "training": _Command(
+        "training",
+        "add_training_parser",
+        "LLM training data: verified tasks, preferences, tool use, pre-training corpus",
+    ),
+    "video": _Command(
+        "video",
+        "add_video_parser",
+        "make a finance/quant explainer video from a JSON brief (frames, captions, mp4)",
+    ),
+    "lake": _Command(
+        "lake", "add_lake_parser", "local Parquet data lake: info, ingest, query, compact, export"
+    ),
+    "exp": _Command(
+        "exp",
+        "add_exp_parser",
+        "experiment registry: list, show, compare, reproduce and remove runs",
+    ),
+    "study": _Command(
+        "study",
+        "add_study_parser",
+        "search accounting: count trials, deflate significance, seal a lockbox",
+    ),
+    "mcp": _Command(
+        "mcp",
+        "add_mcp_parser",
+        "MCP server for AI agents: every backtest counted in a study, lockbox sealed",
+    ),
+    "trapbench": _Command(
+        "trapbench",
+        "add_trapbench_parser",
+        "Trap Bench: is the reported result realistic when the researcher walks into a trap?",
+    ),
+    "bench": _Command(
+        "bench",
+        "add_bench_parser",
+        "benchmark the engines (event, vectorised, sweep, book, RL, runtime)",
+    ),
+    "serve": _Command(
+        "serve", "add_serve_parser", "run the API server (REST + WebSocket, bearer tokens)"
+    ),
+    "live": _Command(
+        "live", "add_live_parser", "run strategies on the event runtime: backtest, paper or live"
+    ),
+    "bot": _Command(
+        "bot", "add_bot_parser", "chat bot (Telegram) that runs and watches sessions and research"
+    ),
+    "feed": _Command(
+        "live", "add_feed_parser", "record or tail a market-data provider's live stream"
+    ),
+    "providers": _Command(
+        "catalog", "add_catalog_parsers", "list data and broker providers, or describe one"
+    ),
+    "markets": _Command("catalog", "add_catalog_parsers", "list market profiles, or describe one"),
+    "optimize": _Command(
+        "optimize",
+        "add_optimize_parser",
+        "search strategy parameters or run a walk-forward optimisation",
+    ),
+    "factor": _Command(
+        "factor",
+        "add_factor_parser",
+        "evaluate a Qlib-style expression or mine factors into a study",
+    ),
+    "hft": _Command(
+        "hft", "add_hft_parser", "tick/L2/L3 backtests with queue, latency and exchange fill models"
+    ),
+    "audit": _Command(
+        "audit",
+        "add_audit_parser",
+        "audit a strategy config for look-ahead bias and warm-up dependence",
+    ),
+    "calibrate": _Command(
+        "calibrate",
+        "add_calibrate_parser",
+        "fit execution-model coefficients from a run's own fills",
+    ),
+    "vndata": _Command(
+        "vndata",
+        "add_vndata_parser",
+        "Vietnam reference and flow tables (SSI, DNSE), snapshots, citations",
+    ),
+    "macro": _Command(
+        "macro",
+        "add_macro_parser",
+        "world macro and micro data: providers, point-in-time store, regions, panels",
+    ),
+    "chart": _Command(
+        "chart",
+        "add_chart_parser",
+        "render PNG/SVG charts from CSV, macro series, lab payloads or JSON data",
+    ),
+    "filings": _Command(
+        "filings", "add_filings_parser", "company filings, point in time: SEC EDGAR, EDINET, ESEF"
+    ),
+    "ask": _Command(
+        "ask",
+        "add_ask_parsers",
+        "ask a research question (Vietnamese or English) and get a Research Card",
+    ),
+    "recipes": _Command("ask", "add_ask_parsers", "classic research questions that run in seconds"),
+    "quickstart": _Command(
+        "ask",
+        "add_ask_parsers",
+        "run one recipe on synthetic data and write the card (HTML, JSON, MD)",
+    ),
+    "research-auto": _Command(
+        "ask", "add_ask_parsers", "try related hypotheses under one study and one trial budget"
+    ),
+    "card": _Command(
+        "card", "add_card_parser", "show, verify, render or reproduce a Research Card"
+    ),
+    "news": _Command(
+        "news",
+        "add_news_parser",
+        "point-in-time news store, ingest, event studies and video briefs",
+    ),
+    "agent": _Command(
+        "agent",
+        "add_agent_parser",
+        "playbooks (skills) for AI coding assistants: list, show, install, MCP config",
+    ),
+    "evalbench": _Command(
+        "evalbench",
+        "add_evalbench_parser",
+        "evaluation benchmark for AI assistants (quant, methods, traps, VN rules)",
+    ),
+    "evals": _Command(
+        "evals",
+        "add_evals_parser",
+        "LLM evaluation suite for quant, finance and business (post-training)",
+    ),
+    "product": _Command(
+        "product",
+        "add_product_parser",
+        "turn a Research Card into a thread, article, video brief, paper config or pitch",
+    ),
+    "publish": _Command(
+        "publish",
+        "add_publish_parser",
+        "publish a dataset or model folder to the Hugging Face Hub (dry run by default)",
+    ),
+    "registry": _Command(
+        "registry",
+        "add_registry_parser",
+        "a git-hostable registry of verified Research Cards, with a static site",
+    ),
+    "marketplace": _Command(
+        "marketplace",
+        "add_marketplace_parser",
+        "index of third-party plugin packages: verify hashes and signatures, plan installs",
+    ),
+    "learn": _Command(
+        "learn",
+        "add_learn_parser",
+        "course: eighteen lessons on quant research, market making and Vietnamese markets",
+    ),
+}
+# Commands that a second function adds subcommands to once the first has created them.
+_EXTENSIONS: dict[str, _Command] = {"feed": _Command("feed", "add_feed_parser", None)}
+# The subcommands of ``feed`` that the signal feed adds (``cli/feed.py``, vietquant-agents);
+# ``feed record`` and ``feed tail`` are core.
+FEED_SIGNAL_COMMANDS = ("init", "publish", "close", "sign", "verify", "track", "show")
+
+
+def selected_command(argv: Sequence[str]) -> str | None:
+    """The command name in ``argv``: the first argument that is not an option."""
+    return next((arg for arg in argv if not arg.startswith("-")), None)
+
+
+def _missing(entry: _Command) -> bool:
+    """Whether the command's module belongs to vietquant-agents and that is not installed."""
+    return entry.module in AGENTS_CLI_MODULES and not is_installed(f"vietquant.cli.{entry.module}")
+
+
+def _marked(help_text: str | None) -> str | None:
+    """The help of a command that needs vietquant-agents, which is not installed."""
+    note = f"[needs {AGENTS_DISTRIBUTION}]"
+    return note if help_text is None else f"{help_text} {note}"
+
+
+def _add_lazy_commands(commands: argparse._SubParsersAction, argv: Sequence[str] | None) -> None:
+    """Add the commands of ``_COMMANDS``: all of them, or the selected one plus name-only stubs.
+
+    A command of vietquant-agents that is not installed is a name-only stub marked as such, and
+    selecting it raises :class:`~vietquant.distribution.AgentsNotInstalled`.
+    """
+    chosen: set[str] = set()
+    selected = None if argv is None else selected_command(argv)
+    if argv is None:
+        chosen = set(_COMMANDS)
+    elif selected in _COMMANDS:
+        entry = _COMMANDS[selected]
+        if _missing(entry):
+            raise AgentsNotInstalled(
+                agents_message(f"the {selected!r} command"), name=f"vietquant.cli.{entry.module}"
+            )
+        chosen = {name for name, other in _COMMANDS.items() if other[:2] == entry[:2]}
+    done: set[tuple[str, str]] = set()
+    for name, entry in _COMMANDS.items():
+        if name not in chosen or _missing(entry):
+            commands.add_parser(name, help=_marked(entry.help) if _missing(entry) else entry.help)
+        elif entry[:2] not in done:
+            done.add(entry[:2])
+            getattr(import_module(f"vietquant.cli.{entry.module}"), entry.function)(commands)
+    for name, entry in _EXTENSIONS.items():
+        if name not in chosen:
+            continue
+        if _missing(entry):
+            _add_signal_stubs(commands, name, argv)
+        else:
+            getattr(import_module(f"vietquant.cli.{entry.module}"), entry.function)(commands)
+
+
+def _add_signal_stubs(
+    commands: argparse._SubParsersAction, name: str, argv: Sequence[str] | None
+) -> None:
+    """List the signal-feed subcommands on ``feed`` by name; running one needs vietquant-agents."""
+    words = [arg for arg in argv or () if not arg.startswith("-")]
+    if len(words) > 1 and words[0] == name and words[1] in FEED_SIGNAL_COMMANDS:
+        raise AgentsNotInstalled(
+            agents_message(f"'vietquant {name} {words[1]}'"), name="vietquant.cli.feed"
+        )
+    actions = next(
+        a for a in commands.choices[name]._actions if isinstance(a, argparse._SubParsersAction)
+    )
+    for command in FEED_SIGNAL_COMMANDS:
+        actions.add_parser(command, help=_marked("signal feed"))
 
 
 def _add_backtest_options(
@@ -75,8 +323,13 @@ def _add_backtest_options(
     parser.add_argument("--profile", type=Path, help="optional caller-declared local JSON profile")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Build the local CLI argument parser without opening user-supplied files."""
+def build_parser(argv: Sequence[str] | None = None) -> argparse.ArgumentParser:
+    """Build the local CLI argument parser without opening user-supplied files.
+
+    Without ``argv`` every command is fully defined.  With the arguments about to be parsed, only
+    the selected command is imported and fully defined; the others are listed by name and help
+    text alone, so ``vietquant --help`` and ``vietquant doctor`` import no command module.
+    """
     parser = argparse.ArgumentParser(prog="vietquant")
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('vietquant')}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -349,48 +602,5 @@ def build_parser() -> argparse.ArgumentParser:
                 action="append",
                 help="inclusive label end per decision; repeat in order",
             )
-    add_lab_parser(commands)
-    add_kit_parsers(commands)
-    add_layers_parser(commands)
-    add_diag_parser(commands)
-    add_data_parser(commands)
-    add_regime_parser(commands)
-    add_fund_parser(commands)
-    add_methods_parser(commands)
-    add_rl_parser(commands)
-    add_studio_parser(commands)
-    add_training_parser(commands)
-    add_video_parser(commands)
-    add_lake_parser(commands)
-    add_exp_parser(commands)
-    add_study_parser(commands)
-    add_mcp_parser(commands)
-    add_trapbench_parser(commands)
-    add_bench_parser(commands)
-    add_serve_parser(commands)
-    add_live_parser(commands)
-    add_bot_parser(commands)
-    add_feed_parser(commands)
-    add_signal_feed_parser(commands)
-    add_catalog_parsers(commands)
-    add_optimize_parser(commands)
-    add_factor_parser(commands)
-    add_hft_parser(commands)
-    add_audit_parser(commands)
-    add_calibrate_parser(commands)
-    add_vndata_parser(commands)
-    add_macro_parser(commands)
-    add_chart_parser(commands)
-    add_filings_parser(commands)
-    add_ask_parsers(commands)
-    add_card_parser(commands)
-    add_news_parser(commands)
-    add_agent_parser(commands)
-    add_evalbench_parser(commands)
-    add_evals_parser(commands)
-    add_product_parser(commands)
-    add_publish_parser(commands)
-    add_registry_parser(commands)
-    add_marketplace_parser(commands)
-    add_learn_parser(commands)
+    _add_lazy_commands(commands, argv)
     return parser

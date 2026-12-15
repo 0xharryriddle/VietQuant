@@ -135,6 +135,9 @@ class TradingCalendar:
         return out
 
 
+_SNAP = {None: ROUND_HALF_EVEN, Side.BUY: ROUND_FLOOR, Side.SELL: ROUND_CEILING}
+
+
 @dataclass(frozen=True, slots=True)
 class TickLadder:
     """Tick size by price: ``steps`` are ``(lower_bound, tick)`` pairs sorted by bound.
@@ -159,8 +162,11 @@ class TickLadder:
         return cls(((Decimal(0), Decimal(tick)),))
 
     def tick(self, price: Decimal) -> Decimal:
-        chosen = self.steps[0][1]
-        for bound, tick in self.steps:
+        steps = self.steps
+        chosen = steps[0][1]
+        if len(steps) == 1:
+            return chosen
+        for bound, tick in steps:
             if price >= bound:
                 chosen = tick
             else:
@@ -170,8 +176,7 @@ class TickLadder:
     def round(self, price: Decimal, side: Side | None = None) -> Decimal:
         """Snap to the grid: buys down, sells up (never more aggressive); ``None`` nearest."""
         tick = self.tick(price)
-        rounding = {None: ROUND_HALF_EVEN, Side.BUY: ROUND_FLOOR, Side.SELL: ROUND_CEILING}[side]
-        return (price / tick).to_integral_value(rounding=rounding) * tick
+        return (price / tick).to_integral_value(rounding=_SNAP[side]) * tick
 
     def on_grid(self, price: Decimal) -> bool:
         tick = self.tick(price)

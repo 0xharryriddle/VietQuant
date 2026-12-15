@@ -30,9 +30,9 @@ Only Telegram is built. The command core (`vietquant.bot.core.Bot`) talks to a s
 
 `bot check` without `--online` makes no network call. The example session `xv` is the cross-venue maker of [paper trading on live feeds](cross-venue.md#paper-trading-on-live-feeds): Hyperliquid BTC and ETH quoted from Binance USD-M, with the venues' own tick, lot and fee rules.
 
-To keep the bot running after you log out, run it in [Docker](#docker) or under a supervisor (`systemd`, `launchd`). `SIGINT` and `SIGTERM` stop it cleanly: every running session cancels its orders and closes its recording first, and the updates already handled are confirmed to Telegram so that a restarted bot does not run them again.
+To keep the bot running after you log out, run it in [Docker](#docker) or under a supervisor (`systemd`, `launchd`). `SIGINT` and `SIGTERM` stop it cleanly: every running session cancels its orders and closes its recording first, then the shutdown notice is queued (never awaited), and the updates already handled are confirmed to Telegram so that a restarted bot does not run them again.
 
-Sessions that were running when the bot stopped without being told to stop them (a `docker stop`, an image update, a crash, a reboot) start again when it comes back, for the minutes they had left, and the alert chats are told so. A session stopped from the chat, finished or paused stays that way, and a live session is never started again on its own.
+Sessions that were running when the bot stopped without being told to stop them (a `docker stop`, an image update, a crash, a reboot) start again when it comes back, for the minutes they had left and with the parameters set from the chat, and the alert chats are told so, including that paper accounts begin empty and which A/B test was cut short. A session that is **held** stays down: one paused (`/pause`, `/killall`, `/flatten`, or a kill switch that tripped by itself) or stopped from the chat (`/stop`) is neither resumed nor started by `autostart` after a restart, until someone runs it with `/run` (`/resume` ends a pause while the session runs). The online message lists held sessions. A session that ended by itself (its minutes ran out, a crash without a kill) is started again by `autostart` as before, and a live session is never started again on its own. See [Operating the bot](#operating-the-bot).
 
 ## Docker
 
@@ -53,12 +53,13 @@ Compose reads only `VQ_TELEGRAM_TOKEN` and `VQ_BOT_CONFIG_DIR` from `.env`; othe
 
 What the image and the compose file do:
 
-- **Small image.** The bot needs only the `live` extra (`websockets`, `msgpack`), so the image skips the data stack of the API server image: 270 MB against 1.01 GB, measured with `docker image ls` on 2026-12-10 (linux/arm64). Dependencies come from `uv.lock` in their own layer, so a code change rebuilds in seconds, and the bytecode is compiled at build time so imports stay fast on the read-only filesystem.
+- **Small image.** The bot needs only the `live` extra (`websockets`, `msgpack`) and the `vietquant-agents` distribution (no third-party dependencies; the `/ask`, `/recipes`, `/recipe` and `/study` jobs run its commands), so the image skips the data stack of the API server image: 273 MB against 997 MB, measured with `docker image ls` on 2026-12-15 (linux/arm64). Dependencies come from `uv.lock` in their own layer, so a code change rebuilds in seconds, and the bytecode is compiled at build time so imports stay fast on the read-only filesystem.
 - **Locked down.** Non-root user (uid 10001), read-only root filesystem, `/tmp` in memory, all capabilities dropped, `no-new-privileges`, at most 256 processes and 1 GB of memory, and no open port: the bot only makes outbound HTTPS and WebSocket connections. The config directory is mounted read-only, so its files must be readable by uid 10001 (`chmod 644`; `bot.json` holds user ids, not secrets).
-- **Clean stops.** `init: true` reaps the research jobs' processes, and `stop_grace_period: 60s` leaves time to cancel orders and close recordings (the bot needs at most 30 s for the sessions, 10 s for the jobs and 5 s to flush messages). With one paper session running, `docker stop` took 2.4 s and the container exited with code 0.
-- **Health.** `vietquant bot health /config/bot.json` is the image's health check: the bot writes `heartbeat.json` every 15 s, and the check fails when the heartbeat is older than 60 s (a stuck event loop) or no long poll has come back for two poll timeouts plus a minute (Telegram unreachable). A refused token ends the process with exit code 2, so `restart: unless-stopped` retries it and `docker ps` shows it.
+- **Clean stops.** `init: true` reaps the research jobs' processes, and `stop_grace_period: 60s` leaves time to cancel orders and close recordings. The sessions stop first (at most 30 s), then the jobs (10 s), and the transport sends the queued messages for up to 5 s; Telegram being slow or down delays none of it. With one paper session running, `docker stop` took 2.4 s and the container exited with code 0 (2026-12-10, before the notice was moved behind the sessions).
+- **Health.** `vietquant bot health /config/bot.json` is the image's health check: the bot writes `heartbeat.json` every 15 s, and the check fails when the heartbeat is older than 60 s (a stuck event loop), when a running session's market data has been silent for more than `--max-silence` (600 s by default: dead feeds with a live loop), or when no long poll has come back for two poll timeouts plus a minute (Telegram unreachable). A refused token ends the process with exit code 2, so `restart: unless-stopped` retries it and `docker ps` shows it. Docker marks the container unhealthy and does not restart it for that; the alerts below are what tell you.
 - **DNS outages.** A resolver can fail for hours while open connections keep working (Docker Desktop's answered no lookup for 65 hours during a paper run on a laptop, 2026-12-11 to 2026-12-14); a feed that drops then cannot reconnect and alerts cannot reach Telegram. The bot remembers the last good address of every host it looked up, and while a lookup fails with a temporary resolver error it connects to that address and logs `DNS lookup of … failed`. TLS still checks the host name, so an address that has moved fails instead of reaching another server. A host that sleeps pauses the bot with it: unattended runs need a machine that stays awake.
-- **Bounded disk.** Recordings (about 30 MB an hour for the example session on two venues) are deleted oldest first once they pass `recordings_max_gb` (20 GB by default; running sessions are never touched); only the newest 100 research job folders are kept, a user may have 2 research jobs queued or running and the queue holds at most 20; logs rotate at 5 × 10 MB; the audit log rotates whenever it passes 20 MB and keeps one old file.
+- **Memory.** The image sets `MALLOC_ARENA_MAX=2`, so glibc does not keep one malloc arena per thread of the bot.
+- **Bounded disk.** Recordings (about 30 MB an hour for the example session on two venues) are deleted oldest first once they pass `recordings_max_gb` (20 GB by default), checked every 10 minutes: runs of sessions that are not running go first, then the closed UTC-day folders of running sessions (today's folder is never touched); free space under `state_dir` is checked every minute and `alerts.min_free_gb` (2 GB) raises an urgent alert, repeated hourly, with a message when it recovers; a recorder write that fails on a full disk trips the session's kill switch and the alert carries the error text (`No space left on device`). Only the newest 100 research job folders are kept, a user may have 2 research jobs queued or running and the queue holds at most 20; logs rotate at 5 × 10 MB; the audit log rotates whenever it passes 20 MB and keeps one old file.
 - **Measured.** One paper session (Hyperliquid BTC and ETH quoted from Binance USD-M, about 1 000 to 1 700 market messages a second) used 52 to 56 MiB of memory and 18 to 30 % of one CPU core in the container (`docker stats`, Docker Desktop on an Apple M-series laptop, 2026-12-10).
 
 ## Commands
@@ -69,7 +70,7 @@ Every user has a role. A **viewer** reads, a **trader** also runs, stops, pauses
 |---|---|---|
 | `/start`, `/help`, `/whoami`, `/ping` | viewer | Greeting and role, the command list, your user and chat ids, uptime with the event-loop lag and message counters |
 | `/sessions` | viewer | Every configured session with its mode, state and P&L |
-| `/status [session]` | viewer | One line per fact: state and uptime, net P&L (and per unit of turnover), fees, drawdown, fills, message rate, feed delay per venue, the kill switch, positions, the running A/B test |
+| `/status [session]` | viewer | One line per fact: state and uptime, net P&L (and per unit of turnover), fees, drawdown, fills and the age of the last one, message rate, feed delay per venue with the age of its data (⚠️ when it is older than `alerts.silence_s`), a warning when the machine's clock is behind a venue's, the kill switch, positions, the running A/B test. A held session says so |
 | `/pnl`, `/pos`, `/orders`, `/fills [n]` | viewer | P&L breakdown, positions with the share of their limit used, open orders, recent fills |
 | `/markouts` | viewer | Per instrument: the edge at the fill and the 1, 10 and 60 s markouts with their t-statistics |
 | `/latency` | viewer | Feed delay per venue, order acknowledgement time and loop lag as p50/p90/p99/max, messages per second |
@@ -78,17 +79,17 @@ Every user has a role. A **viewer** reads, a **trader** also runs, stops, pauses
 | `/chart` | viewer | The equity curve as a PNG |
 | `/dash [session]`, `/dash off` | viewer | A status message that edits itself every `reports.dashboard_s` seconds for up to 6 hours, while the session runs |
 | `/alerts on`, `/alerts off` | viewer | Mute or unmute alerts in this chat (the kill switch and errors always come through) |
-| `/run session [minutes]` | trader | Start a session; a non-paper session asks for confirmation |
-| `/stop session` | trader | Stop: cancel orders, close feeds, save the recording |
-| `/pause [session]`, `/killall` | trader | Trip the kill switch of one or every session: cancel every open order and refuse new ones; positions stay |
-| `/resume [session]` | trader | Re-arm the kill switch (asks for confirmation) |
+| `/run session [minutes]` | trader | Start a session (and release it if it was held); a non-paper session asks for confirmation. A session started by hand begins with the config's parameters: it forgets the values saved from earlier `/set` commands (only a restart of the bot applies them again) |
+| `/stop session` | trader | Stop: cancel orders, close feeds, save the recording. The session is held: a restart does not start it again |
+| `/pause [session]`, `/killall` | trader | Trip the kill switch of one or every session: cancel every open order and refuse new ones; positions stay. The session is held paused across restarts |
+| `/resume [session]` | trader | Re-arm the kill switch (asks for confirmation) and release the hold |
 | `/flatten [session]` | trader | Pause, then close every position with reduce-only IOC orders (asks for confirmation) |
 | `/set [session[:strategy]] param value` | trader | Change a parameter inside the bounds of the config (asks for confirmation) |
 | `/ab [session] param A B [block minutes] [blocks] [key=value …]`, `/ab status`, `/ab stop` | trader | Live A/B test of two values of one parameter, read with always-valid statistics (asks for confirmation); options and reading: [A/B testing](#ab-testing) |
 | `/price COIN` | viewer | Hyperliquid book, funding and open interest, Binance USD-M best bid and ask, mark and funding, and the mid difference in bps |
 | `/ask question`, `/recipes`, `/recipe name` | viewer | Research jobs: a [Research Card](ask.md) for a question (sent as text and HTML), the recipe list, one recipe |
-| `/audit [session]` | viewer | [Audit](live.md#replay-and-recording) the session's last recording against the venue rules and the config's limits |
-| `/study [session] [coin]` | viewer | [Order-flow study](crypto-alpha.md) of the last recording, with the reference venue as `--ref` |
+| `/audit [session]` | viewer | [Audit](live.md#replay-and-recording) the session's newest finished recording (also from before a restart) against the venue rules and the config's limits |
+| `/study [session] [coin]` | viewer | [Order-flow study](crypto-alpha.md) of the newest finished recording, with the reference venue as `--ref` |
 | `/jobs`, `/cancel n` | viewer, trader | Research jobs and their state; cancel one |
 
 The session argument may be left out when only one session is configured, or only one is running.
@@ -118,15 +119,15 @@ xác nhận lệnh  201  203  203    -
 vòng lặp         1    -    3    3</pre>⚡ 292 tin/giây (đỉnh 2 150) · 11 550 sự kiện · vòng lặp 1 ms<blockquote expandable>…</blockquote>
 ```
 
-Feed delay is receipt time minus the venue's stamp, so it includes the offset between the machine's clock and the venue's. The paper venue of the example config answers orders after 100 ms each way, which is the 200 ms acknowledgement.
+Feed delay is receipt time minus the venue's stamp, so it includes the offset between the machine's clock and the venue's (see [a slow clock](#a-slow-host-clock)). The paper venue of the example config answers orders after 100 ms each way, which is the 200 ms acknowledgement.
 
 ## What the numbers mean
 
 Jeff Yan describes the graphs he watched while running high-frequency trading in production in a thread on latency ([thread](https://threadreaderapp.com/thread/1649770610711580672.html), [other threads](https://threadreaderapp.com/user/chameleon_jeff)): the delay of the feed against the matching engine's timestamps, the round trip of orders and cancels, and the message rate drawn over both, so that a delay that rises with the message rate shows a system that is too slow while a delay that rises alone shows an overloaded exchange. He also recommends testing strategy changes live with A/B tests and knowing where the edge comes from. The bot's views follow that:
 
-- **Feed delay** (`/latency`): `ts_init − ts_event` of every market event per venue, the last 4096 per venue. It includes the clock offset between your machine and the venue, so compare it over time rather than read it as an absolute.
+- **Feed delay** (`/latency`): `ts_init − ts_event` of every market event per venue, over the last 5 minutes (at most 4096 events per venue), with the age of the venue's newest data. It includes the clock offset between your machine and the venue, so compare it over time rather than read it as an absolute. The message rate is measured up to now, so a feed that died reads 0 and its data age grows.
 - **Order acknowledgement**: time from `submitted` to the venue's first answer.
-- **Loop lag**: how late the bot's 250 ms timer fires. A busy event loop delays everything else; an alert fires above `alerts.loop_lag_ms`.
+- **Loop lag**: how late the bot's 250 ms timer fires. A busy event loop delays everything else; one alert per bot (not per session) fires above `alerts.loop_lag_ms`, for the worst lag since the last check.
 - **Edge at the fill and markouts** (`/markouts`): for each fill, the mid when the fill was heard minus the fill price (for a buy; the opposite for a sell) in bps, and the same at 1, 10 and 60 s later. Edge at the fill minus a markout is what the market took back: adverse selection. The t-statistic says whether a mean is distinguishable from zero.
 - **Lead-lag** (`/lead`): from both mids sampled every 250 ms over the last 10 minutes, the correlation of the reference's move with the traded instrument's move 0 to 2 s later. The bot waits for a minute of samples and prints the level under which a correlation is noise (2/√n).
 - **A/B test** (`/ab`): the parameter alternates between A and B in randomised pairs of adjacent blocks and the result is read with statistics that stay valid however often you look; see [A/B testing](#ab-testing).
@@ -301,6 +302,37 @@ Each finished test, whether it ran out, stopped early or was stopped with `/ab s
 
 Pages read for this section (2026-12-11): Yan's thread above; Johari, Pekelis & Walsh, "Always valid inference: continuous monitoring of A/B tests" ([arXiv 1512.04922](https://arxiv.org/abs/1512.04922), Operations Research 70(3), 2022), the mSPRT, Theorem 1 and Proposition 1; Howard, Ramdas, McAuliffe & Sekhon, "Time-uniform, nonparametric, nonasymptotic confidence sequences" ([arXiv 1810.08240](https://arxiv.org/abs/1810.08240), Annals of Statistics 49(2), 2021), Eq. 14; Grünwald, de Heide & Koolen, "Safe testing" ([arXiv 1906.07801](https://arxiv.org/abs/1906.07801)), Sec. 4.3 (Lai 1976 is cited there and was not read); Deng, Xu, Kohavi & Walker, "Improving the sensitivity of online controlled experiments by utilizing pre-experiment data", WSDM 2013 ([PDF](https://exp-platform.com/Documents/2013-02-CUPED-ImprovingSensitivityOfControlledExperiments.pdf)), Eq. 3 to 5, and the condition that a covariate must not be affected by the treatment. The exact-*t* power and sample size are the standard noncentral *t* calculation, checked in the tests against a simulation and the normal formula.
 
+## Operating the bot
+
+What the bot does on its own, so that an unattended run tells you when something is wrong.
+
+**Alerts** go to `alert_chats`; `/alerts off` mutes the ones marked normal in a chat. Urgent ones (kill switch, session crash, stalled loop, low disk, a venue silent for 30 minutes or more, a start that failed) ignore the mute.
+
+| Alert | When | Notes |
+|---|---|---|
+| Kill switch | A session's kill switch trips | Urgent; the reason carries the error text when a handler failed (a full disk shows as `OSError: [Errno 28] No space left on device`) |
+| Session ended | A session crashed or finished | Urgent when it crashed |
+| Drawdown, rejects, position | `alerts.drawdown_usd`, `drawdown_pct`, `rejects_per_min`, `position_pct` | One per kind and session per `alerts.cooldown_s` |
+| Feed delay | p90 of the last 200 delays of a venue (last 5 min) above `alerts.feed_delay_ms` | |
+| Silence | A venue sends nothing for `alerts.silence_s`, counting from the start of the session for an instrument that never sent anything | One alert per venue and outage (not per instrument, not per session), again at 5 min, 30 min and 2 h (the last two urgent), and a "data is back after …" message. One instrument silent while its venue talks is its own alert |
+| Idle | No order and no fill for `alerts.idle_min` while the feeds are fresh and the session is not killed | A strategy gated on a stale reference, stuck in a breaker, or a paper venue that never fills |
+| Loop lag | The worst event-loop lag since the last check is above `alerts.loop_lag_ms` | One for the bot, not one per session |
+| Stalled loop | The event loop did not run for `alerts.stall_s` | Sent by a watchdog **thread**, so it goes out while the loop is stuck; it names the line the loop is in (the full stack goes to the log) and a message follows when the loop runs again |
+| Disk | Free space under `state_dir` below `alerts.min_free_gb` | Urgent, repeated hourly, with a recovery message |
+| Clock | See [a slow host clock](#a-slow-host-clock) | Once a day |
+
+**Delivery.** An ordinary message is tried 5 times. An urgent one is retried with a backoff of at most 60 s for up to 24 hours and is kept in `state_dir/outbox.jsonl` until Telegram has accepted it; a restarted bot sends what is still there. When delivery works again after an outage, one line says how many urgent alerts arrived late and the longest delay. The alert loop never waits for a delivery, so one slow chat does not hold back the others.
+
+**Starting.** A session that fails to start at boot (a venue or the resolver was down) is reported with an urgent message, listed in the online message as not started, and tried again after 30 s, 60 s, … at most every 10 minutes (the message repeats every sixth failure) until it runs, someone holds or starts it, or the bot stops. A kill switch that is still armed is not retried: the session is held paused and the chat is told. With `rules: provider`, the venue rules read at the last successful start are kept in `state_dir/rules.json` and used when the venue cannot be reached, so a start during a DNS outage still works. Only 24/7 crypto rules are cached.
+
+**Restarts.** `/set` values are saved with the running session and applied again after a restart of the bot (not after a `/run`, which starts from the config's parameters and drops the saved values) through the same bounds check as `/set`; a value outside today's bounds is reported and the config's value runs. An A/B test does not resume: the restart message names the one that was cut short. `bot check` and the bot's log warn when a tunable bound is above the session's risk limit: a `max_position` bound above `risk.max_position_by_instrument` or `risk.max_position`, and with `bot check --online` a `quote_size` bound whose notional at today's mid exceeds `risk.max_order_notional`, because a `/set` inside the bounds would then get every order refused.
+
+**Research jobs** run at a lower priority, with an address-space limit (`research.max_memory_mb`) and in their own process group, so a study that loads a large tape cannot starve or out-of-memory the sessions and a timeout or `/cancel` kills the job with everything it started. A job that hits the limit fails with a `MemoryError` in its message: raise the limit or study a shorter recording.
+
+### A slow host clock
+
+Feed delay is `ts_init − ts_event`: the machine's receive time minus the venue's stamp. A message cannot arrive before it was sent, so a negative delay means the machine's clock is behind the venue's. When the 5th percentile of a venue's delays over the last 5 minutes (at least 50 samples) is below −20 ms, the bot alerts once a day that the clock is behind that venue by at least that much (the figure is minus the percentile) and `/status` shows the same line. Everything that compares local and venue time is off by that amount: feed delay, data age, markouts, and an order's acknowledgement time against the venue's. Sync the clock: macOS `sudo sntp -sS time.apple.com`; Linux `chronyc makestep` or `timedatectl set-ntp true`. A Docker container uses the host's clock, so fix the host (on Docker Desktop, also restart the VM if the clock drifted while the laptop slept). One host whose clock SNTP reported about 140 ms slow showed a median Binance receive delay of about −60 ms before this check existed (the owner's observation; the figures above are the check's, not a calibration).
+
 ## Safety
 
 - **Who may talk to it.** Only user ids listed in `users` get an answer; a message from anyone else is ignored and logged. The bot answers in private chats, and in a group only if the group's id is in `group_chats` (a group lets everyone in it read the answers).
@@ -310,10 +342,10 @@ Pages read for this section (2026-12-11): Yan's thread above; Johari, Pekelis & 
 - **Old commands.** A command that changes something and was sent more than `stale_command_s` (120 s) ago is refused, so messages queued while the bot was down do not run when it comes back. `--drop-pending` discards them at start.
 - **Bounds.** A chat can only change parameters named in the session's `tunable`, inside their `[min, max]`, and the strategy checks the value as its constructor would. A strategy's own `"strategy_id.param"` bounds hold also when the command names no strategy. Numbers with an exponent beyond ±18 are refused. A chat can never upload or edit a config: sessions are fixed in the config file.
 - **Live trading** needs three things: `allow_live: true` in the bot config, `--allow-live` on the command line and `VIETQUANT_ALLOW_MAINNET=1` in the environment; then only an admin can `/run`, `/flatten`, `/set` or `/ab` a live session, after confirming. The node's own [live guard](live.md#live-mode-and-its-guard) (the config acknowledgement and risk limits) still applies, and `autostart` never starts a live session.
-- **Pause is the kill switch.** `/pause` trips the node's kill switch, which cancels every open order at the broker and refuses new ones. For a testnet or live node the switch is also written to the node's state file and survives a restart: `/resume` re-arms it while the session runs, and `vietquant live kill CONFIG --reset` after it stopped.
-- **Records.** Every command, with its outcome (`ok`, `denied`, `stale`, `refused`, `confirmed`, `cancelled`, `ignored`, `error`), is appended to `state_dir/audit.jsonl`. Every session is recorded (`kinds: all`, gzip) under `state_dir/recordings/<session>/<start time>`.
+- **Pause is the kill switch.** `/pause` trips the node's kill switch, which cancels every open order at the broker and refuses new ones. Every session's switch is written to `state_dir/killswitch/<session>.json` (unless its node config names a `killswitch.state_file`), so it survives a restart of the bot or the container even when the config directory is read-only: `/resume` re-arms it while the session runs; a restart, retry or `autostart` refuses to start a session whose switch is armed (it is held paused and the chat is told), and `/run` is the decision that clears it.
+- **Records.** Every command, with its outcome (`ok`, `denied`, `stale`, `refused`, `confirmed`, `cancelled`, `ignored`, `error`), is appended to `state_dir/audit.jsonl`. Every session is recorded (`kinds: all`, gzip) under `state_dir/recordings/<session>/<start time>`. `state_dir/runs.jsonl` gets a summary line (net P&L, fees, fills, turnover, kill switch) when a session ends and every hour while it runs, so multi-day comparisons of paper sessions survive restarts.
 - **Secrets.** The token is read from the environment, sent only to the Bot API host, and replaced by `***` in every error and log line. Research jobs run as `python -m vietquant …` subprocesses without the token variable in their environment. `api_base` must be `https://` unless it is a loopback address.
-- **Rate limits.** Telegram allows about one message a second per chat, short bursts, 20 messages a minute in a group and about 30 a second overall ([Bot FAQ](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this)). The sender paces each chat with a token bucket (burst 3), sends urgent messages first, retries after the `retry_after` of a 429 answer and on network errors (up to 5 tries), and merges successive edits of one dashboard into the latest. Each user may send `commands_per_minute` (30) commands a minute.
+- **Rate limits.** Telegram allows about one message a second per chat, short bursts, 20 messages a minute in a group and about 30 a second overall ([Bot FAQ](https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this)). The sender paces each chat with a token bucket (burst 3), sends urgent messages first, retries after the `retry_after` of a 429 answer and on network errors (an ordinary message up to 5 tries, an urgent one for a day, see [Operating the bot](#operating-the-bot)), and merges successive edits of one dashboard into the latest (a retry never replaces a newer edit). Each user may send `commands_per_minute` (30) commands a minute.
 
 A chat bot should never be the only way to stop a real trading system: keep `vietquant live kill` and the venue's own tools at hand.
 
@@ -348,7 +380,7 @@ A chat bot should never be the only way to stop a real trading system: keep `vie
 | `group_chats` | none | Groups where listed users may use the bot |
 | `lang` | `vi` | `vi` or `en` for messages, screens, buttons and the command menu |
 | `timezone` | `Asia/Ho_Chi_Minh` (`vi`), `UTC` (`en`) | IANA time zone of the clock times in screens and fill digests |
-| `state_dir` | `~/.vietquant/bot` | Audit log, muted chats, sessions to resume, heartbeat, recordings and job folders (relative to the config) |
+| `state_dir` | `~/.vietquant/bot` | Audit log, muted chats, sessions to resume (and held ones, `/set` values), kill-switch files, saved venue rules, run summaries, alert outbox, heartbeat, recordings and job folders (relative to the config) |
 | `sessions.NAME.config` | (required) | A `paper`, `testnet` or `live` [node config](live.md#node-config-reference), relative to the bot config; `backtest` configs are refused |
 | `sessions.NAME.rules` | `provider` | `provider`: read each instrument's tick, lot and fees from the venue (`vietquant.adapters.rules.provider_rules`); `config`: use the node config's market profile |
 | `sessions.NAME.tunable` | none | `{"param": [min, max]}` for every strategy of the session, or `{"strategy_id.param": [min, max]}` for one |
@@ -359,13 +391,17 @@ A chat bot should never be the only way to stop a real trading system: keep `vie
 | `alerts.loop_lag_ms` | 250 | Event-loop lag |
 | `alerts.rejects_per_min` | 20 | Order rejections in the last minute |
 | `alerts.position_pct` | 90 | Position as a share of its limit |
-| `alerts.silence_s` | 30 | No data for an instrument this long |
+| `alerts.silence_s` | 30 | A venue (or one instrument of a talking venue) silent this long: one alert per outage, again at 5 min, 30 min and 2 h, then a message when the data is back |
+| `alerts.idle_min` | 30 | No order submitted and no fill for this many minutes while the session is not killed and its feeds are fresh (null: off) |
+| `alerts.stall_s` | 30 | The event loop is stuck this long: the watchdog thread sends an urgent alert (null: off) |
+| `alerts.min_free_gb` | 2 | Free disk space under `state_dir` below this raises an urgent alert (null: off) |
 | `alerts.cooldown_s` | 300 | Shortest time between two alerts of one kind |
 | `alerts.fills` | `off` | Fill digests every 10 s: `off`, `silent` (no sound) or `on` |
 | `research.timeout_s`, `research.max_jobs` | 900, 1 | Research job time limit; jobs that run at once (the rest wait) |
+| `research.max_memory_mb` | 768 | Address-space limit of a research job (`RLIMIT_AS`; null: none); a job also runs at a lower priority (`nice 10`) and in its own process group, killed whole on a timeout or `/cancel` |
 | `confirm_s`, `stale_command_s`, `commands_per_minute` | 60, 120, 30 | See Safety |
 | `allow_live` | false | One of the three live gates |
-| `recordings_max_gb` | 20 | Delete the oldest recordings under `state_dir/recordings` beyond this size (null: keep all) |
+| `recordings_max_gb` | 20 | Delete the oldest recordings under `state_dir/recordings` beyond this size, every 10 minutes (null: keep all) |
 
 Unknown keys are refused, so a typo fails at start rather than being ignored.
 
@@ -380,15 +416,16 @@ from vietquant.bot.telegram import TelegramTransport
 
 - `BotConfig.load(path, setup=False)` validates a config file.
 - `TelegramTransport(token, api_base=..., poll_timeout_s=50, drop_pending=False)`: the poller and sender threads; `send`, `edit`, `answer`, `send_file` and `set_commands` return futures on the event loop.
-- `SessionManager(config, allow_live=False, notify=None, node_factory=None, rules_factory=None, provider_factory=None)` owns the sessions: `start`, `stop`, `pause`, `resume`, `flatten`, `pause_all`, `set_param`, `params`, `start_ab`, `stop_ab` (`start_ab` takes `outcome`, `statistic`, `alpha`, `effect`, `auto_stop` and `cuped`). Sessions run on the bot's event loop with `TradingNode.run_live`, so a command reads a session's state between two events without locks. The factories are injection points for tests.
-- `SessionMonitor(runtime, pairs=..., limits=...)` subscribes to a node's bus and keeps the statistics behind the views in bounded memory: `pnl()`, `positions()`, `fill_table()`, `latency()`, `lead()`, `alerts(cfg)`.
+- `SessionManager(config, allow_live=False, notify=None, node_factory=None, rules_factory=None, provider_factory=None)` owns the sessions: `start`, `stop`, `pause`, `resume`, `flatten`, `pause_all`, `set_param`, `params`, `held`, `resume_saved` (returns `Resumed` records: minutes left, `/set` values applied again or reset, the A/B test that was cut), `last_recording`, `prune_recordings`, `start_ab`, `stop_ab` (`start_ab` takes `outcome`, `statistic`, `alpha`, `effect`, `auto_stop` and `cuped`). Sessions run on the bot's event loop with `TradingNode.run_live`, so a command reads a session's state between two events without locks. The factories are injection points for tests.
+- `SessionMonitor(runtime, pairs=..., limits=..., instruments=...)` subscribes to a node's bus and keeps the statistics behind the views in bounded memory: `pnl()`, `positions()`, `fill_table()`, `latency()`, `lead()`, `alerts(cfg)`.
 - `Bot(config, transport, sessions=..., setup=False)`; `await bot.run()` until `await bot.stop()`.
 - `CrossVenueMaker.set_param(name, value)` and `params()` are what `/set` calls; another strategy becomes tunable from the chat by defining `TUNABLE`, `params()` and `set_param()`.
 
 ## Limits
 
 - The commands were exercised against a loopback stand-in for the Bot API with live market feeds, inside the container too; against Telegram's servers only the connection, the greeting and `getMe` were checked.
-- One process, one machine: sessions run in the bot's process, so stopping the bot stops them; they start again when it comes back, with fresh positions in paper mode (a paper account does not survive a restart). Testnet and live nodes keep their kill-switch state file.
+- One process, one machine: sessions run in the bot's process, so stopping the bot stops them; they start again when it comes back, with fresh positions in paper mode (a paper account does not survive a restart; `runs.jsonl` keeps the summaries). Every session keeps its kill-switch state file in `state_dir`.
+- The alert outbox, the watchdog and the retries were exercised against the loopback stand-in of the Bot API and scripted outages, not against a real Telegram outage.
 - The A/B test measures one market's blocks one after another; inventory and market regimes carry over between blocks, and a few blocks give a wide confidence sequence ([limits](#ab-testing)).
 - Markouts use the mid when the bot heard the fill; a paper fill is stamped by the paper venue, not by an exchange.
 - Discord is not built.

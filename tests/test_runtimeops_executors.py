@@ -10,14 +10,16 @@ from decimal import Decimal as D
 import pytest
 
 from vietquant.backtest.algos import AlgoStrategy, Iceberg, Pov, SpreadGated, Twap, Vwap
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData
 from vietquant.markets.base import PriceBand
 from vietquant.runtime.executors import AlgoExecutor, algo_from_config
-from vietquant.runtime.node import Runtime, rules_from_instrument
+from vietquant.runtime.kernel import Runtime
 from vietquant.runtime.replay import bar_events
+from vietquant.runtime.rules import rules_from_instrument
 from vietquant.runtime.strategy import Strategy as RuntimeStrategy
 from vietquant.runtime.strategy import make_strategy
 from vietquant.runtime.venues.sim import SimulatedVenue

@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from vietquant import lab
 from vietquant.app.errors import ApiError
+from vietquant.data.spec import load_data
+from vietquant.distribution import AgentsNotInstalled, needs_agents
 
 if TYPE_CHECKING:
     from vietquant.app.server import AppServer
@@ -329,7 +332,7 @@ def _check_data(app: AppServer, data: object, *, max_periods: int, max_symbols: 
 
 
 def _load(app: AppServer, spec: dict) -> Any:
-    return lab.load_data(spec, base_dir=app.workspace)
+    return load_data(spec, base_dir=app.workspace)
 
 
 def _expected(exc: Exception) -> ApiError:
@@ -352,6 +355,12 @@ def _research_errors() -> tuple[type[Exception], ...]:
 def _space_names(space: object) -> list[str]:
     if not isinstance(space, dict) or not space:
         raise _invalid("space must list at least one parameter to search.", "space")
+    from vietquant.research.search import SearchError, check_untrusted_spec
+
+    try:
+        check_untrusted_spec(space)
+    except SearchError as exc:
+        raise _invalid(str(exc), "space") from None
     dims = space.get("params") if isinstance(space.get("params"), dict) else space
     if not 1 <= len(dims) <= MAX_OPT_DIMS:
         raise _invalid(f"Search 1 to {MAX_OPT_DIMS} parameters at a time.", "space")
@@ -1127,12 +1136,21 @@ ASK_LANGS = ("vi", "en")
 _CATEGORY_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,39}")
 
 
-def _ask_engine() -> Any:
-    """The ask engine module; a build without it answers 501 instead of crashing."""
+@contextmanager
+def _agents_feature(feature: str) -> Iterator[None]:
+    """Imports of the ``vietquant-agents`` distribution: without it the page gets a 501 that
+    names the distribution and the install command instead of a crash."""
     try:
-        from vietquant import ask
-    except ImportError:
-        raise ApiError(501, "unavailable", "The ask engine is not part of this build.") from None
+        with needs_agents(feature):
+            yield
+    except AgentsNotInstalled as exc:
+        raise ApiError(501, "unavailable", str(exc)) from None
+
+
+def _ask_engine() -> Any:
+    """The ask engine module."""
+    with _agents_feature("the ask engine"):
+        import vietquant.ask as ask
     return ask
 
 
@@ -1170,9 +1188,10 @@ def ask_plan(body: object) -> dict[str, Any]:
 def ask_run(app: AppServer, body: object) -> dict[str, Any]:
     """Run a question end to end.  The plan is rebuilt here from the question text, never taken
     from the client, so a request cannot ask for steps the planner would not produce."""
-    from vietquant.card.render import to_html, to_markdown
-
     ask = _ask_engine()
+    with _agents_feature("the card endpoint"):
+        from vietquant.card.render import to_html, to_markdown
+
     question, lang, obj = _ask_request(body)
     seed = _number(obj, "seed", None, 0, 2**32 - 1, integer=True)
     trials = _number(obj, "max_trials", MAX_ASK_TRIALS, 1, MAX_ASK_TRIALS, integer=True)
@@ -1206,12 +1225,8 @@ def _pair(value: object) -> dict[str, str]:
 
 def recipe_list(query: Mapping[str, list[str]]) -> dict[str, Any]:
     """Example questions (the recipe library), optionally for one category."""
-    try:
-        from vietquant import recipes
-    except ImportError:
-        raise ApiError(
-            501, "unavailable", "The recipe library is not part of this build."
-        ) from None
+    with _agents_feature("the recipe library"):
+        import vietquant.recipes as recipes
     category = query.get("category", [""])[0] or None
     if category is not None and not _CATEGORY_RE.fullmatch(category):
         raise _invalid("category must be a short lowercase name.", "category")

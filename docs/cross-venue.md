@@ -333,6 +333,10 @@ inventory, with the risk-averse queue, 100 ms of order latency each way, a risk 
 
 ### A four-hour session
 
+This session, its replays and the runtime replays under [out of sample](#out-of-sample) ran the paper venue
+before 2026-12-15. That venue matched orders on the local arrival clock and counted the queue in whole coins, and
+both favour fills on Hyperliquid's lagging feed. [Round 3](#round-3-the-exchange-clock-venue) measures how much.
+
 Run from a laptop in Vietnam from 04:03 to 08:03 UTC on 2026-12-09, the day after the recordings above, with the
 settings chosen there:
 
@@ -424,12 +428,18 @@ found:
 
 ### The controls
 
-Every control is off by default, and with all of them off the maker is the one described above (the replay of the
-paper session in backtest mode gives −117.86 USD, as before the change). They are implemented in both engines,
+Every control is off by default except `max_feed_lag_s`, which is on at 2 s, and with all of them off the maker is the
+one described above (the replay of the paper session in backtest mode gives −117.86 USD, as before the change, with
+`max_feed_lag_s: 0`, the setting it ran with). They are implemented in both engines,
 `CrossVenueMaker` in `vietquant.hft.strategies` and `cross_venue_maker` in `vietquant.runtime.cross_venue`, with the
 same state machine in floats and nanoseconds, and `tests/test_regime_maker.py` feeds both the same synthetic tape (a
 calm start, a run up, a 15 bps spike, a run down, a chop) and asserts that they send the same orders at the same
-instants for the default, the volatility, the trend and the breaker settings. The runtime parameters, in seconds,
+instants for the default, the volatility, the trend and the breaker settings. On other tapes the two can still part
+with the controls on, because they do not wake at the same events: the tick maker also wakes on a trade print of its
+own book, on an order acknowledgement and on a cancel that lost the race to a fill, which the runtime maker does not
+hear, so a control sampled at every wake-up (the breaker range, the markout score) can take one sample more or fewer.
+`tests/test_hft_engine_parity.py` lines those wake-ups up and then asserts equal fills for the plain maker and the
+regime, breaker and markout settings over a grid of seeds and latencies. The runtime parameters, in seconds,
 are listed in `TUNABLE` and can be changed from the [bot](bot.md) with `/set`; the tick simulator's fields have the
 same names with `_ns` for `_s`.
 
@@ -441,6 +451,7 @@ same names with `_ns` for `_s`.
 | `tox_bps`, `tox_horizon_s`, `tox_fills`, `tox_pause_s` | 0, 2, 4, 30 | Each own fill is scored `tox_horizon_s` later as `side * (fair / fill price - 1)` in bps. When the mean of the last `tox_fills` scores is below `-tox_bps`, both quotes are pulled for `tox_pause_s`. |
 | `count_resting` | off | A quote is sent only if the position plus every working order of its side (including a replaced one whose cancel is still in flight) plus the new quote stays within `max_position`. It trades quoting time for a hard cap. |
 | `stale_on_silence` | off | The reference is stale when none of its best prices or sizes changed for `max_ref_age_s`, not when its mid alone stood still. Needs a reference that delivers every quote. |
+| `max_feed_lag_s` | 2.0 (0 turns it off) | Both quotes are pulled at every wake-up (market event or timer) if the traded touch or the reference is older than this many seconds. Age is `now - ts_event` of the latest quote or book event of each instrument, with `now` the node clock, so it counts a feed that arrives late, time an event spent in the node's queue, and a feed that has gone silent. The tick simulator measures the same on its local clock (`max_feed_lag_ns`, same default). Pulls are counted as `lag_pulls` in the status line, apart from `stale_pulls`. Tunable. |
 
 Counters: `breaker_trips`, `tox_trips`, `paused` (wake-ups spent paused) and `trend_pulls`; the runtime's status log
 line carries them. A session with `stale_on_silence` on will show `reference_age` violations in the
@@ -710,7 +721,9 @@ also runs `v3` and `k3`, the same two sessions with a 4.5 bps half spread ([edge
 ### Edge per fill
 
 This study asked two questions: which fills lose, and does any setting of the maker remove them? It used the
-Docker bot's paper sessions `xv` ($20,000) and `k1` ($1,000) on these windows:
+Docker bot's paper sessions `xv` ($20,000) and `k1` ($1,000) on these windows. Its replays ran on the paper venue's
+old arrival clock. [Round 3](#round-3-the-exchange-clock-venue) repeats them on the exchange clock, and its numbers
+replace the ones below.
 
 * **Window A, for choosing:** 2026-12-11, 10:52 to 16:16 UTC.
 * **Three test windows**, never used to choose:
@@ -800,6 +813,88 @@ What this shows:
 
 These are 5.4 hours for choosing and 5.9 for testing, all replays of paper sessions. Results on paper are not results
 on the venue.
+
+### Round 3: the exchange-clock venue
+
+The replays above ran the paper venue as it was before 2026-12-15. It had two faults, and both favour fills:
+
+* **It matched orders on the local arrival clock.** Hyperliquid's feed reaches the Docker bot 0.2 to 0.3 s after its
+  exchange stamps. So an order could fill against a print that happened at the exchange before the order could have
+  got there.
+* **It counted the queue in whole coins.** With 0.3 BTC ahead of an order, the queue rounded to nothing, and the
+  order stood at the front.
+
+The venue now matches on the [exchange clock](live.md#venues) and counts the queue in lots (`match_clock` and
+`queue_unit` in the venue config). Round 3 repeats the study on it. The design was written down before any replay:
+the same windows, the same base configs, the same seven settings on A, the same rule and the same tests.
+
+* `clock_offset_ns` is 120 ms. The host clock measured 0.14 s behind `time.apple.com` and the container clock 0.019 s
+  ahead of the host.
+* Order latency is 200 ms out and 300 ms back. **This is assumed, not measured:** no order has been sent to the venue
+  yet.
+* Reports still in flight when the data ends are delivered.
+* **The feed-age guard was off.** These replays ran with `max_feed_lag_s: 0`, which was the default at the time (it is
+  now 2.0, see [the controls](#the-controls)). To reproduce them, set `"max_feed_lag_s": 0` in every maker's `params`; with
+  the default, a maker pulls its quotes whenever the Hyperliquid touch or the Binance reference is more than 2 s old, so
+  the fill counts below will differ.
+* **They predate the same-block rule.** The venue now matches a print before the book change of its exchange block
+  ([queue models](live.md#queue-latency-and-liquidity-models-ticks)); the tables below come from the venue before
+  that change. Rerun on the current venue with the guard off, v2 on A makes 419 fills for −37.78 USD (412 and −41.29
+  below) and the 4.5 bps half spread 244 fills for −10.96 USD (252 and −13.25), so the conclusions stand. With the
+  guard at its 2 s default, v2 on A makes 206 fills for −40.72 USD: the Binance reference reached the bot more than
+  2 s after its exchange stamp for 5.9 % of the window (up to 26 s; the Hyperliquid feeds never did), and the guard
+  pulled the quotes then.
+
+**Seven settings on window A** (`xv`, 5.4 hours, USD):
+
+| Setting (v2 with one change) | Fills | Fees | Net BTC | Net ETH | **Net** | Paired *t* |
+|---|---:|---:|---:|---:|---:|---:|
+| v2 | 412 | 44.30 | −18.00 | −23.29 | **−41.29** | |
+| `skew_bps` 1.75 | 377 | 39.55 | +4.88 | −34.47 | **−29.59** | 0.54 |
+| `skew_bps` 0 | 308 | 34.01 | −6.97 | −97.08 | **−104.05** | −0.95 |
+| `requote_ticks` 1 | 296 | 31.53 | −2.59 | −58.72 | **−61.31** | −1.21 |
+| trend pull 2 bps, 1 s half-life | 460 | 45.87 | +5.83 | −43.61 | **−37.78** | 0.17 |
+| trend pull 3 bps, 1 s half-life | 523 | 52.54 | +5.84 | −32.52 | **−26.68** | 1.03 |
+| **`half_spread_bps` 4.5** | 252 | 26.75 | +15.25 | −28.50 | **−13.25** | 1.14 |
+
+Every setting loses on A. The rule picks the 4.5 bps half spread again (*t* 1.14, above 1).
+
+**The test.** Net in USD, with fills in brackets:
+
+| Window | Hours | `xv`: v2 | `xv`: 4.5 bps | *t* | `k1`: v2 | `k1`: 4.5 bps | *t* |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A (chosen on) | 5.4 | −41.29 (412) | −13.25 (252) | 1.14 | −6.53 (537) | −4.96 (332) | 0.68 |
+| 2026-12-11 09:30 | 1.35 | +1.61 (12) | −0.59 (7) | −0.47 | +0.04 (12) | −0.46 (8) | −0.99 |
+| 2026-12-15 02:25 | 1.83 | −9.29 (54) | −17.35 (34) | −1.09 | +0.41 (64) | −0.45 (47) | −1.30 |
+| 2026-12-15 04:38 | 2.76 | −16.23 (85) | +7.99 (49) | 1.76 | −0.98 (131) | −0.72 (83) | 0.23 |
+| **All test windows** (37 blocks) | 5.9 | −23.91 | −9.95 | **0.82** | −0.53 | −1.63 | **−0.82** |
+
+What round 3 shows:
+
+* **On a venue that does not favour fills, v2 loses.** It lost on every window but the smallest: −65.20 USD in 11.3
+  hours for `xv`. Round 2 had it at −23.38 on A and +30.47 on the test windows. The arrival clock and the whole-coin
+  queue made the difference.
+* **The 4.5 bps half spread is not established.** On the test windows it gained 0.38 USD a block for `xv` (*t* 0.82,
+  always-valid p 0.81) and lost 0.03 for `k1` (*t* −0.82, p 0.64).
+* **Requoting ETH on every tick contradicts itself.** The round-2 hypothesis, run again:
+  * on A it lost −76.72 USD (*t* −2.04 against v2);
+  * on the test windows it gained 1.08 USD a block (*t* 2.10, p 0.45).
+
+  It passes the declared test-window rule but loses heavily on A, so it is not established either.
+* **Latency moves the result more than any setting.** This is a check of the assumption, not a choice. v2 on A:
+
+  | Latency, out / back | Net USD | Fills |
+  |---|---:|---:|
+  | 100 ms / 100 ms | −62.16 | 404 |
+  | 200 ms / 300 ms (assumed) | −41.29 | 412 |
+  | 600 ms / 300 ms | −170.51 | 864 |
+
+  At 600 ms out, quotes stay up long after the price has moved, and they are picked off twice as often. The Docker
+  bot's paper sessions used 600 ms out and 300 ms back from 2026-12-15, so read their results in that light.
+
+The maker has no measured edge. These are replays of paper sessions on an assumed latency. The test that decides is
+real orders on the venue, starting with the testnet ([live crypto](live-crypto.md)), compared with this replay
+([divergence report](hft-calibration.md#divergence)).
 
 ## Diagnostics
 

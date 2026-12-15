@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from vietquant.bench.runners import TransportError
+from vietquant.evalbench.runners import TransportError
 from vietquant.evals import judge as judge_module
 from vietquant.evals.core import BenchmarkSpec, EvalError, EvalItem, Score, Target
 from vietquant.evals.run import (

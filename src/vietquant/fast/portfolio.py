@@ -306,7 +306,7 @@ class TradeRecords:
         """Trades still open at the last bar."""
         return self.columns["reason"] == OPEN
 
-    def select(self, set: int | None = None, symbol: str | None = None) -> TradeRecords:  # noqa: A002
+    def select(self, set: int | None = None, symbol: str | None = None) -> TradeRecords:
         """The rows of one parameter set and/or symbol."""
         keep = np.ones(len(self), dtype=bool)
         if set is not None:

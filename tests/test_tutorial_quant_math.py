@@ -75,7 +75,7 @@ def session() -> Iterator[dict[str, Any]]:
         for code, expected in blocks:
             buffer = io.StringIO()
             with redirect_stdout(buffer):
-                exec(compile(code, "<tutorial 29>", "exec"), namespace)  # noqa: S102
+                exec(compile(code, "<tutorial 29>", "exec"), namespace)
             outputs.append((buffer.getvalue(), expected))
         namespace["__elapsed__"] = time.perf_counter() - started
         namespace["__outputs__"] = outputs

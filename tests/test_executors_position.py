@@ -9,7 +9,8 @@ from decimal import Decimal
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.executors import (
     Barriers,
     CloseType,
@@ -315,7 +316,8 @@ def test_exits_follow_an_entry_that_fills_over_several_bars():
 def test_wall_clock_time_limit_on_a_quote_feed():
     from vietquant.runtime.events import QuoteTick
     from vietquant.runtime.executors import RuntimeExecutorStrategy
-    from vietquant.runtime.node import Runtime, rules_from_instrument
+    from vietquant.runtime.kernel import Runtime
+    from vietquant.runtime.rules import rules_from_instrument
     from vietquant.runtime.venues.sim import SimulatedVenue
 
     rules = {"SIM:A": rules_from_instrument("SIM", Instrument("A"), currency="USD")}

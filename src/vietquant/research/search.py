@@ -32,6 +32,7 @@ import ast
 import functools
 import math
 import random
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -50,6 +51,10 @@ __all__ = [
     "HyperbandSampler",
     "Int",
     "LOSSES",
+    "MAX_CONDITIONS",
+    "MAX_DRAW_TRIES",
+    "MAX_EXPRESSION_CHARS",
+    "MAX_GRID_POINTS",
     "LatinHypercubeSampler",
     "Objective",
     "RandomSampler",
@@ -61,6 +66,7 @@ __all__ = [
     "TPESampler",
     "compile_expression",
     "make_objective",
+    "check_untrusted_spec",
     "make_sampler",
 ]
 
@@ -122,6 +128,11 @@ _ALLOWED = (
 
 _MAX_INT_BITS = 4096
 _MAX_EXPONENT = 64
+MAX_GRID_POINTS = 100_000  # points of one (unconditioned) grid, and levels of one dimension
+MAX_DRAW_TRIES = 10_000  # rejection-sampling attempts per draw (``Space(max_tries=...)`` clamps)
+MAX_CONDITIONS = 32  # conditions, pairs and derived parameters accepted from untrusted callers
+MAX_EXPRESSION_CHARS = 1_000
+_CHECK_EVERY = 256  # iterations between deadline checks in the draw and grid loops
 
 
 def _checked_pow(a: Any, b: Any) -> Any:
@@ -144,19 +155,30 @@ def _checked_mul(a: Any, b: Any) -> Any:
     return a * b
 
 
+def _checked_mod(a: Any, b: Any) -> Any:
+    """``a % b`` for numbers only: ``'%999999999d' % x`` would build a huge string."""
+    if isinstance(a, str | bytes | list | tuple) or isinstance(b, str | bytes | list | tuple):
+        raise SearchError("expression modulo needs numbers")
+    return a % b
+
+
 class _Bound(ast.NodeTransformer):
-    """Route ``*`` and ``**`` through the checked helpers."""
+    """Route ``*``, ``**`` and ``%`` through the checked helpers."""
 
     def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
         self.generic_visit(node)
-        helper = {ast.Pow: "__vq_pow", ast.Mult: "__vq_mul"}.get(type(node.op))
+        helper = {ast.Pow: "__vq_pow", ast.Mult: "__vq_mul", ast.Mod: "__vq_mod"}.get(type(node.op))
         if helper is None:
             return node
         call = ast.Call(ast.Name(helper, ast.Load()), [node.left, node.right], [])
         return ast.copy_location(call, node)
 
 
-_HELPERS: dict[str, Callable[..., Any]] = {"__vq_pow": _checked_pow, "__vq_mul": _checked_mul}
+_HELPERS: dict[str, Callable[..., Any]] = {
+    "__vq_pow": _checked_pow,
+    "__vq_mul": _checked_mul,
+    "__vq_mod": _checked_mod,
+}
 
 
 def compile_expression(text: str, names: Sequence[str] | None = None) -> Callable[[Mapping], Any]:
@@ -180,13 +202,20 @@ def compile_expression(text: str, names: Sequence[str] | None = None) -> Callabl
             raise SearchError(f"expression {text!r} may only call {sorted(_FUNCS)}")
         if isinstance(node, ast.Name) and node.id not in _FUNCS:
             used.add(node.id)
+        if (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, ast.Mod)
+            and isinstance(node.left, ast.Constant)
+            and isinstance(node.left.value, str | bytes)
+        ):
+            raise SearchError(f"expression {text!r} may not format strings with %")
     if names is not None and used - set(names):
         raise SearchError(f"expression {text!r} uses unknown names {sorted(used - set(names))}")
     tree = ast.fix_missing_locations(_Bound().visit(tree))
     code = compile(tree, "<expression>", "eval")
 
     def evaluate(params: Mapping[str, Any]) -> Any:
-        return eval(code, {"__builtins__": {}, **_FUNCS, **_HELPERS}, dict(params))  # noqa: S307 - whitelisted AST
+        return eval(code, {"__builtins__": {}, **_FUNCS, **_HELPERS}, dict(params))
 
     return evaluate
 
@@ -196,6 +225,14 @@ def compile_expression(text: str, names: Sequence[str] | None = None) -> Callabl
 
 def _clip(u: float) -> float:
     return min(max(u, 0.0), math.nextafter(1.0, 0.0))
+
+
+def _check_levels(count: int, kind: str) -> None:
+    if count > MAX_GRID_POINTS:
+        raise SearchError(
+            f"a {kind} dimension would need {count} levels; the limit is {MAX_GRID_POINTS} "
+            "(give a coarser step or fewer points)"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,10 +270,15 @@ class Int:
             return _clip((math.log(value + 0.5) - lo) / (hi - lo))
         return _clip((round((value - self.low) / self.step) + 0.5) / self.size)
 
+    def count(self, points: int | None = None) -> int:
+        """Upper bound of ``len(self.levels(points))``, without building the levels."""
+        return self.size if points is None or points >= self.size else max(points, 0)
+
     def levels(self, points: int | None = None) -> list[int]:
-        every = list(range(self.low, self.high + 1, self.step))
-        if points is None or points >= len(every):
-            return every
+        count = self.count(points)
+        _check_levels(count, "Int")
+        if points is None or points >= self.size:
+            return list(range(self.low, self.high + 1, self.step))
         return sorted({self.from_unit((i + 0.5) / points) for i in range(points)})
 
     def contains(self, value: Any) -> bool:
@@ -283,13 +325,21 @@ class Float:
             return _clip((math.log(value) - lo) / (hi - lo))
         return _clip((value - self.low) / (self.high - self.low))
 
-    def levels(self, points: int | None = None) -> list[float]:
+    def count(self, points: int | None = None) -> int:
+        """``len(self.levels(points))``, without building the levels."""
         if self.step is not None and points is None:
-            count = int(math.floor((self.high - self.low) / self.step + 1e-9)) + 1
-            return [min(self.low + i * self.step, self.high) for i in range(count)]
-        n = 5 if points is None else points
-        if n < 1:
+            span = (self.high - self.low) / self.step
+            return (1 << 62) if not math.isfinite(span) else min(int(span + 1e-9), 1 << 62) + 1
+        return 5 if points is None else points
+
+    def levels(self, points: int | None = None) -> list[float]:
+        count = self.count(points)
+        if count < 1:
             raise SearchError("points must be >= 1")
+        _check_levels(count, "Float")
+        if self.step is not None and points is None:
+            return [min(self.low + i * self.step, self.high) for i in range(count)]
+        n = count
         if n == 1:
             return [self.from_unit(0.5)]
         return [self.from_unit(i / (n - 1)) for i in range(n)]
@@ -328,6 +378,9 @@ class Categorical:
 
     def to_unit(self, value: Any) -> float:
         return (self.index(value) + 0.5) / len(self.choices)
+
+    def count(self, points: int | None = None) -> int:
+        return len(self.choices)
 
     def levels(self, points: int | None = None) -> list[Any]:
         return list(self.choices)
@@ -391,7 +444,9 @@ class Space:
     sampled *and derived* parameters; ``pairs`` are ``(a, op, b)`` triples with ``op`` in
     ``< <= > >= != ==``; ``derived`` maps a name to an expression or callable computing it from
     the sampled parameters (so ``{"slow": "fast * 3"}`` ties two parameters together).
-    Infeasible draws are rejected up to ``max_tries`` times.
+    Infeasible draws are rejected up to ``max_tries`` times (at most :data:`MAX_DRAW_TRIES`).
+    A grid above :data:`MAX_GRID_POINTS` points is refused before it is enumerated, and an
+    optional ``deadline`` (``time.monotonic()``) stops the draw and grid loops.
     """
 
     def __init__(
@@ -407,9 +462,10 @@ class Space:
             raise SearchError("a space needs at least one dimension")
         if max_tries < 1:
             raise SearchError("max_tries must be >= 1")
+        self.deadline: float | None = None  # ``time.monotonic()`` limit for draw/grid loops
         self.dims: dict[str, Dim] = {str(k): _dim_from_spec(str(k), v) for k, v in dims.items()}
         self.names: tuple[str, ...] = tuple(self.dims)
-        self.max_tries = max_tries
+        self.max_tries = min(max_tries, MAX_DRAW_TRIES)
         known = set(self.names) | set(derived or {})
         clash = set(self.names) & set(derived or {})
         if clash:
@@ -459,7 +515,7 @@ class Space:
         for dim in self.dims.values():
             if isinstance(dim, Float) and dim.step is None:
                 return None
-            total *= len(dim.levels())
+            total *= dim.count()
         return total
 
     def complete(self, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -490,9 +546,15 @@ class Space:
         params = self.from_unit(vec)
         return params if self.feasible(params) else None
 
+    def _check_deadline(self) -> None:
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise SearchError("the search deadline passed while sampling the space")
+
     def draw(self, rng: random.Random) -> dict[str, Any]:
         """One feasible uniform draw (rejection sampling)."""
-        for _ in range(self.max_tries):
+        for i in range(self.max_tries):
+            if i % _CHECK_EVERY == _CHECK_EVERY - 1:
+                self._check_deadline()
             params = self.point([rng.random() for _ in self.names])
             if params is not None:
                 return params
@@ -501,12 +563,25 @@ class Space:
     def grid(self, points: int | None = None) -> list[dict[str, Any]]:
         """Cartesian product (first dimension varies slowest), filtered by the conditions.
 
-        ``points`` caps the levels of every dimension (continuous floats default to 5)."""
+        ``points`` caps the levels of every dimension (continuous floats default to 5).  The size
+        of the grid is computed first and refused above :data:`MAX_GRID_POINTS`."""
         import itertools
 
+        if points is not None and points < 1:
+            raise SearchError("points must be >= 1")
+        total = 1
+        for name in self.names:
+            total *= self.dims[name].count(points)
+            if total > MAX_GRID_POINTS:
+                raise SearchError(
+                    f"the grid has more than {MAX_GRID_POINTS} points; "
+                    "use fewer dimensions, a coarser step or fewer points per dimension"
+                )
         axes = [self.dims[n].levels(points) for n in self.names]
         out = []
-        for combo in itertools.product(*axes):
+        for i, combo in enumerate(itertools.product(*axes)):
+            if i % _CHECK_EVERY == _CHECK_EVERY - 1:
+                self._check_deadline()
             params = self.complete(dict(zip(self.names, combo, strict=True)))
             if self.feasible(params):
                 out.append(params)
@@ -518,6 +593,34 @@ class Space:
         for name, dim in self.dims.items():
             if name not in params or not dim.contains(params[name]):
                 raise SearchError(f"parameter {name!r} is missing or outside its dimension")
+
+
+def check_untrusted_spec(spec: Mapping[str, Any]) -> None:
+    """Refuse a JSON space spec that is too large to be safe to run for an untrusted caller:
+    more than :data:`MAX_CONDITIONS` conditions, pairs or derived parameters, an expression
+    longer than :data:`MAX_EXPRESSION_CHARS`, or ``max_tries`` above :data:`MAX_DRAW_TRIES`.
+    Specs without a ``params`` key carry only dimensions and pass."""
+    if not isinstance(spec.get("params"), Mapping):
+        return
+    for key in ("conditions", "pairs"):
+        items = spec.get(key) or ()
+        if not isinstance(items, Sequence) or isinstance(items, str):
+            raise SearchError(f"space.{key} must be a list")
+        if len(items) > MAX_CONDITIONS:
+            raise SearchError(f"space.{key} is limited to {MAX_CONDITIONS} entries")
+    derived = spec.get("derived") or {}
+    if not isinstance(derived, Mapping):
+        raise SearchError("space.derived must be an object")
+    if len(derived) > MAX_CONDITIONS:
+        raise SearchError(f"space.derived is limited to {MAX_CONDITIONS} entries")
+    for text in (*(spec.get("conditions") or ()), *derived.values()):
+        if not isinstance(text, str) or len(text) > MAX_EXPRESSION_CHARS:
+            raise SearchError(
+                f"space expressions must be strings of at most {MAX_EXPRESSION_CHARS} characters"
+            )
+    tries = spec.get("max_tries", 1000)
+    if isinstance(tries, bool) or not isinstance(tries, int) or not 1 <= tries <= MAX_DRAW_TRIES:
+        raise SearchError(f"space.max_tries must be an integer from 1 to {MAX_DRAW_TRIES}")
 
 
 # ----------------------------------------------------------------------- samplers

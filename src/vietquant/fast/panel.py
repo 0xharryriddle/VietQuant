@@ -60,7 +60,7 @@ class Panel:
     @classmethod
     def from_arrays(
         cls,
-        open: Any,  # noqa: A002 - mirrors the bar field name
+        open: Any,
         close: Any,
         symbols: Sequence[str] | None = None,
         ts_ns: Any = None,

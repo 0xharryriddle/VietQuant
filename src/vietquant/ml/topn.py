@@ -39,8 +39,10 @@ from decimal import Decimal
 from typing import Any
 
 from vietquant import analytics
-from vietquant.backtest.engine import BacktestConfig, BacktestResult, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission, FixedBpsSlippage
+from vietquant.backtest.result import BacktestResult
 from vietquant.core.domain import Bar, Instrument, OrderStatus, from_ns, to_ns
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.ml.strategy import MLSignalStrategy

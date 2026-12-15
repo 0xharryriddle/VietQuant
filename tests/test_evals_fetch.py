@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from vietquant.bench.runners import TransportError
+from vietquant.evalbench.runners import TransportError
 from vietquant.evals import fetch as F
 from vietquant.evals.core import BenchmarkSpec, EvalError, Source
 

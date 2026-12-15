@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from vietquant.portfolio._linalg import check_covariance, dot, matvec, quad
+from vietquant.numerics.linalg import check_covariance, dot, matvec, quad_form
 from vietquant.portfolio._qp import solve_qp
 from vietquant.portfolio.lp import LPModel
 from vietquant.portfolio.optimize import Allocation, _names
@@ -84,7 +84,7 @@ def enhanced_index(
 
     def te(w: Sequence[float]) -> float:
         d = [a - b for a, b in zip(w, bench, strict=True)]
-        return math.sqrt(max(quad(sigma, d), 0.0))
+        return math.sqrt(max(quad_form(sigma, d), 0.0))
 
     def stats(w: Sequence[float], lam: float, note: str, converged: bool, kkt: float) -> Allocation:
         active = dot(s, [a - b for a, b in zip(w, bench, strict=True)])

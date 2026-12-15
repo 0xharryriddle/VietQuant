@@ -290,7 +290,7 @@ class Context:
         state = self._time()
         return () if state is None else tuple(state.frames)
 
-    def _frame(self, timeframe: str, symbol: str):  # noqa: ANN202
+    def _frame(self, timeframe: str, symbol: str):
         state = self._time()
         if state is None:
             raise RuntimeError("this run has no time state: timeframes need the bar engine")
@@ -1069,7 +1069,7 @@ class Strategy(ABC):
             state = live[0]
             state.add_consolidator(state.owner_of(self), symbol, consolidator, handler)
 
-    def _vq_warmup_spec(self):  # noqa: ANN202
+    def _vq_warmup_spec(self):
         own = self.__dict__
         decl = own.get("_vq_decl_")
         spec = None if decl is None else decl.warmup
@@ -1228,7 +1228,7 @@ class BuyAndHold(Strategy):
         self._gross = gross
         self._targets: dict[str, float] = {}
 
-    def on_start(self, ctx: Context) -> None:  # noqa: B027
+    def on_start(self, ctx: Context) -> None:
         symbols = _resolve(ctx, self._weights.keys() if self._weights else None)
         raw = self._weights or dict.fromkeys(symbols, 1.0)
         total = sum(raw.values())
@@ -1267,7 +1267,7 @@ class SmaCrossover(Strategy):
         self._fast_sums = _RunningSum(fast)
         self._slow_sums = _RunningSum(slow)
 
-    def on_start(self, ctx: Context) -> None:  # noqa: B027
+    def on_start(self, ctx: Context) -> None:
         self._universe = _resolve(ctx, self._selection)
         self._long = set()
         self._fast_sums = _RunningSum(self._fast)
@@ -1301,7 +1301,7 @@ class _Periodic(Strategy):
         self._every = rebalance_every
         self._since: int | None = None
 
-    def on_start(self, ctx: Context) -> None:  # noqa: B027
+    def on_start(self, ctx: Context) -> None:
         self._since = None
 
     def on_bar(self, ctx: Context) -> None:
@@ -1403,7 +1403,7 @@ class ZScoreMeanReversion(Strategy):
         self._state: dict[str, int] = {}
         self._floats = _Series(float)
 
-    def on_start(self, ctx: Context) -> None:  # noqa: B027
+    def on_start(self, ctx: Context) -> None:
         self._universe = _resolve(ctx, self._selection)
         self._state = {}
         self._floats = _Series(float)

@@ -10,7 +10,7 @@ VietQuant needs Python ≥ 3.11 and has no runtime dependencies. The current rel
 
 ```bash
 pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"
-# optional extras: [data] = pandas, polars, pyarrow, duckdb; [rl] = gymnasium; [all] = every extra except drl
+# optional extras: [data] = pandas, polars, pyarrow, duckdb; [rl] = gymnasium; [all] = every extra of the core except drl and jit
 pip install "vietquant[data] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"
 # or the wheel attached to the release
 pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.4.0/vietquant-0.4.0-py3-none-any.whl"
@@ -18,7 +18,17 @@ pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.4.0
 
 Drop `@v0.4.0` to install the latest `main`.
 
-For R, see [R](r.md). To work from source, run `uv sync --group dev --extra all` instead (see [CONTRIBUTING](../CONTRIBUTING.md)). Check the install:
+The first Research Card below, `vietquant ask`, the MCP server, Studio and the other agent-facing commands belong to the second distribution, `vietquant-agents`, which installs into the same `vietquant/` package and needs the same version of the core. Install both in one command:
+
+```bash
+pip install \
+  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0" \
+  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
+```
+
+With the core alone, `vietquant --help` lists every command and marks the ones that need `vietquant-agents`; running one prints one line with the install command and exits 2. See [architecture](architecture.md#two-distributions) for which packages are in which.
+
+For R, see [R](r.md). To work from source, run `uv sync --group dev --group studio --extra all` instead (see [CONTRIBUTING](../CONTRIBUTING.md)). Check the install:
 
 ```bash
 vietquant --version

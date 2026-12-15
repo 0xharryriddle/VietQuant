@@ -56,23 +56,70 @@ _SIDE_WORDS = {
 
 
 class _Shadow:
-    """Per-side level maps that turn snapshots into depth differences."""
+    """Per-side level maps that turn snapshots, deltas and quotes into depth differences.
+
+    The best price of each side is cached so that a quote only looks at the levels it moves the
+    touch through."""
 
     def __init__(self) -> None:
         self.levels: dict[int, dict[int, int]] = {1: {}, -1: {}}
+        self._best: dict[int, int | None] = {1: None, -1: None}
 
     def diff(self, side: int, new: dict[int, int], exch_ts: int, local_ts: int) -> Iterator[Event]:
+        """Events that turn the side into ``new`` (which the shadow keeps; do not reuse it)."""
         old = self.levels[side]
-        for price in sorted(old.keys() - new.keys()):
-            yield Event(ev.DEPTH, exch_ts, local_ts, side, price, 0)
-        for price in sorted(new, reverse=side > 0):
-            if old.get(price) != new[price]:
-                yield Event(ev.DEPTH, exch_ts, local_ts, side, price, new[price])
-        self.levels[side] = dict(new)
+        if old != new:
+            for price in sorted(old.keys() - new.keys()):
+                yield Event(ev.DEPTH, exch_ts, local_ts, side, price, 0)
+            for price in sorted(new, reverse=side > 0):
+                if old.get(price) != new[price]:
+                    yield Event(ev.DEPTH, exch_ts, local_ts, side, price, new[price])
+        self.levels[side] = new
+        self._best[side] = (max(new) if side > 0 else min(new)) if new else None
+
+    def set(self, side: int, price: int, qty: int) -> None:
+        """Apply one level update (``qty`` 0 removes the level)."""
+        book = self.levels[side]
+        best = self._best[side]
+        if qty:
+            book[price] = qty
+            if best is None or (price > best if side > 0 else price < best):
+                self._best[side] = price
+        else:
+            book.pop(price, None)
+            if price == best:
+                self._best[side] = (max(book) if side > 0 else min(book)) if book else None
+
+    def quote(
+        self, side: int, price: int, qty: int, exch_ts: int, local_ts: int
+    ) -> Iterator[Event]:
+        """A best-price update: levels through ``price`` go, the touch takes ``qty``."""
+        book = self.levels[side]
+        best = self._best[side]
+        if best is not None and (best > price if side > 0 else best < price):
+            for p in sorted(k for k in book if (k > price if side > 0 else k < price)):
+                del book[p]
+                yield Event(ev.DEPTH, exch_ts, local_ts, side, p, 0)
+        if qty:
+            if book.get(price) != qty:
+                book[price] = qty
+                yield Event(ev.DEPTH, exch_ts, local_ts, side, price, qty)
+            self._best[side] = price
+        else:
+            if price in book:
+                del book[price]
+                yield Event(ev.DEPTH, exch_ts, local_ts, side, price, 0)
+            self._best[side] = (max(book) if side > 0 else min(book)) if book else None
+
+    def clear(self, side: int, exch_ts: int, local_ts: int) -> Iterator[Event]:
+        """Drop one side (a quote with no price on it)."""
+        if self.levels[side]:
+            self.levels[side] = {}
+            self._best[side] = None
+            yield Event(ev.CLEAR, exch_ts, local_ts, side, 0, 0)
 
     def best(self) -> tuple[int | None, int | None]:
-        bids, asks = self.levels[1], self.levels[-1]
-        return (max(bids) if bids else None, min(asks) if asks else None)
+        return self._best[1], self._best[-1]
 
 
 def events_from_snapshots(
@@ -125,58 +172,110 @@ def events_from_snapshots(
     return [r[3] for r in out]
 
 
+class _Grid:
+    """Memoised ``Decimal`` -> ticks / lots conversion of one asset (a recording repeats a few
+    thousand distinct prices and sizes millions of times).  Off-grid values still raise."""
+
+    __slots__ = ("asset", "_lots", "_ticks")
+    _CAP = 1 << 18
+
+    def __init__(self, asset: HftAsset) -> None:
+        self.asset = asset
+        self._ticks: dict[Any, int] = {}
+        self._lots: dict[Any, int] = {}
+
+    def ticks(self, price: Any) -> int:
+        found = self._ticks.get(price)
+        if found is None:
+            found = self.asset.to_ticks(price)
+            if len(self._ticks) >= self._CAP:
+                self._ticks.clear()
+            self._ticks[price] = found
+        return found
+
+    def lots(self, qty: Any) -> int:
+        found = self._lots.get(qty)
+        if found is None:
+            found = self.asset.to_lots(qty)
+            if len(self._lots) >= self._CAP:
+                self._lots.clear()
+            self._lots[qty] = found
+        return found
+
+
 def events_from_runtime(
     events: Iterable[Any], asset: HftAsset, *, instrument: str | None = None
 ) -> list[Event]:
     """Convert runtime events.  ``instrument`` (``"VENUE:SYMBOL"``) filters; ``None`` keeps all.
 
     ``BookSnapshot`` becomes differences, ``BookDelta`` one level, ``QuoteTick`` a top-of-book
-    update (levels better than the quote are dropped), ``TradeTick`` a trade whose aggressor is
-    the event's, or -- when absent -- inferred from the shadow book (above mid buy, below mid sell,
-    at mid the previous direction).  Everything else is ignored.
+    update (levels better than the quote are dropped; a side the quote leaves empty is cleared),
+    ``TradeTick`` a trade whose aggressor is the event's, or -- when absent -- inferred from the
+    shadow book (above mid buy, below mid sell, at mid the previous direction).  Everything else
+    is ignored.
+
+    A snapshot or delta stamped before the last quote (``ts_event``) is clipped to the touch the
+    runtime venue holds (``quote_onto_depth``: the last quote, or the best prices of a newer book
+    update): it cannot put a level through that touch, and the touch keeps its size.  Without
+    that, a late delta would leave a better-than-touch level on the book until the next quote.
     """
     from vietquant.core.domain import Side
     from vietquant.runtime import events as rt
 
     shadow = _Shadow()
+    grid = _Grid(asset)
+    ticks, lots = grid.ticks, grid.lots
     out: list[Event] = []
     last_dir = 1
+    quote_ts = -1  # ts_event of the last quote
+    touch: dict[int, tuple[int, int] | None] = {1: None, -1: None}  # side -> (ticks, lots)
+    shadow_levels = shadow.levels
+    best = shadow._best
     for e in events:
         if instrument is not None and getattr(e, "instrument", instrument) != instrument:
             continue
         x, loc = e.ts_event, e.ts_init
         try:
             if isinstance(e, rt.BookSnapshot):
+                stale = quote_ts > x
                 for side, levels in ((1, e.bids), (-1, e.asks)):
-                    new = {
-                        asset.to_ticks(lv.price): asset.to_lots(lv.size)
-                        for lv in levels
-                        if lv.size > 0
-                    }
+                    new = {ticks(lv.price): lots(lv.size) for lv in levels if lv.size > 0}
+                    held = touch[side] if stale else None
+                    if held is not None:
+                        tp, tq = held
+                        new = {k: v for k, v in new.items() if (k < tp if side > 0 else k > tp)}
+                        if tq:
+                            new[tp] = tq
                     out.extend(shadow.diff(side, new, x, loc))
+                if not stale:
+                    for side in (1, -1):
+                        top = best[side]
+                        touch[side] = None if top is None else (top, shadow_levels[side][top])
             elif isinstance(e, rt.BookDelta):
                 side = 1 if e.side is Side.BUY else -1
-                price, qty = asset.to_ticks(e.price), asset.to_lots(e.size)
-                book = shadow.levels[side]
-                if qty:
-                    book[price] = qty
+                price, qty = ticks(e.price), lots(e.size)
+                if quote_ts > x:
+                    held = touch[side]
+                    if held is not None and (price >= held[0] if side > 0 else price <= held[0]):
+                        continue  # the newer quote holds the touch
+                    shadow.set(side, price, qty)
                 else:
-                    book.pop(price, None)
+                    shadow.set(side, price, qty)
+                    top = best[side]
+                    touch[side] = None if top is None else (top, shadow_levels[side][top])
                 out.append(Event(ev.DEPTH, x, loc, side, price, qty))
             elif isinstance(e, rt.QuoteTick):
+                quote_ts = x
                 for side, price, size in ((1, e.bid, e.bid_size), (-1, e.ask, e.ask_size)):
                     if price is None:
+                        touch[side] = None
+                        out.extend(shadow.clear(side, x, loc))
                         continue
-                    p = asset.to_ticks(price)
-                    new = {
-                        k: v
-                        for k, v in shadow.levels[side].items()
-                        if (k <= p if side > 0 else k >= p)
-                    }
-                    new[p] = asset.to_lots(size)
-                    out.extend(shadow.diff(side, new, x, loc))
+                    p, q = ticks(price), lots(size)
+                    touch[side] = (p, q)
+                    out.extend(shadow.quote(side, p, q, x, loc))
             elif isinstance(e, rt.TradeTick):
-                price = asset.to_ticks(e.price)
+                price = ticks(e.price)
                 if e.aggressor is not None:
                     side = 1 if e.aggressor is Side.BUY else -1
                 else:
@@ -186,7 +285,7 @@ def events_from_runtime(
                     else:
                         side = last_dir
                 last_dir = side
-                out.append(ev.trade_event(x, loc, side, price, asset.to_lots(e.size)))
+                out.append(ev.trade_event(x, loc, side, price, lots(e.size)))
         except ValueError as exc:
             raise ValueError(
                 f"cannot convert {getattr(e, 'kind', type(e).__name__)} event: {exc}"
@@ -195,20 +294,27 @@ def events_from_runtime(
 
 
 def _trades_first(events: list[Event]) -> list[Event]:
-    """Put each print right before the book change it caused when both carry the same stamps.
+    """Put each print right before the book change it caused when both carry the same exchange
+    stamp.
 
-    Recordings keep trades and book updates in separate files that are merged by time only, so at
-    an equal exchange and local stamp the order would depend on the file names.  In a run of
-    events with identical stamps the ``k``-th print at a price goes just before the ``k``-th depth
-    event at that price on the resting side (the opposite of the aggressor), as
-    :func:`events_from_snapshots` orders them; prints with no such depth event stay first.  Runs
-    without prints and runs already in that order are unchanged."""
+    Recordings keep trades and book updates in separate files that are merged by time only, and
+    an exchange stamps a print and the book change it caused with the same time (a block time)
+    but delivers them as separate messages, so their local stamps differ and which came first
+    depends on the network.  In a run of events with one exchange stamp the ``k``-th print at a
+    price goes just before the ``k``-th depth event at that price on the resting side (the
+    opposite of the aggressor), as :func:`events_from_snapshots` orders them; prints with no
+    such depth event stay first.  Runs without prints and runs already in that order are
+    unchanged.
+
+    The moved events keep their local stamps, so the local clock of the tape may step back inside
+    a run; the engine sorts the local timeline anyway and ``HftBacktest`` does not count such a
+    step within one exchange stamp as disorder."""
     out: list[Event] = []
     i, n = 0, len(events)
     while i < n:
         j = i + 1
-        head = events[i]
-        while j < n and events[j].exch_ts == head.exch_ts and events[j].local_ts == head.local_ts:
+        stamp = events[i].exch_ts
+        while j < n and events[j].exch_ts == stamp:
             j += 1
         run = events[i:j]
         if j - i > 1 and any(e.kind == ev.TRADE for e in run):

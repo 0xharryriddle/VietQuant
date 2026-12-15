@@ -10,8 +10,9 @@ import pytest
 from feed_support import write_prices
 from products_support import make_card
 
-from vietquant.cli.feed import SIGNAL_COMMANDS, add_feed_parser, run_feed_command
+from vietquant.cli.feed import add_feed_parser, run_feed_command
 from vietquant.cli.live import add_feed_parser as add_stream_parser
+from vietquant.cli.parser import FEED_SIGNAL_COMMANDS
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -24,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _run(*argv: str) -> int:
     args = _parser().parse_args(["feed", *argv])
-    assert args.feed_command in SIGNAL_COMMANDS
+    assert args.feed_command in FEED_SIGNAL_COMMANDS
     return run_feed_command(args)
 
 

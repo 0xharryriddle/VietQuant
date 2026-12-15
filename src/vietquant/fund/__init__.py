@@ -395,7 +395,7 @@ _MODULES: dict[str, tuple[str, ...]] = {
 
 _EXPORTS: dict[str, str] = {name: module for module, names in _MODULES.items() for name in names}
 
-__all__ = sorted(_EXPORTS)
+__all__ = sorted(_EXPORTS)  # noqa: PLE0605 - a sorted list of str
 
 
 def __getattr__(name: str) -> Any:

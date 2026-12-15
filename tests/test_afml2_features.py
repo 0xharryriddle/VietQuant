@@ -173,6 +173,60 @@ def test_lambdas_recover_exact_impact_coefficients() -> None:
     assert hasbrouck_lambda(hp, dv, window=40)[-1] == pytest.approx(h, rel=1e-6)
 
 
+def test_rolling_lambda_recovers_after_a_huge_outlier_leaves_the_window() -> None:
+    rng = random.Random(8)
+    lam, n, window = 0.002, 400, 30
+    flow = [rng.choice((-1, 1)) * rng.uniform(1, 10) for _ in range(n)]
+    flow[100], flow[101] = 5e9, -5e9  # a block print and its reversal, then quiet bars
+    close = [50.0]
+    for f in flow[1:]:
+        close.append(close[-1] + lam * f)
+    est = kyle_lambda_bars(close, flow, window=window)
+    # once bar 101 has left the window the slope is exactly lam again; a running add/subtract
+    # of the squares would keep ~1e-16 * (5e9)^2 = 2e3 in the sums, far above the quiet sxx
+    after = est[101 + window + 1 :]
+    assert all(v is not None and v == pytest.approx(lam, rel=1e-9) for v in after)
+
+
+def test_rolling_lambda_matches_direct_window_regressions() -> None:
+    rng = random.Random(9)
+    n, window = 250, 20
+    flow = [rng.gauss(0, 1) * 10 ** rng.choice((0, 0, 0, 6)) for _ in range(n)]
+    close = [100.0]
+    for f in flow[1:]:
+        close.append(max(close[-1] + 0.001 * f + rng.gauss(0, 0.01), 1.0))
+    got = kyle_lambda_bars(close, flow, window=window)
+    dp = [None] + [close[i] - close[i - 1] for i in range(1, n)]
+    for t in range(window, n):
+        xs, ys = flow[t - window + 1 : t + 1], dp[t - window + 1 : t + 1]
+        want = math.fsum(x * y for x, y in zip(xs, ys, strict=True)) / math.fsum(x * x for x in xs)
+        assert got[t] == pytest.approx(want, rel=1e-9)
+
+
+def test_rolling_lambda_does_not_drift_over_a_long_series_of_moderate_spikes() -> None:
+    # No print is big enough to trip the outlier rebuild (a spike is at most ~500x the rest of
+    # the window), but each leaves ~1e-16 * spike^2 in the running sums; over 20,000 slides these
+    # add up to ~1e-11 relative without a periodic exact rebuild.
+    rng = random.Random(1)
+    n, window = 20_000, 20
+    flow = [rng.gauss(0, 1) for _ in range(n)]
+    for i in range(0, n, 7):
+        flow[i] *= 100 * rng.random()
+    close = [100.0]
+    for i in range(1, n):
+        close.append(
+            close[-1] + 0.01 * flow[i] * (1 + 0.3 * rng.gauss(0, 1)) + 0.001 * rng.gauss(0, 1)
+        )
+    got = kyle_lambda_bars(close, flow, window=window)
+    dp = [None] + [close[i] - close[i - 1] for i in range(1, n)]
+    worst = 0.0
+    for t in range(window, n):
+        xs, ys = flow[t - window + 1 : t + 1], dp[t - window + 1 : t + 1]
+        want = math.fsum(x * y for x, y in zip(xs, ys, strict=True)) / math.fsum(x * x for x in xs)
+        worst = max(worst, abs(got[t] - want) / abs(want))
+    assert worst < 1e-12
+
+
 def test_lambda_is_none_without_flow_variation_and_validates_inputs() -> None:
     close = [100.0 + i for i in range(40)]
     assert kyle_lambda_bars(close, [0.0] * 40, window=10)[-1] is None

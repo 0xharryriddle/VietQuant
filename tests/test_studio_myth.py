@@ -22,6 +22,7 @@ from vietquant.studio.myth import (
     run_myth,
     run_myths,
 )
+from vietquant.studio.myth import signals as myth_signals
 from vietquant.studio.panel import PANEL_COLUMNS, MarketDataset, demo_dataset
 from vietquant.studio.textcheck import finalize_thread
 from vietquant.tables import Table
@@ -246,7 +247,7 @@ def small() -> MarketDataset:
 
 
 def test_builtin_signals_are_causal(small: MarketDataset) -> None:
-    universe = myth_mod._build(small)
+    universe = myth_signals._build(small)
     days = small.dates()
     for name, myth in MYTHS.items():
         flags = myth.flags(universe)  # type: ignore[misc]

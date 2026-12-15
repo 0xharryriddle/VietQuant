@@ -12,6 +12,8 @@ from vietquant import lab
 from vietquant.backtest.account import ForeignAccount
 from vietquant.backtest.financing import CashSettlement, Financing, FundingSchedule
 from vietquant.backtest.margin import MarginPolicy
+from vietquant.core.spec import resolve_file_params
+from vietquant.lab.summary import _equity_curve
 
 SPEC = {
     "data": {"synthetic": {"symbols": ["AAA", "BBB"], "periods": 120, "seed": 5}},
@@ -115,13 +117,11 @@ def test_a_run_with_cash_flows_reports_time_weighted_performance() -> None:
     ratio = lambda run: run.summary["performance"]["total_return"]  # noqa: E731
     # ...but it is not performance: the deposit run's return stays in the plain run's range
     assert abs(ratio(deposited) - ratio(plain)) < 0.5
-    curve = lab._equity_curve(deposited.result)  # noqa: SLF001
+    curve = _equity_curve(deposited.result)
     assert curve[0] == float(equity[0]) and curve != [float(v) for v in equity]
 
 
-def test_public_strategy_helpers_keep_their_private_aliases() -> None:
+def test_public_strategy_helpers() -> None:
     name, params = lab.strategy_spec({"name": "sma_crossover", "params": {"fast": 3}})
     assert name == "sma_crossover" and params == {"fast": 3}
-    assert lab.resolve_file_params({"x_file": "a.csv"}, None) == {"x_file": "a.csv"}
-    assert lab._strategy_spec is lab.strategy_spec  # noqa: SLF001
-    assert lab._resolve_file_params is lab.resolve_file_params  # noqa: SLF001
+    assert resolve_file_params({"x_file": "a.csv"}, None) == {"x_file": "a.csv"}

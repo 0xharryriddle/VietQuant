@@ -80,7 +80,7 @@ vq_try <- function(expr) {
     detail <- tryCatch(reticulate::py_last_error(), error = function(e2) NULL)
     msg <- if (!is.null(detail) && !is.null(detail$value)) detail$value else conditionMessage(e)
     msg <- sub("^vietquant\\.[A-Za-z_.]*Error: ", "", msg)
-    cls <- if (inherits(e, "vietquant.lab.LabConfigError")) {
+    cls <- if (inherits(e, "vietquant.core.spec.LabConfigError")) {
       "vq_config_error"
     } else if (inherits(e, "vietquant.data.frames.DataError")) {
       "vq_data_error"

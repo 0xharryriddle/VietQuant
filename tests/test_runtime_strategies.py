@@ -10,7 +10,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant import layers
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission
 from vietquant.backtest.strategy import Context
 from vietquant.backtest.strategy import Strategy as BarStrategy
@@ -27,8 +28,11 @@ from vietquant.runtime.events import (
     TimerEvent,
     TradeTick,
 )
-from vietquant.runtime.node import NodeConfigError, Runtime, TradingNode, rules_from_instrument
+from vietquant.runtime.kernel import Runtime
+from vietquant.runtime.node import TradingNode
+from vietquant.runtime.nodeconfig import NodeConfigError
 from vietquant.runtime.replay import bar_events
+from vietquant.runtime.rules import rules_from_instrument
 from vietquant.runtime.strategy import (
     STRATEGIES,
     BarStrategyAdapter,

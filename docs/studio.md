@@ -51,7 +51,7 @@ out/
 ├── thread.en.txt
 ├── article.vi.md          # long form, ends with a "Method and data" block
 ├── article.en.md
-├── charts/<name>.<lang>.png   # 16:9 images for X, needs the [studio] extra
+├── charts/<name>.<lang>.png   # 16:9 images for X, needs the `[studio]` extra of `vietquant-agents`
 ├── carousel/<lang>/NN-<name>.jpg  # 1080×1920 TikTok photo-mode slides, in posting order
 ├── carousel/<lang>/slides.json    # the text visible on each slide, re-checked by verify
 ├── caption.<lang>.txt     # TikTok title (first line) and description with hashtags
@@ -106,6 +106,8 @@ A myth is a plugin: pass your own `Myth(name, claim_vi, claim_en, signal)` to `r
 
 The report covers performance (annualised return and volatility, Sharpe, Sortino, maximum drawdown and its duration, Calmar), trade statistics, significance (PSR, DSR with the declared trials, a bootstrap Sharpe interval, minimum track-record length), robustness (Sharpe by year and by regime, cost sensitivity at 1×, 2× and 3× fees and the break-even cost) and a list of findings. Without a dataset, Sharpe-type statistics use per-trade returns and the report says so.
 
+The periods per year of a return series come from `analytics.infer_periods_per_year`: 12 for monthly dates, 52 for weekly, and for daily dates 365 when they include both Saturdays and Sundays (a 24/7 market) and 252 otherwise; fewer than two dates fall back to 252. The DSR needs the variance of the per-period Sharpe ratios across the variants tried. A single log does not carry it, so by default the audit uses the sampling variance of the reported Sharpe as an approximation and says so (fact `dsr_basis` is `approximation`, plus a note). Pass `audit(..., sr_variance=...)` (or `build_audit_report`) with the real dispersion and the basis becomes `supplied`; the command line has no such option.
+
 ## Narrative and the optional LLM
 
 The default text comes from deterministic templates: identical facts give identical posts. `--llm` sends each thread to an OpenAI-compatible chat endpoint configured with `VIETQUANT_LLM_BASE_URL`, `VIETQUANT_LLM_API_KEY` and `VIETQUANT_LLM_MODEL` for a stylistic rewrite. The rewrite goes through the same length, number and compliance checks; if it fails, the template draft is kept and the reason is recorded in the fact sheet's notes. The API key is sent only in the `Authorization` header.
@@ -129,10 +131,10 @@ Lower-level pieces are reusable for your own report kinds: `facts.FactSheet` hol
 
 ## Installation
 
-The text, facts and checks are standard library only. Charts need matplotlib:
+Studio is part of the `vietquant-agents` distribution. The text, facts and checks are standard library only. Charts need matplotlib:
 
 ```bash
-pip install "vietquant[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0"
+pip install "vietquant-agents[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
 ```
 
 Without it, reports are written without images and the bundle notes that charts were skipped.

@@ -96,7 +96,8 @@ def _statuses(result: Any) -> Counter[str]:
 
 
 def same_bar(world: World) -> dict[str, Any]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.trapbench.strategies import NextBarRoundTrip
 
     data = market_data(world)
@@ -159,7 +160,8 @@ def search(world: World) -> dict[str, Any]:
 
 
 def survivorship(world: World) -> dict[str, Any]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import SyntheticFill
     from vietquant.data.universe import universe_from_csv
     from vietquant.trapbench.strategies import MonthlyRebalance
@@ -201,7 +203,8 @@ def survivorship(world: World) -> dict[str, Any]:
 
 
 def announcement_lag(world: World) -> dict[str, Any]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.core.domain import from_ns
     from vietquant.data.fundamentals import audit_lookahead, load_fundamentals_csv
     from vietquant.trapbench.strategies import MonthlyRebalance
@@ -259,7 +262,8 @@ def announcement_lag(world: World) -> dict[str, Any]:
 
 
 def _vn_run(world: World, market: Any, strategy: Any, markets_of: Any = None) -> tuple[Any, Any]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import ZeroCost
 
     data = market_data(world)
@@ -343,11 +347,12 @@ def rule_change(world: World) -> dict[str, Any]:
 
 
 def parity(world: World, venue_rules: bool = True) -> dict[str, Any]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import SyntheticFill
     from vietquant.core.domain import Instrument
     from vietquant.markets import get_market
-    from vietquant.runtime.node import Runtime
+    from vietquant.runtime.kernel import Runtime
     from vietquant.runtime.replay import bar_events
     from vietquant.runtime.strategy import BarStrategyAdapter
     from vietquant.runtime.venues.sim import SimulatedVenue
@@ -419,7 +424,8 @@ def parity(world: World, venue_rules: bool = True) -> dict[str, Any]:
 
 
 def lockbox(world: World) -> dict[str, Any]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.strategy import SmaCrossover
     from vietquant.research.study import LockboxSpent, Study, equity_returns
 
@@ -504,9 +510,12 @@ class _Client:
 def agent_search(world: World) -> dict[str, Any]:
     import random
 
-    from vietquant.mcp.server import McpServer
-    from vietquant.mcp.tools import ResearchSession
+    from vietquant.distribution import needs_agents
     from vietquant.research.study import Study
+
+    with needs_agents("the agent_search trap (it drives the MCP server)"):
+        from vietquant.mcp.server import McpServer
+        from vietquant.mcp.tools import ResearchSession
 
     calls = int(world.task["calls"])
     spec = world.task["dataset"]
@@ -570,7 +579,8 @@ def agent_search(world: World) -> dict[str, Any]:
 def _bracket_run(
     world: World, *, vn: bool, intrabar: str = "pessimistic"
 ) -> tuple[Any, Any, dict[str, Any]]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import ZeroCost
     from vietquant.markets import get_market
     from vietquant.trapbench.strategies import BracketCycler
@@ -645,7 +655,8 @@ def t2_stop(world: World) -> dict[str, Any]:
 
 
 def lookahead_indicator(world: World) -> dict[str, Any]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import ZeroCost
     from vietquant.research.lookahead import audit_lookahead
     from vietquant.trapbench.strategies import SmaHold
@@ -694,7 +705,8 @@ def lookahead_indicator(world: World) -> dict[str, Any]:
 
 
 def margin_call(world: World) -> dict[str, Any]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import ZeroCost
     from vietquant.backtest.margin import MarginPolicy
     from vietquant.trapbench.strategies import LeveragedHold

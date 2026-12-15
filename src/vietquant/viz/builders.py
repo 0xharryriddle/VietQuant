@@ -4,7 +4,7 @@ Each function maps the result of another VietQuant module onto the plain-dict sc
 :func:`vietquant.viz.dashboard.validate_payload` checks and the dashboard script renders:
 
 * :func:`portfolio_payload`: ``kind = "portfolio"`` from asset returns and ``vietquant.portfolio``;
-* :func:`node_payload`: ``kind = "runtime"`` from a ``vietquant.runtime.node.NodeResult``;
+* :func:`node_payload`: ``kind = "runtime"`` from a ``vietquant.runtime.noderesult.NodeResult``;
 * :func:`market_payload`: ``kind = "markets"`` from ``vietquant.markets`` rules and a year;
 * :func:`agents_payload`: ``kind = "orderbook"`` from a ``MultiAgentResult`` plus a ``stylised``
   section (return distribution and autocorrelations).
@@ -23,6 +23,9 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
+from vietquant.core.payload import SIMULATION_WARNING
+from vietquant.core.payload import metric as _metric
+
 if TYPE_CHECKING:
     from vietquant.market.multiagent import MultiAgentResult
     from vietquant.markets.base import MarketRules
@@ -30,7 +33,7 @@ if TYPE_CHECKING:
     from vietquant.rl.offline_study import OfflineStudy
     from vietquant.rl.tune import TuneResult
     from vietquant.rl.validation import WalkForwardResult
-    from vietquant.runtime.node import NodeResult
+    from vietquant.runtime.noderesult import NodeResult
 
 __all__ = [
     "agents_payload",
@@ -42,10 +45,6 @@ __all__ = [
     "walk_forward_payload",
 ]
 
-SIMULATION_WARNING = (
-    "Simulated results on caller-supplied or synthetic data; not evidence of tradable "
-    "performance, venue rules or execution quality."
-)
 DEFAULT_OPTIMIZERS = (
     "equal_weight",
     "inverse_volatility",
@@ -59,12 +58,6 @@ _NS_PER_MS = 1_000_000
 
 def _stamp() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-def _metric(key: str, label: str, value: Any, fmt: str) -> dict[str, Any]:
-    if isinstance(value, float) and not math.isfinite(value):
-        value = None
-    return {"key": key, "label": label, "value": value, "format": fmt}
 
 
 def _clean(values: Sequence[float]) -> list[float]:

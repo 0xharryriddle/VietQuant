@@ -138,6 +138,7 @@ def _timing(component: str, operation: str) -> _Timing:
     return record
 
 
+_now = time.perf_counter_ns  # the time source of every probe; tests replace it with a fake clock
 _LOCAL = threading.local()  # per thread: the stack of open probe blocks [probe, start, children]
 
 
@@ -159,7 +160,7 @@ class Probe:
             stack = getattr(_LOCAL, "stack", None)
             if stack is None:
                 stack = _LOCAL.stack = []
-            stack.append([self, time.perf_counter_ns(), 0])
+            stack.append([self, _now(), 0])
         return self
 
     def __exit__(
@@ -174,7 +175,7 @@ class Probe:
         if not stack or stack[-1][0] is not self:  # entered while collection was off
             return
         _, start, children = stack.pop()
-        elapsed = time.perf_counter_ns() - start
+        elapsed = _now() - start
         if stack:
             stack[-1][2] += elapsed
         failed = kind is not None and not (

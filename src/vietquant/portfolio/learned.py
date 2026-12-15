@@ -48,7 +48,7 @@ from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from vietquant.portfolio._linalg import LinAlgError, solve
+from vietquant.numerics.linalg import LinAlgError, solve
 from vietquant.tables import Table
 
 Matrix = list[list[float]]

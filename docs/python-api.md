@@ -168,7 +168,7 @@ layers.plug("day_counts", "ACT/364", lambda start, end: (end - start).days / 364
 layers.disable("covariance_estimators", "gerber")
 ```
 
-`vietquant.layers_tools` checks and moves components (`doctor`, `deps`, `extract`), and `vietquant.diagnostics` records per-component timings, counters and errors by layer ([guide](diagnostics.md)):
+`vietquant.devtools` checks and moves components (`doctor`, `deps`, `extract`), and `vietquant.diagnostics` records per-component timings, counters and errors by layer ([guide](diagnostics.md)):
 
 ```python
 from vietquant import diagnostics as diag

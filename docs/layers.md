@@ -19,13 +19,13 @@ A layer is named by its id, the word in the first column.
 <!-- stack:start -->
 | Layer | Packages | Role |
 |---|---|---|
-| 1. foundation | `core`, `tables`, `numerics`, `stats`, `analytics`, `_native`, `plugins`, `layers`, `diagnostics`, `layers_tools` | **Foundation.** Domain types, table interchange, numerics, statistics, metrics, and the plug board itself |
+| 1. foundation | `core`, `tables`, `numerics`, `stats`, `analytics`, `_native`, `plugins`, `layers`, `diagnostics`, `distribution` | **Foundation.** Domain types, table interchange, numerics, statistics, metrics, and the plug board itself |
 | 2. data | `data`, `markets`, `experiments` | **Data, markets and stores.** Bars, universes, fundamentals, venue rules and calendars, the experiment registry |
 | 3. models | `features`, `regimes`, `ml`, `portfolio`, `research`, `derivatives`, `pointprocess`, `optimal`, `synth`, `rates`, `credit`, `risk`; bridge modules `data.screen`, `markets.vn_cw` | **Models and research methods.** Features and factors, regimes, validated models, optimisers, pricing, optimal control, rates, credit and market-risk models |
 | 4. engines | `adapters`, `backtest`, `fast`, `market`, `rl`, `runtime`, `macro`, `fund`, `hft`, `sim`; bridge modules `data.stream_journal`, `ml.strategy`, `ml.topn`, `portfolio.strategy`, `regimes.gating`, `research.diagnostics`, `research.lookahead` | **Engines and connectivity.** Event and vectorised backtests, order books, reinforcement learning, the live runtime and its adapters, macro data, fund simulation |
-| 5. runs | `lab`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server`, `live`, `tools`; bridge modules `regimes.study`, `research.optimize`, `rl.experiment`, `rl.offline_study` | **Runs, stores and reports.** Research runs from a config, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
-| 6. cards | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video`, `mcp`, `bot` | **Cards, products and the agent server.** Research Cards, questions and recipes, products made from a card, the signal feed, the registry, the marketplace, the MCP server and the chat bot |
-| 7. agents | `agents`, `training`, `bench`, `evals`, `learn`, `publish`, `cli` | **Agents, training and the command line.** Agent skills, training data and rewards, Evalbench, public benchmarks, the course, publishing and the CLI |
+| 5. runs | `lab`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server`, `localtool`, `devtools`; bridge modules `experiments.reproduction`, `regimes.study`, `research.optimize`, `rl.experiment`, `rl.offline_study` | **Runs, stores and reports.** Research runs from a config, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
+| 6. cards | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video`, `mcp`, `sshsig`, `bot` | **Cards, products and the agent server.** Research Cards, questions and recipes, products made from a card, the signal feed, the registry, the marketplace, the MCP server and the chat bot |
+| 7. agents | `agents`, `training`, `evalbench`, `evals`, `learn`, `publish`, `cli` | **Agents, training and the command line.** Agent skills, training data and rewards, Evalbench, public benchmarks, the course, publishing and the CLI |
 <!-- stack:end -->
 
 ```bash
@@ -35,15 +35,23 @@ vietquant layers check           # the import rules
 ```
 
 ```text
-ok: no module imports a higher layer at module level; 36 deferred upward imports in 23 modules, all listed
+ok: no module imports a higher layer at module level; 27 deferred upward imports in 18 modules, all listed
 ```
 
 Two kinds of upward import exist, and both are recorded in `vietquant.layers`:
 
 - **Bridge modules.** A module can live in a lower package and belong to a higher layer. `vietquant.ml.strategy` is a backtest strategy, so it belongs to `engines` although `ml` is a `models` package. The package does not import its bridge modules when you import it: `import vietquant.ml` does not load the backtest engine, and `vietquant.ml.MLSignalStrategy` loads it on first use.
-- **Deferred imports.** A function can import a higher layer when it runs. `vietquant.runtime.node` imports `vietquant.lake` only when a node records to the lake. Every such import is listed in `layers.DEFERRED`; it is a feature that stops when the higher layer is off.
+- **Deferred imports.** A function can import a higher layer when it runs. `vietquant.runtime.nodebuild` imports `vietquant.lake` only when a node records to the lake. Every such import is listed in `layers.DEFERRED`; it is a feature that stops when the higher layer is off.
 
 The check fails when an import is in neither list, and when a listed import no longer exists. It reads `import` statements and literal `import_module("vietquant....")` calls. A module name built at run time is not visible to it.
+
+## Layers and distributions
+
+The stack is independent of how the code is packaged, but the code ships as two distributions: `vietquant` (the quant core, layers 1 to 5 and `bot`, `cli`, `distribution`) and `vietquant-agents` (`studio` of layer 5, the packages of layer 6 except `bot`, and the packages of layer 7 except `cli`). [Architecture](architecture.md#two-distributions) has the mapping. In a core-only install:
+
+- `layers check` reads the source that is installed and skips the deferred imports of modules that are absent, so it stays clean.
+- `layers` and `layers show` list the slots of absent packages (`recipes`, `products`, `mcp_toolsets`, `benchmarks`, `scorers`, `task_generators`) as `needs vietquant-agents` and show no components for them; `layers show SLOT` for one of them prints the install hint and exits 2; `layers doctor` reports them as skipped.
+- A deferred import that points at an absent package is the feature that stops working: it fails with a message that names `vietquant-agents` and the install command (see `vietquant.distribution.needs_agents`).
 
 ## Checking and pulling out components
 
@@ -126,7 +134,7 @@ entry-point group: vietquant.covariance_estimators
   oas                        on   builtin      vietquant.portfolio.estimators:_oas
   regime_adjusted            on   builtin      vietquant.portfolio.estimators:_regime_adjusted
   sample                     on   builtin      vietquant.portfolio.covariance:sample_covariance
-  semicovariance             on   builtin      vietquant.portfolio.estimators:semicovariance
+  semicovariance             on   builtin      vietquant.portfolio.estimators:_semicovariance
 ```
 
 ## Plug a component in

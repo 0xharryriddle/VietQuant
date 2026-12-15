@@ -7,11 +7,18 @@ Leakage contract
 * A **label** ``fwd_ret_<h>`` is the simple return from the close at ``ts`` to the close ``h``
   bars later, ``close[i + h] / close[i] - 1``: it uses closes strictly *after* ``ts`` and is
   ``None`` for the last ``h`` bars of each symbol.  Labels are targets, never inputs.
+* ``label_end_<h>`` is the timestamp of that closing bar (``None`` where the label is), so a
+  label's span is ``[ts, label_end_<h>]``.  Pass ``label_end="label_end_<h>"`` (the longest
+  horizon is the safe choice) to :mod:`vietquant.ml.cv` to purge training rows whose label
+  window reaches into the test fold; no hand-set ``horizon`` is needed.
 * ``h`` counts bars of the symbol's own series, so symbols with gaps have different calendar
   spans for the same ``h``.
 
 Because a label at ``ts`` reaches ``h`` bars ahead, train/test splits must leave an embargo of
-at least ``max(horizons)`` bars between them; see :func:`train_test_split_time`.
+at least ``max(horizons)`` bars between them; :func:`train_test_split_time` defaults its ``gap``
+to the largest ``fwd_ret_<h>`` horizon in the table.  Cross-sectional transforms
+(:func:`winsorize`, :func:`cross_sectional_rank`) pool over whatever rows they are given: run
+them after the split, or per date (``by="ts"``), so test-period values never set a threshold.
 
 Point-in-time inputs
 --------------------
@@ -28,6 +35,8 @@ from __future__ import annotations
 
 import inspect
 import math
+import re
+import warnings
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -66,6 +75,7 @@ def _return_entropy(
 
 
 # name -> (function, input series, output suffixes; "" = single output)
+_FWD_RET = re.compile(r"fwd_ret_(\d+)")
 _SOURCES = ("open", "high", "low", "close", "volume", "ret", "dollar_volume", "signed_volume")
 PERCENTILE_RANK = "percentile_rank"
 _REGISTRY: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]] = {
@@ -437,7 +447,8 @@ def compute_features(
     fundamentals: FundamentalStore | None = None,
     fundamental_fields: Sequence[str] = (),
 ) -> Table:
-    """Long panel ``symbol, ts, <features...>, fwd_ret_<h>...`` (rows by symbol then time).
+    """Long panel ``symbol, ts, <features...>, fwd_ret_<h>..., label_end_<h>...`` (rows by symbol
+    then time).
 
     See the module docstring for the leakage contract.  With ``dropna=True`` every row that has
     a ``None`` in any feature *or* label column is dropped (use it for model training, not for
@@ -462,15 +473,19 @@ def compute_features(
     horizons = _check_horizons(horizons)
     columns = [c for spec in parsed for c in spec.columns]
     labels = [f"fwd_ret_{h}" for h in horizons]
+    label_ends = [f"label_end_{h}" for h in horizons]
     all_columns = [*columns, *fund_fields]
-    if len(set(all_columns)) != len(all_columns) or set(all_columns) & {"symbol", "ts", *labels}:
+    reserved = {"symbol", "ts", *labels, *label_ends}
+    if len(set(all_columns)) != len(all_columns) or set(all_columns) & reserved:
         raise ValueError(f"feature column names must be unique, got {all_columns}")
     if universe is not None and index is None:
         unknown = sorted(set(data.symbols) - set(universe.symbols))
         if unknown:
             raise ValueError(f"data symbols unknown to the universe: {', '.join(unknown)}")
 
-    out: dict[str, list[object]] = {k: [] for k in ("symbol", "ts", *all_columns, *labels)}
+    out: dict[str, list[object]] = {
+        k: [] for k in ("symbol", "ts", *all_columns, *labels, *label_ends)
+    }
     for symbol in data.symbols:
         ts_ns, closes = data.series(symbol, "close")
         n = len(ts_ns)
@@ -507,6 +522,9 @@ def compute_features(
         for h in horizons:
             series[f"fwd_ret_{h}"] = [
                 closes_f[i + h] / closes_f[i] - 1.0 if i + h < n else None for i in range(n)
+            ]
+            series[f"label_end_{h}"] = [
+                from_ns(ts_ns[i + h]) if i + h < n else None for i in range(n)
             ]
 
         if fundamentals is not None:
@@ -613,6 +631,11 @@ def winsorize(
 ) -> Table:
     """Clip ``column`` to its ``lower``/``upper`` quantiles (pooled, or per ``by`` group).
 
+    The default ``by=None`` pools **every row of the table over all time**: the thresholds come
+    from the whole sample, so run it on the training rows only (split first) or the test period
+    leaks into the clip levels.  For cross-sectional use pass ``by="ts"``: each date is clipped
+    by its own quantiles and no other date has any influence.
+
     With ``universe`` (and ``index``) the quantiles come from, and the result holds, only rows
     whose symbol is listed (an index member) on the row's date.
     """
@@ -637,20 +660,40 @@ def take_rows(table: Table, rows: Sequence[int]) -> Table:
     return Table({c: [table[c][i] for i in rows] for c in table.columns}, name=table.name)
 
 
+def _label_horizon(table: Table) -> int:
+    """The largest ``h`` among the table's ``fwd_ret_<h>`` columns (0 without any)."""
+    found = (_FWD_RET.fullmatch(c) for c in table.columns)
+    return max((int(m.group(1)) for m in found if m), default=0)
+
+
 def train_test_split_time(
-    table: Table, *, test_size: float | int, gap: int = 0, ts_col: str = "ts"
+    table: Table, *, test_size: float | int, gap: int | None = None, ts_col: str = "ts"
 ) -> tuple[Table, Table]:
     """Chronological split with an embargo; never shuffles.
 
     Distinct timestamps are sorted; the last ``test_size`` of them form the test set (a float
     in ``(0, 1)`` is a fraction of the timestamps, an int is a count), the ``gap`` timestamps
-    before them are discarded, and everything earlier is train.  Set ``gap >= max(horizons)``
-    so no training label overlaps the test period.
+    before them are discarded, and everything earlier is train.
+
+    ``gap=None`` (the default) discards as many timestamps as the largest ``fwd_ret_<h>``
+    horizon in the table (``0`` when there is no label column), so no training label reaches
+    into the test period.  A smaller explicit ``gap`` leaks and emits a ``UserWarning``; pass it
+    only when you purge by ``label_end`` instead (see :mod:`vietquant.ml.cv`).
     """
     stamps = sorted({t for t in _column(table, ts_col) if t is not None})  # type: ignore[type-var]
     n = len(stamps)
-    if isinstance(gap, bool) or not isinstance(gap, int) or gap < 0:
+    horizon = _label_horizon(table)
+    if gap is None:
+        gap = horizon
+    elif isinstance(gap, bool) or not isinstance(gap, int) or gap < 0:
         raise ValueError("gap must be a non-negative integer")
+    elif gap < horizon:
+        warnings.warn(
+            f"gap={gap} is below the largest label horizon ({horizon} bars): training labels "
+            "overlap the test period; use gap=None or purge by label_end",
+            UserWarning,
+            stacklevel=2,
+        )
     if isinstance(test_size, bool):
         raise ValueError("test_size must be a fraction in (0, 1) or a positive int")
     if isinstance(test_size, float):

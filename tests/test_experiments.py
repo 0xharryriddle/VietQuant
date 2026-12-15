@@ -125,7 +125,7 @@ def test_concurrent_writers(store: ExperimentStore) -> None:
                     r.log_metrics(value=float(n * 100 + k))
                 with guard:
                     ids.append(r.id)
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]

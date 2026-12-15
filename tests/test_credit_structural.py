@@ -39,8 +39,8 @@ def test_equity_is_black_scholes_call_and_values_add_up():
 def test_hull_worked_example():
     # Worked example with equity 3, equity volatility 80%, debt 10 due in 1 year, r = 5%: the
     # two-equation solve gives asset value 12.40, asset volatility 21.23%, N(-d2) = 12.7% and
-    # debt value 9.40, as in the Merton-model example in Hull's Options, Futures, and Other
-    # Derivatives (edition and section not checked against the text).
+    # debt value 9.40.  (These are the inputs of the Merton-model example in Hull, Options,
+    # Futures, and Other Derivatives; the printed figures were not looked up.)
     sol = merton_solve(3.0, 0.80, 10.0, 1.0, 0.05)
     assert sol.asset_value == pytest.approx(12.40, abs=5e-3)
     assert sol.asset_vol == pytest.approx(0.2123, abs=5e-5)

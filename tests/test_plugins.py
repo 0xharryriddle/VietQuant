@@ -19,8 +19,9 @@ from vietquant import plugins
 from vietquant.backtest.execution import BpsCommission, FixedBpsSlippage
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.data.bars import MarketData, synthetic_universe
-from vietquant.lab import LabConfigError, book_spec, run_backtest_config, run_book
+from vietquant.lab import LabConfigError, run_backtest_config, run_book
 from vietquant.market.flow import Quote
+from vietquant.market.spec import book_spec
 
 BACKTEST: dict[str, Any] = {
     "data": {"synthetic": {"symbols": ["AAA"], "periods": 40, "seed": 1}},
@@ -334,7 +335,7 @@ def test_describe_lists_registered_and_builtin_names() -> None:
     assert rows["data source", "feed"]["source"] == "registered"
     assert rows["data source", "feed"]["status"] == "ok"
     assert rows["strategy", "sma_crossover"]["source"] == "builtin"
-    assert rows["slippage model", "fixed_bps"]["target"] == "vietquant.lab"
+    assert rows["slippage model", "fixed_bps"]["target"] == "vietquant.backtest.spec"
     assert all(row["status"] == "ok" for row in rows.values())
 
 
