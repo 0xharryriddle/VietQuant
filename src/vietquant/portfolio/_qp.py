@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from vietquant.numerics.linalg import (
     LinAlgError,
@@ -603,7 +604,8 @@ def solve_qp_general(
             else:
                 del fixed[drop[1]]
             continue
-        alpha, block = 1.0, None
+        alpha = 1.0
+        block: tuple[Any, ...] | None = None
         for i in range(len(ain)):
             if i in working:
                 continue

@@ -384,7 +384,7 @@ class KrakenData:
     def symbol_info(self, symbol: str) -> dict[str, Any]:
         """Tick, lot step, decimals and minimums from ``AssetPairs`` (exact ``Decimal``)."""
         pair = _symbol(symbol)
-        entry = next(iter(self._get("/0/public/AssetPairs", {"pair": pair}).values()), None)
+        entry: Any = next(iter(self._get("/0/public/AssetPairs", {"pair": pair}).values()), None)
         try:
             lot_decimals = int(entry["lot_decimals"])
             return {

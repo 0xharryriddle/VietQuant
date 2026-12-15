@@ -370,7 +370,7 @@ def _slot_home(slot_id: str) -> tuple[str, str]:
 def slot(slot_id: str) -> Registry[Any]:
     """The registry behind ``slot_id`` (imports the module that owns it)."""
     module, _, attribute = _slot_home(slot_id)[1].partition(":")
-    registry = getattr(import_module(module), attribute, None)
+    registry: Any = getattr(import_module(module), attribute, None)
     if getattr(registry, "slot", None) != slot_id or registry.group != f"{_ROOT}.{slot_id}":
         raise LayerError(f"{module}:{attribute} is not the registry of slot {slot_id!r}")
     return registry

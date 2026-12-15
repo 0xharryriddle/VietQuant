@@ -91,3 +91,8 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "PLE", "RUF100"]
+
+[tool.pyright]
+include = ["src/vietquant"]
+pythonVersion = "3.11"
+typeCheckingMode = "basic"
