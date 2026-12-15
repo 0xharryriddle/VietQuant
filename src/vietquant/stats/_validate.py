@@ -38,7 +38,7 @@ def open_unit(value: float, name: str) -> float:
     return float(value)
 
 
-def table_from_tuples(rows: Sequence[Sequence[object]], columns: Sequence[str], name: str):  # noqa: ANN201
+def table_from_tuples(rows: Sequence[Sequence[object]], columns: Sequence[str], name: str):
     """Build a :class:`~vietquant.tables.Table` from positional row tuples."""
     from vietquant.tables import Table
 

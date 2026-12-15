@@ -2422,7 +2422,11 @@ class TradingNode:
             {"orders": ",".join(sent)},
         )
 
-    async def _wait_closed(self, client_order_id: str, timeout: float) -> bool:
+    async def _wait_closed(
+        self,
+        client_order_id: str,
+        timeout: float,  # noqa: ASYNC109 - the deadline is part of the call contract
+    ) -> bool:
         """Wait until the order is finished; false if it was rejected or did not finish."""
         order = self.runtime.oms.get(client_order_id)
         deadline = time.monotonic() + timeout

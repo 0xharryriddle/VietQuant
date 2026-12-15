@@ -17,6 +17,12 @@ VERIFY_FLAGS = (
     "VIETQUANT_VERIFY_R",
     "VIETQUANT_VERIFY_EXTRAS",
     "VIETQUANT_VERIFY_NATIVE",
+    "VIETQUANT_VERIFY_SKIP_LINT",
+    "VIETQUANT_VERIFY_SKIP_TESTS",
+    "VIETQUANT_VERIFY_STOP_AFTER_TESTS",
+    "VIETQUANT_VERIFY_SMOKE_JOBS",
+    "PYTEST_ADDOPTS",
+    "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
 )
 
 
@@ -143,6 +149,9 @@ def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path]:
         "args = sys.argv[1:]\n"
         "with Path(os.environ['VQ_FAKE_UV_LOG']).open('a') as log:\n"
         "    log.write(' '.join(args) + '\\n')\n"
+        "if any('pytest_execution_guard' in a for a in args):\n"
+        "    Path(os.environ['VQ_FAKE_UV_LOG'] + '.addopts').write_text(\n"
+        "        os.environ.get('PYTEST_ADDOPTS', '<unset>'))\n"
         "if args[0] == 'build':\n"
         "    output = Path(args[args.index('--out-dir') + 1])\n"
         "    output.mkdir(parents=True)\n"
@@ -229,10 +238,24 @@ def test_every_smoke_script_exists_and_none_is_orphaned() -> None:
     assert on_disk == {*SMOKES, *RL_SMOKES, *DATA_SMOKES}
 
 
-def test_verify_runs_every_clean_wheel_smoke_in_order(
+def test_verify_runs_every_clean_wheel_smoke_in_parallel_by_default(
     tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
 ) -> None:
     result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, "ok")
+    assert result.returncode == 0, result.stderr
+    assert sorted(fake_wheel_tools[2].read_text().splitlines()) == sorted(SMOKES)
+    assert "Local verification passed" in result.stdout
+    uv_lines = (tmp_path / "uv.log").read_text().splitlines()
+    assert not any("--extra" in line or "[rl]" in line or "[data]" in line for line in uv_lines)
+
+
+SERIAL = {"VIETQUANT_VERIFY_SMOKE_JOBS": "1"}
+
+
+def test_verify_runs_the_clean_wheel_smokes_in_order_with_one_job(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
+) -> None:
+    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, "ok", SERIAL)
     assert result.returncode == 0, result.stderr
     assert fake_wheel_tools[2].read_text().splitlines() == SMOKES
     assert "Local verification passed" in result.stdout
@@ -241,11 +264,14 @@ def test_verify_runs_every_clean_wheel_smoke_in_order(
 
 
 @pytest.mark.parametrize("index", range(len(SMOKES)))
-def test_verify_stops_at_first_failing_smoke_and_propagates_its_exit_code(
+def test_verify_stops_at_first_failing_smoke_with_one_job(
     tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path], index: int
 ) -> None:
-    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, f"fail_{SMOKES[index]}")
-    assert result.returncode == 40 + index, result.stderr
+    result = run_verify_with_wheel_tools(
+        tmp_path, fake_wheel_tools, f"fail_{SMOKES[index]}", SERIAL
+    )
+    assert result.returncode != 0
+    assert f"smoke {SMOKES[index]} failed (exit {40 + index})" in result.stderr
     assert fake_wheel_tools[2].read_text().splitlines() == SMOKES[: index + 1]
     assert "Local verification passed" not in result.stdout
 
@@ -269,7 +295,7 @@ def test_verify_runs_optional_smokes_after_the_stdlib_ones_in_order(
     flags: dict[str, str],
     expected: list[str],
 ) -> None:
-    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, "ok", flags)
+    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, "ok", {**SERIAL, **flags})
     assert result.returncode == 0, result.stderr
     assert fake_wheel_tools[2].read_text().splitlines() == expected
     uv_lines = (tmp_path / "uv.log").read_text().splitlines()
@@ -292,7 +318,7 @@ def test_verify_propagates_optional_smoke_failures(
 ) -> None:
     order = [*SMOKES, *RL_SMOKES, *DATA_SMOKES, R_SMOKE]
     result = run_verify_with_wheel_tools(
-        tmp_path, fake_wheel_tools, f"fail_{failing}", {**RL, **DATA, **R}
+        tmp_path, fake_wheel_tools, f"fail_{failing}", {**SERIAL, **RL, **DATA, **R}
     )
     assert result.returncode == 40 + order.index(failing), result.stderr
     assert fake_wheel_tools[2].read_text().splitlines() == order[: order.index(failing) + 1]
@@ -313,6 +339,18 @@ def test_verify_propagates_optional_smoke_failures(
         ({**R, **RL}, "requires VIETQUANT_VERIFY_DATA=1"),
         ({"VIETQUANT_VERIFY_EXTRAS": "2"}, "VIETQUANT_VERIFY_EXTRAS must be 0 or 1"),
         ({"VIETQUANT_VERIFY_NATIVE": "yes"}, "VIETQUANT_VERIFY_NATIVE must be 0 or 1"),
+        ({"VIETQUANT_VERIFY_SKIP_LINT": "2"}, "VIETQUANT_VERIFY_SKIP_LINT must be 0 or 1"),
+        ({"VIETQUANT_VERIFY_SKIP_TESTS": "yes"}, "VIETQUANT_VERIFY_SKIP_TESTS must be 0 or 1"),
+        (
+            {"VIETQUANT_VERIFY_STOP_AFTER_TESTS": "on"},
+            "VIETQUANT_VERIFY_STOP_AFTER_TESTS must be 0 or 1",
+        ),
+        (
+            {"VIETQUANT_VERIFY_SKIP_TESTS": "1", "VIETQUANT_VERIFY_STOP_AFTER_TESTS": "1"},
+            "exclude each other",
+        ),
+        ({"VIETQUANT_VERIFY_SMOKE_JOBS": "0"}, "VIETQUANT_VERIFY_SMOKE_JOBS must be a positive"),
+        ({"VIETQUANT_VERIFY_SMOKE_JOBS": "x"}, "VIETQUANT_VERIFY_SMOKE_JOBS must be a positive"),
     ],
 )
 def test_verify_rejects_invalid_optional_flags_before_uv(
@@ -397,3 +435,74 @@ def test_install_metadata_smoke_rejects_module_console_mismatch(
     monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(SystemExit, match="doctor output mismatch"):
         runpy.run_path(str(PROJECT / "tools/smoke/install_metadata.py"), run_name="__main__")
+
+
+def _uv_lines(scratch: Path) -> list[str]:
+    return (scratch / "uv.log").read_text().splitlines()
+
+
+def test_verify_skips_the_test_stage_but_still_builds_and_smokes(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
+) -> None:
+    result = run_verify_with_wheel_tools(
+        tmp_path, fake_wheel_tools, "ok", {"VIETQUANT_VERIFY_SKIP_TESTS": "1"}
+    )
+    assert result.returncode == 0, result.stderr
+    lines = _uv_lines(tmp_path)
+    assert not any("pytest_execution_guard" in line for line in lines)
+    assert any("ruff check" in line for line in lines)
+    assert any(line.startswith("build ") for line in lines)
+    assert sorted(fake_wheel_tools[2].read_text().splitlines()) == sorted(SMOKES)
+
+
+def test_verify_skips_lint_on_request(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
+) -> None:
+    result = run_verify_with_wheel_tools(
+        tmp_path, fake_wheel_tools, "ok", {"VIETQUANT_VERIFY_SKIP_LINT": "1"}
+    )
+    assert result.returncode == 0, result.stderr
+    lines = _uv_lines(tmp_path)
+    assert not any("ruff" in line for line in lines)
+    assert any("pytest_execution_guard" in line for line in lines)
+
+
+def test_verify_can_stop_after_the_test_stage(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
+) -> None:
+    result = run_verify_with_wheel_tools(
+        tmp_path, fake_wheel_tools, "ok", {"VIETQUANT_VERIFY_STOP_AFTER_TESTS": "1"}
+    )
+    assert result.returncode == 0, result.stderr
+    lines = _uv_lines(tmp_path)
+    assert any("pytest_execution_guard" in line for line in lines)
+    assert not any(line.startswith("build ") for line in lines)
+    assert not fake_wheel_tools[2].exists()
+    assert "Stopped after the test stage" in result.stdout
+    assert "Local verification passed" not in result.stdout
+
+
+def _cores() -> int:
+    return int(
+        subprocess.run(["getconf", "_NPROCESSORS_ONLN"], capture_output=True, text=True).stdout
+    )
+
+
+def test_verify_runs_pytest_on_half_the_cores_when_addopts_is_unset(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
+) -> None:
+    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, "ok")
+    assert result.returncode == 0, result.stderr
+    seen = (tmp_path / "uv.log.addopts").read_text()
+    cores = _cores()
+    assert seen == (f"-n {cores // 2} --dist loadfile" if cores >= 4 else "<unset>")
+
+
+def test_verify_keeps_the_callers_pytest_addopts(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path]
+) -> None:
+    result = run_verify_with_wheel_tools(
+        tmp_path, fake_wheel_tools, "ok", {"PYTEST_ADDOPTS": "-p no:xdist"}
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "uv.log.addopts").read_text() == "-p no:xdist"

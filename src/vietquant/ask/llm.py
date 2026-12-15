@@ -108,14 +108,14 @@ def llm_settings(env: Mapping[str, str] | None = None) -> tuple[str, str, str]:
 
 
 def _urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: float) -> bytes:
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     # urllib copies request headers to the target of a redirect, even on another host; an
     # unredirected header stays with the host the user configured
     auth = request.headers.pop("Authorization", None)
     if auth is not None:
         request.add_unredirected_header("Authorization", auth)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         raise AskError(f"language-model service answered HTTP {exc.code}") from None

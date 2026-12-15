@@ -95,7 +95,7 @@ class ModelRegistry:
         expected = json.loads((self.path / f"{key}.json").read_text(encoding="utf-8"))
         if hashlib.sha256(blob).hexdigest() != expected["model_sha256"]:
             raise ValueError(f"registry entry {key[:12]} is corrupt: model hash mismatch")
-        fitted = pickle.loads(blob)  # noqa: S301 - checksummed local file
+        fitted = pickle.loads(blob)
         self._memory[key] = fitted
         self._meta[key] = expected
         return fitted

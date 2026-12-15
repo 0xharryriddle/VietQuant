@@ -488,7 +488,7 @@ class _Nodes:
             await asyncio.sleep(0.002)  # let slow WebSocket writers keep up
 
     async def _flushed(self, entry: _Entry) -> None:
-        while entry.draining:
+        while entry.draining:  # noqa: ASYNC110 - the flag is cleared from other threads
             await asyncio.sleep(0.005)
 
     # -- control ------------------------------------------------------------------------

@@ -116,10 +116,10 @@ def card_text(card: ResearchCard) -> str:
 
 
 class _Quiet(argparse.ArgumentParser):
-    def error(self, message: str) -> Any:  # noqa: ANN401
+    def error(self, message: str) -> Any:
         raise CardError(f"command in provenance: {message}")
 
-    def exit(self, status: int = 0, message: str | None = None) -> Any:  # noqa: ANN401
+    def exit(self, status: int = 0, message: str | None = None) -> Any:
         raise CardError("command in provenance: unsupported option")
 
 

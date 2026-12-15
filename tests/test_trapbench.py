@@ -18,9 +18,9 @@ import pytest
 
 pytest.importorskip("numpy")  # the search trap sweeps with vietquant.fast
 
-from vietquant.trapbench import oracle, worlds  # noqa: E402
-from vietquant.trapbench.runner import run_all, run_trap  # noqa: E402
-from vietquant.trapbench.traps import TRAP_IDS, TRAPS  # noqa: E402
+from vietquant.trapbench import oracle, worlds
+from vietquant.trapbench.runner import run_all, run_trap
+from vietquant.trapbench.traps import TRAP_IDS, TRAPS
 
 D = Decimal
 # the traps take 0.1-2 s each; the bound only catches a runaway.  Slow CI runners scale it.

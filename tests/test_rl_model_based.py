@@ -80,7 +80,7 @@ def test_dyna_q_without_planning_is_q_learning_exactly() -> None:
     plain = QLearningAgent(env.observation_space, env.action_space, **params)
     dyna.learn(env, 15, seed=5)
     plain.learn(env, 15, seed=5)
-    assert dyna._q == plain._q  # noqa: SLF001
+    assert dyna._q == plain._q
     assert dyna.model_size > 0
 
 
@@ -90,19 +90,19 @@ def test_dyna_q_model_is_a_sample_model_and_planning_uses_the_bonus() -> None:
         space, Discrete(2), bins=4, alpha=1.0, gamma=0.5, planning_steps=1, kappa=0.1, seed=1
     )
     s, t = (0,), (1,)
-    agent._record(s, 0, 2.0, t)  # noqa: SLF001
-    agent._record(s, 0, 4.0, None)  # noqa: SLF001
-    entry = agent._model[(s, 0)]  # noqa: SLF001
+    agent._record(s, 0, 2.0, t)
+    agent._record(s, 0, 4.0, None)
+    entry = agent._model[(s, 0)]
     assert entry[0] == 2 and entry[1] == 6.0 and entry[3] == {t: 1, None: 1}
     # next state values and a stale pair: target = mean reward + kappa sqrt(tau) + gamma V(s')
-    agent._q[t] = [0.0, 0.0]  # noqa: SLF001
+    agent._q[t] = [0.0, 0.0]
     agent.real_steps = 100  # entry last tried at real step 0 -> tau = 100
-    q_before = agent._q.get(s, [0.0, 0.0])[0]  # noqa: SLF001
+    q_before = agent._q.get(s, [0.0, 0.0])[0]
     outcomes = set()
     for _ in range(40):
-        agent._q[s] = [q_before, 0.0]  # noqa: SLF001
-        agent._plan()  # noqa: SLF001
-        outcomes.add(round(agent._q[s][0], 9))  # noqa: SLF001
+        agent._q[s] = [q_before, 0.0]
+        agent._plan()
+        outcomes.add(round(agent._q[s][0], 9))
     expected_terminal = 3.0 + 0.1 * 10.0  # alpha = 1: Q = mean reward + bonus (+ 0 bootstrap)
     assert outcomes == {round(expected_terminal, 9)}  # both outcomes share reward 3.0, V(t) = 0
 
@@ -112,11 +112,11 @@ def test_dyna_q_planning_bootstrap_respects_action_masks() -> None:
         Box((0.0,), (1.0,)), Discrete(2), bins=4, alpha=1.0, gamma=1.0, planning_steps=1, seed=1
     )
     s, t = (0,), (1,)
-    agent._record(s, 0, 0.0, t)  # noqa: SLF001
-    agent._q[t] = [1.0, 50.0]  # noqa: SLF001
-    agent._masks[t] = (True, False)  # noqa: SLF001
-    agent._plan()  # noqa: SLF001
-    assert agent._q[s][0] == 1.0  # noqa: SLF001  the masked 50 is never bootstrapped
+    agent._record(s, 0, 0.0, t)
+    agent._q[t] = [1.0, 50.0]
+    agent._masks[t] = (True, False)
+    agent._plan()
+    assert agent._q[s][0] == 1.0
 
 
 def test_dyna_q_round_trip_json() -> None:

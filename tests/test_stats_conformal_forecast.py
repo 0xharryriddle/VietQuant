@@ -163,11 +163,11 @@ def test_per_symbol_training_fits_one_model_per_symbol() -> None:
     from vietquant.ml import fit_predict_walk_forward
 
     class Least:
-        def fit(self, x, y):  # noqa: ANN001, ANN202
+        def fit(self, x, y):
             self.coef = np.linalg.lstsq(x, y, rcond=None)[0]
             return self
 
-        def predict(self, x):  # noqa: ANN001, ANN202
+        def predict(self, x):
             return x @ self.coef
 
     rng = random.Random(5)

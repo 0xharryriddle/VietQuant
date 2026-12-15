@@ -117,7 +117,7 @@ def _eval(args: argparse.Namespace) -> int:
     return 0
 
 
-def _factor_html(args: argparse.Namespace, data, expr) -> None:  # noqa: ANN001
+def _factor_html(args: argparse.Namespace, data, expr) -> None:
     from vietquant.viz import write_dashboard
 
     if args.label or args.symbols:
@@ -128,7 +128,7 @@ def _factor_html(args: argparse.Namespace, data, expr) -> None:  # noqa: ANN001
     write_dashboard(_factor_page(data, expr, args.expression, horizons, args.quantiles), args.html)
 
 
-def _factor_page(data, expr, text: str, horizons: list[int], quantiles: int) -> dict:  # noqa: ANN001
+def _factor_page(data, expr, text: str, horizons: list[int], quantiles: int) -> dict:
     from vietquant.app.endpoints import factor_table
     from vietquant.features import factor_report
     from vietquant.viz import factor_payload
@@ -138,7 +138,7 @@ def _factor_page(data, expr, text: str, horizons: list[int], quantiles: int) -> 
     return factor_payload(report, table=table, title=f"Factor {text}")
 
 
-def _tail(table, n: int):  # noqa: ANN001, ANN202
+def _tail(table, n: int):
     from vietquant.tables import Table
 
     return Table({c: table[c][-n:] for c in table.columns}, name=table.name)

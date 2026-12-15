@@ -59,7 +59,7 @@ def _site_relative(dest_url: str, page_url: str) -> str:
     return rel
 
 
-def on_page_markdown(markdown, page, config, files):  # noqa: ARG001 - MkDocs hook signature
+def on_page_markdown(markdown, page, config, files):
     docs_dir = Path(config["docs_dir"])
     repo_root = docs_dir.parent
     src_dir = posixpath.dirname(page.file.src_uri)
@@ -104,7 +104,7 @@ def on_page_markdown(markdown, page, config, files):  # noqa: ARG001 - MkDocs ho
     return _HTML_ATTR.sub(html_attr, markdown)
 
 
-def on_post_page(output, page, config):  # noqa: ARG001 - MkDocs hook signature
+def on_post_page(output, page, config):
     if page.file.src_uri == "vi.md":
         return output.replace('<html lang="en"', '<html lang="vi"', 1)
     return output

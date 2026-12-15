@@ -148,7 +148,7 @@ def load_foreign_csv(source: TextIO | str | Path) -> list[ForeignRoomRecord]:
     order; a malformed row raises ``ValueError`` naming its line."""
     close = False
     if isinstance(source, str | Path):
-        handle: TextIO = open(source, newline="", encoding="utf-8")  # noqa: SIM115
+        handle: TextIO = open(source, newline="", encoding="utf-8")
         close = True
     else:
         handle = source

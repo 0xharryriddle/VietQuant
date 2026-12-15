@@ -359,7 +359,7 @@ def manager(config: BotConfig, **kwargs: Any) -> SessionManager:
     )
 
 
-async def wait_until(predicate, timeout: float = 10.0) -> None:
+async def wait_until(predicate, timeout: float = 10.0) -> None:  # noqa: ASYNC109
     deadline = time.monotonic() + timeout
     while not predicate():
         if time.monotonic() > deadline:

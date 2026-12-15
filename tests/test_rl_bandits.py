@@ -223,7 +223,7 @@ def test_sliding_window_uses_only_the_window() -> None:
     agent = make(SlidingWindowUCBBandit, 2, window=4, xi=0.6)
     for arm, reward in ((0, 1.0), (0, 1.0), (1, 0.0), (1, 0.0), (0, 0.0), (0, 0.0)):
         agent.update(arm, reward)
-    counts, sums = agent._window_stats()  # noqa: SLF001
+    counts, sums = agent._window_stats()
     assert counts == [2, 2] and sums == [0.0, 0.0]  # the two early wins fell out
     # D-UCB statistics follow the discounted sums exactly
     d = make(DiscountedUCBBandit, 2, gamma=0.5)
@@ -416,7 +416,7 @@ def test_env_observation_is_causal_and_regret_accounting_is_exact() -> None:
     start = info["episode_start"]
     # Cutting the series right after the decision bar changes nothing the agent sees
     cut = StrategySelectionEnv(prices[: start + 25], episode_length=20, seed=2)
-    obs_cut = cut._observe(start)  # noqa: SLF001
+    obs_cut = cut._observe(start)
     assert obs_full == obs_cut
     rng, total, best_total = random.Random(1), 0.0, [0.0] * 5
     for _ in range(20):
@@ -528,7 +528,7 @@ def test_split_gives_disjoint_windows_and_never_holds_test_bars() -> None:
     train = env.split(end=_day(799))
     test = env.split(start=_day(900))
     assert len(train.prices) == 800 and train.prices == env.prices[:800]  # no bar after the end
-    assert len(test._ts) == len(env.prices) and test._lo >= 900  # noqa: SLF001
+    assert len(test._ts) == len(env.prices) and test._lo >= 900
     first_train, first_test = {}, {}
     for e, store in ((train, first_train), (test, first_test)):
         for seed in range(8):
@@ -549,13 +549,13 @@ def test_split_matches_the_full_series_with_no_look_ahead() -> None:
     test = env.split(start=_day(1000), end=_day(1400))
     train = env.split(end=_day(700))
     # strategy returns and features at any retained decision equal the full-series values
-    for t in (test._lo, test._lo + 37, 1390 - env.delay - 1):  # noqa: SLF001
-        assert test._returns[t] == env._returns[t]  # noqa: SLF001
-        assert test._rows[t] == env._rows[t]  # noqa: SLF001
+    for t in (test._lo, test._lo + 37, 1390 - env.delay - 1):
+        assert test._returns[t] == env._returns[t]
+        assert test._rows[t] == env._rows[t]
     for t in (60, 400, 695 - env.delay):
-        assert train._returns[t] == env._returns[t]  # noqa: SLF001
+        assert train._returns[t] == env._returns[t]
     # the first test decision is the first bar of the window, and warm-up bars precede it
-    assert test._lo == 1000  # noqa: SLF001
+    assert test._lo == 1000
     obs, info = test.reset(seed=3)
     assert 1000 <= info["episode_start"] <= 1400 - env.delay - 50
     # truncating the series after the window cannot change anything the test env sees
@@ -563,7 +563,7 @@ def test_split_matches_the_full_series_with_no_look_ahead() -> None:
         list(env.prices[:1401]), episode_length=50, reward_scale=1.0, cost_bps=5.0
     )
     cut_test = cut.split(start=_day(1000))
-    assert cut_test._returns == test._returns  # noqa: SLF001
+    assert cut_test._returns == test._returns
     assert test.reset(seed=3)[0] == cut_test.reset(seed=3)[0]
     check_env(test, steps=60)
 
@@ -580,7 +580,7 @@ def test_split_validation_and_explicit_timestamps() -> None:
     stamps = [1_700_000_000_000_000_000 + i * 3_600_000_000_000 for i in range(220)]
     hourly = StrategySelectionEnv(prices, timestamps=stamps, episode_length=20)
     sub = hourly.split(start="2023-11-19T02:13:20+00:00")
-    assert sub._lo == 100  # noqa: SLF001  (bar 100 = start + 100 h)
+    assert sub._lo == 100
     with pytest.raises(ValueError, match="timestamps"):
         StrategySelectionEnv(prices, timestamps=stamps[:-1])
     with pytest.raises(ValueError, match="timestamps"):

@@ -642,7 +642,7 @@ class RuntimeTradingEnv(Env):
         rt.bus.subscribe(FillEvent, self._on_fill)
         rt.bus.subscribe(OrderEvent, self._on_order)
         self._core = DecisionCore(self.spec)
-        self._batches = _batches(node._event_stream())  # noqa: SLF001 - same stream as run()
+        self._batches = _batches(node._event_stream())
         self._first = next(self._batches, None)
         if self._first is None:
             raise ValueError("the replay holds no events")

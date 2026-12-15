@@ -127,17 +127,17 @@ def test_cvar_weights_follow_the_estimator() -> None:
     )
     returns = [-4.0, -1.0, 2.0, 3.0]
     # nu = 1st smallest of 4 (ceil(0.25 * 4) = 1): only -4 is in the tail, with weight 0
-    assert agent._weights(returns) == [0.0, 0.0, 0.0, 0.0]  # noqa: SLF001
+    assert agent._weights(returns) == [0.0, 0.0, 0.0, 0.0]
     agent = CVaRPolicyGradientAgent(
         Box((0.0,), (1.0,)), Discrete(2), alpha=0.5, baseline=False, batch_episodes=4
     )
-    weights = agent._weights(returns)  # noqa: SLF001  nu = -1: (R - nu) / alpha on R <= nu
+    weights = agent._weights(returns)
     assert weights == pytest.approx([-6.0, 0.0, 0.0, 0.0])
     assert agent.last_update["cvar"] == pytest.approx(-2.5)
     with_baseline = CVaRPolicyGradientAgent(
         Box((0.0,), (1.0,)), Discrete(2), alpha=0.5, baseline=True, batch_episodes=4
     )
-    loo = with_baseline._weights(returns)  # noqa: SLF001
+    loo = with_baseline._weights(returns)
     assert sum(loo) == pytest.approx(0.0)  # a leave-one-out baseline centres the weights
     assert loo[0] == pytest.approx(-6.0)
     assert loo[1] == pytest.approx(2.0)
@@ -153,7 +153,7 @@ def test_mean_variance_weights_follow_the_estimator() -> None:
         mu = (sum(returns) - r) / 2
         raw.append(r * (1 + 2 * 0.5 * mu) - 0.5 * r * r)
     expected = [w - (sum(raw) - w) / 2 for w in raw]
-    assert agent._weights(returns) == pytest.approx(expected)  # noqa: SLF001
+    assert agent._weights(returns) == pytest.approx(expected)
     assert agent.last_update["variance"] == pytest.approx(sum((r - 3.0) ** 2 for r in returns) / 2)
 
 
@@ -172,7 +172,7 @@ def test_exponential_utility_q_converges_to_the_entropic_certainty_equivalent() 
         epsilon_end=0.5,
         gamma=0.9,
     )
-    q_risky, q_safe = agent._q[(5,)]  # noqa: SLF001
+    q_risky, q_safe = agent._q[(5,)]
     ce_risky = entropic_utility([1.5] * 9 + [-5.0], beta)  # -2.71, far below the mean 0.85
     assert q_risky == pytest.approx(ce_risky, abs=0.4)
     assert q_safe == pytest.approx(0.5, abs=0.1)
@@ -203,7 +203,7 @@ def test_exponential_utility_q_is_q_learning_for_small_beta_and_risk_seeking_for
         epsilon_end=0.5,
     )
     plain = _train(QLearningAgent, env, 3000, 2, alpha=0.05, epsilon_start=0.5, epsilon_end=0.5)
-    assert small._q[(5,)] == pytest.approx(plain._q[(5,)], rel=1e-5)  # noqa: SLF001
+    assert small._q[(5,)] == pytest.approx(plain._q[(5,)], rel=1e-5)
     seeking = _train(
         ExponentialUtilityQAgent,
         env,
@@ -214,7 +214,7 @@ def test_exponential_utility_q_is_q_learning_for_small_beta_and_risk_seeking_for
         epsilon_start=0.5,
         epsilon_end=0.5,
     )
-    assert seeking._q[(5,)][0] > 0.85  # noqa: SLF001  certainty equivalent above the mean
+    assert seeking._q[(5,)][0] > 0.85
 
 
 # ------------------------------------------------------------------------- persistence

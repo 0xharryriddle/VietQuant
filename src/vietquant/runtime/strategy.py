@@ -183,38 +183,31 @@ class Strategy:
 
     # -- callbacks (override) ---------------------------------------------------------
 
-    def on_start(self) -> None:  # noqa: B027
+    def on_start(self) -> None:
         """Once, after the runtime and venue are up and before the first event."""
 
-    def on_trade(self, event: TradeTick) -> None:  # noqa: B027
-        ...
+    def on_trade(self, event: TradeTick) -> None: ...
 
-    def on_quote(self, event: QuoteTick) -> None:  # noqa: B027
-        ...
+    def on_quote(self, event: QuoteTick) -> None: ...
 
-    def on_book(self, event: BookSnapshot | BookDelta) -> None:  # noqa: B027
-        ...
+    def on_book(self, event: BookSnapshot | BookDelta) -> None: ...
 
-    def on_bar(self, event: BarEvent) -> None:  # noqa: B027
-        ...
+    def on_bar(self, event: BarEvent) -> None: ...
 
-    def on_status(self, event: StatusEvent) -> None:  # noqa: B027
-        ...
+    def on_status(self, event: StatusEvent) -> None: ...
 
-    def on_order(self, event: OrderEvent) -> None:  # noqa: B027
+    def on_order(self, event: OrderEvent) -> None:
         """State change of one of this strategy's orders (including risk rejections)."""
 
-    def on_fill(self, event: FillEvent) -> None:  # noqa: B027
-        ...
+    def on_fill(self, event: FillEvent) -> None: ...
 
-    def on_timer(self, event: TimerEvent) -> None:  # noqa: B027
+    def on_timer(self, event: TimerEvent) -> None:
         """``event.name`` is the name given to ``set_timer``."""
 
-    def on_instant(self, ts_ns: int) -> None:  # noqa: B027
+    def on_instant(self, ts_ns: int) -> None:
         """After all events stamped ``ts_ns`` were delivered, before time moves on."""
 
-    def on_stop(self) -> None:  # noqa: B027
-        ...
+    def on_stop(self) -> None: ...
 
     # -- state ------------------------------------------------------------------------
 

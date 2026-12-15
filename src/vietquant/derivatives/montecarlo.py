@@ -811,7 +811,7 @@ def mc_greeks(
         "aad": ["delta", "vega", "rho"],
     }[method]
 
-    def aad_value(s0, sg, r, eps: Sequence[float]):  # noqa: ANN001, ANN202
+    def aad_value(s0, sg, r, eps: Sequence[float]):
         w, acc = 0.0, 0.0
         for i, e in enumerate(eps, start=1):
             w = w + sqdt * e

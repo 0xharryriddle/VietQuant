@@ -134,7 +134,7 @@ def test_studio_transport_does_not_forward_the_bearer_key_on_a_redirect(servers:
 def test_llm_transports_do_not_quote_a_malformed_key(send: str) -> None:
     headers = {"Authorization": f"Bearer {SECRET}\n"}
     url = "http://127.0.0.1:9/v1/chat/completions"
-    with pytest.raises(Exception) as caught:  # noqa: PT011 - each transport has its own error
+    with pytest.raises(Exception) as caught:
         if send == "bench":
             bench_transport(5)(url, headers, b"{}")
         elif send == "ask":

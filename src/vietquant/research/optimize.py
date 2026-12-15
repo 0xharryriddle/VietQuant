@@ -408,9 +408,9 @@ class FastEvaluator(Evaluator):
         if sim_engine != "numpy":
             from vietquant.fast import portfolio
 
-            sim_engine = portfolio._resolve_engine(sim_engine)  # noqa: SLF001
+            sim_engine = portfolio._resolve_engine(sim_engine)
             if sim_engine == "numba":
-                portfolio._numba_kernel()  # noqa: SLF001 - fail early, naming the extra
+                portfolio._numba_kernel()
         self.sim_engine = sim_engine  # "numpy" | "numba": numba runs the compiled order core
         self.stops = stops  # static StopSpec (scalars); sl/tp/tsl/... params override per call
         self.sim = {
@@ -689,7 +689,7 @@ def _pool_eval(
     evaluator = _EVALUATORS.get(eid)
     if evaluator is None:
         _EVALUATORS.clear()
-        evaluator = _EVALUATORS[eid] = pickle.loads(blob)  # noqa: S301 - our own evaluator
+        evaluator = _EVALUATORS[eid] = pickle.loads(blob)
     return [evaluator(*task) for task in tasks]
 
 
@@ -724,7 +724,7 @@ class _Runner:
         if self.blob is None:
             try:
                 self.blob = pickle.dumps(self.evaluator)
-            except Exception as exc:  # noqa: BLE001 - any pickling failure
+            except Exception as exc:
                 if required:
                     raise OptimizeError(
                         "engine='process' needs a picklable evaluator (a module-level function, "

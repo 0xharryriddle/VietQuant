@@ -216,7 +216,7 @@ class Registry(Generic[T]):
         self._validate(point.name)
         try:
             value = point.load()
-        except Exception as exc:  # noqa: BLE001 - any import failure is a plugin failure
+        except Exception as exc:
             raise PluginError(
                 f"{self.kind} plugin {point.name!r} failed to load ({type(exc).__name__})"
             ) from exc

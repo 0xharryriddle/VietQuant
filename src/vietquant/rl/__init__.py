@@ -155,7 +155,7 @@ _SUBMODULES = frozenset(
     }
 )
 
-__all__ = sorted(_EXPORTS)
+__all__ = sorted(_EXPORTS)  # noqa: PLE0605 - a sorted list of str
 
 
 def __getattr__(name: str) -> Any:

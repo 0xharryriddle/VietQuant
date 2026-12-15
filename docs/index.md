@@ -164,9 +164,9 @@ Next: [Getting started](getting-started.md) installs the app and walks through t
 | Runtime dependencies | 0 | `dependencies = []` in `pyproject.toml`; extras are optional |
 | Recipes | 76 | `vietquant recipes list` |
 | Cards in the public registry | 154 | `vietquant registry verify --registry public/registry` |
-| MCP tools | 41 | `tools/list` of `vietquant mcp` |
+| MCP tools | 47 | `tools/list` of `vietquant mcp` |
 | Evalbench v1 items | 316 | `vietquant evalbench info` |
-| Data sources in the catalog | 76 | `vietquant data catalog` |
+| Data sources in the catalog | 80 | `vietquant data catalog` |
 | Tutorials | 30 | this site |
 
 </div>

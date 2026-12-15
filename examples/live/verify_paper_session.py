@@ -137,7 +137,7 @@ def tick_sim(config: dict[str, Any], recording: Path, rules: dict) -> dict[str, 
     return out
 
 
-def tick_at(rules, files: list[Path]) -> Decimal:  # noqa: ANN001
+def tick_at(rules, files: list[Path]) -> Decimal:
     """The tick simulator needs one flat tick: the ladder's tick at the first recorded price."""
     for event in merge_events(*files):
         price = getattr(event, "price", None) or getattr(event, "bid", None)

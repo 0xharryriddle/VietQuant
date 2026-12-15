@@ -249,7 +249,7 @@ def test_wrapper_keeps_the_env_contract_and_reports_the_original_reward(reward, 
 def test_wrapper_period_return_is_the_equity_change_and_shaped_matches_the_shaper() -> None:
     env = RewardWrapper(_trading(), "log_return")
     env.reset(seed=1)
-    equity = env.unwrapped._equity  # noqa: SLF001
+    equity = env.unwrapped._equity
     for action in (1, 1, 0, 1):
         _, shaped, _, _, info = env.step(action)
         new = info["equity"]

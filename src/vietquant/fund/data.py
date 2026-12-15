@@ -702,7 +702,7 @@ def synthetic_global_universe(
     *,
     etfs: Sequence[str] = (),
     annual_vol: Mapping[str, float] | None = None,
-    regime: RegimeSpec | None = RegimeSpec(),  # noqa: B008
+    regime: RegimeSpec | None = RegimeSpec(),
     start_prices: Mapping[str, float] | None = None,
     base_volume: float = 1e5,
 ) -> GlobalUniverse:
@@ -1092,10 +1092,10 @@ def download_french(
     target = Path(cache_dir) / f"{dataset}.csv"
     if target.exists() and not refresh:
         return target
-    request = urllib.request.Request(  # noqa: S310  (https enforced above)
+    request = urllib.request.Request(
         f"{base_url}{dataset}_CSV.zip", headers={"User-Agent": "vietquant-fund/1.0"}
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         payload = response.read(_MAX_DOWNLOAD + 1)
     if len(payload) > _MAX_DOWNLOAD:
         raise ValueError("download exceeds 50 MB")

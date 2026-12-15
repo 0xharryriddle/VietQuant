@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_rl_offline import GAMMA, chain  # noqa: E402
+from test_rl_offline import GAMMA, chain
 
-from vietquant.lab import LabConfigError  # noqa: E402
-from vietquant.rl.agents import agent_names  # noqa: E402
-from vietquant.rl.offline import TransitionDataset  # noqa: E402
-from vietquant.rl.offline_study import OfflineStudy, run_offline_study  # noqa: E402
+from vietquant.lab import LabConfigError
+from vietquant.rl.agents import agent_names
+from vietquant.rl.offline import TransitionDataset
+from vietquant.rl.offline_study import OfflineStudy, run_offline_study
 
 HORIZON = 12
 EPSILON = 0.6

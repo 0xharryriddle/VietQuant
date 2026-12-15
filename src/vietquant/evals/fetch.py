@@ -83,7 +83,7 @@ def cache_root() -> Path:
 class _KeepAuthOnSameHost(urllib.request.HTTPRedirectHandler):
     """Drop the bearer token when a redirect leaves the original host (HF -> its CDN)."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if (
             new is not None
@@ -112,7 +112,7 @@ def urllib_get(timeout: float = 60.0) -> Transport:
     opener = urllib.request.build_opener(_KeepAuthOnSameHost)
 
     def get(url: str, headers: Mapping[str, str]) -> Iterator[bytes]:
-        request = urllib.request.Request(url, headers=dict(headers), method="GET")  # noqa: S310
+        request = urllib.request.Request(url, headers=dict(headers), method="GET")
         try:
             response = opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as exc:

@@ -264,7 +264,7 @@ def test_language_heuristic() -> None:
 class _Handler(http.server.BaseHTTPRequestHandler):
     seen: list[dict[str, str]] = []
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         type(self).seen.append({"path": self.path, "agent": self.headers.get("User-Agent", "")})
         if self.path.startswith("/feed.xml"):
             body = RSS.encode("utf-8")

@@ -368,7 +368,7 @@ _EXPORTS: dict[str, str] = {
     "NestedStrategy": "vietquant.backtest.nested",
 }
 
-__all__ = sorted([*_EXPORTS, "__version__"])
+__all__ = sorted([*_EXPORTS, "__version__"])  # noqa: PLE0605 - a sorted list of str
 
 
 def __getattr__(name: str) -> Any:

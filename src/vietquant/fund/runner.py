@@ -249,19 +249,19 @@ def _fields(
     return {k: schema[k](v, f"{path}.{k}") for k, v in d.items()}
 
 
-def _I(lo: int | None = None, hi: int | None = None) -> Callable[[object, str], Any]:  # noqa: N802
+def _I(lo: int | None = None, hi: int | None = None) -> Callable[[object, str], Any]:
     return lambda v, p: _int(v, p, lo, hi)
 
 
-def _N(lo: float = -math.inf, hi: float = math.inf) -> Callable[[object, str], Any]:  # noqa: N802
+def _N(lo: float = -math.inf, hi: float = math.inf) -> Callable[[object, str], Any]:
     return lambda v, p: _num(v, p, lo, hi)
 
 
-def _C(*choices: str) -> Callable[[object, str], Any]:  # noqa: N802
+def _C(*choices: str) -> Callable[[object, str], Any]:
     return lambda v, p: _str(v, p, choices)
 
 
-def _D(minimum: Decimal | None = Decimal(0)) -> Callable[[object, str], Any]:  # noqa: N802
+def _D(minimum: Decimal | None = Decimal(0)) -> Callable[[object, str], Any]:
     return lambda v, p: _dec(v, p, minimum)
 
 

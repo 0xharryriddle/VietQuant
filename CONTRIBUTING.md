@@ -35,16 +35,45 @@ uv run ruff format --check src tests tools examples
 uv run pytest -q
 ```
 
-The full gate builds the wheel and sdist, checks their contents against an allowlist, installs the wheel into a clean virtualenv without network access, and runs end-to-end smokes against it:
+While you iterate, leave out the slow tier: the tests that take more than about 5 s are marked `slow` (the list is in `tests/conftest.py`).
+
+```bash
+uv run pytest -q -m "not slow" -n 4 --dist loadfile    # inner loop
+uv run pytest -q -m slow                               # only the slow tier
+VIETQUANT_TEST_SHUFFLE=7 uv run pytest -q              # shuffle the tests within each file
+```
+
+The full gate builds the wheel and sdist, checks their contents, installs the wheel into a clean virtualenv without network access, and runs end-to-end smokes against it:
 
 ```bash
 ./verify.sh                                     # default gate; uninstalls the optional extras
 VIETQUANT_VERIFY_RL=1 ./verify.sh               # also runs the gymnasium suites
 VIETQUANT_VERIFY_DATA=1 ./verify.sh             # also runs the pandas/polars/Arrow/DuckDB smokes and notebooks
 VIETQUANT_VERIFY_DATA=1 VIETQUANT_VERIFY_R=1 ./verify.sh   # also builds and checks the R package
+VIETQUANT_VERIFY_NATIVE=1 ./verify.sh           # also tests, lints and builds the Rust core
+VIETQUANT_VERIFY_EXTRAS=1 ./verify.sh           # install every optional extra for the test stage
 ```
 
-`./verify.sh` must pass before a change is merged. GitHub Actions (`.github/workflows/ci.yml`) runs lint, the test suite with every extra, and the default gate on Linux and macOS for Python 3.11 to 3.13 on every pull request and every push to `main`; it does not replace a local run. CI runs the tests on all cores of the runner (`PYTEST_ADDOPTS="-n auto --dist loadfile"`, pytest-xdist; a test file stays on one worker, except the files named in `tests/conftest.py`), and the same variable speeds up a local `./verify.sh`. Hosted runners are slower than a laptop, so CI sets `VIETQUANT_TEST_TIME_SCALE=6`, which multiplies the few wall-clock budgets in the tests.
+Stage switches (`0` or `1`) and smoke parallelism:
+
+| Variable | Effect |
+|---|---|
+| `VIETQUANT_VERIFY_SKIP_LINT=1` | skip the two `ruff` commands |
+| `VIETQUANT_VERIFY_SKIP_TESTS=1` | skip the test stage; still build, check, install and smoke |
+| `VIETQUANT_VERIFY_STOP_AFTER_TESTS=1` | stop with exit 0 once the test stage passed |
+| `VIETQUANT_VERIFY_SMOKE_JOBS=N` | run the independent smoke scripts N at a time (default 3), each in its own directory with its own log; a failing script prints its log |
+
+Unless `PYTEST_ADDOPTS` is set, `./verify.sh` runs the tests on half the cores when pytest-xdist is installed (nothing on a machine with fewer than four cores); set `PYTEST_ADDOPTS="-p no:xdist"` for a serial run.
+
+The artifact check (`tools/check_artifacts.py`) needs no list of files: it derives the expected wheel and sdist contents from `git ls-files` (tracked files, plus untracked files that are not ignored) filtered by `[tool.hatch.build]` in `pyproject.toml`, and compares them with the archives exactly. A new module, test or example needs no edit there. It also refuses non-regular members, duplicates, a second root, secret-looking or cache names (`.env`, `*.db`, `*.key`, `__pycache__`) and members over 2 MB.
+
+`./verify.sh` must pass before a change is merged. GitHub Actions (`.github/workflows/ci.yml`) is not a substitute for a local run. On every pull request it runs:
+
+- `lint`: `ruff check` and `ruff format --check`, once;
+- `docs`: `mkdocs build --strict`, `vietquant registry verify --registry public/registry` and the Evalbench leaderboard build from `public/evalbench`;
+- `verify` on six cells (Ubuntu and macOS, Python 3.11 to 3.13): every cell builds, checks and installs the wheel and runs the smokes; the full test suite runs on Ubuntu 3.11 (with every optional extra), Ubuntu 3.13 and macOS 3.13.
+
+Pushes to `main` and the weekly schedule add the Rust core with the `[rl]` and `[data]` wheel smokes and notebooks (`extended`) and the R package (`r-package`). The weekly run also runs the suite with each file's tests shuffled (`shuffle`; the seed is in the log header). CI runs the tests on all cores of the runner (`PYTEST_ADDOPTS="-n auto --dist loadfile"`; a test file stays on one worker, except the files named in `tests/conftest.py`). Hosted runners are slower than a laptop, so CI sets `VIETQUANT_TEST_TIME_SCALE=6`, which multiplies the few wall-clock budgets in the tests.
 
 ## Rules for code
 

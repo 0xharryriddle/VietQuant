@@ -1095,7 +1095,7 @@ class CopulaFit:
     se: tuple[float, ...]
 
 
-def _golden_max(f, lo: float, hi: float, tol: float = 1e-9) -> tuple[float, float]:  # noqa: ANN001
+def _golden_max(f, lo: float, hi: float, tol: float = 1e-9) -> tuple[float, float]:
     gr = 0.5 * (math.sqrt(5.0) - 1.0)
     a, b = lo, hi
     c, d = b - gr * (b - a), a + gr * (b - a)
@@ -1113,7 +1113,7 @@ def _golden_max(f, lo: float, hi: float, tol: float = 1e-9) -> tuple[float, floa
     return x, f(x)
 
 
-def _grid_golden(f, lo: float, hi: float, points: int = 25) -> tuple[float, float]:  # noqa: ANN001
+def _grid_golden(f, lo: float, hi: float, points: int = 25) -> tuple[float, float]:
     """Maximise a unimodal-ish ``f`` on ``[lo, hi]``: grid scan then golden refinement."""
     xs = [lo + (hi - lo) * i / (points - 1) for i in range(points)]
     fs = [f(x) for x in xs]

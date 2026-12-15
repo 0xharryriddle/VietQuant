@@ -1,6 +1,6 @@
 # CLI reference
 
-Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`, `markets`, `providers` and `live` print readable text and accept `--json`. A command exits with `0` on success and `2` on invalid input. Run `vietquant <command> --help` for the full list of options. All files named below are synthetic examples under [`examples/`](../examples).
+Most commands print JSON to stdout and errors to stderr; `lake`, `exp`, `bench`, `markets`, `providers` and `live` print readable text and accept `--json`. A command exits with `0` on success and `2` on invalid input. Run `vietquant <command> --help` for the full list of options. `vietquant --help` lists every command from a table in `vietquant/cli/parser.py` without importing the commands' modules; running a command imports only that command's module. `vietquant mcp --help` shows the tool groups as a pointer: an unknown name for `--toolsets` lists the valid ones. All files named below are synthetic examples under [`examples/`](../examples).
 
 ## Kit
 

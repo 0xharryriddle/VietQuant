@@ -90,7 +90,7 @@ def _handler_for(server: LiveServer) -> type[BaseHTTPRequestHandler]:
         protocol_version = "HTTP/1.1"
         server_version = "VietQuantLive"
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: object) -> None:
             """Silence per-request logging; the CLI prints the URL once."""
 
         def _host_allowed(self) -> bool:
@@ -110,7 +110,7 @@ def _handler_for(server: LiveServer) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self) -> None:  # noqa: N802 - http.server API
+        def do_GET(self) -> None:
             if not self._host_allowed():
                 self._send(HTTPStatus.FORBIDDEN, b"forbidden host\n", "text/plain")
                 return
@@ -131,13 +131,13 @@ def _handler_for(server: LiveServer) -> type[BaseHTTPRequestHandler]:
             self.wfile.flush()
 
         def _stream(self) -> None:
-            if not server._streams.acquire(blocking=False):  # noqa: SLF001
+            if not server._streams.acquire(blocking=False):
                 self._send(HTTPStatus.TOO_MANY_REQUESTS, b"too many streams\n", "text/plain")
                 return
             try:
                 self._serve_stream()
             finally:
-                server._streams.release()  # noqa: SLF001
+                server._streams.release()
 
         def _serve_stream(self) -> None:
             self.send_response(HTTPStatus.OK)

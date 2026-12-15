@@ -79,7 +79,7 @@ def test_classifier_and_weights_and_pickle() -> None:
     assert proba.shape == (100, 2) and np.allclose(proba.sum(axis=1), 1)
     assert list(clf.classes_) == [0.0, 1.0]
     assert (clf.predict(X[400:]) == y[400:]).mean() > 0.7
-    restored = pickle.loads(pickle.dumps(clf))  # noqa: S301
+    restored = pickle.loads(pickle.dumps(clf))
     assert np.array_equal(restored.predict_proba(X[400:]), proba)
     # zero weights on a half remove its influence: matches fitting on the other half only
     w = np.r_[np.ones(200), np.zeros(200)]

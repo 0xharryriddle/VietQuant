@@ -216,7 +216,7 @@ def event_study(
         bench_by_ts = dict(zip(bench_stamps, _returns(benchmark[1]), strict=True))
     cache: dict[str, tuple[Sequence[int], list[float | None], list[float | None] | None]] = {}
 
-    def series(symbol: str):  # noqa: ANN202
+    def series(symbol: str):
         if symbol not in cache:
             stamps, closes = prices[symbol]
             if len(stamps) != len(closes):

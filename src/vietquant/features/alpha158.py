@@ -311,7 +311,7 @@ def _kbar(s: _Series, name: str) -> Floats:
     return _vdiv(sft, o) if name == "KSFT" else _vdiv_eps(sft, rng)
 
 
-def _rolling(s: _Series, op: str, w: int) -> Floats:  # noqa: C901 - one branch per Qlib operator
+def _rolling(s: _Series, op: str, w: int) -> Floats:
     f, close = s.f, s.f["close"]
     if op == "ROC":
         return _vdiv(_ref(close, w), close)

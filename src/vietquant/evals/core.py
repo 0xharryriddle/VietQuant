@@ -667,6 +667,17 @@ def _cell(text: str) -> str:
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
+_ARXIV_ID = re.compile(r"arXiv:(\d{4}\.\d{4,5}(?:v\d+)?)")
+
+
+def _paper_url(paper: str) -> str | None:
+    """The link for a ``paper`` field: an arXiv id or a URL; any other citation has none."""
+    match = _ARXIV_ID.fullmatch(paper)
+    if match:
+        return f"https://arxiv.org/abs/{match.group(1)}"
+    return paper if paper.startswith(("https://", "http://")) else None
+
+
 def catalog_markdown(specs: Sequence[BenchmarkSpec]) -> str:
     """The benchmark catalog as a Markdown table (``docs/evals.md`` embeds it verbatim)."""
     rows = [
@@ -674,12 +685,14 @@ def catalog_markdown(specs: Sequence[BenchmarkSpec]) -> str:
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for s in specs:
-        title = f"[{_cell(s.title)}]({s.paper})" if s.paper else _cell(s.title)
+        url = _paper_url(s.paper) if s.paper else None
+        title = f"[{_cell(s.title)}]({url})" if url else _cell(s.title)
+        year = f"({s.year})" if url or not s.paper else f"({s.year}), {_cell(s.paper)}"
         access = "built in" if not s.sources else ("gated" if s.gated else "open")
         if not s.commercial:
             access += ", non-commercial"
         rows.append(
-            f"| {title} ({s.year}) | `{s.id}` | {s.domain} | {s.family} | {s.tier} "
+            f"| {title} {year} | `{s.id}` | {s.domain} | {s.family} | {s.tier} "
             f"| {', '.join(s.languages)} | {_cell(s.metric)} | {_cell(s.license)} | {access} |"
         )
     return "\n".join(rows) + "\n"

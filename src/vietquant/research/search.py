@@ -186,7 +186,7 @@ def compile_expression(text: str, names: Sequence[str] | None = None) -> Callabl
     code = compile(tree, "<expression>", "eval")
 
     def evaluate(params: Mapping[str, Any]) -> Any:
-        return eval(code, {"__builtins__": {}, **_FUNCS, **_HELPERS}, dict(params))  # noqa: S307 - whitelisted AST
+        return eval(code, {"__builtins__": {}, **_FUNCS, **_HELPERS}, dict(params))
 
     return evaluate
 

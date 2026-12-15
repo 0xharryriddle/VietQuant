@@ -10,11 +10,11 @@ import pytest
 
 pytest.importorskip("torch")
 sys.path.insert(0, str(Path(__file__).parent))
-from test_rl_offline import COVER, GAMMA, POOR, behaviour_value, chain, value  # noqa: E402
+from test_rl_offline import COVER, GAMMA, POOR, behaviour_value, chain, value
 
-from vietquant.rl.agents import Agent  # noqa: E402
-from vietquant.rl.offline import collect  # noqa: E402
-from vietquant.rl.offline_torch import (  # noqa: E402
+from vietquant.rl.agents import Agent
+from vietquant.rl.offline import collect
+from vietquant.rl.offline_torch import (
     DeepBCAgent,
     DeepBCQAgent,
     DeepCQLAgent,

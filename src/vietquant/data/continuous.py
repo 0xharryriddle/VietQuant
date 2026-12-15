@@ -326,7 +326,7 @@ def load_contracts_csv(source: TextIO | str | Path) -> list[ContractSeries]:
     """
     close = False
     if isinstance(source, str | Path):
-        handle: TextIO = open(source, newline="", encoding="utf-8")  # noqa: SIM115
+        handle: TextIO = open(source, newline="", encoding="utf-8")
         close = True
     else:
         handle = source

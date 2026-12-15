@@ -45,7 +45,7 @@ def _handler(
         protocol_version = "HTTP/1.1"
         server_version = "VietQuantReward"
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: Any) -> None:
             if verbose:
                 super().log_message(format, *args)
 
@@ -60,13 +60,13 @@ def _handler(
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             if self.path.split("?", 1)[0] == "/health":
                 self._send(200, {"status": "ok"})
             else:
                 self._send(404, {"error": "not found"})
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             if self.path.split("?", 1)[0] != _PATH:
                 self._send(404, {"error": "not found"}, close=True)
                 return

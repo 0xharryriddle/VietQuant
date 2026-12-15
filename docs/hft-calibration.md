@@ -334,7 +334,7 @@ when the fills are the same; funding of two different position paths differs.
 
 `vietquant hft calibrate` and `vietquant hft divergence` live in `vietquant.cli.hft_calib` (wiring:
 `add_hft_calib_parsers(actions)` and `HANDLERS`). A recording is a recorder JSONL(.gz) file or
-directory (`vietquant live record`), a hft CSV tape, or, with `--lake`, a lake root.
+directory (`vietquant feed record`), a hft CSV tape, or, with `--lake`, a lake root.
 
 ```text
 $ vietquant hft calibrate REC --instrument SIM:X --venue binance-usdm --horizon-ms 6000 --out CAL

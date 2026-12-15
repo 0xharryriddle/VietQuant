@@ -62,3 +62,47 @@ def test_documented_commands_parse(capsys) -> None:
         except SystemExit:
             reason = capsys.readouterr().err.strip().splitlines()[-1]
             pytest.fail(f"{name}: `vietquant {' '.join(argv)}`: {reason}")
+
+
+def _spec(**overrides):
+    from vietquant.evals.core import BenchmarkSpec
+
+    fields = dict(
+        id="x",
+        title="X bench",
+        domain="finance",
+        family="knowledge",
+        tier="core",
+        languages=("en",),
+        license="MIT",
+        paper="",
+        year=2024,
+        sources=(),
+        eval_split="test",
+        metric="accuracy",
+        description="d",
+    )
+    return BenchmarkSpec(**{**fields, **overrides})
+
+
+@pytest.mark.parametrize(
+    ("paper", "cell"),
+    [
+        ("arXiv:2406.01574", "[X bench](https://arxiv.org/abs/2406.01574) (2024)"),
+        ("arXiv:2406.01574v2", "[X bench](https://arxiv.org/abs/2406.01574v2) (2024)"),
+        ("https://arxiv.org/abs/2109.00122", "[X bench](https://arxiv.org/abs/2109.00122) (2024)"),
+        ("ACL 2018 (Xu and Cohen)", "X bench (2024), ACL 2018 (Xu and Cohen)"),
+        ("", "X bench (2024)"),
+    ],
+)
+def test_catalog_renders_arxiv_ids_as_links_and_other_citations_as_text(
+    paper: str, cell: str
+) -> None:
+    row = registry.catalog_markdown([_spec(paper=paper)]).splitlines()[2]
+    assert row.startswith(f"| {cell} | `x` |")
+
+
+def test_published_catalog_has_no_link_without_a_scheme() -> None:
+    text = DOC.read_text(encoding="utf-8")
+    block = text[text.index("<!-- catalog:start -->") : text.index("<!-- catalog:end -->")]
+    assert re.findall(r"\]\((?!https?://)[^)]*\)", block) == []

@@ -103,7 +103,7 @@ def test_weights_are_causal() -> None:
     other = learn_portfolio(changed, ["fast", "slow"], train_end=TRAIN_END, importance=False)
     assert other.beta == base.beta
 
-    def before(result) -> list[tuple[object, object, object]]:  # noqa: ANN001
+    def before(result) -> list[tuple[object, object, object]]:
         w = result.weights
         return [r for r in zip(w["ts"], w["symbol"], w["weight"], strict=True) if r[0] < cut]
 

@@ -8,8 +8,8 @@ import pytest
 
 pytest.importorskip("torch")
 
-from vietquant.rl.deep_statarb import deep_statarb  # noqa: E402
-from vietquant.synth.models import factor_residual_returns  # noqa: E402
+from vietquant.rl.deep_statarb import deep_statarb
+from vietquant.synth.models import factor_residual_returns
 
 OPTIONS = {"train_end": 150, "window": 40, "lookback": 15, "epochs": 40, "lr": 3e-3, "seed": 1}
 
@@ -46,7 +46,7 @@ def test_is_deterministic_and_causal() -> None:
     other = deep_statarb(changed, **OPTIONS)
     assert other.loss == first.loss  # training bars end before bar 150
 
-    def before(result, cut: int) -> list[tuple[int, int, float]]:  # noqa: ANN001
+    def before(result, cut: int) -> list[tuple[int, int, float]]:
         w = result.weights
         return [r for r in zip(w["t"], w["asset"], w["weight"], strict=True) if r[0] < cut]
 

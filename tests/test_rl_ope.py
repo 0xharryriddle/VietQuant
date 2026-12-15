@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_rl_offline import COVER, GAMMA, POOR, Mixture, chain  # noqa: E402
+from test_rl_offline import COVER, GAMMA, POOR, Mixture, chain
 
-from vietquant.rl import ope  # noqa: E402
-from vietquant.rl.offline import TransitionDataset, collect  # noqa: E402
+from vietquant.rl import ope
+from vietquant.rl.offline import TransitionDataset, collect
 
 ENV = chain(horizon=12)
 TARGET = Mixture([[0.8, 0.15, 0.05]] * 4)

@@ -332,17 +332,17 @@ class ResearchTools:
         return payload
 
     def _view(self, handle: str) -> tuple[Any, MarketData, str]:
-        dataset = self.s._dataset(handle)  # noqa: SLF001
+        dataset = self.s._dataset(handle)
         try:
-            view = self.s._visible(dataset.data)  # noqa: SLF001
+            view = self.s._visible(dataset.data)
         except StudyError as exc:
             raise ToolError(str(exc)) from None
-        return dataset, view, self.s._view_fingerprint(dataset, view)  # noqa: SLF001
+        return dataset, view, self.s._view_fingerprint(dataset, view)
 
     def _search_setup(self, args: dict[str, Any]) -> tuple[Any, Any, dict, dict, str, dict]:
         """Dataset, evaluator over the research view, space, lab config, view print, record cfg."""
         dataset, view, view_print = self._view(args["dataset"])
-        dataset, _, instruments, strategy, record = self.s._prepare(args)  # noqa: SLF001
+        dataset, _, instruments, strategy, record = self.s._prepare(args)
         space = _clean_space(args.get("space") or {})
         ppy = args.get("periods_per_year", 252)
         lab_config = {
@@ -598,7 +598,7 @@ class ResearchTools:
         from vietquant.research.lookahead import audit_lookahead
 
         dataset, view, view_print = self._view(args["dataset"])
-        _, config, instruments, strategy, record = self.s._prepare(args)  # noqa: SLF001
+        _, config, instruments, strategy, record = self.s._prepare(args)
         deadline = time.monotonic() + _timeout(args)
 
         def factory(data: MarketData) -> Any:
