@@ -44,9 +44,13 @@ class Event:
     ts_init: int
 
     def to_dict(self) -> dict[str, Any]:
+        cls = type(self)
+        names = _FIELD_NAMES.get(cls)
+        if names is None:
+            names = _FIELD_NAMES[cls] = tuple(f.name for f in fields(cls))
         out: dict[str, Any] = {"kind": self.kind}
-        for f in fields(self):
-            out[f.name] = _encode(getattr(self, f.name))
+        for name in names:
+            out[name] = _encode(getattr(self, name))
         return out
 
 
@@ -272,8 +276,14 @@ EVENT_TYPES: dict[str, type[Event]] = {
 MARKET_DATA = (TradeTick, QuoteTick, BookSnapshot, BookDelta, BarEvent, StatusEvent, FundingEvent)
 
 
+_FIELD_NAMES: dict[type, tuple[str, ...]] = {}  # per event class, in dataclass order
+
+
 def _encode(value: Any) -> Any:
-    if isinstance(value, Decimal):
+    kind = type(value)
+    if kind is int or kind is str or value is None:
+        return value
+    if kind is Decimal or isinstance(value, Decimal):
         return str(value)
     if isinstance(value, Enum):
         return value.value
@@ -321,33 +331,52 @@ _DECIMAL_FIELDS = frozenset(
 )
 
 
+def _levels(raw: Any) -> tuple[BookLevel, ...]:
+    return tuple(BookLevel(price=Decimal(p), size=Decimal(s)) for p, s in raw)
+
+
+def _decoders(cls: type[Event]) -> dict[str, Any]:
+    """Field name -> converter of its JSON value (``None``: kept as is) for one event class."""
+    out: dict[str, Any] = {}
+    for f in fields(cls):
+        name = f.name
+        if name in ("bids", "asks"):
+            out[name] = _levels
+        elif name in _DECIMAL_FIELDS:
+            out[name] = Decimal
+        elif name in ("side", "aggressor"):
+            out[name] = Side
+        elif name == "state":
+            out[name] = OrderState
+        elif name == "status":
+            out[name] = InstrumentStatus
+        else:
+            out[name] = None
+    return out
+
+
+_DECODERS = {kind: (cls, _decoders(cls)) for kind, cls in EVENT_TYPES.items()}
+
+
 def event_from_dict(data: dict[str, Any]) -> Event:
-    """Inverse of ``Event.to_dict``; raises ``ValueError`` on unknown kinds or fields."""
+    """Inverse of ``Event.to_dict``; raises ``ValueError`` on unknown kinds or fields and on
+    a value of the wrong form (a price that is not a number, an unknown side)."""
     if not isinstance(data, dict) or "kind" not in data:
         raise ValueError("event must be a mapping with a 'kind'")
-    cls = EVENT_TYPES.get(data["kind"])
-    if cls is None:
+    plan = _DECODERS.get(data["kind"])
+    if plan is None:
         raise ValueError(f"unknown event kind {data['kind']!r}")
-    names = {f.name: f for f in fields(cls)}
-    unknown = set(data) - set(names) - {"kind"}
-    if unknown:
-        raise ValueError(f"{cls.kind}: unknown fields {sorted(unknown)}")
+    cls, decoders = plan
     kwargs: dict[str, Any] = {}
     for name, raw in data.items():
         if name == "kind":
             continue
-        if raw is None:
-            kwargs[name] = None
-        elif name in ("bids", "asks"):
-            kwargs[name] = tuple(BookLevel(price=Decimal(p), size=Decimal(s)) for p, s in raw)
-        elif name in _DECIMAL_FIELDS:
-            kwargs[name] = Decimal(raw)
-        elif name in ("side", "aggressor"):
-            kwargs[name] = Side(raw)
-        elif name == "state":
-            kwargs[name] = OrderState(raw)
-        elif name == "status":
-            kwargs[name] = InstrumentStatus(raw)
-        else:
-            kwargs[name] = raw
+        if name not in decoders:
+            unknown = sorted(set(data) - set(decoders) - {"kind"})
+            raise ValueError(f"{cls.kind}: unknown fields {unknown}")
+        convert = decoders[name]
+        try:
+            kwargs[name] = raw if raw is None or convert is None else convert(raw)
+        except (ArithmeticError, TypeError, ValueError):  # decimal.InvalidOperation included
+            raise ValueError(f"{cls.kind}.{name}: cannot read {raw!r}") from None
     return cls(**kwargs)

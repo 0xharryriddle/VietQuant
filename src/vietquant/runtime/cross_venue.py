@@ -40,6 +40,7 @@ from vietquant.runtime.events import (
 from vietquant.runtime.strategy import Strategy, to_decimal
 
 if TYPE_CHECKING:
+    from vietquant.markets.base import TickLadder
     from vietquant.optimal.mm_kit import MakerKit
 
 _POST_ONLY = OrderSpec(post_only=True)
@@ -773,7 +774,8 @@ class CrossVenueMaker(Strategy):
         if best_ask <= best_bid:
             return
         now = self.clock.now_ns
-        x = math.log(float((best_bid + best_ask) / 2) / float(ref_mid))
+        mid_f = float((best_bid + best_ask) / 2)
+        x = math.log(mid_f / float(ref_mid))
         alive: object = ref_mid
         if self.stale_on_silence and (q := self.cache.quote(self.reference)) is not None:
             alive = (q.bid, q.ask, q.bid_size, q.ask_size)
@@ -787,12 +789,13 @@ class CrossVenueMaker(Strategy):
             if alive != self._last_ref:
                 self._last_ref, self._ref_t = alive, now
         ref = float(ref_mid)
+        log_ref = math.log(ref)
         regime = self._regime
-        regime.observe(now, math.log(ref))
+        regime.observe(now, log_ref)
         kit = self._kit
-        mid_f = float((best_bid + best_ask) / 2)
+        base = ref * math.exp(self._basis)
         if kit is not None:
-            self._kit_observe(kit, now, mid_f, ref, ref * math.exp(self._basis), touch)
+            self._kit_observe(kit, now, mid_f, ref, base, touch)
         if now - self._start < self._warmup_ns:
             return
         stale = self._max_age_ns > 0 and now - self._ref_t > self._max_age_ns
@@ -811,14 +814,14 @@ class CrossVenueMaker(Strategy):
         if self.vol_k > 0:
             vol_bps = self.vol_k * regime.sigma_bps
         if self.trend_pull_bps > 0:
-            drift = regime.drift_bps(math.log(ref))
+            drift = regime.drift_bps(log_ref)
             pull_ask, pull_bid = drift > self.trend_pull_bps, drift < -self.trend_pull_bps
             if pull_ask or pull_bid:
                 self.trend_pulls += 1
         if kit is not None:
             pull_bid, pull_ask = pull_bid or kit.pull_bid, pull_ask or kit.pull_ask
         if self.tox_bps > 0:
-            regime.mature(now, ref * math.exp(self._basis))
+            regime.mature(now, base)
         if now < regime.pause_until:
             stale = True
             self.paused += 1
@@ -827,7 +830,7 @@ class CrossVenueMaker(Strategy):
         size = (self.quote_size // lot) * lot
         if size <= 0:
             return
-        fair_f = ref * math.exp(self._basis)
+        fair_f = base
         if kit is not None and kit.alpha_bps != 0.0:
             fair_f *= 1.0 + kit.alpha_bps * 1e-4
         bid: Decimal | None
@@ -875,6 +878,7 @@ class CrossVenueMaker(Strategy):
             size,
             bid is not None and not stale and not pull_bid and room_buy,
             position,
+            rules.ticks,
         )
         self._place(
             Side.SELL,
@@ -882,17 +886,24 @@ class CrossVenueMaker(Strategy):
             size,
             ask is not None and not stale and not pull_ask and room_sell,
             position,
+            rules.ticks,
         )
         if kit is not None and kit.intensity is not None:
             self._exposure(kit, now, mid_f)
 
     def _place(
-        self, side: Side, price: Decimal, size: Decimal, allowed: bool, position: Decimal
+        self,
+        side: Side,
+        price: Decimal,
+        size: Decimal,
+        allowed: bool,
+        position: Decimal,
+        ticks: TickLadder,
     ) -> None:
         live = self._live.get(side)
         if live is not None:
             cid, working = live
-            tick = self.rules(self.instrument).ticks.tick(working)
+            tick = ticks.tick(working)
             if allowed and abs(working - price) < tick * self.requote_ticks:
                 return
             self.cancel(cid)

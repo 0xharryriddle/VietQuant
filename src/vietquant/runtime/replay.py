@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import re
 import warnings
 import zlib
 from collections.abc import Iterable, Iterator
@@ -105,10 +106,31 @@ def _plain_stream(path: Path) -> Iterator[object]:
             yield block
 
 
-def _read_file(target: Path) -> Iterator[Event]:
+_TS_INIT = re.compile(rb'"ts_init":\s*(\d+)\s*[,}]')
+
+
+def _stamp(raw: bytes) -> int | None:
+    """``ts_init`` of a recorded line without decoding it, or ``None`` when it cannot be read
+    safely that way: the key must come before any nested object or list (the recorder writes
+    ``kind``, ``ts_event`` and ``ts_init`` first), so it is the top-level one."""
+    found = _TS_INIT.search(raw)
+    if found is None:
+        return None
+    at = found.start()
+    nested = raw.find(b"{", 1)
+    if 0 <= nested < at:
+        return None
+    listed = raw.find(b"[")
+    if 0 <= listed < at:
+        return None
+    return int(found.group(1))
+
+
+def _read_file(target: Path, start_ns: int | None = None) -> Iterator[Event]:
     """Events of one ``.jsonl[.gz]`` file.  A malformed line inside a clean file raises
     ``ValueError``; damage (a truncated or corrupt gzip member, a malformed last line) is
-    skipped with one warning naming the file and the number of events kept."""
+    skipped with one warning naming the file and the number of events kept.  Lines stamped
+    before ``start_ns`` are skipped without being decoded."""
     gz = target.suffix == ".gz"
     notes: list[str] = []
     stream = _gz_stream(target, notes) if gz else _plain_stream(target)
@@ -150,6 +172,10 @@ def _read_file(target: Path) -> Iterator[Event]:
             else:
                 raise failure(last)
             last = None
+        if start_ns is not None and (stamp := _stamp(raw)) is not None:
+            if stamp < start_ns:
+                continue
+            start_ns = None  # sorted by ts_init (checked by the merge): the rest is in range
         try:
             event = event_from_dict(json.loads(raw.decode("utf-8")))
         except (ValueError, TypeError, KeyError) as exc:
@@ -173,6 +199,7 @@ def read_jsonl(
     *,
     kinds: Iterable[str] | None = None,
     instruments: Iterable[str] | None = None,
+    start_ns: int | None = None,
 ) -> Iterator[Event]:
     """Events from one JSONL(.gz) file, or from every ``*.jsonl[.gz]`` under a directory
     (merged by time).  A malformed line raises ``ValueError`` naming file and line.  Damage
@@ -184,7 +211,11 @@ def read_jsonl(
     ``kinds`` and ``instruments`` keep only those events; in a directory the recorder's file
     names (``<kind>__<VENUE>_<SYMBOL>.jsonl[.gz]``) pick the files, so a recording made with
     ``kinds: "all"`` is read for its market data without parsing (or sort-checking) the order,
-    fill and log files, and a large file of another instrument is never opened."""
+    fill and log files, and a large file of another instrument is never opened.
+
+    ``start_ns`` skips the lines stamped (``ts_init``) before it without decoding them, so a
+    late window of a long recording is reached quickly; a line it cannot read that way is
+    decoded and returned, so filter the result with ``window`` too."""
     target = Path(path)
     kind_set = None if kinds is None else frozenset(kinds)
     wanted = None if instruments is None else frozenset(instruments)
@@ -202,18 +233,18 @@ def read_jsonl(
                 if values is not None
             )
             raise ValueError(f"no .jsonl or .jsonl.gz files{what} under {target}")
-        yield from merge_events(*files)
+        yield from merge_events(*files, start_ns=start_ns)
         return
     if not target.is_file():
         raise ValueError(f"replay source {target} does not exist")
     if kind_set is not None or wanted is not None:
-        for event in read_jsonl(target):
+        for event in read_jsonl(target, start_ns=start_ns):
             if (kind_set is None or event.kind in kind_set) and (
                 wanted is None or getattr(event, "instrument", None) in wanted
             ):
                 yield event
         return
-    yield from _read_file(target)
+    yield from _read_file(target, start_ns)
 
 
 def _file_matches(path: Path, kinds: frozenset[str] | None, tags: set[str] | None) -> bool:
@@ -233,11 +264,13 @@ def _sorted(source: Iterable[Event], label: str) -> Iterator[Event]:
         yield event
 
 
-def merge_events(*sources: Source) -> Iterator[Event]:
-    """Merge sources by ``ts_init`` with stable tie-breaking (see the module docstring)."""
+def merge_events(*sources: Source, start_ns: int | None = None) -> Iterator[Event]:
+    """Merge sources by ``ts_init`` with stable tie-breaking (see the module docstring).
+    ``start_ns`` lets file sources skip earlier lines undecoded (see ``read_jsonl``); other
+    sources are merged whole, so filter the result with ``window``."""
 
     def tagged(index: int, source: Source) -> Iterator[tuple[int, int, int, Event]]:
-        events = read_jsonl(source) if isinstance(source, str | Path) else source
+        events = read_jsonl(source, start_ns=start_ns) if isinstance(source, str | Path) else source
         label = str(source) if isinstance(source, str | Path) else f"#{index}"
         for n, event in enumerate(_sorted(events, label)):
             yield event.ts_init, index, n, event

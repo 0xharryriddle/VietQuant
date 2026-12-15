@@ -518,6 +518,8 @@ class SimulatedVenue:
         self._zv_warned = [False, False]  # zero-volume warnings sent: refused, volume unknown
         self._pending: dict[str, list[_Pending]] = {}
         self._xs: int | None = None  # exchange time of the state change being processed
+        self._reports_out = 0  # reports scheduled and not yet delivered
+        self._reports_last = 0  # the latest time one of them is due
         self.consume_liquidity = bool(consume_liquidity)
         self.stop_latency_ns = stop_latency_ns
         self._latency: object | None = None
@@ -922,6 +924,8 @@ class SimulatedVenue:
         assert self._clock is not None
         o.pending_resp += 1
         o.last_delivery = at
+        self._reports_out += 1
+        self._reports_last = max(self._reports_last, at)
         late = replace(event, ts_init=at) if at > now else event
         self._clock.set_alarm(
             f"{self.name}/resp/{next(self._resp_ids)}",
@@ -929,8 +933,15 @@ class SimulatedVenue:
             lambda _ev, x=o, e=late: self._deliver(x, e),
         )
 
+    def reports_due(self) -> int | None:
+        """When the last order or fill report now on its way to the runtime is due (``None``
+        when none is): a backtest that runs out of data runs on to it, so the changes the
+        exchange already made reach the strategies and the account."""
+        return self._reports_last if self._reports_out else None
+
     def _deliver(self, o: _Order, event: Event) -> None:
         o.pending_resp -= 1
+        self._reports_out -= 1
         now = self._now()
         if now > event.ts_init:
             # A wall clock (paper) fires the alarm after its time; the runtime hears the report

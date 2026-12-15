@@ -135,22 +135,25 @@ class JsonlSink:
         self.compress = compress
         self._max_open = max_open_files
         self._open: OrderedDict[Path, _Out] = OrderedDict()
-        self._days: dict[int, str] = {}
+        self._paths: dict[tuple[int, str, str | None], Path] = {}  # (UTC day, kind, instrument)
         self._latest_day = -1
         self._run = f"run-{time.strftime('%H%M%S', time.gmtime())}-{secrets.token_hex(2)}"
         self.written = 0
 
     def path_for(self, event: Event) -> Path:
-        day_index = event.ts_init // NS_PER_DAY
-        day = self._days.get(day_index)
-        if day is None:
-            day = self._days[day_index] = from_ns(event.ts_init).date().isoformat()
-        name = event.kind
         instrument = getattr(event, "instrument", None)
-        if instrument:
-            name += "__" + instrument_tag(instrument)
-        suffix = ".jsonl.gz" if self.compress else ".jsonl"
-        return self.directory / day / self._run / (name + suffix)
+        key = (event.ts_init // NS_PER_DAY, event.kind, instrument)
+        path = self._paths.get(key)
+        if path is None:
+            if len(self._paths) >= 4096:  # a long run: forget the past days' paths
+                self._paths.clear()
+            name = event.kind
+            if instrument:
+                name += "__" + instrument_tag(instrument)
+            name += ".jsonl.gz" if self.compress else ".jsonl"
+            day = from_ns(event.ts_init).date().isoformat()
+            path = self._paths[key] = self.directory / day / self._run / name
+        return path
 
     def _handle(self, path: Path, day_index: int) -> _Out:
         if day_index > self._latest_day:

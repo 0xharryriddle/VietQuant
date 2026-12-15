@@ -8,6 +8,10 @@
 * Subscribing to :class:`~vietquant.runtime.events.Event` receives every event type.
 * A handler exception propagates to the publisher unless ``on_error`` is given; with
   ``on_error`` the bus calls it and keeps delivering.
+* One publish delivers at most ``max_cascade`` events (itself and those its handlers publish,
+  directly or not); past that it raises ``RuntimeError`` naming the event that started it.  A
+  handler that keeps reacting to what it causes (a strategy re-sending an order that a venue with
+  no latency rejects at once) then stops the run instead of spinning forever.
 
 :class:`AsyncBridge` connects the bus to asyncio for live use: pump an async event source into
 the bus, publish from other threads, or consume bus events through an ``asyncio.Queue``.
@@ -39,6 +43,8 @@ class Subscription:
 
 class Bus:
     """Synchronous, deterministic event bus."""
+
+    max_cascade = 1_000_000
 
     def __init__(self, on_error: ErrorHandler | None = None) -> None:
         self._on_error = on_error
@@ -84,7 +90,16 @@ class Bus:
         try:
             self._dispatch(event)
             queue = self._queue
+            left = self.max_cascade
             while queue:
+                left -= 1
+                if left <= 0:
+                    raise RuntimeError(
+                        f"{self.max_cascade:,} events published while handling one {event.kind} "
+                        f"event at {event.ts_init}: a handler keeps reacting to the events it "
+                        "causes (for example a strategy that re-sends an order the venue rejects "
+                        "at once, with no hold-off)"
+                    )
                 self._dispatch(queue.popleft())
         except BaseException:
             self._queue.clear()

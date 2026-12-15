@@ -1235,8 +1235,21 @@ class Runtime:
                     batch = [event]
                     ts = event.ts_init
             self.process(batch)
+            self._deliver_due_reports()
         self.stop()
         return self.events_processed
+
+    def _deliver_due_reports(self) -> None:
+        """At the end of the data, run the simulated clock on to the last order or fill report
+        already on its way (timers due before it fire too), so a fill the exchange made at the
+        last events reaches the strategies, the account and the result."""
+        reports_due = getattr(self.venue, "reports_due", None)
+        if not self._sim or reports_due is None:
+            return
+        due = reports_due()
+        if due is not None and due > self.clock.now_ns:
+            self._end_instant()
+            self.clock.advance_to(due)  # type: ignore[attr-defined]
 
 
 _VENUE_FAULT_KEYS = ("plo", "negotiated", "odd_lot", "reject_prob", "reject_seed")
@@ -2228,7 +2241,8 @@ class TradingNode:
         else:
             assert self._replay is not None
             sources = [s() if callable(s) else s for s in self._replay["sources"]]
-        stream = merge_events(*sources)
+        start = None if self._replay is None else self._replay["start"]
+        stream = merge_events(*sources, start_ns=start)
         if self._replay is not None and (self._replay["start"] or self._replay["end"]):
             stream = window(stream, self._replay["start"], self._replay["end"])
         limit = self._run_cfg.get("max_events")

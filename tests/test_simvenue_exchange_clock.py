@@ -670,3 +670,84 @@ def test_share_markets_keep_a_queue_unit_of_one_share():
 
 def test_a_lot_of_one_keeps_the_unit_of_one():
     assert _queue_fill("1", ahead="3", printed="5", qty="4") == [D(2)]
+
+
+# -- the end of the data and zero latency -------------------------------------------------------
+
+
+def test_a_fill_made_at_the_last_event_is_delivered_after_the_data_ends():
+    """The last event of the tape fills the resting bid; its report is due 300 ms later, after
+    the data: the run goes on to it, so the strategy, the account and the result see the fill."""
+    from test_runtime_node import BuyOnce
+
+    rules = market_rules()
+    venue = SimulatedVenue(
+        lambda _i: rules, latency_ns=50 * MS, response_latency_ns=300 * MS, queue="front"
+    )
+    rt = Runtime(rules=lambda _i: rules, venue=venue, initial_cash=D(1_000_000))
+    buyer = BuyOnce("b", (A,), kind="limit", price="10")
+    rt.add_strategy(buyer)
+    rt.run([q(0, 0), q(100, 100), t(200, 200, "9.9")])
+    (fill,) = buyer.fills
+    assert (fill.price, fill.ts_event, fill.ts_init) == (D(10), 200 * MS, 500 * MS)
+    assert rt.accounting.quantity(A) == D(1) and rt.clock.now_ns == 500 * MS
+    assert venue.reports_due() is None
+
+
+def test_a_feedback_loop_at_zero_latency_stops_the_run_with_an_error(monkeypatch):
+    """At zero latency the venue reports a fill while it applies the quote that caused it, before
+    the cache holds that quote.  A maker that re-quotes on the report (count_resting) with no
+    hold-off after a rejection (retry_s 0) prices against the previous quote, and the venue
+    rejects its post-only bid at once, again and again: the bus stops the run instead of hanging."""
+    from vietquant.runtime.bus import Bus
+
+    monkeypatch.setattr(Bus, "max_cascade", 10_000)
+    T, R = "HL:T", "BN:R"
+    rules = market_rules(ticks=TickLadder.flat("0.1"), lot_size=D("0.001"))
+
+    def quote(ms, instrument, bid, ask):
+        return QuoteTick(
+            ts_event=ms * MS,
+            ts_init=ms * MS,
+            instrument=instrument,
+            bid=D(bid),
+            bid_size=D("0.02"),
+            ask=D(ask),
+            ask_size=D("0.02"),
+        )
+
+    events = [
+        quote(0, T, "1000.0", "1000.2"),
+        quote(0, R, "1000.0", "1000.2"),
+        quote(110, T, "1000.0", "1000.2"),
+        quote(200, T, "999.4", "999.8"),  # through the resting bid
+    ]
+
+    def run(retry_s):
+        venue = SimulatedVenue(lambda _i: rules, queue="risk_averse", queue_unit=D("0.001"))
+        rt = Runtime(rules=lambda _i: rules, venue=venue, initial_cash=D(1_000_000))
+        maker = CrossVenueMaker(
+            "xv",
+            (T, R),
+            instrument=T,
+            reference=R,
+            half_spread_bps="0.3",
+            quote_size="0.005",
+            max_position="0.02",
+            skew_bps="0",
+            warmup_s=0.1,
+            requote_ticks=1,
+            max_ref_age_s=0,
+            timer_ms=1e7,
+            report_s=0,
+            retry_s=retry_s,
+            count_resting=True,
+        )
+        rt.add_strategy(maker)
+        rt.run(events)
+        return maker
+
+    with pytest.raises(RuntimeError, match="keeps reacting to the events it causes"):
+        run(retry_s=0)
+    maker = run(retry_s=1)  # the default hold-off ends the loop after one rejection
+    assert (maker.fills, maker.rejected) == (1, 1)

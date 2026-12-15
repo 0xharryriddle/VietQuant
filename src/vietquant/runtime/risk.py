@@ -181,6 +181,7 @@ class RiskEngine:
         self._tz = ZoneInfo(config.timezone)
         self._sent: deque[int] = deque()
         self._day: object = None
+        self._day_second = -1  # the clock second ``_day`` was computed for
         self._day_start_equity = _ZERO
         self._last_equity: Decimal | None = None
         self._consecutive_rejects = 0
@@ -232,19 +233,25 @@ class RiskEngine:
     # -- daily loss -------------------------------------------------------------------
 
     def daily_pnl(self) -> Decimal:
-        self._roll_day()
-        return self._accounting.equity - self._day_start_equity
+        return self._roll_day() - self._day_start_equity
 
-    def _roll_day(self) -> None:
-        """Start a new daily-loss window on the first call of a new (``timezone``) day.  Its
-        baseline is the equity seen at the last call of the previous day, so a gap between the
-        sessions counts as that day's loss instead of being absorbed by the first mark."""
-        day = from_ns(self._now()).astimezone(self._tz).date()
+    def _roll_day(self) -> Decimal:
+        """Start a new daily-loss window on the first call of a new (``timezone``) day and
+        return the equity now.  Its baseline is the equity seen at the last call of the previous
+        day, so a gap between the sessions counts as that day's loss instead of being absorbed
+        by the first mark.  A zone's offset is whole seconds, so the date is computed once per
+        clock second."""
+        now = self._now()
         equity = self._accounting.equity
-        if day != self._day:
-            self._day = day
-            self._day_start_equity = equity if self._last_equity is None else self._last_equity
+        second = now // 1_000_000_000
+        if second != self._day_second:
+            self._day_second = second
+            day = from_ns(now).astimezone(self._tz).date()
+            if day != self._day:
+                self._day = day
+                self._day_start_equity = equity if self._last_equity is None else self._last_equity
         self._last_equity = equity
+        return equity
 
     def on_account(self) -> str | None:
         """Re-evaluate account-level limits after marks or fills; arms the kill switch and

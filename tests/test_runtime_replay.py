@@ -65,6 +65,32 @@ def test_window_bounds_are_inclusive():
     assert tags(window(events, 6)) == ["6", "7"]
 
 
+def test_start_skips_earlier_lines_without_changing_what_the_window_keeps(tmp_path):
+    book = BookSnapshot(
+        ts_event=4,
+        ts_init=4,
+        instrument="X:A",
+        bids=(BookLevel(price=D("10"), size=D("1")),),
+        asks=(BookLevel(price=D("11"), size=D("1")),),
+    )
+    lines = [json.dumps(trade(t, str(t)).to_dict(), separators=(",", ":")) for t in (1, 2, 3)]
+    # key orders and spacing other writers use: ts_init after a list, and after a space
+    nested = {"bids": book.to_dict()["bids"], **book.to_dict()}
+    lines += [json.dumps(nested), json.dumps(trade(5, "5").to_dict())]
+    lines += [json.dumps(trade(t, str(t)).to_dict(), separators=(",", ":")) for t in (6, 7)]
+    path = tmp_path / "mixed.jsonl"
+    path.write_text("\n".join(lines) + "\n")
+    for start in (0, 2, 4, 5, 6, 8):
+        expected = list(window(read_jsonl(path), start))
+        assert list(window(read_jsonl(path, start_ns=start), start)) == expected
+        assert list(window(merge_events(path, start_ns=start), start)) == expected
+    # the skipped lines are not decoded: damage before the start no longer stops the read
+    path.write_text(lines[0] + "\n" + lines[1].replace("10.5", "ten") + "\n" + "\n".join(lines[2:]))
+    with pytest.raises(ValueError, match="mixed.jsonl:2"):
+        list(read_jsonl(path))
+    assert [e.ts_init for e in read_jsonl(path, start_ns=3)] == [3, 4, 5, 6, 7]
+
+
 def test_bar_events_follow_the_bar_engine_clock_and_order():
     from datetime import UTC, datetime
 
