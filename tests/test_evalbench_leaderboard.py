@@ -9,9 +9,9 @@ import re
 import pytest
 from evalbench_support import oracle_reply, small_set
 
-from vietquant.bench import leaderboard, score
-from vietquant.bench.tasks import BenchError, build
 from vietquant.card.page import BOARD_CSS, BOARD_SCRIPT
+from vietquant.evalbench import leaderboard, score
+from vietquant.evalbench.tasks import BenchError, build
 
 FULL = build("v1")
 SET = small_set(40)

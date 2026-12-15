@@ -16,8 +16,8 @@ JSON objects, one per line.  The datasets-server always serves the current conve
 
 Only the standard library is used.  The transport is injectable: a callable
 ``(url, headers) -> bytes | Iterable[bytes]`` that raises
-:class:`~vietquant.bench.runners.TransportError` (with ``status``) on failure.  429 and 5xx answers
-and dropped connections are retried with exponential backoff; 401/403 become an
+:class:`~vietquant.evalbench.runners.TransportError` (with ``status``) on failure.  429 and 5xx
+answers and dropped connections are retried with exponential backoff; 401/403 become an
 :class:`~vietquant.evals.core.EvalError` that names the dataset page where the terms are accepted.
 """
 
@@ -37,7 +37,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from vietquant.bench.runners import TransportError
+from vietquant.evalbench.runners import TransportError
 from vietquant.evals.core import BenchmarkSpec, EvalError, EvalItem, Source
 
 __all__ = [

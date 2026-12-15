@@ -2,8 +2,8 @@
 
 :func:`generate` samples ``n`` responses per item (one request with ``n`` when the server honours
 it, otherwise repeated requests with seeds ``seed + i``), keeps a per-sample cache and retries
-like :mod:`vietquant.bench.runners`.  ``reasoning`` / ``reasoning_content`` fields of a reply are
-recorded next to the answer and are never graded; ``<think>`` blocks inside the answer are cut
+like :mod:`vietquant.evalbench.runners`.  ``reasoning`` / ``reasoning_content`` fields of a reply
+are recorded next to the answer and are never graded; ``<think>`` blocks inside the answer are cut
 before grading (:func:`vietquant.evals.core.final_text`).
 
 :func:`evaluate` grades responses (from :func:`generate` or :func:`responses_from_file`) with
@@ -26,7 +26,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
-from vietquant.bench.runners import (
+from vietquant.evalbench.runners import (
     _NON_RETRYABLE,
     OpenAIConfig,
     Transport,

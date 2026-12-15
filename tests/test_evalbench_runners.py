@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from evalbench_support import FakeEndpoint, completion, oracle_reply, small_set
 
-from vietquant.bench import runners
-from vietquant.bench.runners import OpenAIConfig, TransportError
-from vietquant.bench.score import grade
-from vietquant.bench.tasks import BenchError
+from vietquant.evalbench import runners
+from vietquant.evalbench.runners import OpenAIConfig, TransportError
+from vietquant.evalbench.score import grade
+from vietquant.evalbench.tasks import BenchError
 
 ITEMS = small_set(24)
 SECRET = "sk-test-secret-123"

@@ -64,7 +64,7 @@ def _registry_cards(tmp_path: Path) -> int:
 
 
 def _evalbench_items(tmp_path: Path) -> int:
-    from vietquant.bench import tasks
+    from vietquant.evalbench import tasks
 
     return tasks.build("v1").counts()["items"]
 

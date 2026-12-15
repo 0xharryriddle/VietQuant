@@ -18,7 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from vietquant.bench.runners import Transport
+from vietquant.evalbench.runners import Transport
 from vietquant.evals.compare import compare
 from vietquant.evals.core import EvalError
 from vietquant.evals.report import write_json

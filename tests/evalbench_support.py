@@ -8,8 +8,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from vietquant.bench.runners import TransportError
-from vietquant.bench.tasks import Item, TaskSet, build, format_answer
+from vietquant.evalbench.runners import TransportError
+from vietquant.evalbench.tasks import Item, TaskSet, build, format_answer
 
 Reply = Callable[[Item], str]
 

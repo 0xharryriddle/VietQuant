@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from vietquant.tools.dispatch import invoke_local_tool
+from vietquant.localtool.dispatch import invoke_local_tool
 
 BASE = {
     "data": {"synthetic": {"symbols": ["AAA", "BBB"], "periods": 120, "seed": 3}},

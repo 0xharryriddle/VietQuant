@@ -24,8 +24,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from vietquant.bench.tasks import CATEGORIES, BenchError, Item, TaskSet
 from vietquant.card import Cost, Metric, ResearchCard
+from vietquant.evalbench.tasks import CATEGORIES, BenchError, Item, TaskSet
 from vietquant.training.records import LANGS
 from vietquant.training.verify import check
 

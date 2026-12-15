@@ -17,7 +17,7 @@ from typing import Any
 
 
 def _filters(parser: argparse.ArgumentParser) -> None:
-    from vietquant.bench.tasks import CATEGORIES, VERSIONS
+    from vietquant.evalbench.tasks import CATEGORIES, VERSIONS
 
     parser.add_argument("--set", dest="task_set", default=VERSIONS[-1], choices=VERSIONS)
     parser.add_argument("--lang", choices=("vi", "en"), help="only items in this language")
@@ -45,7 +45,7 @@ def _outputs(parser: argparse.ArgumentParser) -> None:
 
 def add_evalbench_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``evalbench`` and its subcommands on the top-level parser."""
-    from vietquant.bench.runners import BASELINES
+    from vietquant.evalbench.runners import BASELINES
 
     bench = commands.add_parser(
         "evalbench",
@@ -132,7 +132,7 @@ def _fail(message: str) -> int:
 
 def run_evalbench_command(args: argparse.Namespace) -> int:
     """Dispatch an evalbench subcommand; invalid input exits 2 with a short message."""
-    from vietquant.bench.tasks import BenchError
+    from vietquant.evalbench.tasks import BenchError
     from vietquant.training.records import TrainingDataError
 
     try:
@@ -146,14 +146,14 @@ def run_evalbench_command(args: argparse.Namespace) -> int:
 
 
 def _selection(args: argparse.Namespace) -> tuple[Any, Any]:
-    from vietquant.bench.tasks import build
+    from vietquant.evalbench.tasks import build
 
     full = build(args.task_set)
     return full, full.select(lang=args.lang, category=args.category, limit=args.limit)
 
 
 def _info(args: argparse.Namespace) -> int:
-    from vietquant.bench import tasks
+    from vietquant.evalbench import tasks
 
     ts = tasks.build(args.task_set)
     info = {
@@ -221,9 +221,9 @@ def _evaluate(args: argparse.Namespace) -> int:
     """Shared by ``run`` and ``score``: produce responses, grade, write, print."""
     from importlib.metadata import version
 
-    from vietquant.bench import runners, score
-    from vietquant.bench.tasks import BenchError
     from vietquant.card import Meter
+    from vietquant.evalbench import runners, score
+    from vietquant.evalbench.tasks import BenchError
 
     full, selection = _selection(args)
     items = selection.items
@@ -331,8 +331,8 @@ def _print_summary(result: dict[str, Any], args: argparse.Namespace) -> None:
 
 
 def _leaderboard(args: argparse.Namespace) -> int:
-    from vietquant.bench import leaderboard
-    from vietquant.bench.score import load_result
+    from vietquant.evalbench import leaderboard
+    from vietquant.evalbench.score import load_result
 
     board = leaderboard.build_board(
         [load_result(p) for p in args.results], allow_mixed=args.allow_mixed

@@ -30,7 +30,7 @@ _SLOW_TESTS = frozenset(
         "test_fast_numba.py::test_signals_with_stops",
         "test_layers.py::test_cli_lists_shows_and_checks",
         "test_layers.py::test_every_package_has_a_layer_and_no_import_points_upward",
-        "test_layers_tools.py::test_the_closure_covers_every_import_the_layer_scanner_sees",
+        "test_devtools.py::test_the_closure_covers_every_import_the_layer_scanner_sees",
         "test_macro_us_keyless.py::test_fed_errors",
         "test_mcp_research.py::test_portfolio_optimize_records_one_trial_each",
         "test_ml_topn.py::test_topn_study_end_to_end_with_a_light_model",

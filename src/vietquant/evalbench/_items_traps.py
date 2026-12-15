@@ -19,8 +19,8 @@ import random
 from collections.abc import Callable
 from typing import Any
 
-from vietquant.bench._common import LETTERS, choice_prompt, item_id, nfc, shuffled, t
-from vietquant.bench.tasks import Item
+from vietquant.evalbench._common import LETTERS, choice_prompt, item_id, nfc, shuffled, t
+from vietquant.evalbench.tasks import Item
 from vietquant.studio.facts import format_value
 from vietquant.training.records import LANGS, Answer
 from vietquant.training.tasks import SYSTEM

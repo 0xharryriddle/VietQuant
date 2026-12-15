@@ -13,8 +13,8 @@ from vietquant.adapters import _http
 from vietquant.adapters.base import AdapterError
 from vietquant.adapters.oanda import stream_lines
 from vietquant.ask.llm import _urllib_transport as ask_transport
-from vietquant.bench.runners import TransportError
-from vietquant.bench.runners import urllib_transport as bench_transport
+from vietquant.evalbench.runners import TransportError
+from vietquant.evalbench.runners import urllib_transport as bench_transport
 from vietquant.studio.llm import _urllib_transport as studio_transport
 
 SECRET = "SUPERSECRETKEY123"

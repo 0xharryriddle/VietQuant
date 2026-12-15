@@ -32,7 +32,7 @@ import vietquant.research.manifest as manifest
 import vietquant.sim.episode as episode
 import vietquant.sim.ledger as ledger
 import vietquant.sim.temporal_backtest as temporal_backtest
-import vietquant.tools.dispatch as dispatch
+import vietquant.localtool.dispatch as dispatch
 from vietquant import (
     Capability,
     CapabilityStatus,

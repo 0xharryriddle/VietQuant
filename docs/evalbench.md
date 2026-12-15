@@ -160,7 +160,7 @@ The two run cards are in the public registry (`public/registry`).
 ## Python
 
 ```python
-from vietquant.bench import leaderboard, runners, score, tasks
+from vietquant.evalbench import leaderboard, runners, score, tasks
 
 full = tasks.build("v1")
 selection = full.select(lang="en", category="traps")

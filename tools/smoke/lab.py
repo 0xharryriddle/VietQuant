@@ -80,7 +80,7 @@ def main() -> None:
         refused = _cli("lab", "backtest", str(root / "examples/lab/orderbook.json"))
         _require(refused.returncode == 2 and not refused.stdout, "invalid config accepted")
 
-    from vietquant.tools.dispatch import invoke_local_tool
+    from vietquant.localtool.dispatch import invoke_local_tool
 
     book = invoke_local_tool(
         {"method": "lab_orderbook", "params": {"duration_s": 5, "seed": 3, "depth": 5}}

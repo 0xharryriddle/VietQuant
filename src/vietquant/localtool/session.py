@@ -8,8 +8,8 @@ from threading import Lock
 from typing import Any, BinaryIO, TextIO
 
 from vietquant.core.jsonio import _load_strict_json
+from vietquant.localtool.dispatch import invoke_local_tool
 from vietquant.research.decision import _UnsupportedResearchOptions
-from vietquant.tools.dispatch import invoke_local_tool
 
 _MAX_CHARS = 16 * 1024 * 1024
 
