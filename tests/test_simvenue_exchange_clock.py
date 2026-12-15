@@ -3,6 +3,7 @@ feed gives no foresight, reports are causal; the queue unit default (XS-5); feed
 
 from __future__ import annotations
 
+import itertools
 import random
 from datetime import UTC
 from decimal import Decimal
@@ -129,6 +130,20 @@ def test_an_order_joins_the_book_before_the_event_that_reaches_it_is_applied(eve
     assert (probe.states(cid)[-1] is S.REJECTED) is rejected
     if rejected:
         assert "post-only" in probe.orders[-1].reason
+
+
+def test_an_order_keeps_its_reports_in_order_when_tied_alarms_fire_newest_first():
+    """The ACCEPTED and the post-only REJECTED of one order are due at one instant.  A wall clock
+    (asyncio) does not fire tied alarms in the order they were set; the runtime must still hear
+    ACCEPTED first, or it refuses ``rejected -> accepted`` and keeps a wrong state."""
+    rt, probe, _ = build(latency_ns=50 * MS, response_latency_ns=20 * MS)
+    rt.clock._seq = itertools.count(0, -1)  # tied alarms fire newest first
+    feed(rt, q(0, 0), q(100, 100))  # a feed without lag: both reports wait out the response
+    cid = rt.submit_order(
+        "probe", A, Side.BUY, D(1), "limit", D("10.1"), "gtc", spec=OrderSpec(post_only=True)
+    )
+    feed(rt, q(150, 150, ask="10.2"), q(160, 160, ask="10.2"), q(2000, 2000))
+    assert probe.states(cid) == [S.SUBMITTED, S.ACCEPTED, S.REJECTED]
 
 
 def test_a_quiet_market_still_acknowledges_at_the_bounded_fallback():
