@@ -187,6 +187,7 @@ async def ws_server(handler):
 
 
 def test_a_connection_that_delivers_nothing_backs_off_instead_of_spinning(monkeypatch):
+    pytest.importorskip("websockets")
     connections = []
 
     async def handler(ws):
@@ -214,6 +215,8 @@ def test_a_connection_that_delivers_nothing_backs_off_instead_of_spinning(monkey
 
 
 def test_a_connection_that_delivered_resets_the_backoff():
+    pytest.importorskip("websockets")
+
     async def handler(ws):
         await ws.send(json.dumps({"n": 1}))
         await ws.close(code=1001)
@@ -241,6 +244,8 @@ def test_a_connection_that_delivered_resets_the_backoff():
 
 
 def test_the_give_up_error_names_the_host_not_the_url_path_or_query():
+    pytest.importorskip("websockets")
+
     async def handler(ws):
         await ws.close(code=1001)
 
