@@ -658,7 +658,8 @@ to +6 bps measured on only 23 fills. A $1,000 account has three levers, and each
 * **Use more of the account.** A larger size relative to equity scales profits and losses alike. The paper venue does
   not model the market impact of larger orders.
 * **Quote more coins that Binance leads.** That buys more fills from the same capital.
-* **Earn more edge per fill.** No setting has a measured edge yet, so this lever is still open.
+* **Earn more edge per fill.** No setting has a measured edge yet. The settings tried so far are in
+  [edge per fill](#edge-per-fill).
 
 ### Does Binance lead SOL as it leads BTC and ETH?
 
@@ -703,8 +704,102 @@ This is 51 minutes of one day, timed by a receive clock in Vietnam.
 
 Hyperliquid refuses orders worth less than $10; the adapter decodes its error,
 `Order must have minimum value of $10.` The paper venue does not model that filter, so keep every quote above it.
-The config is a candidate, not a result. The Docker bot runs it as session `k1`, next to `xv` (v2), `kit` and `x5`
-(v2 at five times the size, on the same $20,000).
+The config is a candidate, not a result. The Docker bot runs it as session `k1`, next to `xv` (v2). Since 2026-12-15 it
+also runs `v3` and `k3`, the same two sessions with a 4.5 bps half spread ([edge per fill](#edge-per-fill)).
+
+### Edge per fill
+
+This study asked two questions: which fills lose, and does any setting of the maker remove them? It used the
+Docker bot's paper sessions `xv` ($20,000) and `k1` ($1,000) on these windows:
+
+* **Window A, for choosing:** 2026-12-11, 10:52 to 16:16 UTC.
+* **Three test windows**, never used to choose:
+  * 2026-12-11, 09:30 to 10:52 UTC;
+  * 2026-12-15, 02:25 to 04:15 UTC;
+  * 2026-12-15, 04:38 to 07:24 UTC.
+
+The bot's event loop stalled twice inside window A (13:15 to 14:05 and 14:30 to 14:55 UTC) and once inside the
+second test window (03:50 to 04:15 UTC), with feed delays of up to 22.6 s at p99. The paper fills and the replays
+both include those stretches.
+
+**Which fills lose.** Each paper fill got a set of features, computed from what the session had received 5 ms before
+the fill. Each feature is signed so that a positive value favours the position the fill opened. Each fill was then
+scored by its markout: Hyperliquid's mid 10 s later against the fill price, in bps.
+
+Window A had 1,035 fills and the test windows 365. Here are the features that predicted the markout in both:
+
+| Feature | Rank correlation with the 10 s markout, A / test | 10 s markout (bps) of the lowest and highest fifth, A | Same, test |
+|---|---|---|---|
+| Distance of the fill price from the maker's fair value | +0.21 / +0.34 | −1.4 / +3.8 | −1.6 / +6.1 |
+| Binance's move over the last second | +0.25 / +0.26 | −1.0 / +4.9 | +0.4 / +6.4 |
+| Hyperliquid's move over the last second | +0.21 / +0.23 | −1.9 / +3.5 | −1.2 / +6.5 |
+
+The standard error of a correlation is 0.031 on A and 0.053 on the test windows. The hour of the day predicted on A
+(+0.16) and not on the test windows (+0.01).
+
+The average fill makes +0.88 bps after 10 s and +1.71 after 60 s on A. On the test windows it makes +1.74 and +3.42.
+The maker fee is 1.5 bps. The fills that lose are the ones priced close to fair, and two settings put fills there:
+
+* **`skew_bps` 3.5, equal to the half spread,** puts the quote that reduces the inventory on fair when the
+  inventory is at its cap.
+* **`requote_ticks` 3** lets a quote stay up to three ticks from its target before it is replaced. That is about
+  0.65 bps on BTC (tick 1 at about $45,000) and 2.1 bps on ETH (tick 0.1 at about $1,400).
+
+**Seven settings on window A.** Each setting was replayed through the event runtime: a backtest-mode node with the
+paper venue's queue (risk-averse) and 100 ms latency, and each instrument's rules from `provider_rules`. As a
+check, the replay of v2 gives 449 fills and −23.38 USD, against 366 fills and −32.87 USD for the paper session.
+
+The rule was fixed before any test replay. Take the setting with the highest net result on A, if its paired *t*
+against v2 is above 1. The *t* compares the two over 10-minute blocks, BTC and ETH added. Then run that setting and
+v2 once on each test window.
+
+The `xv` config, 5.4 hours, USD:
+
+| Setting (v2 with one change) | Fills | Fees | Net BTC | Net ETH | **Net** | Paired *t* |
+|---|---:|---:|---:|---:|---:|---:|
+| v2 | 449 | 65.72 | −12.56 | −10.82 | **−23.38** | |
+| `skew_bps` 1.75 | 445 | 64.96 | −3.82 | −8.52 | **−12.34** | 0.36 |
+| `skew_bps` 0 | 351 | 51.16 | +45.32 | −94.13 | **−48.81** | −0.38 |
+| `requote_ticks` 1 | 391 | 57.13 | −31.39 | +24.11 | **−7.28** | 0.99 |
+| trend pull 2 bps, 1 s half-life (not 6 bps, 10 s) | 511 | 74.17 | −4.00 | −13.33 | **−17.33** | 0.31 |
+| trend pull 3 bps, 1 s half-life | 535 | 78.06 | +10.15 | −22.98 | **−12.83** | 0.57 |
+| **`half_spread_bps` 4.5** | 266 | 38.81 | +21.62 | +29.43 | **+51.05** | 2.93 |
+
+The rule picked the 4.5 bps half spread (`skew_bps` stays 3.5). It made fewer fills, and its fills were worth more
+after 60 s: +2.7 bps on BTC and +2.5 on ETH, against +1.4 and +1.6 for v2.
+
+**The test.** Net in USD, with fills in brackets. The `k1` config adds SOL, and every quote is about $50.
+
+| Window | Hours | `xv`: v2 | `xv`: 4.5 bps | *t* | `k1`: v2 | `k1`: 4.5 bps | *t* |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A (chosen on) | 5.4 | −23.38 (449) | +51.05 (266) | 2.93 | −3.30 (886) | +1.45 (577) | 2.24 |
+| 2026-12-11 09:30 | 1.35 | +3.02 (6) | −2.50 (1) | −1.41 | +0.09 (19) | +0.02 (4) | −0.11 |
+| 2026-12-15 02:25 | 1.83 | +6.17 (61) | +16.98 (41) | 0.96 | +1.47 (111) | +1.41 (74) | −0.12 |
+| 2026-12-15 04:38 | 2.76 | +21.28 (100) | +46.11 (63) | 1.23 | +2.93 (175) | +2.34 (103) | −0.33 |
+| **All test windows** (37 blocks) | 5.9 | +30.47 | +60.59 | **1.28** | +4.49 | +3.77 | **−0.38** |
+
+What this shows:
+
+* **The 4.5 bps half spread is not established.** For `xv` it gained 0.81 USD per 10-minute block, *t* 1.28 (the
+  always-valid p of `msprt_t` is 0.52). For `k1` it lost 0.02 USD per block, *t* −0.38. Its edge on A did not
+  carry over clearly to data it was not chosen on.
+* **It goes against round 1.** In [round 1](#how-they-were-chosen-and-on-which-data), 4 and 5 bps did worse than
+  3.5 bps, so the best half spread changes from one tape to the next. The [paper A/B](#the-small-account-config) of `v3`
+  against `xv` and of `k3` against `k1` started on 2026-12-15 at 08:33 UTC. Both arms of each pair trade the same
+  feeds at the same time. That A/B is the test that can settle the question.
+* **Requoting ETH on every tick failed its test.** `requote_ticks` 1 helped ETH on A and hurt BTC. Seen after the
+  fact, that suggested requoting ETH on every tick (0.7 bps) and leaving BTC at three ticks (0.65 bps). This second
+  hypothesis was written down before it ran anywhere, and it failed:
+  * On A it made −9.45 USD (*t* 0.85).
+  * On the test windows it lost 0.46 USD per block (*t* −1.65), and ETH did worse than with v2 in each window.
+  * It sent 76 % more orders on A, and the account's limit of 30 orders a second (`max_orders_per_second`) then
+    rejected BTC orders: 484 against 153. Instruments that share an order-rate limit are not independent.
+* **A predictor of bad fills is not yet a quoting rule.** A fill's distance from fair follows from where the maker
+  quoted. Binance's last second is known before the fill, and the rule that acts on it is the trend pull: at 2 and
+  3 bps with a 1 s half-life it gave +6 and +11 USD over v2 on A (*t* 0.31 and 0.57).
+
+These are 5.4 hours for choosing and 5.9 for testing, all replays of paper sessions. Results on paper are not results
+on the venue.
 
 ## Diagnostics
 
