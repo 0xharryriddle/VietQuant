@@ -353,7 +353,7 @@ class _Order:
     entry_ns: int = 0  # request latency applied to this order (bar path: eligible after it)
     level_seen: Decimal = _ZERO  # displayed size at its price when the queue model last saw it
     last_delivery: int = 0
-    pending_resp: int = 0
+    in_flight: deque[Event] | None = None  # reports on their way to the runtime, oldest first
     skip_resp: bool = False
     releasing: bool = False  # emulated stop waiting for stop_latency_ns
     settle_noted: bool = False
@@ -1088,19 +1088,18 @@ class SimulatedVenue:
         xs = self._xs  # the change happened at exchange time xs: nobody hears of it sooner
         base = now if xs is None else xs - self.clock_offset_ns
         at = max(base + self._response(o), now, o.last_delivery)
-        if at <= now and o.pending_resp == 0:
+        if at <= now and not o.in_flight:
             self._emit(event)
             return
         assert self._clock is not None
-        o.pending_resp += 1
         o.last_delivery = at
         self._reports_out += 1
         self._reports_last = max(self._reports_last, at)
-        late = replace(event, ts_init=at) if at > now else event
+        if o.in_flight is None:
+            o.in_flight = deque()
+        o.in_flight.append(replace(event, ts_init=at) if at > now else event)
         self._clock.set_alarm(
-            f"{self.name}/resp/{next(self._resp_ids)}",
-            at,
-            lambda _ev, x=o, e=late: self._deliver(x, e),
+            f"{self.name}/resp/{next(self._resp_ids)}", at, lambda _ev, x=o: self._deliver(x)
         )
 
     def reports_due(self) -> int | None:
@@ -1113,8 +1112,12 @@ class SimulatedVenue:
             self._flush(instrument)
         return self._reports_last if self._reports_out else None
 
-    def _deliver(self, o: _Order, event: Event) -> None:
-        o.pending_resp -= 1
+    def _deliver(self, o: _Order) -> None:
+        # One alarm per report, but each alarm sends the order's oldest report: a wall clock can
+        # fire two alarms set for one instant in either order (asyncio does not keep ties in
+        # order), and an ACCEPTED must not reach the runtime after the REJECTED that followed it.
+        assert o.in_flight
+        event = o.in_flight.popleft()
         self._reports_out -= 1
         now = self._now()
         if now > event.ts_init:
