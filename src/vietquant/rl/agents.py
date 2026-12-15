@@ -1142,6 +1142,7 @@ agents: Registry[type[Agent]] = Registry(
     "...) takes its parameters as keyword-only arguments",
     _builtins,
     reserved=(*SB3_AGENTS, *TORCH_AGENTS),
+    reserved_in="vietquant.rl.agents",
     usage='make_agent(N, env, **params); RL lab config: "agent": {"name": N, "params": {...}}',
     name_pattern=r"(?:[a-z][a-z0-9_]{0,15}:)?[a-z][a-z0-9_]{0,47}",
 )

@@ -725,6 +725,7 @@ protections: Registry[type[Protection]] = Registry(
     "a Lock or None) and is built as cls(**spec) from the spec without its 'method' key",
     _builtin_protections,
     reserved=tuple(ALIASES),
+    reserved_in="vietquant.runtime.protections",
     usage='node config: "protections": [{"method": N, ...}]; '
     "ProtectedStrategy(inner, [...]); build_protection({...})",
     name_pattern=r"[A-Za-z][A-Za-z0-9_]{0,47}",

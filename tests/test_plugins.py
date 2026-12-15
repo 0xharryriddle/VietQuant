@@ -335,7 +335,7 @@ def test_describe_lists_registered_and_builtin_names() -> None:
     assert rows["data source", "feed"]["source"] == "registered"
     assert rows["data source", "feed"]["status"] == "ok"
     assert rows["strategy", "sma_crossover"]["source"] == "builtin"
-    assert rows["slippage model", "fixed_bps"]["target"] == "vietquant.lab"
+    assert rows["slippage model", "fixed_bps"]["target"] == "vietquant.backtest.spec"
     assert all(row["status"] == "ok" for row in rows.values())
 
 
