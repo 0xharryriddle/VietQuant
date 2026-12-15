@@ -17,6 +17,36 @@ the runtime delivers the response first and the tick simulator the feed event fi
 ``count_resting`` is on so the runtime maker also wakes when an order ends, as the tick maker
 does on every response.  The tape ends with a quiet tail, because the node stops at its last
 event while the tick simulator plays out every message in flight.
+
+The regime controls (volatility, trend, breaker, markout) act on the clock, so they also depend on
+*when* each maker wakes: a pause that ends, or a volatility that decays across a tick, falls
+between wake-ups, and each maker acts on it at its next one.  The tick maker wakes on every
+feed event of either book, every print and every order response; the runtime maker on quotes and
+book events, fills and the end of an order.  Left alone, that gave first submissions after a pause
+a few microseconds to a few tens of milliseconds apart, and everything after shifted: on seeds 1-12
+and the six latencies, none of 72 plain runs but 21 of 216 control runs diverged.  Four causes,
+none in the simulated venue's matching:
+
+* a **print**: the tick maker wakes on it, the runtime maker only on the quote or book change
+  that follows (up to microseconds later);
+* an **acknowledgement**: the tick maker wakes on a NEW ack, the runtime maker ignores a
+  non-terminal order event;
+* a **request reject**: a cancel that reaches an order already filled is answered by the tick
+  simulator after the response latency and wakes the tick maker; the runtime has no such event
+  (the venue reports "cancel ignored" in the log, which no strategy hears);
+* a **tie at the start**: the first reference quote and the traded book of ``ts_init`` 0 reach
+  the two engines in a different order (the tick simulator runs the traded feed first, the runtime
+  merges recorder files), so the runtime maker wakes twice at that instant and samples the
+  breaker's window once more than the tick maker does; the tape stamps the first reference quote
+  1 us later.
+
+``test_plain_quoting_agrees...`` holds the engines to the same fills on 12 seeds with nothing to
+align; ``test_the_regime_controls_agree...`` does the same on 8 seeds for each control once the
+runtime maker is woken as the tick maker is (the first three causes: ``woken_like_the_tick_maker``).
+With that alignment no run diverged on seeds 1-30 (720 runs, plain and the three controls).
+Waking the production maker on its own prints and on every order event is the strategy-side change
+that would remove the first two causes there; a request reject needs an event the runtime does not
+have, so the third is inherent to the runtime's event model.
 """
 
 from __future__ import annotations
@@ -232,7 +262,7 @@ def market_tape(seed: int, *, steps: int = 900, lag_ns: int = 0, tail_ns: int = 
     out.append(snapshot(0, sorted(book[1].items(), reverse=True), sorted(book[-1].items()), lag_ns))
     touch_quote(0)
     rbid, rask = 10000, 10002
-    out.append(quote(0, R, rbid, rask, 5, 5))
+    out.append(quote(US, R, rbid, rask, 5, 5))  # (after the traded book: no tie at ts_init 0)
     ts = 0
     for _ in range(steps):
         ts += 5 * MS + rng.randint(
@@ -304,35 +334,73 @@ LATENCIES = [  # (entry, response) in ns: fast and the ones a paper bot trades w
     (410_700_000, 300_000_000),
     (590_100_000, 300_000_000),
 ]
-# Which seeds each control is held to.  The vol/trend, breaker and markout controls act on the
-# clock: a pause that ends, or a volatility that decays across a tick, falls *between* wake-ups and
-# each engine acts on it at its own next wake-up.  The wake-ups cannot be aligned from outside: the
-# tick maker also wakes on every print and every NEW ack, the runtime maker only on quotes, book
-# events and the end of an order (and the breaker extends its pause at every wake-up that still
-# sees the move, so extra wake-ups also move the end of the pause).  The result is a first
-# submission after the pause that is a few microseconds to a few tens of milliseconds apart, and
-# everything after it shifts.  On seeds 1-6 and the six latencies below that happened on 2 of 36
-# vol/trend runs, 3 of 36 markout runs and 8 of 36 breaker runs (breaker at 2 bps, which trips
-# often); the seeds listed are ones where no resumption fell between the engines' wake-ups.
-# Plain quoting has no such instant and agrees on every seed tried.
-GRID = [
-    ({}, (1, 2, 3, 4)),
-    (REGIME, (1, 2, 4, 5)),
-    (BREAKER, (1, 6)),
-    (MARKOUT, (1, 2, 3)),
-]
+SEEDS = range(1, 9)
+CONTROLS = {"regime": REGIME, "breaker": BREAKER, "markout": MARKOUT}
 
 
-@pytest.mark.parametrize(
-    ("extra", "latency", "seed"),
-    [(extra, lat, seed) for extra, seeds in GRID for lat in LATENCIES for seed in seeds],
-    ids=lambda v: v if not isinstance(v, (dict, tuple)) else None,
-)
-def test_both_engines_fill_the_same_quotes_and_expire_the_same_post_only_orders(
-    tmp_path, extra, latency, seed
-):
+@pytest.fixture
+def woken_like_the_tick_maker(monkeypatch):
+    """The production runtime maker wakes on quotes, book events, fills and the end of an order;
+    the tick maker also on every print, every acknowledgement and every request reject.  Wake the
+    runtime maker on its own prints and order events (a request reject, which the runtime has no
+    event for, is the venue's "cancel ignored" notice: the venue's sink is wrapped to wake it)."""
+    from vietquant.runtime.cross_venue import CrossVenueMaker as Maker
+    from vietquant.runtime.events import LogEvent
+    from vietquant.runtime.events import OrderState as State
+    from vietquant.runtime.venues.sim import SimulatedVenue
+
+    makers: list = []
+    base_start, base_trade, base_order = Maker.on_start, Maker.on_trade, Maker.on_order
+
+    def on_start(self):
+        makers.append(self)
+        base_start(self)
+
+    def on_trade(self, event):
+        base_trade(self, event)
+        if event.instrument == self.instrument:
+            self._requote()
+
+    def on_order(self, event):
+        base_order(self, event)
+        if event.instrument == self.instrument and event.state is not State.SUBMITTED:
+            self._requote()  # (SUBMITTED is the strategy's own submit, still being placed)
+
+    connect = SimulatedVenue.connect
+
+    def connected(self, sink, clock, accounting):
+        def wake(event):
+            sink(event)
+            if isinstance(event, LogEvent) and event.message.startswith("cancel ignored"):
+                for maker in makers:
+                    maker._requote()
+
+        connect(self, wake, clock, accounting)
+
+    monkeypatch.setattr(Maker, "on_start", on_start)
+    monkeypatch.setattr(Maker, "on_trade", on_trade)
+    monkeypatch.setattr(Maker, "on_order", on_order)
+    monkeypatch.setattr(SimulatedVenue, "connect", connected)
+
+
+@pytest.mark.parametrize("latency", LATENCIES)
+@pytest.mark.parametrize("seed", range(1, 13))
+def test_plain_quoting_agrees_on_every_seed_and_latency(tmp_path, latency, seed):
     (rt_fills, rt_expired), (tick_fills, tick_expired) = both(
-        market_tape(seed), tmp_path, {**PARAMS, **extra}, latency
+        market_tape(seed), tmp_path, PARAMS, latency
+    )
+    assert tick_fills  # not vacuous
+    assert rt_fills == tick_fills
+    assert same_expiries(rt_expired, tick_expired), (rt_expired, tick_expired)
+
+
+@pytest.mark.usefixtures("woken_like_the_tick_maker")
+@pytest.mark.parametrize("control", CONTROLS)
+@pytest.mark.parametrize("latency", LATENCIES)
+@pytest.mark.parametrize("seed", SEEDS)
+def test_the_regime_controls_agree_when_both_makers_wake_alike(tmp_path, control, latency, seed):
+    (rt_fills, rt_expired), (tick_fills, tick_expired) = both(
+        market_tape(seed), tmp_path, {**PARAMS, **CONTROLS[control]}, latency
     )
     assert tick_fills  # not vacuous
     assert rt_fills == tick_fills
@@ -345,7 +413,7 @@ def test_the_tapes_exercise_expiries_pauses_and_the_controls_change_the_fills():
     plain = run_tick(market_tape(1), PARAMS)
     assert run_tick(market_tape(1), {**PARAMS, **REGIME}) != plain
     for extra, trips, seeds in (
-        (BREAKER, "breaker_trips", (1, 6)),
+        (BREAKER, "breaker_trips", SEEDS),
         (MARKOUT, "tox_trips", (1, 2, 3)),
     ):
         for seed in seeds:
@@ -413,19 +481,54 @@ def test_a_trade_and_a_depth_change_of_one_block_run_print_first_in_the_tick_sim
     assert run_tick(in_order, PARAMS)[0] == [] == run_tick(skewed, PARAMS)[0]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the runtime venue applies a trade and a depth change of one block in arrival order, "
-    "so a depth change that arrives first clamps the queue before the print: it fills the "
-    "order; the tick simulator runs the print first (hft.data._trades_first)",
-)
 def test_a_depth_change_arriving_before_its_print_gives_the_same_fills_in_both_engines(tmp_path):
     skewed = block(
         trade(200 * MS, 10000, 20, -1, 200 * MS + 100 * US),
         delta(200 * MS, 1, 10000, 0, 200 * MS),
     )
     (rt, _), (tick, _) = both(skewed, tmp_path)
-    assert rt == tick
+    assert rt == tick == []
+
+
+SAME_BLOCK_CHANGES = {  # the level of our bid goes from 20 to 15 lots, at 200 ms, in three forms
+    "delta": lambda init: delta(200 * MS, 1, 10000, 15, init),
+    "quote": lambda init: quote(200 * MS, T, 10000, 10002, 15, 20, init),
+    "snapshot": lambda init: snapshot(
+        200 * MS, [(10000, 15), (9999, 15)], [(10002, 20), (10003, 15)], init
+    ),
+}
+
+
+@pytest.mark.parametrize("change", SAME_BLOCK_CHANGES)
+@pytest.mark.parametrize(("follow_up", "fills"), [(11, []), (16, [(210 * MS, 1, 10000, 1)])])
+def test_a_print_runs_before_a_book_change_of_its_block_whichever_arrives_first(
+    tmp_path, change, follow_up, fills
+):
+    """Queue ahead 20; a 5-lot print and a change of the level to 15 share one block.  Print first
+    the queue is 15, change first it is 15 and then 10: a later 11-lot print fills only in the
+    wrong order."""
+    events = block(
+        SAME_BLOCK_CHANGES[change](200 * MS),
+        trade(200 * MS, 10000, 5, -1, 200 * MS + 100 * US),
+        trade(210 * MS, 10000, follow_up, -1),
+    )
+    (rt, _), (tick, _) = both(events, tmp_path)
+    assert rt == tick == fills
+
+
+def test_a_block_with_two_prints_pairs_the_first_with_the_depth_change(tmp_path):
+    """Two 5-lot prints and one change of the level to 10: the tick simulator runs print, change,
+    print (20 -> 15 -> 10 -> 5 lots ahead); the runtime venue must reach the same queue from the
+    change arriving first or between the prints, so a later 6-lot print fills one lot in both."""
+    follow_up = trade(210 * MS, 10000, 6, -1)
+    first = trade(200 * MS, 10000, 5, -1, 200 * MS + 100 * US)
+    second = trade(200 * MS, 10000, 5, -1, 200 * MS + 300 * US)
+    for name, change in (
+        ("first", delta(200 * MS, 1, 10000, 10, 200 * MS)),
+        ("between", delta(200 * MS, 1, 10000, 10, 200 * MS + 200 * US)),
+    ):
+        (rt, _), (tick, _) = both(block(change, first, second, follow_up), tmp_path / name)
+        assert rt == tick == [(210 * MS, 1, 10000, 1)], name
 
 
 def test_a_delta_older_than_the_last_quote_cannot_open_a_phantom_touch(tmp_path):

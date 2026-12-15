@@ -8,6 +8,9 @@ Security model (the server runs on the user's machine, next to files and credent
   cross-origin page cannot send without a CORS preflight this server never approves;
 * bodies are length-limited, static files come from a fixed allowlist, CSV paths in configs are
   resolved inside the workspace only, and error responses never carry tracebacks.
+
+``GET /live`` serves the standalone live order-book page, fed by the ``/api/live`` stream; ``live=``
+pins that stream to one book and speed (what ``vietquant lab live`` does).
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from importlib import metadata
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 from vietquant import lab
 from vietquant.app import endpoints
@@ -56,7 +59,7 @@ from vietquant.rl.experiment import (
     run_rl_experiment,
 )
 from vietquant.rl.registry import list_envs
-from vietquant.viz import render_dashboard, validate_payload
+from vietquant.viz import render_dashboard, render_live_page, validate_payload
 from vietquant.viz.svg import tearsheet
 
 __all__ = ["ApiError", "AppServer"]
@@ -90,6 +93,11 @@ _CSP = (
 )
 # Standalone exports are downloads (``attachment``); this policy only matters if one is opened.
 _EXPORT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+# The standalone live page is inline like an export but opens one same-origin EventSource.
+_LIVE_PAGE_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
 _NAME_RE = re.compile(r"[A-Za-z0-9._-]+\.csv")
 _STATIC: dict[str, tuple[str, str, str]] = {
     "index.html": ("vietquant.app", "static", "text/html; charset=utf-8"),
@@ -303,7 +311,11 @@ def _macro_path(explicit: Path | None, has_workspace: bool, workspace: Path) -> 
 
 
 class AppServer:
-    """The ``vietquant app`` server. ``workspace`` holds uploaded/local CSV bars."""
+    """The ``vietquant app`` server. ``workspace`` holds uploaded/local CSV bars.
+
+    ``live`` pins the ``/api/live`` stream to one ``(book spec, speed)`` and ignores the query;
+    ``max_frames`` bounds the frames each stream sends (a test hook).
+    """
 
     def __init__(
         self,
@@ -312,9 +324,15 @@ class AppServer:
         port: int = 8700,
         workspace: Path | None = None,
         macro_store: Path | None = None,
+        live: tuple[BookSpec, float] | None = None,
+        max_frames: int | None = None,
     ) -> None:
         if host not in BIND_HOSTS:
             raise ValueError("the app server binds loopback addresses only")
+        if live is not None and not 0 < live[1] <= MAX_LIVE_SPEED:
+            raise ValueError(f"speed must be in (0, {MAX_LIVE_SPEED:g}]")
+        self._live_pin = live
+        self.max_frames = max_frames
         root = Path(workspace) if workspace is not None else Path.home() / ".vietquant/workspace"
         root.mkdir(parents=True, exist_ok=True)
         self.workspace = root.resolve()
@@ -681,6 +699,9 @@ class AppServer:
         return self.cached("hft", config, lambda: endpoints.hft_run(self, config))
 
     def live_spec(self, query: dict[str, list[str]]) -> tuple[BookSpec, float]:
+        if self._live_pin is not None:
+            return self._live_pin
+
         def number(key: str, default: float, low: float, high: float) -> float:
             raw = query.get(key, [str(default)])[0]
             try:
@@ -874,6 +895,16 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 self._send(200, _static_bytes(name), _STATIC[name][2])
             elif path == "/healthz":
                 self._send(200, b"ok\n", "text/plain; charset=utf-8")
+            elif path == "/live":
+                spec, _ = app.live_spec(query)
+                pinned = app._live_pin is not None
+                stream = "/api/live" + (
+                    f"?{urlencode(query, doseq=True)}" if query and not pinned else ""
+                )
+                page = render_live_page(title=spec.title, stream_path=stream)
+                self._send(
+                    200, page.encode("utf-8"), "text/html; charset=utf-8", csp=_LIVE_PAGE_CSP
+                )
             elif path.startswith("/api/world/"):
                 result = app.world.get(path, query)
                 if isinstance(result, CsvFile):
@@ -1030,6 +1061,7 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                 },
             )
             next_at = time.monotonic()
+            sent = 0
             while not app._closing.is_set():
                 for frame in lab.stream_frames(spec):
                     next_at += interval
@@ -1040,6 +1072,9 @@ def _handler_for(app: AppServer) -> type[BaseHTTPRequestHandler]:
                     else:
                         next_at = time.monotonic()
                     self._event("frame", frame)
+                    sent += 1
+                    if sent == app.max_frames:
+                        return
                 spec = replace(spec, seed=(spec.seed + 1) % 2**32)
 
     return Handler

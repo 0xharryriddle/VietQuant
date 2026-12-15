@@ -126,11 +126,11 @@ body { -webkit-font-smoothing: antialiased; min-width: 360px; }
 .vq-app button:hover, .vq-app select:hover { background: var(--sunken); }
 .vq-app button.on, .vq-app button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
 
-.vq-scrub { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-2); margin-bottom: var(--sp-4); }
+.vq-scrub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-2); margin-bottom: var(--sp-4); }
 .vq-scrub input[type=range] { flex: 1; accent-color: var(--accent); min-width: calc(var(--sp-7) * 2); }
 .vq-scrub .clock { font-weight: 600; font-size: var(--fs-sm); min-width: calc(var(--sp-7) * 4); text-align: right; font-variant-numeric: tabular-nums; }
 .vq-scrub .play { min-width: calc(var(--sp-7) + var(--sp-3)); }
-.vq-readout { color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vq-readout { color: var(--text-3); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- tables: numbers right and tabular, text left, header cells aligned with body cells ---- */
 .vq-table-wrap { height: 100%; overflow: auto; }

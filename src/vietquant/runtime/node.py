@@ -47,6 +47,7 @@ from vietquant.runtime.bus import Subscription
 from vietquant.runtime.clock import LiveClock
 from vietquant.runtime.events import (
     AccountEvent,
+    BookSnapshot,
     Event,
     FillEvent,
     LogEvent,
@@ -80,6 +81,15 @@ _CHANNELS = frozenset({"trades", "quotes", "book", "bars", "status", "funding"})
 _FEED_DONE = object()
 _YIELD_EVERY = 256  # events processed between two yields to the event loop
 _CONFLATE_BACKLOG = 64  # queued items from which ``run.conflate_quotes`` starts dropping quotes
+
+
+class _Conflated:
+    """A quote or book snapshot that a newer one superseded, still owed to the recorders."""
+
+    __slots__ = ("event",)
+
+    def __init__(self, event: Event) -> None:
+        self.event = event
 
 
 class TradingNode(NodeBuild, NodeKill):
@@ -177,6 +187,7 @@ class TradingNode(NodeBuild, NodeKill):
         rt = self.runtime
         result = self.result
         result.events = rt.events_processed
+        result.conflated = dict(self.events_conflated)
         result.equity_curve = list(rt.equity_curve)
         result.account = rt.accounting.account_event(rt.clock.now_ns)
         result.positions = rt.accounting.position_events(rt.clock.now_ns)
@@ -403,8 +414,9 @@ class TradingNode(NodeBuild, NodeKill):
 
         ``queue.get`` does not suspend while items are queued, so every ``_YIELD_EVERY`` events
         the loop yields: timers, the supervisor and the websockets keep running through a
-        backlog.  With ``run.conflate_quotes`` a backlog of ``_CONFLATE_BACKLOG`` items or more
-        is first reduced to the newest quote of each instrument."""
+        backlog.  With ``run.conflate_quotes`` (the default) a backlog of ``_CONFLATE_BACKLOG``
+        items or more is first reduced to the newest quote and the newest full book snapshot of
+        each instrument; the recorders still get every event."""
         rt = self.runtime
         remaining = feeds
         handled = 0
@@ -421,6 +433,18 @@ class TradingNode(NodeBuild, NodeKill):
                     remaining -= 1
                     if remaining <= 0:
                         return
+                    continue
+                if type(item) is _Conflated:
+                    try:
+                        for recorder in self._recorders:
+                            recorder.record(item.event)
+                    except Exception as exc:
+                        rt.log("error", f"recording failed: {type(exc).__name__}: {exc}", "node")
+                        rt.kill_switch(
+                            f"recording error: {type(exc).__name__}", Code.PROCESSING_ERROR
+                        )
+                        return
+                    handled += 1
                     continue
                 if isinstance(item, _FeedError):
                     rt.log(
@@ -442,23 +466,31 @@ class TradingNode(NodeBuild, NodeKill):
                     await asyncio.sleep(0)
 
     def _conflate(self, items: list[Any]) -> list[Any]:
-        """``items`` without the ``QuoteTick`` that a later quote of the same instrument
-        supersedes (everything else keeps its order); the drops are counted."""
-        newest: dict[str, int] = {}
+        """``items`` without the ``QuoteTick`` or ``BookSnapshot`` that a later event of the same
+        kind and instrument supersedes; everything else (deltas, trades, order and account
+        events, errors, stops) keeps its place.  Drops are counted per kind.  A superseded event
+        that a recorder writes stays in its place as a :class:`_Conflated` marker, so the
+        recordings keep every event."""
+        newest: dict[tuple[type, str], int] = {}
         for index, item in enumerate(items):
-            if type(item) is QuoteTick:
-                newest[item.instrument] = index
+            kind = type(item)
+            if kind is QuoteTick or kind is BookSnapshot:
+                newest[(kind, item.instrument)] = index
         if not newest:
             return items
-        kept = [
-            item
-            for index, item in enumerate(items)
-            if type(item) is not QuoteTick or newest[item.instrument] == index
-        ]
-        dropped = len(items) - len(kept)
-        if dropped:
-            self.quotes_conflated += dropped
-            diag.count(COMPONENT, "quotes_conflated", dropped)
+        recorders = self._recorders
+        kept: list[Any] = []
+        for index, item in enumerate(items):
+            kind = type(item)
+            if (kind is QuoteTick or kind is BookSnapshot) and newest[
+                (kind, item.instrument)
+            ] != index:
+                self.events_conflated[item.kind] = self.events_conflated.get(item.kind, 0) + 1
+                diag.count(COMPONENT, f"{item.kind}_conflated")
+                if any(r.wants(item) for r in recorders):
+                    kept.append(_Conflated(item))
+                continue
+            kept.append(item)
         return kept
 
     async def _shutdown(self) -> None:

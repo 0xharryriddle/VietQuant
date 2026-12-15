@@ -176,6 +176,20 @@ def test_a_cancel_leaves_the_order_fillable_by_events_before_its_exchange_arriva
     assert any("cancel ignored" in e.message for e in probe.logs)  # the race was lost, as in life
 
 
+def test_a_cancel_that_lost_the_race_is_reported_one_response_latency_after_the_exchange_saw_it():
+    """Like every other report, the notice reaches the runtime after the response latency, behind
+    the order's own fill report (a request reject in the tick simulator does the same)."""
+    rt, probe, _ = build(latency_ns=50 * MS, response_latency_ns=20 * MS)
+    feed(rt, q(0, 0), q(100, 100))
+    cid = send_buy(rt)  # reaches the exchange at 150 ms
+    feed(rt, q(200, 200), t(250, 250, "9.9"))  # filled at 250 ms, reported at 270 ms
+    rt.cancel_order(cid, "probe")  # sent at 250 ms: the exchange sees it at 300 ms
+    feed(rt, q(400, 400))
+    (note,) = [e for e in probe.logs if "cancel ignored" in e.message]
+    assert (note.ts_event, note.ts_init) == (300 * MS, 320 * MS)
+    assert probe.states(cid)[-1] is S.FILLED
+
+
 def test_arrival_mode_cancels_before_the_late_trade_can_fill():
     rt, probe, _, cid = _resting("arrival")
     rt.cancel_order(cid, "probe")

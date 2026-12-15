@@ -169,7 +169,7 @@ def _compare(args: argparse.Namespace) -> int:
 
 
 def _reproduce(args: argparse.Namespace) -> int:
-    from vietquant.experiments import reproduce
+    from vietquant.experiments.reproduction import reproduce
 
     report = reproduce(args.run_id, store=_store(args), rel_tol=args.rel_tol)
     if args.json:

@@ -181,6 +181,63 @@ def _is_slow(item: pytest.Item) -> bool:
     )
 
 
+# --- sharding ---------------------------------------------------------------------------------
+# ``VIETQUANT_TEST_SHARD=i/n`` keeps the i-th of n parts of the selected tests, so CI can run
+# one suite on n jobs.  A file is never split (``--dist loadfile`` keeps its tests on one worker
+# and in order); the files go greedily, heaviest first, to the lightest part.  A file weighs its
+# size plus a flat amount per slow test, since a few slow tests dominate the time of their file.
+# Every pytest process (and every xdist worker) computes the same parts from the same files.
+
+_SHARD_FORMAT = re.compile(r"(\d+)/(\d+)")
+_SLOW_WEIGHT = 20_000
+
+
+def _shard_from_env() -> tuple[int, int] | None:
+    """``(index, count)`` with a zero-based index from ``VIETQUANT_TEST_SHARD``, or None."""
+    value = os.environ.get("VIETQUANT_TEST_SHARD", "").strip()
+    if not value:
+        return None
+    match = _SHARD_FORMAT.fullmatch(value)
+    if match is None or not 1 <= int(match[1]) <= int(match[2]):
+        raise pytest.UsageError(
+            f"VIETQUANT_TEST_SHARD must be i/n with 1 <= i <= n (for example 1/2), got {value!r}"
+        )
+    return int(match[1]) - 1, int(match[2])
+
+
+def _shard_of_files(items: list[pytest.Item], count: int) -> dict[Path, int]:
+    """The part (0..count-1) of each test file among ``items``."""
+    weights: dict[Path, int] = {}
+    for item in items:
+        path = item.path
+        if path not in weights:
+            try:
+                weights[path] = path.stat().st_size
+            except OSError:
+                weights[path] = 0
+        if _is_slow(item):
+            weights[path] += _SLOW_WEIGHT
+    load = [0] * count
+    part: dict[Path, int] = {}
+    for path in sorted(weights, key=lambda p: (-weights[p], str(p))):
+        lightest = min(range(count), key=lambda k: (load[k], k))
+        part[path] = lightest
+        load[lightest] += weights[path]
+    return part
+
+
+def _select_shard(config: pytest.Config, items: list[pytest.Item]) -> None:
+    shard = _shard_from_env()
+    if shard is None:
+        return
+    index, count = shard
+    part = _shard_of_files(items, count)
+    mine = [item for item in items if part[item.path] == index]
+    if len(mine) != len(items):
+        config.hook.pytest_deselected(items=[item for item in items if part[item.path] != index])
+        items[:] = mine
+
+
 def _shuffle_within_files(items: list[pytest.Item], seed: str) -> None:
     """Shuffle the tests of each file among themselves, keeping the order of the files.
 
@@ -196,15 +253,22 @@ def _shuffle_within_files(items: list[pytest.Item], seed: str) -> None:
         items.extend(group)
 
 
-def pytest_report_header(config: pytest.Config) -> str | None:
+def pytest_report_header(config: pytest.Config) -> list[str]:
+    lines = []
     seed = os.environ.get("VIETQUANT_TEST_SHUFFLE")
-    return f"test order: shuffled within each file, seed {seed}" if seed else None
+    if seed:
+        lines.append(f"test order: shuffled within each file, seed {seed}")
+    shard = _shard_from_env()
+    if shard:
+        lines.append(f"test shard: {shard[0] + 1} of {shard[1]} (whole files)")
+    return lines
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     for item in items:
         if _is_slow(item):
             item.add_marker(pytest.mark.slow)
+    _select_shard(config, items)
     seed = os.environ.get("VIETQUANT_TEST_SHUFFLE")
     if seed:
         _shuffle_within_files(items, seed)

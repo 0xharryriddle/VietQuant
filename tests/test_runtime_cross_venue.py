@@ -168,7 +168,18 @@ def lagged(ts: float, instrument: str, bid: str, ask: str, lag: float) -> QuoteT
     return replace(event, ts_init=event.ts_event + int(lag * SEC))
 
 
-def runtime_on_arrival() -> tuple[Runtime, MemorySink]:
+class BacklogClock(SimClock):
+    """A node whose queue is behind: it reads the clock ``backlog_ns`` after the event it is
+    handling was created, as a live node does after a stall."""
+
+    backlog_ns = 0
+
+    @property
+    def now_ns(self) -> int:
+        return self._now + self.backlog_ns
+
+
+def runtime_on_arrival(clock: SimClock | None = None) -> tuple[Runtime, MemorySink]:
     """The strategy's rule alone: cancels reach an arrival-clock venue at once, where an
     exchange-clock venue would hold them until its (lagging) feed catches up."""
     market = rules()
@@ -176,6 +187,7 @@ def runtime_on_arrival() -> tuple[Runtime, MemorySink]:
         rules=lambda _i: market,
         venue=SimulatedVenue(lambda _i: market, match_clock="arrival"),
         initial_cash=D(100000),
+        clock=clock,
     )
     sink = MemorySink()
     Recorder(sink, list(EVENT_TYPES)).attach(rt.bus)
@@ -186,16 +198,53 @@ def _quoting(rt: Runtime) -> bool:
     return set(working(rt)) == {Side.BUY, Side.SELL}
 
 
+def arrive(now: float, instrument: str, bid: str, ask: str, age: float = 0.0) -> QuoteTick:
+    """A quote that reaches the node at ``now`` having happened ``age`` seconds before."""
+    return QuoteTick(
+        ts_event=round(now * SEC) - round(age * SEC),
+        ts_init=round(now * SEC),
+        instrument=instrument,
+        bid=D(bid),
+        bid_size=D(5),
+        ask=D(ask),
+        ask_size=D(5),
+    )
+
+
+class Feed:
+    """Fresh quotes of both instruments every 100 ms (the maker's timer period), so that only
+    what a test withholds or ages goes stale.  ``run(until, ...)`` withholds one instrument
+    (``silent``) or ages the events of one (``ref_age``, ``traded_age``, seconds)."""
+
+    def __init__(self, rt: Runtime) -> None:
+        self.rt, self.now = rt, 0.0
+
+    def run(
+        self, until: float, *, silent: str = "", ref_age: float = 0.0, traded_age: float = 0.0
+    ) -> None:
+        while self.now + 0.1 <= until + 1e-9:
+            self.now = round(self.now + 0.1, 6)
+            events = []
+            if silent != R:
+                events.append(arrive(self.now, R, "99.9", "100.1", ref_age))
+            if silent != T:
+                events.append(arrive(self.now, T, "100.9", "101.1", traded_age))
+            self.rt.process(events)
+
+
 def test_max_feed_lag_s_pulls_both_quotes_while_the_traded_feed_is_late():
     rt, _ = runtime_on_arrival()
     strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
     start(rt, strat)
-    rt.process([lagged(1.2, T, "100.9", "101.1", 0.5)])  # exactly the limit: not late
+    feed = Feed(rt)
+    feed.run(1.5)
     assert _quoting(rt) and strat.lag_pulls == 0
-    rt.process([lagged(1.3, T, "100.9", "101.1", 0.6)])  # 600 ms old on arrival
+    feed.run(1.8, traded_age=0.3)  # late, but inside the limit
+    assert _quoting(rt) and strat.lag_pulls == 0
+    feed.run(2.0, traded_age=0.6)
     assert working(rt) == {} and strat.lag_pulls >= 1
     assert strat.stale_pulls == 0  # a late feed is not a stale reference
-    rt.process([lagged(1.95, T, "100.9", "101.1", 0.0)])  # the feed caught up
+    feed.run(2.2)  # the feed caught up
     assert _quoting(rt)
 
 
@@ -203,43 +252,103 @@ def test_max_feed_lag_s_also_watches_the_reference_quote():
     rt, _ = runtime_on_arrival()
     strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
     start(rt, strat)
-    rt.process([lagged(1.2, T, "100.9", "101.1", 0.0)])
+    feed = Feed(rt)
+    feed.run(1.5)
     assert _quoting(rt) and strat.lag_pulls == 0
-    rt.process([lagged(1.3, R, "99.9", "100.1", 0.8)])
+    feed.run(1.8, ref_age=0.3)
+    assert _quoting(rt) and strat.lag_pulls == 0
+    feed.run(2.0, ref_age=0.8)  # the traded feed is fine, the reference is not
     assert working(rt) == {} and strat.lag_pulls >= 1
-    rt.process([lagged(2.2, T, "100.9", "101.1", 0.0)])  # the traded feed is fine, the ref is not
-    assert working(rt) == {}
-    rt.process([lagged(2.3, R, "99.9", "100.1", 0.0)])
+    feed.run(2.2)
     assert _quoting(rt)
     pulls = strat.lag_pulls
-    rt.process([lagged(2.35, T, "100.9", "101.1", 0.0)])
+    feed.run(2.5)
     assert _quoting(rt) and strat.lag_pulls == pulls
+
+
+@pytest.mark.parametrize("silent", [R, T])
+def test_a_feed_that_goes_silent_pulls_both_quotes_though_no_late_event_arrives(silent):
+    rt, _ = runtime_on_arrival()
+    strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
+    start(rt, strat)
+    feed = Feed(rt)
+    feed.run(1.5)
+    assert _quoting(rt)
+    feed.run(1.8, silent=silent)  # its last event is 0.3 s old: still fine
+    assert _quoting(rt) and strat.lag_pulls == 0
+    feed.run(2.4, silent=silent)  # every event that did arrive is fresh; the silent feed ages
+    assert working(rt) == {} and strat.lag_pulls >= 1 and strat.stale_pulls == 0
+    feed.run(2.6)  # both speak again
+    assert _quoting(rt)
+
+
+def test_a_silent_feed_is_noticed_by_the_timer_alone():
+    rt, _ = runtime_on_arrival()
+    strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
+    start(rt, strat)
+    Feed(rt).run(1.5)
+    assert _quoting(rt)
+    rt.clock.advance_to(round(2.5 * SEC))  # nothing at all arrives: only the requote timer wakes it
+    assert working(rt) == {} and strat.lag_pulls >= 1
+
+
+def test_an_event_that_waited_in_the_node_queue_counts_as_stale():
+    clock = BacklogClock()
+    rt, _ = runtime_on_arrival(clock)
+    strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
+    start(rt, strat)
+    feed = Feed(rt)
+    feed.run(1.5)
+    assert _quoting(rt) and strat.lag_pulls == 0
+    clock.backlog_ns = round(0.8 * SEC)  # created just now (ts_init == ts_event), handled 0.8 s on
+    feed.run(1.7)
+    assert working(rt) == {} and strat.lag_pulls >= 1
+    clock.backlog_ns = 0
+    feed.run(1.9)
+    assert _quoting(rt)
 
 
 def test_max_feed_lag_s_uses_the_traded_book_events_too():
     rt, _ = runtime_on_arrival()
     strat = maker(max_feed_lag_s=0.5, max_ref_age_s=0)
     start(rt, strat)
-    rt.process([lagged(1.2, T, "100.9", "101.1", 0.0)])
+    feed = Feed(rt)
+    feed.run(1.5)
     assert _quoting(rt)
-    t = int(1.3 * SEC)
+    now = round(1.6 * SEC)
     snapshot = BookSnapshot(
-        ts_event=t,
-        ts_init=t + SEC,
+        ts_event=now - SEC,
+        ts_init=now,
         instrument=T,
         bids=(BookLevel(price=D("100.9"), size=D(5)),),
         asks=(BookLevel(price=D("101.1"), size=D(5)),),
     )
-    rt.process([snapshot])
+    rt.process([arrive(1.6, R, "99.9", "100.1"), snapshot])
     assert working(rt) == {} and strat.lag_pulls >= 1
 
 
-def test_a_late_feed_is_ignored_unless_max_feed_lag_s_is_set():
+def test_max_feed_lag_s_defaults_to_two_seconds():
     rt, _ = runtime_on_arrival()
-    strat = maker(max_ref_age_s=0)
+    strat = maker(max_ref_age_s=0)  # no max_feed_lag_s
+    assert strat.params()["max_feed_lag_s"] == 2.0
     start(rt, strat)
-    rt.process([lagged(1.2, T, "100.9", "101.1", 5.0)])
-    rt.process([lagged(1.3, R, "99.9", "100.1", 5.0)])
+    feed = Feed(rt)
+    feed.run(1.5)
+    feed.run(3.0, silent=R)  # the reference has been silent 1.5 s
+    assert _quoting(rt) and strat.lag_pulls == 0
+    feed.run(3.8, silent=R)  # 2.3 s
+    assert working(rt) == {} and strat.lag_pulls >= 1
+    feed.run(4.0)
+    assert _quoting(rt)
+
+
+def test_max_feed_lag_s_zero_turns_the_guard_off():
+    rt, _ = runtime_on_arrival()
+    strat = maker(max_feed_lag_s=0, max_ref_age_s=0)
+    start(rt, strat)
+    feed = Feed(rt)
+    feed.run(1.5)
+    feed.run(9.0, silent=R, traded_age=5.0)
     assert _quoting(rt) and strat.lag_pulls == 0
     assert strat.params()["max_feed_lag_s"] == 0.0
 

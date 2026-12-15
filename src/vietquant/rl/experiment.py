@@ -58,7 +58,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from vietquant import lab
+from vietquant.core.payload import SIMULATION_WARNING
 from vietquant.core.spec import LabConfigError, _int, _number, _object, _text, _timestamp
 from vietquant.rl import book_policies, policies
 from vietquant.rl.agents import (
@@ -1251,7 +1251,7 @@ def _curve_table(
 
 
 def _warnings(cfg: Mapping[str, Any], test: Mapping[str, Any]) -> list[str]:
-    out = [lab.SIMULATION_WARNING]
+    out = [SIMULATION_WARNING]
     if cfg["split"] is not None:
         out.append(
             "Test episodes are overlapping random windows of one test period (and one synthetic "

@@ -760,8 +760,7 @@ class Runtime(RuntimeRecovery):
             if monitor is not None:
                 monitor.on_market(
                     event.instrument,  # type: ignore[attr-defined]
-                    self.clock.now_ns,  # type: ignore[attr-defined]
-                    event.ts_init - event.ts_event,
+                    event.ts_event or event.ts_init,
                 )
             kind = type(event)
             if kind is TradeTick:

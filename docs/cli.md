@@ -22,7 +22,7 @@ The commands `agent`, `ask`, `card`, `evalbench`, `evals`, `learn`, `marketplace
 | `vietquant doctor [--json]` | Report runtime information for bug reports. |
 | `vietquant lab backtest CONFIG [--html F] [--payload F] [--card OUT] [--lang vi\|en]` | Run a backtest config ([reference](configuration.md#backtest-config)). |
 | `vietquant lab book [CONFIG] [--seed N] [--duration S] [--html F] [--payload F]` | Simulate an order book ([reference](configuration.md#order-book-config)). |
-| `vietquant lab live [CONFIG] [--port 8765] [--speed X] [--open]` | Stream a simulated book live in the browser. |
+| `vietquant lab live [CONFIG] [--port 8765] [--speed X] [--open]` | Stream a simulated book live in the browser; served by the `vietquant app` server on `127.0.0.1`. |
 | `vietquant lab demo --out DIR [--open]` | Write the demo dashboards and an index page. |
 | `vietquant lab synth --symbols A,B --out F [--periods N] [--seed N]` | Write a synthetic OHLCV CSV. |
 | `vietquant lab strategies` | List strategies with their default parameters. |

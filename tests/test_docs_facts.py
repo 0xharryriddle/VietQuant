@@ -85,6 +85,14 @@ def _rl_environments(tmp_path: Path) -> int:
     return len(list_envs())
 
 
+def _rl_agents(tmp_path: Path) -> int:
+    """The whole catalogue, including the ``sb3:*`` and ``torch:*`` names that need the ``drl``
+    extra; ``agent_names()`` lists only the ones usable in the current environment."""
+    from vietquant.rl.agents import agents
+
+    return len(agents.names())
+
+
 def _traps(tmp_path: Path) -> int:
     from vietquant.trapbench.traps import TRAPS
 
@@ -158,6 +166,16 @@ FACTS: dict[str, tuple[Callable[[Path], int], list[tuple[str, str]]]] = {
         [
             ("docs/index.md", rf"reinforcement learning with {NUMBER} environments"),
             ("docs/rl.md", rf"It has {NUMBER} environments"),
+            ("docs/README.md", rf"\| {NUMBER} environments \("),
+        ],
+    ),
+    "RL agents": (
+        _rl_agents,
+        [
+            ("docs/rl.md", rf"{NUMBER} agents from tabular learners"),
+            ("docs/README.md", rf"\), {NUMBER} agents, reward shaping"),
+            ("docs/python-api.md", rf"`agent_names\(\)`: {NUMBER} agents"),
+            ("docs/layers.md", rf"`rl_agents` \({NUMBER} built in\)"),
         ],
     ),
     "traps": (

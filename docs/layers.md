@@ -23,7 +23,7 @@ A layer is named by its id, the word in the first column.
 | 2. data | `data`, `markets`, `experiments` | **Data, markets and stores.** Bars, universes, fundamentals, venue rules and calendars, the experiment registry |
 | 3. models | `features`, `regimes`, `ml`, `portfolio`, `research`, `derivatives`, `pointprocess`, `optimal`, `synth`, `rates`, `credit`, `risk`; bridge modules `data.screen`, `markets.vn_cw` | **Models and research methods.** Features and factors, regimes, validated models, optimisers, pricing, optimal control, rates, credit and market-risk models |
 | 4. engines | `adapters`, `backtest`, `fast`, `market`, `rl`, `runtime`, `macro`, `fund`, `hft`, `sim`; bridge modules `data.stream_journal`, `ml.strategy`, `ml.topn`, `portfolio.strategy`, `regimes.gating`, `research.diagnostics`, `research.lookahead` | **Engines and connectivity.** Event and vectorised backtests, order books, reinforcement learning, the live runtime and its adapters, macro data, fund simulation |
-| 5. runs | `lab`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server`, `live`, `localtool`, `devtools`; bridge modules `regimes.study`, `research.optimize`, `rl.experiment`, `rl.offline_study` | **Runs, stores and reports.** Research runs from a config, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
+| 5. runs | `lab`, `trapbench`, `lake`, `studio`, `viz`, `app`, `server`, `localtool`, `devtools`; bridge modules `experiments.reproduction`, `regimes.study`, `research.optimize`, `rl.experiment`, `rl.offline_study` | **Runs, stores and reports.** Research runs from a config, the Trap Bench, the Parquet lake, reports, dashboards, the app and the API server |
 | 6. cards | `card`, `ask`, `recipes`, `news`, `products`, `feed`, `registry`, `marketplace`, `video`, `mcp`, `sshsig`, `bot` | **Cards, products and the agent server.** Research Cards, questions and recipes, products made from a card, the signal feed, the registry, the marketplace, the MCP server and the chat bot |
 | 7. agents | `agents`, `training`, `evalbench`, `evals`, `learn`, `publish`, `cli` | **Agents, training and the command line.** Agent skills, training data and rewards, Evalbench, public benchmarks, the course, publishing and the CLI |
 <!-- stack:end -->
@@ -35,7 +35,7 @@ vietquant layers check           # the import rules
 ```
 
 ```text
-ok: no module imports a higher layer at module level; 30 deferred upward imports in 19 modules, all listed
+ok: no module imports a higher layer at module level; 27 deferred upward imports in 18 modules, all listed
 ```
 
 Two kinds of upward import exist, and both are recorded in `vietquant.layers`:

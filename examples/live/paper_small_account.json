@@ -68,6 +68,7 @@
     "max_orders_per_second": 45,
     "daily_loss_limit": "15"
   },
+  "killswitch": {"stale_data_ms": 15000},
   "record": {"dir": "runs/recordings/paper_small_account", "gzip": true, "kinds": "all"},
   "run": {"cancel_on_shutdown": true}
 }

@@ -48,7 +48,6 @@ _SUBPACKAGES = frozenset(
         "lake",
         "layers",
         "learn",
-        "live",
         "market",
         "marketplace",
         "markets",

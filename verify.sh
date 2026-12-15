@@ -76,7 +76,13 @@ if [[ "${VIETQUANT_VERIFY_SKIP_TESTS:-0}" != "1" ]]; then
       export PYTEST_ADDOPTS="-n $(( cores / 2 )) --dist loadfile"
     fi
   fi
-  uv run --locked --no-sync python tools/pytest_execution_guard.py
+  # Lower priority than the machine's other work (the workers inherit it); skipped where there
+  # is no `nice`.
+  test_runner=(uv run --locked --no-sync python tools/pytest_execution_guard.py)
+  if command -v nice >/dev/null; then
+    test_runner=(nice -n 10 "${test_runner[@]}")
+  fi
+  "${test_runner[@]}"
 fi
 if [[ "${VIETQUANT_VERIFY_STOP_AFTER_TESTS:-0}" == "1" ]]; then
   printf '%s\n' 'Stopped after the test stage (VIETQUANT_VERIFY_STOP_AFTER_TESTS=1).'

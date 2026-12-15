@@ -10,6 +10,7 @@ import os
 import random
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -35,7 +36,13 @@ from vietquant.hft.hotpath import (
 NATIVE = hp.native_available()
 if os.environ.get("VIETQUANT_REQUIRE_NATIVE") == "1" and not NATIVE:
     raise RuntimeError("VIETQUANT_REQUIRE_NATIVE=1 but the native hot path cannot be loaded")
-native = pytest.mark.skipif(not NATIVE, reason="vietquant_core is not built")
+_needs_core = pytest.mark.skipif(not NATIVE, reason="vietquant_core is not built")
+
+
+def native(test: Callable[..., Any]) -> Callable[..., Any]:
+    """Mark a test that needs the Rust core: ``native`` tier, skipped when it is not built."""
+    return pytest.mark.native(_needs_core(test))
+
 
 MS = 1_000_000
 

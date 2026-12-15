@@ -541,11 +541,10 @@ def test_mcp_http_with_a_token_does_not_need_a_loopback_host(tmp_path):
         thread.join(timeout=10)
 
 
-def test_live_and_app_servers_use_the_shared_host_guard(tmp_path):
+def test_app_and_pinned_live_servers_use_the_shared_host_guard(tmp_path):
     import socket
 
     from vietquant.app import AppServer
-    from vietquant.live import LiveServer
     from vietquant.market.spec import book_spec
 
     def status(port, host):
@@ -555,8 +554,11 @@ def test_live_and_app_servers_use_the_shared_host_guard(tmp_path):
             )
             return int(sock.recv(64).split()[1])
 
-    live = LiveServer(
-        book_spec({"duration_s": 5, "seed": 1}), port=0, speed=1000, max_frames=1
+    live = AppServer(
+        port=0,
+        workspace=tmp_path,
+        live=(book_spec({"duration_s": 5, "seed": 1}), 1000.0),
+        max_frames=1,
     ).start()
     app = AppServer(port=0, workspace=tmp_path).start()
     try:

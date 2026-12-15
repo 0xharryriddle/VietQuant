@@ -216,9 +216,10 @@ class CrossVenueMaker(Strategy):
     from the target.  Quoting a side stops when the position would pass ``max_position``.
     Nothing is quoted for ``warmup_s`` after both prices first exist, and both quotes are
     pulled while the reference mid has not changed for ``max_ref_age_s`` (0 turns this off).
-    ``max_feed_lag_s`` (0 = off) also pulls both quotes at a wake-up when the receive delay
-    (``ts_init - ts_event``) of the latest quote or book event of the traded instrument, or of
-    the latest reference quote, is larger: a feed that arrives late is as stale as a silent one.
+    ``max_feed_lag_s`` (default 2; 0 = off) also pulls both quotes at a wake-up when the age of
+    the traded touch or of the reference, ``now - ts_event`` of the latest quote or book event of
+    each on the node clock, is larger: a feed that arrives late, waits in the node's queue or
+    went silent is as stale as one whose mid stood still.
 
     Regime controls, all off by default and the same as in the tick simulator
     (:class:`vietquant.hft.strategies.CrossVenueMaker`; ``docs/cross-venue.md`` explains each):
@@ -273,7 +274,7 @@ class CrossVenueMaker(Strategy):
         warmup_s: float = 10.0,
         requote_ticks: int = 1,
         max_ref_age_s: float = 5.0,
-        max_feed_lag_s: float = 0.0,
+        max_feed_lag_s: float = 2.0,
         timer_ms: float = 100.0,
         report_s: float = 60.0,
         retry_s: float = 1.0,
@@ -358,7 +359,7 @@ class CrossVenueMaker(Strategy):
         self._warmup_ns = int(warmup_s * _NS)
         self._max_age_ns = int(max_ref_age_s * _NS)
         self._max_lag_ns = int(max_feed_lag_s * _NS)
-        self._lag_ns: dict[str, int] = {}  # instrument -> receive delay of its latest event
+        self._seen_ns: dict[str, int] = {}  # instrument -> ts_event of its latest touch event
         self._timer_ns = max(1, int(timer_ms * 1_000_000))
         self._report_ns = int(report_s * _NS)
         self._retry_ns = int(retry_s * _NS)
@@ -621,14 +622,17 @@ class CrossVenueMaker(Strategy):
             self.set_timer("report", self._report_ns)
 
     def on_quote(self, event: QuoteTick) -> None:
-        if event.instrument == self.instrument or event.instrument == self.reference:
-            self._lag_ns[event.instrument] = event.ts_init - event.ts_event
+        self._seen(event)
         self._requote()
 
     def on_book(self, event: BookSnapshot | BookDelta) -> None:
-        if event.instrument == self.instrument:
-            self._lag_ns[event.instrument] = event.ts_init - event.ts_event
+        self._seen(event)
         self._requote()
+
+    def _seen(self, event: QuoteTick | BookSnapshot | BookDelta) -> None:
+        """Remember the exchange time of the latest touch event of either instrument."""
+        if event.instrument == self.instrument or event.instrument == self.reference:
+            self._seen_ns[event.instrument] = event.ts_event or event.ts_init
 
     def on_trade(self, event: TradeTick) -> None:
         if self._feed is not None and event.instrument == self.instrument:
@@ -802,12 +806,14 @@ class CrossVenueMaker(Strategy):
         if stale:
             self.stale_pulls += 1
         limit = self._max_lag_ns
-        if limit > 0 and (
-            self._lag_ns.get(self.instrument, 0) > limit
-            or self._lag_ns.get(self.reference, 0) > limit
-        ):
-            self.lag_pulls += 1
-            stale = True
+        if limit > 0:
+            seen = self._seen_ns
+            if (
+                now - seen.get(self.instrument, now) > limit
+                or now - seen.get(self.reference, now) > limit
+            ):
+                self.lag_pulls += 1
+                stale = True
         position = self.portfolio.quantity(self.instrument)
         pull_bid = pull_ask = False
         vol_bps = 0.0

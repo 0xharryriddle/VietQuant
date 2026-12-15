@@ -2,57 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
 
-from vietquant.core.domain import AssetClass, Instrument, to_ms
+from vietquant.core.domain import AssetClass, Instrument
 from vietquant.core.spec import _int, _number
-from vietquant.lab.summary import SIMULATION_WARNING, _metric
 from vietquant.market import micro
-from vietquant.market.book import BookSnapshot, Trade
-from vietquant.market.flow import (
-    FlowParams,
-    MarketSimulation,
-    iter_market,
-)
+from vietquant.market.book import BookSnapshot
+from vietquant.market.flow import FlowParams, MarketSimulation, iter_market
+from vietquant.market.payload import book_payload, frame_dict, price_or_none, trade_dict
 from vietquant.market.spec import BookSpec, book_spec
-from vietquant.viz import insights
-
-
-def _price(value: Decimal | None) -> float | None:
-    return None if value is None else float(value)
-
-
-def frame_dict(
-    snapshot: BookSnapshot, trades: Sequence[Trade], ofi: float, previous_last: float | None
-) -> dict[str, Any]:
-    """One snapshot interval in the dashboard frame schema."""
-    volume = sum(float(trade.quantity) for trade in trades)
-    last = float(trades[-1].price) if trades else previous_last
-    return {
-        "t": to_ms(snapshot.ts_ns),
-        "bids": [[float(level.price), float(level.quantity)] for level in snapshot.bids],
-        "asks": [[float(level.price), float(level.quantity)] for level in snapshot.asks],
-        "mid": _price(snapshot.mid),
-        "microprice": _price(snapshot.microprice),
-        "spread": _price(snapshot.spread),
-        "imbalance": snapshot.imbalance(1),
-        "ofi": ofi,
-        "last_price": last,
-        "volume": volume,
-    }
-
-
-def trade_dict(trade: Trade) -> dict[str, Any]:
-    return {
-        "t": to_ms(trade.ts_ns),
-        "price": float(trade.price),
-        "qty": float(trade.quantity),
-        "side": trade.aggressor.value,
-    }
 
 
 def run_book(spec: BookSpec) -> MarketSimulation:
@@ -67,84 +27,6 @@ def run_book(spec: BookSpec) -> MarketSimulation:
         depth=spec.depth,
         agent=spec.agent,
     )
-
-
-def book_payload(spec: BookSpec, simulation: MarketSimulation) -> dict[str, Any]:
-    """Map a market simulation onto the ``kind = "orderbook"`` dashboard schema."""
-    snapshots = simulation.snapshots
-    ofi = micro.order_flow_imbalance(snapshots)
-    trades_by_frame = _bucket_trades(snapshots, simulation.trades)
-    frames = []
-    last: float | None = None
-    for snapshot, frame_ofi, trades in zip(snapshots, ofi, trades_by_frame, strict=True):
-        frame = frame_dict(snapshot, trades, frame_ofi, last)
-        last = frame["last_price"]
-        frames.append(frame)
-    summary = micro.microstructure_summary(snapshots, simulation.trades)
-    metrics = [_metric(key, label, summary.get(key), fmt) for key, label, fmt in _BOOK_METRICS]
-    trades = [trade_dict(trade) for trade in simulation.trades]
-    tick = float(spec.instrument.tick_size)
-    agent = None
-    report = simulation.agent_report
-    if report is not None:
-        agent = {
-            "name": report.name,
-            "t": [to_ms(t) for t in report.ts_ns],
-            "inventory": [float(v) for v in report.inventory],
-            "pnl": [float(v) for v in report.pnl],
-            "bid": [_price(v) for v in report.bid],
-            "ask": [_price(v) for v in report.ask],
-            "fills": [
-                {
-                    "t": to_ms(fill.ts_ns),
-                    "price": float(fill.price),
-                    "qty": float(fill.quantity),
-                    "side": fill.side.value,
-                }
-                for fill in report.fills
-            ],
-        }
-        final_pnl = agent["pnl"][-1] if agent["pnl"] else None
-        agent["spread_pnl"], agent["inventory_pnl"] = insights.maker_decomposition(
-            list(report.ts_ns),
-            agent["pnl"],
-            [
-                {
-                    "ts_ns": fill.ts_ns,
-                    "price": float(fill.price),
-                    "qty": float(fill.quantity),
-                    "side": fill.side.value,
-                }
-                for fill in report.fills
-            ],
-            [snapshot.ts_ns for snapshot in snapshots],
-            [_price(snapshot.mid) for snapshot in snapshots],
-        )
-        metrics.append(_metric("agent_pnl", "Maker P&L", final_pnl, "money"))
-        metrics.append(_metric("agent_fills", "Maker fills", len(report.fills), "int"))
-        final_inventory = agent["inventory"][-1] if agent["inventory"] else None
-        metrics.append(_metric("agent_inventory", "Maker inventory", final_inventory, "num"))
-    return {
-        "kind": "orderbook",
-        "title": spec.title,
-        "subtitle": (
-            f"{spec.instrument.symbol} · {spec.duration_s:g}s · seed {spec.seed} · "
-            f"{len(frames)} snapshots @ {spec.snapshot_interval_ms}ms"
-        ),
-        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "warnings": [SIMULATION_WARNING],
-        "instrument": {
-            "symbol": spec.instrument.symbol,
-            "tick_size": float(spec.instrument.tick_size),
-            "currency": spec.instrument.currency,
-        },
-        "metrics": metrics,
-        "frames": frames,
-        "trades": trades,
-        "agent": agent,
-        "volume_profile": insights.volume_profile(trades, tick),
-        "spread_hist": insights.spread_histogram([frame["spread"] for frame in frames], tick),
-    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,32 +48,6 @@ def simulate_book(config: object) -> BookRun:
     spec = book_spec(config)
     simulation = run_book(spec)
     return BookRun(spec, simulation, book_payload(spec, simulation))
-
-
-_BOOK_METRICS = (
-    ("trades", "Trades", "int"),
-    ("volume", "Volume", "num"),
-    ("vwap", "VWAP", "num"),
-    ("mean_spread", "Mean spread", "num"),
-    ("mean_spread_bps", "Mean spread", "bps"),
-    ("mean_depth_imbalance", "Depth imbalance (5 lvl)", "ratio"),
-    ("realized_volatility", "Realized volatility (session)", "pct"),
-    ("trade_sign_autocorrelation_lag1", "Trade-sign autocorr", "ratio"),
-    ("kyle_lambda", "Kyle λ", "num"),
-    ("kyle_r2", "Kyle R²", "ratio"),
-)
-
-
-def _bucket_trades(snapshots: Sequence[BookSnapshot], trades: Sequence[Trade]) -> list[list[Trade]]:
-    """Assign each trade to the first snapshot at or after it."""
-    buckets: list[list[Trade]] = [[] for _ in snapshots]
-    index = 0
-    for trade in trades:
-        while index < len(snapshots) - 1 and snapshots[index].ts_ns < trade.ts_ns:
-            index += 1
-        if snapshots and trade.ts_ns <= snapshots[index].ts_ns:
-            buckets[index].append(trade)
-    return buckets
 
 
 def stream_frames(spec: BookSpec) -> Iterator[dict[str, Any]]:
@@ -223,8 +79,8 @@ def _agent_state(state: Any) -> dict[str, Any] | None:
     return {
         "inventory": float(state.inventory),
         "pnl": float(state.pnl),
-        "bid": _price(state.bid),
-        "ask": _price(state.ask),
+        "bid": price_or_none(state.bid),
+        "ask": price_or_none(state.ask),
     }
 
 

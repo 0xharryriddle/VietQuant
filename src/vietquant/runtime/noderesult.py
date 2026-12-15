@@ -93,6 +93,7 @@ class NodeResult:
     retain: int | None = None
     feed_lag: dict[str, dict[str, Any]] = field(default_factory=dict)
     zero_volume: dict[str, Any] = field(default_factory=dict)
+    conflated: dict[str, int] = field(default_factory=dict)
     _tally: _Tally = field(default_factory=_Tally, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -146,6 +147,8 @@ class NodeResult:
             out["feed_lag"] = self.feed_lag
         if self.zero_volume:
             out["zero_volume"] = self.zero_volume
+        if self.conflated:
+            out["conflated"] = dict(sorted(self.conflated.items()))
         return out
 
 

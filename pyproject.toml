@@ -129,6 +129,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
   "slow: takes more than about 5 s on a developer machine; deselect with -m 'not slow'",
+  "native: needs the Rust core vietquant_core (skipped when it is not built); deselect with -m 'not native'",
 ]
 
 [tool.ruff]

@@ -37,7 +37,8 @@ from vietquant.risk.backtest import (
     violation_series,
 )
 from vietquant.rl.tune import Trial, selection_report
-from vietquant.studio.audit import _infer_ppy, audit
+from vietquant.studio.audit import audit
+from vietquant.studio.audit.engine import _infer_ppy
 from vietquant.tables import Table
 
 DAY = NS_PER_DAY

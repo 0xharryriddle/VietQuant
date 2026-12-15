@@ -37,8 +37,6 @@ STRIKES = (0.01, 0.025, 0.035, 0.05, 0.09)
 def test_black76_futures_put_matches_quantlib():
     # QuantLib 1.44: blackFormula(Option.Put, strike=20, forward=20, stdDev=0.25*sqrt(4/12),
     # discount=exp(-0.09*4/12)) -> 1.116641456558944.
-    # (1.12 agrees with the futures-option example I recall from Hull; not checked against
-    # the text.)
     put = black76_price(20.0, 20.0, 4 / 12, 0.25, discount=math.exp(-0.09 * 4 / 12), kind="put")
     assert put == pytest.approx(1.116641456558944, abs=1e-14)
 
@@ -335,7 +333,6 @@ def test_caplet_hand_calculation():
     #   discount to 1.25y = 1.0175^-5 = 0.9169
     #   d1 = (ln(0.07 / 0.08) + 0.2^2 / 2) / 0.2 = -0.5677,  d2 = -0.7677
     #   caplet = 0.25 * 10,000 * 0.9169 * (0.07 N(d1) - 0.08 N(d2)) = 5.162
-    # (Agrees with the value I recall from Hull; not checked against the text.)
     def ncdf(x):
         return 0.5 * math.erfc(-x / math.sqrt(2.0))
 
@@ -420,7 +417,6 @@ def test_swaption_hand_calculation():
     #   forward swap rate = 2 (e^0.03 - 1) = 6.0909% (6% continuous quoted semi-annually)
     #   d1 = (ln(0.060909 / 0.062) + 0.2^2 * 5 / 2) / (0.2 sqrt(5)) = 0.1839, d2 = -0.2633
     #   value = 100 * 2.0036 * (0.060909 N(d1) - 0.062 N(d2)) = 2.071
-    # (2.07 agrees with the value I recall from Hull; not checked against the text.)
     def ncdf(x):
         return 0.5 * math.erfc(-x / math.sqrt(2.0))
 

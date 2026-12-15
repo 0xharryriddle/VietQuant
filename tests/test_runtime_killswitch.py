@@ -110,28 +110,26 @@ def test_monitor_trips_on_stale_market_data_per_instrument():
     trigger = m.check(101 * MS)  # BN never delivered anything
     assert trigger is not None and trigger.code == Code.STALE_DATA
     assert trigger.details["instrument"] == BN and "101 ms" in trigger.reason
+    assert "no market data" in trigger.reason
     m.on_market(BN, 120 * MS)
     assert m.check(140 * MS) is None  # HL is 90 ms old, BN 20 ms
     assert m.check(160 * MS).details["instrument"] == HL  # type: ignore[union-attr]
 
 
-def test_monitor_trips_on_market_data_that_arrives_late_not_only_on_silence():
+def test_monitor_ages_market_data_by_its_exchange_time_not_by_its_arrival():
     m = KillMonitor(KillConfig(stale_data_ms=100))
     m.start(0, [HL])
-    m.on_market(HL, 500 * MS, 80 * MS)  # received just now, 80 ms after it happened
-    assert m.check(510 * MS) is None
-    m.on_market(HL, 520 * MS, 100 * MS)  # exactly the limit is still fresh
-    assert m.check(530 * MS) is None
-    m.on_market(HL, 540 * MS, 101 * MS)
-    trigger = m.check(541 * MS)
+    m.on_market(HL, 400 * MS)  # stamped at 400 ms ...
+    assert m.check(500 * MS) is None  # ... exactly the limit is still fresh
+    m.on_market(HL, 450 * MS)  # one more event keeps arriving, but it is stamped 101 ms back
+    trigger = m.check(551 * MS)
     assert trigger is not None and trigger.code == Code.STALE_DATA
-    assert (
-        trigger.details == {"instrument": HL, "lag_ms": "101"} and "101 ms after" in trigger.reason
-    )
-    m.on_market(HL, 550 * MS, 5 * MS)  # the feed caught up: the latest event decides
-    assert m.check(551 * MS) is None
-    m.on_market(HL, 560 * MS, 400 * MS)
-    m.rearm(570 * MS)  # a reset forgets the lag of the event that tripped it
+    assert trigger.details == {"instrument": HL, "age_ms": "101"}
+    assert "latest market data" in trigger.reason and "101 ms old" in trigger.reason
+    m.on_market(HL, 560 * MS)  # the feed caught up: the latest event decides
+    assert m.check(561 * MS) is None
+    m.on_market(HL, 300 * MS)
+    m.rearm(570 * MS)  # a reset forgets the age of the event that tripped it
     assert m.check(571 * MS) is None
 
 

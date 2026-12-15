@@ -231,6 +231,16 @@ class Recorder:
             self._bus.unsubscribe(self._subscription)
         self._subscription = None
 
+    def wants(self, event: Event) -> bool:
+        """Whether this recorder writes ``event``'s kind."""
+        return isinstance(event, self._types)
+
+    def record(self, event: Event) -> None:
+        """Write ``event`` if its kind is recorded, without the bus (for an event the node
+        conflated away before it reached the bus)."""
+        if self.wants(event):
+            self._on_event(event)
+
     def _on_event(self, event: Event) -> None:
         self.sink.write(event)
         self.count += 1

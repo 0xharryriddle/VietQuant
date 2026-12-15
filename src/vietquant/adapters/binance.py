@@ -53,6 +53,7 @@ from vietquant.adapters.base import (
     AdapterError,
     OrderRequest,
     ProviderInfo,
+    UnknownOutcome,
     credential,
 )
 from vietquant.core.domain import Side
@@ -439,6 +440,7 @@ _STATE = {
 _TIF = {"gtc": "GTC", "ioc": "IOC", "fok": "FOK"}
 #: HTTP 4xx codes that mean "the request itself is wrong" and not "the order was refused".
 _NOT_REJECTIONS = {-1003, -1015, -1021, -1022, -2014, -2015}
+_ORDER_NOT_FOUND = -2013  # GET /api/v3/order: "Order does not exist."
 _HTTP_ERROR = re.compile(r"HTTP (\d+): (.*)$", re.DOTALL)
 _CLOSED = object()
 
@@ -463,6 +465,31 @@ def parse_error(exc: AdapterError) -> tuple[int | None, int | None, str]:
         return status, int(payload["code"]), str(payload.get("msg", ""))
     except (ValueError, KeyError, TypeError):
         return status, None, body.strip()
+
+
+def decode_order_row(row: dict[str, Any], ts_init: int) -> OrderEvent | None:
+    """One ``GET /api/v3/order`` or ``/api/v3/openOrders`` row -> ``OrderEvent`` (``None`` for
+    a status this adapter does not map)."""
+    try:
+        state = _STATE.get(str(row["status"]))
+        if state is None:
+            return None
+        kind = str(row["type"]).lower()
+        return OrderEvent(
+            ts_event=int(row["updateTime"]) * 1_000_000,
+            ts_init=ts_init,
+            client_order_id=str(row["clientOrderId"]),
+            instrument=instrument_id(VENUE, str(row["symbol"])),
+            state=state,
+            side=Side.BUY if row["side"] == "BUY" else Side.SELL,
+            quantity=dec(row["origQty"], "origQty"),
+            order_type=kind,
+            price=None if kind == "market" else dec(row["price"], "price"),
+            filled=dec(row["executedQty"], "executedQty"),
+            venue_order_id=str(row["orderId"]),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AdapterError(f"binance order row malformed ({exc!r})") from None
 
 
 def order_params(order: OrderRequest) -> dict[str, str]:
@@ -584,7 +611,9 @@ class BinanceTestnetBroker:
     (it fails if the subscription is refused).  ``submit`` returns after Binance acknowledges the
     HTTP request; acceptance, fills and cancels arrive as events.  A refused order (filter,
     balance, bad symbol) becomes an ``OrderEvent`` ``REJECTED`` with the exchange's reason;
-    authentication, clock and rate-limit errors raise ``AdapterError``.
+    authentication, clock and rate-limit errors raise ``AdapterError``.  A submit that timed out
+    or met an HTTP 5xx may have reached Binance: it raises ``UnknownOutcome`` (not a rejection),
+    and ``order_status`` answers the runtime's follow-up query.
     """
 
     info = ProviderInfo(
@@ -820,7 +849,32 @@ class BinanceTestnetBroker:
                     )
                 )
                 return
+            if isinstance(exc, _http.TransportError):  # timeout, reset, HTTP 5xx
+                raise UnknownOutcome(
+                    f"binance testnet: execution status UNKNOWN (it may have succeeded): {exc}"
+                ) from None
             raise self._explain(exc) from None
+
+    async def order_status(self, order: OrderRequest) -> OrderEvent | None:
+        """The venue's report of ``order`` (``GET /api/v3/order`` by ``origClientOrderId``), or
+        ``None`` when the venue has no such order.  What the runtime asks after a submit whose
+        outcome is unknown."""
+        self._require_connected()
+        symbol = self._symbols.get(order.client_order_id) or _symbol(
+            split_instrument(order.instrument)[1]
+        )
+        try:
+            row = await self._get(
+                "/api/v3/order", {"symbol": symbol, "origClientOrderId": order.client_order_id}
+            )
+        except AdapterError as exc:
+            if parse_error(exc)[1] == _ORDER_NOT_FOUND:
+                return None
+            raise
+        event = decode_order_row(row or {}, now_ns())
+        if event is None:
+            raise AdapterError(f"binance testnet: order {order.client_order_id}: unknown status")
+        return event
 
     async def cancel(self, client_order_id: str) -> None:
         self._require_connected()
@@ -850,26 +904,9 @@ class BinanceTestnetBroker:
         self._require_connected()
         out = []
         for item in await self._get("/api/v3/openOrders"):
-            state = _STATE.get(str(item["status"]))
-            if state is None:
-                continue
-            ts = now_ns()
-            kind = str(item["type"]).lower()
-            out.append(
-                OrderEvent(
-                    ts_event=int(item["updateTime"]) * 1_000_000,
-                    ts_init=ts,
-                    client_order_id=str(item["clientOrderId"]),
-                    instrument=instrument_id(VENUE, str(item["symbol"])),
-                    state=state,
-                    side=Side.BUY if item["side"] == "BUY" else Side.SELL,
-                    quantity=dec(item["origQty"], "origQty"),
-                    order_type=kind,
-                    price=None if kind == "market" else dec(item["price"], "price"),
-                    filled=dec(item["executedQty"], "executedQty"),
-                    venue_order_id=str(item["orderId"]),
-                )
-            )
+            event = decode_order_row(item, now_ns())
+            if event is not None:
+                out.append(event)
         return out
 
     async def _balances(self) -> tuple[int, dict[str, tuple[Decimal, Decimal]]]:
@@ -939,6 +976,7 @@ __all__ = [
     "BinanceData",
     "BinanceTestnetBroker",
     "decode_execution_report",
+    "decode_order_row",
     "decode_stream_message",
     "order_params",
     "parse_error",

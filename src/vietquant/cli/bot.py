@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from vietquant.bot.config import BotConfig, SessionSpec
 
 
@@ -142,7 +144,13 @@ def run_bot(args: argparse.Namespace) -> int:
     return _telegram(config, token, args)
 
 
-def _check(config: BotConfig, token: str | None, online: bool) -> int:
+def _check(
+    config: BotConfig,
+    token: str | None,
+    online: bool,
+    *,
+    rest_urls: Mapping[str, str] | None = None,
+) -> int:
     from vietquant.bot.config import tunable_warnings
     from vietquant.runtime.node import TradingNode
     from vietquant.runtime.nodeconfig import NodeConfigError
@@ -159,7 +167,7 @@ def _check(config: BotConfig, token: str | None, online: bool) -> int:
         if online:
             warnings += [
                 w
-                for w in tunable_warnings(spec.config, spec.tunable, _mids(spec))
+                for w in tunable_warnings(spec.config, spec.tunable, _mids(spec, rest_urls))
                 if w not in warnings
             ]
         for warning in warnings:
@@ -180,11 +188,13 @@ def _check(config: BotConfig, token: str | None, online: bool) -> int:
     return 1 if problems else 0
 
 
-def _mids(spec: SessionSpec) -> dict[str, Decimal]:
+def _mids(spec: SessionSpec, rest_urls: Mapping[str, str] | None = None) -> dict[str, Decimal]:
     """Mid prices of the session's instruments from one keyless REST call each (the notional
-    check of ``bot check --online``); an instrument whose quote cannot be read is left out."""
+    check of ``bot check --online``); an instrument whose quote cannot be read is left out.
+    ``rest_urls`` maps ``hyperliquid`` / ``binance`` to a replacement REST host."""
     from vietquant.bot.research import market_snapshot
 
+    urls = rest_urls or {}
     mids: dict[str, Decimal] = {}
     venues = {"HYPERLIQUID": "hyperliquid", "BINANCE_USDM": "binance"}
     for instrument in spec.instruments:
@@ -193,7 +203,9 @@ def _mids(spec: SessionSpec) -> dict[str, Decimal]:
         if key is None:
             continue
         try:
-            part = market_snapshot(symbol)[key]
+            part = market_snapshot(
+                symbol, hyperliquid_url=urls.get("hyperliquid"), binance_url=urls.get("binance")
+            )[key]
         except Exception:
             continue
         mid = (part or {}).get("mid")

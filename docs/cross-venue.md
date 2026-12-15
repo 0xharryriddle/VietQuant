@@ -428,12 +428,18 @@ found:
 
 ### The controls
 
-Every control is off by default, and with all of them off the maker is the one described above (the replay of the
-paper session in backtest mode gives −117.86 USD, as before the change). They are implemented in both engines,
+Every control is off by default except `max_feed_lag_s`, which is on at 2 s, and with all of them off the maker is the
+one described above (the replay of the paper session in backtest mode gives −117.86 USD, as before the change, with
+`max_feed_lag_s: 0`, the setting it ran with). They are implemented in both engines,
 `CrossVenueMaker` in `vietquant.hft.strategies` and `cross_venue_maker` in `vietquant.runtime.cross_venue`, with the
 same state machine in floats and nanoseconds, and `tests/test_regime_maker.py` feeds both the same synthetic tape (a
 calm start, a run up, a 15 bps spike, a run down, a chop) and asserts that they send the same orders at the same
-instants for the default, the volatility, the trend and the breaker settings. The runtime parameters, in seconds,
+instants for the default, the volatility, the trend and the breaker settings. On other tapes the two can still part
+with the controls on, because they do not wake at the same events: the tick maker also wakes on a trade print of its
+own book, on an order acknowledgement and on a cancel that lost the race to a fill, which the runtime maker does not
+hear, so a control sampled at every wake-up (the breaker range, the markout score) can take one sample more or fewer.
+`tests/test_hft_engine_parity.py` lines those wake-ups up and then asserts equal fills for the plain maker and the
+regime, breaker and markout settings over a grid of seeds and latencies. The runtime parameters, in seconds,
 are listed in `TUNABLE` and can be changed from the [bot](bot.md) with `/set`; the tick simulator's fields have the
 same names with `_ns` for `_s`.
 
@@ -445,7 +451,7 @@ same names with `_ns` for `_s`.
 | `tox_bps`, `tox_horizon_s`, `tox_fills`, `tox_pause_s` | 0, 2, 4, 30 | Each own fill is scored `tox_horizon_s` later as `side * (fair / fill price - 1)` in bps. When the mean of the last `tox_fills` scores is below `-tox_bps`, both quotes are pulled for `tox_pause_s`. |
 | `count_resting` | off | A quote is sent only if the position plus every working order of its side (including a replaced one whose cancel is still in flight) plus the new quote stays within `max_position`. It trades quoting time for a hard cap. |
 | `stale_on_silence` | off | The reference is stale when none of its best prices or sizes changed for `max_ref_age_s`, not when its mid alone stood still. Needs a reference that delivers every quote. |
-| `max_feed_lag_s` | 0 (off) | Both quotes are pulled at a wake-up if the latest quote or book event of the traded instrument, or the latest reference quote, reached the node more than this many seconds after its `ts_event`. A feed that arrives late is as stale as a silent one. These pulls are counted as `lag_pulls` in the status line, apart from `stale_pulls`. Tunable. |
+| `max_feed_lag_s` | 2.0 (0 turns it off) | Both quotes are pulled at every wake-up (market event or timer) if the traded touch or the reference is older than this many seconds. Age is `now - ts_event` of the latest quote or book event of each instrument, with `now` the node clock, so it counts a feed that arrives late, time an event spent in the node's queue, and a feed that has gone silent. The tick simulator measures the same on its local clock (`max_feed_lag_ns`, same default). Pulls are counted as `lag_pulls` in the status line, apart from `stale_pulls`. Tunable. |
 
 Counters: `breaker_trips`, `tox_trips`, `paused` (wake-ups spent paused) and `trend_pulls`; the runtime's status log
 line carries them. A session with `stale_on_silence` on will show `reference_age` violations in the
@@ -827,6 +833,10 @@ the same windows, the same base configs, the same seven settings on A, the same 
 * Order latency is 200 ms out and 300 ms back. **This is assumed, not measured:** no order has been sent to the venue
   yet.
 * Reports still in flight when the data ends are delivered.
+* **The feed-age guard was off.** These replays ran with `max_feed_lag_s: 0`, which was the default at the time (it is
+  now 2.0, see [the controls](#the-controls)). To reproduce them, set `"max_feed_lag_s": 0` in every maker's `params`; with
+  the default, a maker pulls its quotes whenever the Hyperliquid touch or the Binance reference is more than 2 s old, so
+  the fill counts below will differ.
 
 **Seven settings on window A** (`xv`, 5.4 hours, USD):
 

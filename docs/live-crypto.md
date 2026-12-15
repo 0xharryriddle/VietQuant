@@ -39,7 +39,7 @@ A reduce-only order carries `tags={"reduce_only": "1"}`, and `time_in_force` is 
 - `VIETQUANT_ALLOW_MAINNET` is exactly `1` in the environment (`true` or `yes` do not count);
 - `risk.max_position_by_instrument` has an entry for every instrument the strategies trade (a global `max_position` does not replace it, and with no strategy instruments the mapping must still be non-empty);
 - `risk.max_order_notional`, `risk.max_gross_exposure` and `risk.daily_loss_limit` are set, and `auto_kill_on_daily_loss` is not `false`;
-- `killswitch.stale_data_ms` is set: the stale-data trigger trips on silent market data and on data that arrives later than that after its `ts_event`;
+- `killswitch.stale_data_ms` is set: the stale-data trigger trips when the latest market event of a watched instrument is older than that on the node clock (`now - ts_event`: silence, lagged data and data that waited in the node's queue all count);
 - for a broker option `"network": "mainnet"`, the broker's own `max_order_notional` (the broker enforces its cap before signing);
 - the venue does not already hold a position beyond the limit (checked after connecting, before any strategy runs).
 
@@ -191,14 +191,14 @@ Tripping the switch does these things, in this order; steps 1 to 3 start within 
 | `SIGUSR1` where the platform has it | `signal` | `killswitch.handle_signal` (default `true`) |
 | Daily loss limit | `daily_loss` | `risk.daily_loss_limit` |
 | Consecutive risk rejections | `consecutive_rejects` | `risk.max_consecutive_rejects` |
-| A watched instrument has had no market data for X ms, or its latest market event reached the node more than X ms after its `ts_event` | `stale_data` | `killswitch.stale_data_ms` |
+| The latest market event of a watched instrument is more than X ms old on the node clock (`now - ts_event`; an instrument that never delivered counts from the start) | `stale_data` | `killswitch.stale_data_ms` |
 | The venue rejected at least a share of the orders sent in a window | `reject_rate` | `killswitch.reject_rate`, `reject_window_s`, `reject_min_orders` |
 | A feed was silent, or away before it reconnected, for more than X s | `disconnected` | `killswitch.disconnect_s` |
 | Reconciliation mismatch with policy `kill` | `reconcile` | `reconcile.policy` |
 | A venue position beyond its limit (reconciliation, or a `PositionEvent` from the broker) | `position_limit` | `risk.max_position`, `max_position_by_instrument` |
 | A feed raised, event processing raised, a broker stream died, a handler raised | `feed_failed`, `processing_error`, `broker_failed`, `handler_error` | `run.on_strategy_error` |
 
-The reject rate counts what the **venue** refused, against orders that reached it; refusals by the risk engine never leave the node and do not count (`max_consecutive_rejects` covers those). Stale data watches the instruments the strategies name. A feed's reconnect is the `LogEvent` an adapter emits after its websocket came back (its message says "reconnected", or its data has `state` = `reconnected`); the gap since the feed's last event is the time it was away.
+The reject rate counts what the **venue** refused, against orders that reached it; refusals by the risk engine never leave the node and do not count (`max_consecutive_rejects` covers those). Stale data watches the instruments the strategies name. The age is measured against the exchange's own stamp, so it includes the feed's normal lag and any offset of the host clock from the exchange (Hyperliquid's feed lags 0.2 to 0.9 s, see [hyperliquid](hyperliquid.md)): set `stale_data_ms` well above both, and keep the maker's `max_feed_lag_s` (default 2 s) below it, so the strategy pulls its quotes before the node stops. A feed's reconnect is the `LogEvent` an adapter emits after its websocket came back (its message says "reconnected", or its data has `state` = `reconnected`); the gap since the feed's last event is the time it was away.
 
 ```json
 "killswitch": {
@@ -481,7 +481,7 @@ submit_ack:SIM     calls=11   errors=0
 - **An adopted order with no client id of ours cannot be cancelled one by one**; only a broker-level `cancel_all` cancels it. A normal shutdown cancels the orders of this run only, never `cancel_all`.
 - **Several brokers share one ledger** and one currency; amendments and OCO links are not routed.
 - **Transport.** REST calls reuse an idle HTTPS connection per host (up to 4, dropped after 10 s idle or when the server closed it), so an order does not pay a new TCP and TLS handshake; calls through a proxy use `urllib` without reuse. A websocket that connects and delivers nothing (the server closes it at once) is retried with a growing, jittered delay (0.5 s doubling to 30 s) instead of at once; the delay restarts after a connection that carried a message or lived 30 s.
-- **A stalled event loop.** A live timer that missed intervals fires once and then continues on its grid, not once per missed interval; the feed consumer yields to the loop every 256 events; with `run.conflate_quotes` a backlog keeps only the newest quote per instrument (`TradingNode.quotes_conflated` counts the drops).
+- **A stalled event loop.** A live timer that missed intervals fires once and then continues on its grid, not once per missed interval; the feed consumer yields to the loop every 256 events; with `run.conflate_quotes` (on by default) a backlog of 64 items or more keeps only the newest quote and the newest book snapshot per instrument (the summary's `conflated` entry counts the drops per kind; recordings keep every event).
 - **The trigger file and the state file are local files.** A node on another machine needs its own, or a shared path.
 - **A killed node keeps running** (feeds, reconciliation, marks) until stopped; it only stops sending. Positions stay open unless `flatten` is on.
 - **Flatten is best effort**: IOC orders can fail to fill, and a position that changes while the cancels run is flattened at the size read after them.

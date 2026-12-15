@@ -99,9 +99,10 @@ def _positive_number(value: Any, path: str) -> float:
 class KillConfig:
     """``killswitch`` section; ``None`` disables an automatic trigger.
 
-    ``stale_data_ms``: trip when a watched instrument has had no market data for this long, or
-    when its latest market event reached the node this long after its ``ts_event`` (a feed that
-    lags is as stale as one that is silent).
+    ``stale_data_ms``: trip when the latest market event of a watched instrument is this old on
+    the node clock, ``now - ts_event``: data that arrives late, waits in the node's queue or
+    stops coming is as stale as a silent feed.  An instrument that has not delivered anything
+    since the node started counts from the start.
     ``reject_rate`` (a fraction in ``(0, 1]``): trip when, over the last ``reject_window_s``
     seconds, at least that share of the orders sent to the venue was rejected by it, once at
     least ``reject_min_orders`` were sent (risk-engine refusals never reach the venue and do not
@@ -180,8 +181,9 @@ class KillMonitor:
     def __init__(self, config: KillConfig) -> None:
         self.config = config
         self._started_ns: int | None = None
-        self._market: dict[str, int] = {}  # watched instrument -> last market data (or start)
-        self._delay: dict[str, int] = {}  # watched instrument -> receive delay of its last event
+        # watched instrument -> exchange time of its latest market event (or the start)
+        self._market: dict[str, int] = {}
+        self._delivered: set[str] = set()  # watched instruments that have sent an event
         self._feeds: dict[str, int] = {}  # feed -> last event
         self._sent: deque[int] = deque()
         self._rejected: deque[int] = deque()
@@ -199,7 +201,6 @@ class KillMonitor:
         self._rejected.clear()
         for instrument in self._market:
             self._market[instrument] = now_ns
-        self._delay.clear()
         for feed in self._feeds:
             self._feeds[feed] = now_ns
 
@@ -207,12 +208,13 @@ class KillMonitor:
         """Expect events from ``feed``; its silence counts from ``now_ns``."""
         self._feeds.setdefault(feed, now_ns)
 
-    def on_market(self, instrument: str, now_ns: int, delay_ns: int = 0) -> None:
-        """Market data arrived for ``instrument`` (any instrument is accepted; only watched
-        ones are checked).  ``delay_ns`` is its receive delay, ``ts_init - ts_event``."""
+    def on_market(self, instrument: str, ts_event_ns: int) -> None:
+        """A market event arrived for ``instrument`` (any instrument is accepted; only watched
+        ones are checked).  ``ts_event_ns`` is its exchange time (its ``ts_init`` when it has
+        none): the data is as old as the node clock is ahead of it."""
         if instrument in self._market:
-            self._market[instrument] = now_ns
-            self._delay[instrument] = delay_ns
+            self._market[instrument] = ts_event_ns
+            self._delivered.add(instrument)
 
     def on_feed(self, feed: str, now_ns: int) -> None:
         """Some event arrived from ``feed``."""
@@ -253,22 +255,23 @@ class KillMonitor:
         if cfg.stale_data_ms is not None:
             limit_ns = cfg.stale_data_ms * 1_000_000
             for instrument, last in self._market.items():
-                if now_ns - last > limit_ns:
-                    ms = (now_ns - last) // 1_000_000
+                age = now_ns - last
+                if age > limit_ns:
+                    ms = age // 1_000_000
+                    if instrument in self._delivered:
+                        reason = (
+                            f"latest market data for {instrument} is {ms} ms old "
+                            f"(limit {cfg.stale_data_ms} ms)"
+                        )
+                    else:
+                        reason = (
+                            f"no market data for {instrument} for {ms} ms "
+                            f"(limit {cfg.stale_data_ms} ms)"
+                        )
                     return Trigger(
                         Code.STALE_DATA,
-                        f"no market data for {instrument} for {ms} ms "
-                        f"(limit {cfg.stale_data_ms} ms)",
-                        {"instrument": instrument, "silent_ms": str(ms)},
-                    )
-                delay = self._delay.get(instrument, 0)
-                if delay > limit_ns:
-                    ms = delay // 1_000_000
-                    return Trigger(
-                        Code.STALE_DATA,
-                        f"market data for {instrument} arrives {ms} ms after its exchange time "
-                        f"(limit {cfg.stale_data_ms} ms)",
-                        {"instrument": instrument, "lag_ms": str(ms)},
+                        reason,
+                        {"instrument": instrument, "age_ms": str(ms)},
                     )
         if cfg.reject_rate is not None:
             return self._reject_trigger(now_ns)
@@ -441,7 +444,7 @@ def selftest() -> list[str]:
     monitor.on_market("X:A", 11_000_000)
     if monitor.check(12_000_000) is not None:
         problems.append("fresh market data tripped")
-    monitor.on_market("X:A", 12_000_000, 11_000_000)
+    monitor.on_market("X:A", 1_000_000)  # arrives now, stamped 11 ms ago
     trigger = monitor.check(12_000_000)
     if trigger is None or trigger.code != Code.STALE_DATA:
         problems.append("lagging market data did not trip")

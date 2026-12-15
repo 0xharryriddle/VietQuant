@@ -9,8 +9,9 @@ from typing import Any
 
 from vietquant import analytics as va
 from vietquant.core.domain import to_ms
+from vietquant.core.payload import metric
 from vietquant.data.bars import MarketData
-from vietquant.lab.summary import _metric, _pairwise_correlation
+from vietquant.lab.summary import _pairwise_correlation
 
 # --------------------------------------------------------------------------- dataset quality
 
@@ -136,13 +137,13 @@ def dataset_payload(report: Any, data: MarketData | None, *, title: str) -> dict
     score = summary.get("score")
     coverage_value = total_present / total_expected if total_expected else None
     metrics = [
-        _metric("score", "Quality score", score, "int"),
-        _metric("symbols", "Symbols", len(names), "int"),
-        _metric("rows", "Rows", sum(v for v in symbol_stats["rows"] if v is not None), "int"),
-        _metric("coverage", "Coverage", coverage_value, "pct"),
-        _metric("errors", "Errors", severities["error"], "int"),
-        _metric("warnings", "Warnings", severities["warning"], "int"),
-        _metric("info", "Info", severities["info"], "int"),
+        metric("score", "Quality score", score, "int"),
+        metric("symbols", "Symbols", len(names), "int"),
+        metric("rows", "Rows", sum(v for v in symbol_stats["rows"] if v is not None), "int"),
+        metric("coverage", "Coverage", coverage_value, "pct"),
+        metric("errors", "Errors", severities["error"], "int"),
+        metric("warnings", "Warnings", severities["warning"], "int"),
+        metric("info", "Info", severities["info"], "int"),
     ]
     firsts = [v for v in symbol_stats["first"] if v is not None]
     lasts = [v for v in symbol_stats["last"] if v is not None]

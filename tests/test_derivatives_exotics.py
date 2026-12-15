@@ -88,8 +88,8 @@ GRID = [
 @pytest.mark.parametrize(("kind", "direction", "knock", "x", "h", "v25", "v30"), QUANTLIB_BARRIERS)
 def test_barrier_matches_quantlib(kind, direction, knock, x, h, v25, v30):
     # 48 values, all eight barrier types with rebate; two closed-form implementations, so the
-    # tolerance is rounding error.  (This is the parameter set of the standard-barrier table I
-    # recall from Haug 2007, and the 4-decimal values I recall agree; not checked against the text.)
+    # tolerance is rounding error.  (The parameters are those of the standard-barrier table in
+    # Haug, The Complete Guide to Option Pricing Formulas; the printed values were not looked up.)
     kw = {"direction": direction, "knock": knock, "rebate": 3.0}
     got = barrier_price(100, x, h, 0.5, 0.08, 0.25, 0.04, kind, **kw)
     assert got == pytest.approx(v25, abs=1e-11)

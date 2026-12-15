@@ -121,8 +121,8 @@ def test_hull_cds_valuation_example():
     # rate 5% (continuous), recovery 40%, defaults placed halfway through each year.  The
     # mid-year sums computed below give PV of scheduled payments 4.0728 per unit spread, PV of
     # the payoff 0.0506, PV of the accrual payment 0.0422 per unit spread and a spread of
-    # about 123 basis points, as in the CDS valuation example in Hull's Options, Futures, and
-    # Other Derivatives (edition and section not checked against the text).
+    # about 123 basis points.  (These are the inputs of the CDS valuation example in Hull,
+    # Options, Futures, and Other Derivatives; the printed figures were not looked up.)
     curve = HazardCurve.flat(0.02)
     # the mid-year discretisation, computed here so the figures are self-checking
     surv = [math.exp(-0.02 * t) for t in range(6)]

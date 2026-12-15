@@ -139,7 +139,27 @@ def test_concurrent_probes_counters_and_gauges_lose_nothing() -> None:
     assert (error["type"], error["count"]) == ("ValueError", total)
 
 
-def test_a_probe_is_reentrant_and_per_thread() -> None:
+class FakeClock:
+    """A time source that moves only when the test says so (installed as the probes' clock)."""
+
+    def __init__(self) -> None:
+        self.ns = 1_000
+
+    def __call__(self) -> int:
+        return self.ns
+
+    def advance_ms(self, ms: int) -> None:
+        self.ns += ms * 1_000_000
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    fake = FakeClock()
+    monkeypatch.setattr(diag, "_now", fake)
+    return fake
+
+
+def test_a_probe_is_reentrant_and_per_thread(clock: FakeClock) -> None:
     diag.enable()
     probe = diag.probe(COMPONENT, "op")
     seen: list[int] = []
@@ -153,24 +173,30 @@ def test_a_probe_is_reentrant_and_per_thread() -> None:
         thread.start()
         thread.join()
         with probe:  # nested in the same thread
-            time.sleep(0.002)
+            clock.advance_ms(2)
     row = timing()
     assert row["calls"] == 3 and seen == [1]
-    assert row["max_ns"] >= 2_000_000  # the outer block contains the 2 ms sleep
+    # the thread's block took 0, the nested one 2 ms, and the outer one contains the 2 ms
+    assert row["max_ns"] == 2_000_000 and row["total_ns"] == 4_000_000
 
 
-def test_nested_probes_of_different_components_are_not_counted_twice_per_layer() -> None:
+def test_nested_probes_of_different_components_are_not_counted_twice_per_layer(
+    clock: FakeClock,
+) -> None:
     diag.enable()
     engine = diag.probe("vietquant.backtest.engine", "run")
     lab = diag.probe("vietquant.lab", "payload")
     leaf = diag.probe("vietquant.stats.arima", "fit")
     with engine:
-        time.sleep(0.002)
+        clock.advance_ms(2)
         with lab:
+            clock.advance_ms(1)
             with leaf:
-                time.sleep(0.002)
+                clock.advance_ms(4)
     rows = {r["component"]: r for r in diag.snapshot()["timings"]}
     e, m, f = (rows[c] for c in ("vietquant.backtest.engine", "vietquant.lab", COMPONENT))
+    assert (e["total_ns"], m["total_ns"], f["total_ns"]) == (7_000_000, 5_000_000, 4_000_000)
+    assert (e["self_ns"], m["self_ns"], f["self_ns"]) == (2_000_000, 1_000_000, 4_000_000)
     assert f["self_ns"] == f["total_ns"]
     assert m["self_ns"] == m["total_ns"] - f["total_ns"]
     assert e["self_ns"] == e["total_ns"] - m["total_ns"]

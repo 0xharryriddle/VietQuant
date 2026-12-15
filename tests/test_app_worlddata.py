@@ -6,7 +6,6 @@ import http.client
 import json
 import sys
 import threading
-import time
 import types
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,9 +13,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from waiting_support import Changes
 
 from vietquant.adapters.base import AdapterError
 from vietquant.app import server as server_module
+from vietquant.app import worlddata
 from vietquant.app.server import AppServer
 from vietquant.data.provenance import Citation
 from vietquant.macro import regions
@@ -28,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JSON_HEADERS = {"Content-Type": "application/json", "X-VietQuant": "1"}
 SECRET = "s3cret-key-value"
 GATE = threading.Event()
+JOBS = Changes()
 
 
 def _cite(name: str, code: str) -> Citation:
@@ -182,6 +184,7 @@ def server(tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
+    JOBS.tap(monkeypatch, worlddata._Job, "finish")
     monkeypatch.delenv("WD_FAKE_KEY", raising=False)
     monkeypatch.setitem(sys.modules, "vietquant.macro.concepts", _fake_concepts())
     GATE.set()
@@ -239,14 +242,14 @@ def seed(server, code="seeded", area="VNM", frequency="A"):
     return f"wd-fake:{code}"
 
 
-def wait_job(server, job_id, timeout=15):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+def wait_job(server, job_id):
+    """The job once it left ``running``; woken by ``_Job.finish``, not by polling the clock."""
+
+    def finished():
         job = get_json(server, f"/api/world/job?id={job_id}")
-        if job["status"] != "running":
-            return job
-        time.sleep(0.05)
-    raise AssertionError("job did not finish")
+        return job if job["status"] != "running" else None
+
+    return JOBS.wait_for(finished, "the job to finish")
 
 
 # ---------------------------------------------------------------------------- store path

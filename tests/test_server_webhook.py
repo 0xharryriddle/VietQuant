@@ -11,6 +11,7 @@ from datetime import UTC
 from decimal import Decimal
 
 import pytest
+from waiting_support import Changes
 
 from vietquant.adapters.base import ProviderInfo
 from vietquant.markets.base import FeeSchedule, MarketRules, TickLadder, TradingCalendar
@@ -72,6 +73,7 @@ class Feed:
 
 
 FEED = Feed()
+CHANGES = Changes()
 
 
 def paper(name, strategies):
@@ -107,7 +109,9 @@ def srv(tmp_path_factory):
         rate_per_minute=100_000,
     )  # fmt: skip
     with BackgroundServer(config, extensions=[node_extension(specs, factory=factory)]) as running:
-        yield running
+        with pytest.MonkeyPatch.context() as mp:  # every published node event wakes ``wait_for``
+            CHANGES.tap(mp, running.server.hub, "publish")
+            yield running
 
 
 def request(srv, method, path, body=None, headers=None):
@@ -137,14 +141,8 @@ def bearer(srv, method, path):
     return request(srv, method, path, None, {"Authorization": f"Bearer {TRADER}"})
 
 
-def wait_for(predicate, what, timeout=20.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(0.01)
-    raise AssertionError(f"timed out waiting for {what}")
+def wait_for(predicate, what):
+    return CHANGES.wait_for(predicate, what)
 
 
 def test_alerts_are_accepted_only_while_the_node_runs_and_become_orders(srv):

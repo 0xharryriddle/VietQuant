@@ -46,13 +46,17 @@ uv run python tools/check_types.py --update    # rewrite the baseline after you 
 
 The baseline is keyed on file, rule and message with a count, not on line numbers, so moving code does not change it. A new error, or a count above the baseline, fails; fix it rather than update the baseline. After you fix errors, run `--update` and commit the smaller `tools/types_baseline.json`. Warnings and unresolved imports of optional third-party libraries are not tracked, and pyright runs against an empty environment so the result does not depend on the extras you installed. To raise the pyright version, change `PYRIGHT_VERSION` in the script and run `--update`.
 
-While you iterate, leave out the slow tier: the tests that take more than about 5 s are marked `slow` (the list is in `tests/conftest.py`).
+While you iterate, leave out the slow tier: the tests that take more than about 5 s are marked `slow` (the list is in `tests/conftest.py`). The tests that need the optional Rust core (`vietquant_core`) are marked `native`; they skip themselves when it is not built, and `-m "not native"` leaves them out of the collection altogether.
 
 ```bash
-uv run pytest -q -m "not slow" -n 4 --dist loadfile    # inner loop
+uv run pytest -q -m "not slow and not native" -n 4 --dist loadfile    # inner loop
 uv run pytest -q -m slow                               # only the slow tier
+uv run pytest -q -m native                             # only the Rust-core tests
 VIETQUANT_TEST_SHUFFLE=7 uv run pytest -q              # shuffle the tests within each file
+VIETQUANT_TEST_SHARD=1/2 uv run pytest -q              # the first of two parts of the suite
 ```
+
+`VIETQUANT_TEST_SHARD=i/n` runs the i-th of n parts of the selected tests (CI splits the macOS run in two). A test file is never split, so `--dist loadfile` and the test order inside a file hold; the parts are disjoint and together cover the whole selection. Unset or empty runs everything; a value that is not `i/n` with `1 <= i <= n` is a usage error.
 
 The full gate builds both distributions (`vietquant`, the quant core, and `vietquant-agents`; see [Distributions](docs/deployment.md#distributions)), checks their wheels and sdists, installs the core wheel alone into a clean virtualenv without network access and runs end-to-end smokes against it (including the hint that an agents command prints without `vietquant-agents`), then installs both wheels into a second virtualenv and smoke-tests the agents commands:
 
@@ -74,7 +78,7 @@ Stage switches (`0` or `1`) and smoke parallelism:
 | `VIETQUANT_VERIFY_STOP_AFTER_TESTS=1` | stop with exit 0 once the test stage passed |
 | `VIETQUANT_VERIFY_SMOKE_JOBS=N` | run the independent smoke scripts N at a time (default 3), each in its own directory with its own log; a failing script prints its log |
 
-Unless `PYTEST_ADDOPTS` is set, `./verify.sh` runs the tests on half the cores when pytest-xdist is installed (nothing on a machine with fewer than four cores); set `PYTEST_ADDOPTS="-p no:xdist"` for a serial run.
+Unless `PYTEST_ADDOPTS` is set, `./verify.sh` runs the tests on half the cores when pytest-xdist is installed (nothing on a machine with fewer than four cores); set `PYTEST_ADDOPTS="-p no:xdist"` for a serial run. The test stage runs under `nice -n 10` where `nice` exists, so the rest of the machine stays responsive.
 
 The artifact check (`tools/check_artifacts.py`) needs no list of files: it derives the expected contents of both wheels and both sdists from `git ls-files` (tracked files, plus untracked files that are not ignored) filtered by `[tool.hatch.build]` in `pyproject.toml` and by the package list of the build hook in `packages/vietquant-agents/pyproject.toml`, and compares them with the archives exactly. It also requires that the two wheels share no file and together hold every file of `src/vietquant`. A new module, test or example needs no edit there; a **new top-level package** or command module must be placed in a distribution: add it to the core's `exclude` rules and to the hook's lists in the agents `pyproject.toml` and `vietquant.distribution` if it belongs to the agents stack, otherwise leave it alone (`tests/test_distribution.py` fails when the three lists disagree). It also refuses non-regular members, duplicates, a second root, secret-looking or cache names (`.env`, `*.db`, `*.key`, `__pycache__`) and members over 2 MB.
 

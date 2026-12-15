@@ -160,7 +160,6 @@ Next: [Getting started](getting-started.md) installs the app and walks through t
 
 | Fact | Value | Source |
 |---|---|---|
-| Tests passing in the release gate | 11,195 (484 skipped) | `./verify.sh` with the RL, data and R extras, macOS, 2026-12-04 |
 | Runtime dependencies | 0 | `dependencies = []` in `pyproject.toml`; extras are optional |
 | Recipes | 76 | `vietquant recipes list` |
 | Cards in the public registry | 154 | `vietquant registry verify --registry public/registry` |

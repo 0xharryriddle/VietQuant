@@ -12,15 +12,11 @@ from typing import Any
 from vietquant import analytics as va
 from vietquant.backtest.result import BacktestResult
 from vietquant.core.domain import Fill, Instrument, to_ms
+from vietquant.core.payload import SIMULATION_WARNING, metric
 from vietquant.data.bars import MarketData
 from vietquant.data.spec import LoadedData
 from vietquant.research.diagnostics import diagnose
 from vietquant.viz import insights
-
-SIMULATION_WARNING = (
-    "Simulated results on caller-supplied or synthetic data; not evidence of tradable "
-    "performance, venue rules or execution quality."
-)
 
 
 def _floats(values: Sequence[Decimal]) -> list[float]:
@@ -111,12 +107,6 @@ def _fill_dict(fill: Fill, instrument: Instrument) -> dict[str, Any]:
     }
 
 
-def _metric(key: str, label: str, value: Any, fmt: str) -> dict[str, Any]:
-    if isinstance(value, float) and not math.isfinite(value):
-        value = None
-    return {"key": key, "label": label, "value": value, "format": fmt}
-
-
 _PERFORMANCE_METRICS = (
     ("total_return", "Total return", "pct"),
     ("cagr", "CAGR", "pct"),
@@ -159,20 +149,20 @@ def backtest_payload(
     ppy = analysis["periods_per_year"]
     performance = summary["performance"]
     metrics = [
-        _metric(key, label, performance.get(key), fmt)
+        metric(key, label, performance.get(key), fmt)
         for key, label, fmt in _PERFORMANCE_METRICS
         if key in performance
     ]
     significance = summary["significance"]
-    metrics.append(_metric("psr", "Prob. Sharpe > 0", significance["probabilistic_sharpe"], "pct"))
+    metrics.append(metric("psr", "Prob. Sharpe > 0", significance["probabilistic_sharpe"], "pct"))
     trading = summary["trading"]
-    metrics.append(_metric("trades", "Round trips", trading.get("trades"), "int"))
-    metrics.append(_metric("profit_factor", "Profit factor", trading.get("profit_factor"), "ratio"))
-    metrics.append(_metric("turnover", "Turnover", trading.get("turnover"), "ratio"))
-    metrics.append(_metric("win_rate", "Win rate", trading.get("win_rate"), "pct"))
-    metrics.append(_metric("fees", "Fees paid", trading.get("fees"), "money"))
+    metrics.append(metric("trades", "Round trips", trading.get("trades"), "int"))
+    metrics.append(metric("profit_factor", "Profit factor", trading.get("profit_factor"), "ratio"))
+    metrics.append(metric("turnover", "Turnover", trading.get("turnover"), "ratio"))
+    metrics.append(metric("win_rate", "Win rate", trading.get("win_rate"), "pct"))
+    metrics.append(metric("fees", "Fees paid", trading.get("fees"), "money"))
     if sweep is not None:
-        metrics.append(_metric("dsr", "Deflated Sharpe", sweep.get("deflated_sharpe"), "pct"))
+        metrics.append(metric("dsr", "Deflated Sharpe", sweep.get("deflated_sharpe"), "pct"))
 
     rolling_sharpe = [None, *va.rolling_sharpe(returns, window, periods_per_year=ppy)]
     rolling_vol = [None, *va.rolling_volatility(returns, window, periods_per_year=ppy)]

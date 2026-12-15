@@ -33,6 +33,9 @@ from vietquant.core.domain import Side
 from vietquant.runtime import clock as clock_module
 from vietquant.runtime.clock import LiveClock
 from vietquant.runtime.events import (
+    BookDelta,
+    BookLevel,
+    BookSnapshot,
     Event,
     FillEvent,
     LogEvent,
@@ -42,6 +45,7 @@ from vietquant.runtime.events import (
     TradeTick,
 )
 from vietquant.runtime.node import TradingNode
+from vietquant.runtime.recorder import MemorySink
 from vietquant.runtime.strategy import Strategy, register_strategy
 from vietquant.runtime.venues import BrokerVenue, is_reconnect
 
@@ -526,15 +530,27 @@ def quote_tick(instrument: str, bid: str, ts: int) -> QuoteTick:
     )
 
 
-def consume_node(tmp_path, *, conflate: bool) -> tuple[TradingNode, list]:
+def consume_node(
+    tmp_path, *, conflate: bool | None, sinks: Sequence[MemorySink] = ()
+) -> tuple[TradingNode, list]:
+    run: dict = {"duration_s": 20}
+    if conflate is not None:
+        run["conflate_quotes"] = conflate
     node = TradingNode(
-        node_config(run={"duration_s": 20, "conflate_quotes": conflate}),
+        node_config(run=run),
         base_dir=tmp_path,
         rules={"*": RULES},
         provider_factory=factory(FakeFeed([]), **{"fake-broker": FakeBroker()}),
+        sinks=sinks,
     )
     seen: list = []
-    node.runtime.process = lambda events: seen.extend(events)  # type: ignore[method-assign]
+
+    def process(events: Sequence[Event]) -> None:
+        seen.extend(events)
+        for event in events:
+            node.runtime.bus.publish(event)  # what the kernel does: strategies, then recorders
+
+    node.runtime.process = process  # type: ignore[method-assign]
     return node, seen
 
 
@@ -565,41 +581,132 @@ def test_the_consumer_yields_to_the_event_loop_through_a_backlog(tmp_path):
     assert len(set(progress)) >= 3
 
 
-def test_quote_conflation_keeps_the_newest_quote_per_instrument_and_counts_the_drops(tmp_path):
-    from vietquant.runtime.node import _CONFLATE_BACKLOG
+OTHER = "BINANCE_USDM:BTCUSDT"
+
+
+def book_snapshot(instrument: str, bid: int, ts: int) -> BookSnapshot:
+    return BookSnapshot(
+        ts_event=ts,
+        ts_init=ts,
+        instrument=instrument,
+        bids=(BookLevel(price=D(bid), size=D(1)),),
+        asks=(BookLevel(price=D(bid + 1), size=D(1)),),
+        sequence=ts,
+    )
+
+
+def book_delta(instrument: str, price: int, ts: int) -> BookDelta:
+    return BookDelta(
+        ts_event=ts,
+        ts_init=ts,
+        instrument=instrument,
+        side=Side.BUY,
+        price=D(price),
+        size=D(1),
+        sequence=ts,
+    )
+
+
+def backlog_items(n: int) -> list[object]:
+    """``n`` rounds of a quote and a snapshot per instrument, with a trade and a delta between."""
     from vietquant.runtime.nodekill import _STOP
 
-    other = "BINANCE_USDM:BTCUSDT"
+    items: list[object] = []
+    for i in range(n):
+        items.append(quote_tick(HL, str(100 + i), 10 * i))
+        items.append(quote_tick(OTHER, str(200 + i), 10 * i + 1))
+        items.append(book_snapshot(HL, 100 + i, 10 * i + 2))
+        items.append(book_snapshot(OTHER, 200 + i, 10 * i + 3))
+        items.append(book_delta(HL, 50 + i, 10 * i + 4))
+        items.append(
+            TradeTick(ts_event=10 * i + 5, ts_init=10 * i + 5, instrument=HL, price=D(1), size=D(1))
+        )
+    items.append(_STOP)
+    return items
 
-    def backlog() -> list[object]:
-        items: list[object] = []
-        for i in range(_CONFLATE_BACKLOG):
-            items.append(quote_tick(HL, str(100 + i), i * 2))
-            items.append(quote_tick(other, str(200 + i), i * 2 + 1))
-        items.insert(10, TradeTick(ts_event=5, ts_init=5, instrument=HL, price=D(1), size=D(1)))
-        items.append(_STOP)
-        return items
 
-    async def run(node: TradingNode) -> None:
+def feed(node: TradingNode, items: Sequence[object]) -> None:
+    async def run() -> None:
         queue: asyncio.Queue = asyncio.Queue()
-        for item in backlog():
+        for item in items:
             queue.put_nowait(item)
         await node._consume(queue, 1)
 
+    asyncio.run(run())
+
+
+def by_type(seen: list, cls: type) -> list:
+    return [e for e in seen if isinstance(e, cls)]
+
+
+def test_a_backlog_keeps_the_newest_quote_and_snapshot_per_instrument_and_counts_the_drops(
+    tmp_path,
+):
+    from vietquant.runtime.node import _CONFLATE_BACKLOG
+
+    n = _CONFLATE_BACKLOG
     node, seen = consume_node(tmp_path, conflate=True)
-    asyncio.run(run(node))
-    quotes = [e for e in seen if isinstance(e, QuoteTick)]
-    trades = [e for e in seen if isinstance(e, TradeTick)]
-    assert [(q.instrument, q.bid) for q in quotes] == [
-        (HL, D(100 + _CONFLATE_BACKLOG - 1)),
-        (other, D(200 + _CONFLATE_BACKLOG - 1)),
+    feed(node, backlog_items(n))
+    assert [(q.instrument, q.bid) for q in by_type(seen, QuoteTick)] == [
+        (HL, D(100 + n - 1)),
+        (OTHER, D(200 + n - 1)),
     ]
-    assert len(trades) == 1  # only quotes are conflated
-    assert node.quotes_conflated == 2 * _CONFLATE_BACKLOG - 2
+    assert [(b.instrument, b.sequence) for b in by_type(seen, BookSnapshot)] == [
+        (HL, 10 * (n - 1) + 2),
+        (OTHER, 10 * (n - 1) + 3),
+    ]
+    assert len(by_type(seen, BookDelta)) == n and len(by_type(seen, TradeTick)) == n
+    assert node.events_conflated == {"quote": 2 * n - 2, "book": 2 * n - 2}
+    assert node._finish().summary()["conflated"] == {"book": 2 * n - 2, "quote": 2 * n - 2}
+
+
+def test_without_a_backlog_nothing_is_conflated(tmp_path):
+    from vietquant.runtime.node import _CONFLATE_BACKLOG
+
+    n = (_CONFLATE_BACKLOG - 1) // 6  # one short of the threshold in total
+    items = backlog_items(n)
+    assert len(items) < _CONFLATE_BACKLOG
+    node, seen = consume_node(tmp_path, conflate=True)
+    feed(node, items)
+    assert len(seen) == len(items) - 1  # everything but the stop marker
+    assert node.events_conflated == {} and "conflated" not in node._finish().summary()
+
+
+def test_conflation_is_on_by_default_and_false_keeps_every_event(tmp_path):
+    from vietquant.runtime.node import _CONFLATE_BACKLOG
+
+    items = backlog_items(_CONFLATE_BACKLOG)
+    default, seen_default = consume_node(tmp_path, conflate=None)
+    feed(default, items)
+    assert len(seen_default) < len(items) - 1 and default.events_conflated
 
     plain, seen_plain = consume_node(tmp_path, conflate=False)
-    asyncio.run(run(plain))
-    assert len(seen_plain) == 2 * _CONFLATE_BACKLOG + 1 and plain.quotes_conflated == 0
+    feed(plain, items)
+    assert len(seen_plain) == len(items) - 1 and plain.events_conflated == {}
+
+
+def test_recorders_get_every_event_of_a_conflated_backlog_in_order(tmp_path):
+    from vietquant.runtime.node import _CONFLATE_BACKLOG
+
+    items = backlog_items(_CONFLATE_BACKLOG)
+    expected = [e for e in items if isinstance(e, Event)]
+
+    sink = MemorySink()
+    node, seen = consume_node(tmp_path, conflate=True, sinks=[sink])
+    feed(node, items)
+    assert len(seen) < len(expected)  # the strategies saw the conflated stream ...
+    assert sink.events == expected  # ... the recording is complete and in feed order
+
+    # a recorder that does not keep quotes does not get them, conflated or not
+    narrow = MemorySink()
+    node2, _ = consume_node(tmp_path, conflate=True)
+    from vietquant.runtime.recorder import Recorder
+
+    recorder = Recorder(narrow, ["trade"])
+    recorder.attach(node2.runtime.bus)
+    node2._recorders.append(recorder)
+    feed(node2, items)
+    assert narrow.events == [e for e in expected if isinstance(e, TradeTick)]
 
 
 # -- RT-14: kill-switch gaps -----------------------------------------------------------------------

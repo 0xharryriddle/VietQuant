@@ -8,6 +8,7 @@ import pytest
 
 from vietquant.studio import market
 from vietquant.studio.bundle import verify_bundle
+from vietquant.studio.market import compute
 from vietquant.studio.panel import PANEL_COLUMNS, MarketDataset, demo_dataset
 from vietquant.studio.textcheck import finalize_thread
 from vietquant.tables import Table
@@ -109,12 +110,12 @@ def test_tiny_pct_above_ma():
         "DOWN": [(DAYS[0], 3.0), (DAYS[1], 2.0), (DAYS[2], 1.0)],  # 1 < 2
         "FLAT": [(DAYS[0], 2.0), (DAYS[1], 2.0), (DAYS[2], 2.0)],  # equal: not above
     }
-    old = market.MA_WINDOWS
-    market.MA_WINDOWS = (3,)
+    old = compute.MA_WINDOWS
+    compute.MA_WINDOWS = (3,)
     try:
-        out = market._ma_above(series, {DAYS[2]}, DAYS[2])
+        out = compute._ma_above(series, {DAYS[2]}, DAYS[2])
     finally:
-        market.MA_WINDOWS = old
+        compute.MA_WINDOWS = old
     assert out[3][DAYS[2]] == [1, 3]
 
 
@@ -367,7 +368,7 @@ def test_contributions_skipped_for_undefined_index():
 
 
 def test_map_rows_are_stocks_with_value():
-    rows = market._map_rows(tiny_dataset().panel, DAYS[4])
+    rows = compute._map_rows(tiny_dataset().panel, DAYS[4])
     assert sorted(r[0] for r in rows) == ["AAA", "BBB", "CCC", "DDD", "EEE"]
     states = {r[0]: r[4] for r in rows}
     assert states == {"AAA": "ceiling", "BBB": "floor", "CCC": "", "DDD": "", "EEE": "floor"}
@@ -379,7 +380,7 @@ def test_map_rows_are_stocks_with_value():
         for d, s, v in zip(panel["date"], panel["symbol"], panel["value"], strict=True)
         if d == day and v and v > 0
     }
-    assert {r[0] for r in market._map_rows(panel, day)} == traded
+    assert {r[0] for r in compute._map_rows(panel, day)} == traded
 
 
 def test_rank_facts_and_titles():
@@ -405,12 +406,12 @@ def test_rank_facts_and_titles():
 
 
 def test_market_run_helpers():
-    assert market._run([5.0, 1.0, 2.0, 3.0], higher=True) == 2  # 2, 1 are <= 3; 5 is better
-    assert market._run([1.0, 4.0, 2.0, 3.0], higher=True) == 1
-    assert market._run([1.0, 4.0, 2.0, 3.0], higher=False) == 0  # 2 is worse than 3
-    assert market._run([3.0], higher=True) is None
-    assert market._streak([-1.0, 2.0, 3.0], True) == 2
-    assert market._streak([1.0, -2.0], True) == 0
+    assert compute._run([5.0, 1.0, 2.0, 3.0], higher=True) == 2  # 2, 1 are <= 3; 5 is better
+    assert compute._run([1.0, 4.0, 2.0, 3.0], higher=True) == 1
+    assert compute._run([1.0, 4.0, 2.0, 3.0], higher=False) == 0  # 2 is worse than 3
+    assert compute._run([3.0], higher=True) is None
+    assert compute._streak([-1.0, 2.0, 3.0], True) == 2
+    assert compute._streak([1.0, -2.0], True) == 0
 
 
 @pytest.mark.parametrize("lang", ["vi", "en"])

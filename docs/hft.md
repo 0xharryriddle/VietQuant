@@ -322,9 +322,10 @@ joins the best bid and ask), `{"name": "cross_maker", "ref": ..., ...}` or
 `{"callable": "pkg.mod:fn", "params": {...}}`; see `vietquant.hft.strategies`;
 `cross_maker_params(params, asset)` turns the parameters of the runtime `cross_venue_maker` (seconds,
 `Decimal` sizes) into those of the tick maker (nanoseconds, lots), so a config runs in both engines
-with every control, and `max_feed_lag_ns` pulls both quotes while the latest depth event of the
-traded book or of the reference was received that long after it was stamped, counted in
-`lag_pulls`; `bt.feed_lag_ns` and `bt.ref_feed_lag_ns(name)` are those delays). The
+with every control, and `max_feed_lag_ns` (default 2 s) pulls both quotes at a wake-up while the
+latest depth event of the traded book or of the reference is older than that on the local clock
+(`bt.current_timestamp` minus its exchange stamp), counted in `lag_pulls`; `bt.feed_ts_ns` and
+`bt.ref_feed_ts_ns(name)` are those stamps). The
 synthetic generator makes the example run offline:
 
 ```python

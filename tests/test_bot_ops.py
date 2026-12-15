@@ -973,6 +973,134 @@ def test_bot_check_prints_the_warnings_and_the_session_carries_them(tmp_path, ca
     assert len(config.sessions["t"].warnings) == 1
 
 
+class FakeVenues:
+    """Loopback stand-in for the keyless REST hosts of Hyperliquid (``POST /info``) and Binance
+    USD-M (``GET /fapi/v1/...``), answering with the venues' documented payload shapes."""
+
+    def __init__(self, hl_mid: str, bn_mid: str) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        hl_bid, hl_ask = D(hl_mid) - 1, D(hl_mid) + 1
+        bn_bid, bn_ask = D(bn_mid) - 1, D(bn_mid) + 1
+        self.requests: list[str] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _send(self, payload: Any) -> None:
+                raw = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append(f"hyperliquid {body['type']}")
+                universe = [{"name": "BTC", "szDecimals": 5, "maxLeverage": 40}]
+                if body["type"] == "meta":
+                    self._send({"universe": universe})
+                elif body["type"] == "l2Book":
+                    level = lambda px: {"px": str(px), "sz": "1.5", "n": 3}  # noqa: E731
+                    self._send(
+                        {
+                            "coin": "BTC",
+                            "time": 1_796_703_152_851,
+                            "levels": [[level(hl_bid)], [level(hl_ask)]],
+                        }
+                    )
+                elif body["type"] == "metaAndAssetCtxs":
+                    ctx = {
+                        "funding": "0.0000125",
+                        "markPx": hl_mid,
+                        "oraclePx": hl_mid,
+                        "openInterest": "100",
+                    }
+                    self._send([{"universe": universe}, [ctx]])
+                else:
+                    self.send_error(400)
+
+            def do_GET(self) -> None:
+                outer.requests.append(f"binance {self.path.split('?')[0]}")
+                if self.path.startswith("/fapi/v1/ticker/bookTicker"):
+                    self._send(
+                        {
+                            "symbol": "BTCUSDT",
+                            "bidPrice": str(bn_bid),
+                            "bidQty": "2",
+                            "askPrice": str(bn_ask),
+                            "askQty": "3",
+                            "time": 1_796_703_152_851,
+                        }
+                    )
+                elif self.path.startswith("/fapi/v1/premiumIndex"):
+                    self._send(
+                        {
+                            "symbol": "BTCUSDT",
+                            "markPrice": bn_mid,
+                            "indexPrice": bn_mid,
+                            "lastFundingRate": "0.0001",
+                            "nextFundingTime": 1_796_716_800_000,
+                            "time": 1_796_703_152_851,
+                        }
+                    )
+                else:
+                    self.send_error(404)
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def __enter__(self) -> FakeVenues:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("hl_mid", "notional_warned"), [("50000", True), ("1000", False)], ids=["rich", "cheap"]
+)
+def test_bot_check_online_sizes_the_notional_warning_with_the_fetched_mids(
+    tmp_path, capsys, hl_mid, notional_warned
+) -> None:
+    from vietquant.cli.bot import _check, _mids
+
+    (tmp_path / "node.json").write_text(json.dumps(node_config(risk={"max_order_notional": "75"})))
+    # 75 USD cap: a quote_size of 0.05 BTC stays under it only at a mid of 1500 or less
+    tunable = {"xv-btc.quote_size": [0.001, 0.05]}
+    bot = {
+        "users": {"42": "admin"},
+        "state_dir": str(tmp_path / "state"),
+        "sessions": {"t": {"config": "node.json", "tunable": tunable}},
+    }
+    with FakeTelegram() as telegram, FakeVenues(hl_mid, "60010") as venues:
+        bot["telegram"] = {"api_base": telegram.base}
+        (tmp_path / "bot.json").write_text(json.dumps(bot))
+        config = BotConfig.load(tmp_path / "bot.json")
+        urls = {"hyperliquid": venues.url, "binance": venues.url}
+        assert _mids(config.sessions["t"], urls) == {HL: D(hl_mid), BN: D("60010")}
+        capsys.readouterr()
+        assert _check(config, TOKEN, True, rest_urls=urls) == 0
+        assert {"hyperliquid l2Book", "binance /fapi/v1/ticker/bookTicker"} <= set(venues.requests)
+    out = capsys.readouterr().out
+    warnings = [line for line in out.splitlines() if "xv-btc.quote_size" in line]
+    if notional_warned:
+        assert len(warnings) == 1
+        assert f"about 2500 USD at {HL} {hl_mid}" in warnings[0]
+    else:
+        assert warnings == []
+    assert "bot: @" in out  # the Telegram getMe of --online still ran
+
+
 # -- research jobs: limits ----------------------------------------------------------------------
 
 

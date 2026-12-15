@@ -248,11 +248,13 @@ def _rolling_slope(
     out: Out = [None] * n
     buf: deque[tuple[float, float]] = deque()
     sx = sy = sxx = sxy = 0.0
+    updates = 0  # slides since the sums were last exact
     for t in range(n):
         yt, xt = y[t], x[t]
         if yt is None or xt is None:
             buf.clear()
             sx = sy = sxx = sxy = 0.0
+            updates = 0
             continue
         buf.append((xt, yt))
         sx += xt
@@ -266,8 +268,14 @@ def _rolling_slope(
             sxx -= ox * ox
             sxy -= ox * oy
             # Subtracting a value that dwarfs what is left leaves its rounding error (about
-            # 1e-16 * ox^2) in the sums; rebuild them exactly from the window instead.
-            if max(ox * ox, abs(ox * oy)) > _RESUM_RATIO * max(sxx, abs(sxy)):
+            # 1e-16 * ox^2) in the sums; rebuild them exactly from the window instead.  Smaller
+            # errors add up over a long series, so the sums are also rebuilt once every
+            # ``window`` slides (amortised O(1) a bar).
+            updates += 1
+            if updates >= window or (
+                max(ox * ox, abs(ox * oy)) > _RESUM_RATIO * max(sxx, abs(sxy))
+            ):
+                updates = 0
                 sx = math.fsum(p[0] for p in buf)
                 sy = math.fsum(p[1] for p in buf)
                 sxx = math.fsum(p[0] * p[0] for p in buf)

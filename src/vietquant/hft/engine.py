@@ -200,9 +200,10 @@ class HftBacktest:
         self.initial_cash = Decimal(initial_cash)
         self._tlm = asset.tick_size * asset.lot_size * asset.multiplier
 
-        self.feed_lag_ns = 0
-        """Receive delay (``local_ts - exch_ts``, ns) of the latest depth event of the traded feed
-        the strategy has been given (0 before the first one; the Python loop only)."""
+        self.feed_ts_ns: int | None = None
+        """Exchange time (ns) of the latest depth event of the traded feed the strategy has been
+        given (its local time when it carries none; ``None`` before the first one; the Python
+        loop only).  ``current_timestamp - feed_ts_ns`` is how old the strategy's touch is."""
         self.orders: dict[int, Order] = {}  # strategy's view
         self.last_trades: list[tuple[int, int, int, int]] = []  # (local_ts, aggressor, tick, lots)
         self._x_orders: dict[int, Order] = {}  # resting on the exchange
@@ -249,8 +250,8 @@ class HftBacktest:
         self.ref_trades: dict[str, list[tuple[int, int, int, int]]] = {}
         """Prints of every reference feed seen so far ``(local_ts, aggressor, tick, lots)``;
         :meth:`clear_last_trades` clears them."""
-        self._ref_lag: dict[str, list[int]] = {}
-        slots: list[tuple[Depth, list[tuple[int, int, int, int]], list[int]]] = []
+        self._ref_ts: dict[str, list[int | None]] = {}
+        slots: list[tuple[Depth, list[tuple[int, int, int, int]], list[int | None]]] = []
         merged: list[tuple[int, int, ev.Event]] = []
         for i, (name, feed) in enumerate(refs.items()):
             asset, tape = feed
@@ -258,8 +259,9 @@ class HftBacktest:
             trades: list[tuple[int, int, int, int]] = []
             self.ref_depths[name] = depth
             self.ref_trades[name] = trades
-            lag = self._ref_lag[name] = [0]
-            slots.append((depth, trades, lag))
+            stamp: list[int | None] = [None]
+            self._ref_ts[name] = stamp
+            slots.append((depth, trades, stamp))
             for e in tape:
                 if e.kind not in (ev.DEPTH, ev.SNAPSHOT, ev.CLEAR, ev.TRADE):
                     raise ValueError(f"reference feed {name!r} must be market-by-price")
@@ -292,13 +294,13 @@ class HftBacktest:
         except KeyError:
             raise KeyError(f"no reference feed {name!r}; have {sorted(self.ref_depths)}") from None
 
-    def ref_feed_lag_ns(self, name: str) -> int:
-        """Receive delay (``local_ts - exch_ts``, ns) of the latest depth event of reference feed
-        ``name`` the strategy has been given (0 before the first one)."""
+    def ref_feed_ts_ns(self, name: str) -> int | None:
+        """Exchange time (ns) of the latest depth event of reference feed ``name`` the strategy
+        has been given (its local time when it carries none; ``None`` before the first one)."""
         try:
-            return self._ref_lag[name][0]
+            return self._ref_ts[name][0]
         except KeyError:
-            raise KeyError(f"no reference feed {name!r}; have {sorted(self._ref_lag)}") from None
+            raise KeyError(f"no reference feed {name!r}; have {sorted(self._ref_ts)}") from None
 
     @property
     def position(self) -> int:
@@ -707,36 +709,34 @@ class HftBacktest:
 
     @staticmethod
     def _ref_event(
-        slot: tuple[Depth, list[tuple[int, int, int, int]], list[int]], e: ev.Event, ts: int
+        slot: tuple[Depth, list[tuple[int, int, int, int]], list[int | None]],
+        e: ev.Event,
+        ts: int,
     ) -> None:
-        depth, trades, lag = slot
+        depth, trades, stamp = slot
         kind, tx, _, side, px, qty, _ = e
         if kind == ev.DEPTH or kind == ev.SNAPSHOT:
             depth.set_level(side, px, qty)
-            if tx >= 0:
-                lag[0] = ts - tx
+            stamp[0] = tx if tx >= 0 else ts
         elif kind == ev.TRADE:
             trades.append((ts, side, px, qty))
         else:
             depth.clear(side)
-            if tx >= 0:
-                lag[0] = ts - tx
+            stamp[0] = tx if tx >= 0 else ts
 
     def _l_event(self, e: ev.Event, ts: int) -> None:
         kind, tx, _, side, px, qty, oid = e
         d = self.l_depth
         if kind == ev.DEPTH or kind == ev.SNAPSHOT:
             d.set_level(side, px, qty)
-            if tx >= 0:
-                self.feed_lag_ns = ts - tx
+            self.feed_ts_ns = tx if tx >= 0 else ts
             if self._vis:
                 self._vis_feed(side, px, tx, qty)
         elif kind == ev.TRADE:
             self.last_trades.append((ts, side, px, qty))
         elif kind == ev.CLEAR:
             d.clear(side)
-            if tx >= 0:
-                self.feed_lag_ns = ts - tx
+            self.feed_ts_ns = tx if tx >= 0 else ts
             if self._vis:
                 self._vis_clear(side, tx)
         else:

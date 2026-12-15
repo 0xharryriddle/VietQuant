@@ -12,7 +12,8 @@ server and ``vietquant app``.  Names not built in resolve through :mod:`vietquan
 * :mod:`~vietquant.lab.regime`: the ``regime`` block and regime-gated runs.
 * :mod:`~vietquant.lab.run`: run a config and its parameter sweep.
 * :mod:`~vietquant.lab.summary`: summaries and the ``backtest`` dashboard payload.
-* :mod:`~vietquant.lab.book`: order-book runs, frames and the ``orderbook`` payload.
+* :mod:`~vietquant.lab.book`: order-book runs and streamed frames; the ``orderbook`` payload is
+  built by :mod:`vietquant.market.payload`.
 * :mod:`~vietquant.lab.dataset`: the ``dataset`` dashboard payload.
 * :mod:`~vietquant.lab.demo`: the bundled demo dashboards.
 
@@ -24,16 +25,14 @@ The strict parsers the engines share live below the lab: :mod:`vietquant.core.sp
 
 from __future__ import annotations
 
+from vietquant.core.payload import SIMULATION_WARNING
 from vietquant.core.spec import LabConfigError
 from vietquant.lab.book import (
     BookRun,
-    book_payload,
     evaluate_market_making,
-    frame_dict,
     run_book,
     simulate_book,
     stream_frames,
-    trade_dict,
 )
 from vietquant.lab.config import (
     backtest_config,
@@ -45,7 +44,6 @@ from vietquant.lab.dataset import dataset_payload
 from vietquant.lab.demo import DEMO_BACKTESTS, DEMO_BOOK, demo_dataset_payload, run_demo
 from vietquant.lab.run import BacktestRun, run_backtest_config, run_sweep
 from vietquant.lab.summary import (
-    SIMULATION_WARNING,
     backtest_payload,
     momentum_factor_panel,
     summarize,
@@ -60,6 +58,7 @@ from vietquant.lab.untrusted import (
     guard_untrusted_config,
     refuse_files,
 )
+from vietquant.market.payload import book_payload, frame_dict, trade_dict
 
 __all__ = [
     "DEMO_BACKTESTS",

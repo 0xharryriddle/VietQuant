@@ -57,6 +57,7 @@ from vietquant.market.flow import (
     MarketSimulation,
 )
 from vietquant.market.latency import ExchangePipeline
+from vietquant.market.payload import book_payload as build_book_payload
 
 __all__ = [
     "Account",
@@ -1235,11 +1236,10 @@ class MultiAgentResult:
         )
 
     def book_payload(self, title: str | None = None, *, depth: int | None = None) -> dict[str, Any]:
-        """The ``kind = "orderbook"`` dashboard payload (``lab.book_payload``) for this run.
+        """The ``kind = "orderbook"`` dashboard payload of this run (see ``market.payload``).
 
         Needs two-sided books at every snapshot (the default population keeps them).
         """
-        from vietquant import lab
         from vietquant.market.flow import FlowParams
         from vietquant.market.spec import BookSpec
 
@@ -1255,7 +1255,7 @@ class MultiAgentResult:
             depth=depth or max(len(s.bids) for s in snaps),
             agent=None,
         )
-        payload = lab.book_payload(spec, self.simulation)
+        payload = build_book_payload(spec, self.simulation)
         payload["subtitle"] = (
             f"{spec.instrument.symbol} · agent-based · {spec.duration_s:g}s · seed {self.seed} · "
             f"{len(snaps)} snapshots @ {interval_ms}ms"

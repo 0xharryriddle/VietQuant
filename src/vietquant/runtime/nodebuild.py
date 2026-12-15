@@ -110,8 +110,9 @@ class NodeBuild:
             },
         )
         self._run_cfg = run
-        self._conflate_quotes = _bool(run.get("conflate_quotes", False), "run.conflate_quotes")
-        self.quotes_conflated = 0
+        self._conflate_quotes = _bool(run.get("conflate_quotes", True), "run.conflate_quotes")
+        self.events_conflated: dict[str, int] = {}
+        self._recorders: list[Recorder] = []
         retain = run.get("retain_orders", None if self.mode == "backtest" else _RETAIN_ORDERS)
         self._retain = None if retain is None else _int(retain, "run.retain_orders", 1)
         self.result = NodeResult(self.mode, 0, retain=self._retain)
@@ -282,8 +283,11 @@ class NodeBuild:
             except ValueError as exc:
                 raise NodeConfigError(f"record.kinds: {exc}") from None
             self._recorder.attach(self.runtime.bus)
+            self._recorders.append(self._recorder)
         for sink in self._extra_sinks:
-            Recorder(sink).attach(self.runtime.bus)
+            extra = Recorder(sink)
+            extra.attach(self.runtime.bus)
+            self._recorders.append(extra)
 
     def _live_missing(self, risk: RiskConfig, venue_cfg: Mapping[str, Any]) -> list[str]:
         """What ``mode: "live"`` still needs before it may start: the mainnet switch in the

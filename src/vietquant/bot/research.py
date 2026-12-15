@@ -208,19 +208,26 @@ def _kill(proc: asyncio.subprocess.Process) -> None:
 # -- quick market queries ------------------------------------------------------------------------
 
 
-def market_snapshot(coin: str, *, depth: int = 5) -> dict[str, Any]:
+def market_snapshot(
+    coin: str,
+    *,
+    depth: int = 5,
+    hyperliquid_url: str | None = None,
+    binance_url: str | None = None,
+) -> dict[str, Any]:
     """Hyperliquid's book and funding for ``coin`` next to Binance USD-M's ``<coin>USDT`` book
     ticker and premium index, from keyless REST calls (blocking; run it in a thread).
 
     Each venue's part is ``None`` with an ``error`` when its call failed, so one venue being
-    down does not hide the other."""
+    down does not hide the other.  ``hyperliquid_url`` and ``binance_url`` replace the public
+    REST hosts (a local stand-in, a testnet)."""
     from vietquant.adapters.binance_usdm import BinanceUsdmData
     from vietquant.adapters.hyperliquid import HyperliquidData
 
     symbol = coin.upper().removesuffix("USDT")
     out: dict[str, Any] = {"coin": symbol, "time_ns": time.time_ns()}
     try:
-        hl = HyperliquidData()
+        hl = HyperliquidData(base_url=hyperliquid_url)
         book = hl.book(symbol)
         funding = hl.funding([symbol])
         bids = [(lv.price, lv.size) for lv in book.bids[:depth]]
@@ -239,7 +246,7 @@ def market_snapshot(coin: str, *, depth: int = 5) -> dict[str, Any]:
         out["hyperliquid"] = None
         out["hyperliquid_error"] = f"{type(exc).__name__}: {exc}"
     try:
-        bn = BinanceUsdmData()
+        bn = BinanceUsdmData(base_url=binance_url) if binance_url else BinanceUsdmData()
         quote = bn.book_ticker(symbol + "USDT")
         premium = bn.premium_index(symbol + "USDT")
         out["binance"] = {

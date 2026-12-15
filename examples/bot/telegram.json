@@ -13,6 +13,7 @@
         "requote_ticks": [1, 10],
         "skew_bps": [0, 10],
         "max_ref_age_s": [0, 30],
+        "max_feed_lag_s": [0, 30],
         "vol_k": [0, 3],
         "vol_window_s": [1, 30],
         "trend_pull_bps": [0, 20],

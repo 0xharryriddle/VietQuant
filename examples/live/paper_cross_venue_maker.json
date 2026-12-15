@@ -46,6 +46,7 @@
     "max_orders_per_second": 30,
     "daily_loss_limit": "300"
   },
+  "killswitch": {"stale_data_ms": 15000},
   "record": {"dir": "runs/recordings/paper_cross_venue", "gzip": true, "kinds": "all"},
   "run": {"duration_s": 14400, "cancel_on_shutdown": true}
 }

@@ -110,13 +110,19 @@ def test_asymptotic_standard_error_matches_the_block_bootstrap() -> None:
     a, b = next(asym.table.rows()), next(boot.table.rows())
     assert asym.inference == "asymptotic" and asym.lags == 6 and asym.n_boot_ok == {}
     assert a["risk_price"] == b["risk_price"]
+    # Two different estimators of one standard error, the second from 100 random block draws:
+    # their ratio over seeds 1-3 is 1.00-1.15 and 400 draws still leave 1.01-1.10, so the margin
+    # is the estimators' real disagreement, not slack.  The exact check of the asymptotic value
+    # is the hand-formula test below.
     assert a["se"] == pytest.approx(b["se"], rel=0.25)
     assert a["ci_low"] < a["risk_price"] < a["ci_high"] and a["pvalue"] < 0.05
     assert a["n_selected_series"] >= 1  # g = h0 + u, so the time-series LASSO keeps h0
 
 
-def test_asymptotic_variance_without_controls_is_the_hand_formula() -> None:
-    # no control selected in either step: Π = mean(u² g²) / mean(g²)², u = 1 − λ g
+@pytest.mark.parametrize("lags", [0, 4])
+def test_asymptotic_variance_without_controls_is_the_hand_formula(lags: int) -> None:
+    # no control selected in either step: with u = 1 − λ g and e = u g (g demeaned),
+    # Π = [mean(e²) + 2 Σ_k (1 − k/(q+1)) Σ_t e_t e_{t−k} / T] / mean(g²)²
     rng = random.Random(5)
     t, n = 300, 12
     g = [rng.gauss(0, 0.03) for _ in range(t)]
@@ -130,7 +136,7 @@ def test_asymptotic_variance_without_controls_is_the_hand_formula() -> None:
         penalty_returns=1e3,
         penalty_factor=1e3,
         penalty_series=1e3,
-        lags=0,
+        lags=lags,
         folds=2,
     )
     row = next(result.table.rows())
@@ -139,5 +145,9 @@ def test_asymptotic_variance_without_controls_is_the_hand_formula() -> None:
     dev = [v - mean for v in g]
     lam = row["risk_price"]
     sigma = sum(v * v for v in dev) / t
-    pi = sum(((1 - lam * v) * v) ** 2 for v in dev) / t / sigma**2
-    assert row["se"] == pytest.approx(math.sqrt(pi / t), rel=1e-9)
+    e = [(1 - lam * v) * v for v in dev]
+    pi = sum(v * v for v in e) / t
+    for k in range(1, lags + 1):
+        pi += 2 * (1 - k / (lags + 1)) * sum(e[s] * e[s - k] for s in range(k, t)) / t
+    assert row["se"] == pytest.approx(math.sqrt(pi / sigma**2 / t), rel=1e-9)
+    assert result.lags == lags

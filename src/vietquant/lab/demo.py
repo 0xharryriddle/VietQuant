@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from vietquant.data.bars import MarketData, synthetic_universe
-from vietquant.lab.book import book_payload, run_book
+from vietquant.lab.book import run_book
 from vietquant.lab.dataset import dataset_payload
 from vietquant.lab.run import run_backtest_config
+from vietquant.market.payload import book_payload
 from vietquant.market.spec import book_spec
 
 # --------------------------------------------------------------------------- demo suite

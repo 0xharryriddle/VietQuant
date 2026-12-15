@@ -14,9 +14,10 @@ from pathlib import Path
 import pytest
 
 from vietquant import lab
+from vietquant.app import AppServer
 from vietquant.data.spec import load_data
-from vietquant.lab.book import _bucket_trades
 from vietquant.localtool.dispatch import invoke_local_tool
+from vietquant.market.payload import _bucket_trades
 from vietquant.market.spec import book_spec
 from vietquant.viz import dashboard
 
@@ -205,27 +206,27 @@ def test_tool_lab_methods_are_bounded_and_synthetic_only() -> None:
     assert any(metric["key"] == "trades" and metric["value"] > 0 for metric in book["metrics"])
 
 
-def test_live_server_streams_frames_and_guards_host() -> None:
-    from vietquant.live import LiveServer
-
+def test_live_page_streams_frames_and_guards_host(tmp_path: Path) -> None:
     spec = book_spec(SMALL_BOOK)
     with pytest.raises(ValueError, match="loopback"):
-        LiveServer(spec, host="0.0.0.0", port=0)
-    server = LiveServer(spec, port=0, speed=1000, max_frames=5).start()
+        AppServer(host="0.0.0.0", port=0, workspace=tmp_path, live=(spec, 1.0))
+    server = AppServer(port=0, workspace=tmp_path, live=(spec, 1000.0), max_frames=5).start()
     try:
-        with urllib.request.urlopen(server.url, timeout=10) as response:
-            assert b"/stream" in response.read()
-        with urllib.request.urlopen(server.url + "stream", timeout=10) as response:
+        with urllib.request.urlopen(server.url + "live", timeout=10) as response:
+            assert b"/api/live" in response.read()
+            assert "connect-src 'self'" in response.headers["Content-Security-Policy"]
+        with urllib.request.urlopen(server.url + "api/live?speed=0.1", timeout=10) as response:
             assert response.headers["Content-Type"] == "text/event-stream"
             events = response.read().decode().strip().split("\n\n")
         names = [event.split("\n", 1)[0] for event in events]
-        assert names == ["event: meta"] + ["event: frame"] * 5
+        assert names == ["event: meta"] + ["event: frame"] * 5  # pinned speed ignores the query
         frame = json.loads(events[1].split("data: ", 1)[1])
         assert {"t", "bids", "asks", "trades", "agent"} <= set(frame)
-        forged = urllib.request.Request(server.url, headers={"Host": "evil.example"})
-        with pytest.raises(urllib.error.HTTPError) as denied:
-            urllib.request.urlopen(forged, timeout=10)
-        assert denied.value.code == 403
+        for path in ("live", "api/live"):
+            forged = urllib.request.Request(server.url + path, headers={"Host": "evil.example"})
+            with pytest.raises(urllib.error.HTTPError) as denied:
+                urllib.request.urlopen(forged, timeout=10)
+            assert denied.value.code == 403
     finally:
         server.shutdown()
 
@@ -241,7 +242,7 @@ def test_market_making_baselines_rank_inventory_control_first() -> None:
         lab.evaluate_market_making(episodes=0)
 
 
-def test_review_regressions_factor_href_and_bind_host() -> None:
+def test_review_regressions_factor_href_and_bind_host(tmp_path: Path) -> None:
     config = deepcopy(SMALL_BACKTEST)
     config["analysis"]["factor"] = {"type": "momentum", "lookback": 2, "skip": 3}
     with pytest.raises(lab.LabConfigError, match="skip must be smaller"):
@@ -252,10 +253,11 @@ def test_review_regressions_factor_href_and_bind_host() -> None:
     assert "orderbook.html" in dashboard.render_index(
         [{"title": "x", "href": "orderbook.html"}], title="t"
     )
-    from vietquant.live import LiveServer
-
     with pytest.raises(ValueError, match="loopback"):
-        LiveServer(book_spec(SMALL_BOOK), host="::1", port=0)
+        AppServer(host="::1", port=0, workspace=tmp_path, live=(book_spec(SMALL_BOOK), 1.0))
+    for speed in (0.0, 1000.5):
+        with pytest.raises(ValueError, match="speed"):
+            AppServer(port=0, workspace=tmp_path, live=(book_spec(SMALL_BOOK), speed))
 
 
 def test_ruined_backtest_still_summarizes() -> None:

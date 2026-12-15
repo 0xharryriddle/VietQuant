@@ -80,6 +80,18 @@ strategy trade against exchange events that happened before its order could have
 Bar events have ``ts_event == ts_init`` and are not affected.  ``feed_lag()`` reports each
 instrument's receive-delay statistics (count, min, median, p99, negative count).
 
+A print and the book change it caused carry one exchange stamp (a block time) but arrive as
+separate messages in either order; :mod:`vietquant.hft` runs the print first (the ``k``-th print
+at a price before the ``k``-th change of that price).  So does the venue, for the changes that
+matter: a depth change, quote or snapshot that alters the displayed size at a price where one of
+its limit orders queues is held back until the block ends, so a print of the block that arrives
+after it is matched first (a queue the print exactly emptied does not fill the order).  The block
+ends at an event of the instrument with another ``ts_event``, at a status change, when a request
+(arrival, cancel, amendment) reaches the exchange, at the end of the data, or ``50 ms`` of local
+time after the change was held, whichever comes first; the held changes then apply in arrival
+order, each at its own exchange time, so a fill they cause is reported no sooner than the block
+ends.  A print that arrives before its change, or after the block ended, is matched as it comes.
+
 Pluggable models (tick path).  ``queue`` takes ``"back"`` (risk-averse, the default), ``"front"``
 or any :func:`vietquant.hft.queue.make_queue` spec (``"risk_averse"``, ``"front"``, ``"strict"``,
 ``"prob"``, ``{"model": "prob", "fn": "power2", "n": 2}`` or a ``QueueModel``); the queue models
@@ -223,6 +235,7 @@ _STATE_OF = {
 _TRIGGER_SOURCES = ("last", "bid_ask", "mid")
 _MATCH_CLOCKS = ("exchange", "arrival")
 _LAG_WARN_NS = 10 * NS_PER_SECOND  # a feed lag this large usually means a wrong host clock
+_BLOCK_GRACE_NS = 50_000_000  # how long a held book change waits for its print (see _Block)
 
 FeeModel = Callable[[str, Side, Decimal, Decimal], Decimal]
 RulesOf = Callable[[str], MarketRules | Rulebook]
@@ -384,6 +397,27 @@ class _Order:
         return self.eff_price
 
 
+class _Block:
+    """The events of one instrument that share one exchange stamp (an exchange block).
+
+    An exchange stamps a print and the book change it caused with one time but delivers them as
+    separate messages, so which reaches the venue first depends on the network.  The tick
+    simulator (``hft.data._trades_first``) runs the ``k``-th print at a price just before the
+    ``k``-th book change at that price; so does the venue: a change of the displayed size where
+    one of its orders queues waits in ``items`` for its print, which is applied first.  ``printed``
+    and ``depth`` count the prints and the queue-moving changes seen per price in this block."""
+
+    __slots__ = ("depth", "due", "items", "printed", "ts")
+
+    def __init__(self, ts: int) -> None:
+        self.ts = ts
+        self.printed: dict[Decimal, int] = {}
+        self.depth: dict[Decimal, int] = {}
+        # held events in arrival order: (prices still waiting for a print or None, handler, event)
+        self.items: list[tuple[tuple[Decimal, ...] | None, Callable[[Any], None], Event]] = []
+        self.due = 0  # local time the oldest held event is applied at the latest
+
+
 class _Pending:
     """A request (arrival, cancel, modify) waiting for the exchange clock to reach ``x``."""
 
@@ -517,6 +551,8 @@ class SimulatedVenue:
         self._lag_warned: set[str] = set()
         self._zv_warned = [False, False]  # zero-volume warnings sent: refused, volume unknown
         self._pending: dict[str, list[_Pending]] = {}
+        self._blocks: dict[str, _Block] = {}
+        self._block_alarms: set[str] = set()
         self._xs: int | None = None  # exchange time of the state change being processed
         self._reports_out = 0  # reports scheduled and not yet delivered
         self._reports_last = 0  # the latest time one of them is due
@@ -802,7 +838,7 @@ class SimulatedVenue:
         now = self._now()
         fallback = now + entry + self._bound(instrument)
         if fallback <= now:
-            self._run_at(x, fn)
+            self._run_at(instrument, x, fn)
             return
         assert self._clock is not None
         self._pending.setdefault(instrument, []).append(_Pending(x, next(self._seq), fn, alarm))
@@ -810,7 +846,10 @@ class SimulatedVenue:
             alarm, fallback, lambda _ev, i=instrument, at=x: self._drain(i, upto=at)
         )
 
-    def _run_at(self, x: int, fn: Callable[[], None]) -> None:
+    def _run_at(self, instrument: str, x: int, fn: Callable[[], None]) -> None:
+        """Run a request at exchange time ``x``, after the book changes already held back."""
+        if self._blocks:
+            self._flush(instrument)
         previous, self._xs = self._xs, x
         try:
             fn()
@@ -834,7 +873,132 @@ class SimulatedVenue:
         for item in due:
             self._clock.cancel_timer(item.alarm)
         for item in due:
-            self._run_at(item.x, item.fn)
+            self._run_at(instrument, item.x, item.fn)
+
+    def _apply_at(self, event: Event, handler: Callable[[Any], None]) -> None:
+        """Apply a market event at its exchange time (reports it causes carry that time)."""
+        previous, self._xs = self._xs, event.ts_event
+        try:
+            handler(event)
+        finally:
+            self._xs = previous
+
+    def _flush(self, instrument: str) -> None:
+        """Apply the book changes of ``instrument`` held back for a print, in arrival order."""
+        block = self._blocks.get(instrument)
+        if block is None or not block.items:
+            return
+        items, block.items = block.items, []
+        for _, handler, event in items:
+            self._apply_at(event, handler)
+
+    def _arm_block(self, instrument: str, block: _Block) -> None:
+        if instrument in self._block_alarms:
+            return
+        assert self._clock is not None
+        self._block_alarms.add(instrument)
+        self._clock.set_alarm(
+            f"{self.name}/block/{instrument}",
+            block.due,
+            lambda _ev, i=instrument: self._block_over(i),
+        )
+
+    def _block_over(self, instrument: str) -> None:
+        """The grace period of a held book change ended: no print came, apply it."""
+        self._block_alarms.discard(instrument)
+        block = self._blocks.get(instrument)
+        if block is None or not block.items:
+            return
+        if block.due > self._now():
+            self._arm_block(instrument, block)  # the held change is a newer one
+        else:
+            self._flush(instrument)
+
+    def _queue_prices(self, event: Event, instrument: str) -> tuple[Decimal, ...] | None:
+        """The prices at which ``event`` changes the displayed size where one of the venue's
+        resting limit orders queues (``None``: it moves no queue)."""
+        orders = self._by_instrument.get(instrument)
+        if not orders:
+            return None
+        kind = type(event)
+        prices: list[Decimal] | None = None
+        for o in orders:
+            if o.state != "working" or o.q is None or o.eff_kind != "limit" or o.held:
+                continue
+            price = o.eff_price
+            buy = o.request.side is Side.BUY
+            if kind is BookDelta:
+                if (event.side is Side.BUY) is not buy or event.price != price:  # type: ignore[attr-defined]
+                    continue
+                size = event.size  # type: ignore[attr-defined]
+            elif kind is QuoteTick:
+                if (event.bid if buy else event.ask) != price:  # type: ignore[attr-defined]
+                    continue
+                size = event.bid_size if buy else event.ask_size  # type: ignore[attr-defined]
+            else:  # BookSnapshot
+                size = _ZERO
+                for level in event.bids if buy else event.asks:  # type: ignore[attr-defined]
+                    if level.price == price:
+                        size = level.size
+                        break
+            if size != o.level_seen:
+                if prices is None:
+                    prices = []
+                prices.append(price)  # type: ignore[arg-type]
+        return None if prices is None else tuple(prices)
+
+    def _in_block(
+        self, instrument: str, event: Event, handler: Callable[[Any], None], ts: int
+    ) -> bool:
+        """Block bookkeeping of a tick event on the exchange clock; ``True`` when the event was
+        applied here or is held back, ``False`` for the caller to apply it as usual.
+
+        A print is applied before the held book change it belongs to (and before any change
+        held ahead of that one, which keeps their order); a print no held change waits for is
+        applied as usual.  A book change that moves a queue and whose print has not been seen
+        is held until the block ends: an event with another stamp, a request reaching the
+        exchange, the end of the data, or ``_BLOCK_GRACE_NS`` of local time."""
+        blocks = self._blocks
+        block = blocks.get(instrument)
+        if block is not None and block.ts != ts:
+            self._flush(instrument)
+            del blocks[instrument]
+            block = None
+        if type(event) is TradeTick:
+            if block is None:
+                if not self._by_instrument.get(instrument):
+                    return False
+                block = blocks[instrument] = _Block(ts)
+            price = event.price
+            block.printed[price] = block.printed.get(price, 0) + 1
+            items = block.items
+            for i, (waiting, _, _) in enumerate(items):
+                if waiting is not None and price in waiting:
+                    block.items = items[i + 1 :]
+                    for j, (_, held_handler, held) in enumerate(items[: i + 1]):
+                        if j == i:
+                            self._apply_at(event, handler)
+                        self._apply_at(held, held_handler)
+                    return True
+            return False
+        prices = self._queue_prices(event, instrument)
+        if prices is not None:
+            if block is None:
+                block = blocks[instrument] = _Block(ts)
+            waiting = False
+            for price in prices:
+                seen = block.depth.get(price, 0) + 1
+                block.depth[price] = seen
+                waiting = waiting or block.printed.get(price, 0) < seen
+            if not waiting:
+                prices = None
+        if block is None or not (block.items or prices is not None):
+            return False
+        if not block.items:
+            block.due = self._now() + _BLOCK_GRACE_NS
+            self._arm_block(instrument, block)
+        block.items.append((prices, handler, event))
+        return True
 
     def _tick(self, event: Event, handler: Callable[[Any], None]) -> None:
         """One tick-path market event: record its feed lag, run the requests that reached the
@@ -867,6 +1031,10 @@ class SimulatedVenue:
         ts = event.ts_event
         if instrument in self._pending:
             self._drain(instrument, upto=ts)
+        if (instrument in self._blocks or self._by_instrument.get(instrument)) and self._in_block(
+            instrument, event, handler, ts
+        ):
+            return
         self._xs = ts
         try:
             handler(event)
@@ -884,6 +1052,8 @@ class SimulatedVenue:
             elif kind is BookSnapshot or kind is BookDelta:
                 self._tick(event, self._on_book)
             elif kind is StatusEvent:
+                if self._blocks:
+                    self._flush(event.instrument)  # type: ignore[attr-defined]
                 self._on_status(event)  # type: ignore[arg-type]
             elif kind is BarEvent:
                 bars.append(event)  # type: ignore[arg-type]
@@ -936,7 +1106,11 @@ class SimulatedVenue:
     def reports_due(self) -> int | None:
         """When the last order or fill report now on its way to the runtime is due (``None``
         when none is): a backtest that runs out of data runs on to it, so the changes the
-        exchange already made reach the strategies and the account."""
+        exchange already made reach the strategies and the account.  It is called when the data
+        is over, which ends every exchange block: the book changes still held back for a print
+        are applied first."""
+        for instrument in list(self._blocks):
+            self._flush(instrument)
         return self._reports_last if self._reports_out else None
 
     def _deliver(self, o: _Order, event: Event) -> None:
@@ -1085,16 +1259,20 @@ class SimulatedVenue:
         o = self._orders.get(client_order_id)
         if o is None or o.state == "done":
             now = self._now()
-            self._emit(
-                LogEvent(
-                    ts_event=now,
-                    ts_init=now,
-                    level="warning",
-                    message="cancel ignored: order is not open at the venue",
-                    source=self.name,
-                    data={"client_order_id": client_order_id},
-                )
+            notice = LogEvent(
+                ts_event=self._stamp(now),
+                ts_init=now,
+                level="warning",
+                message="cancel ignored: order is not open at the venue",
+                source=self.name,
+                data={"client_order_id": client_order_id},
             )
+            if o is None:
+                self._emit(notice)
+            else:
+                # a request reject reaches the runtime after the order's own reports, one response
+                # latency after the exchange saw the request (as in the tick simulator)
+                self._send(o, notice)
             return
         self._finish(o, OrderState.CANCELED, "canceled by request")
 

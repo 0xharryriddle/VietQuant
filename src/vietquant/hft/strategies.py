@@ -239,10 +239,11 @@ class CrossVenueMaker:
     * ``stale_on_silence``: the reference counts as stale when none of its best prices or sizes
       changed for ``max_ref_age_ns`` (feed silence), not when the mid alone stood still (needs a
       reference tape that keeps quotes whose prices did not change);
-    * ``max_feed_lag_ns`` > 0: both quotes are pulled while the latest depth event of the traded
-      book or of the reference that the maker has been given was received more than that long
-      after the venue stamped it (``local_ts - exch_ts``; a feed that stalls or queues up behind
-      a busy event loop, whose book and quotes are then old news), counted in ``lag_pulls``.
+    * ``max_feed_lag_ns`` > 0 (default 2 s, the runtime maker's 2.0 s): both quotes are pulled at
+      a wake-up while the latest depth event of the traded book or of the reference that the
+      maker has been given is older than that, ``local clock - exch_ts``: a feed that arrives
+      late, queues up behind a busy event loop or has gone silent leaves old news in the book,
+      counted in ``lag_pulls``.
 
     ``breaker_trips``, ``tox_trips``, ``paused`` (wake-ups spent paused) and ``trend_pulls``
     (wake-ups with a side pulled by the drift rule) count what the controls did.
@@ -291,7 +292,7 @@ class CrossVenueMaker:
     tox_pause_ns: int = 30_000_000_000
     count_resting: bool = False
     stale_on_silence: bool = False
-    max_feed_lag_ns: int = 0
+    max_feed_lag_ns: int = 2_000_000_000
     stale_pulls: int = 0
     requotes: int = 0
     breaker_trips: int = 0
@@ -441,12 +442,13 @@ class CrossVenueMaker:
             stale = self.max_ref_age_ns > 0 and now - ref_t > self.max_ref_age_ns
             if stale:
                 self.stale_pulls += 1
-            if self.max_feed_lag_ns > 0 and (
-                bt.feed_lag_ns > self.max_feed_lag_ns
-                or bt.ref_feed_lag_ns(self.ref) > self.max_feed_lag_ns
-            ):
-                self.lag_pulls += 1
-                stale = True
+            if self.max_feed_lag_ns > 0:
+                seen_x, seen_r = bt.feed_ts_ns, bt.ref_feed_ts_ns(self.ref)
+                if (seen_x is not None and now - seen_x > self.max_feed_lag_ns) or (
+                    seen_r is not None and now - seen_r > self.max_feed_lag_ns
+                ):
+                    self.lag_pulls += 1
+                    stale = True
             hs_now, pull_bid, pull_ask = hs, False, False
             if regime is not None:
                 if self.vol_k > 0:

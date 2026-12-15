@@ -2,10 +2,10 @@ name: CI
 
 # A branch with an open pull request is tested once, by the pull request.
 #
-# Pull requests run: lint, docs, and `verify` on six OS/Python cells (the full test suite on
-# three of them, build + clean-wheel smokes on the rest).  Pushes to main and the weekly schedule
-# add the native Rust core, the [rl] and [data] wheel smokes and the R package; the weekly run
-# also runs the suite in a shuffled order.
+# Pull requests run: lint, docs, and `verify` on seven OS/Python cells (the full test suite on
+# three of them, the macOS one as two shards, build + clean-wheel smokes on the rest).  Pushes to
+# main and the weekly schedule add the native Rust core, the [rl] and [data] wheel smokes and
+# the R package; the weekly run also runs the suite in a shuffled order.
 on:
   push:
     branches: [main]
@@ -27,7 +27,8 @@ env:
   # wall-clock budget scale it by this
   VIETQUANT_TEST_TIME_SCALE: '6'
   # one worker per core; a test file stays on one worker, so its tests keep their order
-  # (tests/conftest.py names the exceptions); the slowest tests are listed in the log
+  # (tests/conftest.py names the exceptions); the slowest tests are listed in the log.  A cell
+  # that sets VIETQUANT_TEST_SHARD=i/n runs the i-th of n parts of the suite (whole files).
   PYTEST_ADDOPTS: '-n auto --dist loadfile --durations=25'
 
 jobs:
@@ -92,25 +93,30 @@ jobs:
   # vietquant-agents), checks both wheels and both sdists against the repository, installs the
   # core wheel alone into a clean environment (the smoke scripts, the agents hint and its exit
   # code 2) and then both wheels into another (the agents commands).  The full test suite runs
-  # on three cells: ubuntu with Python 3.11 (every optional extra installed, so the extras' tests
-  # run too), ubuntu with 3.13 and macOS with 3.13.  Ruff runs once, in the lint job.
+  # on three platforms: ubuntu with Python 3.11 (every optional extra installed, so the extras'
+  # tests run too), ubuntu with 3.13 and macOS with 3.13.  The macOS suite is the slowest, so it
+  # is split into two shards on two cells (`shard`: i/n); shard 1 also does the build and the
+  # smokes, shard 2 stops after its tests (`build: '0'`).  Ruff runs once, in the lint job.
   verify:
-    name: verify (${{ matrix.os }}, py${{ matrix.python }})
+    name: verify (${{ matrix.os }}, py${{ matrix.python }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, python: '3.11', tests: '1', extras: '1'}
-          - {os: ubuntu-latest, python: '3.12', tests: '0', extras: '0'}
-          - {os: ubuntu-latest, python: '3.13', tests: '1', extras: '0'}
-          - {os: macos-latest, python: '3.11', tests: '0', extras: '0'}
-          - {os: macos-latest, python: '3.12', tests: '0', extras: '0'}
-          - {os: macos-latest, python: '3.13', tests: '1', extras: '0'}
+          - {os: ubuntu-latest, python: '3.11', tests: '1', extras: '1', build: '1', shard: ''}
+          - {os: ubuntu-latest, python: '3.12', tests: '0', extras: '0', build: '1', shard: ''}
+          - {os: ubuntu-latest, python: '3.13', tests: '1', extras: '0', build: '1', shard: ''}
+          - {os: macos-latest, python: '3.11', tests: '0', extras: '0', build: '1', shard: ''}
+          - {os: macos-latest, python: '3.12', tests: '0', extras: '0', build: '1', shard: ''}
+          - {os: macos-latest, python: '3.13', tests: '1', extras: '0', build: '1', shard: '1/2'}
+          - {os: macos-latest, python: '3.13', tests: '1', extras: '0', build: '0', shard: '2/2'}
     env:
       UV_PYTHON: ${{ matrix.python }}
       VIETQUANT_VERIFY_SKIP_LINT: '1'
       VIETQUANT_VERIFY_SKIP_TESTS: ${{ matrix.tests == '1' && '0' || '1' }}
+      VIETQUANT_VERIFY_STOP_AFTER_TESTS: ${{ matrix.build == '1' && '0' || '1' }}
+      VIETQUANT_TEST_SHARD: ${{ matrix.shard }}
       VIETQUANT_VERIFY_EXTRAS: ${{ matrix.extras }}
     steps:
       - name: Check out repository
@@ -123,7 +129,7 @@ jobs:
         uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff # v6
         with:
           version: ${{ env.UV_VERSION }}
-      - name: Verify (default gate: tests, both builds, artifact check, clean-venv smokes)
+      - name: 'Verify (default gate: tests, both builds, artifact check, clean-venv smokes)'
         run: ./verify.sh
 
   # The Rust core, the [rl] and [data] wheel installs with their smokes and the notebooks.  Too

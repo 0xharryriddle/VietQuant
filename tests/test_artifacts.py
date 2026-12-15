@@ -356,7 +356,7 @@ def test_wheel_rejects_raw_name_truncation_and_header_mismatch_samples(
     """Mutate actual ZIP header bytes; ZipInfo creation alone truncates NUL names."""
     for variant in ("nul_both", "nul_central", "nul_local", "local_mismatch"):
         path = tmp_path / f"{variant}.whl"
-        target = b"vietquant/live.py"
+        target = b"vietquant/tables.py"
         if variant in {"nul_both", "nul_central"}:
             original = target + b"_BAD"
             replacement = target + b"\x00BAD"
@@ -364,7 +364,7 @@ def test_wheel_rejects_raw_name_truncation_and_header_mismatch_samples(
         else:
             original = target
             replacement = (
-                b"vietquant/liv\x00.py" if variant == "nul_local" else b"vietquant/livX.py"
+                b"vietquant/tabl\x00s.py" if variant == "nul_local" else b"vietquant/tablXs.py"
             )
             names = list(wheel_files)
         write_wheel(path, names)
@@ -381,11 +381,11 @@ def test_wheel_rejects_raw_name_truncation_and_header_mismatch_samples(
         path.write_bytes(mutated)
 
         with zipfile.ZipFile(path) as archive:
-            info = archive.getinfo("vietquant/live.py")
+            info = archive.getinfo("vietquant/tables.py")
             if variant in {"nul_both", "nul_central"}:
                 assert "\x00" in info.orig_filename and "\x00" not in info.filename
             else:
-                assert info.orig_filename == "vietquant/live.py"
+                assert info.orig_filename == "vietquant/tables.py"
         with pytest.raises((ValueError, zipfile.BadZipFile)):
             checker.validate_wheel(path)
 
@@ -543,17 +543,17 @@ def test_archive_rejects_noncanonical_path_aliases(
     if kind == "wheel":
         path = tmp_path / "alias.whl"
         names = list(wheel_files)
-        target = "vietquant/live.py"
+        target = "vietquant/tables.py"
         validate = checker.validate_wheel
     else:
         path = tmp_path / "alias.tar.gz"
         names = sdist_names(sdist_files)
-        target = f"{SDIST_ROOT}/src/vietquant/live.py"
+        target = f"{SDIST_ROOT}/src/vietquant/tables.py"
         validate = checker.validate_sdist
     if alias == "double-slash":
-        mutated = target.replace("/live.py", "//live.py")
+        mutated = target.replace("/tables.py", "//tables.py")
     elif alias == "middle-dot":
-        mutated = target.replace("/live.py", "/./live.py")
+        mutated = target.replace("/tables.py", "/./tables.py")
     elif alias == "leading-dot":
         mutated = f"./{target}"
     else:
@@ -575,7 +575,7 @@ def test_archive_rejects_noncanonical_path_aliases(
         "vietquant/.env.local",
         "vietquant/state.db",
         "vietquant/secret.key",
-        "vietquant/__pycache__/live.cpython-311.pyc",
+        "vietquant/__pycache__/tables.cpython-311.pyc",
         "vietquant/cache.pyc",
     ],
 )

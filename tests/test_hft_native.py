@@ -36,7 +36,10 @@ from vietquant.hft.data import synthetic_events
 from vietquant.hft.strategies import MarketMaker
 from vietquant.market.flow import FlowParams
 
-pytestmark = pytest.mark.skipif(not nat.hft_available(), reason="vietquant_core is not built")
+pytestmark = [
+    pytest.mark.native,
+    pytest.mark.skipif(not nat.hft_available(), reason="vietquant_core is not built"),
+]
 
 FLOW = FlowParams(limit_rate=300.0, market_rate=150.0, cancel_rate=4.0, hawkes_excitation=6.0)
 FEES = FeeModel(maker_bps=Decimal("-0.5"), taker_bps=Decimal("2"), sell_tax_bps=Decimal("1"))
