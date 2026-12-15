@@ -837,6 +837,13 @@ the same windows, the same base configs, the same seven settings on A, the same 
   now 2.0, see [the controls](#the-controls)). To reproduce them, set `"max_feed_lag_s": 0` in every maker's `params`; with
   the default, a maker pulls its quotes whenever the Hyperliquid touch or the Binance reference is more than 2 s old, so
   the fill counts below will differ.
+* **They predate the same-block rule.** The venue now matches a print before the book change of its exchange block
+  ([queue models](live.md#queue-latency-and-liquidity-models-ticks)); the tables below come from the venue before
+  that change. Rerun on the current venue with the guard off, v2 on A makes 419 fills for −37.78 USD (412 and −41.29
+  below) and the 4.5 bps half spread 244 fills for −10.96 USD (252 and −13.25), so the conclusions stand. With the
+  guard at its 2 s default, v2 on A makes 206 fills for −40.72 USD: the Binance reference reached the bot more than
+  2 s after its exchange stamp for 5.9 % of the window (up to 26 s; the Hyperliquid feeds never did), and the guard
+  pulled the quotes then.
 
 **Seven settings on window A** (`xv`, 5.4 hours, USD):
 
