@@ -26,7 +26,7 @@ from vietquant.research.study import Study
 study = Study.open("momentum-ideas", hypothesis="short-horizon reversal earns a premium")
 study.record(returns, config={"variant": 7}, source="user", label="variant=7",
              timestamps=ts_ns)                  # per-period simple returns
-study.record_backtest(result, config=cfg)       # from a BacktestResult's equity curve
+study.record_backtest(result, config=cfg)       # from a BacktestResult's equity curve (periods per year inferred from its timestamps)
 fast.sweep(panel, "sma_crossover", grid, study=study)   # every parameter set is a trial
 lab.run_backtest_config(spec, study=study)              # or {"study": "momentum-ideas"} in the config
 

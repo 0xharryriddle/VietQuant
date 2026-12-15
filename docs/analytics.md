@@ -2,7 +2,7 @@
 
 This page covers the performance and risk statistics in `vietquant.analytics`, the Alphalens-style options of `vietquant.features.factor_report`, the event study in `vietquant.research.event_study`, the robustness tools in `vietquant.research.robustness`, and the trade breakdowns in `vietquant.research.trades`. Everything is pure Python (standard library only) and seeded where it is random.
 
-Conventions: returns are simple period returns; undefined statistics are `None`, never NaN; drawdowns are non-positive fractions; "higher is better" for any objective you pass to a robustness function.
+Conventions: returns are simple period returns; undefined statistics are `None`, never NaN (a flat series has no Sharpe or Sortino: `None`, not `0.0`; code that has to rank or average such values maps `None` to a number where it compares them); drawdowns are non-positive fractions; "higher is better" for any objective you pass to a robustness function.
 
 ## 1. Risk and performance metrics
 
@@ -25,6 +25,22 @@ Every function takes a sequence of period returns unless noted. Add `extended=Tr
 | `sqn(trade_returns, max_trades=None)` | `sqrt(N) * mean / std` of per-trade results; `max_trades` caps N (Tharp suggests 100). |
 | `edge_ratio(mae, mfe, norm=None)` | Mean favourable over mean adverse excursion; `norm` (for example entry ATR) scales each trade first. Feed it the `mae`/`mfe` columns of `trade_analysis`. |
 | `equity_from_returns(returns, start=1.0)` | Compounded wealth path (one element longer than `returns`). |
+
+### One implementation per metric
+
+`sharpe_ratio`, `sortino_ratio`, `max_drawdown` and the historical `value_at_risk` / `conditional_value_at_risk` are the only implementations. `ask`, `research.validation`, `research.robustness`, `research.trades`, `hft.stats`, `rl.tune` and `portfolio` call them, so one series gives one number whichever entry point you use, with sample standard deviation (`n - 1`) and `None` for a flat series. Units differ on purpose in two places: `max_drawdown` is a non-positive *fraction* of the peak while `max_drawdown_amount(values)` is the same event in the *units of the curve* (a market maker's currency P&L, which can start at zero), and `portfolio.riskmeasures.max_drawdown` is a positive additive drawdown in return units (linear in the weights, so it can be optimised) unless `compounded=True`, which is `-max_drawdown`. Not a series Sharpe: `rl.rewards.DifferentialSharpe` is an exponentially weighted online estimate used as a reward.
+
+### Historical VaR and CVaR
+
+`value_at_risk(returns, level=0.95)` is the `ceil(level * T)`-th smallest loss (type-1, no interpolation) and `conditional_value_at_risk` is the Rockafellar-Uryasev expected shortfall, `VaR + E[(L - VaR)+] / (1 - level)`, which is coherent because the tail boundary is fractional. For losses `1..50` at 0.95 they give 48 and 49.2; the linearly interpolated quantile (`numpy.quantile` default, type 7) would give 47.55, and the mean of the worst three losses 49.0. The two agree with the tail mean only when `level * T` is an integer. `portfolio.risk.historical_var` / `historical_cvar`, `portfolio.riskmeasures.cvar` and `fund.risk` use this definition, so `risk.backtest` counts violations of the same number.
+
+### Annualisation
+
+`infer_periods_per_year(timestamps, default=252)` takes nanosecond timestamps: 12 for monthly bars, 52 for weekly, for daily bars 365 if the stamps include both a Saturday and a Sunday (24/7 market) and 252 otherwise, the observed bars per calendar year for intraday bars, `default` for fewer than two distinct stamps. A short weekday-only sample cannot prove a 24/7 market and gets 252. `Study.record_backtest` and `studio.audit` use it; `ask` takes the value from the trials it compares.
+
+### Sharpe inference on raw returns
+
+`psr(returns, sr_benchmark=0.0)` and `dsr(returns, n_trials, sr_variance)` compute the per-period Sharpe, skewness and *non-excess* kurtosis (`kurtosis(returns)`, 3 for a normal) internally, so the excess figure cannot be passed by mistake. `sr_variance` is the variance of the per-period Sharpe ratios across the trials actually run. Both are `None` with fewer than four returns or a flat series. `probabilistic_sharpe_ratio` and `deflated_sharpe_ratio` stay for callers that already hold the moments.
 
 ### Search-adjusted Sharpe
 

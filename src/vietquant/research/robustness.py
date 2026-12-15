@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vietquant.analytics import sharpe_ratio
 from vietquant.tables import Table
 
 __all__ = [
@@ -352,9 +353,9 @@ def _statistic(
     if name == "sharpe":
 
         def sharpe(r: list[float]) -> float:
-            mean = math.fsum(r) / len(r)
-            var = math.fsum((x - mean) ** 2 for x in r) / (len(r) - 1)
-            return mean / math.sqrt(var) * math.sqrt(ppy) if var > 0.0 else 0.0
+            # A flat simulated series has no Sharpe; in the null distribution it counts as 0.0.
+            value = sharpe_ratio(r, ppy)
+            return 0.0 if value is None else value
 
         return sharpe
     raise ValueError("statistic must be 'total_return', 'mean', 'sharpe' or a callable")
@@ -380,8 +381,9 @@ def random_signal_baseline(
     with the given ``holding`` periods (one int for all, or one per trade), earning
     ``side * returns`` while held (``side`` is ``1``, ``-1`` or ``"random"`` for a fair coin
     per trade) and paying ``cost`` (fraction) on entry and on exit.  The per-bar strategy
-    return series (zero when flat) is summarised by ``statistic``.  Compare your strategy's
-    value as ``observed``.
+    return series (zero when flat) is summarised by ``statistic``; ``"sharpe"`` is
+    :func:`vietquant.analytics.sharpe_ratio`, and a simulated series with no variance counts as
+    0.0 in the null distribution.  Compare your strategy's value as ``observed``.
     """
     if n < 1 or n_trades < 1:
         raise ValueError("n and n_trades must be positive")

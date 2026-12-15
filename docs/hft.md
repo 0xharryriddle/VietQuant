@@ -269,7 +269,9 @@ that executed anything), `qty_fill_ratio`, `orders_by_status`, queue stats (`res
 `cancel_races_lost`, mean entry/response latency. Sharpe/Sortino use equity *increments* per
 `record_interval_ns` bucket annualised with `sqrt(365 days / interval)`; the default assumes
 continuous time, so for a venue open a few hours a day pass your own `periods_per_year` to
-`vietquant.hft.stats.build_result`.
+`vietquant.hft.stats.build_result`. They are `vietquant.analytics.sharpe_ratio` and `sortino_ratio` of
+the increments (sample standard deviation, `None` for fewer than two increments or a flat series);
+`max_drawdown` is in currency units (`analytics.max_drawdown_amount`), not a fraction.
 
 ## Accelerated screening (needs NumPy)
 

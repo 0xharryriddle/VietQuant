@@ -4,7 +4,7 @@ This page covers `vietquant.risk`: tests that check value-at-risk (VaR) and expe
 
 | Topic | Where it lives | Guide |
 |---|---|---|
-| Historical and parametric VaR and CVaR of a return series | `vietquant.portfolio.risk` (`historical_var`, `historical_cvar`, `parametric_var`, `parametric_cvar`), `vietquant.analytics` (`value_at_risk`, `conditional_value_at_risk`) | [Portfolio construction](portfolio.md) |
+| Historical and parametric VaR and CVaR of a return series | `vietquant.portfolio.risk` (`historical_var`, `historical_cvar`, `parametric_var`, `parametric_cvar`), `vietquant.analytics` (`value_at_risk`, `conditional_value_at_risk`: the one historical definition, `ceil(level T)`-th smallest loss and Rockafellar-Uryasev expected shortfall; the others delegate) | [Portfolio construction](portfolio.md) |
 | CVaR, EVaR, CDaR and other risk measures for optimisation | `vietquant.portfolio.riskmeasures` | [Portfolio construction](portfolio.md) |
 | Book VaR and ES (historical, parametric, EWMA, filtered historical simulation), rolling `var_series` | `vietquant.fund.risk` (`value_at_risk`, `var_series`) | [Risk, performance and attribution](fund-risk.md) |
 | Extreme value theory: GPD/POT VaR and ES, Hill, GEV, conditional EVT | `vietquant.stats.evt` | [Statistical arbitrage, dependence and tail risk](statistical-arbitrage.md) |
@@ -12,7 +12,7 @@ This page covers `vietquant.risk`: tests that check value-at-risk (VaR) and expe
 | Days to liquidate and impact cost of a position book | `vietquant.fund.risk.liquidity_profile` | [Risk, performance and attribution](fund-risk.md) |
 | Backtests, scores, liquidity-adjusted VaR | `vietquant.risk` | this page |
 
-Conventions: `returns` are profit-and-loss numbers or returns, with losses negative. `var` and `es` are forecasts of positive loss numbers at coverage level `level` (0.99 means a loss beyond `var` is expected on 1% of the periods), in the units of `returns`. `level` must lie strictly between 0.5 and 1. A violation is `-return > var`; a loss equal to `var` is not a violation. `var[t]` is the forecast made before period `t` for `returns[t]`. `fund.risk.var_series` puts the forecast made with data through `t` at index `t`, so pair `var_series(...)[:-1]` with `returns[1:]`. `None` entries of `var`, `es` or `returns` (the warm-up convention of `var_series`) are skipped and the remaining periods are treated as consecutive. A negative or zero forecast, series of different lengths, or a level outside (0.5, 1) raise `ValueError`.
+Conventions: `returns` are profit-and-loss numbers or returns, with losses negative. `var` and `es` are forecasts of positive loss numbers at coverage level `level` (0.99 means a loss beyond `var` is expected on 1% of the periods), in the units of `returns`. `level` must lie strictly between 0.5 and 1. A violation is `-return > var`; a loss equal to `var` is not a violation. `var[t]` is the forecast made before period `t` for `returns[t]`. `fund.risk.var_series` puts the forecast made with data through `t` at index `t`, so pair `var_series(...)[:-1]` with `returns[1:]`. Scoring `var_series(...)` against `returns` directly lets the forecast see the return it judges and flatters every test: use `align_forecasts`, or pass `forecasts_through_t=True` to `violation_series`, `count_violations` or `backtest_report`. `None` entries of `var`, `es` or `returns` (the warm-up convention of `var_series`) are skipped and the remaining periods are treated as consecutive. A negative or zero forecast, series of different lengths, or a level outside (0.5, 1) raise `ValueError`.
 
 All snippets below were run on this repository; the printed values are what they returned.
 
@@ -104,8 +104,9 @@ The constant VaR has the right number of violations (49 against 50 expected), so
 
 | Function | Returns |
 |---|---|
-| `violation_series(returns, var)` | The 0/1 hit series of the scored periods. |
-| `count_violations(returns, var, level)` | `ViolationCount`: `n`, `violations`, `rate`, `expected_rate`, `expected`. |
+| `align_forecasts(returns, forecasts)` | `(returns[1:], forecasts[:-1])`: pairs a forecast made with data through `t` (as `var_series` stamps it) with the return of `t + 1`. Call it once per forecast series. |
+| `violation_series(returns, var, *, forecasts_through_t=False)` | The 0/1 hit series of the scored periods. With `forecasts_through_t=True` the shift of `align_forecasts` is applied first. |
+| `count_violations(returns, var, level, *, forecasts_through_t=False)` | `ViolationCount`: `n`, `violations`, `rate`, `expected_rate`, `expected`. |
 | `kupiec_pof(violations, n, level)` | `CoverageTest` (`name`, `statistic`, `pvalue`, `df`). Same numbers as `stats.conformal.kupiec_test(violations, n, 1 - level)`. |
 | `kupiec_tuff(first_violation, level)` | `CoverageTest` for the 1-based period of the first violation. |
 | `transition_counts(hits)` | `(n00, n01, n10, n11)`. |

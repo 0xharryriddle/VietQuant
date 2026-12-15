@@ -136,7 +136,7 @@ def _few_trades(ctx: _Ctx) -> list[dict]:
     sr = va.sharpe_ratio(returns, periods_per_year=1) if len(returns) > 3 else None
     if sr is not None and sr > 0:
         need = va.min_track_record_length(
-            sr, 0.0, va.skewness(returns) or 0.0, (va.excess_kurtosis(returns) or 0.0) + 3.0
+            sr, 0.0, va.skewness(returns) or 0.0, va.kurtosis(returns) or 3.0
         )
         if need is not None:
             hint = f" At this Sharpe the minimum track record is about {need} observations."

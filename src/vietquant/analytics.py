@@ -4,8 +4,14 @@ Conventions shared by every function:
 
 * Returns are simple period returns; annualization multiplies by ``periods_per_year``.
 * Dispersion uses the sample standard deviation (``n - 1``).
-* Undefined statistics (too few points, zero variance) are ``None``, never NaN/inf.
-* VaR/CVaR are positive loss numbers; drawdowns are non-positive fractions.
+* Undefined statistics (too few points, zero variance) are ``None``, never NaN/inf.  This holds
+  for a flat series in :func:`sharpe_ratio` and :func:`sortino_ratio` as well; code that must
+  rank or average such values maps ``None`` to a number explicitly where it compares them.
+* VaR/CVaR are positive loss numbers, one definition everywhere (see :func:`value_at_risk`);
+  drawdowns are non-positive fractions (:func:`max_drawdown_amount` is the same measure in the
+  currency units of the input).
+* Sharpe, Sortino and drawdown here are the single implementations: ``ask``, ``research``,
+  ``hft.stats``, ``rl.tune`` and ``portfolio.riskmeasures`` call them.
 
 This module imports nothing from the engine or order book: it consumes plain
 floats, sequences and dicts.
@@ -23,7 +29,7 @@ from datetime import date
 from statistics import NormalDist
 from typing import Any
 
-from vietquant.core.domain import from_ns
+from vietquant.core.domain import NS_PER_DAY, from_ns
 
 _NORMAL = NormalDist()
 _EULER_GAMMA = 0.5772156649015329
@@ -138,6 +144,22 @@ def max_drawdown(values: Sequence[float]) -> tuple[float, int, int, int | None]:
     return drawdowns[trough], peak, trough, recovery
 
 
+def max_drawdown_amount(values: Sequence[float]) -> float:
+    """Largest peak-to-trough fall of ``values`` in the units of ``values`` (``>= 0``).
+
+    This is the currency-unit twin of :func:`max_drawdown`, which gives the same event as a
+    fraction of the peak.  Use it for equity curves that start at zero or go negative (P&L
+    paths), where a fraction is undefined.  Empty input gives ``0.0``.
+    """
+    _finite(values)
+    peak = -math.inf
+    worst = 0.0
+    for value in values:
+        peak = max(peak, value)
+        worst = max(worst, peak - value)
+    return worst
+
+
 def _max_drawdown_duration(values: Sequence[float]) -> int:
     """Longest peak-to-recovery span in periods (unrecovered runs end at the last index)."""
     longest = 0
@@ -179,7 +201,7 @@ def _sharpe_of(excess: Sequence[float], periods_per_year: int) -> float | None:
 
 
 def _sortino_of(excess: Sequence[float], periods_per_year: int) -> float | None:
-    if not excess:
+    if len(excess) < 2:
         return None
     _finite(excess, "returns")
     downside = math.sqrt(math.fsum(min(e, 0.0) ** 2 for e in excess) / len(excess))
@@ -236,22 +258,46 @@ def calmar_ratio(returns: Sequence[float], periods_per_year: int = 252) -> float
     return None if depth == 0.0 else cagr / abs(depth)
 
 
+def _tail_losses(returns: Sequence[float], level: float) -> tuple[list[float], int]:
+    """Ascending losses and the 1-based tail index ``k = ceil(level * T)`` (float-noise safe)."""
+    _check_open_unit(level, "level")
+    losses = sorted(-r for r in _finite(returns, "returns"))
+    k = min(len(losses), max(1, math.ceil(level * len(losses) - 1e-12)))
+    return losses, k
+
+
 def value_at_risk(returns: Sequence[float], level: float = 0.95) -> float | None:
-    """Historical VaR as a positive loss (the ``1 - level`` return quantile, negated)."""
+    """Historical VaR as a positive loss: the ``ceil(level * T)``-th smallest loss.
+
+    This is the lower end of the level-``level`` quantile interval of the losses (a type-1,
+    inverse-empirical-CDF quantile, no interpolation), the ``VaR`` of the Rockafellar-Uryasev
+    formula used by :func:`conditional_value_at_risk`, so ``CVaR >= VaR`` always holds.  It is
+    not the linearly interpolated (type-7) quantile that ``numpy.quantile`` returns by default:
+    for losses ``1..50`` at 0.95 this gives 48 where type-7 gives 47.55.  ``None`` for an empty
+    series.
+    """
     _check_open_unit(level, "level")
     if not returns:
         return None
-    return -_quantile(sorted(_finite(returns, "returns")), 1.0 - level)
+    losses, k = _tail_losses(returns, level)
+    return losses[k - 1]
 
 
 def conditional_value_at_risk(returns: Sequence[float], level: float = 0.95) -> float | None:
-    """Historical expected shortfall: mean loss at or beyond the VaR threshold."""
+    """Historical expected shortfall, Rockafellar-Uryasev: ``VaR + E[(L - VaR)+] / (1 - level)``.
+
+    The tail boundary is fractional, so the measure is coherent (sub-additive) for every sample
+    size.  When ``level * T`` is an integer it is the mean of the worst ``(1 - level) * T``
+    losses; for losses ``1..50`` at 0.95 it is 49.2 (the mean of the worst three would be 49.0,
+    which ignores that the tail holds only 2.5 observations).  ``None`` for an empty series.
+    """
     _check_open_unit(level, "level")
     if not returns:
         return None
-    ordered = sorted(_finite(returns, "returns"))
-    threshold = _quantile(ordered, 1.0 - level)
-    return -_mean([r for r in ordered if r <= threshold])
+    losses, k = _tail_losses(returns, level)
+    var = losses[k - 1]
+    tail = math.fsum(max(v - var, 0.0) for v in losses)
+    return var + tail / ((1.0 - level) * len(losses))
 
 
 def _check_open_unit(value: float, name: str) -> None:
@@ -273,6 +319,16 @@ def excess_kurtosis(returns: Sequence[float]) -> float | None:
         return None
     mean = _mean(returns)
     return _central_moment(returns, 4, mean) / _central_moment(returns, 2, mean) ** 2 - 3.0
+
+
+def kurtosis(returns: Sequence[float]) -> float | None:
+    """Population kurtosis ``m4 / m2^2`` (3 for a normal): ``excess_kurtosis + 3``.
+
+    This is the convention :func:`probabilistic_sharpe_ratio` and
+    :func:`deflated_sharpe_ratio` take.
+    """
+    excess = excess_kurtosis(returns)
+    return None if excess is None else excess + 3.0
 
 
 def _check_paired(returns: Sequence[float], benchmark: Sequence[float]) -> None:
@@ -447,6 +503,42 @@ def deflated_sharpe_ratio(
     """PSR against the expected maximum Sharpe of ``n_trials`` independent trials."""
     benchmark = expected_max_sharpe(n_trials, sr_variance)
     return probabilistic_sharpe_ratio(sr, benchmark, n_obs, skew, kurtosis)
+
+
+def _sharpe_moments(returns: Sequence[float]) -> tuple[float, int, float, float] | None:
+    """``(per-period Sharpe, n, skewness, kurtosis)`` or ``None`` if any is undefined."""
+    sr = sharpe_ratio(returns, 1)
+    skew, kurt = skewness(returns), kurtosis(returns)
+    if sr is None or skew is None or kurt is None:
+        return None
+    return sr, len(returns), skew, kurt
+
+
+def psr(returns: Sequence[float], sr_benchmark: float = 0.0) -> float | None:
+    """PSR of raw ``returns``: skewness, non-excess kurtosis and the per-period Sharpe are
+    computed here, so no convention can be passed wrongly.
+
+    ``sr_benchmark`` is a per-period (non-annualized) Sharpe.  ``None`` with fewer than four
+    returns or a flat series.
+    """
+    moments = _sharpe_moments(returns)
+    if moments is None:
+        return None
+    sr, n, skew, kurt = moments
+    return probabilistic_sharpe_ratio(sr, sr_benchmark, n, skew, kurt)
+
+
+def dsr(returns: Sequence[float], n_trials: int, sr_variance: float) -> float | None:
+    """DSR of raw ``returns`` (see :func:`psr`) against ``n_trials`` independent trials.
+
+    ``sr_variance`` is the variance, across the trials, of their per-period Sharpe ratios.  It
+    is a property of the search, not of this series: take it from the trials actually run.
+    """
+    moments = _sharpe_moments(returns)
+    if moments is None:
+        return None
+    sr, n, skew, kurt = moments
+    return deflated_sharpe_ratio(sr, n, skew, kurt, n_trials, sr_variance)
 
 
 def min_track_record_length(
@@ -1377,6 +1469,38 @@ def annualization_factor(calendar: Any, years: Iterable[int], bars_per_session: 
     if bars_per_session < 1:
         raise ValueError("bars_per_session must be positive")
     return max(1, round(sessions_per_year(calendar, years) * bars_per_session))
+
+
+def infer_periods_per_year(timestamps: Sequence[int], default: int = 252) -> int:
+    """Bars per year of a series stamped in nanoseconds since the epoch (UTC).
+
+    * Monthly (median gap of 28 days or more): 12.  Weekly (5 days or more): 52.
+    * Daily (median gap of about one day): 365 when the stamps include both a Saturday and a
+      Sunday (a 24/7 market such as crypto), otherwise 252 (a 5-day market).  A sample that
+      only spans weekdays cannot tell the two apart and gets 252.  Both weekend days are
+      required so that sessions stamped at local midnight east of UTC (which land on Sunday
+      evening UTC) are not mistaken for a 7-day market.
+    * Intraday: the observed bars per calendar year (365.25 days), so a 5-hour session market
+      is not inflated to a round-the-clock count; a span below two days scales the day count
+      instead.
+    * Fewer than two distinct stamps: ``default``.
+    """
+    day = NS_PER_DAY
+    gaps = sorted(b - a for a, b in zip(timestamps, timestamps[1:], strict=False) if b > a)
+    if not gaps:
+        return default
+    median = gaps[len(gaps) // 2]
+    if median >= 28 * day:
+        return 12
+    if median >= 5 * day:
+        return 52
+    if median >= day - 1:
+        weekdays = {(t // day + 3) % 7 for t in timestamps}  # 1970-01-01 was a Thursday
+        return 365 if {5, 6} <= weekdays else 252
+    span = timestamps[-1] - timestamps[0]
+    if span >= 2 * day:
+        return max(1, round((len(timestamps) - 1) * 365.25 * day / span))
+    return max(1, round(252 * day / median))
 
 
 # --------------------------------------------------------------------------- Monte Carlo

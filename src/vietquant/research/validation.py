@@ -4,7 +4,10 @@ A filter is defined by a **score** series in ``[0, 1]`` (typically a causal roll
 of an indicator, ``None`` during warm-up), a ``sign`` (``+1`` trades when the score is high,
 ``-1`` when ``1 - score`` is high), a threshold ``q``, hysteresis and a minimum duration.  The
 strategy being filtered is represented by its per-bar ``returns``; time out of the market earns
-0.  The metric is the annualised Sharpe ratio of those filtered daily returns.
+0.  The metric is the annualised Sharpe ratio of those filtered daily returns, computed by
+:func:`vietquant.analytics.sharpe_ratio` (sample standard deviation).  A flat filtered series
+(for example one that never trades) has no Sharpe: it is ``None`` in every result.  Selection
+and the random-timing comparison need an order, so there ``None`` ranks as 0.0.
 
 Causality contract
 ------------------
@@ -13,20 +16,27 @@ Causality contract
   ``t`` is the mask at ``t - shift`` (``shift=1``: decide on the close of ``t-1``).
 * :func:`walk_forward_filter` selects ``(sign, q)`` on in-sample data only; the OOS segment never
   influences selection, and the optional ``holdout_start`` tail is never touched.
-* :class:`Holdout` evaluates one frozen filter on the final segment exactly once.
+* :class:`Holdout` evaluates one frozen filter on the final segment exactly once; give it a
+  ``store`` and the single use is remembered across processes.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
 import random
+import sqlite3
 from collections.abc import Iterator, Sequence
+from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from itertools import compress
+from pathlib import Path
 from typing import Any
 
+from vietquant.analytics import sharpe_ratio
 from vietquant.tables import Table
 
 __all__ = [
@@ -118,18 +128,14 @@ def _positions(mask: Sequence[bool], shift: int) -> list[bool]:
     return [False] * min(shift, len(mask)) + list(mask[: max(0, len(mask) - shift)])
 
 
-def _sharpe(sum1: float, sum2: float, n: int, ppy: int) -> float:
-    if n < 2:
-        return 0.0
-    mean = sum1 / n
-    var = (sum2 - n * mean * mean) / (n - 1)
-    if var <= 1e-18 * max(1.0, mean * mean):
-        return 0.0
-    return mean / math.sqrt(var) * math.sqrt(ppy)
+def _mask_sharpe(r: Sequence[float], pos: Sequence[bool], ppy: int) -> float | None:
+    """Sharpe of ``r`` where out-of-position bars earn 0 (``None`` if the series is flat)."""
+    return sharpe_ratio([v if p else 0.0 for v, p in zip(r, pos, strict=True)], ppy)
 
 
-def _mask_sharpe(r: Sequence[float], r2: Sequence[float], pos: Sequence[bool], ppy: int) -> float:
-    return _sharpe(math.fsum(compress(r, pos)), math.fsum(compress(r2, pos)), len(r), ppy)
+def _rank(sharpe: float | None) -> float:
+    """Order key of a Sharpe: an undefined (flat) one ranks as 0.0."""
+    return 0.0 if sharpe is None else sharpe
 
 
 def _switches(pos: Sequence[bool]) -> int:
@@ -146,11 +152,12 @@ def evaluate_filter(
     min_duration: int = 1,
     shift: int = 1,
     periods_per_year: int = 252,
-) -> dict[str, float | int]:
+) -> dict[str, Any]:
     """Performance of ``returns`` gated by the filter: ``sharpe, ann_return, exposure, n_switches``.
 
     Position during bar ``t`` is ``mask[t - shift]``; out-of-market bars count as 0 return, so
-    the Sharpe is that of the whole filtered daily series (not just in-market days).
+    the Sharpe is that of the whole filtered daily series (not just in-market days); ``None``
+    when that series is flat.
     """
     r = _returns(returns)
     if len(score) != len(r):
@@ -168,7 +175,7 @@ def evaluate_filter(
     kept = list(compress(r, pos))
     n = len(r)
     return {
-        "sharpe": _mask_sharpe(r, [v * v for v in r], pos, periods_per_year),
+        "sharpe": _mask_sharpe(r, pos, periods_per_year),
         "ann_return": math.fsum(kept) / n * periods_per_year,
         "exposure": len(kept) / n,
         "n_switches": _switches(pos),
@@ -231,8 +238,9 @@ def select_threshold(
 
     For every sign the Sharpe curve over ``qs`` is smoothed by the mean over the ``+-plateau``
     neighbouring thresholds (fewer at the edges); the winner has the highest *smoothed* value,
-    so a broad plateau beats an isolated spike.  Returns ``sign, q, sharpe, smoothed`` of the
-    winner and ``curve``: ``Table(sign, q, sharpe, smoothed)``.
+    so a broad plateau beats an isolated spike (a flat filter's undefined Sharpe counts as 0.0
+    in the smoothing and stays ``None`` in ``sharpe``).  Returns ``sign, q, sharpe, smoothed``
+    of the winner and ``curve``: ``Table(sign, q, sharpe, smoothed)``.
     """
     grid = sorted({float(q) for q in qs})
     if not grid:
@@ -244,11 +252,10 @@ def select_threshold(
     r = _returns(returns)
     if len(score) != len(r) or not r:
         raise ValueError("returns and score must be non-empty and of equal length")
-    r2 = [v * v for v in r]
     rows: list[dict[str, object]] = []
     best: tuple[float, dict[str, object]] | None = None
     for sign in dict.fromkeys(signs):
-        sharpes = []
+        sharpes: list[float | None] = []
         for q in grid:
             _check_params(
                 sign=sign, q=q, hysteresis=hysteresis, min_duration=min_duration, shift=shift,
@@ -260,9 +267,9 @@ def select_threshold(
                 ),
                 shift,
             )
-            sharpes.append(_mask_sharpe(r, r2, pos, periods_per_year))
+            sharpes.append(_mask_sharpe(r, pos, periods_per_year))
         for k, q in enumerate(grid):
-            window = sharpes[max(0, k - plateau) : k + plateau + 1]
+            window = [_rank(v) for v in sharpes[max(0, k - plateau) : k + plateau + 1]]
             row = {
                 "sign": sign,
                 "q": q,
@@ -300,7 +307,7 @@ class WalkForwardResult:
     folds: Table
     oos_returns: list[float]
     oos_ts: list[Any]
-    stitched_sharpe: float
+    stitched_sharpe: float | None
     threshold_stability: dict[str, float]
 
 
@@ -381,10 +388,9 @@ def walk_forward_filter(
                 "sign": chosen["sign"],
                 "q": chosen["q"],
                 "is_sharpe": chosen["sharpe"],
-                "oos_sharpe": _sharpe(math.fsum(seg), math.fsum(v * v for v in seg), len(seg),
-                                      periods_per_year),
+                "oos_sharpe": sharpe_ratio(seg, periods_per_year),
             }
-        )  # fmt: skip
+        )
         e = stop
     cols = ["fold", "is_start", "is_end", "oos_start", "oos_end", "sign", "q", "is_sharpe",
             "oos_sharpe"]  # fmt: skip
@@ -404,9 +410,7 @@ def walk_forward_filter(
         folds=folds,
         oos_returns=oos_r,
         oos_ts=oos_ts,
-        stitched_sharpe=_sharpe(
-            math.fsum(oos_r), math.fsum(v * v for v in oos_r), len(oos_r), periods_per_year
-        ),
+        stitched_sharpe=sharpe_ratio(oos_r, periods_per_year),
         threshold_stability=stability,
     )
 
@@ -482,8 +486,9 @@ def random_filter_benchmark(
 
     Returns ``real_sharpe``, ``percentile`` (0-100, share of random Sharpes <= real),
     ``p_value`` (one-sided, ``(1 + #random >= real) / (n + 1)``), ``real_exposure`` and
-    ``random``: ``Table(i, sharpe, exposure)``.  A filter that cannot beat equally-exposed
-    random timing has no evidence of skill.
+    ``random``: ``Table(i, sharpe, exposure)``.  An undefined (flat) Sharpe is ``None`` in the
+    outputs and ranks as 0.0 in the percentile and p-value.  A filter that cannot beat
+    equally-exposed random timing has no evidence of skill.
     """
     if preserve not in ("spells", "exposure"):
         raise ValueError("preserve must be 'spells' or 'exposure'")
@@ -493,17 +498,16 @@ def random_filter_benchmark(
     if len(exposure_mask) != len(r) or not r:
         raise ValueError("returns and exposure_mask must be non-empty and of equal length")
     base = [bool(m) for m in exposure_mask]
-    r2 = [v * v for v in r]
     size = len(r)
-    real = _mask_sharpe(r, r2, base, periods_per_year)
+    real = _mask_sharpe(r, base, periods_per_year)
     exposure = sum(base) / size
-    sharpes: list[float] = []
+    sharpes: list[float | None] = []
     exposures: list[float] = []
     for mask in random_masks(base, n=n, seed=seed, preserve=preserve):
-        sharpes.append(_mask_sharpe(r, r2, mask, periods_per_year))
+        sharpes.append(_mask_sharpe(r, mask, periods_per_year))
         exposures.append(sum(mask) / size)
-    at_or_below = sum(s <= real for s in sharpes)
-    at_or_above = sum(s >= real for s in sharpes)
+    at_or_below = sum(_rank(s) <= _rank(real) for s in sharpes)
+    at_or_above = sum(_rank(s) >= _rank(real) for s in sharpes)
     return {
         "real_sharpe": real,
         "real_exposure": exposure,
@@ -519,19 +523,70 @@ def random_filter_benchmark(
 
 _USED: dict[str, dict[str, Any]] = {}
 
+_HOLDOUT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS holdout_used (
+    key TEXT PRIMARY KEY,
+    used_at TEXT NOT NULL,
+    result TEXT NOT NULL
+)
+"""
+
 
 class HoldoutUsedError(RuntimeError):
-    """The single-use holdout segment was already evaluated in this process."""
+    """The single-use holdout segment was already evaluated (in this process or, with a
+    ``store``, in any earlier one)."""
+
+
+def _store_path(store: str | os.PathLike[str] | Any) -> Path:
+    """The file behind ``store``: a path as given, or ``<db>.holdout.sqlite`` next to the
+    database of a :class:`~vietquant.research.study.Study` (anything with a ``path``)."""
+    if isinstance(store, str | os.PathLike):
+        return Path(store)
+    db = Path(store.path)
+    return db.with_name(db.name + ".holdout.sqlite")
+
+
+def _store_lookup(path: Path, key: str) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(_HOLDOUT_SCHEMA)
+        row = conn.execute("SELECT result FROM holdout_used WHERE key = ?", (key,)).fetchone()
+    return None if row is None else json.loads(row[0])
+
+
+def _store_claim(path: Path, key: str, result: dict[str, Any]) -> None:
+    """Record the single use; the primary key makes concurrent processes race safely."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(_HOLDOUT_SCHEMA)
+        try:
+            with conn:
+                conn.execute(
+                    "INSERT INTO holdout_used (key, used_at, result) VALUES (?, ?, ?)",
+                    (key, datetime.now(UTC).isoformat(timespec="seconds"), json.dumps(result)),
+                )
+        except sqlite3.IntegrityError:
+            raise HoldoutUsedError(
+                "this holdout was already evaluated; it cannot be reused"
+            ) from None
 
 
 class Holdout:
-    """A final holdout you may evaluate exactly once per process.
+    """A final holdout you may evaluate exactly once.
 
     Pass the full ``returns``/``score`` series and ``start`` (bar index or datetime in ``ts``);
     :meth:`evaluate` runs one frozen filter on bars ``>= start`` (the mask warms up on the
     earlier bars) and records the result.  A second call -- on this object *or* any other
     ``Holdout`` built from identical data and ``start`` -- raises :class:`HoldoutUsedError`;
     re-testing a holdout until it looks good turns it into training data.
+
+    Without ``store`` the record lives in process memory, so a restarted notebook, CLI or MCP
+    server may evaluate again.  ``store`` makes the single use durable: a file path (a small
+    SQLite file, created on first use) or a :class:`~vietquant.research.study.Study`, whose
+    sibling file ``<study db>.holdout.sqlite`` is used.  Every process that passes the same
+    ``store`` shares the record; the key is the SHA-256 of the data and ``start``, never the
+    data itself.  A ``Holdout`` is used when either the process or the store says so.
     """
 
     def __init__(
@@ -541,6 +596,7 @@ class Holdout:
         ts: Sequence[Any],
         *,
         start: Any,
+        store: str | os.PathLike[str] | Any = None,
     ) -> None:
         r = _returns(returns)
         if len(score) != len(r) or len(ts) != len(r):
@@ -552,15 +608,19 @@ class Holdout:
         self._score = list(score)
         digest = hashlib.sha256(repr((r, self._score, self._start)).encode()).hexdigest()
         self._key = digest
+        self._store = None if store is None else _store_path(store)
 
     @property
     def used(self) -> bool:
-        return self._key in _USED
+        return self.result is not None
 
     @property
     def result(self) -> dict[str, Any] | None:
         """The recorded single evaluation, or ``None`` if not evaluated yet."""
-        return _USED.get(self._key)
+        found = _USED.get(self._key)
+        if found is None and self._store is not None:
+            found = _store_lookup(self._store, self._key)
+        return found
 
     def evaluate(
         self,
@@ -572,7 +632,7 @@ class Holdout:
         shift: int = 1,
         periods_per_year: int = 252,
     ) -> dict[str, Any]:
-        if self._key in _USED:
+        if self.used:
             raise HoldoutUsedError("this holdout was already evaluated; it cannot be reused")
         _check_params(
             sign=sign, q=q, hysteresis=hysteresis, min_duration=min_duration, shift=shift,
@@ -587,7 +647,7 @@ class Holdout:
         seg = self._r[self._start :]
         kept = list(compress(seg, pos))
         result = {
-            "sharpe": _mask_sharpe(seg, [v * v for v in seg], pos, periods_per_year),
+            "sharpe": _mask_sharpe(seg, pos, periods_per_year),
             "ann_return": math.fsum(kept) / len(seg) * periods_per_year,
             "exposure": len(kept) / len(seg),
             "n_switches": _switches(pos),
@@ -595,5 +655,7 @@ class Holdout:
             "sign": sign,
             "q": q,
         }
+        if self._store is not None:
+            _store_claim(self._store, self._key, result)
         _USED[self._key] = result
         return dict(result)

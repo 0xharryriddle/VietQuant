@@ -67,11 +67,8 @@ def test_calmar() -> None:
 
 def test_var_cvar_historical() -> None:
     returns = [i / 100 for i in range(-10, 10)]  # -0.10 .. 0.09, n = 20
-    ordered = sorted(returns)
-    threshold = ordered[0] * (1 - 0.05 * 19) + ordered[1] * (0.05 * 19)
-    # position 0.95 between -0.10 and -0.09
-    assert va.value_at_risk(returns, 0.95) == pytest.approx(-(ordered[0] + 0.95 * 0.01))
-    assert threshold == pytest.approx(ordered[0] + 0.95 * 0.01)
+    # level * T = 19 is an integer: VaR is the 19th smallest loss (not an interpolated quantile)
+    assert va.value_at_risk(returns, 0.95) == pytest.approx(0.09)
     assert va.conditional_value_at_risk(returns, 0.95) == pytest.approx(0.10)
     assert va.conditional_value_at_risk(returns, 0.95) >= va.value_at_risk(returns, 0.95)
     assert va.value_at_risk([]) is None

@@ -458,13 +458,8 @@ def _sharpe_block(
     if sharpe is None:
         return out
     n = len(returns)
-    per_period = sharpe / math.sqrt(252)
-    skew = analytics.skewness(returns) or 0.0
-    kurtosis = (analytics.excess_kurtosis(returns) or 0.0) + 3.0
-    out["psr"] = analytics.probabilistic_sharpe_ratio(per_period, 0.0, n, skew, kurtosis)
-    out["dsr"] = analytics.deflated_sharpe_ratio(
-        per_period, n, skew, kurtosis, max(1, n_trials), 1.0 / (n - 1)
-    )
+    out["psr"] = analytics.psr(returns)
+    out["dsr"] = analytics.dsr(returns, max(1, n_trials), 1.0 / (n - 1))
     return out
 
 

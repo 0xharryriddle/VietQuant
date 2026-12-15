@@ -871,9 +871,7 @@ class ResearchTools:
                 else None
             )
             monthly = va.monthly_returns(axis, equity)[:240] if stamps else None
-            psr = va.probabilistic_sharpe_ratio(
-                trial.sharpe, 0.0, len(returns), trial.skew, trial.kurtosis
-            )
+            psr = va.psr(returns)
         payload = {
             "trial": {
                 "id": trial.id,

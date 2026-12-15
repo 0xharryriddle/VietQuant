@@ -23,8 +23,10 @@ What is measured
 
 Return series used
 ------------------
-1. ``returns`` given: used as is; the periods per year are inferred from the median date gap
-   (daily 252, weekly 52, monthly 12).
+1. ``returns`` given: used as is; the periods per year are inferred from the dates by
+   :func:`vietquant.analytics.infer_periods_per_year` (monthly 12, weekly 52, daily 252, or 365
+   when the dates include both Saturdays and Sundays, i.e. a 24/7 market; fewer than two
+   dates fall back to 252).
 2. Only ``trades`` plus ``dataset``: an equal-weight *daily* series.  Each open position gets
    weight ``1/N`` of the day; a day with no open position earns zero (cash).  Entry day return is
    ``close / entry_price - 1``, exit day ``exit_price / ref - 1``, other days ``close / ref - 1``
@@ -36,8 +38,10 @@ Return series used
 
 Honest limits
 -------------
-* DSR needs the variance of Sharpe ratios across the trials, which a single log does not carry;
-  the sampling variance of the reported Sharpe is used as a proxy.  ``n_trials`` is the user's
+* DSR needs the variance of Sharpe ratios across the trials, which a single log does not carry.
+  Pass ``sr_variance`` (variance of the per-period Sharpe ratios of the tried variants) to use
+  the real dispersion; without it the sampling variance of the reported Sharpe is used as an
+  approximation and the report says so (fact ``dsr_basis``).  ``n_trials`` is the user's
   declaration: if it is understated, the DSR is overstated.
 * Fees follow the venue schedule (commission per side, sale tax); a ``fees`` column in the
   trade log (VND, whole round trip) overrides it, scaled by the sensitivity multiple.  Minimum
@@ -62,16 +66,18 @@ from typing import Any
 
 from vietquant.analytics import (
     bootstrap_sharpe_interval,
-    deflated_sharpe_ratio,
     drawdown_series,
-    excess_kurtosis,
+    dsr,
+    infer_periods_per_year,
+    kurtosis,
     max_drawdown,
     min_track_record_length,
-    probabilistic_sharpe_ratio,
+    psr,
     sharpe_ratio,
     skewness,
     sortino_ratio,
 )
+from vietquant.core.domain import NS_PER_DAY
 from vietquant.data.io import read_table
 from vietquant.markets.base import FeeSchedule, MarketRules
 from vietquant.markets.vn import EQUITY_FEES, hnx, hose, price_limits, upcom
@@ -382,13 +388,8 @@ def _trade_series(
 
 
 def _infer_ppy(days: Sequence[date]) -> float:
-    gaps = sorted((b - a).days for a, b in zip(days, days[1:], strict=False))
-    median = gaps[len(gaps) // 2]
-    if median >= 25:
-        return 12.0
-    if median >= 5:
-        return 52.0
-    return float(_DAILY_PPY)
+    epoch = date(1970, 1, 1).toordinal()
+    return float(infer_periods_per_year([(d.toordinal() - epoch) * NS_PER_DAY for d in days]))
 
 
 def _longest_underwater(equity: Sequence[float]) -> int:
@@ -416,7 +417,7 @@ def _performance(returns: Sequence[float], ppy: float) -> dict[str, float | int 
     sd = statistics.stdev(returns) if n > 1 else None
     depth = max_drawdown(equity)[0] if equity[0] > 0 else None
     skew = skewness(returns)
-    kurt = excess_kurtosis(returns)
+    kurt = kurtosis(returns)
     scale = math.sqrt(ppy)
     calmar = cagr / abs(depth) if cagr is not None and depth else None
     return {
@@ -429,7 +430,7 @@ def _performance(returns: Sequence[float], ppy: float) -> dict[str, float | int 
         "max_dd_obs": _longest_underwater(equity),
         "calmar": calmar,
         "skew": skew,
-        "kurtosis": None if kurt is None else kurt + 3.0,
+        "kurtosis": kurt,
     }
 
 
@@ -439,11 +440,16 @@ def _sharpe(returns: Sequence[float], ppy: float) -> float | None:
 
 
 def _inference(
-    returns: Sequence[float], ppy: float, n_trials: int, block: int, seed: int
+    returns: Sequence[float],
+    ppy: float,
+    n_trials: int,
+    block: int,
+    seed: int,
+    sr_variance: float | None,
 ) -> dict[str, float | int | None]:
     n = len(returns)
     sr = sharpe_ratio(returns, 1)
-    skew, ex_kurt = skewness(returns), excess_kurtosis(returns)
+    skew, kurt = skewness(returns), kurtosis(returns)
     out: dict[str, float | int | None] = {
         "psr": None,
         "dsr": None,
@@ -463,17 +469,20 @@ def _inference(
     )
     if interval is not None:
         out["boot_lo"], out["boot_hi"] = interval[0] * scale, interval[1] * scale
-    if sr is None or skew is None or ex_kurt is None:
+    if sr is None or skew is None or kurt is None:
         return out
-    kurt = ex_kurt + 3.0
-    out["psr"] = probabilistic_sharpe_ratio(sr, 0.0, n, skew, kurt)
-    variance = 1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr * sr
-    if variance > 0 and n > 1:
-        out["dsr"] = deflated_sharpe_ratio(sr, n, skew, kurt, n_trials, variance / (n - 1))
-        needed = min_track_record_length(sr, 0.0, skew, kurt, CONFIDENCE)
-        if needed is not None:
-            out["min_trl_obs"] = needed
-            out["min_trl_years"] = needed / ppy
+    out["psr"] = psr(returns)
+    # Without the real cross-trial dispersion, this series' own Sharpe sampling variance stands in.
+    variance = sr_variance
+    if variance is None:
+        own = 1.0 - skew * sr + (kurt - 1.0) / 4.0 * sr * sr
+        variance = own / (n - 1) if own > 0 and n > 1 else None
+    if variance is not None:
+        out["dsr"] = dsr(returns, n_trials, variance)
+    needed = min_track_record_length(sr, 0.0, skew, kurt, CONFIDENCE)
+    if needed is not None:
+        out["min_trl_obs"] = needed
+        out["min_trl_years"] = needed / ppy
     return out
 
 
@@ -666,17 +675,23 @@ def audit(
     returns: Table | str | Path | None = None,
     dataset: MarketDataset | None = None,
     n_trials: int = 1,
+    sr_variance: float | None = None,
     fees: FeeSchedule = EQUITY_FEES,
     seed: int = 0,
 ) -> FactSheet:
     """Audit a trade log and/or a return series; returns a fact sheet of kind ``"audit"``.
 
     ``n_trials`` is the number of strategy variants tried before this one was chosen (DSR).
+    ``sr_variance`` is the variance, across those variants, of their per-period (not annualised)
+    Sharpe ratios; without it the DSR uses this series' own Sharpe sampling variance, an
+    approximation the report labels (fact ``dsr_basis``).
     ``dataset`` enables the equal-weight daily series, the regime split, the benchmark and the
     Vietnam rule checks.  See the module docstring for how each input is used.
     """
     if isinstance(n_trials, bool) or not isinstance(n_trials, int) or n_trials < 1:
         raise ValueError("n_trials must be a positive integer")
+    if sr_variance is not None and not (math.isfinite(sr_variance) and sr_variance >= 0.0):
+        raise ValueError("sr_variance must be a non-negative finite number")
     if trades is None and returns is None:
         raise ValueError("audit needs trades and/or returns")
     trade_table = load_trades(trades) if trades is not None else None
@@ -729,7 +744,7 @@ def audit(
 
     perf = _performance(rets, ppy)
     block = 1 if basis == "trade" else 5
-    inference = _inference(rets, ppy, n_trials, block, seed)
+    inference = _inference(rets, ppy, n_trials, block, seed, sr_variance)
     equity = [1.0]
     for r in rets:
         equity.append(equity[-1] * (1.0 + r))
@@ -792,6 +807,15 @@ def audit(
         ("Số kỳ mỗi năm", "Periods per year"),
     )
     add("n_trials", n_trials, "int", labels=("Số lần thử khai báo", "Declared trials"))
+    add(
+        "dsr_basis",
+        "supplied" if sr_variance is not None else "approximation",
+        "text",
+        labels=(
+            "Phương sai Sharpe giữa các lần thử (DSR)",
+            "Cross-trial Sharpe variance (DSR)",
+        ),
+    )
     add("conf", CONFIDENCE, "pct", 0, ("Mức tin cậy", "Confidence level"))
     add("boot_draws", BOOT_DRAWS, "int", labels=("Số lần bootstrap", "Bootstrap draws"))
     add("boot_block", block, "int", labels=("Độ dài khối trung bình", "Mean block length"))
@@ -1114,7 +1138,10 @@ def audit(
     )
     sheet.notes += [
         f"Seed {seed}; {BOOT_DRAWS} stationary block-bootstrap draws, mean block {block}.",
-        "DSR uses the sampling variance of the reported Sharpe as the trial-variance proxy.",
+        "DSR uses the supplied cross-trial Sharpe variance."
+        if sr_variance is not None
+        else "DSR approximation: the cross-trial Sharpe variance is replaced by the sampling "
+        "variance of the reported Sharpe; pass sr_variance for the real dispersion.",
         "Fees: commission per side plus sale tax from the venue schedule; minimum commission, "
         "slippage and market impact are not modelled.",
         "Inputs are taken as supplied by the client and were not independently verified.",
@@ -1420,7 +1447,7 @@ def audit_article(sheet: FactSheet, lang: str, *, charts: Sequence[str] = ()) ->
     # 5. significance
     sig_rows = [
         [label(k), sheet.fmt(k, lang)]
-        for k in ("psr", "dsr", "boot_lo", "boot_hi", "min_trl_years")
+        for k in ("psr", "dsr", "dsr_basis", "boot_lo", "boot_hi", "min_trl_years")
     ]
     sig_body = [
         r(
@@ -1738,6 +1765,7 @@ def build_audit_report(
     returns: Table | str | Path | None = None,
     dataset: MarketDataset | None = None,
     n_trials: int = 1,
+    sr_variance: float | None = None,
     client: str = "",
     langs: Sequence[str] = ("vi", "en"),
     brand: str = "VietQuant",
@@ -1749,7 +1777,14 @@ def build_audit_report(
     the manifest notes say so.  The bundle also carries ``rule_violations.csv`` when trades broke
     a rule.  Raises ``ValueError`` if the finished bundle does not verify.
     """
-    sheet = audit(trades=trades, returns=returns, dataset=dataset, n_trials=n_trials, seed=seed)
+    sheet = audit(
+        trades=trades,
+        returns=returns,
+        dataset=dataset,
+        n_trials=n_trials,
+        sr_variance=sr_variance,
+        seed=seed,
+    )
     charts: dict[str, bytes] = {}
     try:
         charts = audit_charts(sheet, brand=brand, langs=langs)

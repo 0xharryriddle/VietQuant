@@ -2031,9 +2031,7 @@ def summarize(
     significance: dict[str, Any] = {"probabilistic_sharpe": None, "sharpe_ci": None}
     sr = va.sharpe_ratio(returns, periods_per_year=1) if len(returns) > 3 else None
     if sr is not None:
-        significance["probabilistic_sharpe"] = va.probabilistic_sharpe_ratio(
-            sr, 0.0, len(returns), _skew(returns), _kurtosis(returns)
-        )
+        significance["probabilistic_sharpe"] = va.psr(returns)
         significance["sharpe_ci"] = va.bootstrap_sharpe_interval(
             returns, n_boot=500, seed=0, block=5, periods_per_year=periods_per_year
         )
@@ -2054,15 +2052,6 @@ def summarize(
         "warnings": [SIMULATION_WARNING, *result.warnings],
         "diagnostics": diagnose(result, instruments),
     }
-
-
-def _skew(returns: Sequence[float]) -> float:
-    return va.skewness(returns) or 0.0
-
-
-def _kurtosis(returns: Sequence[float]) -> float:
-    """Non-excess kurtosis as used by the PSR/DSR formulas."""
-    return (va.excess_kurtosis(returns) or 0.0) + 3.0
 
 
 def _fill_dict(fill: Fill, instrument: Instrument) -> dict[str, Any]:
@@ -2154,14 +2143,7 @@ def run_sweep(
         srs = [va.sharpe_ratio(returns, periods_per_year=1) for _, _, returns in trials]
         variance = statistics.variance(srs)
         returns = best[2]
-        deflated = va.deflated_sharpe_ratio(
-            va.sharpe_ratio(returns, periods_per_year=1),
-            len(returns),
-            _skew(returns),
-            _kurtosis(returns),
-            len(trials),
-            variance,
-        )
+        deflated = va.dsr(returns, len(trials), variance)
     return {
         "x_param": x_param,
         "y_param": y_param or "",

@@ -108,23 +108,35 @@ def test_paired_bootstrap_is_deterministic_and_directional():
     rng = random.Random(6)
     base = [rng.gauss(0.0003, 0.01) for _ in range(500)]
     better = [r + 0.002 for r in base]
-    a = analyses.paired_bootstrap(base, better, metric="sharpe", seed=1)
-    b = analyses.paired_bootstrap(base, better, metric="sharpe", seed=1)
+    a = analyses.paired_bootstrap(base, better, metric="sharpe", seed=1, periods_per_year=252)
+    b = analyses.paired_bootstrap(base, better, metric="sharpe", seed=1, periods_per_year=252)
     assert a == b and a["p_better"] == 1.0 and a["diff"] > 0
     calmer = [r * 0.5 for r in base]
-    vol = analyses.paired_bootstrap(base, calmer, metric="volatility", seed=1)
+    vol = analyses.paired_bootstrap(base, calmer, metric="volatility", seed=1, periods_per_year=252)
     assert vol["p_better"] == 1.0 and vol["treat"] == pytest.approx(vol["base"] * 0.5)
-    same = analyses.paired_bootstrap(base, base, metric="sharpe", seed=1)
+    same = analyses.paired_bootstrap(base, base, metric="sharpe", seed=1, periods_per_year=252)
     assert same["p_better"] == 0.0 and same["diff"] == 0.0
-    dd = analyses.paired_bootstrap(base, [0.0] * 500, metric="max_drawdown", seed=2)
+    dd = analyses.paired_bootstrap(
+        base, [0.0] * 500, metric="max_drawdown", seed=2, periods_per_year=252
+    )
     assert dd["treat"] == 0.0 and dd["p_better"] > 0.9
+    # the annualisation comes from the caller: 365 bars a year scale Sharpe by sqrt(365 / 252)
+    year = analyses.paired_bootstrap(base, better, metric="sharpe", seed=1, periods_per_year=365)
+    assert year["base"] == pytest.approx(a["base"] * math.sqrt(365 / 252))
+    # a flat treatment has no Sharpe; it counts as 0.0 in the comparison only
+    flat = analyses.paired_bootstrap(
+        base, [0.0] * 500, metric="sharpe", seed=1, periods_per_year=252
+    )
+    assert flat["treat"] == 0.0
 
 
 def test_metric_functions():
     assert analyses.total_return([0.1, 0.1]) == pytest.approx(0.21)
     assert analyses.max_drawdown([0.1, -0.5, 0.2]) == pytest.approx(-0.5)
-    assert analyses.sharpe([0.01, 0.01, 0.01]) == 0.0
-    assert analyses.volatility([0.01, -0.01]) == pytest.approx(0.01 * math.sqrt(252))
+    assert analyses.sharpe([0.01, 0.01, 0.01], 252) is None  # flat: undefined, as in analytics
+    sample_std = 0.01 * math.sqrt(2.0)  # sample (n - 1) standard deviation of [0.01, -0.01]
+    assert analyses.volatility([0.01, -0.01], 252) == pytest.approx(sample_std * math.sqrt(252))
+    assert analyses.volatility([0.01, -0.01], 365) == pytest.approx(sample_std * math.sqrt(365))
 
 
 def test_limit_hits_counts_events_at_the_band_and_forward_returns():
@@ -145,8 +157,16 @@ def test_limit_hits_counts_events_at_the_band_and_forward_returns():
 def test_kelly_fraction_and_growth_peak_at_the_fraction():
     rng = random.Random(7)
     rets = [rng.gauss(0.001, 0.01) for _ in range(2000)]
-    res = analyses.kelly(rets)
+    res = analyses.kelly(rets, 252)
     assert res["f_star"] == pytest.approx(res["mean"] / res["variance"])
     half, full, double = res["rows"]
     assert full["growth"] > half["growth"] > double["growth"] or full["growth"] > double["growth"]
     assert full["growth"] >= max(half["growth"], double["growth"]) - 1e-9
+
+
+def test_kelly_growth_is_annualised_with_the_callers_periods():
+    rng = random.Random(7)
+    rets = [rng.gauss(0.001, 0.01) for _ in range(500)]
+    daily, crypto = analyses.kelly(rets, 252), analyses.kelly(rets, 365)
+    for a, b in zip(daily["rows"], crypto["rows"], strict=True):
+        assert b["growth"] == pytest.approx(a["growth"] * 365 / 252)

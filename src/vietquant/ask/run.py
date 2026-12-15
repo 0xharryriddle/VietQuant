@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from vietquant import analytics
 from vietquant import markets as market_registry
 from vietquant.ask import analyses
 from vietquant.ask.plan import AskError, ResearchPlan, plan_command, plan_question
@@ -316,8 +317,8 @@ class _Run:
                 data, band=float(rules.band.pct), side=args["side"], horizon=args["horizon"]
             )
         if tool == "stat_kelly":
-            _, rets = self._market_series()
-            return analyses.kelly(rets)
+            stamps, rets = self._market_series()
+            return analyses.kelly(rets, analytics.infer_periods_per_year(stamps))
         raise _StepError(f"unknown analysis {tool!r}")
 
 
@@ -638,7 +639,9 @@ def _compare(run: _Run) -> _Outcome:
     base = [tb_map[t] for t in common]
     treat = [tt_map[t] for t in common]
     metric = meta["metric"]
-    boot = analyses.paired_bootstrap(base, treat, metric=metric, seed=plan.seed)
+    boot = analyses.paired_bootstrap(
+        base, treat, metric=metric, seed=plan.seed, periods_per_year=tb.periods_per_year
+    )
     audit = _audit_state(run, meta.get("audit_step"))
     p = boot["p_better"]
     if boot["n_obs"] < MIN_COMPARE_OBS:
