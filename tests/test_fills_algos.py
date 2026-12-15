@@ -19,7 +19,8 @@ from vietquant.backtest.algos import (
     Vwap,
     corwin_schultz_spread,
 )
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import NS_PER_DAY, Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData

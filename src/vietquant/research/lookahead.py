@@ -39,7 +39,8 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.orders import OrderSpec
 from vietquant.backtest.strategy import Context, OrderSink, Strategy
 from vietquant.core.domain import Fill, Instrument, OrderType, Side, TimeInForce, from_ns

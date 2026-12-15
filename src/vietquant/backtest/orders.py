@@ -78,6 +78,7 @@ _BPS = Decimal(10_000)
 INTRABAR_POLICIES = ("pessimistic", "ohlc", "olhc", "nearest")
 TRAIL_UPDATES = ("completed", "intrabar")
 
+PLAIN_TYPES = frozenset({OrderType.MARKET, OrderType.LIMIT, OrderType.AT_OPEN, OrderType.AT_CLOSE})
 STOP_TYPES = frozenset({OrderType.STOP, OrderType.STOP_LIMIT})
 TOUCH_TYPES = frozenset({OrderType.MIT, OrderType.LIT})
 TRAILING_TYPES = frozenset({OrderType.TRAILING_STOP, OrderType.TRAILING_STOP_LIMIT})

@@ -484,7 +484,8 @@ The `ac` line is the paper's parameters at `lambda = 2e-6` (compare the holdings
 from decimal import Decimal as D
 
 from vietquant.backtest.algos import AlgoStrategy, ScheduleAlgo, Twap
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import SquareRootImpact
 from vietquant.backtest.strategy import Strategy
 from vietquant.core.domain import NS_PER_DAY, Bar, Instrument

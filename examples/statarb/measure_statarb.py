@@ -39,7 +39,8 @@ from vietquant.analytics import (
     max_drawdown,
     skewness,
 )
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission
 from vietquant.backtest.statarb import PairsTrading, StatArbPCA
 from vietquant.core.domain import NS_PER_DAY, AssetClass, Instrument

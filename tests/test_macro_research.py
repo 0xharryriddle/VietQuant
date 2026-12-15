@@ -11,7 +11,8 @@ import pytest
 
 from vietquant import analytics as va
 from vietquant import lab
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import BuyAndHold, Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData

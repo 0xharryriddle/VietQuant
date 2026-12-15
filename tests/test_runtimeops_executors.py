@@ -10,7 +10,8 @@ from decimal import Decimal as D
 import pytest
 
 from vietquant.backtest.algos import AlgoStrategy, Iceberg, Pov, SpreadGated, Twap, Vwap
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData

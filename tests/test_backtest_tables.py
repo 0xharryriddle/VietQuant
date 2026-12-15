@@ -7,8 +7,8 @@ from decimal import Decimal
 import pytest
 
 from vietquant import lab
-from vietquant.backtest.engine import BacktestResult
 from vietquant.backtest.portfolio import Position
+from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.tables import result_tables
 from vietquant.core.domain import Fill, Instrument, Side, to_ns
 from vietquant.tables import Table

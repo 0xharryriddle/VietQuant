@@ -97,7 +97,8 @@ Orders created inside `on_fill` (for example to protect a fill) follow the same 
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 import vietquant as vq
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.core.domain import Bar, Instrument, to_ns
 
 rows = [(100, 101, 99, 100), (100, 102, 99, 101), (101, 105, 100, 104),
@@ -288,7 +289,8 @@ Limits: all models price from the bar's own volume and range; none sees the book
 from decimal import Decimal as D
 
 from vietquant.backtest.algos import AlgoStrategy, Pov
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import NS_PER_DAY, Bar, Instrument
 from vietquant.data.bars import MarketData
@@ -338,7 +340,8 @@ from decimal import Decimal as D
 
 from vietquant import markets
 from vietquant.backtest.boards import BlockFill, Boards, NegotiatedBoard, OddLotBoard, PloBoard
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData
@@ -400,7 +403,8 @@ from datetime import UTC, date, datetime
 from decimal import Decimal as D
 
 from vietquant import markets
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData

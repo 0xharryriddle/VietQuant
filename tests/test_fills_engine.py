@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import (
     FixedBpsSlippage,
     TouchFill,

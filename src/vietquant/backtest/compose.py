@@ -1,6 +1,6 @@
 """Multi-strategy composition: stack finished backtests and allocate across them.
 
-:func:`stack` aligns several :class:`~vietquant.backtest.engine.BacktestResult` objects on one
+:func:`stack` aligns several :class:`~vietquant.backtest.result.BacktestResult` objects on one
 timeline (:class:`MultiResult`: equity, returns, a trades table with a ``strategy`` column).
 :func:`apply_weights` then treats each strategy's equity curve as an asset price and simulates
 a portfolio of strategies: static, inverse-volatility or optimised weights, a rebalance schedule
@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from vietquant import analytics
-from vietquant.backtest.engine import BacktestResult
+from vietquant.backtest.result import BacktestResult
 from vietquant.core.domain import from_ns
 from vietquant.core.schedule import Schedule, date_rule_from
 from vietquant.portfolio.covariance import sample_covariance

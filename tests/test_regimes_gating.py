@@ -286,7 +286,8 @@ def test_wrapper_gates_buy_and_hold_orders() -> None:
     # BuyAndHold issues one target; the gate defers it until the regime allows it.
     from datetime import UTC, datetime
 
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.data.bars import MarketData, synthetic_universe
 
     instruments, bars = synthetic_universe(

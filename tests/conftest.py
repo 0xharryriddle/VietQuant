@@ -39,10 +39,10 @@ _SLOW_TESTS = frozenset(
         "test_portfolio_opt.py::test_solver_accuracy_at_scale",
         "test_recipes.py::test_recipes_run_part_a",
         "test_regimes_cli.py::test_example_config_runs_within_budget",
-        "test_research_simulation.py::test_grouped_snapshot_backtest_selection_and_walk_forward",
-        "test_research_simulation.py::"
+        "test_research_simulation_manifests.py::test_grouped_snapshot_backtest_selection_and_walk_forward",
+        "test_research_simulation_manifests.py::"
         "test_grouped_snapshot_strategy_refuses_conflicts_without_store_changes",
-        "test_research_simulation.py::test_snapshot_group_rejects_conflicts_and_preserves_store",
+        "test_research_simulation_manifests.py::test_snapshot_group_rejects_conflicts_and_preserves_store",
         "test_rl_catalog.py::test_rl_example_configs_run_from_the_cli",
         "test_rl_cli.py::test_portfolio_example_runs_in_full_within_budget",
         "test_rl_offline_study.py::test_example_config_runs",

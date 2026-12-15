@@ -103,7 +103,8 @@ def machine_info() -> dict[str, Any]:
 def bench_event(label: str) -> dict[str, Any]:
     from decimal import Decimal
 
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.strategy import Context, SmaCrossover, Strategy
     from vietquant.core.domain import Instrument, Side
     from vietquant.data.bars import MarketData, load_bars_csv

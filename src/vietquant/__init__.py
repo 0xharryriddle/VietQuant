@@ -241,8 +241,8 @@ _EXPORTS: dict[str, str] = {
     "select_temporal_backtest": "vietquant.sim.temporal_backtest",
     "walk_forward_temporal_backtest": "vietquant.sim.temporal_backtest",
     # multi-asset backtesting
-    "BacktestConfig": "vietquant.backtest.engine",
-    "BacktestResult": "vietquant.backtest.engine",
+    "BacktestConfig": "vietquant.backtest.config",
+    "BacktestResult": "vietquant.backtest.result",
     "run_backtest": "vietquant.backtest.engine",
     "Context": "vietquant.backtest.strategy",
     "Strategy": "vietquant.backtest.strategy",

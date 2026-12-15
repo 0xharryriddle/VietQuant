@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.cli.main import main
 from vietquant.core.domain import Side, from_ns, to_ns
 from vietquant.ml.strategy import MLSignalStrategy

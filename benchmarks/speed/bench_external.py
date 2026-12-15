@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench_vietquant import (  # noqa: E402
+from bench_vietquant import (
     EVENT_WORKLOADS,
     FAST,
     INITIAL_CASH,

@@ -7,7 +7,8 @@ from decimal import Decimal
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BpsCommission, CompositeCost, SellTax
 from vietquant.backtest.strategy import build_strategy
 from vietquant.data.bars import MarketData, synthetic_universe

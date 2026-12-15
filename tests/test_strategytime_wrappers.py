@@ -6,7 +6,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal as D
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.exits import ExitRules, ExitStrategy
 from vietquant.backtest.protect import ProtectedStrategy
 from vietquant.backtest.strategy import Context, Strategy

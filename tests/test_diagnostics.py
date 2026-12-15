@@ -10,8 +10,10 @@ from decimal import Decimal
 
 import pytest
 
-from vietquant.backtest.engine import BacktestConfig, BacktestResult, OrderRecord, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.margin import MarginEvent
+from vietquant.backtest.result import BacktestResult, OrderRecord
 from vietquant.backtest.strategy import build_strategy
 from vietquant.core.domain import (
     NS_PER_DAY,

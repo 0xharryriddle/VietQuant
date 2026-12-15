@@ -100,7 +100,8 @@ assumes fills at the decision bar's close.
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.pipeline import PipelineStrategy
 from vietquant.data.bars import MarketData, synthetic_universe
 
@@ -130,7 +131,8 @@ engine like any strategy, so lots, bands, settlement and costs are the engine's.
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.pipeline import PipelineStrategy
 from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.portfolio.dynamic import gp_trade_rate
@@ -176,7 +178,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from vietquant.backtest.compose import apply_weights, stack, strategy_correlation
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.strategy import BuyAndHold, SmaCrossover
 from vietquant.data.bars import MarketData, synthetic_universe
 

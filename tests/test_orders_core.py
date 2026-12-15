@@ -180,7 +180,8 @@ def test_engine_invariant_exit_quantity_never_exceeds_the_position_under_random_
     ever flip or grow the position through an exit order."""
     from datetime import UTC, datetime, timedelta
 
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.strategy import Strategy
     from vietquant.core.domain import to_ns
     from vietquant.data.bars import MarketData

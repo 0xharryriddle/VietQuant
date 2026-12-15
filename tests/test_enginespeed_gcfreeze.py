@@ -8,7 +8,8 @@ from decimal import Decimal as D
 import pytest
 
 from vietquant.backtest import strategy as S
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.data.bars import MarketData, synthetic_universe
 
 

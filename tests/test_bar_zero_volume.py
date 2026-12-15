@@ -9,7 +9,8 @@ from decimal import Decimal as D
 import pytest
 from test_audit_engine_fills import SYM, Script
 
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BarExecutionModel
 from vietquant.core.domain import Bar, Instrument, Side, to_ns
 from vietquant.data.bars import MarketData

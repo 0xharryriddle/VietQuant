@@ -10,7 +10,8 @@ import pytest
 
 from vietquant import markets
 from vietquant.backtest.boards import BlockFill, Boards, NegotiatedBoard, OddLotBoard, PloBoard
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.execution import BarExecutionModel, BpsCommission
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns

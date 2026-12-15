@@ -345,7 +345,8 @@ The strategy has no way to tell whether the predictions are honest. Feed it walk
 from decimal import Decimal
 
 from vietquant.ml import MLSignalStrategy
-from vietquant.backtest.engine import BacktestConfig, run_backtest
+from vietquant.backtest.config import BacktestConfig
+from vietquant.backtest.engine import run_backtest
 
 preds = history.predictions
 topk = MLSignalStrategy(preds, mode="topk_drop", top=3, n_drop=1, hold_bars=2)

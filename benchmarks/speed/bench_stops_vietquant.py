@@ -245,7 +245,8 @@ def bracket_strategy(entries: Any, names: list[str], stop_d: list, target_d: lis
 
 
 def bench_event() -> list[dict[str, Any]]:
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.core.domain import Instrument, Side
     from vietquant.data.bars import MarketData, load_bars_csv
 

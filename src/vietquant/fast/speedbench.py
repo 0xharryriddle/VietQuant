@@ -107,7 +107,8 @@ def bench_event(quick: bool, repeats: int) -> list[dict[str, Any]]:
     """Event engine bars/sec (one bar = one symbol-timestamp) with sma_crossover and costs."""
     from decimal import Decimal
 
-    from vietquant.backtest.engine import BacktestConfig, run_backtest
+    from vietquant.backtest.config import BacktestConfig
+    from vietquant.backtest.engine import run_backtest
     from vietquant.backtest.execution import BpsCommission, FixedBpsSlippage
     from vietquant.backtest.strategy import SmaCrossover
 

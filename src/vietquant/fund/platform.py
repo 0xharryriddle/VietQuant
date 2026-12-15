@@ -66,7 +66,7 @@ class Pod:
     """One portfolio manager.
 
     ``returns``: simple periodic returns per unit of allocated capital, or a
-    :class:`~vietquant.backtest.engine.BacktestResult` (its :meth:`returns` are used, with
+    :class:`~vietquant.backtest.result.BacktestResult` (its :meth:`returns` are used, with
     ``timestamps[1:]`` and the weights held into each return period as ``positions``).
     ``capital``: initial allocation in money units (> 0), also the base of the original-capital
     stop rules.  ``risk_budget``: relative risk weight for the ``risk_budget`` allocation rule
