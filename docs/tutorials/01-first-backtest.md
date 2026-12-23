@@ -55,7 +55,7 @@ The summary JSON goes to standard output, and `--html` writes a self-contained d
 `summary.json` has these top-level keys:
 
 ```
-annual_returns, drawdowns, fills, orders, performance, significance, strategy, trading, warnings
+annual_returns, diagnostics, drawdowns, fills, orders, performance, significance, strategy, trading, warnings
 ```
 
 `performance` holds return and risk metrics. An excerpt from this run:
@@ -76,12 +76,13 @@ annual_returns, drawdowns, fills, orders, performance, significance, strategy, t
 `significance` asks how much to trust the Sharpe ratio:
 
 ```json
-"significance": {"probabilistic_sharpe": 0.9300, "sharpe_ci": [-0.4790, 2.0457]}
+"significance": {"periods_per_year": 252, "periods_per_year_inferred": true, "probabilistic_sharpe": 0.9300,
+                 "return_basis": "raw", "risk_free": 0.0, "sharpe_ci": [-0.4790, 2.0457]}
 ```
 
-The probabilistic Sharpe ratio is the probability that the true Sharpe ratio is above zero, given the sample length, skew and kurtosis. The confidence interval here runs from negative to above 2: three years of daily data from a single strategy cannot pin the Sharpe ratio down.
+The probabilistic Sharpe ratio is the probability that the true Sharpe ratio is above zero, given the sample length, skew and kurtosis. The confidence interval here runs from negative to above 2: three years of daily data from a single strategy cannot pin the Sharpe ratio down. The ratios are annualised with `periods_per_year`: 252 here, inferred from the daily bars because the config does not set it.
 
-`warnings` lists things you should know about. This run reports that results are simulated and that two orders were rejected because they would have exceeded the leverage limit (`"leverage limit exceeded"`). Check this list on every run.
+`warnings` lists things you should know about. This run has six: the results are simulated, two orders were rejected because they would have exceeded the leverage limit (`"leverage limit exceeded"`), no fees and no slippage were charged, there is no dated universe to check for survivorship bias, and no venue rules apply to the three synthetic symbols. Check this list on every run. `diagnostics` reads the run for common problems. Here its findings say that the top 3 trades make 113% of the total profit and that 21 round trips are too few for a reliable Sharpe ratio.
 
 The metric definitions are in the [methodology](../methodology.md).
 
@@ -156,7 +157,8 @@ The summary gains a `sweep` section:
 
 ```json
 "sweep": {"best": {"params": {"fast": 20, "slow": 100}, "score": 1.1136},
-          "deflated_sharpe": 0.8752, "metric": "sharpe", "trials": 16,
+          "deflated_sharpe": 0.8752, "metric": "sharpe", "periods_per_year": 252,
+          "return_basis": "raw", "trials": 16,
           "x_param": "fast", "x_values": [5.0, 10.0, 20.0, 30.0],
           "y_param": "slow", "y_values": [50.0, 100.0, 150.0, 200.0]}
 ```
@@ -205,11 +207,15 @@ tables["trades"].to_pandas().head(3)
 ```
 
 ```
-  symbol direction  quantity   entry_ts    exit_ts  entry_price  exit_price  …          pnl    return
-0    CCC      long    2617.0 2019-02-20 2019-03-17       123.26      110.36  … -34659.49566 -0.107448
-1    CCC      long    2898.0 2019-04-04 2019-04-10       110.31      115.88  …  15150.54114  0.047393
-2    BBB      long    2293.0 2019-02-20 2019-04-21       137.71      127.04  … -25364.68447 -0.080327
+  symbol entry_symbol direction  ...          pnl    return holding_seconds
+0    CCC          CCC      long  ... -34659.49566 -0.107448       2160000.0
+1    CCC          CCC      long  ...  15150.54114  0.047393        518400.0
+2    BBB          BBB      long  ... -25364.68447 -0.080327       5184000.0
+
+[3 rows x 12 columns]
 ```
+
+In an interactive session pandas fits the table to the width of the terminal (80 characters here) and hides the middle columns; a wider terminal shows more of them.
 
 An invalid config raises `vq.LabConfigError`, so a typo such as `"slipage"` fails immediately (`config has unknown keys ['slipage']`) instead of being ignored.
 

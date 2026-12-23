@@ -164,7 +164,8 @@ GP rate      fills 114  traded    2,172,865
   timeline plus a `trades` list with a `strategy` key (`to_table()`, `trades_table()`).
 * `apply_weights(multi, weights, *, schedule=None, drift=None, costs_bps=0, initial_cash=1,
   lookback=60, covariance="sample", options=None, calendar=None, execution="same_close",
-  periods_per_year=252) -> ComposedResult`: strategies are assets priced by their equity curves.
+  periods_per_year=None) -> ComposedResult`: strategies are assets priced by their equity curves.
+  `periods_per_year=None` infers the annualization of `stats` from the timeline's bar spacing.
   `weights` is a mapping, `"equal"`, `"inverse_vol"`, an optimiser name (incl. `herc`, `nco`, `schur`)
   or a callable `(rows, names) -> weights`. `schedule` is `None` (allocate once), an int (bars), a
   `Schedule`, a rule name or a rule spec. A rebalance moves the dollar amounts to `w_i V'` where
@@ -192,7 +193,10 @@ multi = stack({
     "hold": run_backtest(data, instruments, BuyAndHold(), config),
     "sma": run_backtest(data, instruments, SmaCrossover(fast=5, slow=20), config),
 })
-combined = apply_weights(multi, "inverse_vol", schedule="M", lookback=30, costs_bps=10)
+# synthetic bars fall on every calendar day but model a 252-day year
+combined = apply_weights(
+    multi, "inverse_vol", schedule="M", lookback=30, costs_bps=10, periods_per_year=252
+)
 print(strategy_correlation(multi)[0], round(combined.stats["total_fees"], 6) >= 0)
 ```
 

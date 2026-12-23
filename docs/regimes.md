@@ -114,6 +114,7 @@ vq.heatmap_analysis(trades, "vol_entry", "er_entry", "r_multiple", bins=(4, 4))
 - R-multiples express P&L in units of the risk at entry. The risk can be ATR (`atr:14`), volatility (`vol:20`) or a percentage (`pct:0.02`).
 - `mae` and `mfe` are the worst and best excursions while the trade was open, as a fraction of the entry price. `mae_r` and `mfe_r` express them in R.
 - Indicators are read at the closed bar before entry.
+- A trade held across a split, bonus issue or ticker change is measured on the bars of each ticker it was held in, with the prices before each change divided by its share ratio, so the path, the entry price and the risk are all per share held at the exit, and cash paid for a fraction of a share counts from the change on; the indicators are those of the entry ticker. The path ends with the last bar before the exit, also when the exit (a delisting payoff) falls on a day without a bar. A position seeded before its ticker's first bar is measured from that bar, without risk or indicators.
 
 Correlation can miss a non-linear relation, so bin the trades. Wide confidence intervals mean the sample is too small to conclude anything.
 
@@ -131,7 +132,8 @@ vq.Holdout(returns, score, ts, start=holdout_start).evaluate(sign=..., q=...)   
 ```
 
 - The metric is the Sharpe ratio of the filtered daily returns (`analytics.sharpe_ratio`, sample standard deviation), with time out of the market counted as zero return. A filter therefore cannot win just by trading less. A filter that never trades has no Sharpe: it is `None` in the results, and ranks as 0.0 when thresholds are smoothed or compared with random timing.
-- `Holdout` is single use per process by default. Pass `store=` (a file path, or a `Study`, whose sibling file `<db>.holdout.sqlite` is used) and the single use is also remembered by every later process: the file keeps the SHA-256 key of the data and start and the one result, and a second `evaluate` raises `HoldoutUsedError` even after a restart. `Study.seal` / `open_lockbox` keep their own record in the study database.
+- `walk_forward_filter` and `Holdout.evaluate` annualise with the periods per year of `ts` when they are datetimes (52 for weekly bars, 252 for daily ones, also on every day of the week, with a `UserWarning`, since `ts` do not say whether the bars are real) and with 252 when `ts` are bar numbers. The regime study knows its data source: real daily bars on every day of the week get 365 there, its `"synthetic"` data 252. `select_threshold`, `evaluate_filter` and `random_filter_benchmark` see returns only and use 252 unless you pass `periods_per_year`.
+- `Holdout` is single use per process by default. Pass `store=` (a file path, or a `Study`, whose sibling file `<db>.holdout.sqlite` is used) and the single use is also remembered by every later process: the file keys the realised return segment and timestamps, not the chosen score or warm-up (older entries are recognisable only for the original inputs), and keeps the one result, and a second `evaluate` raises `HoldoutUsedError` even after a restart. `Study.seal` / `open_lockbox` keep their own record in the study database.
 - Select from a plateau, not a peak.
 - If the filter does not sit in the right tail of the random-filter distribution, it adds no edge beyond reducing exposure.
 

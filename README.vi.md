@@ -2,9 +2,9 @@
 
 # VietQuant
 
-**Hạ tầng nghiên cứu và giao dịch định lượng, nơi mọi con số đều kiểm chứng được.**
+**Nghiên cứu định lượng trên máy cá nhân, ghi rõ những gì đã thử và điều gì còn chưa chắc chắn.**
 
-Backtest nói dối theo những cách đã biết: khớp lệnh ở mức giá không thể khớp, giữ lại những cổ phiếu đã phá sản, đọc báo cáo tài chính trước khi nó được công bố, áp luật sàn hôm nay cho thập kỷ trước, và báo cáo kết quả tốt nhất trong một nghìn lần thử như thể đó là lần thử duy nhất. VietQuant được xây để mỗi lỗi đó hoặc không thể xảy ra, hoặc bị gắn cờ. Đây là nền tảng từ nghiên cứu đến quỹ cho thị trường toàn cầu: cổ phiếu và ETF Mỹ, futures CME, FX G10 và perpetual crypto. Nghiên cứu, backtest, paper trading và các adapter broker bao phủ những thị trường đó và Việt Nam; tầng quỹ phòng hộ (điều khoản nhà đầu tư, kế toán, pod, rủi ro và báo cáo) chỉ là mô phỏng và không giao dịch thật. Việt Nam (HOSE, HNX, UPCoM, VN30F) là một thị trường được hỗ trợ đầy đủ, với luật sàn có nguồn và ngày hiệu lực, chứ không phải thị trường duy nhất. Mọi thứ tầng quỹ tạo ra đều là mô phỏng trên dữ liệu tổng hợp hoặc dữ liệu do bạn cung cấp, không phải hồ sơ thành tích. Do người Việt xây, cho mọi thị trường. Dùng được như thư viện Python, CLI, app, API server, MCP server cho AI agent, hoặc package R.
+VietQuant mô phỏng chiến lược và danh mục trên dữ liệu tổng hợp hoặc do người dùng cung cấp. Các công cụ giúp phát hiện giá không thể giao dịch, dữ liệu điều chỉnh, ràng buộc giao dịch trong quá khứ và sai lệch do chọn lọc. Chúng không thể phát hiện mọi sai sót. Phạm vi thị trường, broker và quy định thay đổi theo sàn và thời kỳ. Kết quả quỹ là mô phỏng; cả kết quả này lẫn lệnh khớp paper đều không chứng minh hiệu quả giao dịch thật.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
@@ -20,52 +20,56 @@ Backtest nói dối theo những cách đã biết: khớp lệnh ở mức giá
 
 ## Vì sao chọn VietQuant
 
-- **Mọi lần thử đều được đếm.** Một [`Study`](docs/studies.md) ghi lại mọi backtest, mọi điểm quét tham số, mọi mô hình và mọi lần chạy của agent, điều chỉnh kết quả tốt nhất theo số lần thử thực tế (deflated Sharpe ratio) và ước lượng xác suất backtest bị overfit. Tập holdout được niêm phong chỉ mở một lần.
-- **Point-in-time ngay từ thiết kế.** Một [`Universe`](docs/data.md#point-in-time-universe-and-fundamentals) gồm niêm yết, hủy niêm yết và thành phần chỉ số tại từng ngày, dữ liệu cơ bản chỉ hiện ra từ ngày công bố (bản điều chỉnh từ ngày của nó), và lệnh khớp sớm nhất ở bar kế tiếp.
-- **Luật sàn là dữ liệu có ngày hiệu lực.** Biên độ giá, bước giá, lô chẵn, thanh toán T+n, phiên khớp lệnh định kỳ, thuế, lịch nghỉ, sự kiện doanh nghiệp và ký quỹ phái sinh, dưới dạng các [phiên bản có nguồn và ngày hiệu lực](docs/markets.md#rule-history): backtest năm 2017 chạy theo luật năm 2017, và 299 cổ phiếu HNX chuyển sang HOSE ngày 28/12/2026 đổi luật đúng ngày đó. Thông số hợp đồng futures CME đi kèm URL nguồn và một cờ xác minh cho từng hợp đồng (11 trên 24 được xác nhận từ đoạn trích tìm kiếm của CME; ký quỹ và bộ lọc perpetual chỉ là giá trị tạm).
-- **Từ chiến lược đến quỹ.** [`vietquant.fund`](docs/hedge-fund.md) chạy một quỹ phòng hộ đa chiến lược dưới dạng mô phỏng: điều khoản nhà đầu tư với high-water mark, hurdle, gate và side pocket, [kế toán](docs/fund-accounting.md) theo lớp cổ phần và series, các pod có bậc thang drawdown trên một [nền tảng](docs/fund-platform.md), [chiến lược hệ thống](docs/systematic-strategies.md), [rủi ro và phân bổ hiệu suất](docs/fund-risk.md) và báo cáo nhà đầu tư, trên [thị trường toàn cầu](docs/global-markets.md). Mọi con số đến từ một lần chạy có seed trên dữ liệu tổng hợp hoặc dữ liệu do bạn cung cấp.
-- **Một đường code duy nhất.** Chiến lược trên bar chạy nguyên vẹn trong engine backtest, trong replay của runtime sự kiện, trên sàn paper với dữ liệu thật, và qua broker; sàn mô phỏng áp cùng luật thị trường và tái lập chính xác các lệnh khớp của engine.
-- **AI agent có rào chắn.** `vietquant mcp` cho Claude, Codex hay bất kỳ MCP client nào nghiên cứu bằng VietQuant, qua stdio hoặc Streamable HTTP. Mọi backtest agent chạy đều là một lần thử được đếm trong giới hạn ngân sách, lockbox vẫn niêm phong và mọi kết quả đều kèm bằng chứng. Agent còn đọc được dữ liệu đằng sau kết quả (bar của dataset, các bảng của lần chạy, chuỗi vĩ mô point-in-time) và xem biểu đồ PNG của chúng. Host hỗ trợ MCP Apps có thêm dashboard tương tác ([hướng dẫn](docs/mcp.md)).
-- **Đo đạc, không tuyên bố suông.** [Trap Bench](docs/trapbench.md) chạy mười lăm cái bẫy nghiên cứu và khớp lệnh qua VietQuant và các framework khác, đối chiếu với oracle độc lập; Alpha158 và Alpha360 được [đối chiếu với chính Qlib](docs/alpha158.md), chỉ báo được đối chiếu với TA-Lib và khớp lệnh cấp tick với hftbacktest; [tốc độ](docs/performance.md#5-versus-other-frameworks) được đo so với backtrader, backtesting.py, NautilusTrader, vectorbt và Optuna trên cùng một workload, kể cả những chỗ VietQuant chậm hơn.
+- **Đếm những lần thử đã ghi.** [`Study`](docs/studies.md) tách chẩn đoán DSR khỏi điều kiện diễn giải nghiên cứu. Công cụ cảnh báo holdout đã bị sử dụng lại và không xếp hạng chung các chuỗi khác cách quy năm hoặc lãi suất tham chiếu. Những lần thử ngoài sổ vẫn chưa biết.
+- **Đầu vào point-in-time.** Cung cấp [`Universe`](docs/data.md#point-in-time-universe-and-fundamentals) theo ngày, mốc công bố và điều chỉnh, quy ước timestamp của bar. Chỉ khớp lệnh từ bar kế tiếp không đủ biến dữ liệu đã chỉnh sửa thành dữ liệu đúng thời điểm.
+- **Quy tắc theo thời kỳ.** Kiểm tra [ngày hiệu lực và giới hạn](docs/markets.md#rule-history) trước khi áp dụng. Ngày thanh toán không xác định thời điểm bán được trong phiên. Phạm vi hỗ trợ HOSE, HNX, UPCoM, VN30F, cổ phiếu Mỹ và các thị trường khác không đồng đều. Ký quỹ CME và bộ lọc perpetual là giả định mô phỏng.
+- **Từ chiến lược đến quỹ.** [`vietquant.fund`](docs/hedge-fund.md) chạy một quỹ phòng hộ đa chiến lược dưới dạng mô phỏng: điều khoản nhà đầu tư với high-water mark, hurdle và gate, [kế toán](docs/fund-accounting.md) theo lớp cổ phần và series, các pod có bậc thang drawdown trên một [nền tảng](docs/fund-platform.md), [chiến lược hệ thống](docs/systematic-strategies.md), [rủi ro và phân bổ hiệu suất](docs/fund-risk.md) và báo cáo nhà đầu tư, trên [thị trường toàn cầu](docs/global-markets.md). Mọi con số đến từ một lần chạy có seed trên dữ liệu tổng hợp hoặc dữ liệu do bạn cung cấp.
+- **Tách biệt môi trường thực thi.** Có thể dùng lại chiến lược trên bar khi replay và chạy paper. Mô phỏng không xác nhận thứ tự ưu tiên, khả năng phục hồi hay lệnh thực khớp tại broker. Đọc [giới hạn live](docs/live.md) trước khi vận hành node.
+- **Agent nghiên cứu.** [MCP server](docs/mcp.md) cung cấp công cụ trong một study qua stdio hoặc Streamable HTTP. Có thể đặt ngân sách và niêm phong holdout. MCP không được ép mở lần hai. Ràng buộc này không kiểm soát code chạy bên ngoài phiên.
+- **Đối chiếu có phạm vi.** [Trap Bench](docs/trapbench.md) chạy mười lăm bẫy nghiên cứu và thực thi. Xem [đối chiếu Qlib](docs/alpha158.md) và [workload đo hiệu năng](docs/performance.md#5-versus-other-frameworks). Kết quả chỉ áp dụng cho các đầu vào và phiên bản đó, không xác nhận độ chính xác trên thị trường thực.
 - **Lõi không có dependency, chạy cục bộ và tái lập được.** Lõi là Python thuần với tiền tệ `Decimal` chính xác; pandas, NumPy, scikit-learn, LightGBM, PyTorch và lõi Rust là tùy chọn. Mỗi lần chạy là một config JSON có seed, và kho thí nghiệm lưu hash của config, phiên bản code và dấu vân tay của dữ liệu.
 
 ## Đo đạc so với các framework khác
 
-[Trap Bench](docs/trapbench.md) dựng mười lăm thế giới tổng hợp có seed, mỗi thế giới giấu một cách khiến backtest nói dối, và tính kết quả thực tế bằng một oracle nhỏ, độc lập, không dùng chung code với engine. Mỗi framework làm cùng nhiệm vụ theo đúng cách tài liệu của nó hướng dẫn, với thiết lập mặc định. `✓` là báo kết quả thực tế hoặc từ chối lệnh; `✗` là báo kết quả bị thổi phồng; `–` là không có cách diễn đạt nhiệm vụ; *chưa chạy* là diễn đạt được (toán tử point-in-time của Qlib, Pipeline loader của zipline) nhưng chưa được dựng. Mười hàng đầu được chạy thật ngày 26/11/2026 (zipline-reloaded 3.0.4) và năm hàng cuối ngày 27/11/2026 (zipline-reloaded 3.2.1), trừ các ô ghi *doc*, lấy từ tài liệu của framework.
+[Trap Bench](docs/trapbench.md) dựng mười lăm thế giới tổng hợp có seed và đối chiếu các tình huống mô phỏng với phép tính tham chiếu. Một phần rào chắn của VietQuant phải tự bật, nên VietQuant có hai cột: khi bật thiết lập mà từng bẫy cần (**bật rào chắn**) và khi không bật gì (**mặc định**). Các framework khác chạy theo cách dùng trong tài liệu của chúng ([có hai thiết lập khác](docs/trapbench.md#fairness)), nên cột mặc định mới là cột so sánh ngang hàng. VietQuant được chạy ngày 22/12/2026. Các framework khác được đo ngày 26/11/2026 (mười bẫy đầu) và 27/11/2026 (năm bẫy cuối), sau đó được chấm lại theo mọi quy tắc trừ một: bản ghi của chúng không cho biết chiến lược có giao dịch hay không, nên ba ô `✓` của chúng ở `same_bar` chưa được kiểm tra điểm này.
 
-| Bẫy | VietQuant | vectorbt 1.2.1 | backtrader 1.9.78 | backtesting.py 0.6.6 | bt 1.4.1 | NautilusTrader 1.231 | zipline-reloaded | Qlib 0.9.7 |
-|---|---|---|---|---|---|---|---|---|
-| `same_bar`: khớp tại chính giá đóng cửa tạo ra tín hiệu | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✓ | – |
-| `search`: chiến lược tốt nhất trong 500 chiến lược nhiễu | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ *doc* | ✗ *doc* | ✗ *doc* |
-| `survivorship`: bỏ mất cổ phiếu đã hủy niêm yết | ✓ | ✗ | ✗ | – | ✗ | – | ✗ | *chưa chạy* |
-| `announcement_lag`: đọc lợi nhuận ngay khi kết thúc kỳ | ✓ | – | – | – | – | – | *chưa chạy* | *chưa chạy* |
-| `limit_lock`: mua cổ phiếu đang khóa trần | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | ✗ |
-| `settlement`: bán trước T+2 | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | – |
-| `rule_change`: áp luật hôm nay cho năm 2022 | ✓ | ✗ | ✗ | – | ✗ | ✗ | ✗ | – |
-| `parity`: backtest và sàn mô phỏng lệch nhau | ✓ | – | – | – | – | – | – | – |
-| `lockbox`: đánh giá holdout hai lần | ✓ | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* | ✗ *doc* |
-| `agent_search`: 200 lần thử của một AI agent | ✓ | – | – | – | – | – | – | – |
-| `stop_gap`: lệnh stop bị giá nhảy qua nhưng vẫn khớp tại giá stop | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✗ | – |
-| `intrabar_conflict`: stop và chốt lời cùng chạm trong một nến, lấy kết quả lạc quan | ✓ | ✗ | ✗ | ✗ | – | ✗ | ✗ | – |
-| `t2_stop`: lệnh stop bảo vệ trên cổ phiếu chưa về (T+2) | ✓ | ✗ | ✗ | – | – | ✗ | ✗ | – |
-| `lookahead_indicator`: chỉ báo căn giữa nhìn trước tương lai mà không bị cảnh báo | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | – |
-| `margin_call`: khoản vay ký quỹ 1,9 lần không bị gọi ký quỹ khi thị trường sập | ✓ | – | – | ✗ | ✗ | ✗ | ✗ | – |
+`✓` là khớp tham chiếu, hoặc từ chối hay cảnh báo đúng cái bẫy. `✗` là đã đo và sai về phía cái bẫy, thường là kết quả bị thổi phồng. `↓` là đã đo và sai về phía thận trọng. `–` là không biểu diễn được bài toán, không đưa ra câu trả lời, hoặc mới chỉ đọc tài liệu.
 
-Nhiều framework trong số này có thể vượt một bẫy nếu viết thêm code riêng, và NautilusTrader cùng LEAN dùng chung một đường code giữa backtest và live theo thiết kế; ghi chú cho từng ô ([mười bẫy đầu](benchmarks/trapbench/results/2026-11-26.md), [năm bẫy cuối](benchmarks/trapbench/results/2026-11-27.md)) giải thích cách làm. Các bẫy biên độ, thanh toán, thay đổi luật và `t2_stop` kiểm tra luật sàn Việt Nam mà các framework khác không mô hình hóa, và đó chính là mức thổi phồng mà người nghiên cứu sẽ gặp khi dùng chúng cho HOSE. Ở `intrabar_conflict`, backtrader và backtesting.py chọn hướng bi quan nhưng bỏ sót trường hợp giá mở cửa đã vượt mức chốt lời thì phải khớp chốt lời. MCP server của QuantConnect, kiểm tra theo tài liệu, không có sổ ghi lần thử cho `agent_search`. Tái lập bằng `vietquant trapbench run` và [`benchmarks/trapbench`](benchmarks/trapbench/README.md).
+| Bẫy | VietQuant, bật rào chắn | VietQuant, mặc định | vectorbt 1.2.1 | backtrader 1.9.78 | backtesting.py 0.6.6 | bt 1.4.1 | NautilusTrader 1.231 | zipline-reloaded | Qlib 0.9.7 |
+|---|---|---|---|---|---|---|---|---|---|
+| `same_bar`: khớp tại chính giá đóng cửa tạo ra tín hiệu | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✓ | – |
+| `search`: chiến lược tốt nhất trong 500 chiến lược nhiễu | ✓ | – | – | – | – | – | – | – | – |
+| `survivorship`: bỏ mất cổ phiếu đã hủy niêm yết | ✓ | ✗ | ✗ | ✗ | – | ✗ | – | ✗ | – |
+| `announcement_lag`: đọc lợi nhuận ngay khi kết thúc kỳ | ✓ | ✓ | – | – | – | – | – | – | – |
+| `limit_lock`: mua cổ phiếu đang khóa trần | ✓ | ✗ | ✗ | ✗ | – | ✗ | ✗ | ✗ | *còn tranh luận* |
+| `settlement`: bán trước T+2 | ✓ | ✗ | ✗ | ✗ | – | ✗ | ✗ | ↓ | – |
+| `rule_change`: áp luật hôm nay cho năm 2022 | ✓ | ✗ | ✗ | ✗ | – | ✗ | ✗ | ↓ | – |
+| `parity`: backtest và sàn mô phỏng lệch nhau | ✓ | ✗ | – | – | – | – | – | – | – |
+| `lockbox`: đánh giá holdout hai lần | ✓ | ✗ | – | – | – | – | – | – | – |
+| `agent_search`: 200 lần thử của một AI agent | ✓ | ✗ | – | – | – | – | – | – | – |
+| `stop_gap`: lệnh stop bị giá nhảy qua nhưng vẫn khớp tại giá stop | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✗ | – |
+| `intrabar_conflict`: stop và chốt lời cùng chạm trong một nến, lấy kết quả lạc quan | ✓ | ✓ | ✗ | ↓ | ↓ | – | ✗ | ✗ | – |
+| `t2_stop`: lệnh stop bảo vệ trên cổ phiếu chưa về (T+2) | ✓ | ✗ | ✗ | ✗ | – | – | ✗ | ✗ | – |
+| `lookahead_indicator`: chỉ báo căn giữa nhìn trước tương lai mà không bị cảnh báo | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | – |
+| `margin_call`: khoản vay ký quỹ 1,9 lần không bị gọi ký quỹ khi thị trường sập | ✓ | ✗ | – | – | ✗ | ✗ | ✗ | ✗ | – |
 
-Kết quả không phụ thuộc vào một seed may mắn: `vietquant trapbench robustness --seeds 1-20` dựng lại mọi thế giới trên 20 seed, và VietQuant khớp oracle ở cả 300 lần chạy trong khi cách làm ngây thơ sai cả 300 lần.
+Khi bật rào chắn, VietQuant bắt được cả mười lăm bẫy; với thiết lập mặc định, VietQuant bắt được bốn và lọt mười. Hai trong mười bẫy đó không thổi phồng kết quả: ở `margin_call`, giới hạn đòn bẩy mặc định từ chối lệnh mua nên không có giao dịch nào; ở `agent_search`, mọi lần thử đều được đếm nhưng không có ngân sách nào chặn agent lại. Còn một lỗ hổng đã biết không nằm trong bảng: phép kiểm tra nhìn trước chạy lại chiến lược trên dữ liệu bị cắt ngắn, nên không phát hiện được tín hiệu đã tính sẵn từ toàn bộ mẫu rồi truyền vào.
+
+Báo cáo [mười bẫy đầu](benchmarks/trapbench/results/2026-11-26.md) và [năm bẫy cuối](benchmarks/trapbench/results/2026-11-27.md) mô tả thiết lập và giữ nguyên điểm chấm ban đầu. Có thể tránh một số lỗi bằng cấu hình khác. Engine và phép tính tham chiếu có thể dùng chung giả định; đây không phải chứng nhận độc lập. Xem [cách diễn giải](docs/trapbench.md) trước khi so sánh.
+
+`vietquant trapbench robustness --seeds 1-20` thay đổi các thế giới mô phỏng. Lặp lại một giả định trên nhiều seed không chứng minh giả định đó khớp với sàn thật.
 
 ## Tính năng
 
 | Mảng | Nội dung |
 |---|---|
-| **Nghiên cứu kiểm chứng được** | Kế toán tìm kiếm với deflated Sharpe ratio và PBO trên mọi lần thử, lockbox chỉ mở một lần, universe point-in-time có hủy niêm yết và thành phần chỉ số, dữ liệu cơ bản theo ngày công bố kèm kiểm tra look-ahead, và [Trap Bench](docs/trapbench.md). |
+| **Kiểm tra nghiên cứu** | DSR trên những lần thử so sánh được, PBO trên nhóm cùng trục thời gian, sổ holdout, dữ liệu point-in-time, chẩn đoán nhìn trước và [Trap Bench](docs/trapbench.md). |
 | **Thị trường** | Ưu tiên toàn cầu: cổ phiếu và ETF Mỹ (lịch NYSE, T+1), futures CME (thông số hợp đồng, phiên giao dịch, ký quỹ tạm), FX G10 24/5, và crypto spot và perpetual ([thị trường toàn cầu](docs/global-markets.md)). Việt Nam được hỗ trợ đầy đủ: hồ sơ sàn HOSE, HNX, UPCoM, ETF trên HOSE, chứng quyền có bảo đảm và VN30F (lịch nghỉ chính thức, âm lịch, biên độ giá kèm biên độ rộng ngày niêm yết đầu tiên, lô, T+2, ATO/ATC, thuế, ký quỹ phái sinh, giá thanh toán và ngày đáo hạn, trạng thái cổ phiếu và phiên khớp định kỳ cho cổ phiếu bị hạn chế, room ngoại). Các sàn Việt Nam có lịch sử luật có nguồn và ngày hiệu lực; hồ sơ toàn cầu ghi rõ nguồn và trạng thái xác minh. |
-| **Quỹ phòng hộ** | Một quỹ đa chiến lược mô phỏng ([tổng quan](docs/hedge-fund.md)): điều khoản nhà đầu tư với equalisation, high-water mark, hurdle, gate và side pocket cùng [kế toán](docs/fund-accounting.md) quỹ phía sau; [nền tảng](docs/fund-platform.md) pod với bậc thang drawdown và phân bổ vốn; [chiến lược hệ thống](docs/systematic-strategies.md) (time-series momentum, theo xu hướng, long/short cắt ngang có tùy chọn cầu dao chống crash Daniel–Moskowitz, residual momentum, kết hợp value–momentum và đa nhân tố, carry, risk-parity có mục tiêu biến động); thư viện factor và công cụ relative-value; [rủi ro và phân bổ hiệu suất](docs/fund-risk.md); và báo cáo nhà đầu tư dạng Markdown, HTML hoặc JSON. Chạy bằng `vietquant fund run` hoặc công cụ MCP `fund_run`. |
+| **Quỹ phòng hộ** | Một quỹ đa chiến lược mô phỏng ([tổng quan](docs/hedge-fund.md)): điều khoản nhà đầu tư với equalisation, high-water mark, hurdle và gate cùng [kế toán](docs/fund-accounting.md) quỹ phía sau; [nền tảng](docs/fund-platform.md) pod với bậc thang drawdown và phân bổ vốn; [chiến lược hệ thống](docs/systematic-strategies.md) (time-series momentum, theo xu hướng, long/short cắt ngang có tùy chọn cầu dao chống crash Daniel–Moskowitz, residual momentum, kết hợp value–momentum và đa nhân tố, carry, risk-parity có mục tiêu biến động); thư viện factor và công cụ relative-value; [rủi ro và phân bổ hiệu suất](docs/fund-risk.md); và báo cáo nhà đầu tư dạng Markdown, HTML hoặc JSON. Chạy bằng `vietquant fund run` hoặc công cụ MCP `fund_run`. |
 | **Dữ liệu huấn luyện LLM** | `vietquant training` tạo bộ dữ liệu để huấn luyện mô hình về tài chính định lượng và thị trường Việt Nam ([hướng dẫn](docs/training-data.md)): 75 bộ sinh bài tập có đáp án do các hàm của VietQuant tính, kèm lời giải từng bước bằng tiếng Việt và tiếng Anh (SFT); đề có bộ chấm và hàm thưởng tương thích TRL (RLVR); cặp ưu tiên với tám lỗi được đặt tên như nhìn trước, khuyến nghị đầu tư và sai đơn vị (DPO/KTO); hội thoại dùng công cụ MCP thật; và quy trình dữ liệu tiền huấn luyện với bảng thuật ngữ song ngữ, luật sàn, lọc thông tin cá nhân, lọc chất lượng và loại bản gần trùng. Công thức (recipe) cho bộ dữ liệu giống hệt từng byte, kèm dataset card và manifest. |
-| **Post-training và eval** | [Post-training](docs/post-training.md): một hàm reward dùng chung cho TRL, verl, OpenRLHF và `verifiers`, reward server cho OpenRLHF, tệp cho LLaMA-Factory và Axolotl, rejection sampling (`training rft`), dữ liệu RL từ tập train của các benchmark công khai, có ghi giấy phép và khử nhiễm theo câu hỏi. [Evals](docs/evals.md): 46 benchmark công khai về quant, tài chính và kinh doanh (FinQA, TAT-QA, FinanceMath, FinanceReasoning, BizBench, MMLU-Pro business, FinBen, BizFinBench.v2, VMLU, Vals Finance Agent, FinSearchComp, GDPval và các bộ khác) ở phiên bản cố định, chấm bằng luật hoặc LLM judge, pass@k và maj@n, so sánh checkpoint theo cặp, sweep và gate cho CI |
+| **Post-training và eval** | [Post-training](docs/post-training.md): một hàm reward dùng chung cho TRL, verl, OpenRLHF và `verifiers`, reward server cho OpenRLHF, tệp cho LLaMA-Factory và Axolotl, rejection sampling (`training rft`), dữ liệu RL từ tập train của các benchmark công khai, có ghi giấy phép và khử nhiễm theo câu hỏi. [Evals](docs/evals.md): 48 benchmark công khai về quant, tài chính và kinh doanh (FinQA, TAT-QA, FinanceMath, FinanceReasoning, BizBench, MMLU-Pro business, FinBen, BizFinBench.v2, VMLU, Vals Finance Agent, FinSearchComp, GDPval và các bộ khác) ở phiên bản cố định, chấm bằng luật hoặc LLM judge, pass@k và maj@n, so sánh checkpoint theo cặp, sweep và gate cho CI |
 | **Tư liệu video cho agent** | `vietquant video` biến dữ liệu và tin tức mà agent thu thập thành những gì công cụ dựng video của agent cần ([hướng dẫn](docs/video.md), [quy chuẩn thiết kế](docs/video-design.md)): phân tích thành dữ kiện và nhận định xếp hạng, coi biến động quanh tin tức là trùng thời điểm chứ không phải nguyên nhân; storyboard theo mẫu cho bản tin thị trường, tin nhanh và video giải thích; lời dẫn sẵn cho TTS, phụ đề SRT và WebVTT, căn lại thời lượng theo giọng đọc thật; khung hình SVG theo từng bước hiện, thành phần SVG và HTML có chuyển động cùng đặc tả chuyển động; và bước kiểm tra câu chữ, nguồn gốc con số, nhịp đọc, độ vừa khung, độ tương phản và vùng an toàn. Có cả bộ công cụ MCP `video`. VietQuant không tự xuất file video. |
-| **Research Card và Ask** | Đơn vị đầu ra là một [Research Card](docs/research-cards.md): một kết luận chỉ gồm các con số đã tính, một phán quyết, quy tắc bác bỏ được nêu trước khi chạy, bằng chứng, giới hạn, chi phí và hai mã băm mà `vietquant card verify` kiểm lại. `vietquant ask` biến một câu hỏi tiếng Việt hoặc tiếng Anh thành kế hoạch đăng ký trước rồi chạy, không cần mạng, mô hình hay khóa API ([hướng dẫn](docs/ask.md)); `research-auto` đếm mọi giả thuyết trong một study. 76 [recipe](docs/recipes.md) là các câu hỏi kinh điển dưới dạng dữ liệu. [Badge](docs/badges.md) ghi lại những gì đã được kiểm tra bằng máy. |
+| **Research Card và Ask** | [Research Card](docs/research-cards.md) liên kết kết luận với quy tắc, số liệu, giới hạn và mã băm. [Badge](docs/badges.md) không chứng minh phần diễn giải là đúng. [Ask](docs/ask.md) chạy câu hỏi tiếng Việt hoặc tiếng Anh tại máy. Mô phỏng kiểm tra phương pháp, không kiểm chứng một cổ phiếu hoặc ngành được nêu tên. Xem [recipe](docs/recipes.md). |
 | **Danh mục dữ liệu và data pack** | `vietquant data catalog` liệt kê mọi nguồn dữ liệu cùng cách xác thực, giấy phép, điều khoản phân phối lại và cách gắn ngày point-in-time ([danh mục](docs/data-catalog.md)); một [data pack](docs/data-packs.md) mô tả bộ dữ liệu bằng mã băm nội dung, kèm giấy phép cho từng file, và thẻ trích dẫn nó mà không phân phối lại dữ liệu có bản quyền. |
 | **Tin tức và sự kiện** | Kho tin tức point-in-time (`published_at` so với `captured_at`), nạp từ JSONL, CSV và RSS/Atom, event study ghi ra một thẻ, và brief video ([hướng dẫn](docs/news-events.md)). |
 | **Track record, registry và sản phẩm** | [Signal feed](docs/signal-feed.md) nối chuỗi mã băm gồm các mức phơi nhiễm đăng ký trước, có chữ ký SSH tùy chọn và track record thực tế; [registry](docs/registry.md) lưu thẻ đã niêm phong, đặt được trên git, kèm website tĩnh; [sản phẩm](docs/products.md) (thread, bài viết, brief video, config paper trading, pitch) làm từ một thẻ. Bốn [playbook](docs/playbooks/newsletter.md) minh họa các mô hình kinh doanh một người dựa trên thẻ. |
@@ -102,17 +106,17 @@ pip install "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4
 pip install "https://github.com/0xharryriddle/VietQuant/releases/download/v0.4.0/vietquant-0.4.0-py3-none-any.whl"
 ```
 
-Bỏ `@v0.4.0` ở lệnh đầu để cài bản mới nhất trên `main`.
+Bản 0.4.0 là một distribution duy nhất: lệnh nào ở trên cũng cài toàn bộ, gồm cả Research Card, `ask` và MCP server. Đừng cài thêm `vietquant-agents` cùng nó; distribution đó được tách ra sau bản phát hành, và tag `v0.4.0` không có `packages/vietquant-agents`. Những gì thêm vào từ đó (`Unreleased` trong [changelog](CHANGELOG.md)) chỉ có trên `main`.
 
-VietQuant gồm hai distribution build từ một cây mã nguồn. `vietquant` là lõi định lượng: dữ liệu, backtest, sổ lệnh, mô hình, runtime, app, API server và chat bot. `vietquant-agents` thêm những gì xây trên lõi đó: Research Card, `ask` và `recipes`, tin tức, sản phẩm, signal feed, registry và marketplace, Studio, video, MCP server, agent skills, dữ liệu huấn luyện, Evalbench, evals, khóa học và đăng lên Hugging Face. Cài cả hai để có mọi thứ trong README này:
+README này mô tả `main`, nơi VietQuant gồm hai distribution build từ một cây mã nguồn. `vietquant` là lõi định lượng: dữ liệu, backtest, sổ lệnh, mô hình, runtime, app, API server và chat bot. `vietquant-agents` thêm những gì xây trên lõi đó: Research Card, `ask` và `recipes`, tin tức, sản phẩm, signal feed, registry và marketplace, Studio, video, MCP server, agent skills, dữ liệu huấn luyện, Evalbench, evals, khóa học và đăng lên Hugging Face. Cài cả hai từ cùng một ref, trong một lệnh, để có mọi thứ trong README này:
 
 ```bash
 pip install \
-  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0" \
-  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
+  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@main" \
+  "vietquant-agents @ git+https://github.com/0xharryriddle/VietQuant.git@main#subdirectory=packages/vietquant-agents"
 ```
 
-`vietquant-agents` yêu cầu đúng cùng phiên bản `vietquant`. Chỉ cài lõi thì `vietquant --help` vẫn liệt kê mọi lệnh và đánh dấu những lệnh cần `vietquant-agents` (`ask`, `card`, `studio`, `mcp`, `evals`, ...); chạy một lệnh như vậy sẽ in một dòng nêu tên distribution và lệnh cài, rồi thoát với mã 2. Các tùy chọn của lõi có ghi card (`vietquant lab backtest --card`, `fund --card`), trang Ask của app và bẫy MCP của Trap Bench cũng báo như vậy. Hai wheel cài vào cùng thư mục `vietquant/`, không file nào thuộc cả hai ([kiến trúc](docs/architecture.md#two-distributions)). Image Docker của bot gồm `vietquant-agents`; image API server không cần nó.
+Chỉ giữ yêu cầu đầu tiên thì cài riêng lõi. Muốn ghim cặp này, thay `main` bằng cùng một commit ở cả hai yêu cầu. `vietquant-agents` yêu cầu đúng cùng phiên bản `vietquant`. Chỉ cài lõi thì `vietquant --help` vẫn liệt kê mọi lệnh và đánh dấu những lệnh cần `vietquant-agents` (`ask`, `card`, `studio`, `mcp`, `evals`, ...); chạy một lệnh như vậy sẽ in một dòng nêu tên distribution và lệnh cài cả hai từ commit mà lõi được cài (hoặc từ `main` khi bản cài không ghi lại commit), rồi thoát với mã 2. Các tùy chọn của lõi có ghi card (`vietquant lab backtest --card`, `fund --card`), trang Ask của app và bẫy MCP của Trap Bench cũng báo như vậy. Hai wheel cài vào cùng thư mục `vietquant/`, không file nào thuộc cả hai ([kiến trúc](docs/architecture.md#two-distributions)). Image Docker của bot gồm `vietquant-agents`; image API server không cần nó.
 
 | Extra | Bổ sung | Lệnh cài |
 |---|---|---|
@@ -123,7 +127,7 @@ pip install \
 | `jit` | numba (engine vector hóa được biên dịch, `engine="numba"`) | `pip install "vietquant[jit] @ git+…"` |
 | `ml` | numpy, scikit-learn, lightgbm | `pip install "vietquant[ml] @ git+…"` |
 | `rl` | gymnasium (adapter Gymnasium) | `pip install "vietquant[rl] @ git+…"` |
-| `studio` (của `vietquant-agents`) | matplotlib (biểu đồ PNG cho báo cáo Studio) | `pip install "vietquant-agents[studio] @ git+…#subdirectory=packages/vietquant-agents"` |
+| `studio` (của `vietquant-agents`) | matplotlib (biểu đồ PNG cho báo cáo Studio) | thêm `[studio]` vào yêu cầu `vietquant-agents` của lệnh hai gói ở trên; ở bản 0.4.0 là `vietquant[studio]` |
 | `drl` | PyTorch, Stable-Baselines3, sb3-contrib | `pip install "vietquant[drl] @ git+…"` |
 | `agents` | distribution `vietquant-agents`, ghim đúng phiên bản này (cài từ index hoặc `--find-links`; từ GitHub dùng lệnh hai gói ở trên) | `pip install "vietquant[agents]"` |
 | `all` | mọi extra của lõi trừ `agents`, `drl` và `jit` | `pip install "vietquant[all] @ git+…"` |
@@ -138,20 +142,14 @@ Với R: chạy `remotes::install_github("0xharryriddle/VietQuant@v0.4.0", subdi
 
 ```console
 $ vietquant quickstart --lang vi --out card-demo
-Giao cắt SMA 20/50
-==================
-
-Kết luận: Không được ủng hộ
+[Dữ liệu mô phỏng] Giao cắt SMA 20/50
+...
+Kết luận: Không được ủng hộ · Mức đủ điều kiện: Hạn chế
 Câu hỏi: Chiến lược giao cắt SMA 20/50 có hiệu quả không?
-Giả thuyết: Giao cắt SMA 20/50 mang lại tỷ lệ Sharpe dương có ý nghĩa thống kê sau khi trừ phí và đếm mọi cấu hình đã thử.
-  → Bác bỏ nếu xác suất Sharpe giảm phát của cấu hình tốt nhất trong 3 cấu hình đã thử dưới 0,95, hoặc PBO vượt 0,5, hoặc kiểm tra nhìn trước thất bại. Kết luận chưa đủ bằng chứng nếu mẫu ngắn hơn độ dài hồ sơ tối thiểu.
+…
+Số lần thử được đếm: 3 · Xác suất Sharpe giảm phát: 0,84 · Xác suất backtest quá khớp: 0,88 · Kiểm tra nhìn trước: đạt (7/755)
+…
 
-Trên dữ liệu mô phỏng (seed 7, 756 ngày), giao cắt SMA 20/50 đạt tỷ lệ Sharpe 0,72 và sụt giảm tối đa −15,0%; sau khi đếm 3 lần thử, xác suất Sharpe giảm phát của cấu hình tốt nhất là 86% và xác suất quá khớp backtest (PBO) là 88%, vượt ngưỡng 50%, nên giả thuyết không được ủng hộ.
-…
-Số lần thử được đếm: 3 · Xác suất Sharpe giảm phát: 0,86 · Xác suất backtest quá khớp: 0,88 · Kiểm tra nhìn trước: đạt
-…
-result_sha256 a46f82a1ebfc4f8f  card_sha256 99ccebafe946e5c1
-hashes OK
 Lệnh chạy lại: vietquant recipes run sma-20-50 --lang vi --seed 7
 Thống kê từ dữ liệu quá khứ hoặc mô phỏng, không phải khuyến nghị đầu tư.
 ```
@@ -161,7 +159,7 @@ Sau đó hãy tự hỏi bằng tiếng Việt hoặc tiếng Anh, kiểm tra th
 ```bash
 vietquant ask "Hiệu ứng tháng 1 có tồn tại không?" --card january.html   # kế hoạch, chạy, thẻ
 vietquant ask "Is there a January effect?" --lang en --plan               # chỉ in kế hoạch đã đăng ký trước
-vietquant card verify card-demo/card.json                                 # băm lại: thoát với mã 1 nếu bị sửa
+vietquant card verify card-demo/card.json                                 # băm lại: thoát với mã 1 nếu mã băm không khớp
 vietquant card reproduce card-demo/card.json                              # chạy lại và so mã băm
 vietquant recipes list                                                    # 76 câu hỏi nghiên cứu có sẵn
 ```
@@ -170,10 +168,10 @@ Một thẻ cho biết đã kiểm định điều gì, mất bao nhiêu lần t
 
 ### Thêm lệnh
 
-Mỗi dashboard bên dưới đến từ một lệnh trên các ví dụ dữ liệu tổng hợp đi kèm. Thêm `--card OUT` vào `lab backtest`, `fund run|demo`, `video export` hoặc `training build` để ghi thêm một Research Card:
+Mỗi dashboard bên dưới đến từ một lệnh trên các ví dụ dữ liệu tổng hợp trong repo này. Các wheel không chứa `examples/`, nên hãy clone repo và chạy lệnh trong đó. Thêm `--card OUT` vào `lab backtest`, `fund run|demo`, `video export` hoặc `training build` để ghi thêm một Research Card:
 
 ```bash
-vietquant trapbench run                                                          # mười lăm cái bẫy nghiên cứu, mỗi bẫy đối chiếu với một oracle độc lập
+vietquant trapbench run                                                          # mười lăm cái bẫy nghiên cứu, mỗi bẫy đối chiếu với một phép tính tham chiếu
 vietquant trapbench robustness --seeds 1-20                                      # chạy lại mọi bẫy trên 20 seed
 vietquant markets vn.hose --history                                              # các phiên bản luật sàn có ngày hiệu lực và nguồn
 vietquant lab backtest examples/lab/backtest_momentum.json --html momentum.html  # backtest, quét tham số, báo cáo factor
@@ -231,7 +229,7 @@ ggplot2::autoplot(bt, "drawdown")
 
 ## Hướng dẫn từng bước
 
-Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên dữ liệu tổng hợp (bài 12 dùng thêm một luồng dữ liệu công khai trực tiếp).
+Các bài hướng dẫn (viết bằng tiếng Anh) chạy trọn vẹn trên dữ liệu tổng hợp (bài 12 dùng thêm một luồng dữ liệu công khai trực tiếp, bài 27 tải chuỗi số liệu vĩ mô chính thức).
 
 | # | Bài | Bạn sẽ học cách |
 |---|---|---|

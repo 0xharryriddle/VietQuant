@@ -24,7 +24,7 @@ uv pip install --python ~/vq-ft/.venv/bin/python mlx-lm
 | --- | --- |
 | data | `training build` with seed 7, 4,000 problems in Vietnamese and English, worked solutions, chat format: 7,790 train and 210 validation rows |
 | train | `mlx_lm lora` on `Qwen/Qwen2.5-0.5B-Instruct`: 16 layers, batch 8, learning rate 1e-4, 1,500 steps, loss on the answer only (`--mask-prompt`), seed 0 |
-| eval | two problems per generator from seed 900 (a disjoint seed range), both languages; any problem whose prompt text also occurs in the training split is dropped; greedy decoding, 400 new tokens; every response graded by `training.verify.score` on its final answer line |
+| eval | two problems per generator from the held-out input partition, found from seed 900 on (`training.tasks.generate_heldout`: no training recipe draws them), both languages; a prompt-text check against the training split stays as a guard (`dropped_seen_in_training`); greedy decoding, 400 new tokens; every response graded by `training.verify.score` under scorer policy `answer/2`, which the summary records |
 
 ## Result of one run
 
@@ -37,7 +37,10 @@ Measured on 2026-12-03 on an Apple silicon Mac (MLX 0.32 via `mlx-lm` 0.32.2). T
 | + VietQuant LoRA | 170 | 5.9% | 2.4% to 9.4% | 170 of 170 |
 
 26 of the 196 generated problems were dropped because the same prompt text was in the training
-split.
+split. This run predates the held-out input partition: its evaluation drew seed-900 problems
+and dropped prompt-text repeats, and it was graded on the final answer line (policy `answer/1`).
+The current script draws held-out problems instead, so its numbers are not comparable with
+these.
 
 How to read this:
 

@@ -14,10 +14,12 @@ measure on a real venue instead of guessing, and this page covers all four:
 | **Calibration** | `vietquant.hft.calibrate` | Feed latency quantiles, order latency, the queue model that predicts fills best, effective fees |
 | **Divergence** | `vietquant.hft.divergence` | The orders of a paper/testnet/live run replayed through the simulator, and what differs |
 
-Every number below is real output of the code on this page. The market is a **seeded synthetic
-tape** (`synthetic_queue_tape`: a market-by-order book with a known cancellation law) and the
-"real" recordings are written by the engine itself with known parameters, so the right answer is
-known and the page can show that the estimators find it. Nothing here was run against a venue.
+Every number below is real output of the code on this page or of the tests it names. The market
+is a **seeded synthetic tape** (`synthetic_queue_tape`: a market-by-order book with a known
+cancellation law) and the "real" recordings are written by the engine itself with known
+parameters, so the right answer is known and the page can show that the estimators find it. The
+two validation tables come from the cases of `tests/test_hft_calibrate.py`. Nothing here was run
+against a venue.
 
 ## Fees
 
@@ -246,7 +248,37 @@ that is what is recovered, not an exponent, because no member of the family gene
 
 ### Whole calibration
 
+The "real" recording here is written by the engine: passive probe orders, plus a buy IOC at the
+ask (a taker fill) beside every seventh probe at the ask, traded on a seeded 25 000-event tape with
+the queue `power(2)`, 0.3 ms in and 0.2 ms back, and a maker rebate of 1 bp against a 4.5 bp taker
+fee. `calibrate` sees the stream of the tape and the recording only:
+
 ```python
+from decimal import Decimal
+from vietquant.hft import ConstantLatency, HftAsset, HftBacktest
+from vietquant.hft import fees as hf
+from vietquant.hft.asset import FeeModel
+from vietquant.hft.calibrate import calibrate, l2_from_l3, probe_intents, synthetic_queue_tape
+from vietquant.hft.data import runtime_from_events
+from vietquant.hft.divergence import OrderIntent, recording_from_sim, replay_intents
+
+asset = HftAsset("SIM", Decimal(1), Decimal(1))
+tape = l2_from_l3(synthetic_queue_tape(seed=2, n_events=25_000, cancel_bias=1.0, market_share=0.03))
+intents, n = [], 0
+for p in probe_intents(tape, asset, horizon_ns=8 * 10**9, spacing_ns=10**9,
+                       offsets=(0, 1, 2, 3), max_probes=400):
+    if p.client_order_id.startswith("a") and p.client_order_id.endswith(".0"):
+        n += 1
+        if n % 7 == 0:  # every 7th: a buy IOC at the ask price, a taker fill
+            intents.append(OrderIntent(f"t{n}", 1, p.quantity, p.submit_ts, p.price, "ioc", None))
+    intents.append(p)
+latency = ConstantLatency(300_000, 200_000)
+sim = replay_intents(tape, asset, intents, latency=latency,
+                     queue={"model": "prob", "fn": "power", "n": 2.0},
+                     fees=FeeModel(maker_bps=Decimal("-1"), taker_bps=Decimal("4.5")))
+recording = recording_from_sim(sim, asset, intents, latency, instrument="SIM:X")
+stream = sorted([*runtime_from_events(tape, asset, "SIM:X"), *recording], key=lambda e: e.ts_init)
+
 cal = calibrate(stream, instrument="SIM:X", fee_schedules=hf.BINANCE_USDM_USDT)
 print(cal.report())
 kw = cal.backtest_kwargs(tape)                     # latency=, queue=, fees=
@@ -277,10 +309,16 @@ common divisor of every price and size in the stream).
 ## Divergence
 
 ```python
+from vietquant.hft.divergence import diverge, orders_from_events
+
 real = orders_from_events(recording, instrument="SIM:X")
 report = diverge(real, tape, asset, **cal.backtest_kwargs(tape))
-print(report.to_text()); report.to_json()
+print(report.to_text())
+worse = dict(cal.backtest_kwargs(tape), queue="front", latency=ConstantLatency(1_000_000, 200_000))
+print(diverge(real, tape, asset, **worse).to_text())
 ```
+
+`report.to_json()` holds the same report as a dict.
 
 `diverge` turns the recording into order **intents** (side, price, quantity, local submit time,
 cancel time) and replays exactly those on the tape. Per order it reports filled or not, filled
@@ -303,30 +341,32 @@ What the recording gives the replay, and what it cannot:
 
 ```text
 sim vs real divergence  [identical]
-orders: 260   fill agreement: 1.000   (both filled 205, only real 0, only sim 0, neither 55)
+orders: 325   fill agreement: 1.000   (both filled 280, only real 0, only sim 0, neither 45)
                                   real             sim      sim - real
-fill rate                       0.7885          0.7885         +0.0000
-filled quantity                    205             205               0
-fees                         -18.29250       -18.29250         0.00000
+fill rate                       0.8615          0.8615         +0.0000
+filled quantity                    280             280               0
+fees                         -25.23865       -25.23865         0.00000
 funding                              0               0               0
-pnl (mark 1000)              463.29250       463.29250         0.00000
+pnl (mark 999.5)             644.23865       644.23865         0.00000
 time to first fill (orders filled in both): mean sim - real = +0 ns   max |diff| = 0 ns
 fill price (qty-weighted, + = sim worse): +0.0000 bp
+...
 ```
-
-(recording of a 20 000-event tape; the table of the calibration above is a 25 000-event one)
 
 and with the optimistic `front` queue and a 1 ms entry latency instead:
 
 ```text
 sim vs real divergence
-orders: 260   fill agreement: 0.969   (both filled 205, only real 0, only sim 8, neither 47)
+orders: 325   fill agreement: 0.975   (both filled 280, only real 0, only sim 8, neither 37)
                                   real             sim      sim - real
-fill rate                       0.7885          0.8192         +0.0308
-filled quantity                    205             213               8
-fees                         -18.29250       -19.09280        -0.80030
-pnl (mark 1000)              463.29250       491.09280        27.80030
-time to first fill (orders filled in both): mean sim - real = -85148794 ns   max |diff| = 1704800515 ns
+fill rate                       0.8615          0.8862         +0.0246
+filled quantity                    280             288               8
+fees                         -25.23865       -26.03895        -0.80030
+funding                              0               0               0
+pnl (mark 999.5)             644.23865       673.03895        28.80030
+time to first fill (orders filled in both): mean sim - real = -80107319 ns   max |diff| = 1704800515 ns
+fill price (qty-weighted, + = sim worse): +0.0000 bp
+...
 ```
 
 The directions the tests pin (`tests/test_hft_divergence.py`): a more optimistic queue fills more

@@ -17,7 +17,7 @@ Ask for, and write in `intake.md`:
 | The hypothesis, in one sentence, and what would count as rejecting it | It becomes the card's `hypothesis`; moving it afterwards is data dredging |
 | Universe, period, frequency, data source and its licence | Provenance; the card stores the data fingerprint |
 | Costs: commission, tax, slippage, borrow | Results without costs mislead; use the market's rules from [markets](../markets.md) |
-| The **trial budget**: how many variants you may try | The card counts every trial; a budget makes the count honest |
+| The **trial budget**: how many variants you may try | Count recorded variants and report any gaps; a budget cannot recover unrecorded trials |
 | What the client will do with it | Decides whether the work is research or advice, see [Compliance](#compliance-notes-vietnam) |
 
 ## 2. Run the study
@@ -36,23 +36,29 @@ Write the lab config once and keep it in the folder. Here is a real one (the con
 
 ```console
 $ vietquant lab backtest lab.json > summary.json
-$ vietquant audit lookahead lab.json
-lookahead audit: PASS - no sampled decision depends on later data
-  sampled 22 of 249 decision times (17 with orders), 23 backtests
-  biased entry signals 0, exit signals 0, quiet times 0
+$ vietquant audit lookahead lab.json --json > audit.json
 ```
 
 Quality gates to run on every engagement; each one is a command that exists:
 
 | Gate | Command | Where it lands on the card |
 |---|---|---|
-| No look-ahead | `vietquant audit lookahead lab.json` | `evidence.lookahead_audit` |
+| Changed decisions after truncation | `vietquant audit lookahead lab.json` | `evidence.lookahead_audit`, checked/candidate counts and scope; no conclusion for other times |
 | Trials counted, deflated Sharpe, PBO, lockbox | `vietquant study report NAME` (see [studies](../studies.md)) | `evidence.trials`, `deflated_sharpe`, `pbo`, `lockbox` |
 | Lockbox: data you never touched | `vietquant study seal NAME --start YYYY-MM-DD` | `evidence.lockbox` |
 | Probabilistic Sharpe and its interval | in the lab summary (`significance`) | metrics |
 | Same result on a second machine | rerun the card's `command` and compare `result_sha256` | `evidence.reproducible` |
 
-Search the client's parameter space inside a study so that the trial count includes every variant; report the count, not only the winner.
+Seal before the first trial and search only on the research view. A late seal or reused holdout can block interpretation even with a high DSR. The example above is a standalone simulation, not a sealed study.
+
+### Reviewing someone else's trace, locally
+
+Keep the original read-only. Record the question, source and permission to use it, input digest, code/configuration, currency, multiplier, stable instrument IDs, exchange timezone and timestamp convention. Agree on the cash-flow, fee, rounding and mark conventions **before** looking for differences. Compare against the owner's existing check, not just another run of your engine.
+
+1. Align the two exports by instrument, event ID and instant. Stop at missing or duplicate keys, ambiguous clocks, or a change of units. Do not fill a missing fee or a missing starting position with zero.
+2. For cash equities, recompute cash as opening cash plus external flows plus sale proceeds minus buy notional, fees and tax. Reconcile quantities independently, then add marked holdings for NAV. In a period-end flow convention, `(ending NAV - external flow) / opening NAV - 1` is the period return. An equity curve alone cannot validate fills or sale eligibility.
+3. For a Vietnamese sell, reconstruct lots from the opening **settled** quantity and subsequent buys. Use the venue and rule version on each buy date, the trading calendar, and the first permitted local time on the release date. Require separate evidence for transfers, stock distributions or other changes to locked lots. Without this record, report the missing input, not a violation or a pass.
+4. Return the first discrepancy with the source rows, expected and observed values, units, effect on the decision, and a minimal local calculation the owner can repeat. Record unresolved assumptions, the owner's response and whether their existing checks already detected it. A seeded discrepancy tests the procedure, not adoption or external validation.
 
 ## 3. Write the card and the report
 
@@ -69,13 +75,15 @@ $ vietquant live run node.json
 mode: backtest   events: 750
 orders: 20 {'accepted': 1, 'filled': 18, 'rejected': 1}   fills: 18
 cash: 42870.42284   equity: 139145.67284   fees: 925.04716
+position SIM:AAA: 386
+position SIM:CCC: 287
 ```
 
 | File | For |
 |---|---|
 | `report.html` | The client's reader: claim, verdict, trials counted, figures, evidence, limits, hashes, disclaimer. Self-contained, works offline, light and dark |
 | `report.md` | Their documents and wiki |
-| `card.json` | The machine-readable record with both hashes; `verify_card` proves it was not edited |
+| `card.json` | The machine-readable record with both hashes. Check integrity, compare a separately kept digest and record any actual replay separately |
 | `node.json` | The same strategy in the event runtime; a bridge to paper trading by the client, with simulated fills, never live orders |
 | `lab.json`, `intake.md`, the data fingerprint | So they can rerun it |
 
@@ -104,7 +112,7 @@ The full reading with sources is in [the newsletter playbook](newsletter.md#comp
 No income is promised; a service business has idle weeks and unpaid scoping.
 
 - **Fixed price per study**, scoped by the trial budget and the number of strategies. Price the *scoping call* separately so unclear requests do not eat your week.
-- **Review of an existing backtest**: the client sends a result; you rerun it, audit for look-ahead, count the trials they did not and return a card. Often faster than building one from scratch.
+- **Review of an existing backtest**: the client sends a result; you rerun it, audit for look-ahead, reconcile the recorded trials and mark unrecorded work unknown and return a card. Often faster than building one from scratch.
 - **Retainer** for a monthly set of studies with a cap on trials.
 - **Training**: a workshop where the client's analysts learn to produce cards themselves.
 - State what is **not** included: recommendations, live trading, data cleaning beyond a stated amount.

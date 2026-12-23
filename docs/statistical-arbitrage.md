@@ -651,7 +651,7 @@ The Benjamini–Hochberg guard keeps the planted pair and lets one false pair (C
 Command (2026-12-11, this repository, pure Python, several minutes on one core; every draw is seeded):
 
 ```bash
-uv run --no-sync python examples/statarb/measure_statarb.py synthetic
+python examples/statarb/measure_statarb.py synthetic
 ```
 
 **Setup.** Both worlds have a planted mean-reverting component and a control without it. `stat_arb_pca`: 20 stocks, 1,250 daily bars, two common factors (daily volatility 1.0 % and 0.6 %, loadings drawn per stock) plus white noise of 0.4 % a day, and an OU deviation per stock with stationary standard deviation 1.5 % and AR(1) coefficient 0.9 (half-life 6.6 bars) that the stock's returns undo. `pairs_trading`: 12 random-walk log prices (idiosyncratic 1.2 %, common 0.8 % a day), 1,500 bars, two planted pairs (`beta` 1 and 0.8) with a 3 % OU spread of AR(1) coefficient 0.8 (half-life 3.1 bars); `formation = 250`, `trading = 125`, `top = 2`. Fills are at the open of the bar after the decision and the synthetic bars open at the previous close (no gap noise), so a fill is at the decision close. Every fill pays a 5 bps commission (Avellaneda and Lee's assumption); there is no slippage, borrow cost or financing. Sharpe ratios are annualised from daily equity returns.
@@ -706,7 +706,7 @@ On 40 universes of random walks (12 symbols, no planted pair) the guarded select
 
 ```bash
 # prices.csv: wide file, date,AAPL,...,SPY; sectors.json: {"AAPL": "tech", ...}
-uv run --no-sync python examples/statarb/measure_statarb.py csv prices.csv --sectors sectors.json --factor SPY
+python examples/statarb/measure_statarb.py csv prices.csv --sectors sectors.json --factor SPY
 ```
 
 | Configuration (net of 5 bps per side) | Gross Sharpe | Net Sharpe | Net ann. return | Ann. vol | Turnover (x/yr) | Max drawdown | Net Sharpe, 2010 to 2017 | Net Sharpe, 2018 to 2025 |

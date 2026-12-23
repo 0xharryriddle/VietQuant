@@ -2,11 +2,13 @@
 
 This page covers the performance and risk statistics in `vietquant.analytics`, the Alphalens-style options of `vietquant.features.factor_report`, the event study in `vietquant.research.event_study`, the robustness tools in `vietquant.research.robustness`, and the trade breakdowns in `vietquant.research.trades`. Everything is pure Python (standard library only) and seeded where it is random.
 
-Conventions: returns are simple period returns; undefined statistics are `None`, never NaN (a flat series has no Sharpe or Sortino: `None`, not `0.0`; code that has to rank or average such values maps `None` to a number where it compares them); drawdowns are non-positive fractions; "higher is better" for any objective you pass to a robustness function.
+Conventions: returns are simple period returns; undefined statistics are `None`, never NaN (a flat series has no Sharpe or Sortino: `None`, not `0.0`, and neither has a practically constant series the Sharpe ratio: one whose standard deviation is at most `NEAR_CONSTANT` = 1/1000 of its mean, such as cash earning interest with cent rounding; code that has to rank or average such values maps `None` to a number where it compares them); drawdowns are non-positive fractions; "higher is better" for any objective you pass to a robustness function.
 
 ## 1. Risk and performance metrics
 
 Every function takes a sequence of period returns unless noted. Add `extended=True` to `performance_summary` to get all of these (and up/down capture when a benchmark is given) in one dictionary.
+
+A function that receives only returns cannot see the bar spacing, so its `periods_per_year` defaults to 252 (daily bars of a 5-day market); pass 52 for weekly bars, 12 for monthly, or `resolve_periods_per_year(timestamps).periods_per_year`. `performance_summary(ts_ns, equity, ...)` receives the timestamps and infers it from them when `periods_per_year` is left out (stamps that cannot be nanoseconds since 1970, such as bar numbers, get 252 with a warning).
 
 | Function | Result |
 |---|---|
@@ -36,17 +38,21 @@ Every function takes a sequence of period returns unless noted. Add `extended=Tr
 
 ### Annualisation
 
-`infer_periods_per_year(timestamps, default=252)` takes nanosecond timestamps: 12 for monthly bars, 52 for weekly, for daily bars 365 if the stamps include both a Saturday and a Sunday (24/7 market) and 252 otherwise, the observed bars per calendar year for intraday bars, `default` for fewer than two distinct stamps. A short weekday-only sample cannot prove a 24/7 market and gets 252. `Study.record_backtest` and `studio.audit` use it; `ask` takes the value from the trials it compares.
+`infer_periods_per_year(timestamps, default=252)` infers the periods per year of bars stamped in nanoseconds since 1970 by the rule in [methodology](methodology.md#annualization) (`default` replaces 252 for fewer than two stamps and for stamps that are not nanoseconds, which also raise the `UserWarning` `NOT_NANOSECONDS_WARNING`). `studio.audit` uses it on the dates of a returns file.
+
+`resolve_periods_per_year(timestamps, periods_per_year=None, *, synthetic=None)` is the rule every report uses: the lab (`run_backtest_config` and its sweeps), the optimizer's lab and fast evaluators, the MCP `backtest`, `lockbox_open`, `optimize`, `walk_forward`, `factor_mine`, `factor_eval`, `portfolio_optimize` and `dataset_stats` tools, the app, the regime study and the Kelly growth of `ask`. It returns an `Annualization(periods_per_year, inferred, warning)`. An explicit `periods_per_year` always wins. Without one the value is inferred as above; only daily bars on every day of the week depend on `synthetic`, which says what the caller knows about the data. `synthetic=False` (real bars: a CSV, Parquet, SQL, lake or plugin source) gives 365, as for hourly bars of the same 24/7 market (24 × 365). `synthetic=True` (the built-in generator, whose calendar-day bars have a 252-bar year by construction, and data derived from it) gives 252. `synthetic=None`, for a caller that cannot tell, gives 252 with `warning` (`SEVEN_DAY_WARNING`), which says that a market trading every day needs `periods_per_year=365` and that `periods_per_year=252` silences it for calendar-day synthetic bars. `lab.summarize` called on its own puts it in the summary's warnings. The functions without a report emit it as a `UserWarning` that names the line of your call (`warn_annualization(clock)` does this for your own code): `performance_summary`, `fast.backtest`, `fast.sweep`, `fast.from_signals`, `fast.from_orders`, `Panel.periods_per_year`, `FastEvaluator`, `research.mining.mine`, `walk_forward_filter`, `Holdout.evaluate`, `backtest.compose.apply_weights`, `QuadrantRegimes.performance`, `research.diagnostics.diagnose` and `Study.record_backtest`. Passing `periods_per_year` never warns. The lab, the MCP tools, the app, the regime study and `ask` know the source and pass `True` or `False`, so their reports carry no such warning; `periods_per_year_inferred` still says that the value was inferred. A 1% monthly gain is a CAGR of `1.01**12 - 1 = 12.68%` on monthly bars; annualized with 252 it would read 1127%.
 
 ### Sharpe inference on raw returns
 
-`psr(returns, sr_benchmark=0.0)` and `dsr(returns, n_trials, sr_variance)` compute the per-period Sharpe, skewness and *non-excess* kurtosis (`kurtosis(returns)`, 3 for a normal) internally, so the excess figure cannot be passed by mistake. `sr_variance` is the variance of the per-period Sharpe ratios across the trials actually run. Both are `None` with fewer than four returns or a flat series. `probabilistic_sharpe_ratio` and `deflated_sharpe_ratio` stay for callers that already hold the moments.
+`psr(returns, sr_benchmark=0.0, rho=0.0)` and `dsr(returns, n_trials, sr_variance, rho=0.0)` compute the per-period Sharpe, skewness and *non-excess* kurtosis (`kurtosis(returns)`, 3 for a normal) internally, so the excess figure cannot be passed by mistake. `sr_variance` is the variance of the per-period Sharpe ratios across the trials actually run; the variance of annualized ratios is `periods_per_year` times larger and gives a DSR near 0 without any error. Both are `None` with fewer than four returns, a flat series or a practically constant one. `probabilistic_sharpe_ratio(sr, sr_benchmark, n_obs, skew, kurtosis, rho=0.0)` and `deflated_sharpe_ratio(sr, n_obs, skew, kurtosis, n_trials, sr_variance, rho=0.0)` stay for callers that already hold the moments.
+
+`rho` is the first-order autocorrelation of the returns, `-1 < rho < 1`. The variance of the Sharpe estimate is then `(1+ρ)/(1−ρ) − (1+ρ+ρ²)/(1−ρ²)·skew·SR + (1+ρ²)/(1−ρ²)·(kurtosis−1)/4·SR²` (López de Prado, Lipton & Zoonekynd, 2025, "How to use the Sharpe ratio"); `rho=0` is the i.i.d. formula of Bailey & López de Prado and gives the same numbers to the last bit. Trending returns have fewer independent observations than periods: at ρ = 0.3 the i.i.d. PSR calls about 12% of zero-mean AR(1) series of 252 periods significant at 0.95, and the PSR with `rho=0.3` about 5%. A per-period Sharpe of 0.11 over 252 normal returns has a PSR of 0.959 at ρ = 0 and 0.899 at ρ = 0.3. The published deflated Sharpe example (annual Sharpe 2.5, 1250 daily returns, skewness −3, kurtosis 10, annual Sharpe variance 0.5 across trials) gives 0.9004 after 100 trials and 0.9505 after 46.
 
 ### Search-adjusted Sharpe
 
 | Function | Result |
 |---|---|
-| `min_track_record_length(sr, sr_benchmark=0.0, skew=0.0, kurtosis=3.0, confidence=0.95)` | Minimum number of observations for the PSR of `sr` against `sr_benchmark` to reach `confidence` (Bailey & López de Prado, 2012, eq. 13), rounded up. `sr` is per observation and `kurtosis` is non-excess. `None` when `sr <= sr_benchmark`. |
+| `min_track_record_length(sr, sr_benchmark=0.0, skew=0.0, kurtosis=3.0, confidence=0.95, rho=0.0)` | Minimum number of observations for the PSR of `sr` against `sr_benchmark` to reach `confidence` (Bailey & López de Prado, 2012, eq. 13), rounded up. `sr` is per observation and `kurtosis` is non-excess; a nonzero `rho` uses the autocorrelated variance above (Sharpe 0.11, normal returns: 226 observations at ρ = 0, 418 at ρ = 0.3). `None` when `sr <= sr_benchmark`. |
 | `min_backtest_length(n_trials, target_sharpe)` | Years after which the best of `n_trials` unskilled strategies is expected to stay below the annualised `target_sharpe`: `(E[max_N] / target)^2` (Bailey et al., 2014). The paper's bound `2 ln N / target^2` is a little larger. |
 | `haircut_sharpe(sr, n_obs, n_tests, method="bhy", rank=1)` | Harvey & Liu (2015) haircut: the single-test p-value of `sr * sqrt(n_obs)` multiplied by the Bonferroni, Holm or BHY factor for `n_tests` tries, mapped back to an adjusted Sharpe and a `haircut` fraction. Normal returns; `adjusted_sharpe` is 0 when the adjusted p-value reaches 1. Checked against the paper's six-strategy example and its 20-year monthly example (annual Sharpe 0.75, 200 tests, adjusted about 0.32). |
 | `haircut_t_stat(t_stat, n_tests, method="bhy", rank=1)` | The same adjustment for a t-statistic (Harvey & Liu, 2015; Harvey, Liu & Zhu, 2016): `adjusted_p_value`, `adjusted_t_stat` and `haircut`. `haircut_sharpe` is this function on `sr * sqrt(n_obs)`. |
@@ -121,6 +127,7 @@ Each line is one statistic; the two drawdown lines are `start valley end depth b
 ## 2. Benchmark-relative metrics, cash flows and calendars
 
 * `up_capture(returns, benchmark)` and `down_capture(returns, benchmark)`: geometric mean return in benchmark-up (or -down) periods over the benchmark's own, as empyrical defines them. `up_down_capture` is their ratio.
+* `beta_alpha(returns, benchmark, periods_per_year=252, risk_free=0.0)`: OLS beta and annualized alpha. With a `risk_free` rate (annual, or one simple rate per period) both series are taken in excess of it, so alpha is Jensen's alpha; with `0` it is the intercept on raw returns. `performance_summary` passes its `risk_free`, so its `alpha` is Jensen's alpha whenever a rate is set. A strategy earning 1 bp a day plus half the benchmark has a raw alpha of 2.52% a year, and a Jensen's alpha of 0.02% against a 5% rate.
 * `rolling_beta(returns, benchmark, window)` and `rolling_alpha(returns, benchmark, window, periods_per_year=252)`: OLS over each trailing window; leading entries are `None`.
 * `twr_returns(values, cash_flows)` and `time_weighted_return(values, cash_flows)`: `values[i]` is the portfolio value at the end of period `i` *including* the net external flow `cash_flows[i]` (deposit positive). A deposit is never counted as performance, so the result is the same however much cash you add or remove.
 * `sessions_per_year(calendar, years)` and `annualization_factor(calendar, years, bars_per_session=1)`: count trading days of a `TradingCalendar` (for example a Vietnamese venue's) instead of assuming 252, and pass the result as `periods_per_year`.
@@ -328,7 +335,7 @@ delay,fee_scale,value
 1,1.0,0.6
 1,5.0,0.2
 
-random baseline mean -0.0031 p(obs=5%) = 0.289
+random baseline mean 0.002 p(obs=5%) = 0.284
 [('all', 0.8, 0.0), ('without:trend', 0.4, -0.4), ('without:calm', 0.9, 0.1)]
 mirror return -0.0169 original -0.0311
 ```

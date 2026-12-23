@@ -13,9 +13,13 @@
 ## Run configs
 
 ```python
+import json
+from pathlib import Path
+
 import vietquant as vq
 
-run = vq.run_backtest_config(config, base_dir=Path("configs"))  # → BacktestRun
+config = json.loads(Path("examples/lab/backtest_momentum.json").read_text())
+run = vq.run_backtest_config(config, base_dir=Path("examples/lab"))  # → BacktestRun
 run.result    # BacktestResult: equity curve, orders, fills, positions
 run.summary   # JSON-ready analytics (performance, trading, significance, sweep)
 run.payload   # dashboard payload
@@ -181,7 +185,7 @@ print(diag.report())
 
 ## Hedge fund simulation
 
-`vietquant.fund` runs a hedge fund end to end on global markets (US equities and ETFs, CME futures, G10 FX, crypto perpetuals, Vietnam as one market) from one JSON spec. Its 309 public names resolve lazily from the package, so `import vietquant.fund` stays light. Every result is a simulation on synthetic data.
+`vietquant.fund` runs a hedge fund end to end on global markets (US equities and ETFs, CME futures, G10 FX, crypto perpetuals, Vietnam as one market) from one JSON spec. Its more than 300 public names resolve lazily from the package, so `import vietquant.fund` stays light. Every result is a simulation on synthetic data.
 
 ```python
 from vietquant.fund import demo_spec, run_fund
@@ -206,7 +210,7 @@ Global multi-strategy fund (simulation) ['tsmom_futures', 'carry_fx_futures', 't
 
 ## Markets
 
-`vietquant.markets` holds the venue rules that the bar engine, the runtime and the risk checks share. Import from the subpackage; the names are not attributes of `vq`.
+`vietquant.markets` holds the venue rules that the bar engine, the runtime and the risk checks share. The main names (`get_market`, `list_markets`, `register_market`, `MarketRules`, `TradingCalendar`) are also attributes of `vq`; import the rest from the subpackage.
 
 ```python
 from decimal import Decimal
@@ -219,7 +223,7 @@ print(hose.check_order("buy", Decimal("150"), Decimal("26850"), Decimal("26850")
 ```
 
 ```text
-['crypto.perp', 'crypto.spot', 'futures.cme', 'fx.spot', 'us.equity', 'vn.hnx', 'vn.hose', 'vn.upcom', 'vn.vn30f']
+['crypto.perp', 'crypto.spot', 'futures.cme', 'fx.spot', 'us.equity', 'vn.hnx', 'vn.hose', 'vn.hose.etf', 'vn.upcom', 'vn.vn30f']
 (Decimal('25000'), Decimal('28700'))
 quantity 150 is neither a board lot (multiple of 100) nor an odd lot (1-99)
 ```
@@ -295,7 +299,7 @@ print(wf.predictions.columns, len(wf.predictions))
 ```
 
 ```text
-[(1192, 400, 0), (1172, 400, 20), (1172, 400, 20), (1180, 400, 20)]
+[(1172, 400, 20), (1152, 400, 40), (1152, 400, 40), (1180, 400, 20)]
 ('symbol', 'ts', 'fold', 'prediction', 'fwd_ret_5') 800
 ```
 
@@ -303,7 +307,7 @@ See the [experiments and ML guide](experiments.md).
 
 ## Data lake
 
-`vietquant.lake` (`[data]` extra) stores bars and events as partitioned Parquet and reads them through DuckDB: `Lake` (`write_bars`, `read_bars`, `write_events`, `events`, `query`, `catalog`, `coverage`, `compact`, `content_hash`), `ingest_bars` for incremental fetching from a provider, and `ParquetEventSink` for recording runtime events.
+`vietquant.lake` (`[data]` extra) stores bars and events as partitioned Parquet and reads them through DuckDB: `Lake` (`write_bars`, `read_bars`, `write_events`, `events`, `query`, `catalog`, `coverage`, `compact`, `content_hash`), `ingest_bars` for incremental fetching from a provider, `declare_closed` for ranges in which no bar can exist, and `ParquetEventSink` for recording runtime events. `ingest_bars(..., calendar=, refresh_before=)` reports per symbol the `coverage` of the requested range (one of `COVERAGE_STATUSES`), the `uncovered` ranges, `missing_sessions`, `changed_rows` and `conflicting_sessions`; an empty answer is never recorded as covered. `Lake.coverage()` lists each recorded range with its `status`, `source`, `licence_ref`, `basis`, `as_of` and `updated`.
 
 ```python
 from datetime import UTC, datetime
@@ -326,6 +330,8 @@ print(market_data.symbols, len(market_data.timeline))
 
 See the [data lake guide](lake.md).
 
+Data packs (`vietquant.data.pack`) record each file's licence, redistribution verdict, `basis` and `derived_from`: `export_refusals(pack)` names every file that may not be copied and why, and `export_pack(..., dry_run=True)` makes every check without writing ([guide](data-packs.md)).
+
 ## Fast engine
 
 `vietquant.fast` (`[fast]` extra) is a numpy backtester for target-weight strategies with the event engine's timing: `Panel`, `backtest`, `sweep`, `expand_grid` and the weight functions `signal`, `sma_crossover`, `xs_momentum`, `zscore_reversion` and `inverse_volatility`. Names resolve lazily, so importing the package needs no numpy.
@@ -337,9 +343,11 @@ from vietquant.fast import Panel, backtest, signal, sweep
 
 _, bars = vq.synthetic_universe(["AAA", "BBB", "CCC"], start=datetime(2020, 1, 1, tzinfo=UTC), periods=500, seed=4)
 panel = Panel.from_market_data(vq.MarketData.from_bars(bars))
-result = backtest(panel, signal("xs_momentum", panel, lookback=60, skip=5, top=1), costs_bps=5)
+# synthetic bars fall on every calendar day but model a 252-day year: say so, or get a warning
+weights = signal("xs_momentum", panel, lookback=60, skip=5, top=1)
+result = backtest(panel, weights, costs_bps=5, periods_per_year=252)
 print(round(result.stats["sharpe"], 3), result.equity.shape)
-grid = sweep(panel, "sma_crossover", {"fast": [5, 10], "slow": [30, 60]})
+grid = sweep(panel, "sma_crossover", {"fast": [5, 10], "slow": [30, 60]}, periods_per_year=252)
 print(grid.n_trials, grid.best()["fast"], grid.best()["slow"])
 ```
 

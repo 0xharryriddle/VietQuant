@@ -213,6 +213,7 @@ the magic, the key, the row counts and a SHA-256 of the payload; a failing entry
 raw bytes, so a hit equals a recompute with the same engine bit for bit.  `max_bytes` evicts the
 least recently used entries.  Limits: hashing a large `MarketData` happens on every call (pass
 `fingerprint=` to reuse one); the cache cannot see a file that changed without being reloaded.
+Version 2 ignores older cache keys, including entries made with an explicit fingerprint. Recompute any `fingerprint=` value with the new version after reloading the data. This argument is a caller guarantee, not a verification step.
 
 ## Universe screens
 
@@ -244,13 +245,15 @@ from vietquant.research.study import Study
 
 study = Study.open("expr-demo", path="/tmp/expr-demo.db")
 result = mine(study, data, GrammarRandom(seed=1, depth=2, batch=8), rounds=5,
-              metric="rank_ic", holdout=0.25, min_names=3, top=3)
+              metric="rank_ic", holdout=0.25, min_names=3, top=3,
+              periods_per_year=252)  # synthetic calendar-day bars of a 252-day year
 print(result.n_recorded, result.n_invalid, result.n_duplicates, result.report.verdict)
 print(result.leaderboard.columns)
 ```
 
 `mine(study, data, proposer, *, rounds, metric="rank_ic", horizon=1, holdout=None, min_names=5,
-top=10, engine="auto", vwap=None, source="mining", periods_per_year=252) -> MiningResult`.
+top=10, engine="auto", vwap=None, source="mining", periods_per_year=None) -> MiningResult`.
+`periods_per_year=None` infers the trials' clock from the bar spacing (252 for daily bars). `mine` cannot tell real bars from synthetic ones, so daily bars on every day of the week get 252 too, with a `UserWarning`; pass `periods_per_year=365` for a market that trades every day, or 252 for calendar-day synthetic bars. The MCP `factor_mine` tool, the app, the REST server and `vietquant factor mine` know the source and pass 365 for real data.
 
 * **Every valid new candidate is one trial** of `study` (kind `custom`) with its per-bar
   long-short return series, so `study.report()` deflates the best by the true count.  Proposals

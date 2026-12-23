@@ -97,42 +97,51 @@ The venue adapters, brokers and the live runtime add their own (decode, book syn
 
 ## `vietquant diag`
 
-```bash
+```text
 vietquant diag run [--out FILE] [--top N] -- <vietquant arguments>
 vietquant diag report FILE [--top N] [--layer L] [--json]
 vietquant diag compare A B [--top N] [--json] [--fail-on-regression PERCENT]
 ```
 
-`diag run` runs the command that follows `--` in this process with diagnostics on, prints the report on stderr when it ends and returns the command's own exit code, so it can sit in front of anything:
+`diag run` runs the command that follows `--` in this process with diagnostics on, prints the report on stderr when it ends and returns the command's own exit code, so it can sit in front of anything. Save a small backtest as `config.json`:
+
+```json
+{
+  "data": {"synthetic": {"symbols": ["AAA", "BBB"], "periods": 40, "seed": 1}},
+  "strategy": {"name": "sma_crossover", "params": {"fast": 5, "slow": 20}}
+}
+```
+
+Run it under `diag run`; the backtest's own summary goes to `summary.json`, the report to the terminal:
 
 ```bash
-vietquant diag run --out after.json -- lab backtest config.json
+vietquant diag run --out after.json -- lab backtest config.json > summary.json
 ```
 
 ```text
 layers (by own time: a probe inside another one is not counted twice)
 layer    calls  errors  time       share
-agents   1      0       110.15 ms  95.5%
-runs     3      0       4.76 ms    4.1% 
-engines  41     0       441.5 us   0.4% 
+agents   1      0       346.98 ms  98.7%
+runs     3      0       4.22 ms    1.2% 
+engines  41     0       524.5 us   0.1% 
 
-components (top 6 by total time)
+components (top 20 by total time)
 layer    component                  operation        calls  errors  total      self       mean       p50<=      p99<=      max      
-agents   vietquant.cli              command lab      1      0       115.36 ms  110.15 ms  115.36 ms  115.36 ms  115.36 ms  115.36 ms
-runs     vietquant.lab              summarize        1      0       4.28 ms    4.28 ms    4.28 ms    4.28 ms    4.28 ms    4.28 ms  
-engines  vietquant.backtest.engine  run              1      0       441.5 us   299.5 us   441.5 us   441.5 us   441.5 us   441.5 us 
-runs     vietquant.lab              load_data        1      0       306.4 us   306.4 us   306.4 us   306.4 us   306.4 us   306.4 us 
-runs     vietquant.lab              payload          1      0       174.4 us   174.4 us   174.4 us   174.4 us   174.4 us   174.4 us 
-engines  vietquant.backtest.engine  strategy.on_bar  40     0       142.0 us   142.0 us   3.5 us     2.0 us     35.3 us    35.3 us  
+agents   vietquant.cli              command lab      1      0       351.72 ms  346.98 ms  351.72 ms  351.72 ms  351.72 ms  351.72 ms
+runs     vietquant.lab              summarize        1      0       3.45 ms    3.45 ms    3.45 ms    3.45 ms    3.45 ms    3.45 ms  
+engines  vietquant.backtest.engine  run              1      0       524.5 us   367.2 us   524.5 us   524.5 us   524.5 us   524.5 us 
+runs     vietquant.lab              load_data        1      0       497.5 us   497.5 us   497.5 us   497.5 us   497.5 us   497.5 us 
+runs     vietquant.lab              payload          1      0       265.5 us   265.5 us   265.5 us   265.5 us   265.5 us   265.5 us 
+engines  vietquant.backtest.engine  strategy.on_bar  40     0       157.3 us   157.3 us   3.9 us     4.1 us     55.6 us    55.6 us  
 
 counters
 layer    component                  metric  value
 engines  vietquant.backtest.engine  bars    40   
-engines  vietquant.backtest.engine  fills   3    
+engines  vietquant.backtest.engine  fills   4    
 diagnostics written to after.json
 ```
 
-The `agents` row is the command line itself: the time of the process that no probe below it explains (parsing, imports, printing). The engine ran 40 bars in 441 µs, of which the strategy took 142 µs.
+The `agents` row is the command line itself: the time of the process that no probe below it explains (parsing, imports, printing). The engine ran 40 bars in 524 µs, of which the strategy took 157 µs.
 
 `diag report` prints a saved file again, for one layer with `--layer` (any layer id, or `external`), or as JSON:
 
@@ -143,45 +152,48 @@ vietquant diag report after.json --layer engines
 ```text
 layers (by own time: a probe inside another one is not counted twice)
 layer    calls  errors  time      share 
-engines  41     0       441.5 us  100.0%
+engines  41     0       524.5 us  100.0%
 
 components (top 20 by total time)
 layer    component                  operation        calls  errors  total     self      mean      p50<=     p99<=     max     
-engines  vietquant.backtest.engine  run              1      0       441.5 us  299.5 us  441.5 us  441.5 us  441.5 us  441.5 us
-engines  vietquant.backtest.engine  strategy.on_bar  40     0       142.0 us  142.0 us  3.5 us    2.0 us    35.3 us   35.3 us 
+engines  vietquant.backtest.engine  run              1      0       524.5 us  367.2 us  524.5 us  524.5 us  524.5 us  524.5 us
+engines  vietquant.backtest.engine  strategy.on_bar  40     0       157.3 us  157.3 us  3.9 us    4.1 us    55.6 us   55.6 us 
 
 counters
 layer    component                  metric  value
 engines  vietquant.backtest.engine  bars    40   
-engines  vietquant.backtest.engine  fills   3    
+engines  vietquant.backtest.engine  fills   4    
 ```
 
 `diag compare A B` shows, per component, what changed from run A to run B: total time, the ratio of mean times, the p99 bucket edge and the error counts, with the biggest increase in total time first, then the counters that changed. A component present in one run only is marked `new` or `gone`. Here run A used 30 bars and run B 40:
 
 ```bash
+sed 's/"periods": 40/"periods": 30/' config.json > short.json
+vietquant diag run --out before.json -- lab backtest short.json > /dev/null 2>&1
 vietquant diag compare before.json after.json --top 6
 ```
 
 ```text
 components (top 6 by change in total time, run A -> run B)
-layer    component                  operation        state  total A    total B    change    mean   p99<= A    p99<= B    errors A->B
-agents   vietquant.cli              command lab      both   114.87 ms  118.12 ms  +3.25 ms  x1.03  114.87 ms  118.12 ms  0->0       
-runs     vietquant.lab              summarize        both   2.75 ms    4.34 ms    +1.58 ms  x1.58  2.75 ms    4.34 ms    0->0       
-engines  vietquant.backtest.engine  run              both   381.6 us   453.8 us   +72.2 us  x1.19  381.6 us   453.8 us   0->0       
-runs     vietquant.lab              load_data        both   213.7 us   253.7 us   +40.0 us  x1.19  213.7 us   253.7 us   0->0       
-engines  vietquant.backtest.engine  strategy.on_bar  both   110.9 us   145.7 us   +34.8 us  x0.99  36.2 us    36.1 us    0->0       
-runs     vietquant.lab              payload          both   151.4 us   173.0 us   +21.6 us  x1.14  151.4 us   173.0 us   0->0       
+layer    component                  operation        state  total A    total B    change     mean   p99<= A    p99<= B    errors A->B
+runs     vietquant.lab              summarize        both   2.73 ms    3.45 ms    +726.7 us  x1.27  2.73 ms    3.45 ms    0->0       
+runs     vietquant.lab              load_data        both   352.8 us   497.5 us   +144.8 us  x1.41  352.8 us   497.5 us   0->0       
+engines  vietquant.backtest.engine  run              both   450.7 us   524.5 us   +73.8 us   x1.16  450.7 us   524.5 us   0->0       
+runs     vietquant.lab              payload          both   219.7 us   265.5 us   +45.8 us   x1.21  219.7 us   265.5 us   0->0       
+engines  vietquant.backtest.engine  strategy.on_bar  both   123.9 us   157.3 us   +33.5 us   x0.95  57.6 us    55.6 us    0->0       
+agents   vietquant.cli              command lab      both   357.06 ms  351.72 ms  -5.35 ms   x0.99  357.06 ms  351.72 ms  0->0       
 
 counters that changed
 layer    component                  metric  A   B   change
 engines  vietquant.backtest.engine  bars    30  40  +10   
+engines  vietquant.backtest.engine  fills   3   4   +1    
 ```
 
-The strategy's mean time per bar stayed the same (`x0.99`); the total grew because there were more bars. Compare mean times, not totals, when the amount of work differs. `--fail-on-regression PERCENT` exits 1 when a component's mean time grew by more than that or when it has more errors, for a CI step that compares a run with a stored baseline. The p99 columns move in factors of two (see above), so use `mean` for small changes.
+The strategy's mean time per bar barely moved (`x0.95`); its total grew because there were more bars. Compare mean times, not totals, when the amount of work differs. `--fail-on-regression PERCENT` exits 1 when a component's mean time grew by more than that or when it has more errors, for a CI step that compares a run with a stored baseline. The p99 columns move in factors of two (see above), so use `mean` for small changes.
 
 ## `vietquant layers doctor`
 
-```bash
+```text
 vietquant layers doctor [--layer L] [--no-selftest] [--strict] [--json]
 ```
 
@@ -191,32 +203,32 @@ For each layer, in order, `doctor`:
 2. loads every component of every slot of the layer, so a broken entry point or a missing target shows up;
 3. calls `selftest()` on every loaded component that defines it (offline) and reports the problems it returns.
 
-A layer above the profile's top layer, and a component the profile switches off, are reported as `off`, not as failed (see [Layers and slots](layers.md)). A module that needs a third-party package which a `pyproject.toml` extra provides (`numpy` for `fast`, `gymnasium` for `rl`) and which is not installed is `skipped`, with the extra named; `--strict` counts it as a failure. The exit code is 1 when anything failed.
+A layer above the profile's top layer, and a component the profile switches off, are reported as `off`, not as failed (see [Layers and slots](layers.md)). A module that needs a third-party package which a `pyproject.toml` extra provides (`numpy` for `fast`, `gymnasium` for `rl`) and which is not installed is `skipped`, with the extra named; `--strict` counts it as a failure. The exit code is 1 when anything failed. On the core install, with no extras:
 
 ```bash
 vietquant layers doctor
 ```
 
 ```text
-1  foundation  ok     modules 48/48  components 0/0  selftests 0/0
-2  data        ok     modules 37/37  components 17/17  selftests 0/0
-3  models      ok     modules 124/124  components 270/270  selftests 0/0
-4  engines     ok     modules 235/246 (11 skipped)  components 176/176  selftests 0/0
+1  foundation  ok     modules 53/53  components 0/0  selftests 0/0
+2  data        ok     modules 39/39  components 17/17  selftests 0/0
+3  models      ok     modules 131/131  components 273/273  selftests 0/0
+4  engines     ok     modules 263/274 (11 skipped)  components 188/188  selftests 4/4
      skip vietquant.fast._kernel: needs numpy (extra fast/jit/ml)
      skip vietquant.fast._np: needs numpy (extra fast/jit/ml)
      [...]
      skip vietquant.rl.gym: needs gymnasium (extra drl/rl)
      skip vietquant.rl.tabular_q: needs numpy (extra fast/jit/ml)
-5  runs        ok     modules 61/61  components 0/0  selftests 0/0
-6  cards       ok     modules 66/66  components 90/90  selftests 0/0
-7  agents      ok     modules 119/119  components 107/107  selftests 0/0
+5  runs        ok     modules 93/93  components 0/0  selftests 0/0
+6  cards       ok     modules 88/88  components 90/90  selftests 0/0
+7  agents      ok     modules 126/126  components 135/135  selftests 0/0
 ok: every module imports, every component loads, every selftest passes
 ```
 
-(The `[...]` stands for nine more `skip` lines.) A failing selftest is reported with the component and what it returned:
+(The `[...]` stands for seven more `skip` lines. With `numpy` installed, only three modules are skipped.) A failing selftest is reported with the component and what it returned:
 
 ```text
-4  engines     failed modules 235/246 (11 skipped)  components 177/177  selftests 0/1
+4  engines     failed modules 263/274 (11 skipped)  components 189/189  selftests 4/5
      FAIL selftest  cost_models:demo_venue: book checksum differs from the vector in the fixture; decoded 3 of 4 messages
      [...]
 1 problem(s) found
@@ -247,17 +259,17 @@ vietquant layers deps vietquant.rates.bonds
 ```
 
 ```text
-vietquant.rates.bonds (models): 4 modules, 1976 lines in 4 files
+vietquant.rates.bonds (models): 4 modules, 2056 lines in 4 files
 imports at module level (what an import runs):
-  vietquant.layers                             foundation    817 lines
+  vietquant.layers                             foundation    884 lines
   vietquant.numerics.roots                     foundation    146 lines
-  vietquant.plugins                            foundation    406 lines
+  vietquant.plugins                            foundation    419 lines
   vietquant.rates.bonds                        models        607 lines
   vietquant                                    foundation      0 lines  [generated empty __init__]
   vietquant.numerics                           foundation      0 lines  [generated empty __init__]
   vietquant.rates                              models          0 lines  [generated empty __init__]
-imported inside functions, not copied unless --deferred: vietquant.backtest.executors, vietquant.backtest.framework, vietquant.backtest.nested, vietquant.backtest.pipeline, vietquant.backtest.strategy, vietquant.fund.strategies, vietquant.macro.backtest, vietquant.ml.strategy, and 1 more
-  following those too adds 83 modules and 40891 lines (--json lists them)
+imported inside functions, not copied unless --deferred: vietquant.backtest.executors, vietquant.backtest.framework, vietquant.backtest.nested, vietquant.backtest.pipeline, vietquant.backtest.statarb, vietquant.backtest.strategy, vietquant.distribution, vietquant.fund.strategies, and 3 more
+  following those too adds 91 modules and 48428 lines (--json lists them)
 third-party:
   numpy            guarded   extra 'fast', 'jit', 'ml' (numpy>=1.26,<3)
 layers touched: foundation (3), models (1)
@@ -273,13 +285,14 @@ The closure follows what the module imports at module level, with these rules:
 - `if TYPE_CHECKING:` imports are not followed; a literal `import_module("vietquant.x")` is.
 
 ```bash
-vietquant layers extract vietquant.diagnostics vietquant.stats.arima vietquant.rates.bonds --out vq
+vietquant layers extract vietquant.diagnostics vietquant.stats.arima vietquant.rates.bonds --out /tmp/dd/vq
 ```
 
 ```text
-copied 18 files (7133 lines) and 3 empty __init__.py to /private/tmp/dd/vq
+copied 18 files (7376 lines) and 3 empty __init__.py to /tmp/dd/vq
 source: vietquant 0.4.0, commit 6b53a1477e51 (modified); see MANIFEST.json
-not copied (imported inside functions): 10 modules; pass --deferred to copy them
+optional (inside functions): numpy>=1.26,<3
+not copied (imported inside functions): 12 modules; pass --deferred to copy them
   ok   import vietquant.diagnostics in python -I
   ok   import vietquant.stats.arima in python -I
   ok   import vietquant.rates.bonds in python -I

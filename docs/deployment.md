@@ -15,7 +15,7 @@ The server is stdlib-only asyncio: HTTP/1.1 REST and a WebSocket endpoint on one
 
 Without tokens (loopback only) every request must carry a loopback `Host` header and no browser `Origin` other than the server itself or `--cors-origin`; this blocks cross-site requests and DNS rebinding against the open server. With tokens, the bearer token authenticates from any origin. Parallel search trials keep the request's DuckDB lockdown (thread and process engines).
 
-Tokens are configured as sha256 digests, never in clear text, through `VIETQUANT_SERVER_TOKENS` or `--tokens` (comma-separated entries or a file path). An entry is `name:sha256` (role `read`) or `name:role:sha256` with role `read` or `trader`.
+Tokens are configured as sha256 digests, never in clear text, through `VIETQUANT_SERVER_TOKENS` or `--tokens` (comma-separated entries or a file path). An entry is `name:sha256` (role `read`) or `name:role:sha256` with role `read`, `trader` or `risk`.
 
 ```console
 $ printf %s "$TOKEN" | vietquant serve --hash-token
@@ -28,6 +28,7 @@ $ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/version
 ```
 
 - `GET` routes and WebSocket subscriptions need `read`; `POST` runs need `trader`. `/health` and `/openapi.json` are public.
+- `risk` is the role that may undo a stop: it reads, halts and re-arms nodes, and nothing else (no jobs, no start or stop). `trader` may halt but never re-arm, so whoever trades cannot undo a kill switch set by a loss limit or by someone else. Without tokens every client is `trader`, so a server without tokens cannot re-arm over HTTP; local workflows that never re-arm need no token.
 - Digests are compared in constant time. Failed authentication is rate-limited per client address, and every token has a request rate limit (`--rate-limit`).
 - Binding to a non-loopback address without tokens is refused. `--host 0.0.0.0` prints a warning.
 - `--cors-origin '*'` without tokens is refused (without tokens every client is `trader`, so any web page could drive the server); name the dashboard's origin instead. `--allow-live` with a `live` node config also needs tokens.
@@ -86,7 +87,7 @@ Limits (all enforced before the job starts unless noted):
 - `ServerConfig.max_trials` (default 200): `n_trials` per search, `rounds x batch` candidates of `/factor/mine`, and `n_signals + n_quiet` backtests of an audit (also capped at 40). `max_workers` (default 2) caps `workers` (threads). `research_timeout_s` (default 120) is the largest `timeout`; a search stops asking for new trials once it is exceeded and reports `timed_out`. The timeout is soft: a trial already running finishes. Jobs cannot be cancelled after admission, like every job; admission is bounded by `--max-jobs` and `--max-queue`.
 - Data: at most 30 symbols, 5000 synthetic periods and 100000 bars in total; `/walk-forward` at most 20 folds. `/portfolio/optimize` takes 2 to 30 assets (`mean_risk`: 15 assets, 250 scenarios, `distance` limited to `pearson`, `spearman`, `vi`).
 - `/hft`: synthetic tapes of at most 300 s, depth 20, flow rates 200 per second and 50000 book snapshots; `csv` tapes must be workspace files of at most 32 MiB; `strategy.callable`, `jsonl` sources and non-workspace latency tables are rejected. The response keeps at most 1000 fills and equity samples (`n_fills`, `n_equity_samples`, `truncated` say what was cut).
-- Lab configs sent to `/optimize`, `/walk-forward` and `/audit/lookahead` may not carry `study` or `sweep` (the server keeps its own study in a temporary directory; nothing is persisted). Every file a lab config reads (`data`, `execution.detail.bars`, `corporate_actions.path`, `statuses.path`, `*_file` strategy parameters) must be a workspace file; `/backtest` applies the same rule.
+- Lab configs sent to `/optimize`, `/walk-forward` and `/audit/lookahead` may not carry `study` or `sweep` (the server keeps its own study in a temporary directory; nothing is persisted). Every file a lab config reads (`data`, `execution.detail.bars`, `corporate_actions.path`, `statuses.path`, `*_file` strategy parameters) must be a workspace file; the data is named by its path relative to the workspace (`{"csv": "bars.csv"}`), and an absolute path or one that leaves the workspace is refused with a 400. `/backtest` applies the same rule.
 
 Not modelled: results are research evidence, not live performance; the deflated Sharpe in `evidence.study` counts only the trials of that one request.
 
@@ -133,10 +134,10 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:8800/nodes/backtest_sma
 | `GET /nodes/{name}/orders`, `/fills`, `/positions` | read | current or last run; `limit`, `offset`, and `state` (orders) |
 | `POST /nodes/{name}/start` | trader | backtest nodes run to completion on the job pool; paper nodes run on the server's event loop |
 | `POST /nodes/{name}/stop` | trader | graceful stop of a paper node (open orders are cancelled) |
-| `POST /nodes/{name}/halt` | trader | kill switch, body `{"reason": "…"}`: blocks new orders, cancels open ones, keeps feeds running |
-| `POST /nodes/{name}/rearm` | trader | clear the kill switch |
+| `POST /nodes/{name}/halt` | trader, risk | kill switch, body `{"reason": "…"}`: blocks new orders, cancels open ones, keeps feeds running |
+| `POST /nodes/{name}/rearm` | risk | clear the kill switch, body `{"reason": "…"}` (optional): appends `api:<token name>` and the reason to the node's kill-switch audit file and syncs it first, writes a kill the state file does not hold yet, then removes every kill request file, then records `armed: false` in the state file, and only then clears the in-memory switch. When any of these disk steps fails the answer is `503 audit_failed` and the switch stays armed (in memory, and on disk in the state file or a request file left in place). A node without kill-switch files (a paper config without `killswitch.state_file`) answers `409 no_audit` |
 
-States are `idle`, `queued`, `running`, `stopping`, `finished` and `failed`. A node cannot be started twice at once (409); starting a finished node builds it afresh. A running backtest cannot be stopped or halted. `/orders`, `/fills` and `/positions` reflect only the current or last run.
+States are `idle`, `queued`, `running`, `stopping`, `finished` and `failed`. A node cannot be started twice at once (409); starting a finished node builds it afresh. A running backtest cannot be stopped or halted. `/orders`, `/fills` and `/positions` reflect only the current or last run. `SIGUSR1` to `vietquant serve` halts every running node. Name every testnet or live config (`name`): its kill-switch files are then its own ([kill switch](live-crypto.md#kill-switch)).
 
 WebSocket topic `node:<name>` carries the node's orders, fills, positions, account and log events as `event.to_dict()` JSON, plus server messages (`source: "server.nodes"`) for start, stop, rearm, finish and failure. A backtest streams through a bounded buffer; if a subscriber stalls the worker for more than five seconds, the node counts `events_dropped` in its summary rather than growing without limit.
 
@@ -227,7 +228,7 @@ uv build --package vietquant-agents --out-dir dist
 uv run --locked --no-sync python tools/check_artifacts.py dist
 ```
 
-`tools/check_artifacts.py` derives the expected files of both wheels and both sdists from `git ls-files` and the two project files and compares them exactly. It also requires that the wheels share no file, that together they hold every file of `src/vietquant`, and that the versions and pins agree. `./verify.sh` builds both, runs the check, installs the core wheel alone into a clean environment (the smoke scripts, plus `tools/smoke/core_only.py`: `vietquant --help` lists every command and marks the agents ones, an agents command prints one line and exits 2) and then both wheels into another (`tools/smoke/agents.py`). In a development checkout the agents distribution is not installed, because its sources are the tree itself; the `studio` dependency group provides matplotlib for the Studio chart tests.
+`tools/check_artifacts.py` derives the expected files of both wheels and both sdists from `git ls-files` and the two project files and compares them exactly. It also requires that the wheels share no file, that together they hold every file of `src/vietquant`, and that the versions and pins agree. `./verify.sh` builds both, runs the check, installs the core wheel alone into a clean environment (the smoke scripts, plus `tools/smoke/core_only.py`: `vietquant --help` lists every command and marks the agents ones, an agents command prints one line with the command that installs both distributions from one ref and exits 2) and then both wheels into another (`tools/smoke/agents.py`). Each environment must pass `uv pip check`, so an example package that pins another core version fails the gate. In a development checkout the agents distribution is not installed, because its sources are the tree itself; the `studio` dependency group provides matplotlib for the Studio chart tests.
 
 A core-only install keeps working: `vietquant layers` marks the slots that belong to `vietquant-agents` as not installed, `layers check` skips the deferred imports of modules that are absent, and a core feature that needs an agents module (`lab backtest --card`, `fund --card`, `hft study --card`, the app's Ask page and recipe list, the Trap Bench's `agent_search` trap) fails with the same one-line message.
 
@@ -237,10 +238,10 @@ GitHub Actions runs two workflows from `.github/workflows/`: `ci.yml` (lint, the
 
 Releases are cut locally until PyPI publishing is enabled. For version `X.Y.Z`:
 
-1. **Set the version.** Update `pyproject.toml` (the `agents` extra pin too), `packages/vietquant-agents/pyproject.toml` (its version, its `vietquant==X.Y.Z` dependency and the tag in its README), then `uv lock`; also `CITATION.cff`, `r/vietquant/DESCRIPTION` and the `vq_install()` default source.
+1. **Set the version.** Update `pyproject.toml` (the `agents` extra pin too), `packages/vietquant-agents/pyproject.toml` (its version and its `vietquant==X.Y.Z` dependency), then `uv lock`; also `CITATION.cff`, `r/vietquant/DESCRIPTION` and the `vq_install()` default source.
 2. **Update the changelog.** Move `Unreleased` in `CHANGELOG.md` to `[X.Y.Z] - date`.
 3. **Run the full gate.** `VIETQUANT_VERIFY_RL=1 VIETQUANT_VERIFY_DATA=1 VIETQUANT_VERIFY_R=1 ./verify.sh`.
 4. **Build and check the artifacts.** Build both distributions into one directory, `uv build --package vietquant --out-dir dist` and `uv build --package vietquant-agents --out-dir dist`, then `uv run --locked --no-sync python tools/check_artifacts.py dist`.
-5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach both wheels and both sdists to a GitHub release (`gh release create vX.Y.Z dist/*`). `vietquant-agents` installs from GitHub with `#subdirectory=packages/vietquant-agents` (see [Getting started](getting-started.md#install)).
+5. **Tag and publish.** Push an annotated tag `vX.Y.Z`, then attach both wheels and both sdists to a GitHub release (`gh release create vX.Y.Z dist/*`). `vietquant-agents` installs from GitHub with `#subdirectory=packages/vietquant-agents`, at the same ref as the core (see [Getting started](getting-started.md#install)). An install command may name a tag with that subdirectory only when `git ls-tree vX.Y.Z packages/vietquant-agents/pyproject.toml` lists the file: the tags up to `v0.4.0` hold one distribution and have no `packages/`, so the docs install `vietquant-agents` from `main` until a release contains it.
 
 0.1.0, 0.2.0, 0.3.0, 0.3.1, 0.3.2 and 0.4.0 were released this way, on GitHub only, not on PyPI.

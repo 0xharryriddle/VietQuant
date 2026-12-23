@@ -82,7 +82,7 @@ print({k: round(v, 3) for k, v in fm.to_dict().items()})
 ```text
 GBMParams(mu=0.15324124350239776, sigma=0.25086785424594643, dt=0.003968253968253968)
 7.36 -0.004 0.297 0.0942
-0.91 0.087 0.896
+0.92 0.086 0.896
 {'mu': 0.118, 'sigma': 0.146, 'jump_intensity': 2.315, 'jump_mean': -0.02, 'jump_std': 0.067, 'dt': 0.004, 'loglik': 8109.982}
 ```
 

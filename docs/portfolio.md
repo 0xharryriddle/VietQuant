@@ -126,11 +126,17 @@ for tau in (0.0, 1e-5, 3e-5, 1e-4):
 
 A large enough penalty keeps the portfolio where it is.
 
-The heuristics (`equal_weight`, `inverse_volatility`, `risk_parity`, `hrp`) support only `budget` and per-asset bounds, which they enforce by water-filling after the fact. They raise on `max_gross`, a turnover penalty or short positions instead of ignoring them. `risk_parity` accepts only the long-only, fully invested default:
+The heuristics (`equal_weight`, `inverse_volatility`, `risk_parity`, `hrp`) support only `budget` and per-asset bounds, which they enforce by water-filling after the fact. They raise on `max_gross`, a turnover penalty or short positions instead of ignoring them. `risk_parity` also refuses per-asset bounds and `cash`: it takes a `budget`, but only with the long-only default bounds:
 
 ```python
-optimize("risk_parity", shrunk, constraints=capped)
-# ValueError: risk_parity supports only long-only, fully invested constraints
+try:
+    optimize("risk_parity", shrunk, constraints=capped)
+except ValueError as err:
+    print(err)
+```
+
+```text
+risk_parity supports only long-only, fully invested constraints
 ```
 
 ## 3. Black–Litterman
@@ -266,10 +272,10 @@ equal_weight            0.38   0.183   -0.311      3.11
 inverse_volatility      0.42   0.173   -0.269      3.64
 min_variance            0.49   0.166   -0.182      7.09
 risk_parity             0.41   0.173   -0.270      3.70
-hrp                     0.39   0.169   -0.235      6.68
+hrp                     0.42   0.169   -0.234      7.08
 ```
 
-On this synthetic universe the optimisers differ by a few hundredths of a Sharpe ratio, which is within noise for four years of daily data. The clearest difference is turnover: the minimum-variance portfolio trades about twice as much as the others and pays more costs. Do not read the ranking as evidence that one optimiser works better. Use `turnover_penalty` (solver-based optimisers only) and `max_weight` to control trading and concentration, and test any choice with the validation methods in [methodology](methodology.md).
+On this synthetic universe the Sharpe ratios differ by at most about a tenth, which is within noise for four years of daily data. The clearest difference is turnover: the minimum-variance and HRP portfolios trade about twice as much as the others and pay more costs. Do not read the ranking as evidence that one optimiser works better. Use `turnover_penalty` (solver-based optimisers only) and `max_weight` to control trading and concentration, and test any choice with the validation methods in [methodology](methodology.md).
 
 ## 8. Risk-measure optimisation (`mean_risk`)
 
@@ -317,7 +323,7 @@ print(d.method, round(d.info["risk"], 4))
 ```
 
 ```text
-{'AAA': 0.91, 'BBB': 0.0, 'CCC': 0.09, 'DDD': 0.0} cvar 0.0198 kkt 1e-08
+{'AAA': 0.91, 'BBB': 0.0, 'CCC': 0.09, 'DDD': 0.0} cvar 0.0198 kkt 2e-10
 {'AAA': 0.0, 'BBB': 0.043, 'CCC': 0.504, 'DDD': 0.454} ratio 0.018 ('ratio solved by Charnes-Cooper LP',)
 {'AAA': 0.781, 'BBB': 0.106, 'CCC': 0.113, 'DDD': 0.0} approximate: outer approximation of evar (cutting planes) with 31 cuts, relative gap 5.86e-08
 {'AAA': 0.524, 'BBB': 0.267, 'CCC': 0.15, 'DDD': 0.058} rc_error 6e-10
@@ -325,7 +331,7 @@ print(d.method, round(d.info["risk"], 4))
 mean_risk:cvar:min_risk 0.0166
 ```
 
-The kkt of `1e-08` is the size of the anti-degeneracy perturbation (`LPModel.solve(perturb=1e-8)`, applied only to the measure's auxiliary variables). The Euler contributions of CVaR add up to the CVaR itself; only the two assets that appear in the tail carry any.
+The kkt of `2e-10` is about the size of the anti-degeneracy perturbation: `1e-8` times the mean absolute scenario return (about `1.5e-10` here, at most `1e-8`), passed as `LPModel.solve(perturb=...)` and applied only to the measure's auxiliary variables. The Euler contributions of CVaR add up to the CVaR itself; only the two assets that appear in the tail carry any.
 
 The LP solver is public: `LPModel` (variables with bounds and cost, sparse two-sided rows) and `solve_lp(c, a_ub, b_ub, a_eq, b_eq, lower, upper, maximize, tol, max_iter, backend, perturb)` return an `LPResult` with the primal point, duals `y`, reduced costs, `status` (`optimal`, `infeasible`, `unbounded`, `iteration_limit`), the residuals and `kkt`. It is a dense two-phase bounded simplex; it uses NumPy automatically for large tableaus (`backend="numpy"`) and runs in pure Python otherwise. Without `perturb`, highly degenerate programmes can take many pivots.
 

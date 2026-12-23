@@ -82,11 +82,13 @@ Adaptive conformal inference (Gibbs and Candès, 2021) updates the miss level af
 
 ```python
 import random
+from pathlib import Path
 
 from vietquant.stats import adaptive_conformal_var, diebold_mariano, oos_r2
 
 rng = random.Random(7)
 returns = [rng.gauss(0, 0.03 if 1000 <= t < 1300 else 0.01) for t in range(2000)]
+Path("r.csv").write_text("ret\n" + "".join(f"{r}\n" for r in returns))  # for the shell below
 for gamma in (0.0, 0.02):
     var = adaptive_conformal_var(returns, level=0.95, gamma=gamma, window=250, warmup=250)
     burst = [e for t, e in zip(var.table["t"], var.table["exceed"]) if 1000 <= t < 1100]
@@ -109,7 +111,7 @@ R2 vs zero: model 0.057, running mean -0.014
 DM statistic -3.61, p-value 0.0003
 ```
 
-Both versions hit 5% over the whole sample, but rolling historical VaR (`gamma = 0`) is breached on 17% of the first 100 burst days, while ACI stays at 5%. Out-of-sample `R²` is measured against a forecast of zero (Gu, Kelly and Xiu, 2020): the running historical mean scores below zero, and the Diebold–Mariano test prefers the model. With the returns in `r.csv` (one `ret` column), the shell gives the same VaR backtest:
+Both versions hit 5% over the whole sample, but rolling historical VaR (`gamma = 0`) is breached on 17% of the first 100 burst days, while ACI stays at 5%. Out-of-sample `R²` is measured against a forecast of zero (Gu, Kelly and Xiu, 2020): the running historical mean scores below zero, and the Diebold–Mariano test prefers the model. With the same returns in `r.csv` (one `ret` column, written above), the shell gives the same VaR backtest:
 
 ```bash
 vietquant methods conformal-var r.csv --level 0.95 --gamma 0.02

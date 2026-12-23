@@ -93,21 +93,29 @@ vietquant study --db research.db report search-tpe
 ```
 
 ```text
-study search-tpe: NOT_SIGNIFICANT
+study search-tpe: LIMITED
+  reasons: unsealed, repeated_configs, high_pbo, seen_in_other_study
+  DSR diagnostic only: NOT_SIGNIFICANT
   hypothesis: vietquant optimize
   trials: 40 (optimize:tpe=40); distinct configs 34
-  best: fast=40, slow=115  sharpe 1.303 annualised over 755 obs
+  best: fast=40, slow=115  sharpe 1.303 annualised over 755 obs (raw, 252/year)
   deflated Sharpe probability: 0.9218  (expected max per-period SR of 40 unskilled trials: 0.0305)
-  PBO: 0.780
+  PBO: 0.806 ± 0.031 (2 s.e., 496 of 12870 combinations); P(out-of-sample loss) 0.141
+  SPA p 0.082, Reality Check p 0.118, StepM superior 0 of 40 (against zero)
+  haircut Sharpe (BHY): 0.000 annualised (100% haircut)
   lockbox: not sealed
-  - Only trials recorded in this study are counted, so n_trials is a lower bound and the deflation a floor.
+  - Only recorded trials count. Completeness and independence are not verified.
+  - Raw returns use a zero hurdle; cash carry is not evidence of skill.
   - The best per-period Sharpe 0.0821 does not clear the expected maximum 0.0305 of 40 unskilled trials with confidence 0.95 (deflated probability 0.9218).
   - Some configs were recorded more than once; every repeat still counts.
-  - PBO 0.78 > 0.5: the in-sample winner usually ranks below the median out of sample.
+  - 4 of 40 trials were recorded earlier with the same config, timestamps and data in other studies: search-random (40 trials). That search is not counted here.
+  - PBO 0.81 > 0.5: the in-sample winner usually ranks below the median out of sample.
+  - Haircut Sharpe (Harvey-Liu, BHY, 40 tests): annualised 1.303 becomes 0.000 (100% haircut).
+  - SPA (Hansen) p = 0.082: the best of 40 aligned trials is not significantly better than zero after the search (Reality Check p = 0.118).
   - No lockbox is sealed: nothing separates tuning data from the final test.
 ```
 
-A Sharpe of 1.30 looks good. After deflating for 40 tries, the probability that it beats the best of 40 unskilled strategies is 0.92, just short of the 0.95 bar, and PBO (probability of backtest overfitting) says the in-sample winner usually ranks below the median out of sample. The 6 cached repeats still count: the trial count is what you tried, not what ran.
+A Sharpe of 1.30 looks good. After deflating for 40 tries, the probability that it beats the best of 40 unskilled strategies is 0.92, just short of the 0.95 bar. PBO (probability of backtest overfitting) says the in-sample winner usually ranks below the median out of sample. So the verdict is `LIMITED`: the record cannot support a claim, and the deflated Sharpe test is only a diagnostic. The 6 cached repeats still count: the trial count is what you tried, not what ran. Four trials repeat trials of the `search-random` study in the same database; the report names that search but does not add its trials to this count.
 
 ## 4. Walk-forward optimisation
 
@@ -123,7 +131,7 @@ walk-forward: 3 folds, 90 search trials
   fold 0: {'fast': 15, 'slow': 165}  train=2.3734  test=-2.7673  percentile=0.48
   fold 1: {'fast': 7, 'slow': 35}  train=1.2761  test=0.8473  percentile=0.57
   fold 2: {'fast': 31, 'slow': 100}  train=0.6706  test=-1.2239  percentile=0.10
-out-of-sample: sharpe=-1.1312113005217128 total_return=-0.2424788102428631
+out-of-sample: sharpe=-1.1312113005217168 total_return=-0.24247881024286355
 mean selection percentile: 0.39
 study wfo-sma: 90 trials recorded
 ```
@@ -143,12 +151,14 @@ vietquant study --db research.db report wfo-sma
 ```
 
 ```text
-study wfo-sma: NOT_SIGNIFICANT
+study wfo-sma: LIMITED
+  reasons: unsealed, incomplete_cohort, repeated_configs, high_pbo
+  DSR diagnostic only: NOT_SIGNIFICANT
   hypothesis: vietquant optimize
   trials: 90 (optimize:tpe=90); distinct configs 86
-  best: fast=15, slow=165  sharpe 2.373 annualised over 246 obs
+  best: fast=15, slow=165  sharpe 2.373 annualised over 246 obs (raw, 252/year)
   deflated Sharpe probability: 0.3036  (expected max per-period SR of 90 unskilled trials: 0.1814)
-  PBO: 0.600
+  PBO: 0.583 ± 0.040 (2 s.e., 496 of 12870 combinations); P(out-of-sample loss) 0.169
   ...
 ```
 
@@ -176,17 +186,25 @@ python examples/optimize/search_and_wfo.py
 random {'fast': 29, 'slow': 35} 1.24 recorded: 30
 tpe {'fast': 13, 'slow': 70} 1.254 recorded: 30
 selection percentile 0.19 oos sharpe -1.32
-study py-search: NOT_SIGNIFICANT
+study py-search: LIMITED
+  reasons: unsealed, incomplete_cohort, repeated_configs, high_pbo
+  DSR diagnostic only: NOT_SIGNIFICANT
   hypothesis: sma crossover on synthetic data
   trials: 90 (optimize:random=60, optimize:tpe=30); distinct configs 87
-  best: fast=15, slow=155  sharpe 2.165 annualised over 246 obs
+  best: fast=15, slow=155  sharpe 2.165 annualised over 246 obs (raw, 252/year)
   deflated Sharpe probability: 0.3876  (expected max per-period SR of 90 unskilled trials: 0.1542)
-  PBO: 0.857
+  PBO: 0.863 ± 0.030 (2 s.e., 496 of 12870 combinations); P(out-of-sample loss) 0.175
+  SPA p 0.158, Reality Check p 0.130, StepM superior 0 of 60 (against zero)
+  haircut Sharpe (BHY): 0.000 annualised (100% haircut)
   lockbox: not sealed
-  - Only trials recorded in this study are counted, so n_trials is a lower bound and the deflation a floor.
+  - Only recorded trials count. Completeness and independence are not verified.
+  - Raw returns use a zero hurdle; cash carry is not evidence of skill.
   - The best per-period Sharpe 0.1364 does not clear the expected maximum 0.1542 of 90 unskilled trials with confidence 0.95 (deflated probability 0.3876).
   - Some configs were recorded more than once; every repeat still counts.
   - PBO 0.86 > 0.5: the in-sample winner usually ranks below the median out of sample.
+  - MinBTL: 90 trials need 1.3 years of data before an annualised Sharpe of 2.17 stops being expected from noise; the best trial has 1.0.
+  - Haircut Sharpe (Harvey-Liu, BHY, 90 tests): annualised 2.165 becomes 0.000 (100% haircut).
+  - SPA (Hansen) p = 0.158: the best of 60 aligned trials is not significantly better than zero after the search (Reality Check p = 0.130).
   - No lockbox is sealed: nothing separates tuning data from the final test.
 ```
 
@@ -195,7 +213,7 @@ The 60 `random` trials are the 30 of the first search plus 30 from the three wal
 ## 6. What is and is not modelled
 
 - Every `optimize` trial recorded in a study counts for DSR and PBO, including repeated points. Trials you ran outside a study are not counted: the report says so in its first bullet, and the deflation is then a floor.
-- The DSR treats trials as independent; neighbouring parameters are correlated, so it is conservative.
+- The DSR counts every trial; neighbouring parameters are correlated, but their Sharpe ratios also differ little, which lowers the luck benchmark, so on a dense grid its false-positive rate stays close to the nominal 5% rather than below it.
 - Walk-forward test scores are stitched return slices, so they have no trade statistics.
 - Seeds are explicit, so a rerun gives the same output. `--workers N` gives the same result as serial.
 - No Sobol sampler or Optuna wrapper.

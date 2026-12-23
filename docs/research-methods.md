@@ -60,7 +60,23 @@ var = adaptive_conformal_var(returns, level=0.95, gamma=0.01)
 print(round(var.exceed_rate, 3), round(var.kupiec_pvalue, 3))
 ```
 
-`adaptive_conformal_var` is a one-sided version for Value-at-Risk (positive losses, as in `historical_var`), reported with Kupiec's proportion-of-failures test (`kupiec_test`). For walk-forward predictions, `vietquant.ml.conformal_prediction_intervals(predictions, label)` calibrates each timestamp on residuals of labels already realised, so an `h`-bar label enters the calibration set `h` bars later. The guarantee is on the average miss rate; it says nothing about coverage conditional on a regime, and it does not make intervals narrow.
+`adaptive_conformal_var` is a one-sided version for Value-at-Risk (positive losses, as in `historical_var`), reported with Kupiec's proportion-of-failures test (`kupiec_test`). For walk-forward predictions, `vietquant.ml.conformal_prediction_intervals(predictions, label)` calibrates each timestamp on residuals of labels already realised, so an `h`-bar label enters the calibration set `h` bars later.
+
+A label counts bars of its own symbol, so a halted symbol's label is realised more than `h` timestamps later. When the predictions table carries the label's end time (`label_end=` names the column; otherwise `label_end_<h>` is used), each residual enters at the first timestamp at or after that end, and never earlier than `h` timestamps after the row. Without that column, the function counts `h` timestamps of the table. That is exact only when every symbol has a prediction at each timestamp between its first and last. If one does not, because of a halt or a skipped prediction, the function reads a generic `label_end` column or raises `ValueError`. It also raises on such a table when a realised label has no end. Walk-forward predictions do not carry the end, so copy it from the panel:
+
+```python
+from vietquant.ml import conformal_prediction_intervals
+from vietquant.tables import Table
+
+# panel from compute_features, result from fit_predict_walk_forward(panel, ..., "fwd_ret_5", ...)
+ends = dict(zip(zip(panel["symbol"], panel["ts"]), panel["label_end_5"]))
+preds = result.predictions
+keys = zip(preds["symbol"], preds["ts"])
+with_end = Table({**preds.to_dict(), "label_end_5": [ends[k] for k in keys]})
+conformal_prediction_intervals(with_end, "fwd_ret_5")
+```
+
+The guarantee is on the average miss rate; it says nothing about coverage conditional on a regime, and it does not make intervals narrow.
 
 ## Forecast evaluation
 

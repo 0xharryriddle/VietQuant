@@ -251,8 +251,8 @@ crossing order you send. `HftBacktest(..., impact=ImpactModel(...))` (config key
 `null`) is opt-in; with `impact=None` (default) results are identical to before.
 
 ```python
-from vietquant.hft import ImpactModel
-bt = HftBacktest(events, asset, exchange=PartialFill(),
+from vietquant.hft import ImpactModel, PartialFill
+bt = HftBacktest(tape, asset, exchange=PartialFill(),
                  impact=ImpactModel(recovery_ns=1_000_000_000,
                                     shift_ticks_per_lot=0.5, decay_ns=5_000_000_000))
 ```
@@ -381,7 +381,15 @@ those calls. Build it with `maturin develop --release -m rust/vietquant-core/Car
 * `native=None` (default) uses the core when it is built, `VIETQUANT_NATIVE` is not `0` and the
   run is supported; otherwise the Python engine runs. `native=False` forces the Python engine (the
   reference); `native=True` raises `ValueError` instead of falling back. `bt.native` tells which
-  one ran.
+  one ran and `bt.native_reason` why the Python engine runs (`None` when the core runs): the
+  configuration the core does not implement, a core that is not installed or is disabled, or
+  `"native=False"`.
+* The core carries an interface number (`vietquant_core.PROTOCOL`); a build of another number
+  (for example one made from older sources) is refused with the build command. With `native=None`
+  the Python engine then runs and a `RuntimeWarning` says so; with `native=True` you get the
+  `ValueError`. Rebuild after updating VietQuant.
+* A Rust panic, which would mean a bug in the core, raises `PanicException` in Python (a
+  `BaseException`) instead of ending the process.
 * Supported natively: market-by-price events (depth, snapshot, clear, trade), `RiskAverseQueue`,
   `FrontQueue`, `StrictCrossQueue`, `ProbQueue` with the stock `power`/`power2`/`power3`/`log`/`log2`
   functions, `NoPartialFill`, `PartialFill` (also `liquidity_cap=True`) and `ConstantLatency`
@@ -391,13 +399,13 @@ those calls. Build it with `maturin develop --release -m rust/vietquant-core/Car
 * The market-impact overlay (above) runs natively too (`ImpactModel` is passed to the core); the
   decay uses `vietquant.hft.impact.exp_neg`, built from IEEE `+ - * /` only, so the Rust and Python
   prices are bit-identical. `tests/test_hft_impact.py` repeats the native comparison for every
-  overlay setting. Cores built before this feature do not accept it: with `native=None` the Python
-  engine runs, with `native=True` you get the `ValueError`.
+  overlay setting.
 * Results are identical, not just close: `tests/test_hft_native.py` replays the same tapes and a
   seeded random order flow (limit, market, IOC, FOK, post-only, cancel, modify, rejected-on-entry,
   disordered tapes) through both engines for every queue family and exchange model and compares
   fills, order logs, local order states, positions, cash, fees, equity samples, last trades, depth
-  and the resting orders' queue positions (floats bit for bit), plus the result statistics.
+  and the resting orders' queue positions (floats bit for bit), `bt.feed_ts_ns` (so a feed-age
+  guard such as `max_feed_lag_ns` behaves the same), plus the result statistics.
   The float queue formulas run the same operations in the same order as the Python code; they
   call the platform `pow`/`log`, as Python does.
 * Differences you can see: `bt.depth.bids` / `.asks` return copies, `bt.x_orders` is a snapshot
@@ -416,11 +424,16 @@ pessimistic and noisy; two full runs, best of 3 and best of 5), same tape, same 
 | market maker, Prob power(2) + Partial | 1.38-1.98 s | 0.21-0.23 s | 6.0-9.4x | 0.12-0.21 s |
 
 So the native path closes much of the gap but not all of it: against hftbacktest it is about 1.1x to
-2.2x slower on the market-maker rows and about 2.5-4x slower on the feed alone. Of the feed-only
-0.13-0.18 s, about 0.16 s is building the core: reading 680k Python `Event` tuples
-into Rust (the engine takes a list of Python objects, hftbacktest a NumPy array); the replay itself
-takes 0.07-0.13 s. In the strategy rows the remaining time is mostly the Python strategy loop and
-per-fill `Decimal` fee accounting. Speedups depend heavily on the strategy: a loop that touches the
+2.2x slower on the market-maker rows and about 2.5-4x slower on the feed alone. The feed-only
+native time includes building the core, which reads the 680k Python `Event` tuples into Rust (the
+engine takes a list of Python objects, hftbacktest a NumPy array); how it splits between building
+and replaying was not measured on this tape. In the strategy rows the remaining time is mostly the
+Python strategy loop and per-fill `Decimal` fee accounting.
+
+A later run of the same script in the review sandbox (same machine, best of 3, without hftbacktest,
+load average rising from 7 to 22 during the run, so slower than the table) gave: feed only 1.186 s
+Python and 0.323 s native, RiskAverse + NoPartial 2.462 s and 0.498 s, Prob power(2) + Partial
+2.670 s and 0.428 s, with the same 1,441 and 1,643 fills in both engines. Speedups depend heavily on the strategy: a loop that touches the
 book or orders on every step is bound by Python call overhead, not by the core. The rows are not
 statistically controlled (single laptop, concurrent load); rerun the benchmark on a quiet machine
 before quoting them.

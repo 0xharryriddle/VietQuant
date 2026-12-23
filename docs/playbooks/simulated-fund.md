@@ -20,16 +20,22 @@ $ vietquant fund demo --markdown fund.md --html fund.html --json fund.json
 wrote fund.json
 wrote fund.html
 wrote fund.md
-$ sed -n 1,10p fund.md
+$ head -n 12 fund.md
 # Global multi-strategy fund (simulation)
 
 > SIMULATION. Every number in this report comes from a simulation on synthetic (or user-supplied) data with simplified fills, costs and fund terms. Simulated results do not predict future results and are not investment advice, an offer or a solicitation.
 
+**Warnings**
+
+- tsmom_futures, carry_fx_futures, trend_following, crypto_risk_parity: book no collateral interest, but analysis.risk_free 0.03 is deducted in Sharpe and alpha, so their excess return is understated; the hypothetical interest in each pod's carry scope is not added to NAV (set pods[].financing.cash_apr to book it)
+
 ## Letter to investors
 
-From launch on 2022-06-30 to 2024-09-27 the fund returned **−2.00%** net of all fees (−0.86% a year) with annualised volatility 5.95%, a Sharpe ratio of −0.62 and a maximum drawdown of −10.82%.
- Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.05.
+From launch on 2022-06-30 to 2024-09-27 the fund returned **−0.70%** net of all fees (−0.30% a year) with annualised volatility 6.46%, a Sharpe ratio of −0.48 and a maximum drawdown of −11.25%.
+ Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.04.
 ```
+
+Keep the warnings in anything you show: they say what the numbers leave out. This one qualifies the headline: the Sharpe ratio of −0.48 is in excess of a 3 % cash rate (`analysis.risk_free`) that no demo pod earns, because none books interest on its cash. Measured on the same run, the Sharpe ratio is −0.01 with `risk_free` 0, and −0.03 when every pod books 3 % on its cash (`"financing": {"cash_apr": "0.03"}`, net return +6.21 %). Quote the headline with that sentence, or set the cash rate and quote the new number.
 
 This fund **lost money net of fees** on its synthetic data. Keep that in the pitch. A simulated fund that always wins is a sign of overfitting, and readers who work in finance know it. The report's sections (NAV path, monthly net returns, fees, investors, dealing, pods, risk report, return quality, research integrity, reproducibility checks) are what a diligence reader asks for; see [fund platform](../fund-platform.md), [fund risk](../fund-risk.md) and [fund accounting](../fund-accounting.md).
 
@@ -40,8 +46,7 @@ Change the fund by writing your own JSON spec and running `vietquant fund run sp
 A fund is many claims. Give each pod's strategy a card (hypothesis written first, trials counted, look-ahead audit run) and turn the one you want to lead with into a pitch:
 
 ```console
-$ vietquant audit lookahead lab.json
-lookahead audit: PASS - no sampled decision depends on later data
+$ vietquant audit lookahead lab.json --json > audit.json
 $ vietquant product make card.json --as pitch --out pitch.html
 wrote pitch.html
 $ vietquant product make card.json --as pitch --out pitch.md
@@ -86,6 +91,8 @@ $ vietquant live run node.json
 mode: backtest   events: 750
 orders: 20 {'accepted': 1, 'filled': 18, 'rejected': 1}   fills: 18
 cash: 42870.42284   equity: 139145.67284   fees: 925.04716
+position SIM:AAA: 386
+position SIM:CCC: 287
 ```
 
 The paper config never sets `live`; see [live trading](../live.md) for what paper fills do and do not model.

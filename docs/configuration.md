@@ -35,6 +35,8 @@ Only `data` and `strategy` are required.
 | `{"sql": {"query": "SELECT …", "database": "market.duckdb"}}` | One DuckDB `SELECT` returning the bar columns. The `database` file is optional and opened read-only; without it, the query can read files with `read_parquet(…)`/`read_csv(…)`. Paths inside the SQL text are relative to the working directory. Needs `[data]`. |
 | `{"source": {"name": "...", "params": {...}}}` | A [data-source plugin](plugins.md). |
 
+Daily bars stamped another way than at the venue's close declare it with the optional `session` (`close`, `end`, `start`, `utc_date`) and `market` (a market id or `{symbol: id}`) fields, plus `close` (`"HH:MM"`) and `off_calendar` (`raise`, `keep`, `drop`); the bars are then checked and restamped at each venue's daily close. `tz` (`csv` and `parquet` only) localizes naive timestamps such as a date column. None of these applies to `synthetic`; see [daily bars and their trading date](data.md#daily-bars-and-their-trading-date).
+
 The optional `instruments` field, keyed by symbol, applies to every form except `synthetic`. Each entry may set `asset_class` (`equity`, `etf`, `future`, `perpetual`, `crypto_spot`, `fx`, `index`; default `equity`), `currency` (default `USD`), `tick_size` (default `"0.01"`), `lot_size` (default `"1"`) and `multiplier` (default `"1"`).
 
 ### `strategy`
@@ -69,7 +71,7 @@ The optional `instruments` field, keyed by symbol, applies to every form except 
 
 ### `analysis` and `sweep`
 
-- `analysis.periods_per_year` (252), `analysis.rolling_window` (63), `analysis.risk_free` and `analysis.report_currency` (both read macro series, see [`macro`](#macro)), and `analysis.factor` = `{"type": "momentum", "lookback": 126, "skip": 21, "horizon": 21}`, which adds an information-coefficient and quantile-return panel.
+- `analysis.periods_per_year` (inferred from the bar timestamps when absent, by the rule in [methodology](methodology.md#annualization): 12 for monthly bars, 52 for weekly, 252 for daily bars of a 5-day market, 365 for real daily bars of a market that trades every day, and the mean bars of a session day times those sessions for intraday bars; data from the `synthetic` generator has calendar-day bars with a 252-bar year by construction and gets 252; `significance.periods_per_year_inferred` says whether the value was inferred), `analysis.rolling_window` (63), `analysis.risk_free` and `analysis.report_currency` (both read macro series, see [`macro`](#macro)), and `analysis.factor` = `{"type": "momentum", "lookback": 126, "skip": 21, "horizon": 21}`, which adds an information-coefficient and quantile-return panel.
 - `sweep.x` and the optional `sweep.y` take the form `{"param": "<strategy param>", "values": [...]}` with 1–40 values each and at most 400 trials. `sweep.metric` is one of `sharpe`, `sortino`, `cagr`, `calmar`, `total_return`. The dashboard shows the heatmap, and the summary reports the selected trial with a deflated Sharpe ratio that accounts for the number of trials.
 
 ### `regime`
@@ -98,13 +100,15 @@ Opens a point-in-time macro store ([macro data](macro.md)) for `Context.macro(na
 
 The summary gains `macro_coverage` (per name: lookups, missing, estimated, `estimated_share`) and a warning when any lookup used an `estimated` row. Counts cover the run reported (the regime run, with `regime`; the main run, otherwise); sweep trials are not counted.
 
-`analysis.risk_free` is a number (an annual rate as a fraction, default `0`) or `{"series": "fred:DTB3", "store": "macro.sqlite", "unit": "percent_pa"}` (`unit`: `percent_pa`, the default, or `fraction_pa`). With a series, Sharpe and Sortino use a time-varying rate: for each return period, the value public at that period's start, divided by `periods_per_year` (the convention of the constant rate). Periods with no public value use 0 and add a warning; the summary gains `risk_free`. Sweep metrics and the regime tables keep a zero rate.
+`analysis.risk_free` is a number (an annual rate as a fraction, default `0`) or `{"series": "fred:DTB3", "store": "macro.sqlite", "unit": "percent_pa"}` (`unit`: `percent_pa`, the default, or `fraction_pa`). With a series, Sharpe and Sortino use a time-varying rate: for each return period, the value public at that period's start, divided by `periods_per_year` (the convention of the constant rate). Periods with no public value use 0 and add a warning; the summary gains `risk_free`. The same convention applies to alpha (Jensen's alpha: strategy and benchmark both in excess of the rate), sweep ranking, the sweep winner's DSR, regime Sharpe, rolling Sharpe, PSR, its Sharpe interval and study records. Total returns, equity and drawdowns remain unadjusted. A run whose idle cash earned interest (`financing.cash_apr`) while `analysis.risk_free` is 0 gets a warning: that interest counts as excess return until the cash rate is set as the risk-free rate. Inspect `significance.return_basis` and `periods_per_year` before comparing runs.
 
 `analysis.report_currency` = `{"currency": "USD", "series": "fred:DEXVNUS", "quote": "VND per USD", "store": "macro.sqlite"}` adds the equity curve and returns in that currency to `summary["report_currency"]` and the payload: equity divided by the rate public at each bar (multiplied when `currency` is the quote's first currency). The block also has `total_return_base`, `total_return`, `fx_contribution` (`total_return - total_return_base`), `fx_effect` (`(1 + total_return) / (1 + total_return_base) - 1`, which is the FX move over the window) and headline statistics. It is **presentation only**: fills, fees, cash and every other number stay in the account currency, which must be the quote's other currency.
 
 ### Markets
 
 `"market": "vn.hose"` enforces a [market profile](markets.md) on every symbol; `instruments.<SYM>.market` overrides it per symbol. Named markets resolve to an effective-dated rulebook, so each bar is checked against the rules in force on its date (see [rule history](markets.md#rule-history)). Ruled instruments take currency, lot, tick and multiplier from the venue, and the account currency defaults to the market's currency. Without a market, the engine behaves exactly as before.
+
+Either form also takes an object, `"market": {"id": "vn.vn30f", "rules": "current"}`, where `"rules"` picks the [rule policy](markets.md#rule-history): `"dated"` (the default, the recorded history: dates before it and periods marked not simulable stop the run with the reason), `"strict"` (only versions documented in full) or `"current"` (today's profile on every date, an explicit choice that is never certified).
 
 - **Venue checks** run the first time an order meets a bar it could trade in: lot size, tick grid, short selling and the daily price band (reference = previous trading close). A violation rejects the order with the venue's reason.
 - **Limit-locked bars** (open = high = low = close at the ceiling or floor) cannot fill buys at the ceiling or sells at the floor.
@@ -119,12 +123,39 @@ Exactly one of `path` (CSV `symbol,ex_date,type,value[,price][,listing_date][,po
 
 | `type` | `value` | Engine effect on the ex-date |
 |---|---|---|
-| `dividend` (`cash`) | cash per share | Credits holders net of tax; shorts pay it gross. |
+| `dividend` (`cash`) | cash per share | Credits holders net of tax, per share of each unit (times the contract multiplier); a receivable until `payment_date` if one is given; shorts pay it gross. |
 | `bonus` | new shares per held share (`0.1` = 10:1) | Adds shares at zero cost; fractions paid in cash. |
 | `split` | new shares per old share (`2` = 2-for-1, `0.5` reverse) | Scales shares, marks and the band reference. |
 | `rights` | new shares per held share, with subscription `price` | The price drops to the theoretical ex-rights price. By policy (`subscribe`, `sell`, `lapse`) the holder pays `price` for `floor(shares * value)` new shares on the payment date, sells the rights at their theoretical value, or lets them lapse. |
 
-Actions apply at the first bar dated on or after the ex-date; share-changing actions cancel resting limit orders. A raw price series plus its actions gives the same equity as the adjusted series for splits, bonuses and reinvested dividends. Bonus shares arrive on the ex-date; an optional `listing_date` (JSON key, or CSV column `listing_date`; for `bonus`, `split` and `rights`, on or after the ex-date) locks the new shares against selling until then, as in Vietnam where they list weeks later. Rights issues take the optional columns `policy`, `payment_date` and `record_date`; see [Rights issues](financing.md#rights-issues).
+Actions apply at the first bar dated on or after the ex-date; share-changing actions cancel resting limit orders. A raw price series plus its actions gives the same equity as the adjusted series for splits, bonuses and reinvested dividends. Bonus shares arrive on the ex-date; an optional `listing_date` (JSON key, or CSV column `listing_date`; for `bonus`, `split` and `rights`, on or after the ex-date) locks the new shares against selling until then, as in Vietnam where they list weeks later. A cash dividend takes an optional `payment_date`: it is a receivable, not cash, from the ex-date to that date ([Dividend payment dates](financing.md#dividend-payment-dates)); without it the cash is credited on the ex-date. Rights issues take the optional columns `policy`, `payment_date` and `record_date`; see [Rights issues](financing.md#rights-issues).
+
+The price factor of an ex-date uses the symbol's last close before it. When a session has no bar between that close and the ex-date (a session of the venue calendar, or for a symbol without a market a date on which any symbol has a bar), the reference is stale and the run warns, once per symbol (`AAA cash_dividend 2026-03-04: the reference close is from 2026-03-02, not from the previous session 2026-03-03 ...`). `vietquant.data.corporate.adjust_bars(..., calendar=)` warns the same way.
+
+### `universe`
+
+A point-in-time listing history, so the run holds what was listed then and pays out what was delisted (no survivorship bias). The rows have the schema of the [listings and memberships CSV files](data.md#point-in-time-universe-and-fundamentals):
+
+| Key | Form |
+|---|---|
+| `listings` or `listings_file` (exactly one) | a list of `{"symbol", "market", "start", "end"?, "delist_value"?, "reason"?, "successor"?, "ratio"?}` with string values, or a listings CSV resolved against the config file |
+| `memberships` or `memberships_file` (optional) | a list of `{"index", "symbol", "start", "end"?}`, or a memberships CSV |
+
+```json
+{
+  "universe": {
+    "listings": [
+      {"symbol": "AAA", "market": "vn.hose", "start": "2015-01-05"},
+      {"symbol": "BBB", "market": "vn.hose", "start": "2015-01-05", "end": "2024-02-01", "delist_value": "0", "reason": "bankrupt"},
+      {"symbol": "OLD", "market": "vn.hose", "start": "2015-01-05", "end": "2024-03-01", "successor": "NEW"},
+      {"symbol": "NEW", "market": "vn.hose", "start": "2024-03-01"}
+    ],
+    "memberships": [{"index": "VN30", "symbol": "AAA", "start": "2015-01-05"}]
+  }
+}
+```
+
+Every data symbol needs a listing; bars dated outside a symbol's listings are kept and named in one warning per symbol. Orders for a symbol not listed that day are rejected; at a listing's `end` the position is paid its `delist_value` (else the last close) or becomes the `successor`'s, and the benchmark follows the same events (see [Data](data.md#point-in-time-universe-and-fundamentals)). Strategies read the listing and index state through `ctx.is_listed`, `ctx.listed` and `ctx.members`. Unknown keys and fields are refused. For untrusted callers the two `*_file` keys must be workspace files, and the optimizer's result cache keys on their content.
 
 ### Execution timing
 

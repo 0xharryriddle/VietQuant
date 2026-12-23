@@ -63,7 +63,7 @@ Limits:
 
 ---
 
-Card `backtest-3e022fb2857e` · Data to 6 Sep 2025
+Card `backtest-4d5c7d2e954f` · Data to 6 Sep 2025
 Rerun: `vietquant lab backtest lab.json`
 
 Historical statistics, not investment advice. (5/5)
@@ -160,6 +160,6 @@ python lab_card.py lab.json summary.json card.json
 ## Honest limits
 
 - A clean compliance lint does not make a text lawful. It is a phrase list (see [studio](studio.md)); the publisher remains responsible, and [the playbooks](playbooks/newsletter.md#compliance-in-vietnam) say what needs a licence.
-- The number gate treats the card's own sentences as facts. If a card writer typed a wrong number into the claim, the product repeats it; the card hash only proves the text was not edited afterwards.
+- The number gate treats the card's own sentences as facts. If a card writer typed a wrong number into the claim, the product repeats it; a matching self-hash alone does not rule out editing and resealing.
 - A paper-trading config is a simulation. Fills come from a model of the book, not an exchange.
 - The pitch states what the card states. It cannot add evidence the card lacks.

@@ -65,6 +65,7 @@ vietquant learn exercise market_making 4 --student ann --lang en --solution
 3. Markout = capture + drift = -1.79 bps.
 
 Final answer: -1.79 bps
+Answer with one line 'Final answer: …' (or just write the answer).
 ```
 
 ## Exercises and grading
@@ -85,7 +86,7 @@ Twenty-six generators were added to the bank for these lessons, and five that no
 | `sample_acf_lag`, `arma11_acf` | 12 | `stats.acf`, `stats.arma_acf` |
 | `garch_next_vol`, `garch_half_life` | 12 | `stats.volatility.GarchModel` (`forecast`, `half_life`) |
 | `gbm_fit_drift` | 13 | `synth.calibrate.fit_gbm` |
-| `gbm_prob_above`, `gbm_interval_upper` | 13 | `numerics.special.normal_cdf`, `normal_ppf` |
+| `gbm_prob_above`, `gbm_interval_upper` | 13 | `numerics.special.normal_cdf`; `S₀·exp((μ − σ²/2)T + 1.96·σ√T)` with the z the question states |
 | `roll_spread_est` | 14 | `features.microstructure.roll_spread` |
 | `ofi_event` | 14 | `market.micro.order_flow_imbalance` |
 | `as_quotes` | 15 | `rl.analytic.as_quotes` |
@@ -95,7 +96,7 @@ Twenty-six generators were added to the bank for these lessons, and five that no
 | `feed_latency_quantile` | 17 | `hft.calibrate.LatencyStats` |
 | `queue_backlog`, `notional_ticks_lots` | 17 | `(rate × service − 1) × T`; exact `Decimal` arithmetic on ticks and lots |
 | `concept_strict_loose`, `concept_timestamp` | 17 | curated multiple-choice items |
-| `ab_welch_t`, `ab_blocks_needed` | 18 | `ask.analyses.welch`, `numerics.special.normal_ppf` |
+| `ab_welch_t`, `ab_blocks_needed` | 18 | `ask.analyses.welch`; `⌈2·(1.96 + 0.84)²·σ²/Δ²⌉` in exact arithmetic, with the z values the question states |
 | `concept_ab_vs_sim` | 18 | a curated multiple-choice item |
 
 In Vietnamese a whole number of 1 or more with exactly three decimals (`1,376`) reads as a thousands separator, so these generators use two or four decimals where the key can exceed 1.

@@ -28,18 +28,18 @@ runtime uses the Python standard library only.</p>
 ## What an answer looks like
 
 <div class="vq-example" markdown>
-<p class="vq-example-label">Example verdict on one trading idea, not a status of VietQuant: the card printed by <code>vietquant quickstart</code></p>
+<p class="vq-example-label">Example verdict on one trading idea, not a status of VietQuant: the card printed by <code>vietquant quickstart --lang en</code></p>
 <p class="vq-question">Question: Does the 20/50 SMA crossover work?</p>
 <p class="vq-statement">On seeded synthetic data (seed 7, 756 days), SMA crossover 20/50 had a Sharpe
 ratio of 0.72 and a maximum drawdown of −15.0%; after counting 3 trials, the deflated Sharpe
-probability of the best configuration is 86% and the probability of backtest overfitting (PBO) is
+probability is 84% and the probability of backtest overfitting (PBO) is
 88%, above the 50% bar, so the hypothesis is not supported.</p>
 <p class="vq-verdict"><span class="vq-dot" aria-hidden="true"></span><strong>Verdict: the evidence does not
 support this trading idea.</strong> Two bars were fixed before the run: a deflated Sharpe
 probability of at least 95% after counting all 3 configurations, and a probability of backtest
-overfitting (PBO) of at most 50%. This run reached 86% and 88%, so it fails both.</p>
-<p class="vq-provenance">vietquant quickstart · recipe sma-20-50 · seed 7 · 756 days (755 daily returns) · 3 trials ·
-result_sha256 71ca31929d39… · <a href="research/cards/recipe-71ca31929d39.html">open the full card</a></p>
+overfitting (PBO) of at most 50%. This run reached 84% and 88%, so it fails both.</p>
+<p class="vq-provenance">vietquant quickstart --lang en · recipe sma-20-50 · seed 7 · 756 days (755 daily returns) · 3 trials ·
+result_sha256 146cc521142b… · <a href="research/cards/recipe-71ca31929d39.html">the published card</a> was made by an earlier version and reports 86%</p>
 </div>
 
 The verdict is about the trading idea, not about VietQuant. A Sharpe ratio of 0.72 looks good
@@ -147,7 +147,7 @@ Next: [Getting started](getting-started.md) installs the app and walks through t
 | Quant mathematics | Option pricing by characteristic functions, SVI and SABR, realized volatility and jump tests, Hawkes processes, optimal market making and execution, copulas and tail risk, bonds and yield curves, short-rate models, credit risk, VaR backtests, exotic and FX options, ARIMA and VAR | [Quant mathematics](quant-math.md) |
 | Hedge-fund simulation | Strategy pods, a platform with drawdown ladders, investor terms, fees, equalisation, gates, and an investor report | [Hedge fund](hedge-fund.md) |
 | AI agents and data for models | An MCP server with 47 tools, agent skills, Evalbench, an LLM training-data builder, a fine-tune example, Hugging Face publishing | [MCP](mcp.md), [Evalbench](evalbench.md), [Training data](training-data.md) |
-| Post-training and evals | 46 public quant, finance and business benchmarks with pass@k, paired checkpoint comparison and CI gates; one reward for TRL, verl, OpenRLHF and `verifiers`; rejection sampling; decontaminated RL data from benchmark train splits | [Post-training](post-training.md), [Evals](evals.md) |
+| Post-training and evals | 48 public quant, finance and business benchmarks with pass@k, paired checkpoint comparison and CI gates; one reward for TRL, verl, OpenRLHF and `verifiers`; rejection sampling; decontaminated RL data from benchmark train splits | [Post-training](post-training.md), [Evals](evals.md) |
 | Products from evidence | Threads, articles, video briefs, paper configs and pitches made from a card; a hash-chained signal feed with a track record; four one-person business playbooks | [Products](products.md), [Signal feed](signal-feed.md) |
 | Trust | A research registry with a static site, mechanical badges, a plugin index checked by hash and SSH signature | [Registry](registry.md), [Badges](badges.md), [Marketplace](marketplace.md) |
 | Learning | An eighteen-lesson course in Vietnamese and English with graded exercises; 30 tutorials that run end to end | [Course](learn.md), [Tutorials](tutorials/01-first-backtest.md) |
@@ -164,7 +164,7 @@ Next: [Getting started](getting-started.md) installs the app and walks through t
 | Recipes | 76 | `vietquant recipes list` |
 | Cards in the public registry | 154 | `vietquant registry verify --registry public/registry` |
 | MCP tools | 47 | `tools/list` of `vietquant mcp` |
-| Evalbench v1 items | 316 | `vietquant evalbench info` |
+| Evalbench v1 items | 316 | `vietquant evalbench info --set v1` |
 | Data sources in the catalog | 80 | `vietquant data catalog` |
 | Tutorials | 30 | this site |
 

@@ -60,7 +60,7 @@ independent ['evaluation', 'market_quality', 'training', 'welfare']
 {'seat': 'maker_b', 'role': 'market_maker', 'policy': 'q_learning', 'mean_return': -0.43, 'se_return': 1.426, 'mean_pnl': -0.021, 'mean_final_inventory': -2.5, 'learned_minus_policy': None, 'paired_se': None}
 ```
 
-Training rows are one per round of 30 episodes. The learners' greedy returns are noisy and do not trend upward (maker A: -3.3, -0.1, -0.7, -0.04; maker B: -0.1, -1.8, -1.2, -0.4): at 120 episodes the tabular learners have not learned much. The `evaluation` table says so: against its seat's baselines on the same episodes, the learned maker A is 6.1 and 11.0 below the quote-at-touch and quote-back rules and 13.0 above inventory-skew, but with paired standard errors of 15 to 20 none of these differences is distinguishable from zero. A learner that does not beat its baselines with a margin larger than the paired error has learned nothing useful.
+Training rows are one per round of 30 episodes. The learners' greedy returns are noisy and do not trend upward (maker A: -3.3, -0.1, -0.7, -0.04; maker B: -0.1, -1.8, -1.2, -0.4): at 120 episodes the tabular learners have not learned much. The `evaluation` table says so: against its seat's baselines on the same episodes, the learned maker A is 6.1 and 11.0 below the quote-at-touch and quote-back rules and 13.0 above inventory-skew, but with paired standard errors of 16 to 20 none of these differences is distinguishable from zero. A learner that does not beat its baselines with a margin larger than the paired error has learned nothing useful.
 
 ## 2. What the market looks like with learners in it
 

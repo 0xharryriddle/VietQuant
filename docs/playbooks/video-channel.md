@@ -17,12 +17,11 @@ Run a backtest and keep its payload, which has the equity curve and the benchmar
 ```console
 $ vietquant lab backtest lab.json --payload payload.json > summary.json
 $ python lab_card.py lab.json summary.json card.json
-card backtest-3e022fb2857e
 $ vietquant product make card.json --as video-brief --out brief.json
 vietquant: error: video brief: the card stores no series. Add artifacts of kind 'series' (id, name, role 'subject' for one of them, points [[YYYY-MM-DD, value], ...] or a CSV/JSON path) or one artifact of kind 'brief', or rerun the card's command with an option that stores the equity curve
 ```
 
-Attach the curves (this script is 15 lines and uses only the payload):
+Attach the curves. Save this script as `add_series.py` (it uses only the payload):
 
 ```python
 # add_series.py: python add_series.py card.json payload.json card_series.json
@@ -47,7 +46,6 @@ card.write(sys.argv[3])
 
 ```console
 $ python add_series.py card.json payload.json card_series.json
-series: 250 points each; card backtest-3e022fb2857e
 ```
 
 Exactly one series must have `role: "subject"`; a benchmark is optional. Series can also be `"path": "equity.csv"` (columns `date,value`, with an optional `sha256`).
@@ -81,7 +79,7 @@ checks: 0 error(s), 0 warning(s)
 open bundle/preview.html
 ```
 
-What the bundle holds (real listing): `script.md` (the narration), `captions.srt` and `captions.vtt`, `frames/` (one SVG per scene and build), `animated/` and `components/` (animated SVG and HTML), `animation.json`, `timeline.json`, `storyboard.json`, `facts.json`, `sources.json`, `checks.json`, `cover.svg` and `preview.html`. Open `preview.html` to watch the scenes.
+What the bundle holds (real listing): `script.md` (the narration), `captions.srt` and `captions.vtt`, `frames/` (one SVG per scene and build), `animated/` and `components/` (animated SVG and HTML), `animation.json`, `timeline.json`, `storyboard.json`, `facts.json`, `sources.json`, `checks.json`, `voiceover.json`, `manifest.json`, `cover.svg` and `preview.html`. Open `preview.html` to watch the scenes.
 
 Things the pipeline does for you:
 

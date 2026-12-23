@@ -44,8 +44,8 @@ print("accounting invariants hold:", max(sim.admin.invariants().values()) < 1e-1
 Global multi-strategy fund (simulation) | seed 7
 715 valuation dates, 2022-01-03 to 2024-09-27
 pods: ['tsmom_futures', 'carry_fx_futures', 'trend_following', 'crypto_risk_parity']
-net return -2.00%, volatility 5.95%, max drawdown -10.82%
-fees by kind: {'management': '81,026,388', 'expenses': '3,369,863', 'performance_accrual': '8,845,736', 'performance_crystallised': '2,724,182', 'performance_redemption': '222,199'}
+net return -0.70%, volatility 6.46%, max drawdown -11.25%
+fees by kind: {'management': '81,232,493', 'expenses': '3,369,863', 'performance_accrual': '12,686,881', 'performance_crystallised': '3,799,573', 'performance_redemption': '105,187'}
 accounting invariants hold: True
 ```
 
@@ -65,7 +65,7 @@ print([line[3:] for line in report.to_markdown().splitlines() if line.startswith
 ## Quick start: CLI
 
 ```console
-$ vietquant fund demo --markdown /tmp/vq-fund-demo.md && head -n 11 /tmp/vq-fund-demo.md
+$ vietquant fund demo --markdown /tmp/vq-fund-demo.md && head -n 14 /tmp/vq-fund-demo.md
 ```
 
 ```text
@@ -74,14 +74,21 @@ wrote /tmp/vq-fund-demo.md
 
 > SIMULATION. Every number in this report comes from a simulation on synthetic (or user-supplied) data with simplified fills, costs and fund terms. Simulated results do not predict future results and are not investment advice, an offer or a solicitation.
 
+**Warnings**
+
+- tsmom_futures, carry_fx_futures, trend_following, crypto_risk_parity: book no collateral interest, but analysis.risk_free 0.03 is deducted in Sharpe and alpha, so their excess return is understated; the hypothetical interest in each pod's carry scope is not added to NAV (set pods[].financing.cash_apr to book it)
+
 ## Letter to investors
 
-From launch on 2022-06-30 to 2024-09-27 the fund returned **−2.00%** net of all fees (−0.86% a year) with annualised volatility 5.95%, a Sharpe ratio of −0.62 and a maximum drawdown of −10.82%.
- Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.05.
+From launch on 2022-06-30 to 2024-09-27 the fund returned **−0.70%** net of all fees (−0.30% a year) with annualised volatility 6.46%, a Sharpe ratio of −0.48 and a maximum drawdown of −11.25%.
+ Over the same dates the benchmark (ES) returned 3.25%; the fund's beta to it was −0.04.
 
-Net asset value at 2024-09-27: **1,877,243,350.08**; subscriptions 2,250,000,000.00, redemptions 396,295,197.49. Fees charged: management 81,026,387.60, expenses 3,369,863.01, performance 11,792,116.51.
-
+Net asset value at 2024-09-27: **1,903,787,184.13**; subscriptions 2,250,000,000.00, redemptions 409,216,820.05. Fees charged: management 81,232,493.13, expenses 3,369,863.01, performance 16,591,641.66.
 ```
+
+The report opens with the title, the simulation disclaimer and the run's warnings (`sim.warnings`) as one list, each line naming the pods it applies to first. Read them before the letter: they name what the numbers leave out.
+
+The Sharpe ratio of −0.48 is in excess of the demo's `analysis.risk_free` of 3 %, but no demo pod books interest on its cash (no `financing.cash_apr`): the returns are measured against 3 % a year that the pods never earn, which is what the warning says. With `risk_free` 0 the same run has a Sharpe ratio of −0.01; with `"financing": {"cash_apr": "0.03"}` on every pod it returns +6.21 % and has a Sharpe ratio of −0.03. All three are measurements of one synthetic path, not an estimate of skill.
 
 `vietquant fund run SPEC` reads a spec file, `vietquant fund demo` runs the built-in one; both take `--seed N` to override the seed and one or more of `--json OUT`, `--html OUT` and `--markdown OUT`. Without an output flag the Markdown report goes to stdout. A bad spec exits with code 2 and a message that names the offending field (see [CLI](cli.md#vietquant-fund)).
 
@@ -154,7 +161,8 @@ Exactly one registered source. The only built-in source is `synthetic_global`; `
 | `name`, `symbols`, `capital` (required) | Distinct pod name, symbols from the universe, capital in the account currency |
 | `strategy` (required) | `{"name": ..., "params": {...}}`; a registered strategy (below) |
 | `costs` | `commission_bps`, `min_commission`, `per_unit`, `sell_tax_bps` (decimal strings or numbers) |
-| `max_leverage`, `risk_budget` | Engine leverage cap (default 5); weight for the `risk_budget` allocation rule |
+| `max_leverage`, `risk_budget` | Engine cap on the pod's margin requirement as a multiple of its equity (default 5): ETFs, FX and other unmargined positions count their full market value, futures and perps only their initial margin, so the notional can be far larger (with the 6 % placeholder margin of equity-index futures, a cap of 5 lets a pod hold about 83 times its equity in ES); weight for the `risk_budget` allocation rule |
+| `financing` | Opt-in booked carry: `cash_apr` (annual interest on the pod's positive cash, the collateral of its futures and perps), `margin_apr` (annual interest charged on negative cash, the margin loan of a pod that buys more than its cash) and `borrow_apr` (annual fee on short ETF and equity market value); rates from 0 to 1, accrued per calendar day over 365. Absent or 0: not booked, and a pod that borrows without `margin_apr` adds a run warning |
 
 Registered fund strategies and their parameters (defaults in the guide for each):
 
@@ -203,7 +211,12 @@ Money amounts are decimal strings or numbers and become `Decimal`. See [fund acc
 
 `risk`: `level`, `horizon`, `method` (`historical`, `parametric`, `ewma`, `fhs`), `window`, `ewma_lambda`, `participation`, `impact_y`, `stress` (your own asset-shock scenarios) and `limits[]` (`name`, `kind`, `bound`, optional `scope`, `direction`, `basis`, `horizon_days`, `warn_fraction`). `analysis`: `benchmark` (a universe symbol), `risk_free`, `periods_per_year`, `lags` (HAC lags; default Newey–West rule) and `unsmooth_order`. See [fund risk](fund-risk.md).
 
-`study` (`name`, optional `path`, `hypothesis`) records every pod backtest as a counted trial in a [study](studies.md); `run_fund(..., study=...)` does the same from Python.
+`study` (`name`, optional `path`, `hypothesis`) records every pod backtest as a counted trial in a [study](studies.md); `run_fund(..., study=...)` does the same from Python. Every pod trial of a run stores the same `data_fingerprint`: the hash of the whole universe the fund saw, after a sealed study's research view.
+
+Each pod's backtest and its study trial use the same annual `analysis.risk_free` and clock
+(explicit `periods_per_year`, otherwise inferred from the pod's native timestamps). A crypto
+pod and a weekday pod can therefore have different clocks. In that case there is no pooled
+study winner. The fund compounds pod returns onto its separate valuation timeline.
 
 ## What the run returns
 
@@ -211,10 +224,29 @@ Money amounts are decimal strings or numbers and become `Decimal`. See [fund acc
 
 The timeline is the set of weekdays any pod trades (all days if the pods hold only perpetuals); pods' returns are compounded onto it. The administrator starts at the first dealing date with a subscription; before that the fund has no NAV.
 
+### Carry scope
+
+Each `PodRun.carry` (and each pod row of the report, `pods[].carry`, plus the "Carry scope" table under Pods) lists which carry and financing flows the pod's P&L contains. Every line is a `CarryLine` with a `component`, a `status`, the `symbols` it covers and, when booked, the `amount` posted by the pod's backtest ledger.
+
+| Component | Status | What it means |
+|---|---|---|
+| `perp_funding` | `booked` | Funding on perpetuals is posted by the engine from the universe's funding series (three settlements a day) |
+| `futures_carry` | `in_price` | The continuous futures price earns the basis; there is no separate posting |
+| `futures_roll` | `not_modelled` | Futures are continuous back-adjusted series: no roll trades, roll costs or calendar-spread risk |
+| `collateral_interest` | `booked` with `financing.cash_apr`, otherwise `not_booked` | Cash and margin collateral earn nothing unless the pod sets a rate |
+| `short_borrow` | `booked` with `financing.borrow_apr`, otherwise `not_booked` | Short ETF and equity positions pay no borrow fee unless the pod sets a rate |
+| `margin_loan` | `booked` with `financing.margin_apr`; `not_booked` when the pod's cash went negative and no rate is set (no line if it never borrowed) | Negative cash is a loan; without a rate it costs nothing, the note gives the bars borrowed and the largest loan |
+| `fx_rollover` | `not_booked` | FX spot rollover (the interest differential) is never posted; the universe's carry panel is a signal only |
+
+Two omissions also raise a run warning, shown at the top of the report: a pod that borrowed without `margin_apr` (its return and the fund NAV leave out the loan interest; set a rate to charge it) and a pod that traded FX spot (the rollover it would earn or pay is missing). `margin_apr` has no default rate: set the rate your financing would charge, or read the borrowing pod's numbers as overstated.
+
+A component that is not booked is never estimated into a NAV, return or Sharpe ratio. When `analysis.risk_free` is above zero and a pod does not book collateral interest, its `collateral_interest` line carries a `hypothetical` amount: the first-order interest its positive cash would have earned at that rate (calendar days over 365, no compounding, no change in sizing). It sizes the omission and nothing more. The run also adds a warning, because Sharpe ratios and alpha subtract `risk_free` from returns whose futures carry is already in excess of cash. Set `financing.cash_apr` on the pods to book the interest instead.
+
 ## Limits
 
 - Synthetic data only in the built-in source; the generator is uncalibrated. Vendor data requires your own licence (see [global markets](global-markets.md#licensing)).
 - One account currency: pods trade USD-quoted instruments. JPY, CAD and similar exposure comes through futures (`6J`, `6C`).
+- FX spot pods earn no rollover and futures pods never roll (see [carry scope](#carry-scope)); collateral interest, margin-loan interest and short borrow are booked only when a pod's `financing` sets them.
 - Fills follow the bar engine: orders decided at a close fill at the next open. Orders still pending at the end of the data are reported as warnings.
 - The platform deals in returns per unit of pod capital. Position-level netting is a measurement (`PlatformResult.netting`), not a change to the pods' own trades.
 - Fund fees, gates and equalisation follow the documented conventions; offering documents vary, so confirm each choice against the document you are modelling.

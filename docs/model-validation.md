@@ -6,7 +6,7 @@ Modules: `vietquant.ml.cv`, `vietquant.ml.importance`, `vietquant.stats.breaks`,
 
 ## Combinatorial purged CV (`ml.cv`)
 
-Cut the timeline into `N` groups; test every choice of `k` groups. A training row is *purged* when its label window overlaps the label window of a test row (it reaches into a test group from before, or it starts after a test group no later than that group's last label end) and *embargoed* when it starts within `embargo` timestamps after that last label end. You get `C(N, k)` splits, each group is tested in `C(N-1, k-1)` of them, and the out-of-sample predictions stitch into `phi = C(N-1, k-1)` complete backtest paths, a distribution of out-of-sample results instead of one number.
+Cut the timeline into `N` groups; test every choice of `k` groups. A training row is *purged* when its label window overlaps the label window of a test row (it reaches into a test group from before, or it starts after a test group no later than that group's last label end) and *embargoed* when it starts within `embargo` timestamps after that last label end. You get `C(N, k)` splits, each group is tested in `C(N-1, k-1)` of them, and the out-of-sample predictions stitch into `phi = C(N-1, k-1)` complete backtest paths, a distribution of out-of-sample results instead of one number. With `horizon=h` on a panel from `compute_features`, a label window ends at the row's `label_end_h` (at least `h` timestamps later), so the longer labels of a halted symbol are purged too; without that column, a panel where a symbol has no row at a timestamp between its first and last rows reads a generic `label_end` column, or is refused (see [experiments](experiments.md#purged-and-walk-forward-splits)).
 
 | Function | Purpose |
 |---|---|

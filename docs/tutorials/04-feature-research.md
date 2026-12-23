@@ -49,11 +49,11 @@ print(len(panel), "rows")
 ```
 
 ```console
-('symbol', 'ts', 'momentum_126_21', 'rsi_14', 'realized_volatility_21', 'efficiency_ratio_20', 'percentile_rank_efficiency_ratio_20_252', 'fwd_ret_5', 'fwd_ret_21')
+('symbol', 'ts', 'momentum_126_21', 'rsi_14', 'realized_volatility_21', 'efficiency_ratio_20', 'percentile_rank_efficiency_ratio_20_252', 'fwd_ret_5', 'fwd_ret_21', 'label_end_5', 'label_end_21')
 37800 rows
 ```
 
-Column names come from the function and its arguments. The two regime indicators are:
+Column names come from the function and its arguments. `fwd_ret_5` and `fwd_ret_21` are the forward-return labels, and `label_end_5` and `label_end_21` are the timestamps of the bars that close them. The two regime indicators are:
 
 - `efficiency_ratio:20` is net price change over 20 bars divided by the sum of absolute bar changes. It is near 1 in a clean trend and near 0 in noise.
 - `percentile_rank:efficiency_ratio:20:252` wraps another spec. It is the share of the last 252 values of the efficiency ratio at or below the current one, so it is 0.5 in a typical state and near 1 when the market is unusually trendy for that symbol.
@@ -125,9 +125,9 @@ print(report.summary["long_short_return"])
 ```
 
 ```console
-   horizon  mean_ic  std_ic   ic_ir  t_stat  hit_rate  n_dates
-0        5  -0.0032  0.2225 -0.0142 -0.4786    0.4969     1129
-1       21  -0.0174  0.2351 -0.0741 -2.4719    0.4474     1113
+   horizon  mean_ic  std_ic   ic_ir  t_stat  hit_rate  n_dates  p_value    skew  kurtosis
+0        5  -0.0032  0.2225 -0.0142 -0.4786    0.4969     1129   0.6323  0.0272   -0.2567
+1       21  -0.0174  0.2351 -0.0741 -2.4719    0.4474     1113   0.0136  0.2751   -0.2672
 horizon       5       21
 quantile                    
 1         0.0033  0.0156
@@ -140,11 +140,11 @@ quantile
 
 Read the tables as follows:
 
-- `mean_ic` is the average Spearman rank correlation between the factor and forward returns across dates. `ic_ir` is mean over standard deviation. `hit_rate` is the share of dates with positive IC.
+- `mean_ic` is the average Spearman rank correlation between the factor and forward returns across dates. `ic_ir` is mean over standard deviation. `hit_rate` is the share of dates with positive IC. `p_value` is the two-sided t-test of a zero mean IC, and `skew` and `kurtosis` describe the spread of the daily ICs.
 - `quantile_returns` is the mean forward return by factor quantile. A useful factor is monotonic from quantile 1 to 5.
 - `long_short_return` is the top quantile minus the bottom.
 
-Here the IC is near zero and the quantiles are not monotonic. That is the expected result for momentum on generated prices that carry no such effect, and it is a useful baseline for what "nothing" looks like. The t-statistic of $-2.47$ at 21 bars should not be read as significance: 21-bar forward returns overlap from one date to the next, which inflates it. Treat it as a ranking, not a p-value. Everything here is a simulation and says nothing about tradable performance.
+Here the IC is near zero and the quantiles are not monotonic. That is the expected result for momentum on generated prices that carry no such effect, and it is a useful baseline for what "nothing" looks like. The t-statistic of $-2.47$ (p-value 0.0136) at 21 bars should not be read as significance: 21-bar forward returns overlap from one date to the next, which inflates the t-statistic and shrinks the p-value, because the test treats every date as independent. Treat them as a ranking, not as evidence. Everything here is a simulation and says nothing about tradable performance.
 
 ## 5. Use a regime indicator as a factor and as a condition
 
@@ -158,9 +158,9 @@ print(rank_report.ic_summary.to_pandas().round(4))
 ```
 
 ```console
-   horizon  mean_ic  std_ic   ic_ir  t_stat  hit_rate  n_dates
-0        5  -0.0006  0.1865 -0.0035 -0.1083    0.5203      984
-1       21   0.0175  0.1910  0.0918  2.8574    0.5021      968
+   horizon  mean_ic  std_ic   ic_ir  t_stat  hit_rate  n_dates  p_value    skew  kurtosis
+0        5  -0.0006  0.1865 -0.0035 -0.1083    0.5203      984   0.9138 -0.0193   -0.1246
+1       21   0.0175  0.1910  0.0918  2.8574    0.5021      968   0.0044  0.2137   -0.2322
 ```
 
 It is also useful as a condition: does the momentum factor behave differently when the market is trending? Average the efficiency ratio across symbols per date, split the dates at its median, and compare the momentum IC on each side:

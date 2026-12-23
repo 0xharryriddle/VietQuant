@@ -26,7 +26,7 @@ from vietquant.fund.data import synthetic_global_universe
 from vietquant.fund.signals import backtest_weights, fx_carry, futures_carry, tsmom_weights
 
 u = synthetic_global_universe(5, date(2022, 1, 3), 420, ("ES", "ZN", "GC", "6E"))
-rows = [i for i, r in enumerate(u.returns["ES"]) if r is not None]        # weekdays only
+rows = [i for i, r in enumerate(u.returns["ES"]) if r is not None]        # ES trading days
 panel = {s: [u.returns[s][i] for i in rows] for s in ("ES", "ZN", "GC", "6E")}
 weights = tsmom_weights(panel, lookback=60, vol_target=0.15)               # one dict per date
 print(len(rows), "weekday returns; last weights", {k: round(v, 3) for k, v in weights[-1].items()})
@@ -37,8 +37,8 @@ print("FX carry (S=1.10, USD 5%, EUR 4%):    ", round(fx_carry(1.10, 0.05, 0.04)
 ```
 
 ```text
-299 weekday returns; last weights {'ES': 0.267, 'ZN': -0.672, 'GC': -0.331, '6E': 0.547}
-net cumulative return 1.0068 | turnover sum 59.25
+298 weekday returns; last weights {'ES': 0.267, 'ZN': -0.672, 'GC': -0.331, '6E': 0.547}
+net cumulative return 1.0153 | turnover sum 61.57
 futures carry (S=100, F=98, 365 days): 0.020408
 FX carry (S=1.10, USD 5%, EUR 4%):     -0.009524
 ```

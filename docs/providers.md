@@ -39,7 +39,7 @@ Adapters import their optional dependencies only when used: streaming needs `vie
 | `ssi` | HOSE, HNX, UPCoM, VN30F | yes | trades, quotes, book, bars, status | – | yes | – |
 | `ssi-trading` | HOSE, HNX, UPCoM, VN30F | – | order and position events | live | yes | – |
 | `dnse` | HOSE, HNX, UPCoM, VN30F | yes | trades, quotes, book, bars, status | – | yes | – |
-| `dnse-trading` | HOSE, HNX, UPCoM, VN30F | – | order and position events | live (sandbox exists) | yes | – |
+| `dnse-trading` | HOSE, HNX, UPCoM, VN30F | – | order and position events | live (paper only with `sandbox=True`) | yes | – |
 | `ssi-vn` | HOSE, HNX, UPCoM | reference and flow tables (no bars) | – | – | yes | – |
 | `dnse-vn` | HOSE, HNX, UPCoM, VN30F | reference and flow tables (no bars) | – | – | yes | – |
 | `vnstock` | HOSE, HNX, UPCoM, VN30F | yes | – | – | via vnstock | – |
@@ -63,7 +63,7 @@ Credentials are read from environment variables at call time and never written t
 | SSI FastConnect | `SSI_API_KEY`, `SSI_API_SECRET`; trading adds `SSI_PRIVATE_KEY` (base64 RSA key), `SSI_ACCOUNT`, `SSI_OTP`, optional `SSI_DEVICE_ID` |
 | DNSE LightSpeed | `DNSE_API_KEY`, `DNSE_API_SECRET`; trading adds `DNSE_ACCOUNT_NO`, `DNSE_TRADING_TOKEN`, `DNSE_LOAN_PACKAGE_ID` |
 
-Broker adapters for Alpaca and OANDA refuse any endpoint that is not the paper or practice environment. SSI and DNSE trading adapters reach real brokerage accounts; the trading node only routes orders to them in `live` mode with an explicit acknowledgement (see [live trading](live.md)).
+Broker adapters for Alpaca and OANDA refuse any endpoint that is not the paper or practice environment, and the Binance spot testnet broker any host but the testnet's. The Binance USD-M and Hyperliquid brokers refuse hosts that disagree with their `network`; a mainnet broker of either declares `paper_trading=False`. SSI and DNSE trading adapters reach real brokerage accounts; the trading node only routes orders to them in `live` mode with an explicit acknowledgement (see [live trading](live.md)). The one exception is a DNSE broker created with `sandbox=True` (venue option `"sandbox": true`): it talks to the DNSE sandbox hosts and is the only DNSE broker that declares paper trading, so `paper` and `testnet` nodes accept it and refuse the default production hosts. `vietquant providers` shows the class declaration: `paper` for the testnet, paper and practice brokers, `yes` for `dnse-trading` and `ssi-trading`.
 
 ## Vietnam
 
@@ -72,6 +72,7 @@ Broker adapters for Alpaca and OANDA refuse any endpoint that is not the paper o
 - **Instruments.** `HOSE:HPG`, `HNX:SHS`, `UPCOM:BSR`, `HNXDS:VN30F2612`. Bare symbols are rejected.
 - **Venue status.** DNSE `security_definition` and SSI market messages become `StatusEvent`s with reference, floor and ceiling prices, which the risk engine uses for band checks.
 - **Order types.** LO, ATO, ATC, MTL, MOK, MAK and PLO are mapped per venue; unsupported combinations are rejected before sending. Only day orders exist.
+- **Order identity.** DNSE orders carry no client id: the broker matches reports by the venue order id that the placement reply names. A report that arrives before that reply waits until the submits in flight have their answers (reports behind it wait too). After a restart the node hands the orders its journal still holds as working, with their venue ids, to the broker, so their later fills are booked and `cancel` reaches them. DNSE reports cumulative fills, so the broker reads each such order's update history once (`GET /accounts/{no}/executions/{orderId}`, right after the positions at start) and reports one fill per update at the time DNSE recorded it: what filled while the node was down is not booked again on top of the positions the ledger starts from (see [live trading](live.md#order-journal-and-restart)). An order whose placement reply was lost cannot be matched: check it at the broker. SSI fills are identified by `orderId:notifyId`; a fill without `notifyId` gets no trade id and is quarantined instead of booked.
 - **vnstock** is an optional bridge to a package you install yourself. Its licence permits personal, learning and research use only and is not an open-source licence, so it is not a dependency of VietQuant and its data must not be redistributed.
 
 ### Vietnam reference and flow data

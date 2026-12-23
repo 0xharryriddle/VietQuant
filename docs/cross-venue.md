@@ -166,6 +166,19 @@ decay ref_lead        100ms:+0.480  1000ms:+0.298  5000ms:+0.163
 decay ofi             100ms:-0.020  1000ms:-0.065  5000ms:-0.110
 decay trade_imbalance 100ms:+0.206  1000ms:+0.035  5000ms:-0.064
 look-ahead audit: pass
+
+markout of tape trades (taker view): 12423 executions, 8 unmatched
+mean markout in bps of the execution price, by horizon
+  group                   n     100ms    1000ms    5000ms
+  side:buy             6279     +0.16     +0.49     +0.48
+  side:sell            6136     +0.16     +0.48     +0.50
+  liquidity:taker     12415     +0.16     +0.48     +0.49
+  size:size1of2        1174     -0.10     -0.11     -0.15
+  size:size2of2       11241     +0.19     +0.54     +0.56
+  capture (all)       12415     -0.20     -0.20     -0.20
+  drift (all)         12415     +0.36     +0.68     +0.68
+
+verdict: supported
 ```
 
 With `--lag-ms 0`, `ref_lead` still has an IC of +0.109 at 100 ms (p = 0.0002): the reference quotes on a tick of

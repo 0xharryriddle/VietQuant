@@ -11,12 +11,12 @@ Everything on this page runs on synthetic data. Set `VIETQUANT_LAKE` to point at
 ```text
 <root>/kind=bars/interval=1d/venue=HOSE/symbol=HPG/year=2025/part-*.parquet
 <root>/kind=trades/venue=BINANCE/symbol=BTCUSDT/date=2026-11-20/part-*.parquet
-<root>/catalog.sqlite                      # coverage log written by ingest
+<root>/catalog.sqlite                      # coverage log: what each fetched range is evidence of
 ```
 
 - **One partition per instrument and year** (bars) or **per instrument and UTC day** (events). Directory names are percent-encoded, so `BTC/USDT` is a safe path.
 - **Exact numbers.** Prices, sizes and amounts are `decimal128(38, 10)`. A value that needs more than 10 fractional digits is rejected with the column named, never rounded. Timestamps are `int64` UTC nanoseconds, as in the runtime events; the SQL views add a `ts` column.
-- **Upserts.** Bars are keyed by `(instrument, ts_event)`, and the newest write wins. Events are de-duplicated by whole-row equality. A write never edits a file in place. It merges the new rows with the files that overlap them, writes a new file and removes the old ones.
+- **Upserts.** Bars are keyed by `(instrument, ts_event)`, and the newest write wins. The write reports how many stored bars it replaced with other values or another source (`changed`), so a revision is never silent, but the old values are not kept: the lake is not a vintage store. Events are de-duplicated by whole-row equality. A write never edits a file in place. It merges the new rows with the files that overlap them, writes a new file and removes the old ones.
 - **Deterministic order.** Rows are stored in a canonical order, so ties on the clock are broken by instrument, sequence and value, not by arrival.
 - **Content hashes.** A partition's hash is an order-independent digest of its rows. It does not change when files are compacted or split differently.
 
@@ -38,14 +38,14 @@ print(lake.catalog().select("kind", "venue", "symbol", "partitions", "files", "r
 ```
 
 ```text
-WriteSummary(rows=1200, added=1200, partitions=4, files=4)
-WriteSummary(rows=1200, added=0, partitions=4, files=4)
+WriteSummary(rows=1200, added=1200, partitions=4, files=4, changed=0)
+WriteSummary(rows=1200, added=0, partitions=4, files=4, changed=0)
 kind venue symbol  partitions  files  rows                     first                      last
 bars  DEMO    AAA           2      2   600 2023-01-02 00:00:00+00:00 2024-08-23 00:00:00+00:00
 bars  DEMO    BBB           2      2   600 2023-01-02 00:00:00+00:00 2024-08-23 00:00:00+00:00
 ```
 
-`write_bars` accepts a `MarketData`, a `Table` in the provider layout (`symbol, ts, open, high, low, close, volume`) or an iterable of exact `Bar` objects. `source` records where the rows came from. The second write added nothing: the lake already had those bars. The synthetic bars cover consecutive calendar days, so the 600 bars span two years.
+`write_bars` accepts a `MarketData`, a `Table` in the provider layout (`symbol, ts, open, high, low, close, volume`) or an iterable of exact `Bar` objects. `source` records where the rows came from. The second write added nothing and changed nothing: the lake already had those bars with those values. The synthetic bars cover consecutive calendar days, so the 600 bars span two years.
 
 `read_bars(symbols, interval, venue=None, start=None, end=None, as_="table")` returns bars with close time in `[start, end]`, oldest first. Only the partitions that can hold matching rows are opened:
 
@@ -115,7 +115,7 @@ The SQL is trusted. It runs with full DuckDB file access, so do not pass text fr
 
 ## 4. Incremental ingestion
 
-`ingest_bars(provider, symbols, interval, start, end, lake, venue=None, strict=False, refetch=False)` fetches only what the lake has not fetched before. A coverage log in the lake root (`catalog.sqlite`) remembers every answered range, because a missing bar is ambiguous: a weekend, a holiday or a halt looks the same as a bar that was never downloaded. Each fetch passes through the [data audit](data.md) before it is stored. A failed provider call is reported and its range is **not** marked covered, so the next run retries it. The end of the range is capped at the current time, so a later run picks up bars that had not closed yet.
+`ingest_bars(provider, symbols, interval, start, end, lake, venue=None, strict=False, refetch=False, calendar=None, refresh_before=None)` fetches only what the lake holds no evidence for yet. A missing bar is ambiguous: a weekend, a holiday, a lunch break or a halt looks the same as a bar that was never downloaded, and an outage, a rate limit or a vendor that has not published yet also answers with an empty table. The coverage log in the lake root (`catalog.sqlite`) therefore records what each answer *shows*, never just that a range was asked. Each fetch passes through the [data audit](data.md) before it is stored. A failed provider call is reported and records nothing, so the next run retries it. The end of the range is capped at the current time, so a later run picks up bars that had not closed yet.
 
 A provider is any object with `info` and `bars(symbol, interval, start, end)` that returns a `Table` with `symbol, ts, open, high, low, close, volume`. The real adapters are described in the [providers guide](providers.md) and listed by `vietquant.adapters.list_providers()`. The example below uses an offline provider that serves synthetic bars, so that it runs without a network. `now` fixes the clock for a repeatable result:
 
@@ -148,21 +148,74 @@ for end in (datetime(2024, 3, 31, tzinfo=UTC), datetime(2024, 5, 31, tzinfo=UTC)
                          venue="FEED", now=now)
     print(report.rows_added, [(s.instrument, s.status, s.fetched_rows, s.added_rows) for s in report.symbols])
 print(feed.calls)
-print(lake.coverage().to_pandas().to_string(index=False))
+print(lake.coverage().to_pandas()[["instrument", "start", "end", "status", "source"]].to_string(index=False))
 ```
 
 ```text
 182 [('FEED:AAA', 'fetched', 91, 91), ('FEED:BBB', 'fetched', 91, 91)]
 122 [('FEED:AAA', 'fetched', 61, 61), ('FEED:BBB', 'fetched', 61, 61)]
-[('AAA', '2024-01-01', '2024-03-31'), ('BBB', '2024-01-01', '2024-03-31'), ('AAA', '2024-03-31', '2024-05-31'), ('BBB', '2024-03-31', '2024-05-31')]
-kind interval instrument                     start                       end    source
-bars       1d   FEED:AAA 2024-01-01 00:00:00+00:00 2024-05-31 00:00:00+00:00 synthetic
-bars       1d   FEED:BBB 2024-01-01 00:00:00+00:00 2024-05-31 00:00:00+00:00 synthetic
+[('AAA', '2024-01-01', '2024-03-31'), ('BBB', '2024-01-01', '2024-03-31'), ('AAA', '2024-03-29', '2024-05-31'), ('BBB', '2024-03-29', '2024-05-31')]
+instrument                     start                       end    status    source
+  FEED:AAA 2024-01-01 00:00:00+00:00 2024-05-31 00:00:00+00:00 unchecked synthetic
+  FEED:BBB 2024-01-01 00:00:00+00:00 2024-05-31 00:00:00+00:00 unchecked synthetic
 ```
 
-The second call asked the provider only for the part after the covered range (the printed dates are truncated to the day) and the coverage log merged the two ranges into one. Each `SymbolReport` has a `status`: `fetched`, `up_to_date`, `rejected` (strict mode found an error-severity quality issue and stored nothing) or `failed` (see `error`).
+The second call asked the provider only for the part after the covered range and the last three stored bars. The provider's copy of those three is compared with the stored one, so that [re-adjusted history](data.md) is noticed. The coverage log merged the two ranges into one. Each `SymbolReport` has a `status`: `fetched` (an answer was recorded), `up_to_date` (nothing was asked), `empty` (the provider answered with no bars where a bar could exist, so nothing was stored or recorded and the range is asked again next run), `rejected` (strict mode found an error-severity quality issue and stored nothing) or `failed` (see `error`). `IngestReport.ok` is false only for `failed` and `rejected`.
 
-From the command line, the same step is `vietquant lake ingest PROVIDER --symbols ... --start ...` ([reference](cli.md#vietquant-lake)). It needs a registered provider name. Real adapters talk to the network and may need credentials; the commands on this page were not run against any live service.
+### What a recorded range means
+
+Each range in the log has a `status`:
+
+| Status | Recorded when | Evidence |
+|---|---|---|
+| `complete` | an answer with bars, with a `calendar` | every session the calendar expects inside the range has at least one bar |
+| `partial` | the same | some expected sessions have no bar: a halt, a vendor hole or days before a listing; `missing_sessions` in the report counts them |
+| `unchecked` | an answer with bars, no calendar | the provider answered; completeness was not checked |
+| `closed` | an empty answer over a stretch the calendar shows closed (for daily bars also the rest of a trading day whose bar is already stored), or `declare_closed` | no bar can exist there; `basis` is `calendar <market>` or the reason a person gave |
+| `unknown` | ranges recorded before statuses existed | possibly an empty answer: refetch to verify |
+| `conflict` | daily bars with a `calendar`, when a trading day now holds more than one stored bar | two timestamp conventions for one session; `conflicting_sessions` in the report counts the days |
+
+**Two stamps for one session.** Bars are upserted by their timestamp, so the same trading day stamped two ways is two rows, not a replacement. This happens when a source or an adapter changes how it stamps a daily close, for example from the local midnight that ends a Vietnamese session (17:00Z) to the session close at 15:00 Hanoi time (08:00Z), and the range is refetched. With a `calendar`, ingest counts the trading days that now hold more than one stored bar, records the range `conflict`, warns, and deletes nothing: which row is right is your decision. The `conflict` status stays in the log, and in every later report, until the range is recorded again. To rebuild, delete the series' partitions (`kind=bars/interval=1d/venue=V/symbol=S` under the lake root) and ingest the range again with `refetch=True` (`--refetch`). Without a calendar the check cannot tell one session from the next and is not made; bars stamped 15 hours apart on consecutive trading days are not a conflict. A run next to stored daily bars refuses a source that now stamps another clock: a stored bar it asks for again comes back less than 20 hours from its stamp under another one, the symbol is `rejected` with both clock times in `error`, and nothing is stored (see [re-adjusted history](data.md)).
+
+An answer is evidence only up to its last bar, and past it only until the next bar could be due (for daily bars, the same clock time one calendar day later: 23 or 25 hours across a clock change): until the calendar's next session opens, or, without a calendar, while less than one interval has passed. So a vendor that has published Monday to Wednesday by Saturday leaves Thursday and Friday uncovered, and the next run asks only for them. An empty answer is recorded only for the part a calendar shows closed and, for daily bars, the rest of a trading day whose bar is already stored. Without a calendar an empty answer records nothing at all.
+
+`calendar` is a market id such as `"vn.hose"` (or a `TradingCalendar`) for intraday and `1d` bars. Daily bars are dated one way for a whole fetch, together with the stored bars next to it: by the local day holding the stamp, with a stamp at local midnight ending the day before (a close in the session, or the midnight ending the day: 17:00Z for Vietnam); by the local day with a midnight opening the day; or by the UTC date (a trading date stamped at 00:00 UTC, which in New York is the evening before). The reading that puts these bars on the most distinct trading days, with the fewest trading days skipped between them, wins; the quality check uses it (the first of that list on a tie). The coverage record of the fetch uses it too, and when the bars fit several readings equally (an empty answer, or bars that the readings date alike, as 00:00 UTC in London summer time) it is recorded only as far as all of them agree no bar is due, so a bar stamped at a midnight opening Monday, or at a midnight after a clock change, is still fetched. A series on any of these conventions ends `complete` and the next run asks only for newer bars; a trading day whose bar is already stored expects nothing more; intraday bars belong to a session, widened by one interval on both sides, and the lunch break between sessions is closed. A session is judged only when it lies wholly inside the recorded range, and `complete` means at least one bar per session, not every bar: use the [data audit](data.md) for bar counts.
+
+```python
+from vietquant.lake import declare_closed
+
+class SilentFeed(SyntheticFeed):
+    """Answers every request with no bars, as an outage or a closed market would."""
+    def bars(self, symbol, interval, start, end):
+        self.calls.append((symbol, start.date().isoformat(), end.date().isoformat()))
+        return Table({c: [] for c in ("symbol", "ts", "open", "high", "low", "close", "volume")})
+
+# Saturday 14 to Sunday 22 February 2026 is Tet for HOSE (09:00 to 23:00 Hanoi time);
+# Monday 2 to Friday 6 February are trading days
+silent, later = SilentFeed(), datetime(2026, 3, 1, tzinfo=UTC)
+silent.calls = []
+tet_days = (datetime(2026, 2, 14, 2, tzinfo=UTC), datetime(2026, 2, 22, 16, tzinfo=UTC))
+week = (datetime(2026, 2, 2, tzinfo=UTC), datetime(2026, 2, 6, 16, tzinfo=UTC))
+for _ in range(3):
+    tet = ingest_bars(silent, ["HOSE:AAA"], "1d", *tet_days, lake, calendar="vn.hose", now=later)
+    trading = ingest_bars(silent, ["HOSE:BBB"], "1d", *week, lake, calendar="vn.hose", now=later)
+print(len(silent.calls), tet.symbols[0].coverage, trading.symbols[0].status, trading.symbols[0].coverage)
+declare_closed(lake, ["HOSE:BBB"], "1d", *week, basis="example: a suspension notice", now=later)
+print(lake.coverage().to_pandas()[["instrument", "status", "source", "basis"]].tail(2).to_string(index=False))
+```
+
+```text
+4 closed empty uncovered
+instrument status    source                        basis
+  HOSE:AAA closed synthetic             calendar vn.hose
+  HOSE:BBB closed  declared example: a suspension notice
+```
+
+Tet was asked once and recorded `closed`; the empty trading week was asked on every run and recorded nothing until a person declared it closed. `declare_closed` (and `vietquant lake declare-closed`) is the override for what no calendar knows, such as a suspension or the days after a delisting: it needs a `basis` and refuses a range in which the lake already holds a bar.
+
+Revisions and staleness: a range is never fetched twice by accident, so a value the vendor revised later is not picked up on its own. `refetch=True` asks for the whole requested range again; `refresh_before=T` asks again only for recorded ranges whose earliest fetch (`as_of` in `lake.coverage()`) is older than `T`. The upsert replaces the old bars and the report counts them in `changed_rows`. `lake.coverage()` also shows `source`, `licence_ref` (the [data catalog](data-catalog.md) key of the provider's terms, such as `adapter:ssi`) and `updated`. A lake whose log was written by an older version opens with every range `unknown`; it is refetched only when you ask.
+
+From the command line, the same step is `vietquant lake ingest PROVIDER --symbols ... --start ...` with `--calendar MARKET` and `--refresh-before T`, and `vietquant lake declare-closed --symbols ... --start ... --end ... --basis TEXT` records a closure ([reference](cli.md#vietquant-lake)). It needs a registered provider name. Real adapters talk to the network and may need credentials; the commands on this page were not run against any live service.
 
 ## 5. Compaction and content hashes
 
@@ -253,3 +306,4 @@ LakeError: bars.open: value not storable as decimal(38,10) / expected type: Resc
 - Bars are stored as given. The lake does not adjust for splits or dividends; see the corporate-action handling in the [configuration reference](configuration.md).
 - The lake is not encrypted and is not a backup. The root path must not contain the glob characters `* ? [ ]`.
 - The ingest step audits a fetch but does not repair it. A provider that returns wrong bars gives wrong bars in the lake, unless the audit reports an error-severity issue and you set `strict=True`.
+- Coverage statuses are only as good as the calendar: the Vietnamese holiday list is official for 2023 to 2027 and computed for other years (see [markets](markets.md)). A provider that answers a closed day with bars, or a trading day with none, is reported, not corrected. Older VietQuant versions cannot write to a coverage log this version has upgraded.

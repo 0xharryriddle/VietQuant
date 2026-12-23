@@ -267,13 +267,14 @@ best score -360.4 with {"lr": 0.011159568945832412, "clip": 0.3}
   best_score: -360.4
   score_std_across_configs: 18.2
   expected_max_null: 41.3
-  sharpe: 1.405
+  sharpe: 1.381
   sharpe_basis: excess_over_reference
   psr_zero: 1
   dsr: 1
   bootstrap_optimism: 1.092
   corrected_score: -361.5
   pvalue_bonferroni: 0.0196
+exported 1 tables
 ```
 
 The score here is a negative cost, so read the report accordingly. `bootstrap_optimism` is the estimated amount by which picking the best of 49 flatters its score (1.09, so the corrected score is -361.5). `pvalue_bonferroni` is the winner's paired p-value against random actions multiplied by the number of configurations: 0.0196, so the winner still beats the random-action baseline after correcting for 49 tries. Because every raw return of a cost objective is negative, `sharpe`, `psr_zero` and `dsr` are computed on the per-episode excess over the reference policy (`sharpe_basis: excess_over_reference`): a Sharpe of 1.4 for the winner's advantage over random actions, which survives the deflation for 49 trials (dsr 1). That says the winner is better than random actions, not that it is better than the Almgren–Chriss schedule. `expected_max_null` is computed around a zero reference, so it is only meaningful where 0 is the no-skill score; ignore it here. The `trials.csv` export lists every evaluation (`trial, config, bracket, rung, budget, score, seconds, params`).
@@ -290,7 +291,7 @@ def noise(params, budget, seed):
     return {"score": statistics.fmean(returns) * 15.87, "returns": returns}   # ~ annualised Sharpe of N(0, 1) noise
 
 null = random_search(noise, {"x": Uniform(0.0, 1.0)}, n_trials=50, budget=1, seed=0)
-print({k: round(v, 3) for k, v in null.selection.items()})
+print({k: round(v, 3) if isinstance(v, float) else v for k, v in null.selection.items()})
 ```
 
 ```text

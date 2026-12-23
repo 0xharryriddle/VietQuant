@@ -26,7 +26,7 @@ VietQuant draws charts in three ways. Each one works offline and needs no plotti
 - A volume profile and a trade tape.
 - The maker's inventory and P&L, split into spread capture and inventory P&L. This split is approximate at snapshot resolution.
 
-**Dataset** dashboards (`vietquant data inspect FILE --html`, `vq.dataset_payload(report, data, title=...)`, or **Data → Inspect** in the app) show the quality score, coverage by symbol and month, issues by kind, prices with issue markers, the return distribution and correlations.
+**Dataset** dashboards (`vietquant data inspect FILE --html`, `vq.dataset_payload(report, data, title=...)`, or **Data → Inspect** in the app, where **Trading calendar for Inspect** dates daily bars on a venue's calendar like `--market`) show the quality score, coverage by symbol and month, issues by kind, prices with issue markers, the return distribution and correlations.
 
 **Regime** dashboards (`vietquant regime study CONFIG --html`, or **Regimes** in the app) show prices with causal regime bands, HMM state probabilities and transitions, ACF of returns and of |returns|, indicator correlations, spell durations and whipsaw, per-regime performance, the four uses of a regime (filter, sizing, adaptation, allocation), R-multiples by indicator bin, MAE/MFE, data snooping, the threshold curve, walk-forward folds, the random-filter benchmark, the holdout, and a look-ahead comparison marked "Look-ahead". See the [regimes guide](regimes.md).
 
@@ -61,7 +61,7 @@ print(payload["correlation"]["assets"])
 ```text
 equal_weight        vol  15.3%  sharpe  1.05  weights [0.25, 0.25, 0.25, 0.25]
 inverse_volatility  vol  15.0%  sharpe  1.02  weights [0.22, 0.25, 0.22, 0.3]
-min_variance        vol  13.9%  sharpe  0.77  weights [0.0, 0.3, 0.05, 0.66]
+min_variance        vol  13.9%  sharpe  0.76  weights [0.0, 0.3, 0.05, 0.66]
 risk_parity         vol  14.9%  sharpe  1.02  weights [0.21, 0.25, 0.22, 0.31]
 hrp                 vol  14.6%  sharpe  0.99  weights [0.18, 0.26, 0.18, 0.37]
 max_sharpe          vol  18.0%  sharpe  1.27  weights [0.68, 0.32, 0.0, 0.0]
@@ -113,9 +113,9 @@ print(sum(e["kind"] == "reject" for e in payload["events"]), "rejected orders")
 ```
 
 ```text
-mode backtest · 1,500 events · 108 orders · 22 fills · USD
-daily loss limit 1500 breached (pnl -1718.207845)
-86 rejected orders
+mode backtest · 1,500 events · 114 orders · 4 fills · USD
+daily loss limit 1500 breached (pnl -2484.020000)
+110 rejected orders
 ```
 
 ![Runtime dashboard](assets/gallery/viz-runtime.webp)
@@ -182,7 +182,7 @@ The image is the analytics half of the page (scrolled below the 3D book, ladder 
 
 ### Payload fields
 
-Every payload has `kind`, `title`, `metrics` (`key`, `label`, `value`, `format`) and optional `subtitle`, `warnings` and `generated_at`, like the other kinds. Kind-specific fields:
+Every payload has `kind`, `title`, `metrics` (`key`, `label`, `value`, `format`) and optional `subtitle`, `warnings`, `generated_at` and `data_provenance`, like the other kinds. Kind-specific fields:
 
 | Kind | Fields |
 |---|---|
@@ -197,6 +197,34 @@ Every payload has `kind`, `title`, `metrics` (`key`, `label`, `value`, `format`)
 | `portfolio_opt` | `assets`, `allocations` (`name`, `method`, `weights`, `risk_contributions`, `volatility`, `expected_return`, `effective_n`, `converged`, `notes`), `frontiers` (`measure`, `label`, `annualised`, `risk`, `return`, `points`), `tree` (`order`, `merges`, `clusters`, `clusters_from`), `correlation`, `volatility`, `periods_per_year`, `covariance` |
 
 Times are epoch milliseconds (UTC), session times are minutes from local midnight, and prices that come from exact decimals (`markets`) stay strings.
+
+### Data provenance
+
+Backtest results identify the annualisation clock and the sweep winner's DSR separately from
+the displayed strategy. With no benchmark symbol, the comparison buys equal capital slices
+at each symbol's first close with no costs. Core dashboard number formats follow the selected
+language. Use Tab to reach sortable headers or row actions, and Enter or Space to activate
+them; replay shortcuts leave focused controls alone.
+
+`data_provenance` says where a payload's data came from: `{"source", "seed", "name"}`, where `source` is `synthetic`, `csv`, `parquet`, `sql` or `plugin`, `seed` is the generator seed of synthetic data and `name` is a file's base name or a plugin's name. `vietquant.viz.provenance.attach_data_provenance(payload, data)` fills it from the run's `data` block (the lab form or the tick-level form) and returns the payload:
+
+```python
+from vietquant.viz.provenance import attach_data_provenance
+
+payload = {"kind": "backtest", "title": "t", "metrics": [], "warnings": []}
+attach_data_provenance(payload, {"synthetic": {"symbols": ["AAA"], "periods": 300, "seed": 11}})
+print(payload["data_provenance"])
+print(payload["warnings"][0])
+```
+
+```text
+{'source': 'synthetic', 'seed': 11}
+Synthetic data, seed 11: generated by a random model, not recorded from a market. Symbol names are labels only.
+```
+
+Synthetic data also puts that sentence first in `warnings`, so the dashboard's note, the tearsheet and the JSON download all carry it. The provenance line shows `synthetic data, seed 11` (or `csv:bars.csv`) in place of the bare `synthetic` label. Only what the data block states is recorded: a seed is never filled in from a default, a path keeps its base name only and SQL keeps no query text. A payload that already has the field keeps it, and a payload without it, such as a report written by an older version, is shown without a source or seed. The app, `vietquant lab demo` and the app's HTML exports fill it in.
+
+`render_dashboard(payload, lang="vi")` writes a page that translates its labels and notes into Vietnamese when it opens, as the app does; the default `"en"` keeps them English. The tearsheet is English only.
 
 ## Research dashboards
 
@@ -252,12 +280,14 @@ The dashboard shows:
 
 - the objective against the trial number with the best-so-far line, the best configuration and the full trials table;
 - parameter importance, the mean score per parameter value, a two-parameter slice with its own pickers, and parallel coordinates;
-- the deflated Sharpe ratio, the probability of backtest overfitting and the verdict of the study, next to the winner;
+- the deflated Sharpe ratio, the probability of backtest overfitting, the numerical verdict of the study and its eligibility (`blocked`, `limited` or `eligible_within_record`, with the reasons), next to the winner;
 - for a walk-forward result: the stitched out-of-sample equity, the selection percentile of the chosen set in every fold, the chosen parameters per fold, their stability and a table of the folds.
 
 ![Parallel coordinates](assets/gallery/optimization-parallel-coordinates.webp)
 
 ![Walk-forward equity](assets/gallery/optimization-walk-forward.webp)
+
+The verdict is a numerical label (`significant` needs a deflated Sharpe of at least 0.95); the eligibility says how far it may be relied on, and the dashboard never states one without the other. A study report written before eligibility labels existed reads as `limited`, with a reason that says so.
 
 Importance is the share of the score variance that one parameter's bins explain on the trials at the highest budget (one bin per distinct value up to six values, otherwise five equal-count bins). The mean-score plot averages over the other parameters as the sampler drew them. Both describe main effects only; two parameters that matter together can both look unimportant. The study counts only the trials recorded in it, so the deflation is a floor. The selection percentile is the winner's mid-rank among the candidates of its fold on test data: about 0.5 means the choice carried no information.
 
@@ -447,8 +477,12 @@ The dashboard runs inside a sandboxed `<iframe srcdoc>`, so the notebook does no
 ## SVG charts
 
 ```python
+import json
+
+import vietquant as vq
 from vietquant.viz import svg
 
+run = vq.run_backtest_config(json.load(open("examples/lab/backtest_momentum.json")))
 eq = run.tables()["equity"]
 chart = svg.line_chart({"equity": eq["equity"]}, eq["ts"], title="Equity", y_format="{:,.0f}")
 chart.save("equity.svg")       # notebooks show it automatically

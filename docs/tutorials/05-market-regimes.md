@@ -192,7 +192,7 @@ print("in-sample choice:", {k: sel[k] for k in ("sign", "q", "sharpe", "smoothed
 
 wf = vq.walk_forward_filter(
     returns, score, ts, first_is_end=is_end, step=252, holdout_start=holdout_start,
-    hysteresis=0.05, min_duration=5,
+    hysteresis=0.05, min_duration=5, periods_per_year=252,  # synthetic: a 252-day year
 )
 print("stitched OOS sharpe:", round(wf.stitched_sharpe, 3), wf.threshold_stability)
 print(wf.folds.to_pandas()[["fold", "oos_start", "q", "is_sharpe", "oos_sharpe"]].round(2).to_string())

@@ -167,7 +167,10 @@ viz.write_dashboard(study.payload(), "offline2.html")
 ['dataset', 'estimates', 'fit'] ['bc', 'cql', 'fitted_q', 'fitted_q_bcq']
 {"best_online": "fitted_q_bcq", "ope_ranking_agrees": false}
 ('agent', 'iteration', 'delta', 'mean_target', 'td_loss', 'cql_penalty', 'mean_q', 'samples', 'loss')
+PosixPath('offline2.html')
 ```
+
+The last line is the path `write_dashboard` returns, which an interactive session echoes.
 
 Config problems raise a `ValueError` that names the field (`dataset`, `agents[2]`, …). A dataset can also come from a file instead of a fresh collection: `"dataset": {"file": "routing.jsonl"}` (JSONL or Parquet, path relative to the config) and then `behaviour` is optional, but the file must carry behaviour probabilities and, without a behaviour policy, the study has no `online` row for it. Datasets logged by a runtime node (decisions of a strategy running in a backtest, paper or live session) load with `vietquant.rl.offline.from_runtime_recording`; see [tutorial 17](17-rl-execution-and-deployment.md#6-logging-decisions-for-offline-rl).
 

@@ -110,7 +110,7 @@ The periods per year of a return series come from `analytics.infer_periods_per_y
 
 ## Narrative and the optional LLM
 
-The default text comes from deterministic templates: identical facts give identical posts. `--llm` sends each thread to an OpenAI-compatible chat endpoint configured with `VIETQUANT_LLM_BASE_URL`, `VIETQUANT_LLM_API_KEY` and `VIETQUANT_LLM_MODEL` for a stylistic rewrite. The rewrite goes through the same length, number and compliance checks; if it fails, the template draft is kept and the reason is recorded in the fact sheet's notes. The API key is sent only in the `Authorization` header.
+The default text comes from deterministic templates: identical facts give identical posts. `--llm` sends each thread to an OpenAI-compatible chat endpoint configured with `VIETQUANT_LLM_BASE_URL`, `VIETQUANT_LLM_API_KEY` and `VIETQUANT_LLM_MODEL` for a stylistic rewrite. The rewrite goes through the same length, number and compliance checks; if it fails, the template draft is kept, and the command prints the reason and records it in `facts.json`, not in the article. The API key is sent only in the `Authorization` header.
 
 ## Python API
 
@@ -131,10 +131,12 @@ Lower-level pieces are reusable for your own report kinds: `facts.FactSheet` hol
 
 ## Installation
 
-Studio is part of the `vietquant-agents` distribution. The text, facts and checks are standard library only. Charts need matplotlib:
+Studio is part of the `vietquant-agents` distribution. The text, facts and checks are standard library only. Charts need matplotlib, the `studio` extra; install it with both distributions from the same ref (see [Getting started](getting-started.md#install)):
 
 ```bash
-pip install "vietquant-agents[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@v0.4.0#subdirectory=packages/vietquant-agents"
+pip install \
+  "vietquant @ git+https://github.com/0xharryriddle/VietQuant.git@main" \
+  "vietquant-agents[studio] @ git+https://github.com/0xharryriddle/VietQuant.git@main#subdirectory=packages/vietquant-agents"
 ```
 
 Without it, reports are written without images and the bundle notes that charts were skipped.

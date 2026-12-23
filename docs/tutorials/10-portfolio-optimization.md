@@ -332,8 +332,8 @@ for name in ("optimized", "inverse_vol"):
 ```
 
 ```text
-optimized bb6fcc6b60a9 ok 1.204
-inverse_vol c8626a8dd791 ok 0.951
+optimized f46d5c6c1a9d ok 1.204
+inverse_vol 6aa961d567a3 ok 0.951
 ```
 
 Your run ids differ from the ones printed here; use yours in the commands below. List the registry, then compare the two runs side by side. `exp compare` prints one row per field and, for two runs, a `delta` column (second minus first). The output below keeps the rows that matter:
@@ -344,19 +344,19 @@ vietquant exp ls
 
 ```text
 id            created (UTC)        kind      status  name         sharpe    secs  tags
-c8626a8dd791  2026-11-20 03:35:32  backtest  ok      inverse_vol  0.950814  -     tutorial-10
-bb6fcc6b60a9  2026-11-20 03:35:32  backtest  ok      optimized    1.20434   -     tutorial-10
+6aa961d567a3  2026-12-22 04:26:21  backtest  ok      inverse_vol  0.950814  -     tutorial-10
+f46d5c6c1a9d  2026-12-22 04:26:21  backtest  ok      optimized    1.20434   -     tutorial-10
 ```
 
 ```bash
-vietquant exp compare c8626a8dd791 bb6fcc6b60a9 | grep -E "^(field|name|config_hash|data_fingerprint|param.strategy.optimizer|metric.(sharpe|volatility|max_drawdown|total_return|trade_turnover))"
+vietquant exp compare 6aa961d567a3 f46d5c6c1a9d | grep -E "^(field|name|config_hash|data_fingerprint|param.strategy.optimizer|metric.(sharpe|volatility|max_drawdown|total_return|trade_turnover))"
 ```
 
 ```text
-field                            c8626a8dd791                                       bb6fcc6b60a9                                       delta
+field                            6aa961d567a3                                       f46d5c6c1a9d                                       delta
 name                             inverse_vol                                        optimized                                          -
 config_hash                      bbc6a894cce3                                       a2e386b9ef54                                       -
-data_fingerprint                 24bf330d6175                                       24bf330d6175                                       -
+data_fingerprint                 f627b0486511                                       f627b0486511                                       -
 param.strategy.optimizer         -                                                  min_variance                                       -
 metric.max_drawdown              -0.2974                                            -0.199969                                          0.0974311
 metric.max_drawdown_duration     407                                                305                                                -102
@@ -371,11 +371,11 @@ The two runs have different config hashes and the same data fingerprint, so the 
 `exp reproduce` re-runs the stored config and diffs every stored metric:
 
 ```bash
-vietquant exp reproduce bb6fcc6b60a9
+vietquant exp reproduce f46d5c6c1a9d
 ```
 
 ```text
-run bb6fcc6b60a9: REPRODUCED
+run f46d5c6c1a9d: REPRODUCED
   metrics compared   35
   config hash match  True
   data match         True

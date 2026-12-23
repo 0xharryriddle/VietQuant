@@ -33,18 +33,23 @@ $ vietquant feed publish feed.jsonl --id w01-aaa --instrument AAA --exposure 0.5
     --rationale "Ten-day momentum z-score above its trailing median." \
     --card card.json --at 2019-01-07T09:00:00+07:00
 published w01-aaa at 2019-01-07T09:00:00+07:00
-head a94c2ba4259346228ff8f91947ac14407b284005c79d76a8a0c8f25d59dc8073
+head 1b2dc338582346583d62a47f4ccd302d2bb889a6095da1bf6408d7667896a9f1
+$ vietquant feed publish feed.jsonl --id w01-bbb --instrument BBB --exposure -0.3 --horizon-days 10 \
+    --rationale "Ten-day momentum z-score below its trailing median." \
+    --card card.json --at 2019-01-07T09:05:00+07:00
+published w01-bbb at 2019-01-07T09:05:00+07:00
+head 5086af43da7be001bdc5802a38623c0b7070aab499eb36644ca8aad31f993788
 $ vietquant feed close feed.jsonl --id w01-bbb --price 100 --at 2019-01-14T16:00:00+07:00
 closed w01-bbb at 2019-01-14T16:00:00+07:00
-head 2bbc813caf127127e2c974509394685704dfef3c9af8bf97347d05641f1347ca
+head 92421f0b7b58d57cc69fac2d3f9266156c2a90c7387de6d2b6252e6dc67b8fd3
 $ vietquant feed publish feed.jsonl --id w01-bad --instrument CCC --exposure 1 --horizon-days 5 \
     --rationale "You should buy CCC now" --card card.json --at 2019-01-15T09:00:00+07:00
 vietquant: error: rationale: advisory or promise wording refused (forbidden phrase (en): 'should buy')
 $ vietquant feed show feed.jsonl
-vq-weekly (en) · 4 entries · head 2bbc813caf127127…
+vq-weekly (en) · 4 entries · head 92421f0b7b58d57c…
 Historical statistics, not investment advice.
-w01-aaa        AAA        exposure +0.50 10d  2019-01-07T09:00:00+07:00  open  card backtest-3e022fb2857e
-w01-bbb        BBB        exposure -0.30 10d  2019-01-07T09:05:00+07:00  closed 2019-01-14T16:00:00+07:00 at 100  card backtest-3e022fb2857e
+w01-aaa        AAA        exposure +0.50 10d  2019-01-07T09:00:00+07:00  open  card backtest-4d5c7d2e954f
+w01-bbb        BBB        exposure -0.30 10d  2019-01-07T09:05:00+07:00  closed 2019-01-14T16:00:00+07:00 at 100  card backtest-4d5c7d2e954f
 ```
 
 `--at` is optional: without it the entry takes the current UTC time (in Python, pass `clock=` to `publish_signal`, `close_signal`, `init_feed` for tests). Appending verifies the whole log first and takes an exclusive lock, so a tampered file refuses new entries.
@@ -54,7 +59,7 @@ w01-bbb        BBB        exposure -0.30 10d  2019-01-07T09:05:00+07:00  closed 
 ```console
 $ vietquant feed verify feed.jsonl
 chain: ok · 4 entries · 2 signals · 1 closed · 1 open
-head 2bbc813caf127127e2c974509394685704dfef3c9af8bf97347d05641f1347ca
+head 92421f0b7b58d57cc69fac2d3f9266156c2a90c7387de6d2b6252e6dc67b8fd3
 ```
 
 `verify` exits 0 when everything holds and 1 otherwise. It checks that every line is canonical JSON with the fields of its type; `seq` is consecutive; every `prev_sha256` equals the previous `sha256`; every `sha256` matches the content; only the first entry is `init`; times never go backwards; signal ids are unique, exposures lie in [−1, 1], horizons are integers of at least 1, rationales pass the lint; every `close` refers to a signal that is open and happens **strictly after** it.
@@ -65,7 +70,7 @@ Edit one character of an entry and it fails on that line:
 $ sed -i '' 's/"exposure":0.5/"exposure":0.9/' tampered.jsonl
 $ vietquant feed verify tampered.jsonl
 chain: FAILED · 4 entries · 2 signals · 1 closed · 1 open
-head 2bbc813caf127127e2c974509394685704dfef3c9af8bf97347d05641f1347ca
+head 92421f0b7b58d57cc69fac2d3f9266156c2a90c7387de6d2b6252e6dc67b8fd3
 problem: line 2: sha256 does not match the entry content (entry edited)
 ```
 
@@ -92,8 +97,8 @@ $ vietquant feed sign feed.jsonl --key feed_key
 wrote feed.jsonl.head.json
 $ vietquant feed verify feed.jsonl --allowed-signers allowed_signers --principal vq-weekly
 chain: ok · 4 entries · 2 signals · 1 closed · 1 open
-head 2bbc813caf127127e2c974509394685704dfef3c9af8bf97347d05641f1347ca
-signature: valid (head 2bbc813caf127127… signed by vq-weekly)
+head 92421f0b7b58d57cc69fac2d3f9266156c2a90c7387de6d2b6252e6dc67b8fd3
+signature: valid (head 92421f0b7b58d57c… signed by vq-weekly)
 ```
 
 The signature (`ssh-keygen -Y sign`, namespace `vietquant-feed`, made and checked by `vietquant.sshsig`, which the [marketplace](marketplace.md#signatures) uses too under its own namespace) covers a small message with the head hash and its sequence number; it is stored in `<log>.head.json`. Verification (`-Y verify`) needs the `allowed_signers` file, checks that the signed head is an entry of the chain at that position (the log may have grown), and exits 1 on a bad signature. Without `ssh-keygen` the signature check is reported as `skipped` and the chain check still runs; `feed sign` then exits 2 saying why. Use a key without a passphrase or load it in `ssh-agent`: the command never prompts.
@@ -106,7 +111,7 @@ The signature (`ssh-keygen -Y sign`, namespace `vietquant-feed`, made and checke
 $ vietquant lab synth --symbols AAA,BBB,CCC --periods 250 --seed 7 --out prices.csv
 $ vietquant feed track feed.jsonl --prices prices.csv --out track.json
 wrote track.json
-card feed-b4884cc80ccb
+card feed-4f5166452ea3
 ```
 
 The CSV is wide (`date,AAA,BBB`) or long (`symbol,timestamp,close`; `vietquant lab synth` writes this one). The command refuses a log that fails verification, and names an instrument that has no prices.

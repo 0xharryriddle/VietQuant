@@ -206,21 +206,21 @@ refused: mainnet trading is off: set VIETQUANT_ALLOW_MAINNET=1 to allow it (real
 refused: mainnet trading needs a positive max_order_notional
 ```
 
-`max_order_notional` also works on the testnet. The broker checks the notional **before it signs anything**, at the worst price the order can execute at: a buy limit at its price, a sell limit at `max(limit, mark)` (a marketable sell fills at the book, not at its low limit), a market order at the public `premiumIndex` mark price plus 3 % (the `PERCENT_PRICE` bound of BTCUSDT and ETHUSDT, captured 2026-12-08). An order above the cap becomes a `REJECTED` `OrderEvent` with reason `max_order_notional: ...` and is never sent. If no usable mark price is available the order is not sent and `AdapterError` is raised.
+`max_order_notional` also works on the testnet. The broker checks the notional **before it signs anything**, at the worst price the order can execute at: a buy limit at its price, a sell limit at `max(limit, mark)` (a marketable sell fills at the book, not at its low limit), a market order at the public `premiumIndex` mark price plus 3 % (the `PERCENT_PRICE` bound of BTCUSDT and ETHUSDT, captured 2026-12-08). An order above the cap becomes a `REJECTED` `OrderEvent` with reason `max_order_notional: ...` and is never sent. If no usable mark price is available (a timeout of `premiumIndex` included) the order is not sent and a plain `AdapterError` that says so is raised: a refusal, not an unknown outcome. The same holds when the dead man's countdown of a symbol traded for the first time cannot be armed.
 
-**The hosts must agree with the network.** `base_url` and `ws_url` are checked at construction, fail closed: with `network="testnet"` only `demo-fapi.binance.com`, `demo-fstream.binance.com`, `testnet.binancefuture.com` and `stream.binancefuture.com` are accepted (the hosts named by the pages read), and the URLs must be `https` / `wss`. A mainnet host (`fapi.binance.com`, `fstream.binance.com`) or any unknown host raises unless `network="mainnet"`, which needs `VIETQUANT_ALLOW_MAINNET=1` and a positive cap as above. A `testnet` label can therefore not send signed requests to a real-money host.
+**The hosts must agree with the network.** `base_url` and `ws_url` are checked at construction, fail closed: with `network="testnet"` only `demo-fapi.binance.com`, `demo-fstream.binance.com`, `testnet.binancefuture.com` and `stream.binancefuture.com` are accepted (the hosts named by the pages read), and the URLs must be `https` / `wss`. A mainnet host (`fapi.binance.com`, `fstream.binance.com`) or any unknown host raises unless `network="mainnet"`, which needs `VIETQUANT_ALLOW_MAINNET=1` and a positive cap as above. A `testnet` label can therefore not send signed requests to a real-money host. Only a testnet broker declares `paper_trading`; a mainnet broker's `info` says `False`.
 
 ### Orders
 
 | `OrderRequest` | Binance parameter |
 |---|---|
 | `order_type="limit"` + `time_in_force` `gtc` / `ioc` / `fok` | `type=LIMIT`, `timeInForce=GTC` / `IOC` / `FOK` |
-| `time_in_force="post_only"` | `timeInForce=GTX` (good till crossing) |
+| `time_in_force="post_only"`, or a `gtc` limit tagged post-only (`base.is_post_only`: tag `post_only` = `1`/`true`/`yes`/`on`; the OMS sets it for every post-only order) | `timeInForce=GTX` (good till crossing) |
 | `order_type="market"` | `type=MARKET` |
 | reduce-only order (`base.is_reduce_only`: tag `reduce_only` = `1`/`true`/`yes`/`on`, any case) | `reduceOnly=true` (One-way Mode only) |
 | `client_order_id` | `newClientOrderId`, `^[.A-Z:/a-z0-9_-]{1,36}$` |
 
-`day` orders do not exist on Binance and raise `ValueError`, as does anything else the venue would not accept (non-positive quantity, a limit order without a price). `newOrderRespType=ACK` is used; acceptance, fills and cancels come from the user data stream. Signing follows the page: HMAC SHA256 over the query string, `recvWindow` (5000 by default) and `timestamp` before `signature`, which is last. The timestamp is corrected by the offset to `GET /fapi/v1/time` measured at `connect`. Parameter values are checked to need no percent-encoding, so the signed text is the text on the wire.
+`day` orders do not exist on Binance and raise `ValueError` (a node refuses a `day` limit before it reaches the broker, from `ProviderInfo.time_in_force`), as does anything else the venue would not accept (non-positive quantity, a limit order without a price). `newOrderRespType=ACK` is used; acceptance, fills and cancels come from the user data stream. Signing follows the page: HMAC SHA256 over the query string, `recvWindow` (5000 by default) and `timestamp` before `signature`, which is last. The timestamp is corrected by the offset to `GET /fapi/v1/time` measured at `connect`. Parameter values are checked to need no percent-encoding, so the signed text is the text on the wire.
 
 ```python
 from decimal import Decimal
@@ -246,16 +246,17 @@ The second line is the signature printed on Binance's General info page for the 
 
 ### Errors and rejections
 
-- A venue refusal (HTTP 400 with a code such as `-2019` insufficient margin, or a filter failure) becomes an `OrderEvent` `REJECTED` with reason `"<code>: <message>"`.
+- A venue refusal (HTTP 400 with a code such as `-2019` insufficient margin, or a filter failure) becomes an `OrderEvent` `REJECTED` with reason `"<code>: <message>"`. `-5022` (a post-only order that would have taken liquidity) and `-5021` (an FOK order that could not fill) are the order's own outcome: they carry `reason_code` `would_take` and `no_match`, and the node's reject rate does not count them (see [the broker contract](live-crypto.md#the-broker-contract-the-node-uses)).
 - Request problems raise `AdapterError` with a hint: `-1021` clock, `-1022` signature, `-2014` / `-2015` key, `-1003` / `-1015` / HTTP 418 / 429 rate limits.
-- **A timeout, a connection reset or any HTTP 5xx (for example 503 "Unknown error", `-1006` / `-1007`) means the execution status is unknown.** `submit` raises `UnknownOutcome` and keeps the order known (so `cancel` works). The node then asks `order_status(order)` (`GET /fapi/v1/order` by `origClientOrderId`; `-2013` means the venue has no such order) after 0.5, 1, 2 and 4 seconds and rejects the order only when the venue still does not know it.
+- **A timeout, a connection reset, any HTTP 5xx (for example 503 "Unknown error", `-1006` / `-1007`) or a success reply that is not valid JSON means the execution status is unknown.** `submit` raises `UnknownOutcome` and keeps the order known (so `cancel` works). The node then asks `order_status(order)` (`GET /fapi/v1/order` by `origClientOrderId`; `-2013` means the venue has no such order) after 0.5, 1, 2 and 4 seconds without resending the order. A sequence of `-2013` replies cannot rule out a late acknowledgement or execution: the order remains unresolved. Check both orders and fills before retrying.
 - `connect` refuses an account in **Hedge Mode** (`GET /fapi/v1/positionSide/dual`): `reduceOnly` cannot be sent there and positions are per side.
 
 ### Cancel, open orders, positions, account
 
 | Call | Endpoint |
 |---|---|
-| `cancel(client_order_id)` | `DELETE /fapi/v1/order` with `origClientOrderId`; the symbol is remembered from `submit`, or found in `openOrders` |
+| `cancel(client_order_id)` | `DELETE /fapi/v1/order` with `origClientOrderId`; the symbol is remembered from `submit` or `restore_orders`, or found in `openOrders` |
+| `restore_orders(orders)` | no request: the node passes the orders its journal still holds as working when it starts; their symbols join missed-fill recovery and the dead man's switch, and their journaled order ids name recovered trades |
 | `cancel_all(instrument=None)` | `DELETE /fapi/v1/allOpenOrders` per symbol (it requires one); without an instrument the symbols come from `openOrders`. Every symbol is attempted; failures are raised once at the end, naming each symbol |
 | `open_orders(instrument=None)` | `GET /fapi/v1/openOrders`, as `OrderEvent` snapshots |
 | `positions()` | `GET /fapi/v3/positionRisk`, signed `PositionEvent`s (positive long, negative short), flat rows skipped |
@@ -266,11 +267,11 @@ The second line is the signature printed on Binance's General info page for the 
 
 ### User data stream
 
-`connect` starts a user data stream: `POST /fapi/v1/listenKey`, then a WebSocket to `<ws>/private/ws/<listenKey>`. A keepalive `PUT` runs every 30 minutes (the key lives 60 minutes). If the key is lost (`-1125`, a failed ping twice, or a `listenKeyExpired` event) the broker takes a new key, reconnects and emits a `LogEvent`; after any reconnect events in the gap are lost, which the `LogEvent` (data `state` = `reconnected`) says. The broker fetches the missed fills itself: `GET /fapi/v1/userTrades` per traded symbol from the last trade id it saw (from the connect time when it saw none), mapped to client order ids through the order ids of the stream (or `GET /fapi/v1/order` by `orderId`) and emitted as fills; the OMS drops a trade it already booked. A node answers the marker with a reconcile pass for orders and positions. If the stream fails 5 times in a row the broker emits an error `LogEvent` and `events()` raises `AdapterError`, which arms the kill switch of a node. The WebSocket URL carries the `listenKey` in its path, so error text and events name the stream (`binance-usdm-testnet user data stream`) and never the URL.
+`connect` starts a user data stream: `POST /fapi/v1/listenKey`, then a WebSocket to `<ws>/private/ws/<listenKey>`. A keepalive `PUT` runs every 30 minutes (the key lives 60 minutes). If the key is lost (`-1125`, a failed ping twice, or a `listenKeyExpired` event) the broker takes a new key, reconnects and emits a `LogEvent`; after any reconnect events in the gap are lost, which the `LogEvent` (data `state` = `reconnected`) says. The broker fetches the missed fills itself: `GET /fapi/v1/userTrades` per traded symbol from the last trade id it saw (when it saw none: from just after the first `positions()` snapshot after `connect`, which the node seeds its ledger from, so a trade that snapshot already holds is not reported again; from the connect time when no snapshot was taken), mapped to client order ids through the order ids of the stream (or `GET /fapi/v1/order` by `orderId`) and emitted as fills; the OMS drops a trade it already booked. A node answers the marker with a reconcile pass for orders and positions. If the stream fails 5 times in a row the broker emits an error `LogEvent` and `events()` raises `AdapterError`, which arms the kill switch of a node. The WebSocket URL carries the `listenKey` in its path, so error text and events name the stream (`binance-usdm-testnet user data stream`) and never the URL.
 
 | Event | Result |
 |---|---|
-| `ORDER_TRADE_UPDATE` | `OrderEvent` (`NEW` → `ACCEPTED`, partial, filled, canceled, expired with the documented `er` reason). A `TRADE` also gives a `FillEvent` with `price` `L`, `quantity` `l`, `trade_id` `t`, `liquidity` `maker` when `m` is true, and `fee` = the commission `n` as the venue reports it (a rebate stays negative). |
+| `ORDER_TRADE_UPDATE` | `OrderEvent` (`NEW` → `ACCEPTED`, partial, filled, canceled, expired with the documented `er` reason; an expiry the order asked for carries `reason_code` `would_take` for a `GTX` limit with `er` 0, `no_match` for an `IOC` or `FOK` limit with `er` 0 or 2, and `self_trade` for `EXPIRED_IN_MATCH` or `er` 1 or 3). A `TRADE` also gives a `FillEvent` with `price` `L`, `quantity` `l`, `trade_id` `t`, `liquidity` `maker` when `m` is true, and `fee` = the commission `n` as the venue reports it (a rebate stays negative). |
 | `ACCOUNT_UPDATE` | `AccountEvent` per balance (`cash` and `equity` are the wallet balance `wb`, `buying_power` is the cross wallet balance `cw`; the stream has no margin equity, read `account()`), `PositionEvent` per position (`realized_pnl` = `cr`), and an info `LogEvent` for a `FUNDING_FEE`. |
 | `MARGIN_CALL`, `listenKeyExpired` | warning / error `LogEvent` |
 
