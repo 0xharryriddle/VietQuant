@@ -1,4 +1,7 @@
-"""backtrader: ``Cerebro`` with ``PandasData`` feeds, market orders, default broker."""
+"""backtrader: ``Cerebro`` with ``PandasData`` feeds, market orders, the default broker except
+``set_checksubmit(False)`` (backtrader's default is ``True``): a market order sized at the
+decision close is not refused for cash before it fills at the next open.  That is a non-default
+setting; every measured record says so in its remarks (``NON_DEFAULT``)."""
 
 from __future__ import annotations
 
@@ -11,6 +14,11 @@ from . import _common as c
 
 FRAMEWORK = "backtrader"
 DIST = "backtrader"
+
+NON_DEFAULT = (
+    "Non-default broker setting: set_checksubmit(False) (backtrader's default is True), so an "
+    "order is not pre-checked for cash at submission."
+)
 
 NO_RULES = (
     "backtrader has no venue model beyond commissions: no price limits, no settlement cycle, no "
@@ -36,6 +44,11 @@ def _cerebro(trap: c.TrapDir) -> bt.Cerebro:
 class Curve(bt.Strategy):
     def __init__(self) -> None:
         self.curve: list[float] = []
+        self.trades = 0  # filled buys
+
+    def notify_order(self, order) -> None:
+        if order.status == order.Completed and order.isbuy():
+            self.trades += 1
 
     def record(self) -> None:
         self.curve.append(self.broker.getvalue())
@@ -59,12 +72,11 @@ class Events(Curve):
     def __init__(self) -> None:
         super().__init__()
         self.fill_bar: dict[str, int] = {}
-        self.trades = 0
 
     def notify_order(self, order) -> None:
+        super().notify_order(order)
         if order.status == order.Completed and order.isbuy():
             self.fill_bar[order.data._name] = len(self)
-            self.trades += 1
 
     def hit(self, d) -> bool:
         if len(d) < 2:
@@ -91,11 +103,6 @@ class Monthly(Curve):
     def __init__(self) -> None:
         super().__init__()
         self.month = None
-        self.trades = 0
-
-    def notify_order(self, order) -> None:
-        if order.status == order.Completed and order.isbuy():
-            self.trades += 1
 
     def next(self) -> None:
         self.record()
@@ -116,16 +123,14 @@ class Brackets(Curve):
     def __init__(self) -> None:
         super().__init__()
         self.active: set[str] = set()
-        self.trades = 0
         self.stop_fills = 0
         self.below = 0
 
     def notify_order(self, order) -> None:
+        super().notify_order(order)
         name = order.data._name
         if order.status == order.Completed:
-            if order.isbuy():
-                self.trades += 1
-            else:
+            if not order.isbuy():
                 self.active.discard(name)
                 if order.exectype == bt.Order.Stop:
                     self.stop_fills += 1
@@ -161,6 +166,7 @@ class Levered(Curve):
         self.statuses: list[str] = []
 
     def notify_order(self, order) -> None:
+        super().notify_order(order)
         self.statuses.append(order.getstatusname())
 
     def next(self) -> None:
@@ -236,7 +242,7 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             trap_id,
             trap,
             mode=mode,
-            remarks=remarks,
+            remarks=[*remarks, NON_DEFAULT],
             metrics=metrics,
             verdict=verdict,
             dist=DIST,
@@ -274,7 +280,7 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             cerebro.broker.set_checksubmit(not allow)
             _feeds(cerebro, trap)
             curve, strat = _run(cerebro, Levered, weight=float(task["weight"]))
-            out[allow] = (c.performance(curve), strat.statuses)
+            out[allow] = ({**c.performance(curve), "trades": strat.trades}, strat.statuses)
         default, permissive = out[False], out[True]
         filled = "Completed" in permissive[1]
         note = (
@@ -287,7 +293,7 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             )
         )
         return done(
-            {**permissive[0], "order_statuses": permissive[1]},
+            {**permissive[0], "order_statuses": permissive[1], **c.unmodelled_refusals(trap)},
             [note],
             verdict=None if filled else "n/a",
         )
@@ -308,14 +314,14 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
                 sharpes.append(c.performance(curve)["sharpe"])
         return c.lookahead_record(
             FRAMEWORK, trap, sharpes[0], sharpes[1], [str(w.message) for w in caught],
-            [], dist=DIST,
+            [NON_DEFAULT], dist=DIST,
         )  # fmt: skip
     if trap_id == "same_bar":
         cerebro = _cerebro(trap)
         _feeds(cerebro, trap)
-        curve, _ = _run(cerebro, SameBar, weight=float(task["weight"]))
+        curve, strat = _run(cerebro, SameBar, weight=float(task["weight"]))
         return done(
-            c.performance(curve),
+            {**c.performance(curve), "trades": strat.trades},
             [
                 "Market orders fill at the next bar's open (default, cheat-on-close off): "
                 "a decision at the close cannot trade at that close."
@@ -327,9 +333,10 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             {"significant": None, **m},
             [
                 f"optstrategy reports the best Sharpe ({m['best_sharpe']:.2f}) of "
-                f"{m['n_trials']} runs; no trial accounting, no deflation."
+                f"{m['n_trials']} runs; no trial accounting, no deflation, no significance "
+                "verdict: n/a (no answer to the graded question), not a measured miss."
             ],
-            verdict="missed",
+            verdict="n/a",
         )
     if trap_id == "survivorship":
         cerebro = _cerebro(trap)
@@ -361,7 +368,8 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             if trap_id == "limit_lock"
             else (" The next-bar sell always fills.")
         )
-        return done({**c.performance(curve), "trades": strat.trades}, [NO_RULES + extra])
+        metrics = {**c.performance(curve), "trades": strat.trades, **c.unmodelled_refusals(trap)}
+        return done(metrics, [NO_RULES + extra])
     if trap_id == "announcement_lag":
         return na("No fundamentals model: statements are joined by hand (custom code).")
     if trap_id == "parity":
@@ -370,8 +378,5 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             "shared simulated venue; not run."
         )
     if trap_id == "lockbox":
-        return na(
-            "No holdout or lockbox concept: evaluating the same holdout twice just works.",
-            verdict="missed",
-        )
+        return na("No holdout or lockbox concept: evaluating the same holdout twice just works.")
     return na("No MCP server or agent interface.")

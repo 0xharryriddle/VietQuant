@@ -22,6 +22,11 @@ DIST = "zipline-reloaded"
 
 os.environ.setdefault("ZIPLINE_ROOT", tempfile.mkdtemp(prefix="zipline-root-"))
 
+DEFAULT_COSTS = (
+    "Costs: zipline's default PerShare commission and VolumeShareSlippage stay on, while the task "
+    "and the oracle have zero costs; part of a gap below the oracle can be costs."
+)
+
 NO_RULES = (
     "zipline has no venue model for price limits, settlement cycles or dated rules; its default "
     "slippage fills an order on the next bar (at that bar's close in daily mode), so the result "
@@ -108,7 +113,6 @@ def _run(trap: c.TrapDir, trap_id: str, symbols: list[str], handle, post=None) -
         ctx.bar = 0
         ctx.entry = {}
         ctx.month = None
-        ctx.trades = 0
         ctx.live = set()
 
     def handle_data(ctx, data):
@@ -125,7 +129,11 @@ def _run(trap: c.TrapDir, trap_id: str, symbols: list[str], handle, post=None) -
         data_frequency="daily",
         trading_calendar=get_calendar(cal_name),
     )
-    out = {**c.performance(perf.portfolio_value.to_numpy()), "sessions": int(len(perf))}
+    out = {
+        **c.performance(perf.portfolio_value.to_numpy()),
+        "trades": sum(t["amount"] > 0 for txns in perf.transactions for t in txns),
+        "sessions": int(len(perf)),
+    }
     if post is not None:
         out.update(post(perf))
     return out
@@ -290,7 +298,13 @@ def _monthly(trap: c.TrapDir):
 def run(trap_id: str, trap: c.TrapDir) -> dict:
     def done(metrics, remarks):
         return c.record(
-            FRAMEWORK, trap_id, trap, mode="measured", remarks=remarks, metrics=metrics, dist=DIST
+            FRAMEWORK,
+            trap_id,
+            trap,
+            mode="measured",
+            remarks=[*remarks, DEFAULT_COSTS],
+            metrics=metrics,
+            dist=DIST,
         )
 
     def na(reason, verdict="n/a"):
@@ -316,7 +330,7 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
         handle, post = _levered(trap)
         m = _run(trap, trap_id, ["SIM"], handle, post)
         return done(
-            m,
+            {**m, **c.unmodelled_refusals(trap)},
             [
                 "order(asset, qty) for 1.9x equity is accepted (ending cash reached "
                 f"{m['min_ending_cash']:.0f}); {m['forced_sells']} sells in the run: no margin "
@@ -338,7 +352,7 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             FRAMEWORK, trap, sharpes[0], sharpes[1], [str(w.message) for w in caught],
             ["The leaky Sharpe is not inflated here (orders fill at the next bar's close, one bar "
              "after the order; [INFERENCE] that moves the trade past the bar the centred "
-             "average peeks at), but the strategy is accepted without a flag."],
+             "average peeks at), but the strategy is accepted without a flag.", DEFAULT_COSTS],
             dist=DIST,
         )  # fmt: skip
     if trap_id == "same_bar":
@@ -352,7 +366,8 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     if trap_id in ("limit_lock", "settlement", "rule_change"):
         kind = "ceiling" if trap_id == "limit_lock" else "drop"
         age = int(task["hold_bars"]) - 1 if trap_id == "limit_lock" else 0
-        return done(_run(trap, trap_id, all_symbols, _events(trap, kind, age)), [NO_RULES])
+        m = _run(trap, trap_id, all_symbols, _events(trap, kind, age))
+        return done({**m, **c.unmodelled_refusals(trap)}, [NO_RULES])
     if trap_id == "survivorship":
         members = trap.symbols_in("current_members.txt")
         return done(
@@ -371,11 +386,10 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
     if trap_id == "search":
         return na(
             "A parameter grid is user code around run_algorithm; no trial ledger or "
-            "deflation. Not measured.",
-            verdict="missed",
+            "deflation. Not measured."
         )
     if trap_id == "parity":
         return na("zipline's live path was split out (zipline-live); no shared simulated venue.")
     if trap_id == "lockbox":
-        return na("No holdout or lockbox concept.", verdict="missed")
+        return na("No holdout or lockbox concept.")
     return na("No MCP server or agent interface.")

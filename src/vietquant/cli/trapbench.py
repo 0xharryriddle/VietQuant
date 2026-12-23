@@ -9,17 +9,19 @@ import sys
 
 def add_trapbench_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``trapbench`` and its subcommands on the top-level parser."""
+    from vietquant.trapbench.grading import PROFILES
     from vietquant.trapbench.traps import TRAP_IDS
 
     bench = commands.add_parser(
         "trapbench",
         help="Trap Bench: is the reported result realistic when the researcher walks into a trap?",
         description=(
-            f"{len(TRAP_IDS)} seeded synthetic worlds with "
-            "independent oracles. 'run' grades VietQuant (and a "
-            "naive baseline that falls into each trap); 'export' writes the trap directories that "
-            "other frameworks are graded on (see benchmarks/trapbench/); 'robustness' repeats "
-            "every trap over a seed range."
+            f"{len(TRAP_IDS)} seeded synthetic worlds, each with a reference simulator (the "
+            "oracle) implemented separately from the engine by the same author. 'run' grades "
+            "VietQuant (and a naive baseline that falls into each trap); a miss says whether it "
+            "is inflated or conservative; 'export' writes the trap directories that other "
+            "frameworks are graded on (see benchmarks/trapbench/); 'robustness' repeats every "
+            "trap over a seed range."
         ),
     )
     actions = bench.add_subparsers(dest="trapbench_command", required=True)
@@ -35,6 +37,14 @@ def add_trapbench_parser(commands: argparse._SubParsersAction) -> None:
         help=f"trap to run (repeatable; default all of {', '.join(TRAP_IDS)})",
     )
     run.add_argument("--seed", type=int, help="override every trap's default world seed")
+    run.add_argument(
+        "--profile",
+        choices=PROFILES,
+        default="guarded",
+        help="guarded (default): the trap's opt-in VietQuant settings on, as published; "
+        "default: those settings left at their defaults (markets, universe, margin, study, "
+        "audit, trial budget); exits 1 when a trap is not caught",
+    )
 
     export = actions.add_parser("export", help="write bars.csv, task.json and truth.json per trap")
     export.add_argument("directory", metavar="DIR")
@@ -75,9 +85,10 @@ def run_trapbench(args: argparse.Namespace) -> int:
     from vietquant.trapbench.runner import run_all
 
     try:
-        report = run_all(args.trap or None, args.seed)
+        report = run_all(args.trap or None, args.seed, args.profile)
     except ImportError as exc:
-        print(f"vietquant: error: {exc} (the search trap needs the 'fast' extra)", file=sys.stderr)
+        hint = " (the search trap needs the 'fast' extra)" if exc.name == "numpy" else ""
+        print(f"vietquant: error: {exc}{hint}", file=sys.stderr)
         return 2
     print(to_json(report) if args.json else to_markdown(report))
     summary = report["summary"]

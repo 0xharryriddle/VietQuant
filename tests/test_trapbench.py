@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import hashlib
 import io
 import json
 import os
@@ -12,11 +13,10 @@ import sys
 import time
 from datetime import date
 from decimal import Decimal
+from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
-
-pytest.importorskip("numpy")  # the search trap sweeps with vietquant.fast
 
 from vietquant.trapbench import oracle, worlds
 from vietquant.trapbench.runner import run_all, run_trap
@@ -25,6 +25,18 @@ from vietquant.trapbench.traps import TRAP_IDS, TRAPS
 D = Decimal
 # the traps take 0.1-2 s each; the bound only catches a runaway.  Slow CI runners scale it.
 SLOW_SECONDS = 4.0 * float(os.environ.get("VIETQUANT_TEST_TIME_SCALE", "1"))
+# every trap runs on the core install; only the search trap sweeps with vietquant.fast (NumPy)
+EVERY_TRAP = [
+    pytest.param(
+        t,
+        marks=pytest.mark.skipif(
+            find_spec("numpy") is None, reason="the search trap sweeps with vietquant.fast"
+        ),
+    )
+    if t == "search"
+    else t
+    for t in TRAP_IDS
+]
 
 
 def test_traps_in_spec_order():
@@ -47,13 +59,14 @@ def test_traps_in_spec_order():
     )
 
 
-@pytest.mark.parametrize("trap_id", TRAP_IDS)
+@pytest.mark.parametrize("trap_id", EVERY_TRAP)
 def test_vietquant_catches_every_trap_and_the_naive_path_does_not(trap_id):
     trap = TRAPS[trap_id]
     started = time.perf_counter()
     record = run_trap(trap)
     assert time.perf_counter() - started < SLOW_SECONDS
     assert record["verdict"] == "caught", record
+    assert record["direction"] == "within" and record["profile"] == "guarded"
     assert record["naive_verdict"] == "missed", record
     assert record["mode"] == "measured" and record["remarks"]
     if trap.tolerance is not None:
@@ -70,6 +83,39 @@ def test_worlds_are_deterministic_per_seed(trap_id):
     assert a.rows != c.rows
     if trap_id not in ("parity",):  # the oracle truth is a pure function of the world
         assert trap.truth(a) == trap.truth(b)
+
+
+# The worlds of the default seeds as published (same on Python 3.11 and 3.14).  A change to a
+# world generator changes its trap's questions, truths and published cells: it must show here.
+WORLD_SHA256 = {
+    "same_bar": "c2591f711640149b",
+    "search": "f3055d567df3b403",
+    "survivorship": "95f1de1fab645b65",
+    "announcement_lag": "454e481470051dc3",
+    "limit_lock": "4be8721b99b0111e",
+    "settlement": "6999819ca8bd3d93",
+    "rule_change": "ef95e78092b4a64f",
+    "parity": "164860927dbb575c",
+    "lockbox": "a94f67901c7feb2d",
+    "agent_search": "51ee051d15175df4",
+    "stop_gap": "7f29073173d26021",
+    "intrabar_conflict": "2357394bf14395ba",
+    "t2_stop": "52ffbe0dfeeb4058",
+    "lookahead_indicator": "6b4997e2b975afe7",
+    "margin_call": "25bca867204344ac",
+}
+
+
+@pytest.mark.parametrize("trap_id", TRAP_IDS)
+def test_the_world_of_the_default_seed_is_unchanged(trap_id):
+    world = TRAPS[trap_id].world()
+    digest = hashlib.sha256()
+    for row in world.rows:
+        digest.update(("|".join(str(x) for x in row) + "\n").encode())
+    for name in sorted(world.files):
+        digest.update(name.encode() + b"\0" + world.files[name].encode() + b"\0")
+    digest.update(json.dumps(world.task, sort_keys=True, default=str).encode())
+    assert digest.hexdigest()[:16] == WORLD_SHA256[trap_id]
 
 
 def test_oracle_same_bar_hand_computed():
@@ -237,9 +283,16 @@ def test_export_writes_framework_neutral_directories(tmp_path):
 
 def test_run_all_selected_traps_report_shape():
     report = run_all(["same_bar", "limit_lock"])
-    assert report["summary"] == {"total": 2, "caught": 2, "naive_missed": 2}
+    summary = report["summary"]
+    assert (summary["total"], summary["caught"], summary["naive_missed"]) == (2, 2, 2)
+    assert sum(summary["missed"].values()) == 0 and summary["not_applicable"] == 0
+    # a book that never trades is within same_bar's Sharpe tolerance, not limit_lock's
+    assert summary["null_within_tolerance"] == ["same_bar"]
     record = report["traps"][0]
-    for key in ("framework", "version", "trap", "verdict", "metric", "truth", "inflated", "mode"):
+    for key in (
+        "framework", "version", "trap", "verdict", "direction", "signed_delta", "metric",
+        "truth", "inflated", "mode", "profile", "opt_in", "grading",
+    ):  # fmt: skip
         assert key in record
     json.dumps(report, allow_nan=False)
     with pytest.raises(ValueError, match="unknown trap"):

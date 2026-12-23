@@ -12,9 +12,10 @@ import pytest
 from vietquant import markets
 from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.engine import run_backtest
+from vietquant.backtest.financing import CashSettlement
 from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import Context, Strategy
-from vietquant.core.domain import Bar, Instrument, OrderStatus, to_ns
+from vietquant.core.domain import Bar, Instrument, OrderStatus, from_ns, to_ns
 from vietquant.data.bars import MarketData
 from vietquant.data.corporate import ActionType, CorporateAction
 from vietquant.data.universe import Listing, Membership, Universe
@@ -28,7 +29,13 @@ from vietquant.markets.base import (
     TradingCalendar,
 )
 from vietquant.markets.rulebook import Rulebook, RuleVersion
-from vietquant.markets.vn_history import hnx_to_hose
+from vietquant.markets.vn_history import (
+    hnx_to_hose,
+    release_epoch,
+    scenario_rulebook,
+    share_release,
+)
+from vietquant.trapbench.oracle import settlement_on
 
 ICT = timezone(timedelta(hours=7))
 SYMBOL = "AAA"
@@ -192,9 +199,203 @@ def test_settlement_release_dates_use_the_rules_of_the_trade_date():
     # fills: the buy on Nov 10 and the sell on Nov 13 (T+3 from the buy's trade date Nov 10)
     assert [(s, q) for s, q, _ in fills(result)] == [("buy", D(100)), ("sell", D(100))]
     assert status(result, ids["early"])[0] is OrderStatus.REJECTED
-    assert "only 0 shares are settled (T+2 on test.vn" in status(result, ids["early"])[1]
+    # the message names the cycle that locked the lot (T+3), not the rules of the day (T+2)
+    assert status(result, ids["early"])[1] == (
+        "selling 100 but only 0 shares are settled "
+        "(T+3 on test.vn, 2026-11-12; next shares sellable from 2026-11-13)"
+    )
     # the buy filled on Nov 10; the T+3 sell is from Nov 13
     assert result.fills[1].ts_ns == to_ns(datetime(2026, 11, 13, tzinfo=UTC))
+
+
+# ------------------------------------------------- share release: the 2022 cut-over, T+2 at 13:00
+
+# Independent oracle, read from the sources and not from the engine: VSD Decisions 109/110 apply
+# to settlements from 2022-08-29; "an investor trading on 25/8/2022 (T+0) receives the securities
+# before 13:00 on 29/8/2022 (T+2) and can sell them in the afternoon session of that day"
+# (chinhphu.vn 2022-08-30; VSD notice 2022-08-19).  Trades up to 24/8 keep T+3 (securities settle
+# at 16:30 on T+2, so they sell from the open of T+3).  HOSE trading days around the cut-over:
+# 22-26 Aug, 29-31 Aug, (1-2 Sep National Day holiday), 5-7 Sep 2022.
+VSD_2022 = {
+    date(2022, 8, 24): (date(2022, 8, 29), None),
+    date(2022, 8, 25): (date(2022, 8, 29), time(13, 0)),
+    date(2022, 8, 26): (date(2022, 8, 30), time(13, 0)),
+    date(2022, 8, 29): (date(2022, 8, 31), time(13, 0)),
+}
+HOSE_DAYS_2022 = [date(2022, 8, d) for d in (22, 23, 24, 25, 26, 29, 30, 31)] + [
+    date(2022, 9, d) for d in (5, 6, 7)
+]
+# Bars closing (Hanoi time) three times in the morning session and twice in the afternoon one.
+SLOTS = (time(9, 45), time(10, 30), time(11, 30), time(13, 30), time(14, 30))
+
+
+def intraday_bars(days: list[date], price: int = 20_000) -> list[Bar]:
+    p = D(price)
+    return [
+        Bar(SYMBOL, to_ns(datetime.combine(day, slot, tzinfo=ICT)), p, p, p, p, D(10**6))
+        for day in days
+        for slot in SLOTS
+    ]
+
+
+def local_fills(result: BacktestResult, side: str) -> list[datetime]:
+    return [from_ns(f.ts_ns).astimezone(ICT) for f in result.fills if f.side.value == side]
+
+
+def rejections(result: BacktestResult) -> list[str]:
+    return [r.reason for r in result.orders if r.status is OrderStatus.REJECTED]
+
+
+@pytest.mark.parametrize("bought", sorted(VSD_2022))
+def test_share_release_follows_the_vsd_cut_over_by_buy_date(bought: date):
+    hose = markets.get_rulebook("vn.hose").at(bought).rules
+    release = share_release(hose, bought)
+    assert (release.day, release.at) == VSD_2022[bought]
+    assert release.days == HOSE_DAYS_2022.index(release.day) - HOSE_DAYS_2022.index(bought)
+    # the plain current profile (T+2) gives the same release from the cut-over on
+    if bought >= date(2022, 8, 25):
+        assert share_release(markets.get_market("vn.hose"), bought)[:2] == VSD_2022[bought]
+
+
+def test_hnx_and_upcom_release_in_the_afternoon_of_t_plus_2():
+    for venue in ("vn.hnx", "vn.upcom"):
+        rules = markets.get_rulebook(venue).at(date(2022, 8, 29)).rules
+        assert share_release(rules, date(2022, 8, 29))[:2] == (date(2022, 8, 31), time(13, 0))
+
+
+def test_rules_outside_a_documented_epoch_keep_the_generic_release():
+    hose = markets.get_market("vn.hose")
+    what_if = replace(hose, settlement_days=1)  # a hand-made T+1 study keeps its own cycle
+    assert release_epoch(what_if, date(2026, 11, 2)) is None
+    assert share_release(what_if, date(2026, 11, 2))[:3] == (date(2026, 11, 3), None, 1)
+    t0 = scenario_rulebook("t0", markets.get_rulebook("vn.hose"), effective=date(2027, 1, 4))
+    assert release_epoch(t0.at(date(2027, 1, 4)).rules, date(2027, 1, 4)) is None
+    generic = vn_rules()  # test.vn: no release time is encoded for it
+    assert share_release(generic, MON)[:3] == (date(2026, 11, 11), None, 2)
+    # before the first documented epoch (2016-01-04) a T+3 version is not guessed into one
+    assert release_epoch(replace(hose, settlement_days=3), date(2015, 12, 31)) is None
+
+
+@pytest.mark.parametrize("bought", sorted(VSD_2022))
+def test_daily_hose_run_first_sells_on_the_vsd_release_date(bought: date):
+    rows = [(day, 20_000, 20_000, 20_000, 20_000) for day in HOSE_DAYS_2022]
+    k = HOSE_DAYS_2022.index(bought)
+    plan: dict[int, Step] = {k - 1: buy(100)}  # fills at the open of ``bought``
+    plan.update({j: sell(100) for j in range(k, len(HOSE_DAYS_2022) - 1)})
+    result = run(bars_on(rows), plan, markets_={SYMBOL: markets.get_rulebook("vn.hose")})
+    days = [(f.side.value, from_ns(f.ts_ns).astimezone(ICT).date()) for f in result.fills]
+    assert days == [("buy", bought), ("sell", VSD_2022[bought][0])]
+
+
+@pytest.mark.parametrize(
+    ("bought", "first_sell", "early"),
+    [
+        (
+            date(2022, 8, 24),
+            datetime(2022, 8, 29, 9, 45, tzinfo=ICT),  # T+3: settled after the close of 26/8
+            "(T+3 on vn.hose, 2022-08-26; next shares sellable from 2022-08-29)",
+        ),
+        (
+            date(2022, 8, 25),
+            datetime(2022, 8, 29, 13, 30, tzinfo=ICT),  # first afternoon bar of T+2
+            "(T+2 on vn.hose, 2022-08-29; next shares sellable from 2022-08-29 13:00)",
+        ),
+    ],
+)
+def test_intraday_cut_over_sells_from_the_documented_release(
+    bought: date, first_sell: datetime, early: str
+):
+    days = [d for d in HOSE_DAYS_2022 if date(2022, 8, 24) <= d <= date(2022, 8, 31)]
+    bars = intraday_bars(days)
+    k = days.index(bought) * len(SLOTS)
+    plan: dict[int, Step] = {k: buy(100)}  # fills in the 10:30 bar of ``bought``
+    plan.update({j: sell(100) for j in range(k + 1, len(bars) - 1)})
+    result = run(bars, plan, markets_={SYMBOL: markets.get_rulebook("vn.hose")})
+    assert local_fills(result, "buy") == [datetime.combine(bought, time(10, 30), tzinfo=ICT)]
+    assert local_fills(result, "sell")[0] == first_sell
+    assert any(early in reason for reason in rejections(result))
+
+
+@pytest.mark.parametrize(
+    ("source", "first_sell"),
+    [
+        (markets.get_rulebook("vn.hose"), time(13, 30)),
+        (markets.get_market("vn.hose"), time(13, 30)),
+        (vn_rules(), time(9, 45)),  # generic fixture: no release time, sellable from the open
+    ],
+    ids=["hose-book", "hose-profile", "test.vn"],
+)
+def test_t_plus_2_shares_bought_intraday_sell_from_the_afternoon_on_hose(
+    source: MarketRules | Rulebook, first_sell: time
+):
+    # R15 probe: bought in the 10:30 bar of Mon 2026-11-02; a sell is sent on every later bar.
+    days = [date(2026, 11, d) for d in (2, 3, 4, 5, 6)]
+    bars = intraday_bars(days)
+    plan: dict[int, Step] = {0: buy(100)}
+    plan.update({j: sell(100) for j in range(1, len(bars) - 1)})
+    result = run(bars, plan, markets_={SYMBOL: source})
+    assert local_fills(result, "buy") == [datetime(2026, 11, 2, 10, 30, tzinfo=ICT)]
+    assert local_fills(result, "sell")[0] == datetime.combine(
+        date(2026, 11, 4), first_sell, tzinfo=ICT
+    )
+
+
+def test_settled_shares_still_sell_in_the_morning_a_new_lot_waits_for_13h():
+    days = [date(2026, 11, d) for d in (2, 3, 4, 5, 6)]
+    bars = intraday_bars(days)
+    # index = 5 * day + slot; slots 09:45, 10:30, 11:30, 13:30, 14:30
+    plan: dict[int, Step] = {
+        0: buy(100),  # Mon 10:30: lot A, sellable Wed 13:00
+        10: buy(100),  # Wed 10:30: lot B, sellable Fri 13:00
+        19: sell(200),  # tried Fri 09:45: only lot A is settled
+        20: sell(100),  # tried Fri 10:30: lot A sells
+        21: sell(100),  # tried Fri 11:30: lot B is still locked
+        22: sell(100),  # tried Fri 13:30: lot B has been released
+    }
+    result = run(bars, plan, markets_={SYMBOL: markets.get_market("vn.hose")})
+    assert local_fills(result, "sell") == [
+        datetime(2026, 11, 6, 10, 30, tzinfo=ICT),
+        datetime(2026, 11, 6, 13, 30, tzinfo=ICT),
+    ]
+    assert rejections(result) == [
+        "selling 200 but only 100 shares are settled "
+        "(T+2 on vn.hose, 2026-11-06; next shares sellable from 2026-11-06 13:00)",
+        "selling 100 but only 0 shares are settled "
+        "(T+2 on vn.hose, 2026-11-06; next shares sellable from 2026-11-06 13:00)",
+    ]
+    assert result.final_positions == ()
+
+
+def test_sale_proceeds_of_the_cut_over_settle_t_plus_2():
+    # 49,000 bought Tue 23/8 (T+3: sellable Fri 26/8) and sold Fri 26/8: the proceeds settle on
+    # Tue 30/8 under the cut-over (T+2), not Wed 31/8.  A buy they fund is refused on Mon 29/8
+    # and filled on Tue 30/8.
+    rows = [(day, 20_000, 20_000, 20_000, 20_000) for day in HOSE_DAYS_2022]
+    plan: dict[int, Step] = {0: buy(49_000), 3: sell(49_000), 4: buy(49_000), 5: buy(49_000)}
+    result = run(
+        bars_on(rows),
+        plan,
+        markets_={SYMBOL: markets.get_rulebook("vn.hose")},
+        cash_settlement=CashSettlement(),
+    )
+    settles = VSD_2022[date(2022, 8, 26)][0]
+    assert settles == HOSE_DAYS_2022[6]
+    days = [(f.side.value, from_ns(f.ts_ns).astimezone(ICT).date()) for f in result.fills]
+    assert days == [
+        ("buy", date(2022, 8, 23)),
+        ("sell", date(2022, 8, 26)),
+        ("buy", settles),
+    ]
+    state, reason = status(result, 3)
+    assert state is OrderStatus.REJECTED and reason.startswith("insufficient settled cash")
+    assert result.unsettled[5] > 0 and result.unsettled[6] == 0  # released on 30/8
+
+
+@pytest.mark.parametrize("bought", sorted(VSD_2022))
+def test_trap_bench_oracle_settles_the_cut_over_by_buy_date(bought: date):
+    first_sell = VSD_2022[bought][0]
+    lag = HOSE_DAYS_2022.index(first_sell) - HOSE_DAYS_2022.index(bought)
+    assert settlement_on(bought) == lag
 
 
 def test_fees_follow_the_rule_version_in_force():
@@ -393,6 +594,7 @@ def test_delisting_at_zero_is_a_total_loss_by_a_synthetic_fill():
         "delisted",
     )
     assert any("AAA delisted on 2026-11-12" in w for w in result.warnings)
+    assert not any("no delisting payoff supplied" in w for w in result.warnings)
     # equity fell on the delisting bar, not before
     idx = result.timestamps.index(last.ts_ns)
     assert result.equity[idx - 1] == CASH and result.equity[idx] < CASH
@@ -416,6 +618,7 @@ def test_delisting_without_a_value_closes_at_the_last_close():
     last = result.fills[-1]
     # the last close before the first bar dated Nov 13 is Nov 12's: 10,300
     assert (last.side.value, last.price, last.fee) == ("sell", D(10_300), D(0))
+    assert any("no delisting payoff supplied" in w for w in result.warnings)
     assert result.cash[-1] == CASH - D(1000) * D(10_100) + D(1000) * D(10_300)
 
 
@@ -426,6 +629,50 @@ def test_delisting_after_the_data_ends_closes_at_the_end_of_data():
     assert last.ts_ns == result.timestamps[-1]
     assert result.equity[-1] == result.cash[-1] < CASH  # the final equity point shows the loss
     assert result.final_positions == ()
+
+
+def test_first_hose_session_after_the_move_takes_board_lots_only():
+    # HOSE notice 2026-12-11: last HNX session 23/12, no trading 24-25/12, first HOSE session
+    # 28/12 in board lots by order matching only; odd lots again from 29/12
+    days = [date(2026, 12, d) for d in (22, 23, 28, 29, 30)]
+    rows = [(d, 20_000, 20_000, 20_000, 20_000) for d in days]
+    book = hnx_to_hose()
+    # an order sent on a bar trades in the next session: after 23/12 that is the first HOSE one
+    odd = run(bars_on(rows), {1: buy(50), 2: buy(50), 3: buy(50)}, markets_={SYMBOL: book})
+    assert "not a multiple" in status(odd, 1)[1]  # checked on arrival on 28/12
+    assert "below one lot (100)" in status(odd, 2)[1]  # rounding at entry on 28/12
+    assert [t.date() for t in local_fills(odd, "buy")] == [date(2026, 12, 30)]
+    # Without entry rounding the order encounters the lot rule only at the next session.
+    exact = run(bars_on(rows), {2: buy(50)}, markets_={SYMBOL: book}, rounding="reject")
+    assert [t.date() for t in local_fills(exact, "buy")] == [date(2026, 12, 29)]
+    board = run(bars_on(rows), {1: buy(100)}, markets_={SYMBOL: book})
+    assert [t.date() for t in local_fills(board, "buy")] == [date(2026, 12, 28)]
+    # a stock that stays on HNX keeps odd lots on 28/12
+    stays = run(bars_on(rows), {1: buy(50)}, markets_={SYMBOL: markets.get_rulebook("vn.hnx")})
+    assert [t.date() for t in local_fills(stays, "buy")] == [date(2026, 12, 28)]
+    halt = book.at(date(2026, 12, 24))
+    assert halt.rules is markets.get_market("vn.hnx") and halt.suspended
+
+
+def test_moving_symbol_halts_even_when_vendor_supplies_bars_and_no_negotiated_first_day():
+    from vietquant.backtest.boards import Boards, NegotiatedBoard
+
+    days = [date(2026, 12, d) for d in (23, 24, 25, 28, 29)]
+    bars = bars_on([(d, 20_000, 20_000, 20_000, 20_000) for d in days])
+    book = hnx_to_hose()
+    result = run(bars, {0: buy(100), 1: buy(100)}, markets_={SYMBOL: book})
+    assert not set(local.date() for local in local_fills(result, "buy")) & set(days[1:3])
+    stays = run(bars, {0: buy(100)}, markets_={SYMBOL: markets.get_rulebook("vn.hnx")})
+    assert [local.date() for local in local_fills(stays, "buy")] == [days[1]]
+    negotiated = buy(20_000, type="negotiated", limit=D(20_000))
+    trading = run(
+        [bars[0], *bars[3:]],
+        {0: negotiated, 1: negotiated},
+        markets_={SYMBOL: book},
+        boards=Boards(negotiated=NegotiatedBoard()),
+    )
+    assert any("matching-only" in reason for reason in rejections(trading))
+    assert [local.date() for local in local_fills(trading, "buy")] == [days[4]]
 
 
 def test_a_venue_transfer_is_not_a_delisting():

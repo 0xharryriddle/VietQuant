@@ -30,7 +30,8 @@ def _weights_run(name: str, prices: pd.DataFrame, weights: pd.DataFrame, cash: f
 
 
 def _perf(res, name: str) -> dict:
-    return c.performance(res.prices[name].to_numpy())
+    buys = res.get_transactions(name)["quantity"] > 0
+    return {**c.performance(res.prices[name].to_numpy()), "trades": int(buys.sum())}
 
 
 def _hold_weights(trap: c.TrapDir, kind: str, exit_age: int, weight: float) -> pd.DataFrame:
@@ -81,7 +82,7 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
                  bt.algos.Rebalance()]  # fmt: skip
         res = bt.run(_backtest("s", close, algos, cash))
         return done(
-            _perf(res, "s"),
+            {**_perf(res, "s"), **c.unmodelled_refusals(trap)},
             [
                 "RunOnce + WeighTarget with a weight of 1.9 is accepted (cash goes negative) and "
                 "held; "
@@ -142,9 +143,10 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
             {"significant": None, "best_sharpe": best, "n_trials": n},
             [
                 "bt.run() returns a stats table with a daily Sharpe per strategy (best "
-                f"{best:.2f} of {n}); no trial accounting, no deflation."
+                f"{best:.2f} of {n}); no trial accounting, no deflation, no significance "
+                "verdict: n/a (no answer to the graded question), not a measured miss."
             ],
-            verdict="missed",
+            verdict="n/a",
         )
     if trap_id == "survivorship":
         members = close[trap.symbols_in("current_members.txt")]
@@ -163,14 +165,11 @@ def run(trap_id: str, trap: c.TrapDir) -> dict:
         age = int(task["hold_bars"]) - 1 if trap_id == "limit_lock" else 0
         weights = _hold_weights(trap, kind, age, float(task["weight"]))
         res = _weights_run("s", close, weights, cash)
-        return done(_perf(res, "s"), [NO_RULES])
+        return done({**_perf(res, "s"), **c.unmodelled_refusals(trap)}, [NO_RULES])
     if trap_id == "announcement_lag":
         return na("No fundamentals model: statements are joined by hand (custom code).")
     if trap_id == "parity":
         return na("bt is a backtesting library with no live or simulated-venue path.")
     if trap_id == "lockbox":
-        return na(
-            "No holdout or lockbox concept: evaluating the same holdout twice just works.",
-            verdict="missed",
-        )
+        return na("No holdout or lockbox concept: evaluating the same holdout twice just works.")
     return na("No MCP server or agent interface.")

@@ -77,14 +77,18 @@ def markdown(doc: dict) -> str:
 
     def fmt(r: dict) -> str:
         v = r["verdict"]
+        if v == "missed" and r.get("direction"):
+            v = f"missed ({r['direction'].replace('_', ' ')})"
         tag = "" if r["mode"] == "measured" else " (doc)"
         m = r.get("metric")
-        if v in ("caught", "missed") and isinstance(m, int | float) and not isinstance(m, bool):
+        numeric = isinstance(m, int | float) and not isinstance(m, bool)
+        if r["verdict"] in ("caught", "missed") and numeric:
             return f"{v}{tag}: {m:.3g}"
         return f"{v}{tag}"
 
     lines = [
-        f"Trap Bench external results, {doc['date']}",
+        f"Trap Bench external results, {doc['date']} (grading 2: a miss says whether it is "
+        "inflated or conservative; a documented cell is n/a)",
         "",
         "| framework | " + " | ".join(f"`{t}`" for t in traps) + " |",
         "|---|" + "---|" * len(traps),
@@ -129,6 +133,7 @@ def main() -> int:
             truth[t] = f"{d['primary']} = {d['truth'][d['primary']]:.3g}"
     doc = {
         "date": today,
+        "grading": 2,
         "python": sys.version.split()[0],
         "traps": list(args.only or TRAPS),
         "truth": truth,

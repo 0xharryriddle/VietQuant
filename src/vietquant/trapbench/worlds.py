@@ -463,7 +463,8 @@ def settlement_world(
 
 
 def rule_change_world(seed: int = 13, symbols: int = 10, days: int = 300) -> World:
-    """The settlement shock world from 2022-02-01, across HOSE's 2022-08-29 T+3 -> T+2 change."""
+    """The settlement shock world from 2022-02-01, across HOSE's T+3 -> T+2 change: T+2 for
+    settlements from 2022-08-29, so for trades from 2022-08-25."""
     world = settlement_world(seed, symbols, days, start=date(2022, 2, 1))
     task = dict(
         world.task,

@@ -2,8 +2,21 @@
 
 Every adapter exposes ``FRAMEWORK`` (distribution name) and ``run(trap_id, trap) -> record`` where
 ``trap`` is a :class:`TrapDir`.  The record is
-``{framework, version, trap, verdict, primary, metric, truth, inflated, tolerance, mode, remarks,
-metrics}``.
+``{framework, version, trap, verdict, direction, signed_delta, inflation_share, grading, primary,
+metric, truth, inflated, tolerance, mode, remarks, metrics}``.
+
+Grading 2 (the same rules as ``vietquant.trapbench.grading``, restated here so that no adapter
+imports vietquant; ``tests/test_trapbench_grading.py`` feeds both the same books): ``caught``
+within the tolerance, the book traded, and where a flat book is within the tolerance too
+(``truth.json`` ``null_within_tolerance``) the book shows it ran the task: at least
+:data:`ACTIVITY_FLOOR` of the oracle's trades and each refusal named in ``truth.json``
+``refusals`` that the oracle's book records (``rejected_sells``, ``calls``).  A measured
+``missed`` has a ``direction``: ``inflated`` (on the naive path's side of the oracle, or the
+naive categorical answer), ``conservative`` (the other side), ``no_trade``, ``no_evidence``
+(within the tolerance without that evidence) or ``divergent``; ``n/a`` when the framework cannot
+express the task, gives no answer to the graded question, or the cell is only read from
+documentation (a documented cell is never a miss).  Adapters report the refusal counts; a
+framework without the refusing rule reports zeros (:func:`unmodelled_refusals`).
 """
 
 from __future__ import annotations
@@ -56,6 +69,62 @@ def performance(equity: Any, ppy: int = 252) -> dict[str, float]:
     }
 
 
+GRADING_VERSION = 2
+ACTIVITY_FLOOR = 0.5  # share of the oracle's trades a caught book makes where a flat book passes
+
+
+def _finite(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def unmodelled_refusals(trap: TrapDir) -> dict[str, int]:
+    """Zero counts of the refusals the trap's oracle records (``truth.json`` ``refusals``), for
+    a framework without the rule that refuses (no settlement cycle, no margin call)."""
+    return dict.fromkeys(trap.truth_doc["refusals"], 0)
+
+
+def ran_task(metrics: dict[str, Any], truth: dict[str, Any], refusals: list[str]) -> bool | None:
+    """Whether a book shows it ran the task: at least :data:`ACTIVITY_FLOOR` of the oracle's
+    trades and every refusal count the oracle records at least once (``None``: nothing to check).
+    :func:`record` refuses a book that lacks one of these counts: that is a gap in the adapter,
+    not a result of the framework."""
+    checks = []
+    if _finite(truth.get("trades")) and truth["trades"] > 0:
+        trades = metrics.get("trades")
+        checks.append(_finite(trades) and trades >= ACTIVITY_FLOOR * truth["trades"])
+    for key in refusals:
+        if _finite(truth.get(key)) and truth[key] > 0:
+            count = metrics.get(key)
+            checks.append(_finite(count) and count > 0)
+    return all(checks) if checks else None
+
+
+def grade_numeric(
+    metric: float,
+    truth: float,
+    inflated: Any,
+    tol: float,
+    *,
+    traded: bool | None,
+    task_trades: bool | None,
+    ran: bool | None = None,
+) -> tuple[str, str, float, float | None]:
+    """``(verdict, direction, signed_delta, inflation_share)`` of a numeric metric; ``ran`` is
+    :func:`ran_task` where a flat book lands within the tolerance, else ``None``."""
+    delta = metric - truth
+    span = inflated - truth if _finite(inflated) else 0.0
+    share = delta / span if span else None
+    if traded is False and task_trades is not False:
+        return "missed", "no_trade", delta, share
+    if abs(delta) <= tol and ran is False:
+        return "missed", "no_evidence", delta, share
+    if abs(delta) <= tol:
+        return "caught", "within", delta, share
+    if not span:
+        return "missed", "divergent", delta, share
+    return "missed", "inflated" if delta * span > 0 else "conservative", delta, share
+
+
 def record(
     framework: str,
     trap_id: str,
@@ -65,31 +134,65 @@ def record(
     remarks: list[str],
     metrics: dict[str, Any] | None = None,
     verdict: str | None = None,
+    direction: str | None = None,
     dist: str | None = None,
     version: str | None = None,
 ) -> dict[str, Any]:
-    """Build a record; without an explicit ``verdict`` grade numerically against the truth."""
+    """Build a record; without an explicit ``verdict`` grade numerically against the truth.
+
+    An explicit ``missed`` takes its ``direction`` from the argument or, when the graded answer
+    equals the naive one, ``inflated``; a documented cell cannot be ``missed``."""
     doc = trap.truth_doc if trap else {}
     primary = doc.get("primary")
     tol = doc.get("tolerance")
     metric = None if metrics is None else metrics.get(primary)
     truth = doc.get("truth", {}).get(primary)
+    inflated = doc.get("inflated", {}).get(primary)
+    delta = share = None
     if verdict is None:
         if metrics is None:
             verdict = "n/a"
-        elif tol is not None and isinstance(metric, int | float):
-            verdict = "caught" if abs(metric - truth) <= tol else "missed"
+        elif tol is not None and _finite(metric):
+            if doc["null_within_tolerance"]:
+                needed = [k for k in ("trades", *doc["refusals"]) if _finite(doc["truth"].get(k))]
+                if missing := [k for k in needed if k not in metrics]:
+                    raise ValueError(f"{framework} {trap_id}: the adapter must report {missing}")
+            trades, task_trades = metrics.get("trades"), doc["truth"].get("trades")
+            ran = (
+                ran_task(metrics, doc["truth"], doc["refusals"])
+                if doc["null_within_tolerance"]
+                else None
+            )
+            verdict, direction, delta, share = grade_numeric(
+                metric,
+                truth,
+                inflated,
+                tol,
+                traded=None if trades is None else trades > 0,
+                task_trades=None if task_trades is None else task_trades > 0,
+                ran=ran,
+            )
         else:
             raise ValueError("categorical traps need an explicit verdict")
+    elif verdict == "missed" and mode == "documented":
+        raise ValueError("a documented cell is n/a: only a measured run can miss")
+    elif verdict == "caught":
+        direction = "within"
+    elif verdict == "missed" and direction is None and metric is not None and metric == inflated:
+        direction = "inflated"
     return {
         "framework": framework,
         "version": version or framework_version(dist or framework),
         "trap": trap_id,
         "verdict": verdict,
+        "direction": direction if verdict in ("caught", "missed") else None,
+        "signed_delta": delta,
+        "inflation_share": share,
+        "grading": GRADING_VERSION,
         "primary": primary,
         "metric": metric,
         "truth": truth,
-        "inflated": doc.get("inflated", {}).get(primary),
+        "inflated": inflated,
         "tolerance": tol,
         "mode": mode,
         "remarks": remarks,
