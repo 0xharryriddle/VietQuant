@@ -161,6 +161,10 @@ def fake_wheel_tools(tmp_path: Path) -> tuple[Path, Path, Path]:
         "    name = {'vietquant': 'vietquant-0.4.0-py3-none-any.whl',\n"
         "            'vietquant-agents': 'vietquant_agents-0.4.0-py3-none-any.whl'}\n"
         "    (output / name.get(package, 'fixture.whl')).write_bytes(b'fixture')\n"
+        "elif args[:2] == ['pip', 'check']:\n"
+        "    venv = Path(args[args.index('--python') + 1]).parent.parent.name\n"
+        "    if os.environ.get('VQ_FAKE_MODE') == 'fail_check_' + venv:\n"
+        "        raise SystemExit(47)\n"
         "elif args[0] == 'venv':\n"
         "    bindir = Path(args[-1]) / 'bin'\n"
         "    bindir.mkdir(parents=True)\n"
@@ -274,11 +278,29 @@ def test_verify_builds_both_distributions_and_smokes_each_in_its_own_environment
     assert "vietquant_agents" not in core
     both = next(line for line in installs if "/agents-venv/" in line)
     assert "vietquant-0.4.0" in both and "vietquant_agents-0.4.0" in both
+    for venv in ("clean-venv", "agents-venv"):
+        checks = [
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("pip check --python") and line.endswith(f"/{venv}/bin/python")
+        ]
+        last_install = max(i for i, line in enumerate(lines) if line in installs and venv in line)
+        assert len(checks) == 1 and checks[0] > last_install, venv
     venvs = dict(
         line.split() for line in Path(str(fake_wheel_tools[2]) + ".venvs").read_text().splitlines()
     )
     assert venvs.pop("agents") == "agents-venv"
     assert set(venvs.values()) == {"clean-venv"}
+
+
+@pytest.mark.parametrize("venv", ["clean-venv", "agents-venv"])
+def test_verify_stops_before_the_smokes_when_an_installed_requirement_does_not_hold(
+    tmp_path: Path, fake_wheel_tools: tuple[Path, Path, Path], venv: str
+) -> None:
+    result = run_verify_with_wheel_tools(tmp_path, fake_wheel_tools, f"fail_check_{venv}")
+    assert result.returncode == 47
+    assert not fake_wheel_tools[2].exists(), "a smoke ran in an inconsistent environment"
+    assert "Local verification passed" not in result.stdout
 
 
 SERIAL = {"VIETQUANT_VERIFY_SMOKE_JOBS": "1"}

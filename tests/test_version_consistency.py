@@ -34,7 +34,10 @@ PLACES = [
     ("SECURITY.md", rf"currently {SEMVER}\)"),
     ("docs/getting-started.md", rf"current release is \[{SEMVER}\]"),
     ("docs/getting-started.md", rf"download/v[\d.]+/vietquant-{SEMVER}-py3-none-any\.whl"),
-    ("docs/getting-started.md", rf"Drop `@v{SEMVER}`"),
+    (
+        "docs/getting-started.md",
+        rf'"vietquant @ git\+https://github\.com/0xharryriddle/VietQuant\.git@v{SEMVER}"',
+    ),
     ("docs/deployment.md", rf'\{{"version":"{SEMVER}"'),
     ("src/vietquant/__init__.py", rf"pre-1\.0 \(``{SEMVER}``\)"),
 ]

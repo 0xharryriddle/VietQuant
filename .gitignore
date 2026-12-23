@@ -26,3 +26,5 @@ tools/bench/results/
 
 # Recordings written by examples/live configs
 examples/live/runs/
+# CocoIndex Code (ccc)
+/.cocoindex_code/

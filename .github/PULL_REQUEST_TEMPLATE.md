@@ -4,7 +4,7 @@
 
 ## Checks
 
-- [ ] `uv run ruff check src tests tools examples` and `ruff format --check` pass
+- [ ] `uv run ruff check src tests tools examples packages` and `uv run ruff format --check src tests tools examples packages` pass
 - [ ] `uv run pytest -q` passes
 - [ ] `./verify.sh` passes (paste the final summary line)
 - [ ] Tests cover the accepted and the rejected input

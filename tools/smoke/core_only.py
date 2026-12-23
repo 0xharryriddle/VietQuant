@@ -19,6 +19,13 @@ AGENTS_COMMANDS = (
     "product", "publish", "recipes", "registry", "studio", "training", "video",
 )  # fmt: skip
 CORE_COMMANDS = ("doctor", "lab", "backtest", "data", "fund", "hft", "live", "serve", "bot", "feed")
+# The wheel is installed from a file, so its install record names no commit: the hint installs
+# both distributions from ``main``, never from a release tag (v0.4.0 has no agents subdirectory).
+MAIN = "git+https://github.com/0xharryriddle/VietQuant.git@main"
+INSTALL = (
+    f'pip install "vietquant @ {MAIN}" '
+    f'"vietquant-agents @ {MAIN}#subdirectory=packages/vietquant-agents"'
+)
 
 
 def _require(condition: bool, message: str) -> None:
@@ -38,7 +45,7 @@ def _hint(result: subprocess.CompletedProcess[str], what: str) -> None:
     _require(
         lines[0].startswith("vietquant: error: ")
         and "vietquant-agents" in lines[0]
-        and "pip install" in lines[0],
+        and lines[0].endswith(f"install it with: {INSTALL}"),
         f"{what}: the line does not name the distribution and the install command: {lines[0]}",
     )
 

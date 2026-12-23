@@ -116,10 +116,14 @@ for example in declared_temporal_adapter plugin_package; do
   uv pip install --python "$scratch/clean-venv/bin/python" --no-deps --no-index \
     "$scratch"/example-dist/"$example"/*.whl
 done
+# The installs above skip dependency resolution, so check that every installed requirement holds:
+# an example that pins another version of the core fails here.
+uv pip check --python "$scratch/clean-venv/bin/python"
 # The core plus the agents distribution, for the smoke of the agents commands.
 uv venv --python .venv/bin/python "$scratch/agents-venv"
 uv pip install --python "$scratch/agents-venv/bin/python" --no-deps --no-index \
   "$core_wheel" "$agents_wheel"
+uv pip check --python "$scratch/agents-venv/bin/python"
 # One smoke script, in a fresh isolated interpreter and its own working directory (the scripts
 # write relative paths); a failing script prints its log.  The independent scripts run in
 # parallel; a failure (exit 255 for xargs) stops the ones not yet started.

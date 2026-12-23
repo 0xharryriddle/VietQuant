@@ -18,6 +18,12 @@ test_that("CSV bars round-trip", {
   expect_equal(as.data.frame(back), as.data.frame(bars))
 })
 
+test_that("a file that cannot be read is a vq_error", {
+  skip_without("vietquant.data.io", "read_bars")
+  missing <- file.path(tempdir(), "no-such-bars.csv")
+  expect_error(vq_read_bars(missing), "No such file", class = "vq_error")
+})
+
 test_that("Parquet bars round-trip", {
   skip_without("vietquant.data.io", "write_bars")
   skip_if_not(vietquant:::py_has("pyarrow"), "pyarrow missing in Python")

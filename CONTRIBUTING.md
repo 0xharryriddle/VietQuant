@@ -58,7 +58,7 @@ VIETQUANT_TEST_SHARD=1/2 uv run pytest -q              # the first of two parts 
 
 `VIETQUANT_TEST_SHARD=i/n` runs the i-th of n parts of the selected tests (CI splits the macOS run in two). A test file is never split, so `--dist loadfile` and the test order inside a file hold; the parts are disjoint and together cover the whole selection. Unset or empty runs everything; a value that is not `i/n` with `1 <= i <= n` is a usage error.
 
-The full gate builds both distributions (`vietquant`, the quant core, and `vietquant-agents`; see [Distributions](docs/deployment.md#distributions)), checks their wheels and sdists, installs the core wheel alone into a clean virtualenv without network access and runs end-to-end smokes against it (including the hint that an agents command prints without `vietquant-agents`), then installs both wheels into a second virtualenv and smoke-tests the agents commands:
+The full gate builds both distributions (`vietquant`, the quant core, and `vietquant-agents`; see [Distributions](docs/deployment.md#distributions)), checks their wheels and sdists, installs the core wheel alone into a clean virtualenv without network access and runs end-to-end smokes against it (including the hint that an agents command prints without `vietquant-agents`), then installs both wheels into a second virtualenv and smoke-tests the agents commands. Both virtualenvs must pass `uv pip check` before the smokes run:
 
 ```bash
 ./verify.sh                                     # default gate; uninstalls the optional extras
@@ -86,7 +86,7 @@ The artifact check (`tools/check_artifacts.py`) needs no list of files: it deriv
 
 - `lint`: `ruff check`, `ruff format --check` and the pyright baseline check (`tools/check_types.py`), once;
 - `docs`: `mkdocs build --strict`, `vietquant registry verify --registry public/registry` and the Evalbench leaderboard build from `public/evalbench`;
-- `verify` on six cells (Ubuntu and macOS, Python 3.11 to 3.13): every cell builds and checks both distributions, installs the core wheel alone and then both wheels, and runs the smokes; the full test suite runs on Ubuntu 3.11 (with every optional extra), Ubuntu 3.13 and macOS 3.13.
+- `verify` on seven cells, which cover six platforms (Ubuntu and macOS, Python 3.11 to 3.13; macOS 3.13 is split into two shards): each platform builds and checks both distributions once, installs the core wheel alone and then both wheels, and runs the smokes; the full test suite runs on Ubuntu 3.11 (with every optional extra), Ubuntu 3.13 and macOS 3.13.
 
 Pushes to `main` and the weekly schedule add the Rust core with the `[rl]` and `[data]` wheel smokes and notebooks (`extended`) and the R package (`r-package`). The weekly run also runs the suite with each file's tests shuffled (`shuffle`; the seed is in the log header). CI runs the tests on all cores of the runner (`PYTEST_ADDOPTS="-n auto --dist loadfile"`; a test file stays on one worker, except the files named in `tests/conftest.py`). Hosted runners are slower than a laptop, so CI sets `VIETQUANT_TEST_TIME_SCALE=6`, which multiplies the few wall-clock budgets in the tests.
 

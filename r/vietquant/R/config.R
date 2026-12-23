@@ -69,11 +69,12 @@ vq_condition <- function(message, class) {
 
 # Run `expr`, mapping Python exceptions raised by vietquant to R conditions:
 # LabConfigError -> vq_config_error, DataError -> vq_data_error, other vietquant errors
-# -> vq_error; plain Python ValueErrors (bad arguments) also become vq_error.
-# Anything else is re-raised unchanged.
+# -> vq_error; plain Python ValueErrors (bad arguments) and OSErrors (a file that cannot be
+# read or written) also become vq_error. Anything else is re-raised unchanged.
 vq_try <- function(expr) {
   tryCatch(expr, error = function(e) {
-    from_vq <- any(grepl("^vietquant\\.", class(e))) || inherits(e, "python.builtin.ValueError")
+    from_vq <- any(grepl("^vietquant\\.", class(e))) ||
+      inherits(e, "python.builtin.ValueError") || inherits(e, "python.builtin.OSError")
     if (!inherits(e, "python.builtin.BaseException") || !from_vq) {
       stop(e)
     }
