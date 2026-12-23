@@ -5,7 +5,9 @@ by ``import vietquant``.  Build and install it with::
 
     maturin develop --release -m rust/vietquant-core/Cargo.toml
 
-``VIETQUANT_NATIVE=0`` disables it even when installed.  Everything here also works without it:
+``VIETQUANT_NATIVE=0`` disables it even when installed.  A build whose ``PROTOCOL`` differs from
+:data:`PROTOCOL` is refused with the build command (and a :class:`RuntimeWarning` where the choice
+is automatic), so a stale build never runs.  Everything here also works without it:
 :func:`make_book` / :func:`run_ops` / :func:`uncross` fall back to the pure-Python
 :class:`vietquant.market.book.OrderBook` and :func:`vietquant.market.auction.uncross`, behind the
 same normalized interface (integer ticks and lots, plain tuples), so callers can opt in later.
@@ -16,18 +18,24 @@ Normalized interface (identical for the native book and :class:`PythonBook`):
   ``(MODIFY, id, qty)``; build them with :func:`submit_op`, :func:`cancel_op`, :func:`modify_op`;
 * trades: ``(taker_id, maker_id, price, quantity, buy_aggressor)``;
 * per-op ``codes`` (``reason_code * 8 + status``), decoded by :func:`decode`;
-* depth levels: ``(price, quantity, orders)``, best first.
+* depth levels: ``(price, quantity, orders)``, best first;
+* prices above ``MAX_UNITS`` ticks and quantities above ``MAX_UNITS`` lots raise ``ValueError``.
 """
 
 from __future__ import annotations
 
 import importlib
 import os
+import warnings
 from types import ModuleType
 from typing import Any, NamedTuple
 
 ENV_VAR = "VIETQUANT_NATIVE"
 BUILD_COMMAND = "maturin develop --release -m rust/vietquant-core/Cargo.toml"
+PROTOCOL = 1
+"""Interface version this package speaks; ``PROTOCOL`` in ``rust/vietquant-core/src/lib.rs``."""
+MAX_UNITS = 2**40
+"""Largest price (ticks) and quantity (lots) either book accepts (``book::MAX_UNITS`` in Rust)."""
 
 # op codes
 SUBMIT, CANCEL, MODIFY = 0, 1, 2
@@ -51,29 +59,55 @@ PRE_OPEN, OPENING_AUCTION, CONTINUOUS, BREAK, CLOSING_AUCTION, POST_CLOSE, CLOSE
 _module: ModuleType | None = None
 
 
+class ProtocolMismatch(ImportError):
+    """The installed ``vietquant_core`` was built from sources of another interface version."""
+
+
 def load() -> ModuleType:
-    """Return the ``vietquant_core`` extension module or raise a descriptive ``ImportError``."""
+    """Return the ``vietquant_core`` extension module or raise a descriptive ``ImportError``
+    (:class:`ProtocolMismatch` for a build of another :data:`PROTOCOL`)."""
     global _module
     if os.environ.get(ENV_VAR, "").strip() == "0":
         raise ImportError(f"the native core is disabled by {ENV_VAR}=0")
     if _module is None:
         try:
-            _module = importlib.import_module("vietquant_core")
+            module = importlib.import_module("vietquant_core")
         except ImportError as exc:
             raise ImportError(
                 "the optional native core 'vietquant_core' is not installed; "
                 f"build it with: {BUILD_COMMAND} (needs a Rust toolchain and maturin)"
             ) from exc
+        found = getattr(module, "PROTOCOL", None)
+        if found != PROTOCOL:
+            raise ProtocolMismatch(
+                f"the native core at {getattr(module, '__file__', '?')} speaks protocol {found}, "
+                f"this vietquant needs protocol {PROTOCOL}; rebuild it with: {BUILD_COMMAND}"
+            )
+        _module = module
     return _module
 
 
 def available() -> bool:
-    """``True`` when the native core can be loaded and is not disabled."""
+    """``True`` when the native core can be loaded and is not disabled.
+
+    An installed core of another :data:`PROTOCOL` gives ``False`` and a :class:`RuntimeWarning`
+    naming the rebuild command."""
     try:
         load()
+    except ProtocolMismatch as exc:
+        warnings.warn(str(exc), RuntimeWarning, stacklevel=2)
+        return False
     except ImportError:
         return False
     return True
+
+
+def _check_units(price: int | None, quantity: int) -> None:
+    """Refuse a price or quantity above :data:`MAX_UNITS`, as the native book does."""
+    if price is not None and price > MAX_UNITS:
+        raise ValueError("price must be at most 2^40 ticks")
+    if quantity > MAX_UNITS:
+        raise ValueError("quantity must be at most 2^40 lots")
 
 
 # ---- op builders and decoding -------------------------------------------------------------
@@ -219,6 +253,7 @@ class PythonBook:
         tif: int = GTC,
         post_only: bool = False,
     ) -> tuple[int, str, list[tuple[int, int, int, int, int]], int]:
+        _check_units(price, quantity)
         out = self._book.submit_ticks(order_id, buy, price, quantity, self._tif[tif], post_only)
         return (self._status[out.status], out.reason, [tuple(f) for f in out.fills], out.filled)  # type: ignore[misc]
 
@@ -230,6 +265,7 @@ class PythonBook:
 
         from vietquant.core.domain import OrderStatus
 
+        _check_units(None, quantity)
         update = self._book.modify(order_id, Decimal(quantity), 0).updates[0]
         return (update.status is OrderStatus.ACCEPTED, update.reason)
 
@@ -322,29 +358,36 @@ def uncross(
     market_only_shift: bool = False,
     backend: str = "auto",
     priority: str = "legacy",
+    price_rule: str = "generic",
 ) -> tuple[int | None, int, list[tuple[int, int, int, int]], int, int]:
     """Call auction on ``(id, quantity, price|None)`` tuples: ``(price, volume, fills,
     imbalance, reference)`` with fills ``(bid_id, ask_id, price, quantity)``.
 
-    ``priority="krx"`` (see :mod:`vietquant.market.auction`) always runs on the Python
-    implementation, even with ``backend="native"``; the default ``"legacy"`` keeps the Rust
-    path unchanged."""
-    if priority == "legacy" and resolve_backend(backend) == "native":
+    ``priority="krx"`` and ``price_rule="vnx"`` (see :mod:`vietquant.market.auction`) always run
+    on the Python implementation, even with ``backend="native"``; the defaults keep the Rust path
+    unchanged."""
+    plain = priority == "legacy" and price_rule == "generic"
+    if plain and resolve_backend(backend) == "native":
         return load().uncross(
             list(bids), list(asks), reference, tick, floor, ceiling, market_only_shift
         )
     from vietquant.market.auction import AuctionOrder
     from vietquant.market.auction import uncross as py_uncross
 
+    buy_orders = [AuctionOrder(*o) for o in bids]
+    sell_orders = [AuctionOrder(*o) for o in asks]
+    for o in (*buy_orders, *sell_orders):
+        _check_units(o.price, o.quantity)  # type: ignore[arg-type]
     r = py_uncross(
-        [AuctionOrder(*o) for o in bids],
-        [AuctionOrder(*o) for o in asks],
+        buy_orders,
+        sell_orders,
         reference,
         tick=tick,
         floor=floor,
         ceiling=ceiling,
         market_only_shift=market_only_shift,
         priority=priority,
+        price_rule=price_rule,
     )
     return (r.price, r.volume, [tuple(f) for f in r.fills], r.imbalance, r.reference)  # type: ignore[misc]
 
@@ -386,17 +429,12 @@ def make_hft_core(
 
     ``queue_kind``: 0 risk-averse, 1 front, 2 strict, 3 probabilistic (``prob_fn``: 0 power,
     1 power2, 2 power3, 3 log, 4 log2, with exponent ``prob_n``).  ``impact`` is the market-impact
-    overlay ``(consume, recovery_ns or -1, shift_ticks_per_lot, decay_ns, visible)``; it is passed
-    to the core only when set, so a core built without the overlay still serves overlay-free runs
-    and raises ``TypeError`` for an overlay run.  Raises ``ImportError`` when the module is missing
-    and ``ValueError`` for an event kind it does not support (market-by-order).
+    overlay ``(consume, recovery_ns or -1, shift_ticks_per_lot, decay_ns, visible)`` or ``None``.
+    Raises ``ImportError`` when the module is missing, disabled or of another
+    :data:`PROTOCOL`, ``ValueError`` for an event kind it does not support (market-by-order) and
+    ``TypeError`` / ``OverflowError`` for tape fields that are not 64-bit integers.
     """
-    if not hft_available():
-        raise ImportError(
-            "the native HFT core is not available; "
-            f"build it with: {BUILD_COMMAND} (needs a Rust toolchain and maturin)"
-        )
-    args: list[Any] = [
+    return load().HftCore(
         tape,
         queue_kind,
         prob_fn,
@@ -406,7 +444,5 @@ def make_hft_core(
         entry_ns,
         resp_ns,
         record_interval,
-    ]
-    if impact is not None:
-        args.append(impact)
-    return load().HftCore(*args)
+        impact,
+    )

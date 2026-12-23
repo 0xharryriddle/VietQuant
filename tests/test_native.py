@@ -10,7 +10,9 @@ import os
 import random
 import subprocess
 import sys
+import types
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -61,9 +63,91 @@ def test_missing_native_error_names_build_command(monkeypatch: pytest.MonkeyPatc
         nat.load()
 
 
+def _install_stale_core(monkeypatch: pytest.MonkeyPatch, protocol: int | None) -> None:
+    """Put a fake ``vietquant_core`` of another interface version where the loader finds it."""
+    stale = types.ModuleType("vietquant_core")
+    stale.VERSION = "0.0.1"  # type: ignore[attr-defined]
+    if protocol is not None:
+        stale.PROTOCOL = protocol  # type: ignore[attr-defined]
+    monkeypatch.delenv(nat.ENV_VAR, raising=False)
+    monkeypatch.setattr(nat, "_module", None)
+    monkeypatch.setitem(sys.modules, "vietquant_core", stale)
+
+
+@pytest.mark.parametrize("protocol", [None, nat.PROTOCOL + 1])
+def test_core_of_another_protocol_is_refused(
+    monkeypatch: pytest.MonkeyPatch, protocol: int | None
+) -> None:
+    _install_stale_core(monkeypatch, protocol)
+    with pytest.raises(nat.ProtocolMismatch, match=f"speaks protocol {protocol}") as err:
+        nat.load()
+    assert nat.BUILD_COMMAND in str(err.value)
+    with pytest.warns(RuntimeWarning, match="rebuild it with"):
+        assert not nat.available()
+    with pytest.warns(RuntimeWarning, match="rebuild it with"):
+        assert nat.resolve_backend("auto") == "python"
+
+
+def test_hft_backtest_says_why_it_runs_in_python(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vietquant.hft import HftAsset, HftBacktest, depth_event
+
+    asset = HftAsset(tick_size=Decimal(1))
+    tape = [depth_event(1_000, 1_500, 1, 100, 5)]
+    _install_stale_core(monkeypatch, None)
+    with pytest.warns(RuntimeWarning, match="rebuild it with"):
+        bt = HftBacktest(tape, asset)
+    assert not bt.native
+    assert "speaks protocol None" in (bt.native_reason or "")
+    with pytest.raises(ValueError, match="speaks protocol None"):
+        HftBacktest(tape, asset, native=True)
+    assert HftBacktest(tape, asset, native=False).native_reason == "native=False"
+    monkeypatch.setitem(sys.modules, "vietquant_core", None)
+    assert "is not installed" in (HftBacktest(tape, asset).native_reason or "")
+
+
 def test_unknown_backend_rejected() -> None:
     with pytest.raises(ValueError, match="backend"):
         nat.resolve_backend("gpu")
+
+
+BACKENDS = ["python", pytest.param("native", marks=[pytest.mark.native, _needs_core])]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_price_or_quantity_above_2_40_is_refused(backend: str) -> None:
+    book = nat.make_book(backend)
+    big = 2**40
+    assert book.submit(1, True, 10, big)[:2] == (nat.ACCEPTED, "")
+    assert book.submit(2, True, 10, big)[:2] == (nat.ACCEPTED, "")
+    assert book.submit(3, False, big, 1)[:2] == (nat.ACCEPTED, "")
+    assert book.depth(1) == ([(10, 2_199_023_255_552, 2)], [(big, 1, 1)])
+    for price, quantity in ((10, big + 1), (10, 2**62), (big + 1, 1), (None, 2**62)):
+        with pytest.raises(ValueError, match="must be at most 2\\^40"):
+            book.submit(9, True, price, quantity)
+        with pytest.raises(ValueError, match="must be at most 2\\^40"):
+            book.apply_batch([nat.submit_op(9, True, price, quantity)])
+    with pytest.raises(ValueError, match="quantity must be at most 2\\^40 lots"):
+        book.modify(1, big + 1)
+    with pytest.raises(ValueError, match="quantity must be at most 2\\^40 lots"):
+        book.apply_batch([nat.modify_op(1, 2**62)])
+    with pytest.raises(ValueError, match="price must be at most 2\\^40 ticks"):
+        nat.uncross([(1, 5, big + 1)], [(2, 5, 99)], 100, backend=backend)
+    assert book.depth(1) == ([(10, 2_199_023_255_552, 2)], [(big, 1, 1)])
+    assert len(book) == 3
+
+
+@needs_native
+def test_a_panic_in_the_core_raises_instead_of_aborting() -> None:
+    # the binding divides by the record interval; the public HftBacktest refuses 0 before this
+    code = (
+        "from vietquant import _native as nat\n"
+        "try:\n"
+        "    nat.load().HftCore([], 0, 0, 1.0, False, False, 0, 0, 0)\n"
+        "except BaseException as exc:\n"
+        "    print(type(exc).__name__)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert (out.returncode, out.stdout.strip()) == (0, "PanicException")
 
 
 # ---- python adapter (no native needed) -------------------------------------------------------
@@ -97,6 +181,15 @@ def test_python_uncross_helper() -> None:
     )
     assert (price, volume, imbalance, reference) == (100, 8, 7, 100)
     assert fills == [(2, 3, 100, 5), (1, 3, 100, 3)]
+
+
+@pytest.mark.parametrize("backend", ["auto", "python", "native"])
+def test_the_vnx_rule_runs_in_python_whatever_the_backend(backend: str) -> None:
+    bids = [(1, 1000, 9_900), (2, 200, 10_100), (3, 700, 9_800), (4, 500, 10_400)]
+    price, volume, fills, _, _ = nat.uncross(
+        bids, [(5, 400, 9_600)], 10_000, tick=50, backend=backend, price_rule="vnx"
+    )
+    assert (price, volume, fills) == (10_400, 400, [(4, 5, 10_400, 400)])
 
 
 # ---- randomized streams ---------------------------------------------------------------------

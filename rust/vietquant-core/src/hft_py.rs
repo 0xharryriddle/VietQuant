@@ -100,6 +100,13 @@ impl HftCore {
         (self.core.moved_x, self.core.moved_l)
     }
 
+    /// Exchange time (ns) of the latest depth event the strategy has been given (its local
+    /// time when it carries none); `None` before the first one.
+    #[getter]
+    fn feed_ts(&self) -> Option<i64> {
+        (self.core.feed_ts >= 0).then_some(self.core.feed_ts)
+    }
+
     /// Earliest feed timestamp, `-1` for an empty tape.
     fn first_ts(&self) -> i64 {
         let t = self.core.first_ts();

@@ -22,4 +22,6 @@ pyo3 = { version = "0.26", features = ["abi3-py311"], optional = true }
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# a panic unwinds into PyO3, which raises `PanicException` in Python instead of aborting the
+# interpreter
+panic = "unwind"

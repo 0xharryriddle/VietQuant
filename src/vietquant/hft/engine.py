@@ -160,12 +160,18 @@ class HftBacktest:
         elif self.ref_depths:
             python_only = "reference feeds need"
         self._core = None
+        self.native_reason: str | None = "native=False"
+        """Why the replay loop runs in Python (``None`` when it runs in the Rust core): the
+        configuration the core does not implement, a missing, disabled or stale build, or
+        ``native=False``."""
         if native is not False and python_only is None:
-            self._core = hft_native.build_core(
+            self._core, self.native_reason = hft_native.build_core(
                 self, tape, record_interval_ns, required=bool(native)
             )
         elif native and python_only is not None:
             raise ValueError(f"native=True but {python_only} the Python engine")
+        elif python_only is not None:
+            self.native_reason = f"{python_only} the Python engine"
         if self._core is not None:
             moved_x, moved_l = self._core.moved
             if moved_l:
@@ -200,10 +206,7 @@ class HftBacktest:
         self.initial_cash = Decimal(initial_cash)
         self._tlm = asset.tick_size * asset.lot_size * asset.multiplier
 
-        self.feed_ts_ns: int | None = None
-        """Exchange time (ns) of the latest depth event of the traded feed the strategy has been
-        given (its local time when it carries none; ``None`` before the first one; the Python
-        loop only).  ``current_timestamp - feed_ts_ns`` is how old the strategy's touch is."""
+        self._feed_ts_ns: int | None = None
         self.orders: dict[int, Order] = {}  # strategy's view
         self.last_trades: list[tuple[int, int, int, int]] = []  # (local_ts, aggressor, tick, lots)
         self._x_orders: dict[int, Order] = {}  # resting on the exchange
@@ -293,6 +296,15 @@ class HftBacktest:
             return self.ref_depths[name]
         except KeyError:
             raise KeyError(f"no reference feed {name!r}; have {sorted(self.ref_depths)}") from None
+
+    @property
+    def feed_ts_ns(self) -> int | None:
+        """Exchange time (ns) of the latest depth event of the traded feed the strategy has been
+        given (its local time when it carries none; ``None`` before the first one).
+        ``current_timestamp - feed_ts_ns`` is how old the strategy's touch is."""
+        if self._core is not None:
+            return self._core.feed_ts  # type: ignore[no-any-return]
+        return self._feed_ts_ns
 
     def ref_feed_ts_ns(self, name: str) -> int | None:
         """Exchange time (ns) of the latest depth event of reference feed ``name`` the strategy
@@ -729,14 +741,14 @@ class HftBacktest:
         d = self.l_depth
         if kind == ev.DEPTH or kind == ev.SNAPSHOT:
             d.set_level(side, px, qty)
-            self.feed_ts_ns = tx if tx >= 0 else ts
+            self._feed_ts_ns = tx if tx >= 0 else ts
             if self._vis:
                 self._vis_feed(side, px, tx, qty)
         elif kind == ev.TRADE:
             self.last_trades.append((ts, side, px, qty))
         elif kind == ev.CLEAR:
             d.clear(side)
-            self.feed_ts_ns = tx if tx >= 0 else ts
+            self._feed_ts_ns = tx if tx >= 0 else ts
             if self._vis:
                 self._vis_clear(side, tx)
         else:

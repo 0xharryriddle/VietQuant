@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+from vietquant.cli.common import _file_error
+
 
 def add_hft_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``hft`` and its subcommands on the top-level parser."""
@@ -57,8 +59,8 @@ def run_hft(args: argparse.Namespace) -> int:
     """Dispatch an hft subcommand; invalid input exits 2 with a short message."""
     try:
         return _HANDLERS[args.hft_command](args)
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
         return _fail(f"invalid hft input: {exc}")
 

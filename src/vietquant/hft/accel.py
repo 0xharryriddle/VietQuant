@@ -38,8 +38,10 @@ def _numpy() -> Any:
     except ModuleNotFoundError as exc:
         if exc.name != "numpy":
             raise
+        from vietquant.distribution import extra_install_command
+
         raise ModuleNotFoundError(
-            "vietquant.hft.accel needs numpy; install vietquant[fast]", name="numpy"
+            f"vietquant.hft.accel needs numpy; {extra_install_command('fast')}", name="numpy"
         ) from None
     return np
 

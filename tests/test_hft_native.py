@@ -132,6 +132,7 @@ def _snapshot(bt: HftBacktest) -> dict:
         "stats": result.stats,
         "result_orders": result.orders,
         "events": bt.events_processed,
+        "feed_ts": bt.feed_ts_ns,
     }
 
 
@@ -260,12 +261,29 @@ def test_disorder_clear_and_snapshot_events() -> None:
         HftBacktest(tape, asset, native=True, on_disorder="raise")
 
 
+def test_feed_age_guard_reads_the_same_stamp() -> None:
+    asset = HftAsset(tick_size=Decimal(1))
+    tape = [depth_event(1_000, 1_500, 1, 100, 5), depth_event(9_000, 9_500, -1, 101, 5)]
+    for native in (False, True):
+        bt = HftBacktest(tape, asset, native=native)
+        assert (bt.native, bt.now, bt.feed_ts_ns) == (native, 1_000, None)
+        bt.elapse(1_000)  # local 2_000: the bid arrived at 1_500, stamped 1_000 by the venue
+        assert (bt.now, bt.feed_ts_ns) == (2_000, 1_000)
+        bt.elapse(8_000)  # local 10_000: the ask arrived at 9_500, stamped 9_000
+        assert (bt.now, bt.feed_ts_ns) == (10_000, 9_000)
+
+
 def test_unsupported_configurations_fall_back_to_python() -> None:
     asset, tape = _tape(seconds=1.0)
-    assert not HftBacktest(tape, asset, queue=L3FifoQueue()).native
-    assert not HftBacktest(tape, asset, latency=IntpOrderLatency([(0, 1, 2)])).native
+    l3 = HftBacktest(tape, asset, queue=L3FifoQueue())
+    assert not l3.native
+    assert l3.native_reason == "market-by-order queue models run in Python"
+    intp = HftBacktest(tape, asset, latency=IntpOrderLatency([(0, 1, 2)]))
+    assert not intp.native
+    assert intp.native_reason == "latency model IntpOrderLatency is not constant"
     assert not HftBacktest(tape, asset, queue=ProbQueue(lambda f, b: 0.5)).native
     assert HftBacktest(tape, asset).native
+    assert HftBacktest(tape, asset).native_reason is None
     with pytest.raises(ValueError, match="native=True"):
         HftBacktest(tape, asset, native=True, queue=L3FifoQueue())
     assert not HftBacktest(tape, asset, native=False).native
