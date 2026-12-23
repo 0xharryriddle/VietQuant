@@ -16,6 +16,14 @@ Conventions
 * JSON values: money (``Decimal`` in the books) is a string rounded to cents, rates and ratios
   are floats, dates are ISO strings, ``NaN``/``inf`` become ``null``.  The rounding is display
   only; the accounting identities in ``invariants`` come from the unrounded books.
+* Investor performance fees come from postings, never from a balancing figure:
+  ``performance_fee_booked`` (paid at fee dates and on redemption) plus
+  ``performance_fee_accrual`` (change of the hypothetical, unbooked accrued fee) make
+  ``performance_fee``.  ``reconciliation_delta`` (closing capital minus the posted roll-forward,
+  in scientific notation like ``invariants``) stays a separate, labelled number.
+* Each pod row carries its ``carry`` scope (see :class:`~vietquant.fund.runner.CarryLine`):
+  booked amounts come from the pod's engine ledger; ``hypothetical`` collateral interest is a
+  disclosure that no NAV, return or Sharpe in the report contains.
 * Risk figures are positive losses (VaR/ES) or signed P&L (stress) as fractions of NAV.  They are
   estimates from simulated history and an asset-shock table, not a regulatory VaR.
 * HTML: no network, no script.  Charts are the SVG charts of :mod:`vietquant.viz.svg`, drawn in
@@ -201,6 +209,13 @@ class FundReport:
                 "crystallised + paid on redemption + change of the accrued liability "
                 f"(accrued at the end: {_money(last.fee_accrued)})"
             ),
+            "investor_basis": (
+                "Investor performance fees are posted: booked at fee dates and on redemption "
+                "(equalisation conversions and share rounding included), plus the change of the "
+                "hypothetical accrued fee, which is not paid until crystallised. Closing capital "
+                "minus the posted roll-forward is shown as reconciliation_delta and is never "
+                "added to a fee."
+            ),
             "lockup": _money(sum((s.redemption_fee for s in statements), Decimal(0))),
             "total": _money(
                 by_kind.get("management", Decimal(0))
@@ -230,10 +245,14 @@ class FundReport:
                 "management_fee": _money(s.management_fee),
                 "expenses": _money(s.expenses),
                 "performance_fee": _money(s.performance_fee),
+                "performance_fee_booked": _money(s.performance_fee_booked),
+                "performance_fee_accrual": _money(s.performance_fee_accrual),
+                "accrued_performance_fee": _money(s.accrued_performance_fee),
                 "redemption_fee": _money(s.redemption_fee),
                 "net_pnl": _money(s.net_pnl),
                 "closing": _money(s.closing),
                 "closing_shares": str(s.closing_shares),
+                "reconciliation_delta": format(s.reconciliation_delta, ".3e"),
             }
             for s in statements
         )
@@ -281,7 +300,14 @@ class FundReport:
                     "trial_id": pod.trial_id,
                     "backtest": {
                         k: pod.summary.get(k)
-                        for k in ("total_return", "sharpe", "volatility", "max_drawdown")
+                        for k in (
+                            "total_return",
+                            "sharpe",
+                            "volatility",
+                            "max_drawdown",
+                            "periods_per_year",
+                            "risk_free",
+                        )
                     },
                     "gross_pnl": gross_pnl,
                     "payout": sum(platform.payout[name]),
@@ -294,6 +320,19 @@ class FundReport:
                     "net_stats": _stats(stats[name]),
                     "gross_stats": _stats(gross_stats[name]),
                     "events": events,
+                    "carry": [
+                        {
+                            "component": c.component,
+                            "status": c.status,
+                            "symbols": list(c.symbols),
+                            "amount": None if c.amount is None else _money(c.amount),
+                            "hypothetical": (
+                                None if c.hypothetical is None else _money(c.hypothetical)
+                            ),
+                            "note": c.note,
+                        }
+                        for c in pod.carry
+                    ],
                 }
             )
         firm = {
@@ -461,6 +500,8 @@ class FundReport:
         m, n, perf, risk = self.meta, self.nav, self.performance, self.risk
         net = perf.get("net") or {}
         out: list[str] = [f"# {self.title}", "", f"> {self.disclaimer}", ""]
+        if self.warnings:
+            out += ["**Warnings**", "", *(f"- {w}" for w in self.warnings), ""]
         out += ["## Letter to investors", ""]
         if net:
             out.append(
@@ -525,7 +566,8 @@ class FundReport:
                     "Gross P&L",
                     "Mgmt fee",
                     "Expenses",
-                    "Perf fee",
+                    "Perf fee booked",
+                    "Perf accrual (hypothetical)",
                     "Net P&L",
                     "Closing",
                 ],
@@ -537,13 +579,16 @@ class FundReport:
                         _amount(i["gross_pnl"]),
                         _amount(i["management_fee"]),
                         _amount(i["expenses"]),
-                        _amount(i["performance_fee"]),
+                        _amount(i["performance_fee_booked"]),
+                        _amount(i["performance_fee_accrual"]),
                         _amount(i["net_pnl"]),
                         _amount(i["closing"]),
                     ]
                     for i in self.investors
                 ],
             ),  # fmt: skip
+            "",
+            _statement_note(self),
             "",
             "## Dealing",
             "",
@@ -591,6 +636,12 @@ class FundReport:
             ),
             "",
             _POD_NOTE,
+            "",
+            "### Carry scope",
+            "",
+            _table(list(_CARRY_HEADERS), _carry_rows(self.pods)),
+            "",
+            _CARRY_NOTE,
             "",
             "## Risk report",
             "",
@@ -749,8 +800,6 @@ class FundReport:
                 [[k, v] for k, v in self.invariants.items()],
             ),
         ]
-        for w in self.warnings:
-            out += ["", f"Warning: {w}"]
         out += ["", f"_{self.disclaimer}_", ""]
         return "\n".join(out)
 
@@ -790,6 +839,21 @@ _POD_NOTE = (
     "cumulative net P&L is negative. Pod gross P&L sums to the firm's gross P&L before "
     "platform costs; contribution is net P&L over the platform's initial capital."
 )
+_CARRY_HEADERS = (
+    "Pod",
+    "Component",
+    "Status",
+    "Symbols",
+    "Booked (USD)",
+    "Hypothetical, not in NAV (USD)",
+    "Note",
+)
+_CARRY_NOTE = (
+    "Booked amounts are cash flows the pod backtest posted and are inside its P&L. In-price "
+    "carry is earned through the price series. Not-booked components are left out of every "
+    "NAV; a hypothetical amount (collateral interest at the analysis cash rate) only sizes the "
+    "omission and is never added to returns or Sharpe."
+)
 _LIQ_HEADERS = (
     "Symbol",
     "Position (units)",
@@ -803,6 +867,32 @@ _LIQ_NOTE = (
     "`base_volume` in the universe block); it is illustrative, not exchange volume. Units are "
     "contracts, base-currency units or coins."
 )
+
+
+def _statement_note(r: FundReport) -> str:
+    worst = r.invariants.get("statements", "n/a")
+    return (
+        "Performance fees are posted, not balancing figures: booked is what each holding paid "
+        "at fee dates and on redemption; accrual is the change of the hypothetical accrued fee, "
+        "which a later loss can reverse. Largest statement reconciliation break (valued capital "
+        f"minus posted roll-forward, any investor and date): {worst}."
+    )
+
+
+def _carry_rows(pods: Sequence[Mapping[str, Any]]) -> list[list[str]]:
+    return [
+        [
+            p["name"],
+            c["component"].replace("_", " "),
+            c["status"].replace("_", " "),
+            ", ".join(c["symbols"]),
+            "" if c["amount"] is None else _amount(c["amount"]),
+            "" if c["hypothetical"] is None else _amount(c["hypothetical"]),
+            c["note"],
+        ]
+        for p in pods
+        for c in p.get("carry", [])
+    ]
 
 
 def _basis(sm: Mapping[str, Any], kind: str) -> str:
@@ -893,7 +983,8 @@ th.t, td.t { text-align: left; }
 tbody tr:last-child td { border-bottom: 0; }
 td.pos, .pos { color: var(--up); }
 td.neg, .neg { color: var(--down); }
-.warn { color: var(--warn); }
+.warnings { font-size: var(--fs-sm); color: var(--warn); margin: var(--sp-3) 0; max-width: 75ch; }
+.warnings ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); }
 .badge { display: inline-block; padding: 0 var(--sp-2); border-radius: var(--r-1);
   font-size: var(--fs-xs); font-weight: 600; }
 .badge.ok { background: var(--up-soft); color: var(--up); }
@@ -985,6 +1076,12 @@ def _html(r: FundReport) -> str:
         f"<h1>{_e(r.title)}</h1>",
         f'<div class="sim" role="note">{_e(r.disclaimer)}</div>',
     ]
+    if r.warnings:
+        parts.append(
+            '<div class="warnings" role="note"><b>Warnings</b><ul>'
+            + "".join(f"<li>{_e(w)}</li>" for w in r.warnings)
+            + "</ul></div>"
+        )
     if net:
         parts.append(
             f'<p class="statement">From launch on {_e(n["launch"])} to {_e(m["end"])} the fund '
@@ -1083,7 +1180,8 @@ def _html(r: FundReport) -> str:
                 "Gross P&L (USD)",
                 "Management fee (USD)",
                 "Expenses (USD)",
-                "Performance fee (USD)",
+                "Performance fee booked (USD)",
+                "Performance fee accrual, hypothetical (USD)",
                 "Net P&L (USD)",
                 "Closing capital (USD)",
             ],
@@ -1095,7 +1193,8 @@ def _html(r: FundReport) -> str:
                     _amount(i["gross_pnl"]),
                     _amount(i["management_fee"]),
                     _amount(i["expenses"]),
-                    _amount(i["performance_fee"]),
+                    _amount(i["performance_fee_booked"]),
+                    _amount(i["performance_fee_accrual"]),
                     _amount(i["net_pnl"]),
                     _amount(i["closing"]),
                 ]
@@ -1103,6 +1202,7 @@ def _html(r: FundReport) -> str:
             ],
         )  # fmt: skip
     )
+    parts.append(f'<p class="cap">{_e(_statement_note(r))}</p>')
     parts.append("<h3>Dealing</h3>")
     parts.append(
         _html_table(
@@ -1146,6 +1246,9 @@ def _html(r: FundReport) -> str:
         )  # fmt: skip
     )
     parts.append(f'<p class="cap">{_e(_POD_NOTE)}</p>')
+    parts.append("<h3>Carry scope</h3>")
+    parts.append(_html_table(list(_CARRY_HEADERS), _carry_rows(r.pods), left=(0, 1, 2, 3, 6)))
+    parts.append(f'<p class="cap">{_e(_CARRY_NOTE)}</p>')
     parts.append(
         _chart(bar_chart, series={"contribution": [p["contribution"] for p in r.pods]},
                categories=[p["name"] for p in r.pods], title="Pod contribution to firm return",
@@ -1281,8 +1384,6 @@ def _html(r: FundReport) -> str:
             ["Identity", "Max absolute violation (USD)"], [[k, v] for k, v in r.invariants.items()]
         )
     )
-    for w in r.warnings:
-        parts.append(f'<p class="warn">Warning: {_e(w)}</p>')
     parts.append(f"<footer>{_e(r.disclaimer)}</footer>")
     title = r.title if "simulation" in r.title.lower() else f"{r.title} (simulation)"
     return (

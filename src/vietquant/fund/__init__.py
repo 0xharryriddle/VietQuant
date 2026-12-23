@@ -89,6 +89,7 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "METHODS",
         "NavPoint",
         "Order",
+        "ReconciliationBreak",
         "Transaction",
     ),
     "platform": (
@@ -356,6 +357,7 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "continuous_front",
         "continuous_to_bars",
         "download_french",
+        "first_position_day",
         "format_french_csv",
         "funding_schedules",
         "fx_identity_error",
@@ -374,6 +376,7 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "to_base_returns",
     ),
     "runner": (
+        "CarryLine",
         "DEMO_SPEC",
         "FundConfigError",
         "FundSimulation",

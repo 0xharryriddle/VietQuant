@@ -2,9 +2,9 @@
 a seeded synthetic multi-asset universe and a Kenneth French Data Library parser.
 
 Conventions: a *panel* is ``dict[str, list[float | None]]`` over one shared ``timestamps`` list of
-UTC-midnight nanoseconds (the bar close stamp used by :class:`~vietquant.data.bars.MarketData`);
-``None`` = no observation.  Returns are simple periodic returns; the first element of a return
-series is ``None``.
+daily close stamps, 22:00 UTC of each date (:func:`day_ns`; the bar close stamp used by
+:class:`~vietquant.data.bars.MarketData`); ``None`` = no observation.  Returns are simple periodic
+returns; the first element of a return series is ``None``.
 
 (a) **FX translation.**  With ``fx`` = units of *base* currency per one unit of *local* currency,
 ``P_base = P_local * fx`` and hence, exactly,
@@ -20,10 +20,13 @@ fills use the past only.  A stale value is *not* an observation: :func:`panel_re
 :func:`compound_to_timeline` compounds a finer calendar's returns onto a coarser timeline.
 
 (c) **Continuous futures** are stitched by :func:`vietquant.data.continuous.continuous_series`;
-:func:`quarterly_expiry` gives CME last-trading-day approximations (weekends only, holidays are not
-applied) for equity-index (third Friday), FX (second business day before the third Wednesday) and
-Treasury (seventh business day preceding the last business day of the month) quarterly cycles;
-these rules are recalled from CME rulebook chapters and must be checked per product.
+:func:`quarterly_expiry` gives CME last trading days in exchange business days (weekdays on which
+the NYSE is open, so Good Friday and Juneteenth are skipped) for equity-index (third Friday),
+FX (second business day before the third Wednesday) and Treasury (ZN/ZB: seventh business day
+preceding the last business day of the month; ZF/ZT: the last business day) quarterly cycles.
+:func:`first_position_day` gives the start of a Treasury contract's delivery period, and
+:func:`continuous_front` rolls a Treasury contract before it.  An exchange's ad hoc change to a
+date is not known here: pass ``ContractSeries(expiry=...)`` for it.
 
 (d) **Synthetic global universe** (:func:`synthetic_global_universe`): a five-factor model
 (equity, rates, commodity, USD weakness, crypto) with product-specific loadings, a two-state Markov
@@ -53,8 +56,8 @@ import re
 import urllib.request
 import zipfile
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -76,6 +79,7 @@ from vietquant.markets.futures import (
     third_friday,
 )
 from vietquant.markets.holidays import WEDNESDAY, nth_weekday
+from vietquant.markets.us import is_nyse_holiday
 
 if TYPE_CHECKING:
     from vietquant.backtest.config import BacktestConfig
@@ -84,9 +88,19 @@ Panel = dict[str, list[float | None]]
 D = Decimal
 
 
+#: The one daily clock of the module's bars: 22:00 UTC.  It is at or after the close of every
+#: catalogue venue (NYSE 16:00 New York = 20:00/21:00 UTC, CME Globex 16:00 Chicago = 21:00/22:00
+#: UTC, the 17:00 New York FX roll = 21:00/22:00 UTC, whichever side of DST) and inside the same
+#: calendar date in New York, Chicago and UTC, so the bar engine dates each member's bar on its
+#: own trading date (a 00:00 UTC stamp put every New York and Chicago bar on the previous day).
+#: The perps' synthetic day ends at the same instant.  A venue east of UTC+2 would need another
+#: clock; the catalogue has none.
+CLOSE_UTC = time(22, 0)
+
+
 def day_ns(day: date) -> int:
-    """UTC-midnight nanoseconds of ``day`` (the bar stamp convention of this module)."""
-    return to_ns(datetime(day.year, day.month, day.day, tzinfo=UTC))
+    """The bar stamp of ``day``: :data:`CLOSE_UTC` (22:00 UTC) of that date, in nanoseconds."""
+    return to_ns(datetime.combine(day, CLOSE_UTC, tzinfo=UTC))
 
 
 # ---------------------------------------------------------------- (a) FX translation
@@ -310,40 +324,77 @@ def compound_to_timeline(
 # ---------------------------------------------------------------- (c) continuous futures
 
 
+def _business_day(day: date) -> bool:
+    """An exchange business day: a weekday on which the NYSE is open (Good Friday, Juneteenth and
+    the other NYSE holidays are not business days for CME equity-index and Treasury futures)."""
+    return day.weekday() < 5 and not is_nyse_holiday(day)
+
+
 def _shift_business_days(day: date, n: int) -> date:
-    """``n`` weekday steps (negative = earlier); holidays are not applied."""
+    """``n`` business-day steps (negative = earlier), skipping weekends and NYSE holidays."""
     step = 1 if n > 0 else -1
     for _ in range(abs(n)):
         day += timedelta(days=step)
-        while day.weekday() >= 5:
+        while not _business_day(day):
             day += timedelta(days=step)
     return day
 
 
+def _business_day_on_or_before(day: date) -> date:
+    while not _business_day(day):
+        day -= timedelta(days=1)
+    return day
+
+
+#: Treasury roots whose last trading day is the last business day of the contract month (CBOT
+#: rulebook chapters 20 and 21); the other Treasury roots stop seven business days before it.
+_LAST_BUSINESS_DAY_ROOTS = frozenset({"ZF", "ZT"})
+
+
 def quarterly_expiry(root: str, year: int, month: int) -> date:
-    """Last trading day approximation of a CME contract (weekends only, no holiday calendar).
+    """Last trading day of a CME quarterly contract, counted in exchange business days (weekdays
+    on which the NYSE is open):
 
-    * equity index (ES NQ RTY YM): third Friday of the month
-      (:func:`vietquant.markets.futures.third_friday`);
+    * equity index (ES NQ RTY YM): third Friday of the month, or the business day before when
+      it is a holiday (ESM6 stops on Thursday 2026-06-18 because 19 June is Juneteenth; ESH8 on
+      2008-03-20, before Good Friday: CME advisory Q2008-056);
     * FX (6E 6J 6B 6A 6C): second business day before the third Wednesday of the month;
-    * Treasuries (ZN ZB ZF ZT): seventh business day preceding the last business day of the
-      month (ZN/ZB trading ends then; ZF/ZT last trading day is the last business day of the
-      month in reality: a documented approximation).
+    * Treasuries: ZN and ZB the seventh business day preceding the last business day of the
+      month; ZF and ZT the last business day of the month.
 
-    Other sectors raise ``ValueError``.  Use ``ContractSeries(expiry=...)`` for exact dates."""
+    Other sectors raise ``ValueError``.  Use ``ContractSeries(expiry=...)`` for other products
+    or for an exchange's ad hoc change."""
     spec = _universe.future_spec(root)
     if not 1 <= month <= 12:
         raise ValueError("month must be 1..12")
     if spec.sector == "equity_index":
-        return third_friday(year, month)
+        return _business_day_on_or_before(third_friday(year, month))
     if spec.sector == "fx":
         return _shift_business_days(nth_weekday(year, month, WEDNESDAY, 3), -2)
     if spec.sector == "rates":
-        last = date(year, month, _calendar.monthrange(year, month)[1])
-        while last.weekday() >= 5:
-            last -= timedelta(days=1)
-        return _shift_business_days(last, -7)
+        last = _business_day_on_or_before(date(year, month, _calendar.monthrange(year, month)[1]))
+        return last if spec.root in _LAST_BUSINESS_DAY_ROOTS else _shift_business_days(last, -7)
     raise ValueError(f"no expiry rule for sector {spec.sector!r}; pass expiry explicitly")
+
+
+def first_position_day(root: str, year: int, month: int) -> date | None:
+    """First day a short may declare its intention to deliver on a physically delivered CME
+    contract, or ``None`` when the contract has no delivery period before its last trading day.
+
+    Treasury futures (ZN ZB ZF ZT): the second business day before the first business day of the
+    delivery month (CME, *The Treasury Futures Delivery Process*); a long still open at the close
+    of that day can be assigned delivery, so :func:`continuous_front` leaves the contract before
+    it.  Equity-index futures settle in cash and FX futures deliver after their last trading day:
+    ``None``."""
+    spec = _universe.future_spec(root)
+    if not 1 <= month <= 12:
+        raise ValueError("month must be 1..12")
+    if spec.sector != "rates":
+        return None
+    first = date(year, month, 1)
+    while not _business_day(first):
+        first += timedelta(days=1)
+    return _shift_business_days(first, -2)
 
 
 def quarterly_contracts(root: str, first_year: int, last_year: int) -> list[tuple[str, date]]:
@@ -375,13 +426,40 @@ def continuous_front(
 ) -> ContinuousSeries:
     """Stitch contracts with :func:`vietquant.data.continuous.continuous_series` (see its roll
     and adjustment rules).  ``adjust="difference"`` gives the PnL-faithful series for a
-    multiplier book; ``"ratio"`` the percentage-faithful one."""
-    return continuous_series(contracts, roll=roll, days_before=days_before, adjust=adjust)
+    multiplier book; ``"ratio"`` the percentage-faithful one.
+
+    A contract named with the CME symbol of a physically delivered root (``"ZNH4"``) is never
+    held into its delivery period: the stitch ends it on the business day before its
+    :func:`first_position_day` (the last close a long may hold without being assigned
+    delivery), so the ``"expiry"`` rule rolls ``days_before`` sessions before that day and the
+    volume and open-interest rules roll by it.  ZNH4 (first position day 2024-02-28) is left by
+    2024-02-27 instead of near its last trading day, 2024-03-19.  Other symbols keep their
+    ``expiry``."""
+    return continuous_series(
+        [_before_delivery(c) for c in contracts],
+        roll=roll,
+        days_before=days_before,
+        adjust=adjust,
+    )
+
+
+def _before_delivery(contract: ContractSeries) -> ContractSeries:
+    """``contract`` ending on the business day before its first position day, when it has one
+    before its expiry (CME symbols of physically delivered roots); else ``contract`` itself."""
+    try:
+        root, _, month = parse_contract_symbol(contract.symbol)
+        first = first_position_day(root, contract.expiry.year, month)
+    except ValueError:  # not a CME symbol of a catalogued root: no delivery calendar known
+        return contract
+    if first is None or first > contract.expiry:
+        return contract
+    return replace(contract, expiry=_shift_business_days(first, -1))
 
 
 def continuous_to_bars(series: ContinuousSeries, symbol: str) -> list[Bar]:
-    """Engine bars (UTC-midnight stamps) of a stitched series.  Back-adjusted prices can be
-    negative far from the live contract with ``adjust="difference"``; ``Bar`` rejects those."""
+    """Engine bars (:func:`day_ns` stamps) of a stitched series.  Signed prices are not
+    supported: ``Bar`` refuses a price at or below zero, which ``adjust="difference"`` can give
+    far from the live contract; stitch such a chain with ``adjust="ratio"``."""
     return [
         Bar(symbol, day_ns(r.day), r.open, r.high, r.low, r.close, r.volume) for r in series.rows
     ]
@@ -665,7 +743,9 @@ class GlobalUniverse:
 
 def funding_schedules(universe: GlobalUniverse) -> dict[str, FundingSchedule]:
     """Engine funding schedules (8h, aligned to 00:00 UTC) from the daily ``funding`` panel: the
-    rate set at close ``t`` is paid in three equal settlements at ``t + 8h, 16h, 24h``."""
+    rate set at close ``t`` is paid in three equal settlements at the next three 8-hour marks
+    of UTC (for the 22:00 UTC close: 00:00, 08:00 and 16:00 UTC of the next day), the instants
+    at which :class:`~vietquant.backtest.financing.FundingSchedule` settles."""
     step = 8 * 3600 * 10**9
     out: dict[str, FundingSchedule] = {}
     for symbol, series in universe.funding.items():
@@ -674,13 +754,15 @@ def funding_schedules(universe: GlobalUniverse) -> dict[str, FundingSchedule]:
             if f is None:
                 continue
             third = D(repr(f / 3.0))
-            for k in (1, 2, 3):
-                rates[t + k * step] = third
+            first = (t // step + 1) * step
+            for k in (0, 1, 2):
+                rates[first + k * step] = third
         out[symbol] = FundingSchedule(rates=rates)
     return out
 
 
 def _trades(symbol: str, day: date) -> bool:
+    """A slot of the generated path: every day for perps, Monday to Friday for the rest."""
     return True if symbol in _universe.PERPS else day.weekday() < 5
 
 
@@ -707,9 +789,12 @@ def synthetic_global_universe(
     base_volume: float = 1e5,
 ) -> GlobalUniverse:
     """Seeded daily bars for catalogue ``symbols`` (+ ``etfs``) over ``periods`` *calendar* days
-    from ``start`` (UTC).  Weekday-only members (everything but perps) skip Saturdays and
-    Sundays; perps trade 7 days.  No holiday calendar.  Bar ``i`` closes at 00:00 UTC of its
-    date; open = previous close, so the first bar is flat.
+    from ``start`` (UTC).  The path of a member is drawn on every weekday (every day for perps);
+    a day its venue's calendar (``markets[symbol].calendar``: CME Globex, the NYSE for ETFs, FX
+    Monday to Friday, crypto every day) does not trade has no bar, and its move shows in the
+    next bar's return, so the other bars keep their draws.  Bar ``i`` closes at 22:00 UTC of its
+    date (:func:`day_ns`), so each member's venue dates it on that date; open = previous close,
+    so the first bar is flat.
 
     Model (per day ``t``, member ``i`` of underlying ``u`` in state ``s``)::
 
@@ -780,6 +865,7 @@ def synthetic_global_universe(
     carry_g: dict[str, list[float | None]] = {}
     funding_g: dict[str, list[float | None]] = {}
     price_g: dict[str, list[float | None]] = {}
+    closed_g: dict[str, set[int]] = {s: set() for s in names}  # slots the venue does not trade
     in_price: set[str] = set()
     for sym in names:
         mem = members[sym]
@@ -813,7 +899,6 @@ def synthetic_global_universe(
         for k, day in enumerate(grid):
             if not _trades(sym, day):
                 continue
-            ts_all[k] = day_ns(day)
             s = state[k]
             load = stress_l if s else calm_l
             common = sum(a * b for a, b in zip(load, z[k], strict=True))
@@ -843,6 +928,22 @@ def synthetic_global_universe(
                     ),
                 )
                 fund[k] = fund_prev
+        calendar = rule_map[sym].calendar
+        growth, opened = 1.0, False
+        for k, day in enumerate(grid):
+            if px[k] is None:
+                continue
+            if not calendar.is_trading_day(day):  # no bar; its return compounds into the next
+                growth *= 1.0 + (rets[k] or 0.0)
+                px[k] = rets[k] = car[k] = fund[k] = None
+                closed_g[sym].add(k)
+                continue
+            ts_all[k] = day_ns(day)
+            if not opened:
+                opened, rets[k] = True, None
+            elif growth != 1.0:
+                rets[k] = (1.0 + (rets[k] or 0.0)) * growth - 1.0
+            growth = 1.0
         returns_g[sym], price_g[sym], carry_g[sym], funding_g[sym] = rets, px, car, fund
 
     keep = [k for k in range(n) if ts_all[k] is not None]
@@ -857,7 +958,11 @@ def synthetic_global_universe(
         tick = instruments[sym].tick_size
         sd_day = vols[sym] / math.sqrt(365.0 if sym in _universe.PERPS else 252.0)
         prev_close: Decimal | None = None
-        for k in keep:
+        for k in range(n):
+            if k in closed_g[sym]:  # spend the closed slot's draws: later bars keep their own
+                rng_b.gauss(0.0, 1.0)
+                rng_b.gauss(0.0, 1.0)
+                continue
             p = price_g[sym][k]
             if p is None:
                 continue

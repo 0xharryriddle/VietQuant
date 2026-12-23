@@ -1,8 +1,11 @@
 """FundAdministrator: invariants on seeded multi-investor years, an independent exact-rational
-12-month recomputation, investor terms (gate, lock-up, notice, pass-through) and rejects."""
+12-month recomputation, investor terms (gate, lock-up, notice, pass-through), rejects, and
+investor statements built from postings (corrupted records, HWM, equalisation, partial exits)."""
 
 from __future__ import annotations
 
+import dataclasses
+import math
 import random
 from datetime import date, timedelta
 from decimal import Decimal as D
@@ -11,7 +14,7 @@ from fractions import Fraction
 import pytest
 
 from vietquant.fund.accounting import FeeTerms
-from vietquant.fund.administrator import METHODS, FundAdministrator, Order
+from vietquant.fund.administrator import METHODS, FundAdministrator, FundRun, Order
 from vietquant.fund.terms import LockupTerms, PassThroughExpenses
 
 PHI = D("0.2")
@@ -206,6 +209,162 @@ def test_investor_gate_caps_each_holding_per_dealing_date():
     # 25% of the remaining holding each following date: 750k * 0.25 = 187.5k
     assert abs(run.points[2].redemptions - D("187500")) < D("1e-6")
     assert run.points[1].capital["Y"] == D(1_000_000)
+
+
+def _rising_gated_fund(requests):
+    """A 600k and B 400k at 2024-01-31, +10% a month, 25% fund gate, no fees; ``requests(dates)``
+    lists the redemption orders."""
+    dates = month_ends(5, 2024, 1)
+    orders = [sub("A", dates[0], 600_000), sub("B", dates[0], 400_000), *requests(dates)]
+    run = FundAdministrator(FeeTerms(), "series", fund_gate=D("0.25")).run(
+        dates, [0] + [D("0.1")] * 5, orders
+    )
+    assert_invariants(run)
+    return dates, run
+
+
+@pytest.mark.parametrize(
+    "requests",
+    [
+        lambda d: [red("A", d[1], fraction=1)],
+        lambda d: [red("A", d[1], amount=1_000_000)],  # more than the 660k held: everything
+        lambda d: [red("A", d[1], amount=100_000), red("A", d[1], fraction=1)],
+        # the gate pays 275k of 300k; 25k stays owed when the full order arrives
+        lambda d: [red("A", d[1], amount=300_000), red("A", d[2], fraction=1)],
+    ],
+    ids=["full", "amount above holding", "amount and full, same day", "amount then full"],
+)
+def test_gated_full_redemption_carries_the_fraction_and_ends_at_zero(requests):
+    dates, run = _rising_gated_fund(requests)
+    # 02-29: NAV 1.1m, A 660k, gate pays 275k; A keeps 385k, all of it still requested
+    # 03-31: A 423.5k, NAV 907.5k, gate pays 226,875; A keeps 196,625
+    # 04-30: A 216,287.5, NAV 748,687.5, gate pays 187,171.875; A keeps 29,115.625
+    # 05-31: A 32,027.1875, NAV 618,467.1875, under the gate: paid in full
+    paid = [run.points[k].redeemed.get("A", D(0)) for k in range(1, 6)]
+    want = [D(275_000), D(226_875), D("187171.875"), D("32027.1875"), D(0)]
+    assert all(abs(p - w) < D("1e-6") for p, w in zip(paid, want, strict=True)), paid
+    status = [t.status for t in run.transactions if t.kind == "redeem"]
+    assert status == ["carried", "carried", "carried", "filled"]
+    assert run.points[4].capital.get("A", D(0)) < D("1e-6") and run.carried == {}
+
+
+def test_a_top_up_does_not_enlarge_a_carried_fraction():
+    dates = month_ends(3, 2024, 1)
+    orders = [sub("A", dates[0], 600_000), sub("B", dates[0], 400_000),
+              red("A", dates[1], fraction=D("0.5")), sub("A", dates[1], 1_000_000)]  # fmt: skip
+    run = FundAdministrator(FeeTerms(), "series", fund_gate=D("0.25")).run(dates, [0] * 4, orders)
+    assert_invariants(run)
+    # 02-29: A asks 300k, the gate pays 250k; 50k stays owed, then A adds 1m (1.35m held)
+    # 03-31: NAV 1.75m, gate 437.5k: the 50k still owed is paid, and only that
+    assert run.points[1].redeemed["A"] == D(250_000)
+    assert run.points[2].redeemed["A"] == D(50_000)
+    assert run.points[2].capital["A"] == D(1_300_000) and run.carried == {}
+
+
+def _random_flows(rng: random.Random, dates: list[date]) -> tuple[list[Order], list[Order]]:
+    """Anchor Z (5m, never redeems) and A, B, C with random subscriptions, fraction and amount
+    redemptions over the first 8 dates (an amount of 2m is more than any holding: a full
+    redemption) and, separately, top-ups dated after each investor's last redemption order."""
+    orders, top_ups = [sub("Z", dates[0], 5_000_000)], []
+    for inv in "ABC":
+        start = rng.randrange(0, 3)
+        orders.append(sub(inv, dates[start], rng.choice([300_000, 700_000, 1_000_000])))
+        last = start
+        for _ in range(rng.randrange(1, 4)):
+            k = rng.randrange(start + 1, 8)
+            if rng.random() < 0.5:
+                orders.append(red(inv, dates[k], fraction=rng.choice(["0.25", "0.5", "1"])))
+            else:
+                orders.append(red(inv, dates[k], amount=rng.choice([50_000, 400_000, 2_000_000])))
+            last = max(last, k)
+        if rng.random() < 0.6:
+            top_ups.append(sub(inv, dates[rng.randrange(last + 1, 10)], 900_000))
+    return orders, top_ups
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_random_flows_keep_the_books_whole_and_finish_full_redemptions(seed):
+    rng = random.Random(seed)
+    dates = month_ends(20)
+    orders, top_ups = _random_flows(rng, dates)
+    fees = FeeTerms(management_rate=D("0.02"), performance_rate=PHI, crystallisation="quarterly")
+    terms = fees if rng.random() < 0.5 else FeeTerms()
+    fund_gate = rng.choice([None, D("0.1"), D("0.25")])
+    investor_gate = rng.choice([None, D("0.5")])
+    rets = [0] + [round(rng.gauss(0.004, 0.03), 4) for _ in dates[1:]]
+    run = FundAdministrator(
+        terms, rng.choice(METHODS), fund_gate=fund_gate, investor_gate_fraction=investor_gate
+    ).run(dates, rets, orders + top_ups)
+    assert_invariants(run)
+    cent = D("0.01")
+    for p in run.points:
+        assert abs(sum(p.capital.values(), D(0)) - p.nav) < cent
+        for inv in p.redeemed:  # paid at most what was held: nothing negative is left
+            assert p.capital.get(inv, D(0)) - p.subscribed.get(inv, D(0)) > -cent
+    # cash in, cash out, gross P&L and every fee roll the NAV forward to the cent
+    rolled = sum(
+        (p.subscriptions - p.redemptions + p.gross_pnl - p.mgmt_fee - p.expenses - p.perf_paid
+         for p in run.points),
+        D(0),
+    )  # fmt: skip
+    last = run.points[-1]
+    assert abs(rolled - last.fee_accrued - last.nav) < cent
+    # a full redemption with no later subscription keeps the whole holding requested, and the
+    # fund gate alone lets it finish (the anchor keeps the fund large enough within 12 dates)
+    for inv in "ABC":
+        mine = [o for o in orders + top_ups if o.investor == inv]
+        full = [o.date for o in mine if o.fraction == 1 or o.amount == D(2_000_000)]
+        if not full or any(o.kind == "subscribe" and o.date > max(full) for o in mine):
+            continue
+        held = last.capital.get(inv, D(0))
+        assert abs(held - run.carried.get(inv, D(0))) < cent
+        if investor_gate is None:
+            assert held < cent
+
+
+def test_random_top_ups_never_enlarge_what_is_still_to_be_redeemed():
+    dates = month_ends(30)
+    during_carry = 0  # top-ups that land while their investor still has a redemption carried
+    for seed in range(12):
+        rng = random.Random(100 + seed)
+        orders, top_ups = _random_flows(rng, dates)
+        method, gate = rng.choice(METHODS), rng.choice([D("0.05"), D("0.1")])
+
+        def run_with(extra: list[Order], method=method, gate=gate, orders=orders) -> FundRun:
+            # flat gross index, no fees: every request keeps its value until it is paid
+            run = FundAdministrator(FeeTerms(), method, fund_gate=gate).run(
+                dates, [0] * 31, orders + extra
+            )
+            assert_invariants(run)
+            return run
+
+        with_top_ups, without = run_with(top_ups), run_with([])
+        for inv in "ABC":
+            paid = [
+                sum((p.redeemed.get(inv, D(0)) for p in r.points), D(0))
+                for r in (with_top_ups, without)
+            ]
+            # equal up to share rounding: 0.001 share at a price of 100, at most 0.10 a payment
+            assert abs(paid[0] - paid[1]) < D("0.5"), (seed, inv, paid)
+            assert not without.carried and not with_top_ups.carried  # everything was paid
+        for t in top_ups:
+            before = [
+                x.status
+                for x in without.transactions
+                if x.investor == t.investor and x.kind == "redeem" and x.on <= t.date
+            ]
+            during_carry += bool(before) and before[-1] == "carried"
+    assert during_carry >= 3  # the property was exercised, not only vacuously true
+
+
+def test_gated_amount_redemption_carries_currency_not_a_fraction():
+    dates, run = _rising_gated_fund(lambda d: [red("A", d[1], amount=500_000)])
+    # 02-29: gate pays 275k of 500k; 03-31: NAV 907.5k, gate 226,875 >= the 225k still owed.
+    # Redeemed shares round half up to 0.001 at a price of 121: at most 0.0605 of difference
+    tol = D("0.061")
+    assert abs(run.points[1].redeemed["A"] - D(275_000)) < tol
+    assert abs(run.points[2].redeemed["A"] - D(225_000)) < tol
+    assert abs(run.points[2].capital["A"] - D(198_500)) < tol and run.carried == {}
 
 
 def test_hard_lockup_rejects_and_soft_lockup_fee_goes_to_remaining_holders():
@@ -503,3 +662,253 @@ def test_m6_monthly_day_count_rejects_non_month_end_dates():
     terms = FeeTerms(management_rate=D("0.12"), day_count="monthly")
     with pytest.raises(ValueError, match="month-end"):
         FundAdministrator(terms).run(dates, [0, 0], [sub("A", dates[0], 1000)])
+
+
+# ------------------------------------------------------------------ statements from postings
+
+
+def dec(x: Fraction) -> D:
+    return D(x.numerator) / D(x.denominator)
+
+
+def probe_j_run():
+    """Reviewer 05 probe J: two investors, monthly dealing, 2/20, annual crystallisation."""
+    terms = FeeTerms(management_rate=D("0.02"), performance_rate=PHI, crystallisation="annual")
+    dates = [date(2024, m, 28) for m in range(1, 13)]
+    rets = [0, 0.04, -0.02, 0.05, 0.01, -0.03, 0.06, 0.02, -0.01, 0.04, 0.03, 0.02]
+    orders = [sub("A", dates[0], 1_000_000), sub("B", dates[3], 500_000)]
+    return FundAdministrator(terms, "series", dealing="monthly", crystallise_at_end=True).run(
+        dates, rets, orders
+    )
+
+
+def with_point(run, k, **changes):
+    """``run`` with stored point ``k`` corrupted (one bookkeeping record changed)."""
+    p = dataclasses.replace(run.points[k], **changes)
+    return dataclasses.replace(run, points=(*run.points[:k], p, *run.points[k + 1 :]))
+
+
+def shifted(mapping, investor, amount):
+    return {**mapping, investor: mapping[investor] + D(amount)}
+
+
+def test_misallocated_gross_pnl_breaks_the_statement_and_the_fee_does_not_absorb_it():
+    run = probe_j_run()
+    assert_invariants(run)
+    clean = run.statement("A")
+    assert abs(clean.reconciliation_delta) < TOL
+    p = run.points[6]
+    bad = with_point(run, 6, gross_by_investor=shifted(p.gross_by_investor, "A", 10_000))
+    s = bad.statement("A")
+    assert abs(s.gross_pnl - clean.gross_pnl - 10_000) < TOL
+    assert s.performance_fee == clean.performance_fee  # posted, not a balancing figure
+    assert abs(s.reconciliation_delta + 10_000) < TOL
+    assert abs(bad.invariants()["statements"] - 10_000) < TOL
+    assert [(b.on, b.investor) for b in bad.reconciliation_breaks(D("0.01"))] == [(p.on, "A")]
+    assert bad.statement("B") == run.statement("B")
+
+
+def test_corrupted_opening_or_closing_capital_is_a_break_not_a_fee():
+    run = probe_j_run()
+    dates = [p.on for p in run.points]
+    k, last = 6, len(run.points) - 1
+    opening = with_point(run, k, capital=shifted(run.points[k].capital, "A", 10_000))
+    s, ref = opening.statement("A", dates[k], dates[-1]), run.statement("A", dates[k], dates[-1])
+    assert abs(s.opening - ref.opening - 10_000) < TOL
+    assert (s.performance_fee, s.net_pnl, s.closing) == (
+        ref.performance_fee,
+        ref.net_pnl,
+        ref.closing,
+    )
+    assert abs(s.reconciliation_delta + 10_000) < TOL
+    # the stored record breaks against its own postings and again as the next opening balance
+    assert [
+        (b.on, b.investor, round(b.delta)) for b in opening.reconciliation_breaks(D("0.01"))
+    ] == [(dates[k], "A", 10_000), (dates[k + 1], "A", -10_000)]
+    closing = with_point(run, last, capital=shifted(run.points[last].capital, "A", 10_000))
+    s = closing.statement("A")
+    assert s.performance_fee == run.statement("A").performance_fee
+    assert abs(s.reconciliation_delta - 10_000) < TOL
+    assert abs(closing.invariants()["statements"] - 10_000) < TOL
+
+
+def test_fee_moved_between_investors_or_a_corrupted_accrual_is_caught():
+    run = probe_j_run()
+    k = len(run.points) - 1
+    booked = run.points[k].perf_crystallised_by_investor
+    assert set(booked) == {"A", "B"}
+    moved = with_point(
+        run,
+        k,
+        perf_crystallised_by_investor=shifted(shifted(booked, "A", 10_000), "B", -10_000),
+    )
+    inv = moved.invariants()
+    assert inv["fee_postings"] < TOL  # the fund fee ledger still agrees in total ...
+    assert abs(inv["statements"] - 10_000) < TOL  # ... but both statements break
+    assert {b.investor for b in moved.reconciliation_breaks(D("0.01"))} == {"A", "B"}
+    gap = moved.statement("A").performance_fee_booked - run.statement("A").performance_fee_booked
+    assert abs(gap - 10_000) < TOL
+    mid = run.points[6]
+    acc = with_point(run, 6, fee_accrued_by_investor=shifted(mid.fee_accrued_by_investor, "A", 1))
+    inv = acc.invariants()
+    assert abs(inv["fee_postings"] - 1) < TOL and abs(inv["statements"] - 1) < TOL
+
+
+def test_points_without_fee_postings_show_the_gap_as_a_break_not_as_a_booked_fee():
+    # a record written before per-investor fee postings existed: the old balancing figure is
+    # reported as reconciliation_delta and never relabelled as a booked or accrued fee
+    run = probe_j_run()
+    legacy = dataclasses.replace(
+        run,
+        points=tuple(
+            dataclasses.replace(
+                p,
+                perf_crystallised_by_investor={},
+                perf_redemption_by_investor={},
+                fee_accrued_by_investor={},
+            )
+            for p in run.points
+        ),
+    )
+    clean, s = run.statement("A"), legacy.statement("A")
+    assert clean.performance_fee_booked > 0
+    assert s.performance_fee_booked == 0 and s.performance_fee == 0
+    assert abs(s.reconciliation_delta + clean.performance_fee) < TOL
+    inv = legacy.invariants()
+    assert inv["fee_postings"] > 1 and inv["statements"] > 1
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_hypothetical_accrual_reverses_and_only_crystallised_fees_are_booked(method):
+    # one investor, 10,000 shares at 100, quarterly crystallisation with a high-water mark; the
+    # oracle is the textbook per-share path in Fractions
+    rets = ["0.10", "0.05", "-0.20", "0.10", "0.10", "0.05"]
+    dates = month_ends(6)
+    terms = FeeTerms(performance_rate=PHI, crystallisation="quarterly")
+    run = FundAdministrator(terms, method, dealing="monthly", crystallise_at_end=True).run(
+        dates, [0, *(D(r) for r in rets)], [sub("A", dates[0], 1_000_000)]
+    )
+    assert_invariants(run)
+    phi, g, hwm = Fraction(1, 5), Fraction(100), Fraction(100)
+    booked, accrued = [Fraction(0)], [Fraction(0)]
+    for k, r in enumerate(rets, start=1):
+        g *= 1 + Fraction(r)
+        fee = Fraction(0)
+        if k % 3 == 0 and g > hwm:
+            fee = phi * (g - hwm)
+            g -= fee
+            hwm = g
+        booked.append(fee * 10_000)
+        accrued.append(phi * max(Fraction(0), g - hwm) * 10_000)
+    for k in range(1, len(dates)):
+        s = run.statement("A", dates[k - 1], dates[k])
+        assert abs(s.performance_fee_booked - dec(booked[k])) < TOL, k
+        assert abs(s.performance_fee_accrual - dec(accrued[k] - accrued[k - 1])) < TOL, k
+        assert abs(s.accrued_performance_fee - dec(accrued[k])) < TOL, k
+        assert abs(s.reconciliation_delta) < TOL, k
+    # February holds 31,000 of hypothetical fee; the March loss reverses it and nothing is booked
+    assert abs(run.statement("A", dates[0], dates[2]).performance_fee_accrual - 31_000) < TOL
+    q1 = run.statement("A", dates[0], dates[3])
+    assert q1.performance_fee_booked == 0 and q1.performance_fee == 0
+    whole = run.statement("A")
+    assert abs(whole.performance_fee_booked - dec(sum(booked))) < TOL
+    assert whole.accrued_performance_fee == 0
+
+
+@pytest.mark.parametrize(
+    ("method", "convention"),
+    [("series", "trinity"), ("equalisation_shares", "trinity"),
+     ("equalisation_shares", "crowe"), ("equalisation_factor", "trinity")],
+)  # fmt: skip
+def test_premium_and_deficit_entrants_are_booked_their_own_fee_within_one_share_quantum(
+    method, convention
+):
+    # A enters at the HWM (100), C below it (90), B above it (117); the year closes at 128.7.
+    # Oracle (partnership accounting): each investor pays phi on its own gain from its entry.
+    dates = month_ends(3)
+    terms = FeeTerms(performance_rate=PHI, crystallisation="annual")
+    orders = [sub("A", dates[0], 100_000), sub("C", dates[1], 90_000),
+              sub("B", dates[2], 117_000)]  # fmt: skip
+    run = FundAdministrator(
+        terms, method, convention=convention, dealing="monthly", crystallise_at_end=True
+    ).run(dates, [0, D("-0.1"), D("0.3"), D("0.1")], orders)
+    assert_invariants(run)
+    phi, end, hwm = Fraction(1, 5), Fraction(1287, 10), Fraction(100)
+    entry = {"A": Fraction(100), "C": Fraction(90), "B": Fraction(117)}
+    shares = {"A": Fraction(1000), "C": Fraction(1000), "B": Fraction(1000)}
+    if method == "equalisation_factor":
+        # the deficit entrant also pays a deposit of phi * (HWM - entry) per share
+        price = entry["C"] + phi * (hwm - entry["C"])
+        shares["C"] = Fraction(math.floor(Fraction(90_000) / price * 1000), 1000)
+    quantum = D("0.001") * dec(end - phi * (end - hwm))  # one share at the post-fee NAV
+    total = D(0)
+    for inv in entry:
+        s = run.statement(inv)
+        want = dec(phi * shares[inv] * (end - entry[inv]))
+        assert abs(s.performance_fee_booked - want) <= quantum, (inv, s.performance_fee_booked)
+        assert s.accrued_performance_fee == 0 and abs(s.reconciliation_delta) < TOL
+        total += s.performance_fee_booked
+    assert abs(total - run.fees_by_kind()["performance_crystallised"]) < TOL
+
+
+@pytest.mark.parametrize(
+    ("method", "convention"),
+    [("series", "trinity"), ("equalisation_shares", "trinity"),
+     ("equalisation_shares", "crowe"), ("equalisation_factor", "trinity")],
+)  # fmt: skip
+def test_premium_entrant_below_its_entry_pays_nothing_until_it_recovers(method, convention):
+    # Reviewer 05 case A4c: A at 100, B at 120 (above the HWM), year 1 ends at 110, year 2 at
+    # 125. Oracle: each investor's own HWM per unit, a fee only at the two year ends.
+    dates = [date(2023, 12, 29), date(2024, 6, 28), date(2024, 12, 31), date(2025, 12, 31)]
+    terms = FeeTerms(performance_rate=PHI, crystallisation="annual")
+    orders = [sub("A", dates[0], 100_000), sub("B", dates[1], 120_000)]
+    run = FundAdministrator(terms, method, convention=convention, crystallise_at_end=True).run(
+        dates, gross_index=[100, 120, 110, 125], orders=orders
+    )
+    assert_invariants(run)
+
+    def own_hwm_fees(entry, levels):
+        value = hwm = Fraction(entry)
+        fees = []
+        for prev, level in zip(levels, levels[1:], strict=False):
+            value *= Fraction(level, prev)
+            fee = Fraction(1, 5) * max(Fraction(0), value - hwm)
+            value -= fee
+            hwm = value if fee else hwm
+            fees.append(fee * 1000)  # 1,000 units each
+        return fees
+
+    want = {"A": own_hwm_fees(100, [100, 110, 125]), "B": own_hwm_fees(120, [120, 110, 125])}
+    assert want["B"][0] == 0 and want["B"][1] == 1000
+    quantum = D("0.001") * 120  # one share at the highest post-fee NAV
+    for inv, (year1, year2) in want.items():
+        y1, y2 = run.statement(inv, dates[1], dates[2]), run.statement(inv, dates[2], dates[3])
+        assert abs(y1.performance_fee_booked - dec(year1)) <= quantum, (inv, 1)
+        assert abs(y2.performance_fee_booked - dec(year2)) <= quantum, (inv, 2)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_partial_exits_book_the_fee_on_the_redeemed_shares_only(method):
+    # A redeems 40 % and B 30,000 of cash at GAV 120 (HWM 100, NAV 116); the rest is crystallised
+    # at 126. Oracle: phi * (GAV - 100) on the shares each event removes.
+    dates = month_ends(2)
+    terms = FeeTerms(performance_rate=PHI, crystallisation="annual")
+    orders = [sub("A", dates[0], 100_000), sub("B", dates[0], 100_000),
+              red("A", dates[1], fraction=0.4), red("B", dates[1], amount=30_000)]  # fmt: skip
+    run = FundAdministrator(terms, method, dealing="monthly", crystallise_at_end=True).run(
+        dates, [0, D("0.2"), D("0.05")], orders
+    )
+    assert_invariants(run)
+    out_b = Fraction(30_000, 116)
+    want = {
+        "A": (Fraction(4) * 400, Fraction(26, 5) * 600),
+        "B": (Fraction(4) * out_b, Fraction(26, 5) * (1000 - out_b)),
+    }
+    quantum = D("0.001") * 126
+    exits = {t.investor: t for t in run.transactions if t.kind == "redeem"}
+    for inv, (on_exit, at_end) in want.items():
+        s = run.statement(inv)
+        assert abs(exits[inv].fee_paid - dec(on_exit)) <= quantum, inv
+        assert abs(s.performance_fee_booked - dec(on_exit + at_end)) <= quantum, inv
+        assert s.accrued_performance_fee == 0 and abs(s.reconciliation_delta) < TOL
+    assert abs(exits["A"].cash + 46_400) < TOL  # 400 shares at NAV 116

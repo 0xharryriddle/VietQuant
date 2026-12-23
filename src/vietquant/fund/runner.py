@@ -39,6 +39,15 @@ Conventions and limits
 * Pod weights at the last bar are scaled by the pod's effective capital and divided by platform
   equity (initial capital plus cumulative net P&L); this ignores the ladder step of the very
   last period.
+* Carry scope.  Each :class:`PodRun` lists its carry and financing components
+  (:class:`CarryLine`): perpetual funding is booked by the engine; futures carry is inside the
+  continuous (back-adjusted) price, with no roll trades or roll costs; collateral interest,
+  margin-loan interest on negative cash and short borrow are booked only when the pod sets
+  ``financing.cash_apr`` / ``margin_apr`` / ``borrow_apr``; FX spot rollover is never booked.
+  A component that is not booked is reported, never estimated into NAV: the only figure
+  attached to it is a labelled ``hypothetical`` collateral interest at ``analysis.risk_free``
+  when that rate is above zero.  A pod that borrows (negative cash) without ``margin_apr``, or
+  trades FX spot, adds a run warning, because its returns leave out a cost or carry it incurred.
 * Everything is a simulation on synthetic data.  Nothing here is investment advice.
 
 Spec (all keys strict; an unknown or ill-typed key raises :class:`FundConfigError` naming its
@@ -46,7 +55,8 @@ path, e.g. ``pods[1].strategy.params``)::
 
     title, seed, universe{synthetic_global{start, periods, symbols, etfs, annual_vol, regime,
     start_prices, base_volume}}, pods[{name, strategy{name, params}, symbols, capital,
-    risk_budget, costs, max_leverage}], platform{allocation, ladder, vol_target, costs},
+    risk_budget, costs, max_leverage, financing{cash_apr, margin_apr, borrow_apr}}],
+    platform{allocation, ladder, vol_target, costs},
     fund{terms, method, convention, initial_price, dealing, fund_gate, investor_gate, lockup,
     notice_days, expenses, crystallise_at_end, investors[{name, orders[{date, kind, amount |
     fraction}]}]}, risk{level, horizon, method, window, participation, impact_y, stress,
@@ -69,13 +79,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from vietquant import plugins
-from vietquant.analytics import performance_summary
+from vietquant.analytics import infer_periods_per_year, performance_summary
 from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.engine import run_backtest
 from vietquant.backtest.futures_lifecycle import FuturesConfig
 from vietquant.backtest.result import BacktestResult
 from vietquant.backtest.strategy import build_strategy
-from vietquant.core.domain import from_ns
+from vietquant.core.domain import AssetClass, from_ns
 from vietquant.fund import administrator as _admin
 from vietquant.fund import risk as _risk
 from vietquant.fund import universe as _universe
@@ -111,6 +121,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DEMO_SPEC",
+    "CarryLine",
     "FundConfigError",
     "FundSimulation",
     "FundSpec",
@@ -130,6 +141,7 @@ _MAX_PERIODS = 20_000
 _MAX_SYMBOLS = 64
 _MAX_ORDERS = 500
 _COST_KEYS = ("commission_bps", "min_commission", "per_unit", "sell_tax_bps")
+_FINANCING_KEYS = ("cash_apr", "margin_apr", "borrow_apr")
 
 
 class FundConfigError(ValueError):
@@ -395,6 +407,7 @@ class PodSpec:
     risk_budget: float | None
     costs: dict[str, Any]
     max_leverage: Decimal
+    financing: dict[str, Decimal] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -469,7 +482,7 @@ def _parse_pod(value: object, path: str) -> PodSpec:
         value,
         path,
         required=("name", "strategy", "symbols", "capital"),
-        optional=("risk_budget", "costs", "max_leverage"),
+        optional=("risk_budget", "costs", "max_leverage", "financing"),
     )
     strategy = _obj(d["strategy"], f"{path}.strategy", ("name",), ("params",))
     sname = _str(strategy["name"], f"{path}.strategy.name")
@@ -481,6 +494,11 @@ def _parse_pod(value: object, path: str) -> PodSpec:
     costs = _obj(d.get("costs", {}), f"{path}.costs", optional=_COST_KEYS)
     for key, v in costs.items():
         _dec(v, f"{path}.costs.{key}")
+    fin = _obj(d.get("financing", {}), f"{path}.financing", optional=_FINANCING_KEYS)
+    financing = {k: _dec(v, f"{path}.financing.{k}") for k, v in fin.items()}
+    for key, rate in financing.items():
+        if rate > 1:
+            raise FundConfigError(f"{path}.financing.{key} must be an annual rate <= 1")
     return PodSpec(
         name=_name(d["name"], f"{path}.name"),
         strategy=sname,
@@ -494,6 +512,7 @@ def _parse_pod(value: object, path: str) -> PodSpec:
         ),
         costs=dict(costs),
         max_leverage=_dec(d.get("max_leverage", 5), f"{path}.max_leverage", Decimal("0.01")),
+        financing={k: v for k, v in financing.items() if v},
     )
 
 
@@ -857,13 +876,39 @@ def parse_fund_spec(spec: object) -> FundSpec:
 # --------------------------------------------------------------------------------------------
 
 
+# Ledger kinds of the backtest engine that are carry or financing cash flows.
+_CARRY_KINDS = ("funding", "cash_interest", "margin_interest", "borrow_fee")
+
+
+@dataclass(frozen=True)
+class CarryLine:
+    """One carry or financing component of a pod and whether the pod's P&L contains it.
+
+    ``status`` is ``booked`` (a cash flow posted by the backtest engine; ``amount`` is the
+    signed total of the pod ledger, pod currency), ``in_price`` (earned inside the price series,
+    no separate posting), ``not_booked`` (a real cash flow the simulation leaves out) or
+    ``not_modelled``.  ``hypothetical`` is set only for unbooked collateral interest when
+    ``analysis.risk_free > 0``: the first-order interest the pod's positive cash would have
+    earned at that rate (calendar days / 365, no compounding, no change in sizing).  It is a
+    disclosure: it is never added to the pod, platform or fund NAV.
+    """
+
+    component: str
+    status: str
+    symbols: tuple[str, ...]
+    amount: Decimal | None
+    note: str
+    hypothetical: Decimal | None = None
+
+
 @dataclass(frozen=True)
 class PodRun:
     """One pod: its backtest, its returns on the fund timeline and its recorded trial.
 
     ``returns[k]`` is the pod's compounded return over ``(timeline[k], timeline[k + 1]]`` per
     unit of capital (0.0 where the pod had no observation).  ``summary`` is
-    :func:`vietquant.analytics.performance_summary` of the pod's own equity curve.
+    :func:`vietquant.analytics.performance_summary` of the pod's own equity curve.  ``carry``
+    is the pod's carry scope (:class:`CarryLine`).
     """
 
     name: str
@@ -875,6 +920,7 @@ class PodRun:
     returns: tuple[float, ...]
     summary: dict[str, float | int | None]
     trial_id: str | None = None
+    carry: tuple[CarryLine, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -905,6 +951,8 @@ class FundSimulation:
     (``None`` before the first subscription has dealt).  ``firm_returns`` has
     ``len(dates) - 1`` entries (periods 1..T-1).  ``benchmark_returns`` is aligned to
     ``firm_returns``.  ``analytics`` is a JSON-safe dict (see :mod:`vietquant.fund.report`).
+    ``warnings`` has one line per distinct text, the pods it applies to first
+    (``"pod_a, pod_b: text"``).
     """
 
     spec: FundSpec
@@ -978,10 +1026,106 @@ def _pod_config(pod: PodSpec, universe: GlobalUniverse) -> BacktestConfig:
         "futures": FuturesConfig(),
         "cost": _cost_model(pod.costs),
     }
+    financing: dict[str, Any] = {}
     perps = {s: sch for s, sch in funding_schedules(universe).items() if s in pod.symbols}
     if perps:
-        fields["financing"] = Financing(funding=perps)
+        financing["funding"] = perps
+    if "cash_apr" in pod.financing:
+        financing["cash_apr"] = pod.financing["cash_apr"]
+    if "margin_apr" in pod.financing:
+        financing["margin_apr"] = pod.financing["margin_apr"]
+    if "borrow_apr" in pod.financing:
+        # securities only: a short future, perp or FX position borrows nothing
+        rate = pod.financing["borrow_apr"]
+        financing["borrow"] = {
+            s: rate
+            for s in pod.symbols
+            if universe.instruments[s].asset_class in (AssetClass.ETF, AssetClass.EQUITY)
+        }
+    if financing:
+        fields["financing"] = Financing(**financing)
     return BacktestConfig(**fields)
+
+
+def _carry_scope(
+    pod: PodSpec, universe: GlobalUniverse, result: BacktestResult, risk_free: float
+) -> tuple[CarryLine, ...]:
+    """What carry and financing the pod's P&L contains (see :class:`CarryLine`)."""
+    booked: dict[str, Decimal] = {}
+    for e in result.ledger:
+        if e.kind in _CARRY_KINDS:
+            booked[e.kind] = booked.get(e.kind, Decimal(0)) + e.amount
+    by_class: dict[AssetClass, list[str]] = {}
+    for s in pod.symbols:
+        by_class.setdefault(universe.instruments[s].asset_class, []).append(s)
+    lines: list[CarryLine] = []
+
+    def add(
+        component: str,
+        status: str,
+        symbols: Sequence[str],
+        note: str,
+        amount: Decimal | None = None,
+        hypothetical: Decimal | None = None,
+    ) -> None:
+        lines.append(CarryLine(component, status, tuple(symbols), amount, note, hypothetical))
+
+    perps = by_class.get(AssetClass.PERPETUAL, [])
+    funded = [s for s in perps if s in universe.funding]
+    if funded:
+        add("perp_funding", "booked", funded,
+            "funding rate x mark notional, three settlements a day",
+            amount=booked.get("funding", Decimal(0)))  # fmt: skip
+    if len(funded) < len(perps):
+        add("perp_funding", "not_booked", [s for s in perps if s not in universe.funding],
+            "the universe has no funding series for these perps")  # fmt: skip
+    futures = by_class.get(AssetClass.FUTURE, [])
+    if futures:
+        add("futures_carry", "in_price", futures,
+            "the continuous futures price earns the basis; no separate posting")  # fmt: skip
+        add("futures_roll", "not_modelled", futures,
+            "continuous series: no roll trades, roll costs or calendar-spread risk")  # fmt: skip
+    fx = by_class.get(AssetClass.FX, [])
+    if fx:
+        add("fx_rollover", "not_booked", fx,
+            "spot rollover (interest differential) is not posted; the universe carry panel is "
+            "a signal only")  # fmt: skip
+    shortable = [*by_class.get(AssetClass.ETF, []), *by_class.get(AssetClass.EQUITY, [])]
+    if shortable and "borrow_apr" in pod.financing:
+        add("short_borrow", "booked", shortable,
+            f"borrow fee {pod.financing['borrow_apr']} a year on short market value",
+            amount=booked.get("borrow_fee", Decimal(0)))  # fmt: skip
+    elif shortable:
+        add("short_borrow", "not_booked", shortable,
+            "short positions pay no borrow fee (set financing.borrow_apr)")  # fmt: skip
+    if "margin_apr" in pod.financing:
+        add("margin_loan", "booked", pod.symbols,
+            f"negative cash pays {pod.financing['margin_apr']} a year",
+            amount=booked.get("margin_interest", Decimal(0)))  # fmt: skip
+    elif min(result.cash) < 0:
+        borrowed = sum(1 for c in result.cash if c < 0)
+        add("margin_loan", "not_booked", pod.symbols,
+            f"cash was negative on {borrowed} of {len(result.cash)} bars (largest loan "
+            f"{-min(result.cash):,.0f}) and the loan paid no interest (set "
+            "financing.margin_apr)")  # fmt: skip
+    if "cash_apr" in pod.financing:
+        add("collateral_interest", "booked", pod.symbols,
+            f"positive cash earns {pod.financing['cash_apr']} a year",
+            amount=booked.get("cash_interest", Decimal(0)))  # fmt: skip
+        return tuple(lines)
+    hypothetical = None
+    if risk_free > 0:
+        rate = Decimal(repr(risk_free))
+        stamps, cash = result.timestamps, result.cash
+        hypothetical = Decimal(0)
+        for k in range(1, len(stamps)):
+            days = (from_ns(stamps[k]).date() - from_ns(stamps[k - 1]).date()).days
+            if days > 0 and cash[k - 1] > 0:
+                hypothetical += cash[k - 1] * rate * days / 365
+    add("collateral_interest", "not_booked", pod.symbols,
+        "cash and margin collateral earn 0% (set financing.cash_apr)",
+        hypothetical=hypothetical)  # fmt: skip
+    return tuple(lines)
 
 
 def _to_timeline(result: BacktestResult, timeline: Sequence[int]) -> tuple[float, ...]:
@@ -1340,9 +1484,11 @@ def run_fund(
 
     ``base_dir`` resolves relative ``*_file`` strategy parameters.  ``study`` (a
     :class:`~vietquant.research.study.Study`) or the spec's ``study`` block records every pod
-    backtest as a counted trial (``study_source`` labels the trials); a sealed lockbox hides its
-    bars from the run.  ``seed`` overrides the spec seed.  Deterministic per seed: the universe
-    and every pod are seeded, and nothing reads the clock.  Raises :class:`FundConfigError`.
+    backtest as a counted trial (``study_source`` labels the trials) carrying the
+    :func:`vietquant.experiments.fingerprint` of the universe bars the fund saw; a sealed lockbox
+    hides its bars from the run.  ``seed`` overrides the spec seed.  Deterministic per seed: the
+    universe and every pod are seeded, and nothing reads the clock.  Raises
+    :class:`FundConfigError`.
     """
     fs = spec if isinstance(spec, FundSpec) else parse_fund_spec(spec)
     seed = fs.seed if seed is None else seed
@@ -1363,6 +1509,11 @@ def run_fund(
     data = universe.data
     if study is not None and study.sealed_start_ns is not None:
         data = study.research_view(data)
+    data_print = None
+    if study is not None:
+        from vietquant.experiments import fingerprint
+
+        data_print = fingerprint(data)  # the universe after the research view, once per run
     have = set(data.symbols)
     for i, pod in enumerate(fs.pods):
         unknown = [s for s in pod.symbols if s not in have]
@@ -1374,7 +1525,7 @@ def run_fund(
         raise FundConfigError(f"analysis.benchmark {fs.benchmark!r} is not in the universe")
 
     # ---- pod backtests
-    pod_results: list[tuple[PodSpec, BacktestResult, str | None]] = []
+    pod_results: list[tuple[PodSpec, BacktestResult, str | None, int]] = []
     trial_ids: list[str] = []
     for i, pod in enumerate(fs.pods):
         params = _resolve_params(pod, universe, base_dir, f"pods[{i}].strategy.params")
@@ -1390,10 +1541,15 @@ def run_fund(
             )
         except (ValueError, TypeError, ArithmeticError) as exc:
             raise FundConfigError(f"pods[{i}] ({pod.name}): backtest failed: {exc}") from None
+        # Each pod is recorded on its own grid before weekend returns are compounded
+        # onto the firm's valuation dates. Never compare those grids as one study.
+        pod_ppy = fs.periods_per_year or infer_periods_per_year(result.timestamps)
         trial_id = None
         if study is not None:
             trial = study.record_backtest(
                 result,
+                risk_free=fs.risk_free,
+                periods_per_year=pod_ppy,
                 config={
                     "fund": fs.title,
                     "seed": seed,
@@ -1404,18 +1560,24 @@ def run_fund(
                         "capital": pod.capital,
                         "costs": pod.costs,
                         "max_leverage": str(pod.max_leverage),
+                        **(
+                            {"financing": {k: str(v) for k, v in pod.financing.items()}}
+                            if pod.financing
+                            else {}
+                        ),
                     },
                     "strategy": {"name": pod.strategy, "params": pod.params},
                 },
                 source=study_source,
                 label=f"{fs.title} / {pod.name}: {pod.strategy}",
+                data_fingerprint=data_print,
             )
             trial_id = str(trial.id)
             trial_ids.append(trial_id)
-        pod_results.append((pod, result, trial_id))
+        pod_results.append((pod, result, trial_id, pod_ppy))
 
     # ---- fund timeline
-    stamps = sorted({t for _, r, _ in pod_results for t in r.timestamps})
+    stamps = sorted({t for _, r, _, _ in pod_results for t in r.timestamps})
     weekday_only = any(s not in _universe.PERPS for pod in fs.pods for s in pod.symbols)
     timeline = [t for t in stamps if _weekday(t)] if weekday_only else stamps
     if len(timeline) < 3:
@@ -1423,7 +1585,7 @@ def run_fund(
     dates = tuple(from_ns(t).date() for t in timeline)
     ppy = fs.periods_per_year or (252 if weekday_only else 365)
     pods: list[PodRun] = []
-    for pod, result, trial_id in pod_results:
+    for pod, result, trial_id, pod_ppy in pod_results:
         eq = [float(v) for v in result.equity]
         pods.append(
             PodRun(
@@ -1434,8 +1596,17 @@ def run_fund(
                 pod.capital,
                 result,
                 _to_timeline(result, timeline),
-                _clean(performance_summary(list(result.timestamps), eq, periods_per_year=ppy)),
+                _clean(
+                    {
+                        **performance_summary(
+                            result.timestamps, eq, periods_per_year=pod_ppy, risk_free=fs.risk_free
+                        ),
+                        "periods_per_year": pod_ppy,
+                        "risk_free": fs.risk_free,
+                    }
+                ),
                 trial_id,
+                _carry_scope(pod, universe, result, fs.risk_free),
             )
         )
 
@@ -1496,7 +1667,41 @@ def run_fund(
     snapshot = _risk_snapshot(
         fs, universe, data, pods, platform, timeline, dates, admin_run, bench_prices
     )
-    warnings = [f"{p.name}: {w}" for p in pods for w in p.result.warnings]
+    pods_of: dict[str, list[str]] = {}  # warning text -> the pods it applies to, in pod order
+    for p in pods:
+        texts = list(p.result.warnings)
+        for c in p.carry:
+            if c.component == "margin_loan" and c.status == "not_booked":
+                texts.append(
+                    f"margin loan not charged: {c.note}; the pod's returns and the fund NAV are "
+                    "overstated by the missing interest"
+                )
+            elif c.component == "fx_rollover":
+                held = sorted({f.symbol for f in p.result.fills}.intersection(c.symbols))
+                if held:
+                    texts.append(
+                        f"trades FX spot ({', '.join(held)}) but no rollover is booked: the "
+                        "interest differential earned or paid on the position is missing from "
+                        "the pod's P&L and the fund NAV"
+                    )
+        for text in texts:
+            names = pods_of.setdefault(text, [])
+            if p.name not in names:
+                names.append(p.name)
+    # one line per text, the pods first: "pod_a, pod_b: text"
+    warnings = [f"{', '.join(names)}: {text}" for text, names in pods_of.items()]
+    unfunded = [
+        p.name
+        for p in pods
+        if any(c.component == "collateral_interest" and c.status == "not_booked" for c in p.carry)
+    ]
+    if fs.risk_free > 0 and unfunded:
+        warnings.append(
+            f"{', '.join(unfunded)}: book no collateral interest, but analysis.risk_free "
+            f"{fs.risk_free:g} is deducted in Sharpe and alpha, so their excess return is "
+            "understated; the hypothetical interest in each pod's carry scope is not added to NAV "
+            "(set pods[].financing.cash_apr to book it)"
+        )
     return FundSimulation(
         spec=fs,
         title=fs.title,
@@ -1516,7 +1721,7 @@ def run_fund(
         study_name=None if study is None else study.name,
         trial_ids=tuple(trial_ids),
         n_trials=None if study is None else study.n_trials,
-        warnings=tuple(dict.fromkeys(warnings)),
+        warnings=tuple(warnings),
     )
 
 
