@@ -43,6 +43,7 @@ __all__ = [
     "hft_payload",
     "optimization_payload",
     "portfolio_opt_payload",
+    "study_eligibility",
 ]
 
 SEARCH_WARNING = (
@@ -65,6 +66,9 @@ EVENT_WARNING = (
 ALLOCATION_WARNING = (
     "Allocations are fitted in sample on the supplied returns: they are not forecasts. Risk "
     "numbers use the historical scenarios of the same sample."
+)
+LEGACY_ELIGIBILITY_REASON = (
+    "This study report predates eligibility labels, so its verdict is read as limited."
 )
 _NS_PER_MS = 1_000_000
 MAX_BINS = 5
@@ -186,12 +190,25 @@ def _param_columns(
     return columns, kinds
 
 
+def study_eligibility(report: Mapping[str, Any]) -> tuple[str, list[str]]:
+    """``(eligibility, reasons)`` of a study report's dict: ``blocked``, ``limited`` or
+    ``eligible_within_record`` says how far the numerical ``verdict`` may be relied on.  A report
+    written before eligibility labels existed reads as ``limited``, with a reason saying so."""
+    eligibility = report.get("eligibility")
+    if eligibility is None:
+        return "limited", [LEGACY_ELIGIBILITY_REASON]
+    return str(eligibility), [str(r) for r in report.get("eligibility_reasons") or ()]
+
+
 def _study_block(study: Any) -> dict[str, Any] | None:
+    """The study's search-adjusted figures; ``verdict`` stays the report's numerical label and
+    ``eligibility`` with its reasons sits next to it (:func:`study_eligibility`)."""
     if study is None:
         return None
     report = study.report() if hasattr(study, "report") else study
     data = report.to_dict() if hasattr(report, "to_dict") else dict(report)
     best = data.get("best") or {}
+    eligibility, reasons = study_eligibility(data)
     return {
         "name": str(data.get("name", "")),
         "n_trials": int(data["n_trials"]),
@@ -202,6 +219,8 @@ def _study_block(study: Any) -> dict[str, Any] | None:
         "pbo": _opt(data.get("pbo")),
         "pbo_reason": data.get("pbo_reason"),
         "verdict": str(data["verdict"]),
+        "eligibility": eligibility,
+        "eligibility_reasons": reasons,
         "notes": [str(n) for n in data.get("notes", [])],
     }
 

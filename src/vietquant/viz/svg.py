@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from vietquant.viz.dashboard import validate_payload
+from vietquant.viz.provenance import data_label, legacy_label
 
 __all__ = [
     "SvgChart",
@@ -771,6 +772,18 @@ def _day(ms: float) -> str:
     return datetime.fromtimestamp(ms / 1000, UTC).strftime("%Y-%m-%d")
 
 
+def _provenance_line(payload: Mapping[str, Any]) -> str:
+    """The subtitle items with the data source and seed in place of the older bare label."""
+    items = [s for s in re.split(r"\s+\u00b7\s+", str(payload.get("subtitle") or "")) if s]
+    prov = payload.get("data_provenance")
+    if prov:
+        label, old = data_label(prov), legacy_label(prov)
+        items = [label if s == old else s for s in items]
+        if label not in items:
+            items.append(label)
+    return " \u00b7 ".join(items)
+
+
 def tearsheet(run: Any) -> str:
     """A standalone, printable HTML report for a backtest: KPIs, equity, drawdown, monthly
     heatmap, annual bars and the worst drawdowns, drawn as inline SVG (no JavaScript).
@@ -879,7 +892,7 @@ def tearsheet(run: Any) -> str:
             f"<th>Trough</th><th>Recovered</th><th>Length</th></tr>{rows}</table>"
         )
     warnings = "".join(f'<div class="warn">{_esc(w)}</div>' for w in payload.get("warnings", []))
-    sub = _esc(payload.get("subtitle", ""))
+    sub = _esc(_provenance_line(payload))
     stamp = _esc(payload.get("generated_at", ""))
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'

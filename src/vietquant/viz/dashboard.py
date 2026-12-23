@@ -19,6 +19,8 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from vietquant.viz.provenance import DATA_SOURCES
+
 __all__ = [
     "METRIC_FORMATS",
     "render_dashboard",
@@ -1152,6 +1154,8 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
     _check_metrics(data.get("metrics", []))
     if not all(isinstance(w, str) for w in _list(data.get("warnings", []), "warnings")):
         raise _fail("warnings must be strings")
+    if data.get("data_provenance") is not None:
+        _check_data_provenance(data["data_provenance"])
     {
         "backtest": _check_backtest,
         "orderbook": _check_orderbook,
@@ -1167,6 +1171,22 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
         "marl": _check_marl,
         **CHECKS,
     }[kind](data)
+
+
+def _check_data_provenance(value: object) -> None:
+    block = _mapping(value, "data_provenance")
+    if set(block) - {"source", "seed", "name"}:
+        raise _fail("data_provenance holds only source, seed and name")
+    if block.get("source") not in DATA_SOURCES:
+        raise _fail(f"data_provenance.source must be one of {', '.join(DATA_SOURCES)}")
+    seed = block.get("seed")
+    if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int) or seed < 0):
+        raise _fail("data_provenance.seed must be a non-negative integer")
+    if "seed" in block and block["source"] != "synthetic":
+        raise _fail("data_provenance.seed belongs to synthetic data")
+    name = block.get("name")
+    if name is not None and (not isinstance(name, str) or not name):
+        raise _fail("data_provenance.name must be a non-empty string")
 
 
 # ---------------------------------------------------------------- rendering
@@ -1188,12 +1208,17 @@ def _embed_json(value: object) -> str:
     )
 
 
-def _page(title: str, config: object) -> str:
+PAGE_LANGUAGES = ("en", "vi")
+
+
+def _page(title: str, config: object, lang: str = "en") -> str:
+    if lang not in PAGE_LANGUAGES:
+        raise ValueError(f"lang must be one of {', '.join(PAGE_LANGUAGES)}")
     script = _asset("dashboard.js")
     if "</script" in script.lower():
         raise ValueError("dashboard script must not contain a closing script tag")
     return (
-        '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f'<!doctype html>\n<html lang="{lang}">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         '<meta name="color-scheme" content="light dark">\n'
         '<meta name="theme-color" content="#f4f8f6" media="(prefers-color-scheme: light)">\n'
@@ -1206,10 +1231,13 @@ def _page(title: str, config: object) -> str:
     )
 
 
-def render_dashboard(payload: Mapping[str, Any]) -> str:
-    """Validates ``payload`` and returns a single self-contained HTML document."""
+def render_dashboard(payload: Mapping[str, Any], *, lang: str = "en") -> str:
+    """Validates ``payload`` and returns a single self-contained HTML document.
+
+    ``lang="vi"`` marks the page Vietnamese, so the dashboard translates its labels and notes when
+    it opens, as it does inside the app; numbers are the computed ones in both languages."""
     validate_payload(payload)
-    return _page(payload["title"], payload)
+    return _page(payload["title"], payload, lang)
 
 
 def write_dashboard(payload: Mapping[str, Any], path: str | Path) -> Path:

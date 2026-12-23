@@ -203,6 +203,27 @@ def test_optimization_needs_a_result_and_rejects_bad_payloads(search: dict[str, 
         validate_payload(broken)
 
 
+def test_study_block_keeps_the_verdict_and_says_how_far_it_holds(search: dict[str, Any]) -> None:
+    """The verdict stays the report's numerical label; eligibility sits next to it. A report
+    written before eligibility existed reads as limited and says why, never as eligible."""
+    report = search["study"].report().to_dict()
+    legacy = {k: v for k, v in report.items() if k not in ("eligibility", "eligibility_reasons")}
+    old = optimization_payload(search["result"], study=legacy)["study"]
+    assert old["verdict"] == report["verdict"]
+    assert old["eligibility"] == "limited" and old["eligibility_reasons"]
+    for eligibility, reasons in (("blocked", ["lockbox opened"]), ("eligible_within_record", [])):
+        given = {**report, "eligibility": eligibility, "eligibility_reasons": reasons}
+        block = optimization_payload(search["result"], study=given)["study"]
+        assert (block["verdict"], block["eligibility"]) == (report["verdict"], eligibility)
+        assert block["eligibility_reasons"] == reasons
+    payload = optimization_payload(search["result"], study=report)
+    _bad(payload, ["study", "eligibility"], "significant", "eligibility")
+    _bad(payload, ["study", "eligibility_reasons"], [3], "strings")
+    unlabelled = copy.deepcopy(payload)
+    del unlabelled["study"]["eligibility"], unlabelled["study"]["eligibility_reasons"]
+    validate_payload(unlabelled)  # a report exported before the labels still opens
+
+
 def test_walk_forward_only_payload(search: dict[str, Any]) -> None:
     payload = optimization_payload(walk_forward=search["walk"])
     validate_payload(payload)
