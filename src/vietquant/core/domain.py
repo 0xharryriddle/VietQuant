@@ -89,7 +89,7 @@ class OrderType(Enum):
     LIT = "lit"  # limit-if-touched: the mirror of STOP_LIMIT
     TRAILING_STOP = "trailing_stop"  # STOP whose level follows the market by ``trail``
     TRAILING_STOP_LIMIT = "trailing_stop_limit"  # trailing level, limit ``trail.limit_offset`` away
-    MTL = "mtl"  # market-to-limit: takes the best price, the remainder rests at that price
+    MTL = "mtl"  # market-to-limit: takes the best price, the remainder rests as a limit order
     PLO = "plo"  # HNX post-close limit order: priceless, fills only at the day's closing price
     NEGOTIATED = "negotiated"  # put-through: agreed ``limit_price``, no impact on board prices
 
@@ -98,7 +98,7 @@ class OrderType(Enum):
 
 class TimeInForce(Enum):
     GTC = "gtc"  # rests until filled or cancelled
-    DAY = "day"  # expires at the end of the bar/session that receives it
+    DAY = "day"  # one trading day on intraday bars, one eligible step on daily bars
     IOC = "ioc"  # fill what is possible immediately, cancel the rest
     FOK = "fok"  # fill completely immediately or not at all
     GTD = "gtd"  # rests until filled, cancelled or ``Order.expire_ts_ns``
@@ -186,6 +186,14 @@ class Instrument:
         lots = (abs(quantity) / self.lot_size).to_integral_value(rounding=ROUND_FLOOR)
         return (lots * self.lot_size).copy_sign(quantity) if lots else Decimal(0)
 
+    def tick_at(self, price: Decimal) -> Decimal:
+        """The price step in force at ``price``."""
+        return self.tick_size
+
+    def shift_price(self, price: Decimal, ticks: Decimal | int) -> Decimal:
+        """``price`` moved by ``ticks`` price steps (negative: down)."""
+        return price + ticks * self.tick_size
+
     def to_ticks(self, price: Decimal) -> int:
         steps = price / self.tick_size
         if steps != steps.to_integral_value():
@@ -235,7 +243,7 @@ class TrailKind(Enum):
 
     PRICE = "price"  # absolute price distance
     BPS = "bps"  # basis points of the running extreme
-    TICKS = "ticks"  # multiples of the instrument's tick size
+    TICKS = "ticks"  # price steps: the venue's tick ladder where rules apply, else tick_size
 
 
 @dataclass(frozen=True, slots=True)

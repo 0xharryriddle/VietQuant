@@ -35,8 +35,11 @@ def require(module: str) -> Any:
         parts = module.split(".")
         if exc.name not in {".".join(parts[: i + 1]) for i in range(len(parts))}:
             raise
+        from vietquant.distribution import extra_install_command
+
         raise ModuleNotFoundError(
-            f"{module} is required for this feature; install vietquant[data]", name=exc.name
+            f"{module} is required for this feature; {extra_install_command('data')}",
+            name=exc.name,
         ) from None
 
 

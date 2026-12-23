@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import shutil
 import sys
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -23,8 +24,11 @@ from vietquant.cli import parser as cli_parser
 from vietquant.cli.main import main
 from vietquant.distribution import (
     AGENTS_CLI_MODULES,
+    AGENTS_EXTRAS,
     AGENTS_PACKAGES,
     AgentsNotInstalled,
+    extra_install_command,
+    install_command,
     is_agents_module,
     needs_agents,
 )
@@ -182,8 +186,8 @@ def test_needs_agents_names_the_feature_the_distribution_and_the_command() -> No
         raise ModuleNotFoundError("No module named 'vietquant.card'", name="vietquant.card")
     message = str(raised.value)
     assert message.startswith("the card endpoint needs vietquant-agents, which is not installed")
-    assert 'pip install "vietquant-agents @ git+https://github.com/' in message
-    assert f"@v{vietquant.__version__}#subdirectory=packages/vietquant-agents" in message
+    assert 'install it with: pip install "vietquant @ git+' in message
+    assert message.endswith('#subdirectory=packages/vietquant-agents"')
     assert isinstance(raised.value, ModuleNotFoundError) and raised.value.name == "vietquant.card"
 
 
@@ -242,6 +246,111 @@ def test_a_command_of_the_agents_distribution_prints_one_line_and_exits_2(
     assert main([command, "--help"]) == 2
     line = _one_hint_line(capsys)
     assert f"'{command}' command" in line
+
+
+# --- the install command of the hint -----------------------------------------------------------
+
+_MAIN = "git+https://github.com/0xharryriddle/VietQuant.git@main"
+
+
+@pytest.fixture
+def installed_core(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[dict | None], None]:
+    """Put a ``vietquant`` install record first on ``sys.path``, with this ``direct_url.json``
+    (PEP 610) or, for ``None``, without one."""
+
+    def install(direct_url: dict | None) -> None:
+        record = tmp_path / f"vietquant-{vietquant.__version__}.dist-info"
+        record.mkdir()
+        (record / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: vietquant\nVersion: {vietquant.__version__}\n",
+            encoding="utf-8",
+        )
+        if direct_url is not None:
+            (record / "direct_url.json").write_text(json.dumps(direct_url), encoding="utf-8")
+        monkeypatch.syspath_prepend(str(tmp_path))
+
+    return install
+
+
+def test_the_hint_installs_both_distributions_at_the_commit_the_core_came_from(
+    core_only: None,
+    installed_core: Callable[[dict | None], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    commit = "0123456789abcdef0123456789abcdef01234567"
+    installed_core(
+        {
+            "url": "https://github.com/0xharryriddle/VietQuant.git",
+            "vcs_info": {"vcs": "git", "requested_revision": "main", "commit_id": commit},
+        }
+    )
+    assert main(["studio", "--help"]) == 2
+    source = f"git+https://github.com/0xharryriddle/VietQuant.git@{commit}"
+    assert _one_hint_line(capsys).endswith(
+        f'install it with: pip install "vietquant @ {source}" '
+        f'"vietquant-agents @ {source}#subdirectory=packages/vietquant-agents"'
+    )
+
+
+@pytest.mark.parametrize(
+    "direct_url",
+    [
+        None,
+        {"url": "file:///tmp/dist/vietquant-0.4.0-py3-none-any.whl", "archive_info": {}},
+        {"url": "file:///srv/VietQuant", "dir_info": {"editable": True}},
+        {"url": "file:///private/repo", "vcs_info": {"vcs": "git", "commit_id": "a" * 40}},
+        {
+            "url": "https://github.com/0xharryriddle/VietQuant.git",
+            "vcs_info": {"vcs": "git", "commit_id": "not-a-commit"},
+        },
+    ],
+    ids=["no-record", "wheel-file", "editable-checkout", "private-url", "invalid-ref"],
+)
+def test_without_a_git_commit_the_hint_installs_both_from_main_not_from_the_release_tag(
+    direct_url: dict | None,
+    core_only: None,
+    installed_core: Callable[[dict | None], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    installed_core(direct_url)
+    assert main(["studio", "--help"]) == 2
+    line = _one_hint_line(capsys)
+    assert line.endswith(
+        f'install it with: pip install "vietquant @ {_MAIN}" '
+        f'"vietquant-agents @ {_MAIN}#subdirectory=packages/vietquant-agents"'
+    )
+    assert f"@v{vietquant.__version__}" not in line
+
+
+def test_the_extras_of_the_agents_distribution_are_the_ones_its_pyproject_declares() -> None:
+    agents = tomllib.loads(
+        (REPO / "packages/vietquant-agents/pyproject.toml").read_text(encoding="utf-8")
+    )["project"]["optional-dependencies"]
+    core = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "optional-dependencies"
+    ]
+    assert set(AGENTS_EXTRAS) == set(agents) - {"all"}
+    assert not set(AGENTS_EXTRAS) & set(core)
+
+
+def test_an_extra_hint_installs_from_the_same_ref_as_the_agents_hint(
+    installed_core: Callable[[dict | None], None],
+) -> None:
+    commit = "0123456789abcdef0123456789abcdef01234567"
+    url = "https://github.com/0xharryriddle/VietQuant.git"
+    installed_core({"url": url, "vcs_info": {"vcs": "git", "commit_id": commit}})
+    source = f"git+{url}@{commit}"
+    assert extra_install_command("data") == f'pip install "vietquant[data] @ {source}"'
+    assert extra_install_command("studio") == (
+        f'pip install "vietquant @ {source}" '
+        f'"vietquant-agents[studio] @ {source}#subdirectory=packages/vietquant-agents"'
+    )
+    assert install_command() == (
+        f'pip install "vietquant @ {source}" '
+        f'"vietquant-agents @ {source}#subdirectory=packages/vietquant-agents"'
+    )
 
 
 def test_the_signal_feed_commands_need_the_agents_distribution_but_the_recorder_does_not(

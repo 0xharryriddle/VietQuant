@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,22 @@ def _load_quality_policy(path: Path | None) -> object | None:
     if not isinstance(policy, dict):
         raise ValueError("quality policy must be a JSON object")
     return policy
+
+
+def _file_error(exc: OSError) -> str:
+    """The one-line message for a local file a command could not read or write: the file and
+    the system's reason, never the content.  A server's port that is taken says so.
+
+    A missing file in a directory that exists can only fail a read: a write would create it.
+    """
+    if exc.errno == errno.EADDRINUSE:
+        return "the port is already in use; pass another one with --port"
+    cause = exc.strerror or type(exc).__name__
+    if exc.filename is None:
+        return f"unable to read or write a local file ({cause})"
+    name = str(exc.filename)
+    verb = "read" if exc.errno == errno.ENOENT and Path(name).parent.is_dir() else "read or write"
+    return f"cannot {verb} {name if name.isprintable() else repr(name)}: {cause}"
 
 
 def _column_mapping(values: Iterable[str]) -> dict[str, str]:
