@@ -120,8 +120,9 @@ def test_tau2_with_full_trials_gives_pass_hat_k_and_pass_at_k(tmp_path: Path):
     sims = [sim("0", t, 1.0) for t in (0, 1)] + [sim("1", 0, 1.0), sim("1", 1, 0.0)]
     path = write(tmp_path / "r.json", tau2_results(sims))
     doc = check(
-        external.import_result(SPECS["tau2-bench"], path, "m"), "tau2-bench", "external:tau2"
+        external.import_result(SPECS["tau2-bench"], path, "/me/m"), "tau2-bench", "external:tau2"
     )
+    assert (doc["model"], doc["label"]) == ("/me/m", "m")
     assert doc["metrics"]["pass^k"] == {"1": pytest.approx(0.75), "2": pytest.approx(0.5)}
     assert doc["metrics"]["mean"] == pytest.approx(0.75)
     assert doc["metrics"]["pass@k"]["2"] == pytest.approx(1.0)  # at least one success per task

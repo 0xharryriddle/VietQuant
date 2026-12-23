@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 
 from vietquant.numerics import cholesky, eigh
-from vietquant.numerics.special import normal_cdf, normal_ppf
+from vietquant.numerics.special import normal_cdf
 from vietquant.stats import acf, arma_acf
 from vietquant.stats.volatility import GarchModel
 from vietquant.synth.calibrate import fit_gbm
@@ -437,23 +437,24 @@ def _gbm_prob(rng) -> Draft:
 @register("gbm_interval_upper", "stochastic", 2, "Upper end of a 95% GBM interval")
 def _gbm_interval(rng) -> Draft:
     s0, mu, sigma, horizon, _ = _gbm_inputs(rng)
-    z = normal_ppf(0.975)
+    z = 1.96  # the z value both phrasings of the question state
     centre = math.log(s0) + (mu - 0.5 * sigma * sigma) * horizon
     spread = sigma * math.sqrt(horizon)
     upper = math.exp(centre + z * spread)
     return Draft(
         {"s0": s0, "mu": mu, "sigma": sigma, "horizon": horizon},
-        "vietquant.numerics.special.normal_ppf",
+        "S₀·exp((μ − σ²/2)T + z·σ√T) with the z = 1.96 the question states",
         number_key(upper, 2),
         lambda L: [
             t(
                 L,
                 f"A price follows dS = μS dt + σS dW with S₀ = {num(s0, L, 1)}, μ = "
                 f"{pct(mu, L, 0)} and σ = {pct(sigma, L, 0)} per year. What is the upper end "
-                f"of the central 95% interval of S after {num(horizon, L, 2)} years?",
+                f"of the central 95% interval of S after {num(horizon, L, 2)} years? Use "
+                "z = 1.96.",
                 f"Giá theo dS = μS dt + σS dW với S₀ = {num(s0, L, 1)}, μ = {pct(mu, L, 0)} và "
                 f"σ = {pct(sigma, L, 0)} mỗi năm. Đầu trên của khoảng giữa 95% của S sau "
-                f"{num(horizon, L, 2)} năm là bao nhiêu?",
+                f"{num(horizon, L, 2)} năm là bao nhiêu? Dùng z = 1,96.",
             ),
             t(
                 L,

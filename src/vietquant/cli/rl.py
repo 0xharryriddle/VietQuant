@@ -12,6 +12,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from vietquant.cli.common import _file_error
+from vietquant.distribution import extra_install_command
+
 
 def add_rl_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``rl`` and its subcommands on the top-level parser."""
@@ -93,10 +96,10 @@ def run_rl(args: argparse.Namespace) -> int:
         return _HANDLERS[args.rl_command](args)
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] in {"pandas", "polars", "pyarrow", "duckdb"}:
-            return _fail("this command needs optional packages: install vietquant[data]")
+            return _fail(f"this command needs optional packages: {extra_install_command('data')}")
         raise
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
     except (DataError, LabConfigError) as exc:
         return _fail(str(exc))
     except AssertionError as exc:

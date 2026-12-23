@@ -7,8 +7,8 @@ import math
 import re
 import statistics
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
-from statistics import NormalDist
 
 import pytest
 
@@ -237,7 +237,6 @@ def test_garch_keys_match_a_hand_recursion_and_the_half_life_formula():
 
 
 def test_gbm_keys_match_ito_closed_forms():
-    nd = NormalDist()
     for seed in SEEDS:
         p = inputs("gbm_fit_drift", seed)["prices"]
         logs = [math.log(b / a) for a, b in zip(p, p[1:], strict=False)]
@@ -251,8 +250,20 @@ def test_gbm_keys_match_ito_closed_forms():
         assert key("gbm_prob_above", seed).value == pytest.approx(phi(z), abs=1e-9)
         i = inputs("gbm_interval_upper", seed)
         s, mu, sg, t = i["s0"], i["mu"], i["sigma"], i["horizon"]
-        want = s * math.exp((mu - sg * sg / 2) * t + nd.inv_cdf(0.975) * sg * math.sqrt(t))
+        # z = 1.96, as both phrasings of the question state
+        want = s * math.exp((mu - sg * sg / 2) * t + 1.96 * sg * math.sqrt(t))
         assert key("gbm_interval_upper", seed).value == pytest.approx(want)
+
+
+def test_gbm_interval_upper_states_z_and_its_key_follows_it():
+    for phrasing_seed in range(40):
+        example = tasks.generate("gbm_interval_upper", seed=phrasing_seed, lang="en")
+        assert "z = 1.96" in example.prompt
+        vietnamese = tasks.generate("gbm_interval_upper", seed=phrasing_seed, lang="vi")
+        assert "z = 1,96" in vietnamese.prompt
+    # seed 15: the stated z gives 177.246 and the exact quantile 177.244, so 177.25 is right
+    example = tasks.generate("gbm_interval_upper", seed=15, lang="en")
+    assert verify.score(example.answer, "Final answer: 177.25") == 1.0
 
 
 def test_roll_spread_matches_the_serial_covariance_of_price_changes():
@@ -377,7 +388,6 @@ def test_notional_is_price_times_size_in_exact_decimals():
 
 
 def test_ab_keys_match_welch_and_the_two_arm_sample_size_formula():
-    nd = NormalDist()
     for seed in SEEDS:
         i = inputs("ab_welch_t", seed)
         a, b = i["a"], i["b"]
@@ -386,11 +396,22 @@ def test_ab_keys_match_welch_and_the_two_arm_sample_size_formula():
             (statistics.fmean(a) - statistics.fmean(b)) / se
         )
         j = inputs("ab_blocks_needed", seed)
-        z = nd.inv_cdf(0.975) + nd.inv_cdf(0.80)
-        n = math.ceil(2 * z * z * j["sd"] ** 2 / j["effect"] ** 2)
+        # z = 1.96 and 0.84, as the question states, in exact arithmetic
+        n = math.ceil(Fraction(2) * Fraction("2.8") ** 2 * j["sd"] ** 2 / j["effect"] ** 2)
         assert key("ab_blocks_needed", seed).value == n
-        # with 1.96 and 0.84, as the question says, the answer is within a block or two
-        assert abs(math.ceil(2 * 2.8**2 * j["sd"] ** 2 / j["effect"] ** 2) - n) <= 3
+
+
+def test_ab_blocks_needed_takes_an_exact_whole_number_of_blocks_as_it_is():
+    # sd 100, effect 40: 2 × 7.84 × 100² / 40² = 156800 / 1600 = 98 exactly, so 98 blocks
+    for seed in range(400):
+        example = tasks.generate("ab_blocks_needed", seed=seed, lang="en")
+        if example.meta["inputs"] == {"sd": 100, "effect": 40}:
+            break
+    else:
+        raise AssertionError("no problem with sd 100 and effect 40 in 400 seeds")
+    assert example.answer.value == 98
+    assert example.response().rstrip().endswith("98 blocks")
+    assert "98.00 → 98" in example.response()
 
 
 RIGHT = {

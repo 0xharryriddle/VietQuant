@@ -19,11 +19,14 @@ Only the standard library is used.  The transport is injectable: a callable
 :class:`~vietquant.evalbench.runners.TransportError` (with ``status``) on failure.  429 and 5xx
 answers and dropped connections are retried with exponential backoff; 401/403 become an
 :class:`~vietquant.evals.core.EvalError` that names the dataset page where the terms are accepted.
+A file that ends early is noticed by its ``Content-Length``; a server that sends none gives no way
+to tell a short file from a whole one, unless the source has a pinned ``sha256``.
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import itertools
 import json
 import os
@@ -94,14 +97,13 @@ class _KeepAuthOnSameHost(urllib.request.HTTPRedirectHandler):
         return new
 
 
-def _stream(response: Any) -> Iterator[bytes]:
+def _stream(response: http.client.HTTPResponse) -> Iterator[bytes]:
     try:
-        while True:
-            chunk = response.read(_CHUNK)
-            if not chunk:
-                return
+        while chunk := response.read(_CHUNK):
             yield chunk
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        if response.length:  # a connection that closes early ends like a whole file
+            raise TransportError(f"download interrupted ({response.length} bytes missing)")
+    except (OSError, http.client.HTTPException) as exc:
         raise TransportError(f"download interrupted ({type(exc).__name__})") from None
     finally:
         response.close()
@@ -117,7 +119,7 @@ def urllib_get(timeout: float = 60.0) -> Transport:
             response = opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as exc:
             raise TransportError(f"HTTP {exc.code}", status=exc.code) from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (OSError, http.client.HTTPException) as exc:
             raise TransportError(f"request failed ({type(exc).__name__})") from None
         return _stream(response)
 

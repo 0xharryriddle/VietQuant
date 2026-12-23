@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vietquant.core.jsonio import _json_lines
+from vietquant.distribution import extra_install_command
 from vietquant.training import decontam
 from vietquant.training.export import write_jsonl
 from vietquant.training.records import TrainingDataError
@@ -377,13 +379,14 @@ def _row(fmt: str, item: Any, spec: Any, index: int) -> dict[str, Any]:
 
 
 def write_parquet(path: Path, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Write ``rows`` as one parquet file with pyarrow (``pip install 'vietquant[data]'``)."""
+    """Write ``rows`` as one parquet file with pyarrow (the ``data`` extra)."""
     try:
         import pyarrow as pa
         import pyarrow.parquet as pq
     except ImportError:
         raise TrainingDataError(
-            "parquet output needs pyarrow: pip install 'vietquant[data]' (JSONL is always written)"
+            f"parquet output needs pyarrow: {extra_install_command('data')} "
+            "(JSONL is always written)"
         ) from None
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(pa.Table.from_pylist([dict(r) for r in rows]), path)
@@ -455,7 +458,7 @@ def from_evals(
         raise TrainingDataError(f"formats must be from {', '.join(FORMATS)}; got {unknown}")
     if parquet and not _have_pyarrow():
         raise TrainingDataError(
-            "--parquet needs pyarrow: pip install 'vietquant[data]' (or drop --parquet)"
+            f"--parquet needs pyarrow: {extra_install_command('data')} (or drop --parquet)"
         )
     specs = resolve(selector)
     skipped = {s.id: r for s in specs if (r := _skip_reason(s))}
@@ -776,9 +779,7 @@ def decontaminate_dir(
             "exact_duplicates": 0,
             "overlaps": Counter(),
         }
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if not line.strip():
-                continue
+        for number, line in _json_lines(path.read_text(encoding="utf-8")):
             try:
                 row = json.loads(line)
             except json.JSONDecodeError:

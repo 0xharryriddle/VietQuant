@@ -66,6 +66,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from vietquant.core.jsonio import _json_lines
+from vietquant.evalbench.runners import model_name
 from vietquant.evals.core import BenchmarkSpec, EvalError, EvalItem, Target, item_id
 
 __all__ = ["HARNESSES", "export_tasks", "import_result", "read_xlsx_rows"]
@@ -121,11 +123,7 @@ def _read_rows(path: Path, *, sheet: str | None = None) -> list[dict[str, Any]]:
             with path.open(encoding="utf-8-sig", newline="") as handle:
                 return list(csv.DictReader(handle))
         if suffix == ".jsonl":
-            return [
-                json.loads(line)
-                for line in path.read_text(encoding="utf-8").splitlines()
-                if line.strip()
-            ]
+            return [json.loads(line) for _, line in _json_lines(path.read_text(encoding="utf-8"))]
     except (ValueError, OSError) as exc:
         raise EvalError(f"{path}: cannot read rows ({exc})") from None
     doc = _read_json(path)
@@ -604,10 +602,11 @@ def import_result(
     settings.update({k: v for k, v in parsed.settings.items() if v is not None})
     settings["n"] = n
     source_sha = _sha(parsed.sources)
+    name = label or model_name(model)
     body = json.dumps(
         {
             "items_sha256": sha,
-            "model": label or model,
+            "model": name,
             "runner": runner,
             "settings": settings,
             "source_sha256": source_sha,
@@ -623,7 +622,7 @@ def import_result(
         "split": spec.eval_split,
         "items_sha256": sha,
         "model": model,
-        "label": label or model,
+        "label": name,
         "runner": runner,
         "settings": settings,
         "date": date or datetime.now(UTC).date().isoformat(),

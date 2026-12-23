@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import socket
+import threading
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -108,6 +110,27 @@ def test_streamed_chunks_are_joined() -> None:
     fake = Fake({GH + "a.bin": [iter([b"ab", b"cd", b"ef"])]})
     root = F.fetch(spec(Source("github", "o/r", REV, ("a.bin",))), transport=fake)
     assert (root / "a.bin").read_bytes() == b"abcdef"
+
+
+def test_a_download_that_breaks_off_is_no_whole_file(monkeypatch) -> None:
+    whole, asked = b'{"id": 1}\n{"id": 2}\n', []
+    monkeypatch.setattr(F, "_sleep", lambda seconds: None)
+
+    def serve(server: socket.socket) -> None:
+        for sent in (10, len(whole)):  # the first connection closes after one of two lines
+            connection, _ = server.accept()
+            with connection:
+                asked.append(connection.recv(65_536))
+                head = f"HTTP/1.1 200 OK\r\nContent-Length: {len(whole)}\r\n\r\n"
+                connection.sendall(head.encode() + whole[:sent])
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        thread = threading.Thread(target=serve, args=(server,), daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.getsockname()[1]}/items.jsonl"
+        root = F.fetch(spec(Source("url", paths=(url,))), transport=F.urllib_get(5))
+        thread.join(5)
+    assert len(asked) == 2 and (root / "items.jsonl").read_bytes() == whole
 
 
 def test_pinned_sha256_mismatch_is_rejected() -> None:

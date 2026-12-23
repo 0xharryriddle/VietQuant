@@ -7,15 +7,21 @@ The loop behind STaR, RFT and on-policy preference data, with the same rewards a
 1. read prompts that carry a ground truth: the ``rlvr``, ``verl`` or ``trl`` files of
    ``vietquant training from-evals``, or the ``rlvr`` files of a ``vietquant training build``;
 2. sample ``n`` completions per prompt from any OpenAI-compatible endpoint;
-3. grade each completion; a completion is *accepted* when its reward is at least ``threshold``;
+3. grade each completion; a completion is *accepted* when its reward is at least ``threshold``.
+   One that was cut off at ``max_tokens`` is neither accepted nor rejected: as training text it
+   would teach the model to stop in the middle of a sentence;
 4. write
 
    * ``sft/train.chat.jsonl``: prompt plus an accepted completion (``keep`` accepted completions
-     per prompt, the shortest first, distinct texts only);
+     per prompt, distinct texts only, ranked by :data:`SELECTION`: completions that show
+     working before the final answer first, then those nearest the median length of the
+     accepted ones, so the loop does not drift towards bare guessed numbers);
    * ``dpo/train.dpo.jsonl``: TRL conversational pairs, an accepted completion as ``chosen`` and
      a rejected one as ``rejected`` (``pairs`` per prompt), from prompts with both;
-   * ``stats.json``: per source benchmark, prompts, samples, the share of accepted samples,
-     pass@n (prompts with at least one accepted sample), and rows written;
+   * ``stats.json``: per source benchmark, prompts, how many failed (a request error left them
+     with fewer than ``n`` samples), samples, how many were cut off, the share of accepted samples,
+     how many of the prompts that did not fail are solved (at least one accepted sample) and their
+     share (pass@n), and rows written;
    * ``manifest.json``: every file with rows, bytes and SHA-256.
 
 Rows keep the source row's ``id``, benchmark and licence.  Nothing is invented: every kept text is
@@ -32,9 +38,32 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vietquant.core.jsonio import _json_lines
 from vietquant.training.records import TrainingDataError
 
-__all__ = ["RftReport", "load_prompts", "rejection_sample", "write_rft"]
+__all__ = ["SELECTION", "RftReport", "load_prompts", "rejection_sample", "write_rft"]
+
+#: How ``write_rft`` ranks accepted completions (recorded in ``stats.json``).
+SELECTION = "working shown first, then nearest the median accepted length, then shorter"
+
+
+def _shows_working(text: str) -> bool:
+    """True when ``text``, reasoning removed, has a non-empty line before the line that states
+    its final answer."""
+    from vietquant.training.verify import split_final
+
+    found = split_final(text)
+    return found is not None and bool(found[0].rpartition("\n")[0].strip())
+
+
+def _rank_accepted(texts: Iterable[str]) -> list[str]:
+    """Distinct accepted completions in :data:`SELECTION` order."""
+    unique = sorted(set(texts))
+    if not unique:
+        return []
+    lengths = sorted(len(t) for t in unique)
+    median = lengths[len(lengths) // 2]
+    return sorted(unique, key=lambda t: (not _shows_working(t), abs(len(t) - median), len(t), t))
 
 
 def _json_field(value: Any) -> Any:
@@ -74,9 +103,7 @@ def load_prompts(paths: Iterable[Path | str], *, limit: int | None = None) -> li
     seen: set[str] = set()
     for path in paths:
         path = Path(path)
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if not line.strip():
-                continue
+        for number, line in _json_lines(path.read_text(encoding="utf-8")):
             try:
                 row = json.loads(line)
                 messages = _messages(row)
@@ -123,10 +150,11 @@ def load_prompts(paths: Iterable[Path | str], *, limit: int | None = None) -> li
 class RftReport:
     """What :func:`rejection_sample` found: graded samples per item and summary counts."""
 
-    graded: dict[str, list[tuple[str, float]]]  # item id -> [(completion, reward)]
+    graded: dict[str, list[tuple[str, float]]]  # item id -> [(complete completion, reward)]
     errors: dict[str, str] = field(default_factory=dict)
     usage: dict[str, int] = field(default_factory=dict)
     settings: dict[str, Any] = field(default_factory=dict)
+    cut_off: dict[str, int] = field(default_factory=dict)  # item id -> samples left out
 
 
 def rejection_sample(
@@ -157,12 +185,18 @@ def rejection_sample(
     graded: dict[str, list[tuple[str, float]]] = {}
     for item in items:
         samples = generation.responses.get(item.id, [])
-        graded[item.id] = [(text, reward(text, item.target)) for text in samples]
+        cuts = generation.cut_off.get(item.id, [])
+        graded[item.id] = [
+            (text, reward(text, item.target))
+            for text, cut in zip(samples, cuts, strict=True)
+            if not cut
+        ]
     return RftReport(
         graded,
         dict(generation.errors),
         dict(generation.usage),
         {**generation.settings, "n": n, "seed": seed, "model": config.model},
+        {ident: sum(cuts) for ident, cuts in generation.cut_off.items()},
     )
 
 
@@ -185,20 +219,22 @@ def write_rft(
     out = Path(out)
     sft_rows: list[dict[str, Any]] = []
     dpo_rows: list[dict[str, Any]] = []
-    stats: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"prompts": 0, "samples": 0, "accepted": 0, "solved": 0, "sft": 0, "dpo": 0}
-    )
+    counts = ("prompts", "failed", "samples", "cut_off", "accepted", "solved", "sft", "dpo")
+    stats: dict[str, dict[str, Any]] = defaultdict(lambda: dict.fromkeys(counts, 0))
     for item in items:
         samples = report.graded.get(item.id, [])
+        cut_off = report.cut_off.get(item.id, 0)
         row = stats[item.benchmark]
         row["prompts"] += 1
-        row["samples"] += len(samples)
-        good = sorted({t for t, r in samples if r >= threshold}, key=lambda t: (len(t), t))
+        row["failed"] += item.id in report.errors
+        row["samples"] += len(samples) + cut_off
+        row["cut_off"] += cut_off
+        good = _rank_accepted(t for t, r in samples if r >= threshold)
         bad = sorted(
             {t for t, r in samples if r < threshold} - set(good), key=lambda t: (len(t), t)
         )
         row["accepted"] += sum(1 for _, r in samples if r >= threshold)
-        row["solved"] += bool(good)
+        row["solved"] += bool(good) and item.id not in report.errors
         prompt = [dict(m) for m in item.messages]
         source = {
             "id": item.id,
@@ -229,6 +265,7 @@ def write_rft(
         files[-1]["path"] = "dpo/train.dpo.jsonl"
     summary = {
         "settings": report.settings,
+        "selection": SELECTION,
         "threshold": threshold,
         "keep": keep,
         "pairs": pairs,
@@ -238,7 +275,7 @@ def write_rft(
             name: {
                 **row,
                 "accept_rate": row["accepted"] / row["samples"] if row["samples"] else 0.0,
-                "pass_at_n": row["solved"] / row["prompts"] if row["prompts"] else 0.0,
+                "pass_at_n": row["solved"] / max(row["prompts"] - row["failed"], 1),
             }
             for name, row in sorted(stats.items())
         },

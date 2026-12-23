@@ -55,6 +55,7 @@ import importlib.util
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from vietquant.distribution import extra_install_command
 from vietquant.rl import sb3
 from vietquant.rl.agents import Agent
 from vietquant.rl.core import Env, Wrapper
@@ -166,7 +167,7 @@ class _ExtraAgent(SB3Agent):
         if not available(self.algo):
             raise ValueError(
                 f"deep-RL algorithm {self.algo!r} needs sb3-contrib, stable-baselines3 and "
-                "torch; install the optional [drl] extra: pip install 'vietquant[drl]'"
+                f"torch; {extra_install_command('drl')}"
             )
         register()  # train_sb3 / SB3Agent resolve the algorithm through sb3's tables
         super().__init__(observation_space, action_space, **params)

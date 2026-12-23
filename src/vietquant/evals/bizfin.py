@@ -38,6 +38,7 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
+from vietquant.core.jsonio import _json_at
 from vietquant.evals.core import EvalError, Score, Target, register_scorer, strip_reasoning
 from vietquant.evals.rouge import final_block
 
@@ -45,6 +46,7 @@ __all__ = ["KINDS", "oracle_response"]
 
 KINDS = ("ids_partial", "ids_exact", "order", "dialog_map", "number", "letters", "interval")
 
+_OPENING = re.compile(r"[{\[]")
 _NUMBER = re.compile(r"-?\d+\.?\d*|\.\d+")
 _NUM = r"[-+]?\d+(?:\.\d+)?"
 _BRACE_OPEN, _BRACE_CLOSE = r"\{\{?", r"\}\}?"
@@ -56,25 +58,19 @@ _INTERVAL_BOXED = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _BRACKET_PAIR = re.compile(rf"\[\s*({_NUM})\s*,\s*({_NUM})\s*\]")
-_BOXED = re.compile(r"boxed\{(.*?)\}", re.DOTALL)
+_BOXED = re.compile(r"boxed\{([^{}]*)\}")
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
-_DECODER = json.JSONDecoder()
+_INTEGER = re.compile(r"(?<!\d)-?\d{1,18}(?!\d)")
 
 
 def _json_values(text: str) -> Iterator[Any]:
     """Every top-level JSON object or array found in ``text``, left to right."""
-    index = 0
-    while index < len(text):
-        if text[index] in "{[":
-            try:
-                value, end = _DECODER.raw_decode(text, index)
-            except ValueError:
-                index += 1
-                continue
-            yield value
-            index = end
-        else:
-            index += 1
+    opened = _OPENING.search(text)
+    while opened is not None:
+        read = _json_at(text, opened.start())
+        if read is not None:
+            yield read[0]
+        opened = _OPENING.search(text, opened.end() if read is None else read[1])
 
 
 def _ints(items: Any) -> list[int] | None:
@@ -85,7 +81,7 @@ def _ints(items: Any) -> list[int] | None:
         return None
     out = []
     for item in items:
-        match = re.search(r"-?\d+", str(item))
+        match = _INTEGER.search(str(item))
         if match is None:
             return None
         out.append(int(match.group()))
@@ -137,22 +133,23 @@ def _gold_ints(value: Any) -> list[int]:
 
 
 def _ids(target: Target, body: str, partial: bool) -> Score:
-    gold = _gold_ints(target.value)
-    got = _answer_ints(body)
-    if got is None:
-        return Score(0.0, body[-200:], detail="unreadable")
-    if sorted(got) == sorted(gold):
-        return Score(1.0, str(got))
-    if partial and got and set(got) <= set(gold):
-        return Score(round(len(got) / len(gold), 2), str(got), detail="partial")
-    return Score(0.0, str(got))
+    gold = set(_gold_ints(target.value))
+    ids = _answer_ints(body)
+    if ids is None:
+        return Score(0.0, body[-200:], detail="unreadable", unread=True)
+    got = set(ids)  # a reply that repeats an id names it once
+    if got == gold:
+        return Score(1.0, str(ids))
+    if partial and got and got <= gold:
+        return Score(round(len(got) / len(gold), 2), str(ids), detail="partial")
+    return Score(0.0, str(ids))
 
 
 def _order(target: Target, body: str) -> Score:
     gold = _gold_ints(target.value)
     got = _answer_ints(body)
     if got is None:
-        return Score(0.0, body[-200:], detail="unreadable")
+        return Score(0.0, body[-200:], detail="unreadable", unread=True)
     return Score(1.0 if got == gold else 0.0, str(got))
 
 
@@ -162,13 +159,13 @@ def _dialog_map(target: Target, body: str) -> Score:
     for value in reversed(list(_json_values(body))):
         if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
             for item in value:
-                key = item.get("description_id", item.get("描述编号"))
+                key = _INTEGER.search(str(item.get("description_id", item.get("描述编号"))))
                 ints = _ints(item.get("answer"))
                 if key is not None and ints is not None:
-                    predicted[int(key)] = sorted(ints)
+                    predicted[int(key.group())] = sorted(ints)
             break
     if not predicted:
-        return Score(0.0, body[-200:], detail="unreadable")
+        return Score(0.0, body[-200:], detail="unreadable", unread=True)
     right = sum(1 for key, ids in gold.items() if predicted.get(key) == ids)
     return Score(right / len(gold), f"{right}/{len(gold)} descriptions")
 
@@ -176,7 +173,7 @@ def _dialog_map(target: Target, body: str) -> Score:
 def _number(target: Target, body: str) -> Score:
     raw = _answer_value(body)
     if raw is None:
-        return Score(0.0, body[-200:], detail="unreadable")
+        return Score(0.0, body[-200:], detail="unreadable", unread=True)
     got, want = _number_of(raw), _number_of(target.value)
     if got is not None and want is not None:
         ok = abs(got - want) < target.abs_tol
@@ -187,7 +184,7 @@ def _number(target: Target, body: str) -> Score:
 def _letters(target: Target, body: str) -> Score:
     found = _BOXED.findall(body)
     if not found:
-        return Score(0.0, body[-200:], detail="no boxed answer")
+        return Score(0.0, body[-200:], detail="no boxed answer", unread=True)
     strip = re.compile(r"[,，\s]")
     got = strip.sub("", found[-1]).upper()
     return Score(1.0 if got == strip.sub("", str(target.value)).upper() else 0.0, got)
@@ -202,7 +199,7 @@ def _interval(target: Target, body: str) -> Score:
     else:
         numbers = re.findall(_NUM, tail[-300:])
         if not numbers:
-            return Score(0.0, body[-200:], detail="no answer_boxed")
+            return Score(0.0, body[-200:], detail="no answer_boxed", unread=True)
         centre = float(numbers[-1])
     spans = _INTERVAL_BOXED.findall(tail) or _BRACKET_PAIR.findall(tail[-600:])
     if not spans:

@@ -63,6 +63,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, ClassVar
 
+from vietquant.distribution import extra_install_command
 from vietquant.rl.agents import Agent, Record, _argmax, _check_mask, _int, _num
 from vietquant.rl.core import Env
 from vietquant.rl.spaces import Box, Discrete
@@ -83,7 +84,6 @@ __all__ = [
 ]
 
 _STATE_VERSION = 1
-_EXTRA_HINT = "install the optional [drl] extra: pip install 'vietquant[drl]'"
 _DISTRIBUTIONS = ("none", "c51", "qr")
 
 
@@ -96,7 +96,7 @@ def _torch() -> Any:
     try:
         import torch
     except ModuleNotFoundError:
-        raise ValueError(f"torch agents need PyTorch; {_EXTRA_HINT}") from None
+        raise ValueError(f"torch agents need PyTorch; {extra_install_command('drl')}") from None
     return torch
 
 

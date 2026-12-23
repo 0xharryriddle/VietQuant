@@ -25,14 +25,13 @@ from collections.abc import Sequence
 from typing import NamedTuple
 
 from vietquant.evals.core import EvalError, Score, Target, register_scorer, strip_reasoning
+from vietquant.training.verify import after_final_line, extract_tagged
 
 __all__ = ["RougeScore", "final_block", "rouge_scores", "tokenize"]
 
 _ASCII_JUNK = re.compile(r"[^a-z0-9]+")
 _UNICODE_TOKEN = re.compile(r"[^\W_]+")
 METRICS = ("rouge1", "rouge2", "rougeL")
-_MARK = re.compile(r"^[ \t]*(?:\*\*)?(?:final answer|đáp án)\s*(?:\*\*)?\s*:", re.I | re.M)
-_TAG = re.compile(r"<answer>(.*?)</answer>", re.I | re.S)
 
 
 def final_block(response: str) -> str:
@@ -40,11 +39,11 @@ def final_block(response: str) -> str:
     marker (it may span several lines), else the last ``<answer>`` span, else the whole reply
     without its reasoning block."""
     body = strip_reasoning(response)
-    marks = list(_MARK.finditer(body))
-    if marks:
-        return body[marks[-1].end() :].strip()
-    tags = _TAG.findall(body)
-    return tags[-1].strip() if tags else body
+    marked = after_final_line(body)
+    if marked is not None:
+        return marked[1].strip()
+    tagged = extract_tagged(body)
+    return body if tagged is None else tagged.strip()
 
 
 class RougeScore(NamedTuple):

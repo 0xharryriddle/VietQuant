@@ -55,12 +55,13 @@ print(f"số lệnh {trading['trades']}, phí đã trả {trading['fees']:.0f}")
 
 ```output
 tổng lợi suất -5.77% so với chuẩn so sánh -10.33%
-Sharpe -0.28, sụt giảm tối đa -12.35%, số kỳ 399
+Sharpe -0.34, sụt giảm tối đa -12.35%, số kỳ 399
 số lệnh 4, phí đã trả 7827
 ```
 
 Bốn lệnh trong 400 thanh là quá ít để kết luận điều gì. Cách đọc đúng là xem số lệnh, chuẩn so
-sánh, chi phí và mức sụt giảm trước khi nhìn lợi suất chính.
+sánh, chi phí và mức sụt giảm trước khi nhìn lợi suất chính. Tệp có thanh giá cho mọi ngày trong
+tuần nên tỷ lệ Sharpe tính 365 thanh mỗi năm; thanh chỉ có ngày làm việc thì tính 252.
 
 ## 3. Kiểm tra nhìn trước
 

@@ -46,7 +46,7 @@ __all__ = ["graph_scores", "node_scores", "parse_workflow", "workflow_graph"]
 
 DEFAULT_THRESHOLD = 0.5
 _NODE = re.compile(r"\d+[:.] (.+)")
-_EDGE = re.compile(r"\(\s*(\d+|START)\s*,\s*(\d+|END)\s*\)")
+_EDGE = re.compile(r"\(\s*(\d{1,9}|START)\s*,\s*(\d{1,9}|END)\s*\)")
 _MAX_SORTS = 20
 _MAX_SORT_NODES = 10
 
@@ -302,7 +302,7 @@ def _score_graph_f1(target: Target, response: str) -> Score:
     threshold = float(target.meta.get("threshold", DEFAULT_THRESHOLD))
     pred = parse_workflow(strip_reasoning(response))
     if pred is None:
-        return Score(0.0, None, detail="no workflow graph found in the response")
+        return Score(0.0, None, detail="no workflow graph found in the response", unread=True)
     graph = graph_scores(pred, gold, threshold)
     seq = node_scores(pred, gold, threshold)
     return Score(

@@ -40,6 +40,7 @@ from vietquant.card.page import (
     tokens_css,
     top_nav,
 )
+from vietquant.evalbench.runners import model_name
 from vietquant.evals.core import EvalError, EvalItem, macro_f1, mcc, normalize_text
 
 __all__ = [
@@ -111,12 +112,36 @@ def label_of(result: Mapping[str, Any]) -> str:
     return str(result.get("label") or result["model"])
 
 
+def _check_names(results: Iterable[Mapping[str, Any]]) -> None:
+    """Refuse two models that share a name because neither has a label, like the directories
+    ``sft/checkpoint-500`` and ``dpo/checkpoint-500``: their results would be put together."""
+    models: dict[str, str] = {}
+    for r in results:
+        name, model = label_of(r), r["model"]
+        if name == model_name(model) and models.setdefault(name, model) != model:
+            raise EvalError(f"{models[name]} and {model} are both called {name}; use --label")
+
+
+def _unread(result: Mapping[str, Any]) -> float | None:
+    """Share of the samples in which the scorer found no single answer; ``None`` for results
+    that do not record it (imported ones, and files written before the field)."""
+    count = result.get("unread")
+    return None if count is None else count / sum(map(len, result["samples"].values()))
+
+
 def item_scores(result: Mapping[str, Any]) -> dict[str, float]:
     """Per item: the mean score over its samples."""
     out = {}
     for ident, samples in result["samples"].items():
         out[ident] = sum(float(s["score"]) for s in samples) / len(samples) if samples else 0.0
     return out
+
+
+def failed_items(result: Mapping[str, Any]) -> set[str]:
+    """The items with a request that failed for good or without the judge's verdict.  Their missing
+    samples score 0, which says nothing about the model.  (The ``errors`` of an imported result
+    are notes about items that it leaves out.)"""
+    return {i for i in result.get("errors") or () if i in result["samples"]}
 
 
 # ---------------------------------------------------------------------- metrics
@@ -273,6 +298,8 @@ def _result_row(result: Mapping[str, Any]) -> dict[str, Any]:
         "macro_f1": m.get("macro_f1"),
         "mcc": m.get("mcc"),
         "missing": result.get("missing", 0),
+        "failed": len(failed_items(result)),
+        "unread": _unread(result),
         "items_sha256": result["items_sha256"],
         "date": result.get("date", ""),
         "config_hash": result.get("config_hash", ""),
@@ -296,6 +323,7 @@ def suite_result(
     labels = {label_of(r) for r in results}
     if len(labels) > 1:
         raise EvalError(f"a suite result covers one model; got {', '.join(sorted(labels))}")
+    _check_names(results)
     seen = Counter(r["benchmark"] for r in results)
     dupes = sorted(b for b, c in seen.items() if c > 1)
     if dupes:
@@ -331,6 +359,8 @@ def suite_markdown(suite: Mapping[str, Any]) -> str:
     extra = any(r.get("macro_f1") is not None for r in suite["benchmarks"])
     if extra:
         header += ["macro-F1", "MCC"]
+    counts = _counts(suite["benchmarks"])
+    header += [_BOARD_WORDS["en"][name] for name in counts]
     body = []
     for r in suite["benchmarks"]:
         n = r["n_samples"]
@@ -345,7 +375,7 @@ def suite_markdown(suite: Mapping[str, Any]) -> str:
         ]
         if extra:
             row += [_fmt(r.get("macro_f1")), _fmt(r.get("mcc"))]
-        body.append(row)
+        body.append(row + _count_cells(r, counts, "en"))
     lines += _table(header, body, right_from=2)
     lines += [
         "",
@@ -371,6 +401,8 @@ def report_markdown(results: Sequence[Mapping[str, Any]]) -> str:
         "0).",
         "",
     ]
+    for name in _counts([_result_row(r) for r in results]):
+        lines += [_BOARD_WORDS["en"][f"{name}_note"], ""]
     return "\n".join(lines)
 
 
@@ -395,6 +427,7 @@ def build_leaderboard(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """
     if not results:
         raise EvalError("a leaderboard needs at least one result")
+    _check_names(results)
     by_bench: dict[str, list[Mapping[str, Any]]] = {}
     for r in results:
         by_bench.setdefault(r["benchmark"], []).append(r)
@@ -475,6 +508,14 @@ _BOARD_WORDS: dict[str, dict[str, Any]] = {
         "none": "{models} on {benchmarks}; none has a result for all.",
         "incomplete": "not on every benchmark",
         "unranked": "Models without a result for every benchmark are not ranked.",
+        "unread": "Unread",
+        "unread_note": "Unread is the share of replies in which the scorer found no single "
+        "answer. They score 0, so a high share can mean that a model ignored the answer format "
+        "rather than that it was wrong.",
+        "failed": "Failed",
+        "failed_note": "Failed counts the items with a request that failed or without the judge's "
+        "verdict. They score 0 here, which says nothing about the model: rerun with the same "
+        "--cache file to retry them.",
         "table": "Leaderboard",
         "notes": "Notes",
         "sort": "Sort by {name}",
@@ -505,6 +546,14 @@ _BOARD_WORDS: dict[str, dict[str, Any]] = {
         "none": "{models} trên {benchmarks}; không mô hình nào có kết quả cho mọi bộ.",
         "incomplete": "thiếu bộ đánh giá",
         "unranked": "Mô hình thiếu kết quả ở một bộ đánh giá thì không được xếp hạng.",
+        "unread": "Không đọc được",
+        "unread_note": "Không đọc được là tỷ lệ câu trả lời mà bộ chấm không tìm thấy một đáp "
+        "án duy nhất. Các câu đó được 0 điểm, nên tỷ lệ cao có thể do mô hình không theo đúng "
+        "mẫu trả lời chứ chưa chắc trả lời sai.",
+        "failed": "Số câu lỗi",
+        "failed_note": "Số câu lỗi gồm các câu gửi yêu cầu thất bại hoặc chưa có kết quả của mô "
+        "hình chấm. Các câu đó đang tính 0 điểm, không phản ánh năng lực của mô hình: hãy chạy "
+        "lại với cùng tệp --cache để thử lại.",
         "table": "Bảng xếp hạng",
         "notes": "Cách đọc bảng",
         "sort": "Sắp xếp theo {name}",
@@ -559,8 +608,29 @@ def _board_statement(board: Mapping[str, Any], lang: str) -> str:
     return w["leads"].format(label=top["label"], macro=_pct_lang(top["macro"], lang), **counts)
 
 
+def _counts(rows: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The columns that only a table with such replies has: ``unread`` and ``failed``."""
+    rows = list(rows)
+    return [name for name in ("unread", "failed") if any(r.get(name) for r in rows)]
+
+
+def _count_cells(row: Mapping[str, Any], counts: Sequence[str], lang: str) -> list[str]:
+    cells = {
+        "unread": _pct_lang(row.get("unread"), lang),
+        "failed": str(row["failed"]) if "failed" in row else "—",
+    }
+    return [cells[name] for name in counts]
+
+
+def _board_notes(board: Mapping[str, Any], w: Mapping[str, Any]) -> list[str]:
+    counts = _counts(r for data in board["benchmarks"].values() for r in data["rows"])
+    return [*w["limits"], *(w[f"{name}_note"] for name in counts)]
+
+
 def _bench_rows(data: Mapping[str, Any], lang: str) -> list[list[str]]:
-    """Rank, model, mean, interval, pass@1, pass@n and maj@n of one benchmark, as text."""
+    """Rank, model, mean, interval, pass@1, pass@n, maj@n and, where a model has any, the share
+    of unread replies and the number of failed items of one benchmark, as text."""
+    counts = _counts(data["rows"])
     rows = []
     for r in data["rows"]:
         n = r["n_samples"]
@@ -573,6 +643,7 @@ def _bench_rows(data: Mapping[str, Any], lang: str) -> list[list[str]]:
                 _pct_lang(r.get("pass@1"), lang),
                 _pct_lang(r.get(f"pass@{n}"), lang) if n > 1 else "—",
                 _pct_lang(r.get("maj@n"), lang) if n > 1 else "—",
+                *_count_cells(r, counts, lang),
             ]
         )
     return rows
@@ -606,8 +677,9 @@ def board_markdown(board: Mapping[str, Any], *, lang: str = "en") -> str:
             "",
         ]
         sub = [[r[0], r[1], f"{r[2]} ({r[3]})", *r[4:]] for r in _bench_rows(data, lang)]
-        lines += _table([w["rank"], w["model"], w["mean_ci"], "pass@1", "pass@n", "maj@n"], sub, 2)
-    lines += ["", *(f"- {text}" for text in w["limits"]), ""]
+        heads = [w["rank"], w["model"], w["mean_ci"], "pass@1", "pass@n", "maj@n"]
+        lines += _table([*heads, *(w[name] for name in _counts(data["rows"]))], sub, 2)
+    lines += ["", *(f"- {text}" for text in _board_notes(board, w)), ""]
     return "\n".join(lines)
 
 
@@ -673,9 +745,10 @@ def board_html(
         *(f"{b}: {_count(w, 'items', board['benchmarks'][b]['n_items'])}" for b in names),
     ]
     sections = []
-    heads = (w["rank"], w["model"], w["mean"], w["ci"], "pass@1", "pass@n", "maj@n")
+    base_heads = (w["rank"], w["model"], w["mean"], w["ci"], "pass@1", "pass@n", "maj@n")
     for b in names:
         data = board["benchmarks"][b]
+        heads = (*base_heads, *(w[name] for name in _counts(data["rows"])))
         rows = [
             "<tr>"
             + "".join(
@@ -700,7 +773,7 @@ def board_html(
         )
     head = head_tags(lang=lang, title=title, description=cut(statement), docs=docs)
     nav = top_nav(docs=docs, trail=((title, None),))
-    limits = "".join(f"<li>{e(t)}</li>" for t in w["limits"])
+    limits = "".join(f"<li>{e(t)}</li>" for t in _board_notes(board, w))
     return "\n".join(
         [
             "<!doctype html>",
@@ -773,6 +846,41 @@ def make_card(
                 "severity": "high",
                 "title": f"{result['missing']} item(s) had no response and scored 0",
                 "fix": "Rerun with the same --cache file to retry the failed requests.",
+            }
+        )
+    ungraded = [i for i in failed_items(result) if any(s["response"] for s in result["samples"][i])]
+    if ungraded:
+        findings.append(
+            {
+                "id": "ungraded_responses",
+                "severity": "high",
+                "title": f"{len(ungraded)} item(s) lack the judge's verdict or some of their "
+                "samples, which score 0",
+                "fix": "Rerun with the same --cache file to retry what failed.",
+            }
+        )
+    if result.get("unread"):
+        findings.append(
+            {
+                "id": "unread_responses",
+                "severity": "medium",
+                "title": f"{_pct(_unread(result))} of the responses held no single answer that "
+                "the scorer could read, and scored 0",
+                "fix": "Read them in the result file. If the model answers in another form, ask "
+                "for a last line `Final answer: ...` in its prompt, or raise --max-tokens when "
+                "they are cut off.",
+            }
+        )
+    if result.get("cut_off"):
+        replies = sum(map(len, result["samples"].values()))
+        findings.append(
+            {
+                "id": "cut_off_responses",
+                "severity": "medium",
+                "title": f"{_pct(result['cut_off'] / replies)} of the responses were cut off at "
+                "the token limit",
+                "fix": "Raise the token limit (--max-tokens) and rerun: a response that stops "
+                "before its answer scores 0 whatever the model knows.",
             }
         )
     boot = m.get("bootstrap", {})

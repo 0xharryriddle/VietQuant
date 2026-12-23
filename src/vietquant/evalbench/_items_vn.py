@@ -18,6 +18,7 @@ from vietquant.evalbench._common import LETTERS, choice_prompt, item_id, nfc, sh
 from vietquant.evalbench.tasks import Item
 from vietquant.markets import Phase, get_market, get_rulebook
 from vietquant.markets.vn import price_limits
+from vietquant.markets.vn_history import share_release
 from vietquant.studio.facts import format_value
 from vietquant.training.records import LANGS, Answer
 from vietquant.training.tasks import SYSTEM
@@ -128,9 +129,7 @@ def _settle(rng: random.Random) -> _Draft:
     )
     start, end = rng.choice(windows)
     trade = rng.choice(book.at(start).rules.calendar.trading_days(start, end))
-    rules = book.at(trade).rules
-    n = rules.settlement_days
-    first_sale = rules.calendar.add_trading_days(trade, n)
+    release = share_release(book.at(trade).rules, trade)
     return _Draft(
         lambda lg: t(
             lg,
@@ -141,9 +140,12 @@ def _settle(rng: random.Random) -> _Draft:
             "toán có hiệu lực vào ngày đó và lịch nghỉ lễ Việt Nam. Ngày nào cổ phiếu được bán "
             "lần đầu?",
         ),
-        Answer("date", first_sale.isoformat()),
+        Answer("date", release.day.isoformat()),
+        # The key comes from vietquant.markets.vn_history.share_release; the source keeps its
+        # published text, since a changed text would change the shipped sets' hashes (their
+        # trade dates release after exactly the rules' settlement_days).
         "vietquant.markets.get_rulebook('vn.hose').at(date).rules.settlement_days",
-        {"trade": trade.isoformat(), "settlement_days": n},
+        {"trade": trade.isoformat(), "settlement_days": release.days},
     )
 
 

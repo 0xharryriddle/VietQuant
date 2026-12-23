@@ -41,11 +41,18 @@ def _outputs(parser: argparse.ArgumentParser) -> None:
         metavar="YYYY-MM-DD",
         help="run date to record in the result file (default: today, UTC)",
     )
+    parser.add_argument(
+        "--training-relation",
+        choices=("bank", "none"),
+        help="record whether the model was trained or tuned on VietQuant's training bank "
+        "('bank') or not ('none'); shown on the card and the leaderboard",
+    )
 
 
 def add_evalbench_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``evalbench`` and its subcommands on the top-level parser."""
     from vietquant.evalbench.runners import BASELINES
+    from vietquant.evalbench.tasks import VERSIONS
 
     bench = commands.add_parser(
         "evalbench",
@@ -59,8 +66,10 @@ def add_evalbench_parser(commands: argparse._SubParsersAction) -> None:
     )
     actions = bench.add_subparsers(dest="evalbench_command", required=True)
 
-    info = actions.add_parser("info", help="describe the task set: counts, hash, generators")
-    info.add_argument("--set", dest="task_set", default="v1")
+    info = actions.add_parser(
+        "info", help="describe the task set: counts, hash, scorer policy, family overlap"
+    )
+    info.add_argument("--set", dest="task_set", default=VERSIONS[-1], choices=VERSIONS)
     info.add_argument("--json", action="store_true", help="print JSON")
 
     export = actions.add_parser("export", help="write the items as JSONL")
@@ -140,7 +149,9 @@ def run_evalbench_command(args: argparse.Namespace) -> int:
     except (BenchError, TrainingDataError) as exc:
         return _fail(str(exc))
     except OSError as exc:
-        return _fail(f"unable to read or write a local file ({exc.strerror or 'error'})")
+        from vietquant.cli.common import _file_error
+
+        return _fail(_file_error(exc))
     except (ValueError, TypeError, UnicodeError) as exc:
         return _fail(str(exc) or "invalid evalbench input")
 
@@ -154,28 +165,45 @@ def _selection(args: argparse.Namespace) -> tuple[Any, Any]:
 
 def _info(args: argparse.Namespace) -> int:
     from vietquant.evalbench import tasks
+    from vietquant.training import identity
 
     ts = tasks.build(args.task_set)
-    info = {
+    info: dict[str, Any] = {
         "version": ts.version,
         "sha256": ts.sha256,
+        "scorer_policy": ts.policy,
         **ts.counts(),
         "quant_generators": list(tasks.QUANT_GENERATORS),
-        "quant_seed_range": [
+    }
+    if ts.version == "v1":
+        info["quant_seed_range"] = [
             tasks.EVAL_SEED_BASE,
             tasks.EVAL_SEED_BASE + tasks.QUANT_SEEDS_PER_GENERATOR - 1,
-        ],
-    }
+        ]
+    else:
+        info["quant_heldout_policy"] = identity.HELDOUT_POLICY
+        info["family_overlap"] = ts.family_overlap()
     if args.json:
         print(json.dumps(info, indent=2, ensure_ascii=False))
         return 0
-    print(f"evalbench {ts.version}  sha256 {ts.sha256}")
+    print(f"evalbench {ts.version}  sha256 {ts.sha256}  scorer {ts.policy}")
     print(
         f"{info['items']} items: " + ", ".join(f"{k} {v}" for k, v in info["by_category"].items())
     )
     print("languages: " + ", ".join(f"{k} {v}" for k, v in info["by_lang"].items()))
-    lo, hi = info["quant_seed_range"]
-    print(f"quant: {len(tasks.QUANT_GENERATORS)} generators, held-out seeds {lo}..{hi}")
+    if ts.version == "v1":
+        lo, hi = info["quant_seed_range"]
+        print(f"quant: {len(tasks.QUANT_GENERATORS)} generators, held-out seeds {lo}..{hi}")
+        return 0
+    print(
+        f"quant: {len(tasks.QUANT_GENERATORS)} generators, inputs from the held-out partition "
+        f"{identity.HELDOUT_POLICY} (no training recipe draws them)"
+    )
+    overlap = info["family_overlap"]
+    print(
+        "in a training-bank family: "
+        + ", ".join(f"{k} {v['bank_family']}/{v['items']}" for k, v in overlap.items())
+    )
     return 0
 
 
@@ -191,16 +219,19 @@ def _today() -> str:
 
 
 def _command(args: argparse.Namespace) -> str:
-    """The command that reruns this evaluation (no endpoint, no credentials)."""
+    """The command that reruns this evaluation (no endpoint, no credentials, no paths)."""
+    from vietquant.evalbench.runners import model_name
+
     parts = ["vietquant", "evalbench", args.evalbench_command]
     if args.evalbench_command == "score":
-        parts += [str(args.responses), "--model", args.model]
+        parts += [args.responses.name, "--model", model_name(args.model)]
+        parts += ["--ignore-unknown"] if args.ignore_unknown else []
     else:
         parts.append(args.runner)
         if args.runner == "openai":
             parts += [
                 "--model",
-                args.model,
+                model_name(args.model),
                 *(["--label", args.label] if args.label else []),
                 "--temperature",
                 str(args.temperature),
@@ -212,8 +243,7 @@ def _command(args: argparse.Namespace) -> str:
             parts += [flag, value]
     if args.limit:
         parts += ["--limit", str(args.limit)]
-    if args.task_set != "v1":
-        parts += ["--set", args.task_set]
+    parts += ["--set", args.task_set]
     return shlex.join(parts)
 
 
@@ -231,7 +261,7 @@ def _evaluate(args: argparse.Namespace) -> int:
     with meter:
         if args.evalbench_command == "score":
             output = runners.run_answers(items, args.responses, ignore_unknown=args.ignore_unknown)
-            runner, model = "answers", args.model
+            runner, model = "answers", runners.model_name(args.model)
         elif args.runner == "openai":
             if not args.model:
                 raise BenchError("--model is required for the openai runner")
@@ -247,20 +277,22 @@ def _evaluate(args: argparse.Namespace) -> int:
             def progress(done: int, total: int) -> None:
                 print(f"\r{done}/{total} answered", end="", file=sys.stderr, flush=True)
 
-            output = runners.run_openai(
-                items,
-                config,
-                cache=args.cache,
-                concurrency=args.concurrency,
-                on_progress=progress,
-            )
-            print(file=sys.stderr)
-            runner, model = "openai", args.label or args.model
+            try:
+                output = runners.run_openai(
+                    items,
+                    config,
+                    cache=args.cache,
+                    concurrency=args.concurrency,
+                    on_progress=progress,
+                )
+            finally:
+                print(file=sys.stderr)  # the end of the progress line
+            runner, model = "openai", args.label or runners.model_name(args.model)
         else:
             output = runners.run_baseline(args.runner, items)
             runner, model = args.runner, args.label or args.model or f"baseline-{args.runner}"
         meter.add_llm(output.usage["calls"], output.usage["tokens"])
-    graded = score.grade(items, output.responses)
+    graded = score.grade(items, output.responses, policy=full.policy)
     run_date = args.date or _today()
     result = score.make_result(
         selection,
@@ -272,6 +304,8 @@ def _evaluate(args: argparse.Namespace) -> int:
         full=full,
         errors=sorted(output.errors),
         usage=output.usage,
+        training_relation=args.training_relation,
+        cut_off=len(output.cut_off),
     )
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -317,7 +351,8 @@ def _print_summary(result: dict[str, Any], args: argparse.Namespace) -> None:
     o = s["overall"]
     print(
         f"{result['model']} ({result['runner']}): {o['mean']:.1%} "
-        f"(95% CI {o['ci_low']:.1%} to {o['ci_high']:.1%}) on {o['n']} items"
+        f"(95% CI {o['ci_low']:.1%} to {o['ci_high']:.1%}) on {o['n']} items, "
+        f"evalbench {result['task_set']['version']}, scorer {result['scorer_policy']}"
     )
     for name, v in s["by_category"].items():
         print(f"  {name:<9} {v['mean']:.1%}  n={v['n']}")
@@ -325,6 +360,9 @@ def _print_summary(result: dict[str, Any], args: argparse.Namespace) -> None:
         print(f"  {name:<9} {v['mean']:.1%}  n={v['n']}")
     if result["missing"]:
         print(f"  {result['missing']} item(s) had no response and scored 0")
+    if result.get("cut_off"):
+        option = "--max-tokens" if args.evalbench_command == "run" else "it"
+        print(f"  replies cut off at the token limit: {result['cut_off']}; raise {option}")
     for label, path in (("result", args.out), ("card", args.card), ("details", args.details)):
         if path:
             print(f"wrote {label} {path}")

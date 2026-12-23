@@ -6,6 +6,7 @@ import argparse
 import json
 from dataclasses import replace
 from importlib import import_module
+from pathlib import Path
 
 import pytest
 
@@ -16,7 +17,19 @@ from vietquant.evals import core, fetch, registry
 from vietquant.evals.benchmarks import builtin, numeric, oracle_response
 from vietquant.evals.core import BenchmarkSpec, EvalError, EvalItem, Score, Target, score
 from vietquant.plugins import PluginError
+from vietquant.training import identity
 from vietquant.training import tasks as bank
+from vietquant.training.build import parse_recipe, recipe_problems
+
+ROOT = Path(__file__).resolve().parents[1]
+#: The recipe of the published fine-tune (examples/training/finetune_mlx.py).
+FINETUNE = {
+    "name": "vietquant-exercises-sft",
+    "seed": 7,
+    "langs": ["vi", "en"],
+    "splits": {"validation": 0.03, "test": 0.0},
+    "sft": {"n": 4000, "reasoning": True, "formats": ["chat"]},
+}
 
 
 @pytest.fixture(scope="module")
@@ -67,9 +80,82 @@ def test_bank_seeds_are_disjoint_from_evalbench_and_training(bank_items) -> None
 
 
 def test_builtin_adapters_reject_other_splits() -> None:
-    for name in ("vietquant-evalbench-v1", "vietquant-bank-heldout"):
+    for spec in builtin.SPECS:
         with pytest.raises(EvalError):
-            list(registry.adapter(name)(None, "train"))
+            list(registry.adapter(spec.id)(None, "train"))
+
+
+def _problem(item: EvalItem) -> tuple[str, str]:
+    """The bank problem an item poses: its generator and drawn inputs, regenerated from the
+    generator and seed it records (independent of the input digests)."""
+    example = bank.generate(item.meta["generator"], seed=item.meta["seed"], lang=item.lang)
+    return example.task, json.dumps(example.meta["inputs"], sort_keys=True, default=str)
+
+
+@pytest.fixture(scope="module")
+def published_training_problems() -> set[tuple[str, str]]:
+    recipes = [FINETUNE, json.loads((ROOT / "examples/training/recipe.json").read_text())]
+    return {
+        (e.task, json.dumps(e.meta["inputs"], sort_keys=True, default=str))
+        for recipe in recipes
+        for family in recipe_problems(parse_recipe(recipe)).values()
+        for e in family
+    }
+
+
+@pytest.mark.parametrize("bench", ["vietquant-evalbench-v2", "vietquant-bank-heldout-v2"])
+def test_heldout_benchmarks_pose_no_problem_of_the_published_recipes(
+    bench: str, published_training_problems: set[tuple[str, str]]
+) -> None:
+    items = [i for i in registry.adapter(bench)(None, "test") if "generator" in i.meta]
+    assert len(items) >= 136
+    assert not {_problem(i) for i in items} & published_training_problems
+    assert all(identity.is_heldout(i.meta["input_digest"]) for i in items)
+    assert all(i.meta["bank_families"] == [i.meta["generator"]] for i in items)
+
+
+def test_v1_benchmarks_held_out_seeds_but_not_problems(
+    bank_items, evalbench_items, published_training_problems: set[tuple[str, str]]
+) -> None:
+    # R09-11: the seed ranges of v1 still pose problems the published recipes train on
+    assert {_problem(i) for i in bank_items} & published_training_problems
+    quant = [i for i in evalbench_items if "generator" in i.meta]
+    assert {_problem(i) for i in quant} & published_training_problems
+
+
+def test_bank_heldout_v2_covers_generators_in_both_languages_without_repeats() -> None:
+    items = list(registry.adapter("vietquant-bank-heldout-v2")(None, "test"))
+    generators = {g.name for g in bank.list_generators()}
+    # a concept generator asks one fixed question and draws only the order of its options, so
+    # a held-out order would repeat a training question with its options and right answer
+    concepts = {
+        name
+        for name in generators
+        if set(bank.generate(name, seed=0, lang="en").meta["inputs"]) == {"concept", "order"}
+    }
+    assert len(concepts) == 7
+    assert {i.meta["generator"] for i in items} == generators - concepts
+    assert not any(i.target.value["type"] == "choice" for i in items)
+    per_problem: dict[str, set[str]] = {}
+    for item in items:
+        per_problem.setdefault(item.meta["input_digest"], set()).add(item.lang)
+    assert all(langs == {"vi", "en"} for langs in per_problem.values())
+    assert len(per_problem) * 2 == len(items)
+    for item in items[:40]:
+        assert score(item.target, oracle_response(item)).value == 1.0, item.id
+
+
+def test_evalbench_wrappers_grade_under_their_version_policy() -> None:
+    for bench, policy in (
+        ("vietquant-evalbench-v1", "answer/1"),
+        ("vietquant-evalbench-v2", "answer/2"),
+    ):
+        item = next(iter(registry.adapter(bench)(None, "test")))
+        assert item.target.meta["policy"] == policy
+        reply = oracle_response(item)
+        hidden = f"<think>\n{reply}\n</think>\nI could not finish."
+        # the published grader read answers inside the reasoning; answer/2 does not
+        assert score(item.target, hidden).value == (1.0 if policy == "answer/1" else 0.0)
 
 
 def test_specs_are_complete() -> None:
@@ -128,9 +214,10 @@ def test_suites_name_known_ids_and_drop_missing_modules() -> None:
     assert all(registry.get(i).tier == "core" for i in registry.SUITES["all-core"])
     assert {"finqa", "tatqa"} <= set(registry.SUITES["finance-core"])
     assert set(registry.SUITES["long-context"]) == {"docfinqa", "multihiertt", "secque"}
-    assert {"vietquant-evalbench-v1", "vietquant-bank-heldout"} <= set(
+    assert {"vietquant-evalbench-v2", "vietquant-bank-heldout-v2"} <= set(
         registry.SUITES["quant-core"]
     )
+    assert "vietquant-evalbench-v1" not in registry.SUITES["vn"]
 
 
 def test_select_filters_combine() -> None:

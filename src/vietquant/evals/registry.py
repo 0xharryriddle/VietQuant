@@ -43,8 +43,8 @@ MODULES = ("numeric", "knowledge", "nlp", "agentic", "builtin")
 #: Suites as written down; ``all-core`` and ``all`` are computed from the usable specs.
 _DECLARED: dict[str, tuple[str, ...]] = {
     "quant-core": (
-        "vietquant-evalbench-v1",
-        "vietquant-bank-heldout",
+        "vietquant-evalbench-v2",
+        "vietquant-bank-heldout-v2",
         "financemath",
         "financereasoning",
     ),
@@ -75,7 +75,7 @@ _DECLARED: dict[str, tuple[str, ...]] = {
         "bizfinbench-v2",
         "worfbench",
     ),
-    "vn": ("vmlu", "vietquant-evalbench-v1", "vietquant-bank-heldout"),
+    "vn": ("vmlu", "vietquant-evalbench-v2", "vietquant-bank-heldout-v2"),
     "long-context": ("docfinqa", "multihiertt", "secque"),
     "frontier": (
         "financereasoning",

@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 
 from vietquant.cli.main import main
-from vietquant.training.build import build, example_recipe, parse_recipe, verify_build
+from vietquant.training.build import (
+    build,
+    example_recipe,
+    parse_recipe,
+    recipe_problems,
+    verify_build,
+)
 from vietquant.training.records import TrainingDataError
 
 SMALL = {
@@ -103,3 +109,83 @@ def test_cli_build_sample_and_errors(tmp_path: Path, capsys) -> None:
     listing = json.loads(capsys.readouterr().out)
     assert len(listing["generators"]) >= 36 and listing["scenarios"]
     assert example_recipe()["name"]
+
+
+def _problems(rows) -> set[tuple[str, str]]:
+    """Generator and drawn inputs of bank examples (independent of the input digests)."""
+    return {(e.task, json.dumps(e.meta["inputs"], sort_keys=True, default=str)) for e in rows}
+
+
+SMALL_SPACE = {
+    "name": "small-space",
+    "seed": 7,
+    "langs": ["vi", "en"],
+    "sft": {
+        "n": 400,
+        "generators": ["min_backtest_length", "garch_half_life"],
+        "formats": ["chat"],
+    },
+}
+
+
+def test_recipe_benchmarks_drop_the_problems_a_benchmark_poses(tmp_path: Path) -> None:
+    from vietquant.evals.fetch import load_items
+    from vietquant.training import tasks
+
+    legacy = load_items("vietquant-bank-heldout", offline=True)
+    posed = {
+        (i.meta["generator"], json.dumps(e.meta["inputs"], sort_keys=True, default=str))
+        for i in legacy
+        for e in [tasks.generate(i.meta["generator"], seed=i.meta["seed"], lang=i.lang)]
+    }
+    plain = recipe_problems(parse_recipe(SMALL_SPACE))["sft"]
+    assert _problems(plain) & posed  # the v1 seed range repeats these small-space problems
+    recipe = parse_recipe(
+        {**SMALL_SPACE, "decontaminate": {"benchmarks": ["vietquant-bank-heldout"]}}
+    )
+    kept = recipe_problems(recipe)["sft"]
+    assert kept and not _problems(kept) & posed
+    result = build(recipe, tmp_path / "ds")
+    assert result.stats["decontaminated_problems"]["sft"] == len(plain) - len(kept)
+    assert sum(result.manifest["counts"]["sft"].values()) == len(kept)
+    assert result.manifest["task_identity"]["heldout_policy"] == "inputs-v1"
+    assert result.manifest["python"].count(".") == 1
+    row = json.loads((tmp_path / "ds" / "sft" / "train.chat.jsonl").read_text().splitlines()[0])
+    assert len(row["meta"]["input_digest"]) == 32
+
+
+@pytest.mark.parametrize(
+    ("section", "match"),
+    [
+        ({"n": 13}, "reference files, benchmarks or both"),
+        ({"benchmarks": []}, "benchmarks: a non-empty list"),
+        ({"benchmarks": "vietquant-bank-heldout"}, "benchmarks: a non-empty list"),
+    ],
+)
+def test_decontaminate_section_needs_a_reference(section: dict, match: str) -> None:
+    with pytest.raises(TrainingDataError, match=match):
+        parse_recipe({"name": "x", "seed": 1, "rlvr": {"n": 1}, "decontaminate": section})
+
+
+def test_cli_overlap_counts_exact_and_family_overlap(tmp_path: Path, capsys) -> None:
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(SMALL_SPACE), encoding="utf-8")
+    against = "vietquant-bank-heldout-v2,vietquant-bank-heldout"
+    argv = ["training", "overlap", str(recipe), "--against", against, "--json"]
+    assert main(argv) == 0
+    report = json.loads(capsys.readouterr().out)
+    clean, legacy = (report["benchmarks"][b] for b in against.split(","))
+    assert clean["exact"] == 0 and clean["family"] > 0
+    assert legacy["exact"] > 0 and legacy["exact_items"]
+    assert main([*argv, "--fail-on-overlap"]) == 1
+    capsys.readouterr()
+    v2_only = ["training", "overlap", str(recipe), "--against", "vietquant-bank-heldout-v2"]
+    assert main([*v2_only, "--fail-on-overlap"]) == 0
+    assert "0 of" in capsys.readouterr().out
+    out = tmp_path / "ds"
+    assert main(["training", "build", str(recipe), "--out", str(out)]) == 0
+    capsys.readouterr()
+    assert main(["training", "overlap", str(out), "--against", against, "--json"]) == 0
+    built = json.loads(capsys.readouterr().out)
+    assert built["rows_with_identity"] == built["rows"] > 0
+    assert built["benchmarks"]["vietquant-bank-heldout"]["exact"] == legacy["exact"]

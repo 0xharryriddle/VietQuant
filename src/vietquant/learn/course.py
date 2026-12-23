@@ -265,13 +265,13 @@ def grade(
     directory: Path | str | None = None,
 ) -> Grade:
     """Grade ``answer`` and record the attempt in the student's progress file."""
-    from vietquant.training.verify import check, extract_final
+    from vietquant.training.verify import check, final_answer
 
     if not isinstance(answer, str) or not answer.strip():
         raise LearnError("answer: write the answer text")
     lesson = lesson if isinstance(lesson, Lesson) else get_lesson(lesson, lang)
     ex, example = _build(lesson, number, student, lang)
-    text = answer if extract_final(answer) is not None else f"Final answer: {answer.strip()}"
+    text = answer if final_answer(answer) is not None else f"Final answer: {answer.strip()}"
     verdict = check(example.answer, text)
     correct = verdict.score >= 1.0
     folder = Path(directory) if directory is not None else default_dir()

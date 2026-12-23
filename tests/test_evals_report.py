@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from dataclasses import replace
 from math import comb
 
 import pytest
@@ -116,6 +117,24 @@ def test_leaderboard_ranks_and_refuses_different_items() -> None:
         report.build_leaderboard([])
 
 
+def test_two_models_that_share_only_a_directory_name_are_not_put_together() -> None:
+    def result(benchmark: str, model: str, label: str | None = None) -> dict:
+        items = [replace(i, benchmark=benchmark) for i in make_items(4)]
+        replies = {i.id: ["Final answer: 1"] for i in items}
+        return evaluate(items, replies, spec=spec(benchmark), model=model, label=label)
+
+    sft = result("syn-a", "/ckpts/sft/checkpoint-500")
+    dpo = result("syn-b", "/ckpts/dpo/checkpoint-500")
+    assert sft["label"] == dpo["label"] == "checkpoint-500"
+    for put_together in (report.build_leaderboard, report.report_markdown):
+        with pytest.raises(EvalError, match="/dpo/checkpoint-500 are both .* use --label"):
+            put_together([sft, dpo])
+    # one label for both is a choice: one checkpoint that two servers know by other names
+    sft = result("syn-a", "/ckpts/sft/checkpoint-500", "sft")
+    board = report.build_leaderboard([sft, result("syn-b", "my-sft", "sft")])
+    assert [(m["label"], m["complete"]) for m in board["models"]] == [("sft", True)]
+
+
 def test_models_missing_a_benchmark_are_listed_unranked() -> None:
     weak, strong = board_inputs()
     items = [
@@ -148,6 +167,74 @@ def test_board_renderings_escape_and_parse() -> None:
     assert json.loads(report.board_json(board))["schema"] == "vietquant.evals.leaderboard/1"
     assert "| 2 | weak |" in report.board_markdown(board)
     assert "weak" in report.report_markdown([weak, strong])
+
+
+def test_reports_show_the_share_of_unread_replies_only_where_there_are_some() -> None:
+    weak, strong = board_inputs()
+    items = make_items(8)
+    chatty = evaluate(
+        items,
+        {
+            item.id: [f"Final answer: {i + 1}" if i < 6 else "Hard to say."]
+            for i, item in enumerate(items)
+        },
+        spec=spec(),
+        model="chatty",
+    )
+    assert "Unread" not in report.report_markdown([strong])
+    text = report.report_markdown([strong, chatty])
+    assert "| 25.0% |" in text and "Unread is the share of replies" in text
+    assert "Unread" not in report.board_html(report.build_leaderboard([weak, strong]))
+    board = report.build_leaderboard([strong, chatty])
+    for lang, word, share in (("en", "Unread", "25.0%"), ("vi", "Không đọc được", "25,0%")):
+        page, table = report.board_html(board, lang=lang), report.board_markdown(board, lang=lang)
+        assert f">{word}</th>" in page and f">{share}</td>" in page
+        assert f"| {word} |" in table and f"| {share} |" in table
+        assert page.count(f"{word} ") == 1  # the note that says how to read the column
+    (finding,) = report.make_card(chatty).evidence["findings"]
+    assert finding["id"] == "unread_responses" and finding["title"].startswith("25.0% ")
+    assert report.make_card(strong).evidence["findings"] == []
+
+
+def test_reports_and_cards_count_the_items_whose_requests_failed() -> None:
+    items = make_items(8)
+    answers = {item.id: [f"Final answer: {i + 1}"] for i, item in enumerate(items)}
+    down, half = items[0].id, items[1].id  # no reply at all, and one reply of two
+    del answers[down]
+    broken = evaluate(
+        items,
+        {ident: texts * (1 if ident == half else 2) for ident, texts in answers.items()},
+        spec=spec(),
+        model="broken",
+        errors={down: "HTTP 503", half: "HTTP 503"},
+    )
+    whole = evaluate(items, {i.id: ["x", "x"] for i in items}, spec=spec(), model="whole")
+    board = report.build_leaderboard([broken, whole])
+    for lang, word in (("en", "Failed"), ("vi", "Số câu lỗi")):
+        page, table = report.board_html(board, lang=lang), report.board_markdown(board, lang=lang)
+        assert f">{word}</th>" in page and f"| {word} |" in table
+        rows = [
+            line.split("|") for line in table.splitlines() if line.startswith(("| 1 |", "| 2 |"))
+        ]
+        assert {row[2].strip(): row[-2].strip() for row in rows} == {"broken": "2", "whole": "0"}
+        assert page.count(f"{word} ") == 1  # the note that says how to read the column
+    assert "Failed" in report.report_markdown([broken])
+    assert "Failed" not in report.report_markdown([board_inputs()[0]])
+    findings = {f["id"]: f["title"] for f in report.make_card(broken).evidence["findings"]}
+    assert findings["missing_responses"].startswith("1 item(s)")
+    assert findings["ungraded_responses"].startswith("1 item(s) lack")
+    # an imported result lists what it left out, which is no item of it
+    noted = board_inputs()[0] | {"errors": ["3 infrastructure-error simulation(s) excluded"]}
+    assert report.failed_items(noted) == set()
+
+
+def test_a_card_lists_replies_that_were_cut_off_at_the_token_limit() -> None:
+    items = make_items(4)
+    responses = {item.id: [f"Final answer: {i + 1}"] for i, item in enumerate(items)}
+    result = evaluate(items, responses, spec=spec(), model="m", cut_off={items[0].id: [True]})
+    findings = {f["id"]: f["title"] for f in report.make_card(result).evidence["findings"]}
+    assert set(findings) == {"unread_responses", "cut_off_responses"}
+    assert findings["cut_off_responses"].startswith("25.0% ")
 
 
 def test_result_files_round_trip_and_are_checked(tmp_path) -> None:

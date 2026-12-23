@@ -39,6 +39,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from vietquant.distribution import extra_install_command
 from vietquant.rl.core import Env, Info, Observation
 from vietquant.rl.registry import make
 from vietquant.rl.spaces import Box, Discrete
@@ -50,8 +51,6 @@ __all__ = [
     "make_vec",
     "stack_infos",
 ]
-
-_FAST_HINT = "install the optional [fast] extra: pip install 'vietquant[fast]'"
 
 
 def _count(name: str, value: object) -> int:
@@ -229,7 +228,9 @@ class BatchedTradingEnv:
         try:
             import numpy as np
         except ModuleNotFoundError:
-            raise ValueError(f"BatchedTradingEnv needs NumPy; {_FAST_HINT}") from None
+            raise ValueError(
+                f"BatchedTradingEnv needs NumPy; {extra_install_command('fast')}"
+            ) from None
         from vietquant.rl.trading import TradingEnv
 
         if not isinstance(template, TradingEnv):

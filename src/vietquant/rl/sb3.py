@@ -51,6 +51,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
+from vietquant.distribution import extra_install_command
 from vietquant.rl.agents import Agent, Record, _int
 from vietquant.rl.core import Env
 from vietquant.rl.spaces import Box, Discrete
@@ -62,8 +63,6 @@ __all__ = [
     "load_sb3",
     "train_sb3",
 ]
-
-_EXTRA_HINT = "install the optional [drl] extra: pip install 'vietquant[drl]'"
 
 #: algorithm -> (module, class, action kinds)
 ALGOS: dict[str, tuple[str, str, tuple[type, ...]]] = {
@@ -111,7 +110,8 @@ def _require(algo: str) -> Any:
         raise ValueError(f"unknown algo {algo!r}; choose from {sorted(ALGOS)}")
     if not available(algo):
         raise ValueError(
-            f"deep-RL algorithm {algo!r} needs packages that are missing; {_EXTRA_HINT}"
+            f"deep-RL algorithm {algo!r} needs packages that are missing; "
+            f"{extra_install_command('drl')}"
         )
     module, cls, _ = ALGOS[algo]
     return getattr(importlib.import_module(module), cls)

@@ -1,9 +1,12 @@
 """Merge evalbench result files into a leaderboard: JSON, Markdown and a self-contained HTML page.
 
 Rows are runs, ranked by overall score (equal scores share a rank).  Only runs of the same
-task-set hash that answered the same items are comparable; ``build_board`` refuses to mix others
-unless asked.  The board holds no wall-clock value: equal result files give byte-identical output,
-and the *date column is the date recorded in each result file*.
+task-set hash that answered the same items under the same scorer policy are comparable;
+``build_board`` refuses to mix others unless asked, so ``v1`` boards (policy ``answer/1``) stay
+separate from ``v2`` ones.  The board holds no wall-clock value: equal result files give
+byte-identical output, and the *date column is the date recorded in each result file*.  A run
+whose result states its ``training_relation`` keeps it in its row and shows it beside the model
+name ("trained on the bank" or "not trained on the bank").
 
 The HTML page follows ``docs/design.md``: the tokens of ``viz/assets/dashboard.css``, a run
 statement, a mono provenance line, a table with right-aligned tabular numbers and sortable
@@ -29,7 +32,7 @@ from vietquant.card.page import (
     tokens_css,
     top_nav,
 )
-from vietquant.evalbench.score import validate_result
+from vietquant.evalbench.score import result_policy, validate_result
 from vietquant.evalbench.tasks import CATEGORIES, BenchError
 from vietquant.training.records import LANGS
 
@@ -68,8 +71,11 @@ _WORDS = {
         "notes": "Reading this table",
         "missing": "{n} missing",
         "errors": "{n} failed",
+        "relation_bank": "trained on the bank",
+        "relation_none": "not trained on the bank",
         "sort": "Sort by {name}",
         "taskset": "task set {version}",
+        "policy": "scorer {policy}",
         "limits": (
             "Scores measure answers to synthetic, templated items graded by VietQuant code; they "
             "do not measure trading skill, and nothing here is investment advice.",
@@ -119,8 +125,11 @@ _WORDS = {
         "notes": "Cách đọc bảng",
         "missing": "thiếu {n}",
         "errors": "lỗi {n}",
+        "relation_bank": "đã huấn luyện trên ngân hàng bài tập",
+        "relation_none": "chưa huấn luyện trên ngân hàng bài tập",
         "sort": "Sắp xếp theo {name}",
         "taskset": "bộ câu hỏi {version}",
+        "policy": "chính sách chấm {policy}",
         "limits": (
             "Điểm đo câu trả lời cho các câu hỏi mô phỏng theo mẫu, được chấm bằng mã VietQuant; "
             "không đo kỹ năng giao dịch và không phải khuyến nghị đầu tư.",
@@ -150,6 +159,7 @@ def build_board(
         raise BenchError("no result files to merge")
     checked = [validate_result(dict(r), f"result {i + 1}") for i, r in enumerate(results)]
     first = checked[0]["task_set"]
+    first_policy = result_policy(checked[0])
     for i, r in enumerate(checked[1:], 2):
         ts = r["task_set"]
         if not allow_mixed and (
@@ -161,6 +171,12 @@ def build_board(
                 f"result {i} ({r['model']}) answered a different task set or subset than "
                 f"result 1 ({checked[0]['model']}); scores are not comparable "
                 "(pass --allow-mixed to merge anyway)"
+            )
+        if not allow_mixed and result_policy(r) != first_policy:
+            raise BenchError(
+                f"result {i} ({r['model']}) was graded under scorer policy {result_policy(r)}, "
+                f"result 1 ({checked[0]['model']}) under {first_policy}; scores are not "
+                "comparable (pass --allow-mixed to merge anyway)"
             )
     ordered = sorted(
         checked,
@@ -192,16 +208,23 @@ def build_board(
                 "date": r["date"],
                 "config_hash": r["config_hash"],
                 "task_set_sha256": r["task_set"]["sha256"],
+                **(
+                    {"training_relation": r["training_relation"]}
+                    if "training_relation" in r
+                    else {}
+                ),
             }
         )
     versions = sorted({r["task_set"]["version"] for r in checked})
     shas = sorted({r["task_set"]["sha256"] for r in checked})
+    policies = sorted({result_policy(r) for r in checked})
     return {
         "schema": BOARD_SCHEMA,
         "task_set": {
             "version": versions[0] if len(versions) == 1 else "mixed",
             "sha256": shas[0] if len(shas) == 1 else "mixed",
             "n": first["n"] if not allow_mixed else None,
+            "scorer_policy": policies[0] if len(policies) == 1 else "mixed",
         },
         "categories": [c for c in CATEGORIES if any(c in row["by_category"] for row in rows)],
         "rows": rows,
@@ -224,6 +247,8 @@ def _pct_lang(value: float, lang: str) -> str:
 def _flags(row: Mapping[str, Any], lang: str) -> str:
     w = _WORDS[lang]
     parts = []
+    if "training_relation" in row:  # stated by whoever ran the evaluation
+        parts.append(w[f"relation_{row['training_relation']}"])
     if row["missing"]:
         parts.append(w["missing"].format(n=row["missing"]))
     if row["errors"]:
@@ -265,6 +290,11 @@ def _version(board: Mapping[str, Any]) -> str:
     return str(board["task_set"]["version"])
 
 
+def _policy(board: Mapping[str, Any]) -> str:
+    """The board's scorer policy (``answer/1`` for a board written before it was recorded)."""
+    return str(board["task_set"].get("scorer_policy", "answer/1"))
+
+
 def _short(sha: str) -> str:
     return sha[:12]
 
@@ -284,7 +314,8 @@ def to_markdown(board: Mapping[str, Any], *, lang: str = "en") -> str:
         "",
         _statement(board, lang),
         "",
-        f"`{w['taskset'].format(version=ts['version'])} · sha256 {_short(ts['sha256'])}`",
+        f"`{w['taskset'].format(version=ts['version'])} · sha256 {_short(ts['sha256'])} · "
+        f"{w['policy'].format(policy=_policy(board))}`",
         "",
         "| " + " | ".join(head) + " |",
         "|"
@@ -427,6 +458,7 @@ def to_html(
     prov = [
         w["taskset"].format(version=ts["version"]),
         f"sha256 {_short(str(ts['sha256']))}",
+        w["policy"].format(policy=_policy(board)),
         _count(lang, "item", rows[0]["n"]),
         _count(lang, "run", len(rows)),
     ]

@@ -60,6 +60,7 @@ from typing import Any
 
 from vietquant.core.payload import SIMULATION_WARNING
 from vietquant.core.spec import LabConfigError, _int, _number, _object, _text, _timestamp
+from vietquant.distribution import extra_install_command
 from vietquant.rl import book_policies, policies
 from vietquant.rl.agents import (
     SB3_AGENTS,
@@ -471,7 +472,7 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
     _guard("agent.name", lambda: agent_registry.require_enabled(name))
     if name in (*SB3_AGENTS, *TORCH_AGENTS) and name not in agent_names():
         raise LabConfigError(
-            f"agent.name {name!r} needs the optional [drl] extra: pip install 'vietquant[drl]'"
+            f"agent.name {name!r} needs the optional [drl] extra: {extra_install_command('drl')}"
         )
     params = _plain_dict(agent.get("params", {}), "agent.params")
     out["agent"] = {"name": agent["name"], "params": {"seed": seed, **params}}

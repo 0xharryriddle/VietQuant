@@ -15,6 +15,14 @@ its tokens: it is caught only when the whole short text matches a whole short re
 Hashes are 64-bit, so a false positive needs a collision (about 1 in 2^64 per pair of
 n-grams).  Results are deterministic and independent of input order except for the order of the
 kept records, which follows the input.
+
+For problems of the exercise bank, match structure instead of text: :func:`drop_problems`
+removes records that pose a problem of a reference set (same generator and inputs, see
+:mod:`vietquant.training.identity`), whatever the wording, language or seed, and keeps the rest,
+templates included.  :func:`problem_overlap` reports how far an evaluation set overlaps a
+training set: items posing a training problem (*exact*) and items of a family the training set
+covers (*family*: the same kind of problem on other inputs, which structural decontamination
+does not and should not remove).
 """
 
 from __future__ import annotations
@@ -25,9 +33,19 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, TypeVar
 
+from vietquant.training.identity import ProblemKey, bank_families, problem_key
 from vietquant.training.records import TrainingDataError
 
-__all__ = ["DEFAULT_N", "NgramIndex", "contaminated", "decontaminate", "ngrams", "tokens"]
+__all__ = [
+    "DEFAULT_N",
+    "NgramIndex",
+    "contaminated",
+    "decontaminate",
+    "drop_problems",
+    "ngrams",
+    "problem_overlap",
+    "tokens",
+]
 
 DEFAULT_N = 13
 T = TypeVar("T")
@@ -129,3 +147,69 @@ def decontaminate(
         else:
             kept.append(record)
     return kept, dropped
+
+
+def _meta_of(record: Any) -> tuple[Mapping[str, Any], str | None]:
+    if isinstance(record, Mapping):
+        meta = record.get("meta") or {}
+        return meta, record.get("task") or meta.get("task")
+    return getattr(record, "meta", None) or {}, getattr(record, "task", None)
+
+
+def drop_problems(
+    records: Sequence[T], reference: Iterable[ProblemKey]
+) -> tuple[list[T], list[str]]:
+    """Split ``records`` into ``(kept, dropped_ids)``: a record is dropped when it poses a
+    problem of ``reference``.  Records are examples, preference pairs, eval items or row dicts
+    whose ``meta`` carries the problem identity; a record without one is kept."""
+    keys = set(reference)
+    kept: list[T] = []
+    dropped: list[str] = []
+    for record in records:
+        meta, task = _meta_of(record)
+        if problem_key(meta, task=task) in keys:
+            dropped.append(_record_id(record))
+        else:
+            kept.append(record)
+    return kept, dropped
+
+
+def problem_overlap(train: Iterable[ProblemKey], items: Iterable[Any]) -> dict[str, Any]:
+    """How the evaluation ``items`` overlap the training problems ``train``.
+
+    ``exact`` counts items that pose a training problem (listed in ``exact_items``); ``family``
+    counts items whose bank families (their generator, or the ``bank_families`` declared on a
+    hand-written item) include a training family; ``by_family`` breaks both down by training
+    family; ``keyed`` counts items with a bank identity at all.  Items count once per language."""
+    train_keys = set(train)
+    families = {k.family for k in train_keys}
+    total = keyed = exact = family = 0
+    exact_items: list[str] = []
+    by_family: dict[str, dict[str, int]] = {}
+    for item in items:
+        total += 1
+        meta, task = _meta_of(item)
+        key = problem_key(meta, task=task)
+        shared = sorted(set(bank_families(meta, key)) & families)
+        if key is not None:
+            keyed += 1
+        same = key is not None and key in train_keys
+        if same:
+            exact += 1
+            exact_items.append(_record_id(item))
+        if shared:
+            family += 1
+        for name in shared:
+            row = by_family.setdefault(name, {"items": 0, "exact": 0})
+            row["items"] += 1
+            row["exact"] += int(same and key is not None and key.family == name)
+    return {
+        "items": total,
+        "keyed": keyed,
+        "exact": exact,
+        "exact_items": sorted(exact_items),
+        "family": family,
+        "by_family": dict(sorted(by_family.items())),
+        "train_problems": len(train_keys),
+        "train_families": len(families),
+    }

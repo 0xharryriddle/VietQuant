@@ -285,7 +285,11 @@ def make_pairs(
                     rejected=rejected,
                     defect=defect,
                     explanation=why,
-                    meta={"example_id": example.id, "seed": seed},
+                    meta={
+                        "example_id": example.id,
+                        "seed": seed,
+                        "input_digest": example.meta.get("input_digest"),
+                    },
                 )
             )
     return pairs

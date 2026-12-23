@@ -16,6 +16,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from vietquant.distribution import extra_install_command
 from vietquant.evals.core import EvalError, item_id
 
 __all__ = [
@@ -104,7 +105,7 @@ def _parquet(path: Path) -> Iterator[dict[str, Any]]:
         import pyarrow.parquet as pq
     except ImportError:
         raise EvalError(
-            f"reading {path.name} needs pyarrow: pip install 'vietquant[data]'"
+            f"reading {path.name} needs pyarrow: {extra_install_command('data')}"
         ) from None
     table = pq.ParquetFile(path)
     for batch in table.iter_batches(batch_size=1024):

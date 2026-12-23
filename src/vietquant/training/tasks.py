@@ -12,6 +12,12 @@ index points.  Market rules (bands, ticks, lots, fees, settlement, holidays) are
 :mod:`vietquant.markets` at generation time, so the bank follows the rulebook the installed
 version holds.
 
+Every example records ``meta.input_digest``, the identity of its problem
+(:mod:`vietquant.training.identity`).  :func:`generate_many`, which feeds every training recipe,
+never emits a problem of the held-out partition; :func:`generate_heldout` draws only those, for
+the held-out benchmarks.  So training data and held-out benchmarks never pose the same problem,
+whatever the seeds; they do share generators (families).
+
 Honest limits: the inputs are simulated, the phrasings are templates (two per language per
 generator), and the worked solutions show one standard method, not every valid one.
 """
@@ -24,7 +30,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from vietquant.plugins import PluginError, Registry
+from vietquant.training.identity import input_digest, is_heldout
 from vietquant.training.records import (
+    LANGS,
     Answer,
     Example,
     TrainingDataError,
@@ -39,12 +47,17 @@ __all__ = [
     "Draft",
     "Generator",
     "generate",
+    "generate_heldout",
     "generate_many",
     "generators",
     "list_generators",
 ]
 
 GENERATOR_VERSION = 1
+#: A training problem that falls in the held-out partition is redrawn on
+#: ``problem_seed + k * REDRAW_STRIDE`` for ``k = 1, 2, ...`` (at most :data:`MAX_REDRAWS`).
+REDRAW_STRIDE = 1_000_000_007
+MAX_REDRAWS = 256
 
 SYSTEM = {
     "en": (
@@ -201,16 +214,33 @@ def generate(name: str, *, seed: int, lang: str) -> Example:
             "generator_version": GENERATOR_VERSION,
             "oracle": draft.oracle,
             "inputs": draft.inputs,
+            "input_digest": input_digest(name, draft.inputs),
             "variant": pick,
             "synthetic": True,
         },
     )
 
 
+def _training_problem(name: str, problem_seed: int, langs: Sequence[str]) -> list[Example]:
+    """The problem on ``problem_seed`` in every language, redrawn while it is held out."""
+    for k in range(MAX_REDRAWS + 1):
+        seed = problem_seed + k * REDRAW_STRIDE
+        first = generate(name, seed=seed, lang=langs[0])
+        if not is_heldout(first.meta["input_digest"]):
+            return [first, *(generate(name, seed=seed, lang=lang) for lang in langs[1:])]
+    raise TrainingDataError(
+        f"generator {name!r}: {MAX_REDRAWS + 1} draws from seed {problem_seed} all fall in the "
+        "held-out partition; its input space is too small for training"
+    )
+
+
 def generate_many(
     names: Sequence[str] | None, *, n: int, seed: int, langs: Sequence[str] = ("vi", "en")
 ) -> list[Example]:
-    """``n`` problems round-robin over ``names`` (all when None), each in every language."""
+    """``n`` problems round-robin over ``names`` (all when None), each in every language.
+
+    Problem ``i`` is drawn on seed ``seed * 1_000_003 + i``; a problem of the held-out partition
+    is redrawn (see :data:`REDRAW_STRIDE`), so no training problem is a held-out one."""
     langs = require_langs(list(langs))
     usable = _names()
     pool = usable if names is None else list(names)
@@ -224,7 +254,35 @@ def generate_many(
         raise TrainingDataError("n must be a whole number >= 0")
     out: list[Example] = []
     for i in range(n):
-        name = pool[i % len(pool)]
-        problem_seed = seed * 1_000_003 + i
-        out.extend(generate(name, seed=problem_seed, lang=lang) for lang in langs)
+        out.extend(_training_problem(pool[i % len(pool)], seed * 1_000_003 + i, langs))
+    return out
+
+
+def generate_heldout(
+    name: str,
+    *,
+    count: int,
+    base_seed: int,
+    langs: Sequence[str] = LANGS,
+    scan: int = 1024,
+) -> list[Example]:
+    """The first ``count`` distinct held-out problems of generator ``name``, each in every
+    language, found on seeds ``base_seed``, ``base_seed + 1``, … (at most ``scan`` seeds).
+
+    A generator with a small input space has few reserved problems and may return fewer than
+    ``count`` (none when it has no reserved input among the scanned seeds)."""
+    langs = require_langs(list(langs))
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise TrainingDataError("count must be a whole number >= 0")
+    out: list[Example] = []
+    seen: set[str] = set()
+    for seed in range(base_seed, base_seed + scan):
+        if len(seen) == count:
+            break
+        first = generate(name, seed=seed, lang=langs[0])
+        digest = first.meta["input_digest"]
+        if digest in seen or not is_heldout(digest):
+            continue
+        seen.add(digest)
+        out.extend([first, *(generate(name, seed=seed, lang=lang) for lang in langs[1:])])
     return out

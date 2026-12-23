@@ -107,7 +107,7 @@ def _spec(
         metric=metric,
         description=description
         + (" Gated: accept the terms on the dataset page and set HF_TOKEN. " if gated else " ")
-        + "Parquet: reading it needs pyarrow (pip install 'vietquant[data]').",
+        + "Parquet: reading it needs pyarrow (the 'data' extra of vietquant).",
         train_splits=train_splits,
         gated=gated,
         commercial=commercial,

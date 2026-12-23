@@ -47,7 +47,7 @@ OPERATIONS = (
     "table_average",
 )
 _STEP = re.compile(r"\s*([a-z_]+)\s*\(([^()]*)\)\s*")
-_REF = re.compile(r"#(\d+)")
+_REF = re.compile(r"#(\d{1,9})")
 _MAX_STEPS = 32
 _MAX_ABS = 1e300
 

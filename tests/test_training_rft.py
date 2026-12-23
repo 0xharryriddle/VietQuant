@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from vietquant.cli.main import main
+from vietquant.evalbench.runners import TransportError
 from vietquant.evals.run import GenConfig
 from vietquant.training import rft
 from vietquant.training.build import verify_build
@@ -88,21 +90,56 @@ def test_rejection_sampling_keeps_accepted_and_pairs_them(tmp_path: Path) -> Non
     summary = rft.write_rft(items, report, tmp_path / "out", keep=2, pairs=1)
 
     sft = [json.loads(x) for x in (tmp_path / "out/sft/train.chat.jsonl").read_text().splitlines()]
-    # syn-a: two distinct accepted texts, shortest first; syn-b: none; bank-c: the one-letter answer
+    # syn-a: two distinct accepted texts, the one that shows its working first; syn-b: none;
+    # bank-c: a bare "B" states no final answer under policy answer/2, so it is not accepted
     assert [(r["id"], r["messages"][-1]["content"]) for r in sft] == [
-        ("syn-a", "Final answer: 4"),
         ("syn-a", "2 + 2 = 4\nFinal answer: 4"),
-        ("bank-c", "B"),
+        ("syn-a", "Final answer: 4"),
     ]
+    assert report.graded["bank-c"] == [("B", 0.0)] * 3
     assert sft[0]["license"] == "CC0" and sft[0]["messages"][0]["role"] == "user"
     dpo = [json.loads(x) for x in (tmp_path / "out/dpo/train.dpo.jsonl").read_text().splitlines()]
-    assert len(dpo) == 1 and dpo[0]["chosen"][0]["content"] == "Final answer: 4"
+    assert len(dpo) == 1 and dpo[0]["chosen"][0]["content"] == "2 + 2 = 4\nFinal answer: 4"
     assert dpo[0]["rejected"][0]["content"] == "Final answer: 5"
+    assert summary["selection"] == rft.SELECTION
 
     syn = summary["benchmarks"]["syn"]
     assert (syn["prompts"], syn["samples"], syn["accepted"], syn["solved"]) == (2, 6, 2, 1)
     assert syn["pass_at_n"] == 0.5 and syn["accept_rate"] == pytest.approx(2 / 6)
     assert verify_build(tmp_path / "out") == []
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("2 + 2 = 4\nFinal answer: 4", True),
+        ("0.25 / 2 = 12.5\\%\n\nFinal answer: $\\boxed{12.5\\%}$", True),
+        ('The band is 7%.\nFinal answer: {\n"floor": 1\n}', True),
+        ("Final answer: 4", False),
+        ("Final answer:\n4", False),
+        ("<think>2 + 2 = 4\n</think>Final answer: 4", False),
+        ("2 + 2 = 4", False),
+    ],
+)
+def test_working_is_shown_when_a_line_stands_before_the_answer(text: str, shown: bool) -> None:
+    assert rft._shows_working(text) is shown
+
+
+def test_a_completion_cut_off_at_the_token_limit_is_no_training_text(tmp_path: Path) -> None:
+    items = rft.load_prompts([write_prompts(tmp_path / "p.jsonl")], limit=1)
+    texts = iter(["2 + 2 = 4\nFinal answer: 4\nThis is", "Final answer: 4", "Final answer: 5"])
+
+    def transport(url: str, headers: dict[str, str], body: bytes) -> bytes:
+        text = next(texts)
+        reason = "length" if text.endswith("This is") else "stop"
+        choice = {"message": {"content": text}, "finish_reason": reason}
+        return json.dumps({"choices": [choice]}).encode()
+
+    report = rft.rejection_sample(items, config(), n=3, concurrency=1, transport=transport)
+    row = rft.write_rft(items, report, tmp_path / "out", keep=2)["benchmarks"]["syn"]
+    assert (row["samples"], row["cut_off"], row["accepted"], row["sft"]) == (3, 1, 1, 1)
+    kept = (tmp_path / "out/sft/train.chat.jsonl").read_text(encoding="utf-8")
+    assert "This is" not in kept and "Final answer: 4" in kept
 
 
 def test_cache_makes_a_rerun_free(tmp_path: Path) -> None:
@@ -129,6 +166,56 @@ def test_bad_rows_name_the_line(tmp_path: Path, row: dict, message: str) -> None
     path.write_text(json.dumps(row) + "\n", encoding="utf-8")
     with pytest.raises(TrainingDataError, match=rf"bad.jsonl:1: .*{message}"):
         rft.load_prompts([path])
+
+
+def test_the_command_writes_its_rows_and_names_what_failed(tmp_path, monkeypatch, capsys) -> None:
+    answers = endpoint(REPLIES)
+
+    def transport(url: str, headers: dict[str, str], body: bytes) -> bytes:
+        if json.loads(body)["messages"][-1]["content"] == "Which letter?":
+            raise TransportError("HTTP 400: prompt too long", status=400, retryable=False)
+        return answers(url, headers, body)
+
+    monkeypatch.setattr("vietquant.evals.run.urllib_transport", lambda timeout: transport)
+    code = main(
+        ["training", "rft", str(write_prompts(tmp_path / "p.jsonl")), "--model", "m"]
+        + ["--base-url", "http://fake/v1", "--n", "3", "--out", str(tmp_path / "out")]
+    )
+    out = capsys.readouterr().out
+    assert code == 1 and "1 prompt(s) failed (HTTP 400: prompt too long)" in out
+    assert "syn: 2 prompts, 6 samples, accepted 33.3%, solved 50.0% (pass@3)" in out
+    assert len((tmp_path / "out/sft/train.chat.jsonl").read_text().splitlines()) == 1
+
+
+def test_a_prompt_whose_request_failed_is_no_unsolved_prompt(tmp_path, capsys, monkeypatch) -> None:
+    answers = endpoint(REPLIES)
+
+    def transport(url: str, headers: dict[str, str], body: bytes) -> bytes:
+        if json.loads(body)["messages"][-1]["content"] == "What is 3 + 3?":
+            raise TransportError("HTTP 400: prompt too long", status=400, retryable=False)
+        return answers(url, headers, body)
+
+    monkeypatch.setattr("vietquant.evals.run.urllib_transport", lambda timeout: transport)
+    out = tmp_path / "out"
+    code = main(
+        ["training", "rft", str(write_prompts(tmp_path / "p.jsonl")), "--model", "m"]
+        + ["--base-url", "http://fake/v1", "--n", "3", "--out", str(out)]
+    )
+    text = capsys.readouterr().out
+    assert code == 1
+    assert "syn: 2 prompts (1 failed), 3 samples, accepted 66.7%, solved 100.0% (pass@3)" in text
+    stats = json.loads((out / "stats.json").read_text(encoding="utf-8"))["benchmarks"]
+    assert stats["syn"]["pass_at_n"] == 1.0 and stats["bank"]["failed"] == 0
+
+
+def test_pass_at_n_leaves_out_a_prompt_that_lost_some_of_its_samples(tmp_path: Path) -> None:
+    items = rft.load_prompts([write_prompts(tmp_path / "p.jsonl")], limit=2)
+    first, second = (item.id for item in items)
+    right, wrong = ("Final answer: 4", 1.0), ("Final answer: 5", 0.0)
+    report = rft.RftReport({first: [right], second: [wrong, wrong]}, {first: "HTTP 503"})
+    row = rft.write_rft(items, report, tmp_path / "out")["benchmarks"]["syn"]
+    assert (row["prompts"], row["failed"], row["solved"], row["pass_at_n"]) == (2, 1, 0, 0.0)
+    assert row["sft"] == 1  # the accepted sample is still of use
 
 
 def test_write_rft_rejects_bad_settings(tmp_path: Path) -> None:

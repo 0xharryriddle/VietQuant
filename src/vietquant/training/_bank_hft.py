@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from decimal import Decimal
+from fractions import Fraction
 
 from vietquant.ask.analyses import welch
 from vietquant.features.microstructure import roll_spread
@@ -17,7 +18,6 @@ from vietquant.hft.calibrate import LatencyStats
 from vietquant.hft.markout import Execution, MidPath, adverse_selection, markouts
 from vietquant.market.book import BookLevel, BookSnapshot
 from vietquant.market.micro import order_flow_imbalance
-from vietquant.numerics.special import normal_ppf
 from vietquant.optimal import glft_asymptotic, sqrt_impact
 from vietquant.rl.analytic import as_quotes
 from vietquant.training._bank_concepts import _choice
@@ -710,11 +710,12 @@ def _welch(rng) -> Draft:
 def _blocks(rng) -> Draft:
     sd = rng.choice([100, 150, 200, 300])
     effect = rng.choice([20, 25, 40, 50])
-    z_a, z_b = normal_ppf(0.975), normal_ppf(0.8)
-    n = math.ceil(2 * (z_a + z_b) ** 2 * sd * sd / (effect * effect))
+    # the question states z = 1.96 and 0.84, so (z₀.₉₇₅ + z₀.₈₀)² = (280/100)², exactly
+    exact = Fraction(2 * 280**2 * sd * sd, 100**2 * effect * effect)
+    n = math.ceil(exact)
     return Draft(
         {"sd": sd, "effect": effect},
-        "vietquant.numerics.special.normal_ppf",
+        "n per arm = ⌈2·(1.96 + 0.84)²·σ²/Δ²⌉ with the z values the question states",
         Answer("number", float(n), rel=0.01, unit="blocks"),
         lambda L: [
             t(
@@ -735,7 +736,7 @@ def _blocks(rng) -> Draft:
             if L == "vi"
             else f"(1.96 + 0.84)² = {num(2.8**2, L, 4)}.",
             f"n = 2 × {num(2.8**2, L, 4)} × {sd}² / {effect}² = "
-            f"{num(2 * 2.8**2 * sd * sd / (effect * effect), L, 2)} → {whole(n, L)}.",
+            f"{num(float(exact), L, 2)} → {whole(n, L)}.",
         ],
         lambda L: t(L, f"{whole(n, L)} blocks", f"{whole(n, L)} khối"),
     )

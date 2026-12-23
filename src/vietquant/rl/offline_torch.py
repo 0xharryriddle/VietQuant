@@ -43,6 +43,7 @@ import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, ClassVar
 
+from vietquant.distribution import extra_install_command
 from vietquant.rl.agents import Agent, Record, _argmax, _check_mask, _int, _num
 from vietquant.rl.core import Env
 from vietquant.rl.offline import TransitionDataset, UniformPolicy, collect
@@ -57,8 +58,6 @@ __all__ = [
     "available",
 ]
 
-_EXTRA_HINT = "install the optional [drl] extra: pip install 'vietquant[drl]'"
-
 
 def available() -> bool:
     """Whether torch is installed."""
@@ -67,7 +66,7 @@ def available() -> bool:
 
 def _torch() -> Any:
     if not available():
-        raise ValueError(f"deep offline RL needs torch; {_EXTRA_HINT}")
+        raise ValueError(f"deep offline RL needs torch; {extra_install_command('drl')}")
     import torch
 
     return torch

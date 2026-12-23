@@ -10,9 +10,21 @@ Everything else in :mod:`vietquant.evals` is written against these types:
   bootstrap resamples groups, not items.
 * :class:`Target` names a scorer and holds its reference.  Scorers are pure functions
   ``(target, response) -> Score`` registered in :data:`SCORERS`; a benchmark picks one per item.
-* :func:`final_text` cuts a response down to what is graded: reasoning blocks (``<think>`` …)
-  are removed and the last ``Final answer:`` / ``Đáp án:`` line, ``<answer>`` span or
-  ``\\boxed{}`` wins when present.
+* :func:`final_text` cuts a response down to what is graded: reasoning is removed
+  (:func:`strip_reasoning`: ``<think>…</think>`` blocks, a leading block closed with no opening
+  tag, and an unclosed ``<think>`` with everything after it) and the last ``Final answer:`` /
+  ``Đáp án:`` line, ``<answer>`` span or ``\\boxed{}`` wins when present
+  (:func:`~vietquant.training.verify.final_answer`, the reader of the training rewards).  A
+  response without any of them is graded as a whole: the ``choice`` and ``label`` scorers then read
+  the answer it states (:mod:`vietquant.evals.answers`), the ``numeric`` scorer the number it
+  concludes with (:mod:`vietquant.evals.reply_numbers`).
+* The ``answer`` scorer grades bank keys under the scorer policy named in ``target.meta``
+  (``policy``, default ``answer/2``; see :mod:`vietquant.training.verify`), the same function
+  Evalbench, ``vietquant training score`` and the training rewards use.
+* The ``numeric`` scorer reads a percent and a fraction as the same quantity only when the unit
+  is unknown: ``meta.unit`` ``percent`` or ``fraction`` fixes the key's unit and a slip by a
+  factor of 100 scores 0; ``meta.percent`` ``stated`` accepts the conversion only when the
+  response writes ``%``.
 
 Scores are in [0, 1].  Label scorers also return the predicted label so that a report can add
 macro-F1 and MCC over a whole benchmark.  Nothing here downloads, calls a model or writes files.
@@ -26,13 +38,22 @@ import string
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from vietquant.evals.answers import read_answer
+from vietquant.evals.reply_numbers import Number, read_number, read_numbers
 from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.training.records import Answer, content_id
+from vietquant.training.verify import (
+    DEFAULT_POLICY,
+    POLICIES,
+    final_answer,
+    negated_options,
+    parse_number,
+)
 from vietquant.training.verify import check as _check_answer
-from vietquant.training.verify import extract_final, parse_number
+from vietquant.training.verify import strip_reasoning as strip_reasoning
 
 __all__ = [
     "DOMAINS",
@@ -305,44 +326,11 @@ def item_id(benchmark: str, *parts: Any) -> str:
 
 # ---------------------------------------------------------------------- response handling
 
-_THINK = re.compile(
-    r"<(think|thinking|reasoning|thought)>.*?</\1>|^.*?</(?:think|thinking|reasoning|thought)>",
-    re.IGNORECASE | re.DOTALL,
-)
-_BOXED = re.compile(r"\\boxed\{")
-
-
-def strip_reasoning(text: str) -> str:
-    """Remove reasoning blocks: ``<think>…</think>`` and a leading block closed by ``</think>``
-    with no opening tag (as some servers emit when the template opens it)."""
-    return _THINK.sub("", text or "").strip()
-
-
-def _last_boxed(text: str) -> str | None:
-    found = None
-    for match in _BOXED.finditer(text):
-        depth, start = 1, match.end()
-        for index in range(start, len(text)):
-            if text[index] == "{":
-                depth += 1
-            elif text[index] == "}":
-                depth -= 1
-                if depth == 0:
-                    found = text[start:index]
-                    break
-    return found
-
 
 def final_text(response: str) -> str:
     """The part of ``response`` that is graded (see the module docstring)."""
-    body = strip_reasoning(response)
-    final = extract_final(body)
-    if final is not None:
-        return final.strip()
-    boxed = _last_boxed(body)
-    if boxed is not None:
-        return boxed.strip()
-    return body.strip()
+    final = final_answer(response)
+    return strip_reasoning(response) if final is None else final
 
 
 _ARTICLES = re.compile(r"\b(a|an|the)\b")
@@ -363,12 +351,14 @@ def normalize_text(text: str) -> str:
 @dataclass(frozen=True)
 class Score:
     """The grade of one response: ``value`` in [0, 1], what was read, and for label scorers the
-    predicted label (``None`` when nothing usable was found)."""
+    predicted label (``None`` when nothing usable was found).  ``unread``: the scorer found no
+    single answer in the response, so the zero may be about its form rather than its content."""
 
     value: float
     read: str | None
     label: str | None = None
     detail: str = ""
+    unread: bool = False
 
 
 Scorer = Callable[[Target, str], Score]
@@ -447,24 +437,34 @@ def _refs(value: Any) -> list[str]:
 @register_scorer("answer")
 def _score_answer(target: Target, response: str) -> Score:
     """``value`` is an :class:`~vietquant.training.records.Answer` as a dict; graded by
-    :func:`vietquant.training.verify.check` (the in-house bank and Evalbench convention).  A
-    response of one line with no answer marker (``B``, ``0.125``) is read as the answer itself;
-    a longer response must carry the marker."""
+    :func:`vietquant.training.verify.check` under the scorer policy ``meta.policy`` (default
+    ``answer/2``: a final-answer line, ``<answer>`` span or ``\\boxed{}`` outside the reasoning;
+    a bare line is not an answer)."""
     answer = Answer.from_dict(target.value)
-    body = strip_reasoning(response)
-    if extract_final(body) is None and body and "\n" not in body.strip():
-        body = f"Final answer: {body.strip()}"
-    verdict = _check_answer(answer, body)
-    return Score(verdict.score, verdict.extracted, detail=verdict.reason)
+    policy = str(target.meta.get("policy", DEFAULT_POLICY))
+    if policy not in POLICIES:
+        raise EvalError(f"target meta policy must be one of {', '.join(POLICIES)}")
+    verdict = _check_answer(answer, response, policy=policy)
+    unread = verdict.extracted is None
+    return Score(verdict.score, verdict.extracted, detail=verdict.reason, unread=unread)
 
 
 @register_scorer("exact")
 def _score_exact(target: Target, response: str) -> Score:
-    """``value``: a reference string or a list of accepted strings; normalised exact match."""
+    """``value``: a reference string or a list of accepted strings; normalised exact match.  A
+    yes/no answer (also true/false) is read like a label: ``Yes, revenue rose.``"""
     got = final_text(response)
-    norm = normalize_text(got)
-    ok = any(norm == normalize_text(ref) for ref in _refs(target.value))
-    return Score(1.0 if ok else 0.0, got)
+    refs = {normalize_text(ref) for ref in _refs(target.value)}
+    if refs <= _YES_NO.keys():
+        plain = _TRUTH.sub(lambda word: _YES_NO[word.group().casefold()], got)
+        said = read_answer(plain, {"yes": "yes", "no": "no"})
+        ok = said in {_YES_NO[ref] for ref in refs}
+        return Score(1.0 if ok else 0.0, got, label=said, unread=said is None)
+    return Score(1.0 if normalize_text(got) in refs else 0.0, got)
+
+
+_YES_NO = {"yes": "yes", "true": "yes", "no": "no", "false": "no"}
+_TRUTH = re.compile(r"\b(?:true|false)\b", re.IGNORECASE)
 
 
 def _f1(prediction: str, reference: str) -> float:
@@ -479,23 +479,62 @@ def _f1(prediction: str, reference: str) -> float:
     return 2 * precision * recall / (precision + recall)
 
 
+def _same_numbers(got: Sequence[str], wanted: Sequence[str], target: Target) -> bool:
+    """Whether the numbers that the parts of ``got`` start with are those of ``wanted``, in any
+    order."""
+    if len(got) != len(wanted):
+        return False
+    left = list(got)
+    for want in wanted:
+        for index, said in enumerate(left):
+            stated = _states_percent(said)
+            pairs = ((n, e) for n in _numbers(said, target) for e in _numbers(want, target))
+            if any(_close(n, e, target, stated=stated) for n, e in pairs):
+                del left[index]
+                break
+        else:
+            return False
+    return True
+
+
 @register_scorer("token_f1")
 def _score_token_f1(target: Target, response: str) -> Score:
     """``value``: reference string(s); best bag-of-words F1 after normalisation (SQuAD, TAT-QA
-    spans).  A numeric reference is also accepted when the response's number matches it."""
+    spans).  A reference that is nothing but numbers (``$9 million; $13 million``) is also met by
+    a response that states the same numbers, without a tolerance: 2018 is not 2019, and 740 is not
+    7.4 (``7.4%`` may be)."""
+    target = replace(target, rel=1e-9, meta={"percent": "stated", **target.meta})
     got = final_text(response)
-    refs = _refs(target.value)
-    best = max(_f1(got, ref) for ref in refs)
-    if best < 1.0:
-        numbers = _numbers(got, target)
-        for ref in refs:
-            expected = _numbers(ref, target)
-            if any(_close(n, e, target) for n in numbers for e in expected):
+    best = 0.0
+    for ref in _refs(target.value):
+        best = max(best, _f1(got, ref))
+        wanted, only_numbers = read_numbers(ref)
+        if best < 1.0 and wanted and only_numbers:
+            readings = [read_numbers(got)[0]]
+            if len(wanted) == 1:
+                one = read_number(got) or Number("")
+                readings = [[one.text]] + ([["-" + one.text]] if one.falls else [])
+            if any(_same_numbers(said, wanted, target) for said in readings):
                 best = 1.0
     return Score(best, got)
 
 
-_EN_NUMBER = re.compile(r"[-−–+]?\s?\d[\d,]*(?:\.\d+)?")
+#: A final line without one answer: ``94 or 95``, ``3/4``, ``10-15%``, ``5 to 7``.  ``3 to 1`` is
+#: the ratio 3.
+_NOT_ONE = re.compile(
+    r"\b(?:or|hoặc|hay|between)\b|或|\d\s?%?\s*[-−–+*/×÷^]\s*[$€£¥₫]?\(?\d"
+    r"|\d\s?(?:%|x|[mb]n?\b|[mbtr]+illion|thousand|triệu|tỷ)?\s*"
+    r"(?:to(?!\s+1(?:\.0+)?(?![.,]?\d|\s?%))|đến|至|到)\s*[$€£¥₫]?\d",
+    re.IGNORECASE,
+)
+_EN_NUMBER = re.compile(r"[-−–+]?\s?\d[\d,]*(?:\.\d+)?(?:[eE][-+−]?\d+)?")
+_ANY_NUMBER = re.compile(r"[-−–+]?\s?\d[\d.,\u00a0\u202f ]*")
+
+
+def _states_percent(text: str) -> bool:
+    """True when the first number of ``text`` is written with ``%``."""
+    match = _ANY_NUMBER.search(text)
+    return match is not None and text[match.end() :].lstrip().startswith("%")
 
 
 def _english_number(text: str) -> float | None:
@@ -533,82 +572,87 @@ def _numbers(text: str, target: Target) -> list[float]:
     return found
 
 
-def _close(got: float, expected: float, target: Target) -> bool:
-    if math.isclose(got, expected, rel_tol=target.rel, abs_tol=target.abs_tol):
+def _close(got: float, expected: float, target: Target, *, stated: bool = False) -> bool:
+    """``got`` (a ``%`` already divided out; ``stated`` when the response wrote it) against the
+    key ``expected`` under the target's unit and percent mode."""
+
+    def near(value: float) -> bool:
+        return math.isclose(value, expected, rel_tol=target.rel, abs_tol=target.abs_tol)
+
+    unit = str(target.meta.get("unit") or "")
+    if unit == "percent":  # the key is in percent points: 17.7 means 17.7%
+        return near(got * 100.0 if stated else got)
+    if unit:  # a declared unit fixes the scale: no factor-of-100 reading
+        return near(got)
+    if near(got):
         return True
     mode = target.meta.get("percent", "either")
-    if mode == "either":  # 12.5 vs 0.125: the same quantity written as percent or fraction
-        for factor in (100.0, 0.01):
-            if math.isclose(got * factor, expected, rel_tol=target.rel, abs_tol=target.abs_tol):
-                return True
+    if mode == "either":  # unknown unit: 12.5 and 0.125 may be one quantity in two notations
+        return any(near(got * factor) for factor in (100.0, 0.01))
+    if mode == "stated" and stated:  # "12.5%" may answer a key written in percent points
+        return near(got * 100.0)
     return False
 
 
 @register_scorer("numeric")
 def _score_numeric(target: Target, response: str) -> Score:
     """``value``: a number (or list of accepted numbers).  Correct within ``rel`` relative or
-    ``abs_tol`` absolute error; with ``meta.percent == "either"`` (the default) a percentage and
-    its fraction both count (FinQA and TAT-QA style keys mix them)."""
-    got = final_text(response)
+    ``abs_tol`` absolute error.
+
+    ``meta.unit`` fixes the unit of the key: ``percent`` (``17.7`` is 17.7%; ``17.7%`` and
+    ``17.7`` count, ``0.177`` does not) or any other unit such as ``fraction`` (no reading
+    multiplied or divided by 100 counts).  Without a unit, ``meta.percent`` decides: ``either``
+    (the default; a percentage and its fraction both count, as FinQA and TAT-QA keys mix them),
+    ``stated`` (the conversion counts only when the response writes ``%``) or ``exact``.
+
+    A fall (``decreased by 5%``) answers a key of 5 and one of -5: a question may ask for the
+    decrease or for the change."""
+    final = final_answer(response)
+    text = strip_reasoning(response) if final is None else final
+    got, falls = read_number(text) or Number("")
+    if not got and final is not None and _NOT_ONE.search(final) is None:
+        got = final  # "level 5", "5% in 2018, 6% in 2019": the first number is the answer
     numbers = _numbers(got, target)
+    if falls:
+        numbers += [-n for n in numbers]
     if not numbers:
-        return Score(0.0, got, detail="no number")
+        return Score(0.0, text, detail="no single number", unread=True)
+    stated = _states_percent(got)
     for ref in target.value if isinstance(target.value, (list, tuple)) else [target.value]:
-        if ref is not None and any(_close(n, float(ref), target) for n in numbers):
+        if ref is not None and any(_close(n, float(ref), target, stated=stated) for n in numbers):
             return Score(1.0, got)
     return Score(0.0, got)
-
-
-_LETTER = re.compile(r"^\(?([A-Za-z])[\).:]?(?:\s|$)")
-
-
-def _pick_option(got: str, options: Sequence[str]) -> str | None:
-    """The option a response names: a leading letter (A, (b), C.) or an option's text."""
-    match = _LETTER.match(got.strip())
-    letters = [chr(ord("A") + i) for i in range(len(options))]
-    if match:
-        letter = match.group(1).upper()
-        if letter in letters:
-            return letter
-    norm = normalize_text(got)
-    for letter, option in zip(letters, options, strict=False):
-        if norm and norm == normalize_text(option):
-            return letter
-    return None
 
 
 @register_scorer("choice")
 def _score_choice(target: Target, response: str) -> Score:
     """``value``: the correct letter (``"B"``) or list of letters for multi-answer items, scored
-    by exact set equality; ``options`` holds the option texts in order."""
+    by exact set equality; ``options`` holds the option texts in order.  The option a response
+    commits to is read by :func:`~vietquant.evals.answers.read_answer`; one that names two
+    (``B or C``) or only rejects one (``not B``) commits to none and scores 0."""
     got = final_text(response)
     expected = sorted(_refs(target.value))
     if len(expected) > 1:
-        letters = sorted(set(re.findall(r"\b([A-Z])\b", got.upper())))
-        return Score(1.0 if letters == expected else 0.0, got, label="".join(letters) or None)
-    picked = _pick_option(got, target.options) if target.options else None
-    if picked is None:
-        match = _LETTER.match(got.strip())
-        picked = match.group(1).upper() if match else None
-    return Score(1.0 if picked == expected[0] else 0.0, got, label=picked)
+        named = set(re.findall(r"\b([A-Z])\b", got.upper())) - negated_options(got)
+        letters = sorted(named)
+        right, label = letters == expected, "".join(letters) or None
+        return Score(1.0 if right else 0.0, got, label=label, unread=label is None)
+    # an item that does not list its options takes any letter A to Z
+    texts = target.options or [""] * len(string.ascii_uppercase)
+    picked = read_answer(got, dict(zip(string.ascii_uppercase, texts, strict=False)))
+    return Score(1.0 if picked == expected[0] else 0.0, got, label=picked, unread=picked is None)
 
 
 @register_scorer("label")
 def _score_label(target: Target, response: str) -> Score:
     """Classification: ``value`` is the gold label, ``options`` the label set.  The prediction is
-    the first label (longest first, so ``very negative`` beats ``negative``) found in the graded
-    text; reports add macro-F1 and MCC from the returned labels."""
+    read as for a choice (:func:`~vietquant.evals.answers.read_answer`): ``Positive. Nothing
+    negative here.`` is positive; a negated label (``not negative``) or two labels (``neutral or
+    positive``) give no prediction.  Reports add macro-F1 and MCC from the returned labels."""
     got = final_text(response)
-    norm = f" {normalize_text(got)} "
-    labels = sorted(target.options or _refs(target.value), key=len, reverse=True)
-    predicted = None
-    best = len(norm) + 1
-    for label in labels:
-        position = norm.find(f" {normalize_text(label)} ")
-        if position != -1 and position < best:
-            predicted, best = label, position
+    predicted = read_answer(got, {label: label for label in target.options or _refs(target.value)})
     ok = predicted is not None and normalize_text(predicted) == normalize_text(target.value)
-    return Score(1.0 if ok else 0.0, got, label=predicted)
+    return Score(1.0 if ok else 0.0, got, label=predicted, unread=predicted is None)
 
 
 # ---------------------------------------------------------------------- aggregate helpers

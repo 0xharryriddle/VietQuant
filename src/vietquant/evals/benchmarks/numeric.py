@@ -5,11 +5,13 @@ Classic sets (FinQA, ConvFinQA, TAT-QA, MultiHiertt, DocFinQA), the program-of-t
 SecQue).  Every adapter reads the files :mod:`vietquant.evals.fetch` put under ``raw_dir`` and
 yields :class:`~vietquant.evals.core.EvalItem` in file order.
 
-Scoring: a number is graded by the ``numeric`` scorer (a percentage and its fraction both count);
+Scoring: a number is graded by the ``numeric`` scorer (a percentage and its fraction both count
+unless the dataset states the unit: TAT-QA answers with scale ``percent`` are keyed in percent
+points, so a fraction 100 times too small scores 0);
 spans by ``token_f1``; yes/no and booleans by ``exact`` or ``label``; multiple choice by
 ``choice``.  Free-text analyst answers (FinanceBench, FinanceQA conceptual questions, SecQue) get a
-``judge`` target holding the reference and a rubric; the spec says ``judge=True`` and its nominal
-scorer is the fallback used when no judge is configured.
+``judge`` target holding the reference and a rubric; the spec says ``judge=True``, and running such
+a benchmark needs a judge.
 """
 
 from __future__ import annotations
@@ -290,7 +292,8 @@ def _tatqa_target(question: Mapping[str, Any]) -> Target:
                 number,
                 abs_tol=0.005,
                 also=[number * factor] if factor else (),
-                meta=meta,
+                # scale "percent" states the unit: 17.7 is 17.7%, and 0.177 is a slip of 100x
+                meta={**meta, "unit": "percent"} if scale == "percent" else meta,
             )
     parts = answer if isinstance(answer, list) else [answer]
     return Target("token_f1", "; ".join(str(a) for a in parts), meta={**_EN, **meta})
@@ -831,7 +834,7 @@ SPECS: tuple[BenchmarkSpec, ...] = (
         eval_split="test",
         train_splits=("train",),
         metric="span and multi-span answers: token F1; arithmetic and count answers: numeric "
-        "match (scale-aware: 17.7 with scale percent, 273 or 273 million)",
+        "match (scale-aware: 17.7 with scale percent, never 0.177; 273 or 273 million)",
         scorer="token_f1",
         description="Hybrid table-and-text questions over annual reports with span, multi-span, "
         "arithmetic and count answers. The test split is the published gold file.",

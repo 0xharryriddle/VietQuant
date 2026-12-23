@@ -5,16 +5,19 @@ dependency).  Steps, each skippable:
 
 1. ``data``: build the SFT split with ``vietquant training build`` and write MLX chat JSONL.
 2. ``train``: LoRA fine-tune with ``python -m mlx_lm lora``.
-3. ``eval``: answer held-out exercises (seeds disjoint from training) with the base model and
-   the adapter, grade every response with ``vietquant.training.verify`` and write
-   ``results.json`` plus the raw responses.
+3. ``eval``: answer held-out exercises (problems of the held-out input partition, which no
+   training recipe draws) with the base model and the adapter, grade every response with
+   ``vietquant.training.verify`` and write ``results.json`` plus the raw responses.
 
 Usage (from the repository root)::
 
     ~/vq-ft/.venv/bin/python examples/training/finetune_mlx.py --work ~/vq-ft --steps all
 
-The grader reads only the final answer line; scores are exact-match accuracy within each
-answer's tolerance.  Numbers reported in docs/finetune.md come from this script's output.
+The grader reads only the final answer line (scorer policy ``answer/2``, recorded in the
+results); scores are exact-match accuracy within each answer's tolerance.  The numbers reported
+in docs/finetune.md come from an earlier version of this script, which drew the evaluation
+problems from a disjoint seed range and graded them under ``answer/1``; that seed range repeats
+some training problems of small generators (``vietquant training overlap`` counts them).
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from vietquant.training import tasks, verify  # noqa: E402
 from vietquant.training.build import build, parse_recipe  # noqa: E402
+from vietquant.training.identity import HELDOUT_POLICY  # noqa: E402
 
 BASE = "Qwen/Qwen2.5-0.5B-Instruct"
 TRAIN_RECIPE = {
@@ -42,7 +46,7 @@ TRAIN_RECIPE = {
     "splits": {"validation": 0.03, "test": 0.0},
     "sft": {"n": 4000, "reasoning": True, "formats": ["chat"]},
 }
-EVAL_SEED = 900  # problem seeds 900*1_000_003+i, disjoint from the training range 7*1_000_003+i
+EVAL_BASE_SEED = 900  # held-out problems are searched from this seed on
 EVAL_PER_GENERATOR = 2
 
 
@@ -78,12 +82,17 @@ def _user_text(messages: list[dict]) -> str:
 
 
 def eval_set(work: Path) -> tuple[list, int]:
-    """Held-out exercises, minus any whose prompt text also occurs in the training split."""
+    """Held-out exercises (the held-out input partition), minus any whose prompt text also
+    occurs in the training split (none: the partition keeps them apart; the count is a check)."""
     with (work / "data" / "train.jsonl").open(encoding="utf-8") as handle:
         seen = {_user_text(json.loads(line)["messages"]) for line in handle}
-    names = [g.name for g in tasks.list_generators()]
-    n = len(names) * EVAL_PER_GENERATOR
-    examples = tasks.generate_many(names, n=n, seed=EVAL_SEED, langs=("vi", "en"))
+    examples = [
+        example
+        for generator in tasks.list_generators()
+        for example in tasks.generate_heldout(
+            generator.name, count=EVAL_PER_GENERATOR, base_seed=EVAL_BASE_SEED
+        )
+    ]
     kept = [e for e in examples if _user_text(e.prompt_messages()) not in seen]
     return kept, len(examples) - len(kept)
 
@@ -118,7 +127,7 @@ def step_eval(work: Path, max_tokens: int, label: str, adapter: Path | None) -> 
     started = time.perf_counter()
     for i, example in enumerate(examples, 1):
         response = _answer(model, tokenizer, example, max_tokens)
-        score = verify.score(example.answer, response)
+        score = verify.score(example.answer, response, policy=verify.DEFAULT_POLICY)
         scores.append(score)
         by_domain.setdefault(example.domain, []).append(score)
         by_lang.setdefault(example.lang, []).append(score)
@@ -136,7 +145,9 @@ def step_eval(work: Path, max_tokens: int, label: str, adapter: Path | None) -> 
         "ci95": [lo, hi],
         "by_domain": {k: sum(v) / len(v) for k, v in sorted(by_domain.items())},
         "by_lang": {k: sum(v) / len(v) for k, v in sorted(by_lang.items())},
-        "eval_seed": EVAL_SEED,
+        "eval_base_seed": EVAL_BASE_SEED,
+        "heldout_policy": HELDOUT_POLICY,
+        "scorer_policy": verify.DEFAULT_POLICY,
         "max_tokens": max_tokens,
         "seconds": round(time.perf_counter() - started, 1),
     }
