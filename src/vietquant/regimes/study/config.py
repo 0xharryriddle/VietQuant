@@ -220,7 +220,10 @@ def _parse(config: object, base_dir: Path | None) -> dict[str, Any]:
         "symbol": symbol,
         "spec": rspec,
         "seed": _int(spec.get("seed", 0), "seed", 0, 2**32 - 1),
-        "ppy": _int(spec.get("periods_per_year", 252), "periods_per_year", 1, 1_000_000),
+        # None: inferred from the symbol's bars in run_regime_study
+        "ppy": None
+        if spec.get("periods_per_year") is None
+        else _int(spec["periods_per_year"], "periods_per_year", 1, 1_000_000),
     }
     out["acf"] = None
     if "acf" not in spec:

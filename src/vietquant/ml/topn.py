@@ -3,8 +3,9 @@
 One call, :func:`topn_study`, answers the question a stock-picking model has to survive: does
 buying its ``top`` names every day beat the index once the costs of trading are paid?  It computes
 Qlib's Alpha158 features, makes walk-forward out-of-sample predictions **once** (purged and
-embargoed, :func:`~vietquant.ml.models.fit_predict_walk_forward`), then backtests several ways of
-turning the *same* predictions into trades:
+embargoed, :func:`~vietquant.ml.models.fit_predict_walk_forward`; a training label is purged up
+to the bar it really ends on, two bars of its own symbol later, so a halted name's label is not
+cut short), then backtests several ways of turning the *same* predictions into trades:
 
 * ``daily``: hold the ``top`` highest predictions, re-ranked every bar (``rank`` mode);
 * ``topk_drop``: Qlib's ``TopkDropoutStrategy``, at most ``n_drop`` swaps per bar, so the traded
@@ -55,6 +56,7 @@ _LABEL = "LABEL0"
 _LABEL_CS = "LABEL_CSRANK"
 LABEL_NORMS = ("cs_rank", "none")
 _LABEL_HORIZON = 2  # Ref($close, -2) / Ref($close, -1) - 1 looks two bars ahead
+_LABEL_END = f"label_end_{_LABEL_HORIZON}"  # read by fit_predict_walk_forward with horizon=2
 _BPS = 10_000.0
 
 # --------------------------------------------------------------------------- inputs
@@ -501,6 +503,22 @@ def _merge(bars: MarketData, benchmark: str | MarketData) -> tuple[MarketData, s
     return MarketData.from_bars(rows), symbol
 
 
+def _with_label_end(panel: Table) -> Table:
+    """``panel`` plus ``label_end_2``: when ``LABEL0`` is known, the time of the bar two rows of
+    the row's own symbol later (``alpha158`` has one row per bar, by symbol then time), else
+    ``None``.  Purging by it instead of ``horizon`` timeline bars keeps a halted symbol's label,
+    which spans more timestamps than the others', away from the test block it reaches."""
+    stamps = panel["ts"]
+    rows: dict[object, list[int]] = {}
+    for i, symbol in enumerate(panel["symbol"]):
+        rows.setdefault(symbol, []).append(i)
+    ends: list[object] = [None] * len(panel)
+    for held in rows.values():
+        for p in range(len(held) - _LABEL_HORIZON):
+            ends[held[p]] = stamps[held[p + _LABEL_HORIZON]]
+    return Table({**{c: panel[c] for c in panel.columns}, _LABEL_END: ends}, name=panel.name)
+
+
 def _cs_rank_label(panel: Table) -> Table:
     """``panel`` plus ``LABEL_CSRANK``: the label's rank among the symbols of the same bar,
     centred and scaled to unit variance (Qlib's ``CSRankNorm``).  It uses only the labels of the
@@ -552,8 +570,11 @@ def _require_numpy() -> None:
     try:
         import numpy  # noqa: F401
     except ModuleNotFoundError:
+        from vietquant.distribution import extra_install_command
+
         raise ModuleNotFoundError(
-            "topn_study needs numpy and the model packages: install vietquant[ml]", name="numpy"
+            f"topn_study needs numpy and the model packages: {extra_install_command('ml')}",
+            name="numpy",
         ) from None
 
 
@@ -626,7 +647,7 @@ def topn_study(
     stocks = tuple(s for s in data.symbols if s != bench)
     if len(stocks) <= top:
         raise ValueError(f"need more than top={top} traded symbols, got {len(stocks)}")
-    panel = alpha158(data, symbols=stocks, label=True)
+    panel = _with_label_end(alpha158(data, symbols=stocks, label=True))
     label = _LABEL
     if label_norm == "cs_rank":
         panel, label = _cs_rank_label(panel), _LABEL_CS

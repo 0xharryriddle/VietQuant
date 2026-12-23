@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from vietquant import analytics as va
 from vietquant.core.domain import to_ns
 from vietquant.core.payload import SIMULATION_WARNING
 from vietquant.data.spec import LoadedData
@@ -48,6 +49,8 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
     base = _classified(data, symbol, spec)
     ts = list(base.table["ts"])
     ts_ns = [to_ns(t) for t in ts]
+    clock = va.resolve_periods_per_year(ts_ns, ppy, synthetic=loaded.source == "synthetic")
+    ppy = clock.periods_per_year
     labels = base.labels
     tables: dict[str, Table] = {}
     summary: dict[str, Any] = {
@@ -56,6 +59,8 @@ def run_regime_study(config: Mapping[str, Any], *, base_dir: Path | None = None)
         "bars": len(ts),
         "spec": spec.to_dict(),
         "seed": seed,
+        "periods_per_year": ppy,
+        "periods_per_year_inferred": clock.inferred,
         "warnings": [SIMULATION_WARNING] if loaded.source == "synthetic" else [],
     }
     ret = [float(x) for x in base.table["ret"][1:]]

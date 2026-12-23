@@ -144,7 +144,7 @@ def _validation_section(
         except val.HoldoutUsedError:
             res = holdout.result
             cached = True
-            if res is None or (res["sign"], res["q"]) != (chosen["sign"], chosen["q"]):
+            if res is None or any(res.get(key) != value for key, value in hp.items()):
                 raise LabConfigError(
                     "validation.holdout_start: this holdout was already evaluated in this "
                     "process with a different filter; a holdout can be used once"

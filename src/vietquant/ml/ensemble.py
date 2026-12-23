@@ -107,9 +107,11 @@ class AveragingEnsemble:
 class StackingEnsemble:
     """Meta model over forward out-of-fold member scores (see module docs).
 
-    ``gap`` rows before each scored block are left out of the members' training (use the label
-    horizon times the number of symbols to purge overlapping labels).  Needs rows in time order,
-    as :func:`~vietquant.ml.fit_predict_walk_forward` provides.
+    ``gap`` rows before each scored block are left out of the members' training (to purge
+    overlapping labels, use the number of rows the longest label spans: the label horizon times
+    the number of symbols on a panel where every symbol trades every bar, more when a symbol is
+    halted, since its label then spans more timestamps).  Needs rows in time order, as
+    :func:`~vietquant.ml.fit_predict_walk_forward` provides.
     """
 
     def __init__(

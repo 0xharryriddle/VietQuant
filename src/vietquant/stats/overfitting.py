@@ -8,6 +8,9 @@
   explains.  White (2000) Reality Check, Hansen (2005) Superior Predictive Ability (studentized,
   lower / consistent / upper p-values) and Romano & Wolf (2005) StepM, all on the Politis &
   Romano (1994) stationary bootstrap.
+* :func:`sharpe_difference_test`: studentised paired block bootstrap test that two strategies
+  have equal Sharpe ratios, Ledoit & Wolf, "Robust performance hypothesis testing with the
+  Sharpe ratio", *Journal of Empirical Finance* 15(5), 2008.
 
 Pure stdlib; callers supply the return series of N configurations over the same T periods.
 """
@@ -19,19 +22,28 @@ import math
 import operator
 import random
 import statistics
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from vietquant.analytics import NEAR_CONSTANT
+
 __all__ = [
     "CSCVResult",
+    "SharpeDifference",
     "SnoopingResult",
     "cscv",
     "reality_check",
+    "sharpe_difference_test",
     "snooping_tests",
     "spa_test",
     "stepm_test",
 ]
+
+
+# Standard error of a per-period Sharpe difference below which two series are the same up to a
+# positive factor: a real one is about sqrt(2 (1 - correlation) / T), and rounding leaves ~1e-17.
+_SAME_SHARPE_SE = 1e-9
 
 
 def _int(name: str, value: object, minimum: int) -> int:
@@ -47,7 +59,11 @@ class CSCVResult:
     ``logits`` are the ``lambda`` of each combination; ``is_best`` and ``oos_of_best`` the
     in-sample performance of the selected configuration and its out-of-sample performance;
     ``selected`` how often each configuration (index) was chosen; ``degradation`` the
-    regression ``oos = intercept + slope * is`` with ``r_squared`` and ``prob_oos_loss``.
+    regression ``oos = intercept + slope * is`` with ``r_squared`` and ``prob_oos_loss`` (the
+    share of combinations in which the in-sample winner loses out of sample).  ``pbo_se`` is the
+    Monte Carlo standard error of ``pbo`` that comes from using a random subset of the
+    combinations: ``0.0`` when all of them were enumerated, ``None`` when fewer than two
+    complementary pairs were drawn.
     """
 
     pbo: float
@@ -59,10 +75,12 @@ class CSCVResult:
     n_splits: int
     n_combinations: int
     degradation: dict[str, float | None]
+    pbo_se: float | None = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "pbo": self.pbo,
+            "pbo_se": self.pbo_se,
             "n_configs": self.n_configs,
             "n_splits": self.n_splits,
             "n_combinations": self.n_combinations,
@@ -100,6 +118,28 @@ def _regress(x: Sequence[float], y: Sequence[float]) -> dict[str, float | None]:
         "r_squared": r2,
         "prob_oos_loss": prob_loss,
     }
+
+
+def _pbo_se(
+    combos: Sequence[tuple[int, ...]], logits: Sequence[float], n_splits: int, total: int
+) -> float | None:
+    """Monte Carlo standard error of PBO over a random subset of complementary pairs.
+
+    A pair (a combination and its complement) is the sampling unit; ``total`` combinations
+    exist, so ``total / 2`` pairs.  The finite-population correction makes it ``0`` when every
+    pair was drawn.
+    """
+    everything = frozenset(range(n_splits))
+    below = {combo: float(x <= 0.0) for combo, x in zip(combos, logits, strict=True)}
+    pairs = [
+        (hit + below[tuple(sorted(everything.difference(combo)))]) / 2.0
+        for combo, hit in below.items()
+        if combo < tuple(sorted(everything.difference(combo)))
+    ]
+    if len(pairs) < 2:
+        return None
+    share = len(pairs) / (total / 2)
+    return math.sqrt(statistics.variance(pairs) / len(pairs) * max(0.0, 1.0 - share))
 
 
 def cscv(
@@ -154,7 +194,10 @@ def cscv(
 
     half = n_splits // 2
     count = math.comb(n_splits, half)
+    pairs = None  # drawn at random when every combination is too many
     if max_combinations is not None and count > _int("max_combinations", max_combinations, 1):
+        pairs = max(1, max_combinations // 2)
+    if pairs is not None:
         # Sample complementary pairs: the CSCV set is closed under swapping in- and
         # out-of-sample, which the logit distribution (symmetric by construction when
         # enumerated in full) relies on.  ``max_combinations`` is a ceiling on the total, so
@@ -162,7 +205,7 @@ def cscv(
         rng = random.Random(seed)
         everything = frozenset(range(n_splits))
         chosen: set[tuple[int, ...]] = set()
-        for _ in range(max(1, max_combinations // 2)):
+        for _ in range(pairs):
             picked = tuple(sorted(rng.sample(range(n_splits), half)))
             chosen.add(picked)
             chosen.add(tuple(sorted(everything.difference(picked))))
@@ -199,6 +242,7 @@ def cscv(
         n_splits=n_splits,
         n_combinations=len(combos),
         degradation=_regress(is_best, oos_best),
+        pbo_se=_pbo_se(combos, logits, n_splits, count) if pairs is not None else 0.0,
     )
 
 
@@ -550,4 +594,199 @@ def snooping_tests(
         stepm_pvalues=adjusted,
         superior=[i for i, p in enumerate(adjusted) if p <= size],
         size=size,
+    )
+
+
+# ---------------------------------------------------------------------------- Sharpe difference
+
+
+def _circular_block_starts(n: int, block: int, n_boot: int, seed: int) -> Iterator[list[int]]:
+    """Start positions of a circular block bootstrap: ``ceil(n / block)`` per draw.
+
+    Draw ``b`` is the indices ``(s + j) % n`` for each start ``s`` and ``j < block``, cut to
+    ``n``.  Feeding the same starts to two series keeps them paired.
+    """
+    rng = random.Random(seed)
+    pieces = -(-n // block)
+    for _ in range(n_boot):
+        yield [rng.randrange(n) for _ in range(pieces)]
+
+
+@dataclass(frozen=True, slots=True)
+class SharpeDifference:
+    """Output of :func:`sharpe_difference_test`.
+
+    Sharpe ratios are per period (mean over standard deviation, divisor ``T``); multiply by
+    ``sqrt(periods_per_year)`` to annualise.  ``difference`` is ``sharpe_a - sharpe_b`` and
+    ``std_error`` its delta-method standard error from block sums; ``statistic`` their ratio.
+    ``p_value`` is two-sided (equal Sharpe ratios), ``p_greater`` one-sided (``a`` higher).
+    ``n_boot`` is the number of bootstrap draws made: ``0`` when the series are equal up to a
+    positive factor (``statistic`` ``0.0``, both p-values ``1.0``).
+    """
+
+    sharpe_a: float
+    sharpe_b: float
+    difference: float
+    std_error: float
+    statistic: float
+    p_value: float
+    p_greater: float
+    n_obs: int
+    n_boot: int
+    block_size: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "sharpe_a": self.sharpe_a,
+            "sharpe_b": self.sharpe_b,
+            "difference": self.difference,
+            "std_error": self.std_error,
+            "statistic": self.statistic,
+            "p_value": self.p_value,
+            "p_greater": self.p_greater,
+            "n_obs": self.n_obs,
+            "n_boot": self.n_boot,
+            "block_size": self.block_size,
+        }
+
+
+def _difference_and_error(
+    chunks: Sequence[tuple[float, float, float, float, int]],
+) -> tuple[float, float] | None:
+    """Sharpe difference and its standard error from per-chunk sums ``(a, b, a^2, b^2, size)``.
+
+    ``Delta = mu_a / s_a - mu_b / s_b`` is a function of the four means; its influence on the
+    chunk sums is ``g . (sums - size * means)`` with ``g`` the gradient, and the batch-means
+    variance of the difference is ``sum_j (g . y_j)^2 / T^2``.  ``None`` when either series is
+    practically constant (see :func:`_flat`).
+    """
+    t = sum(c[4] for c in chunks)
+    ma, qa = _chunk_moments(chunks, 0, t)
+    mb, qb = _chunk_moments(chunks, 1, t)
+    va, vb = qa - ma * ma, qb - mb * mb
+    if _flat(ma, va) or _flat(mb, vb):
+        return None
+    sa, sb = math.sqrt(va), math.sqrt(vb)
+    ga, gb = qa / (va * sa), -qb / (vb * sb)
+    ha, hb = -ma / (2.0 * va * sa), mb / (2.0 * vb * sb)
+    total = math.fsum(
+        (ga * (a - n * ma) + gb * (b - n * mb) + ha * (a2 - n * qa) + hb * (b2 - n * qb)) ** 2
+        for a, b, a2, b2, n in chunks
+    )
+    return ma / sa - mb / sb, math.sqrt(total) / t
+
+
+def _chunk_moments(
+    chunks: Sequence[tuple[float, float, float, float, int]], column: int, t: int
+) -> tuple[float, float]:
+    """Mean and mean square of series ``column`` (0: ``a``, 1: ``b``) from the chunk sums."""
+    return (
+        math.fsum(c[column] for c in chunks) / t,
+        math.fsum(c[column + 2] for c in chunks) / t,
+    )
+
+
+def _flat(mean: float, variance: float) -> bool:
+    """Whether a series is constant or practically so: its standard deviation is at most
+    :data:`vietquant.analytics.NEAR_CONSTANT` times its absolute mean.  The bound is relative,
+    so it does not depend on the scale of the returns, and it lies far above the rounding left
+    in the variance of a constant series."""
+    return variance <= (NEAR_CONSTANT * mean) ** 2
+
+
+def sharpe_difference_test(
+    a: Sequence[float],
+    b: Sequence[float],
+    *,
+    block_size: int = 10,
+    n_boot: int = 1000,
+    seed: int = 0,
+) -> SharpeDifference:
+    """Studentised paired block bootstrap test of equal Sharpe ratios (Ledoit & Wolf 2008).
+
+    ``a`` and ``b`` are the per-period returns of two strategies over the same ``T`` periods.
+    The standard error of ``Delta = SR_a - SR_b`` comes from the delta method with batch means
+    over consecutive blocks of ``block_size`` periods, so serial dependence, fat tails and the
+    correlation between the two strategies all enter.  Each draw resamples both series with the
+    same circular blocks (the paired bootstrap behind ``vietquant ask`` comparisons) and
+    recomputes the error from the drawn blocks; the p-value counts the draws whose
+    ``|Delta* - Delta| / se*`` reaches ``|Delta| / se``.  A draw with a practically constant
+    series counts as reaching it.  Seeded and deterministic.
+
+    A series whose standard deviation is at most
+    :data:`vietquant.analytics.NEAR_CONSTANT` times its absolute mean has no Sharpe ratio and
+    raises :class:`ValueError`.  Two series equal up to a positive factor (identical ones
+    included) have the same Sharpe ratio by construction: the standard error is below
+    ``1e-9``, so no draws are made and the result has ``statistic`` ``0.0`` and both p-values
+    ``1.0``.
+    """
+    t = len(a)
+    if len(b) != t:
+        raise ValueError("a and b must have the same length")
+    block = _int("block_size", block_size, 1)
+    if t < 2 * block:
+        raise ValueError(f"need at least 2 blocks: {t} observations for block_size={block}")
+    _int("n_boot", n_boot, 10)
+    xa, xb = [float(v) for v in a], [float(v) for v in b]
+    if any(not math.isfinite(v) for v in (*xa, *xb)):
+        raise ValueError("returns must be finite")
+    prefixes = [
+        list(itertools.accumulate([*col, *col], initial=0.0))
+        for col in (xa, xb, [v * v for v in xa], [v * v for v in xb])
+    ]
+
+    def chunk(start: int, size: int) -> tuple[float, float, float, float, int]:
+        pa, pb, qa, qb = (p[start + size] - p[start] for p in prefixes)
+        return pa, pb, qa, qb, size
+
+    chunks = [chunk(s, min(block, t - s)) for s in range(0, t, block)]
+    for name, column in (("a", 0), ("b", 1)):
+        mean, square = _chunk_moments(chunks, column, t)
+        if _flat(mean, square - mean * mean):
+            raise ValueError(
+                f"series {name} is constant or practically constant (standard deviation at most "
+                f"{NEAR_CONSTANT:g} times its mean): its Sharpe ratio is undefined"
+            )
+    sample = _difference_and_error(chunks)
+    assert sample is not None  # neither series is flat
+    delta, se = sample
+    ma, mb = math.fsum(xa) / t, math.fsum(xb) / t
+    sharpe_a = ma / math.sqrt(math.fsum((v - ma) ** 2 for v in xa) / t)
+    sharpe_b = mb / math.sqrt(math.fsum((v - mb) ** 2 for v in xb) / t)
+    if se < _SAME_SHARPE_SE:
+        return SharpeDifference(
+            sharpe_a=sharpe_a,
+            sharpe_b=sharpe_b,
+            difference=delta,
+            std_error=se,
+            statistic=0.0,
+            p_value=1.0,
+            p_greater=1.0,
+            n_obs=t,
+            n_boot=0,
+            block_size=block,
+        )
+    stat = delta / se
+    two = greater = 0
+    for starts in _circular_block_starts(t, block, n_boot, seed):
+        sizes = [block] * (len(starts) - 1) + [t - block * (len(starts) - 1)]
+        drawn = _difference_and_error([chunk(s, n) for s, n in zip(starts, sizes, strict=True)])
+        if drawn is None or drawn[1] <= 0.0:
+            two += 1
+            greater += 1
+            continue
+        boot = (drawn[0] - delta) / drawn[1]
+        two += abs(boot) >= abs(stat)
+        greater += boot >= stat
+    return SharpeDifference(
+        sharpe_a=sharpe_a,
+        sharpe_b=sharpe_b,
+        difference=delta,
+        std_error=se,
+        statistic=stat,
+        p_value=(two + 1) / (n_boot + 1),
+        p_greater=(greater + 1) / (n_boot + 1),
+        n_obs=t,
+        n_boot=n_boot,
+        block_size=block,
     )

@@ -8,24 +8,34 @@ Leakage contract
   bars later, ``close[i + h] / close[i] - 1``: it uses closes strictly *after* ``ts`` and is
   ``None`` for the last ``h`` bars of each symbol.  Labels are targets, never inputs.
 * ``label_end_<h>`` is the timestamp of that closing bar (``None`` where the label is), so a
-  label's span is ``[ts, label_end_<h>]``.  Pass ``label_end="label_end_<h>"`` (the longest
-  horizon is the safe choice) to :mod:`vietquant.ml.cv` to purge training rows whose label
-  window reaches into the test fold; no hand-set ``horizon`` is needed.
+  label's span is ``[ts, label_end_<h>]``.
 * ``h`` counts bars of the symbol's own series, so symbols with gaps have different calendar
-  spans for the same ``h``.
+  spans for the same ``h``: when a symbol misses timestamps that other symbols trade (a halted
+  or suspended symbol), its label ends more than ``h`` panel timestamps after ``ts``.  Only
+  ``label_end_<h>`` records that.  :mod:`vietquant.ml.cv` (``horizon=h``) and
+  :func:`train_test_split_time` therefore purge by these columns when the panel has them, and
+  refuse a horizon-only purge on a panel with such a symbol when it does not.
 
 Because a label at ``ts`` reaches ``h`` bars ahead, train/test splits must leave an embargo of
 at least ``max(horizons)`` bars between them; :func:`train_test_split_time` defaults its ``gap``
-to the largest ``fwd_ret_<h>`` horizon in the table.  Cross-sectional transforms
+to the largest ``fwd_ret_<h>`` horizon in the table and also drops the training rows whose
+``label_end_<h>`` reaches the test period.  Cross-sectional transforms
 (:func:`winsorize`, :func:`cross_sectional_rank`) pool over whatever rows they are given: run
 them after the split, or per date (``by="ts"``), so test-period values never set a threshold.
 
 Point-in-time inputs
 --------------------
 * ``universe=`` (with optional ``index=``) keeps, per date, only the symbols listed (or members
-  of the index) on that calendar date.  Indicators and labels are still computed from each
-  symbol's full history; only rows of non-members are left out, so a delisted symbol appears up
-  to its delisting and never after, and cross-sectional steps see that date's members only.
+  of the index) on that calendar date.  Indicators are still computed from each symbol's full
+  history; only rows of non-members are left out, so a delisted symbol appears up to its
+  delisting and never after, and cross-sectional steps see that date's members only.  Labels
+  stay inside one security: they cross a venue transfer, whose shares the bar engine carries,
+  but not the end of a security (:meth:`~vietquant.data.universe.Universe.ends`: a payoff, a
+  successor, the final ``end``) nor an unexplained listing gap
+  (:meth:`~vietquant.data.universe.Universe.gaps`); such a label is ``None``, except that in
+  the last bars before a ``delist_value`` it is the return to that payoff (``-1.0`` for a total
+  loss), ending at the first bar of the data dated on or after the listing's end, where the bar
+  engine pays it.
 * ``fundamentals=`` joins, per row, the value of the latest fiscal period announced at or before
   the row's ``ts`` (``FundamentalStore.asof``); a restatement is seen only from its own
   announcement.  Fields with nothing announced yet are ``None``.
@@ -37,6 +47,7 @@ import inspect
 import math
 import re
 import warnings
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -76,6 +87,7 @@ def _return_entropy(
 
 # name -> (function, input series, output suffixes; "" = single output)
 _FWD_RET = re.compile(r"fwd_ret_(\d+)")
+_GENERIC_LABEL_END = "label_end"
 _SOURCES = ("open", "high", "low", "close", "volume", "ret", "dollar_volume", "signed_volume")
 PERCENTILE_RANK = "percentile_rank"
 _REGISTRY: dict[str, tuple[Callable[..., Any], tuple[str, ...], tuple[str, ...]]] = {
@@ -396,6 +408,80 @@ def _in_universe(universe: Universe, index: str | None, symbol: str, day: date) 
     return universe.was_member(index, symbol, day)
 
 
+class _Spells(NamedTuple):
+    """The securities one symbol's bars belong to: ``stop[i]`` is one past the last bar of bar
+    ``i``'s security (``i + 1`` for a bar outside every listing); ``payoff[i]`` is the ``(cash
+    per share, instant paid)`` that ends it, or ``None`` when none is paid within the data."""
+
+    stop: list[int]
+    payoff: list[tuple[float, datetime] | None]
+
+
+def _spells(
+    universe: Universe, symbol: str, days: Sequence[date], timeline: Sequence[int], tz: tzinfo
+) -> _Spells | None:
+    """The securities of ``symbol``'s bars dated ``days`` (``None`` when the universe lists no
+    spell of the symbol).  Consecutive listing spells are one security, as the bar engine carries
+    the shares across them (a venue transfer, bars in between included), unless the earlier one
+    ends the security (:meth:`Universe.ends`: a payoff, a successor, the final end) or an
+    unexplained gap (:meth:`Universe.gaps`) separates them.  A ``delist_value`` is paid at the
+    first ``timeline`` bar dated on or after the spell's end, as the bar engine pays it; a spell
+    ending after the data pays none."""
+    spells = universe.listings(symbol)
+    if not spells:
+        return None
+    closing = set(universe.ends(symbol)) | {a for a, _ in universe.gaps(symbol)}
+    security: list[int] = []  # per spell
+    paid: dict[int, tuple[float, datetime] | None] = {}
+    count = 0
+    for spell in spells:
+        security.append(count)
+        if spell.delist_value is not None:
+            assert spell.end is not None  # a Listing with a payoff has an end
+            k = bisect_left(timeline, spell.end, key=lambda t: _to_date(from_ns(t), tz))
+            paid[count] = (
+                None if k == len(timeline) else (float(spell.delist_value), from_ns(timeline[k]))
+            )
+        if spell in closing:
+            count += 1
+    starts = [s.start for s in spells]
+    owner: list[int] = []  # security of each bar, -1 outside every one
+    for day in days:
+        j = bisect_right(starts, day) - 1
+        inside = j >= 0 and (
+            spells[j].covers(day) or (j + 1 < len(spells) and spells[j] not in closing)
+        )
+        owner.append(security[j] if inside else -1)
+    n = len(days)
+    stop = [n] * n
+    for i in range(n - 2, -1, -1):
+        same = owner[i] >= 0 and owner[i + 1] == owner[i]
+        stop[i] = stop[i + 1] if same else i + 1
+    return _Spells(stop, [paid.get(j) for j in owner])
+
+
+def _spell_labels(
+    spells: _Spells, closes: Sequence[float], ts_ns: Sequence[int], h: int
+) -> tuple[list[float | None], list[datetime | None]]:
+    """``fwd_ret_<h>`` and ``label_end_<h>`` that never cross a spell: past its last bar a
+    spell's payoff, if any, ends the label."""
+    labels: list[float | None] = []
+    ends: list[datetime | None] = []
+    for i, close in enumerate(closes):
+        if i + h < spells.stop[i]:
+            labels.append(closes[i + h] / close - 1.0)
+            ends.append(from_ns(ts_ns[i + h]))
+            continue
+        payoff = spells.payoff[i]
+        if payoff is None:
+            labels.append(None)
+            ends.append(None)
+        else:
+            labels.append(payoff[0] / close - 1.0)
+            ends.append(payoff[1])
+    return labels, ends
+
+
 def _to_date(ts: object, tz: tzinfo) -> date:
     if not isinstance(ts, datetime):
         raise ValueError(f"ts must be a datetime to apply a universe, got {ts!r}")
@@ -455,7 +541,9 @@ def compute_features(
     scoring the latest bar, whose labels are necessarily missing).
 
     ``universe`` keeps only rows whose symbol is listed on the row's date in ``tz`` (or, with
-    ``index``, a member of that index then); data symbols the universe does not know raise.
+    ``index``, a member of that index then) and keeps the labels inside one security (a
+    ``delist_value`` becomes the last labels' payoff); data symbols the universe does not know
+    raise.
     ``fundamentals`` + ``fundamental_fields`` add one float column per field holding the value
     announced at or before each row's ``ts`` (``None`` before the first announcement).
     """
@@ -519,7 +607,17 @@ def compute_features(
             else:
                 series[spec.name] = result
         closes_f = src["close"]
+        days: list[date] = []
+        spells: _Spells | None = None
+        if universe is not None:
+            days = [_to_date(from_ns(t), tz) for t in ts_ns]
+            spells = _spells(universe, symbol, days, data.timeline, tz)
         for h in horizons:
+            if spells is not None:
+                series[f"fwd_ret_{h}"], series[f"label_end_{h}"] = _spell_labels(
+                    spells, closes_f, ts_ns, h
+                )
+                continue
             series[f"fwd_ret_{h}"] = [
                 closes_f[i + h] / closes_f[i] - 1.0 if i + h < n else None for i in range(n)
             ]
@@ -537,11 +635,7 @@ def compute_features(
 
         keep = range(n)
         if universe is not None:
-            keep = [
-                i
-                for i in keep
-                if _in_universe(universe, index, symbol, _to_date(from_ns(ts_ns[i]), tz))
-            ]
+            keep = [i for i in keep if _in_universe(universe, index, symbol, days[i])]
         if dropna:
             keep = [i for i in keep if all(series[c][i] is not None for c in series)]
         out["symbol"].extend([symbol] * len(keep))
@@ -660,10 +754,27 @@ def take_rows(table: Table, rows: Sequence[int]) -> Table:
     return Table({c: [table[c][i] for i in rows] for c in table.columns}, name=table.name)
 
 
-def _label_horizon(table: Table) -> int:
-    """The largest ``h`` among the table's ``fwd_ret_<h>`` columns (0 without any)."""
+def _label_horizons(table: Table) -> list[int]:
+    """The ``h`` of every ``fwd_ret_<h>`` column of the table, in column order."""
     found = (_FWD_RET.fullmatch(c) for c in table.columns)
-    return max((int(m.group(1)) for m in found if m), default=0)
+    return [int(m.group(1)) for m in found if m]
+
+
+def _symbol_gap(symbols: Sequence[object], ordinals: Sequence[int]) -> tuple[object, int] | None:
+    """First symbol (in row order) without a row at some timeline ordinal strictly between its
+    first and last rows, with the earliest such ordinal; ``None`` when no symbol has a gap.
+
+    ``ordinals`` index the table's sorted distinct timestamps.  On a table without such a gap,
+    ``h`` timestamps after a row are ``h`` rows of its own symbol later.
+    """
+    held: dict[object, set[int]] = {}
+    for symbol, ordinal in zip(symbols, ordinals, strict=True):
+        held.setdefault(symbol, set()).add(ordinal)
+    for symbol, seen in held.items():
+        lo, hi = min(seen), max(seen)
+        if hi - lo + 1 != len(seen):
+            return symbol, next(k for k in range(lo, hi + 1) if k not in seen)
+    return None
 
 
 def train_test_split_time(
@@ -676,13 +787,23 @@ def train_test_split_time(
     before them are discarded, and everything earlier is train.
 
     ``gap=None`` (the default) discards as many timestamps as the largest ``fwd_ret_<h>``
-    horizon in the table (``0`` when there is no label column), so no training label reaches
-    into the test period.  A smaller explicit ``gap`` leaks and emits a ``UserWarning``; pass it
-    only when you purge by ``label_end`` instead (see :mod:`vietquant.ml.cv`).
+    horizon in the table (``0`` when there is no label column).  ``h`` counts bars of each
+    symbol's own series, so the label of a symbol that misses timestamps other symbols have (a
+    halted or suspended symbol) reaches further than ``h`` timestamps.  Whenever ``gap`` is at
+    least the largest horizon, a training row is therefore also dropped when, for some
+    ``fwd_ret_<h>`` with a ``label_end_<h>`` column, its label is known and its
+    ``label_end_<h>`` is missing or not before the first test timestamp: no training label
+    reaches into the test period.  If such a symbol exists and a label has no ``label_end_<h>``
+    column, a generic ``label_end`` column stands in for it; without one, the default ``gap``
+    raises ``ValueError`` and an explicit one emits a ``UserWarning``.  An explicit ``gap``
+    below the largest horizon leaks and emits a ``UserWarning``; pass it only when you purge by
+    ``label_end`` instead (see :mod:`vietquant.ml.cv`).
     """
     stamps = sorted({t for t in _column(table, ts_col) if t is not None})  # type: ignore[type-var]
     n = len(stamps)
-    horizon = _label_horizon(table)
+    horizons = _label_horizons(table)
+    horizon = max(horizons, default=0)
+    explicit = gap is not None
     if gap is None:
         gap = horizon
     elif isinstance(gap, bool) or not isinstance(gap, int) or gap < 0:
@@ -713,4 +834,56 @@ def train_test_split_time(
     ts = table[ts_col]
     train = [i for i, t in enumerate(ts) if t is not None and t <= train_end]
     test = [i for i, t in enumerate(ts) if t is not None and t >= test_start]
+    if horizons and gap >= horizon:
+        train = _purge_label_ends(table, train, horizons, stamps, test_start, ts_col, explicit)
     return take_rows(table, train), take_rows(table, test)
+
+
+def _purge_label_ends(
+    table: Table,
+    train: list[int],
+    horizons: Sequence[int],
+    stamps: Sequence[Any],
+    test_start: Any,
+    ts_col: str,
+    explicit: bool,
+) -> list[int]:
+    """``train`` without the rows whose known label ends at or after ``test_start``.
+
+    A label is paired with its ``label_end_<h>``; on a table with a symbol gap, a label without
+    one is paired with a generic ``label_end`` column, and without that the split is refused.
+    """
+    pairs = [
+        (table[f"fwd_ret_{h}"], table[f"label_end_{h}"])
+        for h in horizons
+        if f"label_end_{h}" in table
+    ]
+    unpaired = [h for h in horizons if f"label_end_{h}" not in table]
+    if unpaired and "symbol" in table:
+        ts = table[ts_col]
+        ordinal = {t: k for k, t in enumerate(stamps)}
+        rows = [i for i, t in enumerate(ts) if t is not None]
+        found = _symbol_gap([table["symbol"][i] for i in rows], [ordinal[ts[i]] for i in rows])
+        if found is not None and _GENERIC_LABEL_END in table:
+            pairs.extend((table[f"fwd_ret_{h}"], table[_GENERIC_LABEL_END]) for h in unpaired)
+        elif found is not None:
+            message = (
+                f"symbol {found[0]!r} has no row at {stamps[found[1]]} between its first and "
+                "last rows, so its labels reach further than the gap; keep the label_end_<h> "
+                "column of every fwd_ret_<h> label (compute_features adds them) or a "
+                "label_end column"
+            )
+            if not explicit:
+                raise ValueError(message)
+            warnings.warn(message, UserWarning, stacklevel=3)
+    if not pairs:
+        return train
+
+    def before_test(end: object) -> bool:
+        return isinstance(end, datetime) and end < test_start
+
+    return [
+        i
+        for i in train
+        if all(not _finite_number(lab[i]) or before_test(end[i]) for lab, end in pairs)
+    ]

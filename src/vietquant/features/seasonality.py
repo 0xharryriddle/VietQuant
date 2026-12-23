@@ -10,7 +10,7 @@ market ``calendar`` (a :class:`vietquant.markets.base.TradingCalendar`, e.g. fro
 
 A bar's return is its close-to-close return from the previous bar in the sample, so the first
 bar after a market closure carries the whole closure's move.  Vietnamese helpers use
-:mod:`vietquant.markets.vn_calendar` (lunar conversion, official 2023-2026 closures, computed
+:mod:`vietquant.markets.vn_calendar` (lunar conversion, official 2023-2027 closures, computed
 baseline otherwise).
 """
 

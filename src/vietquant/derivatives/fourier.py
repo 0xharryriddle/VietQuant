@@ -601,7 +601,8 @@ def cos_grid(
         raise ValueError(
             f"COS range check failed (E[e^x] defect {mgf_defect:.2e}, E[x^2] defect "
             f"{moment_defect:.2e}, series defect {series_defect:.2e}); the model may lack the "
-            "required exponential moment, n may be too small, or tol is too tight"
+            "required exponential moment, n may be too small, or tol is too tight; lewis_price "
+            "integrates without a truncation range"
         )
     warnings.warn(
         f"COS series not converged: |cf| at the last terms is {series_defect:.2e} > {1e3 * tol:.0e}"

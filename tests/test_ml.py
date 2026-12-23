@@ -9,6 +9,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -20,6 +21,8 @@ from vietquant.data.bars import MarketData, synthetic_universe
 from vietquant.features import compute_features
 from vietquant.ml import (
     MLSignalStrategy,
+    OnlineManager,
+    RollingPlan,
     available_models,
     evaluate_predictions,
     feature_importance,
@@ -223,6 +226,33 @@ def test_walk_forward_embargo_and_gaps_in_features() -> None:
         )
 
 
+class _Constant:
+    def fit(self, x: Any, y: Any, **_: Any) -> _Constant:
+        return self
+
+    def predict(self, x: Any) -> list[float]:
+        return [0.0] * len(x)
+
+
+def test_a_horizon_shorter_than_the_label_window_is_refused() -> None:
+    # fwd_ret_5 needs 5 bars of purging; horizon=1 would train on labels that overlap the test.
+    panel = make_panel(n=60, symbols=1)
+    with pytest.raises(ValueError, match="horizon 1 is shorter than the 5-bar window"):
+        fit_predict_walk_forward(
+            panel, ["x1"], f"fwd_ret_{H}", _Constant, min_train=20, test_size=10, horizon=1
+        )
+    pytest.importorskip("numpy")
+    options: dict[str, Any] = dict(
+        label_end=None, min_rows=1, pooled=True, scaler=None, sample_weight=None,
+        recency_half_life=None, available_at=None,
+    )  # fmt: skip
+    for horizon in (None, H, H + 2):
+        run = models_module._Run(
+            panel, ["x1"], f"fwd_ret_{H}", _Constant, horizon=horizon, **options
+        )
+        assert run.windows.end[0] - run.windows.start[0] == (horizon or H)
+
+
 # ------------------------------------------------------------------ models
 
 
@@ -276,6 +306,138 @@ def test_evaluate_rejects_unlabelled_predictions() -> None:
         evaluate_predictions(table, "fwd_ret_5")
     with pytest.raises(ValueError, match="missing column"):
         evaluate_predictions(Table({"symbol": ["A"]}), "fwd_ret_5")
+
+
+# ------------------------------------------------------------------ halted and suspended symbols
+
+HALTED_DAYS = {
+    "S0": list(range(150)),
+    "S1": [d for d in range(150) if not 60 <= d < 90],  # suspended for 30 days
+    "S2": [d for d in range(150) if (d // 5) % 2 == 0],  # halted 5 days in every 10
+}
+EMBARGO = 2
+Row = tuple[str, datetime, datetime | None]
+
+
+def _halted_panel() -> tuple[Table, dict[float, Row]]:
+    """A panel shaped like ``compute_features`` output (every bar, unlabelled tails kept) and,
+    keyed by the row's unique ``x1``, its symbol, time and the close ``H`` own bars later."""
+    rng = random.Random(7)
+    label, end_col = f"fwd_ret_{H}", f"label_end_{H}"
+    cols: dict[str, list[object]] = {k: [] for k in ("symbol", "ts", "x1", "x2", label, end_col)}
+    rows: dict[float, Row] = {}
+    for symbol, own in HALTED_DAYS.items():
+        for i, day in enumerate(own):
+            ts = START + timedelta(days=day)
+            end = START + timedelta(days=own[i + H]) if i + H < len(own) else None
+            x1 = rng.gauss(0, 1)
+            cols["symbol"].append(symbol)
+            cols["ts"].append(ts)
+            cols["x1"].append(x1)
+            cols["x2"].append(rng.gauss(0, 1))
+            cols[label].append(None if end is None else 0.02 * x1 + rng.gauss(0, 0.01))
+            cols[end_col].append(end)
+            rows[x1] = (symbol, ts, end)
+    return Table(cols), rows
+
+
+def _spy(np: Any) -> tuple[type, list[Any]]:
+    """A model class recording the ``x1`` of the rows each instance is fitted on and scores."""
+    made: list[Any] = []
+
+    class Spy:
+        def __init__(self) -> None:
+            self.train: list[float] = []
+            self.test: list[float] = []
+            made.append(self)
+
+        def fit(self, X: Any, y: Any) -> Spy:
+            self.train = [float(v) for v in np.asarray(X)[:, 0]]
+            return self
+
+        def predict(self, X: Any) -> Any:
+            self.test.extend(float(v) for v in np.asarray(X)[:, 0])
+            return np.asarray(X, dtype=float)[:, 0]
+
+    return Spy, made
+
+
+def _assert_labels_known_before_each_block(made: list[Any], rows: dict[float, Row]) -> None:
+    """Oracle: every training label closed ``EMBARGO`` days before its model's first test day
+    (S0 trades every day, so timeline ordinals are days)."""
+    fitted = [m for m in made if m.train and m.test]
+    assert len(fitted) >= 4
+    stretched = 0
+    for m in fitted:
+        opens = min(rows[x][1] for x in m.test)
+        cutoff = opens - timedelta(days=EMBARGO)
+        for x in m.train:
+            _, ts, end = rows[x]
+            assert ts < opens and end is not None and end < cutoff
+        # rows that H panel timestamps would wrongly call known: the check above can fail
+        stretched += sum(
+            1 for _, ts, end in rows.values() if end and ts + timedelta(days=H) < cutoff <= end
+        )
+    assert stretched > 0
+    assert {rows[x][0] for m in fitted for x in m.train} == set(HALTED_DAYS)
+
+
+def test_walk_forward_trains_halted_symbols_only_on_labels_known_before_the_block() -> None:
+    np = pytest.importorskip("numpy")
+    panel, rows = _halted_panel()
+    spy, made = _spy(np)
+    fit_predict_walk_forward(
+        panel, ["x1", "x2"], f"fwd_ret_{H}", spy, min_train=40, test_size=20, embargo=EMBARGO,
+        min_rows=20,
+    )  # fmt: skip
+    _assert_labels_known_before_each_block(made, rows)
+
+
+def test_online_routine_trains_halted_symbols_only_on_labels_known_before_the_block() -> None:
+    np = pytest.importorskip("numpy")
+    panel, rows = _halted_panel()
+    spy, made = _spy(np)
+    plan = RollingPlan(train_window=40, step=20, horizon=H, embargo=EMBARGO)
+    manager = OnlineManager(plan, panel, ["x1", "x2"], f"fwd_ret_{H}", spy, min_rows=20)
+    for day in range(150):  # one bar at a time, as in live use
+        manager.routine(START + timedelta(days=day))
+    _assert_labels_known_before_each_block(made, rows)
+
+
+def test_walk_forward_refuses_label_windows_it_cannot_know() -> None:
+    np = pytest.importorskip("numpy")
+    panel, _ = _halted_panel()
+    spy, _ = _spy(np)
+    args: dict[str, Any] = {"min_train": 40, "test_size": 20, "min_rows": 20}
+    bare = Table({c: panel[c] for c in panel.columns if c != f"label_end_{H}"})
+    with pytest.raises(ValueError, match="'S1' has no row at"):
+        fit_predict_walk_forward(bare, ["x1", "x2"], f"fwd_ret_{H}", spy, **args)
+    plan = RollingPlan(train_window=40, step=20, horizon=H)
+    with pytest.raises(ValueError, match="'S1' has no row at"):
+        OnlineManager(plan, bare, ["x1", "x2"], f"fwd_ret_{H}", spy, min_rows=20)
+    cols = panel.to_dict()
+    cols[f"label_end_{H}"][0] = None  # the first row of S0 keeps its label
+    with pytest.raises(ValueError, match="row 0 has a 'fwd_ret_5' label but no 'label_end_5'"):
+        fit_predict_walk_forward(Table(cols), ["x1", "x2"], f"fwd_ret_{H}", spy, **args)
+
+
+def test_walk_forward_reads_a_generic_label_end_for_a_custom_label() -> None:
+    np = pytest.importorskip("numpy")
+    panel, rows = _halted_panel()
+    cols = panel.to_dict()
+    cols["y"], cols["label_end"] = cols.pop(f"fwd_ret_{H}"), cols.pop(f"label_end_{H}")
+    spy, made = _spy(np)
+    fit_predict_walk_forward(
+        Table(cols), ["x1", "x2"], "y", spy, horizon=H, min_train=40, test_size=20,
+        embargo=EMBARGO, min_rows=20,
+    )  # fmt: skip
+    _assert_labels_known_before_each_block(made, rows)
+    cols["label_end"][0] = None  # the first row of S0 keeps its label
+    with pytest.raises(ValueError, match="row 0 has a 'y' label but no 'label_end'"):
+        fit_predict_walk_forward(
+            Table(cols), ["x1", "x2"], "y", spy, horizon=H, min_train=40, test_size=20,
+            min_rows=20,
+        )  # fmt: skip
 
 
 # ------------------------------------------------------------------ strategy

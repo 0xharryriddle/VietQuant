@@ -137,4 +137,4 @@ def test_invalid_input_exits_2(
     code, out, err = run(capsys, *(a.replace("{data}", str(data)) for a in argv))
     assert code == 2 and out == "" and err.startswith("vietquant: error: ") and message in err
     code, _, err = run(capsys, "conformal-var", str(tmp_path / "missing.csv"))
-    assert code == 2 and "unable to read" in err
+    assert code == 2 and f"cannot read {tmp_path / 'missing.csv'}: No such file" in err

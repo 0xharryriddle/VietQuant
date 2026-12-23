@@ -157,19 +157,21 @@ class QuadrantRegimes:
         returns: Sequence[float | None],
         stamps_ns: Sequence[int],
         *,
-        periods_per_year: int = 252,
+        periods_per_year: int | None = None,
     ) -> Table:
         """Per-quadrant performance of period ``returns`` (``returns[k]`` spans ``stamps_ns[k]``
         to ``stamps_ns[k + 1]``, so ``len(stamps_ns) == len(returns) + 1``), through
         :func:`vietquant.regimes.regime_performance`.  Each return is attributed to the quadrant
-        known at the start of its period."""
+        known at the start of its period.  ``periods_per_year=None`` infers the clock from
+        ``stamps_ns`` (:func:`vietquant.analytics.resolve_periods_per_year`; daily stamps on
+        every day of the week get 252 and a :class:`UserWarning`)."""
+        from vietquant.analytics import resolve_periods_per_year, warn_annualization
         from vietquant.regimes import regime_performance
 
         if len(stamps_ns) != len(returns) + 1:
             raise ValueError("stamps_ns must have one more entry than returns")
-        return regime_performance(
-            returns, self.labels_for(stamps_ns[:-1]), periods_per_year=periods_per_year
-        )
+        ppy = warn_annualization(resolve_periods_per_year(stamps_ns, periods_per_year))
+        return regime_performance(returns, self.labels_for(stamps_ns[:-1]), periods_per_year=ppy)
 
 
 def _series(spec: Mapping[str, Any], role: str) -> tuple[str, str]:

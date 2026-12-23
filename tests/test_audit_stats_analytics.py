@@ -219,17 +219,17 @@ def test_random_signal_baseline_places_trades_uniformly() -> None:
 
 
 def test_intraday_periods_per_year_uses_the_observed_bar_density() -> None:
-    # 1-minute bars, 09:00-14:00 on 300 weekdays: ~78k bars per calendar year, not the 363k that
-    # scaling 252 days by 24 h would give.
+    # 1-minute bars, 09:00-14:00 on 300 weekdays: 301 bars a session times 252 sessions, not the
+    # 363k that scaling 252 days by 24 h would give.
     stamps = []
     for d in range(300):
-        day = d // 5 * 7 + d % 5  # weekdays only
+        day = 4 + d // 5 * 7 + d % 5  # weekdays only: day 4 is Monday 1970-01-05
         stamps += [day * DAY + (9 * 60 + m) * 60 * 1_000_000_000 for m in range(301)]
-    assert 70_000 < _infer_periods_per_year(stamps) < 85_000
+    assert _infer_periods_per_year(stamps) == 301 * 252
     # 100 consecutive calendar days include weekends: a 24/7 market (crypto) has 365 bars a year
     assert _infer_periods_per_year([i * DAY for i in range(100)]) == 365
     hourly = [i * 3600 * 1_000_000_000 for i in range(24 * 30)]
-    assert _infer_periods_per_year(hourly) == pytest.approx(8766, abs=5)
+    assert _infer_periods_per_year(hourly) == 24 * 365
 
 
 def test_lockbox_flags_trials_without_timestamps(tmp_path: Path) -> None:

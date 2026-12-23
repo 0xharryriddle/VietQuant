@@ -333,6 +333,94 @@ def test_split_gap_defaults_to_the_largest_label_horizon():
     assert len(set(plain_train["ts"])) == 25
 
 
+def halted_data(periods=90):
+    """``make_bars`` with BBB suspended for 15 bars (timeline ordinals 30-44)."""
+    bars = make_bars(periods)
+    halted = set(sorted({b.ts_ns for b in bars})[30:45])
+    return MarketData.from_bars([b for b in bars if not (b.symbol == "BBB" and b.ts_ns in halted)])
+
+
+def own_label_ends(data, h):
+    """Oracle from the raw bars: ``(symbol, ts)`` -> close time ``h`` of its own bars later."""
+    ends = {}
+    for symbol in data.symbols:
+        stamps = [from_ns(t) for t in data.series(symbol, "close")[0]]
+        for i, t in enumerate(stamps):
+            ends[(symbol, t)] = stamps[i + h] if i + h < len(stamps) else None
+    return ends
+
+
+def without_label_ends(table):
+    return Table({c: table[c] for c in table.columns if not c.startswith("label_end_")})
+
+
+def test_split_drops_training_rows_whose_halted_label_reaches_the_test_period():
+    data = halted_data()
+    panel = compute_features(data, ["sma:5"], horizons=(1, 5))
+    keys = list(zip(panel["symbol"], panel["ts"], strict=True))
+    ends = {h: own_label_ends(data, h) for h in (1, 5)}
+    for h in (1, 5):
+        assert list(panel[f"label_end_{h}"]) == [ends[h][k] for k in keys]
+    stamps = sorted(set(panel["ts"]))
+    train, test = train_test_split_time(panel, test_size=50)  # gap defaults to 5 timestamps
+    train_end, test_start = stamps[90 - 50 - 5 - 1], stamps[90 - 50]
+    before_gap = [k for k in keys if k[1] <= train_end]
+    expected = [
+        k for k in before_gap if all(ends[h][k] is None or ends[h][k] < test_start for h in (1, 5))
+    ]
+    assert list(zip(train["symbol"], train["ts"], strict=True)) == expected
+    # BBB's labels from just before its suspension end after it, past the 5-timestamp gap
+    assert {k[0] for k in set(before_gap) - set(expected)} == {"BBB"}
+    assert list(zip(test["symbol"], test["ts"], strict=True)) == [
+        k for k in keys if k[1] >= test_start
+    ]
+
+
+def test_split_refuses_a_halted_symbol_without_label_end_columns():
+    bare = without_label_ends(compute_features(halted_data(), ["sma:5"], horizons=(1, 5)))
+    with pytest.raises(ValueError, match="'BBB' has no row at"):
+        train_test_split_time(bare, test_size=50)
+    with pytest.warns(UserWarning, match="'BBB' has no row at"):
+        train, _ = train_test_split_time(bare, test_size=50, gap=5)
+    assert len(set(train["ts"])) == 90 - 50 - 5  # an explicit gap is applied as given
+
+
+def test_split_reads_a_generic_label_end_column_for_a_halted_symbol():
+    panel = compute_features(halted_data(), ["sma:5"], horizons=(5,))
+    generic = Table({("label_end" if c == "label_end_5" else c): panel[c] for c in panel.columns})
+    rows = []
+    for table in (panel, generic):
+        train, test = train_test_split_time(table, test_size=50)
+        rows.append([list(zip(t["symbol"], t["ts"], strict=True)) for t in (train, test)])
+    assert rows[0] == rows[1]
+
+
+def test_split_without_a_halt_is_unchanged_by_label_end_columns(data):
+    panel = compute_features(data, ["sma:5"], horizons=(1, 5))
+    rows = []
+    for table in (panel, without_label_ends(panel)):
+        train, test = train_test_split_time(table, test_size=20)
+        rows.append([list(zip(t["symbol"], t["ts"], strict=True)) for t in (train, test)])
+    assert rows[0] == rows[1]
+
+
+def test_purged_kfold_on_a_halted_panel_purges_to_each_label_end():
+    from vietquant.ml.cv import purged_kfold
+
+    data = halted_data()
+    panel = compute_features(data, ["sma:5"], horizons=(5,))
+    ends = own_label_ends(data, 5)
+    keys = list(zip(panel["symbol"], panel["ts"], strict=True))
+    folds = purged_kfold(panel, 4, horizon=5)  # reads label_end_5
+    for fold in folds:
+        test = [(keys[j][1], ends[keys[j]]) for j in fold.test if ends[keys[j]] is not None]
+        for i in fold.train:
+            s, e = keys[i][1], ends[keys[i]]
+            assert e is None or not any(s <= ej and sj <= e for sj, ej in test)
+    with pytest.raises(ValueError, match="'BBB' has no row at"):
+        purged_kfold(without_label_ends(panel), 4, horizon=5)
+
+
 def test_split_warns_when_an_explicit_gap_is_below_the_label_horizon():
     table = labelled_time_table(30, (10,))
     with pytest.warns(UserWarning, match="overlap the test period"):

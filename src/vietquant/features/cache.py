@@ -51,8 +51,8 @@ from vietquant.tables import Table
 
 __all__ = ["CacheError", "CacheStats", "ExprCache", "data_fingerprint", "default_directory"]
 
-_MAGIC = b"VQEXPR1\n"
-_VERSION = 1
+_MAGIC = b"VQEXPR2\n"
+_VERSION = 2  # isolate v1 keys even for caller-supplied fingerprints
 ENV_VAR = "VIETQUANT_CACHE_DIR"
 
 

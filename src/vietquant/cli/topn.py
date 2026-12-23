@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+from vietquant.cli.common import _file_error
+
 _VARIANTS = "daily,topk_drop,buffer,max_turnover"
 
 
@@ -99,8 +101,8 @@ def run_topn(args: argparse.Namespace) -> int:
         if name in {"numpy", "sklearn", "lightgbm", "xgboost", "catboost", "torch"}:
             return _fail(str(exc))
         raise
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
     except (DataError, ValueError) as exc:
         return _fail(str(exc))
 

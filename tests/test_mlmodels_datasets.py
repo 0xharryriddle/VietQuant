@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from mlmodels_support import START, H, make_panel
 
@@ -96,6 +98,34 @@ def test_flat_panel_reshapes_to_windows_and_feeds_the_walk_forward() -> None:
     # the window's own bar feature (lag 0) is the row's current x1: ridge must find it
     ic = np.corrcoef(result.predictions["prediction"], result.predictions[LABEL])[0, 1]
     assert ic > 0.5
+
+
+def test_flat_panel_carries_each_labels_own_end_past_a_halt() -> None:
+    panel = _gappy_panel()
+    day = [(t - START).days for t in panel["ts"]]  # type: ignore[operator]
+    own: dict[object, list[int]] = {}
+    for symbol, d in zip(panel["symbol"], day, strict=True):
+        own.setdefault(symbol, []).append(d)
+    # oracle: a label closes H rows of its own symbol later, so S1's straddle its missing days
+    end_of = {(s, ds[k]): ds[k + H] for s, ds in own.items() for k in range(len(ds) - H)}
+    cols = panel.to_dict()
+    cols[f"label_end_{H}"] = [
+        None if (s, d) not in end_of else START + timedelta(days=end_of[(s, d)])
+        for s, d in zip(panel["symbol"], day, strict=True)
+    ]
+    flat = TSDataset(Table(cols), ["x1", "x2"], LABEL, step_len=T).to_flat_panel()
+    flat_days = [(t - START).days for t in flat["ts"]]  # type: ignore[operator]
+    stretched = 0
+    for split in walk_forward_splits(flat, min_train=10, test_size=10, horizon=H):
+        opens = min(flat_days[j] for j in split.test)  # S0 has a window every day
+        for i in split.train:
+            end = end_of.get((flat["symbol"][i], flat_days[i]))
+            assert end is None or end < opens
+        stretched += sum(1 for (_, d), end in end_of.items() if d + H < opens <= end)
+    assert stretched > 0  # H panel timestamps would have trained on some of them
+    bare = TSDataset(panel, ["x1", "x2"], LABEL, step_len=T).to_flat_panel()
+    with pytest.raises(ValueError, match="'S1' has no row at"):
+        list(walk_forward_splits(bare, min_train=10, test_size=10, horizon=H))
 
 
 def test_dataset_validation() -> None:

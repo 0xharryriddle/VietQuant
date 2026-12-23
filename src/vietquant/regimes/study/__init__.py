@@ -7,7 +7,7 @@ a ``kind = "regime"`` dashboard ``payload``.
 Config (unknown keys are rejected with the field name)::
 
     {"title": str, "data": {<same forms as lab backtests>}, "symbol": str, "seed": int,
-     "periods_per_year": int,
+     "periods_per_year": int,                        # omitted: inferred from the bar spacing
      "spec": {<RegimeSpec fields>},                  # shift >= 1 and full_sample false
      "acf": {"nlags": 40} | null,
      "indicators": ["realized_vol", "atr_pct", "garch", "efficiency_ratio", "adx",

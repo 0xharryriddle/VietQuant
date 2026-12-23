@@ -5,8 +5,9 @@ features..., fwd_ret_<h>``) and split on *time*, never on rows: all symbols at o
 fall on the same side of every split.
 
 Model (López de Prado, *Advances in Financial Machine Learning*, ch. 7): a sample taken at
-timestamp ``t`` has a label that is only known after ``t + horizon`` bars, so its *label
-window* is ``[t, t + horizon]`` (timeline ordinals of the panel's distinct timestamps).
+timestamp ``t`` has a label that is only known after ``horizon`` bars of its own symbol, so its
+*label window* runs from ``t`` to the close of that bar (timeline ordinals of the panel's
+distinct timestamps; see :func:`sample_windows`).
 
 * **Purging** removes every training sample whose label window overlaps a test sample's label
   window: samples before the test interval whose label reaches into it, and samples starting
@@ -21,23 +22,30 @@ window* is ``[t, t + horizon]`` (timeline ordinals of the panel's distinct times
   out-of-sample predictions into ``phi = C(N-1, k-1)`` complete backtest paths, so a strategy
   gets a *distribution* of out-of-sample results instead of one (:func:`cpcv_evaluate`).
 
-Limits: ordinals come from the panel's own distinct timestamps, so a timestamp missing for
-*every* symbol shortens real label windows; pass ``label_end`` (a column holding the time each
-label becomes known) to override the ``horizon`` rule exactly.  Cross-symbol label overlap is
-purged because splits are by time.  Stdlib only.
+Per-symbol ends: ``horizon`` bars of a symbol that misses timestamps other symbols trade (a
+halted or suspended symbol) span more than ``horizon`` panel timestamps.  ``horizon=h`` therefore
+reads the real end from the panel's ``label_end_<h>`` column (``compute_features`` adds it), on
+a panel with such a symbol from a generic ``label_end`` column when there is no
+``label_end_<h>``, and refuses that panel when it has neither; the ``label_end`` argument names
+any column holding the time each label becomes known.  Cross-symbol label overlap is purged
+because splits are by time.  Stdlib only.
 """
 
 from __future__ import annotations
 
 import itertools
 import math
+import re
 import statistics
 from bisect import bisect_left
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from vietquant.features.panel import _GENERIC_LABEL_END, _symbol_gap
 from vietquant.tables import Table
+
+_LABEL_END_H = re.compile(r"label_end_\d+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,32 +85,144 @@ def _count(value: object, name: str, minimum: int) -> int:
     return value
 
 
-def sample_windows(
-    panel: Table, *, horizon: int | None, label_end: str | None = None, ts_col: str = "ts"
-) -> SampleWindows:
-    """Label windows for every panel row (``horizon`` bars, or the ``label_end`` column)."""
+def _end_column(panel: Table, horizon: object) -> str | None:
+    """``"label_end_<horizon>"`` when the panel has that column, else ``None``.
+
+    :func:`~vietquant.features.compute_features` adds ``label_end_<h>``, the close time of the
+    bar ``h`` bars of the row's own symbol later, next to each ``fwd_ret_<h>`` label.
+    """
+    if isinstance(horizon, bool) or not isinstance(horizon, int) or horizon < 1:
+        return None
+    name = f"label_end_{horizon}"
+    return name if name in panel else None
+
+
+def _timeline(panel: Table, ts_col: str) -> tuple[tuple[datetime, ...], tuple[int, ...]]:
+    """Sorted distinct timestamps of the panel and each row's ordinal among them."""
     if ts_col not in panel:
         raise ValueError(f"panel is missing column {ts_col!r}")
     ts = panel[ts_col]
     if any(not isinstance(t, datetime) for t in ts):
         raise ValueError(f"column {ts_col!r} must hold datetimes without gaps (None)")
     stamps = tuple(sorted(set(ts)))  # type: ignore[type-var]
-    start = tuple(bisect_left(stamps, t) for t in ts)  # type: ignore[type-var]
-    if label_end is not None:
-        if label_end not in panel:
-            raise ValueError(f"panel is missing column {label_end!r}")
-        ends = []
-        for i, moment in enumerate(panel[label_end]):
-            if not isinstance(moment, datetime):
-                raise ValueError(f"{label_end!r} must hold datetimes (row {i} is {moment!r})")
-            if moment < ts[i]:  # type: ignore[operator]
-                raise ValueError(f"{label_end!r} precedes {ts_col!r} at row {i}")
-            ends.append(bisect_left(stamps, moment))
-        return SampleWindows(stamps, start, tuple(ends))
-    if horizon is None:
-        raise ValueError("horizon is required (or pass label_end)")
+    return stamps, tuple(bisect_left(stamps, t) for t in ts)  # type: ignore[type-var,return-value]
+
+
+def _end_ordinal(
+    column: str, i: int, moment: object, stamps: tuple[datetime, ...], ts: Sequence[object]
+) -> int:
+    """Ordinal of the first timestamp at or after the time ``moment`` of row ``i``."""
+    if not isinstance(moment, datetime):
+        hint = "; drop the rows without a label" if moment is None else ""
+        raise ValueError(f"{column!r} must hold datetimes (row {i} is {moment!r}){hint}")
+    if moment < ts[i]:  # type: ignore[operator]
+        raise ValueError(f"{column!r} precedes the row's timestamp at row {i}")
+    return bisect_left(stamps, moment)
+
+
+def _horizon_windows(
+    panel: Table,
+    horizon: int,
+    *,
+    column: str | None = None,
+    labels: Sequence[object] | None = None,
+    label: str = "",
+    ts_col: str = "ts",
+) -> SampleWindows:
+    """Windows of labels that end ``horizon`` bars of each row's own symbol later.
+
+    The real end is read from ``column`` (default: the panel's ``label_end_<horizon>``), with
+    ``horizon`` timestamps as a floor.  Without such a column a window counts ``horizon`` panel
+    timestamps, which is exact only when no symbol misses a timestamp between its first and
+    last rows; when one does, the generic ``label_end`` column is read instead, and without it
+    the call raises.  A ``None`` end ends ``horizon`` timestamps after the start only where that
+    cannot cut a label short: the row has no label (by ``labels`` when given, else because a
+    ``label_end_<h>`` column is ``None`` exactly where its ``fwd_ret_<h>`` is), or no symbol has
+    a gap.  Any other ``None`` raises, since the row's label window is unknown.
+    """
+    stamps, start = _timeline(panel, ts_col)
     _count(horizon, "horizon", 0)
-    return SampleWindows(stamps, start, tuple(s + horizon for s in start))
+    found: list[tuple[object, int] | None] = []
+
+    def gap() -> tuple[object, int] | None:
+        if not found:
+            sparse = horizon and "symbol" in panel
+            found.append(_symbol_gap(panel["symbol"], start) if sparse else None)
+        return found[0]
+
+    def where(missing: tuple[object, int]) -> str:
+        return (
+            f"symbol {missing[0]!r} has no row at {stamps[missing[1]]} between its first and "
+            "last rows"
+        )
+
+    column = column or _end_column(panel, horizon)
+    if column is None:
+        missing = gap()
+        if missing is None:
+            return SampleWindows(stamps, start, tuple(s + horizon for s in start))
+        if _GENERIC_LABEL_END not in panel:
+            raise ValueError(
+                f"{where(missing)}, so horizon={horizon} panel timestamps cut its labels short; "
+                "pass label_end, or keep a label_end_<h> column (compute_features adds them) or "
+                "a label_end column"
+            )
+        column = _GENERIC_LABEL_END
+    if column not in panel:
+        raise ValueError(f"panel is missing column {column!r}")
+    contract = labels is None and _LABEL_END_H.fullmatch(column) is not None
+    who = "may have a label but has" if labels is None else f"has a {label!r} label but"
+    ts = panel[ts_col]
+    ends = []
+    for i, moment in enumerate(panel[column]):
+        if moment is None:
+            unlabelled = contract if labels is None else not _finite_number(labels[i])
+            missing = None if unlabelled else gap()
+            if missing is not None:
+                raise ValueError(
+                    f"row {i} {who} no {column!r}, and {where(missing)}, so its label window "
+                    "is unknown; drop the rows without a label"
+                )
+            ends.append(start[i] + horizon)
+            continue
+        end = _end_ordinal(column, i, moment, stamps, ts)
+        ends.append(max(end, start[i] + horizon))
+    return SampleWindows(stamps, start, tuple(ends))
+
+
+def sample_windows(
+    panel: Table, *, horizon: int | None, label_end: str | None = None, ts_col: str = "ts"
+) -> SampleWindows:
+    """Label windows for every panel row.
+
+    * ``label_end`` names a column holding the time each row's label becomes known (a
+      triple-barrier ``t1``, say): the window ends at the first panel timestamp at or after it.
+      Every row needs a datetime, and ``horizon`` is not used.
+    * ``horizon`` alone, on a panel with the ``label_end_<horizon>`` column that
+      :func:`~vietquant.features.compute_features` adds: the window ends at that column's time
+      (the close ``horizon`` bars of the row's own symbol later), and at least ``horizon``
+      timestamps after its start; a row without a label (``None``) ends ``horizon`` timestamps
+      after its start.  Without the column, a window ends ``horizon`` panel timestamps after its
+      start, which is ``horizon`` bars of the row's own symbol only when that symbol has a row
+      at every panel timestamp between its first and last rows.  On a panel where a symbol
+      misses one (a halted or suspended symbol, a missing bar), a generic ``label_end`` column
+      is read as above, except that a ``None`` in it raises (it cannot tell a row without a
+      label from a missing end); with neither column the call raises ``ValueError``, since the
+      labels would be cut short and under-purged.  Other columns (``t1``, a ``label_end_<k>``
+      of another horizon) are never used.  ``horizon=0`` (no label window) is never refused.
+    """
+    if label_end is None and horizon is not None:
+        return _horizon_windows(panel, horizon, ts_col=ts_col)
+    stamps, start = _timeline(panel, ts_col)
+    if label_end is None:
+        raise ValueError("horizon is required (or pass label_end)")
+    if label_end not in panel:
+        raise ValueError(f"panel is missing column {label_end!r}")
+    ts = panel[ts_col]
+    ends = tuple(
+        _end_ordinal(label_end, i, moment, stamps, ts) for i, moment in enumerate(panel[label_end])
+    )
+    return SampleWindows(stamps, start, ends)
 
 
 def _rows_by_ordinal(windows: SampleWindows) -> dict[int, list[int]]:
@@ -186,7 +306,7 @@ def purged_kfold(
 
 
 def walk_forward_splits(
-    panel: Table,
+    panel: Table | SampleWindows,
     *,
     min_train: int,
     test_size: int,
@@ -203,13 +323,18 @@ def walk_forward_splits(
     known ``embargo`` timestamps before the block starts (``end < test_start - embargo``), which
     with ``embargo = 0`` is exactly the purge rule; with ``train_size`` only rows whose timestamp
     lies in the last ``train_size`` timestamps before the block are used (rolling window).
+    ``panel`` may also be precomputed :class:`SampleWindows` (``horizon`` and ``label_end`` are
+    then ignored).
     """
     _count(min_train, "min_train", 1)
     _count(test_size, "test_size", 1)
     _count(embargo, "embargo", 0)
     if train_size is not None:
         _count(train_size, "train_size", 1)
-    windows = sample_windows(panel, horizon=horizon, label_end=label_end, ts_col=ts_col)
+    if isinstance(panel, SampleWindows):
+        windows = panel
+    else:
+        windows = sample_windows(panel, horizon=horizon, label_end=label_end, ts_col=ts_col)
     n = len(windows.stamps)
     if min_train >= n:
         raise ValueError(f"min_train={min_train} leaves no test timestamps out of {n}")
@@ -490,8 +615,11 @@ def _numpy() -> object:
     except ModuleNotFoundError as exc:
         if exc.name != "numpy":
             raise
+        from vietquant.distribution import extra_install_command
+
         raise ModuleNotFoundError(
-            "numpy is required for model_fit_predict; install vietquant[ml]", name="numpy"
+            f"numpy is required for model_fit_predict; {extra_install_command('ml')}",
+            name="numpy",
         ) from None
 
 

@@ -6,6 +6,7 @@ import importlib.util
 import math
 import random
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import pytest
 
@@ -17,7 +18,7 @@ from vietquant.stats import (
     kupiec_test,
     oos_r2,
 )
-from vietquant.stats.conformal import _quantile
+from vietquant.stats.conformal import _quantile, aci_run
 from vietquant.tables import Table
 
 START = datetime(2020, 1, 1, tzinfo=UTC)
@@ -66,6 +67,22 @@ def test_delay_withholds_unrealised_outcomes() -> None:
     result = adaptive_conformal_intervals(pred, actual, warmup=10, delay=5)
     lower = list(result.table["lower"])
     assert lower[13] is None and lower[14] is not None  # rows 0..9 are known at t = 9 + 5
+
+
+def test_release_times_generalise_the_delay_and_withhold_late_outcomes() -> None:
+    pred, actual = shifting_series(200, seed=2)
+    times = [r // 2 for r in range(200)]  # two rows per time
+    run = partial(aci_run, alpha=0.1, gamma=0.01, delay=3, window=40, warmup=10, one_sided=False)
+    on_time = [t + 3 for t in times]
+    assert run(pred, actual, times, release=on_time) == run(pred, actual, times)
+    late = list(on_time)
+    late[20] = 80  # row 20 (time 10) is realised only at time 80
+    held = run(pred, actual, times, release=late)
+    never = run(pred, [None if r == 20 else y for r, y in enumerate(actual)], times, release=late)
+    first = times.index(80)
+    for got, ref in zip(held[:3], never[:3], strict=True):  # lower, upper, alpha_t
+        assert got[:first] == ref[:first]
+    assert held[2][first:] != never[2][first:]  # its miss moves alpha at time 80
 
 
 def test_conformal_var_tracks_its_level_and_reports_kupiec() -> None:
@@ -149,6 +166,66 @@ def test_panel_conformal_intervals_use_only_realised_labels() -> None:
     # 50 residuals need 10 timestamps of 5 symbols, released one bar later
     assert rows["lower"][49] is None and rows["lower"][50] is not None
     assert result.coverage is not None and abs(result.coverage - 0.8) < 0.08
+
+
+def _halted_predictions(n: int = 120, symbols: int = 5, seed: int = 8) -> Table:
+    """Daily predictions of a one-bar label with its ``label_end_1``; S1 is halted on days
+    40-59, so its day-39 label closes on day 60.  Each symbol's last label is not realised."""
+    rng = random.Random(seed)
+    names = ("symbol", "ts", "prediction", "fwd_ret_1", "label_end_1")
+    cols: dict[str, list[object]] = {name: [] for name in names}
+    for s in range(symbols):
+        own = [d for d in range(n) if not (s == 1 and 40 <= d < 60)]
+        for k, day in enumerate(own):
+            y = rng.gauss(0, 0.02)
+            end = own[k + 1] if k + 1 < len(own) else None
+            cols["symbol"].append(f"S{s}")
+            cols["ts"].append(START + timedelta(days=day))
+            cols["prediction"].append(y + rng.gauss(0, 0.01))
+            cols["fwd_ret_1"].append(None if end is None else y)
+            cols["label_end_1"].append(None if end is None else START + timedelta(days=end))
+    return Table(cols)
+
+
+def _renamed(table: Table, old: str, new: str) -> Table:
+    return Table({(new if c == old else c): list(table[c]) for c in table.columns})
+
+
+def test_panel_conformal_releases_a_halted_label_only_once_it_closes() -> None:
+    table = _halted_predictions()
+    run = partial(conformal_prediction_intervals, label="fwd_ret_1", alpha=0.2, warmup=30)
+    bare = Table({c: list(table[c]) for c in table.columns if c != "label_end_1"})
+    with pytest.raises(ValueError, match="'S1' has no row at"):
+        run(bare)
+    cut = START + timedelta(days=50)
+    moved = table.to_dict()
+    for k, end in enumerate(moved["label_end_1"]):
+        if end is not None and end > cut:  # outcomes that close after the cut
+            moved["fwd_ret_1"][k] = 1.0
+    base, after = run(table).table, run(Table(moved)).table
+    upto = sum(1 for t in base["ts"] if t <= cut)
+    assert base["lower"][upto - 1] is not None
+    for col in ("lower", "upper", "alpha_t"):
+        assert list(base[col][:upto]) == list(after[col][:upto])
+    assert list(base["upper"]) != list(after["upper"])
+
+
+def test_panel_conformal_reads_label_ends_from_the_named_or_generic_column() -> None:
+    table = _halted_predictions()
+    run = partial(conformal_prediction_intervals, label="fwd_ret_1", alpha=0.2, warmup=30)
+    base = run(table).table.to_dict()
+    named = run(_renamed(table, "label_end_1", "known_at"), label_end="known_at")
+    assert named.table.to_dict() == base
+    assert run(_renamed(table, "label_end_1", "label_end")).table.to_dict() == base
+    cols = table.to_dict()
+    cols["label_end_1"][0] = None  # S0's first label is realised
+    with pytest.raises(ValueError, match="row 0 has a 'fwd_ret_1' label but no 'label_end_1'"):
+        run(Table(cols))
+    # without a halt the label ends change nothing
+    dense = _predictions(0.01, 3)
+    ends = [t + timedelta(days=1) for t in dense["ts"]]  # type: ignore[operator]
+    with_ends = Table({**{c: list(dense[c]) for c in dense.columns}, "label_end_1": ends})
+    assert run(with_ends).table.to_dict() == run(dense).table.to_dict()
 
 
 needs_numpy = pytest.mark.skipif(

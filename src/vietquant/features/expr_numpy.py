@@ -19,8 +19,10 @@ def load_numpy() -> Any:
     try:
         import numpy
     except ModuleNotFoundError:
+        from vietquant.distribution import extra_install_command
+
         raise ModuleNotFoundError(
-            "engine='numpy' needs numpy; install vietquant[fast]", name="numpy"
+            f"engine='numpy' needs numpy; {extra_install_command('fast')}", name="numpy"
         ) from None
     return numpy
 
