@@ -1,6 +1,7 @@
 """Latest-state cache, event-sourced: feed it every event and ask for the newest of each kind.
 
-Per instrument it keeps the last quote, trade and status, an order book built from snapshots
+Per instrument it keeps the last quote, trade and status (and the last status that carried
+prices, so a session flag does not erase the day's price band), an order book built from snapshots
 and deltas, and a bounded history of closed bars per interval.  Orders, positions, the account
 and recent fills are kept from ``OrderEvent`` / ``PositionEvent`` / ``AccountEvent`` /
 ``FillEvent`` as the runtime publishes them.  Nothing here looks ahead: the cache holds
@@ -97,6 +98,7 @@ class Cache:
         self._quotes: dict[str, QuoteTick] = {}
         self._trades: dict[str, TradeTick] = {}
         self._status: dict[str, StatusEvent] = {}
+        self._bands: dict[str, StatusEvent] = {}  # the latest status with a price, by instrument
         self._books: dict[str, OrderBook] = {}
         self._bars: dict[tuple[str, str], deque[BarEvent]] = {}
         self._orders: dict[str, OrderEvent] = {}
@@ -130,7 +132,10 @@ class Cache:
             else:
                 book.apply_delta(event)  # type: ignore[arg-type]
         elif kind is StatusEvent:
-            self._status[event.instrument] = event  # type: ignore[attr-defined]
+            status: StatusEvent = event  # type: ignore[assignment]
+            self._status[status.instrument] = status
+            if any(p is not None for p in (status.reference, status.floor, status.ceiling)):
+                self._bands[status.instrument] = status
         elif kind is OrderEvent:
             cid = event.client_order_id  # type: ignore[attr-defined]
             self._orders[cid] = event  # type: ignore[assignment]
@@ -159,6 +164,11 @@ class Cache:
 
     def status(self, instrument: str) -> StatusEvent | None:
         return self._status.get(instrument)
+
+    def band(self, instrument: str) -> StatusEvent | None:
+        """The latest status of ``instrument`` that carried a reference, floor or ceiling price.
+        A status that changes only the trading state (a session flag, an auction) leaves it."""
+        return self._bands.get(instrument)
 
     def bar(self, instrument: str, interval: str | None = None) -> BarEvent | None:
         """Latest closed bar; without ``interval`` the most recently closed across intervals."""
@@ -194,7 +204,8 @@ class Cache:
         return self.mid(instrument)
 
     def reference_price(self, instrument: str) -> Decimal | None:
-        status = self._status.get(instrument)
+        """The reference price of the latest status that carried prices (:meth:`band`)."""
+        status = self._bands.get(instrument)
         return None if status is None else status.reference
 
     # -- orders, positions, account ---------------------------------------------------

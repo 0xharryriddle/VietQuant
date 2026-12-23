@@ -12,10 +12,22 @@ instrument's rules must quote the account currency):
   resets average prices to the settlement price.
 * Average-cost positions; a flip through zero resets the average price to the fill price.
 * **T+n settlement** (``rules.settlement_days > 0``): bought quantity is *unsettled* until the
-  start (venue-local midnight) of the ``n``-th trading day after the fill, per the calendar;
-  sale proceeds are *unsettled cash* until then.  ``sellable`` / ``settled`` quantity is what the
-  risk engine uses to block sells of shares not yet delivered; ``buying_power`` excludes
-  unsettled proceeds.  A sell consumes settled quantity first.
+  release the venue's policy fixes for the fill's trade date
+  (:func:`vietquant.markets.vn_history.share_release`: the ``n``-th trading day after it by the
+  calendar, with the documented Vietnamese cut-over of 2022-08-25), at that rule's release time
+  of day (13:00 venue-local for Vietnamese stocks, the time intraday bars of the bar engine
+  use), or at the start (venue-local midnight) of the release date when the rule has none.
+  Sale proceeds are *unsettled cash* until the start of the release date: cash settles by date,
+  as in the bar engine.
+  ``sellable`` / ``settled`` quantity is what the risk engine uses to block sells of shares not
+  yet delivered; ``buying_power`` excludes unsettled proceeds.  A sell consumes settled quantity
+  first.
+* **Dated rules**: an instrument whose rules are a :class:`~vietquant.markets.rulebook.Rulebook`
+  is valued with the version in force on the venue-local date of *now*: the ``now_ns`` clock when
+  one is given (the runtime's event clock), else the latest instant the ledger was told about (a
+  fill, a settlement or a financing step); before any instant, the latest version.  Margin rate,
+  lot and calendar therefore follow the date, as in the bar engine; a fill is booked under the
+  version of its own date.
 
 Identities (checked by the tests): ``equity == cash + market value`` for cash products and
 ``equity == initial_cash + realized_pnl + unrealized_pnl - fees_paid + financing_net`` for every
@@ -92,6 +104,8 @@ class Accounting:
         initial_cash: Decimal,
         currency: str,
         rules_of: Callable[[str], MarketRules | Rulebook],
+        *,
+        now_ns: Callable[[], int] | None = None,
     ) -> None:
         if (
             not isinstance(initial_cash, Decimal)
@@ -105,10 +119,12 @@ class Accounting:
         self.currency = currency
         self.cash = initial_cash
         self.fees_paid = _ZERO
-        # Marks, margin and currency use the latest version (they are one value per rulebook);
-        # a fill is booked under the version in force on its venue-local date.
+        # A rulebook resolves to the version of the venue-local date of now (see the module
+        # docstring); a fill is booked under the version in force on its own date.
         self._source_of = rules_of
-        self._rules_of = lambda instrument: latest_rules(rules_of(instrument))
+        self._clock = now_ns
+        self._seen_ns = 0  # latest instant the ledger was told about
+        self._dated: dict[str, tuple[int, object, MarketRules]] = {}  # instrument -> last lookup
         self._positions: dict[str, _Position] = {}
         self._marks: dict[str, Decimal] = {}
         self._ledger = SettlementLedger()  # unsettled sale proceeds by due timestamp (ns)
@@ -119,7 +135,8 @@ class Accounting:
     def copy(self) -> Accounting:
         """An independent ledger in the same state, for what-if fills (``copy().apply_fill``);
         the rules callables are shared, everything mutable is copied."""
-        other = Accounting(self.initial_cash, self.currency, self._source_of)
+        other = Accounting(self.initial_cash, self.currency, self._source_of, now_ns=self._clock)
+        other._seen_ns = self._seen_ns
         other.cash = self.cash
         other.fees_paid = self.fees_paid
         other.financing_net = self.financing_net
@@ -136,9 +153,40 @@ class Accounting:
         other._ledger._lots = [list(lot) for lot in self._ledger._lots]
         return other
 
+    # -- dated rules ------------------------------------------------------------------
+
+    def _observe(self, ts_ns: int) -> None:
+        """Record an instant the ledger was told about (time only moves forward)."""
+        if ts_ns > self._seen_ns:
+            self._seen_ns = ts_ns
+
+    def _rules_at(self, instrument: str, ts_ns: int) -> MarketRules:
+        """Rules of ``instrument`` in force on the venue-local date of ``ts_ns``."""
+        source = self._source_of(instrument)
+        if not isinstance(source, Rulebook):
+            return source
+        hit = self._dated.get(instrument)
+        if hit is not None and hit[0] == ts_ns and hit[1] is source:
+            return hit[2]
+        tz = source.latest.rules.calendar.tz
+        rules = rules_on(source, from_ns(ts_ns).astimezone(tz).date())
+        self._dated[instrument] = (ts_ns, source, rules)
+        return rules
+
+    def _rules_of(self, instrument: str) -> MarketRules:
+        """Rules of ``instrument`` now: the clock's instant, else the latest instant seen, else
+        (nothing seen yet) the latest version."""
+        now = self._clock() if self._clock is not None else 0
+        if now <= 0:
+            now = self._seen_ns
+        if now <= 0:
+            return latest_rules(self._source_of(instrument))
+        return self._rules_at(instrument, now)
+
     # -- fills and marks --------------------------------------------------------------
 
     def rules(self, instrument: str) -> MarketRules:
+        """Rules of ``instrument`` in force now (see the module docstring)."""
         rules = self._rules_of(instrument)
         if rules.currency != self.currency:
             raise ValueError(
@@ -148,12 +196,19 @@ class Accounting:
         return rules
 
     def apply_fill(self, fill: FillEvent) -> list[Event]:
-        """Book one execution; returns the resulting ``PositionEvent`` and ``AccountEvent``."""
-        rules = self.rules(fill.instrument)
-        source = self._source_of(fill.instrument)
-        if isinstance(source, Rulebook):
-            day = from_ns(fill.ts_init).astimezone(rules.calendar.tz).date()
-            rules = rules_on(source, day)
+        """Book one execution; returns the resulting ``PositionEvent`` (one per instrument it
+        changed) and ``AccountEvent``.
+
+        A fee paid out of a holding (``fill.fee_quantity`` of ``fill.fee_instrument``) costs no
+        cash: the holding gives up ``fee_quantity`` as if sold at ``fill.fee / fee_quantity``
+        with the whole proceeds paid as the fee.  When the venue gave no value (``fee`` 0) the
+        ledger's mark of the holding prices it, and without a mark it is booked at 0.  Only a
+        cash product without T+n settlement can pay a fee this way."""
+        if fill.fee_quantity:
+            return self._apply_fill_paid_in_kind(fill)
+        self._observe(fill.ts_init)
+        self.rules(fill.instrument)  # currency check
+        rules = self._rules_at(fill.instrument, fill.ts_init)
         mult = rules.multiplier
         pos = self._positions.get(fill.instrument)
         if pos is None:
@@ -187,10 +242,48 @@ class Accounting:
             self.account_event(fill.ts_init),
         ]
 
+    def _apply_fill_paid_in_kind(self, fill: FillEvent) -> list[Event]:
+        """:meth:`apply_fill` of a fill whose fee the venue took out of a holding."""
+        holding, amount = fill.fee_instrument, fill.fee_quantity
+        if not holding or not amount > 0 or fill.fee < 0:
+            raise ValueError(
+                f"fill {fill.trade_id or fill.client_order_id}: a fee paid in kind needs a "
+                f"fee_instrument, a positive fee_quantity and a fee of 0 or more, got "
+                f"{holding!r}, {amount}, {fill.fee}"
+            )
+        self.rules(holding)  # currency check, before anything is booked
+        rules = self._rules_at(holding, fill.ts_init)
+        if rules.margin is not None or rules.settlement_days > 0:
+            raise ValueError(
+                f"fill {fill.trade_id or fill.client_order_id}: {holding} cannot pay a fee in "
+                "kind (only a cash product without T+n settlement can)"
+            )
+        self.apply_fill(replace(fill, fee=_ZERO, fee_instrument="", fee_quantity=_ZERO))
+        mult = rules.multiplier
+        unit = fill.fee / (amount * mult) if fill.fee else self._marks.get(holding, _ZERO)
+        payment = FillEvent(
+            ts_event=fill.ts_event,
+            ts_init=fill.ts_init,
+            client_order_id=fill.client_order_id,
+            instrument=holding,
+            side=Side.SELL,
+            price=unit,
+            quantity=amount,
+            fee=amount * unit * mult,  # the whole proceeds: no cash moves
+            trade_id=fill.trade_id,
+        )
+        self.apply_fill(payment)
+        touched = dict.fromkeys((fill.instrument, holding))
+        return [
+            *(self._position_event(i, fill.ts_init) for i in touched),
+            self.account_event(fill.ts_init),
+        ]
+
     def _settlement_ledger(
         self, rules: MarketRules, fill: FillEvent, pos: _Position, old: Decimal, new: Decimal
     ) -> None:
-        due = _due_ns(rules, fill.ts_init)
+        # ``rules``: the fill's trade-date version
+        due = _due_ns(rules, fill.ts_init, shares=fill.side is Side.BUY)
         if fill.side is Side.BUY:
             added = new - max(old, _ZERO)  # shares bought on top of any long already held
             if added > 0 and new > 0:
@@ -200,6 +293,8 @@ class Accounting:
             proceeds = fill.quantity * fill.price * rules.multiplier - fill.fee
             self._ledger.add(due, proceeds)
             self._arm(due)
+            # lots released by the fill's time are settled even before on_time has run
+            pos.lots = [lot for lot in pos.lots if lot[0] > fill.ts_init]
             keep = max(new, _ZERO)
             excess = sum((lot[1] for lot in pos.lots), _ZERO) - keep
             while excess > 0 and pos.lots:  # sells consume settled shares first, then newest
@@ -244,6 +339,7 @@ class Accounting:
 
     def on_time(self, now_ns: int) -> list[Event]:
         """Release lots and proceeds that settle at or before ``now_ns``."""
+        self._observe(now_ns)
         if self._next_due is None or now_ns < self._next_due:
             return []
         touched: list[str] = []
@@ -261,6 +357,7 @@ class Accounting:
     def settle_variation(self, prices: Mapping[str, Decimal], ts_ns: int) -> list[Event]:
         """Daily mark-to-market of margined positions at ``prices``: variation margin is
         credited to cash and realized PnL, and average prices reset to the settlement price."""
+        self._observe(ts_ns)
         events: list[Event] = []
         for instrument, price in sorted(prices.items()):
             pos = self._positions.get(instrument)
@@ -290,6 +387,7 @@ class Accounting:
         ``|market value| * borrow rate`` on shorts, each ``* days / day_count``.  Each flow is
         booked to cash and :attr:`financing_net` in the bar engine's order (cash interest first,
         then the shorts by instrument), so the cash balances agree to the last digit."""
+        self._observe(ts_ns)
         days = (today - last_day).days
         if days <= 0:
             return []
@@ -322,6 +420,7 @@ class Accounting:
     ) -> list[Event]:
         """Perpetual funding at ``rate``: ``-quantity * mark * multiplier * rate`` (longs pay a
         positive rate).  ``mark`` overrides the ledger's last mark (the settlement bar's close)."""
+        self._observe(ts_ns)
         pos = self._positions.get(instrument)
         if pos is None or pos.quantity == 0:
             return []
@@ -338,6 +437,7 @@ class Accounting:
         return self._book_financing(-amount, ts_ns)
 
     def _book_financing(self, amount: Decimal, ts_ns: int) -> list[Event]:
+        self._observe(ts_ns)
         if amount == 0:
             return []
         self.cash += amount
@@ -352,6 +452,7 @@ class Accounting:
         Lots are used earliest-due first until ``need`` is covered.  Returns ``(advanced, fee)``
         and books the fee to cash; the part of ``need`` no lot can cover stays unfunded (check
         ``advanced`` against it)."""
+        self._observe(now_ns)
         calendar = self.rules(instrument).calendar
         today = from_ns(now_ns).astimezone(calendar.tz).date()
 
@@ -649,6 +750,7 @@ class AccountOps:
     ) -> list[Event]:
         """Start of an instant (before the venue matches its data): accrue and settle funding.
         ``closes`` are the closes of the bars of this instant by instrument."""
+        self.accounting._observe(ts)
         today = from_ns(ts if daily else ts - 1).astimezone(self._zone(instruments)).date()
         events: list[Event] = []
         fin = self.financing
@@ -709,6 +811,7 @@ class AccountOps:
         policy = self.margin
         assert policy is not None
         acct = self.accounting
+        acct._observe(ts)
         equity = acct.equity
         items = acct.margin_items(policy)
         status = assess(policy, equity, items)
@@ -767,9 +870,14 @@ class AccountOps:
         return acct.charge(fee, fill.ts_init)
 
 
-def _due_ns(rules: MarketRules, ts_ns: int) -> int:
-    """Start of the settlement day: venue-local midnight ``settlement_days`` trading days on."""
+def _due_ns(rules: MarketRules, ts_ns: int, *, shares: bool) -> int:
+    """When a fill at ``ts_ns`` under ``rules`` (its trade date's version) settles, on the
+    release date of :func:`~vietquant.markets.vn_history.share_release`: bought ``shares`` at
+    the release's venue-local time of day (midnight when it has none), sale proceeds at
+    venue-local midnight."""
+    from vietquant.markets.vn_history import share_release
+
     calendar = rules.calendar
-    day = from_ns(ts_ns).astimezone(calendar.tz).date()
-    due_day = calendar.add_trading_days(day, rules.settlement_days)
-    return to_ns(datetime.combine(due_day, time(0), tzinfo=calendar.tz))
+    release = share_release(rules, from_ns(ts_ns).astimezone(calendar.tz).date())
+    at = release.at if shares and release.at is not None else time(0)
+    return to_ns(datetime.combine(release.day, at, tzinfo=calendar.tz))

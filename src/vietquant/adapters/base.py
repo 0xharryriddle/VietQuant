@@ -67,6 +67,28 @@ class ProviderInfo:
     extras: tuple[str, ...] = ()  # pip extras needed, e.g. ("live",)
     verified: str = ""
     notes: tuple[str, ...] = ()
+    # The venue itself refuses to let an order tagged reduce-only (``is_reduce_only``) grow or
+    # flip a position.  A node flattens or liquidates through a broker only when this is true.
+    reduce_only: bool = False
+    # Conditional order types (``"STOP"``, ``"STOP_LIMIT"``, ``"MIT"``, ``"LIT"``,
+    # ``"TRAILING_STOP"``, ``"TRAILING_STOP_LIMIT"``) and contingency links (``"OCO"``,
+    # ``"OUO"``, ``"OTO"``) the broker keeps at the venue until they act.  The runtime refuses any
+    # other conditional or linked order before it reaches the broker, and executors watch such
+    # exit levels themselves.
+    conditional_orders: tuple[str, ...] = ()
+    # The times in force the broker takes for an order that can rest: any type but a market
+    # order (empty: every one the runtime knows).  The runtime refuses any other before it
+    # reaches the broker.  A market order's is not checked: Binance and Hyperliquid ignore it,
+    # SSI and DNSE refuse one that is not ``"day"``.  Executors send ``"day"`` instead of
+    # ``"gtc"`` where only ``"day"`` is taken, and send again what expires.
+    time_in_force: tuple[str, ...] = ()
+    # Venues (the ``VENUE`` of ``VENUE:SYMBOL``) on which the broker sends no market order, only
+    # limits.  The runtime refuses a market order there; executors send theirs as a day limit at
+    # the far end of the day's price band.
+    limit_only: tuple[str, ...] = ()
+    # The broker sends an order tagged post-only (``is_post_only``) as one that is cancelled
+    # instead of taking liquidity.  The runtime refuses a post-only order to any other broker.
+    post_only: bool = False
 
 
 @runtime_checkable
@@ -109,6 +131,37 @@ def is_reduce_only(order: OrderRequest) -> bool:
     ``true``, ``yes``, ``on`` (any case).  The runtime sets the tag for every reduce-only order;
     every broker reads it through this function, so all venues agree on the spelling."""
     return str(order.tags.get("reduce_only", "")).strip().lower() in _TRUE_TAGS
+
+
+def is_post_only(order: OrderRequest) -> bool:
+    """Whether ``order`` must only add liquidity (cancelled rather than filled on arrival):
+    ``tags["post_only"]`` is one of ``1``, ``true``, ``yes``, ``on`` (any case), as the runtime
+    sets it for every post-only order."""
+    return str(order.tags.get("post_only", "")).strip().lower() in _TRUE_TAGS
+
+
+@dataclass(frozen=True, slots=True)
+class RestoredOrder:
+    """An order a previous run sent that its order journal still holds as working or as
+    unresolved: the venue may still work it.
+
+    A broker may offer the optional ``restore_orders(orders: Sequence[RestoredOrder]) -> None``.
+    :class:`~vietquant.runtime.venues.BrokerVenue` calls it once when it starts, before
+    ``connect``, with every such order of its journal, so the broker reports the order's later
+    fills under ``client_order_id`` and can cancel it.  ``filled`` and ``filled_notional`` (the
+    sum of price x quantity) are what the runtime booked for the order so far;
+    ``venue_order_id`` is empty when the venue never reported the order.
+    """
+
+    client_order_id: str
+    instrument: str  # "VENUE:SYMBOL"
+    side: Side
+    quantity: Decimal
+    order_type: str
+    price: Decimal | None
+    venue_order_id: str = ""
+    filled: Decimal = Decimal(0)
+    filled_notional: Decimal = Decimal(0)
 
 
 @runtime_checkable

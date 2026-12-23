@@ -134,6 +134,35 @@ def test_take_profit_waits_for_settlement_too():
     assert strategy.orchestrator.get("position-1").settlement_blocked_until == date(2026, 11, 12)
 
 
+def test_executor_sizes_and_settles_under_the_rules_of_the_bar_date():
+    # HOSE in 2019: board lot 10 and shares sellable T+3 (lot 100 from 2021-01-04, T+2 from
+    # 2022-08-29); a 650-share entry keeps 650 shares and its stop waits for Friday 2019-11-08
+    book = markets.get_rulebook("vn.hose")
+    rows = [flat(25_000), *GAP_ROWS[1:], flat(23_800)]
+    day, bars = date(2019, 11, 4), []  # a Monday
+    for row in rows:
+        while day.weekday() >= 5:
+            day += timedelta(days=1)
+        stamp = to_ns(datetime.combine(day, time(0), tzinfo=UTC))
+        bars.append(Bar("AAA", stamp, *map(D, row), D(10**6)))
+        day += timedelta(days=1)
+    strategy = ExecutorStrategy(once(vn_config()), rules={"AAA": book})
+    result = run_backtest(
+        MarketData.from_bars(bars),
+        {"AAA": Instrument("AAA", currency="VND", tick_size=D(10), lot_size=D(10))},
+        strategy,
+        BacktestConfig(initial_cash=CASH, base_currency="VND", markets={"AAA": book}),
+    )
+    dates = [
+        (f.side.value, f.quantity, datetime.fromtimestamp(f.ts_ns / 1e9, UTC).date())
+        for f in result.fills
+    ]
+    assert dates == [("buy", D(650), date(2019, 11, 5)), ("sell", D(650), date(2019, 11, 8))]
+    ex = strategy.orchestrator.get("position-1")
+    assert ex.settlement_blocked_until == date(2019, 11, 8)
+    assert ex.close_type is CloseType.STOP_LOSS
+
+
 @pytest.mark.parametrize("with_rules", [True, False])
 def test_short_executors_are_rejected_with_the_venue_reason(with_rules):
     config = PositionConfig("AAA", "sell", D(100), barriers=Barriers(stop_loss=D("0.03")))

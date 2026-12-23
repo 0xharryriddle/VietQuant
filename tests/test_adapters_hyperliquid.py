@@ -26,7 +26,13 @@ from vietquant.adapters import _http, eth_sign
 from vietquant.adapters import hyperliquid as hl
 from vietquant.adapters import hyperliquid_wire as w
 from vietquant.adapters._ws import RECONNECTED
-from vietquant.adapters.base import AdapterError, MissingCredentials, OrderRequest
+from vietquant.adapters.base import (
+    AdapterError,
+    MissingCredentials,
+    OrderRequest,
+    RestoredOrder,
+    UnknownOutcome,
+)
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
     BookDelta,
@@ -42,6 +48,7 @@ from vietquant.runtime.events import (
 
 INFO = info()
 SIGNER = eth_sign.address_of(SDK_KEY).lower()
+REAL_POST_JSON = _http.post_json  # the ``http`` fixture replaces it
 ACCOUNT = "0x" + "12" * 20
 NOW_MS = INFO["now_ms"]
 
@@ -748,8 +755,36 @@ def test_a_per_order_exchange_error_becomes_a_rejection_with_its_text(
 
     (event,) = _run(_with(broker, scenario))
     assert event.state is OrderState.REJECTED and event.reason == text
+    assert event.reason_code == ""  # a failure, counted by the kill switch's reject rate
     with pytest.raises(AdapterError, match="unknown order"):
         _run(_with(broker, lambda: broker.cancel("c-1")))  # nothing is left to cancel
+
+
+@pytest.mark.parametrize(
+    ("fields", "error", "code"),
+    [
+        ({"time_in_force": "post_only"},
+         "Post only order would have immediately matched, bbo was 46999@47000", "would_take"),
+        ({"time_in_force": "ioc"},
+         "Order could not immediately match against any resting orders. asset=0", "no_match"),
+        ({"order_type": "market", "price": None},  # sent as an IOC limit, but asked as market
+         "Order could not immediately match against any resting orders. asset=0", ""),
+    ],
+)  # fmt: skip
+def test_a_post_only_or_ioc_refusal_is_the_orders_own_answer(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch,
+    fields: dict[str, Any], error: str, code: str,
+) -> None:  # fmt: skip
+    reply = {"type": "order", "data": {"statuses": [{"error": error}]}}
+    http.exchange_replies = [{"status": "ok", "response": reply}]
+    broker, _ = _connected(monkeypatch)
+
+    async def scenario() -> list[Any]:
+        await broker.submit(_request(**fields))
+        return _pending(broker)
+
+    (event,) = _run(_with(broker, scenario))
+    assert event.state is OrderState.REJECTED and event.reason_code == code
 
 
 def test_an_exchange_level_refusal_raises_with_a_hint_and_no_secret(
@@ -1471,6 +1506,114 @@ def test_the_order_index_forgets_old_orders_but_keeps_recent_ones_for_late_fills
         index.register(f"d-{i}")
         index.retire(f"d-{i}")
     assert index.resolve(open_cloid, None) == "open"
+
+
+@pytest.mark.parametrize(
+    ("network", "urls", "message"),
+    [
+        ("testnet", {"base_url": "https://api.hyperliquid.xyz"}, "is the mainnet host"),
+        ("testnet", {"ws_url": "wss://api.hyperliquid.xyz/ws"}, "is the mainnet host"),
+        ("testnet", {"base_url": "https://127.0.0.1:8443"}, "not the testnet host"),
+        ("testnet", {"base_url": "http://api.hyperliquid-testnet.xyz"}, "https"),
+        ("mainnet", {"base_url": "https://api.hyperliquid-testnet.xyz"}, "is the testnet host"),
+        ("mainnet", {"ws_url": "wss://api.hyperliquid-testnet.xyz/ws"}, "is the testnet host"),
+    ],
+)
+def test_hosts_that_disagree_with_the_network_are_refused(
+    monkeypatch: pytest.MonkeyPatch, network: str, urls: dict[str, str], message: str
+) -> None:
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")  # only the hosts can refuse
+    with pytest.raises(ValueError, match=message):
+        hl.HyperliquidBroker(network=network, max_order_notional=100, **urls)
+
+
+def test_only_a_testnet_broker_declares_paper_trading_and_mainnet_takes_a_local_tls_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")
+    local = hl.HyperliquidBroker(
+        network="mainnet",
+        max_order_notional=100,
+        base_url="https://127.0.0.1:8443",
+        ws_url="wss://127.0.0.1:8443/ws",
+    )
+    assert local._api.base == "https://127.0.0.1:8443" and not local.info.paper_trading
+    assert hl.HyperliquidBroker().info.paper_trading  # testnet, the default
+    assert hl.HyperliquidBroker.info.paper_trading  # what `vietquant providers` shows
+
+
+def test_a_market_order_whose_mid_cannot_be_read_is_refused_unsent(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    http.info_overrides["allMids"] = _http.TransportError("POST https://x/info failed: timed out")
+    broker, _ = _connected(monkeypatch)
+
+    async def scenario() -> None:
+        with pytest.raises(AdapterError, match="not sent") as caught:
+            await broker.submit(_request("m-1", order_type="market", price=None))
+        # a refusal, not a lost answer: the runtime must not wait for this order
+        assert not isinstance(caught.value, (UnknownOutcome, _http.TransportError))
+
+    _run(_with(broker, scenario))
+    assert http.exchange_calls() == []
+
+
+def test_an_unreadable_success_reply_to_a_submit_is_an_unknown_outcome(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broker, _ = _connected(monkeypatch)
+
+    async def scenario() -> None:
+        monkeypatch.setattr(_http, "post_json", REAL_POST_JSON)
+        monkeypatch.setattr(_http, "request", lambda *_, **__: b"<html>gateway</html>")
+        with pytest.raises(UnknownOutcome, match="invalid JSON"):
+            await broker.submit(_request("c-1"))
+        assert set(broker._tracked) == {"c-1"}  # the order may be on the book
+
+    _run(_with(broker, scenario))
+
+
+def test_restored_orders_get_their_fills_and_can_be_cancelled(
+    keyed: None, http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broker, live = _connected(monkeypatch)
+    cloid = w.cloid_for("OLD-1")
+    broker.restore_orders(
+        [
+            RestoredOrder(
+                "OLD-1", "HYPERLIQUID:BTC", Side.BUY, Decimal("0.1"), "limit", Decimal(90),
+                venue_order_id="4242",
+            )
+        ]
+    )  # fmt: skip
+    with pytest.raises(ValueError, match="not a HYPERLIQUID instrument"):
+        broker.restore_orders(
+            [RestoredOrder("X-1", "BINANCE_USDM:BTCUSDT", Side.BUY, Decimal(1), "limit", None)]
+        )
+    fill = {"coin": "BTC", "px": "90", "sz": "0.04", "side": "B", "time": 7, "oid": 4242,
+            "crossed": False, "fee": "0", "tid": 31, "cloid": cloid}  # fmt: skip
+    by_oid = {**fill, "sz": "0.06", "tid": 32}
+    del by_oid["cloid"]
+    http.exchange_replies = [_cancel_reply(["success"])]
+
+    async def scenario() -> list[Any]:
+        live.queue.put_nowait(
+            {"channel": "userFills",
+             "data": {"isSnapshot": False, "user": SIGNER, "fills": [fill, by_oid]}}
+        )  # fmt: skip
+        events = await _drain(broker, 2)
+        await broker.cancel("OLD-1")
+        return events
+
+    events = _run(_with(broker, scenario))
+    assert [(e.client_order_id, e.quantity) for e in events] == [
+        ("OLD-1", Decimal("0.04")),
+        ("OLD-1", Decimal("0.06")),
+    ]
+    assert http.exchange_calls()[0]["action"] == {
+        "type": "cancelByCloid",
+        "cancels": [{"asset": 0, "cloid": cloid}],
+    }
 
 
 def test_a_terminal_order_event_retires_its_ids(

@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from vietquant.adapters.base import AdapterError
+from vietquant.distribution import extra_install_command
 
 RECONNECTED = object()
 _STABLE_S = 30.0  # a connection that lived this long counts as working even when it was quiet
@@ -29,7 +30,7 @@ def _websockets() -> Any:
         import websockets.exceptions  # not loaded by the package's lazy top-level import
     except ImportError:  # pragma: no cover - exercised without the extra
         raise AdapterError(
-            "streaming needs the live extra: pip install 'vietquant[live]'"
+            f"streaming needs the live extra: {extra_install_command('live')}"
         ) from None
     return websockets
 

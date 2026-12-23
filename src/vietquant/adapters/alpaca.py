@@ -5,8 +5,10 @@ WebSocket stream (trades, quotes, minute bars) from ``stream.data.alpaca.markets
 The default ``feed="iex"`` is the free Basic-plan feed (IEX volume only, a few percent of the
 consolidated tape; 30 stream symbols, 1 connection, 200 REST calls/min, SIP history delayed
 15 minutes).  Alpaca stamps a bar with its *start*; ``ts`` here is the bar *close*
-(start + interval), so a daily bar is stamped 24 h after the New York midnight that opens it,
-never earlier than the session close.
+(start + interval).  A daily bar (all trades of one New York date) is stamped at 16:00 New York
+time of that date, the US daily close of :mod:`vietquant.data.sessions`, so it keeps its trading
+date (start + 24 h would be the next date's midnight).  Its prices are final at the close;
+Alpaca adds extended-hours prints (to 20:00) to the volume only.
 
 Trading (``AlpacaPaperBroker``): orders, cancel, account, positions through
 ``paper-api.alpaca.markets`` and fills/order states from the ``trade_updates`` WebSocket.  The
@@ -28,6 +30,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from vietquant.adapters import _global as g
 from vietquant.adapters._http import RateLimiter, request
@@ -36,9 +39,11 @@ from vietquant.adapters.base import (
     AdapterError,
     OrderRequest,
     ProviderInfo,
+    UnknownOutcome,
     credential,
 )
 from vietquant.core.domain import Side
+from vietquant.data.sessions import daily_close
 from vietquant.runtime.events import (
     AccountEvent,
     BarEvent,
@@ -61,6 +66,7 @@ VENUE = "ALPACA"
 DATA_URL = "https://data.alpaca.markets"
 STREAM_URL = "wss://stream.data.alpaca.markets/v2"
 PAPER_URL = "https://paper-api.alpaca.markets"
+_NEW_YORK = ZoneInfo("America/New_York")
 PAPER_STREAM_URL = "wss://paper-api.alpaca.markets/stream"
 
 _TIMEFRAMES = {
@@ -129,7 +135,10 @@ def _bar(
         values = (raw["o"], raw["h"], raw["l"], raw["c"], raw["v"])
     except KeyError as exc:
         raise AdapterError(f"Alpaca bar lacks field {exc.args[0]!r}") from None
-    close = g.ns_to_datetime(opened + seconds * 1_000_000_000)
+    if seconds == 86400:  # the New York trading date's close, not the next midnight
+        close = daily_close(g.ns_to_datetime(opened).astimezone(_NEW_YORK).date(), "us")
+    else:
+        close = g.ns_to_datetime(opened + seconds * 1_000_000_000)
     o, h, low, c, v = (g.dec(x, n) for x, n in zip(values, "ohlcv", strict=True))
     return close, o, h, low, c, v
 
@@ -450,6 +459,7 @@ class AlpacaPaperBroker:
         env=(KEY_ENV, SECRET_ENV),
         extras=("live",),
         verified="",
+        time_in_force=("gtc", "day", "ioc", "fok"),
         notes=(
             "paper host only; the constructor rejects any other base URL",
             "MOO/LOO map to tif opg, MOC/LOC to tif cls",
@@ -490,6 +500,8 @@ class AlpacaPaperBroker:
             placed = await asyncio.to_thread(self._call, "POST", "/v2/orders", body)
         except AdapterError as exc:
             status, detail = g.http_failure(exc)
+            if g.ambiguous_submit(exc, status):
+                raise UnknownOutcome(str(exc)) from None
             if status not in _REJECTIONS:
                 raise
             now = g.now_ns()
@@ -508,6 +520,8 @@ class AlpacaPaperBroker:
                 )
             )
             return
+        if not isinstance(placed, dict) or not placed.get("id"):
+            raise UnknownOutcome("Alpaca submit reply lacks an order id")
         self._venue_ids[order.client_order_id] = str(placed["id"])
 
     async def cancel(self, client_order_id: str) -> None:

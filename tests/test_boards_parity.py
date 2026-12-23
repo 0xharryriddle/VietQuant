@@ -4,7 +4,7 @@ produce identical fills, equity and cash."""
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal, localcontext
 
 import pytest
 
@@ -12,7 +12,7 @@ from vietquant import markets
 from vietquant.backtest.boards import BlockFill, Boards, NegotiatedBoard, OddLotBoard, PloBoard
 from vietquant.backtest.config import BacktestConfig
 from vietquant.backtest.engine import run_backtest
-from vietquant.backtest.execution import BarExecutionModel, BpsCommission
+from vietquant.backtest.execution import BarExecutionModel, BpsCommission, TransientImpact
 from vietquant.backtest.strategy import Context, Strategy
 from vietquant.core.domain import Bar, Instrument, to_ns
 from vietquant.data.bars import MarketData, synthetic_universe
@@ -177,6 +177,20 @@ def test_odd_lot_matches() -> None:
     assert all(f.quantity <= 40 for f in expected.fills)  # the odd-lot cap: 4% of 1,000
 
 
+def test_a_settled_odd_lot_leaves_by_its_stop_while_later_shares_are_locked() -> None:
+    rules, _ = _vn("vn.hose")
+    rows = [*ROWS[:4], (10_150, 10_300, 9_900, 10_200), ROWS[5]]
+    steps = {
+        0: lambda c: c.order("AAA", D(24)),  # settled by the time the stop fires
+        2: lambda c: c.order("AAA", D(100)),  # filled on day 3, locked until day 5
+        3: lambda c: c.stop("AAA", D(-24), D(10_000), reduce_only=True),
+    }
+    expected, _ = _compare(_bars(rows), {"AAA": INST}, steps, rules, CASH)
+    stop = expected.fills[-1]
+    assert (stop.quantity, stop.price) == (D(24), D(10_000))
+    assert stop.ts_ns == _bars(rows)[4].ts_ns
+
+
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_reject_prob_matches(seed: int) -> None:
     instruments, bars = synthetic_universe(
@@ -270,6 +284,85 @@ def test_hedging_leverage_matches_a_rejected_plain_sell() -> None:
         cash_too=False,  # the engine books futures cash only with a ``futures`` config
     )
     assert len(expected.fills) == 1  # the plain sell would open a short beyond the margin
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_only_executed_volume_displaces_the_next_quote(refused):
+    # Half-impact of 100 / 1,000 at kappa 0.1 is 50 bp; then 100 bp is carried.
+    # The first pair is previewed as a basket. One rejected leg voids both.
+    bars = _bars([(10_000, 12_000, 8_000, 10_000)] * 4, vol=1000)
+    rules = {"SIM:AAA": rules_from_instrument("SIM", INST, currency="VND")}
+    size = D(10_000) if refused else D(100)
+    steps = {
+        0: lambda c: c.basket([("AAA", D(100)), ("AAA", size)]),
+        1: lambda c: c.order("AAA", D(100)),
+    }
+    model = TransientImpact(kappa=D("0.1"))
+    venue_model = BarExecutionModel(slippage=model)
+    for _ in range(2):
+        result, _venue = _compare(
+            bars,
+            {"AAA": INST},
+            steps,
+            rules,
+            D(5_000_000),
+            config={"slippage": model},
+            venue={"bar_model": venue_model, "max_leverage": D(1)},
+        )
+        assert [f.price for f in result.fills] == ([10050] if refused else [10050, 10150, 10250])
+    assert model.displacement("AAA", bars[-1].ts_ns) == 0
+
+
+def test_rejected_trade_and_ambient_precision_do_not_change_future_fills():
+    bars = _bars([(10_000, 12_000, 8_000, 10_000)] * 4, vol=1000)
+    rules = {"SIM:AAA": rules_from_instrument("SIM", INST, currency="VND")}
+    steps = {0: lambda c: c.order("AAA", D(1000)), 1: lambda c: c.order("AAA", D(101))}
+    model = TransientImpact()
+    result, _venue = _compare(
+        bars,
+        {"AAA": INST},
+        steps,
+        rules,
+        D(5_000_000),
+        config={"slippage": model},
+        venue={"bar_model": BarExecutionModel(slippage=model), "max_leverage": D(1)},
+    )
+    assert [f.price for f in result.fills] == [10051]  # 10050.5 rounded against the buyer
+    config = BacktestConfig(initial_cash=D(5_000_000), base_currency="VND", slippage=model)
+    with localcontext() as notebook:
+        notebook.prec, notebook.rounding = 4, ROUND_DOWN
+        replay = run_backtest(MarketData.from_bars(bars), {"AAA": INST}, Script(steps), config)
+        assert notebook.prec == 4 and notebook.rounding == ROUND_DOWN
+    assert replay.fills == result.fills and replay.cash == result.cash
+
+
+def test_partial_entry_cannot_reopen_after_its_protective_exit():
+    bars = _bars(
+        [(100, 101, 99, 100), (100, 101, 99, 100), (110, 111, 109, 110), (100, 101, 99, 100)],
+        vol=1000,
+    )
+    rules = {"SIM:AAA": rules_from_instrument("SIM", INST, currency="VND")}
+    steps = {
+        0: lambda c: c.bracket(
+            "AAA", D(300), entry=D(100), stop=D(90), target=D(110), release="on_partial"
+        )
+    }
+    cap = D("0.1")
+    result, _venue = _compare(
+        bars,
+        {"AAA": INST},
+        steps,
+        rules,
+        CASH,
+        config={"max_participation": cap},
+        venue={"bar_model": BarExecutionModel(max_participation=cap)},
+    )
+    assert [(f.side.value, f.quantity, f.price) for f in result.fills] == [
+        ("buy", 100, 100),
+        ("sell", 100, 110),
+    ]
+    assert not result.final_positions and result.cash[-1] == CASH + 1000
+    assert "cancel remaining entry" in result.orders[0].reason
 
 
 def _basket_setup(seed: int):

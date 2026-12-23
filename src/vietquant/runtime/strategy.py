@@ -31,9 +31,11 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from typing import Any, ClassVar, Protocol
 
+from vietquant.backtest.execution import on_ladder
 from vietquant.backtest.orders import OrderSpec
 from vietquant.backtest.portfolio import Position as BarPosition
 from vietquant.backtest.strategy import Context
@@ -50,8 +52,9 @@ from vietquant.core.domain import (
     OrderType,
     Side,
     TimeInForce,
+    from_ns,
 )
-from vietquant.markets.base import MarketRules
+from vietquant.markets.base import MarketRules, board_quantity
 from vietquant.plugins import PluginError, Registry, lazy
 from vietquant.runtime.accounting import Accounting
 from vietquant.runtime.bus import Bus
@@ -64,12 +67,14 @@ from vietquant.runtime.events import (
     Event,
     FillEvent,
     OrderEvent,
+    OrderState,
     QuoteTick,
     StatusEvent,
     TimerEvent,
     TradeTick,
     split_instrument,
 )
+from vietquant.runtime.oms import ManagedOrder
 
 _ZERO = Decimal(0)
 _BASE_TYPES = ("market", "limit")
@@ -792,6 +797,10 @@ class _Sink:
     def time_state(self) -> TimeState | None:
         return self._a.time_state
 
+    def priced(self, symbol: str) -> Instrument:
+        rules = self._a.rules(self._a._ids[symbol])
+        return on_ladder(self._a._instrument_map[symbol], rules.ticks, rules.lot_size)
+
     def submit(
         self,
         symbol: str,
@@ -938,10 +947,22 @@ class TwapExecutor(Strategy):
     """Work a parent order evenly over ``duration_s`` seconds in ``slices`` child orders.
 
     The first slice goes out at start, then one per interval.  Slices are ``quantity / slices``
-    rounded down to lots; the last carries the remainder.  ``order_type="market"`` sends market
-    orders; ``"limit"`` sends limits at the touch (ask for buys, bid for sells) moved
-    ``limit_offset_bps`` through it, and carries an unsent slice forward when there is no
-    price.  ``done`` is true when everything was sent; ``filled`` counts executions.
+    rounded down to lots; the last carries the remainder, in whole lots (below one lot as an odd
+    lot where the venue takes one).  ``order_type="market"`` sends market orders; ``"limit"``
+    sends limits at the touch (ask for buys, bid for sells) moved ``limit_offset_bps`` through
+    it, and carries an unsent slice forward when there is no price.  At a broker a slice due in a
+    break, an auction or outside the session waits for the next continuous trading of the market
+    (a simulated or paper venue keeps it), but not for another day once ``duration_s`` is over:
+    the rest is then left unsent.  A market slice on a venue without market orders goes as a
+    limit at the far end of today's price band, the ceiling to buy, the floor to sell.
+
+    What is carried forward and what a refused slice did not fill is spread over the slices still
+    due, each at most twice ``quantity / slices`` (or one lot), so that a long refusal does not
+    end in one large order; a slice that was cancelled or expired is not sent again.  A slice
+    carries at most what one order may
+    (:meth:`~vietquant.runtime.risk.RiskEngine.order_cap`); the first one cut is logged, and so
+    is what is left unsent.  ``done`` is true when no slice is due any more; ``filled`` counts
+    executions.
     """
 
     name = "twap_executor"
@@ -981,13 +1002,28 @@ class TwapExecutor(Strategy):
         self.order_type = order_type
         self.tif = tif
         self.limit_offset_bps = to_decimal(limit_offset_bps, "limit_offset_bps")
-        self._interval_ns = max(1, int(duration_s * 1_000_000_000) // slices)
-        self.sent = _ZERO
+        self._duration_ns = int(duration_s * 1_000_000_000)
+        self._until_ns = 0  # when the asked duration is over
+        self._interval_ns = max(1, self._duration_ns // slices)
+        self._orders: list[ManagedOrder] = []
+        self._cut = False  # a slice above what one order may carry was logged
         self.filled = _ZERO
         self.slices_done = 0
         self.done = False
 
+    @property
+    def sent(self) -> Decimal:
+        """What the slices carry: a refused one counts only for what it filled."""
+        return sum(
+            (
+                max(o.filled, o.reported_filled) if o.state is OrderState.REJECTED else o.quantity
+                for o in self._orders
+            ),
+            _ZERO,
+        )
+
     def on_start(self) -> None:
+        self._until_ns = self.clock.now_ns + self._duration_ns
         self.set_timer("slice", self._interval_ns, start_ns=self.clock.now_ns)
 
     def on_fill(self, event: FillEvent) -> None:
@@ -996,27 +1032,59 @@ class TwapExecutor(Strategy):
     def on_timer(self, event: TimerEvent) -> None:
         if event.name != "slice" or self.done:
             return
+        risk = self.host.risk  # type: ignore[attr-defined]
         rules = self.rules(self.instrument)
+        # a slice is marketable (a market order, or a limit at the touch): continuous trading only
+        opens_ns = risk.opens_at(self.instrument, "MTL")
+        if opens_ns is not None:
+            if opens_ns > self._until_ns and self._day(opens_ns) != self._day(self.clock.now_ns):
+                self._end()
+            return
         left = self.quantity - self.sent
         slices_left = self.slices - self.slices_done
         lot = rules.lot_size
-        piece = left if slices_left == 1 else (left / slices_left // lot) * lot
-        piece = (piece // lot) * lot if not rules.odd_lot_allowed else piece
+        if slices_left == 1:
+            piece = board_quantity(left, Decimal(1), lot, rules.odd_lot_allowed)
+        else:
+            piece = (left / slices_left // lot) * lot
+        piece = min(piece, max(lot, (2 * self.quantity / self.slices // lot) * lot))
         price = None
-        if self.order_type == "limit" and piece > 0:
+        kind = self.order_type
+        if kind == "market" and piece > 0 and not risk.venue_market_orders(self.instrument):
+            kind, price = "limit", risk.band_edge(self.instrument, self.side)
+            if price is None:
+                self.log("no price band for a market slice; carrying it forward", "warning")
+                piece = _ZERO
+        elif kind == "limit" and piece > 0:
             price = self._limit_price(rules)
             if price is None:
                 self.log("no price for a limit slice; carrying it forward", "warning")
                 piece = _ZERO
         if piece > 0:
-            self.submit(self.instrument, self.side, piece, self.order_type, price, self.tif)
-            self.sent += piece
+            cap = risk.order_cap(self.instrument, price)
+            most = piece if cap is None else (cap // lot) * lot
+            if 0 < most < piece:  # below one lot the refusal names the cap
+                if not self._cut:
+                    self._cut = True
+                    self.log(
+                        f"a slice of {piece} is cut to {most}, all one order carries", "warning"
+                    )
+                piece = most
+            cid = self.submit(self.instrument, self.side, piece, kind, price, self.tif)
+            self._orders.append(self.host.oms.get(cid))  # type: ignore[attr-defined]
         self.slices_done += 1
         if self.slices_done >= self.slices or self.sent >= self.quantity:
-            self.done = True
-            self.cancel_timer("slice")
-            if self.sent < self.quantity:
-                self.log(f"unsent remainder {self.quantity - self.sent}", "warning")
+            self._end()
+
+    def _day(self, ts_ns: int) -> date:
+        """The date at the venue."""
+        return from_ns(ts_ns).astimezone(self.rules(self.instrument).calendar.tz).date()
+
+    def _end(self) -> None:
+        self.done = True
+        self.cancel_timer("slice")
+        if self.sent < self.quantity:
+            self.log(f"unsent remainder {self.quantity - self.sent}", "warning")
 
     def _limit_price(self, rules: MarketRules) -> Decimal | None:
         quote = self.cache.quote(self.instrument)

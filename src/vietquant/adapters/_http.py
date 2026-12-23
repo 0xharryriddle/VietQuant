@@ -16,7 +16,8 @@ order or a cancel does not pay a TCP and TLS handshake each time.  The pool is s
 thread.  Redirects of a GET, and requests that go through a proxy, use ``urllib`` instead.
 
 A failure that leaves the outcome of a request open (timeout, reset, HTTP 5xx) is a
-:class:`TransportError`; brokers treat it as "the order may or may not exist".
+:class:`TransportError`; a success whose body is not valid JSON is an
+:class:`InvalidResponse`.  Brokers treat both as "the order may or may not exist".
 """
 
 from __future__ import annotations
@@ -48,6 +49,11 @@ _ERROR_BODY = 1 << 16  # bytes of an error body read (the message keeps 500)
 class TransportError(AdapterError):
     """A request failed in transit or at the server: timeout, connection reset, malformed
     stream or HTTP 5xx.  A write (an order) may or may not have been applied."""
+
+
+class InvalidResponse(AdapterError):
+    """The server answered with success but its body cannot be decoded.  A write (an order)
+    may or may not have been applied."""
 
 
 _PoolKey = tuple[str, str, int, str | None]
@@ -317,13 +323,13 @@ def get_json(url: str, **kwargs: Any) -> Any:
     raw = request("GET", url, **kwargs)
     try:
         return json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise AdapterError(f"GET {_redacted(url)} returned invalid JSON: {exc}") from None
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise InvalidResponse(f"GET {_redacted(url)} returned invalid JSON: {exc}") from None
 
 
 def post_json(url: str, body: Any, **kwargs: Any) -> Any:
     raw = request("POST", url, body=body, **kwargs)
     try:
         return json.loads(raw) if raw else None
-    except json.JSONDecodeError as exc:
-        raise AdapterError(f"POST {_redacted(url)} returned invalid JSON: {exc}") from None
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise InvalidResponse(f"POST {_redacted(url)} returned invalid JSON: {exc}") from None

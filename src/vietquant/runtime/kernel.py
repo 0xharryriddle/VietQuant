@@ -26,6 +26,7 @@ from __future__ import annotations
 import time
 from collections.abc import (
     Callable,
+    Collection,
     Iterable,
     Mapping,
     Sequence,
@@ -55,8 +56,11 @@ from vietquant.runtime.bus import Bus, Subscription
 from vietquant.runtime.cache import Cache
 from vietquant.runtime.clock import Clock, SimClock
 from vietquant.runtime.events import (
+    ORDER_ANSWERS,
     AccountEvent,
     BarEvent,
+    BookDelta,
+    BookSnapshot,
     Event,
     FillEvent,
     LogEvent,
@@ -64,6 +68,7 @@ from vietquant.runtime.events import (
     OrderState,
     PositionEvent,
     QuoteTick,
+    StatusEvent,
     TimerEvent,
     TradeTick,
     split_instrument,
@@ -75,9 +80,10 @@ from vietquant.runtime.killswitch import (
     note_trigger,
 )
 from vietquant.runtime.notify import NotificationManager, NotifyEvent
-from vietquant.runtime.oms import OmsError, OrderManager
+from vietquant.runtime.oms import ManagedOrder, OmsError, OrderManager
 from vietquant.runtime.protections import ProtectionHook
 from vietquant.runtime.reconcile import (
+    Outcome,
     ReconcileConfig,
     Reconciler,
 )
@@ -91,10 +97,15 @@ from vietquant.runtime.venues import Venue, is_reconnect
 COMPONENT = "vietquant.runtime.node"
 _ZERO = Decimal(0)
 _MARKET_TYPES = frozenset({"trade", "quote", "book", "book_delta", "bar", "status"})
+_HELD_REASONS = 256  # distinct hold reasons remembered for the log (see Runtime._held_back)
+# a quote with one side, crossed, or wider than this share of its mid is doubtful, and its
+# price marks the ledger only within this share of a known price (see Runtime._quoted_price)
+_DOUBT = Decimal("0.1")
 _STEP = diag.probe(COMPONENT, "step")
 _MARGIN_CALL = "margin_call"
 _MARGIN_OWNER = "margin"
 _LATE_FILL_STATES = frozenset({OrderState.CANCELED, OrderState.EXPIRED, OrderState.REJECTED})
+_SENDS_CLOSED = "the node is shutting down: no new orders"
 _DAILY_UNITS = "dwM"
 
 _EXIT_REASON = {
@@ -135,6 +146,10 @@ class _TimedBus(Bus):
 # -- runtime kernel ---------------------------------------------------------------------
 
 
+def _every_instrument(_instrument: str) -> bool:
+    return True
+
+
 class Runtime(RuntimeRecovery):
     """Clock + bus + cache + OMS + risk + ledger + venue; see the module docstring."""
 
@@ -171,7 +186,9 @@ class Runtime(RuntimeRecovery):
             retain=retain_orders,
             on_warning=lambda text: self.log("warning", text, "oms"),
         )
-        self.accounting = Accounting(initial_cash, currency, self.rules_of)
+        self.accounting = Accounting(
+            initial_cash, currency, self.rules_of, now_ns=lambda: self.clock.now_ns
+        )
         self.account_ops: AccountOps | None = (
             None
             if financing is None and margin is None
@@ -205,7 +222,19 @@ class Runtime(RuntimeRecovery):
         self._prev_close: dict[str, Decimal] = {}
         self._stopped = False
         self._timers_closed = False
+        self._sends_closed = False
+        # the last reconcile check of each broker that compared positions: (when, the
+        # instruments it covers, those with a mismatch still awaiting confirmation)
+        self._reconciled: dict[str, tuple[int, Callable[[str], bool], frozenset[str]]] = {}
+        # orders cancelled because a report said they work while the kill switch is armed
+        self._kill_cancels: set[str] = set()
         self._check_loss = self.risk.config.daily_loss_limit is not None
+        # the ``sequence`` of the last depth message seen per instrument (see _process)
+        self._book_sequences: dict[str, int] = {}
+        # held instruments whose doubtful quote was refused as a mark, warned once (_quoted_price)
+        self._doubted: set[str] = set()
+        # (instrument, reason) -> orders held back for it in the current streak (_held_back)
+        self._held_logged: dict[tuple[str, str], int] = {}
         self.on_kill: Callable[[str, str], None] | None = None
         self.killswitch_config = killswitch or KillConfig()
         self._monitor = (
@@ -293,7 +322,8 @@ class Runtime(RuntimeRecovery):
         spec: OrderSpec | None = None,
     ) -> str:
         """Risk-check, record and route one order; returns the client order id.  ``spec`` carries
-        the conditional / contingent fields (trigger, trail, expiry, flags, links)."""
+        the conditional / contingent fields (trigger, trail, expiry, flags, links).  After
+        :meth:`close_sends` only margin liquidations pass; any other order is rejected."""
         ts = self.clock.now_ns
         order, created = self.oms.create(
             instrument=instrument,
@@ -311,6 +341,9 @@ class Runtime(RuntimeRecovery):
         if not created:
             return order.client_order_id
         self.bus.publish(order.event(ts, ts))
+        if self._sends_closed and strategy_id != _MARGIN_OWNER:
+            self._reject(order, _SENDS_CLOSED, source="risk")
+            return order.client_order_id
         request = order.request()
         try:
             self.rules(instrument)
@@ -352,6 +385,56 @@ class Runtime(RuntimeRecovery):
             self._venue_rejected()
         else:
             diag.count(COMPONENT, f"reject:{source}")
+
+    def _reported_rejected(self, event: OrderEvent) -> None:
+        """A venue report rejected an order.  When the venue object refused it itself without
+        handing it to the broker (its pre-send gate, an exposure hold, the order journal; see
+        ``BrokerVenue.held_back``) the refusal is the node's own: the order leaves the
+        reject-rate window instead of counting as refused by the venue, and a hold counts in
+        its own streak (:meth:`_held_back`).  A refusal the adapter marks as the venue's normal
+        answer to the order's own conditions (``OrderEvent.reason_code`` in ``ORDER_ANSWERS``,
+        for example a post-only order that would have taken liquidity) is no failure: it stays
+        a sent order of the window and is not counted as refused."""
+        if event.reason_code in ORDER_ANSWERS:
+            diag.count(COMPONENT, "reject:answer")
+            return
+        held_back = getattr(self.venue, "held_back", None)
+        streak = None if held_back is None else held_back(event.client_order_id)
+        if streak is None:
+            self._venue_rejected()
+            return
+        diag.count(COMPONENT, "reject:withheld")
+        order = self.oms.get(event.client_order_id)
+        if self._monitor is not None:
+            self._monitor.on_withheld(order.ts_created)
+        if streak:
+            self._held_back(order.instrument, event.reason, streak)
+
+    def _held_back(self, instrument: str, reason: str, streak: int) -> None:
+        """A broker venue held an order on ``instrument`` back for ``reason`` (an unresolved
+        send, an instrument on hold, an order journal that cannot be written), the ``streak``-th
+        in a row since its broker last took an order.  Each reason on each instrument is logged
+        the 1st, 2nd, 4th, 8th... time it repeats within a streak, so an outage shows in the log;
+        at ``risk.max_consecutive_rejects`` in a row the kill switch trips with the reason."""
+        logged = self._held_logged
+        if streak == 1 or len(logged) >= _HELD_REASONS:
+            logged.clear()
+        key = (instrument, reason)
+        seen = logged.get(key, 0) + 1
+        logged[key] = seen
+        if seen & (seen - 1) == 0:
+            self.log(
+                "warning",
+                f"{seen} order(s) on {instrument} held back before the broker: {reason}",
+                "venue",
+                {"instrument": instrument, "held_back": str(seen), "in_a_row": str(streak)},
+            )
+        cap = self.risk.config.max_consecutive_rejects
+        if cap is not None and streak >= cap and not self.risk.killed:
+            self.kill_switch(
+                f"{streak} orders in a row held back before the broker: {reason}",
+                Code.CONSECUTIVE_REJECTS,
+            )
 
     def _venue_rejected(self) -> None:
         """The venue refused an order: count it, and let the reject-rate trigger decide."""
@@ -453,6 +536,18 @@ class Runtime(RuntimeRecovery):
         being cancelled at shutdown, or after ``on_stop``.  Venue alarms are not affected."""
         self._timers_closed = True
 
+    def close_sends(self) -> None:
+        """Refuse every new order from now on (a node calls this as it shuts down, before its
+        cancels): :meth:`submit_order` rejects it, and a broker venue's gate refuses an order
+        that was created earlier but not yet handed to the broker.  The kill switch's flatten
+        orders and margin liquidations still go out."""
+        self._sends_closed = True
+
+    @property
+    def sends_closed(self) -> bool:
+        """Whether :meth:`close_sends` was called: the node is shutting down."""
+        return self._sends_closed
+
     def cancel_all(self) -> int:
         """Ask the venue to cancel every open order; returns how many requests were sent."""
         return self.cancel_orders()
@@ -519,10 +614,37 @@ class Runtime(RuntimeRecovery):
         """The trigger family of the armed kill switch (``""`` when not armed)."""
         return self.risk.kill_code
 
+    def reconcile(
+        self,
+        venue: str,
+        orders: Sequence[OrderEvent] | None,
+        positions: Sequence[PositionEvent] | None,
+        *,
+        scope: Callable[[str], bool] | None = None,
+        pending: Collection[str] = (),
+    ) -> Outcome:
+        """:meth:`RuntimeRecovery.reconcile`, remembering a check that compared positions for
+        :meth:`reconciled_since`."""
+        outcome = super().reconcile(venue, orders, positions, scope=scope, pending=pending)
+        if outcome.checked_positions:
+            waiting = frozenset(m.instrument for m in outcome.pending)
+            self._reconciled[venue] = (self.clock.now_ns, scope or _every_instrument, waiting)
+        return outcome
+
+    def reconciled_since(self, instrument: str, since_ns: int) -> bool:
+        """Whether the broker that holds ``instrument`` compared its positions with the ledger
+        at or after ``since_ns`` and left no mismatch of it awaiting confirmation: the ledger
+        of ``instrument`` agrees with the broker, or was corrected by the reconcile policy."""
+        return any(
+            at >= since_ns and inside(instrument) and instrument not in waiting
+            for at, inside, waiting in self._reconciled.values()
+        )
+
     def rearm(self) -> None:
         """Clear the kill switch after a human decision."""
         self.risk.rearm()
         self._kill_logged = False
+        self._kill_cancels.clear()
         if self._monitor is not None:
             self._monitor.rearm(self.clock.now_ns)
 
@@ -559,30 +681,40 @@ class Runtime(RuntimeRecovery):
     def submit_blocked(self, request: OrderRequest) -> str | None:
         """The reason a venue must not take ``request``, or ``None``.  A broker venue asks this
         immediately before it hands an order to the broker, so an order created before a kill
-        switch (still queued, or waiting on a slow broker) is refused after it.  Flatten orders
-        of the kill switch itself pass."""
-        if not self.risk.killed:
+        switch or a shutdown (:meth:`close_sends`; still queued, or waiting on a slow broker) is
+        refused after it.  Flatten orders of the kill switch itself and margin liquidations
+        pass."""
+        if not self.risk.killed and not self._sends_closed:
             return None
         order = self.oms.find(request.client_order_id)
         if order is not None and order.strategy_id in (_KILL_OWNER, _MARGIN_OWNER):
             return None
-        return f"kill switch active: {self.risk.kill_reason}"
+        if self.risk.killed:
+            return f"kill switch active: {self.risk.kill_reason}"
+        return _SENDS_CLOSED
 
     # -- venue reports ----------------------------------------------------------------
 
     def _on_venue_event(self, event: Event) -> None:
+        """Apply one report of the venue.  An order or fill report that the OMS cannot apply
+        (an order it never created, a contradiction) is logged in a live runtime and asks the
+        reconciler for a pass at its next turn; a backtest (``strict``) raises."""
         kind = type(event)
         try:
             if kind is FillEvent:
                 self._acked(event)  # type: ignore[arg-type]
                 self._apply_fill(event)  # type: ignore[arg-type]
+                if self.risk.killed:
+                    self._cancel_working(event.client_order_id)  # type: ignore[attr-defined]
             elif kind is OrderEvent:
                 self._acked(event)  # type: ignore[arg-type]
                 out = self.oms.on_order_event(event)  # type: ignore[arg-type]
                 if out is not None:
                     self.bus.publish(out)
                     if out.state is OrderState.REJECTED:
-                        self._venue_rejected()
+                        self._reported_rejected(event)  # type: ignore[arg-type]
+                if self.risk.killed:
+                    self._cancel_working(event.client_order_id)  # type: ignore[attr-defined]
             elif kind is AccountEvent:
                 self.venue_account = event  # type: ignore[assignment]
                 self.risk.on_venue_account(event)  # type: ignore[arg-type]
@@ -591,13 +723,91 @@ class Runtime(RuntimeRecovery):
                     diag.gauge(COMPONENT, "venue_equity", float(event.equity))  # type: ignore[attr-defined]
             elif kind is PositionEvent:
                 self.venue_positions[event.instrument] = event  # type: ignore[attr-defined]
+                self._log_venue_position(event)  # type: ignore[arg-type]
                 self._check_venue_position(event)  # type: ignore[arg-type]
             else:
                 self.bus.publish(event)
         except OmsError as exc:
             if self.strict:
                 raise
-            self.log("error", f"venue report not applied: {exc}", "oms", {"event": event.kind})
+            rec = self.reconciler
+            if rec is not None:
+                rec.request()
+            asked = "; reconcile pass requested" if rec is not None else ""
+            self.log(
+                "error", f"venue report not applied: {exc}{asked}", "oms", {"event": event.kind}
+            )
+
+    @staticmethod
+    def _kill_cancels_it(order: ManagedOrder) -> bool:
+        """Whether a cancel of the armed kill switch goes to ``order`` one by one: an open order
+        of this node the venue has acknowledged.  Orders of the kill switch itself (flatten) and
+        margin liquidations are left alone, and so is an order the venue has not acknowledged
+        and one this node never sent (``external``: adopted by reconciliation, see
+        :meth:`_adopt_order`)."""
+        return (
+            order.is_open
+            and not order.external
+            and order.state is not OrderState.SUBMITTED
+            and order.strategy_id not in (_KILL_OWNER, _MARGIN_OWNER)
+        )
+
+    def recancel_working(self) -> int:
+        """While the kill switch is armed, send the cancel again for every order it cancels one
+        by one (see :meth:`_kill_cancels_it`) that is still open, so that a cancel that failed
+        is retried; returns how many were sent (``0`` when the switch is not armed)."""
+        if not self.risk.killed:
+            return 0
+        return self.cancel_orders(self._kill_cancels_it)
+
+    def _cancel_working(self, client_order_id: str) -> None:
+        """While the kill switch is armed, a report says ``client_order_id`` is working at the
+        venue (its send raced the kill's cancels, or its acknowledgement came late): cancel it,
+        once, when :meth:`_kill_cancels_it` allows."""
+        order = self.oms.find(client_order_id)
+        if (
+            order is None
+            or not self._kill_cancels_it(order)
+            or client_order_id in self._kill_cancels
+        ):
+            return
+        self._kill_cancels.add(client_order_id)
+        data = {"client_order_id": client_order_id, "instrument": order.instrument}
+        self.log(
+            "warning",
+            f"order {client_order_id} is working at the venue while the kill switch is armed: "
+            "cancelling it",
+            "risk",
+            data,
+        )
+        try:
+            self.venue.cancel(client_order_id)
+        except Exception as exc:
+            self.log(
+                "error",
+                f"cancel of {client_order_id} not sent: {type(exc).__name__}: {exc}",
+                "risk",
+                data,
+            )
+
+    def _log_venue_position(self, event: PositionEvent) -> None:
+        """Put a position the venue reported into the event log (recorders write it with the
+        ``log`` kind), next to the ledger's quantity of the instrument; the position event
+        itself stays off the bus, so the cache and the strategies keep the ledger's view."""
+        ledger = self.accounting.quantity(event.instrument)
+        self.log(
+            "info",
+            f"venue position {event.instrument}: {event.quantity} @ {event.average_price} "
+            f"(ledger {ledger})",
+            "venue",
+            {
+                "instrument": event.instrument,
+                "quantity": str(event.quantity),
+                "average_price": str(event.average_price),
+                "ledger": str(ledger),
+                "state": "venue_position",
+            },
+        )
 
     def _acked(self, event: OrderEvent | FillEvent) -> None:
         """First report of an order after its submit: the submit -> ack latency of its venue."""
@@ -619,6 +829,12 @@ class Runtime(RuntimeRecovery):
         out = self.oms.on_fill(fill)
         if out is None:
             return  # duplicate execution report
+        if self._seed_ns is not None and self._held_by_seed(fill):
+            self.bus.publish(fill)  # order state and journal only: the seeded position holds it
+            if out.state not in _LATE_FILL_STATES:
+                self.bus.publish(out)
+            return
+        self._mark_before_fill(fill.instrument, fill.price)
         follow = self.accounting.apply_fill(fill)
         self.bus.publish(fill)
         if out.state not in _LATE_FILL_STATES:  # else: the order's terminal event is out already
@@ -707,15 +923,43 @@ class Runtime(RuntimeRecovery):
     # -- event processing -------------------------------------------------------------
 
     def start(self, first_ts: int | None = None) -> None:
-        """Run ``on_start`` of every strategy.  ``first_ts`` positions a simulated clock."""
+        """Run ``on_start`` of every strategy.  ``first_ts`` positions a simulated clock.
+
+        With a daily loss limit, positions already in the ledger (seeded from a broker, valued
+        at their average price) wait for their first market mark: until each has one, the day's
+        profit is an estimate that leaves out the jump of each first mark
+        (:meth:`RiskEngine.await_marks`), and while one on an instrument a strategy trades has
+        none, only reduce-only orders and exit legs pass (:attr:`RiskEngine.unpriced`).  Valued
+        at average prices, a restored window's baseline would hold the open gain or loss while
+        the ledger does not, and a fresh window would open on the average prices."""
         if self._started:
             raise RuntimeError("runtime already started")
         if first_ts is not None and isinstance(self.clock, SimClock):
             self.clock.set_time(first_ts)
         self._started = True
+        watched = {i for s in self.strategies for i in s.instruments}
         if self._monitor is not None:
-            held = sorted({i for s in self.strategies for i in s.instruments})
-            self._monitor.start(self.clock.now_ns, held)
+            self._monitor.start(self.clock.now_ns, sorted(watched))
+        if self._check_loss:
+            seeded = {p.instrument for p in self.accounting.positions() if p.quantity}
+            risk = self.risk
+            risk.await_marks(seeded, watched)
+            if seeded:
+                self.log(
+                    "info",
+                    "daily-loss check waits for a market price of "
+                    f"{', '.join(sorted(seeded))}: positions read from the broker are valued at "
+                    "their average price until then, and the day's profit leaves out the jump "
+                    "of each first price",
+                    "risk",
+                )
+            if risk.unpriced:
+                names = ", ".join(sorted(risk.unpriced))
+                self.log(
+                    "info",
+                    f"only reduce-only orders and exit legs pass until {names} has a market price",
+                    "risk",
+                )
         for strategy in self.strategies:
             strategy.on_start()
 
@@ -755,26 +999,59 @@ class Runtime(RuntimeRecovery):
         cache = self.cache
         has_bar = False
         monitor = self._monitor
+        unmarked = self.risk.unmarked
+        # The ledger's marks: the last trade or bar close, else what the quote or the book shows
+        # (see _quoted_price; a book only while the ledger holds the instrument, as reading it
+        # scans its levels), else the reference price of the instrument's status.
         for event in market:
-            cache.update(event)
-            if monitor is not None:
-                monitor.on_market(
-                    event.instrument,  # type: ignore[attr-defined]
-                    event.ts_event or event.ts_init,
-                )
             kind = type(event)
+            instrument = event.instrument  # type: ignore[attr-defined]
+            mark = None
+            if kind is BookDelta:
+                # The deltas of one depth message share its ``sequence``; the book is marked
+                # only whole: as the last message left it, when the first delta of the next
+                # one comes.
+                sequence = event.sequence  # type: ignore[attr-defined]
+                if self._book_sequences.get(instrument) != sequence:
+                    self._book_sequences[instrument] = sequence
+                    if (
+                        acct.quantity(instrument)
+                        and cache.trade(instrument) is None
+                        and cache.bar(instrument) is None
+                    ):
+                        mark = self._quoted_price(instrument)
+            cache.update(event)
+            if monitor is not None:  # an exchange stamp in the future counts as the arrival
+                ts_init = event.ts_init
+                monitor.on_market(instrument, min(event.ts_event or ts_init, ts_init))
             if kind is TradeTick:
-                acct.mark(event.instrument, event.price)  # type: ignore[attr-defined]
+                mark = event.price  # type: ignore[attr-defined]
             elif kind is BarEvent:
-                acct.mark(event.instrument, event.close)  # type: ignore[attr-defined]
+                mark = event.close  # type: ignore[attr-defined]
+            elif kind is QuoteTick or kind is BookSnapshot:
+                if (
+                    (kind is QuoteTick or acct.quantity(instrument))
+                    and cache.trade(instrument) is None
+                    and cache.bar(instrument) is None
+                ):
+                    mark = self._quoted_price(instrument)
+            elif (
+                kind is StatusEvent
+                and acct.quantity(instrument)
+                and cache.trade(instrument) is None
+                and cache.bar(instrument) is None
+                and self._quoted_price(instrument, warn=False) is None
+            ):
+                band = self.risk.price_band(instrument)  # today's: no earlier day's reference
+                mark = None if band is None else band.reference
+            if mark is not None:
+                if unmarked and instrument in unmarked:
+                    self._first_mark(instrument, mark)
+                else:
+                    acct.mark(instrument, mark)
+            if kind is BarEvent:
                 has_bar = True
                 self.observe_bar(event)  # type: ignore[arg-type]
-            elif kind is QuoteTick:
-                instrument = event.instrument  # type: ignore[attr-defined]
-                if cache.trade(instrument) is None and cache.bar(instrument) is None:
-                    mid = cache.mid(instrument)
-                    if mid is not None:
-                        acct.mark(instrument, mid)
         if has_bar:
             self.equity_curve.append((ts, acct.equity))
         if self._check_loss and market:
@@ -786,6 +1063,97 @@ class Runtime(RuntimeRecovery):
             publish(event)
         self._instant = ts
         self.events_processed += len(events)
+
+    def _quoted_price(self, instrument: str, *, warn: bool = True) -> Decimal | None:
+        """The price the instrument's latest quote, else its book, gives the ledger: the mid of
+        a two-sided market at most 10% wide (``_DOUBT`` of its mid).  A doubtful market (one
+        side only, crossed, or wider) gives its one side or its mid only when that price is
+        within 10% of the ledger's last mark (a position read from the broker: its average
+        price) or of the reference of today's band, or at the floor or ceiling of today's band
+        (a market locked at a price limit).  Else ``None``: the instrument keeps its last mark
+        (a position read from the broker stays without a market price) until a trade, a bar,
+        a sound quote or a believable one comes, and ``warn`` logs this once for a held
+        instrument."""
+        bid, ask = self._touch(instrument)
+        if bid is not None and ask is not None:
+            price = (bid + ask) / 2
+            if bid <= ask and ask - bid <= price * _DOUBT:
+                if self._doubted:
+                    self._doubted.discard(instrument)
+                return price
+            what = f"bid {bid}, ask {ask}"
+        elif bid is not None:
+            price, what = bid, f"only a bid of {bid}"
+        elif ask is not None:
+            price, what = ask, f"only an ask of {ask}"
+        else:
+            return None
+        band = self.risk.price_band(instrument)
+        known = (self.accounting.mark_of(instrument), None if band is None else band.reference)
+        edges = (
+            self.risk.band_edge(instrument, Side.SELL),
+            self.risk.band_edge(instrument, Side.BUY),
+        )
+        if price in edges or any(
+            ref is not None and abs(price - ref) <= ref * _DOUBT for ref in known
+        ):
+            self._doubted.discard(instrument)
+            return price
+        if warn and instrument not in self._doubted and self.accounting.quantity(instrument):
+            self._doubted.add(instrument)
+            self.log(
+                "warning",
+                f"{instrument} is not marked at its quote ({what}): one-sided, crossed or more "
+                f"than 10% wide, and more than 10% from its last price {known[0]} and from "
+                "today's band; a trade, a bar or a two-sided quote at most 10% wide marks it",
+                "risk",
+            )
+        return None
+
+    def _touch(self, instrument: str) -> tuple[Decimal | None, Decimal | None]:
+        """Best bid and ask of the instrument's latest quote when it shows both, else of its
+        book when that shows both, else whichever side either shows."""
+        cache = self.cache
+        quote = cache.quote(instrument)
+        bid = ask = None
+        if quote is not None:
+            bid, ask = quote.bid, quote.ask
+            if bid is not None and ask is not None:
+                return bid, ask
+        book = cache.book(instrument)
+        if book is not None:
+            best_bid, best_ask = book.best_bid(), book.best_ask()
+            if best_bid is not None and best_ask is not None:
+                return best_bid.price, best_ask.price
+            if bid is None and ask is None:
+                bid = None if best_bid is None else best_bid.price
+                ask = None if best_ask is None else best_ask.price
+        return bid, ask
+
+    def _first_mark(self, instrument: str, price: Decimal) -> None:
+        """The first market price of a position read from the broker (a quote, a trade, or a
+        fill that changes the position): the ledger marks it there, and the daily-loss check
+        leaves the jump from the average price out of the day's profit
+        (:meth:`RiskEngine.first_mark`)."""
+        acct = self.accounting
+        risk = self.risk
+        before = acct.equity
+        acct.mark(instrument, price)
+        held_back = bool(risk.unpriced)
+        risk.first_mark(instrument, acct.equity - before)
+        if held_back and not risk.unpriced:
+            self.log("info", "entries pass again: every traded position has a market price", "risk")
+        if not risk.unmarked:
+            self.log(
+                "info", "daily-loss check starts: every seeded position has a market price", "risk"
+            )
+
+    def _mark_before_fill(self, instrument: str, price: Decimal) -> None:
+        """A fill of a seeded position that has no market mark yet marks it at the fill price
+        first, so the fill ends the wait for its price (also a fill that closes it)."""
+        unmarked = self.risk.unmarked
+        if unmarked and instrument in unmarked:
+            self._first_mark(instrument, price)
 
     def _margin_check(self, ts: int) -> None:
         """Margin state of the book at the instant's marks; a call sends reduce-only market orders

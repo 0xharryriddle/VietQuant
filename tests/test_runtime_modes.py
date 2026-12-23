@@ -141,7 +141,8 @@ def test_testnet_runs_on_a_paper_trading_broker_without_the_mainnet_switch(tmp_p
     result = asyncio.run(node.run_live(install_signal_handlers=False))
     assert result.mode == "testnet" and len(broker.submitted) == 1 and len(result.fills) == 1
     assert result.positions[0].quantity == D(1)
-    assert not (tmp_path / "vietquant-killswitch.json").exists()  # no trip, no state file
+    state = read_state(tmp_path / "vietquant-killswitch.json")  # written clear at the first start
+    assert state is not None and not state.armed  # no trip
 
 
 def test_the_live_acknowledgement_is_refused_outside_live_mode(tmp_path):
@@ -320,6 +321,204 @@ def test_risk_config_validates_the_new_limits():
         risk=RiskConfig.from_dict({"max_position": "5", "max_position_by_instrument": {HL: "2"}}),
     )
     assert limited.risk.position_limit(HL) == D(2) and limited.risk.position_limit(BN) == D(5)
+
+
+def test_reduce_only_skips_no_limit_on_a_broker_that_does_not_enforce_it(tmp_path):
+    from dataclasses import replace
+
+    ignores = FakeBroker("hl-broker")  # ProviderInfo.reduce_only is False
+    enforces = FakeBroker("bn-broker")
+    enforces.info = replace(enforces.info, reduce_only=True)
+    node = build(
+        multi_config(risk={"max_position": "1"}),
+        tmp_path,
+        FakeFeed([quote(), 30.0]),
+        **{"hl-broker": ignores, "bn-broker": enforces},
+    )
+    exit_only = OrderSpec(reduce_only=True)
+
+    async def scenario():
+        rt = node.runtime
+        flat = rt.submit_order("s", HL, Side.BUY, D(50), "limit", D(100), "gtc", spec=exit_only)
+        refused = rt.oms.get(flat)
+        assert refused.state is S.REJECTED
+        assert refused.reason.startswith(f"reduce-only buy 50 exceeds the 0 of {HL} it can close")
+        assert refused.reason.endswith("the venue does not enforce reduce-only")
+        rt.submit_order("s", BN, Side.BUY, D(50), "limit", D(100), "gtc", spec=exit_only)
+        await until(lambda: enforces.submitted)  # that broker refuses to open a position itself
+
+    asyncio.run(drive(node, scenario))
+    assert ignores.submitted == [] and [o.quantity for o in enforces.submitted] == [D(50)]
+
+
+def test_reduce_only_orders_on_such_a_venue_share_the_position_they_close():
+    rt = make_runtime()
+    rt.risk.native_reduce_only = lambda _instrument: False
+    bought = rt.submit_order("s", HL, Side.BUY, D("0.3"), "limit", D(100), "gtc")
+    rt._on_venue_event(
+        FillEvent(
+            ts_event=T0,
+            ts_init=T0,
+            client_order_id=bought,
+            instrument=HL,
+            side=Side.BUY,
+            price=D(100),
+            quantity=D("0.3"),
+            trade_id="T1",
+        )
+    )
+    exit_only = OrderSpec(reduce_only=True)
+
+    def sell(quantity: str) -> object:
+        cid = rt.submit_order(
+            "s", HL, Side.SELL, D(quantity), "limit", D(101), "gtc", spec=exit_only
+        )
+        return rt.oms.get(cid)
+
+    first = sell("0.2")
+    assert first.state is S.SUBMITTED
+    second = sell("0.2")  # 0.3 held, 0.2 already on its way out: 0.1 left to close
+    assert second.state is S.REJECTED
+    assert "exceeds the 0.1 of" in second.reason and "working reduce-only 0.2" in second.reason
+    told = f"cancel {first.client_order_id} first and send it once the venue confirms the cancel"
+    assert second.reason.endswith(told)
+    assert sell("0.1").state is S.SUBMITTED
+    buy_back = rt.submit_order("s", HL, Side.BUY, D("0.1"), "limit", D(99), "gtc", spec=exit_only)
+    assert rt.oms.get(buy_back).state is S.REJECTED  # nothing short to close
+
+
+class SlowAckBroker(FakeBroker):
+    """Answers every submit and cancel ``ack_s`` later; ``sent_at`` is when a submit arrived."""
+
+    ack_s = 0.05
+
+    def __init__(self) -> None:
+        super().__init__()  # ProviderInfo.reduce_only is False
+        self.sent_at: dict[str, float] = {}
+
+    async def submit(self, order):
+        self.sent_at[order.client_order_id] = asyncio.get_running_loop().time()
+        await asyncio.sleep(self.ack_s)
+        await super().submit(order)
+
+    async def cancel(self, client_order_id: str) -> None:
+        await asyncio.sleep(self.ack_s)
+        await super().cancel(client_order_id)
+
+
+def test_an_executor_stop_closes_within_two_round_trips_on_a_broker_without_reduce_only(
+    tmp_path,
+):
+    from vietquant.backtest.executors import Barriers, CloseType, PositionConfig
+    from vietquant.runtime.executors import RuntimeExecutorStrategy
+
+    broker = SlowAckBroker()
+    node = build(node_config(), tmp_path, FakeFeed([quote(), 30.0]), **{"fake-broker": broker})
+    strategy = node.runtime.add_strategy(RuntimeExecutorStrategy("ex", [HL]))
+    took: list[float] = []
+
+    async def scenario():
+        config = PositionConfig(HL, "buy", D(1), barriers=Barriers(take_profit=D("0.05")))
+        executor = strategy.start(config)
+        await until(lambda: any(o.order_type == "limit" for o in broker.resting.values()))
+        asked = asyncio.get_running_loop().time()
+        strategy.orchestrator.stop(strategy.port, executor.id)
+        await until(lambda: executor.is_done)
+        close = broker.submitted[-1]
+        assert (close.order_type, close.side, close.quantity) == ("market", Side.SELL, D(1))
+        took.append(broker.sent_at[close.client_order_id] - asked)
+        assert executor.close_type is CloseType.EARLY_STOP and executor.warnings == []
+
+    asyncio.run(drive(node, scenario))
+    # the take profit's cancel (one round trip), then the close leaves at once
+    assert broker.ack_s <= took[0] < 2 * broker.ack_s
+    assert broker.book[HL][0] == 0 and broker.resting == {}
+
+
+def test_an_executor_whose_cancel_is_never_confirmed_gives_up_and_logs_the_open_position():
+    from vietquant.backtest.executors import Barriers, CloseType, PositionConfig
+    from vietquant.runtime.events import BarEvent, LogEvent
+    from vietquant.runtime.executors import RuntimeExecutorStrategy
+
+    venue = StubVenue()  # answers nothing by itself
+    rt = Runtime(rules={"*": RULES}, venue=venue, initial_cash=D(10_000))
+    rt.risk.native_reduce_only = lambda _instrument: False
+    strategy = rt.add_strategy(RuntimeExecutorStrategy("ex", [HL]))
+    logs: list[LogEvent] = []
+    rt.bus.subscribe(LogEvent, logs.append)
+    rt.start(T0)
+    config = PositionConfig(HL, "buy", D(1), barriers=Barriers(take_profit=D("0.05")))
+    executor = strategy.start(config)
+    entry = venue.submitted[0]
+    venue.sink(
+        FillEvent(
+            ts_event=T0,
+            ts_init=T0,
+            client_order_id=entry.client_order_id,
+            instrument=HL,
+            side=Side.BUY,
+            price=D(100),
+            quantity=D(1),
+            trade_id="T1",
+        )
+    )
+    take_profit = venue.submitted[1].client_order_id
+    strategy.orchestrator.stop(strategy.port, executor.id)
+    for minute in range(1, 6):  # five bars: the cancel is asked again at each, then given up
+        ts = T0 + minute * 60 * 10**9
+        rt.process(
+            [
+                BarEvent(
+                    ts_event=ts,
+                    ts_init=ts,
+                    instrument=HL,
+                    interval="1m",
+                    open=D(100),
+                    high=D(100),
+                    low=D(100),
+                    close=D(100),
+                    volume=D(1),
+                )
+            ]
+        )
+    assert venue.canceled == [take_profit] * 5 and len(venue.submitted) == 2  # no close sent
+    assert executor.close_type is CloseType.FAILED and rt.accounting.quantity(HL) == D(1)
+    (error,) = [e.message for e in logs if e.level == "error" and e.source == "ex"]
+    assert error.startswith(f"executor {executor.id} failed with 1 {HL} still held: close order")
+
+
+def test_live_start_warns_once_about_the_optional_limits_it_runs_without(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")
+
+    def advice(node: TradingNode) -> list[str]:
+        return [
+            f"{e.level}: {e.message}" for e in node.result.logs if "optional limits" in e.message
+        ]
+
+    (bare,) = advice(build(live_config(), tmp_path, allow_live=True))
+    assert bare.startswith("warning: live trading without these optional limits: ")
+    for name in (
+        "risk.max_orders_per_second",
+        "risk.max_open_orders or risk.max_open_orders_per_instrument",
+        "risk.price_collar_bps",
+        "risk.max_consecutive_rejects",
+        "killswitch.reject_rate",
+    ):
+        assert name in bare, name
+    (partial,) = advice(
+        build(live_config(price_collar_bps="200", max_open_orders=4), tmp_path, allow_live=True)
+    )
+    assert "price_collar_bps" not in partial and "max_open_orders" not in partial
+    assert "risk.max_orders_per_second" in partial
+    complete = live_config(
+        max_orders_per_second=5,
+        max_open_orders_per_instrument=4,
+        price_collar_bps="200",
+        max_consecutive_rejects=3,
+    )
+    complete["killswitch"] = {"stale_data_ms": 5000, "reject_rate": 0.5}
+    assert advice(build(complete, tmp_path, allow_live=True)) == []
+    assert advice(build(node_config(), tmp_path)) == []  # testnet: no advice
 
 
 # -- several brokers in one node -------------------------------------------------------------------

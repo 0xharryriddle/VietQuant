@@ -86,6 +86,11 @@ class MultiBrokerVenue:
         self._owner[request.client_order_id] = venue
         venue.submit(request)
 
+    def held_back(self, client_order_id: str) -> int | None:
+        """:meth:`BrokerVenue.held_back` of the broker venue the order was routed to."""
+        venue = self._owner.get(client_order_id)
+        return None if venue is None else venue.held_back(client_order_id)
+
     def cancel(self, client_order_id: str) -> None:
         venue = self._owner.get(client_order_id)
         if venue is None:

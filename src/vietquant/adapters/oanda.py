@@ -39,7 +39,14 @@ from typing import Any
 from vietquant.adapters import _global as g
 from vietquant.adapters._http import USER_AGENT, RateLimiter, request
 from vietquant.adapters._ws import RECONNECTED
-from vietquant.adapters.base import AdapterError, OrderRequest, ProviderInfo, credential
+from vietquant.adapters.base import (
+    AdapterError,
+    OrderRequest,
+    ProviderInfo,
+    RestoredOrder,
+    UnknownOutcome,
+    credential,
+)
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
     AccountEvent,
@@ -423,7 +430,12 @@ class _Tracked:
 
 
 class OandaPracticeBroker:
-    """OANDA practice broker: REST orders, transactions-stream events."""
+    """OANDA practice broker: REST orders, transactions-stream events.
+
+    A fill transaction carries no order size, so the broker remembers the size and filled
+    quantity of every order it sent; ``restore_orders`` does the same for the orders an earlier
+    run left working, so their later fills complete them instead of redefining their size.
+    """
 
     info = ProviderInfo(
         name="oanda-practice",
@@ -435,6 +447,7 @@ class OandaPracticeBroker:
         free_tier="free practice account with simulated money",
         extras=(),
         verified="",
+        time_in_force=("gtc", "day", "ioc", "fok"),
         notes=(
             "practice hosts only; the constructor rejects any other URL",
             "netting accounts only; hedged long+short positions raise",
@@ -481,9 +494,11 @@ class OandaPracticeBroker:
             price=order.price,
         )
         try:
-            await asyncio.to_thread(self._call, "POST", "/orders", body)
+            placed = await asyncio.to_thread(self._call, "POST", "/orders", body)
         except AdapterError as exc:
             status, detail = g.http_failure(exc)
+            if g.ambiguous_submit(exc, status):
+                raise UnknownOutcome(str(exc)) from None
             self._orders.pop(order.client_order_id, None)
             if status not in _REJECTIONS:
                 raise
@@ -502,10 +517,26 @@ class OandaPracticeBroker:
                     reason=g.json_message(detail),
                 )
             )
+        else:
+            if not isinstance(placed, dict) or "orderCreateTransaction" not in placed:
+                raise UnknownOutcome("OANDA submit reply lacks an order transaction")
 
     async def cancel(self, client_order_id: str) -> None:
         specifier = urllib.parse.quote("@" + client_order_id, safe="@")
         await asyncio.to_thread(self._call, "PUT", f"/orders/{specifier}/cancel")
+
+    def restore_orders(self, orders: Sequence[RestoredOrder]) -> None:
+        """Remember the size and filled quantity of the orders an earlier run left working."""
+        for order in orders:
+            _, symbol = split_instrument(order.instrument)
+            self._orders[order.client_order_id] = _Tracked(
+                instrument=instrument_id(VENUE, _instrument(symbol)),
+                side=order.side,
+                quantity=order.quantity,
+                order_type=order.order_type,
+                price=order.price,
+                filled=order.filled,
+            )
 
     async def account(self) -> AccountEvent:
         raw = (await asyncio.to_thread(self._call, "GET", "/summary"))["account"]

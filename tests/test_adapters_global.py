@@ -23,8 +23,15 @@ import pytest
 from vietquant.adapters import _global as g
 from vietquant.adapters import alpaca, finnhub, fred, get_provider, oanda, provider_info, stooq
 from vietquant.adapters import yfinance_bridge as yfb
+from vietquant.adapters._http import TransportError
 from vietquant.adapters._ws import RECONNECTED
-from vietquant.adapters.base import AdapterError, MissingCredentials, OrderRequest
+from vietquant.adapters.base import (
+    AdapterError,
+    MissingCredentials,
+    OrderRequest,
+    RestoredOrder,
+    UnknownOutcome,
+)
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
     BarEvent,
@@ -260,6 +267,22 @@ def test_alpaca_bars_paginate_stamp_close_and_filter(monkeypatch: pytest.MonkeyP
     assert first["params"]["start"].startswith("2026-03-02T14:30:00")  # start - one bar
     assert first["params"]["adjustment"] == "raw" and "page_token" not in first["params"]
     assert second["params"]["page_token"] == "TOKEN2"
+
+
+def test_alpaca_daily_bars_close_on_their_new_york_date() -> None:
+    page = {  # two Fridays opening at New York midnight: EST in January, EDT in July
+        "bars": {
+            "AAPL": [
+                {"t": "2026-01-16T05:00:00Z", "o": 1, "h": 2, "l": 1, "c": 2, "v": 10},
+                {"t": "2026-07-17T04:00:00Z", "o": 2, "h": 3, "l": 2, "c": 3, "v": 20},
+            ]
+        }
+    }
+    rows = alpaca.parse_bars_page(page, "AAPL", 86400)
+    # 16:00 New York: 21:00 UTC in January, 20:00 UTC in July; start + 24 h would be Saturday
+    assert [r[0] for r in rows] == [at(2026, 1, 16, 21), at(2026, 7, 17, 20)]
+    minute = alpaca.parse_bars_page(page, "AAPL", 60)
+    assert minute[0][0] == at(2026, 1, 16, 5, 1)
 
 
 def test_alpaca_data_events_map_documented_stream_messages() -> None:
@@ -504,9 +527,10 @@ def test_alpaca_http_refusal_becomes_rejected_event_other_errors_raise(
     monkeypatch.setattr(alpaca, "request", FakeRequest(http_error("POST", url, 401, "{}")))
     with pytest.raises(AdapterError, match="HTTP 401"):
         asyncio.run(alpaca.AlpacaPaperBroker().submit(order()))
-    monkeypatch.setattr(alpaca, "request", FakeRequest(AdapterError("POST x failed: timed out")))
-    with pytest.raises(AdapterError, match="timed out"):
-        asyncio.run(alpaca.AlpacaPaperBroker().submit(order()))
+    for lost in (TransportError("POST x failed: timed out"), b"{", b"{}"):
+        monkeypatch.setattr(alpaca, "request", FakeRequest(lost))
+        with pytest.raises(UnknownOutcome):
+            asyncio.run(alpaca.AlpacaPaperBroker().submit(order()))
 
 
 def test_alpaca_account_and_positions(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -964,6 +988,30 @@ def test_oanda_transactions_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(foreign, LogEvent) and foreign.level == "warning"
 
 
+def test_oanda_restored_order_filling_4_then_6_is_booked_as_10() -> None:
+    from vietquant.runtime.oms import OrderManager
+
+    broker = oanda.OandaPracticeBroker()
+    broker.restore_orders(
+        [RestoredOrder("OLD-1", "OANDA:EUR_USD", Side.BUY, Decimal(10), "limit", Decimal(1))]
+    )
+    oms = OrderManager()  # the order as the runtime restores it from the order journal
+    restored, _ = oms.create(
+        instrument="OANDA:EUR_USD", side=Side.BUY, quantity=Decimal(10), order_type="limit",
+        price=Decimal(1), client_order_id="OLD-1",
+    )  # fmt: skip
+    for tx_id, units in (("6", "4"), ("7", "6")):  # a fill line carries no order size
+        tx = {"type": "ORDER_FILL", "id": tx_id, "orderID": "5", "clientOrderID": "OLD-1",
+              "instrument": "EUR_USD", "units": units, "price": "1",
+              "time": "2026-12-18T10:00:00.000000000Z"}  # fmt: skip
+        for event in broker.transaction_events(tx, 1):
+            if isinstance(event, FillEvent):
+                oms.on_fill(event)
+            else:
+                oms.on_order_event(event)  # type: ignore[arg-type]
+    assert restored.filled == 10 and restored.state is OrderState.FILLED
+
+
 def test_oanda_cancel_of_untracked_order_is_logged_not_guessed() -> None:
     events = oanda.OandaPracticeBroker().transaction_events(
         {
@@ -1053,6 +1101,18 @@ def test_oanda_http_400_becomes_rejected_event_with_venue_reason(
         asyncio.run(oanda.OandaPracticeBroker().submit(order(instrument="OANDA:EUR_USD")))
 
 
+@pytest.mark.parametrize("reply", [TransportError("reset"), b"{}"])
+def test_oanda_lost_ack_keeps_tracking_for_a_late_cancel(monkeypatch, reply):
+    oanda_env(monkeypatch)
+    monkeypatch.setattr(oanda, "request", FakeRequest(reply))
+    broker = oanda.OandaPracticeBroker()
+    with pytest.raises(UnknownOutcome):
+        asyncio.run(broker.submit(order(instrument="OANDA:EUR_USD")))
+    (event,) = broker.transaction_events({"type": "ORDER_CANCEL", "clientOrderID": "c-1"}, 1)
+    assert isinstance(event, OrderEvent) and event.state is OrderState.CANCELED
+    assert event.instrument == "OANDA:EUR_USD" and event.quantity == 10
+
+
 def test_oanda_broker_events_via_transactions_stream(monkeypatch: pytest.MonkeyPatch) -> None:
     oanda_env(monkeypatch)
     seen: dict[str, Any] = {}
@@ -1112,8 +1172,9 @@ def test_yfinance_frame_rows_skip_nan_and_keep_prices_exact(
 
     monkeypatch.setattr(yfb, "_yfinance", lambda: SimpleNamespace(Ticker=Ticker))
     table = yfb.YFinanceData().bars("AAPL", "1d", at(2026, 3, 2), at(2026, 3, 6))
-    # bar start is New York midnight (05:00 UTC in early March); close = +24 h; NaN bar skipped
-    assert table["ts"] == (at(2026, 3, 3, 5), at(2026, 3, 5, 5))
+    # a New York daily bar closes at 16:00 EST (21:00 UTC in early March) of its own date, not at
+    # the next midnight (which the engine would date on the following day); NaN bar skipped
+    assert table["ts"] == (at(2026, 3, 2, 21), at(2026, 3, 4, 21))
     assert table["open"] == (352.83, 100.0)  # float32-widened 352.8299865... -> 352.83
     assert table["volume"] == (37407500.0, 1200.0)
     assert calls[0]["auto_adjust"] is False and calls[0]["interval"] == "1d"

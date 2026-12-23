@@ -10,6 +10,10 @@ Safety rules the code enforces:
 
 * only users listed in the config are answered, each with a role (``viewer`` < ``trader`` <
   ``admin``), and only in a private chat with the bot or a group listed in ``group_chats``;
+* re-arming a kill switch (``/resume``, or ``/run`` of a session whose switch is armed) needs
+  the re-arm permission (``rearm_users``, default the admins; a ``trader`` also for a paper
+  session), and its line goes to the session's kill-switch audit file, synced, before anything
+  is cleared;
 * a command that adds risk (start, resume, tune, A/B, flatten) asks for a button press by the
   same user within ``confirm_s``; commands that cut risk (pause, kill-all, stop) act at once;
 * a command that waited in Telegram's queue longer than ``stale_command_s`` (the bot was down)
@@ -17,7 +21,9 @@ Safety rules the code enforces:
 * live sessions need the ``admin`` role for every risk-adding command, and can only start when
   the bot was launched with ``--allow-live``, the config says ``"allow_live": true`` and
   ``VIETQUANT_ALLOW_MAINNET=1`` (the node then applies its own live checks);
-* every command, its outcome and who sent it go to ``audit.jsonl`` in the state directory.
+* every command, its outcome and who sent it go to ``audit.jsonl`` in the state directory; a
+  line that cannot be written is counted and alerted, never silently lost;
+* research jobs run with an allowlisted environment: no broker key reaches them.
 
 Operating rules (see ``docs/bot.md``): a session paused or stopped from the chat stays down
 across restarts and ``autostart`` until ``/run``; urgent alerts are retried for a day and kept
@@ -188,6 +194,7 @@ class _Stats:
     denied: int = 0
     strangers: int = 0
     errors: int = 0
+    audit_errors: int = 0
 
 
 class Bot:
@@ -217,6 +224,7 @@ class Bot:
             timeout_s=config.research_timeout_s,
             max_jobs=config.research_jobs,
             hide_env=(config.token_env, config.token_env + "_FILE"),
+            pass_env=config.research_env,
             max_memory_mb=config.research_max_memory_mb,
         )
         self.jobs.on_done = self._on_job_done
@@ -225,7 +233,8 @@ class Bot:
         self._rate: dict[int, deque[float]] = {}
         self._muted: set[int] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
-        self._audit = _AuditLog(config.state_dir / "audit.jsonl")
+        self._audit = _AuditLog(config.state_dir / "audit.jsonl", on_error=self._audit_failed)
+        self._audit_alerted = 0.0
         self._stop = asyncio.Event()
         self._stopping = False
         self._bot_alerted: dict[str, float] = {}
@@ -313,7 +322,7 @@ class Bot:
         a(
             "resume",
             self.cmd_resume,
-            "trader",
+            "viewer",  # the re-arm permission is checked by the command itself
             "/resume [phiên]",
             "chạy lại sau khi tạm dừng",
             "resume",
@@ -682,6 +691,40 @@ class Bot:
             await ctx.reply(
                 ctx.t("error", command=ctx.command, error=f"{type(exc).__name__}: {exc}")
             )
+
+    def _audit_failed(self, exc: Exception) -> None:
+        """A line of ``audit.jsonl`` was lost: count it, log it, alert at most once an hour."""
+        self.stats.audit_errors += 1
+        log.error("audit.jsonl line not written: %s: %s", type(exc).__name__, exc)
+        now = time.monotonic()
+        if self._audit_alerted and now - self._audit_alerted < 3600:
+            return
+        self._audit_alerted = now
+        with contextlib.suppress(RuntimeError):  # no running loop yet: the log line stays
+            asyncio.get_running_loop()
+            self._broadcast_nowait(
+                t(self.config.lang, "audit_failed", error=f"{type(exc).__name__}: {exc}"),
+                urgent=True,
+            )
+
+    def on_signal_kill(self) -> None:
+        """SIGUSR1: pause every running session (each one's kill switch), as ``/killall``."""
+        names = self.sessions.pause_all(by="SIGUSR1")
+        self._log(0, 0, "sigusr1", "ok", ",".join(names))
+        self._broadcast_nowait(
+            t(self.config.lang, "killall", n=len(names), names=", ".join(names) or "-"),
+            urgent=True,
+        )
+
+    def _may_rearm(self, ctx: Context, session: Session) -> None:
+        """Refuse unless ``ctx.user`` may re-arm ``session``: listed in ``rearm_users`` (default
+        the admins), or a ``trader`` re-arming a paper session."""
+        if self.config.may_rearm(ctx.user):
+            return
+        if session.spec.mode == "paper" and _RANK[ctx.role] >= _RANK["trader"]:
+            return
+        self.stats.denied += 1
+        raise SessionError("rearm_denied", command=ctx.command, role=ctx.role)
 
     def _log(self, user: int, chat: int, command: str, outcome: str, args: str) -> None:
         row = {
@@ -1065,9 +1108,16 @@ class Bot:
         minutes = _number(ctx.args[0], 0.1, 7 * 24 * 60) if ctx.args else None
         if session.state in ("starting", "running", "stopping"):
             raise SessionError("already_running", name=name)
+        armed = self.sessions.kill_armed(name)
+        rearm_by = None
+        if armed is not None:  # starting it re-arms the switch: the re-arm permission decides
+            self._may_rearm(ctx, session)
+            rearm_by = f"telegram:{ctx.user}"
 
         async def go() -> str:
-            started = await self.sessions.start(name, minutes=minutes, by=self._who(ctx))
+            started = await self.sessions.start(
+                name, minutes=minutes, by=self._who(ctx), rearm_by=rearm_by
+            )
             until = f", {num(minutes, 0)} min" if minutes else ""
             text = t(
                 self.config.lang,
@@ -1103,13 +1153,12 @@ class Bot:
     async def cmd_resume(self, ctx: Context) -> None:
         name = self._name(ctx)
         session = self.sessions.running(name)
-        if session.spec.mode != "paper" and ctx.role != "admin":
-            raise SessionError("denied", command="resume", need="admin", role=ctx.role)
+        self._may_rearm(ctx, session)
         if not session.paused:
             raise SessionError("not_paused", name=name)
 
         async def go() -> str:
-            self.sessions.resume(name)
+            self.sessions.resume(name, by=f"telegram:{ctx.user}")
             return t(self.config.lang, "resumed", name=name)
 
         await self.confirm(ctx, ctx.t("what_resume", name=name), go)
@@ -1119,8 +1168,11 @@ class Bot:
         self._require_admin_for_live(ctx, self.sessions.running(name))
 
         async def go() -> str:
-            ids = self.sessions.flatten(name, by=self._who(ctx))
-            return t(self.config.lang, "flattened", name=name, n=len(ids))
+            try:
+                held = self.sessions.flatten(name, by=self._who(ctx))
+            except SessionError as exc:  # paused, but the broker cannot be flattened safely
+                return t(self.config.lang, exc.key, **exc.fields)
+            return t(self.config.lang, "flattened", name=name, n=len(held))
 
         await self.confirm(ctx, ctx.t("what_flatten", name=name), go)
 
@@ -1676,11 +1728,19 @@ def health(
 
 class _AuditLog:
     """Append-only JSON lines; past ``max_bytes`` the file becomes ``path.1`` (one old file
-    kept), checked on every write so strangers' messages cannot grow it without bound."""
+    kept), checked on every write so strangers' messages cannot grow it without bound.  A line
+    that cannot be written goes to ``on_error`` (counted and alerted by the bot)."""
 
-    def __init__(self, path: Path, max_bytes: int = 20 << 20) -> None:
+    def __init__(
+        self,
+        path: Path,
+        max_bytes: int = 20 << 20,
+        *,
+        on_error: Callable[[Exception], None] | None = None,
+    ) -> None:
         self.path = path
         self.max_bytes = max_bytes
+        self.on_error = on_error or (lambda exc: None)
         self._file: Any = None
         self._size = 0
         self._open()
@@ -1693,12 +1753,14 @@ class _AuditLog:
         self._size = self._file.tell()
 
     def write(self, line: str) -> None:
-        with contextlib.suppress(OSError, ValueError):
+        try:
             self._file.write(line)
             self._size += len(line.encode("utf-8"))
             if self._size > self.max_bytes:
                 self._file.close()
                 self._open()
+        except (OSError, ValueError) as exc:
+            self.on_error(exc)
 
     def close(self) -> None:
         self._file.close()

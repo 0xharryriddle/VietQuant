@@ -14,25 +14,38 @@ into any terminal state.
 (REJECTED after acceptance is a venue refusing to match, for example a leverage or margin
 check at fill time; the filled quantity so far stays booked.)
 
-Terminal states (``REJECTED``, ``FILLED``, ``CANCELED``, ``EXPIRED``) accept nothing further.
+Terminal states (``REJECTED``, ``FILLED``, ``CANCELED``, ``EXPIRED``) accept no new state.
 Anything else raises :class:`InvalidTransition`; an exact repeat of what was already applied
 (same state and nothing new, or a fill with a ``trade_id`` seen before) is ignored, which makes
-replayed or duplicated venue reports harmless.
+replayed or duplicated venue reports harmless.  A working-state report (``ACCEPTED`` and the
+other working states) is *superseded* and ignored, without an error, when it arrives after the
+order progressed past it: after a fill, after a cancel or expiry, or after a rejection of an
+accepted order (order updates and executions travel on separate channels, so an
+acknowledgement may trail the first fill).  A report whose venue ``ts_event`` is older than the
+newest one applied to the order is stale: its quantity, price and trigger price are out of date
+and not applied (its state still goes through the state machine).
+:attr:`OrderManager.stale_reports` counts both.  A working report for an order that the venue
+rejected before accepting it is a contradiction and still raises.
 
 Fills drive the filled quantity and the PARTIALLY_FILLED / FILLED states.  A venue's own
 ``OrderEvent`` only records its ``filled`` as ``reported_filled`` (whatever its state); if it
 exceeds what fills explain, :meth:`OrderManager.unexplained_fills` lists the order so it can be
-reconciled.  A fill with a new trade id that arrives after the order's CANCELED / EXPIRED report
-(or its REJECTED report once the venue had accepted it) is still booked, while it fits the
-order's quantity: venues send order updates and executions on separate channels, so a fill may
-trail the cancel.  The order keeps its terminal state.
+reconciled.  A fill with a new trade id that arrives after the order's CANCELED / EXPIRED report,
+or after a venue's REJECTED report, is still booked while it fits the order's quantity: venues
+send order updates and executions on separate channels, so a fill may trail the cancel, and an
+execution the venue reports is a fact the ledger must hold.  The order keeps its terminal state
+and ``on_warning`` is told.  Only an order the runtime itself refused before sending it
+(:meth:`OrderManager.reject`) never takes a fill.
 Client order ids are ``<prefix>-<counter>``: deterministic for a given run, unique per run
-through the prefix (the live node includes a run stamp).
+through the prefix (the live node includes a run stamp).  :meth:`OrderManager.new_id` skips an id
+the manager already tracks, including orders restored from an order journal.
 
 Open orders are indexed apart from finished ones, so :meth:`OrderManager.open_orders` costs
 the number of open orders, not of every order of the run.  ``retain`` bounds the finished
-orders kept in memory: past it the oldest finished order is forgotten (a long paper or live
-session places hundreds of thousands); open orders are always kept.
+orders kept in memory: past it the oldest finished order moves to a second tier of the same
+size that only answers late reports (a fill or report for it brings it back), and past that it
+is forgotten (a long paper or live session places hundreds of thousands); open orders are always
+kept.  :meth:`OrderManager.orders` and ``len()`` count the first tier only.
 """
 
 from __future__ import annotations
@@ -109,6 +122,9 @@ class ManagedOrder:
     trade_ids: set[str] = field(default_factory=set)
     spec: OrderSpec | None = None
     accepted: bool = False  # the venue took the order at some point (it left SUBMITTED)
+    ts_reported: int = 0  # venue ts_event of the newest report applied
+    refused_locally: bool = False  # rejected by the runtime before it was sent
+    reason_code: str = ""  # OrderEvent.reason_code of the report that ended the order
 
     @property
     def trigger_price(self) -> Decimal | None:
@@ -131,6 +147,8 @@ class ManagedOrder:
         if self.spec is not None and self.spec.reduce_only:
             # brokers read reduce-only from the tag (adapters.base.is_reduce_only)
             tags["reduce_only"] = "1"
+        if self.spec is not None and self.spec.post_only:
+            tags["post_only"] = "1"  # adapters.base.is_post_only
         if self.spec is not None:
             return ExtendedOrderRequest(
                 client_order_id=self.client_order_id,
@@ -169,6 +187,7 @@ class ManagedOrder:
             venue_order_id=self.venue_order_id,
             reason=reason or self.reason,
             trigger_price=self.trigger_price,
+            reason_code=self.reason_code,
         )
 
     def _same_as(self, request: OrderRequest) -> bool:
@@ -228,11 +247,14 @@ class OrderManager:
         self._open: dict[str, ManagedOrder] = {}
         self._retain = retain
         self._done: deque[str] | None = None if retain is None else deque()
+        # finished orders past ``retain``, oldest first: kept only to answer late reports
+        self._evicted: dict[str, ManagedOrder] = {}
         self.oms = oms
         self._hedge = HedgeBook() if oms == "hedging" else None
         # called with a text for anomalies the OMS repairs (a fill after a cancel report)
         self.on_warning = on_warning
         self.late_fills = 0
+        self.stale_reports = 0
 
     # -- hedging legs -----------------------------------------------------------------
 
@@ -255,9 +277,18 @@ class OrderManager:
 
     # -- creation ---------------------------------------------------------------------
 
+    def reserve_through(self, prefix: str, counter: int) -> None:
+        """Never hand out ``<prefix>-<n>`` for ``n <= counter`` (ids an earlier run sent, read
+        back from an order journal); another prefix changes nothing."""
+        if prefix == self._prefix and counter > self._counter:
+            self._counter = counter
+
     def new_id(self) -> str:
-        self._counter += 1
-        return f"{self._prefix}-{self._counter:08d}"
+        while True:
+            self._counter += 1
+            cid = f"{self._prefix}-{self._counter:08d}"
+            if cid not in self._orders and cid not in self._evicted:
+                return cid
 
     def create(
         self,
@@ -295,7 +326,7 @@ class OrderManager:
             ts_updated=ts,
             spec=None if spec is None or spec.is_default else spec,
         )
-        existing = self._orders.get(cid)
+        existing = self.find(cid)
         if existing is not None:
             if not existing._same_as(order.request()):
                 raise ValueError(f"client order id {cid!r} already used for a different order")
@@ -304,19 +335,39 @@ class OrderManager:
         self._open[cid] = order
         return order, True
 
+    def restore(self, order: ManagedOrder) -> None:
+        """Track an order that a previous run sent (read back from an order journal).  It is
+        never sent again: :meth:`create` with its client order id returns it.  An open order
+        joins the open orders; a finished one only answers late reports."""
+        cid = order.client_order_id
+        if self.find(cid) is not None:
+            raise ValueError(f"client order id {cid!r} is already tracked")
+        if order.state.is_terminal:
+            self._evict(order)
+        else:
+            self._orders[cid] = order
+            self._open[cid] = order
+
     # -- queries ----------------------------------------------------------------------
 
     def get(self, client_order_id: str) -> ManagedOrder:
-        try:
-            return self._orders[client_order_id]
-        except KeyError:
-            raise UnknownOrder(client_order_id) from None
+        """The order with ``client_order_id``; a finished order of the second tier comes back
+        to the first (a late report is about to change it)."""
+        order = self._orders.get(client_order_id)
+        if order is None:
+            order = self._evicted.pop(client_order_id, None)
+            if order is None:
+                raise UnknownOrder(client_order_id)
+            self._orders[client_order_id] = order
+            self._finished(client_order_id)
+        return order
 
     def find(self, client_order_id: str) -> ManagedOrder | None:
-        return self._orders.get(client_order_id)
+        order = self._orders.get(client_order_id)
+        return self._evicted.get(client_order_id) if order is None else order
 
     def owner(self, client_order_id: str) -> str | None:
-        order = self._orders.get(client_order_id)
+        order = self.find(client_order_id)
         return None if order is None else order.strategy_id
 
     def orders(self) -> list[ManagedOrder]:
@@ -338,30 +389,40 @@ class OrderManager:
     # -- transitions ------------------------------------------------------------------
 
     def reject(self, order: ManagedOrder, reason: str, ts: int) -> OrderEvent:
-        """Reject locally (risk engine, venue send failure)."""
+        """Reject locally (risk engine, a venue that raised before sending): the order never
+        left the process, so it can never take a fill."""
         self._move(order, _S.REJECTED, ts)
         order.reason = reason
+        order.refused_locally = True
         return order.event(ts, ts, reason)
 
     def on_order_event(self, event: OrderEvent) -> OrderEvent | None:
         """Apply a venue's order report.  Returns the event to publish, or ``None`` if the
-        report adds nothing (duplicate, or a fill-state report that fills will confirm)."""
+        report adds nothing (duplicate, stale or superseded, or a fill-state report that fills
+        will confirm)."""
         order = self.get(event.client_order_id)
         if event.venue_order_id and not order.venue_order_id:
             order.venue_order_id = event.venue_order_id
-        if order.is_open and not order.external:  # amendments, parent sizing, OUO reductions
-            if event.quantity >= order.filled:
-                order.quantity = event.quantity
-            if event.price is not None and order.price is not None:
-                order.price = event.price
-            if (
-                event.trigger_price is not None
-                and order.spec is not None
-                and order.spec.trigger_price != event.trigger_price
-            ):
-                order.spec = replace(order.spec, trigger_price=event.trigger_price)
         state = event.state
         order.reported_filled = max(order.reported_filled, event.filled)
+        if self._superseded(order, state):
+            self.stale_reports += 1
+            return None
+        if 0 < event.ts_event < order.ts_reported:  # older than a report already applied
+            self.stale_reports += 1  # its quantity and prices are out of date
+        else:
+            order.ts_reported = max(order.ts_reported, event.ts_event)
+            if order.is_open and not order.external:  # amendments, parent sizing, OUO reductions
+                if event.quantity >= order.filled:
+                    order.quantity = event.quantity
+                if event.price is not None and order.price is not None:
+                    order.price = event.price
+                if (
+                    event.trigger_price is not None
+                    and order.spec is not None
+                    and order.spec.trigger_price != event.trigger_price
+                ):
+                    order.spec = replace(order.spec, trigger_price=event.trigger_price)
         if state in _FILL_STATES:
             if state is _S.FILLED and event.filled > order.quantity:
                 raise InvalidTransition(f"{order.client_order_id}: reported fill exceeds quantity")
@@ -372,7 +433,23 @@ class OrderManager:
             raise InvalidTransition(f"{order.client_order_id}: cannot return to submitted")
         self._move(order, state, event.ts_init)
         order.reason = event.reason or order.reason
+        order.reason_code = event.reason_code or order.reason_code
         return order.event(event.ts_event, event.ts_init, event.reason)
+
+    @staticmethod
+    def _superseded(order: ManagedOrder, state: OrderState) -> bool:
+        """A working-state report for an order that already moved past every working state."""
+        current = order.state
+        return (
+            state in _WORKING
+            and state not in _ALLOWED.get(current, frozenset())
+            and (
+                current in _FILL_STATES
+                or current is _S.CANCELED
+                or current is _S.EXPIRED
+                or (current is _S.REJECTED and order.accepted)
+            )
+        )
 
     def on_fill(self, fill: FillEvent) -> OrderEvent | None:
         """Apply one execution; returns the resulting order event, or ``None`` for a
@@ -422,10 +499,13 @@ class OrderManager:
     @staticmethod
     def _late_fill_allowed(order: ManagedOrder) -> bool:
         """Whether a fill may still be booked on a finished order: canceled and expired orders
-        always, a rejected one only if the venue had accepted it."""
+        always, a rejected one unless the runtime refused it before sending (the venue's own
+        rejection does not undo an execution it reports)."""
         state = order.state
         return (
-            state is _S.CANCELED or state is _S.EXPIRED or (state is _S.REJECTED and order.accepted)
+            state is _S.CANCELED
+            or state is _S.EXPIRED
+            or (state is _S.REJECTED and not order.refused_locally)
         )
 
     def _move(self, order: ManagedOrder, state: OrderState, ts: int) -> None:
@@ -442,13 +522,22 @@ class OrderManager:
 
     def _finished(self, cid: str) -> None:
         """``cid`` reached a terminal state: drop it from the open index and, past ``retain``,
-        forget the oldest finished order."""
+        move the oldest finished order to the second tier."""
         self._open.pop(cid, None)
         done = self._done
         if done is not None:
             done.append(cid)
             while len(done) > self._retain:  # type: ignore[operator]
-                self._orders.pop(done.popleft(), None)
+                old = self._orders.pop(done.popleft(), None)
+                if old is not None:
+                    self._evict(old)
+
+    def _evict(self, order: ManagedOrder) -> None:
+        evicted = self._evicted
+        evicted[order.client_order_id] = order
+        if self._retain is not None:
+            while len(evicted) > self._retain:
+                del evicted[next(iter(evicted))]
 
     # -- reconciliation ---------------------------------------------------------------
 
@@ -473,7 +562,7 @@ class OrderManager:
         for report in reports:
             cid = report.client_order_id
             seen.add(cid)
-            order = self._orders.get(cid)
+            order = self.find(cid)
             if order is None:
                 order = ManagedOrder(
                     client_order_id=cid,

@@ -208,6 +208,18 @@ _TEXT: dict[str, dict[str, str]] = {
         "vi": "🔒 /{command} cần vai trò <b>{need}</b>; bạn là {role}.",
         "en": "🔒 /{command} needs the <b>{need}</b> role; you are {role}.",
     },
+    "rearm_denied": {
+        "vi": "🔒 /{command} gỡ kill switch: cần quyền re-arm (<code>rearm_users</code>, mặc "
+        "định là admin; trader chỉ với phiên paper). Bạn là {role}.",
+        "en": "🔒 /{command} re-arms the kill switch: that needs the re-arm permission "
+        "(<code>rearm_users</code>, by default the admins; a trader only for a paper session). "
+        "You are {role}.",
+    },
+    "audit_failed": {
+        "vi": "🚨 Không ghi được audit.jsonl ({error}). Kiểm tra đĩa và quyền ghi của state_dir.",
+        "en": "🚨 audit.jsonl could not be written ({error}). Check the disk and the state_dir "
+        "permissions.",
+    },
     "unknown": {
         "vi": "🤷 Không có lệnh /{command}. Gõ /help.",
         "en": "🤷 There is no /{command}. Send /help.",
@@ -323,9 +335,14 @@ _TEXT: dict[str, dict[str, str]] = {
     },
     "not_paused": {"vi": "{name} không bị tạm dừng.", "en": "{name} is not paused."},
     "flattened": {
-        "vi": "🧹 Đã tạm dừng <b>{name}</b> và gửi {n} lệnh market reduce-only để đóng vị thế.",
-        "en": "🧹 Paused <b>{name}</b> and sent {n} reduce-only market orders to close the "
-        "positions.",
+        "vi": "🧹 Đã tạm dừng <b>{name}</b>; sau khi huỷ lệnh sẽ đóng {n} vị thế bằng lệnh market "
+        "reduce-only.",
+        "en": "🧹 Paused <b>{name}</b>; once the cancels are done, {n} position(s) are closed "
+        "with reduce-only market orders.",
+    },
+    "flatten_refused": {
+        "vi": "⏸ Đã tạm dừng <b>{name}</b> nhưng KHÔNG đóng vị thế: {error}",
+        "en": "⏸ Paused <b>{name}</b> but did NOT close the positions: {error}",
     },
     "stopping": {
         "vi": "⏹ Đang dừng <b>{name}</b>: huỷ lệnh, đóng feed, lưu bản ghi.",

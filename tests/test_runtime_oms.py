@@ -9,7 +9,7 @@ import pytest
 
 from vietquant.core.domain import Side
 from vietquant.runtime.events import FillEvent, OrderEvent, OrderState
-from vietquant.runtime.oms import InvalidTransition, OrderManager, UnknownOrder
+from vietquant.runtime.oms import InvalidTransition, ManagedOrder, OrderManager, UnknownOrder
 
 D = Decimal
 S = OrderState
@@ -83,18 +83,51 @@ def test_terminal_states_accept_no_new_state(terminal):
     if terminal is not S.REJECTED:
         oms.on_order_event(report(order, S.ACCEPTED))
     assert oms.on_order_event(report(order, terminal)).state is terminal
+    other = S.EXPIRED if terminal is S.CANCELED else S.CANCELED
     with pytest.raises(InvalidTransition):
-        oms.on_order_event(report(order, S.ACCEPTED))
+        oms.on_order_event(report(order, other))
     # an exact repeat of the terminal report is a harmless duplicate
     assert oms.on_order_event(report(order, terminal)) is None
+    assert order.state is terminal
 
 
-def test_fill_on_a_never_accepted_rejected_order_is_refused():
+@pytest.mark.parametrize("terminal", [S.CANCELED, S.EXPIRED])
+def test_an_ack_trailing_a_cancel_or_expiry_is_superseded(terminal):
+    oms = OrderManager()
+    order = new_order(oms)
+    oms.on_order_event(report(order, terminal, ts=5))  # the cancel overtook the ack
+    assert oms.on_order_event(report(order, S.ACCEPTED, ts=6)) is None
+    assert order.state is terminal and oms.stale_reports == 1
+
+
+def test_an_ack_after_a_venue_rejection_of_an_unaccepted_order_is_a_contradiction():
+    oms = OrderManager()
+    order = new_order(oms)
+    oms.on_order_event(report(order, S.REJECTED))
+    with pytest.raises(InvalidTransition, match="rejected -> accepted"):
+        oms.on_order_event(report(order, S.ACCEPTED, ts=2))
+    assert oms.stale_reports == 0
+
+
+def test_fill_on_an_order_refused_before_sending_is_refused():
     oms = OrderManager()
     order = new_order(oms)
     oms.reject(order, "risk", 1)
     with pytest.raises(InvalidTransition, match="fill on rejected"):
         oms.on_fill(fill(order, "1", trade_id="t1"))
+    assert order.filled == 0
+
+
+def test_an_execution_after_the_venue_rejected_an_unaccepted_order_is_booked():
+    warnings: list[str] = []
+    oms = OrderManager(on_warning=warnings.append)
+    order = new_order(oms)
+    oms.on_order_event(report(order, S.REJECTED))  # the broker refused the send...
+    late = oms.on_fill(fill(order, "3", "5", trade_id="x1"))  # ...yet reports an execution
+    assert late is not None and late.state is S.REJECTED and order.filled == D(3)
+    assert oms.late_fills == 1 and "x1" in warnings[0]
+    assert oms.on_fill(fill(order, "3", "5", trade_id="x1")) is None
+    assert order.filled == D(3)
 
 
 @pytest.mark.parametrize("terminal", [S.CANCELED, S.EXPIRED, S.REJECTED])
@@ -171,12 +204,119 @@ def _foreign_fill() -> FillEvent:
     )
 
 
-def test_acceptance_may_be_skipped_but_not_repeated_after_progress():
+@pytest.mark.parametrize("filled", ["3", "10"])
+def test_an_ack_after_a_fill_is_superseded_not_an_error(filled):
     oms = OrderManager()
     order = new_order(oms)
-    assert oms.on_fill(fill(order, "3", trade_id="a")).state is S.PARTIALLY_FILLED
-    with pytest.raises(InvalidTransition):
-        oms.on_order_event(report(order, S.ACCEPTED))  # stale ack after a fill
+    state = oms.on_fill(fill(order, filled, trade_id="a")).state
+    assert oms.on_order_event(report(order, S.ACCEPTED)) is None  # the ack trailed the fill
+    assert order.state is state and order.filled == D(filled) and oms.stale_reports == 1
+
+
+def test_an_older_report_does_not_undo_a_newer_amendment():
+    oms = OrderManager()
+    order = new_order(oms)
+    oms.on_order_event(report(order, S.ACCEPTED, ts=10))
+    amended = replace(report(order, S.ACCEPTED, ts=30), quantity=D(5), price=D(6))
+    oms.on_order_event(amended)  # the venue applied an amendment
+    assert (order.quantity, order.price) == (D(5), D(6))
+    stale = replace(report(order, S.ACCEPTED, ts=20), quantity=D(10), price=D(5))
+    assert oms.on_order_event(stale) is None  # delivered late
+    assert (order.quantity, order.price) == (D(5), D(6)) and oms.stale_reports == 1
+    # a newer amendment still applies, and an older terminal report is still a fact
+    oms.on_order_event(replace(report(order, S.ACCEPTED, ts=40), quantity=D(7)))
+    assert order.quantity == D(7)
+    assert oms.on_order_event(report(order, S.CANCELED, ts=35)).state is S.CANCELED
+
+
+def test_a_finished_order_past_retain_still_books_a_late_fill_once():
+    oms = OrderManager(retain=1)
+    first, second, third = new_order(oms), new_order(oms), new_order(oms)
+    for order in (first, second):
+        oms.on_order_event(report(order, S.ACCEPTED))
+        oms.on_order_event(report(order, S.CANCELED))
+    assert len(oms) == 2 and oms.orders() == [second, third]  # first left the first tier
+    assert oms.find(first.client_order_id) is first
+    late = oms.on_fill(fill(first, "4", trade_id="late"))
+    assert late is not None and late.state is S.CANCELED and first.filled == D(4)
+    assert oms.late_fills == 1
+    assert oms.on_fill(fill(first, "4", trade_id="late")) is None  # repeat: still a duplicate
+    assert first.filled == D(4)
+    # the same client id cannot be sent again while either tier remembers it
+    again, created = oms.create(
+        instrument=INSTR,
+        side=Side.BUY,
+        quantity=D(10),
+        order_type="limit",
+        price=D(5),
+        client_order_id=second.client_order_id,
+    )
+    assert again is second and not created
+    for order in (third, new_order(oms), new_order(oms)):
+        oms.on_order_event(report(order, S.REJECTED))
+    with pytest.raises(UnknownOrder):  # past both tiers
+        oms.on_fill(fill(first, "1", trade_id="later"))
+
+
+def test_restored_orders_are_tracked_never_recreated_and_their_ids_skipped():
+    oms = OrderManager("RUN")
+    open_order = ManagedOrder(
+        client_order_id="RUN-00000001",
+        instrument=INSTR,
+        side=Side.BUY,
+        quantity=D(2),
+        order_type="limit",
+        price=D(5),
+        time_in_force="gtc",
+        strategy_id="recovered",
+        ts_created=1,
+        state=S.ACCEPTED,
+        accepted=False,
+    )
+    done = replace(open_order, client_order_id="RUN-00000002", state=S.FILLED, filled=D(2))
+    done.trade_ids = {"t1"}
+    oms.restore(open_order)
+    oms.restore(done)
+    assert oms.open_orders() == [open_order] and oms.orders() == [open_order]
+    assert oms.find("RUN-00000002") is done
+    assert new_order(oms).client_order_id == "RUN-00000003"
+    assert oms.on_fill(fill(done, "2", trade_id="t1")) is None  # booked by the last run
+    with pytest.raises(ValueError, match="already tracked"):
+        oms.restore(open_order)
+    same, created = oms.create(
+        instrument=INSTR,
+        side=Side.BUY,
+        quantity=D(2),
+        order_type="limit",
+        price=D(5),
+        time_in_force="gtc",
+        client_order_id="RUN-00000001",
+    )
+    assert same is open_order and not created
+
+
+def test_a_tape_with_duplicates_books_each_execution_once_within_bounded_memory():
+    """1,000 venue reports, half of them repeats: the booked quantity is the number of distinct
+    trade ids times the lot, and memory holds at most two tiers of ``retain`` finished orders."""
+    oms = OrderManager(retain=10)
+    lot, orders, booked, tape = D(1), 250, D(0), []
+    for _ in range(orders):
+        order = new_order(oms, qty="2")
+        trade = f"T{order.client_order_id}"
+        tape += [
+            report(order, S.ACCEPTED),
+            fill(order, "1", trade_id=trade),
+            fill(order, "1", trade_id=trade),  # the same execution delivered twice
+            report(order, S.CANCELED),
+        ]
+    for event in tape:
+        if isinstance(event, OrderEvent):
+            oms.on_order_event(event)
+        elif oms.on_fill(event) is not None:
+            booked += event.quantity
+    assert len(tape) == 1000
+    assert booked == lot * orders  # one lot per distinct trade id
+    assert len(oms) == 10 and len(oms._evicted) == 10 and oms.open_orders() == []
 
 
 def test_duplicate_fills_and_state_reports_are_idempotent():

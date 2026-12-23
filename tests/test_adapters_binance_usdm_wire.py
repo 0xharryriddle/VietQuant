@@ -513,6 +513,36 @@ def test_amendments_transients_and_liquidations() -> None:
         events_of({"e": "ORDER_TRADE_UPDATE", "E": 1, "T": 1, "o": {"X": "NEW"}})
 
 
+def test_a_trade_under_an_unmapped_order_status_keeps_its_fill_and_is_named_once() -> None:
+    raw = json.loads(json.dumps(USER["order_trade_update"]["partial_fill_maker"], default=str))
+    raw["o"]["X"] = "PAUSED"  # a status this adapter does not map
+    logged: set[str] = set()
+    fill, warn = w.decode_user_event(wire(raw), 11, logged)[0]
+    assert isinstance(fill, FillEvent) and fill.quantity == Decimal("0.004")
+    assert isinstance(warn, LogEvent) and "'PAUSED'" in warn.message and warn.level == "warning"
+    assert w.decode_user_event(wire(raw), 11, logged)[0] == [fill]  # the order's state is kept
+    raw["o"]["x"] = "NEW"
+    assert w.decode_user_event(wire(raw), 11, logged)[0] == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"f": "GTX", "er": "0"}, "would_take"),  # a post-only order that would have crossed
+        ({"f": "IOC", "er": "2"}, "no_match"),
+        ({"f": "FOK", "er": "0"}, "no_match"),
+        ({"X": "EXPIRED_IN_MATCH", "er": "1"}, "self_trade"),
+        ({"f": "GTX", "er": "5"}, ""),  # liquidation: not the order's own answer
+        ({"o": "MARKET", "f": "IOC", "er": "9"}, ""),
+    ],
+)
+def test_an_expiry_the_order_asked_for_is_marked(changes: dict[str, str], code: str) -> None:
+    raw = json.loads(json.dumps(USER["order_trade_update"]["new"], default=str))
+    raw["o"].update({"x": "EXPIRED", "X": "EXPIRED", **changes})
+    (expired,) = events_of(raw)
+    assert expired.state is OrderState.EXPIRED and expired.reason_code == code
+
+
 def test_account_update_gives_account_and_position_events() -> None:
     events = events_of(USER["account_update"]["order"])
     account, btc, eth = events

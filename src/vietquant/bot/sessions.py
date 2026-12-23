@@ -9,16 +9,20 @@ processes (:mod:`vietquant.bot.research`), never on this loop.
 Controls map onto the node's own mechanisms, so the bot adds no second path for orders:
 
 * pause = the kill switch (open orders cancelled, new orders refused, positions kept);
-* resume = the explicit re-arm;
-* flatten = pause, then reduce-only market orders that close every position;
+* resume = the explicit re-arm, audited (who, when) in the kill-switch audit file before it acts;
+* flatten = pause, then, after the cancels, reduce-only market orders that close every position
+  (refused, the session stays paused, on a broker that does not enforce reduce-only);
 * stop = ``request_stop`` (cancel on shutdown, recorder flushed).
 
 What survives a restart of the bot lives in ``state_dir``: ``sessions.json`` (which sessions
 were running, the parameters set from the chat, an interrupted A/B test, and whether a session
 is *held*: paused or stopped from the chat, so no restart or autostart brings it back until
-``/run``), ``killswitch/<session>.json`` (the node's kill-switch state), ``rules.json`` (the
-last venue rules read, used when the venue cannot be reached) and ``runs.jsonl`` (a summary of
-every session at its end and every hour).
+``/run``), ``killswitch/<session>.json`` (the node's kill-switch state; ``<session>.kill`` is its
+request file, ``<session>.audit.jsonl`` its kills and re-arms, ``<session>.risk.json`` its
+daily-loss window), ``rules.json`` (the last venue rules read, used when the venue cannot be
+reached) and ``runs.jsonl`` (a summary of every session at its end and every hour).  When the
+kill-switch state of a session is missing but its broker holds positions or open orders, a
+restart or ``autostart`` does not start it: a person checks the account and runs it.
 
 An A/B test follows Jeff Yan's case for live experiments over pure simulation: it alternates
 one parameter between two values in time blocks whose order is randomised in pairs, measures
@@ -567,18 +571,23 @@ class SessionManager:
 
     # -- start ---------------------------------------------------------------------------------
 
-    async def start(self, name: str, *, minutes: float | None = None, by: str = "") -> Session:
+    async def start(
+        self,
+        name: str,
+        *,
+        minutes: float | None = None,
+        by: str = "",
+        rearm_by: str | None = None,
+    ) -> Session:
+        """Start ``name``.  An armed kill switch refuses the start unless ``rearm_by`` names who
+        re-arms it (a person with the re-arm permission): that re-arm is audited first."""
         session = self.get(name)
         if session.state in _BUSY:
             raise SessionError("already_running", name=name)
         spec = session.spec
         if spec.mode == "live" and not self.live_allowed():
             raise SessionError("live_refused", name=name, mode=spec.mode)
-        cfg = copy.deepcopy(spec.config)
-        kill = dict(cfg.get("killswitch") or {})
-        if "state_file" not in kill:  # the config's own directory may be read-only (Docker)
-            kill["state_file"] = str(self.config.state_dir / "killswitch" / f"{name}.json")
-            cfg["killswitch"] = kill
+        cfg = self._with_kill_files(name, spec.config)
         limit = spec.max_minutes
         if minutes is not None or limit is not None:
             chosen = min(x for x in (minutes, limit) if x is not None)
@@ -605,8 +614,9 @@ class SessionManager:
         session.started_by = by
         session.stop_reason = ""
         session.rules_cached = False
+        unattended = by in ("restart", "autostart")
         try:
-            self._check_kill_state(cfg, spec, rearm=by not in ("restart", "autostart"))
+            self._check_kill_state(cfg, spec, rearm_by=None if unattended else rearm_by)
             rules: dict[str, Any] = {}
             if spec.rules == "provider" and spec.instruments:
                 rules = await self._read_rules(session)
@@ -617,6 +627,8 @@ class SessionManager:
                 allow_live=spec.mode == "live" and self.live_allowed(),
                 rules=rules or None,
                 provider_factory=self._provider_factory,
+                unattended=unattended,
+                request_files=self._kill_files(cfg, spec)[2],
             )
         except Exception as exc:
             session.state = "failed"
@@ -647,27 +659,88 @@ class SessionManager:
             asyncio.get_running_loop().create_task(self._prune_recordings())
         return session
 
-    def _check_kill_state(self, cfg: dict[str, Any], spec: SessionSpec, *, rearm: bool) -> None:
-        """Before a start: an armed kill-switch file is cleared when a person asked for the
-        start (``/run`` is the decision that re-arms) and otherwise refuses it, here, so that
-        the failure is a ``start_failed`` and not a session that dies as it begins."""
-        from vietquant.runtime.killswitch import KillStateError, read_state
-        from vietquant.runtime.killswitch import reset as reset_kill_files
-        from vietquant.runtime.nodeconfig import killswitch_paths
+    def _with_kill_files(self, name: str, config: dict[str, Any]) -> dict[str, Any]:
+        """A copy of a session's node config whose kill-switch state and request files live
+        in ``state_dir/killswitch`` (the config's own directory may be read-only, as in
+        Docker), unless the config names its own."""
+        cfg = copy.deepcopy(config)
+        kill = dict(cfg.get("killswitch") or {})
+        folder = self.config.state_dir / "killswitch"
+        kill.setdefault("state_file", str(folder / f"{name}.json"))
+        kill.setdefault("trigger_file", str(folder / f"{name}.kill"))
+        cfg["killswitch"] = kill
+        return cfg
+
+    def _kill_files(
+        self, cfg: dict[str, Any], spec: SessionSpec
+    ) -> tuple[Path | None, Path | None, tuple[Path, ...]]:
+        """``(state file, request file, other request files)``.  The other request files stop
+        the session too: the config's own default request file next to it (the one
+        ``vietquant live kill CONFIG`` creates) and the directory-wide default file there that
+        sessions watched before request files moved to ``state_dir``."""
+        from vietquant.runtime.nodeconfig import killswitch_paths, legacy_killswitch_paths
 
         state_path, trigger = killswitch_paths(cfg, base_dir=spec.base_dir, mode=spec.mode)
+        _, default = killswitch_paths(spec.config, base_dir=spec.base_dir, mode=spec.mode)
+        _, shared = legacy_killswitch_paths(spec.config, base_dir=spec.base_dir, mode=spec.mode)
+        others = (p for p in (default, shared) if p is not None and p != trigger)
+        return state_path, trigger, tuple(dict.fromkeys(others))
+
+    def kill_armed(self, name: str) -> Any:
+        """The armed kill-switch state (a ``KillState``) of session ``name``'s files: an armed
+        state file, a pending request file, or a state file that cannot be read; ``None`` when
+        the switch is clear.  Starting the session would re-arm it."""
+        from vietquant.runtime.killswitch import (
+            Code,
+            KillState,
+            KillStateError,
+            read_request,
+            read_state,
+        )
+
+        spec = self.get(name).spec
+        cfg = self._with_kill_files(name, spec.config)
+        state_path, trigger, others = self._kill_files(cfg, spec)
         try:
-            if rearm:
-                reset_kill_files(state_path, trigger, time.time_ns())
-                return
+            state = read_state(state_path) if state_path is not None else None
+        except KillStateError as exc:
+            return KillState(True, "unreadable", str(exc))
+        if state is not None and state.armed:
+            return state
+        for path in (trigger, *others):
+            if path is not None and path.exists():
+                return KillState(True, Code.FILE, read_request(path) or "")
+        return None
+
+    def _check_kill_state(
+        self, cfg: dict[str, Any], spec: SessionSpec, *, rearm_by: str | None
+    ) -> None:
+        """Before a start: an armed switch (state file, request file) refuses it, here, so that
+        the failure is a ``start_failed`` and not a session that dies as it begins, unless
+        ``rearm_by`` names the person who re-arms it: the audit line is written and synced
+        first, then every request file is removed, and only then the state file records
+        ``armed: false`` (no audit, no re-arm; a request file that cannot be removed keeps the
+        state file armed)."""
+        from vietquant.runtime.killswitch import KillStateError, read_state
+        from vietquant.runtime.killswitch import reset as reset_kill_files
+
+        state_path, trigger, others = self._kill_files(cfg, spec)
+        try:
             state = read_state(state_path) if state_path is not None else None
         except KillStateError:
             return  # the node reports an unreadable file itself
-        if state is not None and state.armed:
+        pending = [p for p in (trigger, *others) if p is not None and p.exists()]
+        if not (state is not None and state.armed) and not pending:
+            return
+        if rearm_by is None:
+            what = f"{state.code}: {state.reason}" if state and state.armed else f"{pending[0]}"
             raise RuntimeError(
-                f"kill switch is armed ({state.code}: {state.reason}); check the account, "
-                "then /run the session"
+                f"kill switch is armed ({what}); check the account, then a person with the "
+                "re-arm permission runs the session"
             )
+        reset_kill_files(
+            state_path, trigger, time.time_ns(), by=rearm_by, reason="/run", more_requests=others
+        )
 
     async def _read_rules(self, session: Session) -> dict[str, Any]:
         """The venues' rules for the session's instruments; the rules read last time when the
@@ -717,10 +790,13 @@ class SessionManager:
         interrupted = _ab_entry(session.ab) if session.ab is not None else None
         if session.ab is not None:
             self._finish_ab(session, stopped=True)
+        from vietquant.runtime.node import UNATTENDED_REFUSAL
+
         killed = bool(node.runtime.risk.killed)
+        lost = error is not None and UNATTENDED_REFUSAL in error
         if session.stop_reason.startswith(_STOP_FROM_CHAT):  # told to stop: stays stopped
             self.hold(session.name, "stopped")
-        elif killed:  # paused, or tripped on its own (a loss limit): stays paused
+        elif killed or lost:  # paused, tripped on its own, or its kill state was lost
             self.hold(session.name, "paused")
         elif session.stop_reason != _SHUTDOWN:  # ended by itself: autostart may start it again
             self._save(session.name, None)
@@ -779,19 +855,34 @@ class SessionManager:
         self.hold(name, "paused")
         return session
 
-    def resume(self, name: str) -> Session:
+    def resume(self, name: str, *, by: str, reason: str = "") -> Session:
+        """Re-arm the session's kill switch, a decision of ``by``: the audit line is written
+        and synced first, then the request files are removed, then the state file is cleared.
+        An ``OSError`` at any step propagates and the session stays paused, its switch armed."""
         session = self.running(name)
         if not session.node.runtime.risk.killed:
             raise SessionError("not_paused", name=name)
-        session.node.reset_kill_switch()
+        session.node.reset_kill_switch(by=by, reason=reason)
         self.hold(name, None)
         return session
 
     def flatten(self, name: str, *, by: str = "") -> list[str]:
+        """Pause the session and close its positions once the cancels are done (one flatten,
+        also when its config flattens on every kill).  Returns the instruments held.  On a
+        broker that does not enforce reduce-only the session is paused and nothing is sent:
+        ``SessionError("flatten_refused")``."""
         session = self.running(name)
-        session.node.kill(f"flatten from chat by {by}" if by else "flatten from chat")
+        node = session.node
+        reason = f"flatten from chat by {by}" if by else "flatten from chat"
+        refusal = node.flatten_refusal()
+        if refusal is not None:
+            node.kill(reason)
+            self.hold(name, "paused")
+            raise SessionError("flatten_refused", name=name, error=refusal)
+        held = [p.instrument for p in node.runtime.accounting.positions() if p.quantity != 0]
+        node.kill(reason, flatten=True)
         self.hold(name, "paused")
-        return list(session.node.runtime.flatten())
+        return held
 
     def stop(self, name: str, *, reason: str = "") -> Session:
         session = self.running(name)

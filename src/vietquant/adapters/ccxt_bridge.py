@@ -1,6 +1,6 @@
 """Bridge to any CCXT exchange: OHLCV history and polling-based trades, quotes, books and bars.
 
-CCXT (``pip install 'vietquant[providers]'``) is imported only inside methods.  Only public
+CCXT (the ``providers`` extra) is imported only inside methods.  Only public
 endpoints are used, with CCXT's own rate limiter enabled.  Nothing here is real-time push:
 ``stream`` polls, so event latency is bounded by ``poll_interval`` and trades that occur
 faster than one poll page can hold are lost (a ``LogEvent`` warns when a page comes back
@@ -31,6 +31,7 @@ from vietquant.adapters._crypto import (
 )
 from vietquant.adapters.base import AdapterError, ProviderInfo
 from vietquant.core.domain import Side
+from vietquant.distribution import extra_install_command
 from vietquant.runtime.events import (
     BarEvent,
     BookLevel,
@@ -54,7 +55,7 @@ def _ccxt() -> Any:
         import ccxt
     except ImportError:
         raise AdapterError(
-            "the ccxt bridge needs the providers extra: pip install 'vietquant[providers]'"
+            f"the ccxt bridge needs the providers extra: {extra_install_command('providers')}"
         ) from None
     return ccxt
 

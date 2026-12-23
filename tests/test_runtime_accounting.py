@@ -36,6 +36,7 @@ BOOK = {
     "X:FUT": rules("t.fut", multiplier=D(10), margin=D("0.1"), fees=FeeSchedule(per_contract=D(1))),
     "X:T2": rules("t.t2", settlement_days=2, sell_unsettled=False, allow_short=False),
     "X:EUR": rules("t.eur", currency="EUR"),
+    "X:COIN": rules("t.coin"),
 }
 
 
@@ -208,6 +209,79 @@ def test_settlement_skips_weekends_and_sells_consume_settled_shares_first():
     assert_identities(acct)
 
 
+def test_a_sell_after_a_release_time_keeps_the_later_lot_locked_before_on_time_runs():
+    acct = ledger("10000")
+    acct.apply_fill(fill("X:T2", Side.BUY, 50, "10", ts=ns(2025, 3, 3)))  # due Wednesday
+    acct.apply_fill(fill("X:T2", Side.BUY, 30, "10", ts=ns(2025, 3, 4)))  # due Thursday
+    acct.apply_fill(fill("X:T2", Side.SELL, 50, "10", ts=ns(2025, 3, 5, 1)))  # no on_time yet
+    assert acct.position("X:T2").settled == D(0)  # the 30 still locked, the 50 were sold
+    acct.on_time(ns(2025, 3, 5, 2))
+    assert acct.position("X:T2").settled == D(0)
+    acct.on_time(ns(2025, 3, 6))
+    assert acct.position("X:T2").settled == D(30)
+    assert_identities(acct)
+
+
+def test_dated_rules_follow_the_clock_or_the_latest_instant_seen():
+    from datetime import date
+
+    from vietquant.markets.rulebook import Rulebook, RuleVersion
+
+    fut = BOOK["X:FUT"]
+    book = Rulebook(
+        "t.fut",
+        [
+            RuleVersion(date(2025, 1, 1), replace(fut, margin=D("0.2"))),
+            RuleVersion(date(2025, 6, 2), fut),
+        ],
+    )
+    clock = {"now": ns(2025, 3, 3)}
+    timed = Accounting(D(10000), "USD", {"X:FUT": book}.__getitem__, now_ns=lambda: clock["now"])
+    untimed = Accounting(D(10000), "USD", {"X:FUT": book}.__getitem__)
+    for acct in (timed, untimed):
+        acct.apply_fill(fill("X:FUT", Side.BUY, 2, "100", ts=ns(2025, 3, 3)))
+        acct.mark("X:FUT", D(100))
+        assert acct.margin_used == D(400)  # 2 x 100 x 10 x 20% under the March rules
+    clock["now"] = ns(2025, 6, 2)
+    assert timed.margin_used == D(200)  # 10% from 2025-06-02
+    assert untimed.margin_used == D(400)  # no clock: still the latest instant it was told
+    untimed.on_time(ns(2025, 6, 2))
+    assert untimed.margin_used == D(200)
+
+
+def test_vn_lots_settle_at_the_release_time_of_their_trade_date():
+    from datetime import timedelta, timezone
+
+    from vietquant.markets import get_rulebook
+
+    ict = timezone(timedelta(hours=7))
+    for bought, release_day in (
+        (datetime(2022, 8, 25, 10, 30, tzinfo=ict), 29),  # cut-over: sellable 13:00 on Aug 29
+        (datetime(2022, 8, 26, 10, 30, tzinfo=ict), 30),
+    ):
+        shares_due = datetime(2022, 8, release_day, 13, 0, tzinfo=ict)
+        acct = Accounting(D(10**9), "VND", {"VN:AAA": get_rulebook("vn.hose")}.__getitem__)
+        acct.apply_fill(fill("VN:AAA", Side.BUY, 100, "20000", ts=to_ns(bought)))
+        assert acct.next_settlement_ns == to_ns(shares_due)
+        acct.on_time(to_ns(shares_due) - 1)
+        assert acct.position("VN:AAA").settled == D(0)  # the morning of the release date
+        acct.on_time(to_ns(shares_due))
+        assert acct.position("VN:AAA").settled == D(100)
+        # proceeds of a sale that day settle by date: the start of the release date, not 13:00
+        seller = Accounting(D(0), "VND", {"VN:AAA": get_rulebook("vn.hose")}.__getitem__)
+        held = PositionEvent(
+            ts_event=0,
+            ts_init=0,
+            instrument="VN:AAA",
+            quantity=D(100),
+            average_price=D(20000),
+            settled=D(100),
+        )
+        seller.seed(D(0), [held])
+        seller.apply_fill(fill("VN:AAA", Side.SELL, 100, "20000", ts=to_ns(bought)))
+        assert seller.next_settlement_ns == to_ns(datetime(2022, 8, release_day, tzinfo=ict))
+
+
 def test_seed_starts_from_an_existing_account_and_keeps_identities():
     acct = ledger("0")
     seeded = PositionEvent(
@@ -225,6 +299,64 @@ def test_seed_starts_from_an_existing_account_and_keeps_identities():
     assert_identities(acct)
     with pytest.raises(RuntimeError):
         acct.seed(D(1))
+
+
+def test_a_fee_paid_in_the_coin_traded_comes_out_of_the_position():
+    acct = ledger()
+    bought = fill("X:CASH", Side.BUY, 2, "100", fee="0.2")  # the fee: 0.002 coin at 100
+    acct.apply_fill(replace(bought, fee_instrument="X:CASH", fee_quantity=D("0.002")))
+    assert acct.quantity("X:CASH") == D("1.998")
+    assert (acct.cash, acct.fees_paid) == (D(99_800), D("0.2"))  # 2 * 100 paid, no cash fee
+    assert acct.position("X:CASH").average_price == D(100)
+    assert_identities(acct)
+    sold = fill("X:CASH", Side.SELL, 1, "110", fee="0.11")  # the fee: 0.001 coin at 110
+    events = acct.apply_fill(replace(sold, fee_instrument="X:CASH", fee_quantity=D("0.001")))
+    assert acct.quantity("X:CASH") == D("0.997")  # 1.998 - 1 sold - 0.001 fee
+    assert acct.cash == D(99_910)  # + 1 * 110
+    assert acct.realized_pnl == D("10.01")  # 1.001 coin gone at 110 that cost 100
+    assert acct.fees_paid == D("0.31")
+    assert [type(e) for e in events] == [PositionEvent, AccountEvent]
+    assert events[0].quantity == D("0.997")
+    assert_identities(acct)
+
+
+def test_a_fee_paid_in_another_coin_is_priced_at_the_ledgers_mark():
+    acct = ledger()
+    acct.apply_fill(fill("X:COIN", Side.BUY, 10, "30"))
+    acct.mark("X:COIN", D(32))
+    bought = fill("X:CASH", Side.BUY, 1, "100")  # the venue gave no value for its fee
+    events = acct.apply_fill(replace(bought, fee_instrument="X:COIN", fee_quantity=D("0.5")))
+    assert (acct.quantity("X:CASH"), acct.quantity("X:COIN")) == (D(1), D("9.5"))
+    assert acct.cash == D(99_600)  # 10 * 30 and 1 * 100; the fee is paid in coin
+    assert acct.fees_paid == D(16)  # 0.5 * 32
+    assert acct.realized_pnl == D(1)  # 0.5 coin gone at 32 that cost 30
+    assert [(e.instrument, e.quantity) for e in events[:2]] == [
+        ("X:CASH", D(1)),
+        ("X:COIN", D("9.5")),
+    ]
+    assert_identities(acct)
+
+    # a holding seeded from a spot broker has no cost and no price: it shrinks, nothing is paid
+    seeded = ledger("0")
+    coin = PositionEvent(
+        ts_event=0,
+        ts_init=0,
+        instrument="X:COIN",
+        quantity=D(10),
+        average_price=D(0),
+        settled=D(10),
+    )
+    seeded.seed(D(1000), [coin])
+    seeded.apply_fill(replace(bought, fee_instrument="X:COIN", fee_quantity=D("0.5")))
+    assert (seeded.quantity("X:COIN"), seeded.cash, seeded.fees_paid) == (D("9.5"), D(900), D(0))
+    assert_identities(seeded)
+
+
+@pytest.mark.parametrize("holding", ["X:FUT", "X:T2"])
+def test_only_a_cash_product_without_settlement_pays_a_fee_in_kind(holding):
+    paid = replace(fill("X:CASH", Side.BUY, 1, "100"), fee_instrument=holding, fee_quantity=D(1))
+    with pytest.raises(ValueError, match="cannot pay a fee in kind"):
+        ledger().apply_fill(paid)
 
 
 def test_reconcile_positions_reports_every_difference():

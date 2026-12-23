@@ -5,6 +5,7 @@ validated, and the runtime, venue, strategies, risk, recording and brokers are b
 from __future__ import annotations
 
 import os
+import secrets
 from collections.abc import (
     Mapping,
 )
@@ -12,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, tzinfo
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vietquant.backtest.execution import (
     BarExecutionModel,
@@ -25,7 +26,6 @@ from vietquant.backtest.orders import BarPolicy
 from vietquant.core.domain import (
     NS_PER_DAY,
     Instrument,
-    to_ns,
 )
 from vietquant.markets.base import (
     MarketRules,
@@ -54,6 +54,7 @@ from vietquant.runtime.nodeconfig import (
 )
 from vietquant.runtime.noderesult import NodeResult
 from vietquant.runtime.notify import NotificationManager
+from vietquant.runtime.orderjournal import JournalError, OrderJournal, journal_path
 from vietquant.runtime.protections import ProtectionHook
 from vietquant.runtime.reconcile import (
     ReconcileConfig,
@@ -67,6 +68,14 @@ from vietquant.runtime.venues import BrokerVenue, Venue
 from vietquant.runtime.venues.multi import MultiBrokerVenue
 from vietquant.runtime.venues.paper import PaperVenue
 from vietquant.runtime.venues.sim import RulesCost, SimulatedVenue
+
+if TYPE_CHECKING:
+    import asyncio
+    from collections.abc import Iterable
+
+    from vietquant.runtime.bus import Subscription
+    from vietquant.runtime.events import AccountEvent, Event
+    from vietquant.runtime.killswitch import KillState
 
 _VENUE_FAULT_KEYS = ("plo", "negotiated", "odd_lot", "reject_prob", "reject_seed")
 
@@ -85,7 +94,58 @@ class _BrokerSlot:
         return self.codes is None or split_instrument(instrument)[0] in self.codes
 
 
-class NodeBuild:
+class NodeState:
+    """What a node holds: set by :class:`~vietquant.runtime.node.TradingNode`, read by the classes
+    it is made of (:class:`NodeBuild` and :class:`~vietquant.runtime.nodekill.NodeKill`).
+    Declarations only."""
+
+    base_dir: Path
+    config: dict[str, Any]
+    mode: str
+    runtime: Runtime
+    _accounts: dict[int, AccountEvent]
+    _audit_path: Path | None
+    _background: set[asyncio.Task[Any]]
+    _dead_man_armed: set[str]
+    _dead_man_s: float | None
+    _extra_sinks: tuple[EventSink, ...]
+    _injected: Iterable[Event] | None
+    _kill_cfg: KillConfig
+    _kill_save_failed: bool
+    _legacy_paths: tuple[Path | None, Path | None]
+    _loop: asyncio.AbstractEventLoop | None
+    _queue: asyncio.Queue[Any] | None
+    _recancel_due: float
+    _recancel_gap: float
+    _recancel_passes: int
+    _recorder: Recorder | None
+    _request_files: tuple[Path, ...]
+    _risk_path: Path | None
+    _run_cfg: dict[str, Any]
+    _slots: list[_BrokerSlot]
+    _state_path: Path | None
+    _trigger_path: Path | None
+    _unsaved_kill: KillState | None
+    _wake: asyncio.Event | None
+
+    if TYPE_CHECKING:  # methods of one part that another calls
+
+        def _broker_failed(self, message: str) -> None: ...
+
+        def _capture(self) -> None: ...
+
+        def _handler_error(self, exc: Exception, sub: Subscription, event: Event) -> None: ...
+
+        def _on_kill(self, reason: str, code: str) -> None: ...
+
+        def _on_reconnect(self, *, unresolved: bool = False) -> None: ...
+
+        def _parse_dead_man(self, value: Any, venue_type: str) -> float | None: ...
+
+        def _publish_account(self) -> None: ...
+
+
+class NodeBuild(NodeState):
     """Construction methods of :class:`~vietquant.runtime.node.TradingNode`."""
 
     # -- construction -----------------------------------------------------------------
@@ -237,9 +297,9 @@ class NodeBuild:
             initial_cash=cash,
             currency=currency,
             risk=risk,
-            order_prefix="VQ"
-            if self.mode == "backtest"
-            else f"VQ{to_ns(datetime.now(UTC)) // 1_000_000_000:x}",
+            # random per node instance: two nodes (or sessions) built in the same second on one
+            # account must not hand out the same client order ids
+            order_prefix="VQ" if self.mode == "backtest" else f"VQ{secrets.token_hex(4)}",
             strict=self.mode == "backtest",
             on_handler_error=on_error,
             protections=self._make_protections(named),
@@ -255,6 +315,25 @@ class NodeBuild:
         self.runtime.on_kill = self._on_kill
         for slot in self._slots:
             slot.venue.gate = self.runtime.submit_blocked
+        if self._slots:
+            self.runtime.risk.native_reduce_only = self._native_reduce_only
+            self.runtime.risk.venue_holds = self._venue_holds
+            self.runtime.risk.holds_exits = self._holds_exits
+            self.runtime.risk.venue_tifs = self._venue_tifs
+            self.runtime.risk.venue_post_only = self._venue_post_only
+            self.runtime.risk.venue_market_orders = self._venue_market_orders
+            if self._account_cfg.get("sync_from_broker", True):
+                self.runtime.expect_seed()  # the ledger starts from the brokers' positions
+        if self._state_path is not None:  # read only: the venue locks the journal as it starts
+            for slot in self._slots:
+                same = sum(s.provider == slot.provider for s in self._slots) > 1
+                try:
+                    journal = OrderJournal.load(
+                        journal_path(self._state_path, slot.provider, slot.codes if same else None)
+                    )
+                except JournalError as exc:
+                    raise NodeConfigError(str(exc)) from None
+                self.runtime.attach_journal(journal, slot.venue)
         self._capture()
         for spec in self._parse_strategies(cfg.get("strategies", [])):
             self.runtime.add_strategy(spec)
@@ -288,6 +367,81 @@ class NodeBuild:
             extra = Recorder(sink)
             extra.attach(self.runtime.bus)
             self._recorders.append(extra)
+        if self.mode == "live":
+            unset = self._live_unset(risk, self._kill_cfg)
+            if unset:
+                self.runtime.log(
+                    "warning",
+                    "live trading without these optional limits: "
+                    + "; ".join(unset)
+                    + ". The start does not require them; set them to bound a runaway strategy "
+                    "or a refusing broker",
+                    "node",
+                )
+
+    def _broker_info(self, instrument: str) -> Any:
+        """``ProviderInfo`` of the broker that takes ``instrument``; ``None`` before that broker
+        is bound or when no broker takes it."""
+        for slot in self._slots:
+            if slot.serves(instrument):
+                broker = slot.venue.bound_broker
+                return None if broker is None else broker.info
+        return None
+
+    def _native_reduce_only(self, instrument: str) -> bool:
+        """Whether the broker that takes ``instrument`` enforces reduce-only orders itself
+        (``ProviderInfo.reduce_only``)."""
+        info = self._broker_info(instrument)
+        return info is not None and bool(getattr(info, "reduce_only", False))
+
+    def _venue_holds(self, instrument: str, kind: str) -> bool:
+        """Whether the broker that takes ``instrument`` keeps a ``kind`` conditional order or
+        contingency link itself (``ProviderInfo.conditional_orders``)."""
+        info = self._broker_info(instrument)
+        return info is not None and kind in getattr(info, "conditional_orders", ())
+
+    def _venue_tifs(self, instrument: str) -> tuple[str, ...]:
+        """The times in force the broker that takes ``instrument`` accepts
+        (``ProviderInfo.time_in_force``; empty: every one)."""
+        info = self._broker_info(instrument)
+        return () if info is None else tuple(getattr(info, "time_in_force", ()))
+
+    def _venue_post_only(self, instrument: str) -> bool:
+        """Whether the venue of ``instrument`` works post-only orders: a broker only when its
+        ``ProviderInfo.post_only`` says so."""
+        if not any(slot.serves(instrument) for slot in self._slots):
+            return True
+        info = self._broker_info(instrument)
+        return info is not None and bool(getattr(info, "post_only", False))
+
+    def _venue_market_orders(self, instrument: str) -> bool:
+        """Whether the broker that takes ``instrument`` has a market order on its venue (not
+        one of ``ProviderInfo.limit_only``)."""
+        info = self._broker_info(instrument)
+        venue = split_instrument(instrument)[0]
+        return info is None or venue not in getattr(info, "limit_only", ())
+
+    def _holds_exits(self, instrument: str) -> bool:
+        """Whether the venue of ``instrument`` keeps an exit it cannot fill yet (unsettled
+        shares, a session that takes no market orders): a broker refuses it instead."""
+        return not any(slot.serves(instrument) for slot in self._slots)
+
+    @staticmethod
+    def _live_unset(risk: RiskConfig, kill: KillConfig) -> list[str]:
+        """The optional limits a live node runs without: order rate, open orders, price collar
+        and rejects (risk refusals in a row, the venue's rejection rate)."""
+        unset: list[str] = []
+        if risk.max_orders_per_second is None:
+            unset.append("risk.max_orders_per_second (order rate)")
+        if risk.max_open_orders is None and risk.max_open_orders_per_instrument is None:
+            unset.append("risk.max_open_orders or risk.max_open_orders_per_instrument")
+        if risk.price_collar_bps is None:
+            unset.append("risk.price_collar_bps (price collar)")
+        if risk.max_consecutive_rejects is None:
+            unset.append("risk.max_consecutive_rejects (risk refusals in a row)")
+        if kill.reject_rate is None:
+            unset.append("killswitch.reject_rate (venue rejections)")
+        return unset
 
     def _live_missing(self, risk: RiskConfig, venue_cfg: Mapping[str, Any]) -> list[str]:
         """What ``mode: "live"`` still needs before it may start: the mainnet switch in the
@@ -387,8 +541,10 @@ class NodeBuild:
         try:
             import pyarrow  # noqa: F401
         except ModuleNotFoundError:
+            from vietquant.distribution import extra_install_command
+
             raise NodeConfigError(
-                "record.lake writes Parquet and needs pyarrow: install vietquant[data]"
+                f"record.lake writes Parquet and needs pyarrow: {extra_install_command('data')}"
             ) from None
         from vietquant.lake import ParquetEventSink
 
@@ -557,11 +713,13 @@ class NodeBuild:
                         f"venue: network 'mainnet' is only allowed in mode 'live' (mode is "
                         f"{self.mode!r}); use the testnet"
                     )
+                reconcile = self._on_reconnect
                 broker_venue = BrokerVenue(
                     None,
                     name=provider,
                     on_failure=self._broker_failed,
-                    on_reconnect=self._on_reconnect,
+                    on_reconnect=reconcile,
+                    on_unresolved=partial(reconcile, unresolved=True),
                 )
                 slots.append(
                     _BrokerSlot(

@@ -727,7 +727,7 @@ def test_a_fill_that_arrives_after_the_cancel_report_still_reaches_the_ledger(te
 def test_broker_submit_failure_becomes_a_rejected_order():
     class Broken(FakeBroker):
         async def submit(self, order):
-            raise AdapterError("HTTP 503")
+            raise AdapterError("order rejected: bad tick")
 
     broker = Broken(paper=True)
     feed = FakeFeed([quote(0), 0.05])
@@ -736,7 +736,7 @@ def test_broker_submit_failure_becomes_a_rejected_order():
     )
     result = asyncio.run(node.run_live(install_signal_handlers=False))
     rejected = [o for o in result.orders if o.state is OrderState.REJECTED]
-    assert rejected and "broker submit failed: AdapterError: HTTP 503" in rejected[0].reason
+    assert rejected and "order rejected: bad tick" in rejected[0].reason
     assert not result.fills
 
 
@@ -771,7 +771,7 @@ def test_live_mode_needs_the_config_acknowledgement_and_the_cli_flag():
         TradingNode(stray)
 
 
-def test_live_mode_runs_through_the_broker_when_both_guards_are_given(monkeypatch):
+def test_live_mode_runs_through_the_broker_when_both_guards_are_given(monkeypatch, tmp_path):
     monkeypatch.setenv("VIETQUANT_ALLOW_MAINNET", "1")
     broker = FakeBroker(paper=False)
     feed = FakeFeed([quote(0), 0.05])
@@ -787,12 +787,14 @@ def test_live_mode_runs_through_the_broker_when_both_guards_are_given(monkeypatc
             },
             killswitch={"stale_data_ms": 5000},
         ),
+        base_dir=tmp_path,
         allow_live=True,
         rules={"*": RULES},
         provider_factory=factory_for(feed, broker),
     )
     result = asyncio.run(node.run_live(install_signal_handlers=False))
     assert result.mode == "live" and len(broker.submitted) == 1 and len(result.fills) == 1
+    assert any("Live trading is not recommended" in event.message for event in result.logs)
 
 
 # -- CLI -------------------------------------------------------------------------------------

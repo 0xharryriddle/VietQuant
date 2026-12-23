@@ -24,10 +24,11 @@ import itertools
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from vietquant.runtime.events import Event
 
-Handler = Callable[[Event], None]
+Handler = Callable[[Any], None]  # called with the event types it is subscribed to
 ErrorHandler = Callable[[Exception, "Subscription", Event], None]
 
 

@@ -53,11 +53,16 @@ from vietquant.adapters.base import (
     AdapterError,
     OrderRequest,
     ProviderInfo,
+    RestoredOrder,
     UnknownOutcome,
     credential,
+    is_post_only,
 )
 from vietquant.core.domain import Side
 from vietquant.runtime.events import (
+    NO_MATCH,
+    SELF_TRADE,
+    WOULD_TAKE,
     AccountEvent,
     BarEvent,
     BookSnapshot,
@@ -437,6 +442,12 @@ _STATE = {
     "EXPIRED": OrderState.EXPIRED,
     "EXPIRED_IN_MATCH": OrderState.EXPIRED,
 }
+#: Documented statuses that change no order state here: an order of an order list waiting for
+#: its working order, and a cancel request the exchange notes as unused.
+_TRANSIENT = frozenset({"PENDING_NEW", "PENDING_CANCEL"})
+#: The ``-2010`` (NEW_ORDER_REJECTED) message for a ``LIMIT_MAKER`` order that would take
+#: liquidity (Binance spot API error list).
+_WOULD_TAKE_MESSAGE = "Order would immediately match and take."
 _TIF = {"gtc": "GTC", "ioc": "IOC", "fok": "FOK"}
 #: HTTP 4xx codes that mean "the request itself is wrong" and not "the order was refused".
 _NOT_REJECTIONS = {-1003, -1015, -1021, -1022, -2014, -2015}
@@ -509,6 +520,10 @@ def order_params(order: OrderRequest) -> dict[str, str]:
         "newOrderRespType": "ACK",
     }
     kind = order.order_type.lower()
+    if is_post_only(order):
+        if kind not in ("limit", "limit_maker"):
+            raise ValueError(f"a post-only order must be a limit order, got {order.order_type!r}")
+        kind = "limit_maker"  # refused by the exchange instead of taking liquidity
     if kind == "market":
         params["type"] = "MARKET"
         return params
@@ -531,15 +546,36 @@ def order_params(order: OrderRequest) -> dict[str, str]:
     return params
 
 
-def decode_execution_report(report: dict[str, Any], ts_init: int) -> list[Event]:
-    """``executionReport`` -> ``OrderEvent`` (+ ``FillEvent`` on a trade).  ``[]`` if no change."""
+def decode_execution_report(
+    report: dict[str, Any],
+    ts_init: int,
+    logged: set[str] | None = None,
+    *,
+    quote_currency: str = "USDT",
+) -> list[Event]:
+    """``executionReport`` -> ``OrderEvent`` (+ ``FillEvent`` on a trade).  ``[]`` if no change.
+
+    A trade's fill is read whatever the order status.  ``PENDING_NEW`` and ``PENDING_CANCEL``
+    change nothing; any other status this adapter does not map leaves the order's state as it
+    is and gives a warning ``LogEvent`` with the raw value instead of the ``OrderEvent``.
+
+    A commission in ``quote_currency`` (the account's cash) is the fill's ``fee``.  One in any
+    other coin left that coin's balance, which :meth:`BinanceTestnetBroker.positions` reports as
+    the ``<coin><quote_currency>`` instrument: the fill names it as ``fee_instrument`` with the
+    commission as ``fee_quantity``, so the ledger holds what the account holds.  The fee's value
+    is the commission times the fill price when the coin is the one bought or sold; for any
+    other coin (BNB) the fill's ``fee`` is 0, the ledger prices it at its own mark of that
+    holding, and a warning names the coin.
+
+    Each warning is given once per status or coin when ``logged`` holds the warnings already
+    given (it is updated)."""
     try:
         status = str(report["X"])
         state = _STATE.get(status)
-        if state is None:
-            return []  # PENDING_CANCEL and similar transients
-        symbol = str(report["s"])
         exec_type = str(report["x"])
+        if state is None and exec_type != "TRADE":
+            return _unmapped(status, report["c"], logged)
+        symbol = str(report["s"])
         instrument = instrument_id(VENUE, symbol)
         side = Side.BUY if report["S"] == "BUY" else Side.SELL
         ts_event = int(report["T"]) * 1_000_000
@@ -550,24 +586,16 @@ def decode_execution_report(report: dict[str, Any], ts_init: int) -> list[Event]
         out: list[Event] = []
         if exec_type == "TRADE":
             last_qty, last_price = dec(report["l"], "l"), dec(report["L"], "L")
-            commission, asset = dec(report["n"], "n"), report.get("N")
-            fee = Decimal(0)
-            if commission and asset:
-                if symbol.endswith(str(asset)):
-                    fee = commission
-                elif symbol.startswith(str(asset)):
+            commission, asset = dec(report["n"], "n"), str(report.get("N") or "")
+            fee, holding = Decimal(0), ""
+            if commission and asset == quote_currency:
+                fee = commission
+            elif commission and asset:
+                holding = instrument_id(VENUE, f"{asset}{quote_currency}")
+                if holding == instrument:
                     fee = commission * last_price
                 else:
-                    out.append(
-                        log_event(
-                            "binance-testnet",
-                            "warning",
-                            "commission paid in an asset that cannot be converted; fee set to 0",
-                            asset=asset,
-                            commission=commission,
-                            symbol=symbol,
-                        )
-                    )
+                    out += _fee_coin(asset, holding, logged)
             out.append(
                 FillEvent(
                     ts_event=ts_event,
@@ -580,8 +608,12 @@ def decode_execution_report(report: dict[str, Any], ts_init: int) -> list[Event]
                     fee=fee,
                     liquidity="maker" if report["m"] else "taker",
                     trade_id=str(report["t"]),
+                    fee_instrument=holding,
+                    fee_quantity=commission if holding else Decimal(0),
                 )
             )
+        if state is None:
+            return out + _unmapped(status, client_id, logged)
         reason = str(report.get("r", "NONE"))
         out.append(
             OrderEvent(
@@ -597,11 +629,48 @@ def decode_execution_report(report: dict[str, Any], ts_init: int) -> list[Event]
                 filled=dec(report["z"], "z"),
                 venue_order_id=str(report["i"]),
                 reason="" if reason == "NONE" else reason,
+                reason_code=_ended_as_asked(status, kind, str(report.get("f", ""))),
             )
         )
         return out
     except (KeyError, TypeError) as exc:
         raise AdapterError(f"binance executionReport malformed ({exc!r})") from None
+
+
+def _ended_as_asked(status: str, kind: str, time_in_force: str) -> str:
+    """``OrderEvent.reason_code`` of an execution report: ``EXPIRED_IN_MATCH`` is self-trade
+    prevention, and an expired ``IOC``/``FOK`` limit order ended as its time in force asks."""
+    if status == "EXPIRED_IN_MATCH":
+        return SELF_TRADE
+    if status == "EXPIRED" and kind == "limit" and time_in_force in ("IOC", "FOK"):
+        return NO_MATCH
+    return ""
+
+
+def _fee_coin(asset: str, holding: str, logged: set[str] | None) -> list[Event]:
+    """The warning for a commission paid in ``asset``, a coin the fill gives no price for (none
+    when ``logged`` already names it)."""
+    key = f"commission:{asset}"
+    if logged is not None:
+        if key in logged:
+            return []
+        logged.add(key)
+    message = (
+        f"commission paid in {asset}: the fill's fee is 0; the ledger takes the commission out of "
+        f"its {holding} holding and prices it at its mark of {holding} (0 without one)"
+    )
+    return [log_event("binance-testnet", "warning", message, asset=asset)]
+
+
+def _unmapped(status: str, client_id: object, logged: set[str] | None) -> list[Event]:
+    """The warning for an order status :data:`_STATE` lacks (none for ``PENDING_NEW`` and
+    ``PENDING_CANCEL``, nor for a status already in ``logged``)."""
+    if status in _TRANSIENT or (logged is not None and status in logged):
+        return []
+    if logged is not None:
+        logged.add(status)
+    message = f"unmapped order status {status!r} (order {client_id}): its state is unchanged"
+    return [log_event("binance-testnet", "warning", message, status=status)]
 
 
 class BinanceTestnetBroker:
@@ -611,9 +680,10 @@ class BinanceTestnetBroker:
     (it fails if the subscription is refused).  ``submit`` returns after Binance acknowledges the
     HTTP request; acceptance, fills and cancels arrive as events.  A refused order (filter,
     balance, bad symbol) becomes an ``OrderEvent`` ``REJECTED`` with the exchange's reason;
-    authentication, clock and rate-limit errors raise ``AdapterError``.  A submit that timed out
-    or met an HTTP 5xx may have reached Binance: it raises ``UnknownOutcome`` (not a rejection),
-    and ``order_status`` answers the runtime's follow-up query.
+    authentication, clock and rate-limit errors raise ``AdapterError``.  A submit that timed out,
+    met an HTTP 5xx or got a success reply that cannot be read may have reached Binance: it
+    raises ``UnknownOutcome`` (not a rejection), and ``order_status`` answers the runtime's
+    follow-up query.  ``restore_orders`` teaches ``cancel`` the orders of an earlier run.
     """
 
     info = ProviderInfo(
@@ -630,15 +700,20 @@ class BinanceTestnetBroker:
         docs_url="https://developers.binance.com/en/docs/products/spot/testnet/general-info",
         env=("BINANCE_TESTNET_API_KEY", "BINANCE_TESTNET_API_SECRET"),
         extras=("live",),
+        time_in_force=("gtc", "ioc", "fok"),
+        post_only=True,
         verified=(
             "2026-11-20: request signing equals the documented example signature; the public "
             "testnet endpoints (time) and the testnet WebSocket API answer. Order placement, "
             "account reads and the user data stream were NOT run (no testnet keys available)"
         ),
         notes=(
-            "orders: market, limit, limit_maker; time_in_force gtc/ioc/fok (no 'day')",
+            "orders: market, limit, limit_maker; time_in_force gtc/ioc/fok (no 'day'); "
+            "a post-only order (tag post_only) is sent as LIMIT_MAKER",
             "positions() reports free+locked balances; average_price is 0 "
             "(spot keeps no cost basis)",
+            "a commission in a coin (the coin bought, BNB) is taken out of that coin's holding "
+            "(FillEvent.fee_instrument / fee_quantity), so the ledger matches the balances",
         ),
     )
 
@@ -671,6 +746,7 @@ class BinanceTestnetBroker:
         self._task: asyncio.Task[None] | None = None
         self._ready: asyncio.Future[None] | None = None
         self._symbols: dict[str, str] = {}  # client_order_id -> symbol
+        self._unmapped: set[str] = set()  # order statuses already logged as unmapped
 
     # ------------------------------------------------------------------------------ signing
     def _timestamp(self) -> int:
@@ -689,8 +765,8 @@ class BinanceTestnetBroker:
         )
         try:
             return json.loads(raw, parse_float=Decimal) if raw else None
-        except json.JSONDecodeError as exc:
-            raise AdapterError(f"{method} {path} returned invalid JSON: {exc}") from None
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise _http.InvalidResponse(f"{method} {path} returned invalid JSON: {exc}") from None
 
     def _explain(self, exc: AdapterError) -> AdapterError:
         status, code, message = parse_error(exc)
@@ -801,7 +877,10 @@ class BinanceTestnetBroker:
             return
         event = message.get("event")
         if isinstance(event, dict) and event.get("e") == "executionReport":
-            for item in decode_execution_report(event, now_ns()):
+            reports = decode_execution_report(
+                event, now_ns(), self._unmapped, quote_currency=self.quote_currency
+            )
+            for item in reports:
                 self._queue.put_nowait(item)
         elif isinstance(event, dict) and event.get("e") == "eventStreamTerminated":
             self._queue.put_nowait(
@@ -832,6 +911,11 @@ class BinanceTestnetBroker:
             await asyncio.to_thread(self._signed, "POST", "/api/v3/order", params)
         except AdapterError as exc:
             status, code, message = parse_error(exc)
+            lost = isinstance(exc, (_http.TransportError, _http.InvalidResponse))
+            if lost or code in (-1006, -1007):
+                raise UnknownOutcome(
+                    f"binance testnet: execution status UNKNOWN (it may have succeeded): {exc}"
+                ) from None
             if status == 400 and code is not None and code not in _NOT_REJECTIONS:
                 ts = now_ns()
                 self._queue.put_nowait(
@@ -846,13 +930,14 @@ class BinanceTestnetBroker:
                         order_type=order.order_type.lower(),
                         price=order.price,
                         reason=f"{code}: {message}",
+                        reason_code=(
+                            WOULD_TAKE
+                            if code == -2010 and message.strip() == _WOULD_TAKE_MESSAGE
+                            else ""
+                        ),
                     )
                 )
                 return
-            if isinstance(exc, _http.TransportError):  # timeout, reset, HTTP 5xx
-                raise UnknownOutcome(
-                    f"binance testnet: execution status UNKNOWN (it may have succeeded): {exc}"
-                ) from None
             raise self._explain(exc) from None
 
     async def order_status(self, order: OrderRequest) -> OrderEvent | None:
@@ -876,12 +961,25 @@ class BinanceTestnetBroker:
             raise AdapterError(f"binance testnet: order {order.client_order_id}: unknown status")
         return event
 
+    def restore_orders(self, orders: Sequence[RestoredOrder]) -> None:
+        """Remember the symbol of each order an earlier run left working, so ``cancel`` can
+        address it (its reports carry their own client id and symbol)."""
+        for order in orders:
+            venue, symbol = split_instrument(order.instrument)
+            if venue != VENUE:
+                raise ValueError(
+                    f"restored order {order.client_order_id}: instrument {order.instrument!r} is "
+                    f"not a {VENUE} instrument"
+                )
+            self._symbols[order.client_order_id] = _symbol(symbol)
+
     async def cancel(self, client_order_id: str) -> None:
         self._require_connected()
         symbol = self._symbols.get(client_order_id)
         if symbol is None:
             raise AdapterError(
-                f"cancel {client_order_id!r}: unknown order (not submitted through this broker)"
+                f"cancel {client_order_id!r}: unknown order (not submitted through this broker "
+                "or restored from the order journal)"
             )
         try:
             await asyncio.to_thread(

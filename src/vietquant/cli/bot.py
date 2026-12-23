@@ -254,6 +254,12 @@ def _telegram(config: BotConfig, token: str | None, args: argparse.Namespace) ->
                 loop.add_signal_handler(sig, bot.request_stop)
             except (NotImplementedError, RuntimeError):
                 pass
+        usr1 = getattr(signal, "SIGUSR1", None)  # the emergency stop: pause every session
+        if usr1 is not None:
+            try:
+                loop.add_signal_handler(usr1, bot.on_signal_kill)
+            except (NotImplementedError, RuntimeError):
+                pass
         await bot.run()
         return transport.fatal
 

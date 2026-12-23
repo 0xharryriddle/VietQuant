@@ -67,10 +67,13 @@ from vietquant.adapters.base import (
     MissingCredentials,
     OrderRequest,
     ProviderInfo,
+    UnknownOutcome,
     credential,
 )
 from vietquant.core.domain import Side
 from vietquant.data.provenance import sourced, sourced_bars
+from vietquant.data.sessions import daily_close
+from vietquant.distribution import extra_install_command
 from vietquant.runtime.events import (
     AccountEvent,
     BarEvent,
@@ -662,7 +665,7 @@ def _open(url: str, headers: Mapping[str, str]) -> Any:
         import websockets
     except ImportError:
         raise AdapterError(
-            "streaming needs the live extra: pip install 'vietquant[live]'"
+            f"streaming needs the live extra: {extra_install_command('live')}"
         ) from None
     return websockets.connect(
         url, additional_headers=dict(headers), ping_interval=None, max_size=2**24
@@ -699,7 +702,7 @@ async def frames(
         from websockets.exceptions import WebSocketException
     except ImportError:
         raise AdapterError(
-            "streaming needs the live extra: pip install 'vietquant[live]'"
+            f"streaming needs the live extra: {extra_install_command('live')}"
         ) from None
     attempt = 0
     first = True
@@ -789,7 +792,9 @@ class SsiData:
         """Historical bars from ``GET /api/v3/data/ohlc`` (close-stamped; prices in VND).
 
         ``symbol`` is ``HOSE:SSI``-style.  Intervals: 1m, 3m, 5m, 15m, 30m, 1h (last year only)
-        and 1d.  ``tradingDate`` is taken as the bar open, so ``ts = tradingDate + interval``.
+        and 1d.  An intraday ``tradingDate`` is taken as the bar open, so
+        ``ts = tradingDate + interval``; a daily bar is stamped at 15:00 Vietnam time (08:00 UTC)
+        of its trading date, the Vietnamese daily close of :mod:`vietquant.data.sessions`.
         """
         start, end = g.check_window(start, end)
         if interval not in _INTERVALS:
@@ -900,7 +905,10 @@ class SsiData:
 
 def _ohlc_row(item: Mapping[str, Any], scale: int, seconds: int) -> tuple[Any, ...]:
     opened = ssi_time(_need(item, "tradingDate"), "tradingDate")
-    close = g.ns_to_datetime(_ns(opened) + seconds * 1_000_000_000)
+    if seconds == 86400:  # the trading date's session close, not the next local midnight
+        close = daily_close(opened.astimezone(_ICT).date(), "vn")
+    else:
+        close = g.ns_to_datetime(_ns(opened) + seconds * 1_000_000_000)
     return (
         close,
         _price(_need(item, "open"), scale, "open"),
@@ -1584,7 +1592,13 @@ def _opt_price(value: object) -> Decimal | None:
 
 
 def fill_event(payload: Mapping[str, Any], *, instrument: str, ts_init: int) -> FillEvent:
-    """Map an ``orderMatchEvent`` to a ``FillEvent`` (price and quantity as reported)."""
+    """Map an ``orderMatchEvent`` to a ``FillEvent`` (price and quantity as reported).
+
+    ``trade_id`` is ``<orderId>:<notifyId>``.  A match without a ``notifyId`` gets an empty one:
+    two such matches of an order could not be told from one repeated report, so the runtime
+    quarantines it instead of booking it."""
+    notify = payload.get("notifyId")
+    trade_id = "" if notify is None or notify == "" else f"{payload.get('orderId', '')}:{notify}"
     return FillEvent(
         ts_event=_ns(ssi_time(_need(payload, "matchTime"), "matchTime")),
         ts_init=ts_init,
@@ -1593,7 +1607,7 @@ def fill_event(payload: Mapping[str, Any], *, instrument: str, ts_init: int) -> 
         side=Side.BUY if payload.get("side") == "B" else Side.SELL,
         price=_price(_need(payload, "matchPrice"), 1, "matchPrice"),
         quantity=_size(_need(payload, "matchQty"), "matchQty"),
-        trade_id=f"{payload.get('orderId', '')}:{payload.get('notifyId', '')}",
+        trade_id=trade_id,
     )
 
 
@@ -1648,6 +1662,8 @@ class SsiBroker:
         env=(KEY_ENV, SECRET_ENV, PRIVATE_KEY_ENV, ACCOUNT_ENV, OTP_ENV),
         extras=("live",),
         verified="",
+        time_in_force=("day",),
+        limit_only=tuple(sorted(set(ORDER_TYPES) - set(MARKET_ORDER))),
         notes=(
             "orders are real: SSI documents no paper environment (UAT 'to be announced')",
             "X-Signature = RSA PKCS#1 v1.5 SHA-256 hex of the exact JSON body, pure stdlib",
@@ -1745,8 +1761,11 @@ class SsiBroker:
             placed = await asyncio.to_thread(self._signed, "POST", "/api/v3/trading/order", body)
         except AdapterError as exc:
             status, detail = g.http_failure(exc)
+            if g.ambiguous_submit(exc, status):
+                self._known.setdefault(order.client_order_id, order.instrument)
+                raise UnknownOutcome(str(exc)) from None
             if status not in (400, 422):
-                raise  # incl. 409 duplicate id: never resend under a new id
+                raise
             now = g.now_ns()
             self._pump.put(
                 OrderEvent(
@@ -1764,7 +1783,9 @@ class SsiBroker:
             )
             return
         self._known[order.client_order_id] = order.instrument
-        reply = placed.get("data", placed) if isinstance(placed, dict) else {}
+        reply = placed.get("data", placed) if isinstance(placed, dict) else None
+        if not isinstance(reply, dict) or not (reply.get("orderId") or reply.get("orderStatus")):
+            raise UnknownOutcome("SSI submit reply lacks an order id and status")
         code = str(reply.get("orderStatus") or "PD").upper()
         now = g.now_ns()
         self._pump.put(

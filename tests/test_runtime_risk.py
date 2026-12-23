@@ -19,11 +19,15 @@ from vietquant.markets.base import (
     TradingCalendar,
 )
 from vietquant.runtime.events import (
+    BookDelta,
+    BookLevel,
+    BookSnapshot,
     FillEvent,
     InstrumentStatus,
     LogEvent,
     OrderEvent,
     OrderState,
+    PositionEvent,
     QuoteTick,
     StatusEvent,
     TradeTick,
@@ -249,6 +253,39 @@ def test_t_plus_2_blocks_sells_of_unsettled_shares_then_allows_them():
     rejected(probe, send(rt, Side.SELL, 1, "market", None), "settled quantity 0")  # flat now
 
 
+def test_hose_shares_bought_on_t_become_sellable_at_13_00_on_t_plus_2():
+    from datetime import timedelta, timezone
+
+    from vietquant.markets import get_rulebook
+
+    ict = timezone(timedelta(hours=7))
+    book = get_rulebook("vn.hose")
+    rt = Runtime(
+        rules=lambda _i: book,
+        venue=SimulatedVenue(lambda _i: book),
+        initial_cash=D(10**9),
+        currency="VND",
+    )
+    probe = Probe()
+    rt.add_strategy(probe)
+    rt.bus.subscribe(LogEvent, probe.logs.append)
+
+    def at(day: int, hour: int, minute: int = 0) -> int:
+        return to_ns(datetime(2026, 11, day, hour, minute, tzinfo=ict))
+
+    def hose_quote(t: int) -> QuoteTick:
+        return quote(t, bid="20000", ask="20050", size=10**5)
+
+    rt.start(at(2, 9, 30))
+    rt.process([hose_quote(at(2, 10))])  # Monday 2026-11-02
+    assert probe.last(send(rt, Side.BUY, 100, "market", None)).state is S.FILLED
+    rt.process([hose_quote(at(4, 9, 45))])  # Wednesday, T+2 morning: not yet released
+    rejected(probe, send(rt, Side.SELL, 100, "market", None), "exceeds settled quantity 0")
+    rt.process([hose_quote(at(4, 13, 0))])  # T+2 afternoon session
+    assert probe.last(send(rt, Side.SELL, 100, "market", None)).state is S.FILLED
+    assert rt.accounting.quantity(A) == 0
+
+
 def test_open_sells_count_against_the_settled_quantity():
     market = rules(settlement_days=0, sell_unsettled=False, allow_short=False)
     rt, probe = build(market=market)
@@ -312,6 +349,120 @@ def test_order_rate_limit_counts_accepted_orders_per_second():
     assert probe.last(send(rt, Side.BUY, 1, price="9")).state is S.REJECTED
     rt.process([quote(2 * NS_PER_SECOND)])  # a second after the first three
     assert probe.last(send(rt, Side.BUY, 1, price="9")).state is S.ACCEPTED
+
+
+def exit_order(rt: Runtime, quantity: str, price: str | None = None, reduce_only: bool = True):
+    """A sell of A from the probe: a limit at ``price``, else a market order."""
+    kind = "market" if price is None else "limit"
+    spec = OrderSpec(reduce_only=reduce_only)
+    limit = None if price is None else D(price)
+    return rt.submit_order("probe", A, Side.SELL, D(quantity), kind, limit, "gtc", spec=spec)
+
+
+def test_an_exit_worth_more_than_max_order_notional_goes_one_order_at_a_time():
+    rt, probe = build(risk={"max_order_notional": 1_000})
+    rt.risk.holds_exits = lambda _instrument: False  # a broker refuses what it cannot fill yet
+    rt.process([quote(1, bid="79.9", ask="80")])
+    assert probe.last(send(rt, Side.BUY, 12, "market", None)).state is S.FILLED
+    trade = TradeTick(ts_event=2, ts_init=2, instrument=A, price=D(93), size=D(1))
+    rt.process([quote(2, bid="92.9", ask="93.1"), trade])
+    # all 12 at 93 is 1116; 10 x 93 = 930 fits under 1000, 11 x 93 = 1023 does not
+    room = rt.risk.exit_room(A, Side.SELL, D(12), "market")
+    assert (room.quantity, room.held, room.level) == (10, 12, "warning")
+    assert "max_order_notional 1000" in room.reason
+    assert rt.risk.exit_room(A, Side.SELL, D(12), "limit", price=D(125)).quantity == 8  # 1000
+    assert probe.last(exit_order(rt, "10")).state is S.FILLED
+    assert rt.risk.exit_room(A, Side.SELL, D(2), "market") == (2, 2, "", None, "warning")
+
+
+def test_an_exit_is_cut_to_whole_lots_and_names_the_cap_when_no_lot_fits():
+    rt, probe = build(risk={"max_order_notional": 4_500}, market=rules(lot_size=D(100)))
+    rt.risk.holds_exits = lambda _instrument: False
+    rt.process([quote(1, bid="9.9", ask="10")])
+    for _ in range(3):
+        assert probe.last(send(rt, Side.BUY, 400, "market", None)).state is S.FILLED
+    # at the mid 9.95: 400 is 3980, 500 is 4975
+    assert rt.risk.exit_room(A, Side.SELL, D(1200), "market").quantity == 400
+    room = rt.risk.exit_room(A, Side.SELL, D(1200), "limit", price=D(50))  # a lot is 5000
+    assert (room.quantity, room.level) == (0, "error")
+    assert "raise max_order_notional to at least 5000" in room.reason
+    venue_cap = rules(lot_size=D(100), max_order_quantity=D(300))
+    rt, probe = build(market=venue_cap)
+    rt.risk.holds_exits = lambda _instrument: False
+    rt.process([quote(1, bid="9.9", ask="10")])
+    for _ in range(2):
+        assert probe.last(send(rt, Side.BUY, 300, "market", None)).state is S.FILLED
+    room = rt.risk.exit_room(A, Side.SELL, D(600), "market")
+    assert room.quantity == 300 and "the venue takes at most 300" in room.reason
+
+
+def test_an_exit_at_the_band_edge_is_sized_at_that_price():
+    rt, probe = build(
+        risk={"max_order_notional": 1_700_000}, market=rules(lot_size=D(100)), cash="10000000"
+    )
+    rt.process([quote(1, bid="16990", ask="17000")])
+    for _ in range(2):  # 100 x 16995 = 1 699 500 each
+        assert probe.last(send(rt, Side.BUY, 100, "market", None)).state is S.FILLED
+    rt.risk.holds_exits = lambda _instrument: False
+    rt.risk.venue_market_orders = lambda _instrument: False  # the close goes at the floor
+    band = StatusEvent(
+        ts_event=2,
+        ts_init=2,
+        instrument=A,
+        status=InstrumentStatus.TRADING,
+        reference=D(19_000),
+        floor=D(16_200),
+        ceiling=D(21_800),
+    )
+    rt.process([band, TradeTick(ts_event=2, ts_init=2, instrument=A, price=D(18_500), size=D(1))])
+    # a lot at the floor is 1 620 000 and fits; at the last price 18 500 it would be 1 850 000
+    assert rt.risk.exit_room(A, Side.SELL, D(200), "market").quantity == 100
+
+
+def test_an_exit_waits_out_the_order_rate_limit():
+    rt, probe = build(risk={"max_orders_per_second": 1}, start=NS_PER_SECOND)
+    rt.risk.holds_exits = lambda _instrument: False
+    rt.process([quote(NS_PER_SECOND)])
+    assert probe.last(send(rt, Side.BUY, 5, "market", None)).state is S.FILLED
+    room = rt.risk.exit_room(A, Side.SELL, D(5), "market")
+    assert (room.quantity, room.ready_ns) == (0, 2 * NS_PER_SECOND)
+    assert "order rate limit 1/s" in room.reason
+    rt.process([quote(2 * NS_PER_SECOND)])
+    assert rt.risk.exit_room(A, Side.SELL, D(5), "market").quantity == 5
+    assert probe.last(exit_order(rt, "5")).state is S.FILLED
+
+
+def test_a_reduce_only_exit_needs_a_price_only_under_max_order_notional():
+    rt, probe = seeded((A, "100", "10"), max_gross_exposure=5_000, max_position_notional=5_000)
+    rt.start(ts(3))
+    cid = exit_order(rt, "100")  # no trade, quote or bar yet
+    assert "no price available" not in (probe.last(cid).reason or "")
+    rt, probe = seeded((A, "100", "10"), max_order_notional=5_000)
+    rt.start(ts(3))
+    rejected(probe, exit_order(rt, "100"), "no price available for X:A")
+
+
+def test_the_price_collar_lets_a_reduce_only_exit_go_at_the_band_edge_only():
+    rt, probe = build(
+        risk={"price_collar_bps": 500}, market=rules(lot_size=D(100)), cash="10000000"
+    )
+    rt.process([quote(1, bid="19990", ask="20000")])
+    assert probe.last(send(rt, Side.BUY, 100, "market", None)).state is S.FILLED
+    band = StatusEvent(
+        ts_event=2,
+        ts_init=2,
+        instrument=A,
+        status=InstrumentStatus.TRADING,
+        reference=D(19_000),
+        floor=D(16_200),
+        ceiling=D(21_800),
+    )
+    rt.process([band, TradeTick(ts_event=2, ts_init=2, instrument=A, price=D(18_500), size=D(1))])
+    # 500 bps of the last price 18 500 is 925: the floor 16 200 is 2 300 away
+    collar = "more than 500 bps from the reference 18500"
+    rejected(probe, exit_order(rt, "100", "16300"), collar)  # inside the band, not at its edge
+    rejected(probe, exit_order(rt, "100", "16200", reduce_only=False), collar)  # not an exit
+    assert ok(probe, exit_order(rt, "100", "16200"))  # where a close goes without market orders
 
 
 def test_manual_kill_switch_cancels_open_orders_and_blocks_new_ones_until_rearmed():
@@ -467,6 +618,268 @@ def test_notional_and_gross_limits_use_the_same_worst_case():
     assert ok(probe, send(rt, Side.SELL, 10, price="11"))  # 110 at 11: its own side only
     rejected(probe, send(rt, Side.BUY, 8, price="9"), "max_position_notional")  # 18 * 9 = 162
     rejected(probe, send(rt, Side.SELL, 6, price="11"), "max_position_notional")  # 16 * 11 = 176
+
+
+B = "X:B"
+
+
+def seeded(
+    *held: tuple[str, str, str], also_traded: tuple[str, ...] = (), **risk: object
+) -> tuple[Runtime, Probe]:
+    """A runtime with a 500 daily loss limit whose ledger starts from ``held`` positions
+    (instrument, quantity, average price) and 9 000 of cash, as a broker seed gives it.  The
+    probe trades A; ``also_traded`` instruments belong to a second, idle strategy."""
+    market = rules()
+    rt = Runtime(
+        rules=lambda _i: market,
+        venue=SimulatedVenue(lambda _i: market),
+        initial_cash=D(10_000),
+        risk=RiskConfig(daily_loss_limit=D(500), **risk),  # type: ignore[arg-type]
+    )
+    probe = Probe()
+    rt.add_strategy(probe)
+    if also_traded:
+        rt.add_strategy(Strategy("other", also_traded))
+    rt.bus.subscribe(LogEvent, probe.logs.append)
+    positions = [
+        PositionEvent(
+            ts_event=0,
+            ts_init=0,
+            instrument=instrument,
+            quantity=D(quantity),
+            average_price=D(price),
+            settled=D(quantity),
+        )
+        for instrument, quantity, price in held
+    ]
+    rt.accounting.seed(D(9_000), positions)
+    return rt, probe
+
+
+def test_a_seeded_position_without_a_market_price_holds_back_orders_that_add_risk():
+    rt, probe = seeded((A, "100", "10"))  # 100 shares bought at 10, worth 17 at the window's open
+    rt.risk.restore_daily({"day": "2025-03-03", "start_equity": "10700", "last_equity": "10700"})
+    rt.start(ts(3))
+    assert rt.accounting.equity == D(10_000)  # at the average price: 700 under the start
+    rejected(
+        probe,
+        send(rt, Side.BUY, 1, price="9"),
+        "daily loss limit 500 cannot be checked yet: no market price for X:A",
+    )
+    exit_order = rt.submit_order(
+        "probe", A, Side.SELL, D(10), "limit", D(20), "gtc", spec=OrderSpec(reduce_only=True)
+    )
+    assert ok(probe, exit_order) and not rt.risk.killed
+    rt.process([quote(ts(3, 13), bid="16.9", ask="17.1")])
+    assert rt.risk.daily_pnl() == 0 and not rt.risk.killed
+    assert ok(probe, send(rt, Side.BUY, 1, price="9"))
+    rt.process([quote(ts(3, 14), bid="11.9", ask="12.1")])  # 100 x (12 - 17): a loss of 500
+    assert rt.risk.killed and "daily loss limit 500 breached" in rt.risk.kill_reason
+
+
+def test_an_order_book_prices_a_seeded_position_only_once_a_depth_message_is_whole():
+    rt, probe = seeded((A, "100", "10"))
+    rt.risk.restore_daily({"day": "2025-03-03", "start_equity": "10700", "last_equity": "10700"})
+    rt.start(ts(3))
+    t = ts(3, 13)
+    book = BookSnapshot(
+        ts_event=t,
+        ts_init=t,
+        instrument=A,
+        bids=(BookLevel(price=D("16.9"), size=D(5)), BookLevel(price=D(5), size=D(5))),
+        asks=(BookLevel(price=D("17.1"), size=D(5)),),
+    )
+    rt.process([book])
+    assert rt.risk.daily_pnl() == 0 and ok(probe, send(rt, Side.BUY, 1, price="9"))
+
+    def delta(minute: int, sequence: int, side: Side, price: str, size: int) -> BookDelta:
+        t = ts(3, 14, minute)
+        return BookDelta(
+            ts_event=t,
+            ts_init=t,
+            instrument=A,
+            side=side,
+            price=D(price),
+            size=D(size),
+            sequence=sequence,
+        )
+
+    # One message moves the best bid a tick, 16.9 -> 16.8; a node processes its levels one by
+    # one, and between them the book shows a bid of 5 (a mid of 11.05, a loss of 595).
+    rt.process([delta(0, 1, Side.BUY, "16.9", 0)])
+    rt.process([delta(0, 1, Side.BUY, "16.8", 5)])
+    assert not rt.risk.killed
+    # The next message moves the touch to 11.9 / 12.1; it counts once it is whole.
+    for side, price, size in (
+        (Side.BUY, "16.8", 0),
+        (Side.BUY, "11.9", 5),
+        (Side.SELL, "17.1", 0),
+        (Side.SELL, "12.1", 5),
+    ):
+        rt.process([delta(1, 2, side, price, size)])
+    assert not rt.risk.killed
+    rt.process([delta(2, 3, Side.BUY, "5", 6)])  # a deeper level: message 2 is whole
+    assert rt.risk.killed and "daily loss limit 500 breached (pnl -500" in rt.risk.kill_reason
+
+
+def test_waiting_for_a_price_does_not_count_toward_consecutive_rejections():
+    rt, probe = seeded((A, "100", "10"), max_consecutive_rejects=2)
+    rt.start(ts(3))
+    for _ in range(3):
+        rejected(probe, send(rt, Side.BUY, 1, price="9"), "cannot be checked yet")
+    assert not rt.risk.killed
+
+
+def sides(hour: int, bid: str | None = None, ask: str | None = None) -> QuoteTick:
+    """A quote of A on day 3 at ``hour`` showing only the sides given."""
+    t = ts(3, hour)
+    return QuoteTick(
+        ts_event=t,
+        ts_init=t,
+        instrument=A,
+        bid=None if bid is None else D(bid),
+        bid_size=D(9),
+        ask=None if ask is None else D(ask),
+        ask_size=D(9),
+    )
+
+
+def test_a_one_sided_quote_near_the_last_price_prices_a_seeded_position():
+    rt, probe = seeded((A, "1000", "10"))
+    rt.start(ts(3))
+    rt.process([sides(13, ask="10.5")])  # no bid, 5% from the average price
+    assert rt.risk.daily_pnl() == 0 and ok(probe, send(rt, Side.BUY, 1, price="9"))
+    rt.process([sides(14, ask="10")])  # 1000 x (10 - 10.5)
+    assert rt.risk.killed and "daily loss limit 500 breached (pnl -500" in rt.risk.kill_reason
+
+
+def test_a_stub_quote_does_not_mark_a_position():
+    rt, probe = seeded((A, "100", "100"))
+    rt.start(ts(3))
+    rt.process([sides(13, bid="99.9", ask="100.1")])
+    for hour, bid, ask in ((14, "1", None), (15, "2", None), (16, "30", "10"), (17, "1", "39")):
+        rt.process([sides(hour, bid, ask)])  # one side, crossed, 190% wide: 80% or more away
+        assert rt.accounting.mark_of(A) == 100 and not rt.risk.killed
+    doubts = [log for log in probe.logs if "is not marked at its quote" in log.message]
+    assert len(doubts) == 1 and "(only a bid of 1)" in doubts[0].message
+    rt.process([sides(18, bid="49.9", ask="50.1")])  # a sound quote: the gap is real
+    assert rt.risk.killed and "daily loss limit 500 breached (pnl -5000" in rt.risk.kill_reason
+
+
+def test_a_stub_quote_leaves_a_seeded_position_without_a_price():
+    rt, probe = seeded((A, "100", "100"))
+    rt.start(ts(3))
+    rt.process([sides(13, bid="1")])
+    assert rt.risk.unpriced == {A} and not rt.risk.killed
+    rejected(probe, send(rt, Side.BUY, 1, price="9"), "no market price for X:A")
+    assert ok(probe, exit_order(rt, "100", "95"))
+
+
+def test_a_one_sided_quote_at_the_band_edge_marks_a_locked_market():
+    rt, probe = seeded((A, "100", "100"))
+    rt.start(ts(3))
+    t = ts(3, 13)
+    band = StatusEvent(
+        ts_event=t,
+        ts_init=t,
+        instrument=A,
+        status=InstrumentStatus.TRADING,
+        reference=D(100),
+        floor=D(70),
+        ceiling=D(130),
+    )
+    rt.process([sides(13, bid="99.9", ask="100.1"), band])
+    rt.process([sides(14, ask="71")])  # 29% under the last price, not at the floor
+    assert rt.accounting.mark_of(A) == 100 and not rt.risk.killed
+    rt.process([sides(15, ask="70")])  # sellers at the floor, no buyer: 100 x (70 - 100)
+    assert rt.risk.killed and "daily loss limit 500 breached (pnl -3000" in rt.risk.kill_reason
+
+
+def test_the_status_reference_prices_a_suspended_seeded_position():
+    rt, _ = seeded((A, "100", "10"))
+    rt.risk.restore_daily({"day": "2025-03-03", "start_equity": "10700", "last_equity": "10700"})
+    rt.start(ts(3))
+    t = ts(3, 13)
+    halted = StatusEvent(
+        ts_event=t, ts_init=t, instrument=A, status=InstrumentStatus.HALTED, reference=D(17)
+    )
+    rt.process([halted])
+    assert rt.accounting.equity == D(10_700) and not rt.risk.unpriced  # entries pass again
+
+
+def test_a_loss_on_priced_positions_counts_while_another_waits_for_its_price():
+    # A and B bought at 10; B, traded by another strategy, never gets a price
+    rt, probe = seeded((A, "100", "10"), (B, "100", "10"), also_traded=(B,))
+    rt.start(ts(3))
+    rt.process([quote(ts(3, 13), bid="14.9", ask="15.1")])  # A's first price: +500, left out
+    assert rt.risk.daily_pnl() == 0 and not rt.risk.killed
+    rt.process([quote(ts(3, 14), bid="9.9", ask="10.1")])  # A loses 5 x 100
+    assert rt.risk.killed and "daily loss limit 500 breached (pnl -500" in rt.risk.kill_reason
+
+
+def test_the_last_first_price_neither_kills_nor_forgets_a_loss():
+    rt, _ = seeded((A, "100", "10"), (B, "100", "10"), also_traded=(B,))
+    rt.start(ts(3))
+    rt.process([quote(ts(3, 13), bid="14.9", ask="15.1")])  # A: +500 left out
+    rt.process([quote(ts(3, 14), bid="10.9", ask="11.1")])  # A loses 400
+    assert rt.risk.daily_pnl() == -400
+    t = ts(3, 15)
+    b_first = QuoteTick(
+        ts_event=t,
+        ts_init=t,
+        instrument=B,
+        bid=D("4.9"),
+        bid_size=D(9),
+        ask=D("5.1"),
+        ask_size=D(9),
+    )
+    rt.process([b_first])  # B's first price is 5 under its average: -500, left out too
+    assert not rt.risk.unmarked and rt.risk.daily_pnl() == -400 and not rt.risk.killed
+    rt.process([quote(ts(3, 16), bid="9.9", ask="10.1")])  # A loses 100 more
+    assert rt.risk.killed and "daily loss limit 500 breached (pnl -500" in rt.risk.kill_reason
+
+
+def test_a_fill_ends_the_wait_for_the_price_of_the_position_it_closes():
+    rt, probe = seeded((A, "100", "10"))
+    rt.start(ts(3))
+    exit_order = rt.submit_order(
+        "probe", A, Side.SELL, D(100), "limit", D(17), "gtc", spec=OrderSpec(reduce_only=True)
+    )
+    t = ts(3, 13)
+    rt._on_venue_event(
+        FillEvent(
+            ts_event=t,
+            ts_init=t,
+            client_order_id=exit_order,
+            instrument=A,
+            side=Side.SELL,
+            price=D(17),
+            quantity=D(100),
+            trade_id="T1",
+        )
+    )
+    assert rt.accounting.quantity(A) == 0 and not rt.risk.unpriced
+    assert ok(probe, send(rt, Side.BUY, 1, price="9"))
+
+
+def test_a_next_day_restart_does_not_book_an_untraded_position_at_its_average_price():
+    rt, probe = seeded((B, "100", "10"))  # held by hand, worth 20 at yesterday's last check
+    rt.risk.restore_daily({"day": "2025-03-02", "start_equity": "10900", "last_equity": "11000"})
+    rt.start(ts(3))
+    assert ok(probe, send(rt, Side.BUY, 1, price="9"))  # nothing a strategy trades waits
+    assert rt.risk.daily_pnl() == 0  # not 10 000 - 11 000
+    t = ts(3, 13)
+    b_quote = QuoteTick(
+        ts_event=t,
+        ts_init=t,
+        instrument=B,
+        bid=D("19.9"),
+        bid_size=D(9),
+        ask=D("20.1"),
+        ask_size=D(9),
+    )
+    rt.process([b_quote])
+    assert rt.risk.daily_pnl() == 0 and not rt.risk.killed
 
 
 def test_daily_loss_limit_never_blocks_a_reduce_only_order():

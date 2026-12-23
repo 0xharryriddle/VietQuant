@@ -40,6 +40,7 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from email.utils import format_datetime
@@ -56,10 +57,14 @@ from vietquant.adapters.base import (
     MissingCredentials,
     OrderRequest,
     ProviderInfo,
+    RestoredOrder,
+    UnknownOutcome,
     credential,
 )
 from vietquant.core.domain import Side
 from vietquant.data.provenance import sourced, sourced_bars
+from vietquant.data.sessions import daily_close_ns
+from vietquant.distribution import extra_install_command
 from vietquant.runtime.events import (
     AccountEvent,
     BarEvent,
@@ -407,7 +412,7 @@ def _bar(msg: Mapping[str, Any], venues: Mapping[str, str], ts_init: int) -> Eve
         return _log("warning", f"bar for unsubscribed symbol {symbol} dropped", ts_init)
     scale = PRICE_SCALE[venue]
     return BarEvent(
-        ts_event=ts_ns(_need(msg, "time"), "time") + seconds * 1_000_000_000,
+        ts_event=_bar_close(ts_ns(_need(msg, "time"), "time"), seconds),
         ts_init=ts_init,
         instrument=instrument_id(venue, symbol),
         interval=interval,
@@ -462,7 +467,7 @@ def decode_message(raw: str | bytes, encoding: str) -> Any:
             import msgpack
         except ImportError:
             raise AdapterError(
-                "msgpack encoding needs the live extra: pip install 'vietquant[live]'"
+                f"msgpack encoding needs the live extra: {extra_install_command('live')}"
             ) from None
         try:
             return msgpack.unpackb(raw if isinstance(raw, bytes) else raw.encode(), raw=False)
@@ -479,7 +484,7 @@ def encode_message(message: Mapping[str, Any], encoding: str) -> str | bytes:
             import msgpack
         except ImportError:
             raise AdapterError(
-                "msgpack encoding needs the live extra: pip install 'vietquant[live]'"
+                f"msgpack encoding needs the live extra: {extra_install_command('live')}"
             ) from None
         return msgpack.packb(message)
     raise ValueError(f"encoding must be 'json' or 'msgpack', got {encoding!r}")
@@ -707,7 +712,9 @@ class DnseData:
 
         ``symbol`` is an instrument id (``HOSE:HPG``, ``HNXDS:VN30F1M``, ``INDEX:VNINDEX``).
         Supported intervals: 1m, 3m, 5m, 15m, 30m, 1h, 1d, 1w.  The bar time ``t`` is taken as
-        the bar open (as in the WebSocket ``ohlc`` docs), so ``ts = t + interval``.
+        the bar open (as in the WebSocket ``ohlc`` docs), so ``ts = t + interval``; a daily bar
+        is stamped at 15:00 Vietnam time (08:00 UTC) of the trading date of ``t``, the Vietnamese
+        daily close of :mod:`vietquant.data.sessions` (WebSocket daily bars too).
         """
         start, end = g.check_window(start, end)
         if interval not in _RESOLUTIONS:
@@ -784,6 +791,15 @@ class DnseData:
         return None
 
 
+def _bar_close(opened_ns: int, seconds: int) -> int:
+    """Close stamp of a bar opened at ``opened_ns``: open + interval, except that a daily bar
+    closes at 15:00 Vietnam time of its trading date (not at 09:00 or midnight the next day)."""
+    if seconds == 86400:
+        day = g.ns_to_datetime(opened_ns).astimezone(_ICT).date()
+        return daily_close_ns(day, "vn")
+    return opened_ns + seconds * 1_000_000_000
+
+
 def _rest_bars(page: Mapping[str, Any], scale: int, seconds: int) -> list[tuple[Any, ...]]:
     arrays = [page.get(key) for key in ("t", "o", "h", "l", "c", "v")]
     if any(a is None for a in arrays) and not any(arrays):
@@ -792,7 +808,7 @@ def _rest_bars(page: Mapping[str, Any], scale: int, seconds: int) -> list[tuple[
         raise AdapterError("DNSE OHLC payload arrays t/o/h/l/c/v are missing or differ in length")
     rows = []
     for t, o, h, low, c, v in zip(*arrays, strict=True):
-        close = g.ns_to_datetime((int(t) + seconds) * 1_000_000_000)
+        close = g.ns_to_datetime(_bar_close(int(t) * 1_000_000_000, seconds))
         rows.append(
             (
                 close,
@@ -1379,20 +1395,24 @@ class _FillTracker:
     """Derive per-fill ``FillEvent``s from DNSE's cumulative ``fillQuantity``/``averagePrice``."""
 
     def __init__(self) -> None:
-        self._seen: dict[str, tuple[Decimal, Decimal]] = {}
+        self._seen: dict[str, tuple[Decimal, Decimal]] = {}  # order id -> (filled, notional)
+
+    def seed(self, order_id: str, filled: Decimal, notional: Decimal) -> None:
+        """Start ``order_id`` at ``filled`` units worth ``notional`` (an earlier run's fills)."""
+        self._seen[order_id] = (filled, notional)
 
     def update(
         self, order_id: str, filled: Decimal, average: Decimal
     ) -> tuple[Decimal, Decimal] | None:
-        before_qty, before_avg = self._seen.get(order_id, (Decimal(0), Decimal(0)))
+        before_qty, before_notional = self._seen.get(order_id, (Decimal(0), Decimal(0)))
         if filled <= before_qty:
             return None
         if average <= 0:
             raise AdapterError(f"DNSE order {order_id} filled {filled} without an averagePrice")
-        self._seen[order_id] = (filled, average)
+        notional = average * filled
+        self._seen[order_id] = (filled, notional)
         delta = filled - before_qty
-        price = (average * filled - before_avg * before_qty) / delta
-        return delta, price
+        return delta, (notional - before_notional) / delta
 
 
 def order_events(
@@ -1402,23 +1422,26 @@ def order_events(
     client_order_id: str,
     fills: _FillTracker,
     ts_init: int,
+    logged: set[str] | None = None,
 ) -> list[Event]:
-    """Map a DNSE order event/response to a ``FillEvent`` (new volume) and an ``OrderEvent``."""
+    """Map a DNSE order event/response to a ``FillEvent`` (new volume) and an ``OrderEvent``.
+
+    The fill comes from the cumulative ``fillQuantity`` whatever the status.  A status this
+    adapter does not map leaves the order's state as it is: instead of the ``OrderEvent`` it
+    gives a warning ``LogEvent`` with the raw value, once per value when ``logged`` holds the
+    statuses already named (it is updated)."""
     order_id = str(_need(payload, "id"))
     status = str(_need(payload, "orderStatus"))
     key = status.lower()
     quantity = _size(_need(payload, "quantity"), "quantity")
     filled = _size(payload.get("fillQuantity") or 0, "fillQuantity")
     reason = ""
+    state: OrderState | None = None
     if key in _PENDING:
         state = OrderState.PARTIALLY_FILLED if filled > 0 else OrderState.ACCEPTED
         reason = _PENDING[key]
     elif key in _STATES:
         state = _STATES[key]
-    else:
-        return [
-            _log("warning", f"unmapped DNSE order status {status!r} for order {order_id}", ts_init)
-        ]
     stamp = payload.get("modifiedDate") or payload.get("createdDate")
     ts_event = ts_ns(stamp, "modifiedDate") if stamp else ts_init
     side = Side.BUY if payload.get("side") == "NB" else Side.SELL
@@ -1439,6 +1462,13 @@ def order_events(
                 trade_id=f"{order_id}:{_tidy(filled)}",
             )
         )
+    if state is None:
+        if logged is None or status not in logged:
+            if logged is not None:
+                logged.add(status)
+            message = f"unmapped DNSE order status {status!r} for order {order_id}: state unchanged"
+            out.append(_log("warning", message, ts_init))
+        return out
     out.append(
         OrderEvent(
             ts_event=ts_event,
@@ -1488,11 +1518,20 @@ class DnseBroker:
     """DNSE trading over REST (orders) and the WebSocket gateway (order/position events).
 
     One broker trades one market: ``market_type`` ``"STOCK"`` (HOSE/HNX/UPCoM) or
-    ``"DERIVATIVE"`` (HNXDS).  ``sandbox=True`` uses the sandbox hosts and sandbox credentials
-    (orders move through their life cycle automatically there).  The account number comes from
-    ``account_no`` or ``DNSE_ACCOUNT_NO``, the loan package from ``loan_package_id`` or
-    ``DNSE_LOAN_PACKAGE_ID`` (never guessed: it decides margin use; list them with
-    :meth:`loan_packages`), the trading token from ``DNSE_TRADING_TOKEN`` or
+    ``"DERIVATIVE"`` (HNXDS).  The default hosts are DNSE production: orders are real, so
+    ``info.paper_trading`` is false and a node sends to them only in ``live`` mode.
+    ``sandbox=True`` uses the sandbox hosts and sandbox credentials (orders move through their
+    life cycle automatically there); only such an instance declares ``paper_trading``.
+
+    DNSE orders carry no client id: reports are matched by the venue order id the POST reply
+    names.  A report of an unknown venue id that arrives while submits are in flight waits for
+    their replies (the stream can be faster than the reply); reports behind it wait too.
+    ``restore_orders`` matches the orders of an earlier run by their journaled venue id, and
+    their update history (``GET /accounts/{no}/executions/{orderId}``) gives what they filled
+    while no run listened, one fill per update at the time DNSE recorded it.  The account
+    number comes from ``account_no`` or ``DNSE_ACCOUNT_NO``, the loan package from
+    ``loan_package_id`` or ``DNSE_LOAN_PACKAGE_ID`` (never guessed: it decides margin use; list
+    them with :meth:`loan_packages`), the trading token from ``DNSE_TRADING_TOKEN`` or
     :meth:`create_trading_token`.
     """
 
@@ -1503,7 +1542,7 @@ class DnseBroker:
         data=False,
         streaming=True,
         trading=True,
-        paper_trading=True,
+        paper_trading=False,
         requires_key=True,
         free_tier="DNSE brokerage account with LightSpeed API enabled; a separate sandbox exists",
         terms_url="https://www.dnse.com.vn/dieu-khoan-dich-vu",
@@ -1511,13 +1550,19 @@ class DnseBroker:
         env=(KEY_ENV, SECRET_ENV, ACCOUNT_ENV, TOKEN_ENV, LOAN_ENV),
         extras=("live",),
         verified="",
+        time_in_force=("day",),
+        limit_only=tuple(sorted(set(ORDER_TYPES) - set(MARKET_ORDER))),
         notes=(
+            "real orders by default (DNSE production, mode 'live'); only an instance created "
+            "with sandbox=True declares paper trading",
             "order types per exchange: HOSE ATO/ATC/LO/MTL, HNX ATC/LO/MAK/MOK/MTL/PLO, UPCoM LO",
             "generic 'market' maps to MTL; only time_in_force 'day'; STOP/OCO/BOND not supported",
             "trading prices are VND; stock prices must be whole VND (thousands are refused)",
             "DNSE orders carry no client id: ids are matched in memory, so cancel() only knows "
-            "orders submitted by this instance; foreign order ids appear as 'dnse:<id>'",
-            "fills are derived from the cumulative fillQuantity/averagePrice of order events",
+            "orders submitted by this instance or restored with their venue id; foreign order "
+            "ids appear as 'dnse:<id>'",
+            "fills are derived from the cumulative fillQuantity/averagePrice of order events; "
+            "after a restart, restored orders replay their update history first",
             "fees are 0 and position realized_pnl is 0 (not reported by the API)",
             "account(): STOCK cash=availableCash, equity=totalCash-totalDebt (holdings excluded), "
             "buying_power=availableCash (margin power is per symbol: use the ppse endpoint)",
@@ -1542,6 +1587,8 @@ class DnseBroker:
             raise ValueError(f"encoding must be 'json' or 'msgpack', got {encoding!r}")
         self.market_type = market_type
         self.encoding = encoding
+        if sandbox:
+            self.info = replace(type(self).info, paper_trading=True)
         self._account = account_no
         self._loan = loan_package_id
         self._ws_url = SANDBOX_WS_URL if sandbox else WS_URL
@@ -1554,6 +1601,10 @@ class DnseBroker:
         self._by_client: dict[str, tuple[str, OrderRequest]] = {}
         self._by_venue: dict[str, tuple[str, str]] = {}  # venue id -> (client id, instrument)
         self._venues: dict[str, str] = {}
+        self._sending: set[asyncio.Future[None]] = set()  # submits waiting for their POST reply
+        self._unread: set[str] = set()  # venue ids of restored orders whose history is unread
+        self._reading = asyncio.Lock()
+        self._unmapped: set[str] = set()  # order statuses already logged as unmapped
 
     # -- configuration -----------------------------------------------------------------
 
@@ -1643,6 +1694,15 @@ class DnseBroker:
             order, loan_package_id=self._loan_package(), market_type=self.market_type
         )
         self._trading_token()  # fail before any request when the token is missing or expired
+        sent = asyncio.get_running_loop().create_future()
+        self._sending.add(sent)
+        try:
+            await self._place(order, body)
+        finally:  # the venue id is known (or never will be): reports waiting for it go on
+            self._sending.discard(sent)
+            sent.set_result(None)
+
+    async def _place(self, order: OrderRequest, body: dict[str, Any]) -> None:
         path = f"/accounts/{self._account_no()}/orders"
         try:
             placed = await asyncio.to_thread(
@@ -1654,6 +1714,8 @@ class DnseBroker:
             )
         except AdapterError as exc:
             status, detail = g.http_failure(exc)
+            if g.ambiguous_submit(exc, status):
+                raise UnknownOutcome(str(exc)) from None
             if status not in (400, 422):
                 raise
             now = g.now_ns()
@@ -1672,7 +1734,9 @@ class DnseBroker:
                 )
             )
             return
-        venue_id = str(_need(placed, "id"))
+        if not isinstance(placed, dict) or not placed.get("id"):
+            raise UnknownOutcome("DNSE submit reply lacks an order id; check the broker account")
+        venue_id = str(placed["id"])
         self._by_client[order.client_order_id] = (venue_id, order)
         self._by_venue[venue_id] = (order.client_order_id, order.instrument)
         now = g.now_ns()
@@ -1691,12 +1755,114 @@ class DnseBroker:
             )
         )
 
+    def restore_orders(self, orders: Sequence[RestoredOrder]) -> None:
+        """Match the reports of the orders an earlier run left working by their venue id, and
+        start their fill tracking at what was booked.  An order whose venue id was never
+        reported cannot be matched (DNSE orders carry no client id) and is skipped.  What a
+        matched order did while no run listened is read later (:meth:`_catch_up`)."""
+        for order in orders:
+            venue, _ = split_instrument(order.instrument)
+            if _MARKET_TYPES.get(venue) != self.market_type:
+                raise ValueError(
+                    f"restored order {order.client_order_id}: instrument {order.instrument!r} is "
+                    f"not a DNSE {self.market_type} instrument"
+                )
+            vid = order.venue_order_id
+            if not vid:
+                continue
+            request = OrderRequest(
+                client_order_id=order.client_order_id,
+                instrument=order.instrument,
+                side=order.side,
+                quantity=order.quantity,
+                order_type=order.order_type,
+                price=order.price,
+            )
+            self._by_client[order.client_order_id] = (vid, request)
+            self._by_venue[vid] = (order.client_order_id, order.instrument)
+            self._fills.seed(vid, order.filled, order.filled_notional)
+            self._unread.add(vid)
+
+    async def _catch_up(self, venue_ids: Sequence[str], now: int) -> list[Event]:
+        """The fills and the present state of restored orders, from DNSE's record of each
+        order's updates (``GET /accounts/{no}/executions/{orderId}``: one report per update with
+        the cumulative ``fillQuantity`` and ``averagePrice`` and its ``modifiedDate``).
+
+        DNSE reports cumulative fills, so the first stream report of a restored order would fold
+        every fill made while no run listened into one fill stamped at that report, and book
+        again what the broker positions read at start already hold.  The reports are replayed
+        through the fill tracker in time order instead: each fill keeps the time DNSE recorded,
+        and the runtime books only the fills stamped after the instant its ledger was seeded
+        from the broker's positions.  Each order is read once: by the first :meth:`positions`
+        after the restore, right after the positions themselves (a fill between the two reads
+        is then stamped after the seed and booked once), or by the order's first stream report
+        if that comes first (the stream then delivers every later update).  A failed read
+        raises: the order's fills could not be told from those the positions hold; check the
+        order at DNSE."""
+        out: list[Event] = []
+        async with self._reading:
+            for vid in venue_ids:
+                if vid not in self._unread:
+                    continue
+                client, _ = self._by_venue[vid]
+                try:
+                    raw = await asyncio.to_thread(
+                        self._call,
+                        "GET",
+                        f"/accounts/{self._account_no()}/executions/{quote(vid, safe='')}",
+                        query={"marketType": self.market_type, "orderCategory": "NORMAL"},
+                    )
+                except AdapterError as exc:
+                    raise AdapterError(
+                        f"cannot read DNSE order {vid} ({client}), which an earlier run left "
+                        f"working: {exc}; its fills while the node was down cannot be told from "
+                        "those the broker positions hold.  Check the order at DNSE; with the "
+                        "node stopped, resolve_journal_order closes a finished one"
+                    ) from None
+                out += self._replay(vid, raw, now)
+                self._unread.discard(vid)
+        return out
+
+    def _replay(self, vid: str, raw: Any, now: int) -> list[Event]:
+        """Fills (and unmapped-status warnings) of the update reports of order ``vid`` in time
+        order, then its present state.  A report without an ``id`` is one of ``vid``'s (the API
+        lists only that order's updates); one naming another order is refused."""
+        if not isinstance(raw, Mapping) or str(raw.get("id")) != vid:
+            raise AdapterError(f"DNSE executions of order {vid}: the reply is not that order")
+        reports = raw.get("reports") or []
+        if not isinstance(reports, list) or not all(isinstance(r, Mapping) for r in reports):
+            raise AdapterError(
+                f"DNSE executions of order {vid}: 'reports' is not a list of reports"
+            )
+        client, instrument = self._by_venue[vid]
+        timed: list[tuple[int, int, dict[str, Any]]] = []
+        for n, report in enumerate(reports):
+            named = report.get("id")
+            if named not in (None, "") and str(named) != vid:
+                raise AdapterError(
+                    f"DNSE executions of order {vid}: report {n} belongs to order {named}"
+                )
+            stamp = ts_ns(_need(report, "modifiedDate"), "modifiedDate")
+            timed.append((stamp, n, {**report, "id": vid}))
+        out: list[Event] = []
+        for _, _, report in sorted(timed):
+            events = order_events(
+                report, instrument=instrument, client_order_id=client, fills=self._fills,
+                ts_init=now, logged=self._unmapped,
+            )  # fmt: skip
+            out += [e for e in events if not isinstance(e, OrderEvent)]
+        return out + order_events(
+            raw, instrument=instrument, client_order_id=client, fills=self._fills, ts_init=now,
+            logged=self._unmapped,
+        )  # fmt: skip
+
     async def cancel(self, client_order_id: str) -> None:
         known = self._by_client.get(client_order_id)
         if known is None:
             raise AdapterError(
                 f"unknown client_order_id {client_order_id!r}: DNSE orders have no client id, "
-                "only orders submitted by this broker instance can be cancelled by it"
+                "only orders submitted by this broker instance or restored with their venue id "
+                "can be cancelled by it"
             )
         await asyncio.to_thread(
             self._trading_call,
@@ -1808,6 +1974,9 @@ class DnseBroker:
                 ts_init=now,
             )
             merged.setdefault(event.instrument, []).append(event)
+        if self._unread:  # after the positions were read: see _catch_up
+            for caught in await self._catch_up(sorted(self._unread), now):
+                self._pump.put(caught)
         return [_merge(events) for events in merged.values()]
 
     async def _updates(self) -> AsyncIterator[Event]:
@@ -1845,16 +2014,22 @@ class DnseBroker:
         if "orderStatus" in payload:
             venue_id = str(_need(payload, "id"))
             known = self._by_venue.get(venue_id)
+            if known is None and self._sending:
+                # The stream can report an order before its POST reply names it.
+                await asyncio.wait(set(self._sending))
+                known = self._by_venue.get(venue_id)
             if known is None:
                 symbol = str(_need(payload, "symbol"))
                 venue = await asyncio.to_thread(self._venue_of_symbol, symbol)
                 known = (f"dnse:{venue_id}", instrument_id(venue, symbol))
-            return order_events(
+            caught = await self._catch_up([venue_id], now) if venue_id in self._unread else []
+            return caught + order_events(
                 payload,
                 instrument=known[1],
                 client_order_id=known[0],
                 fills=self._fills,
                 ts_init=now,
+                logged=self._unmapped,
             )
         if "openQuantity" in payload or "accumulateQuantity" in payload:
             symbol = str(_need(payload, "symbol"))

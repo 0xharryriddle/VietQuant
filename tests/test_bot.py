@@ -396,7 +396,7 @@ def test_session_lifecycle_controls_and_ab(tmp_path: Path) -> None:
         assert session.node.runtime.risk.killed and session.paused
         await asyncio.sleep(0.1)
         assert session.node.runtime.oms.open_orders() == []
-        sessions.resume("t")
+        sessions.resume("t", by="telegram:42")
         assert not session.node.runtime.risk.killed
 
         # A/B: alternates the parameter, then restores it
@@ -820,7 +820,10 @@ def test_a_restarted_bot_resumes_its_sessions_but_not_held_ones(tmp_path: Path) 
         assert third.held("t") == "paused"
         assert await third.resume_saved() == []  # paused stays paused
         assert third.held("t") == "paused"  # and is remembered, not forgotten
-        session = await third.start("t", minutes=5)  # /run: a person's decision
+        with pytest.raises(SessionError) as refused:
+            await third.start("t", minutes=5, by="42")
+        assert "kill switch is armed" in refused.value.fields["error"]
+        session = await third.start("t", minutes=5, by="42", rearm_by="telegram:42")
         assert third.held("t") is None
         third.stop("t", reason="/stop by 42")
         await session.task
