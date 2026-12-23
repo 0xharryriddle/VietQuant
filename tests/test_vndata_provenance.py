@@ -62,6 +62,10 @@ def test_daily_bar_is_partial_until_the_session_close() -> None:
     assert last_bar_partial(last, 86400, ict(2026, 10, 14, 9, 0)) is False
     # a bar of an earlier day is complete even when fetched during today's session
     assert last_bar_partial(ict(2026, 10, 13, 0, 0), 86400, ict(2026, 10, 13, 10, 0)) is False
+    # the same Tuesday bar stamped at its 15:00 session close (the adapters' daily stamp)
+    closed = ict(2026, 10, 13, 15, 0)
+    assert last_bar_partial(closed, 86400, ict(2026, 10, 13, 10, 0)) is True
+    assert last_bar_partial(closed, 86400, ict(2026, 10, 13, 15, 0)) is False
 
 
 def test_session_close_is_configurable() -> None:

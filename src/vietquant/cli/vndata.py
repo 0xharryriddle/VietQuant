@@ -19,6 +19,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from vietquant.cli.common import _file_error
+from vietquant.distribution import extra_install_command
+
 PROVIDERS = ("ssi-vn", "dnse-vn")
 
 
@@ -144,14 +147,14 @@ def run_vndata(args: argparse.Namespace) -> int:
         return _HANDLERS[args.vndata_command](args)
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] in {"pyarrow", "duckdb"}:
-            return _fail("this command needs optional packages: install vietquant[data]")
+            return _fail(f"this command needs optional packages: {extra_install_command('data')}")
         raise
     except AdapterError as exc:
         return _fail(str(exc), 1)
     except (ValueError, LakeError) as exc:
         return _fail(str(exc))
-    except OSError:
-        return _fail("unable to read or write a local file")
+    except OSError as exc:
+        return _fail(_file_error(exc))
 
 
 def _fetch(args: argparse.Namespace, methods: dict[str, Any]) -> Any:

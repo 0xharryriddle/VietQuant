@@ -10,11 +10,13 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from vietquant.distribution import extra_install_command
+
 
 def add_lake_parser(commands: argparse._SubParsersAction) -> None:
     """Register ``lake`` and its subcommands on the top-level parser."""
     lake = commands.add_parser(
-        "lake", help="local Parquet data lake: info, ingest, query, compact, export"
+        "lake", help="local Parquet data lake: info, ingest, declare-closed, query, compact, export"
     )
     actions = lake.add_subparsers(dest="lake_command", required=True)
 
@@ -42,6 +44,17 @@ def add_lake_parser(commands: argparse._SubParsersAction) -> None:
     ingest.add_argument("--strict", action="store_true", help="store nothing on quality errors")
     ingest.add_argument("--refetch", action="store_true", help="ignore the coverage log")
     ingest.add_argument(
+        "--refresh-before",
+        metavar="T",
+        help="ask again for recorded ranges first fetched before T (ISO date or datetime)",
+    )
+    ingest.add_argument(
+        "--calendar",
+        metavar="MARKET",
+        help="trading calendar of the symbols, e.g. vn.hose: empty answers on weekends, "
+        "holidays and lunch breaks are recorded closed and missing sessions are counted",
+    )
+    ingest.add_argument(
         "--partial-last-bar",
         choices=("raise", "warn", "drop", "allow"),
         default="warn",
@@ -49,6 +62,20 @@ def add_lake_parser(commands: argparse._SubParsersAction) -> None:
         "range uncovered), drop, raise or allow",
     )
     ingest.add_argument("--json", action="store_true")
+
+    closed = actions.add_parser(
+        "declare-closed",
+        help="record a range as closed for a stated reason (a suspension, a delisting)",
+    )
+    common(closed)
+    closed.add_argument("--symbols", nargs="+", required=True, help="SYMBOL or VENUE:SYMBOL")
+    closed.add_argument("--interval", default="1d")
+    closed.add_argument("--start", required=True, help="ISO date or datetime (UTC if no offset)")
+    closed.add_argument("--end", required=True, help="ISO date (whole day included) or datetime")
+    closed.add_argument("--venue", help="venue for bare symbols")
+    closed.add_argument(
+        "--basis", required=True, help="why no bar can exist, e.g. an exchange notice number"
+    )
 
     query = actions.add_parser("query", help="run DuckDB SQL over the views bars, trades, ...")
     common(query)
@@ -86,7 +113,7 @@ def run_lake(args: argparse.Namespace) -> int:
         return _HANDLERS[args.lake_command](args)
     except ModuleNotFoundError as exc:
         if (exc.name or "").split(".")[0] in {"pyarrow", "duckdb"}:
-            return _fail("the data lake needs optional packages: install vietquant[data]")
+            return _fail(f"the data lake needs optional packages: {extra_install_command('data')}")
         raise
     except (LakeError, AdapterError, ValueError) as exc:
         return _fail(str(exc))
@@ -162,6 +189,7 @@ def _ingest(args: argparse.Namespace) -> int:
     lake = _lake(args)
     start = _instant(args.start)
     end = _instant(args.end, end_of_day=True) if args.end else datetime.now(UTC)
+    refresh = _instant(args.refresh_before) if args.refresh_before else None
     provider = get_provider(args.provider)
     try:
         report = ingest_bars(
@@ -175,6 +203,8 @@ def _ingest(args: argparse.Namespace) -> int:
             strict=args.strict,
             refetch=args.refetch,
             partial_last_bar=args.partial_last_bar,
+            calendar=args.calendar,
+            refresh_before=refresh,
         )
     finally:
         asyncio.run(provider.close())
@@ -187,13 +217,41 @@ def _ingest(args: argparse.Namespace) -> int:
                 if s.quality
                 else ""
             )
+            extra = "".join(
+                f"  {label} {n}"
+                for label, n in (
+                    ("changed", s.changed_rows),
+                    ("missing sessions", s.missing_sessions),
+                    ("conflicting sessions", s.conflicting_sessions),
+                    ("readjusted", s.readjusted_rows),
+                )
+                if n
+            )
             note = f"  {s.error}" if s.error else ""
             print(
                 f"{s.instrument:<24} {s.status:<10} fetched {s.fetched_rows:>8} "
-                f"added {s.added_rows:>8}{quality}{note}"
+                f"added {s.added_rows:>8}  coverage {s.coverage}{extra}{quality}{note}"
             )
+            for a, b in s.uncovered:
+                print(f"  uncovered {_cell(a)} .. {_cell(b)} (asked again on the next run)")
         print(f"rows added: {report.rows_added}")
     return 0 if report.ok else 1
+
+
+def _declare_closed(args: argparse.Namespace) -> int:
+    from vietquant.lake.ingest import declare_closed
+
+    recorded = declare_closed(
+        _lake(args),
+        args.symbols,
+        args.interval,
+        _instant(args.start),
+        _instant(args.end, end_of_day=True),
+        basis=args.basis,
+        venue=args.venue,
+    )
+    print(f"recorded {len(recorded)} closed range(s): {', '.join(recorded)}")
+    return 0
 
 
 def _query(args: argparse.Namespace) -> int:
@@ -256,6 +314,7 @@ def _export(args: argparse.Namespace) -> int:
 _HANDLERS = {
     "info": _info,
     "ingest": _ingest,
+    "declare-closed": _declare_closed,
     "query": _query,
     "compact": _compact,
     "export": _export,

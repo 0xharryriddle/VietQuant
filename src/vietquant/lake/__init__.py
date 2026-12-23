@@ -6,12 +6,13 @@ importing this package does not.  See :mod:`vietquant.lake.store` for the storag
 
 from __future__ import annotations
 
-from vietquant.lake.catalog import DATASETS, CoverageLog, Dataset, Partition
-from vietquant.lake.ingest import IngestReport, SymbolReport, ingest_bars
+from vietquant.lake.catalog import COVERAGE_STATUSES, DATASETS, CoverageLog, Dataset, Partition
+from vietquant.lake.ingest import IngestReport, SymbolReport, declare_closed, ingest_bars
 from vietquant.lake.sink import ParquetEventSink
 from vietquant.lake.store import CompactSummary, Lake, LakeError, WriteSummary, default_root
 
 __all__ = [
+    "COVERAGE_STATUSES",
     "DATASETS",
     "CompactSummary",
     "CoverageLog",
@@ -23,6 +24,7 @@ __all__ = [
     "Partition",
     "SymbolReport",
     "WriteSummary",
+    "declare_closed",
     "default_root",
     "ingest_bars",
 ]

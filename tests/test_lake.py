@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import re
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -19,8 +21,10 @@ from vietquant.adapters import register_provider
 from vietquant.adapters.base import AdapterError, ProviderInfo
 from vietquant.cli.lake import add_lake_parser, run_lake
 from vietquant.core.domain import Bar, Side, to_ns
-from vietquant.lake import Lake, LakeError, ParquetEventSink, ingest_bars
+from vietquant.lake import Lake, LakeError, ParquetEventSink, declare_closed, ingest_bars
 from vietquant.lake.catalog import missing_ranges
+from vietquant.markets import get_market
+from vietquant.markets.base import TradingCalendar
 from vietquant.runtime.events import (
     AccountEvent,
     BarEvent,
@@ -182,6 +186,11 @@ def test_bar_upsert_dedups_and_newest_wins(lake):
     lake.write_bars(bars_table("A", range(10)), "V", "1d")
     again = lake.write_bars(bars_table("A", range(5, 15), close_bump=0.25), "V", "1d")
     assert (again.rows, again.added) == (10, 5)  # 5 replaced, 5 new
+    assert again.changed == 5  # days 5-9 held other closes: superseded, and the write says so
+    same = lake.write_bars(bars_table("A", range(5, 15), close_bump=0.25), "V", "1d")
+    assert (same.added, same.changed) == (0, 0)  # identical rows replace nothing
+    relabelled = lake.write_bars(bars_table("A", range(0, 2)), "V", "1d", source="other")
+    assert (relabelled.added, relabelled.changed) == (0, 2)  # same prices, new lineage
     table = lake.read_bars("V:A", "1d")
     assert len(table) == 15
     closes = dict(zip((t.day for t in table["ts"]), table["close"], strict=True))
@@ -434,9 +443,10 @@ def test_ingest_is_incremental_and_audited(lake):
     ext = ingest_bars(provider, ["HOSE:HPG"], "1d", utc(2025, 1, 1), FEB, lake, now=now)
     assert len(provider.calls) == 3
     sym, _, a, b = provider.calls[-1]
-    assert sym == "HPG" and 0 < (a - JAN).total_seconds() < 1e-3  # asks only for the gap
+    # the gap plus the last three stored bars (29-31 Jan), which are compared and not stored
+    assert sym == "HPG" and a == utc(2025, 1, 29, 12)
     assert b == FEB
-    assert ext.symbols[0].added_rows == 10
+    assert (ext.symbols[0].added_rows, ext.symbols[0].readjusted_rows) == (10, 0)
     table = lake.read_bars("HOSE:HPG", "1d")
     assert len(table) == 33 and list(table["ts"]) == sorted(table["ts"])
     cov = list(lake.coverage().rows())
@@ -487,6 +497,544 @@ def test_missing_ranges():
     gaps = missing_ranges(0, 10_000_000, [(2_000_000, 3_000_000), (6_000_000, 7_000_000)])
     assert gaps == [(0, 1_999_000), (3_001_000, 5_999_000), (7_001_000, 10_000_000)]
     assert missing_ranges(2_500_000, 2_800_000, [(2_000_000, 3_000_000)]) == []
+
+
+# ------------------------------------------------------------------- coverage evidence
+# Oracles: HOSE trading days around Tet 2026 (closed Mon 16 - Fri 20 Feb, HOSE notice of the
+# 2026 calendar); HOSE sessions 09:00-11:30 and 13:00-14:45 Hanoi time (UTC+7).
+HCM = ZoneInfo("Asia/Ho_Chi_Minh")
+TET_SESSIONS = [date(2026, 2, d) for d in (9, 10, 11, 12, 13, 23, 24, 25, 26, 27)]
+LATER = utc(2026, 3, 1)
+
+
+class Scripted:
+    """Serves bars at fixed close stamps; ``closes[i]`` is the close of every bar on call i+1."""
+
+    info = info("scripted")
+
+    def __init__(self, stamps: list[datetime], closes: list[float] | None = None) -> None:
+        self.stamps = stamps
+        self.closes = closes or [10.0]
+        self.calls: list[tuple[datetime, datetime]] = []
+
+    def bars(self, symbol: str, interval: str, start: datetime, end: datetime) -> Table:
+        self.calls.append((start, end))
+        close = self.closes[min(len(self.calls), len(self.closes)) - 1]
+        ts = [t for t in self.stamps if start <= t <= end]
+        n = len(ts)
+        return Table(
+            {
+                "symbol": [symbol] * n,
+                "ts": ts,
+                "open": [10.0] * n,
+                "high": [12.0] * n,
+                "low": [9.0] * n,
+                "close": [close] * n,
+                "volume": [100.0] * n,
+            }
+        )
+
+    async def close(self) -> None:
+        return None
+
+
+class Silent(Scripted):
+    """Answers every request with an empty table."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+
+
+def test_cli_calendar_coverage_and_declared_closure(cli, lake):
+    try:
+        register_provider("silentlake", Silent)
+    except ValueError:
+        pass
+    root = str(lake.root)
+    tet = ("--start", "2026-02-14T09:00:00+07:00", "--end", "2026-02-22T23:00:00+07:00")
+    code, out, _ = cli(
+        "ingest", "silentlake", "--symbols", "HOSE:HPG", *tet, "--calendar", "vn.hose",
+        "--root", root, "--json",
+    )  # fmt: skip
+    assert code == 0 and json.loads(out)["symbols"][0]["coverage"] == "closed"
+    week = ("--start", "2026-02-02", "--end", "2026-02-06")
+    args = ("--symbols", "HOSE:VNM", *week, "--calendar", "vn.hose", "--root", root)
+    code, out, _ = cli("ingest", "silentlake", *args)
+    assert code == 0 and "empty" in out and "coverage uncovered" in out
+    assert "asked again on the next run" in out
+    blank = ("--symbols", "HOSE:VNM", *week, "--basis", " ", "--root", root)
+    code, _, err = cli("declare-closed", *blank)
+    assert code == 2 and "basis" in err
+    code, out, _ = cli(
+        "declare-closed", "--symbols", "HOSE:VNM", *week, "--basis", "HOSE notice 99",
+        "--root", root,
+    )  # fmt: skip
+    assert code == 0 and "HOSE:VNM" in out
+    code, out, _ = cli("ingest", "silentlake", *args, "--json")
+    assert json.loads(out)["symbols"][0]["status"] == "up_to_date"
+    code, out, _ = cli("info", "--coverage", "--root", root, "--json")
+    rows = {r["instrument"]: r for r in json.loads(out)["rows"]}
+    assert rows["HOSE:VNM"]["basis"] == "HOSE notice 99" and rows["HOSE:HPG"]["status"] == "closed"
+
+
+def test_p10_empty_answer_is_asked_again_and_a_revision_is_reported(lake):
+    day, now = utc(2025, 1, 2), utc(2025, 1, 6)
+    # call 1 answers with an empty table (an outage); call 2 closes at 10; then revised to 11
+    provider = Scripted([], closes=[10.0, 10.0, 11.0, 11.0])
+
+    def run(**kwargs):
+        report = ingest_bars(provider, ["Z:A"], "1d", day, day, lake, strict=True, **kwargs)
+        return report.symbols[0]
+
+    first = run(now=now)
+    assert (first.status, first.coverage, len(provider.calls)) == ("empty", "uncovered", 1)
+    provider.stamps = [day]
+    second = run(now=now)
+    assert len(provider.calls) == 2  # not "up_to_date": the empty answer proved nothing
+    assert (second.status, second.added_rows, second.coverage) == ("fetched", 1, "unchecked")
+    revised = run(now=LATER, refetch=True)  # the vendor revised the close from 10 to 11
+    assert (revised.added_rows, revised.changed_rows) == (0, 1)
+    assert lake.read_bars("Z:A", "1d")["close"] == (11.0,)
+    (row,) = lake.coverage().rows()
+    assert row["as_of"] == LATER  # the refetched answer superseded the first one
+    same = run(now=LATER, refetch=True)
+    assert (same.changed_rows, len(provider.calls)) == (0, 4)
+
+
+@pytest.mark.parametrize("hour", [8, 17])  # 15:00 Hanoi, and the local midnight ending the day
+def test_tet_is_no_gap_but_a_missing_trading_day_is(lake, hour):
+    stamps = [datetime.combine(d, time(hour), UTC) for d in TET_SESSIONS]
+    a, b = datetime(2026, 2, 9, tzinfo=HCM), datetime(2026, 2, 27, 23, tzinfo=HCM)
+    whole = Scripted(stamps)
+    full = ingest_bars(whole, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=LATER)
+    assert (full.symbols[0].coverage, full.symbols[0].missing_sessions) == ("complete", 0)
+    gappy = Scripted([t for t in stamps if t.day != 11])
+    holed = ingest_bars(gappy, ["HOSE:BBB"], "1d", a, b, lake, calendar="vn.hose", now=LATER)
+    assert (holed.symbols[0].coverage, holed.symbols[0].missing_sessions) == ("partial", 1)
+
+
+def test_a_second_stamp_convention_for_the_same_session_is_flagged_and_kept(lake):
+    days = [date(2026, 2, d) for d in (2, 3, 4, 5, 6)]  # Monday to Friday, all HOSE sessions
+    a, b = datetime(2026, 2, 2, tzinfo=HCM), datetime(2026, 2, 7, 12, tzinfo=HCM)
+    midnight = Scripted([datetime.combine(d, time(17), UTC) for d in days])  # 00:00 next day
+    first = ingest_bars(midnight, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=LATER)
+    assert (first.symbols[0].coverage, first.symbols[0].conflicting_sessions) == ("complete", 0)
+    afternoon = Scripted([datetime.combine(d, time(8), UTC) for d in days])  # 15:00 that day
+    with pytest.warns(UserWarning, match="more than one daily bar"):
+        again = ingest_bars(
+            afternoon, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=LATER, refetch=True
+        )
+    s = again.symbols[0]
+    assert (s.added_rows, s.conflicting_sessions, s.coverage) == (5, 5, "conflict")
+    assert len(lake.read_bars("HOSE:AAA", "1d")) == 10  # nothing was dropped silently
+    later = ingest_bars(afternoon, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=LATER)
+    assert later.symbols[0].coverage == "conflict"  # the evidence stays until a rebuild
+    # stamps 15 hours apart on consecutive sessions are not a conflict
+    alternating = [datetime.combine(d, time(17 if d.day % 2 else 8), UTC) for d in days]
+    mixed = ingest_bars(
+        Scripted(alternating), ["HOSE:BBB"], "1d", a, b, lake, calendar="vn.hose", now=LATER
+    )
+    assert (mixed.symbols[0].coverage, mixed.symbols[0].conflicting_sessions) == ("complete", 0)
+
+
+class Adjusted:
+    """Daily bars at one flat ``price``; changing it re-adjusts the source's whole history."""
+
+    info = info("adjusted")
+
+    def __init__(self, stamps: list[datetime]) -> None:
+        self.stamps, self.price = stamps, 100.0
+        self.calls: list[tuple[datetime, datetime]] = []
+
+    def bars(self, symbol: str, interval: str, start: datetime, end: datetime) -> Table:
+        self.calls.append((start, end))
+        ts = [t for t in self.stamps if start <= t <= end]
+        n, p = len(ts), self.price
+        prices = {c: [p] * n for c in ("open", "high", "low", "close")}
+        return Table({"symbol": [symbol] * n, "ts": ts, **prices, "volume": [100.0] * n})
+
+    async def close(self) -> None:
+        return None
+
+
+def test_a_source_that_readjusted_its_history_is_reported(lake):
+    days = (utc(2026, 1, 5, 8) + timedelta(days=k) for k in range(33))  # 5 Jan - 6 Feb 2026
+    provider = Adjusted([t for t in days if t.weekday() < 5])  # HOSE sessions: no holiday
+    start, january = datetime(2026, 1, 5, tzinfo=HCM), datetime(2026, 1, 30, 23, tzinfo=HCM)
+    first = ingest_bars(provider, ["HOSE:AAA"], "1d", start, january, lake, calendar="vn.hose",
+                        now=LATER)  # fmt: skip
+    assert (first.symbols[0].added_rows, first.symbols[0].coverage) == (20, "complete")
+    provider.price = 50.0  # a 2-for-1 split, applied by the source to every past bar
+    week = datetime(2026, 2, 6, 23, tzinfo=HCM)
+    with pytest.warns(UserWarning, match="history re-adjusted"):
+        report = ingest_bars(
+            provider, ["HOSE:AAA"], "1d", start, week, lake, calendar="vn.hose", now=LATER
+        )
+    s = report.symbols[0]
+    # 28, 29 and 30 Jan were asked for again: all three now close at 50 at the source
+    assert (s.readjusted_rows, s.added_rows, s.changed_rows) == (3, 5, 0)
+    stored = lake.read_bars("HOSE:AAA", "1d")
+    closes = dict(zip(stored["ts"], stored["close"], strict=True))
+    assert (closes[utc(2026, 1, 30, 8)], closes[utc(2026, 2, 2, 8)]) == (100.0, 50.0)
+    # a source that changed nothing raises no warning
+    lake2 = Lake(lake.root.parent / "lake2")
+    provider.price = 100.0
+    ingest_bars(provider, ["HOSE:AAA"], "1d", start, january, lake2, calendar="vn.hose", now=LATER)
+    same = ingest_bars(provider, ["HOSE:AAA"], "1d", start, week, lake2, calendar="vn.hose",
+                       now=LATER)  # fmt: skip
+    assert same.symbols[0].readjusted_rows == 0
+
+
+def test_a_hole_the_source_fills_after_readjusting_is_not_stored(lake):
+    days = (utc(2026, 1, 5, 8) + timedelta(days=k) for k in range(33))  # 5 Jan - 6 Feb 2026
+    sessions = [t for t in days if t.weekday() < 5]
+    hole = utc(2026, 1, 29, 8)
+    provider = Adjusted([t for t in sessions if t != hole])
+    start, january = datetime(2026, 1, 5, tzinfo=HCM), datetime(2026, 1, 30, 23, tzinfo=HCM)
+    ingest_bars(provider, ["HOSE:AAA"], "1d", start, january, lake, calendar="vn.hose", now=LATER)
+    provider.stamps, provider.price = sessions, 50.0  # the source now has 29 Jan, at 50
+    week = datetime(2026, 2, 6, 23, tzinfo=HCM)
+    with pytest.warns(UserWarning, match="history re-adjusted"):
+        report = ingest_bars(
+            provider, ["HOSE:AAA"], "1d", start, week, lake, calendar="vn.hose", now=LATER
+        )
+    s = report.symbols[0]
+    assert (s.readjusted_rows, s.added_rows) == (3, 5)  # 27, 28 and 30 Jan; 2-6 Feb
+    stored = lake.read_bars("HOSE:AAA", "1d")
+    assert hole not in stored["ts"] and len(stored) == 19 + 5  # 100, 100, (hole), 100, then 50
+
+
+def test_daily_bars_on_another_clock_are_refused_and_17z_bars_pass_the_gate(lake):
+    days = [date(2026, 2, d) for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13)]  # two HOSE weeks
+    a, friday = datetime(2026, 2, 2, tzinfo=HCM), datetime(2026, 2, 7, 12, tzinfo=HCM)
+    midnight = Scripted([datetime.combine(d, time(17), UTC) for d in days])  # 00:00 next day
+    first = ingest_bars(midnight, ["HOSE:AAA"], "1d", a, friday, lake, calendar="vn.hose",
+                        now=LATER, strict=True)  # fmt: skip
+    s = first.symbols[0]
+    # a stamp at the midnight ending a session dates that session, so nothing is off calendar
+    assert (s.status, s.added_rows, s.quality["missing_bars"]) == ("fetched", 5, 0)
+    assert "off_calendar" not in s.quality["issues"]
+    afternoon = Scripted([datetime.combine(d, time(8), UTC) for d in days])  # 15:00 that day
+    b = datetime(2026, 2, 14, 12, tzinfo=HCM)
+    again = ingest_bars(afternoon, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=LATER)
+    s = again.symbols[0]
+    assert (s.status, s.added_rows, again.ok) == ("rejected", 0, False)
+    assert "(17:00:00 UTC stored, 08:00:00 UTC at the source now)" in s.error
+    assert len(lake.read_bars("HOSE:AAA", "1d")) == 5
+
+
+def test_intraday_bars_on_another_clock_warn_and_only_new_bars_are_stored(lake):
+    hours = [utc(2026, 2, 2, h) for h in range(12)]
+    ingest_bars(Scripted(hours), ["X:A"], "1h", utc(2026, 2, 2), utc(2026, 2, 2, 11, 30), lake,
+                now=LATER)  # fmt: skip
+    shifted = Scripted([utc(2026, 2, 2, h, 30) for h in range(18)])  # now stamped at :30
+    with pytest.warns(UserWarning, match=r"another clock \(11:00:00 UTC stored, 11:30:00 UTC"):
+        report = ingest_bars(shifted, ["X:A"], "1h", utc(2026, 2, 2), utc(2026, 2, 2, 18), lake,
+                             now=LATER)  # fmt: skip
+    assert report.symbols[0].added_rows == 6  # 12:30 to 17:30
+    stored = lake.read_bars("X:A", "1h")["ts"]
+    assert [t for t in stored if t.minute == 30] == [utc(2026, 2, 2, h, 30) for h in range(12, 18)]
+
+
+def test_a_source_with_less_history_than_the_lake_is_no_clock_change(lake):
+    stored = [datetime.combine(date(2026, 2, d), time(8), UTC) for d in (2, 3, 4, 5, 6)]
+    a, friday = datetime(2026, 2, 2, tzinfo=HCM), datetime(2026, 2, 6, 23, tzinfo=HCM)
+    ingest_bars(Scripted(stored), ["HOSE:AAA"], "1d", a, friday, lake, calendar="vn.hose",
+                now=LATER)  # fmt: skip
+    # the source now starts on 9 Feb, same clock; the request starts on 11 Feb, so it is asked
+    # from the stored 4 Feb on and answers 9 and 10 Feb, on dates the lake does not hold
+    later = Scripted([datetime.combine(date(2026, 2, d), time(8), UTC) for d in range(9, 14)])
+    b = datetime(2026, 2, 13, 23, tzinfo=HCM)
+    report = ingest_bars(later, ["HOSE:AAA"], "1d", datetime(2026, 2, 11, tzinfo=HCM), b, lake,
+                         calendar="vn.hose", now=LATER)  # fmt: skip
+    s = report.symbols[0]
+    assert (s.status, s.added_rows, s.error) == ("fetched", 3, "")
+    assert later.calls[-1][0] == stored[2]
+
+
+def test_a_filled_hole_is_compared_on_both_sides_and_a_backfill_on_another_clock_refused(lake):
+    days = (utc(2026, 1, 5, 8) + timedelta(days=k) for k in range(26))  # 5-30 Jan 2026
+    provider = Adjusted([t for t in days if t.weekday() < 5])
+    first, end = datetime(2026, 1, 5, tzinfo=HCM), datetime(2026, 1, 30, 23, tzinfo=HCM)
+    friday, monday = datetime(2026, 1, 9, 23, tzinfo=HCM), datetime(2026, 1, 19, tzinfo=HCM)
+    for a, b in ((first, friday), (monday, end)):  # 5-9 and 19-30 Jan stored
+        ingest_bars(provider, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=LATER)
+    provider.price = 50.0  # 12-16 Jan are missing; the source re-adjusted everything since
+    with pytest.warns(UserWarning, match="history re-adjusted"):
+        report = ingest_bars(provider, ["HOSE:AAA"], "1d", first, end, lake, calendar="vn.hose",
+                             now=LATER)  # fmt: skip
+    s = report.symbols[0]
+    assert (s.readjusted_rows, s.added_rows) == (6, 5)  # 7-9 and 19-21 Jan; 12-16 Jan stored
+    # a backfill before the stored range, from a source that now stamps 07:45 instead of 08:00
+    lake2 = Lake(lake.root.parent / "lake2")
+    sessions = [utc(2026, 1, d) for d in (5, 6, 7, 8, 9, 12, 13, 14, 15, 16)]
+    old = Scripted([t.replace(hour=8) for t in sessions[5:]])
+    ingest_bars(old, ["HOSE:AAA"], "1d", datetime(2026, 1, 12, tzinfo=HCM), end, lake2,
+                calendar="vn.hose", now=LATER)  # fmt: skip
+    moved = Scripted([t.replace(hour=7, minute=45) for t in sessions])
+    back = ingest_bars(moved, ["HOSE:AAA"], "1d", first, end, lake2, calendar="vn.hose",
+                       now=LATER).symbols[0]  # fmt: skip
+    assert (back.status, back.added_rows) == ("rejected", 0)
+    assert "(08:00:00 UTC stored, 07:45:00 UTC at the source now)" in back.error
+
+
+class Early(Scripted):
+    """``Scripted``, answering from a week before the requested start."""
+
+    def bars(self, symbol: str, interval: str, start: datetime, end: datetime) -> Table:
+        return super().bars(symbol, interval, start - timedelta(days=7), end)
+
+
+def test_rows_before_the_requested_range_are_never_stored(lake):
+    stamps = [datetime.combine(date(2026, 2, d), time(8), UTC) for d in (2, 3, 4, 5, 6, 9, 10)]
+    a, b = datetime(2026, 2, 9, tzinfo=HCM), datetime(2026, 2, 10, 23, tzinfo=HCM)
+    report = ingest_bars(Early(stamps), ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose",
+                         now=LATER)  # fmt: skip
+    assert report.symbols[0].added_rows == 2
+    assert lake.read_bars("HOSE:AAA", "1d")["ts"] == tuple(stamps[5:])
+
+
+@pytest.mark.parametrize("market", ["us.equity", "vn.hose"])
+@pytest.mark.parametrize("opens", [True, False], ids=["opening-midnight", "closing-midnight"])
+def test_daily_bars_at_a_local_midnight_are_covered_by_their_own_convention(lake, market, opens):
+    cal = get_market(market).calendar
+    days = cal.trading_days(date(2026, 2, 2), date(2026, 3, 31))  # US summer time from 8 March
+    after = timedelta(days=0 if opens else 1)  # the midnight opening the day, or ending it
+    stamps = [datetime.combine(d + after, time(0), cal.tz) for d in days]
+    provider = Scripted(stamps)
+    a, b = stamps[0] - timedelta(hours=12), stamps[-1] + timedelta(hours=12)
+    june = utc(2026, 6, 1)
+    first = ingest_bars(provider, ["X:AAA"], "1d", a, b, lake, calendar=market, now=june,
+                        strict=True)  # fmt: skip
+    s = first.symbols[0]
+    assert (s.status, s.coverage, s.missing_sessions, s.added_rows) == (
+        "fetched", "complete", 0, len(days)
+    )  # fmt: skip
+    assert s.quality["missing_bars"] == 0 and "off_calendar" not in s.quality["issues"]
+    again = ingest_bars(provider, ["X:AAA"], "1d", a, b, lake, calendar=market, now=june)
+    assert (again.symbols[0].status, again.symbols[0].coverage) == ("up_to_date", "complete")
+    assert len(provider.calls) == 1  # nothing was asked again
+
+
+class Publishing(Scripted):
+    """``Scripted`` bars, each served only from the instant it is published (``self.now`` is
+    the time of the run)."""
+
+    def __init__(self, stamps: list[datetime], published: list[datetime]) -> None:
+        super().__init__(stamps)
+        self.all, self.published = stamps, published
+        self.now = published[0]
+
+    def bars(self, symbol: str, interval: str, start: datetime, end: datetime) -> Table:
+        self.stamps = [t for t, p in zip(self.all, self.published, strict=True) if p <= self.now]
+        return super().bars(symbol, interval, start, end)
+
+
+#: Daily stamp conventions: the trading date and the venue's local close -> the stamp.
+STAMPS = {
+    "close": lambda day, close, tz: datetime.combine(day, close, tz),
+    "closing-midnight": lambda day, close, tz: datetime.combine(day + timedelta(1), time(0), tz),
+    "opening-midnight": lambda day, close, tz: datetime.combine(day, time(0), tz),
+    "utc-date": lambda day, close, tz: datetime.combine(day, time(0), UTC),
+}
+
+
+def _calendar(name: str) -> TradingCalendar:
+    """A registered venue's calendar, or ``london.7d``: every day, all day, London time."""
+    if name == "london.7d":
+        return TradingCalendar(name, ZoneInfo("Europe/London"), (), weekmask=range(7))
+    return get_market(name).calendar
+
+
+#: Venue, the local time its daily bars close, and a stretch of trading days.
+PERIODS = [
+    ("us.equity", time(16), date(2026, 3, 2), date(2026, 3, 20)),  # summer time from 8 March
+    ("us.equity", time(16), date(2026, 10, 19), date(2026, 11, 13)),  # winter time, 1 November
+    ("fx.spot", time(17), date(2026, 3, 2), date(2026, 3, 20)),  # trades on Sunday 8 March
+    ("vn.hose", time(15), date(2026, 3, 2), date(2026, 3, 27)),
+    ("london.7d", time(19), date(2026, 3, 16), date(2026, 4, 3)),  # summer time from 29 March
+    ("london.7d", time(19), date(2026, 10, 12), date(2026, 10, 30)),  # winter time, 25 October
+]
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+@pytest.mark.parametrize("convention", list(STAMPS))
+@pytest.mark.parametrize(("market", "close", "first", "last"), PERIODS)
+def test_daily_ingest_at_random_times_ends_with_every_bar_and_full_coverage(
+    tmp_path, market, close, first, last, convention, seed
+):
+    rng, cal = random.Random(f"{market}{first}{convention}{seed}"), _calendar(market)
+    days, tz = cal.trading_days(first, last), cal.tz
+    stamps = [STAMPS[convention](d, close, tz) for d in days]
+    closes = [datetime.combine(d, close, tz) for d in days]
+    published = [t + timedelta(hours=rng.uniform(0, 5)) for t in closes]  # 0-5 h after the close
+    provider, lake = Publishing(stamps, published), Lake(tmp_path / "lake")
+    history = stamps[0]  # a trading day before it would hold a bar the provider never had
+    runs, now = [], history + timedelta(hours=rng.uniform(0, 24))
+    while now < published[-1]:  # random times, some days apart, many answers empty
+        runs.append(now)
+        now += timedelta(hours=rng.uniform(2, 40))
+    for day in (first + timedelta(k) for k in range((last - first).days)):
+        if (
+            datetime.combine(day, time(0), tz).utcoffset()
+            != datetime.combine(day + timedelta(1), time(0), tz).utcoffset()
+        ):  # the clocks change on ``day``: just after its close, and at 00:30 next day
+            forced = [datetime.combine(day, close, tz) + timedelta(seconds=1),
+                      datetime.combine(day + timedelta(1), time(0, 30), tz)]  # fmt: skip
+            # each is the first run to see the bar before it: no other run in the 30 h before
+            runs = [t for t in runs if not any(f - timedelta(hours=30) <= t < f for f in forced)]
+            runs += forced
+    for now in sorted(t for t in runs if history < t < published[-1]):
+        held = set(lake.read_bars("X:AAA", "1d")["ts"])
+        due = min((t for t in stamps if t not in held), default=now)
+        # a rolling window that never starts after a bar the lake does not hold yet
+        start = max(history, min(due, now) - timedelta(hours=rng.uniform(0, 72)))
+        provider.now = now
+        ingest_bars(provider, ["X:AAA"], "1d", start, now, lake, calendar=cal, now=now)
+    end = stamps[-1] + timedelta(hours=12)  # before the next bar could be due
+    provider.now = now = max(end, published[-1]) + timedelta(minutes=1)
+    final = ingest_bars(provider, ["X:AAA"], "1d", history, end, lake, calendar=cal,
+                        now=now).symbols[0]  # fmt: skip
+    assert lake.read_bars("X:AAA", "1d")["ts"] == tuple(sorted(stamps))
+    assert (final.coverage, final.missing_sessions) == ("complete", 0)
+    asked = len(provider.calls)
+    again = ingest_bars(provider, ["X:AAA"], "1d", history, end, lake, calendar=cal,
+                        now=now).symbols[0]  # fmt: skip
+    assert (again.status, again.coverage, len(provider.calls)) == ("up_to_date", "complete", asked)
+
+
+@pytest.mark.parametrize("hour", [12, 14, 15, 17])
+def test_a_half_day_bar_not_published_yet_is_asked_for_again(lake, hour):
+    """New York closes at 13:00 on 24 December 2025.  A source that stamps the real close has no
+    bar yet when a run comes after 13:00; the day must not count as covered."""
+    cal = get_market("us.equity").calendar
+    days = cal.trading_days(date(2025, 12, 15), date(2026, 1, 2))
+    half = date(2025, 12, 24)
+    stamps = [datetime.combine(d, time(13 if d == half else 16), cal.tz) for d in days]
+    provider = Scripted([t for t in stamps if t.date() < half])
+    now = datetime.combine(half, time(hour), cal.tz)
+    ingest_bars(provider, ["X:AAA"], "1d", stamps[0], now, lake, calendar=cal, now=now)
+    provider.stamps, now = stamps, stamps[-1] + timedelta(hours=9)
+    s = ingest_bars(provider, ["X:AAA"], "1d", stamps[0], now, lake, calendar=cal, now=now)
+    assert lake.read_bars("X:AAA", "1d")["ts"] == tuple(stamps)
+    assert (s.symbols[0].coverage, s.symbols[0].missing_sessions) == ("complete", 0)
+
+
+class Readjusting(Adjusted):
+    """``Adjusted`` on the HOSE sessions of 5 Jan - 13 Feb 2026, at the class's current price."""
+
+    current = 100.0
+
+    def __init__(self) -> None:
+        days = (utc(2026, 1, 5, 8) + timedelta(days=k) for k in range(40))
+        super().__init__([t for t in days if t.weekday() < 5])
+        self.price = Readjusting.current
+
+
+def test_cli_reports_readjusted_rows_in_text_and_json(cli, lake, monkeypatch):
+    try:
+        register_provider("readjustedlake", Readjusting)
+    except ValueError:
+        pass
+    provider = Readjusting  # the CLI builds a new instance per run
+    root = str(lake.root)
+    january = ("--start", "2026-01-05", "--end", "2026-01-30", "--calendar", "vn.hose")
+    code, out, _ = cli("ingest", "readjustedlake", "--symbols", "HOSE:AAA", *january,
+                       "--root", root)  # fmt: skip
+    assert code == 0 and "readjusted" not in out  # shown only when it is not zero
+    monkeypatch.setattr(provider, "current", 50.0)  # a 2-for-1 split applied to every past bar
+    week = ("--start", "2026-01-05", "--end", "2026-02-06", "--calendar", "vn.hose")
+    with pytest.warns(UserWarning, match="history re-adjusted"):
+        code, out, _ = cli("ingest", "readjustedlake", "--symbols", "HOSE:AAA", *week,
+                           "--root", root)  # fmt: skip
+    assert code == 0 and re.search(r"  coverage \w+.*  readjusted [1-9]", out)
+    monkeypatch.setattr(provider, "current", 25.0)
+    week_json = ("--start", "2026-01-05", "--end", "2026-02-13", "--calendar", "vn.hose")
+    with pytest.warns(UserWarning, match="history re-adjusted"):
+        code, out, _ = cli("ingest", "readjustedlake", "--symbols", "HOSE:AAA", *week_json,
+                           "--root", root, "--json")  # fmt: skip
+    assert code == 0 and json.loads(out)["symbols"][0]["readjusted_rows"] > 0
+
+
+def test_quality_of_a_complete_series_counts_the_venue_sessions(lake):
+    hose = get_market("vn.hose").calendar
+    days = hose.trading_days(date(2026, 1, 5), date(2026, 3, 31))  # Tet 16-20 Feb is closed
+    provider = Adjusted([datetime.combine(d, time(8), UTC) for d in days])
+    a, b = datetime(2026, 1, 5, tzinfo=HCM), datetime(2026, 3, 31, 23, tzinfo=HCM)
+    now = utc(2026, 4, 1)
+    full = ingest_bars(provider, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=now)
+    quality = full.symbols[0].quality
+    assert (quality["missing_bars"], quality["ok"]) == (0, True) and "gap" not in quality["issues"]
+    # without a calendar the five Tet weekdays read as missing bars
+    blind = ingest_bars(provider, ["HOSE:BBB"], "1d", a, b, lake, now=now)
+    assert blind.symbols[0].quality["missing_bars"] == 5
+    assert blind.symbols[0].quality["score"] < quality["score"]
+
+
+def test_vendor_lag_leaves_the_tail_uncovered_until_its_bars_arrive(lake):
+    days = [utc(2026, 2, d, 8) for d in (2, 3, 4, 5, 6)]  # Monday to Friday, 15:00 Hanoi
+    a, b = datetime(2026, 2, 2, tzinfo=HCM), datetime(2026, 2, 6, 23, tzinfo=HCM)
+    lagging = Scripted(days[:3])  # Thursday and Friday not published yet
+    s = ingest_bars(lagging, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=LATER)
+    s = s.symbols[0]
+    assert s.coverage == "uncovered" and s.uncovered[0][1] == b
+    assert 0 < (s.uncovered[0][0] - days[2]).total_seconds() < 1e-3
+    lagging.stamps = days
+    s = ingest_bars(lagging, ["HOSE:AAA"], "1d", a, b, lake, calendar="vn.hose", now=LATER)
+    # the tail plus the three stored bars before it, compared and not stored again
+    assert lagging.calls[-1][0] == days[0]
+    assert (s.symbols[0].added_rows, s.symbols[0].coverage) == (2, "complete")
+
+
+def test_intraday_session_without_bars_is_counted_missing(lake):
+    def at(h: int, m: int) -> datetime:
+        return datetime.combine(date(2026, 1, 5), time(h, m), HCM)
+
+    morning = [at(9, 20) + timedelta(minutes=5 * i) for i in range(27)]  # 09:20 .. 11:30
+    afternoon = [at(13, 5) + timedelta(minutes=5 * i) for i in range(20)]  # 13:05 .. 14:40
+    a, b = at(8, 0), at(14, 40)
+    whole = Scripted(morning + afternoon)
+    s = ingest_bars(whole, ["HOSE:AAA"], "5m", a, b, lake, calendar="vn.hose", now=LATER)
+    assert (s.symbols[0].coverage, s.symbols[0].missing_sessions) == ("complete", 0)
+    half = Scripted(afternoon)
+    s = ingest_bars(half, ["HOSE:BBB"], "5m", a, b, lake, calendar="vn.hose", now=LATER)
+    assert (s.symbols[0].coverage, s.symbols[0].missing_sessions) == ("partial", 1)
+
+
+def test_refresh_before_asks_again_for_ranges_fetched_earlier(lake):
+    provider = FakeProvider()
+    jan = (utc(2025, 1, 1), JAN)
+    ingest_bars(provider, ["HOSE:HPG"], "1d", *jan, lake, now=utc(2025, 3, 1))
+    fresh = {"now": utc(2025, 3, 2), "refresh_before": utc(2025, 3, 1)}
+    ingest_bars(provider, ["HOSE:HPG"], "1d", *jan, lake, **fresh)
+    assert len(provider.calls) == 1  # fetched at the cut-off: fresh enough
+    stale = {"now": utc(2025, 3, 9), "refresh_before": utc(2025, 3, 5)}
+    again = ingest_bars(provider, ["HOSE:HPG"], "1d", *jan, lake, **stale)
+    assert len(provider.calls) == 2
+    assert (again.symbols[0].added_rows, again.symbols[0].changed_rows) == (0, 0)
+    (row,) = lake.coverage().rows()
+    assert row["as_of"] == utc(2025, 3, 9)
+    with pytest.raises(LakeError, match="refresh_before"):
+        ingest_bars(provider, ["HOSE:HPG"], "1d", *jan, lake, refresh_before=datetime(2025, 3, 5))
+
+
+def test_declare_closed_needs_a_basis_and_a_range_without_bars(lake):
+    a, b = utc(2025, 3, 3), utc(2025, 3, 7, 23)  # Monday to Friday: a suspension week
+    with pytest.raises(LakeError, match="basis"):
+        declare_closed(lake, ["HOSE:HPG"], "1d", a, b, basis="  ")
+    notice = "HOSE decision 123/QD-SGDHCM: trading suspended"
+    got = declare_closed(lake, ["HPG"], "1d", a, b, basis=notice, venue="HOSE", now=LATER)
+    assert got == ["HOSE:HPG"]
+    (row,) = lake.coverage().rows()
+    assert (row["status"], row["source"], row["basis"]) == ("closed", "declared", notice)
+    provider = FakeProvider()
+    report = ingest_bars(provider, ["HOSE:HPG"], "1d", a, b, lake, now=LATER)
+    assert not provider.calls and report.symbols[0].coverage == "closed"
+    ingest_bars(provider, ["HOSE:VNM"], "1d", a, b, lake, now=LATER)
+    with pytest.raises(LakeError, match="holds 5 bar"):
+        declare_closed(lake, ["HOSE:VNM"], "1d", a, b, basis="a mistake")
+    with pytest.raises(LakeError, match="VENUE:SYMBOL"):
+        declare_closed(lake, ["VNM"], "1d", a, b, basis="no venue")
 
 
 # --------------------------------------------------------------------------- compaction

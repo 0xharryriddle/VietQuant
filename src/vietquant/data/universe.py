@@ -7,22 +7,31 @@ strategy can only see what was knowable then.
 
 * :class:`Listing` -- one listing spell of a symbol on a market: ``[start, end)``.  A venue
   transfer (for example HNX -> HOSE on 2026-12-28) is two spells; a delisting is a final spell
-  with an ``end``.  ``delist_value`` is the per-share cash a holder receives when the final spell
-  ends (``None`` = the last traded close; ``0`` = a total loss).
+  with an ``end``.  A spell with an ``end`` may say what a holder gets when it ends:
+  ``delist_value`` is the per-share cash (``0`` = a total loss), ``successor`` the symbol the
+  shares become (a ticker change or share exchange, ``ratio`` new shares per old share).  The
+  final spell without either pays the last traded close.
 * :class:`Membership` -- one spell of a symbol in an index: ``[start, end)``.
+
+A spell *ends the security* held under its symbol when it carries ``delist_value`` or
+``successor``, or when it is the final spell and has an ``end`` (:meth:`Universe.ends`); the same
+ticker may list again later as another company.  Between two other spells the shares carry over
+(a venue transfer); a gap between two such spells on the same market is unexplained
+(:meth:`Universe.gaps`).
 
 Dates are calendar dates in the venue's local time; spells are half-open, so a symbol whose
 spell ends on ``D`` is not listed on ``D``.
 
 CSV loaders (:func:`load_listings_csv`, :func:`load_memberships_csv`, :func:`universe_from_csv`)
-read ISO dates and exact ``Decimal`` values and name the offending line on any error.
+and the record parsers (:func:`parse_listing`, :func:`parse_membership`) read ISO dates and exact
+``Decimal`` values and name the offending line or record on any error.
 """
 
 from __future__ import annotations
 
 import csv
 from bisect import bisect_right
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -39,7 +48,10 @@ def _check_spell(start: object, end: object, what: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Listing:
-    """``symbol`` traded on ``market`` (a market id like ``"vn.hose"``) during ``[start, end)``."""
+    """``symbol`` traded on ``market`` (a market id like ``"vn.hose"``) during ``[start, end)``.
+
+    When the spell ends, a holder receives ``delist_value`` cash per share, or ``ratio`` (default
+    1) shares of ``successor`` per share; the two exclude each other and both need an ``end``."""
 
     symbol: str
     market: str
@@ -47,6 +59,8 @@ class Listing:
     end: date | None = None
     delist_value: Decimal | None = None
     reason: str = ""
+    successor: str | None = None
+    ratio: Decimal | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol:
@@ -61,9 +75,28 @@ class Listing:
                 raise ValueError(f"{self.symbol}: delist_value must be nonnegative")
             if self.end is None:
                 raise ValueError(f"{self.symbol}: delist_value needs an end date")
+        if self.successor is not None:
+            if not isinstance(self.successor, str) or not self.successor:
+                raise ValueError(f"{self.symbol}: successor must be a non-empty string")
+            if self.successor == self.symbol:
+                raise ValueError(f"{self.symbol}: successor must be another symbol")
+            if self.end is None:
+                raise ValueError(f"{self.symbol}: successor needs an end date")
+            if self.delist_value is not None:
+                raise ValueError(f"{self.symbol}: give delist_value or successor, not both")
+        if self.ratio is not None:
+            if self.successor is None:
+                raise ValueError(f"{self.symbol}: ratio needs a successor")
+            if not isinstance(self.ratio, Decimal) or not self.ratio.is_finite() or self.ratio <= 0:
+                raise ValueError(f"{self.symbol}: ratio must be a positive finite Decimal")
 
     def covers(self, day: date) -> bool:
         return self.start <= day and (self.end is None or day < self.end)
+
+    @property
+    def share_ratio(self) -> Decimal:
+        """Successor shares per share (``ratio``, default 1)."""
+        return Decimal(1) if self.ratio is None else self.ratio
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,8 +139,20 @@ class Universe:
         for symbol, spells in by_symbol.items():
             spells.sort(key=lambda s: s.start)
             _no_overlap(spells, f"{symbol} listings")
-            if any(s.delist_value is not None for s in spells[:-1]):
-                raise ValueError(f"{symbol}: only the final listing spell may carry delist_value")
+        continued: set[str] = set()
+        for symbol, spells in by_symbol.items():
+            for spell in spells:
+                successor = spell.successor
+                if successor is None:
+                    continue
+                assert spell.end is not None
+                later = by_symbol.get(successor, [])
+                if not any(s.end is None or s.end > spell.end for s in later):
+                    raise ValueError(
+                        f"{symbol}: successor {successor} has no listing on or after {spell.end}"
+                    )
+                if later[0].start >= spell.end:
+                    continued.add(successor)
         by_index: dict[str, dict[str, list[Membership]]] = {}
         for member in memberships:
             if not isinstance(member, Membership):
@@ -118,6 +163,7 @@ class Universe:
                 spells.sort(key=lambda s: s.start)
                 _no_overlap(spells, f"{index}/{symbol} membership")
         self._listings = {s: tuple(v) for s, v in sorted(by_symbol.items())}
+        self._continued = frozenset(continued)
         self._starts = {s: [x.start for x in v] for s, v in self._listings.items()}
         self._members = {
             i: {s: tuple(v) for s, v in sorted(m.items())} for i, m in sorted(by_index.items())
@@ -177,9 +223,56 @@ class Universe:
             return None
         return spells[-1]
 
+    def ends(self, symbol: str) -> tuple[Listing, ...]:
+        """The spells whose end ends the security held under ``symbol``, in date order: every
+        spell with a ``delist_value`` or a ``successor``, and the final spell if it has an
+        ``end``.  Shares held then are paid out or converted; a later spell is a new security."""
+        spells = self._listings.get(symbol, ())
+        last = len(spells) - 1
+        return tuple(
+            s
+            for i, s in enumerate(spells)
+            if s.end is not None
+            and (i == last or s.delist_value is not None or s.successor is not None)
+        )
+
+    def gaps(self, symbol: str) -> tuple[tuple[Listing, Listing], ...]:
+        """Consecutive spells on the same market with days between them and nothing ending the
+        security in between (no ``delist_value``, no ``successor``): the shares carry over,
+        although the ticker may name another company after the gap."""
+        spells = self._listings.get(symbol, ())
+        return tuple(
+            (a, b)
+            for a, b in zip(spells, spells[1:], strict=False)
+            if a.end is not None
+            and a.end < b.start
+            and a.market == b.market
+            and a.delist_value is None
+            and a.successor is None
+        )
+
+    def known_before(self, known: Callable[[str, date], bool]) -> Universe:
+        """The universe as known at some time: ``known(symbol, day)`` tells whether an end of a
+        listing of ``symbol`` on ``day`` (a date of its venue) was known then.  A listing whose
+        end was not known continues: its end, ``delist_value``, ``successor``, ``ratio`` and
+        ``reason`` are dropped, and so are the symbol's later listings.  Memberships are kept
+        (they are read for one date at a time)."""
+        listings: list[Listing] = []
+        for symbol, spells in self._listings.items():
+            for spell in spells:
+                if spell.end is None or known(symbol, spell.end):
+                    listings.append(spell)
+                    continue
+                listings.append(Listing(symbol, spell.market, spell.start))
+                break
+        members = [m for index in self._members.values() for ms in index.values() for m in ms]
+        return Universe(listings, members)
+
     def is_new_listing(self, symbol: str, day: date) -> bool:
-        """True on the first day of the symbol's first listing spell."""
-        return self.first_listed(symbol) == day
+        """True on the first day of the symbol's first listing spell, unless that spell continues
+        another symbol's listing: it began on or after the end of a spell naming ``symbol`` as
+        its ``successor`` (a ticker change trades on, it does not list anew)."""
+        return self.first_listed(symbol) == day and symbol not in self._continued
 
     # -- index membership -------------------------------------------------------------
 
@@ -208,7 +301,16 @@ class Universe:
         }
 
 
-_LISTING_HEADER = ["symbol", "market", "start", "end", "delist_value", "reason"]
+_LISTING_HEADER = [
+    "symbol",
+    "market",
+    "start",
+    "end",
+    "delist_value",
+    "reason",
+    "successor",
+    "ratio",
+]
 _MEMBERSHIP_HEADER = ["index", "symbol", "start", "end"]
 
 
@@ -235,42 +337,100 @@ def _rows(
         yield reader.line_num, {k: v.strip() for k, v in zip(header, row, strict=True)}
 
 
-def _iso_date(text: str, name: str, line: int) -> date:
+def _fields(
+    record: Mapping[str, object], header: list[str], required: int, where: str
+) -> dict[str, str]:
+    """The record's fields as stripped strings; empty optional fields are left out."""
+    unknown = sorted(set(record) - set(header))
+    if unknown:
+        raise ValueError(f"{where}: unknown fields {unknown}")
+    missing = sorted(set(header[:required]) - set(record))
+    if missing:
+        raise ValueError(f"{where}: missing fields {missing}")
+    out = {}
+    for key, value in record.items():
+        text = "" if value is None else str(value).strip()
+        if text:
+            out[key] = text
+    return out
+
+
+def _iso_date(fields: Mapping[str, str], name: str, where: str) -> date | None:
+    text = fields.get(name)
+    if text is None:
+        return None
     try:
         return date.fromisoformat(text)
     except ValueError:
-        raise ValueError(f"line {line}: {name} must be YYYY-MM-DD, got {text!r}") from None
+        raise ValueError(f"{where}: {name} must be YYYY-MM-DD, got {text!r}") from None
+
+
+def _decimal(fields: Mapping[str, str], name: str, where: str) -> Decimal | None:
+    text = fields.get(name)
+    if text is None:
+        return None
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        raise ValueError(f"{where}: {name} must be a decimal number, got {text!r}") from None
+
+
+def parse_listing(record: Mapping[str, object], *, where: str = "listing") -> Listing:
+    """Build a :class:`Listing` from ``{"symbol", "market", "start", "end"?, "delist_value"?,
+    "reason"?, "successor"?, "ratio"?}`` (strings; empty optional fields count as absent)."""
+    fields = _fields(record, _LISTING_HEADER, 3, where)
+    start = _iso_date(fields, "start", where)
+    if start is None:
+        raise ValueError(f"{where}: start must be YYYY-MM-DD, got ''")
+    end = _iso_date(fields, "end", where)
+    value = _decimal(fields, "delist_value", where)
+    ratio = _decimal(fields, "ratio", where)
+    try:
+        return Listing(
+            fields.get("symbol", ""),
+            fields.get("market", ""),
+            start,
+            end,
+            value,
+            fields.get("reason", ""),
+            fields.get("successor"),
+            ratio,
+        )
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from None
+
+
+def parse_membership(record: Mapping[str, object], *, where: str = "membership") -> Membership:
+    """Build a :class:`Membership` from ``{"index", "symbol", "start", "end"?}`` (strings)."""
+    fields = _fields(record, _MEMBERSHIP_HEADER, 3, where)
+    start = _iso_date(fields, "start", where)
+    if start is None:
+        raise ValueError(f"{where}: start must be YYYY-MM-DD, got ''")
+    try:
+        return Membership(
+            fields.get("index", ""),
+            fields.get("symbol", ""),
+            start,
+            _iso_date(fields, "end", where),
+        )
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from None
 
 
 def load_listings_csv(source: TextIO | str | Path) -> list[Listing]:
-    """Parse ``symbol,market,start[,end[,delist_value[,reason]]]`` rows (header required).
+    """Parse ``symbol,market,start`` rows plus any of the optional columns ``end``,
+    ``delist_value``, ``reason``, ``successor``, ``ratio`` (header required).
 
-    ``end``, ``delist_value`` and ``reason`` may be empty or omitted from the header.  Dates are
-    ISO ``YYYY-MM-DD``; ``delist_value`` is an exact ``Decimal``.
+    Optional cells may be empty.  Dates are ISO ``YYYY-MM-DD``; ``delist_value`` and ``ratio`` are
+    exact ``Decimal`` values.  Files written for fewer columns read unchanged.
     """
     if isinstance(source, str | Path):
         with open(source, newline="", encoding="utf-8") as handle:
             return load_listings_csv(handle)
-    out = []
-    for line, row in _rows(source, _LISTING_HEADER[:3], _LISTING_HEADER[3:], "listings"):
-        start = _iso_date(row["start"], "start", line)
-        end = _iso_date(row["end"], "end", line) if row.get("end") else None
-        value = None
-        if row.get("delist_value"):
-            try:
-                value = Decimal(row["delist_value"])
-            except InvalidOperation:
-                raise ValueError(
-                    f"line {line}: delist_value must be a decimal number, "
-                    f"got {row['delist_value']!r}"
-                ) from None
-        try:
-            out.append(
-                Listing(row["symbol"], row["market"], start, end, value, row.get("reason", ""))
-            )
-        except ValueError as exc:
-            raise ValueError(f"line {line}: {exc}") from None
-    return out
+    return [
+        parse_listing(row, where=f"line {line}")
+        for line, row in _rows(source, _LISTING_HEADER[:3], _LISTING_HEADER[3:], "listings")
+    ]
 
 
 def load_memberships_csv(source: TextIO | str | Path) -> list[Membership]:
@@ -278,15 +438,12 @@ def load_memberships_csv(source: TextIO | str | Path) -> list[Membership]:
     if isinstance(source, str | Path):
         with open(source, newline="", encoding="utf-8") as handle:
             return load_memberships_csv(handle)
-    out = []
-    for line, row in _rows(source, _MEMBERSHIP_HEADER[:3], _MEMBERSHIP_HEADER[3:], "memberships"):
-        start = _iso_date(row["start"], "start", line)
-        end = _iso_date(row["end"], "end", line) if row.get("end") else None
-        try:
-            out.append(Membership(row["index"], row["symbol"], start, end))
-        except ValueError as exc:
-            raise ValueError(f"line {line}: {exc}") from None
-    return out
+    return [
+        parse_membership(row, where=f"line {line}")
+        for line, row in _rows(
+            source, _MEMBERSHIP_HEADER[:3], _MEMBERSHIP_HEADER[3:], "memberships"
+        )
+    ]
 
 
 def universe_from_csv(

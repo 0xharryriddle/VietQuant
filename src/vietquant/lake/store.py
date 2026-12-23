@@ -84,12 +84,14 @@ _GLOB_CHARS = frozenset("*?[]")
 
 @dataclass(frozen=True, slots=True)
 class WriteSummary:
-    """Outcome of a write: ``rows`` offered, ``added`` net new rows after upsert/dedup."""
+    """Outcome of a write: ``rows`` offered, ``added`` net new rows after upsert/dedup,
+    ``changed`` stored bars whose values or source an upsert replaced (superseded rows)."""
 
     rows: int = 0
     added: int = 0
     partitions: int = 0
     files: int = 0
+    changed: int = 0
 
     def __add__(self, other: WriteSummary) -> WriteSummary:
         return WriteSummary(
@@ -97,6 +99,7 @@ class WriteSummary:
             self.added + other.added,
             self.partitions + other.partitions,
             self.files + other.files,
+            self.changed + other.changed,
         )
 
 
@@ -330,8 +333,25 @@ class Lake:
             )
         return f"SELECT DISTINCT {cols} FROM ({union}) ORDER BY {order}"
 
-    def _merge_partition(self, ds: Dataset, directory: Path, new: Any) -> tuple[int, int]:
-        """Merge ``new`` (arrow rows of one partition) in; return ``(added, files_written)``."""
+    def _changed_sql(self, ds: Dataset, files: Sequence[Path]) -> str:
+        """Count stored bars whose key ``new_rows`` repeats with other values or source."""
+        cols = ", ".join(_qi(n) for n in ds.names)
+        differ = " OR ".join(
+            f"o.{_qi(n)} IS DISTINCT FROM n.{_qi(n)}"
+            for n in ds.names
+            if n not in ("instrument", "ts_event")
+        )
+        return (
+            f"SELECT count(*) FROM (SELECT DISTINCT o.instrument, o.ts_event FROM "
+            f"(SELECT DISTINCT {cols} FROM {_files_sql(files)}) AS o JOIN (SELECT {cols} FROM "
+            f"(SELECT {cols}, row_number() OVER (PARTITION BY instrument, ts_event ORDER BY "
+            f"_pos DESC) AS _rn FROM new_rows) WHERE _rn = 1) AS n ON "
+            f"o.instrument = n.instrument AND o.ts_event = n.ts_event WHERE {differ})"
+        )
+
+    def _merge_partition(self, ds: Dataset, directory: Path, new: Any) -> tuple[int, int, int]:
+        """Merge ``new`` (arrow rows of one partition) in; return ``(added, files_written,
+        changed)``, where ``changed`` counts stored bars an upsert replaced with other values."""
         pc = require("pyarrow.compute")
         pq = require("pyarrow.parquet")
         bounds = pc.min_max(new[ds.time]).as_py()
@@ -346,8 +366,11 @@ class Lake:
         if ds.interval:
             new = new.append_column("_pos", require("pyarrow").array(range(len(new))))
         conn = self._duck()
+        changed = 0
         try:
             merged = self._query(conn, self._merged_sql(ds, overlap, True), new_rows=new)
+            if ds.interval and overlap:
+                changed = int(conn.execute(self._changed_sql(ds, overlap)).fetchone()[0])
         finally:
             conn.close()
         merged = merged.select(list(ds.names)).cast(arrow_schema(ds))
@@ -360,7 +383,7 @@ class Lake:
         os.replace(tmp, directory / name)
         for path in overlap:
             path.unlink()
-        return len(merged) - old_rows, 1
+        return len(merged) - old_rows, 1, changed
 
     # ------------------------------------------------------------------------ writing
     def write_bars(
@@ -428,10 +451,10 @@ class Lake:
                         )
                     }
                 )
-                added, written = self._merge_partition(
+                added, written, changed = self._merge_partition(
                     ds, partition_dir(self.root, ds, interval, venue, symbol, year), table
                 )
-                summary += WriteSummary(0, added, 1, written)
+                summary += WriteSummary(0, added, 1, written, changed)
         return summary
 
     @staticmethod
@@ -515,8 +538,8 @@ class Lake:
                     }
                 )
                 directory = partition_dir(self.root, ds, interval, venue, symbol, bucket)
-                added, written = self._merge_partition(ds, directory, table)
-                summary += WriteSummary(len(events), added, 1, written)
+                added, written, changed = self._merge_partition(ds, directory, table)
+                summary += WriteSummary(len(events), added, 1, written, changed)
         return summary
 
     # ------------------------------------------------------------------------ pruning
@@ -952,21 +975,35 @@ class Lake:
         return Table.from_rows(rows_out, columns, name="catalog")
 
     def coverage(self) -> Table:
-        """Fetched time ranges recorded by :func:`vietquant.lake.ingest.ingest_bars`."""
+        """Recorded ranges of the coverage log (see :class:`~vietquant.lake.catalog.CoverageLog`).
+
+        One row per range: ``status`` (what the range is evidence of), ``source`` (the
+        provider that answered, or ``declared``), ``licence_ref`` (the data-catalog key of the
+        source's terms, empty when the source is not catalogued), ``basis`` (the calendar or
+        the declared reason), ``as_of`` (the earliest fetch still in the range: how stale it
+        can be) and ``updated`` (the latest fetch).
+        """
+        columns = [
+            "kind", "interval", "instrument", "start", "end", "status", "source", "licence_ref",
+            "basis", "as_of", "updated",
+        ]  # fmt: skip
         rows = [
             {
                 "kind": r["dataset"],
                 "interval": r["interval"],
                 "instrument": r["instrument"],
-                "start": from_ns(r["start_ns"]),
-                "end": from_ns(r["end_ns"]),
+                "start": from_ns(r["start_ns"]),  # type: ignore[arg-type]
+                "end": from_ns(r["end_ns"]),  # type: ignore[arg-type]
+                "status": r["status"],
                 "source": r["source"],
+                "licence_ref": r["licence_ref"],
+                "basis": r["basis"],
+                "as_of": from_ns(r["as_of_ns"]),  # type: ignore[arg-type]
+                "updated": from_ns(r["updated_ns"]),  # type: ignore[arg-type]
             }
             for r in self._coverage.rows()
         ]
-        return Table.from_rows(
-            rows, ["kind", "interval", "instrument", "start", "end", "source"], name="coverage"
-        )
+        return Table.from_rows(rows, columns, name="coverage")
 
     def info(self) -> dict[str, Any]:
         """Totals for ``vietquant lake info``: root, rows, files, bytes, per-kind rows."""

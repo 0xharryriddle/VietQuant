@@ -145,12 +145,25 @@ def load_bars_csv(stream: TextIO) -> list[Bar]:
 def _parse_row(row: list[str], line: int) -> Bar:
     try:
         moment = datetime.fromisoformat(row[1])
-        if moment.tzinfo is None:
-            raise ValueError("timestamp needs a UTC offset")
-        o, h, low, c, v = (Decimal(x) for x in row[2:])
-        return Bar(row[0], to_ns(moment), o, h, low, c, v)
-    except (ValueError, InvalidOperation) as exc:
+    except ValueError:
+        raise ValueError(f"line {line}: timestamp{_cell(row[1])} is not ISO-8601") from None
+    if moment.tzinfo is None:
+        raise ValueError(f"line {line}: timestamp needs a UTC offset")
+    numbers = []
+    for name, text in zip(FIELDS, row[2:], strict=True):
+        try:
+            numbers.append(Decimal(text))
+        except InvalidOperation:
+            raise ValueError(f"line {line}: {name}{_cell(text)} is not a number") from None
+    try:
+        return Bar(row[0], to_ns(moment), *numbers)
+    except ValueError as exc:
         raise ValueError(f"line {line}: invalid bar ({exc})") from None
+
+
+def _cell(text: str) -> str:
+    """A bad cell for an error message: quoted when short, left out when long."""
+    return f" {text!r}" if len(text) <= 32 else ""
 
 
 def write_bars_csv(bars: Iterable[Bar], stream: TextIO) -> None:

@@ -47,6 +47,33 @@ def test_inspect_dirty_file_exits_1_and_reports_findings(
     assert code == 1 and "duplicate=1" in out
 
 
+def test_inspect_fail_on_makes_gaps_fail_a_pipeline(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    path = tmp_path / "hole.csv"
+    days = ["2026-03-02", "2026-03-03", "2026-03-05", "2026-03-06"]  # Wednesday 4 is missing
+    lines = ["symbol,timestamp,open,high,low,close,volume"]
+    lines += [f"AAA,{d}T08:00:00Z,100,101,99,100,1000" for d in days]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    code, out, err = run(capsys, "inspect", str(path), "--market", "vn.hose")
+    assert code == 0 and "gap=1" in out and err == ""  # a gap is a warning: no failure
+    code, _, err = run(capsys, "inspect", str(path), "--market", "vn.hose", "--fail-on", "gap")
+    assert code == 1 and "failing on gap: 1 found" in err
+    code, _, _ = run(capsys, "inspect", str(CLEAN), "--fail-on", "gap", "--fail-on", "stale_price")
+    assert code == 0
+    code, _, err = run(capsys, "inspect", str(path), "--fail-on", "holes")
+    assert code == 2 and "unknown issue kind 'holes'" in err
+    hourly = tmp_path / "hourly.csv"  # 3 days of a 24/7 market; 2 March 12:00 is missing
+    stamps = [f"2026-03-0{2 + k // 24}T{k % 24:02d}:00:00Z" for k in range(72) if k != 12]
+    lines = ["symbol,timestamp,open,high,low,close,volume"]
+    lines += [f"BTCUSDT,{t},100,101,99,100,1000" for t in stamps]
+    hourly.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    code, _, err = run(
+        capsys, "inspect", str(hourly), "--market", "crypto.spot", "--fail-on", "gap"
+    )
+    assert code == 1 and "failing on gap: 1 found" in err
+
+
 def test_inspect_frequency_flag_and_html_dashboards(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
@@ -64,7 +91,7 @@ def test_inspect_frequency_flag_and_html_dashboards(
 @pytest.mark.parametrize(
     ("args", "message"),
     [
-        (["inspect", "missing.csv"], "unable to read or write a local file"),
+        (["inspect", "missing.csv"], "cannot read missing.csv: No such file or directory"),
         (["inspect", "x.txt"], "unsupported file format"),
         (["inspect", "{clean}", "--frequency", "soon"], "invalid rule"),
         (["resample", "{clean}", "out.csv", "--rule", "5x"], "invalid rule"),
@@ -202,7 +229,11 @@ def test_optional_packages_missing_exit_2_with_install_hint(
 ) -> None:
     for name in ("pandas", "polars", "pyarrow", "duckdb"):
         monkeypatch.setitem(sys.modules, name, None)
-    expected = "vietquant: error: this command needs optional packages: install vietquant[data]"
+    from vietquant.distribution import extra_install_command
+
+    hint = extra_install_command("data")
+    assert hint.startswith('pip install "vietquant[data] @ git+https://github.com/')
+    expected = f"vietquant: error: this command needs optional packages: {hint}"
     for args in (
         ["convert", str(CLEAN), str(tmp_path / "x.parquet")],
         ["query", "SELECT 1"],
