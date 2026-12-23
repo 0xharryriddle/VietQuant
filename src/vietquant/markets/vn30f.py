@@ -53,11 +53,17 @@ What this module encodes, and where each rule was read (read 2026-11-27 unless s
   26 art. 5 builds the requirement from a *risk margin* (the VSDC rate less a hedge offset), a
   *parallel margin* and a *minimum margin per expiry month* (annex 2, not public); the single flat
   rate used here omits the last two (SSI lists 0.52% parallel margin and a 31,535,680 VND minimum
-  per VN30 contract at 2026-11-02, a broker table, not modelled).  Only the 17% rate effective
-  2025-10-10 (Yuanta) is sourced with its date in this repository, so the dated schedule
-  :data:`VN30F_IM_SCHEDULE` has that one entry (VSDC rate notices of 2022-12-13, 2025-05-16 and
-  2025-07-18 exist but publish the figure as an image); pass your own history to
-  :func:`vn30f_margin_rulebook`.  Brokers apply their own margin on top **[unverified]**: no
+  per VN30 contract at 2026-11-02, a broker table, not modelled).  **Dated VSDC rates** (read by
+  the 2026-12-18 review): 13% -> 17% from 2022-12-15 (``vsdc_im_2022``, published 2022-12-12),
+  17% from 2024-08-16 (``vsdc_im_2024``) and 17% for every listed VN30/VN100 contract from
+  2026-12-18 (``vsdc_im_2026``, published 2026-12-16); the notices of 2025-05-16 and 2025-07-18
+  were not read.  The default schedule :data:`VN30F_IM_SCHEDULE` holds the 2026-12-18 entry, the
+  only one under the current (post-KRX) fees; pass your own history to
+  :func:`vn30f_margin_rulebook`.  :func:`vn30f_rulebook` (``get_rulebook("vn.vn30f")``) records
+  the earlier rates as versions that are **not simulable**: before the KRX go-live the fees
+  included a VSDC position-management fee per contract per account per day (``vps_fees_2023``),
+  which :class:`~vietquant.markets.base.FeeSchedule` cannot express, and after it the rate of
+  the period is not documented.  Brokers apply their own margin on top **[unverified]**: no
   VSDC text sets it, each broker's table does.
 * **KRX go-live 2025-05-05** (HOSE notice, ``hose_krx_notice``; HNX investor note of 2025-04-28,
   ``hnx_krx_derivatives``): contract codes keep nine characters but become ``41I1F8000`` style
@@ -123,7 +129,21 @@ SOURCES: dict[str, str] = {
         "thong-so-quan-ly-tai-khoan-giao-dich-chung-khoan-phai-sinh"
     ),  # broker table of VSDC parameters, updated 2026-11-02 (position limits, 17% risk margin)
     "vpbanks_vn30f": VN_SOURCES["vpbanks_vn30f"],  # contract spec, limits, margin thresholds
-    "yuanta_vn30f_margin_tax": VN_SOURCES["yuanta_vn30f_margin_tax"],  # IM 17% from 2025-10-10
+    "yuanta_vn30f_margin_tax": VN_SOURCES["yuanta_vn30f_margin_tax"],  # IM 17%, tax formula
+    "mbs_vn30f": VN_SOURCES["mbs_vn30f"],  # contract spec (2025)
+    "vps_derivative_fees": VN_SOURCES["vps_derivative_fees"],  # per-contract fees from 2025-05-05
+    "pit_derivatives_2026": VN_SOURCES["pit_derivatives_2026"],  # Circular 87/2026, 2026-07-01
+    "vsdc_im_2022": "https://vsdc.vn/vi/ad/155124",
+    # VSDC news of 2022-12-12: initial margin 13% -> 17% from 2022-12-15
+    "vsdc_im_2024": "https://vsdc.vn/vi/ad/173906",
+    # VSDC table of 2024-08-14: 17% from 2024-08-16 (VN30F2409, 2410, 2412, 2503)
+    "vsdc_im_2026": VN_SOURCES["vsdc_im_2026"],
+    # VSDC table of 2026-12-16: 17% for every listed VN30/VN100 contract from 2026-12-18
+    "vps_fees_2023": (
+        "https://images.vps.com.vn/2024/files/vps-bieu-phi-giao-dich-chung-khoan-phai-sinh-b7bd.pdf"
+    ),  # VPS schedule applied from 2023-04-03 (before KRX): exchange 2,700 VND per contract,
+    # VSDC position management 2,550 VND per contract per account per day, collateral
+    # management 0.0024% a month (100,000 - 1,600,000 VND)
 }
 
 _TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -146,13 +166,13 @@ POSITION_LIMITS: dict[str, int] = {
 #: Collateral-usage thresholds (VSDC): safe below the first, top-up from the second, action
 #: from the third.
 MARGIN_USAGE_THRESHOLDS = (Decimal("0.80"), Decimal("0.90"), Decimal("1.00"))
-#: Dated initial-margin schedule with the sources each entry was read in.
+#: First date ``vn.vn30f`` is documented in full: the VSDC initial-margin table effective
+#: 2026-12-18 (published 2026-12-16), under the post-KRX fees.
+VN30F_EPOCH = date(2026, 12, 18)
+#: Dated initial-margin schedule with the sources each entry was read in (entries that apply to
+#: the current profile's fees; see the module docstring for the earlier VSDC rates).
 VN30F_IM_SCHEDULE: tuple[tuple[date, Decimal, tuple[str, ...]], ...] = (
-    (
-        date(2025, 10, 10),
-        VN30F_MARGIN,
-        (SOURCES["yuanta_vn30f_margin_tax"], SOURCES["vpbanks_vn30f"]),
-    ),
+    (VN30F_EPOCH, VN30F_MARGIN, (SOURCES["vsdc_im_2026"],)),
 )
 
 
@@ -529,10 +549,12 @@ def vn30f_margin_rulebook(
     """Rulebook of ``vn.vn30f`` with one version per initial-margin change.
 
     Each entry is ``(effective_date, rate, sources)``; the default is
-    :data:`VN30F_IM_SCHEDULE` (a single sourced entry, 17% from 2025-10-10, so dates before it
+    :data:`VN30F_IM_SCHEDULE` (a single sourced entry, 17% from 2026-12-18, so dates before it
     raise ``RulebookDateError``: add earlier entries yourself with their sources).  A version
     changes ``margin`` and the income-tax part of ``fees.commission_bps``, which is
-    ``10 bps x rate / 2``; everything else is ``base`` (default: the current profile).
+    ``10 bps x rate / 2``; everything else is ``base`` (default: the current profile), so an
+    entry before the KRX go-live (2025-05-05) carries the post-KRX fees: the caller vouches for
+    them.
     """
     rules = base or vn30f()
     entries = VN30F_IM_SCHEDULE if schedule is None else tuple(schedule)
@@ -553,12 +575,107 @@ def vn30f_margin_rulebook(
     return Rulebook(rules.id, versions)
 
 
+_PRE_KRX_FEES = (
+    "fees before the KRX go-live (2025-05-05): exchange fee 2,700 VND per contract, VSDC "
+    "position-management fee 2,550 VND per contract per account per day and collateral-management "
+    "fee 0.0024% a month (VPS schedule applied from 2023-04-03); FeeSchedule charges per fill "
+    "only, so the period cannot be simulated"
+)
+
+
+def _record(latest: MarketRules, effective: date, margin: Decimal) -> MarketRules:
+    note = (
+        f"Historical vn.vn30f record from {effective}: VSDC initial margin {margin:.0%}. Not "
+        "simulable (RuleVersion.unsupported); every other field is the current profile's."
+    )
+    return replace(latest, margin=margin, notes=(note,))
+
+
+def vn30f_rulebook(latest: MarketRules) -> Rulebook:
+    """``get_rulebook("vn.vn30f")``: the VSDC initial-margin history, ending at ``latest``.
+
+    * 2022-12-15 (13% -> 17%) and 2024-08-16 (17%): the documented VSDC rates, recorded but
+      **not simulable** (pre-KRX per-day position fee, :data:`SOURCES` ``vps_fees_2023``);
+    * 2025-05-05 (KRX go-live: the per-fill clearing fee replaces the position fee): not
+      simulable either, because the rate of the period is not documented (VSDC re-determines it
+      on the 1st, 10th and 20th of each month; the notices of 2025-05-16 and 2025-07-18 were
+      not read);
+    * 2026-12-18 (:data:`VN30F_EPOCH`): the current profile, documented in full.
+
+    Dates before 2022-12-15 raise :class:`RulebookDateError` and the three records
+    :class:`~vietquant.markets.rulebook.RulebookCoverageError`, naming why; simulating today's
+    rules on those dates is an explicit choice (``get_rulebook("vn.vn30f", policy="current")``).
+    """
+    s = SOURCES
+    rate = Decimal("0.17")
+    krx = (
+        "the VSDC initial margin of the period is not documented: VSDC re-determines it on the "
+        "1st, 10th and 20th of each month and the notices of 2025-05-16 and 2025-07-18 were not "
+        "read",
+    )
+    return Rulebook(
+        latest.id,
+        [
+            RuleVersion.partial(
+                date(2022, 12, 15),
+                _record(latest, date(2022, 12, 15), rate),
+                ("margin",),
+                (s["vsdc_im_2022"], s["vps_fees_2023"]),
+                "VSDC initial margin 13% -> 17%",
+                published=date(2022, 12, 12),
+                unsupported=(_PRE_KRX_FEES,),
+                simulable=False,
+            ),
+            RuleVersion.partial(
+                date(2024, 8, 16),
+                _record(latest, date(2024, 8, 16), rate),
+                ("margin",),
+                (s["vsdc_im_2024"], s["vps_fees_2023"]),
+                "VSDC initial margin 17% (table of 2024-08-14)",
+                published=date(2024, 8, 14),
+                unsupported=(_PRE_KRX_FEES,),
+                simulable=False,
+            ),
+            RuleVersion.partial(
+                date(2025, 5, 5),
+                replace(latest, notes=("Historical vn.vn30f record from 2025-05-05.",)),
+                (),
+                (s["hnx_krx_derivatives"], s["vndirect_krx"], s["vps_derivative_fees"]),
+                "KRX go-live: a clearing fee of 2,550 VND per matched contract replaces the VSDC "
+                "position-management fee",
+                unsupported=krx,
+                simulable=False,
+            ),
+            RuleVersion(
+                VN30F_EPOCH,
+                latest,
+                (
+                    s["vsdc_im_2026"],
+                    s["vps_derivative_fees"],
+                    s["pit_derivatives_2026"],
+                    s["mbs_vn30f"],
+                    s["vpbanks_vn30f"],
+                ),
+                "VSDC initial margin 17% for every listed contract (table effective 2026-12-18); "
+                "per-contract fees after KRX; income tax 0.1% x price x multiplier x margin / 2 "
+                "per fill (Circular 87/2026/TT-BTC)",
+                published=date(2026, 12, 16),
+            ),
+        ],
+        before=(
+            "The VSDC initial margin was 13% until 2022-12-14 (VSDC notice of 2022-12-12); "
+            "earlier VN30F history is not encoded."
+        ),
+    )
+
+
 __all__ = [
     "CLEARING_REGIMES",
     "FSP_TRIM",
     "MARGIN_USAGE_THRESHOLDS",
     "POSITION_LIMITS",
     "SOURCES",
+    "VN30F_EPOCH",
     "VN30F_IM_SCHEDULE",
     "ClearingRegime",
     "SettlementTrade",
@@ -578,4 +695,5 @@ __all__ = [
     "variation_margin",
     "vn30f_contract",
     "vn30f_margin_rulebook",
+    "vn30f_rulebook",
 ]

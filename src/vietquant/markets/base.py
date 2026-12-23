@@ -21,6 +21,15 @@ from enum import Enum
 from vietquant.core.domain import Side
 
 
+def board_quantity(quantity: Decimal, unit: Decimal, board: Decimal, odd_lots: bool) -> Decimal:
+    """Largest tradable size not above ``|quantity|``: whole board lots of ``board`` shares; below
+    one board lot, an odd lot (a multiple of ``unit``) where the venue allows odd lots, else 0."""
+    size = abs(quantity)
+    if size >= board:
+        return (size // board) * board
+    return (size // unit) * unit if odd_lots else Decimal(0)
+
+
 class Phase(Enum):
     """What the matching engine does during a session."""
 
@@ -35,11 +44,15 @@ class Phase(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Session:
-    """One phase of a trading day in the venue's local time; ``end`` is exclusive."""
+    """One phase of a trading day in the venue's local time; ``end`` is exclusive.
+    ``book_matches`` marks a phase other than ``CONTINUOUS`` in which the order book still
+    matches orders as they come, so its quotes are prices (the US closing phase, when orders
+    for the closing cross are collected while the book trades on)."""
 
     phase: Phase
     start: time
     end: time
+    book_matches: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.phase, Phase):
@@ -107,6 +120,17 @@ class TradingCalendar:
                 return session.phase
         return Phase.CLOSED
 
+    def book_matches_at(self, moment: datetime) -> bool:
+        """Whether the order book matches orders as they come at an aware ``moment``: in
+        continuous trading, and in a session marked ``book_matches``."""
+        if moment.tzinfo is None:
+            raise ValueError("moment must be timezone-aware")
+        local = moment.astimezone(self.tz)
+        for session in self.sessions(local.date()):
+            if session.start <= local.time() < session.end:
+                return session.phase is Phase.CONTINUOUS or session.book_matches
+        return False
+
     def next_trading_day(self, day: date) -> date:
         nxt = day + timedelta(days=1)
         for _ in range(3660):
@@ -136,6 +160,7 @@ class TradingCalendar:
 
 
 _SNAP = {None: ROUND_HALF_EVEN, Side.BUY: ROUND_FLOOR, Side.SELL: ROUND_CEILING}
+_BELOW = Decimal("1e-12")  # just under a ladder bound, where the smaller tick still applies
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +197,30 @@ class TickLadder:
             else:
                 break
         return chosen
+
+    def step(self, price: Decimal, up: bool) -> Decimal:
+        """The next grid price above (``up``) or below an on-grid ``price``.  At a bound the step
+        up uses the tick above it and the step down the tick below it."""
+        return price + self.tick(price) if up else price - self.tick(price - _BELOW)
+
+    def shift(self, price: Decimal, ticks: Decimal | int) -> Decimal:
+        """``price`` moved by ``ticks`` price steps (negative: down), each of the tick in force
+        where it is taken: 3 steps down from 50,100 on HOSE is 50,000, 49,950, 49,900."""
+        up, left = ticks > 0, abs(ticks)
+        while left:
+            at = price if up else price - _BELOW
+            tick, low, high = self.steps[0][1], None, None
+            for bound, size in self.steps[1:]:
+                if at < bound:
+                    high = bound
+                    break
+                low, tick = bound, size
+            edge, move = high if up else low, left * tick
+            if edge is None or abs(edge - price) >= move:
+                return price + move if up else price - move
+            left -= abs(edge - price) / tick
+            price = edge
+        return price
 
     def round(self, price: Decimal, side: Side | None = None) -> Decimal:
         """Snap to the grid: buys down, sells up (never more aggressive); ``None`` nearest."""
@@ -258,6 +307,10 @@ CONDITIONAL_ORDER_TYPES = (
 )
 
 
+#: What a venue's daily price band is centred on (:attr:`MarketRules.reference_price`).
+REFERENCE_PRICES = ("close", "average")
+
+
 @dataclass(frozen=True, slots=True)
 class MarketRules:
     """Everything a venue enforces.  Construct through a profile, not by hand.
@@ -267,12 +320,19 @@ class MarketRules:
       ``sell_unsettled`` says whether shares bought but not yet settled may be sold.
     * ``order_types``: venue order types beyond plain market and limit (``"ATO"``, ``"ATC"``,
       ``"MOO"``, ``"MOC"``, ``"MTL"``, ...), for reference and validation.
+    * ``mtl_rest_ticks``: how many ticks past its last fill the unfilled part of a market-to-limit
+      order rests (above for a buy, below for a sell, never outside the daily band); 0 rests it
+      at the fill price.
     * ``max_order_quantity``: largest single order, if the venue caps it.
     * ``margin``: initial margin fraction for derivatives (``None`` for cash products).
     * ``wide_band``: the wider daily band of a first listing day and of the first day back after a
       long gap (``None`` if the venue has none); ``wide_band_after_days`` is the number of missed
       trading days (by this venue's calendar) that triggers it on a return (``None``: only the
       first listing day applies).  The bar engine applies both; :meth:`limits` takes ``wide=True``.
+    * ``reference_price``: the price the venue centres the daily band on: ``"close"`` (the
+      previous session's closing price) or ``"average"`` (the previous session's volume-weighted
+      average matched price, as on UPCoM).  The engines always take the previous close; a run
+      that trades a symbol whose rules say ``"average"`` warns that its limits are approximate.
     """
 
     id: str
@@ -294,6 +354,8 @@ class MarketRules:
     notes: tuple[str, ...] = ()
     wide_band: PriceBand | None = None
     wide_band_after_days: int | None = None
+    mtl_rest_ticks: int = 0
+    reference_price: str = "close"
 
     def __post_init__(self) -> None:
         if not self.id or "." not in self.id:
@@ -304,11 +366,33 @@ class MarketRules:
             raise ValueError("settlement_days must be nonnegative")
         if self.margin is not None and not Decimal(0) < self.margin <= 1:
             raise ValueError("margin must be in (0, 1]")
+        if isinstance(self.mtl_rest_ticks, bool) or self.mtl_rest_ticks not in range(100):
+            raise ValueError("mtl_rest_ticks must be an integer from 0 to 99")
         if self.wide_band_after_days is not None:
             if self.wide_band is None:
                 raise ValueError("wide_band_after_days needs a wide_band")
             if isinstance(self.wide_band_after_days, bool) or self.wide_band_after_days < 1:
                 raise ValueError("wide_band_after_days must be a positive integer")
+        if self.reference_price not in REFERENCE_PRICES:
+            raise ValueError(f"reference_price must be one of {', '.join(REFERENCE_PRICES)}")
+
+    def mtl_rest_price(
+        self, side: Side, price: Decimal, limits: tuple[Decimal, Decimal] | None
+    ) -> Decimal:
+        """Limit price of the unfilled part of a market-to-limit order last filled at ``price``:
+        :attr:`mtl_rest_ticks` past it, never outside the day's ``(floor, ceiling)``.
+
+        It never falls behind ``price``: a fill outside ``limits`` shows that the day trades on
+        a wider band than the caller knows (a first trading day), so the rest stays at the fill.
+        """
+        if not self.mtl_rest_ticks:
+            return price
+        rest = self.ticks.shift(price, side.sign * self.mtl_rest_ticks)
+        if limits is None:
+            return rest
+        if side is Side.BUY:
+            return max(price, min(rest, limits[1]))
+        return min(price, max(rest, limits[0]))
 
     def limits(self, reference: Decimal, *, wide: bool = False) -> tuple[Decimal, Decimal] | None:
         """``(floor, ceiling)`` for the day, or ``None`` without a price band.
@@ -389,6 +473,8 @@ class MarketRules:
                 "per_contract": str(self.fees.per_contract),
             },
             "order_types": list(self.order_types),
+            "mtl_rest_ticks": self.mtl_rest_ticks,
+            "reference_price": self.reference_price,
             "max_order_quantity": (
                 None if self.max_order_quantity is None else str(self.max_order_quantity)
             ),

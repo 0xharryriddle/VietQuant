@@ -2,8 +2,9 @@
 
 ``get_market("vn.hose")`` returns the current :class:`~vietquant.markets.base.MarketRules`;
 ``get_rulebook("vn.hose")`` the effective-dated :class:`~vietquant.markets.rulebook.Rulebook`
-whose latest version is those same rules.  Profiles are imported lazily, so listing them loads
-nothing.  See ``docs/markets.md``.
+whose latest version is those same rules (``policy="strict"`` refuses versions that are not
+documented in full, ``policy="current"`` applies the current profile to every date, labelled as
+such).  Profiles are imported lazily, so listing them loads nothing.  See ``docs/markets.md``.
 """
 
 from __future__ import annotations
@@ -20,7 +21,13 @@ from vietquant.markets.base import (
     TickLadder,
     TradingCalendar,
 )
-from vietquant.markets.rulebook import Rulebook, RuleVersion, venue_transfer
+from vietquant.markets.rulebook import (
+    Rulebook,
+    RulebookCoverageError,
+    RulebookDateError,
+    RuleVersion,
+    venue_transfer,
+)
 from vietquant.plugins import PluginError, Registry, lazy
 
 #: id -> "module:attribute" of a zero-argument factory returning MarketRules.
@@ -43,8 +50,20 @@ _HISTORY: dict[str, str] = {
     "vn.hose": "vietquant.markets.vn_history:hose_rulebook",
     "vn.hnx": "vietquant.markets.vn_history:hnx_rulebook",
     "vn.upcom": "vietquant.markets.vn_history:upcom_rulebook",
+    "vn.vn30f": "vietquant.markets.vn30f:vn30f_rulebook",
+    "us.equity": "vietquant.markets.us:equity_rulebook",
 }
 _BOOKS: dict[str, Rulebook] = {}
+_STRICT: dict[str, Rulebook] = {}
+#: How :func:`get_rulebook` dates a profile: the recorded history (refusing dates before it and
+#: versions marked not simulable), only versions documented in full, or the current profile for
+#: every date.
+RULE_POLICIES = ("dated", "strict", "current")
+_CURRENT_HINT = (
+    "To simulate the current profile on every date anyway, ask for it explicitly: "
+    'get_rulebook({id!r}, policy=\'current\') (lab: "market": {{"id": {id!r}, "rules": '
+    '"current"}}); the run then uses today\'s rules, not the history.'
+)
 
 
 def _is_market(value: object) -> bool:
@@ -92,19 +111,39 @@ def get_market(market_id: str) -> MarketRules:
     return built[1]
 
 
-def get_rulebook(market_id: str) -> Rulebook:
+def get_rulebook(market_id: str, *, policy: str = "dated") -> Rulebook:
     """Effective-dated rules of ``market_id``; its ``latest`` version is ``get_market(id)``.
 
-    A profile without recorded history (and every custom registered market) is a single version
-    effective for all time."""
-    if market_id not in _HISTORY:
-        return Rulebook.single(get_market(market_id))
+    ``policy`` (:data:`RULE_POLICIES`):
+
+    * ``"dated"`` (default): the recorded history.  Dates before its first version raise
+      :class:`RulebookDateError`, so do versions marked not simulable; fields a version carries
+      undocumented and restrictions it cannot enforce are labelled on the version
+      (``carried``, ``unsupported``) and accepted.
+    * ``"strict"``: the same history, refusing every version that is not certified
+      (:class:`RulebookCoverageError`).
+    * ``"current"``: the current profile applied to every date (one unsourced version): an
+      explicit choice to simulate today's rules, never certified.
+
+    A profile without recorded history (and every custom registered market) is a single
+    unsourced version effective for all time under ``"dated"`` too; ``"strict"`` refuses it."""
+    if policy not in RULE_POLICIES:
+        raise ValueError(f"policy must be one of {list(RULE_POLICIES)}, not {policy!r}")
+    if policy == "current" or market_id not in _HISTORY:
+        book = Rulebook.single(get_market(market_id))
+        return book.strictly() if policy == "strict" else book
     if market_id not in _BOOKS:
         module, _, attr = _HISTORY[market_id].partition(":")
         book = getattr(importlib.import_module(module), attr)(get_market(market_id))
         if book.latest.rules is not get_market(market_id):
             raise RuntimeError(f"rulebook {market_id!r} does not end at the current rules")
-        _BOOKS[market_id] = book
+        hint = _CURRENT_HINT.format(id=market_id)
+        note = f"{book.before} {hint}" if book.before else hint
+        _BOOKS[market_id] = Rulebook(book.id, book.versions, strict=book.strict, before=note)
+    if policy == "strict":
+        if market_id not in _STRICT:
+            _STRICT[market_id] = _BOOKS[market_id].strictly()
+        return _STRICT[market_id]
     return _BOOKS[market_id]
 
 
@@ -134,8 +173,11 @@ __all__ = [
     "MarketRules",
     "Phase",
     "PriceBand",
+    "RULE_POLICIES",
     "RuleVersion",
     "Rulebook",
+    "RulebookCoverageError",
+    "RulebookDateError",
     "Session",
     "TickLadder",
     "TradingCalendar",

@@ -12,16 +12,19 @@ in brackets index :data:`SOURCES`, whose URLs are repeated in each profile's ``n
   return after a 25+ trading-day suspension +-20%; tick <10,000 VND 10, 10,000-49,950 VND 50,
   >=50,000 VND 100 (ETF/CW: 10); board lot 100, odd lots 1-99 on a separate board; max 500,000
   per board-lot order; ATO 09:00-09:15, continuous 09:15-11:30 and 13:00-14:30, ATC
-  14:30-14:45 (no PLO); LO, ATO, ATC, MTL; T+2.
+  14:30-14:45 (no PLO); LO, ATO, ATC, MTL; T+2.  The unfilled part of an MTL order rests as a
+  limit order one tick past its last fill, inside the band [hose_order_rules_2025]; the HNX and
+  VN30F rules say the same [mbs_hnx_2025, mbs_vn30f].
 * **HNX** ``vn.hnx`` [ssi_hnx, sbs_hnx, acbs_hnx_hose_upcom]: band +-10%, first day +-30%; tick
   100 VND; lot 100 / odd 1-99; continuous 09:00-11:30 and 13:00-14:30, ATC 14:30-14:45, PLO
   14:45-15:00; LO, MTL, MOK, MAK, ATC, PLO; T+2.
 * **UPCoM** ``vn.upcom`` [ssi_upcom, acbs_hnx_hose_upcom]: band +-15%, first day +-40%; tick 100
   VND; lot 100 / odd 1-99; continuous 09:00-11:30 and 13:00-15:00; LO only; T+2.
-* **VN30F** ``vn.vn30f`` [mbs_vn30f, vpbanks_vn30f, yuanta_vn30f_margin_tax]: band +-7% of the
-  reference (previous settlement price); tick 0.1 point; multiplier 100,000 VND per point;
-  max 500 contracts per order; ATO 08:45-09:00, continuous 09:00-11:30 and 13:00-14:30, ATC
-  14:30-14:45; LO, ATO, ATC, MTL, MOK, MAK; daily mark-to-market; initial margin 17%.
+* **VN30F** ``vn.vn30f`` [mbs_vn30f, vpbanks_vn30f, vsdc_im_2026, yuanta_vn30f_margin_tax]:
+  band +-7% of the reference (previous settlement price); tick 0.1 point; multiplier 100,000 VND
+  per point; max 500 contracts per order; ATO 08:45-09:00, continuous 09:00-11:30 and
+  13:00-14:30, ATC 14:30-14:45; LO, ATO, ATC, MTL, MOK, MAK; daily mark-to-market; initial
+  margin 17% (VSDC table effective 2026-12-18).
 * **Stocks, all venues**: short selling not allowed; shares bought are sellable only after
   settlement; default costs 15 bps commission (broker default) and 10 bps sale tax (0.1%
   personal income tax).  **VN30F** costs: 7,250 VND per contract (exchange 2,700 + VSDC 2,550 +
@@ -68,8 +71,19 @@ SOURCES: dict[str, str] = {
         "https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/"
         "HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf"
     ),  # HOSE, Feb 2026: sessions, lots, max order, ticks, +-7%/+-20%, order types, T+2
+    "hose_order_rules_2025": (
+        "https://staticfile.hsx.vn/Uploads/News/437a3bc734a845fc853283b0c627a593/20250429_20250429"
+        "%20-%20HOSE%20-%20Quy%20dinh%20giao%20dich%20dang%20website%20HOSE.pdf"
+    ),  # HOSE trading rules for the KRX go-live, 2025-04-29 (read 2026-12-22): section 1.1 the
+    # call-auction price rule (a)-(d) with two worked examples, section 6 the recorded price of
+    # ATO/ATC orders and the MTL remainder.  Article 22.2 of Decision 22/QD-HDTV of 2026-03-16
+    # (vn_exchange_decision_22_2026) has the same wording (2026-12-18 review).
     "acbs_hnx_hose_upcom": "https://acbs.com.vn/acbsmedia/2026/09/Giao-dich-chung-khoanco-phieu-Trai-phieu.pdf",
     "ssi_hnx": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-hnx",
+    "mbs_hnx_2025": (
+        "https://www.mbs.com.vn/files/uploads/2025/12/"
+        "Quy-dinh-giao-dich-chung-khoan-co-so-HNX.3.12.2025.pdf"
+    ),  # HNX trading rules, 2025-12-03 (read 2026-12-22): section 5.2, the MTL remainder
     "ssi_upcom": "https://www.ssi.com.vn/khach-hang-ca-nhan/quy-dinh-giao-dich-tai-upcom",
     "sbs_hnx": "https://sbsc.com.vn/ho-tro/quy-dinh-giao-dich-san-hnx",
     "mbs_vn30f": "https://www.mbs.com.vn/files/uploads/2025/05/1.-Quy-dinh-giao-dich-hdtl-csvn30.pdf",
@@ -77,7 +91,11 @@ SOURCES: dict[str, str] = {
     "yuanta_vn30f_margin_tax": (
         "https://support.yuanta.com.vn/support/hop-dong-tuong-lai/"
         "dieu-kien-dieu-khoan-giao-dich-chung-khoan-phai-sinh-25"
-    ),  # IM 17%, personal income tax formula, position limits (effective 2025-10-10)
+    ),  # IM 17%, personal income tax formula, position limits (read 2026-11; the page's
+    # effective date is not verified)
+    "vsdc_im_2026": "https://vsdc.vn/vi/ad/204054",
+    # VSDC table published 2026-12-16: initial margin 17% for every listed VN30/VN100 contract
+    # from 2026-12-18
     "vps_derivative_fees": (
         "https://images.vps.com.vn/2025/files/bieu-phi-giao-dich-chung-khoan-phai-sinh-05052025-cd8e.pdf"
     ),  # exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND/contract (<200 contracts/day)
@@ -98,7 +116,13 @@ SOURCES: dict[str, str] = {
         "niem-yet-va-giao-dich-chung-khoan-niem-yet-do-so-giao-dich-chung-khoan-viet-nam-ban-"
         "hanh-1222606.html"
     ),  # Vietnam Exchange Decision 22/QD-HDTV, 2025-04-18 (from 2025-05-05): annex III negotiated
-    # minimums (HOSE 20,000, HNX 5,000), art. 24 negotiated limits, art. 32 odd lots, HNX hours
+    # minimums (HOSE 20,000, HNX 5,000), art. 24 negotiated limits, art. 32 odd lots, HNX hours.
+    # Replaced on 2026-03-16 by Decision 22/QD-HDTV of that date (next key), whose trading
+    # annexes were not compared: these figures are not re-confirmed after that date.
+    "vn_exchange_decision_22_2026": (
+        "https://stream.vnx.vn/VNX//Legal/2026031816145088VNX.Quy-che-niem-yet_QD22.pdf"
+    ),  # Vietnam Exchange Decision 22/QD-HDTV, 2026-03-16, effective on signing (scanned; art. 2
+    # replaces the 2025 decision; pages 1-2 read by the 2026-12-18 review)
 }
 
 #: Daily band after a first listing day or a 25+ trading-day suspension (and the VN30F first day).
@@ -278,7 +302,7 @@ def _equity_notes(*extra: str) -> tuple[str, ...]:
         + SOURCES["hnx_to_hose_2026"],
         "Short selling of cash equities is not allowed.",
         "Fees: 15 bps commission is a broker default; 10 bps sale tax is the 0.1% personal "
-        "income tax. Holidays: vietquant.markets.vn_calendar (official lists 2023-2026).",
+        "income tax. Holidays: vietquant.markets.vn_calendar (official lists 2023-2027).",
     )
 
 
@@ -298,6 +322,7 @@ def hose() -> MarketRules:
         allow_short=False,
         fees=EQUITY_FEES,
         order_types=("LO", "ATO", "ATC", "MTL"),
+        mtl_rest_ticks=1,
         max_order_quantity=Decimal(500_000),
         wide_band=_wide("vn.hose"),
         wide_band_after_days=WIDE_BAND_AFTER_DAYS,
@@ -356,6 +381,7 @@ def hnx() -> MarketRules:
         allow_short=False,
         fees=EQUITY_FEES,
         order_types=("LO", "MTL", "MOK", "MAK", "ATC", "PLO"),
+        mtl_rest_ticks=1,
         max_order_quantity=None,
         wide_band=_wide("vn.hnx"),
         wide_band_after_days=WIDE_BAND_AFTER_DAYS,
@@ -393,10 +419,13 @@ def upcom() -> MarketRules:
         max_order_quantity=None,
         wide_band=_wide("vn.upcom"),
         wide_band_after_days=WIDE_BAND_AFTER_DAYS,
+        reference_price="average",
         notes=_equity_notes(
             f"UPCoM rules (SSI): {SOURCES['ssi_upcom']}; {SOURCES['acbs_hnx_hose_upcom']}",
             "Band +-15%; first day / return after 25+ days / some ex-rights days +-40%. "
-            "Reference = volume-weighted average of the previous day's continuous trades. "
+            "Reference = volume-weighted average of the previous day's continuous trades "
+            "(reference_price='average'); the engines centre the band on the previous close "
+            "instead, and a run that trades UPCoM says so in its warnings. "
             "Tick 100 VND; continuous matching 09:00-11:30 and 13:00-15:00 with LO only "
             "(an MBS Dec-2025 sheet says 09:15; SSI and ACBS 2026 say 09:00, used here).",
             _ODD_LOT_NOTE,
@@ -421,6 +450,7 @@ def vn30f() -> MarketRules:
         allow_short=True,
         fees=VN30F_FEES,
         order_types=("LO", "ATO", "ATC", "MTL", "MOK", "MAK"),
+        mtl_rest_ticks=1,
         max_order_quantity=Decimal(500),
         wide_band=_wide("vn.vn30f"),
         multiplier=Decimal(100_000),
@@ -434,8 +464,9 @@ def vn30f() -> MarketRules:
             "Daily mark-to-market: variation margin is paid by 08:30 of the next day "
             "(settlement_days=1 describes that cash leg). Last trading day = third Thursday of "
             "the contract month (vn30f_expiry); final settlement the next business day.",
-            f"Initial margin 17% (broker-applied VSDC rate; Yuanta, effective 2025-10-10): "
-            f"{SOURCES['yuanta_vn30f_margin_tax']}. VSDC revises the rate; override margin if "
+            f"Initial margin 17% (VSDC table effective 2026-12-18: {SOURCES['vsdc_im_2026']}; "
+            f"broker summary: {SOURCES['yuanta_vn30f_margin_tax']}). VSDC revises the rate "
+            "(get_rulebook('vn.vn30f') dates it); override margin if "
             "yours differs. Position limit 5,000 contracts (individuals); the bar engine "
             "enforces it when a futures config sets investor_type.",
             f"Fees: exchange 2,700 + VSDC clearing 2,550 + broker 2,000 VND per contract "
@@ -523,10 +554,11 @@ def vn30f_symbol(year: int, month: int, style: str = "legacy") -> str:
     """Contract code: ``"legacy"`` -> ``VN30F2612``; ``"krx"`` -> ``41I1GC000`` (Dec 2026).
 
     The KRX-style code is ``4`` (derivative) ``1`` (futures) ``I1`` (VN30) + year letter
-    (2020=A ... 2039=W) + month character (1-9, A=Oct, B=Nov, C=Dec) + ``000``.  The A-W year
-    mapping is from the MBS contract sheet; the letters after H are inferred from "2020 = A ...
-    2039 = W" (20 letters, skipping I, O, U) and only 2025 = F (MBS example 41I1F6000) and
-    2026 = G are confirmed by examples.
+    (2020=A ... 2039=W) + month character (1-9, A=Oct, B=Nov, C=Dec) + ``000``.  The MBS
+    contract sheet states the year range "2020 = A ... 2039 = W" but not every letter; the
+    letters in between are A-W without I, O and U (20 letters for 20 years).  Published codes
+    confirm 2025 = F (MBS example 41I1F6000) and 2026 = G; the other letters follow from the
+    rule and are not checked against an exchange code list.
     """
     if not 1 <= month <= 12:
         raise ValueError("month must be 1..12")

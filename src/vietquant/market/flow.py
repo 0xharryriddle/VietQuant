@@ -18,7 +18,8 @@ book's phase appears in every ``BookSnapshot``).  In an accumulating phase (``PR
 ``OPENING_AUCTION``, ``CLOSING_AUCTION``) the flow sends limit orders scattered around the latent
 fair value and a share of ATO/ATC market orders (``AuctionParams``); the book accumulates them
 and, at the end of an opening/closing auction, uncrosses at the reference price (initial price for
-the first auction, otherwise the last trade) with the rules of :mod:`vietquant.market.auction`.
+the first auction, otherwise the last trade) with the rules of :mod:`vietquant.market.auction`
+(``AuctionParams(price_rule="vnx")`` for the rule of listed stocks in Vietnam).
 Auction trades are time-stamped at the end of the phase.  ``BREAK``/``POST_CLOSE``/``CLOSED`` only
 advance time.  ``band=(floor, ceiling)`` makes the book reject limit orders outside it; flow
 limit orders in an auction are clamped into the band.  The market-making agent quotes only in
@@ -39,7 +40,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from vietquant.core.domain import Instrument, OrderStatus, Side, TimeInForce, to_ns
-from vietquant.market.auction import AuctionResult
+from vietquant.market.auction import PRICE_RULES, AuctionResult
 from vietquant.market.book import ACCUMULATING_PHASES, BookSnapshot, OrderBook, RawOutcome, Trade
 from vietquant.markets.base import Phase
 
@@ -103,12 +104,14 @@ class AuctionParams:
 
     ``market_share`` of them are ATO/ATC market orders; the rest are limit orders priced
     ``Normal(fair value, dispersion_ticks)``.  Order sides follow the fair-value/reference gap
-    through the same logistic tilt as continuous market orders.
+    through the same logistic tilt as continuous market orders.  ``price_rule`` is the clearing
+    rule of :func:`vietquant.market.auction.uncross`.
     """
 
     rate: float = 20.0
     market_share: float = 0.15
     dispersion_ticks: float = 4.0
+    price_rule: str = "generic"
 
     def __post_init__(self) -> None:
         if not self.rate > 0:
@@ -117,6 +120,8 @@ class AuctionParams:
             raise ValueError("auction market_share must be in [0, 1)")
         if not self.dispersion_ticks > 0:
             raise ValueError("auction dispersion_ticks must be positive")
+        if self.price_rule not in PRICE_RULES:
+            raise ValueError(f"auction price_rule must be one of {PRICE_RULES}")
 
 
 Schedule = Sequence[tuple[Phase, float]]
@@ -559,7 +564,7 @@ class _Engine:
         self.counts["auction_limit"] += 1
 
     def _uncross(self) -> AuctionResult:
-        result = self.book.uncross_ticks(self.ref_ticks)
+        result = self.book.uncross_ticks(self.ref_ticks, price_rule=self.auction.price_rule)
         self.counts["uncross"] += 1
         if result.price is None:
             return result

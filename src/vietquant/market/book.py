@@ -398,6 +398,7 @@ class OrderBook:
         if delta > 0:
             level.orders.remove(resting)
             level.orders.append(resting)
+            self._orders[order_id] = self._orders.pop(order_id)  # arrival order, newest last
         level.quantity += delta
         resting.remaining = lots
         reason = "increased: priority lost" if delta > 0 else "reduced" if delta else "unchanged"
@@ -440,33 +441,46 @@ class OrderBook:
 
     # ---- call auction ------------------------------------------------------------------
 
-    def indicative_ticks(self, reference: int, *, market_only_shift: bool = False) -> Indicative:
+    def indicative_ticks(
+        self, reference: int, *, market_only_shift: bool = False, price_rule: str = "generic"
+    ) -> Indicative:
         """Projected auction ``(price, volume, imbalance)`` in ticks/lots; book unchanged."""
         self._require_accumulating("indicative")
         return indicative(
-            self._auction_side(True),
-            self._auction_side(False),
+            self._auction_side(True, price_rule),
+            self._auction_side(False, price_rule),
             reference,
             tick=1,
             floor=self._floor,
             ceiling=self._ceiling,
             market_only_shift=market_only_shift,
+            price_rule=price_rule,
         )
 
-    def uncross_ticks(self, reference: int, *, market_only_shift: bool = False) -> AuctionResult:
+    def uncross_ticks(
+        self, reference: int, *, market_only_shift: bool = False, price_rule: str = "generic"
+    ) -> AuctionResult:
         """Run the call auction on the accumulated orders (ticks/lots) and apply it.
 
         Fills reduce the resting orders; every ATO/ATC order leaves the book (executed or
         cancelled); unexecuted limit orders keep resting.  Afterwards the book is not crossed.
+        ``price_rule="vnx"`` clears by the rule for listed stocks in Vietnam.
         """
-        return self._clear_auction(reference, market_only_shift)[0]
+        return self._clear_auction(reference, market_only_shift, price_rule)[0]
 
     def uncross(
-        self, ts_ns: int, reference: Decimal, *, market_only_shift: bool = False
+        self,
+        ts_ns: int,
+        reference: Decimal,
+        *,
+        market_only_shift: bool = False,
+        price_rule: str = "generic",
     ) -> AuctionBookResult:
         """``uncross_ticks`` with domain events; ``reference`` must be on the tick grid."""
         inst = self.instrument
-        result, touched, market = self._clear_auction(inst.to_ticks(reference), market_only_shift)
+        result, touched, market = self._clear_auction(
+            inst.to_ticks(reference), market_only_shift, price_rule
+        )
         updates = []
         for order in touched:
             status = OrderStatus.PARTIALLY_FILLED if order.remaining else OrderStatus.FILLED
@@ -510,8 +524,15 @@ class OrderBook:
         if self._phase not in ACCUMULATING_PHASES:
             raise ValueError(f"{what} requires an auction phase, not {self._phase.value}")
 
-    def _auction_side(self, buy: bool) -> list[AuctionOrder]:
-        """Orders of one side in arrival order within each price (market orders first)."""
+    def _auction_side(self, buy: bool, price_rule: str) -> list[AuctionOrder]:
+        """Orders of one side in arrival order within each price: market orders first, or for the
+        VNX rule, which ranks them with the limit orders, in arrival order across prices."""
+        if price_rule == "vnx":
+            return [
+                AuctionOrder(o.id, o.remaining, o.price or None)
+                for o in self._orders.values()
+                if o.buy is buy
+            ]
         orders = [AuctionOrder(o.id, o.remaining, None) for o in self._market[buy]]
         levels = self._levels[buy]
         for key in reversed(self._keys[buy]):
@@ -520,17 +541,18 @@ class OrderBook:
         return orders
 
     def _clear_auction(
-        self, reference: int, market_only_shift: bool
+        self, reference: int, market_only_shift: bool, price_rule: str
     ) -> tuple[AuctionResult, list[_Resting], list[_Resting]]:
         self._require_accumulating("uncross")
         result = uncross(
-            self._auction_side(True),
-            self._auction_side(False),
+            self._auction_side(True, price_rule),
+            self._auction_side(False, price_rule),
             reference,
             tick=1,
             floor=self._floor,
             ceiling=self._ceiling,
             market_only_shift=market_only_shift,
+            price_rule=price_rule,
         )
         orders = self._orders
         touched: dict[int, _Resting] = {}

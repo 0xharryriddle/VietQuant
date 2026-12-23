@@ -9,7 +9,8 @@ reputable document first fixes the whole rule set, and refuse earlier dates:
 * ``vn.hose`` from 2016-09-12 (HOSE's own unit/tick sheet of that month fixes lot, tick ladder and
   order cap; the band of +-7% is in force since 2013-01-15);
 * ``vn.hnx`` and ``vn.upcom`` from 2022-08-29 (the first dated change read that applies to them);
-* ``vn.vn30f``: no dated change read, so it is a single version for all time.
+* ``vn.vn30f`` and ``us.equity``: their own books (:func:`vietquant.markets.vn30f.vn30f_rulebook`,
+  :func:`vietquant.markets.us.equity_rulebook`).
 
 ========== ===========  ====================================================================
 venue      effective    change
@@ -23,6 +24,28 @@ vn.hose    2025-05-05   KRX go-live: market order ``MP`` becomes ``MTL`` (+ the 
 vn.hnx     2022-08-29   first version: sellable T+2 afternoon (before: T+3)
 vn.upcom   2022-08-29   first version: sellable T+2 afternoon (before: T+3)
 ========== ===========  ====================================================================
+
+**When bought shares become sellable** is a policy of the *trade date*, kept apart from the
+versions (``Rulebook.at`` is unchanged): :func:`share_release` reads :data:`VN_SHARE_RELEASE` for
+``vn.hose``, ``vn.hnx`` and ``vn.upcom`` and gives the release date and the local time from which
+the shares are sellable.  The bar engine and the simulated venue lock each bought lot with it.
+
+===========  =====  ===============  =============================================================
+trades from  cycle  sellable from    why
+===========  =====  ===============  =============================================================
+2016-01-04   T+3    T+3, whole day   securities settle at 16:30 on T+2, after the close
+2022-08-25   T+2    13:00 on T+2     cut-over: VSD Decisions 109/110 apply to settlements from
+                                     2022-08-29, so trades of 2022-08-25 and 2022-08-26 (the T+3
+                                     version is still in force) are its first T+2 trades
+2022-08-29   T+2    13:00 on T+2     shares are allocated before 13:00 on T+2 and are sellable in
+                                     that day's afternoon session
+===========  =====  ===============  =============================================================
+
+So shares bought on 2022-08-24 are sellable from 2022-08-29 (T+3), on 2022-08-25 from the
+afternoon of 2022-08-29, on 2022-08-26 from the afternoon of 2022-08-30 and on 2022-08-29 from
+the afternoon of 2022-08-31.  Daily bars cannot see a time of day: the release *date* applies.
+Other venues, earlier trades and hand-made rules whose ``settlement_days`` is not the epoch's keep
+the generic release (``settlement_days`` of the trade date's rules, from the start of the date).
 
 Not encoded although sourced, and why: the 2013-01-15 band change (HOSE +-5% -> +-7%, HNX +-7% ->
 +-10%) precedes the first fully documented rule set; the 2016-01-04 move of securities settlement
@@ -44,7 +67,9 @@ and inside the day's band (art. 24).  Pre-KRX order sets are encoded only for HO
 (``_PRE_KRX_HOSE_TYPES``); the pre-KRX HNX order set was not read, so HNX has one version.
 
 :func:`hnx_to_hose` gives the symbol-level book of a stock that moves from HNX to HOSE on the
-announced date, 2026-12-28 (last HNX session 2026-12-23).
+announced date, 2026-12-28 (last HNX session 2026-12-23; HOSE notice of 2026-12-11): the first
+HOSE session is board lots by order matching only, full HOSE rules from 2026-12-29.
+``vn.hnx`` itself is not switched.
 
 **What-if scenarios are not history.**  Short selling, securities lending and intraday (T+0)
 trading are only *under study* by the Ministry of Finance (VietnamPlus 2026-10-06; VnEconomy
@@ -61,8 +86,9 @@ press reports, none with a number).
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
+from typing import NamedTuple
 
 from vietquant.markets.base import MarketRules
 from vietquant.markets.rulebook import Rulebook, RuleVersion, venue_transfer
@@ -100,6 +126,9 @@ HISTORY_SOURCES: dict[str, str] = {
         "https://xaydungchinhsach.chinhphu.vn/"
         "chu-ky-thanh-toan-chung-khoan-chinh-thuc-rut-ngan-xuong-t2-119220829211822366.htm"
     ),  # from 2022-08-29 shares bought on T+0 can be sold in the afternoon of T+2 (was T+3)
+    "vsd_t2_2022": "https://vsdc.vn/vi/ad/152750",
+    # VSD notice 2022-08-19: settlement completes 11:00-11:30, securities are allocated before
+    # 13:00 on T+2 and can be sold in the afternoon session (first T+2 settlement 2022-08-29)
     "congly_oddlot_2022": (
         "https://baove.congly.vn/tu-ngay-12-9-nha-dau-tu-duoc-giao-dich-co-phieu-le-tren-hose-275288.html"
     ),  # HOSE odd-lot board (1-99 shares) from 2022-09-12
@@ -117,13 +146,28 @@ HISTORY_SOURCES: dict[str, str] = {
     "hnx_to_hose_2026": (
         "https://vietstock.vn/2026/11/"
         "co-phieu-hnx-chuyen-sang-hose-thong-nhat-bien-do-gia-nghien-cuu-giao-dich-xuyen-trua-143-1516078.htm"
-    ),  # last HNX session 2026-12-23, first HOSE session 2026-12-28 (announced, 2026-11-19)
+    ),  # last HNX session 2026-12-23, first HOSE session 2026-12-28 (article of 2026-11-19)
+    "hose_transfer_2026": (
+        "https://staticfile.hsx.vn/Uploads/UploadDocuments/2520516/"
+        "20261211%20-%20Bai%20viet%20cac%20quy%20dinh%20giao%20dich.pdf"
+    ),  # HOSE notice 2026-12-11: first HOSE session 2026-12-28, reference = last HNX close,
+    # order matching in board lots only (no odd lots, no negotiated trades); full rules after
+    "ssi_transfer_2026": (
+        "https://www.ssi.com.vn/tin-tuc/tin-tuc-su-kien-ssi/"
+        "thong-bao-chuyen-giao-dich-co-phieu-niem-yet-tu-hnx-sang-hose-tu-ngay-28122026"
+    ),  # SSI notice 2026-12-15 (VNX notice of 2026-09-30): last HNX session 2026-12-23, no
+    # trading 2026-12-24/25, band +-7% and round lots only on 2026-12-28
 }
 
 #: First HOSE session of the 299 HNX stocks moving exchange (last HNX session 2026-12-23).
 HNX_TO_HOSE_DATE = date(2026, 12, 28)
 
 _S = HISTORY_SOURCES
+#: Why UPCoM price limits are approximate in every engine (``RuleVersion.unsupported``).
+_UPCOM_AVERAGE_REFERENCE = (
+    "price band centred on the previous session's volume-weighted average matched price; the "
+    "engines centre it on the previous close"
+)
 #: HOSE market-order type before KRX (renamed ``MTL`` on 2025-05-05).
 _PRE_KRX_HOSE_TYPES = ("LO", "ATO", "ATC", "MP")
 
@@ -138,16 +182,17 @@ def _past(rules: MarketRules, effective: date, **changes: object) -> MarketRules
 
 def hose_rulebook(latest: MarketRules) -> Rulebook:
     """HOSE from 2016-09-12; ``latest`` is the current profile (the 2025-05-05 version)."""
-    v4 = _past(latest, date(2022, 9, 12), order_types=_PRE_KRX_HOSE_TYPES)
+    v4 = _past(latest, date(2022, 9, 12), order_types=_PRE_KRX_HOSE_TYPES, mtl_rest_ticks=0)
     v3 = _past(v4, date(2022, 8, 29), odd_lot_allowed=False)
     v2 = _past(v3, date(2021, 1, 4), settlement_days=3)
     v1 = _past(v2, date(2016, 9, 12), lot_size=Decimal(10))
     return Rulebook(
         latest.id,
         [
-            RuleVersion(
+            RuleVersion.partial(
                 date(2016, 9, 12),
                 v1,
+                ("lot_size", "ticks", "max_order_quantity", "band", "settlement_days"),
                 (
                     _S["hose_units_2016"],
                     _S["cafef_hose_2016"],
@@ -157,22 +202,25 @@ def hose_rulebook(latest: MarketRules) -> Rulebook:
                 "first documented HOSE rule set: board lot 10, ticks 10/50/100 VND, order cap "
                 "500,000, band +-7% (since 2013-01-15), shares sellable from T+3",
             ),
-            RuleVersion(
+            RuleVersion.partial(
                 date(2021, 1, 4),
                 v2,
+                ("lot_size", "odd_lot_allowed"),
                 (_S["vnexpress_lot100_2021"], _S["baodautu_lot100_2021"]),
                 "board lot 10 -> 100; sub-100 quantities have no board until 2022-09-12",
             ),
-            RuleVersion(
+            RuleVersion.partial(
                 date(2022, 8, 29),
                 v3,
+                ("settlement_days",),
                 (_S["chinhphu_t2_2022"],),
                 "shares bought on T+0 sellable in the afternoon of T+2 (was T+3): "
                 "settlement_days 3 -> 2",
             ),
-            RuleVersion(
+            RuleVersion.partial(
                 date(2022, 9, 12),
                 v4,
+                ("odd_lot_allowed",),
                 (_S["congly_oddlot_2022"],),
                 "odd-lot board: 1-99 share limit orders accepted",
             ),
@@ -187,7 +235,7 @@ def hose_rulebook(latest: MarketRules) -> Rulebook:
                 ),
                 "KRX trading system go-live: market order MP renamed MTL (unfilled remainder "
                 "becomes a limit order one tick from the last match); ATO/ATC no longer ahead of "
-                "earlier ceiling/floor limits (see market.auction priority='krx'); HOSE limit "
+                "earlier ceiling/floor limits (see market.auction price_rule='vnx'); HOSE limit "
                 "orders may be amended in continuous trading; odd lots also trade in the opening "
                 "and closing auctions (limit price only); unfilled orders expire, not cancel",
             ),
@@ -196,13 +244,17 @@ def hose_rulebook(latest: MarketRules) -> Rulebook:
 
 
 def hnx_rulebook(latest: MarketRules) -> Rulebook:
-    """HNX stocks from 2022-08-29 (the current rules; before that date shares were sellable T+3)."""
+    """HNX stocks from 2022-08-29 (the current rules; before that date shares were sellable T+3).
+
+    The source documents the settlement change only: every other field is the current profile's,
+    ``carried`` (no dated HNX rule change is recorded), so ``policy="strict"`` refuses it."""
     return Rulebook(
         latest.id,
         [
-            RuleVersion(
+            RuleVersion.partial(
                 date(2022, 8, 29),
                 latest,
+                ("settlement_days",),
                 (_S["chinhphu_t2_2022"],),
                 "first encoded HNX version: shares bought on T+0 sellable in the afternoon of "
                 "T+2 (before: T+3, not encoded)",
@@ -212,39 +264,184 @@ def hnx_rulebook(latest: MarketRules) -> Rulebook:
 
 
 def upcom_rulebook(latest: MarketRules) -> Rulebook:
-    """UPCoM stocks from 2022-08-29, as for HNX."""
+    """UPCoM stocks from 2022-08-29, as for HNX (settlement documented, every other field
+    carried).  The band's reference is the previous session's average matched price
+    (``reference_price="average"``), which bars do not carry: the engines take the previous close,
+    so the version lists it in ``unsupported`` and a run that trades UPCoM warns."""
     return Rulebook(
         latest.id,
         [
-            RuleVersion(
+            RuleVersion.partial(
                 date(2022, 8, 29),
                 latest,
+                ("settlement_days",),
                 (_S["chinhphu_t2_2022"],),
                 "first encoded UPCoM version: shares bought on T+0 sellable in the afternoon of "
                 "T+2 (before: T+3, not encoded)",
+                unsupported=(_UPCOM_AVERAGE_REFERENCE,),
             )
         ],
     )
 
 
+# --------------------------------------------------------------------------- settlement release
+
+#: Venues whose bought shares are released by :data:`VN_SHARE_RELEASE` (stocks settled by VSD).
+VN_STOCK_VENUES = ("vn.hose", "vn.hnx", "vn.upcom")
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseEpoch:
+    """How shares bought on a Vietnamese stock venue from ``first_trade`` on become sellable.
+
+    They are sellable ``days`` trading days after the trade date, from ``at`` (venue-local time)
+    on that date, or for the whole date when ``at`` is ``None`` (they settled after the previous
+    close).  ``cycle`` is the ``settlement_days`` of the rule version in force on those trade
+    dates; rules whose ``settlement_days`` is neither ``cycle`` nor ``days`` (a hand-made what-if)
+    are not covered by the epoch."""
+
+    first_trade: date
+    cycle: int
+    days: int
+    at: time | None
+    sources: tuple[str, ...]
+    summary: str
+
+
+class ShareRelease(NamedTuple):
+    """When the shares bought on one trade date become sellable: from ``at`` (venue-local) on
+    ``day``, or all of ``day`` when ``at`` is ``None``.  ``days`` is the T+n behind it, ``venue``
+    the rules id and ``epoch`` the documented epoch applied (``None``: the generic release)."""
+
+    day: date
+    at: time | None
+    days: int
+    venue: str
+    epoch: ReleaseEpoch | None
+
+
+#: Release epochs of ``vn.hose``, ``vn.hnx`` and ``vn.upcom``, by first trade date.
+VN_SHARE_RELEASE: tuple[ReleaseEpoch, ...] = (
+    ReleaseEpoch(
+        date(2016, 1, 4),
+        3,
+        3,
+        None,
+        (_S["mbs_t2_2016"], _S["tbtc_t2_2015"]),
+        "securities settle at 16:30 on T+2, after the close: sellable from the open of T+3",
+    ),
+    ReleaseEpoch(
+        date(2022, 8, 25),
+        3,
+        2,
+        time(13, 0),
+        (_S["chinhphu_t2_2022"], _S["vsd_t2_2022"]),
+        "cut-over: the T+2 cycle applies to settlements from 2022-08-29, so trades of "
+        "2022-08-25 and 2022-08-26 (T+3 version still in force) receive the shares before 13:00 "
+        "on T+2 and may sell them in that afternoon",
+    ),
+    ReleaseEpoch(
+        date(2022, 8, 29),
+        2,
+        2,
+        time(13, 0),
+        (_S["chinhphu_t2_2022"], _S["vsd_t2_2022"]),
+        "shares allocated before 13:00 on T+2: sellable in the afternoon session of T+2",
+    ),
+)
+
+
+def release_epoch(rules: MarketRules, trade_day: date) -> ReleaseEpoch | None:
+    """The :data:`VN_SHARE_RELEASE` epoch of shares bought on ``trade_day`` under ``rules`` (the
+    rules in force that day), or ``None``: not a Vietnamese stock venue, shares sellable before
+    they settle, a trade before 2016-01-04, or a ``settlement_days`` the epoch does not cover."""
+    if rules.id not in VN_STOCK_VENUES or rules.sell_unsettled:
+        return None
+    found = None
+    for epoch in VN_SHARE_RELEASE:
+        if epoch.first_trade > trade_day:
+            break
+        found = epoch
+    if found is None or rules.settlement_days not in (found.cycle, found.days):
+        return None
+    return found
+
+
+def share_release(rules: MarketRules, trade_day: date) -> ShareRelease:
+    """When shares bought on ``trade_day`` under ``rules`` (the trade date's rules) are sellable.
+
+    A documented epoch (:func:`release_epoch`) fixes the cycle and the time of day.  Otherwise the
+    rules' own ``settlement_days`` applies and the shares are sellable from the start of the
+    release date: no release time is encoded for that venue or era.  Days are trading days of
+    the rules' calendar."""
+    epoch = release_epoch(rules, trade_day)
+    days = rules.settlement_days if epoch is None else epoch.days
+    day = rules.calendar.add_trading_days(trade_day, days)
+    return ShareRelease(day, None if epoch is None else epoch.at, days, rules.id, epoch)
+
+
 def hnx_to_hose(symbol_id: str | None = None, on: date = HNX_TO_HOSE_DATE) -> Rulebook:
     """Rulebook of a stock listed on HNX that moves to HOSE on ``on`` (default 2026-12-28).
 
-    HNX rules (band +-10%, 100 VND tick, PLO) apply up to the day before, HOSE's (band +-7%,
-    10/50/100 VND ladder, no PLO) from ``on``.  ``symbol_id`` names the book (default
-    ``"vn.hnx->vn.hose"``)."""
+    HNX rules (band +-10%, 100 VND tick, PLO) apply up to the day before.  The first HOSE
+    session follows HOSE's notice of 2026-12-11 (``hose_transfer_2026``; ``ssi_transfer_2026``):
+    the reference is the last HNX close, the HOSE band +-7% (not the first-listing band), tick
+    ladder and sessions apply, and only board lots trade, by order matching: the version sets
+    ``odd_lot_allowed=False`` and ``matching_only=True``. The treatment of unfilled orders
+    resting on the outgoing venue is not verified, so strict mode refuses the session.
+    From the next HOSE trading day the HOSE rules apply in full.
+
+    The book is per symbol: ``vn.hnx`` itself is not switched, so a stock that does not move
+    keeps the HNX rules.  For the notified move (``on`` = 2026-12-28) the two days without
+    trading after the last HNX session (2026-12-24/25) suspend the moving symbol in the bar
+    engine. The HNX settlement calendar itself stays open.
+    ``symbol_id`` names the book (default ``"vn.hnx->vn.hose"``)."""
     from vietquant.markets import get_rulebook
 
+    hnx = get_rulebook("vn.hnx")
+    if on == HNX_TO_HOSE_DATE:
+        halted = date(2026, 12, 24)
+        held = hnx.versions[-1]
+        hnx = Rulebook(
+            hnx.id,
+            [
+                *hnx.versions,
+                replace(
+                    held,
+                    effective=halted,
+                    sources=(_S["hose_transfer_2026"], _S["ssi_transfer_2026"]),
+                    summary="no trading in the moving stocks on 2026-12-24 and 2026-12-25",
+                    published=date(2026, 12, 11),
+                    suspended=True,
+                ),
+            ],
+            strict=hnx.strict,
+        )
+
+    def first_session(landing: RuleVersion) -> RuleVersion:
+        rules = landing.rules
+        note = (
+            "First HOSE session of a stock moved from HNX: order matching in board lots only (no "
+            "odd lots, no negotiated trades): " + _S["hose_transfer_2026"]
+        )
+        return replace(
+            landing,
+            rules=replace(rules, odd_lot_allowed=False, notes=(*rules.notes, note)),
+            summary="first HOSE session of a stock moved from HNX: board lots only, by order "
+            "matching (odd lots and negotiated trades from the next session)",
+            matching_only=True,
+            unsupported=(*landing.unsupported, "carry-over of resting orders from HNX"),
+        )
+
     return venue_transfer(
-        get_rulebook("vn.hnx"),
+        hnx,
         get_rulebook("vn.hose"),
         on,
         id=symbol_id,
-        sources=(_S["hnx_to_hose_2026"],),
-        summary=(
-            "stock moves from HNX to HOSE: HOSE band, tick ladder, order types and sessions "
-            "apply (announced 2026-11-19; last HNX session 2026-12-23)"
-        ),
+        sources=(_S["hose_transfer_2026"], _S["ssi_transfer_2026"]),
+        summary="stock moves from HNX to HOSE (last HNX session 2026-12-23)",
+        published=date(2026, 12, 11),
+        first_session=first_session,
     )
 
 
@@ -343,10 +540,16 @@ __all__ = [
     "HISTORY_SOURCES",
     "SCENARIOS",
     "SCENARIO_SOURCES",
+    "VN_SHARE_RELEASE",
+    "VN_STOCK_VENUES",
+    "ReleaseEpoch",
     "ScenarioRuleVersion",
+    "ShareRelease",
     "borrow_fee",
     "official_versions",
+    "release_epoch",
     "scenario_rulebook",
+    "share_release",
     "HNX_TO_HOSE_DATE",
     "hnx_rulebook",
     "hnx_to_hose",

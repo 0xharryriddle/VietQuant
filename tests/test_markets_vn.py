@@ -251,15 +251,15 @@ def test_lunar_round_trip_and_leap_month():
 # --- holidays ------------------------------------------------------------------------------------
 
 
-def test_official_lists_cover_2023_2026_with_sources():
-    for year in (2023, 2024, 2025, 2026):
+def test_official_lists_cover_2023_2027_with_sources():
+    for year in (2023, 2024, 2025, 2026, 2027):
         assert cal.holiday_source(year) == "official"
         assert cal.OFFICIAL_SOURCES[year] and all(
             url.startswith("http") for url in cal.OFFICIAL_SOURCES[year]
         )
         days = cal.vn_holidays(year)
         assert all(d.year == year and d.weekday() < 5 for d in days)
-    assert cal.holiday_source(2027) == "computed" and cal.holiday_source(2022) == "computed"
+    assert cal.holiday_source(2028) == "computed" and cal.holiday_source(2022) == "computed"
 
 
 def test_official_list_overrides_computed_baseline():
@@ -283,8 +283,8 @@ def test_known_closures_and_baseline_reproduces_tet():
     assert not cal.vn_is_holiday(date(2024, 4, 29)) and cal.vn_is_holiday(date(2024, 4, 30))
     assert cal.vn_is_holiday(date(2024, 4, 18)) and cal.vn_is_holiday(date(2026, 4, 27))
     assert cal.vn_is_holiday(date(2023, 9, 4)) and cal.vn_is_holiday(date(2023, 1, 2))
-    # baseline Tet closure equals the announced one for 2023-2026
-    for year in (2023, 2024, 2025, 2026):
+    # baseline Tet closure equals the announced one for 2023-2027
+    for year in (2023, 2024, 2025, 2026, 2027):
         official = {d for d in cal.vn_holidays(year) if d.month in (1, 2) and d.day != 1}
         baseline = {d for d in cal.computed_holidays(year) if d.month in (1, 2) and d.day != 1}
         official.discard(date(2026, 1, 2))
@@ -295,6 +295,51 @@ def test_known_closures_and_baseline_reproduces_tet():
         assert all(d.weekday() < 5 for d in days)
         tet = cal.tet_date(year)
         assert len([d for d in days if abs((d - tet).days) <= 6]) == 5
+
+
+@pytest.mark.parametrize(
+    ("year", "closed"),
+    [
+        # one day under the Labour Code 2012; a weekend 2 Sep moves to the Monday
+        (2016, {date(2016, 9, 2)}),
+        (2017, {date(2017, 9, 4)}),
+        (2018, {date(2018, 9, 3)}),
+        (2019, {date(2019, 9, 2)}),
+        (2020, {date(2020, 9, 2)}),
+        # two days from 2021 (Labour Code 2019): 2021 took the day after, 2022 the day before
+        (2021, {date(2021, 9, 2), date(2021, 9, 3)}),
+        (2022, {date(2022, 9, 1), date(2022, 9, 2)}),
+    ],
+)
+def test_national_day_closures_match_the_notices(year, closed):
+    assert cal.holiday_source(year) == "computed"
+    assert cal.NATIONAL_DAY_SOURCES[year].startswith("https://")
+    got = {d for d in cal.vn_holidays(year) if (d.month, d.day) >= (8, 25) and d.month <= 9}
+    assert got == closed
+
+
+def test_one_day_national_day_moves_settlement_by_one_day():
+    hose = get_market("vn.hose").calendar
+    # 2019: only Monday 2 Sep was closed, so a Friday 30 Aug order fills on Tuesday 3 Sep
+    assert hose.next_trading_day(date(2019, 8, 30)) == date(2019, 9, 3)
+    assert hose.add_trading_days(date(2019, 8, 30), 3) == date(2019, 9, 5)
+    # 2021: Thursday 2 and Friday 3 Sep closed, Wednesday 1 Sep open
+    assert hose.is_trading_day(date(2021, 9, 1)) and not hose.is_trading_day(date(2021, 9, 3))
+    assert hose.add_trading_days(date(2021, 8, 31), 2) == date(2021, 9, 6)
+
+
+def test_war_invalids_and_martyrs_day_from_2027():
+    from vietquant.markets.vn_history import share_release
+
+    # HOSE 2356/TB-SGDHCM and HNX 5288/TB: Tuesday 27 Jul 2027 is closed
+    assert cal.vn_is_holiday(date(2027, 7, 27))
+    hose = get_market("vn.hose")
+    # bought Monday 26 Jul: T+1 is Wednesday 28, T+2 Thursday 29 (13:00)
+    assert share_release(hose, date(2027, 7, 26)).day == date(2027, 7, 29)
+    # Law 52/2026/QH16 makes it a holiday every year from 2027: the 2028 baseline has Thursday
+    # 27 Jul, 2026 and earlier years do not
+    assert date(2028, 7, 27) in cal.computed_holidays(2028)
+    assert not any(d.month == 7 for d in cal.computed_holidays(2026))
 
 
 # --- settlement across holidays ------------------------------------------------------------------
